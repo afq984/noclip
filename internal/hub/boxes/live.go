@@ -89,6 +89,7 @@ type liveLoop struct {
 	busy   int32             // 1 while its agents write
 	news   chan error        // nil unless a wait is under way
 	stuck  sync.Map          // messages whose failure is logged, by number
+	owed   map[string]bool   // runs that may still be owed a refusal
 	beside sync.WaitGroup
 }
 
@@ -96,7 +97,8 @@ type liveLoop struct {
 // why. pass is the opening's last. A wake makes it look at the records now.
 func (m *Manager) live(r *router, pass outputPass, wake <-chan struct{}) error {
 	ctx, cancel := context.WithCancel(r.ctx)
-	x := &liveLoop{router: r, m: m, own: client.New(fmt.Sprintf("/proc/self/fd/%d", r.socket), r.client.Instance())}
+	x := &liveLoop{router: r, m: m, own: client.New(fmt.Sprintf("/proc/self/fd/%d", r.socket), r.client.Instance()),
+		owed: make(map[string]bool)}
 	defer x.beside.Wait()
 	defer x.own.Close()
 	defer cancel()
@@ -137,11 +139,17 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 	for i, a := range all {
 		kids[i], by[a.child], last[a.Run] = a.child, a, a.input+" "+a.startup
 		a.changed = x.last[a.Run] != last[a.Run]
+		if _, seen := x.last[a.Run]; !seen {
+			x.owed[a.Run] = true // an earlier hub may have saved a request and not answered it
+		}
 	}
 	x.last = last
 	commit := func(ctx context.Context, k child, in claude.Input, d claude.Output, faults ...streamRange) error {
 		busy = 1
 		by[k].changed = by[k].changed || len(d.Observations)+len(d.Faults)+len(faults) > 0
+		for _, o := range d.Observations {
+			x.owed[by[k].Run] = x.owed[by[k].Run] || o.Kind == "permission"
+		}
 		return x.local.commitOutput(ctx, k, in, d, faults...)
 	}
 	before := pass.status
@@ -210,6 +218,11 @@ func (x *liveLoop) tend(ctx context.Context, a *liveAgent, was wire.Process, pas
 		}
 		a.input = "closing"
 	}
+	if x.owed[a.Run] && a.input == "open" && !exited && !a.writing {
+		if err := x.refuseOwed(ctx, a); err != nil {
+			return err
+		}
+	}
 	if a.writing && !x.tended(a.Process) { // by an earlier hub
 		x.beside.Go(func() {
 			if x.settle(ctx, a.child) == nil && ctx.Err() == nil {
@@ -256,6 +269,32 @@ func (x *liveLoop) settle(ctx context.Context, k child) error {
 		err = x.recoverInput(ctx, w)
 	}
 	return err
+}
+
+// refuseOwed starts the next refusal an agent is owed, beside the loop, since
+// an agent that doesn't read mustn't hold up the others. Its write wakes the
+// loop, which then looks for another.
+func (x *liveLoop) refuseOwed(ctx context.Context, a *liveAgent) error {
+	p, ok, err := records{x.local.db}.owedRefusal(ctx, a.child)
+	if !ok {
+		if err == nil {
+			delete(x.owed, a.Run)
+		}
+		return err
+	}
+	k := a.child
+	x.beside.Go(func() {
+		err := x.refusePermission(ctx, k, p)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil { // the records changed under it; the next pass looks again
+			log.Printf("box %s: agent %s: permission not refused: %v", k.Box, a.Agent, err)
+			return
+		}
+		x.m.Wake(k.Box)
+	})
+	return nil
 }
 
 // rest leaves the database to others for a moment, and then waits for news

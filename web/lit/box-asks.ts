@@ -4,6 +4,10 @@ import type { Box } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
 
 export type BoxPress = "start" | "stop";
+/** What's said of a request the hub couldn't set up. Where it has no words for the error, it
+ * sends its code. */
+export const couldnt = (press: BoxPress, err: { code: string; msg: string }) =>
+  `Couldn't ${press}${err.msg === err.code ? ". The hub's log says why." : `: ${err.msg}`}`;
 type Asked = { was: Box; press: BoxPress };
 
 /** What this app has asked of boxes. A press is pending until its reply, or until the hub lists
@@ -67,17 +71,11 @@ export class BoxAsks {
     if (this.asked.get().get(box.box) === mine)
       this.put(this.asked, box.box, undefined);
     const now = model.boxes.find((b) => b.box === box.box);
-    if (reply?.t === "err" && reply.detail?.reason === "setup" && now) {
-      // Where the hub has no words for the error, it sends its code.
-      const why =
-        reply.msg === reply.code
-          ? ". The hub's log says why."
-          : `: ${reply.msg}`;
+    if (reply?.t === "err" && reply.detail?.reason === "setup" && now)
       this.put(this.failed, box.box, {
         was: now,
-        text: `Couldn't ${press}${why}`,
+        text: couldnt(press, reply),
       });
-    }
   }
   private put<T>(
     state: Signal.State<Map<string, T>>,

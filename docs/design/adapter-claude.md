@@ -112,16 +112,18 @@ $HOME/.local/bin/claude -p --input-format stream-json --output-format stream-jso
 
 - **Program.** The launcher mounts the user's install at the same path in the box ([boxes.md](boxes.md), Mounts;
   `internal/box/harness`).
-- **Environment,** exactly: `HOME`; `PATH` with `$HOME/.local/bin` first, then the box's default
-  (`internal/box/launch/launch.go`, `arguments`); `LANG=C.UTF-8`; `DISABLE_AUTOUPDATER=1`, since the install is
-  read-only in a box and noclip doesn't update harnesses.
+- **Environment,** exactly: `HOME`; `PATH` with noclip's programs folder first (`noclip-msg`), then `$HOME/.local/bin`,
+  then the box's default (`internal/box/launch/launch.go`, `arguments`); `LANG=C.UTF-8`; `DISABLE_AUTOUPDATER=1`,
+  since the install is read-only in a box and noclip doesn't update harnesses. Where agents can message each other
+  ([agent-messages.md](agent-messages.md)), also `NOCLIP_MSG_SOCKET` and `NOCLIP_MSG_TOKEN`.
 - **Folder, mode and model** come from the start record's saved choices. The mode is `bypassPermissions`, the one
   that doesn't ask.
 - **By operation,** as the records side's Start intent and Resume defines them:
   - **Create** passes the generated session ID with `--session-id` and default snapshotting.
   - **Attach** passes `--resume` with `--system-prompt-snapshot off`.
   - **Resume** passes `--resume` and inherits the original starter and snapshot policy.
-- **The stock start-up text** goes in `--append-system-prompt` on every start, naming the original starter.
+- **The stock start-up text** goes in `--append-system-prompt` on every start, naming the original starter. Its
+  version 2, which tells of `noclip-msg`, is for agents that have it; a Resume keeps its origin's version.
   **Measured:** the CLI records the system prompt at a session's first request and reuses it on every resume,
   whatever text the resume passes (until compaction, per `--help`). So a Create session keeps the text it recorded,
   even when a later resume passes none. A session the hub didn't create shows the text only on a process started with
@@ -186,7 +188,8 @@ an offending frame.
 | `command_lifecycle` | `turn` if a `started` opens one; a `receipt` for every frame, keyed by its `command_uuid` (its `uuid` names the frame), with its state, its `session_id` and the open turn if any | |
 | `system`/`status` with `permissionMode` | `mode`, display only | Other status frames |
 | `conversation_reset` | `reset`, naming the prompt in its `user_message_uuid` | |
-| `control_request` `can_use_tool` in an open turn | `question`: request ID, tool use ID, `tool_name`, bounded `input` as given (absent stays absent, `null` stays `null`), and `needsUser` only when `requires_user_interaction` is a boolean. One open question per request ID | |
+| `control_request` `can_use_tool` for a named tool other than `AskUserQuestion` and `ExitPlanMode`, with `requires_user_interaction` absent or `false`; in a turn or between turns | `permission`: request ID, `tool_name` and `decision_reason` (1 KiB). Never an open question: the hub refuses it (below) | |
+| Any other `control_request` `can_use_tool` in an open turn | `question`: request ID, tool use ID, `tool_name`, bounded `input` as given (absent stays absent, `null` stays `null`), and `needsUser` only when `requires_user_interaction` is a boolean. One open question per request ID | |
 | `control_request` of another subtype, outside a turn, a repeat of an open request, or a `can_use_tool` whose `requires_user_interaction` is present but not a boolean | `request`: shown, unanswerable; a repeat says `"repeat":true` and leaves the open question as it was, its first tool use ID included | |
 | `control_cancel_request` | `withdrawn`, naming the request ID; with its question's turn and tool use ID when it matches an open one | |
 | `result` in an open turn | `result`: subtype, stop reason, terminal reason, error flag | Usage and cost |
@@ -196,6 +199,13 @@ an offending frame.
 | `stream_event`, `assistant` and `user` frames, the echo of a prompt, task and hook frames | | Yes |
 | Anything unrecognised | Counted in the state | Shown as unrecognised (Capabilities) |
 | Standard error, as bytes | Byte count; the last 4 KiB in the state as display text, a final line without a newline included | |
+
+- **Refusing.** noclip can't pass a request for permission on yet, and Claude Code asks even in the mode that doesn't:
+  for an `ask` rule or a hook in the user's settings, and for its own safety check, from a subagent too, also after the
+  turn has ended. The hub answers each `permission` once with a `deny` and words the agent can act on, which Claude Code
+  makes the step's result. A `refuse` request is saved before it's written; one the box says it didn't write is sent
+  again under a new key, at most five times. A request that was withdrawn gets none. Everything else is left unanswered:
+  the agent's questions to the user, other kinds of request, and ones whose mark or tool name is damaged.
 
 - **Summaries.** A `control` payload holds `subtype` and `error` from the reply, `session_state`, and:
   - `models`: each entry's `value`, and `commands`: each entry's `name`, in order, as long as their encoding fits the

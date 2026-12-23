@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -107,6 +108,22 @@ func InterruptLine(id string, cancelQueued bool) (Line, error) {
 		request["cancel_queued"] = true
 	}
 	return control(id, request)
+}
+
+// RefuseLine refuses a permission request, in words the agent can act on.
+// Claude Code makes them the failed step's result, and the turn goes on. id is
+// the records' own: the line names only the request it answers.
+func RefuseLine(id, request, reason string) (Line, error) {
+	if !validUUID(request) {
+		return Line{}, errLine
+	}
+	why := "A rule in the settings asks."
+	if reason != "" {
+		why = "Its reason: " + strings.TrimRight(reason, ".") + "."
+	}
+	return line(id, object{"type": "control_response", "response": object{"subtype": "success", "request_id": request,
+		"response": object{"behavior": "deny", "message": "noclip refused this: Claude Code asks for permission here, " +
+			"and the user can't answer that in noclip yet. " + why + " Don't reach the same result another way. Go on without it, or tell the user what you need."}}})
 }
 
 // PromptLine is a user prompt of text and image blocks.

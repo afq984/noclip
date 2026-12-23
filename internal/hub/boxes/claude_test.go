@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/box/wire"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
@@ -102,7 +103,7 @@ func registry(complete bool, entries ...registryEntry) registryScan {
 func launchClaude(ctx context.Context, r *router, i startIntent, scan registryScan) <-chan issued {
 	ch := make(chan issued, 1)
 	go func() {
-		s, err := r.startClaude(ctx, i, scan)
+		s, err := r.startClaude(ctx, i, scan, messaging{})
 		ch <- issued{s, err}
 	}()
 	return ch
@@ -148,7 +149,7 @@ func TestClaudeHolders(t *testing.T) {
 	reused := registryEntry{firstLine, "box", 7, 99}
 	foreign := registryEntry{firstLine, "elsewhere", 7, 100}
 	clear := registry(true, dead, reused, foreign, other)
-	if _, err := r.checkClaude(ctx, resume, clear); err != nil {
+	if _, _, err := r.checkClaude(ctx, resume, clear); err != nil {
 		t.Fatalf("dead, reused, foreign or unrelated PID blocked Resume: %v", err)
 	}
 	broken := errors.New("helper failed")
@@ -168,12 +169,12 @@ func TestClaudeHolders(t *testing.T) {
 			{func(context.Context, *router) (holderReport, error) { return holderReport{}, broken }, true, broken},
 		} {
 			i.AcceptIncompleteScan = tc.accept
-			s, err := r.startClaude(ctx, i, tc.scan)
+			s, err := r.startClaude(ctx, i, tc.scan, messaging{})
 			if !errors.Is(err, tc.want) || s != (start{}) {
 				t.Fatalf("%s got %+v, %v, want %v", i.Operation, s, err, tc.want)
 			}
 		}
-		_, err := r.startClaude(ctx, i, nil)
+		_, err := r.startClaude(ctx, i, nil, messaging{})
 		refused(t, "missing scan", err)
 	}
 
@@ -204,7 +205,7 @@ func TestClaudeHolders(t *testing.T) {
 		t.Fatalf("original starter lost: %+v, %q", s, q.Args)
 	}
 	resume.Key = "new-key"
-	if _, err := r.startClaude(ctx, resume, registry(true, live)); !errors.Is(err, errSessionHeld) {
+	if _, err := r.startClaude(ctx, resume, registry(true, live), messaging{}); !errors.Is(err, errSessionHeld) {
 		t.Fatalf("new request missed later holder: %v", err)
 	}
 	f.saved(t, b, s, "started", 2)
@@ -248,6 +249,7 @@ func TestClaudeLaunch(t *testing.T) {
 					Folder: want.Folder, Mode: claude.ModeNoAsk, Model: model,
 					StockText: "Started by owner in noclip. The user may talk to you directly. " +
 						"When available, use noclip-msg send to message another agent in this box.",
+					Programs: launch.ProgramsDir,
 				})
 				check(t, err)
 				if !slices.Equal(q.Args, cmd.Args) || !slices.Equal(q.Env, cmd.Env) || q.Dir != cmd.Dir {
@@ -264,7 +266,7 @@ func TestClaudeLaunch(t *testing.T) {
 				r = getRouter(t, m, b)
 				// Even before admission reopens, return the saved attempt.
 				for _, saved := range attempts {
-					retry, err := r.startClaude(ctx, saved.startIntent, nil)
+					retry, err := r.startClaude(ctx, saved.startIntent, nil, messaging{})
 					check(t, err)
 					if retry != saved {
 						t.Fatalf("got %+v, want saved %+v", retry, saved)
@@ -275,13 +277,13 @@ func TestClaudeLaunch(t *testing.T) {
 					t.Fatal("scanned a saved key")
 					return holderReport{}, nil
 				}
-				retry, err := r.startClaude(ctx, i, noScan)
+				retry, err := r.startClaude(ctx, i, noScan, messaging{})
 				check(t, err)
 				if retry != s {
 					t.Fatalf("changed job %+v", retry)
 				}
 				i.AcceptIncompleteScan = !i.AcceptIncompleteScan
-				_, err = r.startClaude(ctx, i, noScan)
+				_, err = r.startClaude(ctx, i, noScan, messaging{})
 				refused(t, "changed intent", err)
 				i, scan = resumeIntent(s, s.Job, ""), cleanRegistry
 			}
@@ -316,13 +318,13 @@ func TestClaudeMoveAfterScan(t *testing.T) {
 	for _, q := range []startIntent{i, attach} {
 		for _, complete := range []bool{true, false} {
 			q.AcceptIncompleteScan = !complete
-			_, err := r.startClaude(ctx, q, registry(complete))
+			_, err := r.startClaude(ctx, q, registry(complete), messaging{})
 			if !errors.Is(err, errSessionMove) {
 				t.Fatalf("%s after scan (complete=%t): %v", q.Operation, complete, err)
 			}
 		}
 	}
-	old, err := r.startClaude(ctx, attachIntent(), nil)
+	old, err := r.startClaude(ctx, attachIntent(), nil, messaging{})
 	check(t, err)
 	if old.Job != i.OriginJob {
 		t.Fatalf("lost prior job %+v", old)
@@ -350,19 +352,19 @@ func TestClaudeBoundaries(t *testing.T) {
 	r.pause()
 	short, stop := context.WithTimeout(ctx, 50*time.Millisecond)
 	defer stop()
-	if _, err := r.startClaude(short, i, noScan); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := r.startClaude(short, i, noScan, messaging{}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("fresh request during recovery: %v", err)
 	}
 	admit(r)
 	for _, bad := range []startIntent{helperIntent("helper"), agentIntent("wrong", "a", "session")} {
-		if _, err := r.startClaude(ctx, bad, noScan); !errors.Is(err, claude.ErrStart) {
+		if _, err := r.startClaude(ctx, bad, noScan, messaging{}); !errors.Is(err, claude.ErrStart) {
 			t.Fatalf("wrong kind or harness: %v", err)
 		}
 	}
 	blocked := func(query, restore string, args ...any) {
 		t.Helper()
 		f.exec(t, query)
-		_, err := r.startClaude(ctx, i, noScan)
+		_, err := r.startClaude(ctx, i, noScan, messaging{})
 		refused(t, query, err)
 		f.exec(t, restore, args...)
 	}
@@ -371,15 +373,15 @@ func TestClaudeBoundaries(t *testing.T) {
 	blocked(`UPDATE box_instances SET instance='other'`, `UPDATE box_instances SET instance=?`, b.Instance)
 	blocked(`UPDATE boxes SET phase='stopping'`, `UPDATE boxes SET phase='running'`)
 	i.Requested.Mode = "unsupported"
-	_, err := r.startClaude(ctx, i, cleanRegistry)
+	_, err := r.startClaude(ctx, i, cleanRegistry, messaging{})
 	if !errors.Is(err, claude.ErrStart) {
 		t.Fatalf("invalid mode: %v", err)
 	}
 	f.plan(t, b, attachIntent(), 1)
 	i = f.resumeClaude(t, b)
-	for _, edit := range []string{"stock_version=2", "starter='bad/starter'"} {
+	for _, edit := range []string{"stock_version=3", "starter='bad/starter'"} {
 		f.exec(t, "UPDATE box_starts SET "+edit)
-		_, err = r.startClaude(ctx, i, cleanRegistry)
+		_, err = r.startClaude(ctx, i, cleanRegistry, messaging{})
 		if !errors.Is(err, claude.ErrStart) {
 			t.Fatalf("%s: %v", edit, err)
 		}
@@ -403,7 +405,7 @@ func TestClaudeChoices(t *testing.T) {
 	var last string
 	for range 2 {
 		s := start{startIntent: startIntent{Operation: "create", Requested: startChoices{Folder: "/project", Mode: "default"}}}
-		cmd, err := claudeCommand("/home/me", &s)
+		cmd, err := claudeCommand("/home/me", &s, messaging{}, "")
 		check(t, err)
 		if s.Session == last || cmd.Dir != "/project" || s.Resolved.Mode != claude.ModeNoAsk || s.SnapshotPolicy != "default" {
 			t.Fatalf("unexpected Create %+v after session %q", s, last)
@@ -412,14 +414,14 @@ func TestClaudeChoices(t *testing.T) {
 	}
 	s := start{startKey: startKey{Job: "attached"}, startIntent: attachIntent(), Session: firstLine}
 	s.Requested.Model = "preferred"
-	_, err := claudeCommand("/home/me", &s)
+	_, err := claudeCommand("/home/me", &s, messaging{}, "")
 	check(t, err)
 	if s.SnapshotPolicy != "off" {
 		t.Fatalf("unexpected Attach policy %q", s.SnapshotPolicy)
 	}
 	s.startIntent = resumeIntent(s, "resume", "")
 	before := s
-	_, err = claudeCommand("/home/me", &s)
+	_, err = claudeCommand("/home/me", &s, messaging{}, "")
 	check(t, err)
 	if s != before {
 		t.Fatalf("Resume changed inherited choices from %+v to %+v", before, s)
@@ -451,7 +453,7 @@ func TestClaudeRecoveryWait(t *testing.T) {
 	c := startPeer(t, l, b.Instance)
 	s, _ := finishClaude(t, c, ch, 1)
 	r.pause()
-	again, err := r.startClaude(t.Context(), i, nil)
+	again, err := r.startClaude(t.Context(), i, nil, messaging{})
 	check(t, err)
 	if again.Job != s.Job {
 		t.Fatalf("retry got %q, want %q", again.Job, s.Job)

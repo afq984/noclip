@@ -362,7 +362,9 @@ so nothing commits unseen in between.
 **A later `resume`** on a connection can overtake what is still queued, so it moves no cursor back: an older `(epoch, v)`
 in the same epoch is ignored. Its `sends.since` and `chat.since` aren't taken at all, as the hub keeps its own place:
 the reply to a new message can put the app's ahead of pages still to come. An app that wants a list again leaves `agents`
-or `sends` out. Leaving `chat` out changes nothing.
+or `sends` out. Leaving `chat` out changes nothing. A `resume` while a list is arriving in pages (§2.9) drops the pages
+not yet queued, and the hub answers from where this one says the app is. The app keeps its old list until a new one is
+whole.
 
 **Ordering.** One publisher per connection emits `send.state` by re-reading `sends` in `version`
 order after each commit, so a device never sees version N+1 before N.
@@ -915,7 +917,14 @@ Without it the app offers nothing about boxes. Boxes came with `proto` 3; an old
 app meeting a rolled-back hub gets 4426 and fetches that hub's shell. A hub without these messages answers them with
 `bad_request`. With `welcome.boxes.off`, the hub's sentence on why, boxes are off: the app says that, never that there are none, offers no box action, and every request is `box_unavailable`.
 
-Until 13b.2, a snapshot is one message.
+**The host.** With `host_agents = true` in `noclip.toml`, agents can also run on the host itself, outside every box:
+as the user, in the user's real home, with what that reaches. The host is one entry in `boxes`, `box: "host"` with
+`kind: "host"`; `kind` is absent on boxes. It takes the requests below by that ID. The hub starts its unit when the hub
+starts, and for an `agent.start` that finds it stopped. A Stop of it ends what is in the unit: after a crash of its box
+program agents can work on until systemd ends them, and what they started through `systemd-run --user` goes on. Without
+the setting the host isn't listed, its requests are `not_found`, and a unit already running is left to run.
+With the host on, `welcome.boxes.off` isn't sent. While boxes are off, `agent.start` for a box is `box_unavailable`
+(`failed`), and `box.start` and `box.stop` are `box_failed` (`setup`); `msg` says why.
 
 **Rules.**
 - **Keys.** The app saves `key` (1–64 of `a-zA-Z0-9_-`) before it sends; it belongs to the paired device. The same key
@@ -998,8 +1007,8 @@ counts as the user's Stop. `start_failed`, `check_failed`, `unit_active` and `se
 the last attempt. A hub restart forgets them, and the next start or stop finds what is wrong again. `check_failed` never
 replaces `incomplete` or `pending_install`.
 
-**Warnings** (`boxWarnings` in `box-status.ts`). Before creating: a box can be stopped but not yet deleted, and its home
-keeps the copied logins (the team's choice while deletion waits, council session 031). Before stopping: unfinished work
+**Warnings** (`boxWarnings` in `box-status.ts`). Before creating: the logins for the chosen harnesses are copied in,
+and a box can't be deleted yet (the team's choice while deletion waits, council session 031). Before stopping: unfinished work
 may be lost; files stay. Where no agent can have unfinished work, only that files stay.
 
 **Requests.** Every one can also get `not_found` or `bad_request`. `detail.reason` of `box_unavailable` is the status
@@ -1010,7 +1019,7 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
 | `box.create{key,label,harnesses}`; `label` as under Budgets | `ok{box,noLogin?}` once set up | `rid_conflict`; `box_failed`: setup (no `box`: nothing to show), incomplete or pending_install | The box as it is, without `noLogin`. incomplete stays so (logins are never copied again; a new box needs a new key). pending_install tries installing again. | The box is listed; resending tells which is yours. |
 | `box.start{box}` | `ok` once running | `box_unavailable`, `box_failed{box,reason}`, `outcome_unknown` | Acts on the current state. | starting, then running or failed |
 | `box.stop{box}` | `ok` once confirmed stopped | `box_unavailable`, `box_failed{reason: setup, check_failed or unit_active}`, `outcome_unknown` | `ok` if stopped. | stopping, then stopped |
-| `agent.start{key,box,harness,folder?,mode?,model?}` | `ok{box,agent,run}` once saved, before the harness is ready | `box_unavailable` (also while recovering), `not_supported`, `rid_conflict`, `outcome_unknown` | The same agent, even a failed one; a new try needs a new key. | driver starting, initializing, then live, failed or unconfirmed |
+| `agent.start{key,box,harness,folder?,mode?,model?,name?,message?}` | `ok{box,agent,run}` once saved, before the harness is ready | `box_unavailable` (also while recovering), `not_supported`, `rid_conflict`, `outcome_unknown` | The same agent, even a failed one; a new try needs a new key. | driver starting, initializing, then live, failed or unconfirmed |
 | `agent.stop{key,box,run}` | `ok` once saved; not proof of exit | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the current one) | Same key: `ok`. A new key once it's stopping: `agent_state`. | stopping, then stopped, stopping with a `loss`, or unconfirmed (exit_unknown) |
 | `agent.resume{key,box,run,acceptIncompleteScan?}`, `run` from `driver.run` | `ok{run}` once saved, the new run | `box_unavailable`, `agent_state` (not offered, `run` isn't the latest, or `session_move`), `session_held`, `scan_failed`, `scan_incomplete`, `rid_conflict` | The same attempt. | driver starting; `outcome` stays until it is live |
 | `agent.discard{box,loss}`, after the trial | `ok` once recorded | `not_supported` in the trial; later `agent_state`, `loss_changed` | `ok` if that loss was discarded. | `driver.loss` is gone |
@@ -1044,9 +1053,28 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
   - `folder`: any folder the box can use, as the box sees it: absolute, or relative to its home. A host folder the user
     picked is one, read-only there (picking isn't built). Within its budget, with no control character and no empty, `.`
     or `..` part, else `bad_request`. A path outside what the box mounts is `bad_request` with `detail.reason: "folder"`.
+  - `folder` on the host: any existing folder the user can enter, `~` and `~/…` included, but none in a box's home or
+    journals: there the box writes what a host agent would trust, hooks included. Links are followed first, and the
+    agent starts in the folder they lead to. A refused folder is `bad_request` with
+    `detail: {reason: "folder", why: "missing" | "not_folder" | "no_access" | "box_home", folder, from?, box?, boxFolder?}`.
+    `folder` is the folder after its links, with the home as `~`; `from` is what was asked, when a link led elsewhere;
+    `box` is the box whose home or journals hold it, and `boxFolder` the same folder as that box sees it (`~/src/web`),
+    both only with `box_home`, and `boxFolder` not for a journal folder.
   - `model`: within its budget, no control character, not starting `-`, else `bad_request`.
+  - `name`: a label for the new agent. Within its budget, with something visible in it, and with no control,
+    invisible, direction or line-breaking character, else `bad_request`. Zero-width joiners and variation selectors may
+    follow something visible, as emoji and some scripts need them. The app cleans the words it takes from a message.
+    Leave it out for none. It is part of the request: the same key with another name is `rid_conflict`.
   - `mode` or `model`: one the harness doesn't list is `not_supported`. That includes the mode `default`, which Claude
     Code uses for one that asks.
+- **A first message:** `message: {rid, text}`, with `rid` as for `box.send`. The hub saves it in the step that saves
+  the start, as a held message of the new run, so it waits, goes in and has its states as a `box.send` of that `rid`,
+  and a repeat posted as one is the same message. A bad `rid`, or a `text` that is empty, over
+  `welcome.limits.textBytes` or has a control character other than newline and tab, is `bad_request`. A repeat of the
+  `key` gives the same agent only with the same `rid` and `text`: another of either, or a `message` added or left out,
+  is `rid_conflict`, so the app never waits for a `rid` the hub doesn't have. A `rid` the device has used for another
+  message is `rid_conflict` too, and saves nothing. If the start fails, the message is `done`, refused · not_written,
+  saved in the step that records the failure.
 - **agent.resume** never sends a prompt again. After `scan_incomplete`, the user may accept the incomplete scan.
 - **Output that can't be read.** `driver.loss` says so, on an agent whose driver stays `stopping`. Discarding it is after
   the first trial (council session 033), so `agent.discard` is refused `not_supported`. Stopping the box ends the agent
@@ -1210,7 +1238,9 @@ diagnostic, attribution or capability a box supplies routes a request, names a t
 
 | Agent field | Where the hub gets it |
 |---|---|
-| `m`, `term`, `box`, `kind`, `harnessName`, `name` | Its own box record and the harness chosen at `agent.start`. |
+| `m`, `term`, `box`, `kind`, `harnessName` | Its own box record and the harness chosen at `agent.start`. |
+| `name` | The one given at `agent.start`, else empty: the app then shows the folder's last part. Only a label: nothing finds an agent by it. A name the user gives will replace it (no request yet). |
+| `startedBy` | The saved start's starter: the ID of the agent in the same box that started this one. Left out when the user did, as for every agent so far. |
 | `conv.key`, `cwd` | The saved start: the session and folder noclip chose, never the ones the output names. |
 | `turn` | A handle the hub mints from the job and the position where it committed the turn's opening, never the harness's UUID. The Interrupt checks it again after waiting to write. |
 | `status` | The first that holds: `unknown` unless the driver is live and followed (no `driver.reason`), or with `outcome: "unknown"`; `blocked` while it has an open question; `working` while a committed turn is open; else `idle`. A suspended agent keeps its `turn` and questions. |
@@ -1230,14 +1260,38 @@ decision, which is that "the user answers an agent's questions from the agent's 
 `box.send{kind:"ask"}` aimed at the `id`, claimed once per question. Until then the question's card says how to go on:
 interrupt, then write your answer (`answerNote`, council session 033).
 
+**Permission requests** are not passed on yet. The hub refuses each at once, so the turn goes on and nothing waits for
+the user: no question, no `blocked`, no push. The conversation shows the step as failed with the hub's words and Claude
+Code's reason ([adapter](adapter-claude.md), "Refusing").
+
 **Text only, for the first trial** (again the team's proposal; the owner's decision has the user write to the agent,
 "images included"). Images would be `payload.blocks`, ordered text and image parts, refused `not_supported` until then.
 
-**Conversations** (13d). `conv.*` with the box's address serve pages the hub builds:
+**Conversations** (13c). `conv.open`, `conv.before`, `conv.fetch` and `conv.close` with the box's address as `m` serve
+what the hub makes of the agent's live output and its session file. `key` is the agent's own `conv.key`: the hub finds
+the agent in its own list, never by what a box says. `conv.more`, and a `parent`, are `not_supported` for now.
 
-- Event IDs are the hub's own and stable within a `stream.gen`.
-- When rows the harness files replace or reorder items shown live, the hub takes a new `gen` and sends a replacement
-  page. It never appends a changed copy.
+- **One ID from the first letter to the row.** Within a `stream.gen` an event's ID never stands for two things, and the
+  order of the IDs is the order shown. A text that grows is the same event again, longer, and so is the row the harness
+  files for it. So `conv.events` repeats IDs, and the later event replaces the earlier one.
+- **A whole page** is a `conv.page` with `reset`, and replaces what the app has. Every `conv.open` gets one, reason
+  `opened`. Later ones, reason `replaced`, come when something shown is withdrawn or changes places, and when a slow
+  connection has missed messages that the hub no longer holds. The other IDs stay. A `gen` is new when the hub has built
+  the conversation anew: 30 s after the last look at it, after a hub restart, or when the file was cut or replaced.
+- **`uid`** names an event for good, in every `gen`. The app finds the reader's place and the opened groups by it, and
+  never merges by it. It is a hash, and an event without one goes by its ID.
+- **Earlier messages** come by `conv.before`, as far back as the hub holds them, usually the last 1 MiB of the file. With
+  `stops: true` there are earlier ones that it can't show yet.
+- **A cut text** has `more`. While `more.writing` is true the text still grows, and its rest is there once it's finished.
+- **`liveness`** has state `none` while there is nothing yet, and reason `limited` while the agent prints too much to
+  show live: until its turn ends, only what the file has is shown.
+- **Only for the conversation this connection has open:** a `conv.before` or `conv.fetch` for another one, or for a page
+  that was replaced, is `not_found`.
+- **Refusals of `conv.open`:** `not_found`; `queue_full` when eight conversations are being read; `box_unavailable` with
+  the box's status as `detail.reason`; `box_failed` with reason `unread` when the file can't be read. After the last two
+  the conversation stays open, and its page comes, without `re`, as soon as the hub can read it.
+- **No agent messages (`channel`, `peerChat`, `chat.peerRefs`).** The box writes its own transcript, so an ID in it proves
+  nothing.
 - History ends at a refused session move, and a reconnect gets the same end. The hub never sends `conv.moved` on a box's
   word; the move shows as `driver.reason: "session_moved"`.
 
@@ -1249,7 +1303,7 @@ don't fit a box agent, whose real IDs alone come to more; these figures are this
 
 | What | Limit |
 |---|---|
-| `label`, `folder`, `model` | 64, 256, 128 B; no control character (Unicode's Cc); a longer one is refused |
+| `label`, `folder`, `model`, `name` | 64, 256, 128, 64 B; no control character (Unicode's Cc); a longer one is refused |
 | One item of `questions`, its header and options included | 1,024 B; cut to fit, and marked `clipped` |
 | `questions` of one agent | 3,072 B; the rest are only counted in `moreQuestions` |
 | One `box.send.state` | 400 B |
@@ -1262,7 +1316,7 @@ The hub bounds every other string of a record too, so one record never fills a p
 | What | Target |
 |---|---|
 | A box in a snapshot; a delta of one box | ≤ 250 B; ≤ 400 B |
-| A box agent | ≤ 600 B, or ≤ 1,152 B with the longest folder and a loss |
+| A box agent | ≤ 600 B, or ≤ 1,280 B with the longest folder and name, a starter and a loss |
 | A delta of one box agent | ≤ 4.5 KiB with questions |
 | `presence` naming a box agent | ≤ 160 B (two IDs of this length don't fit §2.8's 120 B) |
 
@@ -1276,13 +1330,14 @@ from protocol 3 any snapshot can come in pages, terminal agents and machines inc
   is queued; the deltas after `v` follow. Pages count against the 4 MiB outbound queue (§2.1), so a long list is queued
   as the socket drains.
 - Pages take whole records: machines and boxes first, then agents whose run hasn't ended or whose turn is unknown, then
-  ended ones.
+  ended ones. A record too big for a page is alone on one.
+- Boxes are listed oldest first, by creation time and then ID, so a new one goes last and none moves.
 - The app collects the pages aside, and replaces its lists and saves `(epoch, v)` when the page without `more` arrives. A
   closed socket or a new `agents.snapshot` drops what it collected.
-- A change too big for one delta is sent as several, each with its own `v`. Every change to a listed record is in a
-  delta, and only `remove` takes an agent out, so a client that stays connected holds what a new one gets.
+- A change too big for one delta, or more than 1 MiB of deltas owed, sends the list instead, in pages: a client that
+  stays connected holds what a new one gets.
 
-- **Catching up** sends a snapshot instead of deltas once the deltas owed are bigger.
+- **Catching up** sends a snapshot instead of deltas once the deltas owed are bigger than it, and than 65,536 B.
 - Status and question changes go out at once, as §2.8 has for an Ask; other changes are coalesced to one delta a second
   per agent.
 
@@ -1294,7 +1349,7 @@ from protocol 3 any snapshot can come in pages, terminal agents and machines inc
   `from` to `to` as decimal strings, `to` null when the end is unknown, and whether the stream is damaged. `loss.id` binds
   those exact spans, so a changed span needs a new consent, even for an equal count. A repeat of a recorded discard gets
   `ok`, after a replacement too. It works while the box is recovering.
-- **Older pages:** `conv.before` with the box's address as `m`. Until then the app says where the history stops.
+- **Messages older than the hub holds:** more of `conv.before`. Until then the page has `stops`, and the app says so.
 - **Answering questions and approvals from a box:** `box.send{kind:"ask"}` aimed at the question's `id`; the hub claims it
   once.
 - **Attaching a session started outside noclip:** `agent.start` with `session` and `acceptIncompleteScan`.

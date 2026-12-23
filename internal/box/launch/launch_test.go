@@ -424,6 +424,7 @@ func TestPrepareRefuses(t *testing.T) {
 		{"a protected path in /usr", "would reach protected /usr/lib/noclip-test", func(t *testing.T, c *Config) {
 			c.Protected = append(c.Protected, "/usr/lib/noclip-test")
 		}},
+		{"the host's ID", "is the host's", func(t *testing.T, c *Config) { c.ID = HostID }},
 		{"home in /usr", "overlaps /usr", func(t *testing.T, c *Config) { c.Home = "/usr/home" }},
 		{"home at the root", "overlaps", func(t *testing.T, c *Config) { c.Home = "/" }},
 		{"box home is a link", "not a link", func(t *testing.T, c *Config) {
@@ -1509,5 +1510,18 @@ func TestUnit(t *testing.T) {
 	}
 	if out := verify(strings.Replace(string(unit), "TasksMax=4096", "TasksMax=lots", 1)); !strings.Contains(out, "'lots'") {
 		t.Errorf("systemd-analyze verify missed a bad value: %q", out)
+	}
+}
+
+// Exactly the host's ID names the host's unit. Every other ID, however close,
+// names a box's.
+func TestUnitName(t *testing.T) {
+	if got := UnitName(HostID); got != "noclip-host.service" {
+		t.Errorf("the host's unit is %q", got)
+	}
+	for _, id := range []string{"b-host", "host-1", "hos", "hosts", "Host", "HOST", "host.service", " host", "host ", "b-1", ""} {
+		if got := UnitName(id); got != "noclip-box@"+id+".service" {
+			t.Errorf("UnitName(%q) = %q", id, got)
+		}
 	}
 }

@@ -47,9 +47,10 @@ func userRow(id, extra string, pieces ...piece) string {
 // feed gives a view the frames of one child, and its file.
 type feed struct {
 	*View
-	child any
-	end   int64
-	file  rowFile
+	child    any
+	end      int64
+	file     rowFile
+	*readers // if any, they look after each step
 }
 
 func newFeed() *feed { return &feed{View: NewView(), child: "child"} }
@@ -60,6 +61,9 @@ func (f *feed) send(frames ...string) (added bool) {
 		json.Unmarshal([]byte(s), &typ)
 		f.end += int64(len(s))
 		added = f.Live(f.child, Live{End: f.end, Type: typ.Type, Frame: []byte(s)})
+		if f.readers != nil {
+			f.look("after " + s)
+		}
 	}
 	return added
 }
@@ -70,6 +74,9 @@ func (f *feed) refresh(t *testing.T, data string) (waiting, unfinished bool) {
 	waiting, unfinished, err := f.Refresh(t.Context(), f.file.read)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if f.readers != nil {
+		f.look("after a row")
 	}
 	return waiting, unfinished
 }
@@ -340,6 +347,7 @@ func TestViewRefresh(t *testing.T) {
 	for i := range 50 {
 		f.send(userRow(uuid(i+100), "", piece{text: "more"}))
 		f.Items()
+		f.Since(int64(i))
 		f.Held()
 	}
 	<-done

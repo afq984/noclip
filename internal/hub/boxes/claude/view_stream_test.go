@@ -100,6 +100,7 @@ func TestViewBlocks(t *testing.T) {
 	rnd := rand.New(rand.NewPCG(seed, 9))
 	for range 1500 {
 		f, data, id, n := newFeed(), "", 0, 0
+		f.readers = follow(t, f.View)
 		type block struct{ name, text string }
 		var live, filed []block
 		var rows []string // of messages that have ended, each with the names of its blocks

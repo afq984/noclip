@@ -7,6 +7,8 @@ import type { PeerChat } from "../shared/chat.ts";
 import { PushEntry } from "./push-entry.ts";
 import { ChatModel } from "./chat-model.ts";
 import { BoxAsks } from "./box-asks.ts";
+import { BoxCreate } from "./box-create.ts";
+import type { Creating } from "./box-create.ts";
 import { HubState, type BoxSupport } from "./state.ts";
 import type {
   Agent,
@@ -43,6 +45,15 @@ export const answerKey = (
   dialog: string,
   inputSha = "",
 ) => `ask:${identity(a)}/${dialog}/${inputSha}`;
+/** A box agent nobody named goes by its folder, as a terminal agent does (ux.md). */
+const named = (a: Agent) =>
+  a.name
+    ? a
+    : {
+        ...a,
+        name:
+          a.cwd?.split("/").filter(Boolean).pop() ?? a.harnessName ?? a.kind,
+      };
 export const conversationID = (m: string, key: string) => `${m}/${key}`;
 export function transcriptRange(page: Pick<Page, "start" | "cursor">) {
   const start = Number(page.start.split(":").at(-1));
@@ -200,6 +211,11 @@ export class HubStore extends HubState {
       );
     };
     this.device = device;
+    // The hub keeps a Create's key per device: sent again by a new one, it makes a second box.
+    if (before && before !== device) {
+      this.boxCreate.reset();
+      void this.storage.set("boxCreate", undefined);
+    }
     if (before === device && !this.pending.some(elsewhere)) return;
     this.sendsSince = 0;
     // No answer comes for these any more.
@@ -247,6 +263,22 @@ export class HubStore extends HubState {
       : {}),
   });
   private beforeRequests = new Set<string>();
+  private refused = new Signal.State(0);
+  /** How many earlier pages the hub has refused. */
+  get earlierFailures() {
+    return this.refused.get();
+  }
+  /** Not before the hub has answered this connection's opening of the conversation: until then
+   * the page on screen may be one it no longer knows. Nor while an earlier page is on its way. */
+  get canReadEarlier() {
+    return this.online && !!this.opened?.answered && !this.beforeRequests.size;
+  }
+  /** What the reader has opened, by `uid`, to stay open when a page replaces another. */
+  readonly unfolded = new Set<string>();
+  /** Keeps what was opened or closed. Without a `uid` the page alone remembers it. */
+  unfold(what: "tool" | "details" | "steps", uid?: string, open?: boolean) {
+    if (uid) this.unfolded[open ? "add" : "delete"](`${what}:${uid}`);
+  }
   private peerRefs = new Map<string, string[]>();
   private peerChatRequest: ReturnType<ChatModel["request"]> | undefined;
   private peerChatRetry: ReturnType<typeof setTimeout> | undefined;
@@ -346,7 +378,8 @@ export class HubStore extends HubState {
   private cleanup: (() => void)[] = [];
   /** The conversation asked of the hub. `lost`: ask again when its machine is up. */
   private opened:
-    { m: string; key: string; id: string; lost?: boolean } | undefined;
+    | { m: string; key: string; id: string; lost?: boolean; answered?: true }
+    | undefined;
   private unavailableTranscript = new Signal.State<string | undefined>(
     undefined,
   );
@@ -514,6 +547,7 @@ export class HubStore extends HubState {
   }
   dispose() {
     this.savePages();
+    this.boxCreate.stop();
     this.stopScreen();
     this.stopPeerChat();
     this.chat.disconnect();
@@ -531,22 +565,32 @@ export class HubStore extends HubState {
     this.listen();
     this.transport = transport;
     this.signedIn = {};
-    const [drafts, pending, read, folded, hidden, cached, boxSupport, device] =
-      await Promise.all([
-        this.storage.get<Record<string, string>>("drafts"),
-        this.storage.get<Pending[]>("pending"),
-        this.storage.get<Record<string, number>>("read"),
-        this.storage.get<Record<string, boolean>>("folded"),
-        this.storage.get<boolean>("thinkingHidden"),
-        this.storage.get<{
-          agents: Agent[];
-          machines: Machine[];
-          boxes?: Box[];
-          approvalDefaults?: ApprovalDefault[];
-        }>("agents"),
-        this.storage.get<BoxSupport>("boxSupport"),
-        this.storage.get<string>("device"),
-      ]);
+    const [
+      drafts,
+      pending,
+      read,
+      folded,
+      hidden,
+      cached,
+      boxSupport,
+      device,
+      creating,
+    ] = await Promise.all([
+      this.storage.get<Record<string, string>>("drafts"),
+      this.storage.get<Pending[]>("pending"),
+      this.storage.get<Record<string, number>>("read"),
+      this.storage.get<Record<string, boolean>>("folded"),
+      this.storage.get<boolean>("thinkingHidden"),
+      this.storage.get<{
+        agents: Agent[];
+        machines: Machine[];
+        boxes?: Box[];
+        approvalDefaults?: ApprovalDefault[];
+      }>("agents"),
+      this.storage.get<BoxSupport>("boxSupport"),
+      this.storage.get<string>("device"),
+      this.storage.get<Creating>("boxCreate"),
+    ]);
     this.device = device;
     this.drafts = this.storage.draftJournal() ?? drafts ?? {};
     this.pending = (pending ?? []).filter(
@@ -558,6 +602,7 @@ export class HubStore extends HubState {
     this.thinkingHidden = hidden ?? false;
     await this.chat.restore();
     this.boxSupport = boxSupport;
+    this.boxCreate.restore(creating);
     if (cached) {
       this.agents = cached.agents;
       this.machines = cached.machines;
@@ -588,6 +633,11 @@ export class HubStore extends HubState {
   }
   /** What this app has asked of boxes and not yet seen answered. */
   readonly boxAsks = new BoxAsks();
+  readonly boxCreate = new BoxCreate();
+  private boxesListed() {
+    this.boxAsks.listed(this.boxes);
+    this.boxCreate.listed(this);
+  }
   private askReplies = new Map<string, (m?: HubMessage) => void>();
   askRequest(message: ClientMessage & { id: string }) {
     return new Promise<HubMessage | undefined>((resolve) => {
@@ -595,10 +645,12 @@ export class HubStore extends HubState {
         resolve(undefined);
         return;
       }
+      // The hub answers a box request within 30 s.
+      const wait = message.t.startsWith("box.") ? 35_000 : 10_000;
       const timeout = setTimeout(() => {
         this.askReplies.delete(message.id);
         resolve(undefined);
-      }, 10_000);
+      }, wait);
       this.askReplies.set(message.id, (response) => {
         clearTimeout(timeout);
         resolve(response);
@@ -639,6 +691,7 @@ export class HubStore extends HubState {
         this.now = m.now;
         this.boxSupport = m.boxes;
         void this.storage.set("boxSupport", m.boxes);
+        void this.boxCreate.send(this);
         this.openRoute();
         if (
           this.pending.some(
@@ -660,13 +713,13 @@ export class HubStore extends HubState {
         if (this.ready) void this.flush();
         break;
       case "agents.snapshot":
-        this.agents = m.agents;
+        this.agents = m.agents.map(named);
         this.reconcileInputStatus();
         this.retireAnswered(m.agents);
         this.dropAnswers();
         this.machines = m.machines;
         this.boxes = m.boxes ?? [];
-        this.boxAsks.listed(this.boxes);
+        this.boxesListed();
         this.approvalDefaults = m.approvalDefaults ?? [];
 
         this.push.reconcile(this.agents);
@@ -689,7 +742,7 @@ export class HubStore extends HubState {
         void this.flush();
         break;
       case "agents.delta": {
-        const upsert = m.upsert ?? [],
+        const upsert = (m.upsert ?? []).map(named),
           remove = m.remove ?? [],
           previousKey = this.key,
           previousFilter = this.chat.filter,
@@ -718,7 +771,7 @@ export class HubStore extends HubState {
           const boxes = new Map(this.boxes.map((b) => [b.box, b]));
           for (const box of m.boxUpsert) boxes.set(box.box, box);
           this.boxes = [...boxes.values()];
-          this.boxAsks.listed(this.boxes);
+          this.boxesListed();
         }
         if (m.approvalDefaults) this.approvalDefaults = m.approvalDefaults;
         if (
@@ -759,6 +812,7 @@ export class HubStore extends HubState {
         if (this.unavailableTranscript.get() === id)
           this.unavailableTranscript.set(undefined);
         const earlier = !!m.re && this.beforeRequests.delete(m.re);
+        if (this.opened && this.opened.id === m.re) this.opened.answered = true;
         const generationChanged =
           !!previous?.stream.gen && previous.stream.gen !== m.stream.gen;
         // Another parser version maps the same rows differently (D7).
@@ -926,7 +980,8 @@ export class HubStore extends HubState {
 
       case "err":
         if (m.re) {
-          this.beforeRequests.delete(m.re);
+          if (this.beforeRequests.delete(m.re))
+            this.refused.set(this.refused.get() + 1);
           this.fetching.delete(m.re);
           if (this.opened?.id === m.re) {
             // Not for a machine the list still shows up: that would ask at every update. If
@@ -1354,6 +1409,7 @@ export class HubStore extends HubState {
     this.machines = [];
     this.boxes = [];
     this.boxSupport = undefined;
+    this.boxCreate.reset();
     this.pages = new Map();
     this.frames = new Map();
     this.ready = false;

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/state"
@@ -39,6 +40,12 @@ func (e NotSetUp) Error() string {
 	}
 	return strings.ToValidUTF8(string(e[:512]), "") + "…"
 }
+
+// BoxesOff refuses an agent.start for a box while boxes are off and the app
+// hasn't been told, because the host is on. It says why they are.
+type BoxesOff string
+
+func (e BoxesOff) Error() string { return NotSetUp(e).Error() }
 
 // boxRequest answers a box request, refusing in the mock's order.
 func (x *connection) boxRequest(id, t string, req map[string]json.RawMessage) {
@@ -100,13 +107,18 @@ func (x *connection) powerBox(id, box string, on bool) {
 // startAgent answers agent.start, refusing in the mock's order.
 func (x *connection) startAgent(id string, req map[string]json.RawMessage) {
 	q := boxes.AgentStart{Device: x.device, Key: get[string](req, "key"), Box: get[string](req, "box"), Harness: get[string](req, "harness"),
-		Folder: get[string](req, "folder"), Mode: get[string](req, "mode"), Model: get[string](req, "model")}
+		Folder: get[string](req, "folder"), Mode: get[string](req, "mode"), Model: get[string](req, "model"),
+		Name: get[string](req, "name")}
+	if m := get[struct{ RID, Text string }](req, "message"); m.RID != "" || m.Text != "" {
+		q.Message = boxes.StartMessage{RID: m.RID, Text: m.Text}
+	}
 	given := func(name string) bool { _, ok := req[name]; return ok }
 	_, listed := x.s.State.ListedBox(q.Box)
 	switch {
 	case !listed:
 		x.reply(id, boxError("not_found", "not_found", nil), 0)
-	case !boxKey.MatchString(q.Key) || q.Harness == "" || given("folder") && badFolder(q.Folder) || given("model") && badModel(q.Model):
+	case !boxKey.MatchString(q.Key) || q.Harness == "" || given("folder") && badFolder(q.Folder) || given("model") && badModel(q.Model) ||
+		given("name") && !agentwire.ValidName(q.Name) || given("message") && !q.Message.Valid(x.s.Queue.Limits.TextBytes):
 		x.err(id, "bad_request")
 	case given("mode") && q.Mode == "": // an empty one here would mean the default
 		x.err(id, "not_supported")
@@ -118,7 +130,7 @@ func (x *connection) startAgent(id string, req map[string]json.RawMessage) {
 	}
 }
 
-// badFolder and badModel are the forms refused whatever the box's state (api.md §2.9).
+// badFolder, badModel and agentwire.ValidName are the forms refused whatever the box's state (api.md §2.9).
 func badFolder(folder string) bool {
 	odd := func(part string) bool { return part == "" || part == "." || part == ".." }
 	return folder != "/" && (wireSize(folder) > 256 || strings.ContainsFunc(folder, unicode.IsControl) ||
@@ -137,13 +149,24 @@ func wireSize(s string) int {
 
 // started is the reply to agent.start. Errors are logged, not sent.
 func (s *Server) started(box string, made boxes.StartedAgent, err error) map[string]any {
+	if why, ok := errors.AsType[BoxesOff](err); ok {
+		return boxError("box_unavailable", why.Error(), map[string]string{"reason": "failed"})
+	}
 	switch {
 	case err == nil:
 		return map[string]any{"t": "ok", "box": box, "agent": made.Agent, "run": made.Run}
 	case errors.Is(err, boxes.ErrKeyReused):
 		return boxError("rid_conflict", "rid_conflict", nil)
 	case errors.Is(err, boxes.ErrFolder):
-		return boxError("bad_request", "bad_request", map[string]string{"reason": "folder"})
+		detail := map[string]string{"reason": "folder"}
+		if f, ok := errors.AsType[*boxes.FolderError](err); ok {
+			for name, v := range map[string]string{"why": f.Why, "folder": f.Folder, "from": f.From, "box": f.Box, "boxFolder": f.BoxFolder} {
+				if v != "" {
+					detail[name] = v
+				}
+			}
+		}
+		return boxError("bad_request", "bad_request", detail)
 	case errors.Is(err, boxes.ErrNotOffered):
 		return boxError("not_supported", "not_supported", nil)
 	case errors.Is(err, boxes.ErrUnknown):
@@ -306,6 +329,7 @@ func (x *connection) pushState(v any) {
 		x.out.push(d, 1)
 	case state.Snapshot:
 		x.epoch, x.av = d.Epoch, d.V
-		x.out.push(d, 1)
+		x.unsent = pages(d)
+		x.sendPages()
 	}
 }

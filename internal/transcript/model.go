@@ -14,7 +14,10 @@ type EventID struct {
 	N   int
 }
 type Event struct {
-	ID       EventID
+	ID EventID
+	// UID is the same for this event in every ID space, or empty. It only finds
+	// it again on the screen, and boxes alone have it.
+	UID      string
 	TS       time.Time
 	Kind     Kind
 	User     *UserMsg
@@ -36,6 +39,8 @@ type More struct {
 	Lines  int    `json:"lines"`
 	Tail   string `json:"tail,omitempty"`
 	Handle string `json:"h"`
+	// Writing says that the text still grows, so the rest can't be fetched yet.
+	Writing bool `json:"writing,omitempty"`
 }
 type Image struct {
 	Media string `json:"media"`
@@ -184,6 +189,9 @@ func (e Event) MarshalJSON() ([]byte, error) {
 		return nil, err
 	}
 	m["kind"], _ = json.Marshal(e.Kind)
+	if e.UID != "" {
+		m["uid"], _ = json.Marshal(e.UID)
+	}
 	if !e.TS.IsZero() {
 		m["ts"], _ = json.Marshal(e.TS)
 	}
@@ -192,13 +200,14 @@ func (e Event) MarshalJSON() ([]byte, error) {
 func (e *Event) UnmarshalJSON(b []byte) error {
 	var env struct {
 		ID   EventID   `json:"id"`
+		UID  string    `json:"uid"`
 		TS   time.Time `json:"ts"`
 		Kind Kind      `json:"kind"`
 	}
 	if err := json.Unmarshal(b, &env); err != nil {
 		return err
 	}
-	*e = Event{ID: env.ID, TS: env.TS, Kind: env.Kind}
+	*e = Event{ID: env.ID, UID: env.UID, TS: env.TS, Kind: env.Kind}
 	var v any
 	switch e.Kind {
 	case "user":

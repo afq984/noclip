@@ -112,7 +112,7 @@ func (r records) create(ctx context.Context, q CreateRequest, paths roots) (box,
 }
 
 func (r records) reserveBox(ctx context.Context, q CreateRequest, paths roots, newID func() string) (box, bool, error) {
-	if q.Device == "" || len(q.Key) > 64 || !localName.MatchString(q.Key) ||
+	if q.Device == "" || q.Device == hostDevice || len(q.Key) > 64 || !localName.MatchString(q.Key) ||
 		!utf8.ValidString(q.Label) || slices.ContainsFunc(q.Harnesses, unknownHarness) {
 		return box{}, false, errors.New("invalid box creation request")
 	}
@@ -135,7 +135,7 @@ next:
 			initialLabel: q.Label, initialHarnesses: string(data)}
 		socket := launch.SocketPath(b.RuntimeDir, b.ID)
 		if !validPath(b.Home) || !validPath(b.ConfigHome) || !validPath(b.DataHome) || !validPath(b.StateDir) ||
-			!validPath(b.RuntimeDir) || !launch.ValidID(b.ID) || len(socket) >= len(unix.RawSockaddrUnix{}.Path) {
+			!validPath(b.RuntimeDir) || !launch.ValidID(b.ID) || b.ID == launch.HostID || len(socket) >= len(unix.RawSockaddrUnix{}.Path) {
 			return box{}, false, errors.New("invalid box root, ID or socket path")
 		}
 		// Probe outside the write transaction. The installer must still

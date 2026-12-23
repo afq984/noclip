@@ -433,8 +433,8 @@ func TestQuestionNeedsUser(t *testing.T) {
 	a := LineID("q", "q", "a")
 	for needs, want := range map[string]string{
 		`,"requires_user_interaction":true`:   `question {"input":{},"needsUser":true,"tool_name":"T"}`,
-		`,"requires_user_interaction":false`:  `question {"input":{},"needsUser":false,"tool_name":"T"}`,
-		``:                                    `question {"input":{},"tool_name":"T"}`,
+		`,"requires_user_interaction":false`:  `permission {"tool_name":"T"}`,
+		``:                                    `permission {"tool_name":"T"}`,
 		`,"requires_user_interaction":null`:   `request {"subtype":"can_use_tool"}`,
 		`,"requires_user_interaction":"true"`: `request {"subtype":"can_use_tool"}`,
 		`,"requires_user_interaction":{}`:     `request {"subtype":"can_use_tool"}`,
@@ -453,7 +453,7 @@ func TestRepeatedRequest(t *testing.T) {
 	started := `{"type":"command_lifecycle","command_uuid":"` + session + `","state":"started"}`
 	a := LineID("q", "q", "a")
 	ask := func(toolUse string) string {
-		return `{"type":"control_request","request_id":"` + a + `","request":{"subtype":"can_use_tool","tool_name":"T","tool_use_id":"` + toolUse + `","input":{}}}`
+		return `{"type":"control_request","request_id":"` + a + `","request":{"subtype":"can_use_tool","tool_name":"T","tool_use_id":"` + toolUse + `","input":{},"requires_user_interaction":true}}`
 	}
 	cancel := `{"type":"control_cancel_request","request_id":"` + a + `"}`
 	for _, second := range []string{"toolu_1", "toolu_2"} { // the same, and conflicting
@@ -465,7 +465,7 @@ func TestRepeatedRequest(t *testing.T) {
 		for _, x := range append(first.Observations, rest.Observations...)[2:] {
 			got = append(got, fmt.Sprintf("%s %t %s %s", x.Kind, x.Turn != "", x.Correlation, x.Payload))
 		}
-		want := []string{`question true toolu_1 {"input":{},"tool_name":"T"}`, `request true ` + a + ` {"repeat":true,"subtype":"can_use_tool"}`,
+		want := []string{`question true toolu_1 {"input":{},"needsUser":true,"tool_name":"T"}`, `request true ` + a + ` {"repeat":true,"subtype":"can_use_tool"}`,
 			`withdrawn true toolu_1 {}`, `withdrawn false  {}`}
 		if !slices.Equal(got, want) {
 			t.Errorf("repeated with %s:\n got %q\nwant %q", second, got, want)
@@ -507,7 +507,7 @@ func TestStateRoom(t *testing.T) {
 		`","claude_code_version":"2.1.332","capabilities":["` + FlagLifecycle + `","` + FlagCancelQueued + `"],"user_message_uuids":["` + session + `"]}`}
 	for i := range maxOpenQuestions {
 		lines = append(lines, `{"type":"control_request","request_id":"`+LineID("q", "q", fmt.Sprint(i))+`","request":{"subtype":"can_use_tool","tool_name":"T","tool_use_id":"`+
-			fmt.Sprintf("%s%02d", strings.Repeat("&", maxToolUse-2), i)+`","input":{}}}`)
+			fmt.Sprintf("%s%02d", strings.Repeat("&", maxToolUse-2), i)+`","input":{},"requires_user_interaction":true}}`)
 	}
 	lines = append(lines, `{"type":"result","subtype":"success","is_error":false}`)
 	out, stderr := frames(lines...), bytes.Repeat([]byte{0xff}, stderrTail)
@@ -534,7 +534,7 @@ func TestQuestionBound(t *testing.T) {
 	started := `{"type":"command_lifecycle","command_uuid":"` + session + `","state":"started"}`
 	decode := func(pad int) Observation {
 		ask := `{"type":"control_request","request_id":"` + LineID("q", "q", "a") + `","request":{"subtype":"can_use_tool","tool_name":"T","tool_use_id":"toolu_1","input":{"x":"` +
-			strings.Repeat("x", pad) + `"}}}`
+			strings.Repeat("x", pad) + `"},"requires_user_interaction":true}}`
 		o, _ := Decode(Input{Session: session, Stdout: frames(started, ask)})
 		return o.Observations[len(o.Observations)-1]
 	}
@@ -582,7 +582,7 @@ func TestTwoQuestions(t *testing.T) {
 	started := `{"type":"command_lifecycle","command_uuid":"` + session + `","state":"started"}`
 	a, b := LineID("q", "q", "a"), LineID("q", "q", "b")
 	ask := func(id, toolUse string) string {
-		return `{"type":"control_request","request_id":"` + id + `","request":{"subtype":"can_use_tool","tool_name":"T","tool_use_id":"` + toolUse + `","input":{}}}`
+		return `{"type":"control_request","request_id":"` + id + `","request":{"subtype":"can_use_tool","tool_name":"T","tool_use_id":"` + toolUse + `","input":{},"requires_user_interaction":true}}`
 	}
 	cancel := func(id string) string { return `{"type":"control_cancel_request","request_id":"` + id + `"}` }
 	first, _ := Decode(Input{Session: session, Stdout: frames(started, ask(a, "toolu_a"), ask(b, "toolu_b"))})
@@ -614,6 +614,47 @@ func TestQuestionInput(t *testing.T) {
 		o, _ := Decode(Input{Session: session, Stdout: frames(started, ask)})
 		if x := o.Observations[len(o.Observations)-1]; x.Kind != "question" || string(x.Payload) != want {
 			t.Errorf("%q: %s %s, want %s", input, x.Kind, x.Payload, want)
+		}
+	}
+}
+
+// A request for permission is told apart from the agent's own questions, in a
+// turn and between turns, and is never an open question. Anything else keeps
+// the kind it had.
+func TestPermissionRequest(t *testing.T) {
+	started := `{"type":"command_lifecycle","command_uuid":"` + session + `","state":"started"}`
+	a := LineID("q", "q", "a")
+	for _, c := range []struct {
+		turn                 bool
+		subtype, tool, needs string
+		kind                 string
+	}{
+		{true, "can_use_tool", "Bash", "", "permission"},
+		{false, "can_use_tool", "Bash", "", "permission"},
+		{false, "can_use_tool", "mcp__x__y", `,"requires_user_interaction":false`, "permission"},
+		{true, "can_use_tool", "AskUserQuestion", "", "question"},
+		{true, "can_use_tool", "ExitPlanMode", "", "question"},
+		{true, "can_use_tool", "Bash", `,"requires_user_interaction":true`, "question"},
+		{true, "can_use_tool", "Bash", `,"requires_user_interaction":0`, "request"},
+		{false, "can_use_tool", "AskUserQuestion", "", "request"},
+		{true, "can_use_tool", "", "", "question"},
+		{false, "elicitation", "Bash", "", "request"},
+	} {
+		in := []string{`{"type":"control_request","request_id":"` + a + `","request":{"subtype":"` + c.subtype + `","tool_name":"` + c.tool +
+			`","tool_use_id":"toolu_1","input":{},"decision_reason":"why"` + c.needs + `}}`}
+		if c.turn {
+			in = append([]string{started}, in...)
+		}
+		o, _ := Decode(Input{Session: session, Stdout: frames(in...)})
+		x := o.Observations[len(o.Observations)-1]
+		var st state
+		json.Unmarshal(o.State, &st)
+		if x.Kind != c.kind || (len(st.Questions) == 1) != (c.kind == "question") {
+			t.Errorf("%+v: %s, %d open", c, x.Kind, len(st.Questions))
+		}
+		if want := `{"decision_reason":"why","tool_name":"` + c.tool + `"}`; c.kind == "permission" &&
+			(x.Question != a || (x.Turn != "") != c.turn || string(x.Payload) != want) {
+			t.Errorf("%+v: %+v %s", c, x, x.Payload)
 		}
 	}
 }

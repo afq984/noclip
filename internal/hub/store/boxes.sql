@@ -21,6 +21,9 @@ CREATE TABLE boxes (
   UNIQUE (create_device, create_key),
   CHECK (desired_revision IS NOT NULL OR phase IN ('creating','deleting')),
   CHECK (launch_revision IS NOT NULL OR phase NOT IN ('starting','running','stopping')),
+  -- The box host is the user's own account: its home is their real home, which
+  -- noclip never deletes, records as a folder it made, or copies a login into.
+  CHECK (id <> 'host' OR phase <> 'deleting'),
   FOREIGN KEY (id, desired_revision) REFERENCES box_settings(box, revision),
   FOREIGN KEY (id, launch_revision) REFERENCES box_settings(box, revision)
 ) STRICT, WITHOUT ROWID;
@@ -31,7 +34,8 @@ CREATE TABLE box_folders (
   inode INTEGER NOT NULL CHECK (inode <> 0),
   birth_sec INTEGER NOT NULL,
   birth_nsec INTEGER NOT NULL CHECK (birth_nsec BETWEEN 0 AND 999999999),
-  PRIMARY KEY (box, role)
+  PRIMARY KEY (box, role),
+  CHECK (box <> 'host' OR role <> 'home')
 ) STRICT, WITHOUT ROWID;
 
 -- Keep the published choices even when a later revision is waiting for launch.
@@ -82,18 +86,22 @@ CREATE TABLE box_starts (
   mode TEXT,
   model TEXT,
   starter TEXT,
+  requested_name TEXT CHECK (requested_name <> ''),
   stock_version INTEGER,
   snapshot_policy TEXT,
   accept_incomplete_scan INTEGER,
   expected_job TEXT,
   origin_job TEXT,
   origin_turn TEXT CHECK (origin_turn <> ''),
+  message TEXT CHECK (message <> ''),  -- a digest of the first message
   outcome TEXT NOT NULL DEFAULT 'pending' CHECK (outcome IN ('pending','started','notStarted','unknown')),
   process INTEGER CHECK (process > 0),
   PRIMARY KEY (box, instance, start_id),
   UNIQUE (box, job),
   UNIQUE (box, source, request_key),
   UNIQUE (box, instance, process),
+  CHECK (box <> 'host' OR kind <> 'login'),
+  CHECK (requested_name IS NULL OR (kind = 'agent' AND operation IS NOT 'resume')),
   CHECK ((outcome = 'started') = (process IS NOT NULL)),
   -- IS TRUE rejects a missing required choice even when the expression is NULL.
   CHECK (CASE WHEN kind='agent' AND harness='claude' THEN
@@ -177,6 +185,7 @@ CREATE TABLE box_requests (
   cancel_queued INTEGER,
   PRIMARY KEY (box, source, request_key),
   UNIQUE (box, hub_id),
+  CHECK (box <> 'host' OR kind <> 'login'),
   CHECK (kind <> 'login' OR (body IS NULL AND body_sha IS NULL AND line_id IS NULL)),
   CHECK (kind <> 'message' OR (body_sha IS NOT NULL AND length(body_sha)=32)),
   -- Keep one canonical spelling per UUID so the index catches all collisions.
@@ -287,6 +296,7 @@ CREATE TABLE box_drivers (
   agent TEXT NOT NULL,
   job TEXT NOT NULL,
   harness TEXT NOT NULL,
+  name TEXT NOT NULL DEFAULT '', -- the starter's, later the user's; empty without one
   session TEXT,
   turn TEXT,
   resume_job TEXT,

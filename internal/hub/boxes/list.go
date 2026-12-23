@@ -48,7 +48,7 @@ func Listed(ctx context.Context, db *store.Store) ([]hub.Box, error) {
 // record can't be read is closed, and the log says why.
 func (r records) view(ctx context.Context, id string, last *found) (hub.Box, error) {
 	b, err := r.load(ctx, id)
-	v := hub.Box{Box: b.ID, Label: b.Label, Phase: b.Phase}
+	v := hub.Box{Box: b.ID, Label: b.Label, Phase: b.Phase, Kind: kind(id), Created: b.CreatedAt}
 	if err == nil && (b.Desired == 0 || b.Phase == "deleting") {
 		err = json.Unmarshal([]byte(b.initialHarnesses), &v.Harnesses)
 	} else if err == nil {
@@ -61,10 +61,12 @@ func (r records) view(ctx context.Context, id string, last *found) (hub.Box, err
 			return r.view(ctx, id, last) // it changed between the two reads
 		}
 		closed := hub.Box{Box: id, Harnesses: []string{}, Reason: "closed"}
-		if err := r.db.DB.QueryRowContext(ctx, "SELECT label,phase FROM boxes WHERE id=?", id).Scan(&closed.Label, &closed.Phase); err != nil {
+		if err := r.db.DB.QueryRowContext(ctx, "SELECT label,phase,created_at FROM boxes WHERE id=?", id).
+			Scan(&closed.Label, &closed.Phase, &closed.Created); err != nil {
 			return closed, err
 		}
-		log.Printf("box %s is closed, its record can't be read: %v (to stop it: systemctl --user stop noclip-box@%[1]s.service)", id, err)
+		log.Printf("box %s is closed, its record can't be read: %v (to stop it: systemctl --user stop %s)", id, err, launch.UnitName(id))
+		closed.Kind = kind(id)
 		return closed, nil
 	}
 	if b.Phase == "running" {
@@ -84,13 +86,21 @@ func (r records) view(ctx context.Context, id string, last *found) (hub.Box, err
 	case "stopped":
 		// Never launched, and its settings aren't readable where the unit looks.
 		if b.Desired == 1 && b.retired == 0 {
-			if _, err := launch.ReadSettings(b.ConfigHome, b.ID); err != nil {
+			if _, err := published(b.ConfigHome, b.ID, launch.Settings{}); err != nil {
 				log.Printf("box %s is not installed: %v", b.ID, err)
 				v.Reason = "pending_install"
 			}
 		}
 	}
 	return r.withExit(ctx, b, v)
+}
+
+// kind marks the host in the app's list. A box has none.
+func kind(id string) string {
+	if id == launch.HostID {
+		return "host"
+	}
+	return ""
 }
 
 // withExit says "exited" of a stopped box that nothing else is said of, if its

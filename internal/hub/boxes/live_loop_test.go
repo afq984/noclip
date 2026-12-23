@@ -147,12 +147,16 @@ func TestLiveEnds(t *testing.T) {
 	ch := attempt(func() error { return p.m.live(p.r, prev, nil) })
 	listed(t, startPeer(t, p.l, p.b.Instance), proc)
 	_, line := initBytes(t, p.k)
+	// The write, which gets no answer. The loop's watch is a list on a connection
+	// of its own, and dials first where saving the Initialize takes longer than
+	// the loop rests.
 	var q wire.Request
-	for q.Op != "write" { // the wait for news can come first
-		check(t, wire.Read(startPeer(t, p.l, p.b.Instance), &q)) // it gets no answer
+	check(t, wire.Read(startPeer(t, p.l, p.b.Instance), &q))
+	if q.Op == "list" {
+		check(t, wire.Read(startPeer(t, p.l, p.b.Instance), &q))
 	}
-	if q.Process != p.k.Process || q.ID != 1 || !bytes.Equal(q.Data, line) {
-		t.Fatalf("wrote %+v", q)
+	if q.Op != "write" || q.Process != p.k.Process || q.ID != 1 || !bytes.Equal(q.Data, line) {
+		t.Fatalf("got %s %d/%d (%d bytes), want the Initialize", q.Op, q.Process, q.ID, len(q.Data))
 	}
 	p.r.pause()
 	refused(t, "the loop of a closed box", receive(t, ch))

@@ -765,9 +765,9 @@ test("Unpair in a page that missed the end leaves the newer pairing alone", asyn
   );
   const first = fakeHub(),
     second = fakeHub();
-  const revoked: string[] = [];
+  const told: string[] = [];
   first.answer = (m) => {
-    if (m.t === "devices.revoke") revoked.push(m.device!);
+    if (m.t === "devices.revoke" || m.t === "push.unsubscribe") told.push(m.t);
     return undefined;
   };
   await first.serve(page);
@@ -786,11 +786,28 @@ test("Unpair in a page that missed the end leaves the newer pairing alone", asyn
   await unsent(other, second);
   await expect.poll(() => kept(other)).toContain("held");
   first.id = "hub-b";
-  await page.evaluate(() => Object.assign(window, { before: true }));
+  // All pages share one push subscription, which is now the newer pairing's.
+  await page.evaluate(() => {
+    Object.assign(window, { before: true });
+    const subscription = {
+      endpoint: "https://push.invalid/newer",
+      unsubscribe: async () => {
+        sessionStorage.setItem("unsubscribed", "yes");
+        return true;
+      },
+    };
+    ServiceWorkerContainer.prototype.getRegistration = async () =>
+      ({
+        pushManager: { getSubscription: async () => subscription },
+      }) as unknown as ServiceWorkerRegistration;
+  });
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Unpair this device" }).click();
   await page.waitForFunction(() => !("before" in window));
   expect(await kept(other)).toContain("held");
   expect(await kept(other)).toContain("draft");
-  expect(revoked).toEqual([]);
+  expect(told).toEqual([]);
+  expect(
+    await page.evaluate(() => sessionStorage.getItem("unsubscribed")),
+  ).toBeNull();
 });

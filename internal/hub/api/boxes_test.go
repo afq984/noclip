@@ -87,15 +87,27 @@ func TestAgentStart(t *testing.T) {
 		}
 		return string(raw(r))
 	}
-	if got := ask(map[string]any{"folder": "/", "mode": "bypassPermissions", "model": "default"}); got != `{"agent":"a-1","box":"b-1","run":"j-1","t":"ok"}` {
+	if got := ask(map[string]any{"folder": "/", "mode": "bypassPermissions", "model": "default", "name": "Fix the build"}); got != `{"agent":"a-1","box":"b-1","run":"j-1","t":"ok"}` {
 		t.Fatal(got)
 	}
-	if q := asked[0]; q.Key != "k" || q.Box != "b-1" || q.Harness != "claude" || q.Folder != "/" || q.Mode != "bypassPermissions" || q.Model != "default" || q.Device == "" {
+	if q := asked[0]; q.Key != "k" || q.Box != "b-1" || q.Harness != "claude" || q.Folder != "/" || q.Mode != "bypassPermissions" || q.Model != "default" || q.Name != "Fix the build" || q.Device == "" {
 		t.Fatal(q)
 	}
+	rid := "b" + strings.Repeat("0", 64)
+	message := func(rid, text any) map[string]any {
+		return map[string]any{"message": map[string]any{"rid": rid, "text": text}}
+	}
+	if got := ask(message(rid, "fix\n\tit")); got != `{"agent":"a-1","box":"b-1","run":"j-1","t":"ok"}` {
+		t.Fatal(got)
+	}
+	if got := asked[1].Message; got != (boxes.StartMessage{RID: rid, Text: "fix\n\tit"}) {
+		t.Fatal(got)
+	}
 	for want, forms := range map[string][]map[string]any{
-		"bad_request": {{"key": ""}, {"key": "a b"}, {"harness": ""}, {"folder": ""}, {"folder": "a/"}, {"folder": "a/../b"}, {"folder": "./a"},
-			{"folder": "a\nb"}, {"folder": strings.Repeat("<", 43)}, {"folder": 5}, {"model": ""}, {"model": "-x"}, {"model": strings.Repeat("m", 129)}},
+		"bad_request": {message("b1", "a"), message(rid, ""), message(rid, "a\x1b"), message(rid, 5), message(rid, strings.Repeat("a", 16<<10+1)),
+			{"message": "a"}, {"message": nil}, {"message": map[string]any{}}, {"key": ""}, {"key": "a b"}, {"harness": ""}, {"folder": ""}, {"folder": "a/"}, {"folder": "a/../b"}, {"folder": "./a"},
+			{"folder": "a\nb"}, {"folder": strings.Repeat("<", 43)}, {"folder": 5}, {"model": ""}, {"model": "-x"}, {"model": strings.Repeat("m", 129)},
+			{"name": ""}, {"name": "a\nb"}, {"name": strings.Repeat("n", 65)}, {"name": 5}},
 		"not_supported": {{"mode": ""}},
 	} {
 		for _, form := range forms {
@@ -104,7 +116,7 @@ func TestAgentStart(t *testing.T) {
 			}
 		}
 	}
-	if len(asked) != 1 {
+	if len(asked) != 2 {
 		t.Fatal("a refused form reached the manager", asked)
 	}
 	for _, c := range []struct {
@@ -113,7 +125,11 @@ func TestAgentStart(t *testing.T) {
 	}{
 		{boxes.ErrKeyReused, `{"code":"rid_conflict","t":"err"}`},
 		{boxes.ErrFolder, `{"code":"bad_request","detail":{"reason":"folder"},"t":"err"}`},
+		{&boxes.FolderError{Why: "box_home", Folder: "~/s/web", From: "~/web", Box: "b-1", BoxFolder: "~/src/web"},
+			`{"code":"bad_request","detail":{"box":"b-1","boxFolder":"~/src/web","folder":"~/s/web","from":"~/web","reason":"folder","why":"box_home"},"t":"err"}`},
+		{&boxes.FolderError{Why: "missing", Folder: "~/gone"}, `{"code":"bad_request","detail":{"folder":"~/gone","reason":"folder","why":"missing"},"t":"err"}`},
 		{boxes.ErrNotOffered, `{"code":"not_supported","t":"err"}`},
+		{BoxesOff("the hub listens on TCP"), `{"code":"box_unavailable","detail":{"reason":"failed"},"t":"err"}`},
 		{fmt.Errorf("%w: cut", boxes.ErrUnknown), `{"code":"outcome_unknown","t":"err"}`},
 		{fmt.Errorf("%w: cut", boxes.ErrNotOpen), `{"code":"box_unavailable","detail":{"reason":"recovering"},"t":"err"}`},
 	} {

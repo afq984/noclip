@@ -25,6 +25,7 @@ type View struct {
 	ends    map[any]int64             // each child's last item
 	writing map[any]writing           // by child
 	dirty   bool                      // rows may hold live messages that still show
+	numbering
 }
 
 // sameID is how many live messages one ID finds. Claude Code prints a prompt
@@ -41,11 +42,13 @@ type liveMessage struct {
 	Row
 	gone  bool  // a row holds it, or its child gave it up
 	place int64 // the offset of a row that names it, even above the window, or math.MaxInt64
+	heir  int64 // the offset of the row that holds this very message, or -1
 	size  int   // about how many bytes it takes, without text
 
 	frame *transcript.Value // while it's an unfinished block, as it began
 	text  []byte            // what that has grown to
 	grew  bool              // since it was last parsed
+	grown bool              // since the readers were last told
 }
 
 func NewView() *View {
@@ -62,6 +65,8 @@ func (v *View) Live(child any, l Live) bool {
 		return false
 	}
 	v.ends[child] = l.End
+	parsing.Lock()
+	defer parsing.Unlock()
 	if values(l.Frame) > valueBound {
 		return (l.Type == "user" || l.Type == "assistant") && v.add(notice(v.next(), "row-too-large"), nil)
 	}
@@ -79,7 +84,7 @@ func (v *View) Live(child any, l Live) bool {
 	case l.Type == "assistant":
 		if m := w.open[len(w.open)-1]; m.frame != nil { // This is all of it.
 			v.writing[child] = writing{w.message, w.open[:len(w.open)-1]}
-			m.frame, m.text, m.id, m.size = nil, nil, r.id, size(l.Frame)
+			m.frame, m.text, m.grown, m.id, m.size = nil, nil, true, r.id, size(l.Frame)
 			m.Events = rows.Parse(f, transcript.Context{Off: m.Off})
 			v.index(m, m.id)
 			return false
@@ -119,10 +124,11 @@ func (v *View) stream(child any, f *transcript.Value, frame []byte) (added bool)
 		v.live[len(v.live)-1].frame = m
 	}
 	if m := w.open[len(w.open)-1]; m.frame != nil && m.block == block {
+		had := len(m.text)
 		for _, x := range []*transcript.Value{event.Get("content_block"), event.Get("delta")} {
 			m.text = append(append(m.text, x.Get("text").String()...), x.Get("thinking").String()...)
 		}
-		m.grew = true
+		m.grew = m.grew || len(m.text) > had || typ == "content_block_start"
 	}
 	v.writing[child] = w
 	return added
@@ -148,7 +154,7 @@ func (v *View) giveUp(child any) {
 func (v *View) next() int64 { return -1 - int64(len(v.live)) }
 
 func (v *View) add(r Row, frame []byte) bool {
-	m := &liveMessage{Row: r, place: math.MaxInt64, size: size(frame)}
+	m := &liveMessage{Row: r, place: math.MaxInt64, heir: -1, size: size(frame)}
 	v.live = append(v.live, m)
 	v.index(m, m.id)
 	v.index(m, m.block)
@@ -203,7 +209,12 @@ func (v *View) settle() {
 		message := r.block[:strings.LastIndexByte(r.block, '/')+1]
 		for _, m := range slices.Concat(v.known[r.id], v.known[r.block], v.known[message]) {
 			m.place = r.Off
-			m.gone = m.gone || len(m.blocks) == 0 || slices.Equal(m.blocks, r.blocks) || slices.Equal(m.blocks, left)
+			if m.gone || len(m.blocks) > 0 && !slices.Equal(m.blocks, r.blocks) && !slices.Equal(m.blocks, left) {
+				continue
+			}
+			if m.gone = true; message == "" || m.block != message { // not a notice
+				m.heir = r.Off
+			}
 		}
 	}
 	for _, m := range v.live {
@@ -240,9 +251,13 @@ func (v *View) take(blocks []digest, ids []string, steps *int) (took []bool, lef
 // after it. It isn't the whole conversation: rows leave at the top as the file
 // grows. The View keeps the events, so change only copies of them. A negative
 // Off means nothing to another View, or in the file.
-func (v *View) Items() (out []Row) {
+func (v *View) Items() []Row {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	return v.items()
+}
+
+func (v *View) items() (out []Row) {
 	v.settle()
 	before, next := make([]int64, len(v.live)), int64(math.MaxInt64)
 	for i, m := range slices.Backward(v.live) {
@@ -258,7 +273,9 @@ func (v *View) Items() (out []Row) {
 				if s := b.Get(b.Get("type").String()); s != nil { // the "text" of a text, or the "thinking" of a thinking
 					s.Scalar = string(m.text)
 				}
-				m.Events, m.grew = rows.Parse(m.frame, transcript.Context{Off: m.Off}), false
+				parsing.Lock()
+				m.Events, m.grew, m.grown = rows.Parse(m.frame, transcript.Context{Off: m.Off}), false, true
+				parsing.Unlock()
 			}
 			if len(m.Events) > 0 {
 				out = append(out, m.Row)
