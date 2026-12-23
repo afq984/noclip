@@ -132,7 +132,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
   private held: [string, number][] = [];
   /** What the rows were last drawn from. They are held only when it's another: never on the
    * user's own tap that opens or folds a part of the list. */
-  private drawn: [Agent[], string] = [[], ""];
+  private drawn: [Agent[], Box[], string] = [[], [], ""];
   /** The open agent, and the one still to be brought into view. */
   private opened = "";
   private toShow = "";
@@ -151,11 +151,12 @@ export class HubAgents extends SignalWatcher(LitElement) {
     }
   }
   protected updated() {
-    const drawn: [Agent[], string] = [
+    const drawn: [Agent[], Box[], string] = [
       this.model.agents,
+      this.model.boxes,
       this.displayedNeeds.map(agentKey).join(),
     ];
-    if (drawn[0] !== this.drawn[0] || drawn[1] !== this.drawn[1]) this.hold();
+    if (drawn.some((part, i) => part !== this.drawn[i])) this.hold();
     this.drawn = drawn;
     this.show();
   }
