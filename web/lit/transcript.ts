@@ -710,6 +710,15 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     el.scrollTop = el.scrollHeight;
     this.endTop = el.scrollTop;
   }
+  /** What's above has moved the transcript on the screen: `top` is where it scrolls to, for the
+   * text to stay where it was. */
+  scrollAt(top: number) {
+    const log = this.log;
+    if (!log) return;
+    log.scrollTop = top;
+    // Or the rows would be put back where they were in the transcript, as after a resize.
+    this.rememberAnchor();
+  }
   latest() {
     this.following = true;
     this.anchor = undefined;

@@ -472,6 +472,12 @@ export class HubApp extends SignalWatcher(LitElement) {
   private entryVersion = -1;
   private stopHadFocus = false;
   protected willUpdate() {
+    const log = this.querySelector<HTMLElement>("[data-testid=transcript]"),
+      strip = !!this.querySelector("[data-testid=connection-state]");
+    this.beforeStrip =
+      log && strip !== this.stripShown
+        ? { top: log.getBoundingClientRect().top, at: log.scrollTop }
+        : undefined;
     this.stopHadFocus = !!document.activeElement?.matches(
       "[data-testid=composer-stop]",
     );
@@ -992,9 +998,15 @@ export class HubApp extends SignalWatcher(LitElement) {
   }
   /** Under the header while there is something to say of the connection. A short break moves
    * nothing; a device that is offline says so at once. */
+  private get stripShown() {
+    const m = this.hub;
+    return m.online ? m.slow : m.lostLong || !navigator.onLine;
+  }
+  /** The transcript's place on the screen and the reader's in it, before the strip comes or goes. */
+  private beforeStrip: { top: number; at: number } | undefined;
   private strip() {
     const m = this.hub;
-    if (m.online ? !m.slow : !m.lostLong && navigator.onLine) return nothing;
+    if (!this.stripShown) return nothing;
     const label = this.connection.label;
     const since =
       label === "Offline" && m.lostAt ? ` since ${time(m.lostAt)}` : "";
@@ -1324,6 +1336,13 @@ export class HubApp extends SignalWatcher(LitElement) {
   private stopTurn = "";
   private stopSince = 0;
   protected updated() {
+    const was = this.beforeStrip,
+      log = this.querySelector<HTMLElement>("[data-testid=transcript]");
+    // Someone reading further up keeps the text where it is; at the end it stays by itself.
+    if (was && log)
+      this.querySelector<HubTranscript>("hub-transcript")?.scrollAt(
+        was.at + log.getBoundingClientRect().top - was.top,
+      );
     // Its agent ended while the screen was up: nothing is there to show, and no toggle back.
     const hub = this.hub;
     if (

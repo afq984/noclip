@@ -793,10 +793,9 @@ for (const size of [
         });
         expect(alpha).toBe(1);
         const bar = (await strip(page).boundingBox())!;
-        const first = await page
-          .getByTestId("transcript")
-          .evaluate((el) => el.firstElementChild!.getBoundingClientRect().top);
-        expect(first).toBeGreaterThanOrEqual(bar.y + bar.height - 0.5);
+        const log = (await page.getByTestId("transcript").boundingBox())!;
+        // The strip's border may lie on the first pixel.
+        expect(log.y).toBeGreaterThanOrEqual(bar.y + bar.height - 1);
         // A point on the strip's text lands on the strip, not on the transcript behind it.
         const onStrip = await strip(page).evaluate((el) => {
           const range = document.createRange();
@@ -813,29 +812,43 @@ for (const size of [
         });
         expect(onStrip).toBe(true);
       });
-      test("the scroll position does not move when it comes and goes", async ({
+      test("the text stays where it was when it comes and goes", async ({
         page,
       }) => {
         await open(page);
         const log = page.getByTestId("transcript");
-        const top = () => log.evaluate((el) => el.scrollTop);
         const fromEnd = () =>
           log.evaluate(
             (el) => el.scrollHeight - el.clientHeight - el.scrollTop,
           );
-        await scrollTo(page, "third");
-        const before = await top();
-        expect(before).toBeGreaterThan(0);
-        await offline(page, true);
-        expect(await top()).toBe(before);
-        await offline(page, false);
-        expect(await top()).toBe(before);
+        for (const where of ["third", "end"] as const) {
+          await scrollTo(page, where);
+          // The first row that begins in the lower half of what's read.
+          const line = await log.evaluateHandle((el) => {
+            const { top, height } = el.getBoundingClientRect();
+            const rows = [...el.querySelectorAll("[data-event-id]")];
+            return rows.find((row) => {
+              const at = row.getBoundingClientRect();
+              return at.height > 0 && at.top > top + height / 3;
+            })!;
+          });
+          const y = () =>
+            line.evaluate((row) => row.getBoundingClientRect().top);
+          const before = await y();
+          for (const value of [true, false, true, false]) {
+            await offline(page, value);
+            // Also after the transcript's own look at what has changed size.
+            await page.evaluate(
+              () =>
+                new Promise((done) =>
+                  requestAnimationFrame(() => requestAnimationFrame(done)),
+                ),
+            );
+            expect(Math.abs((await y()) - before), where).toBeLessThan(1);
+          }
+        }
         // Pinned to the end, it stays pinned.
-        await scrollTo(page, "end");
-        await offline(page, true);
-        await expect.poll(fromEnd).toBeLessThanOrEqual(1);
-        await offline(page, false);
-        await expect.poll(fromEnd).toBeLessThanOrEqual(1);
+        expect(await fromEnd()).toBeLessThanOrEqual(1);
       });
     });
 
