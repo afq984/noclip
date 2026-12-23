@@ -22,6 +22,7 @@ import type {
   AskOption,
   AskQuestion,
   BoxQuestion,
+  TranscriptEvent,
 } from "../shared/protocol.ts";
 import {
   asksByQuestions,
@@ -33,6 +34,32 @@ import { readOnlyBody, readOnlyNote } from "./box-question.ts";
 import { boxHold } from "./boxes.ts";
 import { takesStop } from "./composer-line.ts";
 import { answerKey, identity, type HubStore } from "./model.ts";
+
+/** Whether the conversation has the question's or the plan's row with what was answered: that of
+ * the last call that asks it, once it has a result. A question's words may be cut short on the
+ * card. */
+function answerShown(events: TranscriptEvent[], asked: BoxQuestion) {
+  const words = asked.parts[0]?.question ?? "";
+  const call = events.findLast(
+    (e) =>
+      e.kind === "call" &&
+      (asked.kind === "plan"
+        ? e.tool === "proposal"
+        : e.tool === "question" &&
+          (asked.clipped
+            ? !!e.questions?.[0]?.question.startsWith(words)
+            : e.questions?.[0]?.question === words)),
+  );
+  return (
+    call?.kind === "call" &&
+    events.some(
+      (e) =>
+        e.kind === "result" &&
+        e.callId === call.callId &&
+        e.status !== "running",
+    )
+  );
+}
 
 const modifiedEnter = (e: KeyboardEvent) =>
   e.key === "Enter" && (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey);
@@ -1142,7 +1169,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
     </div>`;
   }
   /** What became of the last answer, where its card was, until the turn is over or something else
-   * is sent. */
+   * is sent. One that reached the agent says this only until the conversation does. */
   private renderOutcome(a: Agent) {
     const m = this.model;
     const last = m.boxAnswers.of(a);
@@ -1154,6 +1181,12 @@ export class HubAsk extends SignalWatcher(LitElement) {
     )
       return nothing;
     const words = outcomeWords(last);
+    if (
+      last.outcome?.state === "done" &&
+      last.outcome.outcome === "delivered" &&
+      answerShown(m.page?.events ?? [], last.question)
+    )
+      return nothing;
     const reason =
       last.outcome?.state === "done" ? last.outcome.reason : undefined;
     if (
