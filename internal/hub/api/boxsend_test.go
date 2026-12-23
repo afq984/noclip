@@ -107,6 +107,41 @@ func TestBoxSendAnswers(t *testing.T) {
 	}
 }
 
+// An Interrupt can wait for a moment. The connection goes on meanwhile.
+func TestBoxSendInterrupt(t *testing.T) {
+	f := newAPI(t)
+	f.s.State.Box(hub.Box{Box: "b-1", Phase: "running", Harnesses: []string{"claude"}})
+	asked, wait := make(chan boxes.Send, 1), make(chan bool)
+	f.s.Boxes = &Boxes{Send: func(_ context.Context, q boxes.Send, _, _ int) (boxes.SendState, error) {
+		if q.Kind == "interrupt" {
+			asked <- q
+			<-wait
+		}
+		return boxes.SendState{RID: q.RID, Kind: q.Kind, Version: 1, At: 1, State: "sending"}, nil
+	}}
+	c, _ := connectWelcome(t, f)
+	press := map[string]any{"kind": "interrupt", "aim": map[string]any{"run": "j-1", "turn": "t-1"}, "payload": map[string]any{"key": "Escape"}}
+	for _, key := range []any{"ctrl+c", nil} {
+		bad := maps.Clone(press)
+		bad["payload"] = map[string]any{"key": key}
+		if got := answer(t, c, boxMessage("1", 1, bad)); got != `{"code":"bad_request","t":"err"}` {
+			t.Fatal(key, got)
+		}
+	}
+	send(t, c, boxMessage("2", 2, press))
+	want := boxes.Send{Device: f.device.ID, RID: boxRID(2), Box: "b-1", Agent: "a-1", Kind: "interrupt", Run: "j-1", Turn: "t-1", HeldMS: 7}
+	if got := <-asked; string(raw(got)) != string(raw(want)) {
+		t.Fatalf("asked %+v", got)
+	}
+	if got := answer(t, c, boxMessage("3", 3, nil)); !strings.Contains(got, boxRID(3)) {
+		t.Fatal(got)
+	}
+	close(wait)
+	if r := read(t, c); get[string](r, "re") != "2" || get[string](r, "state") != "sending" {
+		t.Fatal(r)
+	}
+}
+
 // Boxes that are turned off lose no message: the app keeps it and posts it
 // again, under the same rid, once they are on.
 func TestBoxSendWhileOff(t *testing.T) {

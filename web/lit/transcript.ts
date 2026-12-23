@@ -1013,7 +1013,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
           ><span class="working-text"
             >Working${age ? html` · ${age}` : nothing}${line ? ` · ${line}` : nothing}</span
           >${
-            // A box agent can't be interrupted until the hub says it can (api.md §2.9).
+            // A box agent's Stop takes Send's place (app.ts).
             m.online && !boxHold(m, m.agent) && !isBoxTarget(m.agent.m)
               ? html`<button
                   type="button"

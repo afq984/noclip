@@ -151,7 +151,7 @@ func callerRuns(ctx context.Context, c *sql.Conn, q AgentRequest) error {
 }
 
 func (m *Manager) saveAgentSend(ctx context.Context, q AgentRequest, rid, sum string) error {
-	db, ctx, open, done := m.taking(ctx, q.Box)
+	db, ctx, r, done := m.taking(ctx, q.Box)
 	defer done()
 	if db.db == nil {
 		return ErrNotOpen
@@ -193,7 +193,7 @@ func (m *Manager) saveAgentSend(ctx context.Context, q AgentRequest, rid, sum st
 		} else if err != nil {
 			return err
 		}
-		k, reason, err := target(ctx, c, msg, open)
+		k, reason, err := target(ctx, c, msg, r != nil)
 		switch {
 		case errors.Is(err, sendError("box_unavailable")):
 			return ErrNotOpen

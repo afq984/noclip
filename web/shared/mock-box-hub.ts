@@ -14,7 +14,7 @@ export type BoxFailure =
   | "stop_unconfirmed" | "session_held" | "scan_incomplete"
   | "init_failed" | "init_silent" | "scan_failed" | "not_folder" | "no_access" | "box_home"
   | "setup" | "partial_login" | "check_failed" | "unit_active" | "settings_changed" | "incompatible" | "cancelled" | "folder" | "start_unknown"
-  | "busy" | "unacknowledged" | "write_unknown" | "not_written" | "harness_refused" | "waiting";
+  | "busy" | "unacknowledged" | "write_unknown" | "not_written" | "harness_refused" | "waiting" | "turn_ending";
 export interface BoxHost {
   agents(): Agent[];
   now(): number;
@@ -307,7 +307,7 @@ export class MockBoxes {
   }
   /** How a staged write ends, when it isn't acknowledged. */
   fate() {
-    return this.take("unacknowledged", "write_unknown", "not_written", "harness_refused", "waiting");
+    return this.take("unacknowledged", "write_unknown", "not_written", "harness_refused", "waiting", "turn_ending");
   }
   handle(device: string, q: ClientMessage): BoxReply | undefined {
     if (!/^(box\.(create|start|stop|delete)|agent\.(start|stop|resume|discard))$/.test(q.t)) return;

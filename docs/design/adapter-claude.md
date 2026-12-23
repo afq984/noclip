@@ -97,7 +97,7 @@ Each row names the records side's step, and the failure test there that catches 
 | 13 | A session move | **Measured:** `/clear` emits `conversation_reset` naming the `/clear` prompt, then an `init` on a new session, then a zero-turn `result` | A refused effect, then Suspend; no new Attach or Resume in the box until the driver ends (After a refused session move) | Observe, Suspend, Reserve · Broken result, Reset before Attach |
 | 14 | Queued prompts outlive a stop | **Measured:** closing input ran two queued prompts after the turn; `interrupt` then close aborted the turn and still ran both; `interrupt` with `cancel_queued` cancelled both | Stop now includes `cancel_queued` when the latest `system/init` advertised it; Stop bars every later allocation | Stop · Stop race |
 | 15 | The interface drifts | A CLI update renames or drops frames | Unrecognised frames are shown and counted. Without lifecycle frames the records' serial fallback applies, or a stall with Stop now | Dispatch · Queue after restart, and the drift test |
-| 16 | Interrupt reaches a newer turn | A queued prompt starts between the last committed observation and the Interrupt's arrival | The CLI aborts whatever turn is running. The request keeps the user's intended turn; each turn's own result shows what ended | Dispatch · Stop race |
+| 16 | Interrupt reaches a newer turn | A queued prompt starts between the last committed observation and the Interrupt's arrival | The CLI aborts whatever turn is running. The request keeps the user's intended turn. The CLI answers before the result of the turn it aborts (**measured**), so an answer after the intended turn's result didn't end that turn, and the app is told so | Dispatch · Stop race |
 
 ## Driving the CLI
 

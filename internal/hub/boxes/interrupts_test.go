@@ -1,0 +1,382 @@
+package boxes
+
+import (
+	"bytes"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/afq984/noclip/internal/box/wire"
+	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
+)
+
+// turnOf is the open turn of a box's agent as the app has it.
+func (f *fixture) turnOf(t *testing.T, box, agent string) string {
+	t.Helper()
+	all, bad, err := Agents(t.Context(), f.db, box, func(string, string) (hub.Agent, bool, bool) { return hub.Agent{}, false, false })
+	check(t, errors.Join(bad, err))
+	for _, a := range all {
+		if a.Term == agent {
+			return a.Turn
+		}
+	}
+	t.Fatal("no agent", agent)
+	return ""
+}
+
+// interruptPeer is a box that says what its agent wrote and the hub hasn't read,
+// and hands on each write.
+type interruptPeer struct {
+	*fixture
+	m      *Manager
+	b      box
+	k      child
+	r      *router
+	n      int
+	unread atomic.Pointer[string]
+	reads  atomic.Int32
+	writes chan wire.Request
+	reply  chan string // the outcome of each
+}
+
+func newInterruptPeer(t *testing.T) *interruptPeer {
+	m, f, b, l, k, r := stopFixture(t)
+	f.paired(t, "device")
+	p := &interruptPeer{fixture: f, m: m, b: b, k: k, r: r, writes: make(chan wire.Request, 9), reply: make(chan string)}
+	p.unread.Store(new(string))
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go p.serve(c)
+		}
+	}()
+	return p
+}
+
+func (p *interruptPeer) serve(c net.Conn) {
+	defer c.Close()
+	if wire.Write(c, wire.Hello{Version: wire.Version, Instance: p.b.Instance}) != nil || wire.Read(c, &wire.Hello{}) != nil {
+		return
+	}
+	for {
+		var q wire.Request
+		if wire.Read(c, &q) != nil {
+			return
+		}
+		out := wire.Reply{First: q.Consumed}
+		if q.Op == "read" {
+			p.reads.Add(1)
+			unread := *p.unread.Load()
+			at := min(int(q.Offset-q.Consumed), len(unread))
+			out.Data = []byte(unread[at:min(at+64<<10, len(unread))])
+		} else {
+			p.writes <- q
+			out = wire.Reply{Outcome: <-p.reply}
+		}
+		if wire.Write(c, out) != nil {
+			return
+		}
+	}
+}
+
+type sendAnswer struct {
+	SendState
+	error
+}
+
+// press sends an Interrupt of a turn.
+func (p *interruptPeer) press(t *testing.T, turn string) <-chan sendAnswer {
+	p.n++
+	q := Send{Device: "device", RID: testRID(p.n), Box: p.b.ID, Agent: firstLine, Kind: "interrupt", Run: p.k.Job, Turn: turn}
+	got := make(chan sendAnswer, 1)
+	go func() {
+		s, err := p.m.Send(t.Context(), q, 1<<10, 0)
+		got <- sendAnswer{s, err}
+	}()
+	return got
+}
+
+func (p *interruptPeer) want(t *testing.T, got <-chan sendAnswer, want string) {
+	t.Helper()
+	select {
+	case a := <-got:
+		check(t, a.error)
+		p.state(t, a.SendState, want)
+	case <-time.After(5 * time.Second):
+		t.Fatal("no answer")
+	}
+}
+
+func (p *interruptPeer) state(t *testing.T, s SendState, want string) {
+	t.Helper()
+	got := strings.Join(strings.Fields(strings.Join(append([]string{s.State, s.Outcome, s.Reason}, s.Receipt...), " ")), " ")
+	if got != want || s.Kind != "interrupt" || s.PromptUID != "" || s.Version == 0 {
+		t.Fatalf("reads %q, want %q: %+v", got, want, s)
+	}
+}
+
+// later waits until the last Interrupt reads so.
+func (p *interruptPeer) later(t *testing.T, want string) {
+	t.Helper()
+	var s SendState
+	until(t, want, func() bool {
+		var err error
+		s, _, err = ReadSend(t.Context(), p.db, "device", testRID(p.n))
+		check(t, err)
+		return strings.HasPrefix(want, s.State) && s.Outcome != "" == strings.Contains(want, " ")
+	})
+	p.state(t, s, want)
+}
+
+func (p *interruptPeer) requests(t *testing.T) (n int) {
+	t.Helper()
+	check(t, p.db.DB.QueryRow("SELECT count(*) FROM box_requests").Scan(&n))
+	return n
+}
+
+// What the agent wrote and the hub hasn't read may end the turn. Then the hub
+// reads it before it judges which turn is open.
+func TestInterruptUnread(t *testing.T) {
+	const result = `{"subtype":"success","type":"result"}` + "\n"
+	for name, unread := range map[string]string{"result": `{"type":"assistant"}` + "\n" + result, "part of a frame": result[:20],
+		"cut in two": strings.Repeat("\n", 64<<10-30) + result} {
+		t.Run(name, func(t *testing.T) {
+			p := newInterruptPeer(t)
+			p.event(t, p.k, "turn", "t", "")
+			first := p.turnOf(t, p.b.ID, firstLine)
+			p.unread.Store(&unread)
+			got := p.press(t, first)
+			until(t, "a second look", func() bool { return p.reads.Load() > 4 })
+			p.event(t, p.k, "result", "t", "")
+			p.event(t, p.k, "turn", "u", "")
+			p.unread.Store(new(string))
+			p.want(t, got, "done refused turn_changed")
+			if next := p.turnOf(t, p.b.ID, firstLine); next == first || next == "" || p.requests(t) != 0 {
+				t.Fatalf("the next turn is %q, after %q, with %d requests", next, first, p.requests(t))
+			}
+		})
+	}
+	// Other output doesn't hold it up, nor for long an agent that never pauses.
+	frame := `{"type":"stream_event","text":"\"type\":\"result\""}` + "\n"
+	for name, unread := range map[string]string{"at once": strings.Repeat(frame, 5000), "always in a frame": frame + frame[:20]} {
+		t.Run(name, func(t *testing.T) {
+			p := newInterruptPeer(t)
+			p.event(t, p.k, "turn", "t", "")
+			p.unread.Store(&unread)
+			begun := time.Now()
+			p.want(t, p.press(t, p.turnOf(t, p.b.ID, firstLine)), "sending")
+			took, wait := time.Since(begun), time.Duration(0)
+			if name != "at once" {
+				wait = interruptRead
+			}
+			if took < wait || took > wait+200*time.Millisecond {
+				t.Error("went after", took)
+			}
+			<-p.writes
+			p.reply <- "written"
+		})
+	}
+}
+
+// An agent that prints thousands of frames a second is interrupted all the same.
+func TestInterruptPrinting(t *testing.T) {
+	f := liveFleet(t, 1)
+	f.paired(t, "device")
+	id := f.ids[0]
+	print := `while needed; do i=0; while [ $i -lt 10 ]; do i=$((i+1)); printf '{"type":"assistant","n":"some words of an answer"}\n'; done; sleep .001; done & `
+	dir := f.agent(t, id, "a", print+"sid="+claude.LineID(id, "session", "a")+works)
+	until(t, "the agent", func() bool { return f.run(t, id, "a") == "ready open - kept live" })
+	d, err := f.loadDriver(t.Context(), id, "a")
+	check(t, err)
+	for range 5 {
+		f.message(t, "device", id, "a", "go")
+		var turn string
+		until(t, "a turn", func() bool { turn = f.turnOf(t, id, "a"); return turn != "" })
+		begun := time.Now()
+		s, err := f.m.Send(t.Context(), Send{Device: "device", RID: randomRID(), Box: id, Agent: "a", Kind: "interrupt", Run: d.Job, Turn: turn}, 1<<10, 8)
+		check(t, err)
+		answered := time.Since(begun)
+		if s.Reason != "" || answered > time.Second {
+			t.Fatalf("after %v it reads %+v", answered, s)
+		}
+		until(t, "the turn's end", func() bool { return f.turnOf(t, id, "a") == "" })
+		t.Logf("sent after %v, and the turn ended after %v", answered, time.Since(begun))
+	}
+	check(t, os.WriteFile(filepath.Join(dir, "quit"), nil, 0600))
+}
+
+// What an Interrupt reads after each end of its write, and which ones let another
+// go for the same turn.
+func TestInterruptStates(t *testing.T) {
+	p := newInterruptPeer(t)
+	p.event(t, p.k, "turn", "t", "")
+	turn := p.turnOf(t, p.b.ID, firstLine)
+	write := func(id uint64, outcome string) string {
+		t.Helper()
+		got := p.press(t, turn)
+		q := <-p.writes
+		line, err := claude.InterruptLine(claude.LineID(p.b.ID, "device", "send/"+testRID(p.n)), false)
+		check(t, err)
+		if q.Op != "write" || q.Process != p.k.Process || q.ID != id || !bytes.Equal(q.Data, line.Bytes) {
+			t.Fatalf("got %s %d: %s", q.Op, q.ID, q.Data)
+		}
+		p.want(t, got, "sending") // before the write is done
+		p.reply <- outcome
+		return line.ID
+	}
+	write(1, "notWritten")
+	p.later(t, "done refused not_written")
+	line := write(2, "written")
+	until(t, "the write", func() bool {
+		var out string
+		check(t, p.db.DB.QueryRow("SELECT outcome FROM box_inputs WHERE input_id=2").Scan(&out))
+		return out == "written"
+	})
+	p.later(t, "sending")
+	p.control(t, p.k, "control_error", line)
+	p.later(t, "done failed refused")
+	line = write(3, "written")
+	p.want(t, p.press(t, turn), "done refused turn_changed") // it can only end the next
+	p.n--
+	until(t, "the write", func() bool {
+		var n int
+		check(t, p.db.DB.QueryRow("SELECT count(*) FROM box_inputs WHERE outcome='pending'").Scan(&n))
+		return n == 0
+	})
+	p.control(t, p.k, "control_ok", line)
+	p.later(t, "done delivered acknowledged")
+	p.n++
+	p.want(t, p.press(t, turn), "done refused turn_changed")
+	p.exec(t, "UPDATE box_sends SET at=at-10001")
+	line = write(4, "written")
+	p.event(t, p.k, "result", "t", "")
+	p.event(t, p.k, "turn", "u", "")
+	p.control(t, p.k, "control_ok", line) // it came too late for its turn
+	p.later(t, "done failed turn_changed acknowledged")
+	turn = p.turnOf(t, p.b.ID, firstLine)
+	write(5, "unknown")
+	p.later(t, "done unknown")
+}
+
+// Interrupts that no write is saved for.
+func TestInterruptRefused(t *testing.T) {
+	p := newInterruptPeer(t)
+	p.want(t, p.press(t, "t-"+p.k.Job+"-0"), "done refused turn_changed") // idle
+	p.event(t, p.k, "turn", "t", "")
+	turn := p.turnOf(t, p.b.ID, firstLine)
+	p.want(t, p.press(t, "t"), "done refused turn_changed") // the harness's own name for it
+	p.exec(t, "UPDATE box_processes SET startup='waiting'")
+	if got := p.turnOf(t, p.b.ID, firstLine); got != "" {
+		t.Fatalf("lists %q before it is ready", got)
+	}
+	p.want(t, p.press(t, turn), "done refused turn_changed")
+	p.exec(t, "UPDATE box_processes SET startup='ready'")
+	if out, err := p.m.send(t.Context(), boxSend{Device: "device", RID: testRID(99), Box: p.b.ID, Agent: firstLine, Kind: "interrupt",
+		Run: p.k.Job, Turn: turn, HeldMS: sendMaxHeld + 1}, limits); err != nil || out.Reason != "held_too_long" {
+		t.Fatal(out, err)
+	}
+	// Another write that takes too long. Nothing is saved, so the rid stays free.
+	_, release := p.r.inputSlot(p.r.writers, &input{child: p.k})
+	begun := time.Now()
+	a := <-p.press(t, turn)
+	if code, again := SendCode(a.error); code != "busy" || !again || time.Since(begun) < interruptWait {
+		t.Fatalf("%+v after %v", a, time.Since(begun))
+	}
+	release()
+	if _, found, err := ReadSend(t.Context(), p.db, "device", testRID(p.n)); found || err != nil || p.requests(t) != 0 {
+		t.Fatalf("saved %v, %v", found, err)
+	}
+	// Output that the hub doesn't get to read.
+	end := `{"type":"result"}` + "\n"
+	p.unread.Store(&end)
+	got := p.press(t, turn)
+	if code, _ := SendCode((<-got).error); code != "busy" || p.requests(t) != 0 {
+		t.Fatal(code)
+	}
+	p.r.pause()
+	got = p.press(t, turn)
+	if code, again := SendCode((<-got).error); code != "box_unavailable" || !again {
+		t.Fatal(code)
+	}
+}
+
+// works is a Claude Code that works on a prompt until it's interrupted, and then
+// starts the next that waits.
+const works = `
+	field() { v=${line#*\"$1\":\"}; v=${v%%\"*}; }
+	life() { printf '{"type":"command_lifecycle","command_uuid":"%s","state":"%s","session_id":"%s"}\n' "$1" "$2" "$sid"; }
+	next() {
+		on=${waiting%% *}; waiting=${waiting#* }
+		[ -z "$on" ] || { life $on started; printf '{"type":"system","subtype":"init","session_id":"%s","capabilities":["msg_lifecycle_v1"]}\n' "$sid"; }
+	}
+	on=; waiting=
+	while read -r line; do
+		printf '%s\n' "$line" >>"$dir/in"
+		case $line in
+		*'"subtype":"interrupt"'*)
+			field request_id
+			printf '{"type":"control_response","response":{"request_id":"%s","subtype":"success"}}\n' "$v"
+			[ -z "$on" ] || { echo '{"type":"result","subtype":"error_during_execution","is_error":true}'; next; } ;;
+		*)
+			field uuid; life $v queued; waiting="$waiting$v "
+			[ -n "$on" ] || next ;;
+		esac
+	done`
+
+// An Interrupt ends one turn and leaves the agent running. A second one of that
+// turn doesn't touch the next, and neither does a new hub.
+func TestInterruptAgent(t *testing.T) {
+	f := liveFleet(t, 1)
+	f.paired(t, "device")
+	id := f.ids[0]
+	dir := f.agent(t, id, "a", "sid="+claude.LineID(id, "session", "a")+works)
+	until(t, "the agent", func() bool { return f.run(t, id, "a") == "ready open - kept live" })
+	f.message(t, "device", id, "a", "one")
+	var first, second string
+	until(t, "a turn", func() bool { first = f.turnOf(t, id, "a"); return first != "" })
+	f.message(t, "device", id, "a", "two")
+	until(t, "both messages", func() bool { return len(took(t, dir)) == 2 })
+	d, err := f.loadDriver(t.Context(), id, "a")
+	check(t, err)
+	press := func(turn string) SendState {
+		t.Helper()
+		s, err := f.m.Send(t.Context(), Send{Device: "device", RID: randomRID(), Box: id, Agent: "a", Kind: "interrupt", Run: d.Job, Turn: turn}, 1<<10, 8)
+		check(t, err)
+		return s
+	}
+	sent := press(first)
+	if sent.State == "done" && sent.Outcome != "delivered" {
+		t.Fatalf("reads %+v", sent)
+	}
+	for range 3 {
+		if s := press(first); s.Reason != "turn_changed" {
+			t.Fatalf("again reads %+v", s)
+		}
+	}
+	until(t, "the next turn", func() bool { second = f.turnOf(t, id, "a"); return second != "" && second != first })
+	until(t, "the answer", func() bool { return f.appSays(t, "device")[sent.RID].Outcome == "delivered" })
+	interrupts := func() int {
+		data, err := os.ReadFile(filepath.Join(dir, "in"))
+		check(t, err)
+		return strings.Count(string(data), `"subtype":"interrupt"`)
+	}
+	f.hub(t)
+	f.opened(t, id)
+	if s := press(first); s.Reason != "turn_changed" || interrupts() != 1 || f.turnOf(t, id, "a") != second {
+		t.Fatalf("reads %+v, after %d interrupts", s, interrupts())
+	}
+	press(second)
+	until(t, "the last turn's end", func() bool { return f.turnOf(t, id, "a") == "" })
+	if got := f.run(t, id, "a"); got != "ready open - kept live" || interrupts() != 2 {
+		t.Fatalf("the agent is %s after %d interrupts", got, interrupts())
+	}
+}

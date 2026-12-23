@@ -87,15 +87,22 @@ const saidStarted, saidRefused = 1 << 1, 1 << 2
 const sentReceipts = `(SELECT coalesce(sum(DISTINCT CASE e.kind||' '||CASE WHEN json_valid(CAST(e.payload AS TEXT))
 		THEN coalesce(CAST(e.payload AS TEXT)->>'state',CAST(e.payload AS TEXT)->>'list','') ELSE '' END
 	WHEN 'receipt queued' THEN 1 WHEN 'receipt started' THEN 2 WHEN 'receipt refused' THEN 4
-	WHEN 'receipt cancelled' THEN 8 WHEN 'listed cancelled' THEN 8 WHEN 'receipt discarded' THEN 16 ELSE 0 END),0)
+	WHEN 'receipt cancelled' THEN 8 WHEN 'listed cancelled' THEN 8 WHEN 'receipt discarded' THEN 16
+	ELSE CASE e.kind WHEN 'control_ok' THEN 1 WHEN 'control_error' THEN 4 ELSE 0 END END),0)
 	FROM box_events e INDEXED BY box_event_match WHERE e.box=r.box AND e.matched_hub_id=r.hub_id
-	AND e.decision='applied' AND e.kind IN ('receipt','listed'))`
+	AND e.decision='applied' AND e.kind IN ('receipt','listed','control_ok','control_error'))`
 
 // runGoing says that the run of a request r may still say something about it.
 const runGoing = `EXISTS (SELECT 1 FROM box_drivers d WHERE d.box=r.box AND d.job=r.job AND d.disposition<>'ended')`
 
+// tookLate says that the turn an Interrupt r names had its result before the
+// harness took the Interrupt. It then ended the next turn, or none.
+const tookLate = `EXISTS (SELECT 1 FROM box_events e INDEXED BY box_event_match JOIN box_events t INDEXED BY box_event_turn USING(box,instance,process)
+	WHERE e.box=r.box AND e.matched_hub_id=r.hub_id AND e.kind='control_ok' AND e.decision='applied'
+	AND t.kind='result' AND t.turn=r.turn AND t.decision='applied' AND t.end_offset<e.end_offset)`
+
 const sendStates = `SELECT m.rid,m.kind,m.version,m.at,coalesce(m.reason,''),coalesce(r.state,''),coalesce(i.outcome,''),
-	` + sentReceipts + `,` + runGoing + `,coalesce(r.line_id,'')
+	` + sentReceipts + `,` + runGoing + `,coalesce(r.line_id,''),r.kind IS 'interrupt' AND ` + tookLate + `
 	FROM box_sends m LEFT JOIN box_requests r ON r.box=m.box AND r.hub_id=m.hub_id
 	LEFT JOIN box_inputs i ON i.box=r.box AND i.source=r.source AND i.request_key=r.request_key
 	WHERE m.device_id=? AND m.box IS NOT NULL AND `
@@ -131,8 +138,8 @@ func readSends(ctx context.Context, db *store.Store, query string, args ...any) 
 		var s SendState
 		var state, outcome, line string
 		var said int
-		var going bool
-		if err := rows.Scan(&s.RID, &s.Kind, &s.Version, &s.At, &s.Reason, &state, &outcome, &said, &going, &line); err != nil {
+		var going, late bool
+		if err := rows.Scan(&s.RID, &s.Kind, &s.Version, &s.At, &s.Reason, &state, &outcome, &said, &going, &line, &late); err != nil {
 			return nil, err
 		}
 		if s.Kind == "message" {
@@ -151,6 +158,9 @@ func readSends(ctx context.Context, db *store.Store, query string, args ...any) 
 		}
 		if s.Outcome == "refused" && s.Reason == "" {
 			s.Reason = "not_written"
+		}
+		if late {
+			s.Outcome, s.Reason = "failed", "turn_changed"
 		}
 		all = append(all, s)
 	}
