@@ -25,6 +25,7 @@ func ReadCuts(ctx context.Context, db *store.Store, from, to int64) (out []Cut, 
 	// The user's Stop renames the reason (forgetExit).
 	rows, err := db.DB.QueryContext(ctx, `SELECT i.box,i.instance,
 			(SELECT count(*) FROM box_starts s JOIN box_drivers d ON d.box=s.box AND d.job=s.job
+				JOIN box_processes p ON p.box=s.box AND p.instance=s.instance AND p.process=s.process AND p.forget_state='kept'
 				WHERE s.box=i.box AND s.instance=i.instance AND d.disposition='ended' AND d.resume_job=d.job AND d.resume_turn IS NOT NULL)
 		FROM box_instances i JOIN boxes b ON b.id=i.box
 		WHERE i.retired_reason IN ('exited','replacement') AND i.retired_at BETWEEN ?1 AND ?2

@@ -67,6 +67,23 @@ func TestCuts(t *testing.T) {
 			t.Fatal(got)
 		}
 	})
+	// An agent that ended inside a turn long before keeps its unfinished turn,
+	// to Resume it, and the box no longer held its process.
+	t.Run("agents that had ended", func(t *testing.T) {
+		for working, want := range map[string]int{"a": 1, "none": 0} {
+			f, ctx := newFixture(t), t.Context()
+			b := f.working(t)
+			f.exec(t, `UPDATE box_processes SET forget_state='forgotten' WHERE (box,instance,process) IN
+				(SELECT s.box,s.instance,s.process FROM box_starts s JOIN box_drivers d USING(box,job) WHERE d.agent<>?)`, working)
+			f.exec(t, `UPDATE box_drivers SET disposition='ended',resume_job=job,resume_turn=turn,turn=NULL,session=coalesce(session,agent)
+				WHERE agent<>? AND turn IS NOT NULL`, working)
+			check(t, f.ended(ctx, b, "exited", false))
+			got := f.cuts(t)
+			if want == 0 && got != nil || want > 0 && (len(got) != 1 || got[0].Working != want) {
+				t.Fatal(working, got)
+			}
+		}
+	})
 	t.Run("a Resume", func(t *testing.T) {
 		f, ctx := newFixture(t), t.Context()
 		b := f.working(t)
