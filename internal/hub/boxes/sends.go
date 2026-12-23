@@ -280,7 +280,11 @@ func (m *Manager) send(ctx context.Context, s boxSend, limits sendLimits) (sendR
 		return sendRecord{}, errStale
 	}
 	defer m.Wake(s.Box)
-	return db.admit(ctx, s, open, limits)
+	out, err := db.admit(ctx, s, open, limits)
+	if err == nil && out.Reason == "" && s.Kind == "text" {
+		m.bound.userWrote(s.Box + "/" + s.Agent)
+	}
+	return out, err
 }
 
 // taking says whether a box takes work, which it does once its router has

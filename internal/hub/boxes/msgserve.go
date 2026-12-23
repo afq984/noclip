@@ -57,17 +57,19 @@ func ListenMessages(state, box string) (*net.UnixListener, error) {
 	return l, nil
 }
 
-// A connection has msgLife, and a box has msgCalls of them at a time.
-var msgLife = 10 * time.Second
+// A connection has msgLife. The answer goes out by msgAnswer, and what is asked
+// goes on without the connection. A box has msgCalls of each at a time.
+var msgLife, msgAnswer = 10 * time.Second, 9 * time.Second
 
 const msgCalls = 8
 
 // msgServer answers the agents of one opening of a box.
 type msgServer struct {
-	m   *Manager
-	box string
-	s   Setup
-	ctx context.Context // ends when the box closes
+	m     *Manager
+	box   string
+	s     Setup
+	ctx   context.Context // ends when the box closes
+	saves chan struct{}   // one for each request that is being saved
 }
 
 // serveMessages answers a box's agents until stop is called. Without the socket
@@ -91,7 +93,7 @@ func (m *Manager) serveMessages(box string, s Setup) (stop func()) {
 		log.Printf("box %s: its agents can't use noclip-msg until it opens again: %v", box, err)
 		return func() {}
 	}
-	x := &msgServer{m, box, s, ctx}
+	x := &msgServer{m, box, s, ctx, make(chan struct{}, msgCalls)}
 	var calls sync.WaitGroup
 	calls.Go(func() {
 		slots := make(chan struct{}, msgCalls)
@@ -124,6 +126,7 @@ func (x *msgServer) serve(c net.Conn) {
 	defer c.Close()
 	defer context.AfterFunc(x.ctx, func() { c.Close() })()
 	c.SetDeadline(time.Now().Add(msgLife))
+	late := time.After(msgAnswer)
 	line, err := bufio.NewReader(io.LimitReader(c, msgwire.MaxRequest)).ReadBytes('\n')
 	if err != nil && len(line) < msgwire.MaxRequest {
 		return
@@ -131,7 +134,7 @@ func (x *msgServer) serve(c net.Conn) {
 	var q msgwire.Request
 	a := sayNo("bad_request", unreadable)
 	if err == nil && json.Unmarshal(line, &q) == nil && q.V == msgwire.Version {
-		a = x.answer(q)
+		a = x.answer(q, late)
 	}
 	if out, err := json.Marshal(a); err == nil {
 		c.Write(append(out, '\n'))
@@ -146,7 +149,7 @@ func sayNo(code, message string) msgwire.Answer { return msgwire.Answer{Error: c
 // user's, which is no agent's ID.
 type asker struct{ agent, run, starter string }
 
-func (x *msgServer) answer(q msgwire.Request) msgwire.Answer {
+func (x *msgServer) answer(q msgwire.Request, late <-chan time.Time) msgwire.Answer {
 	// The run has to be the current one of an agent of this socket's box, so
 	// neither another box's token nor a replaced run's is any use here.
 	me, err := asker{}, sql.ErrNoRows
@@ -161,8 +164,11 @@ func (x *msgServer) answer(q msgwire.Request) msgwire.Answer {
 		log.Printf("box %s: a request to noclip-msg's socket: %v", x.box, err)
 		return sayNo(msgwire.Busy, "noclip can't read its records right now")
 	}
-	if q.Op == "list" {
+	switch q.Op {
+	case "list":
 		return x.list(me)
+	case "start", "send":
+		return x.ask(me, q, late)
 	}
 	return sayNo("bad_request", unreadable)
 }

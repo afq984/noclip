@@ -117,11 +117,18 @@ you when an agent you started ends its turn." Neither is promised until then.
 
 **Who may ask for what:**
 
+- **`send`** goes to agents the caller started and to its starter. Any other is `not_allowed`, the caller itself too.
+- **`start`** makes an agent in the caller's own box. So a host agent starts host agents, and no boxed agent does,
+  whatever token it shows.
 - **`list`** has what the app shows, read again for each request, so that an agent started a moment ago is in it. It holds
   the newest 400.
 - **A resumed agent has a new token.** The old run's is refused.
 
-**For each box,** 8 connections at a time. More wait in the socket's queue.
+**The loop bound:** 30 messages an hour between two agents, both directions together, and 30 starts an hour for all that
+one agent of the user's sets off, directly or through others. A message from the user to either agent, or for starts to
+that first one or the one that asks, starts the count anew. What isn't saved isn't counted. The count is in memory, so a new hub starts anew.
+
+**For each box,** 8 connections at a time and 8 requests being saved. More wait in the socket's queue, or are told `busy`.
 
 ### What the box puts in the socket's place
 
