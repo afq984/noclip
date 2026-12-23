@@ -86,13 +86,22 @@ func TestFaultedAgentEnds(t *testing.T) {
 	_, said := endFaulted(t, time.Hour, []faultedAgent{
 		{"crash", `printf 'Fatal: \033[31mboom\n'; exit 1`, "output_lost"},
 		{"long", `head -c 2000 /dev/zero | tr '\0' x; echo; exit 1`, "output_lost"},
-		{"cut", `printf '{"type":"assist'; exit 1`, "output_lost"},
+		{"cut", `printf '{"type":"assistant","text":"private words'; exit 1`, "output_lost"},
+		{"broken", `echo ' ["private list",'; exit 1`, "output_lost"},
+		{"quoted", `echo '"private string"'; exit 1`, "output_lost"},
+		{"error", `printf 'Error: no such model'; exit 1`, "output_lost"},
 		{"moved", other + `exit 1`, "session_moved"},
 		{"cleared", `echo '{"type":"conversation_reset","new_conversation_id":"11111111-2222-4333-8444-555555555555"}'; exit 1`, "session_moved"},
 		{"stderr", `echo boom >&2; exit 1`, ""},
 	}, nothing, nothing)
-	wantLogged(t, said, `"Fatal: \x1b[31mboom"`, `(malformed), at "`+strings.Repeat("x", 500)+`"`,
-		"(truncated)", "(session_change)", "(reset)", "gave up stdout from byte")
+	wantLogged(t, said, `: "Fatal: \x1b[31mboom"`, `"`+strings.Repeat("x", 500)+`"`,
+		`: "Error: no such model"`, ": 41 bytes so far",
+		"(session_change)", "(reset)", "gave up stdout from byte")
+	for _, kept := range []string{"private", "11111111-2222", "new_conversation_id"} {
+		if strings.Contains(said, kept) {
+			t.Fatal("logged: ", kept, "\n", said)
+		}
+	}
 }
 
 // A message an ended agent was written never reads as not sent, though its

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
+	"fmt"
 	"log"
 	"math"
 	"reflect"
@@ -68,8 +70,10 @@ func saveRange(ctx context.Context, c *sql.Conn, k child, kind string, span stre
 		span.Stream, kind, span.Start, span.End, span.Code, span.Reason, k.Box, k.Instance, k.Process, k.Job, k.ID)
 }
 
-// logFault logs a stream's first fault, with the line it is on: the reason a
-// process gives for failing may be nowhere else, and isn't kept.
+// logFault logs a stream's first fault. The log is kept and passed on, and a
+// faulted line of stream-json is often a message or a tool's output, so text is
+// logged only where it reads as something printed instead, as why a process
+// failed, which is nowhere else.
 func logFault(ctx context.Context, c *sql.Conn, k child, fault streamRange, in claude.Input) {
 	var known bool
 	if err := c.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM box_stream_ranges
@@ -79,11 +83,17 @@ func logFault(ctx context.Context, c *sql.Conn, k child, fault streamRange, in c
 	}
 	var line []byte
 	if at := fault.Start - in.Checkpoint.Stdout; fault.Stream == "stdout" && at >= 0 && at < int64(len(in.Stdout)) {
-		line = in.Stdout[at:]
-		line = line[:min(len(line), 500)]
-		line, _, _ = bytes.Cut(line, []byte("\n"))
+		line, _, _ = bytes.Cut(in.Stdout[at:], []byte("\n"))
 	}
-	log.Printf("box %s: process %d: %s can't be followed (%s), at %q", k.Box, k.Process, fault.Stream, fault.Code, line)
+	said := fmt.Sprintf("%d bytes so far", len(line))
+	// Only a line that isn't JSON, nor the start of it. After a gap a piece may
+	// begin in the middle of one.
+	if text := bytes.TrimLeft(line, " \t\r"); (fault.Code == "malformed" || fault.Code == "truncated") &&
+		len(text) > 0 && text[0] != '{' && text[0] != '[' && !json.Valid(text) {
+		said = fmt.Sprintf("%q", line[:min(len(line), 500)])
+	}
+	log.Printf("box %s: process %d: %s can't be followed (%s) from byte %d: %s",
+		k.Box, k.Process, fault.Stream, fault.Code, fault.Start, said)
 }
 
 func (r records) observe(ctx context.Context, k child, old checkpoint, out, stderr prefix, next decoder, faults ...streamRange) error {
