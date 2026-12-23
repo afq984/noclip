@@ -14,6 +14,18 @@ export class HubSettings extends SignalWatcher(LitElement) {
   }
   protected render() {
     const m = this.model;
+    // This computer's is its link to herdr: said by the list's rule, so not to someone who
+    // doesn't use it. Other computers were added by the user.
+    const machines = m.machines.filter(
+      (machine) =>
+        machine.m !== "local" ||
+        machine.state === "up" ||
+        machine.state === "incompatible" ||
+        m.agents.some((a) => a.m === "local"),
+    );
+    // What only concerns agents in a terminal is left out while there's no machine for them:
+    // chat with them, word of a machine that's gone, and held approvals. Host agents have none.
+    const terminals = machines.length > 0;
     return html`<section class="standard-page">
       <h1>Settings</h1>
       <h2 class="section-heading">Notifications</h2>
@@ -48,55 +60,66 @@ export class HubSettings extends SignalWatcher(LitElement) {
           ["showText", "Show message text"],
           ["unreachable", "Machine not connected"],
         ] as const
-      ).map(
-        ([key, label]) =>
-          html`<label class="setting-row"
-            ><span>${label}</span
-            ><span class="switch-box"
-              ><input
-                type="checkbox"
-                .checked=${m.rules?.[key] ?? key === "chat"}
-                ?disabled=${!m.online || !m.rules}
-                @change=${(e: Event) => m.setRules({ [key]: (e.target as HTMLInputElement).checked })} /><span
-                class="switch"
-                aria-hidden="true"
-              ></span></span
-          ></label>`,
-      )}
-      <h2 class="section-heading">Approvals</h2>
-      <p class="muted">
-        Held command approvals wait up to 10 minutes for your devices. An
-        agent's own switch, in its ⋯ sheet, overrides this.
-      </p>
-      ${m.approvalDefaults.map(
-        (approval) =>
-          html`<label class="setting-row"
-              ><span>Hold ${approval.name} approvals</span
+      )
+        .filter(
+          ([key]) => terminals || (key !== "chat" && key !== "unreachable"),
+        )
+        .map(
+          ([key, label]) =>
+            html`<label class="setting-row"
+              ><span>${label}</span
               ><span class="switch-box"
                 ><input
                   type="checkbox"
-                  .checked=${approval.hold}
-                  ?disabled=${!m.online}
-                  @change=${(event: Event) => {
-                    const input = event.target as HTMLInputElement;
-                    const hold = input.checked;
-                    input.checked = approval.hold;
-                    m.send({
-                      t: "approvals.default.set",
-                      id: m.id(),
-                      kind: approval.kind,
-                      hold,
-                    });
-                  }} /><span class="switch" aria-hidden="true"></span></span
-            ></label>
-            ${
-              approval.holdShowsDialog
-                ? html`<p class="muted">
-                    ${approval.name} may show a dialog during the hold.
-                  </p>`
-                : nothing
-            }`,
-      )}
+                  .checked=${m.rules?.[key] ?? key === "chat"}
+                  ?disabled=${!m.online || !m.rules}
+                  @change=${(e: Event) => m.setRules({ [key]: (e.target as HTMLInputElement).checked })} /><span
+                  class="switch"
+                  aria-hidden="true"
+                ></span></span
+            ></label>`,
+        )}
+      ${
+        terminals
+          ? html`<h2 class="section-heading">Approvals</h2>
+              <p class="muted">
+                Held command approvals wait up to 10 minutes for your devices.
+                An agent's own switch, in its ⋯ sheet, overrides this.
+              </p>
+              ${m.approvalDefaults.map(
+                (approval) =>
+                  html`<label class="setting-row"
+                      ><span>Hold ${approval.name} approvals</span
+                      ><span class="switch-box"
+                        ><input
+                          type="checkbox"
+                          .checked=${approval.hold}
+                          ?disabled=${!m.online}
+                          @change=${(event: Event) => {
+                            const input = event.target as HTMLInputElement;
+                            const hold = input.checked;
+                            input.checked = approval.hold;
+                            m.send({
+                              t: "approvals.default.set",
+                              id: m.id(),
+                              kind: approval.kind,
+                              hold,
+                            });
+                          }} /><span
+                          class="switch"
+                          aria-hidden="true"
+                        ></span></span
+                    ></label>
+                    ${
+                      approval.holdShowsDialog
+                        ? html`<p class="muted">
+                            ${approval.name} may show a dialog during the hold.
+                          </p>`
+                        : nothing
+                    }`,
+              )}`
+          : nothing
+      }
       <h2 class="section-heading">Display on this device</h2>
       <div class="setting-row">
         <span>Theme</span><span class="muted">Follows your system</span>
@@ -128,26 +151,16 @@ export class HubSettings extends SignalWatcher(LitElement) {
         }
         held messages
       </p>
-      <h2 class="section-heading">Machines</h2>
-      ${m.machines
-        // This computer's is its link to herdr: said by the list's rule, so not to someone who
-        // doesn't use it. Other computers were added by the user.
-        .filter(
-          (machine) =>
-            machine.m !== "local" ||
-            machine.state === "up" ||
-            machine.state === "incompatible" ||
-            m.agents.some((a) => a.m === "local"),
-        )
-        .map(
-          (machine) =>
-            html`<div class="setting-row">
-              <span>${machine.label}</span
-              ><span
-                >${machine.state === "up" ? "✓ Connected" : "Not connected"}</span
-              >
-            </div>`,
-        )}
+      ${machines.length ? html`<h2 class="section-heading">Machines</h2>` : nothing}
+      ${machines.map(
+        (machine) =>
+          html`<div class="setting-row">
+            <span>${machine.label}</span
+            ><span
+              >${machine.state === "up" ? "✓ Connected" : "Not connected"}</span
+            >
+          </div>`,
+      )}
       <h2 class="section-heading">Devices</h2>
       ${m.devices.map(
         (d) =>

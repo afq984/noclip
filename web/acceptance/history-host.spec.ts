@@ -195,6 +195,34 @@ test("Settings leaves out this computer's herdr line where there's none", async 
   ).toContainText("Connected");
 });
 
+test("Settings leaves out what only concerns terminal agents where there's no machine", async ({
+  page,
+}) => {
+  await page.route("**/fixtures/agents.json", async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    const local = json.machines.find((x: { m: string }) => x.m === "local");
+    await route.fulfill({
+      response,
+      json: { ...json, agents: [], machines: [{ ...local, state: "down" }] },
+    });
+  });
+  await page.goto("/settings?mock=1&scenario=box-host");
+  const settings = page.locator("hub-settings");
+  await expect(settings.getByText("Needs you")).toBeVisible();
+  const gone = [
+    "Machines",
+    "Machine not connected",
+    "Chat messages",
+    "Approvals",
+  ];
+  for (const word of gone)
+    await expect(settings.getByText(word, { exact: true })).toHaveCount(0);
+  await page.evaluate(() => window.__mockHub!.setMachine("local", "up"));
+  for (const word of gone)
+    await expect(settings.getByText(word, { exact: true })).toBeVisible();
+});
+
 test("an old conversation that's open says nothing when the link drops", async ({
   page,
 }) => {
