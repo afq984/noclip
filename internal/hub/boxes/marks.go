@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -79,7 +80,7 @@ func (m *Manager) markAgents(k viewKey, entries []conv.Entry) {
 		// The records may lack the line: a list of joined prompts could miss
 		// one, or the hub's state may be newer than the session. noclip's tag is
 		// enough then, except on what the user sent, who can type it too.
-		case strings.Contains(u.Text, noclipTag) && !usersOwn(u, records):
+		case tagged(u.Text) && !usersOwn(u, records):
 			u.From = &transcript.From{}
 		}
 	}
@@ -112,6 +113,13 @@ func (m *Manager) promptRecords(ctx context.Context, box string, ids []string) (
 		records[line] = r
 	}
 	return records, rows.Err()
+}
+
+// tagged says whether a line of the text begins as noclip's own do. The tag
+// further into a line is somebody speaking of it: an agent's lines have a mark
+// before them.
+func tagged(text string) bool {
+	return slices.ContainsFunc(lines(text), func(line string) bool { return strings.HasPrefix(line, noclipTag) })
 }
 
 // usersOwn says whether a message is exactly one that the user sent, by the

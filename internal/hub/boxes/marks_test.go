@@ -218,6 +218,19 @@ func TestMarkAgentMessages(t *testing.T) {
 	if got, said := mark(lost[0]); got != mixed || said != fromA {
 		t.Error("with no record of the line:", got, said)
 	}
+	// noclip's line begins a line. In a joined row it may not be the first.
+	for text, want := range map[string]string{
+		"Why does it say [noclip] here?": "user",
+		"  [noclip] indented":            "user",
+		"first\n" + fromA:                mixed,
+		"first\u2028" + notice:           mixed,
+	} {
+		e := []conv.Entry{{Events: []transcript.Event{{User: &transcript.UserMsg{Text: text}}}}}
+		f.m.markAgents(viewKey{"b-newer", boss.Agent}, e)
+		if got, _ := mark(e[0]); got != want {
+			t.Errorf("with no record, %q: %q", text, got)
+		}
+	}
 
 	// Where the records can't be read, nothing is shown as the user's.
 	ctx, cancel := context.WithCancel(t.Context())
