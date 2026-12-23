@@ -4,6 +4,7 @@ package boxes
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -11,8 +12,8 @@ import (
 	"path"
 	"slices"
 	"strings"
-	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
@@ -23,7 +24,31 @@ import (
 type AgentStart struct {
 	Device, Key, Box, Harness string
 	Folder, Mode, Model       string
-	Name                      string // a label only; addresses and records use the ID
+	Message                   StartMessage // zero for none
+	Name                      string       // a label only; addresses and records use the ID
+
+	asked *asked // for a start that an agent asked for
+}
+
+// StartMessage is a new agent's first message, with the rid a box.send of it
+// would carry.
+type StartMessage struct{ RID, Text string }
+
+// Valid says whether the message has the form of a box.send, with at most limit
+// bytes of text.
+func (m StartMessage) Valid(limit int) bool {
+	return sendRID.MatchString(m.RID) && m.Text != "" && len(m.Text) <= limit && utf8.ValidString(m.Text) &&
+		!strings.ContainsFunc(m.Text, control)
+}
+
+// A repeat of a key is the same request only with the same rid and text: the hub
+// has the message under that rid alone, and an app left waiting under another
+// would take it for lost and send it again. A valid rid has a fixed length.
+func (m StartMessage) digest() string {
+	if m == (StartMessage{}) {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(m.RID+m.Text)))
 }
 
 // StartedAgent is a saved start: the agent and its first run.
@@ -55,26 +80,14 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 	if !s.Unboxed && q.Folder != "" && !mounted(s.Home, q.Folder) {
 		return none, ErrFolder
 	}
-	m.mu.Lock()
-	if m.ctx.Err() != nil || m.store == nil { // too late to look the request up
-		m.mu.Unlock()
-		return none, ErrUnknown
+	ctx, done, err := m.startTurn(ctx, q.Box)
+	if err != nil {
+		return none, err
 	}
-	m.actions.Add(1)
-	m.mu.Unlock()
-	defer m.actions.Done()
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	defer context.AfterFunc(m.ctx, cancel)()
-	// One at a time in a box: a repeat finds what the first one saved, and each
-	// ID is later than the last.
-	lock, _ := m.naming.LoadOrStore(q.Box, new(sync.Mutex))
-	turn := lock.(*sync.Mutex)
-	turn.Lock()
-	defer turn.Unlock()
+	defer done()
 
 	intent := startIntent{Source: q.Device, Key: q.Key, Kind: "agent", Harness: q.Harness, Operation: "create",
-		Requested: startChoices{q.Folder, q.Mode, q.Model}, Name: q.Name}
+		Requested: startChoices{q.Folder, q.Mode, q.Model}, Message: q.Message.digest(), Name: q.Name}
 	// The lookups don't stop with ctx: an agent that is saved must be found.
 	saved, err := scanStart(m.store.DB.QueryRowContext(context.WithoutCancel(ctx),
 		selectStart+` WHERE box=? AND source=? AND request_key=?`, q.Box, q.Device, q.Key))
@@ -89,22 +102,12 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 	}
 
 	r := records{m.store}
-	// On the host the folder is checked here, and the agent starts where its
-	// links lead now.
-	var in startIn
-	if s.Unboxed {
-		if in.folder, err = r.hostFolder(ctx, s, q.Folder); err != nil {
-			return none, err
-		}
-		in.env = s.Env
-		if !m.open(q.Box) {
-			m.startHost(ctx, all)
-		}
+	in, err := m.hostStart(ctx, all, s, q.Folder)
+	if err != nil {
+		return none, err
 	}
-	m.mu.Lock()
-	open := m.routers[q.Box]
-	m.mu.Unlock()
-	if open == nil || !m.open(q.Box) {
+	open := m.opened(q.Box)
+	if open == nil {
 		return none, ErrNotOpen
 	}
 	b, err := r.load(ctx, q.Box)
@@ -125,12 +128,42 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 		return none, err
 	}
 	intent.Agent = agentID(newest, time.Now())
-	got, err := open.startClaude(ctx, intent, nil, messaging{s.RunKey, s.DataHome}, in)
+	in.first, in.asked = q.Message, q.asked
+	return m.launch(ctx, open, intent, nil, messaging{s.RunKey, s.DataHome}, in)
+}
+
+// hostStart checks the folder a host agent is to start in, and starts the host
+// if it takes no work. A box needs neither.
+func (m *Manager) hostStart(ctx context.Context, all, s Setup, folder string) (in startIn, err error) {
+	if !s.Unboxed {
+		return in, nil
+	}
+	// The folder is checked here, and the agent starts where its links lead now.
+	if in.folder, err = (records{m.store}).hostFolder(ctx, s, folder); err != nil {
+		return in, err
+	}
+	in.env = s.Env
+	if !m.open(launch.HostID) {
+		m.startHost(ctx, all)
+	}
+	return in, nil
+}
+
+// launch saves a start and sends it to the open box. A nil error means it is
+// saved, however it went.
+func (m *Manager) launch(ctx context.Context, open *router, intent startIntent, scan registryScan, msg messaging, in startIn) (StartedAgent, error) {
+	var none StartedAgent
+	id := open.local.id
+	got, err := open.startClaude(ctx, intent, scan, msg, in)
 	if got.Outcome == "" {
 		// A save can fail at its commit and still be there. Only what the
 		// records don't have is answered as not started.
 		var lookup error
-		switch got, lookup = r.savedStart(context.WithoutCancel(ctx), b.ID, intent); {
+		switch got, lookup = (records{m.store}).savedStart(context.WithoutCancel(ctx), id, intent); {
+		case errors.Is(lookup, sql.ErrNoRows) && errors.Is(err, ErrKeyReused): // the message's rid
+			return none, ErrKeyReused
+		case errors.Is(lookup, sql.ErrNoRows) && errors.Is(err, ErrCallerGone):
+			return none, ErrCallerGone
 		case errors.Is(lookup, sql.ErrNoRows):
 			return none, fmt.Errorf("%w: %w", ErrNotOpen, err)
 		case lookup != nil:
@@ -138,9 +171,9 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 		}
 	}
 	if err != nil {
-		log.Printf("box %s: agent %s: %v", b.ID, got.Agent, err)
+		log.Printf("box %s: agent %s: %v", id, got.Agent, err)
 	}
-	m.Wake(b.ID) // the loop sends Initialize
+	m.Wake(id) // the loop sends Initialize
 	return StartedAgent{got.Agent, got.Job}, nil
 }
 

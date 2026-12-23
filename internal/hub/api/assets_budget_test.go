@@ -11,12 +11,14 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 )
 
+var shellPrecache = regexp.MustCompile(`"(/assets/[^"]+)"`)
 var shellTags = regexp.MustCompile(`(?i)<(?:script|link|img)\b[^>]*>`)
 var shellAttributes = regexp.MustCompile(`(?i)(src|href|rel)\s*=\s*(?:"([^"]*)"|'([^']*)')`)
 var shellCSSURLs = regexp.MustCompile(`(?i)url\(\s*(?:"([^"]*)"|'([^']*)'|([^\s)]+))\s*\)|@import\s+(?:"([^"]*)"|'([^']*)')`)
@@ -59,6 +61,11 @@ func shellReferences(t *testing.T, name string, contents []byte) []string {
 	t.Helper()
 	var refs []string
 	switch {
+	case name == "sw.js":
+		// What the worker precaches is fetched on the first load too.
+		for _, match := range shellPrecache.FindAllSubmatch(contents, -1) {
+			refs = append(refs, string(match[1]))
+		}
 	case strings.HasSuffix(name, ".html"):
 		for _, tag := range shellTags.FindAll(contents, -1) {
 			attrs := map[string]string{}
@@ -87,6 +94,71 @@ func shellReferences(t *testing.T, name string, contents []byte) []string {
 		}
 	}
 	return refs
+}
+
+// builtDist is the production Lit build.
+func builtDist(t *testing.T) fs.FS {
+	t.Helper()
+	dir := os.Getenv("NOCLIP_BUDGET_WEB_DIST")
+	if dir == "" {
+		if os.Getenv("TEST_SRCDIR") == "" {
+			t.Skip("Bazel supplies the production Lit dist")
+		}
+		t.Fatal("missing Lit dist runfile")
+	}
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), dir)
+	}
+	return os.DirFS(dir)
+}
+
+// The budget counts what coldShell finds, so every built file has to be found there, save the
+// simulated hub, which a normal load mustn't fetch or carry.
+func TestColdAppLoadBudgetLeavesOnlyTheMockOut(t *testing.T) {
+	dist := builtDist(t)
+	raw, err := fs.ReadFile(dist, "meta.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta struct {
+		Outputs map[string]struct {
+			EntryPoint string
+			Inputs     map[string]any
+		}
+	}
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		t.Fatal(err)
+	}
+	cold := map[string]bool{}
+	for _, route := range coldShell(t, dist) {
+		cold[assetFilename(route)] = true
+	}
+	mocks := 0
+	for output, built := range meta.Outputs {
+		name := "assets/" + path.Base(output)
+		if built.EntryPoint == "shared/mockhub.ts" {
+			mocks++
+			if cold[name] {
+				t.Errorf("a normal load fetches %s, the simulated hub", name)
+			}
+			response := shellResponse(t, &Server{Assets: dist, PublicURL: "https://hub.test"}, "/"+name, "")
+			if got := response.Header().Get("Cache-Control"); !strings.Contains(got, "immutable") {
+				t.Errorf("%s Cache-Control = %q", name, got)
+			}
+			continue
+		}
+		if !cold[name] {
+			t.Errorf("%s is built but not counted as part of the first load", name)
+		}
+		for input := range built.Inputs {
+			if strings.Contains(path.Base(input), "mock") {
+				t.Errorf("%s ships %s", name, input)
+			}
+		}
+	}
+	if mocks != 1 {
+		t.Errorf("%d outputs of their own for the simulated hub, want 1", mocks)
+	}
 }
 
 func assetFilename(route string) string {
@@ -121,17 +193,7 @@ const coldAppGzipCap = 143_862
 const coldFontCap = 762_423
 
 func TestColdAppLoadBudget(t *testing.T) {
-	dir := os.Getenv("NOCLIP_BUDGET_WEB_DIST")
-	if dir == "" {
-		if os.Getenv("TEST_SRCDIR") == "" {
-			t.Skip("Bazel supplies the production Lit dist")
-		}
-		t.Fatal("missing Lit dist runfile")
-	}
-	if !filepath.IsAbs(dir) {
-		dir = filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), dir)
-	}
-	dist := os.DirFS(dir)
+	dist := builtDist(t)
 	server := &Server{Assets: dist, PublicURL: "https://hub.test"}
 	contentTypes := map[string]string{
 		".html":        "text/html",
@@ -160,6 +222,9 @@ func TestColdAppLoadBudget(t *testing.T) {
 			continue
 		}
 		identity := shellResponse(t, server, route, "")
+		if got := identity.Header().Get("Cache-Control"); strings.HasPrefix(route, "/assets/") && !strings.Contains(got, "immutable") {
+			t.Errorf("%s Cache-Control = %q", route, got)
+		}
 		gzipResponse := shellResponse(t, server, route, "gzip")
 		brotliResponse := shellResponse(t, server, route, "gzip, br")
 		etags := map[string]bool{}

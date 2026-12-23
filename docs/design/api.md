@@ -1021,9 +1021,9 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
 | `box.create{key,label,harnesses}`; `label` as under Budgets | `ok{box,noLogin?}` once set up | `rid_conflict`; `box_failed`: setup (no `box`: nothing to show), incomplete or pending_install | The box as it is, without `noLogin`. incomplete stays so (logins are never copied again; a new box needs a new key). pending_install tries installing again. | The box is listed; resending tells which is yours. |
 | `box.start{box}` | `ok` once running | `box_unavailable`, `box_failed{box,reason}`, `outcome_unknown` | Acts on the current state. | starting, then running or failed |
 | `box.stop{box}` | `ok` once confirmed stopped | `box_unavailable`, `box_failed{reason: setup, check_failed or unit_active}`, `outcome_unknown` | `ok` if stopped. | stopping, then stopped |
-| `agent.start{key,box,harness,folder?,mode?,model?,name?}` | `ok{box,agent,run}` once saved, before the harness is ready | `box_unavailable` (also while recovering), `not_supported`, `rid_conflict`, `outcome_unknown` | The same agent, even a failed one; a new try needs a new key. | driver starting, initializing, then live, failed or unconfirmed |
+| `agent.start{key,box,harness,folder?,mode?,model?,name?,message?}` | `ok{box,agent,run}` once saved, before the harness is ready | `box_unavailable` (also while recovering), `not_supported`, `rid_conflict`, `outcome_unknown` | The same agent, even a failed one; a new try needs a new key. | driver starting, initializing, then live, failed or unconfirmed |
 | `agent.stop{key,box,run}` | `ok` once saved; not proof of exit | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the current one) | Same key: `ok`. A new key once it's stopping: `agent_state`. | stopping, then stopped, stopping with a `loss`, or unconfirmed (exit_unknown) |
-| `agent.resume{key,box,run,acceptIncompleteScan?}`, `run` from `driver.run` | `ok{run}` once saved, the new run | `box_unavailable`, `agent_state` (not offered, `run` isn't the latest, or `session_move`), `session_held`, `scan_failed`, `scan_incomplete`, `rid_conflict` | The same attempt. | driver starting; `outcome` stays until it is live |
+| `agent.resume{key,box,run,acceptIncompleteScan?}`, `run` from `driver.run` | `ok{run}` once saved, the new run | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the latest; else not offered, or `session_move`), `session_held`, `scan_failed`, `scan_incomplete`, `rid_conflict`; on the host `bad_request` for its folder | The same attempt. | driver starting; `outcome` stays until it is live |
 | `agent.discard{box,loss}`, after the trial | `ok` once recorded | `not_supported` in the trial; later `agent_state`, `loss_changed` | `ok` if that loss was discarded. | `driver.loss` is gone |
 
 - **Stopping a box** ends every process in it and keeps its home. A turn without a result becomes `outcome: "unknown"`,
@@ -1032,9 +1032,15 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
   write. `ok` means saved and promises no more. The hub also sends one Interrupt if it can at that moment: the agent
   ready and unfaulted, no write waiting for its outcome, the box not recovering, and the harness able to take it.
   Otherwise it only closes. A close that failed or timed out stays owed, and is sent once the hub reaches the same process
-  again (`internal/hub/boxes/controls.go:44–109`). Work already written may still run. A closed input doesn't end the
-  process at once: neither `stopping` nor `unconfirmed` proves it exited, `stopped` does. Interrupt instead ends one turn
-  and leaves the session running.
+  again (`internal/hub/boxes/controls.go`). Work already written may still run. A closed input doesn't end the
+  process at once: neither `stopping` nor `unconfirmed` proves it exited, `stopped` does. An agent still there 10 s after
+  the hub saw the Stop gets `SIGTERM` to its process group, and 10 s later `SIGKILL`
+  (`internal/hub/boxes/agentstop.go`), so a Stop also ends one that hangs, and cuts off a turn that takes longer. A
+  hub restart or a box opened again counts the time anew. A process outside the group goes on until its box or the host's unit
+  stops: Claude Code starts some commands in groups of their own, and after `SIGKILL` nothing ends those, which on the
+  host run on the user's machine. One that holds the agent's output, as after an agent that ended by itself,
+  doesn't keep it from `stopped`: 10 s after the process is gone, what has come is read and the box closes its end
+  (`internal/hub/boxes/live.go`). The command goes on, but writing there now gets it a broken pipe. Interrupt instead ends one turn and leaves the session running.
 - **agent.start.** The hub looks up the key first: a repeat is answered with the agent saved under it. Only a new key
   gets an agent ID, which the hub picks. It begins with the time of creation, so IDs sort oldest first, and that is the
   order of a box's agents, new ones last. The user chooses harness, folder, mode and model
@@ -1069,7 +1075,18 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
     Leave it out for none. It is part of the request: the same key with another name is `rid_conflict`.
   - `mode` or `model`: one the harness doesn't list is `not_supported`. That includes the mode `default`, which Claude
     Code uses for one that asks.
-- **agent.resume** never sends a prompt again. After `scan_incomplete`, the user may accept the incomplete scan.
+- **A first message:** `message: {rid, text}`, with `rid` as for `box.send`. The hub saves it in the step that saves
+  the start, as a held message of the new run, so it waits, goes in and has its states as a `box.send` of that `rid`,
+  and a repeat posted as one is the same message. A bad `rid`, or a `text` that is empty, over
+  `welcome.limits.textBytes` or has a control character other than newline and tab, is `bad_request`. A repeat of the
+  `key` gives the same agent only with the same `rid` and `text`: another of either, or a `message` added or left out,
+  is `rid_conflict`, so the app never waits for a `rid` the hub doesn't have. A `rid` the device has used for another
+  message is `rid_conflict` too, and saves nothing. If the start fails, the message is `done`, refused · not_written,
+  saved in the step that records the failure.
+- **agent.resume** never sends a prompt again. After `scan_incomplete`, the user may accept the incomplete scan. On the
+  host the new run gets the environment the hub has now, and starts in the folder the agent ran in, under the same rules
+  as `agent.start` then and there. A folder that is gone, or is now a link, is refused as `agent.start` refuses one, with
+  `why: "missing"` for the link.
 - **Output that can't be read.** `driver.loss` says so, on an agent whose driver stays `stopping`. Discarding it is after
   the first trial (council session 033), so `agent.discard` is refused `not_supported`. Stopping the box ends the agent
   (`boxes/records.go:321–332`, not tested here), and `driverNote` says so.
@@ -1109,6 +1126,9 @@ the session-move bar (`starts.go:225–241`); the two scan outcomes (`claude.go:
 machine IDs (`internal/hub/adapters.go:26–38`), so no terminal can have that address, and it keys routes, watches,
 presence and cached pages apart from terminals. Input doesn't use it: `box.send` names `box` and `agent`.
 
+`transcript` is true for a box agent whose conversation the hub reads itself, for now a Claude Code one. A client
+opens it with `conv.open` of `m` and `conv.key`, once it has a `conv`; where `transcript` is false it opens none.
+
 - The hub dispatches on `box.send`, and on the `box:` prefix, before it looks up or validates anything as a terminal.
   A box request that fails is refused; it is never retried as a terminal's.
 - `box.send` with an `m` or `term` is `bad_request`.
@@ -1123,8 +1143,14 @@ presence and cached pages apart from terminals. Input doesn't use it: `box.send`
 **Prompts and Interrupt** are `box.send{rid,box,agent,kind,aim,clientAt,heldMs,payload}`. The hub saves one record per
 device and `rid`, apart from the terminal queue. A box message's state is
 `box.send.state{rid,kind,version,at,state,…}`, never `send.state`: `queued` (`queuePos`), `sending`, `done` (`outcome`,
-`reason`) or `none`, with `receipt` and `promptId`.
+`reason`) or `none`, with `receipt` and `promptUid`: the `uid` of the conversation's event for the message, from its
+first state on. The app hides its own copy once the conversation shows an event with that `uid`.
 
+- **`promptUid`** is the `uid` of the event that shows a text message in the conversation, for the app to hide its own
+  copy by. Every state of a message that was saved to be sent has it, `queued` included; one refused at once, `none` and
+  an Interrupt have none. No event may ever carry it: when the harness files several waiting messages as one row, the row
+  has the last one's. So the app also drops its copy once `receipt` has `started`. The hub tells that at least 300 ms
+  after it learned it, behind the conversation's own updates, which usually show the message by then.
 - **`rid`** is `b` and 64 random lowercase hex digits, made at the tap and saved, with the whole message, before it is
   posted. A terminal's is 8–64 bytes, so the two never meet: `send.query` and `send.cancel` take either, and answer a
   box `rid` with `box.send.state`. Any other form on `box.send`, or `send.verify` of a box `rid`, is an error.
@@ -1135,7 +1161,19 @@ device and `rid`, apart from the terminal queue. A box message's state is
   `rid` before the agent: the same message gets the saved state, and a changed one `rid_conflict`.
 - **Prompt:** `kind: "text"`, `payload: {text}`. An agent that is initializing or busy takes a hold, which also waits
   through a recovery. `send.cancel` drops a held one, and says `cancelled` again if repeated; later it is `too_late`.
-- **Interrupt:** `kind: "interrupt"`, `payload: {key: "Escape"}`. It needs a live tap: the app never retries one.
+  A `text` has no control character but newline and tab: another one is `bad_request`, and the app takes them out before
+  it sends.
+- **Interrupt:** `kind: "interrupt"`, `payload: {key: "Escape"}`. It needs a live tap: the app never retries one, and the
+  hub never holds one or writes it again. It isn't counted in the limits below. The hub looks through what the agent wrote
+  and it hasn't read yet, reads that first if a turn ended in it, and then checks in the transaction that saves the write
+  that the named turn is open. Output that never pauses holds an Interrupt up for 0.3 seconds at most. For 10 seconds
+  after the agent took one, another of the same turn is refused `turn_changed`: the turn is ending, so a second one could
+  only end the next.
+- **What the hub can't rule out:** Claude Code ends whatever turn is open when the Interrupt arrives, so when the named
+  turn ends within the milliseconds the line takes, and a message already waits in Claude Code, that message's turn is
+  ended instead. The Interrupt then reads failed · `turn_changed`, and that turn's own result says that it was interrupted.
+  The message isn't lost: it stays in the conversation, marked as interrupted by the user, and the model reads it with the
+  next message, but doesn't answer it before.
 
 `version` and `since` stay JSON numbers: integers from 0 to 9,007,199,254,740,991, which a browser holds exactly. The hub
 takes them from one counter in the transaction that saves the row, and rolls back the whole of one that would pass the
@@ -1143,8 +1181,9 @@ bound, a batch included. It checks the stored values when it opens the store, af
 serve with one past the bound. A `since` outside the range is `bad_request`.
 
 **Refused for good, or not now.** A lasting refusal is saved and answered as `box.send.state` `done`: the message is
-finished, and a new try needs a new `rid`. A passing one saves nothing and is `err{code, retry: true}`: the app keeps a
-prompt in its outbox and posts it again as a retry. So a prompt written offline survives a hub restart under its `rid`.
+finished, and a new try needs a new `rid`. With a passing one this post saved nothing, and the answer is
+`err{code, retry: true}`: the app keeps a prompt in its outbox and posts it again as a retry. So a prompt written offline
+survives a hub restart under its `rid`.
 
 | Saved refusal | `outcome` · `reason` |
 |---|---|
@@ -1157,11 +1196,15 @@ prompt in its outbox and posts it again as a retry. So a prompt written offline 
 
 | Not saved | `code` |
 |---|---|
-| The box is recovering or reconnecting | `box_unavailable` |
+| The box is recovering or reconnecting, or boxes are off | `box_unavailable` |
 | No answer yet about the agent's process | `agent_starting` |
 | A limit below is full | `queue_full` |
 | Over the rate of §2.7 | `rate_limited` |
-| Another write holds the slot an Interrupt needs | `busy` |
+| For 2 seconds another write held the slot an Interrupt needs, or the hub hadn't read the end of a turn | `busy` |
+
+These carry `retry: true`. A box that isn't in the hub's list is `not_found`, without it. `internal`, also without it,
+means that the hub can't tell whether the message was saved. The app keeps it as unanswered, offers no Cancel, and asks
+again with the same `rid`.
 
 **Waiting after "not now".** A change of the agent's or box's record gets one try, 1 second later. Otherwise the app
 posts again after a new connection has caught up, or after 5 seconds, doubling to 60 (`boxRetryMs`), never within 5
@@ -1181,7 +1224,8 @@ message written offline comes back `agent_gone` or `run_changed`. After `unknown
 that it could arrive twice (`boxRecoveryText`).
 
 Proposed limits, the team's and not the owner's: `welcome.limits` (16 KiB of text, 8 open per agent) hold for box
-prompts, counted apart from terminal sends, with 32 open per device and 4 MiB of encoded input in all.
+prompts, counted apart from terminal sends, with 32 open per device and 4 MiB of encoded input in all. Open is every one
+that isn't `done`: held, being written, or written with no word from the agent yet. The rate counts both kinds together.
 
 **What a saved message says.** A write can't be taken back, and may happen before the hub knows what came of it.
 
@@ -1190,12 +1234,14 @@ prompts, counted apart from terminal sends, with 32 open per device and 4 MiB of
 | Held | `queued` at `queuePos`, counted from 1 |
 | Cancelled; or before the write the run ended or the agent was suspended: nothing was sent | `done`, cancelled; refused · agent_gone or agent_suspended |
 | The write is committed | `sending` |
-| The box says nothing was written | `done`, refused · not_written |
+| The box says nothing of a message was written | `queued` again, before any later one. If its run takes no more input, `done`, refused · agent_gone or agent_suspended. After three cut writes in a row, `done`, refused · not_written |
+| The box says nothing of an Interrupt was written | `done`, refused · not_written |
 | Whether it was written can't be told | `done`, unknown |
 | Written, no receipt yet | `sending` |
 | Its run ended with no receipt | `done`, unconfirmed |
 | The harness acknowledged it | `done`, delivered |
 | The harness refused it after the write | `done`, failed |
+| The harness took an Interrupt after the result of the turn it names | `done`, failed · turn_changed |
 
 `receipt` lists what the harness said, apart from the outcome: `acknowledged`, `started`, `still_queued`, `refused`,
 `cancelled`, `discarded`, and `conflict` when two can't both be true. It can arrive while `sending`, and later evidence
@@ -1235,7 +1281,7 @@ diagnostic, attribution or capability a box supplies routes a request, names a t
 | `name` | The one given at `agent.start`, else empty: the app then shows the folder's last part. Only a label: nothing finds an agent by it. A name the user gives will replace it (no request yet). |
 | `startedBy` | The saved start's starter: the ID of the agent in the same box that started this one. Left out when the user did, as for every agent so far. |
 | `conv.key`, `cwd` | The saved start: the session and folder noclip chose, never the ones the output names. `cwd` is sent with the box's or host's home written `~` (`~` itself, or `~/…`); what is saved is the full path. |
-| `turn` | A handle the hub mints from the job and the position where it committed the turn's opening, never the harness's UUID. The Interrupt checks it again after waiting to write. |
+| `turn` | A handle the hub mints from the job and the position where it committed the turn's opening, never the harness's UUID. Not listed while the driver is `initializing`. The Interrupt checks it again after waiting to write. |
 | `status` | The first that holds: `unknown` unless the driver is live and followed (no `driver.reason`), or with `outcome: "unknown"`; `blocked` while it has an open question; `working` while a committed turn is open; else `idle`. A suspended agent keeps its `turn` and questions. |
 | `since`, `asOf` | The hub's clock, when it committed the fact. Kept in memory, so they restart with the hub. Left out while the hub doesn't know them, and the app then shows no time or duration. |
 | `completionSeq` | The hub's count of committed results. |
@@ -1276,15 +1322,30 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
 - **Earlier messages** come by `conv.before`, as far back as the hub holds them, usually the last 1 MiB of the file. With
   `stops: true` there are earlier ones that it can't show yet.
 - **A cut text** has `more`. While `more.writing` is true the text still grows, and its rest is there once it's finished.
-- **`liveness`** has state `none` while there is nothing yet, and reason `limited` while the agent prints too much to
-  show live: until its turn ends, only what the file has is shown.
+  - **A text over 1 MiB** in the session file is kept only so far, for the hub's memory, and so is all of a diff. Its
+    last line says that the rest is only in Claude Code's own file, and `conv.fetch` ends there. A message still shown
+    from the live output may be longer, and gets this end when the file's row takes its place.
+- **`liveness`** has state `none` while there is nothing yet, else `live`, and reason `limited` while the agent prints
+  too much to show live: until its turn ends, only what the file has is shown. Whether the agent still runs is in the
+  list only, as its `conv.liveness`.
 - **Only for the conversation this connection has open:** a `conv.before` or `conv.fetch` for another one, or for a page
   that was replaced, is `not_found`.
 - **Refusals of `conv.open`:** `not_found`; `queue_full` when eight conversations are being read; `box_unavailable` with
   the box's status as `detail.reason`; `box_failed` with reason `unread` when the file can't be read. After the last two
   the conversation stays open, and its page comes, without `re`, as soon as the hub can read it.
+  `not_found`, `queue_full` and `rate_limited` can pass by themselves: while the conversation is on screen the app
+  asks again, after 1 s, then twice as long each time, up to 30 s. The others it doesn't repeat.
 - **No agent messages (`channel`, `peerChat`, `chat.peerRefs`).** The box writes its own transcript, so an ID in it proves
   nothing.
+- **`from` says a message isn't all the user's:** `from?: { agent?: string; name?: string }` on a `user` event. What one
+  agent sends another, or starts one with, is a prompt like the user's own in Claude Code's file. noclip puts a line above
+  it that begins `[noclip] ` and says that the message is every line that starts with `>`, and marks every line of the
+  agent's text with `> `, so that nothing in it reads as noclip's or the user's. The hub marks the event from its records
+  of who sent each prompt. A text with a line that begins `[noclip] ` it marks whatever the records say, unless it is
+  exactly what the user sent. `agent` and `name` are there when the whole row is one agent's: `text` is then what the agent wrote,
+  without noclip's line and marks. Claude Code can join waiting prompts into one row, filed under the last one's `uid`:
+  that has an empty `from`, whoever's came last, and keeps every line. So has a notice of noclip's own, and a row the hub
+  can't tell about. Without `from` the message is the user's.
 - History ends at a refused session move, and a reconnect gets the same end. The hub never sends `conv.moved` on a box's
   word; the move shows as `driver.reason: "session_moved"`.
 

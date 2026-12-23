@@ -25,7 +25,8 @@ import (
 type boxSend struct {
 	Device, RID, Box, Agent, Kind, Run, Turn, Text string
 	Blocks                                         []promptBlock
-	HeldMS                                         int64 // since the tap, new on each post
+	HeldMS                                         int64  // since the tap, new on each post
+	sum                                            string // what an agent's repeat is compared by
 }
 
 // sendError is an error code for the app. Nothing is saved with it.
@@ -49,6 +50,9 @@ func control(c rune) bool { return c == 127 || c < 32 && c != '\n' && c != '\t' 
 // A retry is the same message if this is the same. HeldMS stays out. Each
 // field is framed by its length.
 func (s boxSend) digest() []byte {
+	if s.sum != "" {
+		return []byte(s.sum)
+	}
 	h := sha256.New()
 	for _, field := range []string{"noclip-box-send/1", s.Box, s.Agent, s.Kind, s.Run, s.Turn, s.Text} {
 		h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(field))))
@@ -131,62 +135,202 @@ const sendMaxHeld = 30 * 60 * 1000 // ms
 
 var errRevoked = errors.New("device revoked")
 
-// An agent's open messages from the app: those held for its run, and one being
-// written. A send's request key begins "send/".
-const openSends = `SELECT (SELECT count(*) FROM box_requests INDEXED BY box_request_held
-	WHERE box=?1 AND job=?2 AND state='held' AND request_key GLOB 'send/*') + (SELECT count(*) FROM box_inputs i
-	JOIN box_requests r USING(box,source,request_key)
-	WHERE i.box=?1 AND i.instance=?3 AND i.process=?4 AND i.outcome='pending' AND r.kind='message'
-	AND i.request_key GLOB 'send/*')`
-
-// send admits a box.send. Nothing is dispatched here.
-func (m *Manager) send(ctx context.Context, s boxSend, limits sendLimits) (sendRecord, error) {
-	m.mu.Lock()
-	db, r := m.store, m.routers[s.Box]
-	m.mu.Unlock()
-	if db == nil {
-		return sendRecord{}, errStale
+// A message goes with its device's request. An Interrupt's still lacks the turn.
+func (s boxSend) request() request {
+	q := request{Source: s.Device, Key: "send/" + s.RID, Kind: s.Kind}
+	if s.Kind == "text" {
+		q.Kind = "message"
 	}
-	// A box takes work once its router has recovered. Registering the call
-	// makes shutdown wait for it.
-	open := false
-	if r != nil {
-		if call, done, err := r.begin(ctx, true); err == nil {
-			defer done()
-			ctx, open = call, true
+	return q
+}
+
+// The line is made before its transaction, which holds the store's only connection.
+func (s boxSend) line() (inputLine, error) {
+	q := s.request()
+	return claudeLine(claude.PromptLine(claude.LineID(s.Box, q.Source, q.Key), []claude.Block{{Text: s.Text}}))
+}
+
+// A revoked device saves no message.
+func paired(ctx context.Context, c *sql.Conn, device string) error {
+	var id string
+	err := c.QueryRowContext(ctx, "SELECT id FROM devices WHERE id=? AND revoked_at IS NULL", device).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errRevoked
+	}
+	return err
+}
+
+// saveSend writes a message's record and, unless it is refused for good, the
+// held request for the run.
+func saveSend(ctx context.Context, c *sql.Conn, s boxSend, k child, reason string, line inputLine) (out sendRecord, err error) {
+	var held uint64
+	if reason == "" {
+		w := input{child: k, request: s.request(), inputLine: line, LineBytes: len(line.Body), State: "held",
+			digest: promptDigest([]promptBlock{{Kind: "text", Data: []byte(s.Text)}})}
+		if err := insertRequest(ctx, c, &w); err != nil {
+			return out, err
+		}
+		held = w.HubID
+	}
+	return recordSend(ctx, c, s, held, reason)
+}
+
+// recordSend writes the record of a message, whose request hubID is, or which is
+// refused for good.
+func recordSend(ctx context.Context, c *sql.Conn, s boxSend, hubID uint64, reason string) (out sendRecord, err error) {
+	out.HubID, out.Reason, out.At = hubID, reason, time.Now().UnixMilli()
+	if out.Version, err = store.Version(ctx, c); err != nil {
+		return out, err
+	}
+	_, err = c.ExecContext(ctx, `INSERT INTO box_sends(device_id,rid,req_sha,box,agent,kind,hub_id,reason,accepted_at,at,version)
+		VALUES(?,?,?,?,?,?,nullif(?,0),nullif(?,''),?,?,?)`,
+		s.Device, s.RID, s.digest(), s.Box, s.Agent, s.request().Kind, out.HubID, out.Reason, out.At, out.At, out.Version)
+	return out, err
+}
+
+// An agent's open messages from one kind of sender: those held for its run, one
+// being written, and those of which it hasn't said that it has them, as the app
+// counts them. Of the written ones only the last 100 are looked at. A send's
+// request key begins "send/". The kind is the source up to its colon: "" for the
+// user's devices, which have none.
+const openSends = `SELECT (SELECT count(*) FROM box_requests INDEXED BY box_request_held
+	WHERE box=?1 AND job=?2 AND state='held' AND request_key GLOB 'send/*'
+	AND substr(source,1,instr(source,':'))=?5) +
+	(SELECT count(*) FROM (SELECT i.outcome,` + sentReceipts + ` AS said
+		FROM box_inputs i JOIN box_requests r USING(box,source,request_key)
+		WHERE i.box=?1 AND i.instance=?3 AND i.process=?4 AND r.kind='message' AND i.request_key GLOB 'send/*'
+		AND substr(i.source,1,instr(i.source,':'))=?5
+		ORDER BY i.input_id DESC LIMIT 100)
+	WHERE outcome='pending' OR outcome='written' AND said=0)`
+
+// sendChanged gives an app's message a new version in the transaction that
+// changed its state, so that the app reads it again. Only a discarded one has a
+// reason. Other requests have no such record.
+func sendChanged(ctx context.Context, c *sql.Conn, w input, reason string) error {
+	if !strings.HasPrefix(w.Key, "send/") {
+		return nil
+	}
+	version, err := store.Version(ctx, c)
+	if err != nil {
+		return err
+	}
+	return changeOne(ctx, c, `UPDATE box_sends SET reason=nullif(?1,''),at=?2,version=?3 WHERE box=?4 AND hub_id=?5
+		AND (?1<>'')=EXISTS (SELECT 1 FROM box_requests WHERE box=?4 AND hub_id=?5 AND state='discarded')`,
+		reason, time.Now().UnixMilli(), version, w.Box, w.HubID)
+}
+
+// endSends gives the app's messages to runs that end their last state, in the
+// transaction that ends the runs and before their drivers say so: all of an
+// instance, or the one of a job. One still held is discarded, and reads
+// not_written if its run never had a process. Of one being written nobody can
+// tell whether it arrived. The caller saves that. One that was written and got
+// no receipt won't get any more.
+func endSends(ctx context.Context, c *sql.Conn, id, instance, job string) error {
+	rows, err := c.QueryContext(ctx, `SELECT r.request_key,r.hub_id,CASE WHEN r.state<>'held' THEN ''
+			WHEN s.process IS NULL THEN 'not_written' ELSE 'agent_gone' END
+		FROM box_requests r JOIN box_starts s USING(box,job) LEFT JOIN box_inputs i USING(box,source,request_key)
+		WHERE r.box=? AND s.instance=? AND ? IN ('',s.job) AND r.request_key GLOB 'send/*'
+		AND `+runGoing+` AND (r.state='held' OR i.outcome='pending' OR i.outcome='written' AND `+sentReceipts+`=0)
+		ORDER BY r.hub_id`, id, instance, job)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	type ending struct {
+		input
+		reason string
+	}
+	var all []ending
+	for rows.Next() {
+		var w ending
+		w.Box = id
+		if err := rows.Scan(&w.Key, &w.HubID, &w.reason); err != nil {
+			return err
+		}
+		all = append(all, w)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, w := range all {
+		if w.reason != "" {
+			if err := changeOne(ctx, c, "UPDATE box_requests SET state='discarded',body=NULL WHERE box=? AND hub_id=?", id, w.HubID); err != nil {
+				return err
+			}
+		}
+		if err := sendChanged(ctx, c, w.input, w.reason); err != nil {
+			return err
 		}
 	}
-	return records{db}.admit(ctx, s, open, limits)
+	return nil
+}
+
+// dropHolds discards the messages that no agent will take any more: its run
+// has ended or is suspended, or the device that sent it was unpaired.
+func (r records) dropHolds(ctx context.Context, box string) error {
+	old, err := r.oldHolds(ctx, box)
+	for _, w := range old {
+		var reason string
+		if err := r.db.DB.QueryRowContext(ctx, `SELECT CASE WHEN `+revokedHold+` THEN 'device_revoked'
+			WHEN `+holdRuns+` THEN 'agent_suspended' ELSE 'agent_gone' END
+			FROM box_requests r JOIN box_starts s USING(box,job) WHERE r.box=? AND r.hub_id=?`, w.Box, w.HubID).Scan(&reason); err != nil {
+			return err
+		}
+		if err := r.discardHeld(ctx, w, reason); err != nil {
+			return err
+		}
+	}
+	return err
+}
+
+// send admits a box.send, and wakes the live loop, which sends a message. An
+// Interrupt is sent at once.
+func (m *Manager) send(ctx context.Context, s boxSend, limits sendLimits) (sendRecord, error) {
+	db, ctx, r, done := m.taking(ctx, s.Box)
+	defer done()
+	if db.db == nil {
+		return sendRecord{}, errStale
+	}
+	defer m.Wake(s.Box)
+	if s.Kind == "interrupt" {
+		return r.interrupt(ctx, db, s)
+	}
+	return db.admit(ctx, s, r != nil, limits)
+}
+
+// taking returns the router of a box that takes work, which it does once its
+// router has recovered, and else none. Registering the call makes shutdown wait for it.
+func (m *Manager) taking(ctx context.Context, box string) (records, context.Context, *router, func()) {
+	m.mu.Lock()
+	db, r := m.store, m.routers[box]
+	m.mu.Unlock()
+	if db != nil && r != nil {
+		if call, done, err := r.begin(ctx, true); err == nil {
+			return records{db}, call, r, done
+		}
+	}
+	return records{db}, ctx, nil, func() {}
 }
 
 // admit saves a message in one transaction, as refused for good or as a hold
 // for the run it names. With an error nothing is saved. The order of answers is
 // the mock hub's (web/shared/mockhub.ts, accept and decideBox).
 func (r records) admit(ctx context.Context, s boxSend, open bool, limits sendLimits) (out sendRecord, err error) {
-	if !s.valid() {
+	if !s.valid() || s.Kind != "text" {
 		return out, sendError("bad_request")
 	}
-	if s.Kind == "interrupt" { // Its write is allocated with its record, by dispatch.
-		return out, sendError("not_supported")
-	}
-	q := request{Source: s.Device, Key: "send/" + s.RID, Kind: "message"}
 	var line inputLine
-	// Encode before taking the store's only connection.
 	if len(s.Text) <= limits.Text && len(s.Blocks) == 0 {
-		line, err = claudeLine(claude.PromptLine(claude.LineID(s.Box, q.Source, q.Key), []claude.Block{{Text: s.Text}}))
-		if err != nil {
+		if line, err = s.line(); err != nil {
 			return out, err
 		}
 	}
 	err = r.db.Tx(ctx, func(c *sql.Conn) error {
-		var device string
-		err := c.QueryRowContext(ctx, "SELECT id FROM devices WHERE id=? AND revoked_at IS NULL", s.Device).Scan(&device)
-		if errors.Is(err, sql.ErrNoRows) {
-			return errRevoked
-		} else if err != nil {
+		if err := paired(ctx, c, s.Device); err != nil {
 			return err
 		}
 		var found bool
+		var err error
 		if out, found, err = savedSend(ctx, c, s); err != nil || found {
 			return err
 		}
@@ -196,7 +340,7 @@ func (r records) admit(ctx context.Context, s boxSend, open bool, limits sendLim
 		}
 		if reason == "" {
 			var n int
-			if err := c.QueryRowContext(ctx, openSends, k.Box, k.Job, k.Instance, k.Process).Scan(&n); err != nil {
+			if err := c.QueryRowContext(ctx, openSends, k.Box, k.Job, k.Instance, k.Process, "").Scan(&n); err != nil {
 				return err
 			}
 			if n >= limits.PerAgent {
@@ -212,21 +356,7 @@ func (r records) admit(ctx context.Context, s boxSend, open bool, limits sendLim
 		case reason == "" && len(s.Blocks) > 0:
 			reason = "not_supported"
 		}
-		if reason == "" {
-			w := input{child: k, request: q, inputLine: line, LineBytes: len(line.Body), State: "held",
-				digest: promptDigest([]promptBlock{{Kind: "text", Data: []byte(s.Text)}})}
-			if err := insertRequest(ctx, c, &w); err != nil {
-				return err
-			}
-			out.HubID = w.HubID
-		}
-		out.Reason, out.At = reason, time.Now().UnixMilli()
-		if out.Version, err = store.Version(ctx, c); err != nil {
-			return err
-		}
-		_, err = c.ExecContext(ctx, `INSERT INTO box_sends(device_id,rid,req_sha,box,agent,kind,hub_id,reason,accepted_at,at,version)
-			VALUES(?,?,?,?,?,'message',nullif(?,0),nullif(?,''),?,?,?)`,
-			s.Device, s.RID, s.digest(), s.Box, s.Agent, out.HubID, out.Reason, out.At, out.At, out.Version)
+		out, err = saveSend(ctx, c, s, k, reason, line)
 		return err
 	})
 	if err != nil {

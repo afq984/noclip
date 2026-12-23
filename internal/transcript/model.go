@@ -46,10 +46,21 @@ type Image struct {
 	Media string `json:"media"`
 	Bytes int    `json:"bytes"`
 }
+
+// From names the agent that wrote the whole of a message. It is empty where
+// only part is an agent's, or where the hub can't tell.
+type From struct {
+	Agent string `json:"agent,omitempty"`
+	Name  string `json:"name,omitempty"`
+}
 type UserMsg struct {
 	Clip
 	Source string  `json:"source"`
 	Images []Image `json:"images,omitempty"`
+	// From is set when not all of the message is the user's: an agent wrote
+	// some of it, or may have. Only the hub sets it, from its own records, on
+	// the conversation of an agent in a box.
+	From *From `json:"from,omitempty"`
 	// Sends are the IDs of the prompts this message stands for, in the order
 	// they were sent, for matching a box's live echoes in the hub. Not sent to
 	// clients.

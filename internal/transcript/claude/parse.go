@@ -236,13 +236,21 @@ func Parse(v *t.Value, ctx t.Context) []t.Event {
 			out = []t.Event{{Kind: "notice", Notice: &t.Notice{Code: "summary", Clip: t.Clip{Text: t.Flatten(content)}}}}
 			break
 		}
-		if _, ok := scalarString(content); ok {
+		if interrupted(v, content) {
+			out = []t.Event{{Kind: "notice", Notice: &t.Notice{Code: "interrupted", Clip: t.Clip{Text: "Interrupted"}}}}
+		} else if _, ok := scalarString(content); ok {
 			out = userText(content.String(), source, ctx.PromptHash)
 		} else {
 			out = userBlocks(v, content.List(), source, ctx)
 		}
 		stamp(out, append(v.Get("mergedSendUuids").List(), v.Get("uuid"))...)
 	case "assistant":
+		// Said by no model, as a resume after an interrupt files. The same model
+		// name is on rows that must show, as an API error.
+		if v.Get("message", "model").String() == "<synthetic>" && !v.Get("isApiErrorMessage").Bool() &&
+			onlyText(content) == "No response requested." {
+			break
+		}
 		ms := v.Get("thinkingDurationMs").Int() // once: each Get reads through the row's keys
 		for _, b := range content.List() {
 			switch b.Get("type").String() {
@@ -263,6 +271,28 @@ func Parse(v *t.Value, ctx t.Context) []t.Event {
 		}
 	}
 	return t.Stamp(out, v, ctx.Off)
+}
+
+// onlyText is the text of content that is one text block, or empty.
+func onlyText(content *t.Value) string {
+	if b := content.List(); len(b) == 1 && b[0].Get("type").String() == "text" {
+		return b[0].Get("text").String()
+	}
+	return ""
+}
+
+// interrupted reports whether a user row is what Claude Code writes after an
+// Interrupt. A user can type the same words, so the row's marks count too: a
+// file row says that the harness made it, or names the message it stopped, and
+// on stream-json output, unlike a prompt, it isn't a replay.
+func interrupted(row, content *t.Value) bool {
+	switch onlyText(content) {
+	case "[Request interrupted by user]", "[Request interrupted by user for tool use]":
+	default:
+		return false
+	}
+	return row.Get("rowSource").String() == "harness" || row.Has("interruptedMessageId") ||
+		row.Has("parent_tool_use_id") && !row.Has("isReplay")
 }
 
 // userBlocks maps a row's content blocks: consecutive text and image blocks

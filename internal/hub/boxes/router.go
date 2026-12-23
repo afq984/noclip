@@ -28,6 +28,7 @@ import (
 type Manager struct {
 	lifecycle sync.Map
 	naming    sync.Map // box → the lock StartAgent holds
+	asking    sync.Map // box/agent → the lock SaveAgentRequest holds
 	requests  map[string][]*unitRequest
 	actions   sync.WaitGroup
 	grace     context.Context
@@ -46,6 +47,7 @@ type Manager struct {
 	telling   sync.Mutex
 	tell      func(hub.Box)
 	agents    AgentEvents
+	convs     *convs
 	busy      atomic.Int32      // boxes whose agents are writing
 	found     map[string]*found // under telling
 }
@@ -109,8 +111,11 @@ func LockRuntime(root string) (*Manager, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	grace, abandon := context.WithCancel(context.Background())
-	return &Manager{grace: grace, abandon: abandon, ctx: ctx, cancel: cancel, requests: make(map[string][]*unitRequest),
-		runtime: root, dir: dir, lock: lock, routers: make(map[string]*router), found: make(map[string]*found), wakes: make(map[string]chan struct{}), output: make(chan struct{}, maxVisits)}, nil
+	m := &Manager{grace: grace, abandon: abandon, ctx: ctx, cancel: cancel, requests: make(map[string][]*unitRequest),
+		runtime: root, dir: dir, lock: lock, routers: make(map[string]*router), found: make(map[string]*found), wakes: make(map[string]chan struct{}), output: make(chan struct{}, maxVisits)}
+	m.convs = newConvs(m.viewRecord, m.readSession)
+	m.convs.mark = m.markAgents
+	return m, nil
 }
 
 // Attach borrows the hub's store until Close returns.

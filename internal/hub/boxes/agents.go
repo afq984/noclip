@@ -77,6 +77,14 @@ func boxDrivers(ctx context.Context, db *store.Store, box string) ([]boxDriver, 
 	return out, rows.Err()
 }
 
+// turnOpened is where the hub saved the opening of the turn that a driver d with
+// process p has open.
+const turnOpened = `coalesce((SELECT max(t.end_offset) FROM box_events t WHERE t.box=p.box AND t.instance=p.instance
+	AND t.process=p.process AND t.kind='turn' AND t.turn=d.turn AND t.decision='applied'),0)`
+
+// turnHandle names a turn to the app: the hub's own handle, not the harness's ID.
+func turnHandle(job string, opened int64) string { return fmt.Sprintf("t-%s-%d", job, opened) }
+
 func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Agent, error) {
 	var job, harness, session, starter, turn, home string
 	var opened int64
@@ -90,8 +98,7 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 		coalesce((SELECT f.code FROM box_stream_ranges f WHERE f.box=p.box AND f.instance=p.instance
 			AND f.process=p.process AND f.kind='fault' ORDER BY f.code IN ('reset','session_change') DESC LIMIT 1),''),
 		CASE d.disposition WHEN 'live' THEN coalesce(d.turn,'') ELSE '' END,
-		coalesce((SELECT max(t.end_offset) FROM box_events t WHERE t.box=p.box AND t.instance=p.instance
-			AND t.process=p.process AND t.kind='turn' AND t.turn=d.turn AND t.decision='applied'),0),
+		`+turnOpened+`,
 		EXISTS (SELECT 1 FROM box_events q INDEXED BY box_event_turn WHERE q.box=p.box AND q.instance=p.instance
 			AND q.process=p.process AND q.turn=d.turn AND `+openQuestion+`),
 		d.completions,(SELECT home FROM boxes WHERE id=d.box),
@@ -103,7 +110,8 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 		return hub.Agent{}, err
 	}
 	a.Kind, a.HarnessName = harness, cmp.Or(harnessNames[harness], harness)
-	homes := []string{home} // the box's own
+	a.Transcript = harness == "claude" // the hub reads no other box agent's conversation (viewRecord)
+	homes := []string{home}            // the box's own
 	if box == launch.HostID {
 		homes = homesOf(home) // a host agent's folder has its links followed
 	}
@@ -128,8 +136,8 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 			return hub.Agent{}, err
 		}
 	}
-	if turn != "" { // the hub's own handle, not the harness's ID
-		a.Turn = fmt.Sprintf("t-%s-%d", job, opened)
+	if turn != "" && a.Driver.State != "initializing" { // which takes no Interrupt
+		a.Turn = turnHandle(job, opened)
 	}
 	if a.Driver.State == "live" && a.Driver.Reason == "" && !lost { // else what it does can't be told
 		switch {

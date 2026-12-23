@@ -57,11 +57,13 @@ type liveAgent struct {
 	silent         bool   // nothing was ever written to it
 	writing        bool   // a write is under way
 	changed        bool   // since the last pass
+	stopAsked      bool   // the user stopped it
 }
 
 func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
 	rows, err := r.local.db.DB.QueryContext(ctx, `SELECT s.agent,s.job,s.start_id,s.process,p.input_state,p.startup,p.last_input_id=0,
-		EXISTS (SELECT 1 FROM box_inputs i WHERE (i.box,i.instance,i.process)=(s.box,s.instance,s.process) AND i.outcome='pending')
+		EXISTS (SELECT 1 FROM box_inputs i WHERE (i.box,i.instance,i.process)=(s.box,s.instance,s.process) AND i.outcome='pending'),
+		EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.job=s.job AND r.kind='stop')
 		FROM box_starts s JOIN box_processes p USING(box,instance,process)
 		WHERE s.box=? AND s.instance=? AND s.kind='agent' AND s.outcome='started' AND p.forget_state='kept'
 		ORDER BY s.process`, r.local.id, r.client.Instance())
@@ -71,7 +73,7 @@ func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
 	defer rows.Close()
 	for rows.Next() {
 		a := new(liveAgent)
-		if err := rows.Scan(&a.Agent, &a.Run, &a.ID, &a.Process, &a.input, &a.startup, &a.silent, &a.writing); err != nil {
+		if err := rows.Scan(&a.Agent, &a.Run, &a.ID, &a.Process, &a.input, &a.startup, &a.silent, &a.writing, &a.stopAsked); err != nil {
 			return nil, err
 		}
 		a.AgentRun.Box, a.child.Box, a.Instance, a.Job = r.local.id, r.local.id, r.client.Instance(), a.Run
@@ -88,7 +90,10 @@ type liveLoop struct {
 	last   map[string]string // each run's input and start-up
 	busy   int32             // 1 while its agents write
 	news   chan error        // nil unless a wait is under way
+	stuck  sync.Map          // messages whose failure is logged, by number
 	owed   map[string]bool   // runs that may still be owed a refusal
+	stops  map[string]*stopping
+	left   map[string]leftOpen // runs whose process is gone and output isn't
 	beside sync.WaitGroup
 }
 
@@ -97,7 +102,7 @@ type liveLoop struct {
 func (m *Manager) live(r *router, pass outputPass, wake <-chan struct{}) error {
 	ctx, cancel := context.WithCancel(r.ctx)
 	x := &liveLoop{router: r, m: m, own: client.New(fmt.Sprintf("/proc/self/fd/%d", r.socket), r.client.Instance()),
-		owed: make(map[string]bool)}
+		owed: make(map[string]bool), stops: make(map[string]*stopping), left: make(map[string]leftOpen)}
 	defer x.beside.Wait()
 	defer x.own.Close()
 	defer cancel()
@@ -153,6 +158,7 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 	}
 	before := pass.status
 	*pass, err = x.readBox(ctx, kids, *pass, commit, func(k child, l claude.Live) {
+		x.m.convs.live(by[k].AgentRun, l) // before Changed
 		if x.m.agents.Live != nil {
 			x.m.agents.Live(by[k].AgentRun, l)
 		}
@@ -167,11 +173,43 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 		if err == nil {
 			err = x.tend(ctx, a, before[a.child], *pass)
 		}
-		if a.changed && x.m.agents.Changed != nil {
-			x.m.agents.Changed(a.AgentRun)
+		if a.changed {
+			x.m.convs.changed(a.AgentRun)
+			if x.m.agents.Changed != nil {
+				x.m.agents.Changed(a.AgentRun)
+			}
 		}
 	}
+	if err == nil {
+		err = x.deliver(ctx) // once for each agent, and only now that its closed input is known
+	}
 	return busy, err
+}
+
+// deliver sends each agent its oldest held message, once it can take one. What
+// the pass read may have made room, so it's judged after each. A message that
+// can't go yet, or whose turn is taken, stays held for the next pass.
+func (x *liveLoop) deliver(ctx context.Context) error {
+	db := records{x.local.db}
+	if err := db.dropHolds(ctx, x.local.id); err != nil {
+		return err
+	}
+	heads, err := db.holdHeads(ctx, box{ID: x.local.id, Instance: x.client.Instance()})
+	for _, w := range heads {
+		x.beside.Go(func() { // an agent that doesn't read mustn't hold up the others
+			sent, err := x.dispatchPrompt(ctx, w, claude.Eligible)
+			switch {
+			case ctx.Err() != nil:
+			case err == nil && sent.Outcome != "":
+				x.m.Wake(x.local.id) // for the next one
+			case err != nil:
+				if _, logged := x.stuck.LoadOrStore(w.HubID, true); !logged {
+					log.Printf("box %s: message %d to %s not sent: %v", w.Box, w.HubID, w.Job, err)
+				}
+			}
+		})
+	}
+	return err
 }
 
 // tend does what a pass showed of one agent.
@@ -188,10 +226,24 @@ func (x *liveLoop) tend(ctx context.Context, a *liveAgent, was wire.Process, pas
 		}
 		a.input = "closing"
 	}
+	// A write an earlier hub left goes before a refusal the agent is owed: part of
+	// it may be in the pipe, and a process has one open write at a time. The pass
+	// after it settles refuses. One the box never got is a held message again, and
+	// that and the refusal then go in either order.
 	if x.owed[a.Run] && a.input == "open" && !exited && !a.writing {
 		if err := x.refuseOwed(ctx, a); err != nil {
 			return err
 		}
+	}
+	if a.writing && !x.tended(a.Process) { // by an earlier hub
+		x.beside.Go(func() {
+			if x.settle(ctx, a.child) == nil && ctx.Err() == nil {
+				x.m.Wake(x.local.id)
+			}
+		})
+	}
+	if a.stopAsked {
+		x.end(ctx, a)
 	}
 	switch got := pass.seen[a.child]; {
 	case a.input == "closing" && !a.writing:
@@ -203,19 +255,39 @@ func (x *liveLoop) tend(ctx context.Context, a *liveAgent, was wire.Process, pas
 				x.m.Wake(x.local.id)
 			}
 		})
-	case exited && got.Stdout.EOF && got.Stderr.EOF:
+	case exited && (got.Stdout.EOF && got.Stderr.EOF || x.readToItsEnd(a, p, got)):
 		call, cancel := context.WithTimeout(ctx, callTimeout)
 		defer cancel()
-		err := x.release(call, a.child, pass, false)
+		// Output still open is someone else's by now: the loss is recorded.
+		err := x.release(call, a.child, pass, !got.Stdout.EOF || !got.Stderr.EOF)
 		if err == errReleaseWaiting || err == errStale {
 			return nil
 		}
-		if a.changed = true; err == nil && x.m.agents.Ended != nil {
-			x.m.agents.Ended(a.AgentRun)
+		if a.changed = true; err == nil {
+			x.m.convs.ended(a.AgentRun)
+			if x.m.agents.Ended != nil {
+				x.m.agents.Ended(a.AgentRun)
+			}
 		}
 		return err
 	}
 	return nil
+}
+
+// tended says that a call has an agent's write in hand, or waits to.
+func (r *router) tended(process int) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.writers[process] != nil
+}
+
+// settle asks the box about an agent's open write, for as long as it takes.
+func (x *liveLoop) settle(ctx context.Context, k child) error {
+	open, err := records{x.local.db}.inputs(ctx, " WHERE r.box=? AND r.job=? AND i.outcome='pending'", k.Box, k.Job)
+	for _, w := range open { // at most one
+		err = x.recoverInput(ctx, w)
+	}
+	return err
 }
 
 // refuseOwed starts the next refusal an agent is owed, beside the loop, since
@@ -278,4 +350,45 @@ func (x *liveLoop) rest(ctx context.Context, pass outputPass, busy int32, wake <
 	case <-ctx.Done():
 	}
 	return ctx.Err()
+}
+
+// leftOpen is how far an ended process's output is read before it is waited for
+// no longer.
+type leftOpen struct {
+	since    time.Time // the process was found gone
+	out, err int64     // where its output had come then, and once marked, how far to read
+	marked   bool
+}
+
+// mostPiped is the most a pipe holds, unless root has raised the limit.
+const mostPiped = 1 << 20
+
+// readToItsEnd is whether all an ended process wrote is read, though its output
+// is still open. Only something it left behind holds that, such as a command in
+// a group of its own, which may stay for ever. It has stopGrace to close it.
+// Then what has come is read, and what comes later isn't the agent's.
+func (x *liveLoop) readToItsEnd(a *liveAgent, p wire.Process, got readProgress) bool {
+	was, ok := x.left[a.Run]
+	if !ok {
+		x.left[a.Run] = leftOpen{since: time.Now(), out: p.Stdout.End, err: p.Stderr.End}
+		return false
+	}
+	if !was.marked {
+		// What the process wrote last is in the box by now, unless the box stopped
+		// reading, and then no more than a pipe's worth was still to come.
+		upTo := func(then int64, now wire.Stream) (int64, bool) {
+			if now.End-then >= mostPiped {
+				return then + mostPiped, true
+			}
+			return now.End, !now.Full
+		}
+		out, readOut := upTo(was.out, p.Stdout)
+		diag, readDiag := upTo(was.err, p.Stderr)
+		if time.Since(was.since) < stopGrace || !readOut || !readDiag {
+			return false
+		}
+		was = leftOpen{was.since, out, diag, true}
+		x.left[a.Run] = was
+	}
+	return got.Stdout.End >= was.out && got.Stderr.End >= was.err && !p.Stdout.Gap && !p.Stderr.Gap
 }

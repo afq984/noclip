@@ -370,11 +370,20 @@ kbd {
 .row .mark {
   grid-row: 1;
 }
+/* The width cuts the name; the unread count and the marks after it stay. */
 .row-name {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
   font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+.row-name > bdi {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+}
+.row-name > :not(bdi) {
+  flex: none;
 }
 .row-state {
   font-size: var(--text-sm);
@@ -492,6 +501,175 @@ kbd {
 }
 .box-sheet-title + .box-sheet-act {
   margin-top: var(--space-4);
+}
+/* The screen itself is the conversation's pane, whatever element holds it. */
+hub-new-agent {
+  display: contents;
+}
+.new-agent {
+  flex: 1;
+}
+@media (min-width: 900px) {
+  .new-agent-back {
+    display: none;
+  }
+}
+/* The places rest on the message, within reach of the thumb that types it. */
+.places {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  /* The screen holds the rows itself. */
+  overflow-anchor: none;
+  padding: 0 var(--space-3);
+}
+.places-list {
+  width: 100%;
+  max-width: var(--measure-conversation);
+  margin: auto auto var(--space-3);
+}
+.places-h {
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-muted);
+}
+.place {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 1em;
+  align-items: center;
+  column-gap: var(--space-3);
+  width: 100%;
+  min-height: var(--target);
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  text-align: start;
+  color: inherit;
+}
+.place[aria-pressed="true"] {
+  background: var(--bg-hover);
+}
+.place > svg,
+.host-note svg {
+  width: 1.25rem;
+  height: 1.25rem;
+  color: var(--text-muted);
+}
+.place > svg {
+  grid-row: span 2;
+}
+.place-name {
+  font-weight: var(--weight-medium);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.place-where {
+  grid-column: 2;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.place-tick {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  color: var(--accent);
+}
+.host-note {
+  display: grid;
+  margin: 0 var(--space-1) var(--space-2);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+}
+.place--more > svg {
+  grid-row: 1;
+}
+.targets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+}
+.target {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.target > svg {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+.target[aria-pressed="true"] {
+  border-color: var(--text);
+  background: var(--bg-hover);
+  font-weight: var(--weight-medium);
+}
+.new-box-form .folder-use {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Above the rows, which rest on the dock: a notice that comes or goes moves none of them. */
+.places-notes {
+  position: sticky;
+  top: 0;
+  background: var(--bg-content);
+}
+.start-stalled p,
+.start-refused p {
+  margin: 0 0 var(--space-2);
+  overflow-wrap: anywhere;
+}
+/* One line for both sentences, as high as the taller: saying either moves nothing. */
+.host-note > span {
+  display: flex;
+  grid-area: 1 / 1;
+  align-items: center;
+  gap: var(--space-2);
+}
+.host-note > [data-unsaid] {
+  visibility: hidden;
+}
+@media (pointer: coarse) {
+  .new-composer .pick {
+    min-height: var(--target);
+  }
+}
+.new-composer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.new-composer .field {
+  flex-basis: 100%;
+}
+.new-composer .pick {
+  min-width: 0;
+  max-width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+.new-composer button[type="submit"] {
+  margin-inline-start: auto;
+}
+.new-composer .spinner {
+  margin-right: var(--space-2);
 }
 .new-box-form {
   display: grid;
@@ -1081,6 +1259,10 @@ kbd {
   content: "";
   flex: none;
   height: max(var(--space-3), env(safe-area-inset-bottom));
+}
+/* The keyboard covers the home indicator's strip. */
+:root[data-keyboard] .dock-inner::after {
+  height: var(--space-3);
 }
 .dock-inner {
   max-width: var(--measure-conversation);
@@ -1751,6 +1933,35 @@ hub-ask > .ask[data-collapsed="false"] {
 }
 /* Two hints must be read whole: the recovery note, to two lines at the width a 44 px Send leaves
    on a phone, and why a box agent can't be sent to, which ends in the box's state. They wrap. */
+/* An ended agent's sentence, with Resume beside it. */
+.composer-resume {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.composer-resume p {
+  flex: 1;
+  min-width: 0;
+}
+/* Send's height, so the composer doesn't move as an agent ends or resumes. The tap area is
+   larger than what's drawn. */
+.composer-resume button {
+  position: relative;
+  flex: none;
+  height: var(--target);
+  min-height: var(--target);
+}
+.composer-resume button::after {
+  content: "";
+  position: absolute;
+  inset: -6px 0;
+}
+@media (pointer: fine) {
+  .composer-resume button {
+    height: var(--row-fine);
+    min-height: var(--row-fine);
+  }
+}
 .composer-hint--danger,
 .composer-hint--whole {
   white-space: normal;
@@ -2036,7 +2247,7 @@ p {
 }
 /* Live app frame. The transcript remains mounted when Screen replaces it. */
 .app-shell {
-  height: 100dvh;
+  height: var(--app-height, 100dvh);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -2176,11 +2387,17 @@ hub-screen {
   align-items: flex-end;
   justify-content: center;
 }
+/* With the keyboard up (keyboard.ts), what covers the screen covers the part above it. */
+:root[data-keyboard] :is(.app-shell, .sheet-backdrop, .settings-backdrop) {
+  position: fixed;
+  inset: var(--app-top) 0 auto;
+  height: var(--app-height);
+}
 .sheet {
   position: relative;
   width: 100%;
   max-width: var(--measure);
-  max-height: 80dvh;
+  max-height: calc(var(--app-height, 100dvh) * 0.8);
   overflow: auto;
   padding: var(--space-5);
   border-radius: var(--radius-md) var(--radius-md) 0 0;
@@ -2212,6 +2429,10 @@ hub-screen {
   display: none;
 }
 @media (min-width: 900px) {
+  /* The button is in the middle of the screen there. */
+  .empty-first {
+    display: none;
+  }
   .desktop-agents {
     display: flex;
     width: var(--list-w);
@@ -2866,7 +3087,13 @@ details > summary.step + .step-body {
   font-family: var(--font-sans);
 }
 .step--msg .msg-dir {
-  flex: none;
+  /* It names a sender, who chose the name: it gives way, and leaves the words room. */
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--text-muted);
 }
 .msg-quote {

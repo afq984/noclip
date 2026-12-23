@@ -47,7 +47,7 @@ follows when one occurs; nothing is recorded as something it isn't. Router tests
 - **What still runs.** Suspension stops the hub's writes, not the CLI. Prompts already in the CLI's queue can run in the
   new session (**measured** in review 3: a prompt queued behind `/clear` ran there after input closed). The agent says
   so.
-- **Stopping.** Stop now on a suspended child sends no line: it closes the input, and signals stay the user's choice.
+- **Stopping.** Stop now on a suspended child sends no line: it closes the input, and an agent that stays is signalled (api.md, agent.stop).
   Abandoning output still in the journal takes the records side's explicit loss cleanup. Work already dispatched keeps
   its own outcome, apart from unsent holds (History).
 - **Resume** tries the old session only after Release or Retire. It can fail: when `/clear` was the session's first
@@ -97,7 +97,7 @@ Each row names the records side's step, and the failure test there that catches 
 | 13 | A session move | **Measured:** `/clear` emits `conversation_reset` naming the `/clear` prompt, then an `init` on a new session, then a zero-turn `result` | A refused effect, then Suspend; no new Attach or Resume in the box until the driver ends (After a refused session move) | Observe, Suspend, Reserve · Broken result, Reset before Attach |
 | 14 | Queued prompts outlive a stop | **Measured:** closing input ran two queued prompts after the turn; `interrupt` then close aborted the turn and still ran both; `interrupt` with `cancel_queued` cancelled both | Stop now includes `cancel_queued` when the latest `system/init` advertised it; Stop bars every later allocation | Stop · Stop race |
 | 15 | The interface drifts | A CLI update renames or drops frames | Unrecognised frames are shown and counted. Without lifecycle frames the records' serial fallback applies, or a stall with Stop now | Dispatch · Queue after restart, and the drift test |
-| 16 | Interrupt reaches a newer turn | A queued prompt starts between the last committed observation and the Interrupt's arrival | The CLI aborts whatever turn is running. The request keeps the user's intended turn; each turn's own result shows what ended | Dispatch · Stop race |
+| 16 | Interrupt reaches a newer turn | A queued prompt starts between the last committed observation and the Interrupt's arrival | The CLI aborts whatever turn is running. The request keeps the user's intended turn. The CLI answers before the result of the turn it aborts (**measured**), so an answer after the intended turn's result didn't end that turn, and the app is told so | Dispatch · Stop race |
 
 ## Driving the CLI
 
@@ -308,7 +308,7 @@ display at its commit, even before the turn's `result`; an Interrupt request alo
     exited 1 because its last result was an error;
   - **during recovery or suspension,** it closes and offers cleanup with no new write.
 
-  Signals to the process group are the user's to choose when it is stuck.
+  An agent still there after Stop now is signalled (api.md, agent.stop).
 
 ## The contract with the records side
 

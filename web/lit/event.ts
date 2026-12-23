@@ -4,6 +4,8 @@ import { SignalWatcher } from "@lit-labs/signals";
 import type { HubStore } from "./model.ts";
 import type { Clip, Diff, TranscriptEvent } from "../shared/protocol.ts";
 import { markdown } from "./markdown-view.ts";
+import { placeKey } from "./grouping.ts";
+import { ifDefined } from "lit/directives/if-defined.js";
 export function diffView(diff: Diff | undefined, named = false) {
   if (!diff) return nothing;
   return html`<div data-testid="diff" class="diff">
@@ -32,6 +34,16 @@ export function diffView(diff: Diff | undefined, named = false) {
   </div>`;
 }
 
+/** Whom to show a message that isn't the user's as from. The name is an agent's choice:
+ * it's cut, and goes in a `bdi` so that it can't reorder its line. */
+export function sender(from: { agent?: string; name?: string }) {
+  if (!from.agent) return "mixed senders";
+  const name = [...(from.name ?? "")];
+  return name.length > 32
+    ? `${name.slice(0, 32).join("")}…`
+    : name.join("") || "agent";
+}
+
 @customElement("hub-event")
 export class HubEvent extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor event!: TranscriptEvent;
@@ -43,6 +55,17 @@ export class HubEvent extends SignalWatcher(LitElement) {
   @state() accessor expanded = false;
   protected createRenderRoot() {
     return this;
+  }
+  protected willUpdate(changed: Map<string, unknown>) {
+    if (
+      changed.has("event") &&
+      this.model.unfolded.has(`tool:${this.event.uid}`)
+    )
+      this.expanded = true;
+  }
+  /** Whether this event's `details` was left open. The transcript keeps that. */
+  private get opened() {
+    return this.model.unfolded.has(`details:${this.event.uid}`);
   }
   private clip(clip: Clip) {
     const more = clip.more,
@@ -56,11 +79,34 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${more.lines} lines ⋯
     const more = diff?.files.find((file) => file.more)?.more;
     return html`${diffView(diff)}${more ? this.clip({ text: "", more }) : nothing}`;
   }
+  /** A message that isn't the user's, drawn as a terminal agent's messages are (chat-view.ts).
+   * Some of a mixed one may be the user's, so that is open from the start. */
+  private fromAgent(e: Extract<TranscriptEvent, { kind: "user" }>) {
+    return html`<div class="steps">
+      <details data-testid="agent-message" ?open=${!e.from!.agent}>
+        <summary class="step step--msg">
+          <span class="chev" aria-hidden="true">›</span>
+          <span class="tool">Message</span
+          ><span class="msg-dir">← <bdi>${sender(e.from!)}</bdi></span>
+          <span class="target">${e.text.split("\n", 1)[0]}</span>
+        </summary>
+        <div class="step-content">
+          ${e.more ? this.clip(e) : html`<div class="msg-quote">${e.text}</div>`}
+          ${e.images?.map((i) => html`<span class="image-stub">Image · ${i.media} · ${Math.ceil(i.bytes / 1024)} KB</span>`)}
+        </div>
+      </details>
+    </div>`;
+  }
   protected render() {
     const e = this.event;
     let body;
     switch (e.kind) {
       case "user":
+        // The bubble is for the user's own words only (api.md §2.9, "Conversations").
+        if (e.from) {
+          body = this.fromAgent(e);
+          break;
+        }
         body = html`<div class="msg-user">
             <span class="message-text">${e.text}</span
             >${e.images?.map((i) => html`<span class="image-stub">Image · ${i.media} · ${Math.ceil(i.bytes / 1024)} KB</span>`)}
@@ -74,7 +120,11 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${more.lines} lines ⋯
       case "thinking":
         body = this.model.thinkingHidden
           ? nothing
-          : html`<details data-testid="thinking" class="muted">
+          : html`<details
+              data-testid="thinking"
+              class="muted"
+              ?open=${this.opened}
+            >
               <summary class="step step--thinking">
                 <span class="chev" aria-hidden="true">›</span
                 ><span class="tool">Thinking</span
@@ -98,6 +148,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${more.lines} lines ⋯
             aria-expanded=${this.expanded ? "true" : "false"}
             @click=${() => {
               this.expanded = !this.expanded;
+              this.model.unfold("tool", e.uid, this.expanded);
             }}
           >
             <span class="chev" aria-hidden="true">›</span
@@ -151,7 +202,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${more.lines} lines ⋯
           >${e.text || e.more ? this.clip(this.commandPrefix ? { ...e, text: `$ ${this.commandPrefix}\n${e.text}` } : e) : nothing}${this.fullDiff(e.diff)}${e.answers?.map((a) => html`<p>${a.question}: ${a.answer}</p>`)}
         </div>`;
         body = this.orphan
-          ? html`<details>
+          ? html`<details ?open=${this.opened}>
               <summary class="step">
                 <span class="chev" aria-hidden="true">›</span
                 ><span class="tool">Result</span
@@ -181,20 +232,22 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${more.lines} lines ⋯
         body =
           e.code === "row-too-large"
             ? html`<p class="system-note">Record too large to show</p>`
-            : e.code === "joined-late"
-              ? // The user has to see this without opening anything.
-                html`<p class="system-note">
-                  Reconnected partway through this message. The rest shows when
-                  it's finished.
-                </p>`
-              : html`<details class="steps">
-                  <summary class="step">
-                    <span class="chev" aria-hidden="true">›</span
-                    ><span class="tool">System</span
-                    ><span class="target">${target}</span>
-                  </summary>
-                  <div class="step-body">${this.clip(e)}</div>
-                </details>`;
+            : e.code === "interrupted"
+              ? html`<p class="system-note">Interrupted</p>`
+              : e.code === "joined-late"
+                ? // The user has to see this without opening anything.
+                  html`<p class="system-note">
+                    Reconnected partway through this message. The rest shows
+                    when it's finished.
+                  </p>`
+                : html`<details class="steps" ?open=${this.opened}>
+                    <summary class="step">
+                      <span class="chev" aria-hidden="true">›</span
+                      ><span class="tool">System</span
+                      ><span class="target">${target}</span>
+                    </summary>
+                    <div class="step-body">${this.clip(e)}</div>
+                  </details>`;
         break;
       }
       case "boundary":
@@ -208,7 +261,8 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${more.lines} lines ⋯
     }
     return html`<article
       data-testid="event"
-      data-event-id=${e.id}
+      data-event-id=${placeKey(e)}
+      data-uid=${ifDefined(e.uid)}
       data-kind=${e.kind}
     >
       ${body}

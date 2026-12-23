@@ -344,6 +344,9 @@ func (r records) ended(ctx context.Context, b box, reason string, replaced bool)
 			time.Now().UnixMilli(), reason, b.ID, b.Instance).Scan(&retired); err != nil {
 			return err
 		}
+		if err := endSends(ctx, c, b.ID, b.Instance, ""); err != nil {
+			return err
+		}
 		for _, q := range []string{
 			`UPDATE box_starts SET outcome='unknown' WHERE box=?1 AND instance=?2 AND outcome='pending'`,
 			`UPDATE box_inputs SET outcome='unknown' WHERE box=?1 AND instance=?2 AND outcome='pending'`,

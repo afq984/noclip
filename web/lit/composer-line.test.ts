@@ -1,0 +1,111 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Agent, Box, Driver } from "../shared/protocol.ts";
+import { boxHold } from "./boxes.ts";
+import { composerLine, turnToStop } from "./composer-line.ts";
+import type { HubStore } from "./model.ts";
+
+// The pairs that can meet on the composer's line.
+
+const box: Box = { box: "b1", label: "one", harnesses: [], phase: "running" };
+const host: Box = { ...box, box: "host", label: "Host", kind: "host" };
+const agent = (on: Box, driver: Omit<Driver, "run">) =>
+  ({
+    m: `box:${on.box}`,
+    term: "a1",
+    box: { box: on.box, agent: "a1" },
+    driver: { run: "j1", ...driver },
+  }) as Agent;
+const model = (on: Box, more: { off?: string; sendNote?: string } = {}) =>
+  ({
+    boxes: [on],
+    boxSupport: { harnesses: [], ...(more.off ? { off: more.off } : {}) },
+    sendNote: more.sendNote ?? "",
+    boxResumes: { of: () => undefined },
+  }) as unknown as HubStore;
+const line = (on: Box, a: Agent, more: Parameters<typeof model>[1] = {}) => {
+  const m = model(on, more);
+  const held = boxHold(m, a);
+  return composerLine(m, a, { hint: held || "how it goes", held });
+};
+const ended = { state: "stopped", resume: true } as const;
+
+test("a stopping agent is held, and offered Resume once it has ended", () => {
+  assert.deepEqual(line(box, agent(box, { state: "stopping" })), {
+    show: "hint",
+    text: "Can't send: the agent is stopping",
+    whole: true,
+  });
+  assert.equal(line(box, agent(box, ended))?.show, "resume");
+});
+
+test("boxes being off holds a box's agent, and says nothing of the host's", () => {
+  const off = { off: "no user units" };
+  const said = line(box, agent(box, ended), off);
+  assert.deepEqual(said, {
+    show: "hint",
+    text: "Can't send yet. Boxes are off: no user units",
+    whole: true,
+  });
+  assert.equal(line(host, agent(host, ended), off)?.show, "resume");
+  assert.equal(boxHold(model(host, off), agent(host, { state: "live" })), "");
+});
+
+test("a refusal of what was sent comes before Resume and before Start box", () => {
+  const sendNote = "Not sent.";
+  const refused = { show: "refused", text: sendNote };
+  assert.deepEqual(line(box, agent(box, ended), { sendNote }), refused);
+  const stopped: Box = { ...box, phase: "stopped" };
+  assert.deepEqual(line(stopped, agent(stopped, ended), { sendNote }), refused);
+  assert.equal(line(stopped, agent(stopped, ended))?.show, "start-box");
+});
+
+test("a closed box offers neither", () => {
+  for (const on of [box, host]) {
+    const closed: Box = { ...on, reason: "closed" };
+    assert.equal(line(closed, agent(closed, ended))?.show, "hint");
+  }
+});
+
+test("a hold while a turn is open leaves no Stop", () => {
+  const working = { ...agent(box, { state: "live" }), turn: "t1" };
+  const turn = (on: Box, a: Agent, more: Parameters<typeof model>[1] = {}) => {
+    const m = { ...model(on, more), draft: "" } as unknown as HubStore;
+    return turnToStop(m, a, boxHold(m, a));
+  };
+  assert.equal(turn(box, working), "t1");
+  assert.equal(turn({ ...box, router: "recovering" }, working), undefined);
+  assert.equal(turn(box, working, { off: "no user units" }), undefined);
+  for (const driver of [
+    { state: "stopping" },
+    { state: "live", reason: "stalled" },
+  ] as const)
+    assert.equal(turn(box, { ...agent(box, driver), turn: "t1" }), undefined);
+  // A host's agent isn't held by boxes being off.
+  const hosted = { ...agent(host, { state: "live" }), turn: "t1" };
+  assert.equal(turn(host, hosted, { off: "no user units" }), "t1");
+});
+
+test("an unknown outcome asks for a Resume only where there is one", () => {
+  const unknown = (driver: Omit<Driver, "run">) =>
+    boxHold(model(box), {
+      ...agent(box, driver),
+      outcome: "unknown",
+    } as Agent);
+  assert.equal(unknown(ended), "Resume the agent to send");
+  // What follows a tap on Resume takes a message, as it does otherwise.
+  assert.equal(unknown({ state: "starting" }), "");
+  assert.equal(unknown({ state: "initializing" }), "");
+  assert.equal(
+    unknown({ state: "stopping" }),
+    "Can't send: the agent is stopping",
+  );
+  assert.equal(
+    unknown({ state: "live", reason: "stalled" }),
+    "Can't send: noclip can't follow this agent",
+  );
+  assert.equal(
+    unknown({ state: "stopped" }),
+    "Can't send: the agent has ended",
+  );
+});

@@ -4,6 +4,7 @@ go_library(
     name = "claude",
     srcs = [
         "command.go",
+        "cut.go",
         "decode.go",
         "eligible.go",
         "entries.go",
@@ -33,6 +34,7 @@ go_test(
     srcs = [
         "cli_test.go",
         "command_test.go",
+        "cut_test.go",
         "decode_test.go",
         "eligible_test.go",
         "entries_test.go",

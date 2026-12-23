@@ -22,7 +22,7 @@ const flush = () => new Promise<void>((r) => setImmediate(r));
 type Without<T> = T extends unknown ? Omit<T, "id"> : never;
 type Snapshot = Extract<HubMessage, { t: "agents.snapshot" }>;
 
-async function setup(scenario?: keyof typeof boxScenarios | "old-hub" | "off") {
+async function setup(scenario?: keyof typeof boxScenarios | "old-hub" | "off" | "host") {
   const hub = new MockHub(fixtures);
   if (scenario) hub.boxes.load(scenario);
   const transport = hub.transport("dev_phone"), messages: HubMessage[] = [];
@@ -323,7 +323,8 @@ test("start, prompt, Interrupt, Stop and Resume a box agent", async () => {
   assert.equal(await result({ t: "send.verify", rid: rid("prompt-01") }), "not_supported");
 
   const resume = { t: "agent.resume", key: "u1", run: agent(id).driver!.run, box: ref } as const;
-  assert.equal(await result({ ...resume, run: "j-old" }), "agent_state");
+  const late = await request({ ...resume, run: "j-old" });
+  assert.ok(late.t === "err" && late.detail?.reason === "run_changed");
   hub.boxes.failNext("session_held");
   assert.equal(await result(resume), "session_held");
   hub.boxes.failNext("scan_incomplete");
@@ -840,4 +841,54 @@ test("a waiting or dropped prompt says so, one with no receipt stays sending, an
   const off = await setup("off");
   assert.ok(off.welcome.boxes?.off);
   assert.equal(await off.result({ t: "box.create", key: "k", label: "x", harnesses: [] }), "box_unavailable");
+});
+
+test("a start saves its first message with the agent, once, and never for an agent that didn't start", async () => {
+  const { hub, request, result, messages } = await setup("host");
+  const message = { rid: rid("first"), text: "Fix the login redirect" };
+  const start = { t: "agent.start", box: "host", harness: "claude", key: "k1", folder: "d/noclip",
+    name: "Fix the login", message } as const;
+  const made = await request(start);
+  assert.ok(made.t === "ok" && made.agent);
+  const agent = () => hub.inspect().agents.find((a) => a.term === made.agent)!;
+  assert.deepEqual([agent().m, agent().name, agent().cwd], ["box:host", "Fix the login", "d/noclip"]);
+  const states = () => messages.flatMap((m) => m.t === "box.send.state" && m.rid === message.rid ? [m.state] : []);
+  assert.ok(states().length);
+  // The same key and text: the same agent, and the message isn't taken twice.
+  const sends = hub.inspect().sends.length;
+  const again = await request(start);
+  assert.ok(again.t === "ok" && again.agent === made.agent);
+  assert.equal(hub.inspect().sends.length, sends);
+  const { message: _, ...bare } = start;
+  for (const other of [{ ...start, message: { ...message, text: "Something else" } },
+    { ...start, message: { ...message, rid: rid("another") } }, bare])
+    assert.equal(await result(other), "rid_conflict");
+  const agents = hub.inspect().agents.length;
+  for (const bad of [{ ...message, text: "x".repeat(16385) }, { ...message, text: "" }, { ...message, rid: "mine" }])
+    assert.equal(await result({ ...start, key: "k2", message: bad }), "bad_request");
+  assert.equal(hub.inspect().agents.length, agents);
+
+  hub.boxes.failNext("init_failed");
+  const lost = await request({ ...start, key: "k3", message: { rid: rid("second"), text: "go" } });
+  assert.ok(lost.t === "ok");
+  const failed = hub.inspect().agents.find((a) => a.term === lost.agent)!;
+  assert.deepEqual([failed.driver!.state, failed.driver!.error?.split("\n")[0]], ["failed", "Error: no API key found"]);
+  const last = messages.findLast((m) => m.t === "box.send.state" && m.rid === rid("second"));
+  assert.ok(last?.t === "box.send.state" && last.state === "done" && last.reason === "not_written");
+});
+
+test("a refused folder says what's wrong with it, as the hub resolved it", async () => {
+  const { hub, request } = await setup("host");
+  const start = { t: "agent.start", box: "host", harness: "claude" } as const;
+  const why = async (failure: "folder" | "not_folder" | "no_access" | "box_home", folder: string) => {
+    hub.boxes.failNext(failure);
+    const r = await request({ ...start, key: failure, folder });
+    assert.ok(r.t === "err" && r.code === "bad_request");
+    return r.detail;
+  };
+  assert.deepEqual(await why("folder", "d/noclp"), { reason: "folder", why: "missing", folder: "~/d/noclp" });
+  assert.deepEqual(await why("not_folder", "a.md"), { reason: "folder", why: "not_folder", folder: "~/a.md" });
+  assert.deepEqual(await why("no_access", "/root"), { reason: "folder", why: "no_access", folder: "/root" });
+  assert.deepEqual(await why("box_home", "boxes/web"),
+    { reason: "folder", why: "box_home", folder: "~/boxes/web", boxFolder: "~/src/web" });
 });

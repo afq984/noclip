@@ -1,5 +1,5 @@
 import type { TranscriptEvent } from "../shared/protocol.ts";
-import { groupEvents } from "./grouping.ts";
+import { groupEvents, placeKey } from "./grouping.ts";
 
 export interface Turn {
   id: string;
@@ -11,7 +11,7 @@ export function turns(events: TranscriptEvent[]): Turn[] {
   const result: Turn[] = [];
   for (const event of events) {
     if (!result.length || (event.kind === "user" && event.source === "prompt"))
-      result.push({ id: event.id, events: [], estimate: 0 });
+      result.push({ id: placeKey(event), events: [], estimate: 0 });
     const turn = result.at(-1)!;
     turn.events.push(event);
   }

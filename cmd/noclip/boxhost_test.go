@@ -278,6 +278,15 @@ func TestHostStartAgentWithBoxesOff(t *testing.T) {
 	if why, ok := errors.AsType[api.BoxesOff](err); !ok || why != "the hub listens on TCP" || errors.Is(err, boxes.ErrUnknown) {
 		t.Fatal(err)
 	}
+	// Nor does a stop look anything up.
+	err = h.stop(e.h)(t.Context(), boxes.AgentStop{Box: "b-one", Agent: "a-1", Run: "j-1", Device: "dev_phone", Key: "k"})
+	if _, ok := errors.AsType[api.BoxesOff](err); !ok {
+		t.Fatal(err)
+	}
+	_, err = h.resume(e.h)(t.Context(), boxes.AgentResume{Box: "b-one", Agent: "a-1", Run: "j-1", Device: "dev_phone", Key: "k"})
+	if _, ok := errors.AsType[api.BoxesOff](err); !ok {
+		t.Fatal(err)
+	}
 }
 
 // The host's folders follow the hub's, so it starts after they moved.
