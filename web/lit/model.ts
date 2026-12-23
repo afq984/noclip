@@ -673,6 +673,7 @@ export class HubStore extends HubState {
     for (const fn of this.cleanup) fn();
     this.transport?.close();
     clearTimeout(this.persistTimer);
+    clearTimeout(this.lostTimer);
     for (const timer of this.interruptTimers.values()) clearTimeout(timer);
     if (typeof window !== "undefined") {
       window.removeEventListener("popstate", this.pop);
@@ -753,9 +754,17 @@ export class HubStore extends HubState {
     }
     if (this.machine && this.key)
       await this.restorePage(this.machine, this.key);
+    this.awaitConnection();
     this.cleanup.push(
       transport.subscribe((m) => this.receive(m)),
       transport.onConnection((online) => {
+        if (online !== this.online) {
+          this.lostAt = online ? undefined : Date.now();
+          if (online) {
+            clearTimeout(this.lostTimer);
+            this.lostLong = false;
+          } else this.awaitConnection();
+        }
         this.online = online;
         if (!online) {
           this.authenticated = false;
@@ -769,6 +778,11 @@ export class HubStore extends HubState {
       }),
     );
     transport.connect();
+  }
+  private lostTimer: ReturnType<typeof setTimeout> | undefined;
+  private awaitConnection() {
+    clearTimeout(this.lostTimer);
+    this.lostTimer = setTimeout(() => (this.lostLong = true), 2000);
   }
   send(message: ClientMessage) {
     if (this.online) this.transport?.send(message);

@@ -955,6 +955,24 @@ export class HubApp extends SignalWatcher(LitElement) {
       </div>
     </div>`;
   }
+  /** Under the header while there is something to say of the connection. A short break moves
+   * nothing; a device that is offline says so at once. */
+  private strip() {
+    const m = this.hub;
+    if (m.online ? !m.slow : !m.lostLong && navigator.onLine) return nothing;
+    const label = this.connection.label;
+    const since =
+      label === "Offline" && m.lostAt ? ` since ${time(m.lostAt)}` : "";
+    const words = m.online
+      ? "Slow connection"
+      : `${label}${since} · showing saved state`;
+    return html`<div class="strip" data-testid="connection-state" role="status">
+      ${words}<span class="spacer"></span
+      ><button class="btn btn-quiet" @click=${() => this.connection.connect()}>
+        Retry
+      </button>
+    </div>`;
+  }
   private conversation() {
     const m = this.hub,
       a = m.agent,
@@ -1043,8 +1061,7 @@ export class HubApp extends SignalWatcher(LitElement) {
           ${icon("more")}
         </button>
       </header>
-      ${filterBar(m, (filter) => this.chooseFilter(filter))}
-      ${!m.online || m.slow ? html`<div class="strip" data-testid="connection-state" role="status">${m.online ? "Slow connection" : this.connection.label + " · showing saved state"}<span class="spacer"></span><button class="btn btn-quiet" @click=${() => this.connection.connect()}>Retry</button></div>` : nothing}
+      ${filterBar(m, (filter) => this.chooseFilter(filter))} ${this.strip()}
       <div class="conversation-body">
         ${
           this.dragFiles
