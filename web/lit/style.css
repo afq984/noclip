@@ -2852,6 +2852,22 @@ hub-transcript {
   min-width: 0;
   height: 100%;
 }
+/* Text fades out under the header and above the field. The scroll bar stays clear, and so does
+   "Latest", which stands just above. */
+hub-transcript::before,
+hub-transcript::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset: 0 calc(var(--conv-inset-min) - var(--space-2)) auto;
+  height: var(--space-3);
+  background: linear-gradient(var(--bg-content), transparent);
+  pointer-events: none;
+}
+hub-transcript::after {
+  inset-block: auto 0;
+  rotate: 180deg;
+}
 /* Everything of a conversation, from the filter to the message field, stands between the same two
    lines (--conv-inset, --measure-conversation), with a scroll bar or without. */
 [data-testid="transcript"] {
@@ -3139,6 +3155,10 @@ pre {
 /* The room for a finger lies around the words, and leaves the lines as high as they are. */
 .prose a {
   padding-block: calc((var(--target) - 1em) / 2);
+}
+.prose hr {
+  border: 0;
+  border-top: 1px solid var(--border);
 }
 .code-wrap {
   border: 1px solid var(--border-subtle);
