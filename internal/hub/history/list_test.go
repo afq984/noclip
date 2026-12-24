@@ -147,6 +147,19 @@ func TestTitleIsWhatTheUserWrote(t *testing.T) {
 	}
 }
 
+// A message of files alone is named by them, and one with words by its words.
+func TestTitleWithFiles(t *testing.T) {
+	note := `[noclip] Files the user attached, saved on this computer. Read them first:\n> /d/blb_a/shot one.png\n> /d/blb_b/notes.md`
+	for text, want := range map[string]string{note: "shot one.png, notes.md", `Look\n\n` + note: "Look"} {
+		home := t.TempDir()
+		write(t, claudeFile(home, sid), `{"type":"user","message":{"content":"`+text+`"}}`)
+		c := New(home)
+		if h, ok := c.Head(c.Sessions()[0]); !ok || h.Title != want {
+			t.Error(h.Title, ok, "want", want)
+		}
+	}
+}
+
 // A long conversation's file may start in its middle, after Claude Code has made
 // room: the name it keeps near the end stands in for the first message.
 func TestLongFileIsNamedByItsEnd(t *testing.T) {
