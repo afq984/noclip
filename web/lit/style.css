@@ -2678,6 +2678,9 @@ p {
   font-size: var(--text-sm);
 }
 /* The composer's inset, which leaves a short machine name whole on a narrow phone. */
+hub-transcript .skeleton {
+  padding-inline: 0;
+}
 .away-note {
   padding-inline: var(--space-3);
 }
