@@ -1,10 +1,12 @@
 import { attachmentName } from "../shared/chat.ts";
+import { SignalWatcher } from "@lit-labs/signals";
 import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { ref } from "lit/directives/ref.js";
 import { icon } from "./icons.ts";
 import { time } from "./presentation.ts";
-import { fileSize, type Renew } from "./attachments.ts";
+import { fileSize } from "./attachments.ts";
+import type { HubStore } from "./model.ts";
 
 export type Picture = {
   name: string;
@@ -25,13 +27,11 @@ export interface MediaSelection {
 }
 
 @customElement("hub-chat-viewer")
-export class HubChatViewer extends LitElement {
+export class HubChatViewer extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor selection:
     MediaSelection | undefined;
-  @property({ attribute: false }) accessor renew: Renew | undefined;
+  @property({ attribute: false }) accessor model!: HubStore;
   @state() private accessor index = 0;
-  /** New addresses, by the file's ID. */
-  @state() private accessor fresh: ReadonlyMap<string, string> = new Map();
   private asked = new Set<string>();
   private trigger: HTMLElement | undefined;
 
@@ -41,17 +41,15 @@ export class HubChatViewer extends LitElement {
   protected updated(changed: Map<string, unknown>) {
     if (changed.has("selection") && this.selection) {
       this.asked.clear();
-      this.fresh = new Map();
       this.index = this.selection.index;
       this.trigger = this.selection.trigger;
       this.querySelector<HTMLButtonElement>(".viewer-close")?.focus();
     }
   }
-  private async failed({ blob }: Picture) {
+  private failed({ blob }: Picture) {
     if (!blob || this.asked.has(blob)) return;
     this.asked.add(blob);
-    const url = await this.renew?.(blob);
-    if (url) this.fresh = new Map(this.fresh).set(blob, url);
+    void this.model.boxFiles.renew(this.model, blob);
   }
   private close() {
     this.dispatchEvent(new Event("close"));
@@ -88,7 +86,9 @@ export class HubChatViewer extends LitElement {
     const { images, from, at } = selection;
     const image = images[this.index] ?? images[0];
     if (!image) return nothing;
-    const url = this.fresh.get(image.blob ?? "") ?? image.url;
+    const url =
+      (image.blob && this.model.boxFiles.address(image.blob, image.url)) ||
+      image.url;
     return html`<section
       class="viewer"
       role="dialog"
@@ -124,7 +124,7 @@ export class HubChatViewer extends LitElement {
         <img
           src=${url}
           alt=${attachmentName(image.name)}
-          @error=${() => void this.failed(image)}
+          @error=${() => this.failed(image)}
           ${ref((e) => {
             if (e instanceof HTMLImageElement) e.draggable = false;
           })}

@@ -14,6 +14,7 @@ import {
   type FileError,
 } from "./box-files.ts";
 import { icon } from "./icons.ts";
+import { atDesk, cameByItself } from "./enter.ts";
 import { time } from "./presentation.ts";
 
 export function chatSwitch(m: HubStore) {
@@ -116,11 +117,21 @@ type Chip = {
   remove: () => void;
 };
 
-function tray(chips: Chip[], testid: string) {
-  return html`<div
-    class=${`att-tray ${testid === "file" ? "att-tray--files" : ""}`}
-    data-testid=${`${testid}-tray`}
-  >
+/** A chip's ✕ takes the focus off itself: the next chip moves under it, and a second Enter
+ * would remove that one too. */
+function leave(event: MouseEvent) {
+  const button = event.currentTarget as HTMLElement;
+  const field = button.closest(".dock-inner")?.querySelector("textarea");
+  // On a phone a tap mustn't raise the keyboard.
+  if (field && (event.detail === 0 || atDesk())) {
+    // Nor may that Enter send what is in the field.
+    cameByItself(field);
+    field.focus();
+  } else button.blur();
+}
+
+function tray(chips: Chip[], testid: string, extra = "") {
+  return html`<div class=${`att-tray ${extra}`} data-testid=${`${testid}-tray`}>
     ${chips.map((chip) => {
       const name = attachmentName(chip.name);
       return html`<div
@@ -154,7 +165,10 @@ function tray(chips: Chip[], testid: string) {
           type="button"
           class="icon-btn"
           aria-label=${`${chip.uploading === undefined ? "Remove" : "Cancel upload of"} ${name}`}
-          @click=${chip.remove}
+          @click=${(event: MouseEvent) => {
+            leave(event);
+            chip.remove();
+          }}
         >
           ${icon("close")}
         </button>
@@ -231,15 +245,26 @@ export function attachmentTray(m: HubStore) {
   return tray(
     files.map((f) => hostChip(m, key, f)),
     "file",
+    "att-tray--files",
   );
 }
 
-/** The paperclip and the input it opens. A phone's keyboard stays as it was. */
+type Add = (files: File[]) => void;
+/** Where each open picker's files go. */
+const picking = new WeakMap<HTMLInputElement, Add>();
+/** The paperclip and the input it opens. A phone's keyboard stays as it was.
+ * `into` is asked at the press: the screen can be another agent's by the time the picker
+ * closes, and the files are for the one it was opened on. */
 function paperclip(
   testid: string,
   accept: string | undefined,
-  add: (files: File[]) => void,
+  into: () => Add,
 ) {
+  const typing = (input: HTMLInputElement) => {
+    const button = input.previousElementSibling as HTMLElement;
+    if (button.dataset.typing !== undefined)
+      button.closest("form")?.querySelector<HTMLElement>("textarea")?.focus();
+  };
   return html`<button
       type="button"
       class="icon-btn attach"
@@ -255,11 +280,13 @@ function paperclip(
           button.dataset.typing = "";
         else delete button.dataset.typing;
       }}
-      @click=${(event: Event) =>
-        (
-          (event.currentTarget as HTMLElement)
-            .nextElementSibling as HTMLInputElement
-        ).click()}
+      @click=${(event: Event) => {
+        const input = (event.currentTarget as HTMLElement)
+          .nextElementSibling as HTMLInputElement;
+        picking.set(input, into());
+        input.addEventListener("cancel", () => typing(input), { once: true });
+        input.click();
+      }}
     >
       ${icon("attach")}
     </button>
@@ -270,14 +297,11 @@ function paperclip(
       accept=${ifDefined(accept)}
       @change=${(event: Event) => {
         const input = event.target as HTMLInputElement;
-        add([...(input.files ?? [])]);
+        // Without a press, as when a test fills the input, they're for what's on screen.
+        (picking.get(input) ?? into())([...(input.files ?? [])]);
+        picking.delete(input);
         input.value = "";
-        const button = input.previousElementSibling as HTMLElement;
-        if (button.dataset.typing !== undefined)
-          button
-            .closest("form")
-            ?.querySelector<HTMLElement>("textarea")
-            ?.focus();
+        typing(input);
       }}
     />`;
 }
@@ -287,43 +311,14 @@ export function attachButton(m: HubStore) {
     return paperclip(
       "chat-attach",
       "image/*,text/*,.md,.json,.csv,.log,.diff,.patch,.har",
-      (files) => m.chat.add(files),
+      () => (files) => m.chat.add(files),
     );
   if (!takesFiles(m, m.agent)) return nothing;
   // Any file can be picked: the hub tells the kind by what's in it, and browsers don't.
-  const key = m.draftKey;
-  return paperclip("attach", undefined, (files) =>
-    m.boxFiles.add(m, key, files),
-  );
-}
-
-/** What stands under the field of a host agent about the files in its draft, if anything.
- * `asked` is what's open: the message waits behind it, as a file can't be part of an answer. */
-export function filesHint(
-  m: HubStore,
-  a: Agent,
-  asked: "question" | "plan" | undefined,
-) {
-  const key = m.draftKey;
-  const files = a.box ? m.boxFiles.of(key) : [];
-  const notice = a.box ? m.boxFiles.notice(key) : "";
-  if (notice) return notice;
-  if (!files.length) return;
-  if (!takesFiles(m, a)) return "Remove the files: they can't be sent now";
-  const error = files.find((f) => f.error)?.error;
-  if (error === "failed")
-    return "Retry or remove the file that wasn't uploaded";
-  if (error === "lost") return "Remove the file that wasn't uploaded";
-  if (error === "total")
-    return `Too much for one message · max ${(m.boxSupport?.attach?.messageBytes ?? 0) >> 20} MB`;
-  if (error === "storage_full") return "No room left on the hub";
-  if (error) return "Remove the file that can't be sent";
-  const uploads = files.filter((f) => f.state !== "ready").length;
-  if (uploads)
-    return m.online
-      ? `Waiting for ${uploads} upload${uploads === 1 ? "" : "s"}`
-      : "Offline. You can send files when you reconnect.";
-  if (asked) return `With a file, it goes in once the ${asked} is answered`;
+  return paperclip("attach", undefined, () => {
+    const key = m.draftKey;
+    return (files) => m.boxFiles.add(m, key, files);
+  });
 }
 
 export function chatHint(m: HubStore, a: Agent, terminalHint: string) {

@@ -146,11 +146,14 @@ export class LocalData {
   }
   /** What is stored that wasn't sent, as "your drafts and 2 unsent messages"; "" for nothing. */
   async unsent() {
-    const drafts = Object.values(
-      this.draftJournal() ??
-        (await this.get<Record<string, string>>("drafts")) ??
-        {},
-    ).some(Boolean);
+    // A draft can be only files, which are kept by the draft's key while it has any.
+    const drafts =
+      Object.values(
+        this.draftJournal() ??
+          (await this.get<Record<string, string>>("drafts")) ??
+          {},
+      ).some(Boolean) ||
+      Object.keys((await this.get<object>("boxFiles")) ?? {}).length > 0;
     const pending =
       (await this.get<{ state: string; dismissed?: boolean }[]>("pending")) ??
       [];

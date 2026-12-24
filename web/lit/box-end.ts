@@ -8,9 +8,10 @@ import { stoppedUnready } from "./driver-word.ts";
 
 /** New agent with the failed one's place, and the words this device sent it. */
 function startAgain(model: HubStore, a: Agent) {
-  const text = model.boxSends
-    .of(a)
+  const sent = model.boxSends.of(a);
+  const text = sent
     .map((m) => m.text)
+    .filter(Boolean)
     .join("\n");
   model.agentStart.choose(model, {
     place: { box: a.box!.box, folder: homeRelative(a.cwd ?? "") },
@@ -20,8 +21,13 @@ function startAgain(model: HubStore, a: Agent) {
   // Its × leads back to this conversation.
   history.replaceState({ ...history.state, over: true }, "", location.href);
   // Not over a start that is on its way. What was already written there stays.
-  if (!model.agentStart.waiting && text && !model.draft.includes(text))
+  if (model.agentStart.waiting) return;
+  if (text && !model.draft.includes(text))
     model.setDraft([model.draft, text].filter(Boolean).join("\n"));
+  // The form takes no files: it says that theirs have to be attached again.
+  model.agentStart.leaveBehind(
+    sent.reduce((n, m) => n + (m.files?.length ?? 0), 0),
+  );
 }
 
 /**

@@ -72,6 +72,35 @@ const endings: Record<string, string> = {
   "image/webp": "webp",
 };
 
+/** What stands under the field of a host agent about the files in its draft, if anything.
+ * `asked` is what's open: the message waits behind it, as a file can't be part of an answer. */
+export function filesHint(
+  m: HubStore,
+  a: Agent,
+  asked: "question" | "plan" | undefined,
+) {
+  const key = m.draftKey;
+  const files = a.box ? m.boxFiles.of(key) : [];
+  const notice = a.box ? m.boxFiles.notice(key) : "";
+  if (notice) return notice;
+  if (!files.length) return;
+  if (!takesFiles(m, a)) return "Remove the files: they can't be sent now";
+  const error = files.find((f) => f.error)?.error;
+  if (error === "failed")
+    return "Retry or remove the file that wasn't uploaded";
+  if (error === "lost") return "Remove the file that wasn't uploaded";
+  if (error === "total")
+    return `Too much for one message · max ${(m.boxSupport?.attach?.messageBytes ?? 0) >> 20} MB`;
+  if (error === "storage_full") return "No room left on the hub";
+  if (error) return "Remove the file that can't be sent";
+  const uploads = files.filter((f) => f.state !== "ready").length;
+  if (uploads)
+    return m.online
+      ? `Waiting for ${uploads} upload${uploads === 1 ? "" : "s"}`
+      : "Offline. You can send files when you reconnect.";
+  if (asked) return `With a file, it goes in once the ${asked} is answered`;
+}
+
 /** Errors that no retry changes. */
 const final = new Set<FileError | undefined>([
   "too_large",
@@ -86,8 +115,8 @@ const noticed = 4_000;
 
 export class BoxFiles {
   private trays = new Signal.State<Record<string, BoxFile[]>>({});
-  /** What the hub last said of an upload: above all where to get it. */
-  private infos = new Signal.State(new Map<string, SentFile>());
+  /** What the hub last said of each upload, above all where to get it; null: it has none. */
+  private infos = new Signal.State(new Map<string, SentFile | null>());
   private notices = new Signal.State<Record<string, string>>({});
   private attempts = new Map<string, AbortController>();
   private tries = new Map<string, number>();
@@ -100,11 +129,20 @@ export class BoxFiles {
   of(key: string) {
     return this.trays.get()[key] ?? [];
   }
+  /** The drafts that have files. */
+  get keys() {
+    return Object.keys(this.trays.get());
+  }
   notice(key: string) {
     return this.notices.get()[key] ?? "";
   }
   info(blob: string) {
-    return this.infos.get().get(blob);
+    return this.infos.get().get(blob) ?? undefined;
+  }
+  /** Where a file is now: as the hub last said, else at the address that came with it. */
+  address(blob: string, url?: string) {
+    const said = this.infos.get().get(blob);
+    return said === undefined ? url : said?.url;
   }
 
   private set(key: string, files: BoxFile[]) {
@@ -196,8 +234,6 @@ export class BoxFiles {
     });
     this.set(key, [...this.of(key), ...files]);
     this.fit(model, key);
-    this.save(model);
-    this.start(model);
   }
   /** A paste into the message field. False where the clipboard's text is what was meant. */
   paste(model: HubStore, key: string, data: DataTransfer) {
@@ -248,11 +284,10 @@ export class BoxFiles {
     }, ms);
     this.timers.add(timer);
   }
-  /** Marks what is too much for one message, in the order added, and lets back in what fits
-   * again. */
+  /** After any change of what's in a draft: marks what is too much for one message, in the
+   * order added, lets back in what fits again, saves, and begins what waits. */
   private fit(model: HubStore, key: string) {
-    const limit = model.boxSupport?.attach?.messageBytes;
-    if (limit === undefined) return;
+    const limit = model.boxSupport?.attach?.messageBytes ?? Infinity;
     let sum = 0;
     for (const f of this.of(key)) {
       if (final.has(f.error)) continue;
@@ -271,6 +306,8 @@ export class BoxFiles {
               : { error: "lost" },
         );
     }
+    this.save(model);
+    this.start(model);
   }
   private abort(id: string) {
     this.attempts.get(id)?.abort();
@@ -285,8 +322,6 @@ export class BoxFiles {
       this.of(key).filter((f) => f.id !== id),
     );
     this.fit(model, key);
-    this.save(model);
-    this.start(model);
   }
   retry(model: HubStore, key: string, id: string) {
     if (!this.find(key, id)?.file) return;
@@ -336,7 +371,6 @@ export class BoxFiles {
         height: up.height,
       });
       this.fit(model, key);
-      this.save(model);
       void this.query(model, [up.blob]);
     } catch (error) {
       if (abort.signal.aborted) return;
@@ -389,11 +423,10 @@ export class BoxFiles {
     void this.query(model, [...new Set(had)]);
     this.start(model);
   }
-  /** A file's address ends within a day, and a page stays open for longer: a new one where the
-   * old one failed. Empty: the hub has none. Undefined: no answer. */
-  async renew(model: HubStore, blob: string) {
-    if (!(await this.query(model, [blob]))) return;
-    return this.info(blob)?.url ?? "";
+  /** A file's address ends within a day, and a page stays open for longer: asks for a new one,
+   * which `address` then gives. False: no answer. */
+  renew(model: HubStore, blob: string) {
+    return this.query(model, [blob]);
   }
   /** Whether the hub answered for all of them. */
   private async query(model: HubStore, blobs: string[]) {
@@ -414,7 +447,7 @@ export class BoxFiles {
           const { blob, name = "", media = "", bytes = 0, ...more } = said;
           infos.set(blob, { blob, name, media, bytes, ...more });
         } else {
-          infos.delete(said.blob);
+          infos.set(said.blob, null);
           this.gone(said.blob);
         }
       this.infos.set(infos);
@@ -460,7 +493,6 @@ export class BoxFiles {
       ...this.of(key),
     ]);
     this.fit(model, key);
-    this.save(model);
     void this.query(
       model,
       files.map((f) => f.blob),

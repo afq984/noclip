@@ -1,9 +1,11 @@
 import { attachmentName } from "../shared/chat.ts";
+import { SignalWatcher } from "@lit-labs/signals";
 import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import type { SentFile } from "../shared/protocol.ts";
 import { isPicture } from "./box-files.ts";
 import { icon } from "./icons.ts";
+import type { HubStore } from "./model.ts";
 import type { MediaSelection, Picture } from "./viewer.ts";
 
 export function fileSize(bytes: number) {
@@ -72,22 +74,17 @@ const plainCard = (name: string, said: string) =>
     >
   </div>`;
 
-/** A new address for a file whose old one failed: as BoxFiles.renew answers. */
-export type Renew = (blob: string) => Promise<string | undefined>;
-
 /** The pictures and files of a message of the user's to a host agent: pictures first. */
 @customElement("hub-sent-files")
-export class HubSentFiles extends LitElement {
+export class HubSentFiles extends SignalWatcher(LitElement) {
+  @property({ attribute: false }) accessor model!: HubStore;
   @property({ attribute: false }) accessor files: SentFile[] = [];
   /** When it was sent, for the viewer. */
   @property({ attribute: false }) accessor at: number | undefined;
   /** It's on its way: a file with no address yet is one that hasn't been asked about. */
   @property({ type: Boolean }) accessor waiting = false;
-  @property({ attribute: false }) accessor renew!: Renew;
   /** There's a connection: what failed without one is tried again. */
   @property({ attribute: false }) accessor online = true;
-  /** New addresses, by the file's ID. Empty: the hub has none. */
-  @state() private accessor fresh: ReadonlyMap<string, string> = new Map();
   /** The addresses that gave no picture. */
   @state() private accessor broken: ReadonlySet<string> = new Set();
   /** The files a new address was asked for, each once. */
@@ -103,26 +100,22 @@ export class HubSentFiles extends LitElement {
     }
   }
   private address(f: SentFile) {
-    return this.fresh.get(f.blob) ?? f.url;
+    return this.model.boxFiles.address(f.blob, f.url);
   }
-  private async ask(blob: string) {
-    const url = await this.renew(blob);
-    if (url !== undefined) this.fresh = new Map(this.fresh).set(blob, url);
-    return url;
-  }
-  private async failed(blob: string, url: string) {
+  private async failed(f: SentFile, url: string) {
     this.broken = new Set(this.broken).add(url);
-    if (this.asked.has(blob)) return;
-    this.asked.add(blob);
-    const next = await this.ask(blob);
+    if (this.asked.has(f.blob)) return;
+    this.asked.add(f.blob);
+    if (!(await this.model.boxFiles.renew(this.model, f.blob))) return;
     // The same address again is worth one more try: it may have been the connection.
-    if (next)
-      this.broken = new Set([...this.broken].filter((old) => old !== next));
+    const next = this.address(f);
+    this.broken = new Set([...this.broken].filter((old) => old !== next));
   }
   /** A download that fails says nothing to the page, so the address is renewed first. */
   private async download(event: Event, f: SentFile) {
     event.preventDefault();
-    const url = (await this.ask(f.blob)) ?? this.address(f);
+    await this.model.boxFiles.renew(this.model, f.blob);
+    const url = this.address(f);
     if (!url) return;
     const link = document.createElement("a");
     link.href = url;
@@ -144,7 +137,7 @@ export class HubSentFiles extends LitElement {
     );
   }
   protected render() {
-    const images: (Picture & { blob: string })[] = [],
+    const images: (SentFile & { url: string })[] = [],
       missing: SentFile[] = [],
       others: SentFile[] = [];
     for (const f of this.files) {
@@ -158,7 +151,7 @@ export class HubSentFiles extends LitElement {
         ? mediaGrid(
             images,
             (i, event) => this.open(images, i, event),
-            (image) => void this.failed(image.blob, image.url),
+            (image) => void this.failed(image, image.url),
           )
         : nothing
     }${missing.map((f) =>

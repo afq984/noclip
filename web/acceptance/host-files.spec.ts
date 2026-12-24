@@ -250,6 +250,16 @@ test("a file that can't be sent says why and holds Send", async ({ page }) => {
     await expect(chips(page)).toContainText(why);
     await expect(line(page)).toHaveText("Remove the file that can't be sent");
     await expect(send(page)).toBeDisabled();
+    // The two lines lie inside the chip, clear of its edges.
+    const [chip, name, meta] = await Promise.all(
+      [chips(page), chips(page).locator("b"), chips(page).locator("small")].map(
+        async (one) => (await one.boundingBox())!,
+      ),
+    );
+    expect(name!.y - chip!.y).toBeGreaterThanOrEqual(2);
+    expect(
+      chip!.y + chip!.height - meta!.y - meta!.height,
+    ).toBeGreaterThanOrEqual(2);
     // The reason is said whole.
     expect(
       await chips(page)
@@ -485,4 +495,149 @@ test("an address that has ended is renewed once, then said", async ({
     /Picture · \d+ B · not available/,
   );
   await expect(said(page).last().locator("img")).toHaveCount(0);
+});
+
+for (const [words, files, said_] of [
+  [
+    "Read these.",
+    ["a.md"],
+    "1 file wasn't taken along. Attach it again once the agent has started.",
+  ],
+  [
+    "",
+    ["a.md", "b.md"],
+    "2 files weren't taken along. Attach them again once the agent has started.",
+  ],
+] as const)
+  test(`Start again says that ${files.length} of a message weren't taken along`, async ({
+    page,
+  }) => {
+    await ready(page);
+    // The message is still on its way when the start fails.
+    await page.evaluate(() => {
+      window.__mockHub!.boxScene("a-2-idle", {
+        driver: { state: "starting", run: "j-scenario" },
+      });
+      window.__mockHub!.holdSendRequests(true);
+    });
+    await input(page).setInputFiles(files.map((name) => notes(name)));
+    await expect(chips(page).last()).toContainText("8 B");
+    await field(page).fill(words);
+    await send(page).click();
+    await expect(pending(page)).toContainText(files[0]);
+    await page.evaluate(() =>
+      window.__mockHub!.boxScene("a-2-idle", {
+        driver: { state: "failed", run: "j-scenario", reason: "init_failed" },
+      }),
+    );
+    await page.getByRole("button", { name: "Start again…" }).click();
+    const form = page.getByTestId("new-agent");
+    await expect(form.getByRole("status")).toHaveText(said_);
+    await expect(form.locator("textarea")).toHaveValue(words);
+    // Said of this visit only.
+    await form.getByRole("button", { name: "Back to Agents" }).click();
+    await page.getByRole("button", { name: "New agent" }).click();
+    await expect(form).toBeVisible();
+    await expect(form).not.toContainText("taken along");
+  });
+
+test.describe("at a desk", () => {
+  test.use({ viewport: { width: 1106, height: 723 } });
+
+  test("picked files go to the agent the picker was opened on", async ({
+    page,
+  }) => {
+    await ready(page);
+    const chooser = page.waitForEvent("filechooser");
+    await paperclip(page).click();
+    const picker = await chooser;
+    // The screen becomes another agent's while the picker is open.
+    const row = (agent: string) =>
+      page.locator(`[data-agent="box:host/${agent}"]`).first();
+    await row("a-6-working").click();
+    await expect(page.locator(".conv-header .name")).toHaveText("a-6-working");
+    await picker.setFiles(notes());
+    await expect(row("a-2-idle").getByLabel("Draft saved")).toHaveCount(1);
+    await expect(chips(page)).toHaveCount(0);
+    await row("a-2-idle").click();
+    await expect(chips(page)).toContainText("8 B");
+  });
+
+  test("the cursor goes back to the field after the picker", async ({
+    page,
+  }) => {
+    await ready(page);
+    await field(page).click();
+    const chooser = page.waitForEvent("filechooser");
+    await paperclip(page).click();
+    await (await chooser).setFiles(notes());
+    await expect(field(page)).toBeFocused();
+    // Also when the picker is closed with nothing picked.
+    const again = page.waitForEvent("filechooser");
+    await paperclip(page).click();
+    await again;
+    await input(page).dispatchEvent("cancel");
+    await expect(field(page)).toBeFocused();
+  });
+
+  for (const [kind, url, attach, chip] of [
+    ["a host agent's", idle, '[data-testid="attach"] + input', "file-chip"],
+    [
+      "chat's",
+      "/a/local/builder?mock=1&scenario=chat",
+      '[data-testid="chat-attach"] + input',
+      "chat-chip",
+    ],
+  ] as const)
+    test(`removing one of ${kind} chips by key leaves the next alone`, async ({
+      page,
+    }) => {
+      await page.route("**/v1/blob/**", (route) =>
+        kind === "chat's" && route.request().method() === "PUT"
+          ? route.fulfill({ status: 201, json: {} })
+          : route.fallback(),
+      );
+      await open(page, url);
+      await page.locator(attach).setInputFiles([notes(), notes("two.md")]);
+      const left = page.getByTestId(chip);
+      await expect(left).toHaveCount(2);
+      await expect(left.last()).toContainText("8 B");
+      await field(page).fill("Not yet.");
+      await page.getByRole("button", { name: "Remove notes.md" }).focus();
+      await page.keyboard.press("Enter");
+      await expect(left).toHaveCount(1);
+      await expect(field(page)).toBeFocused();
+      // Pressed again by habit: it neither removes the next nor sends the message.
+      await page.keyboard.press("Enter");
+      await expect(left).toHaveCount(1);
+      await expect(field(page)).toHaveValue("Not yet.");
+    });
+});
+
+test("a file that another's fitting lets back in is uploaded", async ({
+  page,
+}) => {
+  await ready(page);
+  await page.evaluate(() =>
+    window.__mockHub!.offerAttach({ messageBytes: 2 << 20 }),
+  );
+  await reconnect(page);
+  // The hub keeps less of the first than was sent, as of a picture it strips.
+  await page.route("**/v1/blob/**", async (route) => {
+    if (route.request().method() !== "PUT") return route.fallback();
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), bytes: 100 },
+    });
+  });
+  const big = (name: string) => ({
+    name,
+    mimeType: "image/png",
+    buffer: Buffer.concat([png(2, 2), Buffer.alloc(1.5 * (1 << 20))]),
+  });
+  await input(page).setInputFiles([big("one.png"), big("two.png")]);
+  await expect(chips(page).first()).toContainText("100 B");
+  await expect(chips(page).last()).toContainText("100 B");
+  await expect(send(page)).toBeEnabled();
 });

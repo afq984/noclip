@@ -179,3 +179,12 @@ test("a write without an answer is waited for, unless the caller gives a limit",
   assert.equal(fake.rows.get("a"), 2);
   assert.equal(storage.warning, "");
 });
+
+test("a draft of only files is unsent too", async () => {
+  const storage = new LocalData();
+  storage.get = (async (key: string) =>
+    key === "boxFiles"
+      ? { "box:host/claude/a": [{ name: "a.md" }] }
+      : undefined) as typeof storage.get;
+  assert.equal(await storage.unsent(), "your drafts");
+});

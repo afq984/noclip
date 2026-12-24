@@ -1,6 +1,8 @@
 import type { Agent } from "../shared/protocol.ts";
 import { takesAgents } from "./agent-start.ts";
+import { filesHint } from "./box-files.ts";
 import { boxOf, boxOffer } from "./boxes.ts";
+import { heldHint } from "./catch-up.ts";
 import type { HubStore } from "./model.ts";
 
 /** Live chat's line, as chat-controls.ts words it. */
@@ -25,6 +27,77 @@ export const takesStop = (a: Agent, held: string) =>
   a.driver?.state === "live" &&
   !a.driver.reason &&
   !held;
+
+/** What Send does while a box agent's question is open (BoxAnswers.mode). */
+type Mode = "answer" | "message" | "wait" | undefined;
+
+/** composerLine's `hint`: why nothing can be sent, what the draft's files are at, or how Send
+ * will go. `behind`: another program in the session holds messages back. `whole`: a sentence
+ * that mustn't be cut. */
+export function sendHint(
+  model: HubStore,
+  a: Agent,
+  {
+    held,
+    mode,
+    planOpen,
+    behind,
+  }: { held: string; mode: Mode; planOpen: boolean; behind: boolean },
+): { hint: string; whole?: boolean } {
+  if (held) return { hint: held };
+  if (!model.key)
+    return {
+      hint:
+        a.transcript === false
+          ? ""
+          : "Can't send yet: waiting for the agent's session",
+    };
+  const written =
+    !!model.draft || (!!a.box && model.boxFiles.of(model.draftKey).length > 0);
+  if (behind && !written) return { hint: "" };
+  // What the draft's files have to say stands in place of how Send will go.
+  const files = filesHint(model, a, mode && (planOpen ? "plan" : "question"));
+  if (files) return { hint: files, whole: true };
+  return {
+    hint: behind ? heldHint(a) : howItGoes(model, a, mode, planOpen, written),
+  };
+}
+
+function howItGoes(
+  model: HubStore,
+  a: Agent,
+  mode: Mode,
+  planOpen: boolean,
+  written: boolean,
+) {
+  if (mode === "answer") {
+    if (!model.draft) return "";
+    if (!model.online) return "Offline. You can send this when you reconnect.";
+    return planOpen
+      ? "Asks for changes to the plan"
+      : "Answers the question, instead of the options";
+  }
+  if (model.sendLabel === "Hold") return "offline; sends when you reconnect";
+  if (mode) {
+    if (!written) return "";
+    if (mode === "wait") return "Waits until you press Stop";
+    return planOpen
+      ? "Goes in once the plan is answered"
+      : "Goes in once the question is answered";
+  }
+  if (model.sendLabel === "Type") return "types straight into the terminal";
+  if (model.sendLabel !== "Queue") return "";
+  if (!a.box)
+    return a.ask
+      ? "sends after you answer the prompt"
+      : "sends when the turn ends";
+  // A box agent takes a message at the earliest point its harness allows without interrupting;
+  // noclip holds it until then.
+  if (a.ask) return "goes in once the question is answered";
+  return a.driver?.state === "starting" || a.driver?.state === "initializing"
+    ? "goes in when the agent is ready"
+    : "goes in at a safe point, without interrupting";
+}
 
 /**
  * The one line under the composer's field, and its button if it has one. Several can be true at

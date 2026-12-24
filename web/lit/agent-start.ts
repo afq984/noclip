@@ -158,6 +158,7 @@ export class AgentStart {
   private record = new Signal.State<Starting | undefined>(undefined);
   private chosen = new Signal.State<Choice>({});
   private refused = new Signal.State<Refusal | undefined>(undefined);
+  private left = new Signal.State(0);
   /** The agent the hub named, until it's listed. */
   private made = new Signal.State<
     { box: string; agent: string; text: string } | undefined
@@ -173,6 +174,13 @@ export class AgentStart {
   private trying = new Signal.State(false);
   private timer: ReturnType<typeof setTimeout> | undefined;
 
+  /** How many files of a failed start's messages "Start again…" didn't take to the form. */
+  get filesLeft() {
+    return this.left.get();
+  }
+  leaveBehind(files: number) {
+    this.left.set(files);
+  }
   /** Once, after a start became its agent's conversation. */
   takeArrival() {
     const arrived = this.arrived;
@@ -431,5 +439,6 @@ export class AgentStart {
     this.chosen.set({});
     this.refused.set(undefined);
     this.made.set(undefined);
+    this.left.set(0);
   }
 }

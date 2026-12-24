@@ -1727,8 +1727,8 @@ test("attachment controls show the tray and the keyboard-accessible viewer", asy
     "Also check what users see when the refresh fails. Before and after the token expires:";
   await page.getByTestId("composer-input").fill(draft);
   for (const [width, height, expected] of [
-    [390, 844, 174],
-    [1440, 900, 150],
+    [390, 844, 182],
+    [1440, 900, 158],
   ] as const) {
     await page.setViewportSize({ width, height });
     await expect

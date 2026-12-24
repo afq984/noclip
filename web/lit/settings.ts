@@ -150,7 +150,13 @@ export class HubSettings extends SignalWatcher(LitElement) {
       </p>
       <h2 class="section-heading">Saved on this device</h2>
       <p>
-        ${Object.values(m.drafts).filter(Boolean).length} drafts ·
+        ${
+          new Set([
+            ...Object.keys(m.drafts).filter((key) => m.drafts[key]),
+            ...m.boxFiles.keys,
+          ]).size
+        }
+        drafts ·
         ${
           m.pending.filter((p) => p.state === "held" && !p.dismissed).length +
           m.boxSends.unsent

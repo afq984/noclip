@@ -384,8 +384,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
               e.files?.length
                 ? html`<hub-sent-files
                     .files=${e.files}
-                    .renew=${(blob: string) =>
-                      this.model.boxFiles.renew(this.model, blob)}
+                    .model=${this.model}
                     .online=${this.model.online}
                     .at=${e.ts ? Date.parse(e.ts) : undefined}
                   ></hub-sent-files>`

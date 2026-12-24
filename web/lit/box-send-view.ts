@@ -100,12 +100,9 @@ export function boxPending(
       m.files
         ? html`<hub-sent-files
             waiting
-            .files=${m.files.map((f) => {
-              const url = model.boxFiles.info(f.blob)?.url;
-              return url ? { ...f, url } : f;
-            })}
+            .model=${model}
+            .files=${m.files}
             .at=${m.createdAt}
-            .renew=${(blob: string) => model.boxFiles.renew(model, blob)}
             .online=${model.online}
           ></hub-sent-files>`
         : nothing

@@ -4009,7 +4009,8 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   align-items: center;
   gap: var(--space-2);
   max-width: var(--chip-max);
-  height: var(--target);
+  /* Its two lines are 32 px, which a mouse's target would leave no room around. */
+  height: max(var(--target), 40px);
   padding-left: 5px;
   overflow: hidden;
   border: 1px solid var(--border);
@@ -4045,6 +4046,8 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   font-variant-numeric: tabular-nums;
 }
 .att .icon-btn {
+  height: auto;
+  align-self: stretch;
   margin: -1px -1px -1px 0;
   border-radius: 0;
 }

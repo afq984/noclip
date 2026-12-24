@@ -75,6 +75,8 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
   disconnectedCallback() {
     super.disconnectedCallback();
     this.resized.disconnect();
+    // It was said of this visit's words.
+    this.model.agentStart.leaveBehind(0);
     // At a desk, what's typed next goes to the new agent.
     if (
       this.model.agentStart.takeArrival() &&
@@ -204,6 +206,17 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
                 ? startRefused(m, start.refusal, (place) =>
                     start.choose(m, { place, typed: place }),
                   )
+                : nothing
+            }
+            ${
+              start.filesLeft
+                ? html`<p class="box-notice" role="status">
+                    ${
+                      start.filesLeft === 1
+                        ? "1 file wasn't taken along. Attach it again once the agent has started."
+                        : `${start.filesLeft} files weren't taken along. Attach them again once the agent has started.`
+                    }
+                  </p>`
                 : nothing
             }
             ${tooLong(text.trim()) ? html`<p class="box-notice">That message is too long.</p>` : nothing}
