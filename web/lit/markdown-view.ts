@@ -1,5 +1,6 @@
 import { html, nothing } from "lit";
 import { ifDefined } from "lit/directives/if-defined.js";
+import { codeParts } from "./code-colours.ts";
 import type { MdBlock, MdItem, MdSpan } from "./markdown.ts";
 import { parseMarkdown, spansText } from "./markdown.ts";
 
@@ -100,7 +101,11 @@ export function markdownBlocks(
               Copy
             </button>
           </div>
-          <pre><code>${text}</code></pre>
+          <pre><code>${codeParts(text, lang).map((part) =>
+            part.kind
+              ? html`<span class=${`code-${part.kind}`}>${part.text}</span>`
+              : part.text,
+          )}</code></pre>
         </div>`;
       }
       case "quote":

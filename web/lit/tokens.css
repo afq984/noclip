@@ -59,6 +59,10 @@
   --emerald-400: oklch(76.5% 0.177 163.223);
   --emerald-500: oklch(69.6% 0.17 162.48);
   --emerald-700: oklch(50.8% 0.118 165.612);
+  --violet-300: oklch(81.1% 0.111 293.571);
+  --violet-700: oklch(49.1% 0.27 292.581);
+  --teal-300: oklch(85.5% 0.138 181.071);
+  --teal-700: oklch(51.1% 0.096 186.391);
   --blue-400: oklch(70.7% 0.165 254.624);
   --primary-light: oklch(0.488 0.217 264);
   --primary-dark: oklch(0.571 0.21 264);
@@ -150,6 +154,9 @@
   --diff-del-bg: color-mix(in srgb, var(--red-500) 12%, transparent);
   --diff-del-sign: var(--danger);
   --diff-del-text: var(--danger);
+  /* In code. Amber, red and blue mean something elsewhere. */
+  --code-keyword: var(--violet-700);
+  --code-string: var(--teal-700);
   --focus-ring: var(--accent); /* [ring] */
   --scrim: rgb(0 0 0 / 32%);
   --control-off: var(--text-faint);
@@ -319,6 +326,8 @@
       )
     );
     --ok: light-dark(var(--emerald-700), var(--emerald-400));
+    --code-keyword: light-dark(var(--violet-700), var(--violet-300));
+    --code-string: light-dark(var(--teal-700), var(--teal-300));
     --scrim: light-dark(rgb(0 0 0 / 32%), rgb(0 0 0 / 60%));
     --shadow-2:
       0 10px 15px -3px light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 50%)),

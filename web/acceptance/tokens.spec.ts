@@ -51,6 +51,8 @@ const pairs: [text: string, surface: string[]][] = [
   ["--attention-text", ["--bg-content", "--attention-bg"]],
   ["--danger", ["--bg-content", "--danger-bg"]],
   ["--accent-text", ["--bg-card", "--bg-selected"]],
+  ["--code-keyword", ["--bg-content"]],
+  ["--code-string", ["--bg-content"]],
   ["--on-accent", ["--accent"]],
 ];
 for (const colorScheme of ["light", "dark"] as const)
