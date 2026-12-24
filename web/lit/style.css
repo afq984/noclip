@@ -1192,6 +1192,8 @@ hub-new-agent {
 }
 .prose code {
   font-size: var(--text-sm);
+  /* Else its font makes the lines it's in higher than the others. */
+  line-height: 1;
   padding: 1px var(--space-1);
   border-radius: var(--radius-xs);
   background: var(--bg-subtle);
@@ -3100,10 +3102,14 @@ pre {
 .prose .md-heading {
   font-size: var(--text-lg);
   line-height: var(--leading-lg);
-  margin-block: var(--space-4) var(--space-2);
+  margin-block: var(--space-5) var(--space-2);
   font-weight: var(--weight-strong);
 }
-.prose .md-heading[aria-level="1"] {
+.prose .md-heading[aria-level="3"] {
+  font-size: var(--text-heading);
+  line-height: 1.5;
+}
+.prose .md-heading:is([aria-level="1"], [aria-level="2"]) {
   font-size: var(--text-xl);
   line-height: var(--leading-xl);
 }
@@ -3160,6 +3166,7 @@ pre {
   overflow: auto;
 }
 .code-wrap pre code {
+  line-height: inherit;
   padding: 0;
   background: none;
 }

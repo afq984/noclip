@@ -172,6 +172,7 @@
   --text-md: 0.875rem; /* 14px: prose, UI labels, buttons [text-sm] */
   --text-input: 1rem; /* 16px on touch: iOS zooms below 16px [font-size-prompt-touch] */
   --text-lg: 0.875rem; /* 14px: conversation title in the header [text-sm] */
+  --text-heading: 1rem; /* 16px: a smaller heading in an answer [text-base] */
   --text-xl: 1.125rem; /* 18px: page title [text-lg] */
   --leading-xs: 1rem; /* 16px [text-xs line height] */
   --leading-sm: 1.25rem; /* 20px: meta rows stay touch-aligned */
