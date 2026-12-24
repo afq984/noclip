@@ -3200,6 +3200,17 @@ pre {
   padding: 0;
   background: none;
 }
+hub-copy > button {
+  display: inline-grid;
+  align-content: center;
+  justify-items: end;
+}
+hub-copy > button > span {
+  grid-area: 1 / 1;
+}
+hub-copy > button > :not([data-shown]) {
+  visibility: hidden;
+}
 .code-comment {
   color: var(--text-muted);
 }

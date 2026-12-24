@@ -1,5 +1,5 @@
 import { html, nothing } from "lit";
-import { customElement, property, state } from "lit/decorators.js";
+import { customElement, property } from "lit/decorators.js";
 import type { Agent } from "../shared/protocol.ts";
 import { shownFolder } from "./agent-start.ts";
 import {
@@ -9,6 +9,7 @@ import {
   waitingNote,
 } from "./agent-stop.ts";
 import { boxOf } from "./boxes.ts";
+import "./copy-button.ts";
 import { closeFirst } from "./elsewhere.ts";
 import type { HubStore } from "./model.ts";
 import { SheetElement } from "./sheet.ts";
@@ -46,9 +47,7 @@ export class HubTerminalSheet extends SheetElement {
   /** The agent's box and ID. */
   @property() accessor box = "";
   @property() accessor agent = "";
-  @state() private accessor copied = false;
   private run = "";
-  private timer: ReturnType<typeof setTimeout> | undefined;
   /** The agent while it has the run it had when the sheet opened: the button never comes to mean
    * another one. */
   private shown() {
@@ -62,25 +61,6 @@ export class HubTerminalSheet extends SheetElement {
   }
   protected updated() {
     if (!this.shown()) this.close();
-  }
-  disconnectedCallback() {
-    super.disconnectedCallback();
-    clearTimeout(this.timer);
-  }
-  private async copy(command: string) {
-    try {
-      await navigator.clipboard.writeText(command);
-    } catch {
-      // No clipboard, or the browser refuses: selected, it can be copied by hand.
-      const range = document.createRange();
-      range.selectNodeContents(this.querySelector(".terminal-command code")!);
-      getSelection()!.removeAllRanges();
-      getSelection()!.addRange(range);
-      return;
-    }
-    this.copied = true;
-    clearTimeout(this.timer);
-    this.timer = setTimeout(() => (this.copied = false), 2000);
   }
   private command(a: Agent) {
     // Pasted into a terminal, a control character in a folder's name could run something else.
@@ -100,9 +80,11 @@ export class HubTerminalSheet extends SheetElement {
       <p>Run this on the computer noclip runs on:</p>
       <div class="terminal-command">
         <code>${command}</code>
-        <button class="btn btn-quiet" @click=${() => void this.copy(command)}>
-          ${this.copied ? "Copied" : "Copy"}
-        </button>
+        <hub-copy
+          .text=${command}
+          within=".terminal-command"
+          look="btn btn-quiet"
+        ></hub-copy>
       </div>
       <p>
         To come back, end it in the terminal, then press Resume here. Never use

@@ -62,8 +62,8 @@ for (const [device, viewport] of [
       );
       await sheet(page).getByRole("button", { name: "Copy" }).click();
       await expect(
-        sheet(page).getByRole("button", { name: "Copied" }),
-      ).toBeVisible();
+        sheet(page).getByRole("status").getByText("Copied"),
+      ).toHaveCount(1);
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
         `cd ~/s && claude --resume ${session}`,
       );
