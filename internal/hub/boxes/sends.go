@@ -21,6 +21,7 @@ import (
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/store"
+	"github.com/afq984/noclip/internal/transcript"
 )
 
 // A box.send. Device is the authenticated one. Run is the agent's run as the
@@ -157,7 +158,10 @@ func target(ctx context.Context, c *sql.Conn, s boxSend, open bool) (k child, re
 }
 
 // welcome.limits, which box messages count apart from terminal sends.
-type sendLimits struct{ Text, PerAgent int }
+type sendLimits struct {
+	Text, PerAgent int
+	Files          *Attachments // the host's, or nil while it takes no files
+}
 
 // A message held on the device for longer than this has expired (api.md §2.9).
 const sendMaxHeld = 30 * 60 * 1000 // ms
@@ -382,6 +386,19 @@ func (r records) admit(ctx context.Context, s boxSend, open bool, limits sendLim
 			return out, err
 		}
 	}
+	// Only the host takes files. Their copies are made first, as the
+	// transaction holds the store's only connection.
+	var ids []string
+	takes := limits.Files != nil && s.Box == launch.HostID
+	if len(s.Blocks) > 0 && takes {
+		var ok bool
+		if ids, ok = attached(s.Blocks); !ok {
+			return out, sendError("bad_request")
+		}
+		if err := limits.Files.copy(ctx, r.db.DB, s.Device, ids); err != nil {
+			return out, err
+		}
+	}
 	err = r.db.Tx(ctx, func(c *sql.Conn) error {
 		if err := paired(ctx, c, s.Device); err != nil {
 			return err
@@ -411,11 +428,26 @@ func (r records) admit(ctx context.Context, s boxSend, open bool, limits sendLim
 			reason = "held_too_long"
 		case len(s.Text) > limits.Text:
 			reason = "too_large"
-		case reason == "" && len(s.Blocks) > 0:
+		case reason == "" && len(s.Blocks) > 0 && !takes:
 			reason = "not_supported"
 		}
-		out, err = saveSend(ctx, c, s, k, reason, line)
-		return err
+		var files []transcript.File
+		if reason == "" && ids != nil {
+			if files, reason, err = limits.Files.take(ctx, c, s.Device, ids); err != nil {
+				return err
+			}
+			if reason == "" {
+				noted := s
+				noted.Text = limits.Files.note(s.Text, files)
+				if line, err = noted.line(); err != nil {
+					return err
+				}
+			}
+		}
+		if out, err = saveSend(ctx, c, s, k, reason, line); err != nil || reason != "" {
+			return err
+		}
+		return saveFiles(ctx, c, s.Box, s.Device, s.request().Key, files)
 	})
 	if err != nil {
 		return sendRecord{}, err

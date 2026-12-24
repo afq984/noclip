@@ -15,6 +15,7 @@ import (
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/transcript"
@@ -40,6 +41,9 @@ type Boxes struct {
 	// Changed puts a box's agents in the app's list again, after a request changed
 	// their records.
 	Changed func(box string)
+	// Attach is what a message to a host agent may carry, or nil while they
+	// take no files.
+	Attach *blob.Limits
 }
 
 // NotSetUp is what the hub's host refused, in words the app may show: nothing
@@ -438,6 +442,9 @@ func (s *Server) welcomeBoxes(ctx context.Context, device string, welcome map[st
 		why = cmp.Or(why, "the hub can't read its box messages; its log says why")
 	}
 	told := map[string]any{"harnesses": boxHarnesses, "sendVersion": version}
+	if s.Boxes.Attach != nil {
+		told["attach"] = s.Boxes.Attach
+	}
 	welcome["boxes"] = told
 	if why != "" {
 		told["off"] = fitOff(why, func(off string) bool {

@@ -242,7 +242,7 @@ func TestSaveAgentRequest(t *testing.T) {
 	refused(ErrQueueFull, send(third, "s5", helper), allow)
 	user := func(i int, to string) (sendRecord, error) {
 		return f.m.send(t.Context(), boxSend{Device: "dev_phone", RID: fmt.Sprintf("b%064d", i), Box: made.ID,
-			Agent: to, Kind: "text", Run: run(to), Text: "hello"}, sendLimits{16 << 10, 8})
+			Agent: to, Kind: "text", Run: run(to), Text: "hello"}, sendLimits{16 << 10, 8, nil})
 	}
 	for i := range 8 {
 		for j, to := range []string{helper, third.Agent} {

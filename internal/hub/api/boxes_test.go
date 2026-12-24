@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/history"
 	"github.com/coder/websocket"
@@ -504,6 +505,22 @@ func TestResumeAgentAnswers(t *testing.T) {
 		answer = c.err
 		if got := ask(nil); got != c.want {
 			t.Fatal(c.err, got)
+		}
+	}
+}
+
+// welcome.boxes says what a host agent's message may carry, only while the hub
+// takes files.
+func TestWelcomeAttach(t *testing.T) {
+	f := newAPI(t)
+	limits := blob.DefaultLimits()
+	for _, takes := range []*blob.Limits{nil, &limits} {
+		f.s.Boxes = &Boxes{Attach: takes}
+		c, welcome := connectWelcome(t, f)
+		c.CloseNow()
+		got := get[map[string]json.RawMessage](welcome, "boxes")["attach"]
+		if want, _ := json.Marshal(takes); takes == nil && got != nil || takes != nil && string(got) != string(want) {
+			t.Errorf("attach %s", got)
 		}
 	}
 }

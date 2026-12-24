@@ -3,6 +3,7 @@ package channel
 import (
 	"crypto/sha256"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -42,6 +43,8 @@ func TestUploadsKept(t *testing.T) {
 	has("owner_b", unfinished, "")
 	has("owner_b", sent, "ready")
 	has("owner_a", "blb_nothing", "")
+	var swept []string
+	c.Swept = func(ids []string) { swept = append(swept, ids...) }
 	sweep := func(after time.Duration) {
 		t.Helper()
 		*now = now.Add(after)
@@ -57,6 +60,9 @@ func TestUploadsKept(t *testing.T) {
 	sweep(2 * time.Hour)
 	has("owner_a", waiting, "")
 	has("owner_a", sent, "ready")
+	if !slices.Equal(swept, []string{unfinished, waiting}) {
+		t.Error("told of", swept)
+	}
 	if f, err := c.OpenBlob(waiting); err == nil {
 		f.Close()
 		t.Error("the swept upload's file is left")

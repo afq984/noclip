@@ -284,7 +284,7 @@ func TestMessageBound(t *testing.T) {
 	post := func() {
 		t.Helper()
 		_, err := f.m.send(t.Context(), boxSend{Device: "dev_phone", RID: fmt.Sprintf("b%064d", 1), Box: launch.HostID, Agent: boss.Agent,
-			Kind: "text", Run: boss.Run, Text: "go on"}, sendLimits{16 << 10, 8})
+			Kind: "text", Run: boss.Run, Text: "go on"}, sendLimits{16 << 10, 8, nil})
 		check(t, err)
 	}
 	post()

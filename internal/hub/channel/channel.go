@@ -54,6 +54,8 @@ type Channel struct {
 	limits  Limits
 	now     func() time.Time
 	started int64
+	// Swept is told of the uploads that a Sweep removed. Set it before the next.
+	Swept func(ids []string)
 }
 
 func New(ctx context.Context, db *store.Store, limits Limits) (*Channel, error) {

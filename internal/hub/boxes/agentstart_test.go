@@ -202,7 +202,7 @@ func TestStartAgentWithMessage(t *testing.T) {
 	}
 	// A box.send of it would be the same message: it waits, for this run.
 	message := boxSend{Device: "dev_phone", RID: ask.Message.RID, Box: made.ID, Agent: first.Agent, Kind: "text", Run: first.Run, Text: ask.Message.Text}
-	sent, err := f.m.send(t.Context(), message, sendLimits{16 << 10, 8})
+	sent, err := f.m.send(t.Context(), message, sendLimits{16 << 10, 8, nil})
 	check(t, err)
 	var state, job string
 	var body []byte
@@ -249,7 +249,7 @@ func TestStartAgentWithMessage(t *testing.T) {
 	before := saved()
 	message = boxSend{Device: "dev_phone", RID: rid("4"), Box: made.ID, Agent: failed.Agent, Kind: "text",
 		Run: failed.Run, Text: gone.Message.Text}
-	sent, err = f.m.send(t.Context(), message, sendLimits{16 << 10, 8})
+	sent, err = f.m.send(t.Context(), message, sendLimits{16 << 10, 8, nil})
 	check(t, err)
 	check(t, f.db.DB.QueryRow("SELECT state,job,body FROM box_requests WHERE hub_id=? AND source='dev_phone' AND request_key=?",
 		sent.HubID, "send/"+rid("4")).Scan(&state, &job, &body))

@@ -30,6 +30,7 @@ type Manager struct {
 	naming    sync.Map // box → the lock StartAgent holds
 	asking    sync.Map // box/agent → the lock SaveAgentRequest holds
 	bound     loopBound
+	files     *Attachments // TakeFiles
 	requests  map[string][]*unitRequest
 	actions   sync.WaitGroup
 	grace     context.Context

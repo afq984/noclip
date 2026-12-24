@@ -1,0 +1,188 @@
+package boxes
+
+// The files the user attaches to a message to a host agent. The message is the
+// user's words and, under them, noclip's note with a path for each file: a copy
+// that the agent reads itself. send_files says which files a line carried, so
+// that the conversation shows them in the note's place.
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"unicode"
+
+	"github.com/afq984/noclip/internal/hub/blob"
+	"github.com/afq984/noclip/internal/transcript"
+)
+
+// Attachments is where a host agent's attached files are, and how many a
+// message takes.
+type Attachments struct {
+	Blobs, Copies string // the hub's blobs, and the folder of the agents' copies
+	Limits        blob.Limits
+}
+
+// TakeFiles lets messages to host agents carry files. Set it once, before any
+// box call.
+func (m *Manager) TakeFiles(a Attachments) { m.files = &a }
+
+// attachedNote begins noclip's note under the words of a message with files.
+const attachedNote = noclipTag + "Files the user attached, saved on this computer. Read them first:"
+
+var blobName = regexp.MustCompile(`^blb_[a-z2-7]{16}$`)
+
+// attached reads a message's payload.blocks: the uploads, by their IDs.
+func attached(blocks []promptBlock) (ids []string, ok bool) {
+	var list []struct{ Blob string }
+	if len(blocks) != 1 || json.Unmarshal(blocks[0].Data, &list) != nil || len(list) == 0 {
+		return nil, false
+	}
+	for _, b := range list {
+		if !blobName.MatchString(b.Blob) {
+			return nil, false
+		}
+		ids = append(ids, b.Blob)
+	}
+	return ids, true
+}
+
+// attachedFile is one upload that a message may take: finished, and the
+// device's that sends it.
+func attachedFile(ctx context.Context, row interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, device, id string) (f transcript.File, ok bool, err error) {
+	f.Blob = id
+	err = row.QueryRowContext(ctx, `SELECT name,media,bytes,coalesce(width,0),coalesce(height,0) FROM blobs
+		WHERE id=? AND uploader=? AND state='ready'`, id, device).Scan(&f.Name, &f.Media, &f.Bytes, &f.Width, &f.Height)
+	if errors.Is(err, sql.ErrNoRows) {
+		return f, false, nil
+	}
+	f.Name = fileName(f.Name)
+	return f, err == nil, err
+}
+
+// fileName is an upload's name as it stands in a path on a line of the note.
+func fileName(name string) string {
+	return blob.CleanName(strings.Map(func(r rune) rune {
+		if unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) {
+			return -1
+		}
+		return r
+	}, name))
+}
+
+func (a Attachments) path(f transcript.File) string {
+	return filepath.Join(a.Copies, f.Blob, f.Name)
+}
+
+// copy writes the agent's copy of each of the device's uploads. It is never the
+// blob itself: an agent may change what it is given. A copy of one that the
+// message then doesn't take goes with the upload (RemoveAttached).
+func (a Attachments) copy(ctx context.Context, db *sql.DB, device string, ids []string) error {
+	for _, id := range ids[:min(len(ids), a.Limits.PerMessage)] {
+		f, ok, err := attachedFile(ctx, db, device, id)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue // the save says so
+		}
+		if err := copyFile(filepath.Join(a.Blobs, id), a.path(f)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func copyFile(from, to string) (err error) {
+	in, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	if err := os.MkdirAll(filepath.Dir(to), 0700); err != nil {
+		return err
+	}
+	out, err := os.CreateTemp(filepath.Dir(to), ".part-") // 0600
+	if err != nil {
+		return err
+	}
+	defer os.Remove(out.Name())
+	_, err = io.Copy(out, in)
+	if err = errors.Join(err, out.Close()); err != nil {
+		return err
+	}
+	return os.Rename(out.Name(), to)
+}
+
+// RemoveAttached removes the agents' copies of uploads that were never sent.
+func RemoveAttached(copies string, ids []string) {
+	for _, id := range ids {
+		if blobName.MatchString(id) {
+			os.RemoveAll(filepath.Join(copies, id))
+		}
+	}
+}
+
+// take is a message's files, marked as sent, in the transaction that saves the
+// message. A reason refuses it for good.
+func (a Attachments) take(ctx context.Context, c *sql.Conn, device string, ids []string) (files []transcript.File, reason string, err error) {
+	if len(ids) > a.Limits.PerMessage {
+		return nil, "too_large", nil
+	}
+	var size int64
+	for _, id := range ids {
+		f, ok, err := attachedFile(ctx, c, device, id)
+		if err != nil || !ok {
+			return nil, "file_gone", err
+		}
+		files, size = append(files, f), size+f.Bytes
+	}
+	if size > a.Limits.Message {
+		return nil, "too_large", nil
+	}
+	for _, id := range ids {
+		if err := changeOne(ctx, c, "UPDATE blobs SET attached=1 WHERE id=?", id); err != nil {
+			return nil, "", err
+		}
+	}
+	return files, "", nil
+}
+
+// note is what a message with files says to the agent.
+func (a Attachments) note(words string, files []transcript.File) string {
+	var b strings.Builder
+	if words != "" {
+		b.WriteString(words + "\n\n")
+	}
+	b.WriteString(attachedNote)
+	for _, f := range files {
+		b.WriteString("\n> " + a.path(f))
+	}
+	return b.String()
+}
+
+// withoutNote is the user's own words of a message that has noclip's note.
+func withoutNote(text string) string {
+	if i := strings.LastIndex(text, attachedNote); i == 0 || i > 0 && text[i-1] == '\n' {
+		return strings.TrimRight(text[:i], "\n")
+	}
+	return text
+}
+
+// saveFiles records the files of the line that request key of device's is.
+func saveFiles(ctx context.Context, c *sql.Conn, box, device, key string, files []transcript.File) error {
+	for i, f := range files {
+		if _, err := c.ExecContext(ctx, `INSERT INTO send_files(box,source,request_key,ord,blob,name,media,bytes,width,height)
+			VALUES(?,?,?,?,?,?,?,?,?,?)`, box, device, key, i, f.Blob, f.Name, f.Media, f.Bytes, f.Width, f.Height); err != nil {
+			return err
+		}
+	}
+	return nil
+}
