@@ -95,8 +95,8 @@ func wantCut(t *testing.T, w Window, data string) {
 		v, err := transcript.Decode([]byte(row))
 		more = more || err == nil && v.Get("type").String() == "user"
 	}
-	if more && !w.cut || at == 0 && w.cut && len(w.Rows) > 0 {
-		t.Fatalf("from %d on, messages before it %t, and the window says %t", at, more, w.cut)
+	if more && w.start == 0 || at == 0 && w.start > 0 && len(w.Rows) > 0 {
+		t.Fatalf("from %d on, messages before it %t, and the window says %t", at, more, w.start > 0)
 	}
 }
 
@@ -224,8 +224,8 @@ func TestWindowKept(t *testing.T) {
 		s := &rowFile{data: test.first + silent(2*mib)}
 		w := s.next(t, Window{}, false, test.want...)
 		s.data += silent(0)
-		if w = s.next(t, w, false, test.want...); w.cut != test.cut {
-			t.Errorf("%q: messages before it %t", test.want, w.cut)
+		if w = s.next(t, w, false, test.want...); w.start > 0 != test.cut {
+			t.Errorf("%q: messages before it %t", test.want, w.start > 0)
 		}
 	}
 }

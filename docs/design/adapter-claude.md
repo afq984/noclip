@@ -499,6 +499,12 @@ The user can open its session in a terminal at any time. What the app is told, a
   don't count, so photos are free.
 - **At that limit the window just starts later,** and older pages have the rest. A "too large" notice is shown only when no
   row is, for a row that is over the limit, or over 32 MiB, by itself.
+- **What comes before the window** (`older.go`) is read when someone goes back, and not kept: the 1 MiB before the oldest
+  row they have, or 4 or 32 MiB if that holds no whole row, with the window's command, parser and limits. It must be the
+  same file, and no shorter: else it's an error, and the window is read again.
+- **IDs of older rows:** a window's numbering starts at 2^52, and a row before it has its offset plus one. A row that leaves
+  the window keeps the ID it had. The view notes that and the offset, 16 bytes, until readers get everything anew. A live
+  message without a row whose place is among such rows comes with them.
 - **The turn in progress** comes from live messages. A `claude.View` (`view.go`) keeps the window and an ordered list of
   them. It says nothing about who sent a prompt, whether it was delivered or how a turn ended.
 - **A row replaces a live message** of the agent's, or a tool's result, by its ID. **For a prompt the ID is never enough:** the

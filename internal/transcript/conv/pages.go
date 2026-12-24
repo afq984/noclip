@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/crc32"
+	"slices"
 	"strings"
 
 	"github.com/afq984/noclip/internal/transcript"
@@ -78,8 +79,14 @@ func (p *Pages) Take(u Update, live Liveness, reason string, envelope int) []Rep
 	return out
 }
 
-// Earlier answers conv.before with the newest of entries, which are all that
-// the hub holds before First. before is the start of the app's page.
+// Full reports whether a page has no room for all of entries.
+func (p *Pages) Full(entries []Entry, envelope int) bool {
+	return len(p.newest(p.reply(p.live), entries, envelope)) < len(entries)
+}
+
+// Earlier answers conv.before with the newest of entries, which come right
+// before First. fromStart says that the conversation starts with them. before is
+// the start of the app's page.
 func (p *Pages) Earlier(before string, entries []Entry, fromStart bool, live Liveness, envelope int) (Reply, error) {
 	at, err := transcript.ParsePos(before)
 	if err != nil || at != p.pos(p.first) {
@@ -92,30 +99,37 @@ func (p *Pages) Earlier(before string, entries []Entry, fromStart bool, live Liv
 }
 
 // fill puts into a page the newest entries that fit, at least one if there is
-// any. With the oldest the hub holds, the page says what comes before.
+// any.
 func (p *Pages) fill(out Reply, entries []Entry, fromStart bool, envelope int) Reply {
-	// Measured with the longest positions and marks; each entry adds its bytes.
-	out.Start, out.Cursor, out.Stops = p.pos(maxID), p.cursor(maxID), true
-	size := replyBytes(out)
-	var kept [][]transcript.Event
-	i := len(entries)
-	for ; i > 0; i-- {
-		events := p.preview(entries[i-1])
+	kept := p.newest(out, entries, envelope)
+	for _, events := range slices.Backward(kept) {
+		out.Events = append(out.Events, events...)
+	}
+	oldest := len(entries) - len(kept)
+	if len(kept) > 0 {
+		p.first = entries[oldest].ID
+	}
+	p.top = oldest == 0
+	out.FromStart = p.top && fromStart
+	out.Start, out.Cursor = p.pos(p.first), p.cursor(p.last)
+	return out
+}
+
+// newest is what page would show of the newest entries that fit into it, the last
+// one first.
+func (p *Pages) newest(page Reply, entries []Entry, envelope int) (kept [][]transcript.Event) {
+	// Measured with the longest positions; each entry adds its bytes.
+	page.Start, page.Cursor = p.pos(maxID), p.cursor(maxID)
+	size := replyBytes(page)
+	for _, e := range slices.Backward(entries) {
+		events := p.preview(e)
 		size += replyBytes(events) - 1
 		if size > 64<<10-envelope && len(kept) > 0 {
 			break
 		}
 		kept = append(kept, events)
-		p.first = entries[i-1].ID
 	}
-	for j := len(kept) - 1; j >= 0; j-- {
-		out.Events = append(out.Events, kept[j]...)
-	}
-	p.top = i == 0
-	// An empty page, as while the file is read, says nothing of earlier ones.
-	out.FromStart, out.Stops = i == 0 && fromStart, i == 0 && !fromStart && p.first > 0
-	out.Start, out.Cursor = p.pos(p.first), p.cursor(p.last)
-	return out
+	return kept
 }
 
 func (p *Pages) reply(live Liveness) Reply {

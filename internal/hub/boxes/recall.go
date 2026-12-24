@@ -74,7 +74,7 @@ func (m *Manager) recallBox(left []remembered, tell Recalled) {
 			left = left[1:]
 		case errors.Is(err, claude.ErrNoFile):
 			left = left[1:]
-		case errors.Is(err, errAway) || a.Box != launch.HostID && !m.open(a.Box):
+		case errors.Is(err, ErrAway) || a.Box != launch.HostID && !m.open(a.Box):
 			wait = recallEvery // not the agent's fault
 		default:
 			log.Printf("box %s: agent %s: its last line can't be read: %v", a.Box, a.Agent, err)
@@ -121,7 +121,7 @@ func (m *Manager) lastOf(ctx context.Context, a remembered) (what claude.Activit
 		r = m.routers[a.Box]
 		m.mu.Unlock()
 		if r == nil || !m.open(a.Box) {
-			return what, at, nil, errAway
+			return what, at, nil, ErrAway
 		}
 	}
 	if err := m.convs.turn.take(ctx, false); err != nil {

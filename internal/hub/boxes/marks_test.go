@@ -212,9 +212,10 @@ func TestMarkAgentMessages(t *testing.T) {
 		t.Errorf("the rows read %q, want %q", got, want)
 	}
 	// What a phone fetches later is marked the same, or its text would differ.
-	older, _, ok := r.Before(entries[1].ID)
-	one, found := r.Entry(entries[0].ID)
-	if !ok || !found || len(older) != 1 {
+	older, _, err := r.Before(t.Context(), entries[1].ID)
+	check(t, err)
+	one, err := r.Entry(t.Context(), entries[0].ID)
+	if err != nil || len(older) != 1 {
 		t.Fatal(older, one)
 	}
 	for _, e := range []conv.Entry{older[0], one} {
@@ -294,10 +295,10 @@ func TestMarkAgentMessages(t *testing.T) {
 	defer later.Close()
 	<-later.News()
 	again := later.Next().Entries
-	older, _, ok = later.Before(entries[2].ID)
-	if one, found = r.Entry(split.ID); !ok || !found {
-		t.Fatal("no entry")
-	}
+	older, _, err = later.Before(t.Context(), entries[2].ID)
+	check(t, err)
+	one, err = r.Entry(t.Context(), split.ID)
+	check(t, err)
 	for i, got := range [][]conv.Entry{again, append(older, entries[2:]...), {entries[0], one, entries[2], entries[3], entries[4], entries[5]}} {
 		if !reflect.DeepEqual(got, entries) {
 			t.Errorf("read the way %d: %q", i, marks(got...))
@@ -342,7 +343,7 @@ func TestMarkAgentMessages(t *testing.T) {
 		}
 	}
 	f.m.convs.mark = readable
-	if one, found = blind.Entry(split.ID); !found || !reflect.DeepEqual(one, split) {
+	if one, err = blind.Entry(t.Context(), split.ID); err != nil || !reflect.DeepEqual(one, split) {
 		t.Errorf("with the records again: %q", marks(one))
 	}
 	// A page holds all of a row or nothing, and a cut text is fetched from its part.

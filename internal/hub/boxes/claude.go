@@ -39,18 +39,15 @@ func scanRegistry(ctx context.Context, r *router) (holderReport, error) {
 	return holderReport{report.Holders, report.Complete}, err
 }
 
-// refreshView reads the end of a session's file into v. Each read is a
-// helper's run.
-func refreshView(ctx context.Context, r *router, session string, v *claude.View) (waiting, unfinished bool, err error) {
-	return v.Refresh(ctx, func(off, n int64) (claude.Range, error) {
-		out, err := r.runHelper(ctx, "transcript", int(n)+claude.RangeFrame, func(home string) (client.Command, error) {
-			return claude.RangeCommand(home, session, off, n)
-		})
-		if err != nil {
-			return claude.Range{}, err
-		}
-		return claude.ParseRange(out, off, n)
+// readTranscript reads n bytes at off of a session's file, in a helper's run.
+func readTranscript(ctx context.Context, r *router, session string, off, n int64) (claude.Range, error) {
+	out, err := r.runHelper(ctx, "transcript", int(n)+claude.RangeFrame, func(home string) (client.Command, error) {
+		return claude.RangeCommand(home, session, off, n)
 	})
+	if err != nil {
+		return claude.Range{}, err
+	}
+	return claude.ParseRange(out, off, n)
 }
 
 // hostCommandLimit lets a host agent's Claude ask for up to 7 days for a

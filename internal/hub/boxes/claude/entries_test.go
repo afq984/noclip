@@ -95,7 +95,10 @@ func (r *readers) look(what string) {
 	}
 	items, fresh := r.v.Items(), reader{}
 	u := fresh.ask(r.t, what, r.v)
-	if len(u.Entries) != len(items) || (u.State == conv.Empty) != (len(items) == 0) || u.FromStart == r.v.window.cut {
+	for len(items) > 0 && r.v.entries[len(r.v.entries)-len(items)].id < r.v.edge() {
+		items = items[1:] // It stands among the rows above the window, and comes with those.
+	}
+	if len(u.Entries) != len(items) || (u.State == conv.Empty) != (len(r.v.entries) == 0) || u.FromStart != (r.v.window.start == 0) {
 		r.t.Fatalf("%s: %d entries of %d items, state %q, from the start %t", what, len(u.Entries), len(items), u.State, u.FromStart)
 	}
 	if u.Gen != r.gen {
@@ -137,7 +140,8 @@ func (r *readers) look(what string) {
 	}
 	for id, off := range r.offs {
 		if _, ok := offs[id]; !ok {
-			if r.retired[id] = 0; off >= 0 && len(r.v.window.Rows) > 0 && off < r.v.window.Rows[0].Off {
+			_, held := r.v.find(id)
+			if r.retired[id] = 0; held || off >= 0 && len(r.v.window.Rows) > 0 && off < r.v.window.Rows[0].Off {
 				r.retired[id] = r.step
 			}
 		}
@@ -291,7 +295,7 @@ func TestEntriesNumberAnew(t *testing.T) {
 		if u.Gen == old.Gen || !u.Whole {
 			t.Errorf("at the end %t: the gen stayed", tail)
 		}
-		if !slices.IsSortedFunc(u.Entries, func(a, b conv.Entry) int { return cmp.Compare(a.ID, b.ID) }) || u.Entries[0].ID != idGap {
+		if !slices.IsSortedFunc(u.Entries, func(a, b conv.Entry) int { return cmp.Compare(a.ID, b.ID) }) || u.Entries[0].ID != idBase+idGap {
 			t.Errorf("at the end %t: %+v", tail, u.Entries)
 		}
 		if _, _, ok := f.Before(old.Gen, u.Entries[1].ID); ok {

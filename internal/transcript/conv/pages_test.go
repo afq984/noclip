@@ -173,8 +173,8 @@ func TestPagesEarlierReachesEveryEntryOnce(t *testing.T) {
 				t.Fatalf("page %d has %d bytes", pages, n)
 			}
 			top := len(got) == len(all)
-			if page.FromStart != (top && fromStart) || page.Stops != (top && !fromStart) {
-				t.Fatalf("page %d: fromStart %v, stops %v", pages, page.FromStart, page.Stops)
+			if page.FromStart != (top && fromStart) {
+				t.Fatalf("page %d: fromStart %v", pages, page.FromStart)
 			}
 			if top {
 				break
@@ -318,7 +318,7 @@ func TestPagesDropWhatTheAppLacksAndSayLiveness(t *testing.T) {
 	}
 	// While the file is read there is no entry, and nothing to say of earlier ones.
 	reading := (&Pages{Key: "claude/a"}).Take(Update{Gen: testGen, Whole: true}, Liveness{State: "unknown"}, "opened", testEnvelope)[0]
-	if reading.Stops || reading.FromStart {
+	if reading.FromStart {
 		t.Fatalf("an unread conversation: %+v", reading)
 	}
 }

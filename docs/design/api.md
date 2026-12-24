@@ -1477,8 +1477,12 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
   the conversation anew: 30 s after the last look at it, after a hub restart, or when the file was cut or replaced.
 - **`uid`** names an event for good, in every `gen`. The app finds the reader's place and the opened groups by it, and
   never merges by it. It is a hash, and an event without one goes by its ID.
-- **Earlier messages** come by `conv.before`, as far back as the hub holds them, usually the last 1 MiB of the file. With
-  `stops: true` there are earlier ones that it can't show yet.
+- **Earlier messages** come by `conv.before`, back to the first one of the file, `fromStart: true`. Each request brings one
+  page of up to 64 KiB, full unless the conversation starts there. It is empty, with `fromStart: true`, if only rows
+  that show nothing were left. The hub holds about the last 1 MiB of the file and reads the rest again for each page, so
+  an answer can take a moment: a tenth of a second for most, at most 10 s. Updates of the same conversation wait for it.
+  - **A refusal** is `box_unavailable` or `box_failed`, as for `conv.open`, and `conv.fetch` has the same two. The page the
+    app has stays, and the same request can be sent again.
 - **A cut text** has `more`. While `more.writing` is true the text still grows, and its rest is there once it's finished.
   - **A text over 1 MiB** in the session file is kept only so far, for the hub's memory, and so is all of a diff. Its
     last line says that the rest is only in Claude Code's own file, and `conv.fetch` ends there. A message still shown
@@ -1579,7 +1583,6 @@ from protocol 3 any snapshot can come in pages, terminal agents and machines inc
   `from` to `to` as decimal strings, `to` null when the end is unknown, and whether the stream is damaged. `loss.id` binds
   those exact spans, so a changed span needs a new consent, even for an equal count. A repeat of a recorded discard gets
   `ok`, after a replacement too. It works while the box is recovering.
-- **Messages older than the hub holds:** more of `conv.before`. Until then the page has `stops`, and the app says so.
 - **Approvals from a box:** the hub refuses each request for permission (above).
 
 ## 3. Pairing and auth
