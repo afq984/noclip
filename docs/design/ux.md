@@ -1130,7 +1130,7 @@ One multiplexed socket per client; compact JSON with permessage-deflate.
 
 | Stream | When | Size |
 |---|---|---|
-| App shell | at install; afterwards a version check only (service worker serves it) | ≤ 160,700 B gzip, the gate's cap (`TestColdAppLoadBudget`, [api.md](api.md)); the self-hosted font files, already compressed, have their own cap of 762,423 B |
+| App shell | at install; afterwards a version check only (service worker serves it) | ≤ 300,000 B gzip, the gate's cap (`TestColdAppLoadBudget`, [api.md](api.md)); the self-hosted font files, already compressed, have their own cap of 762,423 B |
 | Agents snapshot | on connect | ~150 B per agent |
 | Agent deltas | status or `msg` change, ≤ 1/s per agent | ~60 B |
 | Dialogs | with the snapshot for each blocked agent, and on change | ≤ 3 KB |

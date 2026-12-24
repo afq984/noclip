@@ -61,6 +61,7 @@ export function recoveryText(s: SendState): string {
     box_unavailable: "the box isn’t taking new work.",
     turn_changed: "that turn already ended.",
     question_gone: "the question is gone.",
+    file_gone: "a file is no longer on the hub. Attach it again.",
     question_answered: "the question was already answered.",
     run_changed: "the agent was restarted since you wrote this.",
     not_written:

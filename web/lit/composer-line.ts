@@ -12,7 +12,11 @@ export type ChatLine = { word: string; text: string; attention: boolean };
  * Interrupt (api.md §2.9).
  */
 export function turnToStop(model: HubStore, a: Agent, held: string) {
-  return takesStop(a, held) && !model.draft.trim() ? a.turn : undefined;
+  return takesStop(a, held) &&
+    !model.draft.trim() &&
+    !model.boxFiles.of(model.draftKey).length
+    ? a.turn
+    : undefined;
 }
 /** The same, whatever is typed: the user can get at Stop. */
 export const takesStop = (a: Agent, held: string) =>
@@ -47,6 +51,7 @@ export function composerLine(
     turn,
     stop,
     waitStop,
+    whole,
     chat,
   }: {
     hint: string;
@@ -54,6 +59,8 @@ export function composerLine(
     turn?: string | undefined;
     stop?: string | undefined;
     waitStop?: string | undefined;
+    /** The hint is a sentence that mustn't be cut. */
+    whole?: boolean;
     chat?: ChatLine;
   },
 ) {
@@ -99,6 +106,7 @@ export function composerLine(
   }
   if (chat) return { show: "chat", chat } as const;
   if (waitStop && hint) return { show: "wait", text: hint } as const;
-  if (hint) return { show: "hint", text: hint, whole: !!held } as const;
+  if (hint)
+    return { show: "hint", text: hint, whole: !!held || !!whole } as const;
   return;
 }

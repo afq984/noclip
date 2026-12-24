@@ -652,7 +652,7 @@ test("a turn's handle is the hub's own, so an old Interrupt can't hit a later tu
   assert.notEqual(agent(id).turn, first);
   assert.equal(await result(interrupt(agent(id), "intr-0002", first)), "turn_changed");
   assert.equal(await result({ ...prompt(agent(id), "images-1"), payload: { text: "see",
-    blocks: [{ type: "image", blob: "blb_1" }] } } as Without<BoxSend>), "not_supported");
+    blocks: [{ blob: "blb_1" }] } } as Without<BoxSend>), "not_supported");
 });
 
 test("questions stand several at once, until withdrawn or the turn ends", async () => {

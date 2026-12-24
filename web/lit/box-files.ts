@@ -1,0 +1,486 @@
+import { Signal } from "signal-polyfill";
+import type { Agent, SentFile } from "../shared/protocol.ts";
+import { uuid4 } from "../shared/uuid.ts";
+import { boxOf } from "./boxes.ts";
+import type { HubStore } from "./model.ts";
+import { UploadError, uploadFile, type Uploaded } from "./upload.ts";
+
+export type FileError =
+  | "failed"
+  /** Its upload hadn't finished when the app was closed, or the hub no longer has it. */
+  | "lost"
+  | "too_large"
+  /** With the files before it, too much for one message. */
+  | "total"
+  | "bad_type"
+  | "folder"
+  | "storage_full";
+
+/** A file in the draft of a message to a host agent. */
+export type BoxFile = {
+  id: string;
+  name: string;
+  media: string;
+  bytes: number;
+  width?: number | undefined;
+  height?: number | undefined;
+  /** The hub's ID, once it has the file. */
+  blob?: string | undefined;
+  state: "waiting" | "uploading" | "ready" | "error";
+  error?: FileError | undefined;
+  progress: number;
+  /** Only until the app is closed: what's sent again after a broken connection. */
+  file?: File | undefined;
+};
+
+/** What was pasted, dropped or picked: a folder can't be sent, and says so. */
+export type Added = File | { folder: string };
+
+export type SavedBoxFiles = Record<
+  string,
+  Pick<
+    BoxFile,
+    "id" | "name" | "media" | "bytes" | "width" | "height" | "blob" | "error"
+  >[]
+>;
+
+/** Whether this agent takes files with a message: a host's, of a hub that takes them. */
+export const takesFiles = (model: HubStore, a: Agent | undefined) =>
+  !!a?.box && !!model.boxSupport?.attach && boxOf(model, a)?.kind === "host";
+
+/** What's drawn as a picture. The hub says what it found in a file. */
+export const isPicture = (media: string) =>
+  /^image\/(png|jpeg|gif|webp)$/.test(media);
+
+/** What was dropped or pasted. A folder comes as a file too, and only its entry tells. */
+export function dropped(data: DataTransfer): Added[] {
+  const folders = new Set(
+    [...data.items].flatMap((item) => {
+      const entry = item.webkitGetAsEntry?.();
+      return entry?.isDirectory ? [entry.name] : [];
+    }),
+  );
+  return [...data.files].map((file) =>
+    folders.has(file.name) ? { folder: file.name } : file,
+  );
+}
+
+const endings: Record<string, string> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/gif": "gif",
+  "image/webp": "webp",
+};
+
+/** Errors that no retry changes. */
+const final = new Set<FileError | undefined>([
+  "too_large",
+  "bad_type",
+  "folder",
+  "storage_full",
+]);
+/** How often an upload that got no answer is tried again while connected. */
+const retries = 3;
+/** How long a notice stays. */
+const noticed = 4_000;
+
+export class BoxFiles {
+  private trays = new Signal.State<Record<string, BoxFile[]>>({});
+  /** What the hub last said of an upload: above all where to get it. */
+  private infos = new Signal.State(new Map<string, SentFile>());
+  private notices = new Signal.State<Record<string, string>>({});
+  private attempts = new Map<string, AbortController>();
+  private tries = new Map<string, number>();
+  /** The IDs of uploads that got no answer: the hub may have them. */
+  private unanswered = new Map<string, string>();
+  private timers = new Set<ReturnType<typeof setTimeout>>();
+  /** The minute of the last pasted picture, and how many it has had. */
+  private pasted = { minute: "", count: 0 };
+
+  of(key: string) {
+    return this.trays.get()[key] ?? [];
+  }
+  notice(key: string) {
+    return this.notices.get()[key] ?? "";
+  }
+  info(blob: string) {
+    return this.infos.get().get(blob);
+  }
+
+  private set(key: string, files: BoxFile[]) {
+    const { [key]: _, ...rest } = this.trays.get();
+    this.trays.set(files.length ? { ...rest, [key]: files } : rest);
+  }
+  private find(key: string, id: string) {
+    return this.of(key).find((f) => f.id === id);
+  }
+  private patch(key: string, id: string, changes: Partial<BoxFile>) {
+    if (!this.find(key, id)) return;
+    this.set(
+      key,
+      this.of(key).map((f) => (f.id === id ? { ...f, ...changes } : f)),
+    );
+  }
+  private save(model: HubStore) {
+    void model.storage.set(
+      "boxFiles",
+      Object.fromEntries(
+        Object.entries(this.trays.get()).map(([key, files]) => [
+          key,
+          files.map(({ state, progress, file, blob, ...kept }) =>
+            // Only what the hub has is kept by its ID.
+            ({ ...kept, ...(blob ? { blob } : {}) }),
+          ),
+        ]),
+      ) satisfies SavedBoxFiles,
+    );
+  }
+  restore(saved: SavedBoxFiles | undefined) {
+    this.trays.set(
+      Object.fromEntries(
+        Object.entries(saved ?? {}).map(([key, files]) => [
+          key,
+          files.map((f): BoxFile => {
+            const error = final.has(f.error)
+              ? f.error
+              : f.blob
+                ? undefined
+                : "lost";
+            return {
+              ...f,
+              error,
+              state: error ? "error" : "ready",
+              progress: error ? 0 : 100,
+            };
+          }),
+        ]),
+      ),
+    );
+  }
+
+  add(model: HubStore, key: string, added: Added[]) {
+    const limits = model.boxSupport?.attach;
+    if (!limits || !added.length) return;
+    const room = limits.perMessage - this.of(key).length;
+    if (added.length > room)
+      this.say(
+        key,
+        `Only ${limits.perMessage} files per message. ${added.length - room} weren't added.`,
+      );
+    const files = added.slice(0, Math.max(0, room)).map((one): BoxFile => {
+      const at = { id: uuid4(), progress: 0 };
+      if (!(one instanceof File))
+        return {
+          ...at,
+          name: one.folder,
+          media: "",
+          bytes: 0,
+          state: "error",
+          error: "folder",
+        };
+      // A file over the text's limit that isn't said to be text may be a picture: the hub,
+      // which reads it, says.
+      const big =
+        one.size > limits.imageBytes ||
+        (one.type.startsWith("text/") && one.size > limits.textBytes);
+      return {
+        ...at,
+        name: one.name,
+        media: one.type,
+        bytes: one.size,
+        file: one,
+        ...(big
+          ? { state: "error", error: "too_large" }
+          : { state: "waiting" }),
+      };
+    });
+    this.set(key, [...this.of(key), ...files]);
+    this.fit(model, key);
+    this.save(model);
+    this.start(model);
+  }
+  /** A paste into the message field. False where the clipboard's text is what was meant. */
+  paste(model: HubStore, key: string, data: DataTransfer) {
+    const files = [...data.files];
+    const added = dropped(data);
+    if (!added.length) return false;
+    // Copied cells come with a picture of themselves, and copied files with their paths.
+    const text = data.getData("text/plain").trim();
+    const paths = text
+      .split(/\r?\n/)
+      .every((line) =>
+        files.some(
+          (f) => line.endsWith(f.name) || line.endsWith(encodeURI(f.name)),
+        ),
+      );
+    if (text && !paths) return false;
+    this.add(
+      model,
+      key,
+      added.map((one) => this.named(one)),
+    );
+    return true;
+  }
+  /** A picture from the clipboard has no name of its own: the browser calls each one image.png. */
+  private named(one: Added) {
+    if (!(one instanceof File) || !/^image\.\w+$/.test(one.name)) return one;
+    const ending = endings[one.type];
+    if (!ending) return one;
+    const minute = new Date().toTimeString().slice(0, 5);
+    const count = this.pasted.minute === minute ? this.pasted.count + 1 : 1;
+    this.pasted = { minute, count };
+    return new File(
+      [one],
+      `Pasted image ${minute}${count > 1 ? ` (${count})` : ""}.${ending}`,
+      { type: one.type },
+    );
+  }
+  private say(key: string, text: string) {
+    this.notices.set({ ...this.notices.get(), [key]: text });
+    this.later(noticed, () =>
+      this.notices.set({ ...this.notices.get(), [key]: "" }),
+    );
+  }
+  private later(ms: number, then: () => void) {
+    const timer = setTimeout(() => {
+      this.timers.delete(timer);
+      then();
+    }, ms);
+    this.timers.add(timer);
+  }
+  /** Marks what is too much for one message, in the order added, and lets back in what fits
+   * again. */
+  private fit(model: HubStore, key: string) {
+    const limit = model.boxSupport?.attach?.messageBytes;
+    if (limit === undefined) return;
+    let sum = 0;
+    for (const f of this.of(key)) {
+      if (final.has(f.error)) continue;
+      sum += f.bytes;
+      if (sum > limit && f.error !== "total") {
+        this.abort(f.id);
+        this.patch(key, f.id, { state: "error", error: "total" });
+      } else if (sum <= limit && f.error === "total")
+        this.patch(
+          key,
+          f.id,
+          f.blob
+            ? { state: "ready", error: undefined, progress: 100 }
+            : f.file
+              ? { state: "waiting", error: undefined }
+              : { error: "lost" },
+        );
+    }
+  }
+  private abort(id: string) {
+    this.attempts.get(id)?.abort();
+    this.attempts.delete(id);
+  }
+  remove(model: HubStore, key: string, id: string) {
+    this.abort(id);
+    this.tries.delete(id);
+    this.unanswered.delete(id);
+    this.set(
+      key,
+      this.of(key).filter((f) => f.id !== id),
+    );
+    this.fit(model, key);
+    this.save(model);
+    this.start(model);
+  }
+  retry(model: HubStore, key: string, id: string) {
+    if (!this.find(key, id)?.file) return;
+    this.tries.delete(id);
+    this.patch(key, id, { state: "waiting", error: undefined });
+    void this.upload(model, key, id);
+  }
+  /** Begins every upload that waits, if there's a connection. */
+  private start(model: HubStore) {
+    for (const [key, files] of Object.entries(this.trays.get()))
+      for (const f of files)
+        if (f.state === "waiting") void this.upload(model, key, f.id);
+  }
+  private async upload(model: HubStore, key: string, id: string) {
+    const f = this.find(key, id);
+    if (!f?.file || f.state !== "waiting" || this.attempts.has(id)) return;
+    if (!model.online || !model.authenticated) return;
+    const abort = new AbortController();
+    this.attempts.set(id, abort);
+    this.patch(key, id, { state: "uploading", progress: 0 });
+    try {
+      // The answer to the last try was lost: the hub may have the file already.
+      const had = this.unanswered.get(id);
+      let up: Uploaded | undefined;
+      if (had) {
+        await this.query(model, [had]);
+        up = this.info(had);
+        this.unanswered.delete(id);
+      }
+      up ??= await uploadFile(f.file, {
+        request: (message) => model.askRequest(message),
+        id: () => model.id(),
+        signal: abort.signal,
+        progress: (progress) => {
+          if (!abort.signal.aborted) this.patch(key, id, { progress });
+        },
+      });
+      if (abort.signal.aborted) return;
+      this.tries.delete(id);
+      this.patch(key, id, {
+        state: "ready",
+        progress: 100,
+        blob: up.blob,
+        media: up.media ?? f.media,
+        bytes: up.bytes ?? f.bytes,
+        width: up.width,
+        height: up.height,
+      });
+      this.fit(model, key);
+      this.save(model);
+      void this.query(model, [up.blob]);
+    } catch (error) {
+      if (abort.signal.aborted) return;
+      this.failed(
+        model,
+        key,
+        id,
+        error instanceof UploadError ? error : new UploadError("failed"),
+      );
+    } finally {
+      if (this.attempts.get(id) === abort) this.attempts.delete(id);
+    }
+  }
+  /** A broken connection or a restart of the hub is no failure: the upload starts again. */
+  private failed(model: HubStore, key: string, id: string, error: UploadError) {
+    if (error.lost) {
+      if (error.blob) this.unanswered.set(id, error.blob);
+      // With the connection gone, the next welcome starts it.
+      if (!model.online) this.patch(key, id, { state: "waiting" });
+      else {
+        const tries = (this.tries.get(id) ?? 0) + 1;
+        this.tries.set(id, tries);
+        if (tries > retries)
+          this.patch(key, id, { state: "error", error: "failed" });
+        else {
+          this.patch(key, id, { state: "waiting" });
+          this.later(2_000 * tries, () => void this.upload(model, key, id));
+        }
+      }
+    } else {
+      const code = error.message;
+      this.patch(key, id, {
+        state: "error",
+        error:
+          code === "too_large" || code === "bad_type" || code === "storage_full"
+            ? code
+            : "failed",
+      });
+    }
+    this.save(model);
+  }
+
+  /** A new connection: what waits is uploaded, and the hub is asked about what it had. */
+  welcome(model: HubStore) {
+    this.tries.clear();
+    const had = [
+      ...Object.values(this.trays.get()).flat(),
+      ...model.boxSends.all.flatMap((m) => m.files ?? []),
+    ].flatMap((f) => f.blob ?? []);
+    void this.query(model, [...new Set(had)]);
+    this.start(model);
+  }
+  /** A file's address ends within a day, and a page stays open for longer: a new one where the
+   * old one failed. Empty: the hub has none. Undefined: no answer. */
+  async renew(model: HubStore, blob: string) {
+    if (!(await this.query(model, [blob]))) return;
+    return this.info(blob)?.url ?? "";
+  }
+  /** Whether the hub answered for all of them. */
+  private async query(model: HubStore, blobs: string[]) {
+    let answered = true;
+    for (let at = 0; at < blobs.length; at += 20) {
+      const reply = await model.askRequest({
+        t: "blob.query",
+        id: model.id(),
+        blobs: blobs.slice(at, at + 20),
+      });
+      if (reply?.t !== "blob.states") {
+        answered = false;
+        continue;
+      }
+      const infos = new Map(this.infos.get());
+      for (const { state, ...said } of reply.blobs)
+        if (state === "ready") {
+          const { blob, name = "", media = "", bytes = 0, ...more } = said;
+          infos.set(blob, { blob, name, media, bytes, ...more });
+        } else {
+          infos.delete(said.blob);
+          this.gone(said.blob);
+        }
+      this.infos.set(infos);
+      this.save(model);
+    }
+    return answered;
+  }
+  private gone(blob: string) {
+    for (const [key, files] of Object.entries(this.trays.get()))
+      for (const f of files)
+        if (f.blob === blob)
+          this.patch(key, f.id, {
+            state: "error",
+            error: "lost",
+            blob: undefined,
+          });
+  }
+
+  /** The draft's files for the message that takes them. Undefined while one isn't ready. */
+  take(model: HubStore, key: string): SentFile[] | undefined {
+    const files = this.of(key);
+    if (files.some((f) => f.state !== "ready")) return;
+    this.set(key, []);
+    this.save(model);
+    return files.map(({ blob, name, media, bytes, width, height }) => ({
+      blob: blob!,
+      name,
+      media,
+      bytes,
+      ...(width ? { width } : {}),
+      ...(height ? { height } : {}),
+    }));
+  }
+  /** A message's files back into a draft, ahead of what has been added since. */
+  putBack(model: HubStore, key: string, files: SentFile[]) {
+    const there = new Set(this.of(key).map((f) => f.blob));
+    this.set(key, [
+      ...files
+        .filter((f) => !there.has(f.blob))
+        .map(({ url, ...f }): BoxFile => {
+          return { ...f, id: uuid4(), state: "ready", progress: 100 };
+        }),
+      ...this.of(key),
+    ]);
+    this.fit(model, key);
+    this.save(model);
+    void this.query(
+      model,
+      files.map((f) => f.blob),
+    );
+  }
+
+  /** The app is going: what's kept is the next run's. */
+  stop() {
+    for (const abort of this.attempts.values()) abort.abort();
+    this.attempts.clear();
+    this.timers.forEach(clearTimeout);
+    this.timers.clear();
+  }
+  reset() {
+    this.stop();
+    this.tries.clear();
+    this.unanswered.clear();
+    this.pasted = { minute: "", count: 0 };
+    this.trays.set({});
+    this.infos.set(new Map());
+    this.notices.set({});
+  }
+}

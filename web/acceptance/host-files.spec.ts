@@ -1,0 +1,488 @@
+import { test, expect } from "../shared/browser-test.ts";
+import type { Page } from "@playwright/test";
+import { crc32, deflateSync } from "node:zlib";
+
+// Files with a host agent's message: the three ways in, the chips and what stands under the
+// field, and the message in the conversation. The mock hub takes the bytes (scripts/server.mjs).
+
+/** A real picture of one colour. */
+function png(width: number, height: number) {
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const sized = Buffer.alloc(data.length + 12);
+    sized.writeUInt32BE(data.length, 0);
+    body.copy(sized, 4);
+    sized.writeUInt32BE(crc32(body), data.length + 8);
+    return sized;
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(width, 0);
+  head.writeUInt32BE(height, 4);
+  head.set([8, 2], 8);
+  const row = Buffer.from([0, ...Array(width).fill([70, 110, 180]).flat()]);
+  return Buffer.concat([
+    Buffer.from("\x89PNG\r\n\x1a\n", "latin1"),
+    chunk("IHDR", head),
+    chunk("IDAT", deflateSync(Buffer.concat(Array(height).fill(row)))),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+const picture = (name = "screen.png") => ({
+  name,
+  mimeType: "image/png",
+  buffer: png(240, 160),
+});
+const notes = (name = "notes.md", text = "# Notes\n") => ({
+  name,
+  mimeType: "text/markdown",
+  buffer: Buffer.from(text),
+});
+
+const idle = "/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed";
+const field = (page: Page) => page.getByTestId("composer-input");
+const send = (page: Page) => page.getByTestId("composer-send");
+const paperclip = (page: Page) => page.getByTestId("attach");
+const input = (page: Page) =>
+  page.locator('[data-testid="attach"] + input[type=file]');
+const chips = (page: Page) => page.getByTestId("file-chip");
+const line = (page: Page) => page.locator("#composer-hint");
+const said = (page: Page) =>
+  page.locator('[data-testid="transcript"] hub-event .msg-user');
+const pending = (page: Page) => page.getByTestId("pending-message");
+
+async function open(page: Page, url = idle) {
+  await page.goto(url);
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await expect(field(page)).toBeVisible();
+}
+async function ready(page: Page, url = idle) {
+  await open(page, url);
+  await expect(paperclip(page)).toBeVisible();
+}
+const reconnect = (page: Page) =>
+  page.evaluate(() => {
+    window.__mockHub!.online(false);
+    window.__mockHub!.online(true);
+  });
+
+type Given = { name: string; type: string; text?: string };
+/** A paste into the field, or a drag and drop on what `on` finds, as the browser would send. */
+function give(
+  page: Page,
+  how: "paste" | "drop" | "dragenter" | "dragover",
+  on: string,
+  files: Given[],
+  text?: string,
+) {
+  return page.evaluate(
+    ({ how, on, files, text }) => {
+      const data = new DataTransfer();
+      for (const f of files)
+        data.items.add(new File([f.text ?? "x"], f.name, { type: f.type }));
+      if (text !== undefined) data.setData("text/plain", text);
+      const init = { bubbles: true, cancelable: true };
+      const event =
+        how === "paste"
+          ? new ClipboardEvent("paste", { ...init, clipboardData: data })
+          : new DragEvent(how, { ...init, dataTransfer: data });
+      document.querySelector(on)!.dispatchEvent(event);
+      return event.defaultPrevented;
+    },
+    { how, on, files, text },
+  );
+}
+const composer = "[data-testid=composer-input]";
+const conversation = "[data-testid=conversation]";
+
+for (const size of [
+  { name: "phone", width: 390, height: 844 },
+  { name: "desktop", width: 1440, height: 900 },
+])
+  test.describe(size.name, () => {
+    test.use({ viewport: { width: size.width, height: size.height } });
+
+    test("picked files go with the message and are there after a reload", async ({
+      page,
+    }) => {
+      await ready(page);
+      await expect(paperclip(page)).toHaveAccessibleName(
+        "Attach photos or files",
+      );
+      await expect(input(page)).not.toHaveAttribute("accept");
+      await input(page).setInputFiles([notes(), picture()]);
+      await expect(chips(page)).toHaveCount(2);
+      await expect(chips(page).first()).toContainText("notes.md8 B");
+      await field(page).fill("Look at these.");
+      await expect(send(page)).toBeEnabled();
+      await send(page).click();
+      await expect(chips(page)).toHaveCount(0);
+      await expect(field(page)).toHaveValue("");
+      for (const reloaded of [false, true]) {
+        if (reloaded) await page.reload();
+        const bubble = said(page).last();
+        await expect(bubble.locator(".message-text")).toHaveText(
+          "Look at these.",
+        );
+        // The picture first, then the file.
+        await expect(bubble.locator("hub-sent-files > *")).toHaveCount(2);
+        await expect(
+          bubble.locator("hub-sent-files > :first-child img"),
+        ).toHaveJSProperty("naturalWidth", 240);
+        await expect(bubble.locator("hub-sent-files > a.file")).toContainText(
+          "notes.md8 B · text",
+        );
+        await expect(bubble).not.toContainText("Image ·");
+      }
+      await said(page)
+        .last()
+        .getByRole("button", { name: "Open image: screen.png" })
+        .click();
+      await expect(page.getByTestId("viewer")).toContainText(
+        /screen\.png.*B · from\s+you · \d\d:\d\d/s,
+      );
+      await page.keyboard.press("Escape");
+      const download = page.waitForEvent("download");
+      await said(page).last().locator("a.file").click();
+      expect((await download).suggestedFilename()).toBe("notes.md");
+    });
+  });
+
+test("a message can be only a file", async ({ page }) => {
+  await ready(page);
+  await expect(send(page)).toBeDisabled();
+  await input(page).setInputFiles(picture());
+  await expect(chips(page)).toContainText("B");
+  await send(page).click();
+  await expect(said(page).last().locator("img")).toBeVisible();
+  await expect(pending(page)).toHaveCount(0);
+});
+
+test("a pasted picture is named for the minute, and copied cells paste as text", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date("2026-12-25T14:03:05"));
+  await ready(page);
+  const image = { name: "image.png", type: "image/png" };
+  expect(await give(page, "paste", composer, [image])).toBe(true);
+  expect(await give(page, "paste", composer, [image])).toBe(true);
+  await expect(chips(page)).toHaveCount(2);
+  await expect(chips(page).first()).toContainText("Pasted image 14:03.png");
+  await expect(chips(page).last()).toContainText("Pasted image 14:03 (2).png");
+  // Cells of a spreadsheet come with a picture of them: the text is what was meant.
+  expect(await give(page, "paste", composer, [image], "a\tb\n1\t2")).toBe(
+    false,
+  );
+  await expect(chips(page)).toHaveCount(2);
+  // A copied file keeps its name, and its path isn't pasted.
+  const copied = { name: "run log.txt", type: "text/plain" };
+  expect(
+    await give(
+      page,
+      "paste",
+      composer,
+      [copied],
+      "file:///home/u/run%20log.txt",
+    ),
+  ).toBe(true);
+  await expect(chips(page).last()).toContainText("run log.txt");
+});
+
+test("a drop on the conversation attaches, and one beside it does nothing", async ({
+  page,
+}) => {
+  await ready(page);
+  const file = { name: "a.txt", type: "text/plain" };
+  await give(page, "dragenter", conversation, [file]);
+  await expect(page.locator(".drop-box")).toHaveText(
+    /Drop to attach\s*Images up to 10 MB, text files up to 1 MB/,
+  );
+  await give(page, "drop", conversation, [file]);
+  await expect(page.locator(".drop-box")).toHaveCount(0);
+  await expect(chips(page)).toContainText("a.txt");
+  // The browser would open a file let go anywhere else.
+  expect(await give(page, "dragover", "hub-app header", [file])).toBe(true);
+  expect(await give(page, "drop", "body", [file])).toBe(true);
+  await expect(chips(page)).toHaveCount(1);
+});
+
+test("agents in boxes and hubs without attach have no paperclip", async ({
+  page,
+}) => {
+  await open(
+    page,
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-working",
+  );
+  await expect(paperclip(page)).toHaveCount(0);
+  const file = { name: "a.txt", type: "text/plain" };
+  await give(page, "dragenter", conversation, [file]);
+  await expect(page.locator(".drop-box")).toHaveText(
+    /Can't send files\s*Agents in boxes can't take files yet/,
+  );
+  await give(page, "drop", conversation, [file]);
+  await expect(chips(page)).toHaveCount(0);
+  expect(await give(page, "paste", composer, [file])).toBe(false);
+
+  await ready(page);
+  await page.evaluate(() => window.__mockHub!.offerAttach(false));
+  await reconnect(page);
+  await expect(paperclip(page)).toHaveCount(0);
+  expect(await give(page, "paste", composer, [file])).toBe(false);
+  await give(page, "drop", conversation, [file]);
+  await expect(chips(page)).toHaveCount(0);
+});
+
+test("a file that can't be sent says why and holds Send", async ({ page }) => {
+  await ready(page);
+  await field(page).fill("See this.");
+  const cases = [
+    [
+      { name: "a.zip", mimeType: "application/zip", buffer: Buffer.alloc(4) },
+      "Can't send .zip files",
+    ],
+    [
+      { name: "blob", mimeType: "", buffer: Buffer.alloc(4) },
+      "Can't send this kind of file",
+    ],
+    [notes("big.md", "x".repeat((1 << 20) + 1)), "Too large · max 1 MB"],
+  ] as const;
+  for (const [file, why] of cases) {
+    await input(page).setInputFiles(file);
+    await expect(chips(page)).toContainText(why);
+    await expect(line(page)).toHaveText("Remove the file that can't be sent");
+    await expect(send(page)).toBeDisabled();
+    // The reason is said whole.
+    expect(
+      await chips(page)
+        .locator("small")
+        .evaluate((e) => e.scrollWidth <= e.clientWidth),
+    ).toBe(true);
+    await page.getByRole("button", { name: `Remove ${file.name}` }).click();
+    await expect(chips(page)).toHaveCount(0);
+    await expect(send(page)).toBeEnabled();
+  }
+});
+
+test("too much for one message, and too many files", async ({ page }) => {
+  await ready(page);
+  await page.evaluate(() =>
+    window.__mockHub!.offerAttach({ messageBytes: 2 << 20 }),
+  );
+  await reconnect(page);
+  const big = (name: string) => ({
+    name,
+    mimeType: "image/png",
+    buffer: Buffer.concat([png(2, 2), Buffer.alloc(1.5 * (1 << 20))]),
+  });
+  await input(page).setInputFiles([big("one.png"), big("two.png")]);
+  await expect(chips(page).last()).toContainText(
+    "Too much for one message · max 2 MB",
+  );
+  await expect(line(page)).toHaveText("Too much for one message · max 2 MB");
+  await expect(send(page)).toBeDisabled();
+  // Without the first, the second fits and goes.
+  await page.getByRole("button", { name: "Remove one.png" }).click();
+  await expect(chips(page)).toContainText("KB");
+  await expect(send(page)).toBeEnabled();
+  await page.getByRole("button", { name: "Remove two.png" }).click();
+
+  await input(page).setInputFiles(
+    Array.from({ length: 13 }, (_, i) => notes(`${i}.md`)),
+  );
+  await expect(chips(page)).toHaveCount(10);
+  await expect(line(page)).toHaveText(
+    "Only 10 files per message. 3 weren't added.",
+  );
+});
+
+test("a failed upload is retried by hand, a broken connection by itself", async ({
+  page,
+}) => {
+  await ready(page);
+  let fail: "refuse" | "break" | "full" | undefined = "refuse";
+  await page.route("**/v1/blob/**", async (route) => {
+    if (route.request().method() !== "PUT" || !fail) return route.fallback();
+    if (fail === "break") {
+      fail = undefined;
+      return route.abort();
+    }
+    await route.fulfill(
+      fail === "full"
+        ? { status: 507, json: { code: "storage_full" } }
+        : { status: 500, body: "" },
+    );
+  });
+  await input(page).setInputFiles(notes());
+  await expect(chips(page)).toContainText("Upload failed · Retry");
+  await expect(line(page)).toHaveText(
+    "Retry or remove the file that wasn't uploaded",
+  );
+  await expect(send(page)).toBeDisabled();
+  fail = undefined;
+  await chips(page).locator("button.att-text").click();
+  await expect(chips(page)).toContainText("8 B");
+  await expect(send(page)).toBeEnabled();
+
+  fail = "break";
+  await input(page).setInputFiles(notes("two.md"));
+  await expect(chips(page).last()).toContainText("Uploading");
+  await expect(line(page)).toHaveText("Waiting for 1 upload");
+  await expect(chips(page).last()).toContainText("8 B", { timeout: 10_000 });
+
+  fail = "full";
+  await input(page).setInputFiles(notes("three.md"));
+  await expect(chips(page).last()).toContainText("No room left on the hub");
+  await expect(line(page)).toHaveText("No room left on the hub");
+});
+
+test("files added offline upload on reconnecting", async ({ page }) => {
+  await ready(page);
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await input(page).setInputFiles(notes());
+  await expect(chips(page)).toContainText("Uploads when you reconnect");
+  await expect(line(page)).toHaveText(
+    "Offline. You can send files when you reconnect.",
+  );
+  await expect(send(page)).toBeDisabled();
+  await page.evaluate(() => window.__mockHub!.online(true));
+  await expect(chips(page)).toContainText("8 B");
+  await expect(send(page)).toBeEnabled();
+});
+
+test("chips are part of the draft, through another page and a reload", async ({
+  page,
+}) => {
+  await ready(page);
+  // One that never finishes.
+  await page.route("**/v1/blob/**", (route) =>
+    route.request().method() === "PUT" &&
+    route.request().postData()?.startsWith("slow")
+      ? undefined
+      : route.fallback(),
+  );
+  await input(page).setInputFiles([picture(), notes("slow.md", "slow")]);
+  await expect(chips(page).first()).toContainText("B");
+  await expect(chips(page).last()).toContainText("Uploading");
+  await page.goto("/?mock=1&scenario=box-host-mixed");
+  const row = page.locator('[data-agent="box:host/a-2-idle"]');
+  await expect(row.getByLabel("Draft saved")).toHaveCount(1);
+  await ready(page);
+  await expect(chips(page)).toHaveCount(2);
+  await expect(chips(page).first().locator("img.chip-thumb")).toHaveJSProperty(
+    "naturalWidth",
+    240,
+  );
+  await expect(chips(page).last()).toContainText(
+    "Not uploaded · attach it again",
+  );
+  await expect(line(page)).toHaveText("Remove the file that wasn't uploaded");
+  await expect(send(page)).toBeDisabled();
+  await page.getByRole("button", { name: "Remove slow.md" }).click();
+  await expect(send(page)).toBeEnabled();
+
+  // The hub no longer has the other.
+  await page.evaluate(() => window.__mockHub!.loseBlobs());
+  await reconnect(page);
+  await expect(chips(page)).toContainText("Not uploaded · attach it again");
+  await expect(send(page)).toBeDisabled();
+});
+
+test("a message the hub refuses for its files can be taken back", async ({
+  page,
+}) => {
+  await ready(page);
+  await input(page).setInputFiles(notes());
+  await expect(chips(page)).toContainText("8 B");
+  await page.evaluate(() => window.__mockHub!.loseBlobs());
+  await field(page).fill("Read it.");
+  await send(page).click();
+  await expect(pending(page)).toContainText(
+    "a file is no longer on the hub. Attach it again.",
+  );
+  await expect(pending(page)).toContainText("notes.md");
+  await pending(page).getByRole("button", { name: "Edit" }).click();
+  await expect(field(page)).toHaveValue("Read it.");
+  await expect(chips(page)).toContainText("Not uploaded · attach it again");
+});
+
+test("a waiting message shows its files", async ({ page }) => {
+  await ready(page, "/a/box:host/a-6-working?mock=1&scenario=box-host-mixed");
+  const wide = { ...picture(), buffer: png(900, 560) };
+  await input(page).setInputFiles([wide, notes()]);
+  await expect(chips(page).first()).toContainText("B");
+  await expect(chips(page).last()).toContainText("B");
+  await field(page).fill("After this.");
+  await send(page).click();
+  await expect(pending(page).locator(".msg-user.pending img")).toBeVisible();
+  await expect(pending(page).locator(".msg-user.pending")).toContainText(
+    "notes.md",
+  );
+  // However wide the picture, the message stays on the screen.
+  const box = await pending(page).locator(".msg-user").boundingBox();
+  expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+  await page.evaluate(() =>
+    window.__mockHub!.setStatus("box:host", "a-6-working", "idle"),
+  );
+  await expect(pending(page)).toHaveCount(0);
+  await expect(said(page).last().locator("img")).toBeVisible();
+});
+
+test("with a question open, a file waits behind it", async ({ page }) => {
+  await ready(page);
+  await input(page).setInputFiles(notes());
+  await page.evaluate(() =>
+    window.__mockHub!.boxScene("a-2-idle", {
+      status: "blocked",
+      turn: "t1",
+      questions: [
+        {
+          id: "q1",
+          kind: "ask",
+          since: 0,
+          parts: [{ question: "Which?", options: [{ label: "One" }] }],
+        },
+      ],
+    }),
+  );
+  await expect(line(page)).toHaveText(
+    "With a file, it goes in once the question is answered",
+  );
+  // Said whole, on a narrow screen too.
+  expect(await line(page).evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(
+    true,
+  );
+  await field(page).fill("Also this.");
+  await send(page).click();
+  await expect(pending(page)).toContainText("notes.md");
+});
+
+test("an address that has ended is renewed once, then said", async ({
+  page,
+}) => {
+  await ready(page);
+  await input(page).setInputFiles(picture());
+  await send(page).click();
+  await expect(said(page).last().locator("img")).toBeVisible();
+  // The first address it has after the reload has ended.
+  let first: string | undefined;
+  let all = false;
+  await page.route("**/v1/blob/**?t=*", (route) => {
+    const url = route.request().url();
+    first ??= url;
+    return all || url === first
+      ? route.fulfill({ status: 403, body: "" })
+      : route.fallback();
+  });
+  await page.reload();
+  const image = said(page).last().locator("img");
+  await expect(image).toHaveJSProperty("naturalWidth", 240);
+  expect(await image.getAttribute("src")).not.toBe(
+    new URL(first!).pathname + new URL(first!).search,
+  );
+
+  all = true;
+  await page.reload();
+  await expect(said(page).last()).toContainText(
+    /Picture · \d+ B · not available/,
+  );
+  await expect(said(page).last().locator("img")).toHaveCount(0);
+});

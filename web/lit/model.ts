@@ -21,6 +21,7 @@ import { boxText, BoxSends } from "./box-send.ts";
 import { asksByQuestions, BoxAnswers, type BoxAnswer } from "./box-answer.ts";
 import { BoxStops } from "./box-stop.ts";
 import type { SavedBoxSends } from "./box-send.ts";
+import { BoxFiles, takesFiles, type SavedBoxFiles } from "./box-files.ts";
 import { HubState, type BoxSupport } from "./state.ts";
 import type {
   Agent,
@@ -666,6 +667,7 @@ export class HubStore extends HubState {
     this.boxCreate.stop();
     this.boxSends.stop();
     this.boxAnswers.stop();
+    this.boxFiles.stop();
     this.stopScreen();
     this.stopPeerChat();
     this.chat.disconnect();
@@ -702,6 +704,7 @@ export class HubStore extends HubState {
       recordsShown,
       answers,
       terminalWords,
+      files,
     ] = await Promise.all([
       this.storage.get<Record<string, string>>("drafts"),
       this.storage.get<Pending[]>("pending"),
@@ -726,6 +729,7 @@ export class HubStore extends HubState {
       this.storage.get<Parameters<TerminalWords["restore"]>[0]>(
         "terminalWords",
       ),
+      this.storage.get<SavedBoxFiles>("boxFiles"),
     ]);
     this.device = device;
     this.drafts = this.storage.draftJournal() ?? drafts ?? {};
@@ -746,6 +750,7 @@ export class HubStore extends HubState {
     this.boxResumes.restore(this, resumes);
     this.boxSends.restore(this, boxSends);
     this.boxAnswers.restore(this, answers);
+    this.boxFiles.restore(files);
     if (cached) {
       this.agents = cached.agents;
       this.machines = cached.machines;
@@ -798,6 +803,7 @@ export class HubStore extends HubState {
   readonly agentStops = new AgentStops();
   readonly boxSends = new BoxSends();
   readonly boxAnswers = new BoxAnswers();
+  readonly boxFiles = new BoxFiles();
   readonly boxStops = new BoxStops();
   private boxesListed() {
     this.boxAsks.listed(this.boxes);
@@ -868,6 +874,7 @@ export class HubStore extends HubState {
           m.boxes?.off ? undefined : m.boxes?.sendVersion,
         );
         this.boxAnswers.welcome(this);
+        this.boxFiles.welcome(this);
         void this.agentStart.send(this);
         this.boxResumes.welcome(this);
         this.continues.welcome(this);
@@ -1702,6 +1709,7 @@ export class HubStore extends HubState {
     this.boxCreate.reset();
     this.boxSends.reset();
     this.boxAnswers.reset();
+    this.boxFiles.reset();
     this.pages = new Map();
     this.frames = new Map();
     this.ready = false;
@@ -1890,7 +1898,13 @@ export class HubStore extends HubState {
       }
       return this.chat.send(a, text, this.chat.chips);
     }
-    if (!a || !this.key || !text.trim()) return;
+    // A host agent's message takes the draft's files, and can be only those.
+    const files =
+      a?.box && !preserveDraft && text === this.draft
+        ? this.boxFiles.of(this.draftKey)
+        : [];
+    if (files.length && !takesFiles(this, a)) return;
+    if (!a || !this.key || (!text.trim() && !files.length)) return;
     if (new TextEncoder().encode(text).length > 16384) {
       this.error = "Too long to send from here, max 16 KB";
       return;
@@ -1899,8 +1913,13 @@ export class HubStore extends HubState {
     if (isBoxTarget(a.m)) {
       const draftKey = this.draftKey;
       const inField = !preserveDraft && this.drafts[draftKey] === text;
-      // With a question open, what's written since it came answers it.
-      if (inField && this.boxAnswers.mode(a, text) === "answer") {
+      // With a question open, what's written since it came answers it. A file can't be part of
+      // an answer: with one, it's a message, which waits.
+      if (
+        inField &&
+        !files.length &&
+        this.boxAnswers.mode(a, text) === "answer"
+      ) {
         const said = boxText(text);
         if (
           said.trim() &&
@@ -1911,7 +1930,24 @@ export class HubStore extends HubState {
           await this.clearSent(draftKey, text);
         return;
       }
-      if (!(await this.boxSends.press(this, a, text, inField))) return;
+      // Taken before anything is awaited: a second press finds them gone.
+      const sent = files.length
+        ? this.boxFiles.take(this, draftKey)
+        : undefined;
+      if (files.length && !sent) return;
+      if (
+        !(await this.boxSends.press(
+          this,
+          a,
+          text,
+          inField || !!sent,
+          undefined,
+          sent,
+        ))
+      ) {
+        if (sent) this.boxFiles.putBack(this, draftKey, sent);
+        return;
+      }
       if (!preserveDraft) await this.clearSent(draftKey, text);
       return;
     }

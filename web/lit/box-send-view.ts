@@ -1,3 +1,4 @@
+import "./attachments.ts";
 import { ownWords } from "./own-words.ts";
 import { html, nothing } from "lit";
 import { boxDropped, boxRecoveryText } from "../shared/recovery.ts";
@@ -30,6 +31,9 @@ function trouble(model: HubStore, m: BoxMessage): Trouble | undefined {
       fault: true,
     };
   if (m.rejected) return { why: `Not sent (${m.rejected}).`, fault: true };
+  // Said elsewhere of a message's text, which isn't what was too much.
+  if (m.files && m.state?.state === "done" && m.state.reason === "too_large")
+    return { why: "Not sent: too much for one message.", fault: true };
   const s = m.state;
   if (!s) return;
   // The line stands under the message itself, so that it's kept needs no saying.
@@ -90,7 +94,23 @@ export function boxPending(
   if (!wrong && echo && events.some((e) => e.uid === echo)) return nothing;
   const sends = model.boxSends;
   const a = model.agent!;
-  const said = html`<div class="msg-user pending">${ownWords(m.text)}</div>`;
+  // As it will look once it's in, so that nothing jumps.
+  const said = html`<div class="msg-user pending">
+    ${ownWords(m.text)}${
+      m.files
+        ? html`<hub-sent-files
+            waiting
+            .files=${m.files.map((f) => {
+              const url = model.boxFiles.info(f.blob)?.url;
+              return url ? { ...f, url } : f;
+            })}
+            .at=${m.createdAt}
+            .renew=${(blob: string) => model.boxFiles.renew(model, blob)}
+            .online=${model.online}
+          ></hub-sent-files>`
+        : nothing
+    }
+  </div>`;
   // A start that failed is said below, with the way on (box-end.ts): the message only stands.
   if (a.driver?.state === "failed" && !a.driver.resume)
     return html`<article

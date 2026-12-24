@@ -16,6 +16,7 @@ import type {
 import { uuid4 } from "../shared/uuid.ts";
 import { transcriptRange, type HubStore } from "./model.ts";
 import { notSent } from "./storage.ts";
+import { uploadFile } from "./upload.ts";
 
 export function chatDeliveryHint(
   m: HubStore,
@@ -1040,58 +1041,19 @@ export class ChatModel {
           this.limits.messageBytes
       )
         throw new Error("too_large");
-      const sha256 = Array.from(
-        new Uint8Array(
-          await crypto.subtle.digest("SHA-256", await file.arrayBuffer()),
-        ),
-        (n) => n.toString(16).padStart(2, "0"),
-      ).join("");
-      if (abort.signal.aborted) return;
-      const reply = await this.request({
-        t: "blob.begin",
-        id: this.host.id(),
-        name: file.name,
-        media: file.type,
-        bytes: file.size,
-        sha256,
+      const { blob } = await uploadFile(file, {
+        request: (message) =>
+          this.request(message as ChatRequest & { id: string }),
+        id: () => this.host.id(),
+        signal: abort.signal,
+        progress: (percent) =>
+          this.patchChip(key, chip.id, { progress: percent }),
       });
       if (abort.signal.aborted) return;
-      if (reply?.t !== "blob.ready")
-        throw new Error(reply?.t === "err" ? reply.code : "failed");
-      if (!/^\/v1\/blob\/blb_[a-z2-7]{16}\?u=/.test(reply.put))
-        throw new Error("failed");
-      const url = reply.put;
-      await new Promise<void>((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        const stop = () => xhr.abort();
-        abort.signal.addEventListener("abort", stop, { once: true });
-        xhr.open("PUT", url);
-        xhr.upload.onprogress = (ev) => {
-          if (ev.lengthComputable)
-            this.patchChip(key, chip.id, {
-              progress: Math.round((ev.loaded / ev.total) * 100),
-            });
-        };
-        xhr.onload = () => {
-          if (xhr.status === 201) resolve();
-          else {
-            let code = "failed";
-            try {
-              code = JSON.parse(xhr.responseText).code ?? code;
-            } catch {
-              /* failed response */
-            }
-            reject(new Error(code));
-          }
-        };
-        xhr.onerror = xhr.onabort = () => reject(new Error("failed"));
-        xhr.onloadend = () => abort.signal.removeEventListener("abort", stop);
-        xhr.send(file);
-      });
       this.patchChip(key, chip.id, {
         state: "ready",
         progress: 100,
-        blob: reply.blob,
+        blob,
       });
     } catch (err) {
       const error = err instanceof Error ? err.message : "failed";

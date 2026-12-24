@@ -2,13 +2,24 @@ import { attachmentName } from "../shared/chat.ts";
 import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { ref } from "lit/directives/ref.js";
-import type { ChatMessage } from "../shared/chat.ts";
 import { icon } from "./icons.ts";
 import { time } from "./presentation.ts";
-import { fileSize } from "./chat-view.ts";
+import { fileSize, type Renew } from "./attachments.ts";
 
+export type Picture = {
+  name: string;
+  bytes: number;
+  url: string;
+  width?: number | undefined;
+  height?: number | undefined;
+  /** The hub's ID of a file whose address can be renewed. */
+  blob?: string | undefined;
+};
 export interface MediaSelection {
-  message: ChatMessage;
+  images: Picture[];
+  /** Who sent them, and when, if known. */
+  from: string;
+  at?: number | undefined;
   index: number;
   trigger: HTMLElement;
 }
@@ -17,7 +28,11 @@ export interface MediaSelection {
 export class HubChatViewer extends LitElement {
   @property({ attribute: false }) accessor selection:
     MediaSelection | undefined;
+  @property({ attribute: false }) accessor renew: Renew | undefined;
   @state() private accessor index = 0;
+  /** New addresses, by the file's ID. */
+  @state() private accessor fresh: ReadonlyMap<string, string> = new Map();
+  private asked = new Set<string>();
   private trigger: HTMLElement | undefined;
 
   protected createRenderRoot() {
@@ -25,19 +40,25 @@ export class HubChatViewer extends LitElement {
   }
   protected updated(changed: Map<string, unknown>) {
     if (changed.has("selection") && this.selection) {
+      this.asked.clear();
+      this.fresh = new Map();
       this.index = this.selection.index;
       this.trigger = this.selection.trigger;
       this.querySelector<HTMLButtonElement>(".viewer-close")?.focus();
     }
+  }
+  private async failed({ blob }: Picture) {
+    if (!blob || this.asked.has(blob)) return;
+    this.asked.add(blob);
+    const url = await this.renew?.(blob);
+    if (url) this.fresh = new Map(this.fresh).set(blob, url);
   }
   private close() {
     this.dispatchEvent(new Event("close"));
     this.trigger?.focus();
   }
   private key(event: KeyboardEvent) {
-    const count =
-      this.selection?.message.attachments.filter((a) => a.kind === "image")
-        .length ?? 0;
+    const count = this.selection?.images.length ?? 0;
     if (event.key === "Escape") {
       event.stopPropagation();
       this.close();
@@ -62,11 +83,12 @@ export class HubChatViewer extends LitElement {
     }
   }
   protected render() {
-    const message = this.selection?.message;
-    if (!message) return nothing;
-    const images = message.attachments.filter((a) => a.kind === "image");
+    const selection = this.selection;
+    if (!selection) return nothing;
+    const { images, from, at } = selection;
     const image = images[this.index] ?? images[0];
     if (!image) return nothing;
+    const url = this.fresh.get(image.blob ?? "") ?? image.url;
     return html`<section
       class="viewer"
       role="dialog"
@@ -87,13 +109,12 @@ export class HubChatViewer extends LitElement {
           ><b>${attachmentName(image.name)}</b
           ><small
             >${fileSize(image.bytes)} · from
-            ${message.dir === "out" ? "you" : message.peer.label} ·
-            ${time(message.createdAt)}</small
+            ${from}${at === undefined ? "" : ` · ${time(at)}`}</small
           ></span
         >
         <a
           class="icon-btn"
-          href=${image.url}
+          href=${url}
           download=${attachmentName(image.name)}
           aria-label="Download image"
           >${icon("download")}</a
@@ -101,8 +122,9 @@ export class HubChatViewer extends LitElement {
       </header>
       <div class="viewer-stage">
         <img
-          src=${image.url}
+          src=${url}
           alt=${attachmentName(image.name)}
+          @error=${() => void this.failed(image)}
           ${ref((e) => {
             if (e instanceof HTMLImageElement) e.draggable = false;
           })}

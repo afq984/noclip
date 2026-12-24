@@ -1,3 +1,4 @@
+import "./attachments.ts";
 import { ownWords } from "./own-words.ts";
 import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
@@ -376,8 +377,26 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
           body = this.fromAgent(e);
           break;
         }
+        // What was sent through noclip comes with its files. A picture pasted in a terminal is
+        // only known in words.
         body = html`<div class="msg-user">
-            ${ownWords(e.text)}${e.images?.map((i) => html`<span class="image-stub">Image · ${i.media} · ${Math.ceil(i.bytes / 1024)} KB</span>`)}
+            ${ownWords(e.text)}${
+              e.files?.length
+                ? html`<hub-sent-files
+                    .files=${e.files}
+                    .renew=${(blob: string) =>
+                      this.model.boxFiles.renew(this.model, blob)}
+                    .online=${this.model.online}
+                    .at=${e.ts ? Date.parse(e.ts) : undefined}
+                  ></hub-sent-files>`
+                : e.images?.map(
+                    (i) =>
+                      html`<span class="image-stub"
+                        >Image · ${i.media} · ${Math.ceil(i.bytes / 1024)}
+                        KB</span
+                      >`,
+                  )
+            }
           </div>
           ${e.more ? this.clip(e) : nothing}`;
         break;

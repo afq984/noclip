@@ -3362,6 +3362,8 @@ hub-event:has([data-kind="agent-notice"])
 }
 .pending-message {
   display: grid;
+  /* Else a picture or a file card makes the column wider than the screen. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
 }
 .pending-message .msg-meta {
@@ -3817,6 +3819,22 @@ details > summary.step + .step-body {
   font-weight: var(--weight-strong);
 }
 
+/* The pictures and files of the user's message to a host agent: a lone picture keeps the bubble
+   to its own width. */
+hub-sent-files {
+  display: grid;
+  gap: var(--space-1);
+  max-width: var(--media-max);
+  white-space: normal;
+}
+hub-sent-files:has(.file, .thumb + .thumb) {
+  width: var(--media-max);
+  max-width: 100%;
+}
+.message-text:not(:empty) + hub-sent-files {
+  margin-top: var(--space-2);
+}
+
 /* file attachments: one 52 px row each; Download is a 44 px icon button */
 .chat-files {
   display: grid;
@@ -4037,6 +4055,10 @@ details > summary.step + .step-body {
 .att--error {
   border-color: var(--danger-border);
   background: var(--danger-bg);
+}
+/* A host agent's chip says why in a sentence, which isn't to be cut. */
+.att-tray--files .att--error {
+  max-width: 340px;
 }
 .att--error .att-text small {
   color: var(--danger);
@@ -4440,6 +4462,8 @@ hub-chat-message {
 }
 .att-text {
   padding: 0;
+  border: 0;
+  background: transparent;
   text-align: left;
 }
 .att-text b {

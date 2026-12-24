@@ -7,7 +7,7 @@ import {
   type FileContents,
   type FileLink,
 } from "../shared/chat.ts";
-import { fileSize } from "./chat-view.ts";
+import { fileSize } from "./attachments.ts";
 import { icon } from "./icons.ts";
 import { markdownBlocks } from "./markdown-view.ts";
 import {

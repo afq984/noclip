@@ -913,10 +913,12 @@ identity responses against the original files. Production startup does not fetch
 fixtures. The shell's self-hosted Inter font files are already compressed WOFF2. They are checked as
 served unchanged with `font/woff2` and counted against their own cap rather than the gzip one, since
 a one-time download matters less than live traffic (owner, review comment C11).
+The gzip cap is wide: the initial load's size doesn't matter much (owner, 2026-12-25), so it only has
+to catch a big library added by accident.
 
 | Load | Raw bytes | Compressed bytes | Cap bytes | Gate test |
 |---|---:|---:|---:|---|
-| Cold Lit shell | — | 146,076 gzip | 160,700 gzip | `TestColdAppLoadBudget` |
+| Cold Lit shell | — | 146,076 gzip | 300,000 gzip | `TestColdAppLoadBudget` |
 | Cold Lit shell fonts (Inter 4.1, two variable WOFF2 files) | 740,216 | already compressed | 762,423 | `TestColdAppLoadBudget` |
 | Agent list, 50 agents across three machines | 32,311 | 5,557 | 6,668 | `TestAgentListLoadBudget` |
 | Opening a long transcript with 50 chat messages, including hydration | 98,905 | 6,789 | 8,146 | `TestOpenAgentLoadBudget` |

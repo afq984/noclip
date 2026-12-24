@@ -162,7 +162,9 @@ export type ChatRequest =
       media: string;
       bytes: number;
       sha256: string;
-    };
+    }
+  /** Whether the hub still has these uploads; at most 20. */
+  | { t: "blob.query"; id: string; blobs: string[] };
 export interface PeerMessage {
   dir: "in" | "out";
   from: string;
@@ -183,7 +185,21 @@ export type ChatReply =
   | { t: "chat.msg"; re?: string; version: number; msg: ChatMessage }
   | { t: "chat.page"; re: string; msgs: ChatMessage[]; more: boolean; bounded?: boolean; peerChat?: PeerChat }
   | { t: "chat.ready" | "chat.more"; since: number }
-  | { t: "blob.ready"; re: string; blob: string; put: string };
+  | { t: "blob.ready"; re: string; blob: string; put: string }
+  | {
+      t: "blob.states";
+      re: string;
+      blobs: {
+        blob: string;
+        state: "ready" | "pending" | "gone";
+        name?: string;
+        media?: string;
+        bytes?: number;
+        width?: number;
+        height?: number;
+        url?: string;
+      }[];
+    };
 
 // Match the hub's AskDisplay for locally staged and previously cached strings.
 export function chatDisplay(text: string) {

@@ -1,11 +1,18 @@
 import { attachmentName } from "../shared/chat.ts";
 import { html, nothing } from "lit";
 import { ref } from "lit/directives/ref.js";
+import { ifDefined } from "lit/directives/if-defined.js";
 import type { Agent } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
 import { chatDeliveryHint } from "./chat-model.ts";
 import type { UploadChip } from "./chat-model.ts";
-import { fileSize } from "./chat-view.ts";
+import { fileSize } from "./attachments.ts";
+import {
+  isPicture,
+  takesFiles,
+  type BoxFile,
+  type FileError,
+} from "./box-files.ts";
 import { icon } from "./icons.ts";
 import { time } from "./presentation.ts";
 
@@ -95,68 +102,160 @@ function preview(canvas: Element | undefined, file: File) {
     .catch(() => {});
 }
 
-export function attachmentTray(m: HubStore) {
-  if (!m.chat.route || !m.chat.chips.length) return nothing;
-  return html`<div class="att-tray" data-testid="chat-tray">
-    ${m.chat.chips.map((chip) => {
-      const unavailable =
-        chip.error === "too_large" || chip.error === "bad_type";
+/** A file in a draft, as its chip shows it: chat's and a host agent's look alike. */
+type Chip = {
+  name: string;
+  image: boolean;
+  /** For the thumbnail: the file, else where the hub serves it. */
+  file?: File | undefined;
+  url?: string | undefined;
+  said: string;
+  failed: boolean;
+  uploading?: number | undefined;
+  retry?: (() => void) | undefined;
+  remove: () => void;
+};
+
+function tray(chips: Chip[], testid: string) {
+  return html`<div
+    class=${`att-tray ${testid === "file" ? "att-tray--files" : ""}`}
+    data-testid=${`${testid}-tray`}
+  >
+    ${chips.map((chip) => {
+      const name = attachmentName(chip.name);
       return html`<div
-        class=${`att ${chip.state === "error" ? "att--error" : ""}`}
-        data-testid="chat-chip"
+        class=${`att ${chip.failed ? "att--error" : ""}`}
+        data-testid=${`${testid}-chip`}
       >
         ${
-          chip.file.type.startsWith("image/")
+          chip.image && chip.file
             ? html`<canvas
                 class="chip-thumb"
                 width="32"
                 height="32"
-                ${ref((element) => preview(element, chip.file))}
+                ${ref((element) => preview(element, chip.file!))}
               ></canvas>`
-            : html`<span class="file-ext"
-                >${chip.file.name.split(".").at(-1)?.slice(0, 4).toUpperCase()}</span
-              >`
+            : chip.image && chip.url
+              ? html`<img class="chip-thumb" src=${chip.url} alt="" />`
+              : html`<span class="file-ext"
+                  >${chip.name.split(".").at(-1)?.slice(0, 4).toUpperCase()}</span
+                >`
         }
         ${
-          chip.state === "error" && !unavailable
-            ? html`<button
-                class="att-text"
-                type="button"
-                @click=${() => m.chat.retry(chip)}
-              >
-                <b>${attachmentName(chip.file.name)}</b
-                ><small>${chipMeta(chip, m)}</small>
+          chip.retry
+            ? html`<button class="att-text" type="button" @click=${chip.retry}>
+                <b>${name}</b><small>${chip.said}</small>
               </button>`
             : html`<span class="att-text"
-                ><b>${attachmentName(chip.file.name)}</b
-                ><small>${chipMeta(chip, m)}</small></span
+                ><b>${name}</b><small>${chip.said}</small></span
               >`
         }
         <button
           type="button"
           class="icon-btn"
-          aria-label=${`${chip.state === "uploading" ? "Cancel upload of" : "Remove"} ${attachmentName(chip.file.name)}`}
-          @click=${() => m.chat.remove(chip)}
+          aria-label=${`${chip.uploading === undefined ? "Remove" : "Cancel upload of"} ${name}`}
+          @click=${chip.remove}
         >
           ${icon("close")}
         </button>
-        ${chip.state === "uploading" ? html`<progress value=${chip.progress} max="100"></progress>` : nothing}
+        ${chip.uploading === undefined ? nothing : html`<progress value=${chip.uploading} max="100"></progress>`}
       </div>`;
     })}
   </div>`;
 }
 
-export function attachButton(m: HubStore) {
-  if (!m.chat.route) return nothing;
+function hostChip(m: HubStore, key: string, f: BoxFile): Chip {
+  const files = m.boxFiles;
+  const limits = m.boxSupport?.attach;
+  const ending = /\.([^./]+)$/.exec(f.name)?.[1];
+  const errors: Record<FileError, string> = {
+    failed: "Upload failed · Retry",
+    lost: "Not uploaded · attach it again",
+    too_large: `Too large · max ${(isPicture(f.media) ? (limits?.imageBytes ?? 0) : (limits?.textBytes ?? 0)) >> 20} MB`,
+    total: `Too much for one message · max ${(limits?.messageBytes ?? 0) >> 20} MB`,
+    bad_type: ending
+      ? `Can't send .${ending} files`
+      : "Can't send this kind of file",
+    folder: "Can't send folders",
+    storage_full: "No room left on the hub",
+  };
+  return {
+    name: f.name,
+    image: isPicture(f.media),
+    file: f.file,
+    url: f.blob ? files.info(f.blob)?.url : undefined,
+    said: f.error
+      ? errors[f.error]
+      : f.state === "ready"
+        ? fileSize(f.bytes)
+        : f.state === "waiting" && !m.online
+          ? "Uploads when you reconnect"
+          : `Uploading ${f.progress}%`,
+    failed: f.state === "error",
+    uploading: f.state === "uploading" ? f.progress : undefined,
+    retry:
+      f.error === "failed" && f.file
+        ? () => files.retry(m, key, f.id)
+        : undefined,
+    remove: () => files.remove(m, key, f.id),
+  };
+}
+
+export function attachmentTray(m: HubStore) {
+  if (m.chat.route) {
+    if (!m.chat.chips.length) return nothing;
+    return tray(
+      m.chat.chips.map((chip) => {
+        const unavailable =
+          chip.error === "too_large" || chip.error === "bad_type";
+        return {
+          name: chip.file.name,
+          image: chip.file.type.startsWith("image/"),
+          file: chip.file,
+          said: chipMeta(chip, m),
+          failed: chip.state === "error",
+          uploading: chip.state === "uploading" ? chip.progress : undefined,
+          retry:
+            chip.state === "error" && !unavailable
+              ? () => m.chat.retry(chip)
+              : undefined,
+          remove: () => m.chat.remove(chip),
+        };
+      }),
+      "chat",
+    );
+  }
+  const key = m.draftKey;
+  const files = m.agent?.box ? m.boxFiles.of(key) : [];
+  if (!files.length) return nothing;
+  return tray(
+    files.map((f) => hostChip(m, key, f)),
+    "file",
+  );
+}
+
+/** The paperclip and the input it opens. A phone's keyboard stays as it was. */
+function paperclip(
+  testid: string,
+  accept: string | undefined,
+  add: (files: File[]) => void,
+) {
   return html`<button
       type="button"
       class="icon-btn attach"
-      data-testid="chat-attach"
+      data-testid=${testid}
       aria-label="Attach photos or files"
       title="Attach photos or files"
+      @pointerdown=${(event: Event) => {
+        const button = event.currentTarget as HTMLElement;
+        const field = button
+          .closest("form")
+          ?.querySelector<HTMLElement>("textarea");
+        if (field && document.activeElement === field)
+          button.dataset.typing = "";
+        else delete button.dataset.typing;
+      }}
       @click=${(event: Event) =>
-        (event.currentTarget as HTMLElement).nextElementSibling instanceof
-          HTMLInputElement &&
         (
           (event.currentTarget as HTMLElement)
             .nextElementSibling as HTMLInputElement
@@ -168,13 +267,63 @@ export function attachButton(m: HubStore) {
       hidden
       type="file"
       multiple
-      accept="image/*,text/*,.md,.json,.csv,.log,.diff,.patch,.har"
+      accept=${ifDefined(accept)}
       @change=${(event: Event) => {
         const input = event.target as HTMLInputElement;
-        m.chat.add([...(input.files ?? [])]);
+        add([...(input.files ?? [])]);
         input.value = "";
+        const button = input.previousElementSibling as HTMLElement;
+        if (button.dataset.typing !== undefined)
+          button
+            .closest("form")
+            ?.querySelector<HTMLElement>("textarea")
+            ?.focus();
       }}
     />`;
+}
+
+export function attachButton(m: HubStore) {
+  if (m.chat.route)
+    return paperclip(
+      "chat-attach",
+      "image/*,text/*,.md,.json,.csv,.log,.diff,.patch,.har",
+      (files) => m.chat.add(files),
+    );
+  if (!takesFiles(m, m.agent)) return nothing;
+  // Any file can be picked: the hub tells the kind by what's in it, and browsers don't.
+  const key = m.draftKey;
+  return paperclip("attach", undefined, (files) =>
+    m.boxFiles.add(m, key, files),
+  );
+}
+
+/** What stands under the field of a host agent about the files in its draft, if anything.
+ * `asked` is what's open: the message waits behind it, as a file can't be part of an answer. */
+export function filesHint(
+  m: HubStore,
+  a: Agent,
+  asked: "question" | "plan" | undefined,
+) {
+  const key = m.draftKey;
+  const files = a.box ? m.boxFiles.of(key) : [];
+  const notice = a.box ? m.boxFiles.notice(key) : "";
+  if (notice) return notice;
+  if (!files.length) return;
+  if (!takesFiles(m, a)) return "Remove the files: they can't be sent now";
+  const error = files.find((f) => f.error)?.error;
+  if (error === "failed")
+    return "Retry or remove the file that wasn't uploaded";
+  if (error === "lost") return "Remove the file that wasn't uploaded";
+  if (error === "total")
+    return `Too much for one message · max ${(m.boxSupport?.attach?.messageBytes ?? 0) >> 20} MB`;
+  if (error === "storage_full") return "No room left on the hub";
+  if (error) return "Remove the file that can't be sent";
+  const uploads = files.filter((f) => f.state !== "ready").length;
+  if (uploads)
+    return m.online
+      ? `Waiting for ${uploads} upload${uploads === 1 ? "" : "s"}`
+      : "Offline. You can send files when you reconnect.";
+  if (asked) return `With a file, it goes in once the ${asked} is answered`;
 }
 
 export function chatHint(m: HubStore, a: Agent, terminalHint: string) {

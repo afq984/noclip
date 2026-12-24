@@ -96,6 +96,9 @@ type EventBody =
        * With `undelivered`, `agent` may also be this one's starter, and the text is the message. */
       from?: { agent?: string; name?: string; event?: NoticeEvent };
       images?: ImageStub[];
+      /** The pictures and files sent with a host agent's message, in the order attached. Such a
+       * message has no `images`: those are pictures pasted in a terminal. */
+      files?: SentFile[];
     } & Clip)
   | ({ kind: "text" } & Clip)
   | ({ kind: "thinking"; hidden?: boolean; ms?: number } & Clip)
@@ -353,7 +356,18 @@ export interface BoxQuestion {
  * alone, the team's proposal and not the owner's decision; a send with
  * `blocks` is refused `not_supported`.
  */
-export type PromptBlock = { type: "text"; text: string } | { type: "image"; blob: string };
+export type PromptBlock = { blob: string };
+/** A picture or file of a message. `media` is what the hub found in it. No `url`: the hub no
+ * longer has it, or can't serve it. */
+export interface SentFile {
+  blob: string;
+  name: string;
+  media: string;
+  bytes: number;
+  width?: number;
+  height?: number;
+  url?: string;
+}
 /** The hub's process for a box agent's session. */
 export interface Driver {
   /**
@@ -644,6 +658,8 @@ export type Reason =
   | "machine_unreachable"
   | "queue_full"
   | "too_large"
+  /** The hub no longer has one of the message's files, or it is another device's. */
+  | "file_gone"
   | "answer_field_busy"
   | "answer_not_focused"
   | "answer_not_cleared"
@@ -1020,6 +1036,8 @@ export type HubMessage =
         sendVersion: number;
         /** Boxes are off on this hub, and why. Say so, not that there are none. */
         off?: string;
+        /** Host agents take files with a message, up to these. Absent: offer no way to add one. */
+        attach?: AttachLimits;
       };
     }
   | { t: "pong"; re?: string; now: number }

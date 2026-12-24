@@ -1,12 +1,15 @@
 import { chatFixture } from "./mock-chat.ts";
 import { boxFixtures, simulateBoxes } from "./mock-boxes.ts";
 import { boxPreview } from "./preview.ts";
+import { MockFiles } from "./mock-files.ts";
 import { MockBoxes, type BoxFailure } from "./mock-box-hub.ts";
 import { boxMachine, isBoxRid, isBoxTarget } from "./box-address.ts";
 import { boxLimits, encodedBytes, snapshotPages } from "./box-budget.ts";
 import { managerChainIncludes } from "./management.ts";
-import type { ChatMessage, FileContents } from "./chat.ts";
+import type { AttachLimits, ChatMessage, FileContents } from "./chat.ts";
 import type {
+  SentFile,
+  PromptBlock,
   Box,
   HistoryRow,
   BoxReceipt,
@@ -214,6 +217,7 @@ export class MockHub {
 
   readonly fixtures: Fixtures;
   readonly boxes: MockBoxes;
+  readonly attach = new MockFiles();
   /**
    * The hub process restarts: a new epoch and an empty delta journal. Sends and
    * their versions, boxes, agents and keys stay. Every client is disconnected.
@@ -841,6 +845,7 @@ export class MockHub {
     publish = true,
     uid?: string,
     from?: Extract<TranscriptEvent, { kind: "user" }>["from"],
+    files?: SentFile[],
   ) {
     const identity = `${m}/${key}`;
     const p = this.pages.get(identity)!;
@@ -853,12 +858,19 @@ export class MockHub {
       source: "prompt",
       text,
       ...(from ? { from } : {}),
+      ...(files ? { files, ts: new Date(this.clock).toISOString() } : {}),
     };
     this.prompts
       .get(identity)!
       .push({ id: event.id, device, text: normalize(text) });
+    if (files) this.attach.record({ m, key, event: event as Extract<TranscriptEvent, { kind: "user" }> });
     this.pushEvents(m, key, [event], publish);
     return event.id;
+  }
+  /** After a reload: the messages with files that the conversations had. */
+  restoreSent() {
+    for (const { m, key, event } of this.attach.sent())
+      if (this.pages.has(`${m}/${key}`)) this.pushEvents(m, key, [event]);
   }
   /** Appends the messages that the harness joined into one row: an event for each. */
   appendJoined(m: string, key: string, messages: JoinedMessage[]) {
@@ -1032,7 +1044,8 @@ export class MockHub {
         },
         ...(this.boxes.harnesses ? { boxes: { harnesses: this.boxes.harnesses, sendVersion: Math.max(0,
           ...[...this.sends.values()].filter((r) => r.device === c.device && isBoxTarget(r.request.m))
-            .map((r) => r.state.version)), ...(this.boxes.off ? { off: this.boxes.off } : {}) } } : {}),
+            .map((r) => r.state.version)), ...(this.boxes.off ? { off: this.boxes.off } : {}),
+          ...(this.attach.limits && this.boxes.boxes.some((b) => b.kind === "host") ? { attach: this.attach.limits } : {}) } } : {}),
       });
       return;
     }
@@ -1215,8 +1228,12 @@ export class MockHub {
         else this.emit(c, { t: "file.ticket", re: q.id, download: file.download, downloadTTL: file.downloadTTL });
         break;
       }
+      case "blob.query": {
+        void this.attach.query(q.blobs).then((blobs) => this.emit(c, { t: "blob.states", re: q.id, blobs }));
+        break;
+      }
       case "blob.begin": {
-        const blob = "blb_" + String(++this.chatVersion).replace(/[0189]/g, "a").padStart(16, "a");
+        const blob = this.attach.begin(q);
         this.emit(c,{ t: "blob.ready", re: q.id, blob, put: "/v1/blob/" + blob + "?u=fixture" });
         break;
       }
@@ -1793,9 +1810,15 @@ export class MockHub {
       this.answerBox(r, a);
       return;
     }
-    // Room left in the type: images aren't taken in the first trial.
-    if (q.kind === "text" && "blocks" in q.payload) {
+    // Files go to a host's agent only, on a hub that offers it.
+    const blocks = q.kind === "text" && "blocks" in q.payload ? (q.payload.blocks as PromptBlock[]) : undefined;
+    if (blocks && !(this.attach.limits && this.boxes.boxes.some((b) => b.box === a.box?.box && b.kind === "host"))) {
       this.finish(r, "refused", "not_supported");
+      return;
+    }
+    const files = blocks && this.attach.take(blocks);
+    if (typeof files === "string") {
+      this.finish(r, "refused", files);
       return;
     }
     if (q.kind === "text") {
@@ -1829,7 +1852,7 @@ export class MockHub {
     }
     r.receipt = fate ? ["acknowledged"] : ["acknowledged", "started"];
     if (q.kind === "text") {
-      this.append(q.m, a.conv!.key, q.payload.text, r.device, true, r.promptUid);
+      this.append(q.m, a.conv!.key, q.payload.text, r.device, true, r.promptUid, undefined, files);
       this.finish(r, "delivered");
       a.turn = this.boxes.openTurn();
       this.setStatus(q.m, q.term, "working");
@@ -2298,6 +2321,10 @@ export interface MockControl {
   upsert(agents: object[], boxes: object[]): void;
   /** Box requests wait, unanswered and undone, until let go. */
   holdBoxRequests(hold: boolean): void;
+  /** What the next welcome offers for files; false as from a hub that takes none. */
+  offerAttach(limits: Partial<AttachLimits> | false): void;
+  /** The hub no longer has what was uploaded. */
+  loseBlobs(): void;
   /** Changes a box agent as the hub would on seeing something. */
   boxScene(term: string, change: Partial<Agent>): void;
   /** What `elsewhere.fetch` answers: null where the hub can't give the words. */
@@ -2376,6 +2403,7 @@ export async function createMockTransport(): Promise<Transport> {
     );
   const hub = new MockHub(fixtures);
   if (scenario?.startsWith("box-")) hub.boxes.load(scenario.slice(4) as Parameters<typeof hub.boxes.load>[0]);
+  hub.restoreSent();
   if (scenario === "fresh-agent" || scenario === "fresh-agent-transcript")
     hub.prepareFreshAgents(scenario === "fresh-agent-transcript");
   if (["chat", "chat-gap", "chat-earlier", "chat-no-transcript", "chat-retained", "chat-long-toggle", "chat-open-fails", "chat-no-transcript-paged", "chat-unreadable-scoped", "chat-empty-live"].includes(scenario ?? "")) hub.enableChat();
@@ -2471,6 +2499,8 @@ export async function createMockTransport(): Promise<Transport> {
     upsert: (agents, boxes) => hub.upsert(agents as Agent[], boxes as Box[]),
     holdBoxRequests: (hold) => hub.holdBoxRequests(hold),
     boxScene: (term, change) => hub.boxes.scene(term, change),
+    offerAttach: (limits) => hub.attach.offer(limits),
+    loseBlobs: () => hub.attach.lose(),
     terminalSaid: (said) => (hub.boxes.said = said),
   };
   return hub.transport();

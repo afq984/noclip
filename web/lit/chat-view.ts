@@ -1,7 +1,7 @@
 import { SignalWatcher } from "@lit-labs/signals";
 import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import { attachmentName, chatDisplay } from "../shared/chat.ts";
+import { chatDisplay } from "../shared/chat.ts";
 import type {
   ChatFilter,
   ChatMessage,
@@ -14,16 +14,13 @@ import { isQuiet } from "../shared/management.ts";
 import { chatDeliveryHint, holdMillis } from "./chat-model.ts";
 import { compareEventIDs, type HubStore } from "./model.ts";
 import type { MediaSelection } from "./viewer.ts";
+import { fileCard, mediaGrid } from "./attachments.ts";
 import { icon, stepIcon } from "./icons.ts";
 import { guardPresses } from "./press-guard.ts";
 import { chatMarkdown, inertFileLinks } from "./chat-markdown.ts";
 import type { FileSelection } from "./file-view.ts";
 import { time } from "./presentation.ts";
 import { lostOutcome } from "./driver-word.ts";
-
-export function fileSize(bytes: number) {
-  return bytes < 1024 ? `${bytes} B` : `${Math.ceil(bytes / 1024)} KB`;
-}
 
 const delivery = {
   sending: "Sending…",
@@ -271,7 +268,13 @@ export class HubChatMessage extends SignalWatcher(LitElement) {
     this.dispatchEvent(
       new CustomEvent<MediaSelection>("chat-media", {
         bubbles: true,
-        detail: { message, index, trigger: event.currentTarget as HTMLElement },
+        detail: {
+          images: message.attachments.filter((a) => a.kind === "image"),
+          from: message.dir === "out" ? "you" : message.peer.label,
+          at: message.createdAt,
+          index,
+          trigger: event.currentTarget as HTMLElement,
+        },
       }),
     );
   }
@@ -445,50 +448,10 @@ export class HubChatMessage extends SignalWatcher(LitElement) {
         </div>
         ${
           imgs.length
-            ? html`<div
-                class=${`chat-media ${imgs.length === 1 ? "chat-media--one" : ""}`}
-              >
-                ${imgs.slice(0, 4).map(
-                  (image, i) =>
-                    html`<button
-                      type="button"
-                      class="thumb"
-                      aria-label=${`Open image: ${attachmentName(image.name)}`}
-                      @click=${(event: Event) => this.media(m, i, event)}
-                    >
-                      <img
-                        src=${image.url}
-                        alt=${attachmentName(image.name)}
-                        loading="lazy"
-                        width=${image.width ?? 1}
-                        height=${image.height ?? 1}
-                      />
-                      ${i === 3 && imgs.length > 4 ? html`<span class="thumb-more">+${imgs.length - 4}</span>` : nothing}
-                    </button>`,
-                )}
-              </div>`
+            ? mediaGrid(imgs, (i, event) => this.media(m, i, event))
             : nothing
         }
-        ${files.map(
-          (a) =>
-            html`<a
-              class="file"
-              href=${a.url}
-              download=${attachmentName(a.name)}
-            >
-              <span class="file-ext"
-                >${a.name.split(".").at(-1)?.slice(0, 4).toUpperCase()}</span
-              >
-              <span class="file-detail"
-                ><b>${attachmentName(a.name)}</b
-                ><small>${fileSize(a.bytes)} · text</small></span
-              >
-              <span class="file-download" aria-label="Download"
-                >${icon("download")}</span
-              >
-            </a>`,
-        )}
-        ${this.question(m)}
+        ${files.map((a) => fileCard(a))} ${this.question(m)}
       </article>
       ${
         out &&

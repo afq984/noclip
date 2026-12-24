@@ -3,6 +3,7 @@ import {
   attachmentTray,
   attachButton,
   chatHint,
+  filesHint,
   chatSwitch,
 } from "./chat-controls.ts";
 import { filterBar } from "./chat-view.ts";
@@ -27,6 +28,7 @@ import "./settings.ts";
 import { needsYou, turnWaitsForBox } from "./agents.ts";
 import "./box-sheet.ts";
 import "./agent-stop-sheet.ts";
+import { dropped, takesFiles } from "./box-files.ts";
 import { heldHint } from "./catch-up.ts";
 import { elsewhereStrip } from "./elsewhere.ts";
 import { forTerminal } from "./terminal-sheet.ts";
@@ -166,6 +168,8 @@ export class HubApp extends SignalWatcher(LitElement) {
     navigator.serviceWorker?.addEventListener("message", this.pushOpen);
     window.addEventListener("pagehide", this.saveDrafts);
     window.addEventListener("keydown", this.keyboard);
+    window.addEventListener("dragover", this.strayFiles);
+    window.addEventListener("drop", this.strayFiles);
     this.addEventListener("paste", this.paste);
     this.addEventListener("open-chat-switch", this.openChatSwitch);
     this.addEventListener("box-sheet", this.openBoxSheet);
@@ -184,6 +188,8 @@ export class HubApp extends SignalWatcher(LitElement) {
     clearTimeout(this.ctrlTimer);
     window.removeEventListener("pagehide", this.saveDrafts);
     window.removeEventListener("keydown", this.keyboard);
+    window.removeEventListener("dragover", this.strayFiles);
+    window.removeEventListener("drop", this.strayFiles);
     this.removeEventListener("paste", this.paste);
     this.removeEventListener("open-chat-switch", this.openChatSwitch);
     this.removeEventListener("box-sheet", this.openBoxSheet);
@@ -552,11 +558,22 @@ export class HubApp extends SignalWatcher(LitElement) {
       this.dragFiles = false;
   }
   private drop(event: DragEvent) {
-    if (!event.dataTransfer?.files.length) return;
+    const data = event.dataTransfer;
+    if (!data?.files.length) return;
     event.preventDefault();
     this.dragFiles = false;
-    if (!this.hub.agent?.box) this.hub.chat.add([...event.dataTransfer.files]);
+    const m = this.hub;
+    if (takesFiles(m, m.agent)) m.boxFiles.add(m, m.draftKey, dropped(data));
+    else if (!m.agent?.box) m.chat.add([...data.files]);
   }
+  /** A file let go beside the conversation does nothing: the browser would open it in place of
+   * the app. */
+  private strayFiles = (event: DragEvent) => {
+    if (event.defaultPrevented || !event.dataTransfer?.types.includes("Files"))
+      return;
+    event.preventDefault();
+    if (event.type === "dragover") event.dataTransfer.dropEffect = "none";
+  };
   private openNewBox = () => {
     this.newBox = true;
   };
@@ -573,12 +590,21 @@ export class HubApp extends SignalWatcher(LitElement) {
     );
   };
   private paste = (event: ClipboardEvent) => {
+    const m = this.hub;
     if (
-      !this.hub.chat.route ||
       !(event.target instanceof HTMLElement) ||
       !event.target.matches("[data-testid=composer-input]")
     )
       return;
+    if (!m.chat.route) {
+      if (
+        takesFiles(m, m.agent) &&
+        event.clipboardData &&
+        m.boxFiles.paste(m, m.draftKey, event.clipboardData)
+      )
+        event.preventDefault();
+      return;
+    }
     const images = [...(event.clipboardData?.files ?? [])].filter((file) =>
       file.type.startsWith("image/"),
     );
@@ -628,8 +654,12 @@ export class HubApp extends SignalWatcher(LitElement) {
     const held = m.agentStops.underWay(a)
       ? "Can't send: the agent is stopping"
       : boxHold(m, a);
-    // What Send does while a box agent's question is open.
-    const mode = held ? undefined : m.boxAnswers.mode(a, m.draft);
+    // A host agent's draft can have files, and can be only those.
+    const files = a.box ? m.boxFiles.of(m.draftKey) : [];
+    const written = !!m.draft || files.length > 0;
+    // What Send does while a box agent's question is open. A file can't be part of an answer.
+    const open = held ? undefined : m.boxAnswers.mode(a, m.draft);
+    const mode = open === "answer" && files.length ? "message" : open;
     const planOpen = m.boxAnswers.current(a)?.kind === "plan";
     // Another program in the session holds messages back, not answers. Nothing is held once
     // both have gone on and the program is gone.
@@ -637,6 +667,8 @@ export class HubApp extends SignalWatcher(LitElement) {
       mode === "answer" || a.elsewhere?.state === "both"
         ? undefined
         : a.elsewhere?.state;
+    // What the draft's files have to say stands in place of how Send will go.
+    const about = filesHint(m, a, mode && (planOpen ? "plan" : "question"));
     const hint = held
       ? held
       : !m.key
@@ -644,48 +676,50 @@ export class HubApp extends SignalWatcher(LitElement) {
           ? ""
           : "Can't send yet: waiting for the agent's session"
         : behind
-          ? !m.draft
+          ? !written
             ? ""
-            : heldHint(a)
-          : mode === "answer"
-            ? !m.draft
-              ? ""
-              : m.online
-                ? planOpen
-                  ? "Asks for changes to the plan"
-                  : "Answers the question, instead of the options"
-                : "Offline. You can send this when you reconnect."
-            : m.sendLabel === "Hold"
-              ? "offline; sends when you reconnect"
-              : mode
-                ? !m.draft
-                  ? ""
-                  : mode === "wait"
-                    ? "Waits until you press Stop"
-                    : planOpen
-                      ? "Goes in once the plan is answered"
-                      : "Goes in once the question is answered"
-                : m.sendLabel === "Type"
-                  ? "types straight into the terminal"
-                  : m.sendLabel === "Queue"
-                    ? a.box
-                      ? // A box agent takes a message at the earliest point its harness
-                        // allows without interrupting; noclip holds it until then.
-                        a.ask
-                        ? "goes in once the question is answered"
-                        : a.driver?.state === "starting" ||
-                            a.driver?.state === "initializing"
-                          ? "goes in when the agent is ready"
-                          : "goes in at a safe point, without interrupting"
-                      : a.ask
-                        ? "sends after you answer the prompt"
-                        : "sends when the turn ends"
-                    : "";
+            : (about ?? heldHint(a))
+          : about
+            ? about
+            : mode === "answer"
+              ? !m.draft
+                ? ""
+                : m.online
+                  ? planOpen
+                    ? "Asks for changes to the plan"
+                    : "Answers the question, instead of the options"
+                  : "Offline. You can send this when you reconnect."
+              : m.sendLabel === "Hold"
+                ? "offline; sends when you reconnect"
+                : mode
+                  ? !written
+                    ? ""
+                    : mode === "wait"
+                      ? "Waits until you press Stop"
+                      : planOpen
+                        ? "Goes in once the plan is answered"
+                        : "Goes in once the question is answered"
+                  : m.sendLabel === "Type"
+                    ? "types straight into the terminal"
+                    : m.sendLabel === "Queue"
+                      ? a.box
+                        ? // A box agent takes a message at the earliest point its harness
+                          // allows without interrupting; noclip holds it until then.
+                          a.ask
+                          ? "goes in once the question is answered"
+                          : a.driver?.state === "starting" ||
+                              a.driver?.state === "initializing"
+                            ? "goes in when the agent is ready"
+                            : "goes in at a safe point, without interrupting"
+                        : a.ask
+                          ? "sends after you answer the prompt"
+                          : "sends when the turn ends"
+                      : "";
     const chat = m.chat.on ? chatHint(m, a, hint) : undefined;
     const turn = turnToStop(m, a, held);
     // Stop stays in reach under what waits for it.
     const waitStop =
-      mode === "wait" && m.draft && takesStop(a, held) ? a.turn : undefined;
+      mode === "wait" && written && takesStop(a, held) ? a.turn : undefined;
     const stop = turn || waitStop ? m.boxStops.of(a) : undefined;
     const stopping = !!stop && !stop.trouble;
     const stopNote = stopping ? "Stopping…" : stop?.trouble;
@@ -696,6 +730,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       turn,
       stop: stopNote,
       waitStop,
+      whole: !!about && hint === about,
       ...(chat && { chat }),
     });
     // An answer isn't held: it goes now or not at all.
@@ -711,7 +746,9 @@ export class HubApp extends SignalWatcher(LitElement) {
         m.chat.chips.some((x) => x.state !== "ready")
       : !!held ||
         !m.key ||
-        !m.draft.trim() ||
+        (!m.draft.trim() && !files.length) ||
+        files.some((f) => f.state !== "ready") ||
+        (files.length > 0 && !takesFiles(m, a)) ||
         (mode === "answer" && !m.online) ||
         // It would only be dropped at the Stop: the draft stays.
         behind === "written";
@@ -1020,6 +1057,22 @@ export class HubApp extends SignalWatcher(LitElement) {
       </button>
     </div>`;
   }
+  private dropArea() {
+    const m = this.hub,
+      a = m.agent;
+    const limits = takesFiles(m, a) ? m.boxSupport?.attach : undefined;
+    const on = !!m.chat.route || !!limits;
+    return html`<div class=${`drop ${on ? "" : "drop--off"}`}>
+      <div class="drop-box">
+        <b
+          >${on ? "Drop to attach" : a?.box ? "Can't send files" : html`Chat is off for <bdi>${a?.label ?? a?.name ?? ""}</bdi>`}</b
+        >
+        <span
+          >${m.chat.route ? `Images and text files · up to ${m.chat.limits.imageBytes >> 20} MB each · ${m.chat.limits.perMessage} per message` : limits ? `Images up to ${limits.imageBytes >> 20} MB, text files up to ${limits.textBytes >> 20} MB` : a?.box ? "Agents in boxes can't take files yet" : "Turn on chat in ⋯ to send files"}</span
+        >
+      </div>
+    </div>`;
+  }
   private conversation() {
     const m = this.hub,
       a = m.agent,
@@ -1110,20 +1163,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       </header>
       ${filterBar(m, (filter) => this.chooseFilter(filter))} ${this.strip()}
       <div class="conversation-body">
-        ${
-          this.dragFiles
-            ? html`<div class=${`drop ${m.chat.route ? "" : "drop--off"}`}>
-                <div class="drop-box">
-                  <b
-                    >${m.chat.route ? "Drop to attach" : a?.box ? "Can't send files" : html`Chat is off for <bdi>${a?.label ?? a?.name ?? ""}</bdi>`}</b
-                  >
-                  <span
-                    >${m.chat.route ? `Images and text files · up to ${m.chat.limits.imageBytes >> 20} MB each · ${m.chat.limits.perMessage} per message` : a?.box ? "Agents in boxes can't take files yet" : "Turn on chat in ⋯ to send files"}</span
-                  >
-                </div>
-              </div>`
-            : nothing
-        }
+        ${this.dragFiles ? this.dropArea() : nothing}
         <hub-transcript
           ?hidden=${m.view !== "transcript"}
           .model=${m}
@@ -1961,6 +2001,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       </main>
       ${this.agentStop ? html`<hub-agent-stop-sheet .model=${m} .box=${this.agentStop.box} .agent=${this.agentStop.agent} .resume=${!!this.agentStop.resume} @close=${() => (this.agentStop = undefined)}></hub-agent-stop-sheet>` : nothing}${this.terminalFor ? html`<hub-terminal-sheet .model=${m} .box=${this.terminalFor.box} .agent=${this.terminalFor.agent} @close=${() => (this.terminalFor = undefined)}></hub-terminal-sheet>` : nothing}${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.newBox ? html`<hub-new-box .model=${m} @close=${() => (this.newBox = false)}></hub-new-box>` : nothing}${this.sheets()}<hub-chat-viewer
         .selection=${this.media}
+        .renew=${(blob: string) => m.boxFiles.renew(m, blob)}
         @close=${() => (this.media = undefined)}
       ></hub-chat-viewer
       ><hub-file-view

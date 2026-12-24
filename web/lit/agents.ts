@@ -291,7 +291,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
       <span class="row-name"
         ><bdi>${a.label || a.name}</bdi>${badge(a.unreadChat ?? 0)}<span
           class="flags"
-          >${unseen ? html`<span aria-label="Unread reply">■</span>` : nothing}${key && m.drafts[key] ? html`<span aria-label="Draft saved">✎</span>` : nothing}</span
+          >${unseen ? html`<span aria-label="Unread reply">■</span>` : nothing}${key && (m.drafts[key] || m.boxFiles.of(key).length) ? html`<span aria-label="Draft saved">✎</span>` : nothing}</span
         ></span
       >
       <span

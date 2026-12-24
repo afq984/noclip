@@ -21,6 +21,8 @@ const model = (on: Box, more: { off?: string; sendNote?: string } = {}) =>
     boxes: [on],
     boxSupport: { harnesses: [], ...(more.off ? { off: more.off } : {}) },
     sendNote: more.sendNote ?? "",
+    draftKey: "a1",
+    boxFiles: { of: () => [] },
     boxResumes: { of: () => undefined },
     agentStops: { of: () => undefined, underWay: () => false },
     boxAsks: {
@@ -103,6 +105,16 @@ test("a hold while a turn is open leaves no Stop", () => {
     { state: "live", reason: "stalled" },
   ] as const)
     assert.equal(turn(box, { ...agent(box, driver), turn: "t1" }), undefined);
+  // A draft of only a file is something to send.
+  const attached = {
+    ...model(host),
+    draft: "",
+    boxFiles: { of: () => [{}] },
+  } as unknown as HubStore;
+  assert.equal(
+    turnToStop(attached, { ...agent(host, { state: "live" }), turn: "t1" }, ""),
+    undefined,
+  );
   // A host's agent isn't held by boxes being off.
   const hosted = { ...agent(host, { state: "live" }), turn: "t1" };
   assert.equal(turn(host, hosted, { off: "no user units" }), "t1");

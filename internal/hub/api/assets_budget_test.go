@@ -182,10 +182,10 @@ func shellResponse(t *testing.T, server *Server, route, encoding string) *httpte
 	return response
 }
 
-// Measured 146,076 served gzip bytes on 2026-12-24, after answers, plans, History, Stop agent and
-// Continue here, plus 10%; TestColdAppLoadBudgetLeavesOnlyTheMockOut keeps the simulated hub out,
-// whatever the margin.
-const coldAppGzipCap = 160_700
+// The initial load's size doesn't matter much (owner, 2026-12-25: "don't over-engineer it"), so
+// this only has to catch a big library added by accident.
+// TestColdAppLoadBudgetLeavesOnlyTheMockOut keeps the simulated hub out, whatever the margin.
+const coldAppGzipCap = 300_000
 
 // The self-hosted Inter font files are a one-time, already-compressed download the service worker
 // caches with the shell. A one-time download matters less than live traffic (owner, review comment
