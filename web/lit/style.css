@@ -1274,7 +1274,8 @@ hub-new-agent {
   align-items: center;
   gap: var(--space-2);
   width: 100%;
-  min-height: var(--target);
+  --step-h: var(--target);
+  min-height: var(--step-h);
   padding: 0 var(--space-2);
   border: 0;
   background: transparent;
@@ -1284,13 +1285,18 @@ hub-new-agent {
   color: var(--text-muted);
   border-radius: var(--radius-md);
 }
+/* Two fonts on one line: the margin centres them, as a baseline would hold them at the top. */
+.step > :is(.tool, .target) {
+  align-self: baseline;
+  margin-top: calc((var(--step-h) - var(--leading-ui)) / 2);
+}
 .step:hover {
   background: var(--bg-hover);
   color: var(--text);
 }
 @media (pointer: fine) {
   .step {
-    min-height: var(--row-fine);
+    --step-h: var(--row-fine);
   }
 }
 /* What kind of step it is, in the row's own colour. Its arrow stands at the end. */
@@ -1322,6 +1328,7 @@ hub-new-agent {
   flex: 1;
   min-width: 0;
   font-family: var(--font-mono);
+  font-size: var(--text-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1338,7 +1345,7 @@ hub-new-agent {
   font-weight: 600;
 }
 .plan-row .step .target {
-  font-family: var(--font-sans);
+  font: inherit;
 }
 .plan-row .msg-user {
   margin-top: var(--space-2);
@@ -1412,11 +1419,11 @@ hub-new-agent {
   line-height: var(--leading-sm);
 }
 .step--summary .target {
-  font-family: var(--font-sans);
+  font: inherit;
   color: var(--text-muted);
 }
 .step--thinking .target {
-  font-family: var(--font-sans);
+  font: inherit;
   font-style: italic;
   color: var(--text-muted);
 }
@@ -3407,11 +3414,6 @@ hub-event:has([data-kind="agent-notice"])
   width: 100%;
   font-size: var(--text-sm);
 }
-@media (pointer: fine) {
-  .step {
-    min-height: var(--row-fine);
-  }
-}
 .opt {
   text-align: left;
 }
@@ -3880,7 +3882,7 @@ details > summary.step + .step-body {
 
 /* channel steps: agent-to-agent traffic and refused sends, as tool rows */
 .step--msg .target {
-  font-family: var(--font-sans);
+  font: inherit;
 }
 .step--msg .msg-dir {
   /* It names a sender, who chose the name: it gives way, and leaves the words room. */
