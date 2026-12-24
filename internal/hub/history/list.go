@@ -32,7 +32,7 @@ type Session struct {
 
 // Head is what the start of a conversation's file says of it.
 type Head struct {
-	Title, Cwd string // Title is the first thing the user wrote, "" for none yet
+	Title, Cwd string // Title is the first thing the user wrote, or a long file's name; "" for none yet
 	side       bool   // a subagent's
 }
 
@@ -165,6 +165,10 @@ func readHead(s Session) (Head, error) {
 		// A row with no newline is still being written, or goes past the limit.
 		line, err := r.ReadBytes('\n')
 		if err == io.EOF {
+			if s.Kind == "claude" && s.size > headBytes {
+				out.Title, err = endTitle(f, s.size)
+				return out, err
+			}
 			return out, nil
 		} else if err != nil {
 			return out, err
@@ -196,4 +200,41 @@ func readHead(s Session) (Head, error) {
 			return out, nil
 		}
 	}
+}
+
+// endTitle names a long Claude Code conversation whose start has no message of
+// the user's, as when the file was begun anew in the middle of it. Claude Code
+// writes these rows again and again as the file grows, so that the end has them.
+func endTitle(f io.ReaderAt, size int64) (string, error) {
+	end, err := io.ReadAll(io.NewSectionReader(f, size-headBytes, headBytes))
+	if err != nil {
+		return "", err
+	}
+	var named, guessed, last string
+	for line := range bytes.Lines(end) {
+		// Only these rows are worth decoding; the first line may be half a row.
+		if !bytes.HasPrefix(line, []byte(`{"type":"`)) || len(line) > headRow {
+			continue
+		}
+		var at *string
+		var field string
+		switch kind, _, _ := bytes.Cut(line[len(`{"type":"`):], []byte{'"'}); string(kind) {
+		case "custom-title":
+			at, field = &named, "customTitle"
+		case "ai-title":
+			at, field = &guessed, "aiTitle"
+		case "last-prompt":
+			at, field = &last, "lastPrompt"
+		default:
+			continue
+		}
+		v, err := transcript.Decode(bytes.TrimSpace(line))
+		if err != nil {
+			continue
+		}
+		if text := strings.TrimSpace(v.Get(field).String()); text != "" && !notTheUsers.MatchString(text) {
+			*at = text
+		}
+	}
+	return transcript.Chars(transcript.FirstLine(cmp.Or(named, guessed, last)), 160), nil
 }

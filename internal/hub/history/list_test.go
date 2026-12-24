@@ -146,3 +146,42 @@ func TestTitleIsWhatTheUserWrote(t *testing.T) {
 		t.Fatal(h, ok)
 	}
 }
+
+// A long conversation's file may start in its middle, after Claude Code has made
+// room: the name it keeps near the end stands in for the first message.
+func TestLongFileIsNamedByItsEnd(t *testing.T) {
+	filler := `{"type":"assistant","cwd":"/home/u/web","x":"` + strings.Repeat("a", 1<<20) + `"}`
+	named := `{"type":"custom-title","customTitle":" Login work "}`
+	guessed := `{"type":"ai-title","aiTitle":"Fixing a page"}`
+	last := `{"type":"last-prompt","lastPrompt":"Try again\nplease"}`
+	for name, test := range map[string]struct {
+		end  []string
+		want string
+	}{
+		"the user's name":      {[]string{named, guessed, last}, "Login work"},
+		"the latest name":      {[]string{`{"type":"custom-title","customTitle":"Old"}`, named}, "Login work"},
+		"Claude Code's name":   {[]string{last, guessed}, "Fixing a page"},
+		"the last message":     {[]string{last}, "Try again"},
+		"not a notification":   {[]string{`{"type":"last-prompt","lastPrompt":"<task-notification>x"}`}, ""},
+		"half a row":           {[]string{guessed, named[:len(named)-4]}, "Fixing a page"},
+		"nothing that says it": {nil, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			rows := []string{filler, filler, filler, filler, filler, filler, filler, filler, filler}
+			write(t, claudeFile(home, sid), append(rows, test.end...)...)
+			c := New(home)
+			h, ok := c.Head(c.Sessions()[0])
+			if h.Title != test.want || ok != (test.want != "") || h.Cwd != "/home/u/web" {
+				t.Fatalf("%+v %v, want %q", h, ok, test.want)
+			}
+		})
+	}
+	// A short file without a message of the user's has nothing to go on with.
+	home := t.TempDir()
+	write(t, claudeFile(home, sid), guessed)
+	c := New(home)
+	if h, ok := c.Head(c.Sessions()[0]); ok {
+		t.Fatal(h)
+	}
+}
