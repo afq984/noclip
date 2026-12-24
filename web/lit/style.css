@@ -3126,7 +3126,7 @@ pre {
   width: 14px;
   height: 14px;
   min-height: 0;
-  margin: 0 var(--space-1) 0 calc(-14px - var(--space-1));
+  margin: 0 var(--space-2) 0 calc(-14px - var(--space-2));
   vertical-align: -2px;
   accent-color: var(--text-muted);
 }
@@ -3175,15 +3175,29 @@ blockquote {
 }
 table {
   border-collapse: collapse;
-  font-size: var(--text-sm);
+  /* Unlike "anywhere", a column is never narrower than its longest word. */
+  overflow-wrap: break-word;
 }
-/* Lines between the rows are enough. */
+/* On a phone, four columns or more in its width would be one word wide each. */
+table:has(th:nth-child(4)) {
+  width: max-content;
+  max-width: max(100%, 40rem);
+}
+/* Lines between the rows are enough. A long path breaks, else it would take the other columns' room. */
 th,
 td {
+  max-width: 14rem;
+  text-wrap: balance;
   border-bottom: 1px solid var(--border-subtle);
   padding: 6px var(--space-4) 6px 0;
   text-align: left;
   vertical-align: top;
+}
+@media (min-width: 900px) {
+  th,
+  td {
+    max-width: 24rem;
+  }
 }
 th {
   border-color: var(--border);
