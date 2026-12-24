@@ -176,7 +176,11 @@ func (f *players) heard(t *testing.T, who StartedAgent, want string) (text strin
 				Message struct{ Content []struct{ Text string } }
 			}
 			check(t, json.Unmarshal([]byte(line), &v))
-			if text = v.Message.Content[0].Text; strings.Contains(text, want) {
+			var blocks []string
+			for _, b := range v.Message.Content {
+				blocks = append(blocks, b.Text)
+			}
+			if text = strings.Join(blocks, "\n\n"); strings.Contains(text, want) {
 				return true
 			}
 		}

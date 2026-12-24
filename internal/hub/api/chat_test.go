@@ -746,3 +746,20 @@ func TestPeerChatThreadAnswerAndUnsweptExpiry(t *testing.T) {
 		t.Errorf("unswept delivery: %+v %+v", facts["stale-queue"], facts["stale-claim"])
 	}
 }
+
+// An open page asks what became of its files, and gets new addresses for them.
+func TestBlobQuery(t *testing.T) {
+	f := newAPI(t)
+	c, err := channel.New(t.Context(), f.s.Store, channel.DefaultLimits())
+	check(t, err)
+	f.s.Chat = channel.NewService(c, f.s.State.All, false)
+	ws, _ := connectWelcome(t, f)
+	send(t, ws, map[string]any{"t": "blob.query", "id": "q", "blobs": []string{"blb_aaaaaaaaaaaaaaaa"}})
+	if got := string(raw(read(t, ws))); !strings.Contains(got, `"t":"blob.states"`) || !strings.Contains(got, `"state":"gone"`) {
+		t.Fatal(got)
+	}
+	send(t, ws, map[string]any{"t": "blob.query", "id": "r", "blobs": make([]string, blobsAsked+1)})
+	if got := string(raw(read(t, ws))); !strings.Contains(got, `"code":"bad_request"`) {
+		t.Fatal(got)
+	}
+}
