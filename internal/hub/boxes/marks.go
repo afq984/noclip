@@ -33,6 +33,7 @@ type promptRecord struct {
 	source, kind, name string // name is the sending agent's, or of the one that a notice is about
 	event              string // a notice's
 	sum                []byte // of what was sent, without noclip's line and marks
+	files              []transcript.File
 }
 
 // markAgents splits joined messages, and sets From on those that aren't all the
@@ -68,6 +69,11 @@ func (m *Manager) markAgents(k viewKey, entries []conv.Entry, known map[string]p
 		// A row joined from several prompts names them all, and is filed under
 		// the last one's ID.
 		notTheUsers := false
+		if len(u.Sends) == 1 && known[u.Sends[0]].files != nil {
+			// The user sent this one with files: they stand where the note
+			// with their paths stood.
+			u.Text, u.Files = withoutNote(u.Text), slices.Clone(known[u.Sends[0]].files)
+		}
 		for _, id := range u.Sends {
 			r, ok := known[id]
 			notTheUsers = notTheUsers || err != nil && !ok ||
@@ -164,7 +170,10 @@ func (m *Manager) promptRecords(ctx context.Context, box string, ids []string) (
 		}
 		records[line] = r
 	}
-	return records, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return records, m.sentFiles(ctx, box, string(list), records)
 }
 
 // tagged says whether a line of the text begins as noclip's own do. The tag

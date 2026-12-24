@@ -230,6 +230,34 @@ func TestBoxConversation(t *testing.T) {
 	eventually(t, r.isClosed)
 }
 
+// A message's files have an address in every page that shows them.
+func TestBoxConversationFiles(t *testing.T) {
+	attached := func(id int64) conv.Entry {
+		return conv.Entry{ID: id, Events: []transcript.Event{{ID: transcript.EventID{Off: id}, Kind: "user",
+			User: &transcript.UserMsg{Clip: transcript.Clip{Text: "see"}, Source: "prompt",
+				Files: []transcript.File{{Blob: "blb_aaaaaaaaaaaaaaaa", Name: "a.png"}}}}}}
+	}
+	r := newReader(whole(attached(10)))
+	r.early = []conv.Entry{attached(5)}
+	f := boxAPI(t, 1, func(string) (Conversation, error) { return r, nil })
+	c, _ := connectWelcome(t, f)
+	linked := func(m map[string]json.RawMessage) {
+		t.Helper()
+		if !strings.Contains(string(raw(m)), `"url":"/v1/blob/blb_aaaaaaaaaaaaaaaa?t=`) {
+			t.Fatalf("%s", raw(m))
+		}
+	}
+	ask(t, c, "conv.open", "1", "a-0", nil)
+	first := read(t, c)
+	linked(first)
+	var page pageFrame
+	check(t, json.Unmarshal(raw(first), &page))
+	r.tell(conv.Update{Gen: testGen, Entries: []conv.Entry{attached(20)}})
+	linked(read(t, c))
+	ask(t, c, "conv.before", "2", "a-0", map[string]any{"before": page.Start})
+	linked(read(t, c))
+}
+
 func check(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {

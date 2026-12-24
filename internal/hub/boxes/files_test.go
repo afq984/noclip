@@ -12,6 +12,8 @@ import (
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/transcript"
+	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
 // upload is a finished upload of device's, as the hub's blob store keeps it.
@@ -35,6 +37,29 @@ func blocksOf(ids ...string) json.RawMessage {
 	}
 	b, _ := json.Marshal(list)
 	return b
+}
+
+// shown is the user's messages in what an agent's stand-in heard, as a
+// conversation reads them.
+func (f *players) shown(t *testing.T, who StartedAgent) (said []*transcript.UserMsg) {
+	t.Helper()
+	var session string
+	check(t, f.db.DB.QueryRow("SELECT session FROM box_drivers WHERE agent=?", who.Agent).Scan(&session))
+	heard, err := os.ReadFile(filepath.Join(f.said, "heard-"+session))
+	check(t, err)
+	view, end := claude.NewView(), int64(0)
+	for line := range strings.Lines(string(heard)) {
+		end += int64(len(line))
+		view.Live(nil, claude.Live{End: end, Type: "user", Frame: []byte(line)})
+	}
+	for _, row := range view.Items() {
+		for _, e := range row.Events {
+			if e.User != nil {
+				said = append(said, e.User)
+			}
+		}
+	}
+	return said
 }
 
 // A message with files reaches a host agent as one text: the user's words, and
@@ -88,22 +113,9 @@ func TestSendFiles(t *testing.T) {
 
 	// The same words without and with files are two messages, also as Claude
 	// Code's output is read.
-	var session string
-	check(t, f.db.DB.QueryRow("SELECT session FROM box_drivers WHERE agent=?", who.Agent).Scan(&session))
-	heard, err := os.ReadFile(filepath.Join(f.said, "heard-"+session))
-	check(t, err)
-	view, end := claude.NewView(), int64(0)
-	for line := range strings.Lines(string(heard)) {
-		end += int64(len(line))
-		view.Live(nil, claude.Live{End: end, Type: "user", Frame: []byte(line)})
-	}
 	var said []string
-	for _, row := range view.Items() {
-		for _, e := range row.Events {
-			if e.User != nil {
-				said = append(said, e.User.Text)
-			}
-		}
+	for _, u := range f.shown(t, who) {
+		said = append(said, u.Text)
 	}
 	if !slices.Equal(said, []string{plain, got}) {
 		t.Errorf("the conversation shows %q", said)
@@ -115,7 +127,7 @@ func TestSendFiles(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(f.db.BlobDir(), a)); err != nil || string(data) != "first" {
 		t.Error("the blob is the copy", string(data), err)
 	}
-	_, err = f.db.DB.Exec("DELETE FROM blobs WHERE id=?", a)
+	_, err := f.db.DB.Exec("DELETE FROM blobs WHERE id=?", a)
 	check(t, err)
 	if s := say(q); s.Reason != "" || count(t, f.db, "send_files") != 2 {
 		t.Error("a repeat", s)
@@ -125,6 +137,44 @@ func TestSendFiles(t *testing.T) {
 	say(send("", blocksOf(alone)))
 	if got := f.heard(t, who, "alone.png"); got != attachedNote+"\n> "+filepath.Join(copies, alone, "alone.png") {
 		t.Errorf("without words the agent got %q", got)
+	}
+
+	// The conversation shows the user's words, and the files in the note's
+	// place. The note's tag doesn't make the message an agent's.
+	quoted := f.upload(t, "dev_phone", "log.txt", "x")
+	say(send("what is\n[noclip] Not this?", blocksOf(quoted)))
+	f.heard(t, who, "log.txt")
+	shown := f.shown(t, who)
+	// One more, as Claude Code joins two that waited: each keeps its files.
+	joined := &transcript.UserMsg{Source: "prompt", Sends: []string{shown[1].Sends[0], shown[0].Sends[0]},
+		Parts: []transcript.Part{{Text: shown[1].Text}, {Text: shown[0].Text}}}
+	entries := []conv.Entry{}
+	for _, u := range append(shown, joined) {
+		entries = append(entries, conv.Entry{Events: []transcript.Event{{Kind: "user", User: u}}})
+	}
+	f.m.markAgents(viewKey{launch.HostID, who.Agent}, entries, map[string]promptRecord{})
+	var marked []string
+	for _, e := range entries {
+		for _, event := range e.Events {
+			u, names := event.User, []string{}
+			for _, file := range u.Files {
+				names = append(names, file.Name)
+			}
+			marked = append(marked, fmt.Sprintf("%q %v %v", u.Text, names, u.From != nil))
+		}
+	}
+	if want := []string{
+		`"look at this" [] false`,
+		`"look at this" [ab c.png notes.md] false`,
+		`"" [alone.png] false`,
+		`"what is\n[noclip] Not this?" [log.txt] false`,
+		`"look at this" [ab c.png notes.md] false`,
+		`"look at this" [] false`,
+	}; !slices.Equal(marked, want) {
+		t.Errorf("marked:\n%s", strings.Join(marked, "\n"))
+	}
+	if got := entries[1].Events[0].User.Files[0]; got != (transcript.File{Blob: a, Name: "ab c.png", Media: "image/png", Bytes: 5, Width: 3, Height: 4}) {
+		t.Errorf("%+v", got)
 	}
 
 	theirs := f.upload(t, "dev_other", "theirs.png", "x")

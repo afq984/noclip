@@ -171,7 +171,7 @@ func (a Attachments) note(words string, files []transcript.File) string {
 // withoutNote is the user's own words of a message that has noclip's note.
 func withoutNote(text string) string {
 	if i := strings.LastIndex(text, attachedNote); i == 0 || i > 0 && text[i-1] == '\n' {
-		return strings.TrimRight(text[:i], "\n")
+		return strings.TrimSuffix(text[:i], "\n\n")
 	}
 	return text
 }
@@ -185,4 +185,30 @@ func saveFiles(ctx context.Context, c *sql.Conn, box, device, key string, files 
 		}
 	}
 	return nil
+}
+
+// sentFiles adds to the records of these lines the files each was sent with.
+func (m *Manager) sentFiles(ctx context.Context, box, lines string, records map[string]promptRecord) error {
+	rows, err := m.store.DB.QueryContext(ctx, `SELECT r.line_id,f.ord,f.blob,f.name,f.media,f.bytes,f.width,f.height
+		FROM box_starts s CROSS JOIN box_requests r INDEXED BY box_request_line ON r.box=s.box AND r.job=s.job
+		JOIN send_files f ON f.box=r.box AND f.source=r.source AND f.request_key=r.request_key
+		WHERE s.box=?1 AND r.line_id IS NOT NULL AND r.line_id IN (SELECT value FROM json_each(?2))
+		ORDER BY r.line_id,f.ord`, box, lines)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var line string
+		var ord int
+		var f transcript.File
+		if err := rows.Scan(&line, &ord, &f.Blob, &f.Name, &f.Media, &f.Bytes, &f.Width, &f.Height); err != nil {
+			return err
+		}
+		if r := records[line]; ord == len(r.files) {
+			r.files = append(r.files, f)
+			records[line] = r
+		}
+	}
+	return rows.Err()
 }

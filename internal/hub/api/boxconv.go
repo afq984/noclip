@@ -239,6 +239,7 @@ func (v *boxView) update() (written chan error, ok bool) {
 		return nil, true
 	}
 	v.state = u.State
+	v.linkFiles(u.Entries)
 	reason := "replaced"
 	if !v.paged { // every conv.open replaces the app's page
 		u.Whole, reason = true, "opened"
@@ -293,6 +294,22 @@ func liveness(state conv.State) conv.Liveness {
 	return out
 }
 
+// linkFiles gives each attached file of the entries an address that this
+// connection's device can read it from. The entries are copies, and so are
+// their files.
+func (v *boxView) linkFiles(entries []conv.Entry) {
+	for _, e := range entries {
+		for _, event := range e.Events {
+			if event.User == nil {
+				continue
+			}
+			for i := range event.User.Files {
+				event.User.Files[i].URL = v.x.blobURL(event.User.Files[i].Blob)
+			}
+		}
+	}
+}
+
 func (v *boxView) envelope(t string) int { return convEnvelopeBytes(v.id, v.m, v.pages.Key, t) }
 
 // answer serves conv.before and conv.fetch, for the page the app has.
@@ -307,6 +324,7 @@ func (v *boxView) answer(a boxAsk) {
 		if !ok {
 			break
 		}
+		v.linkFiles(entries)
 		reply, err := v.pages.Earlier(get[string](a.req, "before"), entries, fromStart, liveness(v.state),
 			convEnvelopeBytes(a.id, v.m, v.pages.Key, "conv.page"))
 		if err != nil {
@@ -324,6 +342,7 @@ func (v *boxView) answer(a boxAsk) {
 		if !ok {
 			break
 		}
+		v.linkFiles([]conv.Entry{e})
 		limit := get[int](a.req, "limit")
 		if limit <= 0 || limit > 18<<10 {
 			limit = 18 << 10
