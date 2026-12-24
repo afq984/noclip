@@ -97,6 +97,8 @@ a mouse, their marks 16 px; the first mark and the last stand where the rows' co
 at every width, with a scroll bar or without. The margin is 12 px up to a room of 400 px, grows evenly
 to 48 px at 832, and from there the column keeps its 736 px and stands in the middle.
 
+Text fades out over 12 px under the header and above the field, clear of the scroll bar.
+
 **Transcript blocks.** Blocks sit 16 px apart, 12 with a mouse; paragraphs, lists, code and tables
 12; turns 24. Rows of the agent's work that follow each other touch, and their arrows stand where the
 text starts.
@@ -111,7 +113,7 @@ text starts.
   library); an unknown language stays plain.
 - **Tool steps:** T3 Code's quiet work-log rows: muted, no box or hairlines, an 8 px radius on hover.
   Each row: a 16 px outline picture of its kind (`stepIcon` in icons.ts, drawn for noclip, all with one
-  stroke and in the row's own colour), tool word, target (mono, ellipsis), a chip on the right ("✕ exit
+  stroke and in the row's own colour), tool word, target (mono 12 px on the word's baseline, ellipsis), a chip on the right ("✕ exit
   1" in danger, "+4 −1", "212 lines", "waiting for you"), and the arrow, always drawn at the end; 44 px
   on touch, 32 px under `pointer: fine`. Three or more fold to "3 steps 2 commands, 1 read" under a
   picture of layers, with "1 failed" as a grey chip. Expanded: a description, a 13/20 mono panel

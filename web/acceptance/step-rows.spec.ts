@@ -264,3 +264,97 @@ test("a step that went wrong says so in words", async ({ page }) => {
   await expect(chips).toHaveText(outcomes.map(([, , words]) => words));
   await expect(page.locator(".tool-toggle .chip--danger")).toHaveCount(3);
 });
+
+for (const size of sizes) {
+  test(`A step's words stand on one line, in the middle of its row, ${size.name}`, async ({
+    newPage,
+  }) => {
+    const page = await opened(newPage, size);
+    await page.route("**/fixtures/claude.json", (route) =>
+      route.fulfill({
+        json: {
+          ...claude,
+          events: [
+            { kind: "thinking", id: "0:0", text: "About it", ms: 2000 },
+            {
+              kind: "call",
+              id: "1:0",
+              callId: "a",
+              tool: "exec",
+              name: "Bash",
+              title: "go test ./...",
+            },
+          ],
+        },
+      }),
+    );
+    await page.goto("/a/local/claude?mock=1");
+    const rows = page.locator("hub-transcript .step");
+    await expect(rows).toHaveCount(2);
+    for (const row of await rows.all()) {
+      const { height, bases, middle } = await row.evaluate((el) => {
+        const base = (part: Element) => {
+          const mark = document.createElement("span");
+          mark.style.cssText = "display:inline-block;width:0;height:0";
+          part.append(mark);
+          const at = mark.getBoundingClientRect().bottom;
+          mark.remove();
+          return at;
+        };
+        const box = el.getBoundingClientRect();
+        const word = el.querySelector(".tool")!.getBoundingClientRect();
+        return {
+          height: box.height,
+          bases: [".tool", ".target"].map((part) =>
+            base(el.querySelector(part)!),
+          ),
+          middle: word.y + word.height / 2 - box.y - box.height / 2,
+        };
+      });
+      expect(height).toBe(size.touch ? 44 : 32);
+      expect(Math.abs(bases[0]! - bases[1]!)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(middle)).toBeLessThanOrEqual(1);
+    }
+  });
+
+  test(`What can't be opened is said where the conversation stands, ${size.name}`, async ({
+    newPage,
+  }) => {
+    const page = await opened(newPage, size);
+    await page.goto("/a/sandbox-2/unknown?mock=1");
+    const said = (await page
+      .locator("hub-transcript [role=status]")
+      .first()
+      .boundingBox())!;
+    const field = (await page.locator(".composer").boundingBox())!;
+    expect(said.x).toBeCloseTo(field.x, 0);
+  });
+
+  test(`Text fades at the edges, and what's there can still be pressed, ${size.name}`, async ({
+    newPage,
+  }) => {
+    const page = await opened(newPage, size);
+    await page.goto("/a/local/claude?mock=1&scenario=long");
+    await expect.poll(() => top(page)).toBeGreaterThan(3000);
+    const log = (await page.getByTestId("transcript").boundingBox())!;
+    const edges = await page.locator("hub-transcript").evaluate(
+      (el, log) =>
+        ["::before", "::after"].map((edge) => {
+          const drawn = getComputedStyle(el, edge);
+          const y = edge === "::before" ? log.y + 3 : log.y + log.height - 3;
+          return {
+            fades: drawn.backgroundImage.startsWith("linear-gradient"),
+            // Clear of the scroll bar.
+            clear: parseFloat(drawn.right) >= 4,
+            pressed: !!document
+              .elementFromPoint(log.x + log.width / 2, y)
+              ?.closest("[data-testid=transcript]"),
+          };
+        }),
+      log,
+    );
+    expect(edges).toEqual(
+      Array(2).fill({ fades: true, clear: true, pressed: true }),
+    );
+  });
+}
