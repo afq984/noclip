@@ -3110,6 +3110,26 @@ pre {
 .prose ol {
   padding-left: var(--space-5);
 }
+/* A point stands a little apart from the next, and its own blocks close to it. */
+.prose li + li,
+.prose li > :is(ul, ol) {
+  margin-top: var(--space-1);
+}
+.prose li > :is(p, div, blockquote) {
+  margin-block: var(--space-2);
+}
+/* A task's box stands where the others have their dot. It shows, it isn't pressed. */
+.prose li:has(> input) {
+  list-style: none;
+}
+.prose li > input {
+  width: 14px;
+  height: 14px;
+  min-height: 0;
+  margin: 0 var(--space-1) 0 calc(-14px - var(--space-1));
+  vertical-align: -2px;
+  accent-color: var(--text-muted);
+}
 .prose a {
   display: inline-block;
   min-height: var(--target);

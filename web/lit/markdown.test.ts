@@ -13,7 +13,7 @@ const orderedList = (start: number, ...items: MdSpan[][]): MdBlock => ({
   kind: "list",
   ordered: true,
   start,
-  items,
+  items: items.map((spans) => ({ spans })),
 });
 
 const message = `Intro line.
@@ -117,11 +117,13 @@ test("List items take lazy and indented continuations until the next block", () 
         kind: "list",
         ordered: false,
         items: [
-          [text("Bullet Lazy line Indented line")],
-          [text("Next bullet")],
+          { spans: [text("Bullet Lazy line Indented line")] },
+          {
+            spans: [text("Next bullet")],
+            blocks: [{ kind: "code", lang: "txt", text: "code" }],
+          },
         ],
       },
-      { kind: "code", lang: "txt", text: "code" },
       orderedList(5, [text("Item")]),
       { kind: "heading", level: 1, spans: [text("Heading")] },
     ],
@@ -175,4 +177,145 @@ test("file Markdown caps total table cells before padding rows", () => {
     ),
     20_000,
   );
+});
+
+/** The text of a list's items, with their own blocks behind them. */
+const outline = (blocks: MdBlock[]): unknown[] =>
+  blocks.map((block) =>
+    block.kind === "list"
+      ? block.items.map((item) => [
+          spansText(item.spans),
+          ...(item.blocks ? outline(item.blocks) : []),
+        ])
+      : block.kind === "code"
+        ? { code: block.text }
+        : block.kind === "paragraph"
+          ? { p: spansText(block.spans) }
+          : block.kind,
+  );
+
+test("Lists keep their levels", () => {
+  assert.deepEqual(
+    outline(
+      parseMarkdown(
+        "- a\n  - b\n    1. c\n    2. d\n  lazy\n  - e\n- f\n1. g\n  - two spaces\n\t- a tab\n2. h",
+      ),
+    ),
+    [
+      [["a", [["b", [["c"], ["d lazy"]]], ["e"]]], ["f"]],
+      [["g", [["two spaces", [["a tab"]]]]], ["h"]],
+    ],
+  );
+});
+
+test("What's indented under an item belongs to it, without that indentation", () => {
+  assert.deepEqual(
+    outline(
+      parseMarkdown(
+        "1. a\n\n   ```\n   x\n     y\n\n   ```\n   After the code.\n\n   More.\n2. b\n\n   | h | i |\n   |---|---|\n   | 1 | 2 |\n\nOutside.",
+      ),
+    ),
+    [
+      [
+        ["a", { code: "x\n  y\n" }, { p: "After the code." }, { p: "More." }],
+        ["b", "table"],
+      ],
+      { p: "Outside." },
+    ],
+  );
+});
+
+test("Code keeps its own indentation, however its fence stands", () => {
+  const flush = [
+    "def f():\n    return 1",
+    "a:\n  b:\n    c: 1",
+    "func f() {\n\treturn\n}",
+    "\tx\n\t\ty",
+    "",
+    "\n  \n",
+  ];
+  for (const chat of [false, true])
+    for (const code of flush) {
+      const fenced = `  \`\`\`\n${code}\n  \`\`\``;
+      assert.deepEqual(outline(parseMarkdown(fenced, { chat })), [{ code }]);
+      assert.deepEqual(outline(parseMarkdown(`1. a\n${fenced}`, { chat })), [
+        [["a", { code }]],
+      ]);
+      assert.deepEqual(
+        outline(
+          parseMarkdown(
+            `- a\n  - b\n${fenced.replaceAll("  ```", "    ```")}`,
+            { chat },
+          ),
+        ),
+        [[["a", [["b", { code }]]]]],
+      );
+    }
+  // Indented with its fence, it loses that much and no more.
+  assert.deepEqual(
+    outline(
+      parseMarkdown("- a\n\t```\n\tx\n\t\ty\n\t```\n\n  ```\n   z\n  ```"),
+    ),
+    [[["a", { code: "x\n\ty" }, { code: " z" }]]],
+  );
+});
+
+test("Code can start on an item's own line", () => {
+  for (const chat of [false, true])
+    assert.deepEqual(
+      outline(
+        parseMarkdown("- ```sh\n  ls\n    -l\n  ```\n- b\n\nAfter.", { chat }),
+      ),
+      [[["", { code: "ls\n  -l" }], ["b"]], { p: "After." }],
+    );
+});
+
+test("A definition under a point gives its link the address", () => {
+  for (const chat of [false, true])
+    for (const indent of ["  ", "    ", "\t\t"]) {
+      const [list, ...rest] = parseMarkdown(
+        `- a\n  - see [docs][d]\n\n${indent}[d]: http://x.test/\n`,
+        { chat },
+      );
+      assert.ok(list?.kind === "list" && !rest.length);
+      const inner = list.items[0]!.blocks![0]!;
+      assert.ok(inner.kind === "list");
+      assert.deepEqual(inner.items[0]!.spans, [
+        text("see "),
+        { kind: "link", href: "http://x.test/", spans: [text("docs")] },
+      ]);
+      assert.ok(!JSON.stringify(list).includes("[d]"));
+    }
+  // A path can't be opened from here, so it stays readable.
+  assert.deepEqual(
+    outline(parseMarkdown("- see [docs][d]\n\n    [d]: ./x.md")),
+    [[["see [docs][d]", { p: "[d]: ./x.md" }]]],
+  );
+});
+
+test("Tasks say whether they're done", () => {
+  const [list] = parseMarkdown("- [x] a\n- [ ] b\n- [y] c\n- [ ]");
+  assert.ok(list?.kind === "list");
+  assert.deepEqual(
+    list.items.map((item) => [spansText(item.spans), item.done]),
+    [
+      ["a", true],
+      ["b", false],
+      ["[y] c", undefined],
+      ["[ ]", undefined],
+    ],
+  );
+});
+
+test("Hostile nesting ends in time", () => {
+  const start = performance.now();
+  parseMarkdown(
+    Array.from({ length: 5000 }, (_, i) => " ".repeat(i) + "- x").join("\n"),
+  );
+  parseMarkdown("- ```\n".repeat(20_000));
+  parseMarkdown("- a\n\n".repeat(20_000));
+  parseMarkdown("- ```\n  ```\n".repeat(20_000));
+  parseMarkdown("```\n" + " ".repeat(200_000) + "x\n```");
+  parseMarkdown(`- a\n  \`\`\`\n${" ".repeat(1000)}x\n`.repeat(500));
+  assert.ok(performance.now() - start < 2000);
 });

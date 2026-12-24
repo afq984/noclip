@@ -11,10 +11,8 @@
 // loaded here: it reads as its alt text (a badge is a link whose label is the alt text), unless the
 // caller asks for image spans. The renderer then decides how to display them.
 //
-// FLAT BY DESIGN. Blocks don't nest: a table or a list inside a blockquote or a list item is read as
-// the outer block's text, so a quoted table still collapses into a run-on line. Closing that means a
-// recursive block parser, which is a different program from this one — and agents put tables at the
-// top level, where preserving their layout matters most.
+// NESTING. A list item holds the blocks indented under it: lists, code, paragraphs, tables. Quotes stay
+// flat: a table or a list inside one is read as its text.
 //
 // TWO DELIBERATE OMISSIONS, both because this content is code-heavy:
 //  - `_underscore_` emphasis is NOT supported. It would mangle `snake_case_identifiers`, which
@@ -63,13 +61,16 @@ export type MdSpan =
    */
   | { kind: "tint"; hue: number; faded: boolean; spans: MdSpan[] };
 
+/** `spans` is the item's first paragraph, `blocks` what's indented under it, `done` a task's box. */
+export type MdItem = { spans: MdSpan[]; blocks?: MdBlock[]; done?: boolean };
+
 export type MdBlock =
   | { kind: "heading"; level: number; spans: MdSpan[] }
   | { kind: "paragraph"; spans: MdSpan[] }
   /** Fenced code. `text` is verbatim — never inline-parsed. */
   | { kind: "code"; lang: string; text: string }
-  | { kind: "list"; ordered: true; start: number; items: MdSpan[][] }
-  | { kind: "list"; ordered: false; items: MdSpan[][] }
+  | { kind: "list"; ordered: true; start: number; items: MdItem[] }
+  | { kind: "list"; ordered: false; items: MdItem[] }
   | { kind: "quote"; spans: MdSpan[] }
   /**
    * GFM table. `align` is one entry per column (null = unaligned), and every row is padded or
@@ -388,11 +389,12 @@ function parseBounded(
   return parseInline(text, 0, false, doc.defs, doc.images, doc.chat);
 }
 
-// A LINK REFERENCE DEFINITION: `[ref]: https://x "Title"` on a line of its own, up to three spaces in.
+// A LINK REFERENCE DEFINITION: `[ref]: https://x "Title"` on a line of its own. More than three
+// spaces in, as under a list's point, only a web address counts: a path would be lost from sight.
 // It names an address for `[text][ref]` and `[ref]`, and is not itself drawn. `[^1]:` is a footnote,
 // not a definition, and stays a paragraph. Every part is bounded.
 const REF_DEF =
-  /^ {0,3}\[([^[\]\n^][^[\]\n]{0,199})\]:[ \t]{1,20}(<[^<>\s]{1,500}>|\S{1,500})(?:[ \t]{1,20}(?:"[^"\n]{0,300}"|'[^'\n]{0,300}'|\([^()\n]{0,300}\)))?[ \t]{0,20}$/;
+  /^[ \t]{0,40}\[([^[\]\n^][^[\]\n]{0,199})\]:[ \t]{1,20}(<[^<>\s]{1,500}>|\S{1,500})(?:[ \t]{1,20}(?:"[^"\n]{0,300}"|'[^'\n]{0,300}'|\([^()\n]{0,300}\)))?[ \t]{0,20}$/;
 // More definitions than any README holds is a hostile file; the rest are left as paragraphs.
 const MAX_REF_DEFS = 1000;
 
@@ -401,8 +403,9 @@ function readRefDef(line: string): [string, string] | null {
   if (line.length > MAX_LINE_CHARS) return null;
   const m = REF_DEF.exec(line);
   if (!m) return null;
-  const target = m[2]!;
-  return [refKey(m[1]!), target.startsWith("<") ? target.slice(1, -1) : target];
+  const target = m[2]!.startsWith("<") ? m[2]!.slice(1, -1) : m[2]!;
+  if (indentOf(line) > 3 && externalHref(target) === null) return null;
+  return [refKey(m[1]!), target];
 }
 
 /** First pass: every definition outside a fenced block. The first definition of a label wins. */
@@ -417,7 +420,7 @@ export function collectRefDefs(
       if (closesFence(line, fence, chat)) fence = undefined;
       continue;
     }
-    const next = readFence(line, chat);
+    const next = readFence(line.replace(MARKER, ""), chat);
     if (next) {
       fence = next.mark;
       continue;
@@ -431,6 +434,9 @@ export function collectRefDefs(
 
 const HEADING = /^(#{1,6})\s+(.*)$/;
 const FENCE = /^\s*(?:```|~~~)\s*(\S*)/;
+const MARKER = /^\s*(?:\d{1,9}[.)]|[-*+])\s+/;
+/** Whether a fence opens here, also on a list item's own line. */
+const opensFence = (line: string) => FENCE.test(line.replace(MARKER, ""));
 function readFence(line: string, chat: boolean) {
   if (chat) return readFileFence(line);
   const fence = FENCE.exec(line);
@@ -443,6 +449,12 @@ function closesFence(line: string, fence: string, chat: boolean) {
 
 const RULE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
 const LIST_ITEM = /^\s*(?:(\d{1,9})[.)]|[-*+])\s+(.*)$/;
+const TASK = /^\[([ xX])\]\s+(?=\S)/;
+// An item's own blocks are indented by at least this much more than its marker. Agents write two
+// spaces under "1." too, where the specification wants three.
+const ITEM_INDENT = 2;
+// Lists nested deeper than this read as one level.
+const MAX_LIST_DEPTH = 8;
 const QUOTE = /^\s*>\s?(.*)$/;
 
 // A table is recognised by its DELIMITER row, never by the header alone: a line of prose containing
@@ -450,6 +462,70 @@ const QUOTE = /^\s*>\s?(.*)$/;
 // with outer pipes and without — but the row must carry at least one pipe, so a bare `---` stays a
 // horizontal rule, and every cell must be dashes (optionally colon-flanked), so `|---|:` is not one.
 const TABLE_DELIM = /^\s*\|?(?:\s*:?-+:?\s*\|)+(?:\s*:?-+:?)?\s*\|?\s*$/;
+
+/** The columns of white space before a line's text, a tab counting up to the next multiple of 4. */
+function indentOf(line: string): number {
+  let width = 0;
+  for (const ch of line) {
+    if (ch === " ") width++;
+    else if (ch === "\t") width += 4 - (width % 4);
+    else break;
+  }
+  return width;
+}
+
+/** `line` without up to `width` columns of leading white space. */
+function dedent(line: string, width: number): string {
+  let at = 0;
+  let column = 0;
+  while (column < width && (line[at] === " " || line[at] === "\t"))
+    column += line[at++] === " " ? 1 : 4 - (column % 4);
+  // A tab that reaches past the edge leaves the rest of its columns.
+  return " ".repeat(Math.max(0, column - width)) + line.slice(at);
+}
+
+/** Code without the indentation of its fence, up to `width` columns, and only what every line has:
+ * agents also write code flush left under an indented fence, and its own levels must stay. */
+function dedentCode(body: readonly string[], width: number): string[] {
+  let common: string | undefined;
+  for (const line of body) {
+    if (line.trim() === "") continue;
+    const space = /^[ \t]*/.exec(line)![0];
+    if (common === undefined) common = space;
+    else {
+      let same = 0;
+      while (same < common.length && common[same] === space[same]) same++;
+      common = common.slice(0, same);
+    }
+  }
+  let cut = 0;
+  let column = 0;
+  for (const ch of common ?? "") {
+    column += ch === "\t" ? 4 - (column % 4) : 1;
+    if (column > width) break;
+    cut++;
+  }
+  return body.map((line) => line.slice(cut));
+}
+
+/** The lines under an item without its indentation. */
+function dedentItem(lines: readonly string[], chat: boolean): string[] {
+  const edge = indentOf(lines.find((l) => l.trim() !== "")!);
+  const out: string[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i++]!;
+    out.push(dedent(line, edge));
+    const fence = readFence(line, chat);
+    if (!fence) continue;
+    const start = i;
+    while (i < lines.length && !closesFence(lines[i]!, fence.mark, chat)) i++;
+    const own = Math.min(edge, indentOf(line));
+    for (const code of dedentCode(lines.slice(start, i), own)) out.push(code);
+    if (i < lines.length) out.push(dedent(lines[i++]!, edge));
+  }
+  return out;
+}
 
 /** Split one table row into raw cell strings. `\|` is an escaped pipe, not a column break. */
 function splitRow(line: string): string[] {
@@ -525,6 +601,40 @@ const endsParagraph = (line: string, next: string | undefined, chat: boolean) =>
   readRefDef(line) !== null ||
   startsTable(line, next);
 
+/** Where the blocks indented by `indent` from line `from` on end: they belong to the item before.
+ * `first` stands in for that line, where the item starts with a block. */
+function itemEnd(
+  lines: readonly string[],
+  from: number,
+  indent: number,
+  chat: boolean,
+  first?: string,
+): number {
+  let end = from;
+  let i = from;
+  // An unindented line may go on with the paragraph before it, but with nothing else.
+  let text = false;
+  while (i < lines.length) {
+    const line = i === from && first !== undefined ? first : lines[i]!;
+    if (line.trim() === "") {
+      text = false;
+      i++;
+      continue;
+    }
+    const inside = indentOf(line) >= indent;
+    if (!inside && !(text && !endsParagraph(line, lines[i + 1], chat))) break;
+    const fence = inside ? readFence(line, chat) : undefined;
+    i++;
+    if (fence) {
+      while (i < lines.length && !closesFence(lines[i]!, fence.mark, chat)) i++;
+      i = Math.min(i + 1, lines.length);
+    }
+    text = !fence && !line.includes("|");
+    end = i;
+  }
+  return end;
+}
+
 /** Locate a heading without constructing the blocks for an entire file. */
 export function locateHeading(
   lines: readonly string[],
@@ -537,7 +647,7 @@ export function locateHeading(
   let fallback: number | undefined;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
-    if (FENCE.test(line)) {
+    if (fenced ? FENCE.test(line) : opensFence(line)) {
       fenced = !fenced;
       continue;
     }
@@ -563,7 +673,8 @@ export function locateHeading(
 export function markdownWindowStart(lines: readonly string[], start: number) {
   let fenced = false;
   for (let i = 0; i < start; i++) {
-    if (FENCE.test(lines[i]!)) fenced = !fenced;
+    if (fenced ? FENCE.test(lines[i]!) : opensFence(lines[i]!))
+      fenced = !fenced;
   }
   if (!fenced) return start;
   while (start < lines.length && !FENCE.test(lines[start]!)) start++;
@@ -590,7 +701,6 @@ export function parseMarkdown(
   } = {},
 ): MdBlock[] {
   const lines = source.split("\n");
-  const separator = opts.breaks ? "\n" : " ";
   const chat = opts.chat === true;
   const defs = opts.refs ?? collectRefDefs(lines, chat);
   const doc: DocContext = {
@@ -601,6 +711,17 @@ export function parseMarkdown(
       ? { remainingTableCells: opts.maxTableCells }
       : {}),
   };
+  return parseBlocks(lines, doc, opts.breaks ? "\n" : " ", 0, opts.onHeading);
+}
+
+function parseBlocks(
+  lines: readonly string[],
+  doc: DocContext,
+  separator: string,
+  depth: number,
+  onHeading?: (line: number, block: number) => void,
+): MdBlock[] {
+  const { chat } = doc;
   const blocks: MdBlock[] = [];
   let i = 0;
 
@@ -616,17 +737,24 @@ export function parseMarkdown(
     const fence = readFence(line, chat);
     if (fence) {
       const { lang } = fence;
+      const indent = indentOf(line);
       const body: string[] = [];
       i++;
       while (i < lines.length && !closesFence(lines[i]!, fence.mark, chat))
         body.push(lines[i++]!);
       i++; // consume the closing fence (or run off the end on an unterminated block)
-      blocks.push({ kind: "code", lang, text: body.join("\n") });
+      blocks.push({
+        kind: "code",
+        lang,
+        text: dedentCode(body, indent).join("\n"),
+      });
       continue;
     }
 
-    // A definition names an address for the links that use it and draws nothing itself.
-    if (readRefDef(line) !== null) {
+    // A definition names an address for the links that use it and draws nothing itself. One that no
+    // link can use reads as text.
+    const def = readRefDef(line);
+    if (def !== null && doc.defs.has(def[0])) {
       i++;
       continue;
     }
@@ -640,7 +768,7 @@ export function parseMarkdown(
 
     const heading = HEADING.exec(line);
     if (heading) {
-      opts.onHeading?.(i, blocks.length);
+      onHeading?.(i, blocks.length);
       blocks.push({
         kind: "heading",
         level: heading[1]!.length,
@@ -669,20 +797,47 @@ export function parseMarkdown(
     if (item) {
       const firstNumber = item[1];
       const ordered = firstNumber !== undefined;
-      const items: MdSpan[][] = [];
+      const items: MdItem[] = [];
       // A switch between bullets and numbers starts a new list.
       while (item && (item[1] !== undefined) === ordered) {
         const start = i++;
-        const body = [item[2]!];
-        while (
-          i < lines.length &&
-          !endsParagraph(lines[i]!, lines[i + 1], chat)
-        ) {
-          body.push(lines[i++]!.trim());
+        const indent = indentOf(lines[start]!) + ITEM_INDENT;
+        const words = item[2]!;
+        const nests = depth < MAX_LIST_DEPTH;
+        const md: MdItem = { spans: [] };
+        // Code can start on the marker's own line.
+        let first: string | undefined;
+        if (nests && readFence(words, chat)) {
+          first = " ".repeat(indent) + words;
+          i = start;
+        } else {
+          const task = TASK.exec(words);
+          if (task) md.done = task[1] !== " ";
+          const body = [task ? words.slice(task[0].length) : words];
+          while (
+            i < lines.length &&
+            !endsParagraph(lines[i]!, lines[i + 1], chat)
+          )
+            body.push(lines[i++]!.trim());
+          md.spans = parseBounded(
+            body.join(separator),
+            lines.slice(start, i),
+            doc,
+          );
         }
-        items.push(
-          parseBounded(body.join(separator), lines.slice(start, i), doc),
-        );
+        const end = nests ? itemEnd(lines, i, indent, chat, first) : i;
+        if (end > i) {
+          const inner = lines.slice(i, end);
+          if (first !== undefined) inner[0] = first;
+          md.blocks = parseBlocks(
+            dedentItem(inner, chat),
+            doc,
+            separator,
+            depth + 1,
+          );
+          i = end;
+        }
+        items.push(md);
         item = i < lines.length ? LIST_ITEM.exec(lines[i]!) : null;
       }
       blocks.push(
@@ -740,7 +895,7 @@ export function parseMarkdown(
     }
 
     // Paragraph: consecutive lines until a blank or the start of another block.
-    const para: string[] = [];
+    const para = [lines[i++]!.trim()];
     while (i < lines.length && !endsParagraph(lines[i]!, lines[i + 1], chat)) {
       para.push(lines[i]!.trim());
       i++;

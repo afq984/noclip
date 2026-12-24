@@ -1,7 +1,7 @@
 import { html, nothing } from "lit";
 import { ifDefined } from "lit/directives/if-defined.js";
-import type { MdBlock, MdSpan } from "./markdown.ts";
-import { parseMarkdown } from "./markdown.ts";
+import type { MdBlock, MdItem, MdSpan } from "./markdown.ts";
+import { parseMarkdown, spansText } from "./markdown.ts";
 
 // Parser adapted from Collie (MIT), Copyright (c) 2026 Altan Sarisin.
 // The parser is markdown.ts; its license ships in public/COLLIE-LICENSE.
@@ -50,6 +50,20 @@ export function spans(
     }
   });
 }
+const item = (it: MdItem, opts: RenderOptions) =>
+  html`<li>
+    ${
+      it.done === undefined
+        ? nothing
+        : html`<input
+            type="checkbox"
+            disabled
+            .checked=${it.done}
+            aria-label=${spansText(it.spans)}
+          />`
+    }${spans(it.spans, opts)}${it.blocks ? markdownBlocks(it.blocks, opts) : nothing}
+  </li>`;
+
 export function markdown(text: string, opts?: { breaks?: boolean }) {
   return markdownBlocks(parseMarkdown(text, opts));
 }
@@ -57,14 +71,16 @@ export function markdown(text: string, opts?: { breaks?: boolean }) {
 export function markdownBlocks(
   blocks: readonly MdBlock[],
   opts: RenderOptions & { anchors?: (string | null)[] } = {},
-) {
+): unknown[] {
+  // Anchors go by a block's place in the document, which an item's own blocks have none of.
+  const { anchors, ...inner } = opts;
   return blocks.map((b, i) => {
     switch (b.kind) {
       case "paragraph":
         return html`<p>${spans(b.spans, opts)}</p>`;
       case "heading":
         return html`<div
-          id=${ifDefined(opts.anchors?.[i] ?? undefined)}
+          id=${ifDefined(anchors?.[i] ?? undefined)}
           role="heading"
           aria-level=${b.level}
           class="md-heading"
@@ -99,10 +115,10 @@ export function markdownBlocks(
               class=${`digits-${String(b.start + b.items.length - 1).length}`}
               start=${b.start === 1 ? nothing : b.start}
             >
-              ${b.items.map((s) => html`<li>${spans(s, opts)}</li>`)}
+              ${b.items.map((s) => item(s, inner))}
             </ol>`
           : html`<ul>
-              ${b.items.map((s) => html`<li>${spans(s, opts)}</li>`)}
+              ${b.items.map((s) => item(s, inner))}
             </ul>`;
       case "table":
         return html`<div class="table-wrap">
