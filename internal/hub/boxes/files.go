@@ -33,7 +33,7 @@ type Attachments struct {
 func (m *Manager) TakeFiles(a Attachments) { m.files = &a }
 
 // attachedNote begins noclip's note under the words of a message with files.
-const attachedNote = noclipTag + "Files the user attached, saved on this computer. Read them first:"
+const attachedNote = transcript.AttachedNote + ", saved on this computer. Read them first:"
 
 var blobName = regexp.MustCompile(`^blb_[a-z2-7]{16}$`)
 
@@ -115,7 +115,7 @@ func copyFile(from, to string) (err error) {
 	}
 	defer os.Remove(out.Name())
 	_, err = io.Copy(out, in)
-	if err = errors.Join(err, out.Close()); err != nil {
+	if err = errors.Join(err, out.Sync(), out.Close()); err != nil {
 		return err
 	}
 	return os.Rename(out.Name(), to)
@@ -170,7 +170,8 @@ func (a Attachments) note(words string, files []transcript.File) string {
 
 // withoutNote is the user's own words of a message that has noclip's note.
 func withoutNote(text string) string {
-	if i := strings.LastIndex(text, attachedNote); i == 0 || i > 0 && text[i-1] == '\n' {
+	// Where a line begins with it: a file's name, further into one, can say it too.
+	if i := strings.LastIndex("\n"+text, "\n"+attachedNote); i >= 0 {
 		return strings.TrimSuffix(text[:i], "\n\n")
 	}
 	return text

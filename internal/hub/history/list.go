@@ -58,22 +58,26 @@ var notTheUsers = regexp.MustCompile(`^(<(command-name|command-message|command-a
 	`ide_opened_file|ide_selection|hook_prompt|turn_aborted|subagent_notification|user_shell_command)[ >/]` +
 	`|\[Request interrupted by user|\[noclip\] Not from the user|# AGENTS\.md instructions)`)
 
-// filesNote begins what noclip puts under the words of a message with files
-// (boxes.attachedNote), which is all of one that has no words.
-const filesNote = "[noclip] Files the user attached"
-
-// titleOf is what a title takes from a message: its text, the files' names for
-// one of files alone, or nothing for what a program wrote.
+// titleOf is what a title takes from a message: its words, the files' names for
+// one of files alone, or nothing for what a program wrote. Claude Code's
+// last-prompt has a message on one line, so noclip's note starts after two
+// spaces there, not on a line of its own.
 func titleOf(text string) string {
 	if notTheUsers.MatchString(text) {
 		return ""
 	}
-	if !strings.HasPrefix(text, filesNote) {
+	i := strings.LastIndex(text, transcript.AttachedNote)
+	if i < 0 || i > 0 && !strings.HasSuffix(text[:i], "\n\n") && !strings.HasSuffix(text[:i], "  ") {
 		return text
 	}
+	if words := strings.TrimSpace(text[:i]); words != "" {
+		return words
+	}
+	// Each path follows "> ". A long message can be cut in one.
 	var names []string
-	for _, line := range strings.Split(text, "\n")[1:] {
-		if path, ok := strings.CutPrefix(line, "> "); ok {
+	for _, path := range strings.Split(text[i:], "> /")[1:] {
+		path = strings.TrimSpace(path)
+		if strings.HasPrefix(filepath.Base(filepath.Dir(path)), "blb_") {
 			names = append(names, filepath.Base(path))
 		}
 	}

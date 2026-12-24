@@ -71,8 +71,8 @@ func (c *Channel) Sweep(ctx context.Context) error {
 	})
 	if err == nil {
 		c.removeBlobs(ids)
-		if c.Swept != nil && len(ids) > 0 {
-			c.Swept(ids)
+		if c.swept != nil && len(ids) > 0 {
+			c.swept(ids)
 		}
 	}
 	return err

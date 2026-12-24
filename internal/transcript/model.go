@@ -50,6 +50,10 @@ type Image struct {
 	Bytes int    `json:"bytes"`
 }
 
+// AttachedNote begins the note that noclip puts under the words of a message
+// with files, which is all of a message without words.
+const AttachedNote = "[noclip] Files the user attached"
+
 // File is one attached file of a user's message.
 type File struct {
 	Blob   string `json:"blob"`

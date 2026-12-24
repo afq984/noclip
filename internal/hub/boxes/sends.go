@@ -103,7 +103,9 @@ type sendRecord struct {
 
 // savedSend finds what this device already saved under the rid. Another message
 // under it is a conflict, and changes nothing.
-func savedSend(ctx context.Context, c *sql.Conn, s boxSend) (out sendRecord, found bool, err error) {
+func savedSend(ctx context.Context, c interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, s boxSend) (out sendRecord, found bool, err error) {
 	var digest []byte
 	err = c.QueryRowContext(ctx, `SELECT req_sha,version,at,coalesce(hub_id,0),coalesce(reason,'') FROM box_sends
 		WHERE device_id=? AND rid=?`, s.Device, s.RID).Scan(&digest, &out.Version, &out.At, &out.HubID, &out.Reason)
@@ -387,7 +389,8 @@ func (r records) admit(ctx context.Context, s boxSend, open bool, limits sendLim
 		}
 	}
 	// Only the host takes files. Their copies are made first, as the
-	// transaction holds the store's only connection.
+	// transaction holds the store's only connection, but not for a repeat: the
+	// agent may have changed its copy since.
 	var ids []string
 	takes := limits.Files != nil && s.Box == launch.HostID
 	if len(s.Blocks) > 0 && takes {
@@ -395,8 +398,16 @@ func (r records) admit(ctx context.Context, s boxSend, open bool, limits sendLim
 		if ids, ok = attached(s.Blocks); !ok {
 			return out, sendError("bad_request")
 		}
-		if err := limits.Files.copy(ctx, r.db.DB, s.Device, ids); err != nil {
+		// The transaction answers for a saved rid, a conflicting one included.
+		_, found, err := savedSend(ctx, r.db.DB, s)
+		var conflict sendError
+		if err != nil && !errors.As(err, &conflict) {
 			return out, err
+		}
+		if !found && err == nil {
+			if err := limits.Files.copy(ctx, r.db.DB, s.Device, ids); err != nil {
+				return out, err
+			}
 		}
 	}
 	err = r.db.Tx(ctx, func(c *sql.Conn) error {

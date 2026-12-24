@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/agentwire"
+	"github.com/afq984/noclip/internal/hub/hubtest"
 )
 
 // A finished upload waits a week for its message, an unfinished one an hour. A
@@ -44,7 +45,7 @@ func TestUploadsKept(t *testing.T) {
 	has("owner_b", sent, "ready")
 	has("owner_a", "blb_nothing", "")
 	var swept []string
-	c.Swept = func(ids []string) { swept = append(swept, ids...) }
+	c.swept = func(ids []string) { swept = append(swept, ids...) }
 	sweep := func(after time.Duration) {
 		t.Helper()
 		*now = now.Add(after)
@@ -66,5 +67,23 @@ func TestUploadsKept(t *testing.T) {
 	if f, err := c.OpenBlob(waiting); err == nil {
 		f.Close()
 		t.Error("the swept upload's file is left")
+	}
+}
+
+// What the hub swept while it was down is told of too.
+func TestSweptAtStart(t *testing.T) {
+	ctx := t.Context()
+	db := hubtest.Store(t)
+	_, err := db.DB.ExecContext(ctx, `INSERT INTO blobs(id,state,uploader,name,media,kind,bytes,sha256,created_at)
+		VALUES('blb_aaaaaaaaaaaaaaaa','ready','owner_a','a','text/plain','text',1,x'',0)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var swept []string
+	if _, err := New(ctx, db, DefaultLimits(), func(ids []string) { swept = ids }); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(swept, []string{"blb_aaaaaaaaaaaaaaaa"}) {
+		t.Error("told of", swept)
 	}
 }

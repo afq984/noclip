@@ -173,7 +173,11 @@ func (m *Manager) promptRecords(ctx context.Context, box string, ids []string) (
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return records, m.sentFiles(ctx, box, string(list), records)
+	// A record without its files would replace a good one.
+	if err := m.sentFiles(ctx, box, string(list), records); err != nil {
+		return nil, err
+	}
+	return records, nil
 }
 
 // tagged says whether a line of the text begins as noclip's own do. The tag

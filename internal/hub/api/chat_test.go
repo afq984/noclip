@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -308,7 +309,12 @@ func TestBlobCapabilityOriginReplayAndRevocation(t *testing.T) {
 		})
 	}
 	url := x.attachments([]agentwire.File{{Blob: u.File.Blob, Media: "text/plain"}})[0].URL
-	// The same device is told the same URL again, so that its browser's copy serves.
+	// The same device is told the same URL again, so that its browser's copy serves:
+	// it runs out at a whole 12 hours, not a day after it was made.
+	exp, err := strconv.ParseInt(strings.Split(url, ".")[1], 10, 64)
+	if err != nil || exp%(12*60*60) != 0 {
+		t.Fatal("the URL's expiry moves with the clock", url, err)
+	}
 	states, err := x.blobStates(ctx, c, []string{u.File.Blob, "blb_aaaaaaaaaaaaaaaa"})
 	if err != nil || states[0].State != "ready" || states[0].URL != url || states[0].Bytes != int64(len(contents)) ||
 		states[1] != (blobState{Blob: "blb_aaaaaaaaaaaaaaaa", State: "gone"}) {

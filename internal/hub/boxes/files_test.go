@@ -121,11 +121,28 @@ func TestSendFiles(t *testing.T) {
 		t.Errorf("the conversation shows %q", said)
 	}
 
-	// The agent may change its copy, and a repeat is answered as before, also
-	// once the upload is gone.
+	var sentFiles int
+	check(t, f.db.DB.QueryRow("SELECT count(*) FROM blobs WHERE id IN (?,?) AND attached=1", a, b).Scan(&sentFiles))
+	if sentFiles != 2 {
+		t.Error("sent files aren't kept", sentFiles)
+	}
+
+	// The agent may change its copy. A repeat leaves it, is answered as before
+	// also where no copy can be written, and also once the upload is gone.
 	check(t, os.WriteFile(one, []byte("changed"), 0600))
 	if data, err := os.ReadFile(filepath.Join(f.db.BlobDir(), a)); err != nil || string(data) != "first" {
 		t.Error("the blob is the copy", string(data), err)
+	}
+	if s := say(q); s.Reason != "" {
+		t.Error("a repeat", s)
+	}
+	if data, err := os.ReadFile(one); err != nil || string(data) != "changed" {
+		t.Error("a repeat wrote over the agent's copy", string(data), err)
+	}
+	check(t, os.Remove(one))
+	check(t, os.Mkdir(one, 0700))
+	if s := say(q); s.Reason != "" {
+		t.Error("a repeat", s)
 	}
 	_, err := f.db.DB.Exec("DELETE FROM blobs WHERE id=?", a)
 	check(t, err)
@@ -152,7 +169,8 @@ func TestSendFiles(t *testing.T) {
 	for _, u := range append(shown, joined) {
 		entries = append(entries, conv.Entry{Events: []transcript.Event{{Kind: "user", User: u}}})
 	}
-	f.m.markAgents(viewKey{launch.HostID, who.Agent}, entries, map[string]promptRecord{})
+	known := map[string]promptRecord{}
+	f.m.markAgents(viewKey{launch.HostID, who.Agent}, entries, known)
 	var marked []string
 	for _, e := range entries {
 		for _, event := range e.Events {
@@ -203,6 +221,23 @@ func TestSendFiles(t *testing.T) {
 			t.Error(bad, err)
 		}
 	}
+	// The files can't be read for a while: what was known of them stays.
+	_, err = f.db.DB.Exec("ALTER TABLE send_files RENAME TO send_files_away")
+	check(t, err)
+	again := f.shown(t, who)
+	f.m.markAgents(viewKey{launch.HostID, who.Agent}, []conv.Entry{{Events: []transcript.Event{{Kind: "user", User: again[1]}}}}, known)
+	if again[1].Text != "look at this" || len(again[1].Files) != 2 || again[1].From != nil {
+		t.Errorf("with the records unread: %q %v %v", again[1].Text, again[1].Files, again[1].From)
+	}
+	_, err = f.db.DB.Exec("ALTER TABLE send_files_away RENAME TO send_files")
+	check(t, err)
+
+	// A file's name can be the note's first line.
+	named := "see\n\n" + attachedNote + "\n> /c/blb_a/" + attachedNote
+	if got := withoutNote(named); got != "see" {
+		t.Errorf("cut at a file's name: %q", got)
+	}
+
 	RemoveAttached(copies, []string{big, "..", ""})
 	if _, err := os.Stat(filepath.Join(copies, big)); err == nil {
 		t.Error("the copy of a swept upload is left")
@@ -216,12 +251,18 @@ func TestSendFiles(t *testing.T) {
 func TestSendFilesNotTaken(t *testing.T) {
 	f := newPlayers(t)
 	id := f.upload(t, "dev_phone", "a.png", "x")
-	q := Send{Device: "dev_phone", RID: randomRID(), Box: launch.HostID, Agent: f.boss.Agent, Kind: "text", Run: f.boss.Run, Text: "see", Blocks: blocksOf(id)}
-	until(t, "a refusal", func() bool {
-		s, err := f.m.Send(t.Context(), q, 1<<10, 8)
-		if err == nil && s.Reason != "not_supported" {
-			t.Fatal(s)
-		}
-		return err == nil
-	})
+	refused := func(box string, who StartedAgent) {
+		t.Helper()
+		q := Send{Device: "dev_phone", RID: randomRID(), Box: box, Agent: who.Agent, Kind: "text", Run: who.Run, Text: "see", Blocks: blocksOf(id)}
+		until(t, "a refusal", func() bool {
+			s, err := f.m.Send(t.Context(), q, 1<<10, 8)
+			if err == nil && s.Reason != "not_supported" {
+				t.Fatal(box, s)
+			}
+			return err == nil
+		})
+	}
+	refused(launch.HostID, f.boss)
+	f.m.TakeFiles(Attachments{f.db.BlobDir(), t.TempDir(), blob.DefaultLimits()})
+	refused(f.made, f.owner(t, f.made, "boxed"))
 }

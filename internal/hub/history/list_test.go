@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -147,15 +148,23 @@ func TestTitleIsWhatTheUserWrote(t *testing.T) {
 	}
 }
 
-// A message of files alone is named by them, and one with words by its words.
+// A message of files alone is named by them, and one with words by its words,
+// also as last-prompt has it, on one line, at the end of a long file.
 func TestTitleWithFiles(t *testing.T) {
 	note := `[noclip] Files the user attached, saved on this computer. Read them first:\n> /d/blb_a/shot one.png\n> /d/blb_b/notes.md`
+	filler := `{"type":"assistant","cwd":"/w","x":"` + strings.Repeat("a", 1<<20) + `"}`
 	for text, want := range map[string]string{note: "shot one.png, notes.md", `Look\n\n` + note: "Look"} {
-		home := t.TempDir()
-		write(t, claudeFile(home, sid), `{"type":"user","message":{"content":"`+text+`"}}`)
-		c := New(home)
-		if h, ok := c.Head(c.Sessions()[0]); !ok || h.Title != want {
-			t.Error(h.Title, ok, "want", want)
+		for name, rows := range map[string][]string{
+			"first": {`{"type":"user","message":{"content":"` + text + `"}}`},
+			"last": append(slices.Repeat([]string{filler}, 9),
+				`{"type":"last-prompt","lastPrompt":"`+strings.ReplaceAll(text, `\n`, " ")+`"}`),
+		} {
+			home := t.TempDir()
+			write(t, claudeFile(home, sid), rows...)
+			c := New(home)
+			if h, ok := c.Head(c.Sessions()[0]); !ok || h.Title != want {
+				t.Error(name, h.Title, ok, "want", want)
+			}
 		}
 	}
 }

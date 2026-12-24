@@ -17,7 +17,6 @@ import (
 	"github.com/afq984/noclip/internal/hub/api"
 	"github.com/afq984/noclip/internal/hub/approvals"
 	"github.com/afq984/noclip/internal/hub/auth"
-	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/channel"
 	"github.com/afq984/noclip/internal/hub/history"
@@ -583,11 +582,7 @@ func run() error {
 	defer host.close()
 	copies := filepath.Join(xdg("XDG_DATA_HOME", ".local/share"), "noclip", "attached")
 	if host.hostAgents {
-		limits := cfg.Channel.Attach
-		if limits == (blob.Limits{}) {
-			limits = blob.DefaultLimits()
-		}
-		host.files = &boxes.Attachments{Blobs: db.BlobDir(), Copies: copies, Limits: limits}
+		host.files = &boxes.Attachments{Blobs: db.BlobDir(), Copies: copies, Limits: cfg.Channel.Attach.OrDefault()}
 	}
 	if used && off == nil || host.hostAgents {
 		if _, e := host.on(); e != nil {
@@ -601,11 +596,10 @@ func run() error {
 	}
 	manager := machines.New(registry, machines.List, machines.Connector(transport.Config{Binaries: binaries, Args: cfg.CoordinatorArgs, Stderr: &machines.SafeStderr{}}))
 	manager.Configured = cfg.Machines
-	agentChannel, e := channel.New(ctx, db, cfg.Channel)
+	agentChannel, e := channel.New(ctx, db, cfg.Channel, func(ids []string) { boxes.RemoveAttached(copies, ids) })
 	if e != nil {
 		return e
 	}
-	agentChannel.Swept = func(ids []string) { boxes.RemoveAttached(copies, ids) }
 	channelService := channel.NewService(agentChannel, registry.All, cfg.Dev && os.Getenv("NOCLIP_TEST_FAULT") == "send.after_commit")
 	channelService.Headless = *headless
 	var approvalService *approvals.Service
