@@ -1044,7 +1044,7 @@ The coordinator parses Claude Code and Codex into one record model; the client n
 | Record | Rendering |
 |---|---|
 | User prompt | full-width neutral block, padding 8/12, radius 10; no You label |
-| Assistant text | Markdown renders through `web/lit/markdown.ts`, adapted from Collie under MIT. Code blocks and tables scroll sideways. Code has Copy. |
+| Assistant text | Markdown renders through `web/lit/markdown.ts`, adapted from Collie under MIT. Lists keep their levels. Code wraps, tables scroll sideways. Code has Copy. |
 | Tool step | one folded row (§7.2) |
 | Thinking | folded "Thinking · 12s" with a greyed first line; redacted: "Thinking (hidden)"; setting Hidden drops it |
 | Subagent (Claude `Task`/`Agent`) | card "Agent · Explore — Find the auth flow · 14 steps · 2m" (§7.3) |

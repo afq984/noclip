@@ -102,7 +102,13 @@ to 48 px at 832, and from there the column keeps its 736 px and stands in the mi
 text starts.
 
 - **User message:** T3 Code's bubble: right-aligned, at most 80 % wide, `--bg-subtle`, padding 12,
-  radius 16, 14/23, no "YOU" label. **Assistant markdown:** unboxed 14/23 prose.
+  radius 16, 14/23, no "YOU" label. **Assistant markdown:** unboxed 14/23 prose, every line 23 high, with code or a link
+  in it too. Headings are 18, 16 and 14 px, 24 above and 8 below. Lists keep their levels, 4 between
+  points; code, tables and paragraphs under a point stand in it. A task shows its box, which isn't
+  pressed. A table breaks only between words, scrolls by itself, and from four columns is up to 640 px
+  wide on a phone; a column holds 224 px at most there, 384 at a desk. A code block has a thin border and no bar: its language and Copy stand in it, in
+  grey. Comments are grey, keywords `--code-keyword`, strings `--code-string` (`code-colours.ts`, no
+  library); an unknown language stays plain.
 - **Tool steps:** T3 Code's quiet work-log rows: muted, no box or hairlines, an 8 px radius on hover.
   Each row: a 16 px outline picture of its kind (`stepIcon` in icons.ts, drawn for noclip, all with one
   stroke and in the row's own colour), tool word, target (mono, ellipsis), a chip on the right ("✕ exit

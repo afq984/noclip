@@ -1,0 +1,173 @@
+import { expect, test } from "../shared/browser-test.ts";
+import type { Locator, Page } from "../shared/browser-test.ts";
+import claude from "../shared/fixtures/claude.json" with { type: "json" };
+
+const sizes = [
+  { name: "at a desk", width: 1106, height: 723, touch: false },
+  { name: "on a phone", width: 390, height: 844, touch: true },
+];
+
+/** One answer of the agent's, written here, in a conversation of its own. */
+async function answer(
+  newPage: (options: object) => Promise<Page>,
+  size: (typeof sizes)[number],
+  text: string,
+) {
+  const page = await newPage({
+    viewport: { width: size.width, height: size.height },
+    hasTouch: size.touch,
+    isMobile: size.touch,
+  });
+  await page.route("**/fixtures/claude.json", (route) =>
+    route.fulfill({
+      json: { ...claude, events: [{ kind: "text", id: "0:0", text }] },
+    }),
+  );
+  await page.goto("/a/local/claude?mock=1");
+  const prose = page.locator("hub-transcript .prose");
+  await expect(prose).toBeVisible();
+  return { page, prose };
+}
+const box = async (part: Locator) => (await part.boundingBox())!;
+const lines = (part: Locator) =>
+  part.evaluate((el) =>
+    Math.round(
+      el.getBoundingClientRect().height /
+        parseFloat(getComputedStyle(el).lineHeight),
+    ),
+  );
+
+for (const size of sizes) {
+  test(`A list keeps its levels and what belongs to a point, ${size.name}`, async ({
+    newPage,
+  }) => {
+    const { prose } = await answer(
+      newPage,
+      size,
+      "1. First\n   - Under it\n     - Deeper\n\n   ```\n   code\n     more\n   ```\n2. Second\n\n- [x] Done\n- [ ] Open",
+    );
+    // Where the words themselves start: a point's element holds what's under it, too.
+    const left = (text: string) =>
+      prose.evaluate((el, text) => {
+        const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        while (walk.nextNode())
+          if (walk.currentNode.textContent!.trim() === text) {
+            const words = document.createRange();
+            words.selectNode(walk.currentNode);
+            return words.getBoundingClientRect().x;
+          }
+        throw Error(text);
+      }, text);
+    expect(await left("Under it")).toBeGreaterThan((await left("First")) + 10);
+    expect(await left("Deeper")).toBeGreaterThan((await left("Under it")) + 10);
+    const code = prose.locator("li .code-wrap");
+    expect(await code.locator("code").textContent()).toBe("code\n  more");
+    expect((await box(code)).x).toBeCloseTo(await left("First"), 0);
+    await expect(prose.locator("ol")).toHaveCount(1);
+    await expect(prose.getByRole("checkbox", { name: "Done" })).toBeChecked();
+    await expect(
+      prose.getByRole("checkbox", { name: "Open" }),
+    ).not.toBeChecked();
+    await expect(prose).not.toContainText("[");
+  });
+
+  test(`A wide table breaks between words and scrolls by itself, ${size.name}`, async ({
+    newPage,
+  }) => {
+    const names = Array.from({ length: 14 }, (_, i) => `Retries${i}`);
+    const long = "src/import/" + "averylongname".repeat(12) + ".ts";
+    const { page, prose } = await answer(
+      newPage,
+      size,
+      [
+        `|${names.join("|")}|`,
+        `|${names.map(() => "---").join("|")}|`,
+        `|${names.map(() => "2,410,876").join("|")}|`,
+        "",
+        "| File | Note |",
+        "|---|---|",
+        "| a.ts | Renews its lease every five minutes while it works |",
+        `| \`${long}\` | none |`,
+        "",
+        long,
+      ].join("\n"),
+    );
+    for (const cell of await prose.locator("table").first().locator("th").all())
+      expect(
+        await cell.evaluate((el) => {
+          const words = document.createRange();
+          words.selectNodeContents(el);
+          return words.getClientRects().length;
+        }),
+      ).toBe(1);
+    const wrap = prose.locator(".table-wrap").first();
+    expect(
+      await wrap.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeGreaterThan(100);
+    // A long path breaks instead of pressing the text beside it into a word's width.
+    const notes = prose.locator("table").nth(1).locator("tr td:last-child");
+    expect(await lines(notes.first())).toBeLessThanOrEqual(6);
+    expect(
+      await prose
+        .locator(".table-wrap")
+        .nth(1)
+        .evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(0);
+    // Neither the conversation nor the page goes sideways, and nothing sticks out of the text.
+    for (const part of [page.getByTestId("transcript"), page.locator("html")])
+      expect(
+        await part.evaluate((el) => el.scrollWidth - el.clientWidth),
+      ).toBeLessThanOrEqual(0);
+    const column = await box(prose);
+    for (const part of await prose.locator(":scope > *").all()) {
+      const at = await box(part);
+      expect(at.x + at.width).toBeLessThanOrEqual(column.x + column.width + 1);
+    }
+  });
+
+  test(`Code and links leave a text's lines as high as the others, ${size.name}`, async ({
+    newPage,
+  }) => {
+    const words = "word ".repeat(30);
+    const { prose } = await answer(
+      newPage,
+      size,
+      `${words}\n\n${words} \`code\` ${words} [a link here](https://a.test) ${words}\n\n- plain\n- \`code\``,
+    );
+    for (const part of await prose.locator("p, li").all()) {
+      const { height } = await box(part);
+      expect(height).toBeCloseTo((await lines(part)) * 23, 0);
+    }
+    if (size.touch)
+      expect(
+        (await box(prose.getByRole("link"))).height,
+      ).toBeGreaterThanOrEqual(44);
+  });
+
+  test(`Headings are told apart by size, ${size.name}`, async ({ newPage }) => {
+    const { prose } = await answer(
+      newPage,
+      size,
+      "Text\n\n## Two\n\nText\n\n### Three\n\n#### Four",
+    );
+    expect(
+      await prose
+        .getByRole("heading")
+        .evaluateAll((all) =>
+          all.map((el) => parseFloat(getComputedStyle(el).fontSize)),
+        ),
+    ).toEqual([18, 16, 14]);
+  });
+}
+
+test("Code shows its comments, strings and keywords", async ({ newPage }) => {
+  const { prose } = await answer(
+    newPage,
+    sizes[0]!,
+    '```ts\nconst a = "b"; // <img src=x>\n```\n\n```\nconst a\n```',
+  );
+  await expect(prose.locator(".code-keyword")).toHaveText(["const"]);
+  await expect(prose.locator(".code-string")).toHaveText(['"b"']);
+  await expect(prose.locator(".code-comment")).toHaveText(["// <img src=x>"]);
+  await expect(prose.locator("img")).toHaveCount(0);
+});
