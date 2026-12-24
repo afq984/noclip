@@ -3130,10 +3130,9 @@ pre {
   vertical-align: -2px;
   accent-color: var(--text-muted);
 }
+/* The room for a finger lies around the words, and leaves the lines as high as they are. */
 .prose a {
-  display: inline-block;
-  min-height: var(--target);
-  align-content: center;
+  padding-block: calc((var(--target) - 1em) / 2);
 }
 .code-wrap {
   border: 1px solid var(--border-subtle);
@@ -3442,18 +3441,9 @@ h3 {
   line-height: var(--leading-lg);
   font-weight: var(--weight-strong);
 }
-.prose a,
 .standard-page a {
   min-width: var(--target);
   min-height: var(--target);
-}
-/* With a mouse a link is part of its line, which stays as high as the others. */
-@media (pointer: fine) {
-  .prose a {
-    display: inline;
-  }
-}
-.standard-page a {
   display: inline-flex;
   align-items: center;
 }
