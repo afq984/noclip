@@ -1,3 +1,4 @@
+import { ownWords } from "./own-words.ts";
 import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { SignalWatcher } from "@lit-labs/signals";
@@ -203,9 +204,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
       }
       ${
         said
-          ? html`<div class="msg-user">
-                <span class="message-text">${said.text}</span>
-              </div>
+          ? html`<div class="msg-user">${ownWords(said.text)}</div>
               ${said.more ? this.clip(said) : nothing}`
           : nothing
       }
@@ -378,8 +377,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
           break;
         }
         body = html`<div class="msg-user">
-            <span class="message-text">${e.text}</span
-            >${e.images?.map((i) => html`<span class="image-stub">Image · ${i.media} · ${Math.ceil(i.bytes / 1024)} KB</span>`)}
+            ${ownWords(e.text)}${e.images?.map((i) => html`<span class="image-stub">Image · ${i.media} · ${Math.ceil(i.bytes / 1024)} KB</span>`)}
           </div>
           ${e.more ? this.clip(e) : nothing}`;
         break;

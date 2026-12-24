@@ -3471,6 +3471,16 @@ hub-event:has([data-kind="agent-notice"])
 .message-text {
   white-space: pre-wrap;
 }
+.message-text code {
+  font-size: var(--text-sm);
+  line-height: 1;
+  padding: 1px var(--space-1);
+  border-radius: var(--radius-xs);
+  background: var(--bg-active);
+}
+.message-text .tick {
+  font-size: 0;
+}
 [data-kind="user"] {
   margin-top: 0;
 }

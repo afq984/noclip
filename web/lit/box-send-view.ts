@@ -1,3 +1,4 @@
+import { ownWords } from "./own-words.ts";
 import { html, nothing } from "lit";
 import { boxDropped, boxRecoveryText } from "../shared/recovery.ts";
 import type { TranscriptEvent } from "../shared/protocol.ts";
@@ -89,9 +90,7 @@ export function boxPending(
   if (!wrong && echo && events.some((e) => e.uid === echo)) return nothing;
   const sends = model.boxSends;
   const a = model.agent!;
-  const said = html`<div class="msg-user pending">
-    <span class="message-text">${m.text}</span>
-  </div>`;
+  const said = html`<div class="msg-user pending">${ownWords(m.text)}</div>`;
   // A start that failed is said below, with the way on (box-end.ts): the message only stands.
   if (a.driver?.state === "failed" && !a.driver.resume)
     return html`<article

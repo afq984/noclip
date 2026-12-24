@@ -1,3 +1,4 @@
+import { ownWords } from "./own-words.ts";
 import type { ChatFilter, ChatMessage, ChatSlot } from "../shared/chat.ts";
 import { chatBlock, chatTimeline, transcriptChats } from "./chat-view.ts";
 import "./age.ts";
@@ -113,9 +114,7 @@ function pendingView(p: Pending, model: HubStore) {
     data-rid=${p.request.rid}
     data-state=${p.state}
   >
-    <div class="msg-user pending">
-      <span class="message-text">${p.label}</span>
-    </div>
+    <div class="msg-user pending">${ownWords(p.label)}</div>
     <div class="msg-meta">
       ${p.state === "sending" ? html`<span class="spinner" aria-hidden="true"></span>` : nothing}
       ${p.state === "held" ? "◷ Held on this device" : p.state === "queued" ? (model.agent?.box ? "◷ Waiting · goes in at a safe point" : "◷ Queued · sends when the turn ends") : p.state === "done" ? (p.result?.state === "done" && p.result.outcome === "delivered" ? `✓ ${model.agent?.box ? "Taken by the agent" : "Sent"} ${time(p.result.at)}` : "Delivery receipt") : "Sending…"}

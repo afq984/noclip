@@ -73,3 +73,17 @@ test("Where the browser refuses, Copy says so and selects the code", async ({
   expect((await button.boundingBox())!.width).toBe(width);
   expect(await page.evaluate(() => getSelection()!.toString())).toBe(lines);
 });
+
+test("Code in one's own message reads as code and copies as typed", async ({
+  page,
+}) => {
+  const typed = "Look in `logs/` and `a b`,\nnot in *.ts or **here**.\n\n- `x";
+  await open(page, { kind: "user", text: typed });
+  const own = page.locator(".message-text");
+  await expect(own.locator("code")).toHaveCount(2);
+  for (const tick of await own.locator(".tick").all())
+    expect((await tick.boundingBox())?.width ?? 0).toBe(0);
+  await expect(own.locator("strong, li")).toHaveCount(0);
+  await own.evaluate((el) => getSelection()!.selectAllChildren(el));
+  expect(await page.evaluate(() => getSelection()!.toString())).toBe(typed);
+});
