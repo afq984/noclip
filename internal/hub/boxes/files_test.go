@@ -221,9 +221,29 @@ func TestSendFiles(t *testing.T) {
 			t.Error(bad, err)
 		}
 	}
-	// The files can't be read for a while: what was known of them stays.
-	_, err = f.db.DB.Exec("ALTER TABLE send_files RENAME TO send_files_away")
-	check(t, err)
+	// Each reader's files are its own: the hub writes an address into them that
+	// is one device's, so neither another reader nor what a reader has read
+	// from the records may hold the same ones.
+	phone, desk := map[string]promptRecord{}, map[string]promptRecord{}
+	var three []*transcript.UserMsg
+	for i, records := range []map[string]promptRecord{phone, desk, phone} {
+		u := f.shown(t, who)[1]
+		if i == 2 { // the phone's reader goes by what it read before
+			_, err = f.db.DB.Exec("ALTER TABLE send_files RENAME TO send_files_away")
+			check(t, err)
+		}
+		f.m.markAgents(viewKey{launch.HostID, who.Agent}, []conv.Entry{{Events: []transcript.Event{{Kind: "user", User: u}}}}, records)
+		three = append(three, u)
+	}
+	if len(three[2].Files) != 2 || three[2].Text != "look at this" || three[2].From != nil {
+		t.Fatalf("with the records unread: %q %v %v", three[2].Text, three[2].Files, three[2].From)
+	}
+	three[0].Files[0].URL = "the phone's"
+	if three[1].Files[0].URL != "" || three[2].Files[0].URL != "" || phone[three[0].Sends[0]].files[0].URL != "" {
+		t.Error("one reader's address shows elsewhere")
+	}
+
+	// The files still can't be read: what was known of them stays.
 	again := f.shown(t, who)
 	f.m.markAgents(viewKey{launch.HostID, who.Agent}, []conv.Entry{{Events: []transcript.Event{{Kind: "user", User: again[1]}}}}, known)
 	if again[1].Text != "look at this" || len(again[1].Files) != 2 || again[1].From != nil {
