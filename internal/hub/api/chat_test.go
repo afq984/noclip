@@ -308,6 +308,12 @@ func TestBlobCapabilityOriginReplayAndRevocation(t *testing.T) {
 		})
 	}
 	url := x.attachments([]agentwire.File{{Blob: u.File.Blob, Media: "text/plain"}})[0].URL
+	// The same device is told the same URL again, so that its browser's copy serves.
+	states, err := x.blobStates(ctx, c, []string{u.File.Blob, "blb_aaaaaaaaaaaaaaaa"})
+	if err != nil || states[0].State != "ready" || states[0].URL != url || states[0].Bytes != int64(len(contents)) ||
+		states[1] != (blobState{Blob: "blb_aaaaaaaaaaaaaaaa", State: "gone"}) {
+		t.Fatalf("%+v %v, want %s", states, err, url)
+	}
 	get := func() *httptest.ResponseRecorder { return connectRequest(http.MethodGet, url, "", owner, nil) }
 	r := get()
 	if r.Code != 200 || !bytes.Equal(r.Body.Bytes(), contents) {
@@ -318,7 +324,7 @@ func TestBlobCapabilityOriginReplayAndRevocation(t *testing.T) {
 		headers.Get("X-Content-Type-Options") != "nosniff" ||
 		headers.Get("Cross-Origin-Resource-Policy") != "same-origin" ||
 		headers.Get("Referrer-Policy") != "no-referrer" ||
-		headers.Get("Cache-Control") != "private, max-age=3600" ||
+		headers.Get("Cache-Control") != "private, max-age=31536000, immutable" ||
 		!strings.Contains(headers.Get("Content-Disposition"), "filename*=UTF-8''r%C3%A9sum%C3%A9%20%2B%20invoice%5Cu202egnp.sh") {
 		t.Fatal("download headers do not match attachment policy")
 	}

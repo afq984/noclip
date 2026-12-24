@@ -28,6 +28,7 @@ go_library(
 go_test(
     name = "channel_test",
     srcs = [
+        "blobs_test.go",
         "channel_test.go",
         "filelinks_test.go",
         "owner_test.go",

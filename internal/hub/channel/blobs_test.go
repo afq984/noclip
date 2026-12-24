@@ -1,0 +1,64 @@
+package channel
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/afq984/noclip/internal/agentwire"
+)
+
+// A finished upload waits a week for its message, an unfinished one an hour. A
+// sent one stays. Only its uploader is told of one that wasn't sent.
+func TestUploadsKept(t *testing.T) {
+	c, now, _, _, _ := fixture(t)
+	ctx := t.Context()
+	upload := func(name string, finish bool) string {
+		data := []byte(name)
+		u, err := c.BeginBlob(ctx, "owner_a", agentwire.BlobPut{Name: name, Bytes: int64(len(data)), SHA256: fmt.Sprintf("%x", sha256.Sum256(data))}, "text/plain")
+		if err == nil && finish {
+			_, err = c.FinishBlob(ctx, u, data)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u.File.Blob
+	}
+	waiting, unfinished, sent := upload("waiting", true), upload("unfinished", false), upload("sent", true)
+	if _, err := c.store.DB.ExecContext(ctx, "UPDATE blobs SET attached=1 WHERE id=?", sent); err != nil {
+		t.Fatal(err)
+	}
+	has := func(device, id, state string) {
+		t.Helper()
+		u, ok, err := c.State(ctx, device, id)
+		if err != nil || ok != (state != "") || u.State != state {
+			t.Error(device, id, u.State, ok, err, "want", state)
+		}
+	}
+	has("owner_a", waiting, "ready")
+	has("owner_a", unfinished, "pending")
+	has("owner_b", waiting, "")
+	has("owner_b", unfinished, "")
+	has("owner_b", sent, "ready")
+	has("owner_a", "blb_nothing", "")
+	sweep := func(after time.Duration) {
+		t.Helper()
+		*now = now.Add(after)
+		if err := c.Sweep(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sweep(2 * time.Hour)
+	has("owner_a", waiting, "ready")
+	has("owner_a", unfinished, "")
+	sweep(uploadKept - 3*time.Hour)
+	has("owner_a", waiting, "ready")
+	sweep(2 * time.Hour)
+	has("owner_a", waiting, "")
+	has("owner_a", sent, "ready")
+	if f, err := c.OpenBlob(waiting); err == nil {
+		f.Close()
+		t.Error("the swept upload's file is left")
+	}
+}
