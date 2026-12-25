@@ -189,7 +189,7 @@ func TestQueriesStayBounded(t *testing.T) {
 			t.Fatal(name, plan)
 		}
 		for _, step := range plan {
-			if !regexp.MustCompile(`hub_id=\?|hub_id>\?|SCAN json_each |^SCAN [dn]$|request_key=\?|rid=\?|turn=\?|end_offset<\?|^SEARCH [ac] .*kind=\?|INDEX box_request_held |^SEARCH s USING INDEX sqlite_autoindex_box_starts|^SEARCH (p|d|b|f|boxes|devices|box_drivers|box_instances|box_processes) |INDEX box_pending_input `).MatchString(step) &&
+			if !regexp.MustCompile(`hub_id=\?|hub_id>\?|SCAN json_each |^SCAN [dn]$|request_key=\?|rid=\?|turn=\?|end_offset<\?|^SEARCH [ac] .*kind=\?|INDEX box_request_held |^SEARCH s USING INDEX sqlite_autoindex_box_starts|^SEARCH (p|d|b|f|boxes|devices|box_drivers|box_instances|box_processes|agent_models) |INDEX box_pending_input `).MatchString(step) &&
 				(name != "unsettled" || step != "SEARCH r USING INDEX box_request_job (box=? AND job=?)") { // the run that ends, once
 				t.Errorf("%s: %s", name, step)
 			}

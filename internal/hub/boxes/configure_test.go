@@ -24,7 +24,9 @@ type chooser struct {
 	keys       int
 }
 
-func newChooser(t *testing.T) *chooser {
+// newChooser starts one, with a first message if there is any, and returns once it
+// uses what is wanted then.
+func newChooser(t *testing.T, first, want string) *chooser {
 	t.Helper()
 	c := &chooser{fleet: hostFleet(t), dir: t.TempDir()}
 	c.s.Host.RunKey = []byte("key")
@@ -32,10 +34,15 @@ func newChooser(t *testing.T) *chooser {
 	check(t, os.MkdirAll(path.Dir(cli), 0700))
 	check(t, os.WriteFile(cli, []byte("#!/bin/sh\nargs=\nwhile [ $# -gt 0 ]; do\ncase $1 in --model|--effort) args=\"$args $1 $2\";; esac; shift\ndone\n"+
 		"echo \"run$args\" >>"+c.dir+"/args\nset -- "+c.dir+"\n"+withModels), 0700))
-	made, err := c.m.StartAgent(t.Context(), c.s, AgentStart{Device: "device", Key: "start", Box: launch.HostID, Harness: "claude"})
+	c.paired(t, "device")
+	q := AgentStart{Device: "device", Key: "start", Box: launch.HostID, Harness: "claude"}
+	if first != "" {
+		q.Message = StartMessage{RID: randomRID(), Text: first}
+	}
+	made, err := c.m.StartAgent(t.Context(), c.s, q)
 	check(t, err)
 	c.agent = made.Agent
-	c.uses(t, launch.HostID, c.agent, "Big 1.0 low")
+	c.uses(t, launch.HostID, c.agent, want)
 	return c
 }
 
@@ -83,7 +90,7 @@ func (c *chooser) resumed(t *testing.T) string {
 // The user's choice holds at once, and in the next runs. What the harness
 // doesn't offer, or refuses, changes nothing.
 func TestConfigureAgent(t *testing.T) {
-	c := newChooser(t)
+	c := newChooser(t, "", "Big 1.0 low")
 	if got := c.resumed(t); got != "run" {
 		t.Errorf("nothing chosen: %q", got)
 	}
@@ -134,8 +141,7 @@ func TestConfigureAgent(t *testing.T) {
 // What a command that the user sends changes is a choice like the app's, in the
 // user's word for a model, if there is one. A command that changes nothing isn't.
 func TestConfiguredByMessage(t *testing.T) {
-	c := newChooser(t)
-	c.paired(t, "device")
+	c := newChooser(t, "", "Big 1.0 low")
 	is := func(want string) {
 		t.Helper()
 		if got := c.resumed(t); got != want {
@@ -158,6 +164,11 @@ func TestConfiguredByMessage(t *testing.T) {
 	check(t, os.WriteFile(c.dir+"/mute", nil, 0600))
 	c.message(t, "device", launch.HostID, c.agent, "/model")
 	until(t, "the question", func() bool { _, err := os.Stat(c.dir + "/mute"); return err != nil })
+	c.message(t, "device", launch.HostID, c.agent, "Nor does a message wait for that.")
+	until(t, "the message", func() bool {
+		data, err := os.ReadFile(c.dir + "/in")
+		return err == nil && strings.Contains(string(data), "Nor does")
+	})
 	is("run --model big --effort high")
 
 	c.message(t, "device", launch.HostID, c.agent, "/model small[1m]")
@@ -169,6 +180,27 @@ func TestConfiguredByMessage(t *testing.T) {
 	c.message(t, "device", launch.HostID, c.agent, "/effort max")
 	c.uses(t, launch.HostID, c.agent, "Big 1.0 max")
 	is("run --model small-1 --effort max")
+}
+
+// Such a command can also be a start's own message, or follow another at once.
+func TestConfiguredByCommands(t *testing.T) {
+	for _, x := range []struct{ first, uses, resumed string }{
+		{"/model small", "Small", "run --model small"},
+		{"/effort max", "Big 1.0 max", "run --effort max"},
+		{"/model", "Big 1.0 low", "run"},
+	} {
+		if got := newChooser(t, x.first, x.uses).resumed(t); got != x.resumed {
+			t.Errorf("%s: resumed with %q, want %q", x.first, got, x.resumed)
+		}
+	}
+	// Two, one right after the other.
+	c := newChooser(t, "", "Big 1.0 low")
+	c.message(t, "device", launch.HostID, c.agent, "/effort max")
+	c.message(t, "device", launch.HostID, c.agent, "/model small")
+	c.uses(t, launch.HostID, c.agent, "Small")
+	if got := c.resumed(t); got != "run --model small --effort max" {
+		t.Errorf("two commands: resumed with %q", got)
+	}
 }
 
 // The latest choice is the one that the harness took last, whenever it was asked
