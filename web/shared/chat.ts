@@ -54,6 +54,16 @@ export interface FilePlace extends FilePosition {
   machine: string;
   path: string;
   since?: number;
+  /** A tool's step names it, not a link in a text: `since` is that step's time. */
+  step?: true;
+  /** A picture as the agent saw it, for when the file has changed or gone. */
+  seen?: {
+    url: string;
+    media: string;
+    bytes: number;
+    width?: number;
+    height?: number;
+  };
 }
 export interface FileLink extends FilePosition {
   occurrence: number;

@@ -226,3 +226,24 @@ func FuzzWebP(f *testing.F) {
 	f.Add(riff(header, webpTestChunk("ICCP", fixtureICC()), img.want[30:]))
 	fuzzStrip(f, WebP, img, webpFixture(true))
 }
+
+func TestSize(t *testing.T) {
+	var gifs, jpegs bytes.Buffer
+	gray := image.NewGray(image.Rect(0, 0, 3, 4))
+	if err := errors.Join(gif.Encode(&gifs, gray, nil), jpeg.Encode(&jpegs, gray, nil)); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string][]byte{
+		"png": pngFixture().input, "gif": gifs.Bytes(), "jpeg": jpegs.Bytes(), "webp": webpFixture(false).input,
+	} {
+		if w, h, ok := Size(data); !ok || w != 3 || h != 4 {
+			t.Error(name, w, h, ok)
+		}
+		if _, _, ok := Size(data[:8]); ok {
+			t.Error(name, "cut short")
+		}
+	}
+	if _, _, ok := Size([]byte("<svg/>")); ok {
+		t.Error("svg")
+	}
+}

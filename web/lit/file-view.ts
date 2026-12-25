@@ -3,12 +3,9 @@ import { customElement, property, state } from "lit/decorators.js";
 import { SignalWatcher } from "@lit-labs/signals";
 import { ref } from "lit/directives/ref.js";
 import { ifDefined } from "lit/directives/if-defined.js";
-import {
-  attachmentName,
-  type FileContents,
-  type FilePlace,
-} from "../shared/chat.ts";
+import { attachmentName, type FilePlace } from "../shared/chat.ts";
 import { fileSize } from "./attachments.ts";
+import { choosePicture, pictureFileName, type Opened } from "./host-file.ts";
 import { icon } from "./icons.ts";
 import { markdownBlocks } from "./markdown-view.ts";
 import {
@@ -30,7 +27,6 @@ export interface FileSelection {
   trigger?: HTMLElement;
 }
 
-type Opened = { file: FileContents; download?: string; downloadTTL?: number };
 type DownloadTicket = { url: string; expires: number };
 const renewBefore = 60_000;
 const renewalRetryDelays = [3_000, 6_000, 12_000, 30_000] as const;
@@ -62,7 +58,8 @@ export class HubFileView extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor selection: FileSelection | undefined;
   @property({ attribute: false }) accessor model!: HubStore;
   @state() private accessor result: Opened | undefined;
-  @state() private accessor failedImage = false;
+  /** The addresses that gave no picture. */
+  @state() private accessor broken: ReadonlySet<string> = new Set();
   @state() private accessor ticket: DownloadTicket | undefined;
   /** The app had no hub to ask; it asks again when it has one. */
   @state() private accessor waiting = false;
@@ -118,7 +115,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
   protected willUpdate(changed: PropertyValues<this>) {
     if (changed.has("selection")) {
       this.result = undefined;
-      this.failedImage = false;
+      this.broken = new Set();
       this.waiting = false;
       this.stopAwaiting();
       this.clearTicket();
@@ -339,6 +336,9 @@ export class HubFileView extends SignalWatcher(LitElement) {
   }
 
   private stage(link: FilePlace, name: string) {
+    // What the file may have changed since.
+    const said = link.step ? "this step" : "this message";
+    const sent = link.step ? "this step" : "the link was sent";
     this.scrollTarget = undefined;
     // Read whatever the app's state, so that the page follows the hub coming back.
     const online = this.model.online;
@@ -367,6 +367,27 @@ export class HubFileView extends SignalWatcher(LitElement) {
             ></span>`,
       );
     const { file, download } = this.result;
+    // The same picture as stands in the answer that names it.
+    const picture = choosePicture(
+      this.result,
+      link.since,
+      link.seen,
+      this.broken,
+    );
+    if (picture.show !== "none") {
+      return html`<div class="file-image">
+        ${
+          picture.show === "changed"
+            ? this.note(`Changed since ${said}.`)
+            : nothing
+        }
+        <img
+          src=${picture.url}
+          alt=${name}
+          @error=${() => (this.broken = new Set(this.broken).add(picture.url))}
+        />
+      </div>`;
+    }
     if (file.error) {
       const machine = placeName(this.model, link.machine);
       const reason =
@@ -385,15 +406,6 @@ export class HubFileView extends SignalWatcher(LitElement) {
                       "Still waiting for an earlier read of this file. Try again later.")
                     : `noclip can't read this file: ${file.reason ?? "unknown error"}`;
       return this.center(html`<p role="status">${reason}</p>`);
-    }
-    if (file.kind === "image" && download && !this.failedImage) {
-      return html`<div class="file-image">
-        <img
-          src=${download}
-          alt=${name}
-          @error=${() => (this.failedImage = true)}
-        />
-      </div>`;
     }
     if (file.kind !== "text") {
       return this.center(
@@ -440,11 +452,11 @@ export class HubFileView extends SignalWatcher(LitElement) {
     return html`${
         missingLine
           ? this.note(
-              `Line ${missingLine} is past the end of the file (${lineCount(lines.length)}). It may have changed since the link was sent.`,
+              `Line ${missingLine} is past the end of the file (${lineCount(lines.length)}). It may have changed since ${sent}.`,
             )
           : link.since && file.modified > link.since && start
             ? this.note(
-                `Changed since this message. Line ${start} may be a different one now.`,
+                `Changed since ${said}. Line ${start} may be a different one now.`,
               )
             : link.heading
               ? this.note(
@@ -526,6 +538,12 @@ export class HubFileView extends SignalWatcher(LitElement) {
     );
     const file = this.result?.file;
     const download = this.result?.download;
+    const seen =
+      this.result &&
+      choosePicture(this.result, link.since, link.seen, this.broken).show ===
+        "seen"
+        ? link.seen
+        : undefined;
     return html`<section
       class="viewer viewer--file"
       role="dialog"
@@ -543,26 +561,40 @@ export class HubFileView extends SignalWatcher(LitElement) {
         </button>
         <span class="viewer-details" title=${attachmentName(link.path)}>
           <b>${name}</b>${
-            file && !file.error
+            seen
               ? html`<small
-                  >${file.kind === "unknown_large" ? "Over 1 MiB" : fileSize(file.size)}
-                  · modified ${modified(file.modified)} · ${directory}</small
+                  >${fileSize(seen.bytes)} · as the agent saw it ·
+                  ${directory}</small
                 >`
-              : nothing
+              : file && !file.error
+                ? html`<small
+                    >${file.kind === "unknown_large" ? "Over 1 MiB" : fileSize(file.size)}
+                    · modified ${modified(file.modified)} · ${directory}</small
+                  >`
+                : nothing
           }
         </span>
         ${
-          download
+          // What is downloaded is what is shown.
+          seen
             ? html`<a
                 class="icon-btn"
-                href=${ifDefined(this.ticket?.url)}
-                download=${name}
+                href=${seen.url}
+                download=${pictureFileName(name, seen.media)}
                 aria-label="Download file"
-                aria-disabled=${!this.ticket}
-                @click=${this.checkDownload}
                 >${icon("download")}</a
               >`
-            : nothing
+            : download
+              ? html`<a
+                  class="icon-btn"
+                  href=${ifDefined(this.ticket?.url)}
+                  download=${name}
+                  aria-label="Download file"
+                  aria-disabled=${!this.ticket}
+                  @click=${this.checkDownload}
+                  >${icon("download")}</a
+                >`
+              : nothing
         }
       </header>
       <div class="viewer-stage">${this.stage(link, name)}</div>

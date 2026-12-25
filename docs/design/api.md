@@ -1496,6 +1496,18 @@ file, `messageBytes` a message, `storeBytes` in all, and `perMessage` files. Wit
   the download URL. Besides the errors of a machine's file there are `folder` and `denied`. A `file.open` may be answered
   after later messages; with 8 under way on a connection the next is answered `busy`.
 
+**Pictures of a host agent's** (nothing is copied or stored).
+
+- A tool result's `images[]` has `url`, `width` and `height` once its row is in Claude Code's session file. The hub
+  serves `GET /v1/picture?…&t=…` from that row, one at a time: the picture as the model got it (Claude Code shrinks a long side to
+  2000 px). PNG, JPEG, GIF and WebP by content. The address is one device's, stays the same for 12 hours and is valid
+  12 to 24. A live result has none; the event is sent again with it.
+- A link whose path ends as a picture's has `width` and `height` of the file now, and `seen: {url, width, height,
+  media, bytes}` if the agent Read that path in the same turn, before the text. Only texts within 16 MiB of
+  the newest of a reading have it: one further back gets none. An app shows the file unless it has
+  changed since the message or is gone, and then `seen`. At most 10 such links a text.
+- Host agents are told to Read a picture before they show it. One already running isn't, until it's started again.
+
 **Conversations** (13c). `conv.open`, `conv.before`, `conv.fetch` and `conv.close` with the box's address as `m` serve
 what the hub makes of the agent's live output and its session file. `key` is the agent's own `conv.key`: the hub finds
 the agent in its own list, never by what a box says. `conv.more`, and a `parent`, are `not_supported` for now.

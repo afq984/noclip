@@ -118,7 +118,7 @@ export function classifyHref(
 }
 
 /** The href of an EXTERNAL link (http, https, mailto), or null for anything else. */
-function externalHref(raw: string): string | null {
+export function externalHref(raw: string): string | null {
   const target = classifyHref(raw);
   return target !== null && !target.rel ? target.href : null;
 }

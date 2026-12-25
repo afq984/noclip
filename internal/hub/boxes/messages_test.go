@@ -56,6 +56,10 @@ func TestMessagingByBox(t *testing.T) {
 		if s.StockVersion != version || told != (version == 2) {
 			t.Errorf("%s: version %d, %q", box, s.StockVersion, cmd.Args)
 		}
+		// The app shows the pictures of host agents only.
+		if shows := strings.Contains(strings.Join(cmd.Args, " "), "![what it shows](path)"); shows != (box == "host") {
+			t.Errorf("%s: %q", box, cmd.Args)
+		}
 		// Only an agent that another one started has a starter to tell.
 		for starter, reports := range map[string]bool{"": false, "a-1": version == 2} {
 			c := start{startKey: startKey{Box: box, Job: "j-1"}, startIntent: attachIntent(), Session: firstLine, Starter: starter}

@@ -1563,6 +1563,15 @@ export class HubStore extends HubState {
       });
     else this.transport?.connect();
   }
+  private picturesRenewed = 0;
+  /** Asks for the open conversation again, as its pictures' addresses expire. */
+  renewPictures() {
+    const since = Date.now() - this.picturesRenewed;
+    if (!this.opened || !this.online || since < 30_000) return;
+    this.picturesRenewed = Date.now();
+    this.opened = undefined;
+    this.openRoute();
+  }
   private closingFile = false;
   /** Shows a file over the screen, in a history entry of its own. */
   openFile(file: FilePlace) {

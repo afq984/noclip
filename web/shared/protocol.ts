@@ -20,6 +20,10 @@ export interface Clip {
 export interface ImageStub {
   media: string;
   bytes: number;
+  width?: number;
+  height?: number;
+  /** Where the picture loads from: a host agent's tool result, once it's filed. */
+  url?: string;
 }
 export interface Diff {
   files: FileDiff[];
@@ -363,6 +367,11 @@ export type PromptBlock = { blob: string };
 export interface TextLink extends FilePosition {
   target: string;
   path: string;
+  /** Of a picture: the size of the file as it is now. */
+  width?: number;
+  height?: number;
+  /** Of a picture: what the agent's last Read of it in the turn saw, before this text. */
+  seen?: ImageStub & { url: string };
 }
 /** A picture or file of a message. `media` is what the hub found in it. No `url`: the hub no
  * longer has it, or can't serve it. */

@@ -189,7 +189,7 @@ func claudeCommand(home string, s *start, msg messaging, state string) (client.C
 	if model == "default" {
 		model = ""
 	}
-	// A resumed session keeps the text of its version.
+	// Every start words the text anew, for the version the agent began with.
 	stock := "Started by " + s.Starter + " in noclip. The user may talk to you directly. "
 	if s.StockVersion == 1 {
 		stock += "When available, use noclip-msg send to message another agent in this box."
@@ -200,6 +200,9 @@ func claudeCommand(home string, s *start, msg messaging, state string) (client.C
 		if s.Starter != "owner" {
 			stock += " Your starter gets your last message when your turn ends: use send only for what can't wait."
 		}
+	}
+	if s.Box == launch.HostID { // the app shows a host agent's pictures
+		stock += " To show the user a picture, Read it, then write ![what it shows](path)."
 	}
 	operation := claude.Operation(s.Operation)
 	// A session noclip made itself can be made again under its ID. Claude Code

@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,9 +60,21 @@ func (m *Manager) listFiles(k viewKey, entries []conv.Entry) {
 	}
 	check, done := m.fileCheck()
 	defer done()
-	for _, t := range texts {
-		t.Links = linksOf(t.Text, folder, home, check)
+	var filed []pictureText
+	for _, t := range slices.Backward(texts) { // the newest first
+		t.Links = linksOf(t.Text, folder, home, func(path string) bool { return check(path).regular })
+		var pictures []*transcript.Link
+		for i := range t.Links {
+			if l := &t.Links[i]; len(pictures) < picturesPerText && pictureName(l.Path) {
+				found := check(l.Path)
+				l.Width, l.Height, pictures = found.width, found.height, append(pictures, l)
+			}
+		}
+		if len(pictures) > 0 && t.Row > 0 {
+			filed = append(filed, pictureText{t, pictures})
+		}
 	}
+	seePictures(ctx, home, filed)
 }
 
 func linksOf(text, folder, home string, isFile func(string) bool) (links []transcript.Link) {
@@ -132,16 +145,21 @@ type looks struct {
 }
 
 type look struct {
-	began  time.Time
-	done   chan struct{} // closed once isFile is set
-	isFile bool
+	began time.Time
+	done  chan struct{} // closed once found is set
+	found atPath
+}
+
+// atPath is what a look finds at a path. A picture's size is read from the file.
+type atPath struct {
+	regular       bool
+	width, height int
 }
 
 func (l *look) late() bool { return time.Since(l.began) > checkTime }
 
-// isFile says whether a regular file is at path, if that is known before ctx
-// ends.
-func (l *looks) isFile(ctx context.Context, path string) (is, known bool) {
+// at says what is at path, if that is known before ctx ends.
+func (l *looks) at(ctx context.Context, path string) (is atPath, known bool) {
 	for ctx.Err() == nil {
 		l.mu.Lock()
 		same := l.under[path]
@@ -167,12 +185,12 @@ func (l *looks) isFile(ctx context.Context, path string) (is, known bool) {
 		select {
 		case <-wait:
 			if same != nil {
-				return same.isFile, true
+				return same.found, true
 			}
 		case <-ctx.Done():
 		}
 	}
-	return false, false
+	return atPath{}, false
 }
 
 // start begins a look. l.mu is held.
@@ -188,9 +206,13 @@ func (l *looks) start(path string) *look {
 	}
 	go func() {
 		info, err := stat(path)
+		is := atPath{regular: err == nil && info.Mode().IsRegular()}
+		if is.regular && pictureName(path) {
+			is.width, is.height = pictureSize(path)
+		}
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		it.isFile = err == nil && info.Mode().IsRegular()
+		it.found = is
 		delete(l.under, path)
 		close(it.done)
 		close(l.freed)
@@ -199,20 +221,20 @@ func (l *looks) start(path string) *look {
 	return it
 }
 
-// fileCheck says whether a regular file is at a path, for one reading of a
+// fileCheck says what regular file is at a path, for one reading of a
 // conversation. An agent's text causes these looks, so they have places of
 // their own and none of the file view's, and past their time or number the
 // answer is no. Call done after the reading.
-func (m *Manager) fileCheck() (isFile func(string) bool, done context.CancelFunc) {
+func (m *Manager) fileCheck() (at func(string) atPath, done context.CancelFunc) {
 	ctx, done := context.WithTimeout(context.Background(), checkTime)
-	found := map[string]bool{}
-	return func(path string) bool {
-		if is, ok := found[path]; ok || len(found) >= checksPerRead {
+	had := map[string]atPath{}
+	return func(path string) atPath {
+		if is, ok := had[path]; ok || len(had) >= checksPerRead {
 			return is
 		}
-		is, known := m.looks.isFile(ctx, path)
+		is, known := m.looks.at(ctx, path)
 		if known {
-			found[path] = is
+			had[path] = is
 		}
 		return is
 	}, done
