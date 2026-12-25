@@ -3252,6 +3252,23 @@ hub-screen {
 .sheet p {
   margin-block: var(--space-4);
 }
+/* The whole name of the agent whose ⋯ this is, and Rename at its end. Its first line is the ×'s. */
+.sheet-name {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+.sheet-name bdi {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: var(--leading-lg);
+  font-weight: var(--weight-strong);
+}
+.sheet-name .btn {
+  margin-block: calc((var(--leading-lg) - var(--target)) / 2);
+}
 /* The end of a sheet, below a line, that stays in reach however long what's above it is. */
 .sheet-end {
   position: sticky;

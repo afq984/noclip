@@ -58,7 +58,7 @@ const shaping = /[\p{Join_Control}\p{Variation_Selector}]/u;
 const hidden = /[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800]/u;
 const visible = /[\p{L}\p{N}\p{P}\p{S}]/u;
 /** A line as a name may have it, or "" if it has nothing to see. */
-function clean(line: string) {
+export function cleanName(line: string) {
   let kept = "";
   let seen = false;
   for (const c of line.replace(/\s/g, " ")) {
@@ -86,7 +86,7 @@ export function firstWords(text: string) {
   const line =
     text
       .split(/[\n\v\f\r\u0085\u2028\u2029]/)
-      .map(clean)
+      .map(cleanName)
       .find(Boolean) ?? "";
   let name = "";
   for (const word of line.split(/\s+/)) {

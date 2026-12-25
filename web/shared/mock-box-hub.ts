@@ -30,7 +30,7 @@ export interface BoxHost {
   resumed(agent: Agent): void;
 }
 type Request = Extract<ClientMessage,
-  { t: "box.create" | "box.start" | "box.stop" | "agent.start" | "agent.stop" | "agent.resume" | "agent.models" | "agent.configure" }>;
+  { t: "box.create" | "box.start" | "box.stop" | "agent.start" | "agent.stop" | "agent.resume" | "agent.models" | "agent.configure" | "agent.rename" }>;
 /** `undated`: the agent carries no times. */
 type Scene = { box: Pick<Box, "phase" | "router" | "reason" | "agent">; agent?: Partial<Agent>; undated?: boolean };
 
@@ -253,7 +253,7 @@ export class MockBoxes {
       ];
       for (const [term, change] of all) {
         this.ready.add(term);
-        this.host.add({ ...this.agent("host", term, "claude"), label: term, ...change });
+        this.host.add({ ...this.agent("host", term, "claude"), ...change });
       }
       return;
     }
@@ -444,7 +444,7 @@ export class MockBoxes {
     return this.take("unacknowledged", "write_unknown", "not_written", "harness_refused", "waiting", "turn_ending");
   }
   handle(device: string, q: ClientMessage): BoxReply | undefined {
-    if (!/^(box\.(create|start|stop|delete)|agent\.(start|stop|resume|discard|models|configure))$/.test(q.t)) return;
+    if (!/^(box\.(create|start|stop|delete)|agent\.(start|stop|resume|discard|models|configure|rename))$/.test(q.t)) return;
     // An older hub doesn't know the message.
     if (!this.harnesses) return fail("bad_request");
     // After the first trial.
@@ -459,6 +459,7 @@ export class MockBoxes {
       case "agent.start": return this.start(device, r);
       case "agent.models":
       case "agent.configure": return this.models(device, r);
+      case "agent.rename": return this.rename(r);
       default: return this.act(device, r);
     }
   }
@@ -690,6 +691,22 @@ export class MockBoxes {
     const uses = this.uses(a);
     this.host.changed(a);
     return this.take("change_unanswered") ? fail("outcome_unknown") : ok(uses);
+  }
+  private rename(q: Extract<Request, { t: "agent.rename" }>): BoxReply {
+    const a = this.host.agents().find((a) => a.box?.box === q.box.box && a.box.agent === q.box.agent);
+    if (!a) return fail("not_found");
+    if (typeof q.name !== "string" || q.name && (size(q.name) > 64 || !validName(q.name))) return fail("bad_request");
+    if (this.take("box_unavailable")) return fail("box_unavailable", { reason: "failed" });
+    const was = a.renamed?.was ?? a.name;
+    if (q.name) {
+      a.name = q.name;
+      a.renamed = { by: "user", was };
+    } else if (a.renamed) {
+      a.name = was;
+      delete a.renamed;
+    }
+    this.host.changed(a);
+    return ok();
   }
   private act(device: string, q: Extract<Request, { t: "agent.stop" | "agent.resume" }>): BoxReply {
     const { box: id, agent } = q.box;

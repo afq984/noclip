@@ -34,6 +34,7 @@ import {
 import { subagentDock, subagentWorking } from "./subagent-view.ts";
 import "./box-sheet.ts";
 import "./agent-stop-sheet.ts";
+import "./rename-sheet.ts";
 import { dropped, takesFiles } from "./box-files.ts";
 import { elsewhereStrip } from "./elsewhere.ts";
 import { forTerminal } from "./terminal-sheet.ts";
@@ -126,6 +127,8 @@ export class HubApp extends SignalWatcher(LitElement) {
   @state() accessor healthOpen = false;
   @state() accessor promptsOpen = false;
   @state() accessor boxSheet = "";
+  /** The agent Rename was pressed for. */
+  @state() accessor renaming: { m: string; term: string } | undefined;
   /** The box and agent "Stop agent…" was pressed for. */
   @state() accessor agentStop:
     { box: string; agent: string; resume?: true } | undefined;
@@ -434,6 +437,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.feedbackPlaceholder = false;
     this.promptsOpen = false;
     this.boxSheet = "";
+    this.renaming = undefined;
     this.agentStop = undefined;
     this.terminalFor = undefined;
     this.newBox = false;
@@ -556,6 +560,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       this.promptsOpen = false;
       this.healthOpen = false;
       this.boxSheet = "";
+      this.renaming = undefined;
       this.agentStop = undefined;
       this.terminalFor = undefined;
       this.newBox = false;
@@ -1816,6 +1821,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         >
           ${icon("close")}
         </button>
+        ${!this.healthOpen && m.agent?.box ? this.nameRow(m.agent) : nothing}
         ${
           this.healthOpen
             ? html`<h2>Connection</h2>
@@ -1921,6 +1927,22 @@ export class HubApp extends SignalWatcher(LitElement) {
                 ${this.sheetEnd()}`
         }
       </section>
+    </div>`;
+  }
+  /** The whole name of an agent that noclip started, which the header may cut, and Rename. */
+  private nameRow(a: Agent) {
+    return html`<div class="sheet-name">
+      <bdi>${a.name}</bdi>
+      <button
+        type="button"
+        class="btn btn-quiet"
+        @click=${() => {
+          this.promptsOpen = false;
+          this.renaming = { m: a.m, term: a.term };
+        }}
+      >
+        Rename
+      </button>
     </div>`;
   }
   /** One tap, unless the Stop would end work or drop messages: then its sheet comes first. */
@@ -2096,7 +2118,7 @@ export class HubApp extends SignalWatcher(LitElement) {
           }
         </div>
       </main>
-      ${this.agentStop ? html`<hub-agent-stop-sheet .model=${m} .box=${this.agentStop.box} .agent=${this.agentStop.agent} .resume=${!!this.agentStop.resume} @close=${() => (this.agentStop = undefined)}></hub-agent-stop-sheet>` : nothing}${this.terminalFor ? html`<hub-terminal-sheet .model=${m} .box=${this.terminalFor.box} .agent=${this.terminalFor.agent} @close=${() => (this.terminalFor = undefined)}></hub-terminal-sheet>` : nothing}${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.newBox ? html`<hub-new-box .model=${m} @close=${() => (this.newBox = false)}></hub-new-box>` : nothing}${this.sheets()}${this.modelPicker()}<hub-chat-viewer
+      ${this.renaming ? html`<hub-rename-sheet .model=${m} .m=${this.renaming.m} .term=${this.renaming.term} @close=${() => (this.renaming = undefined)}></hub-rename-sheet>` : nothing}${this.agentStop ? html`<hub-agent-stop-sheet .model=${m} .box=${this.agentStop.box} .agent=${this.agentStop.agent} .resume=${!!this.agentStop.resume} @close=${() => (this.agentStop = undefined)}></hub-agent-stop-sheet>` : nothing}${this.terminalFor ? html`<hub-terminal-sheet .model=${m} .box=${this.terminalFor.box} .agent=${this.terminalFor.agent} @close=${() => (this.terminalFor = undefined)}></hub-terminal-sheet>` : nothing}${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.newBox ? html`<hub-new-box .model=${m} @close=${() => (this.newBox = false)}></hub-new-box>` : nothing}${this.sheets()}${this.modelPicker()}<hub-chat-viewer
         .selection=${this.media}
         .model=${m}
         @close=${() => (this.media = undefined)}
