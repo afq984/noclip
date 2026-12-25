@@ -59,6 +59,14 @@ goes on in a new session, with its background commands, subagents and timers (**
 - **Its result is no turn of the agent's.** It says `empty`, so nobody is told that a turn ended.
 - **The move follows the report alone,** not whether a message from noclip asked for it. The process is in the new session
   either way, and an agent that noclip suspended would go on there unseen.
+- **A `/clear` goes only when the agent is idle** and Claude Code has no other prompt, and what is sent later waits until
+  its turn is over (`Eligible`, `agent_clears`). Claude Code answers a prompt sent behind a waiting `/clear` in the new
+  conversation or, in 2.1.332, in the one before (**measured**). A command of the user's own called `/new` moves nothing,
+  and what waits goes after it.
+- **The time of a move** is that of the report, as a hub that was away reads it late. Both versions give one
+  (**measured**). Without it, or with one still to come, it's the hub's.
+- **The name.** An agent that the user started is named after its first message, by the app. After a `/clear` the hub does
+  the same with the next message from the user. An agent that another one started keeps the name it was given.
 
 ### After a refused session move
 

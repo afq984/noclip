@@ -133,9 +133,9 @@ func (r *router) holdPrompt(ctx context.Context, k child, q request, blocks []pr
 type eligibility func(claude.Queue) (bool, error)
 
 // gate decides on a run's holds, one at a time. It keeps which of the written
-// messages may still wait in the CLI: those from hub ID next on, and open. The
-// others were released, which is for good, so they are read once, not again for
-// each hold. The zero one has read none.
+// messages may still wait in the CLI: those from hub ID next on, and open, which
+// has the last one in any case. The others were released, which is for good, so they
+// are read once, not again for each hold. The zero one has read none.
 type gate struct {
 	eligible eligibility
 	next     uint64
@@ -219,6 +219,13 @@ func (g *gate) mayDispatch(ctx context.Context, c *sql.Conn, w input, turn strin
 	if err := rows.Err(); err != nil {
 		return false, err
 	}
+	q.Clears = claude.Clears(claude.LineText(w.Body))
+	if len(ids) > 0 {
+		if err := c.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM agent_clears WHERE box=? AND hub_id=?)",
+			w.Box, ids[len(ids)-1]).Scan(&q.Cleared); err != nil {
+			return false, err
+		}
+	}
 	ok, err := g.eligible(q)
 	if err != nil {
 		return false, err
@@ -226,7 +233,7 @@ func (g *gate) mayDispatch(ctx context.Context, c *sql.Conn, w input, turn strin
 	// Holds go in the order of their IDs, so no other message before w will.
 	g.next, g.open = w.HubID, nil
 	for i, p := range q.Written {
-		if !p.Released() {
+		if !p.Released() || i == len(ids)-1 {
 			g.open = append(g.open, ids[i])
 		}
 	}

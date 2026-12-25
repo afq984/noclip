@@ -5,6 +5,7 @@ import type { Box } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
 
 test("a start's name is the message's first words, cleaned as the hub asks", () => {
+  // The hub does it too, after a /clear, and has the same cases: internal/agentwire/name_test.go.
   const cases: [string, string][] = [
     ["Fix the login redirect", "Fix the login redirect"],
     ["\r\n\n  Fix it\nand the rest", "Fix it"],
@@ -30,6 +31,8 @@ test("a start's name is the message's first words, cleaned as the hub asks", () 
     // Sixteen emoji are 64 B, too many with the "…"; none is cut in two.
     ["🔥".repeat(30), `${"🔥".repeat(15)}…`],
     ["👩\u200d💻".repeat(20), `${"👩\u200d💻".repeat(5)}…`],
+    ["👍🏽".repeat(20), `${"👍🏽".repeat(7)}…`],
+    ["e\u0301".repeat(40), `${"e\u0301".repeat(20)}…`],
     // Go writes "<" as six bytes.
     ["<".repeat(40), `${"<".repeat(10)}…`],
     // Nothing to see: no name at all.

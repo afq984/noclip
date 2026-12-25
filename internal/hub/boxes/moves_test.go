@@ -4,9 +4,11 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
@@ -98,6 +100,30 @@ func TestMoveSaved(t *testing.T) {
 	}
 }
 
+// A move has Claude Code's time of the /clear, however late the hub reads of it, or
+// without a good one the hub's.
+func TestMoveTime(t *testing.T) {
+	for said, want := range map[string]int64{
+		`,"timestamp":"2026-03-04T05:06:07.089Z"`: 1772600767089,
+		`,"timestamp":"2996-03-04T05:06:07.089Z"`: 0,
+		`,"timestamp":"1926-03-04T05:06:07.089Z"`: 0,
+		`,"timestamp":7`: 0,
+		``:               0,
+	} {
+		p := newOutputPeer(t)
+		p.exec(t, "UPDATE box_processes SET startup='ready'")
+		since := time.Now().UnixMilli()
+		p.feed(t, startedFrame+strings.Replace(clearFrame, `"}`, `"`+said+`}`, 1))
+		p.restart(t)
+		p.feed(t, sessionFrame(claude.LineID("box", "session", "next")))
+		var at int64
+		check(t, p.db.DB.QueryRow("SELECT at FROM agent_moves").Scan(&at))
+		if want != 0 && at != want || want == 0 && (at < since || at > time.Now().UnixMilli()) {
+			t.Errorf("%s: %d", said, at)
+		}
+	}
+}
+
 // A repeat of the request that began a run finds it, though its session is another
 // one by now. The run's Resume goes on from that, and from the first one if Claude
 // Code ended before it had named another.
@@ -109,7 +135,7 @@ func TestStartsAfterMove(t *testing.T) {
 	k := child{startKey: s.startKey, Process: 7}
 	move := func(from, to string) {
 		t.Helper()
-		check(t, f.db.Tx(ctx, func(c *sql.Conn) error { return moveSession(ctx, c, k, from, to) }))
+		check(t, f.db.Tx(ctx, func(c *sql.Conn) error { return moveSession(ctx, c, k, from, to, nil) }))
 	}
 	move(s.Session, "second")
 	move("second", "third")
@@ -200,6 +226,127 @@ func TestClear(t *testing.T) {
 	}
 }
 
+// What is sent behind a /clear waits until that is done, and so goes to the new session,
+// whoever sent it and over a new hub. A /clear waits for the turn before it. A command
+// of the user's own with the name moves nothing, and what follows goes on after it.
+func TestBehindClear(t *testing.T) {
+	f := newPlayers(t)
+	who := f.up(t, launch.HostID, f.start(t, "helper", "hello").Agent)
+	f.turns(t, who, 1)
+	f.turns(t, f.boss, 1) // the notice of that
+	first, own := f.session(t, who.Agent), f.session(t, f.boss.Agent)
+	f.play(t, "long", opens, "wait over", says("done"))
+	f.play(t, "clear", "wait asked", resets, "new session", opens, "wait cleared", cleared)
+	heard := func(session string) string {
+		b, _ := os.ReadFile(filepath.Join(f.said, "heard-"+session))
+		return string(b)
+	}
+	held := func(want int) {
+		t.Helper()
+		var n int
+		check(t, f.db.DB.QueryRow("SELECT count(*) FROM box_requests WHERE state='held' AND job=(SELECT job FROM box_drivers WHERE agent=?)", who.Agent).Scan(&n))
+		if n != want {
+			t.Errorf("%d messages wait, want %d", n, want)
+		}
+	}
+	quiet := func() { // the loop looks a few times
+		for range 3 {
+			f.m.Wake(launch.HostID)
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	f.message(t, "dev_phone", launch.HostID, who.Agent, "@long")
+	f.open(t, who)
+	f.message(t, "dev_phone", launch.HostID, who.Agent, "/clear")
+	f.message(t, "dev_phone", launch.HostID, who.Agent, "the user's")
+	f.send(t, who, "the boss's")
+	quiet()
+	held(3)
+	f.goOn(t, "over")
+	f.heard(t, who, "/clear")
+	quiet()
+	held(2)
+	f.hub(t)
+	f.opened(t, launch.HostID)
+	quiet()
+	held(2)
+	f.goOn(t, "asked")
+	until(t, "another session", func() bool { return f.session(t, who.Agent) != first })
+	quiet()
+	held(2) // the turn goes on
+	f.goOn(t, "cleared")
+	f.heard(t, who, "the user's")
+	f.heard(t, who, "the boss's")
+	if got := heard(first); strings.Contains(got, "the user's") || strings.Contains(got, "the boss's") {
+		t.Error("the first session heard", got)
+	}
+
+	// The user's own /new, a skill.
+	f.play(t, "clear", opens, "wait worked", says("skill"))
+	f.message(t, "dev_phone", launch.HostID, f.boss.Agent, "/new page")
+	f.message(t, "dev_phone", launch.HostID, f.boss.Agent, "after the skill")
+	f.heard(t, f.boss, "/new page")
+	quiet()
+	if strings.Contains(heard(own), "after the skill") {
+		t.Error("it didn't wait")
+	}
+	f.goOn(t, "worked")
+	f.heard(t, f.boss, "after the skill")
+	if got := f.session(t, f.boss.Agent); got != own {
+		t.Error("moved to", got)
+	}
+}
+
+// The first message that the user sends after a /clear gives their agent its name, as
+// the first of all did. One that an agent started keeps its own.
+func TestNameAfterClear(t *testing.T) {
+	f := newPlayers(t)
+	helper := f.up(t, launch.HostID, f.start(t, "helper", "hello").Agent)
+	named := func(who StartedAgent, want string) {
+		t.Helper()
+		a, err := readAgent(t.Context(), f.db, launch.HostID, who.Agent)
+		check(t, err)
+		if a.Name != want {
+			t.Errorf("%s is called %q, want %q", who.Agent, a.Name, want)
+		}
+	}
+	say := func(who StartedAgent, text string) {
+		t.Helper()
+		f.message(t, "dev_phone", launch.HostID, who.Agent, text)
+		f.heard(t, who, text)
+	}
+	clear := func(who StartedAgent, text string) {
+		t.Helper()
+		from := f.session(t, who.Agent)
+		f.message(t, "dev_phone", launch.HostID, who.Agent, text)
+		until(t, "another session", func() bool { return f.session(t, who.Agent) != from })
+	}
+	f.exec(t, "UPDATE box_drivers SET name='the first' WHERE agent='"+f.boss.Agent+"'")
+	say(f.boss, "no /clear yet")
+	named(f.boss, "the first")
+	clear(f.boss, "/clear old one")
+	named(f.boss, "the first")
+	if a := f.request(t, launch.HostID, helper, msgwire.Request{Op: "send", Key: "up", To: "starter", Text: "an agent's"}); !a.OK {
+		t.Fatal(a)
+	}
+	f.heard(t, f.boss, "an agent's")
+	named(f.boss, "the first")
+	clear(f.boss, "/reset")
+	f.stop(t, f.boss)
+	f.boss = f.resume(t, f.boss)
+	say(f.boss, "\n Fix the\tlogin \nand more")
+	named(f.boss, "Fix the login")
+	say(f.boss, "the next")
+	named(f.boss, "Fix the login")
+	clear(f.boss, "/new")
+	say(f.boss, "Something else")
+	named(f.boss, "Something else")
+
+	clear(helper, "/clear")
+	say(helper, "from the user")
+	named(helper, "helper")
+}
+
 // Claude Code can end after it has reported a /clear and before it has said which
 // session it goes on with. A Resume then goes on with the old one.
 func TestClearCutOff(t *testing.T) {
@@ -240,8 +387,13 @@ func TestClearCutOff(t *testing.T) {
 }
 
 // An agent that says it went on in another one's session is at fault by itself: the
-// others of the box, that one among them, go on.
+// others of the box, that one among them, go on. One that has ended has its session too.
 func TestClearIntoTakenSession(t *testing.T) {
+	t.Run("live", func(t *testing.T) { clearIntoTaken(t, false) })
+	t.Run("ended", func(t *testing.T) { clearIntoTaken(t, true) })
+}
+
+func clearIntoTaken(t *testing.T, ended bool) {
 	f := liveFleet(t, 1)
 	id := f.ids[0]
 	taken := claude.LineID(id, "session", "b")
@@ -250,12 +402,18 @@ func TestClearIntoTakenSession(t *testing.T) {
 	f.ready(t, id, "a")
 	f.ready(t, id, "b")
 	r := f.opened(t, id)
+	if ended {
+		f.stopAgent(t, id, "b")
+		f.ended(t, id, "b")
+	}
 	check(t, os.WriteFile(a+"/go", nil, 0600))
 	until(t, "a's fault", func() bool { return f.driverOf(t, id, "a").Reason == "session_moved" })
-	check(t, os.WriteFile(b+"/go", nil, 0600))
-	until(t, "b to go on", func() bool {
-		return slices.ContainsFunc(f.told(id, "b"), func(s string) bool { return strings.Contains(s, `"n":"2"`) })
-	})
+	if !ended {
+		check(t, os.WriteFile(b+"/go", nil, 0600))
+		until(t, "b to go on", func() bool {
+			return slices.ContainsFunc(f.told(id, "b"), func(s string) bool { return strings.Contains(s, `"n":"2"`) })
+		})
+	}
 	if f.opened(t, id) != r {
 		t.Error("the box was opened again")
 	}
@@ -263,7 +421,7 @@ func TestClearIntoTakenSession(t *testing.T) {
 	if d := f.ended(t, id, "a"); d.State != "stopped" || d.Reason != "session_moved" {
 		t.Errorf("a: %+v", d)
 	}
-	if d := f.driverOf(t, id, "b"); d.State != "live" || d.Reason != "" {
+	if d := f.driverOf(t, id, "b"); !ended && d.State != "live" || d.Reason != "" {
 		t.Errorf("b: %+v", d)
 	}
 	var moved int

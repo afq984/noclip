@@ -6,7 +6,9 @@ type Queue struct {
 	Checkpoint
 	Session, Turn  string
 	CandidateBytes int
-	Written        []WrittenPrompt // but for lines that were Released before
+	Written        []WrittenPrompt // but for lines that were Released before the last one
+	Clears         bool            // the candidate is a /clear
+	Cleared        bool            // the last of Written is one
 }
 
 // WrittenPrompt counts one written line even if it has no matched events.

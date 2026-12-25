@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strconv"
+	"time"
 )
 
 // The flags the router acts on. Busy prompts go into the CLI's own queue only
@@ -35,9 +36,10 @@ type turnState struct {
 	Opened bool      `json:"opened,omitempty"` // a turn has opened in this process
 	Turn   *openTurn `json:"turn,omitempty"`
 	Init   *advert   `json:"init,omitempty"` // this process's latest system/init
-	// Claude Code reported a /clear, and the next system/init says which session it
-	// goes on with.
-	Cleared bool `json:"cleared,omitempty"`
+	// Claude Code reported a /clear, at this time in ms if it said so, and the next
+	// system/init says which session it goes on with.
+	Cleared   bool  `json:"cleared,omitempty"`
+	ClearedAt int64 `json:"clearedAt,omitempty"`
 }
 
 type openTurn struct {
@@ -106,12 +108,12 @@ func (d *decoder) turnFrame(start, end int64, typ string, f fields) (took, ok bo
 		}
 		about := map[string]any{"own": session == d.Session}
 		if d.Cleared && session != "" && session != d.Session {
-			about["moved"], d.Session, d.out.Moved = true, session, session
+			about["moved"], about["at"], d.Session, d.out.Moved = true, d.ClearedAt, session, session
 		}
 		if !d.advertise(start, end, a) {
 			return true, false
 		}
-		d.Cleared = false
+		d.Cleared, d.ClearedAt = false, 0
 		listed := f.strs("user_message_uuids") // "" holds the place of a damaged entry
 		if d.Turn == nil {
 			d.open(start, end, key(append(listed, "")[0]), "init")
@@ -146,7 +148,10 @@ func (d *decoder) turnFrame(start, end int64, typ string, f fields) (took, ok bo
 		if !validUUID(prompt) {
 			prompt = ""
 		}
-		d.Cleared = f.str("trigger") == "clear"
+		d.Cleared, d.ClearedAt = f.str("trigger") == "clear", 0
+		if at, err := time.Parse(time.RFC3339, f.str("timestamp")); err == nil {
+			d.ClearedAt = at.UnixMilli()
+		}
 		d.observe(end, "reset", d.turnKey(), "", prompt, map[string]any{"trigger": clip(f.str("trigger"), 64)})
 	case typ == "result":
 		var isError any = false

@@ -345,10 +345,10 @@ Enforce the unique claim on box, harness and session at save.
 
 After a `/clear` Claude Code goes on in another session. In the commit that applies its
 `session` event, move `session` on `box_starts` and `box_drivers` together, and keep the
-one before in `agent_moves(box, job, n, session, before)`. If a driver that hasn't ended
-has the new session, refuse the frame and suspend this child alone. A repeated save of
-that commit finds the new session and changes nothing. A repeated start compares with the
-session it once asked for, the first `before`.
+one before in `agent_moves(box, job, n, session, before, at, named)`. If another driver
+has the new session, an ended one too, refuse the frame and suspend this child alone. A
+repeated save of that commit finds the new session and changes nothing. A repeated start
+compares with the session it once asked for, the first `before`.
 
 A refused `conversation_reset` or a different reported session leaves the live
 process on a possibly unclaimed session. Observe saves a `reset` or `session_change`

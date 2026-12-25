@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // decodeAs decodes a whole trace for the job whose session is the trace's own.
@@ -238,6 +239,10 @@ func TestCleared(t *testing.T) {
 		inits := lines(out, `"subtype":"init"`)
 		moving := inits[slices.IndexFunc(inits, func(l traceLine) bool { return l.start > reset.start })]
 		from, to := reset.f.str("session_id"), moving.f.str("session_id")
+		at, err := time.Parse(time.RFC3339, reset.f.str("timestamp"))
+		if err != nil {
+			t.Fatal(err)
+		}
 		o, err := DecodeRead(Input{Session: from, Stdout: out, StdoutEOF: true})
 		if err != nil || o.Moved != to || o.Stdout != moving.end {
 			t.Fatalf("%s: moved to %q at %d, want %q at %d: %v", name, o.Moved, o.Stdout, to, moving.end, err)
@@ -247,7 +252,7 @@ func TestCleared(t *testing.T) {
 			t.Errorf("%s: %s at %d is live last", name, last.Type, last.End)
 		}
 		got, st := decodeAs(t, out)
-		if st.Session != to || st.Cleared {
+		if st.Session != to || st.Cleared || st.ClearedAt != 0 {
 			t.Errorf("%s: %+v", name, st)
 		}
 		var sessions []string
@@ -265,7 +270,7 @@ func TestCleared(t *testing.T) {
 				break
 			}
 		}
-		if want := []string{from + `{"own":true}`, to + `{"moved":true,"own":false}`}; !slices.Equal(sessions, want) {
+		if want := []string{from + `{"own":true}`, to + `{"at":` + fmt.Sprint(at.UnixMilli()) + `,"moved":true,"own":false}`}; !slices.Equal(sessions, want) {
 			t.Errorf("%s: %q, want %q", name, sessions, want)
 		}
 	}

@@ -30,7 +30,8 @@ import (
 // with that play's lines, and any other with a turn that says ok. In a play UUID
 // is the message's ID and SID the session's. A line "wait x" waits for the file x,
 // "play x" goes on with that play, "hear answer" waits for one and prints it, "new
-// session" makes SID another one, and "exit" ends the program. /clear is a play too.
+// session" makes SID another one, and "exit" ends the program. /clear, /reset and /new
+// are the play clear.
 type players struct {
 	*talkers
 	boss StartedAgent
@@ -74,7 +75,7 @@ func newPlayers(t *testing.T) *players {
 		case $line in *'"type":"user"'*) ;; *) continue;; esac
 		printf '%s\n' "$line" >>"$dir/heard-$sid"
 		v=${line#*\"uuid\":\"}; v=${v%%\"*}
-		case $line in *'text":"@'*|*'> @'*) n=${line#*@}; n=${n%%[!a-z0-9-]*};; *'text":"/clear'*) n=clear;; *) n=plain;; esac
+		case $line in *'text":"@'*|*'> @'*) n=${line#*@}; n=${n%%[!a-z0-9-]*};; *'text":"/clear'*|*'text":"/reset'*|*'text":"/new'*) n=clear;; *) n=plain;; esac
 		[ "$n" = quiet ] || for s in queued started; do printf '{"type":"command_lifecycle","command_uuid":"%s","state":"%s","session_id":"%s"}\n' "$v" $s "$sid"; done
 		play "$n"
 		printf '{"type":"command_lifecycle","command_uuid":"%s","state":"completed","session_id":"%s"}\n' "$v" "$sid"

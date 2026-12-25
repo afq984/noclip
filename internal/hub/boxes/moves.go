@@ -5,11 +5,25 @@ package boxes
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"strings"
+	"time"
+
+	"github.com/afq984/noclip/internal/agentwire"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
 // moveSession saves that a run went on in the session to. The one it had is over:
-// another agent may take it, and the run's next one goes on from the new one.
-func moveSession(ctx context.Context, c *sql.Conn, k child, from, to string) error {
+// another agent may take it, and the run's next one goes on from the new one. said is
+// the payload of the event that tells of it, with the time of the /clear. Without one,
+// or with one to come, it's now.
+func moveSession(ctx context.Context, c *sql.Conn, k child, from, to string, said []byte) error {
+	var p struct{ At int64 }
+	json.Unmarshal(said, &p)
+	at := time.Now().UnixMilli()
+	if p.At > 0 {
+		at = min(at, p.At)
+	}
 	if err := changeOne(ctx, c, `UPDATE box_starts SET session=?4 WHERE box=?1 AND job=?2 AND session=?3`,
 		k.Box, k.Job, from, to); err != nil {
 		return err
@@ -18,6 +32,33 @@ func moveSession(ctx context.Context, c *sql.Conn, k child, from, to string) err
 		k.Box, k.Job, from, to); err != nil {
 		return err
 	}
-	return changeOne(ctx, c, `INSERT INTO agent_moves(box,job,n,session,before)
-		SELECT ?1,?2,count(*),?4,?3 FROM agent_moves WHERE box=?1 AND job=?2`, k.Box, k.Job, from, to)
+	return changeOne(ctx, c, `INSERT INTO agent_moves(box,job,n,session,before,at)
+		SELECT ?1,?2,count(*),?4,?3,?5 FROM agent_moves WHERE box=?1 AND job=?2`, k.Box, k.Job, from, to, at)
+}
+
+// clearOrName saves of a message, as it goes to the agent, that it is a /clear: those
+// after it wait until its turn is over. The first other one that the user sends after a
+// move gives the agent its name, as the app names an agent after its first message.
+// An agent that another one started keeps the name it was given.
+func clearOrName(ctx context.Context, c *sql.Conn, w input) error {
+	text := claude.LineText(w.Body)
+	if claude.Clears(text) { // it may go again, if the box didn't take it
+		_, err := c.ExecContext(ctx, "INSERT OR IGNORE INTO agent_clears(box,hub_id) VALUES(?,?)", w.Box, w.HubID)
+		return err
+	}
+	name := agentwire.FirstWords(text)
+	if !strings.HasPrefix(w.Key, "send/") || strings.Contains(w.Source, ":") || name == "" {
+		return nil
+	}
+	moved, err := c.ExecContext(ctx, `UPDATE agent_moves SET named=1 WHERE named=0 AND box=?1
+		AND session=(SELECT session FROM box_drivers WHERE box=?1 AND job=?2)`, w.Box, w.Job)
+	if err != nil {
+		return err
+	}
+	if n, err := moved.RowsAffected(); err != nil || n == 0 {
+		return err
+	}
+	_, err = c.ExecContext(ctx, `UPDATE box_drivers SET name=?3 WHERE box=?1 AND job=?2
+		AND EXISTS (SELECT 1 FROM box_starts WHERE box=?1 AND job=?2 AND starter='owner')`, w.Box, w.Job, name)
+	return err
 }

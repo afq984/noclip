@@ -105,16 +105,7 @@ func undelivered(ctx context.Context, c *sql.Conn, box string, hubID uint64, why
 		return err
 	}
 	return tell(ctx, c, k, func() error {
-		var line struct {
-			Message struct{ Content []struct{ Text string } }
-		}
-		if err := json.Unmarshal(body, &line); err != nil {
-			return err
-		}
-		if len(line.Message.Content) != 1 {
-			return errStale
-		}
-		said, ok := underHeading(line.Message.Content[0].Text, n.to)
+		said, ok := underHeading(claude.LineText(body), n.to)
 		if !ok {
 			return errStale
 		}

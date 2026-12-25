@@ -66,8 +66,10 @@ func (w WrittenPrompt) Released() bool {
 // confers nothing. With a turn open or any line outstanding, it needs this
 // process's latest init to advertise msg_lifecycle_v1, an open turn to have had
 // its own init, and every outstanding line to have been queued. Without those
-// a prompt goes only when idle with nothing outstanding. It reads each event
-// once, so its cost grows linearly with the job's written lines.
+// a prompt goes only when idle with nothing outstanding. So does a /clear in any
+// case, and what follows one waits until its own turn is over: Claude Code may
+// otherwise take that into the conversation before it. It reads each event once,
+// so its cost grows linearly with the job's written lines.
 func Eligible(q Queue) (bool, error) {
 	var s state
 	switch {
@@ -100,6 +102,9 @@ func Eligible(q Queue) (bool, error) {
 	}
 	if s.Turn == nil && !outstanding {
 		return true, nil
+	}
+	if q.Clears || q.Cleared && (outstanding || s.Turn.Key == q.Written[len(q.Written)-1].LineID) {
+		return false, nil
 	}
 	lifecycle := s.Init != nil && slices.Contains(s.Init.Flags, FlagLifecycle)
 	return lifecycle && (s.Turn == nil || s.Turn.Init) && queued, nil

@@ -30,6 +30,7 @@ go_library(
         "schema.sql",
         "boxes.sql",
         "migrations/ext_0008_agent_moves.sql",
+        "migrations/ext_0009_agent_clears.sql",
     ],
     importpath = "github.com/afq984/noclip/internal/hub/store",
     visibility = ["//:__subpackages__"],

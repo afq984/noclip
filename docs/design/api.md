@@ -1379,7 +1379,7 @@ diagnostic, attribution or capability a box supplies routes a request, names a t
 | Agent field | Where the hub gets it |
 |---|---|
 | `m`, `term`, `box`, `kind`, `harnessName` | Its own box record and the harness chosen at `agent.start`. |
-| `name` | The one given at `agent.start`, else empty: the app then shows the folder's last part. Only a label: nothing finds an agent by it. A name the user gives will replace it (no request yet). |
+| `name` | The one given at `agent.start`, else empty: the app then shows the folder's last part. Only a label: nothing finds an agent by it. After a `/clear` an agent that the user started gets a new one, made of their next message as the app makes the first. A name the user gives will replace it (no request yet). |
 | `session` | A Claude Code host agent's session ID, once a message has been written to it or it went on with a conversation: with `cwd`, what `claude --resume` takes. |
 | `startedBy` | The saved start's starter: the ID of the agent in the same box that started this one. Left out when the user did, as for every agent so far. |
 | `conv.key`, `cwd` | The saved start: the session and folder noclip chose. Only after a `/clear` is the session the one that Claude Code went on in, and `conv.key` changes while the agent runs. `cwd` is sent with the box's or host's home written `~` (`~` itself, or `~/…`); what is saved is the full path. |
