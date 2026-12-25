@@ -51,6 +51,8 @@ type Send struct {
 	Approve bool
 	Blocks  json.RawMessage
 	HeldMS  int64
+	// Comments is payload.comments as posted.
+	Comments json.RawMessage
 }
 
 // Send saves a message, or finds the one saved under its rid, and says what it
@@ -60,6 +62,9 @@ func (m *Manager) Send(ctx context.Context, q Send, text, perAgent int) (SendSta
 		Question: q.Question, Text: q.Text, Answers: q.Answers, Approve: q.Approve, HeldMS: q.HeldMS}
 	if q.Blocks != nil {
 		s.Blocks = []promptBlock{{Kind: "blocks", Data: q.Blocks}}
+	}
+	if q.Comments != nil && json.Unmarshal(q.Comments, &s.Comments) != nil {
+		return SendState{}, sendError("bad_request")
 	}
 	if _, err := m.send(ctx, s, sendLimits{Text: text, PerAgent: perAgent, Files: m.files}); err != nil {
 		return SendState{}, err

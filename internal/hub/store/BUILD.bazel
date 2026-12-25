@@ -29,6 +29,7 @@ go_library(
         "migrations/ext_0007_agent_choices.sql",
         "schema.sql",
         "boxes.sql",
+        "migrations/ext_0012_send_comments.sql",
     ],
     importpath = "github.com/afq984/noclip/internal/hub/store",
     visibility = ["//:__subpackages__"],

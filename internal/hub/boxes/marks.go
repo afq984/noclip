@@ -34,6 +34,8 @@ type promptRecord struct {
 	event              string // a notice's
 	sum                []byte // of what was sent, without noclip's line and marks
 	files              []transcript.File
+	words              string // the user's own, of a message with comments
+	comments           []transcript.Comment
 }
 
 // mark is what a reading of a conversation adds to its entries, which are copies.
@@ -79,6 +81,10 @@ func (m *Manager) markAgents(k viewKey, entries []conv.Entry, known map[string]p
 			// The user sent this one with files: they stand where the note
 			// with their paths stood.
 			u.Text, u.Files = withoutNote(u.Text), slices.Clone(known[u.Sends[0]].files)
+		}
+		if len(u.Sends) == 1 && known[u.Sends[0]].comments != nil {
+			// Likewise the comments, under the words.
+			u.Text, u.Comments = known[u.Sends[0]].words, known[u.Sends[0]].comments
 		}
 		for _, id := range u.Sends {
 			r, ok := known[id]
@@ -156,8 +162,9 @@ func (m *Manager) promptRecords(ctx context.Context, box string, ids []string) (
 	// Lines are indexed within their run, so this looks each up in each of the
 	// box's runs, and doesn't grow with all that was ever sent.
 	rows, err := m.store.DB.QueryContext(ctx, `SELECT r.line_id,r.source,r.request_key,r.kind,r.body_sha,
-		coalesce((SELECT max(name) FROM box_drivers WHERE box=r.box AND agent=substr(r.source,instr(r.source,':')+1)),'')
+		coalesce((SELECT max(name) FROM box_drivers WHERE box=r.box AND agent=substr(r.source,instr(r.source,':')+1)),''),coalesce(c.words,''),coalesce(c.comments,'null')
 		FROM box_starts s CROSS JOIN box_requests r INDEXED BY box_request_line ON r.box=s.box AND r.job=s.job
+		LEFT JOIN send_comments c ON c.box=r.box AND c.source=r.source AND c.request_key=r.request_key
 		WHERE s.box=?1 AND r.line_id IS NOT NULL AND r.line_id IN (SELECT value FROM json_each(?2))`,
 		box, string(list))
 	if err != nil {
@@ -166,9 +173,12 @@ func (m *Manager) promptRecords(ctx context.Context, box string, ids []string) (
 	defer rows.Close()
 	records := map[string]promptRecord{}
 	for rows.Next() {
-		var line, key string
+		var line, key, comments string
 		var r promptRecord
-		if err := rows.Scan(&line, &r.source, &key, &r.kind, &r.sum, &r.name); err != nil {
+		if err := rows.Scan(&line, &r.source, &key, &r.kind, &r.sum, &r.name, &r.words, &comments); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(comments), &r.comments); err != nil {
 			return nil, err
 		}
 		if about, ok := strings.CutPrefix(key, noticeKey); ok {
