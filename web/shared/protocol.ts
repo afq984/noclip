@@ -916,6 +916,8 @@ export type ErrorCode =
   | "bad_body" | "bad_type" | "bad_attachment" | "storage_full" | "too_many_files" | "cid_conflict"
   | "box_unavailable" | "box_failed" | "outcome_unknown" | "agent_state" | "loss_changed"
   | "not_supported" | "harness_refused" | "agent_starting" | "busy" | "session_held" | "scan_incomplete" | "scan_failed"
+  /** The hub no longer has one of an agent.start's files, or it is another device's. */
+  | "file_gone"
   /** The session is an agent's already; `detail.box` and `detail.agent` name it. */
   | "session_taken";
 export interface Meta {
@@ -990,9 +992,11 @@ export type ClientMessage =
       name?: string;
       /**
        * The agent's first message, saved in the same step as the start and then
-       * sent as a box.send is. With the same key, another text is rid_conflict.
+       * sent as a box.send is. With the same key, another text or other blocks are
+       * rid_conflict. A host's takes `blocks` where `welcome.boxes.attach` is there, and
+       * with them its text may be empty.
        */
-      message?: { rid: string; text: string };
+      message?: { rid: string; text: string; blocks?: { blob: string }[] };
     }
   | BoxSend
   | { t: "agent.stop"; id: string; key: string; box: BoxRef; run: string }

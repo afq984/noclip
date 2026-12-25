@@ -2,6 +2,7 @@ import type { ChatFilter, ChatSlot } from "../shared/chat.ts";
 import {
   attachmentTray,
   attachButton,
+  dropOverlay,
   chatHint,
   chatSwitch,
 } from "./chat-controls.ts";
@@ -35,7 +36,7 @@ import { subagentDock, subagentWorking } from "./subagent-view.ts";
 import "./box-sheet.ts";
 import "./agent-stop-sheet.ts";
 import "./rename-sheet.ts";
-import { dropped, takesFiles } from "./box-files.ts";
+import { dropped, startTakesFiles, takesFiles } from "./box-files.ts";
 import { commentsOf, takesComments, tooManyComments } from "./comments.ts";
 import { elsewhereStrip } from "./elsewhere.ts";
 import { forTerminal } from "./terminal-sheet.ts";
@@ -643,7 +644,8 @@ export class HubApp extends SignalWatcher(LitElement) {
     )
       return;
     event.preventDefault();
-    if (this.hub.chat.route || !this.hub.chat.on) this.dragFiles = true;
+    if (this.hub.route === newAgent || this.hub.chat.route || !this.hub.chat.on)
+      this.dragFiles = true;
   }
   private dragLeave(event: DragEvent) {
     if (
@@ -658,8 +660,19 @@ export class HubApp extends SignalWatcher(LitElement) {
     event.preventDefault();
     this.dragFiles = false;
     const m = this.hub;
-    if (takesFiles(m, m.agent)) m.boxFiles.add(m, m.draftKey, dropped(data));
+    if (m.route === newAgent) {
+      // A start under way has its files.
+      if (m.agentStart.waiting || m.agentStart.saving) return;
+      if (startTakesFiles(m)) m.boxFiles.add(m, newAgent, dropped(data));
+      else this.refuseFiles();
+    } else if (takesFiles(m, m.agent))
+      m.boxFiles.add(m, m.draftKey, dropped(data));
     else if (!m.agent?.box) m.chat.add([...data.files]);
+  }
+  /** A box is ticked: what was pasted or dropped isn't attached, and that's said. */
+  private refuseFiles() {
+    if (this.hub.boxSupport?.attach)
+      this.hub.boxFiles.say(newAgent, "Files only work on Host for now.");
   }
   /** A file let go beside the conversation does nothing: the browser would open it in place of
    * the app. */
@@ -686,11 +699,20 @@ export class HubApp extends SignalWatcher(LitElement) {
   };
   private paste = (event: ClipboardEvent) => {
     const m = this.hub;
-    if (
-      !(event.target instanceof HTMLElement) ||
-      !event.target.matches("[data-testid=composer-input]")
-    )
+    if (!(event.target instanceof HTMLElement)) return;
+    if (event.target.matches(".new-composer .field")) {
+      const data = event.clipboardData;
+      if (!data?.files.length) return;
+      if (m.agentStart.waiting || m.agentStart.saving) return;
+      if (startTakesFiles(m)) {
+        if (m.boxFiles.paste(m, newAgent, data)) event.preventDefault();
+      } else if (m.boxSupport?.attach && !data.getData("text/plain").trim()) {
+        event.preventDefault();
+        this.refuseFiles();
+      }
       return;
+    }
+    if (!event.target.matches("[data-testid=composer-input]")) return;
     if (!m.chat.route) {
       if (
         takesFiles(m, m.agent) &&
@@ -1247,16 +1269,21 @@ export class HubApp extends SignalWatcher(LitElement) {
       a = m.agent;
     const limits = takesFiles(m, a) ? m.boxSupport?.attach : undefined;
     const on = !!m.chat.route || !!limits;
-    return html`<div class=${`drop ${on ? "" : "drop--off"}`}>
-      <div class="drop-box">
-        <b
-          >${on ? "Drop to attach" : a?.box ? "Can't send files" : html`Chat is off for <bdi>${a?.label ?? a?.name ?? ""}</bdi>`}</b
-        >
-        <span
-          >${m.chat.route ? `Images and text files · up to ${m.chat.limits.imageBytes >> 20} MB each · ${m.chat.limits.perMessage} per message` : limits ? `Images up to ${limits.imageBytes >> 20} MB, text files up to ${limits.textBytes >> 20} MB` : a?.box ? "Agents in boxes can't take files yet" : "Turn on chat in ⋯ to send files"}</span
-        >
-      </div>
-    </div>`;
+    return dropOverlay(
+      on,
+      on
+        ? "Drop to attach"
+        : a?.box
+          ? "Can't send files"
+          : html`Chat is off for <bdi>${a?.label ?? a?.name ?? ""}</bdi>`,
+      m.chat.route
+        ? `Images and text files · up to ${m.chat.limits.imageBytes >> 20} MB each · ${m.chat.limits.perMessage} per message`
+        : limits
+          ? `Images up to ${limits.imageBytes >> 20} MB, text files up to ${limits.textBytes >> 20} MB`
+          : a?.box
+            ? "Agents in boxes can't take files yet"
+            : "Turn on chat in ⋯ to send files",
+    );
   }
   private conversation() {
     const m = this.hub,
@@ -2300,6 +2327,13 @@ export class HubApp extends SignalWatcher(LitElement) {
                   .model=${m}
                   .back=${() => this.navigate("/")}
                   .close=${() => this.leavePage()}
+                  .dragging=${this.dragFiles}
+                  @dragenter=${this.dragEnter}
+                  @dragleave=${this.dragLeave}
+                  @dragover=${(event: DragEvent) => {
+                    if (this.dragFiles) event.preventDefault();
+                  }}
+                  @drop=${this.drop}
                 ></hub-new-agent>`
               : conversation
                 ? this.conversation()

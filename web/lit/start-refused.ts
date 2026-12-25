@@ -51,6 +51,14 @@ export function startRefused(
   refusal: Refusal,
   use: (place: Place) => void,
 ) {
+  // Its chip says which, and what to do.
+  const file =
+    refusal.code === "file_gone"
+      ? "Couldn't start: the hub no longer has one of the files. Attach it again."
+      : refusal.code === "too_large"
+        ? "Couldn't start: the files are too much for one message. Remove some."
+        : "";
+  if (file) return html`<p class="box-notice" role="alert">${file}</p>`;
   const detail = refusal.detail;
   const { why, folder, from, boxFolder } = detail ?? {};
   const explained =

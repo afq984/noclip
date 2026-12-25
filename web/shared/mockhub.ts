@@ -282,6 +282,11 @@ export class MockHub {
       },
       resumed: (a) => this.afterDelivery?.(a),
     }, clone(fixtures.agents.boxes ?? []));
+    this.boxes.refusedFiles = (blocks) => {
+      if (!this.attach.limits) return "not_supported";
+      const files = this.attach.take(blocks);
+      return typeof files === "string" ? files : undefined;
+    };
     // Conversations are identified by (machine, stream), even when fixtures reuse a key.
     this.pages = new Map(
       fixtures.agents.machines.flatMap((machine) =>
@@ -1172,7 +1177,9 @@ export class MockHub {
       // A start's first message is saved with it, and then goes as any other.
       if (q.t === "agent.start" && q.message && boxReply.t === "ok")
         this.accept(c, { t: "send", id: "", rid: q.message.rid, m: boxMachine(q.box), term: boxReply.agent!, kind: "text",
-          aim: { run: boxReply.run! }, payload: { text: q.message.text }, clientAt: this.clock, heldMs: 0 } as unknown as Send);
+          aim: { run: boxReply.run! },
+          payload: { text: q.message.text, ...(q.message.blocks ? { blocks: q.message.blocks } : {}) },
+          clientAt: this.clock, heldMs: 0 } as unknown as Send);
       return;
     }
     // A box address never reaches a handler written for terminals.

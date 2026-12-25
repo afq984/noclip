@@ -2,6 +2,7 @@ import { html, nothing } from "lit";
 import { driverNote } from "../shared/box-status.ts";
 import type { Agent } from "../shared/protocol.ts";
 import { homeRelative, newAgent } from "./agent-start.ts";
+import { startTakesFiles } from "./box-files.ts";
 import type { HubStore } from "./model.ts";
 import { canStartAgents } from "./new-agent.ts";
 import { stoppedUnready } from "./driver-word.ts";
@@ -28,10 +29,12 @@ function startAgain(model: HubStore, a: Agent) {
     model.agentStart.use(model, uses);
   if (text && !model.draft.includes(text))
     model.setDraft([model.draft, text].filter(Boolean).join("\n"));
-  // The form takes no files: it says that theirs have to be attached again.
-  model.agentStart.leaveBehind(
-    sent.reduce((n, m) => n + (m.files?.length ?? 0), 0),
-  );
+  // The files come too: the uploads stay when a start fails. Where the start takes none, it says
+  // that theirs have to be attached again.
+  const files = sent.flatMap((m) => m.files ?? []);
+  const takes = startTakesFiles(model);
+  if (takes) model.boxFiles.putBack(model, newAgent, files);
+  model.agentStart.leaveBehind(takes ? 0 : files.length);
 }
 
 /**

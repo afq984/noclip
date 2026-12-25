@@ -182,8 +182,10 @@ function validName(name: string): boolean {
 }
 
 /** A first message is refused as a box.send's text is, before anything is saved. */
-const badMessage = ({ rid, text }: { rid: string; text: string }) =>
-  !isBoxRid(rid) || !text || /[\x00-\x08\x0b-\x1f\x7f]/.test(text) || new TextEncoder().encode(text).length > 16384;
+const badMessage = (m: { rid: string; text: string; blocks?: unknown[] }) => {
+  const { rid, text, blocks } = m;
+  return "comments" in m || blocks?.length === 0 || !isBoxRid(rid) || (!text && !blocks) || /[\x00-\x08\x0b-\x1f\x7f]/.test(text) || new TextEncoder().encode(text).length > 16384;
+};
 /** The start choices the hub would refuse, whatever the box's state. */
 function badChoices(q: Extract<Request, { t: "agent.start" }>): BoxReply | undefined {
   const { folder, model, effort, name } = q;
@@ -592,6 +594,10 @@ export class MockBoxes {
   }
   /** The rids of starts' first messages. */
   private firsts = new Set<string>();
+  /** Why a first message's files can't be taken, as the hub finds it: set by the whole mock,
+   * which holds the uploads. */
+  refusedFiles: (blocks: { blob: string }[]) => "not_supported" | "file_gone" | "too_large" | undefined =
+    () => "not_supported";
   /** Why a message a start brought is refused when the start failed: it never reached the agent. */
   unwritten(a: Agent, q: Send) {
     return a.driver?.state === "failed" && this.firsts.has(q.rid);
@@ -613,12 +619,14 @@ export class MockBoxes {
       ?? this.refusedFolder(q.folder);
     if (bad) return bad;
     const key = `${device}/start/${q.box}/${q.key}`;
-    const sig = JSON.stringify([q.t, q.harness, q.folder, q.mode, q.model, q.effort, q.name, q.message?.rid, q.message?.text, q.session]);
+    const sig = JSON.stringify([q.t, q.harness, q.folder, q.mode, q.model, q.effort, q.name, q.message?.rid, q.message?.text, q.message?.blocks, q.session]);
     const old = this.keys.get(key);
     if (old) return old.sig === sig ? ok({ box: old.box, agent: old.agent!, run: old.run! }) : fail("rid_conflict");
     this.wake(box);
     if (box.phase !== "running" || box.router)
       return fail("box_unavailable", { reason: boxStatus(box).status });
+    const refused = q.message?.blocks && (box.kind === "host" ? this.refusedFiles(q.message.blocks) : "not_supported");
+    if (refused) return fail(refused);
     const h = this.harnesses!.find((h) => h.kind === q.harness && h.agents);
     const model = box.models?.find((m) => m.value === (q.model ?? "default"));
     if (!h || !box.harnesses.includes(q.harness) || q.mode !== undefined && !h.modes!.includes(q.mode)

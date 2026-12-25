@@ -667,6 +667,18 @@ that key until the hub answers, so no second agent is made. The screen then beco
 conversation, and Back leads to the list. A phone that was paired again is a new device and doesn't
 send what the old one saved: the text stays in the field, as one that may not have started.
 
+**Files with the first message** (host agents). "New agent" takes pictures and text files as a
+conversation does: the paperclip, paste and drop, with the same chips, also while no place is ticked
+if there is a host that takes them. With a box ticked there is no paperclip, and what is pasted or
+dropped isn't attached. Start is off until the files can go, and a line above it says why, the first
+of these: a box is ticked; a file failed or can't be sent; offline; files but no words ("Add a few
+words: they give the agent its name."); the message is a command of the harness's own ("Files can't
+go with a command. Remove them or write a message."); an upload still runs.
+
+A start that was refused or not answered keeps the words and the files. After a start the files show
+on the message. "Start again" on an agent that never got the message brings its files with its
+words, and says how many stayed where the next start takes none.
+
 ## 5. Composer
 
 ### 5.1 Layout, Send and keys

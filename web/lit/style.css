@@ -737,6 +737,14 @@ hub-new-agent {
     display: none;
   }
 }
+/* Why the files on New agent can't go yet, above the message. */
+.start-why {
+  margin: var(--space-2) 0 0;
+  padding: 0 var(--space-2);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+}
 /* The places rest on the message, within reach of the thumb that types it. */
 .places {
   --places-bar: 0px;

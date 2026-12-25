@@ -1,0 +1,98 @@
+package boxes
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub/blob"
+)
+
+// A new host agent's first message takes files as a box.send does. A start that
+// is refused saves and sends nothing, and a repeat gives the same agent.
+func TestStartWithFiles(t *testing.T) {
+	f := newPlayers(t)
+	copies := t.TempDir()
+	limits := blob.DefaultLimits()
+	limits.PerMessage = 2
+	f.m.TakeFiles(Attachments{f.db.BlobDir(), copies, limits})
+	id := f.upload(t, "dev_phone", "notes.md", "first")
+	q := AgentStart{Device: "dev_phone", Key: "files", Box: launch.HostID, Harness: "claude",
+		Message: StartMessage{RID: randomRID(), Blocks: string(blocksOf(id))}}
+	if !q.Message.Valid(10) {
+		t.Fatal("files alone are no message")
+	}
+	for _, bad := range []string{`[]`, `{}`, `null`, `[{"blob":"x"}]`} {
+		if (StartMessage{RID: q.Message.RID, Text: "a", Blocks: bad}).Valid(10) {
+			t.Error("valid with blocks", bad)
+		}
+	}
+	saved := func() [3]int {
+		var attached int
+		check(t, f.db.DB.QueryRow("SELECT count(*) FROM blobs WHERE attached=1").Scan(&attached))
+		return [3]int{count(t, f.db, "box_starts"), count(t, f.db, "send_files"), attached}
+	}
+	before := saved()
+
+	refused := func(change func(*AgentStart), want error) {
+		t.Helper()
+		bad := q
+		change(&bad)
+		if _, err := f.m.StartAgent(t.Context(), f.s, bad); !errors.Is(err, want) {
+			t.Error(err, "not", want)
+		}
+		if got := saved(); got != before {
+			t.Error("a refused start saved", got, before)
+		}
+	}
+	refused(func(q *AgentStart) { q.Box = f.made }, ErrNotOffered)
+	gone := f.upload(t, "dev_other", "x.md", "x")
+	refused(func(q *AgentStart) { q.Message.Blocks = string(blocksOf(id, gone)) }, Refusal("file_gone"))
+	refused(func(q *AgentStart) { q.Message.Blocks = string(blocksOf(id, id, id)) }, Refusal("too_large"))
+
+	made, err := f.m.StartAgent(t.Context(), f.s, q)
+	check(t, err)
+	got := f.heard(t, made, attachedNote)
+	if want := attachedNote + "\n> " + filepath.Join(copies, id, "notes.md"); got != want {
+		t.Errorf("the agent got %q, want %q", got, want)
+	}
+	if data, err := os.ReadFile(filepath.Join(copies, id, "notes.md")); err != nil || string(data) != "first" {
+		t.Error(string(data), err)
+	}
+	after := saved()
+	if after != [3]int{before[0] + 1, 1, 1} {
+		t.Error("saved", after, before)
+	}
+	words, files, err := NotedFiles(t.Context(), f.db, got)
+	if err != nil || words != "" || len(files) != 1 || files[0].Name != "notes.md" {
+		t.Error(words, files, err)
+	}
+
+	// Also once the upload is gone, the same key gives the same agent.
+	check(t, os.Remove(filepath.Join(f.db.BlobDir(), id)))
+	again, err := f.m.StartAgent(t.Context(), f.s, q)
+	if err != nil || again != made || saved() != after {
+		t.Error("a repeat", again, err, saved())
+	}
+	other := q
+	other.Message.Blocks = string(blocksOf(f.upload(t, "dev_phone", "b.md", "b")))
+	if _, err := f.m.StartAgent(t.Context(), f.s, other); !errors.Is(err, ErrKeyReused) {
+		t.Error("other files under the key", err)
+	}
+	// The message is the one a box.send of the rid would be.
+	until(t, "the same message sent", func() bool {
+		s, err := f.m.Send(t.Context(), Send{Device: "dev_phone", RID: q.Message.RID, Box: launch.HostID, Agent: made.Agent,
+			Kind: "text", Run: made.Run, Blocks: blocksOf(id)}, 1<<10, 8)
+		if code, again := SendCode(err); err != nil && !again {
+			t.Fatal(code, err)
+		} else if err == nil && s.Reason != "" {
+			t.Fatal(s)
+		}
+		return err == nil
+	})
+	if saved() != after {
+		t.Error("sent twice", saved())
+	}
+}

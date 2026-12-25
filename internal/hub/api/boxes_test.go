@@ -106,6 +106,14 @@ func TestAgentStart(t *testing.T) {
 	if got := asked[1].Message; got != (boxes.StartMessage{RID: rid, Text: "fix\n\tit"}) {
 		t.Fatal(got)
 	}
+	// Files go on as posted, to the manager, which knows whose box takes them.
+	files := map[string]any{"message": map[string]any{"rid": rid, "text": "", "blocks": []any{map[string]any{"blob": "blb_aaaaaaaaaaaaaaaa"}}}}
+	if got := ask(files); got != `{"agent":"a-1","box":"b-1","run":"j-1","t":"ok"}` {
+		t.Fatal(got)
+	}
+	if got := asked[2].Message; got != (boxes.StartMessage{RID: rid, Blocks: `[{"blob":"blb_aaaaaaaaaaaaaaaa"}]`}) {
+		t.Fatal(got)
+	}
 	for want, forms := range map[string][]map[string]any{
 		"bad_request": {message("b1", "a"), message(rid, ""), message(rid, "a\x1b"), message(rid, 5), message(rid, strings.Repeat("a", 16<<10+1)),
 			{"message": "a"}, {"message": nil}, {"message": map[string]any{"rid": rid, "text": "a", "comments": []any{}}},
@@ -120,7 +128,7 @@ func TestAgentStart(t *testing.T) {
 			}
 		}
 	}
-	if len(asked) != 2 {
+	if len(asked) != 3 {
 		t.Fatal("a refused form reached the manager", asked)
 	}
 	for _, c := range []struct {

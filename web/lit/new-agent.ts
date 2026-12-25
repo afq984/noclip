@@ -14,7 +14,9 @@ import {
   type Place,
   newAgent,
 } from "./agent-start.ts";
+import { startFilesHint, startTakesFiles } from "./box-files.ts";
 import { boxName, boxNote } from "./boxes.ts";
+import { dropOverlay, startAttach, startTray } from "./chat-controls.ts";
 import { asksPicker } from "./composer-line.ts";
 import "./folder-sheet.ts";
 import { icon } from "./icons.ts";
@@ -29,6 +31,8 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor model!: HubStore;
   @property({ attribute: false }) accessor back!: () => void;
   @property({ attribute: false }) accessor close!: () => void;
+  /** Files are dragged over the page. */
+  @property({ attribute: false }) accessor dragging = false;
   @state() private accessor folder = false;
   @state() private accessor choosing = false;
   /** Said until the next Start: the one given up may have happened. */
@@ -193,6 +197,9 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     const text = start.text ?? m.draft;
     const stalled = start.stalled(m);
     const targets = takingBoxes(m).map((b) => b.box);
+    const held = start.waiting || start.saving;
+    const why = startFilesHint(m, text);
+    const limits = startTakesFiles(m) ? m.boxSupport?.attach : undefined;
     return html`<section class="new-agent conv-pane" data-testid="new-agent">
       <header class="pane-header">
         <button
@@ -293,6 +300,14 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
             }
             <span ?data-unsaid=${!!place}>Choose where it should run.</span>
           </p>
+          ${startTray(m, held)}
+          ${
+            why
+              ? html`<p class="start-why" role="status" data-testid="start-why">
+                  ${why}
+                </p>`
+              : nothing
+          }
           <form
             class="composer new-composer"
             @submit=${(event: Event) => {
@@ -316,6 +331,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
               @keydown=${(event: KeyboardEvent) =>
                 enterToSend(event, () => this.submit())}
             ></textarea>
+            ${startAttach(m, held)}
             ${
               harnesses.length > 1
                 ? html`<select
@@ -367,6 +383,17 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
           </form>
         </div>
       </div>
+      ${
+        this.dragging
+          ? dropOverlay(
+              !!limits,
+              limits ? "Drop to attach" : "Can't send files",
+              limits
+                ? `Images up to ${limits.imageBytes >> 20} MB, text files up to ${limits.textBytes >> 20} MB`
+                : "Files only work on Host for now.",
+            )
+          : nothing
+      }
       ${
         this.choosing
           ? html`<hub-start-picker
