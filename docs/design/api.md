@@ -1385,7 +1385,7 @@ diagnostic, attribution or capability a box supplies routes a request, names a t
 | `driver.startedAt` | The hub's clock, in ms, when it accepted the start or Resume that made `driver.run`. It is saved, so it is the same on every device and after a restart. Left out for a run started before the hub saved it. |
 | `completionSeq` | The hub's count of committed results. A turn of Claude Code's own in which the model wasn't asked, as it tells of work a stopped run left, isn't counted. |
 | `mode` | `"plan"` while the harness says that it is in plan mode: it plans, and changes nothing. No other mode is sent. Only while `status` isn't `unknown`. |
-| `background` | `{agents?, commands?}`: the work Claude Code lists as running beside or after its main turn (`system/background_tasks_changed`, the whole list each time). `commands` counts `local_bash` (the Monitor tool's too), `monitor_ws`, `monitor_mcp` and `mcp_task`; `agents` counts every other type, ones the hub doesn't know included. `ambient` tasks aren't counted. A zero is left out, and the field when both are. Only while `status` isn't `unknown`. |
+| `background` | `{agents?, commands?, tasks?}`: the work Claude Code lists as running beside or after its main turn (`system/background_tasks_changed`, the whole list each time), and the subagents that the turn itself waits for, which aren't in that list. `commands` counts `local_bash` (the Monitor tool's too), `monitor_ws`, `monitor_mcp` and `mcp_task`; `agents` counts every other type, ones the hub doesn't know included. `ambient` tasks aren't counted. A zero is left out, and the field when both are. Only while `status` isn't `unknown`. `tasks` is each of them, `{id, kind: "agent"\|"command", type?, description?, startedAt?}`, in the order they came: one that still runs never moves. `id` is Claude Code's, `type` a subagent's ("Explore"), `description` the model's words, or a command that it gave none; the two are cut to 80 and 200 B. `startedAt` is in ms, by the clock of Claude Code's machine, and left out where Claude Code doesn't say it (2.1.332). What doesn't fit is only counted ("Hard limits", below). |
 | `elsewhere` | `{state, both?, said?, terminal?, since?, pid?}`: another program has the session of a host agent, or had it ("Another program in the session"). From Claude Code's own list of its live sessions and the session's file. `open` and `written` only while the driver is `live`, `both` always. |
 | `stale` | True while the hub can't watch the box (`router` set, closed, or in any phase but `running`), and while it can't read the agent's records; `asOf` is its last contact. Never for an agent whose driver is `stopped` or `failed`: nothing about it can change unseen. |
 | `conv.liveness` | From `driver.state`: `pending` before the driver is live, `live` while live or stopping, `exited` once it ends or fails, `stale` while unconfirmed. |
@@ -1553,6 +1553,7 @@ don't fit a box agent, whose real IDs alone come to more; these figures are this
 | `label`, `folder`, `model`, `name` | 64, 256, 128, 64 B; no control character (Unicode's Cc); a longer one is refused |
 | One item of `questions`, its header and options included | 1,024 B. Over that, the options' descriptions go first, then the questions' text, the longest first; headers and labels stay while they fit. Where those of all don't, questions are left out from the end, counted in `moreParts`. Marked `clipped` |
 | `questions` of one agent | 3,072 B; the rest are only counted in `moreQuestions` |
+| `background.tasks` of one agent | 3,072 B; the rest are only counted in `agents` and `commands` |
 | One `box.send.state` | 400 B |
 | `driver.error` | 512 B |
 | One `agents.snapshot`, `agents.page` or `agents.delta` | 65,536 B, half of what closes the socket (`internal/hub/api/outbound.go:45–89`) |
@@ -1565,7 +1566,7 @@ The hub bounds every other string of a record too, so one record never fills a p
 |---|---|
 | A box in a snapshot; a delta of one box | ≤ 250 B; ≤ 400 B |
 | A box agent | ≤ 600 B, or ≤ 1,536 B with the longest folder, name and `line2`, a starter and a loss |
-| A delta of one box agent | ≤ 4.5 KiB with questions |
+| A delta of one box agent | ≤ 4.5 KiB with questions, and up to 3 KiB more with `background.tasks` |
 | `presence` naming a box agent | ≤ 160 B (two IDs of this length don't fit §2.8's 120 B) |
 
 **The whole list, in pages.** Every agent in every box is listed, ended ones included, until its box is deleted

@@ -157,6 +157,9 @@ func (d *decoder) turnFrame(start, end int64, typ string, f fields) (took, ok bo
 		if string(f["num_turns"]) == "0" && origin.Kind == "task-notification" && isError == false {
 			fields["empty"] = true
 		}
+		if d.Background != nil { // the turn waits for nothing any more, though an end was missed
+			d.setBackground(d.Background.ended(func(Task) bool { return true }))
+		}
 		if n := d.Background; n != nil { // what goes on beside or after the turn
 			fields["agents"], fields["commands"] = n.Agents, n.Commands
 		}

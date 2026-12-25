@@ -420,7 +420,10 @@ func TestAgentsBackground(t *testing.T) {
 		}
 		app = a
 	}
-	both, command := &hub.BoxBackground{Agents: 1, Commands: 1}, &hub.BoxBackground{Commands: 1}
+	wait := hub.BoxTask{ID: "bdueh1csk", Kind: "command", Description: "wait"}
+	command := &hub.BoxBackground{Commands: 1, Tasks: []hub.BoxTask{wait}}
+	both := &hub.BoxBackground{Agents: 1, Commands: 1, Tasks: []hub.BoxTask{
+		{ID: "a936188cf1290447a", Kind: "agent", Type: "general-purpose", Description: "side work"}, wait}}
 	then(0, "idle", 0, nil, false)
 	then(23, "working", 0, both, true)
 	then(33, "idle", 1, both, true) // the main turn ended: the subagent is still waited for
