@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/afq984/noclip/internal/filelink"
 )
 
 type Agent string
@@ -97,7 +99,19 @@ type UserMsg struct {
 // Part is one of the prompts that the harness joined into a message. UID is what
 // its Event would have as a row of its own.
 type Part struct{ UID, Text string }
-type Text struct{ Clip }
+type Text struct {
+	Clip
+	// Links are the files that the text names, by how it names them.
+	Links []Link `json:"links,omitempty"`
+}
+
+// Link is a file that a text names, in a Markdown link or in code marks. Target
+// is what is written there, and Path the file's absolute path.
+type Link struct {
+	Target string `json:"target"`
+	Path   string `json:"path"`
+	filelink.Position
+}
 type Thinking struct {
 	Clip
 	Hidden bool `json:"hidden,omitempty"`

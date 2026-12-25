@@ -1,4 +1,7 @@
-package main
+// Package fileview reads a file for the app's file view: a bounded preview, or
+// one chunk of a download. A coordinator reads its machine's files with it, and
+// the hub its host's.
+package fileview
 
 import (
 	"bytes"
@@ -11,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/coordapi"
@@ -26,35 +30,53 @@ type fileReader interface {
 	Stat() (os.FileInfo, error)
 }
 
-const maxFileReads = 4
+const (
+	maxFileReads = 4
+	// turnWait is how long a read waits for an earlier one of its file, as long
+	// as the hub waits for an answer.
+	turnWait = 5 * time.Second
+)
 
-type fileReadPool struct {
+// Pool bounds the reads under way. Its zero value is ready.
+type Pool struct {
 	mu    sync.Mutex
-	paths map[string]struct{}
+	paths map[string]chan struct{} // closed as the read ends
 }
 
-// A canceled request keeps its path and slot until the underlying syscall returns.
-func (p *fileReadPool) read(ctx context.Context, path string, open func(context.Context) (coordapi.FileContents, error)) coordapi.FileContents {
+// Read runs open for a path, one read of a path at a time: another of the same
+// path, as of a second download, waits its turn. A canceled request keeps its
+// path and slot until the underlying syscall returns.
+func (p *Pool) Read(ctx context.Context, path string, open func(context.Context) (coordapi.FileContents, error)) coordapi.FileContents {
+	turn, cancel := context.WithTimeout(ctx, turnWait)
+	defer cancel()
 	p.mu.Lock()
-	if _, outstanding := p.paths[path]; outstanding {
+	for p.paths[path] != nil {
+		earlier := p.paths[path]
 		p.mu.Unlock()
-		return coordapi.FileContents{
-			Error: "read_pending", Reason: "Still waiting for an earlier read of this file. Try again later.",
+		select {
+		case <-earlier:
+		case <-turn.Done():
+			return coordapi.FileContents{
+				Error: "read_pending", Reason: "Still waiting for an earlier read of this file. Try again later.",
+			}
 		}
+		p.mu.Lock()
 	}
 	if len(p.paths) >= maxFileReads {
 		p.mu.Unlock()
 		return coordapi.FileContents{Error: "busy"}
 	}
 	if p.paths == nil {
-		p.paths = make(map[string]struct{}, maxFileReads)
+		p.paths = make(map[string]chan struct{}, maxFileReads)
 	}
-	p.paths[path] = struct{}{}
+	done := make(chan struct{})
+	p.paths[path] = done
 	p.mu.Unlock()
 	defer func() {
 		p.mu.Lock()
 		delete(p.paths, path)
 		p.mu.Unlock()
+		close(done)
 	}()
 
 	out, err := open(ctx)
@@ -88,7 +110,9 @@ func (r fileContextReader) Read(buf []byte) (int, error) {
 	return n, err
 }
 
-func openFile(ctx context.Context, request coordapi.FileRead) (coordapi.FileContents, error) {
+// Open reads what a request asks of its file. A picture up to the size image, if
+// that is above the preview limit, is still shown as one.
+func Open(ctx context.Context, request coordapi.FileRead, image int64) (coordapi.FileContents, error) {
 	if err := ctx.Err(); err != nil {
 		return coordapi.FileContents{}, err
 	}
@@ -97,8 +121,26 @@ func openFile(ctx context.Context, request coordapi.FileRead) (coordapi.FileCont
 		return coordapi.FileContents{}, err
 	}
 	defer file.Close()
+	large := info.Size() > coordapi.FilePreviewLimit && info.Size() <= image
 	if request.Offset != nil {
-		return fileDownload(ctx, file, info, *request.Offset)
+		out, err := fileDownload(ctx, file, info, *request.Offset)
+		if err == nil && large && *request.Offset == 0 {
+			out.Media, _ = blob.SniffImage(out.Data)
+		}
+		return out, err
+	}
+	if large {
+		head := make([]byte, 512)
+		n, err := io.ReadFull(fileContextReader{ctx, file}, head)
+		if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+			return coordapi.FileContents{}, err
+		}
+		if media, _ := blob.SniffImage(head[:n]); media != "" {
+			return coordapi.FileContents{Size: info.Size(), Modified: info.ModTime().UnixMilli(), Kind: "image", Media: media}, nil
+		}
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			return coordapi.FileContents{}, err
+		}
 	}
 	return filePreview(ctx, file, info, request.Path)
 }

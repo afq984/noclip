@@ -51,6 +51,7 @@ go_library(
         "//internal/agentwire",
         "//internal/box/creds",
         "//internal/box/launch",
+        "//internal/fileview",
         "//internal/herdrsock",
         "//internal/hub",
         "//internal/hub/admin",
