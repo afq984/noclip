@@ -451,9 +451,9 @@ test("a step shows its picture once opened, and a tap has it whole", async ({
   expect(served.asked).toEqual([]);
   await row.click();
   await expect(shown(page)).toHaveAttribute("src", "/v1/picture?t=step");
-  // The row names the file; below it is only the picture.
+  // The row names the file; below it are only the way to it and the picture.
   await expect(transcript(page).getByTestId("tool-body").last()).toHaveText(
-    "",
+    "Open file",
     { useInnerText: true },
   );
   const { width, height } = await box(page);
@@ -501,7 +501,7 @@ test("a step's picture with no address yet is only counted", async ({
   await expect(row).toContainText("picture");
   await expect(frames(page)).toHaveCount(0);
   await expect(transcript(page).getByTestId("tool-body").last()).toHaveText(
-    "No result so far.",
+    "Open file No result so far.",
     { useInnerText: true },
   );
 });
@@ -522,7 +522,7 @@ test("a step without a result says so, and its whole path is in the row", async 
     });
   await row.click();
   await expect(transcript(page).getByTestId("tool-body").last()).toHaveText(
-    "No result so far.",
+    "Open file No result so far.",
     { useInnerText: true },
   );
   const target = row.locator(".target");

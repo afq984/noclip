@@ -19,7 +19,7 @@ import { placeKey } from "./grouping.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { lineCount, shownPath } from "./presentation.ts";
 import { openSubagent, startedBy, subagentOf } from "./subagent.ts";
-import { isBoxTarget } from "../shared/box-address.ts";
+import { boxMachine, isBoxTarget } from "../shared/box-address.ts";
 export function diffView(diff: Diff | undefined, named = false) {
   if (!diff) return nothing;
   return html`<div data-testid="diff" class="diff">
@@ -142,6 +142,38 @@ export class HubEvent extends SignalWatcher(LitElement) {
           .since=${since}
         ></hub-picture>`,
     );
+  }
+  /** To the file of a Read, Edit or Write, where it's on this computer (api.md §2.9, "Files a
+   * host agent names"). */
+  private openStepFile(e: Extract<TranscriptEvent, { kind: "call" }>) {
+    const path = e.path;
+    if (
+      (e.tool !== "read" && e.tool !== "edit") ||
+      !path?.startsWith("/") ||
+      this.model.machine !== boxMachine("host")
+    )
+      return nothing;
+    // Where a Read began, if not at the top.
+    const line = e.range && e.range[0] > 1 ? e.range[0] : undefined;
+    // From the result on: before it, the change may be the step's own.
+    const since = this.result?.ts ? Date.parse(this.result.ts) : undefined;
+    return html`<button
+      type="button"
+      class="btn btn-quiet"
+      data-testid="open-file"
+      @click=${(event: Event) =>
+        openHostFile(
+          this,
+          {
+            path,
+            ...(line ? { line } : {}),
+            ...(since === undefined ? {} : { since }),
+          },
+          event.currentTarget as HTMLElement,
+        )}
+    >
+      Open file
+    </button>`;
   }
   private clip(clip: Clip) {
     const more = clip.more,
@@ -575,6 +607,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
             ?hidden=${!this.expanded}
           >
             ${titled ? html`<p class="desc">${e.title}</p>` : nothing}
+            ${this.openStepFile(e)}
             ${e.command && (!this.result || e.command.more) ? this.clip(e.command) : nothing}
             ${e.query ? html`<p>Search: ${e.query} ${e.where ?? ""}</p>` : nothing}
             ${e.url ? html`<p>${e.url}</p>` : nothing} ${this.fullDiff(e.diff)}
