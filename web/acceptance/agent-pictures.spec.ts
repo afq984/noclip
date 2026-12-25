@@ -272,6 +272,19 @@ test("a whole page shows its top, wide enough to see, and a phone's screen all o
   expect(await fit(1)).toMatch(/^scale-down/);
 });
 
+test("a wide picture the agent saw shows whole, though the file is a tall one now", async ({
+  page,
+}) => {
+  await serve(page, { now: png(800, 4000), then: png(400, 200) });
+  await open(page);
+  await give(page, `${root}/shot.png`, "now", at + 60_000);
+  await say(page, "![The header](shot.png)", [
+    link("shot.png", { width: 800, height: 4000, seen: seen("then") }),
+  ]);
+  await expect(shown(page)).toHaveAttribute("src", "/v1/picture?t=then");
+  await expect(shown(page)).toHaveCSS("object-fit", "scale-down");
+});
+
 test("a picture is fetched once the reader comes near it", async ({ page }) => {
   await serve(page, { shot: png(800, 400) });
   await open(page);

@@ -65,23 +65,31 @@ const least = { width: 224, height: 64 };
 /** A picture taller than this, for its width, shows only its top. A phone's screen fits whole. */
 const tallest = 2.4;
 
-/** A picture's box: of its shape if that's known, else of a file card's. */
+type Shape = { width?: number | undefined; height?: number | undefined };
+const isTall = ({ width, height }: Shape) =>
+  Math.max(height ?? 0, least.height) >
+  Math.max(width ?? 0, least.width) * tallest;
+
+/** A picture's box: of its shape if that's known, else of a file card's. `shown` is the shape of
+ * what stands in it, where that may be another picture: only a tall one is cut. */
 function frame(
   width: number | undefined,
   height: number | undefined,
   content: unknown,
+  shown: Shape = { width, height },
 ) {
   const sized = !!width && !!height;
   // A tiny picture keeps a frame that words fit in; it stands in it at its own size.
   const w = Math.max(width ?? 0, least.width),
     h = Math.max(height ?? 0, least.height);
-  const cut = sized && h > w * tallest;
+  const tall = sized && isTall({ width, height });
+  const cut = tall && !!shown.width && isTall(shown);
   return html`<div
     class="picture-frame ${sized ? "" : "picture-frame--unsized"} ${cut ? "picture-frame--cut" : ""}"
     ${ref((element) => {
       if (!sized || !(element instanceof HTMLElement)) return;
       element.style.setProperty("--w", String(w));
-      element.style.setProperty("--h", String(cut ? w * tallest : h));
+      element.style.setProperty("--h", String(tall ? w * tallest : h));
     })}
   >
     ${content}
@@ -213,11 +221,11 @@ export class HubPicture extends SignalWatcher(LitElement) {
     );
   }
   /** The same box whatever stands in it, so that its size is the same. */
-  private frame(content: unknown) {
+  private frame(content: unknown, shown?: Shape) {
     const { width, height } = this.link.width
       ? this.link
       : (this.link.seen ?? {});
-    return frame(width, height, content);
+    return frame(width, height, content, shown);
   }
   protected render() {
     // Read here, so that it's drawn again when the hub is back.
@@ -252,6 +260,7 @@ export class HubPicture extends SignalWatcher(LitElement) {
                 >`
               : nothing
           }`,
+        choice.show === "seen" ? this.link.seen : undefined,
       );
     const { file, download } = answer;
     if (file.error === "gone")
