@@ -2,6 +2,7 @@ package boxes
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -75,6 +76,43 @@ func (m *Manager) Send(ctx context.Context, q Send, text, perAgent int) (SendSta
 		out.By, err = answeredBy(ctx, db, s)
 	}
 	return out, err
+}
+
+// ErrNoSend and ErrTooLate are Cancel's: the device has no such message, and it's no
+// longer the hub's to take back.
+var ErrNoSend, ErrTooLate = errors.New("no such message"), errors.New("the message doesn't wait any more")
+
+// Cancel takes back a device's message that still waits for the agent. Again it says the
+// same.
+func (m *Manager) Cancel(ctx context.Context, device, rid string) (SendState, error) {
+	m.mu.Lock()
+	db := m.store
+	m.mu.Unlock()
+	if db == nil {
+		return SendState{}, ErrNoSend
+	}
+	var w input
+	err := db.Tx(ctx, func(c *sql.Conn) error {
+		err := c.QueryRowContext(ctx, `UPDATE box_requests SET state='discarded',body=NULL WHERE state='held' AND kind='message'
+			AND (box,hub_id)=(SELECT box,hub_id FROM box_sends WHERE device_id=? AND rid=?) RETURNING box,hub_id,request_key`,
+			device, rid).Scan(&w.Box, &w.HubID, &w.Key)
+		if err != nil {
+			return err
+		}
+		return sendChanged(ctx, c, w, "cancelled")
+	})
+	if err == nil {
+		m.Wake(w.Box) // the next one may go now
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return SendState{}, err
+	}
+	s, ok, err := ReadSend(ctx, db, device, rid)
+	if err == nil && !ok {
+		err = ErrNoSend
+	} else if err == nil && s.Outcome != "cancelled" {
+		err = ErrTooLate
+	}
+	return s, err
 }
 
 // SendCode is the app's code for an error of Send, and whether the app may post
@@ -214,6 +252,9 @@ func readSends(ctx context.Context, db *store.Store, query string, args ...any) 
 		if s.Outcome == "refused" && s.Reason == "" {
 			s.Reason = "not_written"
 		}
+		if s.Outcome == "cancelled" {
+			s.Reason = "" // which would say it twice
+		}
 		if late {
 			s.Outcome, s.Reason = "failed", "turn_changed"
 		}
@@ -245,6 +286,8 @@ func sendState(state, input, reason string, said int, going bool) (string, strin
 			return "", "", errStale
 		case "held_too_long", "queued_too_long":
 			return "done", "expired", nil
+		case "cancelled":
+			return "done", "cancelled", nil
 		}
 		return "done", "refused", nil
 	case state == "held":

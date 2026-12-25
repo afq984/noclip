@@ -108,6 +108,38 @@ func TestBoxSendAnswers(t *testing.T) {
 	}
 }
 
+func TestBoxSendCancel(t *testing.T) {
+	f := newAPI(t)
+	var asked []string
+	var fails error
+	f.s.Boxes = &Boxes{Cancel: func(_ context.Context, device, rid string) (boxes.SendState, error) {
+		asked = append(asked, device+" "+rid)
+		return boxes.SendState{RID: rid, Kind: "text", Version: 3, At: 4, State: "done", Outcome: "cancelled", PromptUID: "u:0"}, fails
+	}}
+	c, _ := connectWelcome(t, f)
+	for i, e := range []struct {
+		err  error
+		want string
+	}{
+		{nil, `{"at":4,"kind":"text","outcome":"cancelled","promptUid":"u:0","rid":"` + boxRID(1) + `","state":"done","t":"box.send.state","version":3}`},
+		{boxes.ErrNoSend, `{"code":"not_found","t":"err"}`},
+		{boxes.ErrTooLate, `{"code":"too_late","t":"err"}`},
+		{errors.New("sql: database is locked"), `{"code":"internal","t":"err"}`},
+	} {
+		fails = e.err
+		if got := answer(t, c, map[string]any{"t": "send.cancel", "id": fmt.Sprint(i), "rid": boxRID(1)}); got != e.want {
+			t.Error(e.err, got)
+		}
+	}
+	if want := f.device.ID + " " + boxRID(1); len(asked) != 4 || asked[0] != want {
+		t.Errorf("%q, want %q", asked, want)
+	}
+	// A terminal's is the queue's.
+	if got := answer(t, c, map[string]any{"t": "send.cancel", "id": "t", "rid": "r-000001"}); got != `{"code":"not_found","t":"err"}` || len(asked) != 4 {
+		t.Error(got)
+	}
+}
+
 // An Interrupt or an answer can wait for a moment. The connection goes on meanwhile.
 func TestBoxSendAtOnce(t *testing.T) {
 	f := newAPI(t)

@@ -297,6 +297,54 @@ func TestBehindClear(t *testing.T) {
 	}
 }
 
+// A /clear that waits for a turn can be taken back, and what waited behind it goes into
+// that turn. An Interrupt ends the turn, and the /clear goes. A Stop drops it, and the
+// Resume goes on in the same session.
+func TestClearWaits(t *testing.T) {
+	f := newPlayers(t)
+	who, first := f.boss, f.session(t, f.boss.Agent)
+	reads := func(id uint64) SendState {
+		t.Helper()
+		var rid string
+		check(t, f.db.DB.QueryRow("SELECT rid FROM box_sends WHERE hub_id=? AND box='host'", id).Scan(&rid))
+		s, _, err := ReadSend(t.Context(), f.db, "dev_phone", rid)
+		check(t, err)
+		return s
+	}
+	f.play(t, "long", opens, "wait over", says("done"))
+	say := func(text string) uint64 { t.Helper(); return f.message(t, "dev_phone", launch.HostID, who.Agent, text) }
+	say("@long")
+	f.open(t, who)
+	clear := say("/clear")
+	after := say("after")
+	if s := reads(clear); s.State != "queued" {
+		t.Fatalf("%+v", s)
+	}
+	_, err := f.m.Cancel(t.Context(), "dev_phone", reads(clear).RID)
+	check(t, err)
+	until(t, "it to go into the turn", func() bool { return reads(after).State != "queued" })
+	f.goOn(t, "over")
+	f.heard(t, who, "after")
+	if got := f.session(t, who.Agent); got != first {
+		t.Error("cleared all the same:", got)
+	}
+
+	f.play(t, "long", opens, "wait never", says("done"))
+	say("@long")
+	f.open(t, who)
+	clear = say("/clear")
+	f.stop(t, who)
+	if s := reads(clear); s.State != "done" || s.Outcome != "refused" || s.Reason != "agent_gone" {
+		t.Errorf("after a Stop: %+v", s)
+	}
+	who = f.resume(t, who)
+	say("on with it")
+	f.heard(t, who, "on with it")
+	if got := f.session(t, who.Agent); got != first {
+		t.Error("cleared after the Resume:", got)
+	}
+}
+
 // The first message that the user sends after a /clear gives their agent its name, as
 // the first of all did. One that an agent started keeps its own.
 func TestNameAfterClear(t *testing.T) {

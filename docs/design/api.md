@@ -1230,7 +1230,9 @@ first state on. The app hides its own copy once the conversation shows an event 
   tap, worked out again for each post, and the comparison leaves out `id`, `clientAt` and `heldMs`. The hub looks up the
   `rid` before the agent: the same message gets the saved state, and a changed one `rid_conflict`.
 - **Prompt:** `kind: "text"`, `payload: {text, blocks?}` ("Files", above). An agent that is initializing or busy takes a hold, which also waits
-  through a recovery. `send.cancel` drops a held one, and says `cancelled` again if repeated; later it is `too_late`.
+  through a recovery. `send.cancel` drops a held one, and says `cancelled` again if repeated; later it is `too_late`,
+  and of a `rid` that the device never sent `not_found`. The app offers Cancel once a message has waited for a second,
+  as most go at once, and puts the text back in the field.
   A `text` has no control character but newline and tab: another one is `bad_request`, and the app takes them out before
   it sends.
 - **Interrupt:** `kind: "interrupt"`, `payload: {key: "Escape"}`. It needs a live tap: the app never retries one, and the
@@ -1351,9 +1353,8 @@ the harness said to the request, and the turn ends with its own result, in the A
 After `unknown` or `unconfirmed` the app says that sending the text again could deliver it twice
 (`boxRecoveryText`). A send still `sending` after 30 seconds is shown as not confirmed yet, with Stop.
 
-**After the first trial,** though the types and this section have them: `send.cancel` of a box `rid` (the app shows no
-Cancel; stopping the agent drops a held prompt, and an unsaved one can be dropped on the device), the 24-hour limit, the
-32 per device and 4 MiB limits, `queuePos`, and the receipts `still_queued` and `conflict`.
+**After the first trial,** though the types and this section have them: the 24-hour limit, the 32 per device and 4 MiB
+limits, `queuePos`, and the receipts `still_queued` and `conflict`.
 
 **Box messages have their own stream,** and `send.state`, `sends.more` and the `sends` cursor stay as they are.
 

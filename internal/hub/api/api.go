@@ -594,7 +594,12 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 		}
 		x.reply(id, s, 0)
 	case "send.cancel":
-		s, e := x.s.Queue.Cancel(x.ctx, x.device, get[string](req, "rid"))
+		rid := get[string](req, "rid")
+		if boxes.IsSendRID(rid) && x.s.Boxes != nil && x.s.Boxes.Cancel != nil {
+			x.cancelBoxSend(id, rid)
+			return
+		}
+		s, e := x.s.Queue.Cancel(x.ctx, x.device, rid)
 		if e != nil {
 			x.err(id, publicError(e))
 			return

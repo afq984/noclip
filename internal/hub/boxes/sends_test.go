@@ -319,6 +319,59 @@ func TestBoxSendHeld(t *testing.T) {
 	}
 }
 
+// A message can be taken back by its device while it waits, once for all. The next one
+// takes its place.
+func TestBoxSendCancel(t *testing.T) {
+	f, ctx := newFixture(t), t.Context()
+	f.paired(t, "device")
+	f.paired(t, "second")
+	b, k := f.claudeAgent(t)
+	f.exec(t, "UPDATE box_processes SET startup='ready'")
+	m := &Manager{store: f.db, wakes: map[string]chan struct{}{b.ID: make(chan struct{}, 1)}}
+	first, next := prompt(b, k), prompt(b, k)
+	next.RID = testRID(1)
+	was := f.admitted(t, first)
+	f.admitted(t, next)
+	for _, no := range [][2]string{{"second", rid}, {"device", testRID(9)}} {
+		if _, err := m.Cancel(ctx, no[0], no[1]); err != ErrNoSend {
+			t.Fatal(no, err)
+		}
+	}
+	if len(m.wakes[b.ID]) != 0 {
+		t.Fatal("woken for nothing")
+	}
+	got, err := m.Cancel(ctx, "device", rid)
+	check(t, err)
+	if got.State != "done" || got.Outcome != "cancelled" || got.Reason != "" || got.Version <= was.Version || len(m.wakes[b.ID]) != 1 {
+		t.Fatalf("%+v", got)
+	}
+	f.reopen(t)
+	m.store = f.db
+	if again, err := m.Cancel(ctx, "device", rid); err != nil || again.Version != got.Version {
+		t.Fatalf("%+v %v", again, err)
+	}
+	if again, err := f.admit(ctx, first, true, limits); err != nil || !again.Again || again.Reason != "cancelled" { // posted once more
+		t.Fatalf("%+v %v", again, err)
+	}
+	heads, err := f.holdHeads(ctx, f.want(t, b.ID, "running", 1, 1, "i"))
+	check(t, err)
+	if len(heads) != 1 || heads[0].Key != "send/"+next.RID {
+		t.Fatalf("%+v", heads)
+	}
+	_, sent, err := f.promote(ctx, heads[0], &gate{eligible: allowPrompt})
+	if err != nil || !sent {
+		t.Fatal(sent, err)
+	}
+	if _, err := m.Cancel(ctx, "device", next.RID); err != ErrTooLate {
+		t.Fatal(err)
+	}
+	var state string
+	check(t, f.db.DB.QueryRow("SELECT state FROM box_requests WHERE hub_id=?", heads[0].HubID).Scan(&state))
+	if state != "dispatched" {
+		t.Fatal(state)
+	}
+}
+
 func TestBoxSendRefused(t *testing.T) {
 	f, ctx := newFixture(t), t.Context()
 	f.paired(t, "device")

@@ -33,6 +33,8 @@ type Boxes struct {
 	Start func(context.Context, boxes.AgentStart) (boxes.StartedAgent, error)
 	// Send runs box.send, with welcome.limits.
 	Send func(ctx context.Context, q boxes.Send, text, perAgent int) (boxes.SendState, error)
+	// Cancel runs send.cancel of a message that Send took.
+	Cancel func(ctx context.Context, device, rid string) (boxes.SendState, error)
 	// Stop runs agent.stop.
 	Stop func(context.Context, boxes.AgentStop) error
 	// Resume runs agent.resume, and returns the new run.

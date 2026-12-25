@@ -54,6 +54,8 @@ export type SavedBoxSends = {
 
 /** A send still `sending` after this is said to be unconfirmed. */
 const late = 30_000;
+/** One still `queued` after this waits for something, and can be taken back. */
+const moment = 1000;
 
 /** How long after `started` the app's copy still waits, while connected, for the conversation
  * to show the message. It may never: the conversation may not be open or readable, and of messages in
@@ -62,6 +64,9 @@ const awaited = 10_000;
 
 const started = (s: BoxSendState | undefined) =>
   !!s?.receipt?.includes("started");
+
+const cancelled = (s: BoxSendState) =>
+  s.state === "done" && s.outcome === "cancelled";
 
 /** The messages to boxes' agents: a list and a cursor of their own, apart from the terminals'. */
 export class BoxSends {
@@ -73,11 +78,17 @@ export class BoxSends {
   private posting = new Map<string, boolean>();
   /** The agent's and box's record when each "not now" was last looked at. */
   private records = new Map<string, string>();
-  /** The messages the hub says are `sending`, each with the wait until that's called late. */
-  private sending = new Map<string, ReturnType<typeof setTimeout>>();
+  /** The messages the hub says are `queued` or `sending`, each with the wait until it has been
+   * so for a while: the first can then be taken back, and the second is called late. */
+  private going = new Map<
+    string,
+    { state: string; timer: ReturnType<typeof setTimeout> }
+  >();
   private overdue = new Set<string>();
   /** The messages the agent has started on, each with the wait until its copy goes anyway. */
   private leaving = new Map<string, ReturnType<typeof setTimeout>>();
+  /** The messages the hub is asked to give back. */
+  private taking = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** Replies to requests of an earlier connection or pairing are ignored. */
   private generation = 0;
@@ -114,7 +125,7 @@ export class BoxSends {
   }
   unconfirmed(m: BoxMessage) {
     this.tick.get();
-    return this.overdue.has(m.rid);
+    return m.state?.state === "sending" && this.overdue.has(m.rid);
   }
   /** Notes what the user's own Stop left unsent or unfinished, while the list still says that
    * it was theirs: a Resume takes that back. */
@@ -132,10 +143,21 @@ export class BoxSends {
     }
     if (noted) void this.save(model);
   }
-  /** Whether to offer Cancel: for a message the hub can't have. "wait" while one it has put
-   * off is being tried again, as that try may be the one it saves. */
+  /** Whether to offer Cancel: for a message that has waited in the hub for a moment, as most
+   * go at once, or that the hub can't have. "wait" while it's asked for the one, or while the
+   * other, which it has put off, is being tried again, as that try may be the one it saves.
+   * None for a new agent's first message, which goes once the agent is up. */
   cancellable(model: HubStore, m: BoxMessage): "yes" | "wait" | undefined {
     this.tick.get();
+    if (m.state)
+      return m.state.state !== "queued" ||
+        !this.overdue.has(m.rid) ||
+        m.first ||
+        m.elsewhere
+        ? undefined
+        : model.online && !this.taking.has(m.rid)
+          ? "yes"
+          : "wait";
     const clean = this.posting.get(m.rid);
     if (clean !== undefined) return clean && m.notNow ? "wait" : undefined;
     if (m.posted) return m.notNow && m.unsaved ? "yes" : undefined;
@@ -339,11 +361,12 @@ export class BoxSends {
         // goes now only if the conversation shows it, or never will.
         const uid = state.promptUid;
         const at = model.agent?.box;
-        const shown =
-          at?.box === m.box &&
-          at.agent === m.agent &&
-          model.page?.events.some((e) => e.uid === uid);
+        const here = at?.box === m.box && at.agent === m.agent;
+        const shown = here && model.page?.events.some((e) => e.uid === uid);
         if (started(state) && (!uid || shown)) this.drop(m.rid);
+        // Given back while the user is still there: else it keeps its line, with Edit.
+        else if (here && this.taking.has(m.rid) && cancelled(state))
+          this.edit(model, m);
         else {
           const { notNow, rejected, unsaved, ...rest } = m;
           this.list.set(
@@ -361,19 +384,21 @@ export class BoxSends {
     this.pump(model);
   }
   private time(rid: string, state: BoxSendState) {
-    if (state.state !== "sending") return this.settled(rid);
-    if (this.sending.has(rid)) return;
-    this.sending.set(
-      rid,
-      setTimeout(() => {
+    if (this.going.get(rid)?.state === state.state) return;
+    this.settled(rid);
+    if (state.state !== "queued" && state.state !== "sending") return;
+    const timer = setTimeout(
+      () => {
         this.overdue.add(rid);
         this.tick.set(this.tick.get() + 1);
-      }, late),
+      },
+      state.state === "queued" ? moment : late,
     );
+    this.going.set(rid, { state: state.state, timer });
   }
   private settled(rid: string) {
-    clearTimeout(this.sending.get(rid));
-    this.sending.delete(rid);
+    clearTimeout(this.going.get(rid)?.timer);
+    this.going.delete(rid);
     this.overdue.delete(rid);
   }
 
@@ -485,11 +510,24 @@ export class BoxSends {
     this.pump(model);
   }
 
-  /** Cancels a message the hub can't have, and puts its text back in the draft. */
-  takeBack(model: HubStore, m: BoxMessage) {
+  /** Cancels a message, and puts its text back in the draft. If the agent got it first,
+   * its line says so. */
+  async takeBack(model: HubStore, m: BoxMessage) {
     const now = this.find(m.rid);
     if (!now || this.cancellable(model, now) !== "yes") return;
-    this.edit(model, now);
+    if (!now.state) return this.edit(model, now);
+    const generation = this.generation;
+    this.taking.add(m.rid);
+    this.tick.set(this.tick.get() + 1);
+    const reply = await model.askRequest({
+      t: "send.cancel",
+      id: model.id(),
+      rid: m.rid,
+    });
+    if (reply?.t === "box.send.state" && generation === this.generation)
+      this.receive(model, reply);
+    this.taking.delete(m.rid);
+    this.tick.set(this.tick.get() + 1);
   }
   /** Puts a message's text back in the draft, to be changed and sent or not. */
   edit(model: HubStore, m: BoxMessage) {
@@ -523,14 +561,15 @@ export class BoxSends {
   stop() {
     this.generation++;
     clearTimeout(this.timer);
-    for (const timer of this.sending.values()) clearTimeout(timer);
-    this.sending.clear();
+    for (const { timer } of this.going.values()) clearTimeout(timer);
+    this.going.clear();
     for (const timer of this.leaving.values()) clearTimeout(timer);
     this.leaving.clear();
   }
   reset() {
     this.stop();
     this.posting.clear();
+    this.taking.clear();
     this.records.clear();
     this.overdue.clear();
     this.device = undefined;
