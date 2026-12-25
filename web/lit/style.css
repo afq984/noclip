@@ -3293,6 +3293,8 @@ pre {
   content: "\2060\2197\FE0E";
   content: "\2060\2197\FE0E" / "";
   font-size: 0.8em;
+  /* Else it makes its line higher than the others. */
+  line-height: 0;
 }
 .prose hr {
   border: 0;
