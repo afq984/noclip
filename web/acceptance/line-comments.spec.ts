@@ -316,6 +316,35 @@ test.describe("desk", () => {
     await expect(writing(page)).toBeFocused();
   });
 
+  test("with a question open a comment waits, and isn't part of an answer", async ({
+    page,
+  }) => {
+    await open(page);
+    await file(page);
+    await comment(page, 3, "not an answer");
+    await close(page);
+    await page.evaluate(() =>
+      window.__mockHub!.boxScene("a-2-idle", {
+        status: "blocked",
+        questions: [
+          {
+            id: "q-new",
+            kind: "ask",
+            since: 0,
+            parts: [{ question: "Which?", options: [{ label: "A" }] }],
+          },
+        ],
+      }),
+    );
+    await expect(hint(page)).toHaveText(
+      "With comments, it goes in once the question is answered",
+    );
+    await field(page).fill("and this");
+    await send(page).click();
+    await expect(pending(page)).toContainText("and this");
+    await expect(pending(page)).toContainText("not an answer");
+  });
+
   test("without a connection a comment is written and held with the message", async ({
     page,
   }) => {

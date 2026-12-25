@@ -116,6 +116,20 @@ test("a hold while a turn is open leaves no Stop", () => {
     turnToStop(attached, { ...agent(host, { state: "live" }), turn: "t1" }, ""),
     undefined,
   );
+  // Nor is one of only comments.
+  const commented = {
+    ...model(host),
+    draft: "",
+    drafts: { "comments:box:host/a1": JSON.stringify([{ id: "c" }]) },
+  } as unknown as HubStore;
+  assert.equal(
+    turnToStop(
+      commented,
+      { ...agent(host, { state: "live" }), turn: "t1" },
+      "",
+    ),
+    undefined,
+  );
   // A host's agent isn't held by boxes being off.
   const hosted = { ...agent(host, { state: "live" }), turn: "t1" };
   assert.equal(turn(host, hosted, { off: "no user units" }), "t1");
