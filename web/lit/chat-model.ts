@@ -401,13 +401,18 @@ export class ChatModel {
     message:
       | (ChatRequest & { id: string })
       | Extract<ClientMessage, { t: "elsewhere.fetch" | "elsewhere.dismiss" }>,
+    /** A file is large, and a slow link may take long to bring it: its reply is waited for as
+     * long as the connection lives. */
+    patient = false,
   ): Promise<RequestReply | undefined> {
     if (!this.host.online) return Promise.resolve(undefined);
     return new Promise((resolve) => {
-      const timeout = setTimeout(() => {
-        this.requests.delete(message.id);
-        resolve(undefined);
-      }, 10_000);
+      const timeout = patient
+        ? undefined
+        : setTimeout(() => {
+            this.requests.delete(message.id);
+            resolve(undefined);
+          }, 10_000);
       this.requests.set(message.id, (reply) => {
         clearTimeout(timeout);
         resolve(reply);

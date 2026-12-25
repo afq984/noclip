@@ -120,8 +120,11 @@ export class HubEvent extends SignalWatcher(LitElement) {
     return this.model.unfolded.has(`details:${this.event.uid}`);
   }
   /** A host agent's text, its paths opening the file they name (api.md §2.9). */
-  private hostText(e: Extract<TranscriptEvent, { kind: "text" }>) {
-    return textMarkdown(e.text, e.links!, (link, trigger) => {
+  private hostText(
+    e: Extract<TranscriptEvent, { kind: "text" }>,
+    text: string,
+  ) {
+    return textMarkdown(text, e.links!, (link, trigger) => {
       const { target: _, ...place } = link;
       // At a desk, typing goes on where it was. A phone's keyboard would come up over the text.
       const at = document.activeElement;
@@ -154,14 +157,15 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
     const more = diff?.files.find((file) => file.more)?.more;
     return html`${diffView(diff)}${more ? this.clip({ text: "", more }) : nothing}`;
   }
-  /** A plan's text, formatted as an agent's is. */
-  private planText(clip: Clip) {
+  /** Text that may be clipped, formatted as an agent's: its head and end until all of it is
+   * asked for. */
+  private prose(clip: Clip, draw: (text: string) => unknown = markdown) {
     const more = clip.more,
       full = more && this.model.fetched.get(more.h);
     const text =
       full?.text ??
       `${clip.text}${more?.tail ? `\n\n⋯ ${lineCount(more.lines)} ⋯\n\n${more.tail}` : ""}`;
-    return html`<div class="prose">${markdown(text)}</div>
+    return html`<div class="prose">${draw(text)}</div>
       ${more && (!full || (full.loaded ?? 0) < (full.total ?? 0)) ? html`<button class="btn btn-quiet more" ?disabled=${!this.model.online} @click=${() => this.model.fetchMore(more.h)}>Show more · ${lineCount(more.lines)} · ${Math.ceil(more.bytes / 1024)} KB</button>` : nothing}`;
   }
   /** Whether the card has this plan now, so that it isn't there twice. */
@@ -232,7 +236,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
       ${
         open && (text || rest)
           ? html`<div class="step-body tool-body" data-testid="tool-body">
-              ${text ? this.planText(text) : nothing}
+              ${text ? this.prose(text) : nothing}
               ${rest ? html`<div class="muted">${this.clip(rest)}</div>` : nothing}
             </div>`
           : nothing
@@ -463,12 +467,12 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
           </div>
           ${e.more ? this.clip(e) : nothing}`;
         break;
-      case "text": {
-        const text = e.links?.length ? this.hostText(e) : markdown(e.text);
-        body = html`<div class="prose">${text}</div>
-          ${e.more ? this.clip(e) : nothing}`;
+      case "text":
+        body = this.prose(
+          e,
+          e.links?.length ? (text) => this.hostText(e, text) : markdown,
+        );
         break;
-      }
       case "thinking":
         body = this.model.thinkingHidden
           ? nothing

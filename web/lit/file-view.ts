@@ -66,6 +66,9 @@ export class HubFileView extends SignalWatcher(LitElement) {
   @state() private accessor ticket: DownloadTicket | undefined;
   /** The app had no hub to ask; it asks again when it has one. */
   @state() private accessor waiting = false;
+  /** The hub has had a while and said nothing. What it says is still taken. */
+  @state() private accessor slow = false;
+  private slowTimer: ReturnType<typeof setTimeout> | undefined;
   /** The screen the file was opened over. */
   private over = "";
   private renewTimer: ReturnType<typeof setTimeout> | undefined;
@@ -94,6 +97,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
     window.removeEventListener("pageshow", this.checkTicket);
     document.removeEventListener("visibilitychange", this.visibilityChanged);
     this.clearTicket();
+    this.stopAwaiting();
     super.disconnectedCallback();
   }
 
@@ -116,6 +120,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
       this.result = undefined;
       this.failedImage = false;
       this.waiting = false;
+      this.stopAwaiting();
       this.clearTicket();
       if (this.selection) {
         this.over = this.model.route;
@@ -149,30 +154,31 @@ export class HubFileView extends SignalWatcher(LitElement) {
   private async open(selection: FileSelection) {
     const { machine, path } = selection.link;
     const started = performance.now();
-    const response = await this.model.chat.request({
-      t: "file.open",
-      id: this.model.id(),
-      m: machine,
-      path,
-    });
+    this.awaitAnswer();
+    const response = await this.model.chat.request(
+      { t: "file.open", id: this.model.id(), m: machine, path },
+      true,
+    );
     if (!this.isConnected || this.selection !== selection) return;
-    if (!response && !this.model.online) {
+    // Asked again, the first answer with the file is the one.
+    if (this.result && !this.result.file.error) return;
+    this.stopAwaiting();
+    // No reply at all: the connection is gone.
+    if (!response) {
       this.waiting = true;
       return;
     }
     this.result =
-      response?.t === "file.content"
+      response.t === "file.content"
         ? response
         : {
-            file: response
-              ? {
-                  error: "unreadable",
-                  reason:
-                    response.t === "err"
-                      ? response.msg
-                      : "The file response was unavailable.",
-                }
-              : { error: "offline" },
+            file: {
+              error: "unreadable",
+              reason:
+                response.t === "err"
+                  ? response.msg
+                  : "The file response was unavailable.",
+            },
           };
     if (this.result.download) {
       this.installTicket(
@@ -180,6 +186,16 @@ export class HubFileView extends SignalWatcher(LitElement) {
         (this.result.downloadTTL ?? 0) - (performance.now() - started),
       );
     }
+  }
+
+  private awaitAnswer() {
+    this.stopAwaiting();
+    this.slowTimer = setTimeout(() => (this.slow = true), 10_000);
+  }
+
+  private stopAwaiting() {
+    clearTimeout(this.slowTimer);
+    this.slow = false;
   }
 
   private close() {
@@ -334,11 +350,21 @@ export class HubFileView extends SignalWatcher(LitElement) {
       );
     if (!this.result)
       return this.center(
-        html`<span
-          class="spinner"
-          role="status"
-          aria-label="Loading file"
-        ></span>`,
+        this.slow
+          ? html`<p role="status">
+                No answer yet. The file shows here when it comes.
+              </p>
+              <button
+                class="btn"
+                @click=${() => void this.open(this.selection!)}
+              >
+                Try again
+              </button>`
+          : html`<span
+              class="spinner"
+              role="status"
+              aria-label="Loading file"
+            ></span>`,
       );
     const { file, download } = this.result;
     if (file.error) {
