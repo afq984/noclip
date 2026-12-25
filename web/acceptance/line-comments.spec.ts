@@ -491,7 +491,7 @@ test.describe("desk", () => {
       window.__mockHub!.boxScene("a-2-idle", {
         status: "blocked",
         turn: "t-1",
-        questions: [{ id: "q-new", since: 0 }],
+        questions: [{ id: "q-new", since: 0, parts: [] }],
       }),
     );
     await field(page).fill("/clear");
