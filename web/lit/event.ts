@@ -12,14 +12,14 @@ import type {
 } from "../shared/protocol.ts";
 import { markdown } from "./markdown-view.ts";
 import { textMarkdown } from "./chat-markdown.ts";
-import { atDesk } from "./enter.ts";
-import type { FileSelection } from "./file-view.ts";
+import { openHostFile } from "./host-file.ts";
+import "./pictures.ts";
 import { stepIcon } from "./icons.ts";
 import { placeKey } from "./grouping.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { lineCount, shownPath } from "./presentation.ts";
 import { openSubagent, startedBy, subagentOf } from "./subagent.ts";
-import { boxMachine, isBoxTarget } from "../shared/box-address.ts";
+import { isBoxTarget } from "../shared/box-address.ts";
 export function diffView(diff: Diff | undefined, named = false) {
   if (!diff) return nothing;
   return html`<div data-testid="diff" class="diff">
@@ -124,26 +124,24 @@ export class HubEvent extends SignalWatcher(LitElement) {
     e: Extract<TranscriptEvent, { kind: "text" }>,
     text: string,
   ) {
-    return textMarkdown(text, e.links!, (link, trigger) => {
-      const { target: _, ...place } = link;
-      // At a desk, typing goes on where it was. A phone's keyboard would come up over the text.
-      const at = document.activeElement;
-      this.dispatchEvent(
-        new CustomEvent<FileSelection>("chat-file", {
-          bubbles: true,
-          detail: {
-            // Only this computer's files are listed, a subagent's page included.
-            link: {
-              ...place,
-              machine: boxMachine("host"),
-              ...(e.ts ? { since: Date.parse(e.ts) } : {}),
-            },
-            trigger:
-              atDesk() && at instanceof HTMLTextAreaElement ? at : trigger,
-          },
-        }),
-      );
-    });
+    const since = e.ts ? Date.parse(e.ts) : undefined;
+    return textMarkdown(
+      text,
+      e.links!,
+      ({ target: _, width, height, ...place }, trigger) =>
+        openHostFile(
+          this,
+          { ...place, ...(since === undefined ? {} : { since }) },
+          trigger,
+        ),
+      (link, words) =>
+        html`<hub-picture
+          .model=${this.model}
+          .link=${link}
+          words=${words}
+          .since=${since}
+        ></hub-picture>`,
+    );
   }
   private clip(clip: Clip) {
     const more = clip.more,
@@ -152,6 +150,20 @@ export class HubEvent extends SignalWatcher(LitElement) {
 ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)} ⋯\n${more.tail}` : ""}</pre>
       ${full?.diff ? diffView(full.diff) : nothing}
       ${more && (!full || (full.loaded ?? 0) < (full.total ?? 0)) ? html`<button class="btn btn-quiet more" ?disabled=${!this.model.online} @click=${() => this.model.fetchMore(more.h)}>Show more · ${lineCount(more.lines)} · ${Math.ceil(more.bytes / 1024)} KB</button>` : nothing}`;
+  }
+  /** A result's pictures, where the hub has an address for them. Without one they are only
+   * counted, at the result's top. */
+  private pictures(e: Result) {
+    const at = e.ts ? Date.parse(e.ts) : undefined;
+    return e.images?.map((picture) =>
+      picture.url
+        ? html`<hub-step-picture
+            .model=${this.model}
+            .picture=${picture}
+            .at=${at}
+          ></hub-step-picture>`
+        : nothing,
+    );
   }
   private fullDiff(diff: Diff | undefined) {
     const more = diff?.files.find((file) => file.more)?.more;
@@ -470,7 +482,12 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
       case "text":
         body = this.prose(
           e,
-          e.links?.length ? (text) => this.hostText(e, text) : markdown,
+          e.links?.length
+            ? (text) => this.hostText(e, text)
+            : isBoxTarget(this.model.machine ?? "")
+              ? // A picture from the web is a link to it, not only its words.
+                (text) => markdown(text, { images: true })
+              : markdown,
         );
         break;
       case "thinking":
@@ -570,7 +587,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
             >${e.status === "ok" ? "✓" : e.status === "running" ? "◐" : "✕"}
             ${e.status}${e.exit !== undefined ? ` · exit ${e.exit}` : ""} ·
             ${size(e)}</small
-          >${e.text || e.more ? this.clip(this.commandPrefix ? { ...e, text: `$ ${this.commandPrefix}\n${e.text}` } : e) : nothing}${this.fullDiff(e.diff)}${e.answers?.map((a) => html`<p>${a.question ? `${a.question}: ` : ""}${a.answer}</p>`)}
+          >${e.text || e.more ? this.clip(this.commandPrefix ? { ...e, text: `$ ${this.commandPrefix}\n${e.text}` } : e) : nothing}${this.pictures(e)}${this.fullDiff(e.diff)}${e.answers?.map((a) => html`<p>${a.question ? `${a.question}: ` : ""}${a.answer}</p>`)}
         </div>`;
         body = this.orphan
           ? html`<details ?open=${this.opened}>

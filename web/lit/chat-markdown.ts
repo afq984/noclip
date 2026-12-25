@@ -121,6 +121,8 @@ type Marked = {
   /** Draws an occurrence whose marker the Markdown around it swallowed. */
   lost: (link: FileOccurrence, i: number) => unknown;
   code?: (text: string) => unknown;
+  /** Draws a paragraph that holds these occurrences and nothing else, or leaves it be. */
+  alone?: (occurrences: number[]) => unknown;
 };
 
 /** Renders `source` as Markdown with each of `links` drawn by `show`: a marker stands in for it
@@ -128,7 +130,7 @@ type Marked = {
 function markedBlocks(
   source: string,
   links: FileOccurrence[],
-  { removed = [], options, show, plain, isLink, lost, code }: Marked,
+  { removed = [], options, show, plain, isLink, lost, code, alone }: Marked,
 ) {
   const chars = Array.from(source);
   const marker = /\ue006([0-9]+)\ue006/g;
@@ -155,10 +157,23 @@ function markedBlocks(
       );
     return "spans" in span && span.spans.some(containsFileLink);
   };
+  const paragraph = (spans: readonly MdSpan[]) => {
+    const found: number[] = [];
+    for (const span of spans) {
+      if (span.kind === "break") continue;
+      if (span.kind !== "text" || span.text.replace(marker, "").trim()) return;
+      for (const match of span.text.matchAll(marker))
+        found.push(Number(match[1]));
+    }
+    const drawn = found.length ? alone?.(found) : undefined;
+    if (drawn !== undefined) for (const i of found) rendered.add(i);
+    return drawn;
+  };
   const renderedBlocks = markdownBlocks(
     parseMarkdown(chunks.join(""), options),
     {
       containsFileLink,
+      paragraph,
       code,
       literal: (text) =>
         escapeMarker(
@@ -196,12 +211,16 @@ function markedBlocks(
   ];
 }
 
+/** The names a picture's file has; the hub goes by the same. */
+const pictureName = /\.(?:png|jpe?g|gif|webp)$/i;
+
 /** A host agent's text, with the paths the hub lists as `links` opening as files: a Markdown
  * link to one, and a code span that is one. */
 export function textMarkdown(
   source: string,
   links: TextLink[],
   open: (link: TextLink, trigger: HTMLElement) => void,
+  picture: (link: TextLink, words: string) => unknown,
 ) {
   const byTarget = new Map(links.map((link) => [link.target, link]));
   const anchor = (link: TextLink, content: unknown) =>
@@ -224,7 +243,26 @@ export function textMarkdown(
   );
   const show = (occurrence: FileOccurrence) =>
     anchor(byTarget.get(occurrence.target)!, spans(labelSpans(occurrence)));
+  const chars = Array.from(source);
+  /** A Markdown picture of a picture's file, which shows in place where it stands alone. */
+  const isPicture = ({ start, target }: FileOccurrence) =>
+    chars[start] === "!" && pictureName.test(byTarget.get(target)!.path);
   return markedBlocks(source, found, {
+    options: { images: true },
+    alone: (occurrences) => {
+      const pictures = occurrences.map((i) => found[i]!);
+      if (!pictures.every(isPicture)) return undefined;
+      return html`<div
+        class=${pictures.length > 1 ? "pictures pictures--grid" : "pictures"}
+      >
+        ${pictures.map((occurrence) =>
+          picture(
+            byTarget.get(occurrence.target)!,
+            spansText(labelSpans(occurrence)),
+          ),
+        )}
+      </div>`;
+    },
     show,
     plain: (_, written) => written,
     isLink: () => true,
