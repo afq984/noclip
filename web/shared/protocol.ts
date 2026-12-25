@@ -404,6 +404,17 @@ export interface Driver {
    */
   loss?: { id: string; stdout: LostSpan; stderr: LostSpan };
 }
+/** One subagent or command that runs in the background. */
+export interface BackgroundTask {
+  id: string;
+  kind: "agent" | "command";
+  /** A subagent's, as "Explore". */
+  type?: string;
+  /** The model's words, or a command that was given none. It may have line breaks. */
+  description?: string;
+  /** By the clock of Claude Code's machine, where it says. */
+  startedAt?: number;
+}
 export interface Agent extends ChatAgent {
   harnessName?: string;
   capabilities?: {
@@ -432,12 +443,14 @@ export interface Agent extends ChatAgent {
   mode?: "plan";
   /**
    * Work that still runs after or beside the main turn, counted: subagents and
-   * the like, and commands. The agent takes a message at once, so its status
-   * stays `idle`; it has finished when its turn has ended and no `agents` run.
-   * A command may never end, so it doesn't hold that back, and stays shown.
-   * A zero is left out, and the field when both are.
+   * the like, also those the turn waits for, and commands. The agent takes a
+   * message at once, so its status stays `idle`; it has finished when its turn
+   * has ended and no `agents` run. A command may never end, so it doesn't hold
+   * that back, and stays shown. A zero is left out, and the field when both are.
+   * `tasks` is each of them in the order they came; where they don't all fit,
+   * the rest are only counted. An old hub sends none.
    */
-  background?: { agents?: number; commands?: number };
+  background?: { agents?: number; commands?: number; tasks?: BackgroundTask[] };
   /**
    * Another program has a live host agent's session, or had it.
    * `open`: the program has the session now. `written`: it's gone, and only it wrote.

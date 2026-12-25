@@ -1589,6 +1589,54 @@ hub-new-agent {
   width: 16px;
   height: 16px;
 }
+/* What runs in the background, under "Working": a line, and opened, a row for each. */
+.tasks {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+.tasks ul {
+  margin: 0;
+  padding: 0 0 0 var(--space-4);
+  list-style: none;
+}
+.task-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--target);
+}
+button.task-row {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+.task-words {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.task-time {
+  flex: none;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.task-row--ended {
+  color: var(--text-muted);
+}
+.tasks-toggle[aria-expanded="true"] .chev {
+  transform: rotate(90deg);
+}
+@media (pointer: fine) {
+  .task-row {
+    min-height: var(--row-fine);
+  }
+}
 .latest {
   position: absolute;
   right: var(--space-4);

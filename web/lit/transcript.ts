@@ -16,6 +16,7 @@ import { blocks } from "./blocks.ts";
 import { placeKey } from "./grouping.ts";
 import { inputNotice } from "./input-notice.ts";
 import { asOf, time } from "./presentation.ts";
+import { taskLine } from "./task-line.ts";
 import { icon } from "./icons.ts";
 import { boxHold } from "./boxes.ts";
 import { boxEnd } from "./box-end.ts";
@@ -1057,7 +1058,11 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       ><span class="spinner" aria-hidden="true"></span>Loading chat…</span
     >`;
   }
+  /** "Working", and under it what runs in the background. */
   private renderWorking() {
+    return html`${this.renderTurn()}${taskLine(this.model)}`;
+  }
+  private renderTurn() {
     const m = this.model,
       since = m.agent?.turnStartedAt ?? m.agent?.since;
     // The hub lists no output line for a box's or the host's agent, so nothing is said of its
