@@ -166,6 +166,7 @@ export class HubEvent extends SignalWatcher(LitElement) {
           this,
           {
             path,
+            step: true,
             ...(line ? { line } : {}),
             ...(since === undefined ? {} : { since }),
           },

@@ -123,7 +123,18 @@ test("a file changed after the step says so", async ({ page }) => {
   await append(page, [call(1, { range: [120, 170] }), result(1)]);
   await row(page, "Read").click();
   await button(page).click();
-  await expect(view(page)).toContainText("Changed since this message");
+  await expect(view(page)).toContainText("Changed since this step");
+});
+
+test("a line past the end of the file is said of the step", async ({
+  page,
+}) => {
+  await open(page);
+  await give(page, `${root}/main.go`);
+  await append(page, [call(1, { range: [900, 950] }), result(1)]);
+  await row(page, "Read").click();
+  await button(page).click();
+  await expect(view(page)).toContainText("changed since this step.");
 });
 
 test("other steps, and a path that isn't whole, have no such button", async ({

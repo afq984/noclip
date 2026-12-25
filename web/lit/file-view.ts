@@ -336,6 +336,9 @@ export class HubFileView extends SignalWatcher(LitElement) {
   }
 
   private stage(link: FilePlace, name: string) {
+    // What the file may have changed since.
+    const said = link.step ? "this step" : "this message";
+    const sent = link.step ? "this step" : "the link was sent";
     this.scrollTarget = undefined;
     // Read whatever the app's state, so that the page follows the hub coming back.
     const online = this.model.online;
@@ -375,7 +378,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
       return html`<div class="file-image">
         ${
           picture.show === "changed"
-            ? this.note("Changed since this message.")
+            ? this.note(`Changed since ${said}.`)
             : nothing
         }
         <img
@@ -449,11 +452,11 @@ export class HubFileView extends SignalWatcher(LitElement) {
     return html`${
         missingLine
           ? this.note(
-              `Line ${missingLine} is past the end of the file (${lineCount(lines.length)}). It may have changed since the link was sent.`,
+              `Line ${missingLine} is past the end of the file (${lineCount(lines.length)}). It may have changed since ${sent}.`,
             )
           : link.since && file.modified > link.since && start
             ? this.note(
-                `Changed since this message. Line ${start} may be a different one now.`,
+                `Changed since ${said}. Line ${start} may be a different one now.`,
               )
             : link.heading
               ? this.note(
