@@ -60,8 +60,9 @@ func clearOrName(ctx context.Context, c *sql.Conn, w input) error {
 		return err
 	}
 	name := agentwire.FirstWords(withoutNote(text))
-	// "/model big" says nothing of the work. The next message can.
-	if !strings.HasPrefix(w.Key, "send/") || strings.Contains(w.Source, ":") || name == "" || name[0] == '/' {
+	// "/model big" says nothing of the work, and the next message can. "/tmp/x is full" does.
+	first, _, _ := strings.Cut(name, " ")
+	if !strings.HasPrefix(w.Key, "send/") || strings.Contains(w.Source, ":") || name == "" || strings.LastIndex(first, "/") == 0 {
 		return nil
 	}
 	moved, err := c.ExecContext(ctx, `UPDATE agent_moves SET named=1 WHERE named=0 AND box=?1

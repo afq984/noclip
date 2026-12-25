@@ -390,8 +390,8 @@ func TestNameAfterClear(t *testing.T) {
 	say(f.boss, "the next")
 	named(f.boss, "Fix the login")
 	clear(f.boss, "/new")
-	say(f.boss, "Something else")
-	named(f.boss, "Something else")
+	say(f.boss, "/tmp/log is full")
+	named(f.boss, "/tmp/log is full")
 
 	clear(helper, "/clear")
 	say(helper, "from the user")

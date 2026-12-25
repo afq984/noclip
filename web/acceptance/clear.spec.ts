@@ -126,3 +126,53 @@ test("a subagent's page goes on over it, with the way back to its part before", 
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL(new RegExp(now));
 });
+
+test("a subagent's page that is open goes on with it, if the subagent runs", async ({
+  page,
+}) => {
+  const old = `claude/${idle}`;
+  await page.goto(`/a/box:host/${idle}${scenario}`);
+  await expect(field(page)).toBeVisible();
+  await page.evaluate(
+    ({ old, term }) => {
+      const hub = window.__mockHub!;
+      const info = { type: "Explore", desc: "Check the links" };
+      for (const [key, text] of [
+        [`${old}/a1`, "Reading the docs."],
+        [`${old}-2/a2`, "All of it is read."],
+        [`${old}-2/a1`, "Two are broken."],
+      ] as const)
+        hub.setSubagent(key, [{ id: "1:0", kind: "text", text }], info);
+      hub.boxScene(term, {
+        background: { agents: 1, tasks: [{ id: "a1", kind: "agent" }] },
+      });
+    },
+    { old, term: idle },
+  );
+  const open = (key: string) =>
+    page.evaluate((key) => {
+      const { model } = document.querySelector("hub-transcript")!;
+      model.navigate(`/c/local/${key}`);
+      history.replaceState({ over: true }, "", location.href);
+    }, key);
+  await open(`${old}/a1`);
+  await expect(transcript(page)).toContainText("Reading the docs.");
+  await clear(page);
+  await expect(page).toHaveURL(
+    new RegExp(`/c/local/${old}-2/a1\\?.*scenario=box-host-mixed`),
+  );
+  await expect(transcript(page)).toContainText("Two are broken.");
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(new RegExp(`/a/box:host/${idle}`));
+  await expect(cleared(page)).toBeVisible();
+
+  // One that had ended stays where it was.
+  await open(`${old}-2/a2`);
+  await expect(transcript(page)).toContainText("All of it is read.");
+  await clear(page);
+  await page.goBack();
+  await expect(cleared(page)).toBeVisible();
+  await page.goForward();
+  await expect(page).toHaveURL(new RegExp(`/c/local/${old}-2/a2`));
+  await expect(transcript(page)).toContainText("All of it is read.");
+});

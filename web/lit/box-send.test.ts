@@ -654,3 +654,34 @@ test("without a connection the copy stays, and waits anew once it's back", async
   t.mock.timers.tick(1);
   assert.equal(app.model.boxSends.all.length, 0);
 });
+
+test("a message that goes out as the agent moves on after a /clear leaves no copy in the field", async (t) => {
+  const hub = boxHub("working");
+  const app = await run(t, hub);
+  const { model } = app;
+  const { set } = model.storage;
+  for (const typed of ["next task", "next task, and more"]) {
+    const held: (() => void)[] = [];
+    model.storage.set = async (key: string, data: unknown) => {
+      if (key === "boxSends")
+        await new Promise<void>((done) => held.push(done));
+      return set(key, data);
+    };
+    model.setDraft("next task");
+    const going = model.compose("next task");
+    await settle();
+    const from = model.key;
+    hub.clear("a-scenario");
+    await settle();
+    assert.notEqual(model.key, from);
+    assert.equal(model.draft, "next task");
+    if (typed !== model.draft) model.setDraft(typed);
+    model.storage.set = set;
+    for (const save of held) save();
+    await going;
+    await settle();
+    // What was written since is no copy.
+    assert.equal(model.draft, typed === "next task" ? "" : typed);
+  }
+  assert.equal(app.posted().length, 2);
+});
