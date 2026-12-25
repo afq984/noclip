@@ -164,7 +164,7 @@ func TestPagesJoin(t *testing.T) {
 	if first < 100 || first > 190 {
 		t.Fatal("a page starts at", first)
 	}
-	for _, test := range []struct {
+	for i, test := range []struct {
 		what   string
 		back   bool
 		gen    string
@@ -172,6 +172,7 @@ func TestPagesJoin(t *testing.T) {
 		joined bool
 	}{
 		{"after the page's start", true, testGen, 200, true},
+		{"for an app that doesn't know it", true, testGen, 200, true},
 		{"at the page's start", true, testGen, first, true},
 		{"just before it", true, testGen, first - 1, false},
 		{"anywhere", true, testGen, 0, false},
@@ -197,11 +198,14 @@ func TestPagesJoin(t *testing.T) {
 		if n := replyBytes(page) + testEnvelope; n > 64<<10 {
 			t.Errorf("%s: %d bytes", test.what, n)
 		}
-		if !test.joined {
+		if !test.joined || i == 1 { // it has only the last page
 			old = page.Start
 		}
 		if _, err := p.Earlier(old.String(), slices.Clone(all[:old.Off-1]), false, live, testEnvelope); err != nil {
 			t.Errorf("%s: before what the app has now: %v", test.what, err)
+		}
+		if _, err := p.From(p.pos(old.Off - 1).String()); err == nil {
+			t.Errorf("%s: before an entry that starts no page of the app's", test.what)
 		}
 	}
 }
@@ -247,8 +251,8 @@ func TestPagesEarlierReachesEveryEntryOnce(t *testing.T) {
 				ids = append(ids, ev.ID.Off)
 			}
 			got = append(ids, got...)
-			if page.Start.Off != p.First() || len(ids) == 0 || ids[0] != p.First() {
-				t.Fatalf("page %d starts at %d, First is %d", pages, page.Start.Off, p.First())
+			if page.Start.Off != p.first || len(ids) == 0 || ids[0] != p.first {
+				t.Fatalf("page %d starts at %d, First is %d", pages, page.Start.Off, p.first)
 			}
 			if n := replyBytes(page) + testEnvelope; n > 64<<10 {
 				t.Fatalf("page %d has %d bytes", pages, n)
@@ -260,7 +264,7 @@ func TestPagesEarlierReachesEveryEntryOnce(t *testing.T) {
 			if top {
 				break
 			}
-			before, former := page.Start.String(), p.First()
+			before, former := page.Start.String(), p.first
 			i := slices.IndexFunc(all, func(e Entry) bool { return e.ID == former })
 			var err error
 			page, err = p.Earlier(before, slices.Clone(all[:i]), fromStart, live, testEnvelope)
@@ -356,7 +360,7 @@ func TestPagesKeepAnAppCurrent(t *testing.T) {
 		fresh := &Pages{Key: "claude/a", gen: testGen}
 		held := 0
 		for _, e := range hub {
-			if e.ID < p.First() {
+			if e.ID < p.first {
 				continue
 			}
 			for _, ev := range fresh.preview(e) {
@@ -381,7 +385,7 @@ func TestPagesDropWhatTheAppLacksAndSayLiveness(t *testing.T) {
 		all = append(all, entry(int64(i+1)*100, said(big)))
 	}
 	p.Take(Update{Gen: testGen, Whole: true, Entries: slices.Clone(all)}, live, "opened", testEnvelope)
-	if p.First() <= 100 {
+	if p.first <= 100 {
 		t.Fatal("the page was to leave entries out")
 	}
 	if got := p.Take(Update{Gen: testGen, Entries: []Entry{entry(100, said("changed"))}}, live, "", testEnvelope); len(got) != 0 {
@@ -411,8 +415,8 @@ func TestPagesSendWhatIsFiledAboveTheFirst(t *testing.T) {
 	p.Take(Update{Gen: testGen, Whole: true, Entries: []Entry{entry(500, said("second"))}, FromStart: true}, live, "opened", testEnvelope)
 	got := p.Take(Update{Gen: testGen, Entries: []Entry{entry(400, said("first")), entry(450, said("between"))}}, live, "", testEnvelope)
 	if len(got) != 1 || len(got[0].Events) != 2 || got[0].Events[0].ID.Off != 400 || got[0].Start.Off != 400 ||
-		got[0].Cursor.Off != 500 || p.First() != 400 {
-		t.Fatalf("filed above the first: %+v, First %d", got, p.First())
+		got[0].Cursor.Off != 500 || p.first != 400 {
+		t.Fatalf("filed above the first: %+v, First %d", got, p.first)
 	}
 }
 
@@ -421,8 +425,8 @@ func TestPagesCountFromTheFirstMessageAfterAnEmptyPage(t *testing.T) {
 	p := &Pages{Key: "claude/a"}
 	p.Take(Update{Gen: testGen, Whole: true, FromStart: true}, Liveness{State: "none"}, "opened", testEnvelope)
 	got := p.Take(Update{Gen: testGen, Entries: []Entry{entry(100, said("one")), entry(200, said("two"))}}, live, "", testEnvelope)
-	if len(got) != 1 || got[0].Start.Off != 100 || p.First() != 100 {
-		t.Fatalf("the first messages: %+v, First %d", got, p.First())
+	if len(got) != 1 || got[0].Start.Off != 100 || p.first != 100 {
+		t.Fatalf("the first messages: %+v, First %d", got, p.first)
 	}
 }
 

@@ -505,6 +505,8 @@ The user can open its session in a terminal at any time. What the app is told, a
 - **IDs of older rows:** a window's numbering starts at 2^52, and a row before it has its offset plus one. A row that leaves
   the window keeps the ID it had. The view notes that and the offset, 16 bytes, until readers get everything anew, as when
   the file grew by more than a window at once. A live message without a row whose place is among such rows comes with them.
+  Each reader also notes the `uid` of every event it was given, so that none comes twice. That is about 100 bytes each,
+  by estimate.
 - **The turn in progress** comes from live messages. A `claude.View` (`view.go`) keeps the window and an ordered list of
   them. It says nothing about who sent a prompt, whether it was delivered or how a turn ended.
 - **A row replaces a live message** of the agent's, or a tool's result, by its ID. **For a prompt the ID is never enough:** the

@@ -584,6 +584,36 @@ func TestViewsBack(t *testing.T) {
 	}
 }
 
+// Two prompts change places as the file gets them. The one that moves has another
+// ID, and keeps its uid.
+func TestViewsMovedKeepsUID(t *testing.T) {
+	w := newWorld(t)
+	w.m.convs.box("b", true)
+	a := w.agent("b", "a")
+	w.add(a, promptLine(0, "first"))
+	e := w.open(a)
+	w.sees(e, "user:first")
+	w.frame(a, "user", promptLine(1, "one"))
+	w.frame(a, "user", promptLine(2, "two"))
+	w.sees(e, "user:first|user:one|user:two")
+	one := func() (int64, string) {
+		for id, x := range e.have {
+			if x.Events[0].User.Text == "one" {
+				return id, x.Events[0].UID
+			}
+		}
+		return 0, ""
+	}
+	id, uid := one()
+	w.add(a, promptLine(2, "two"))
+	w.add(a, promptLine(1, "one"))
+	w.frame(a, "result", `{"type":"result"}`)
+	w.sees(e, "user:first|user:two|user:one")
+	if moved, kept := one(); moved == id || kept != uid || uid == "" {
+		t.Errorf("entry %d with the uid %q is now %d with %q", id, uid, moved, kept)
+	}
+}
+
 // A file that was replaced is refused and read again, so that the next try works.
 // A box that doesn't answer keeps others waiting for 2 s, and the reader who asked
 // until they give up. One that isn't open says so.

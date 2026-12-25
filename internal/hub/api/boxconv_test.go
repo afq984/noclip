@@ -446,6 +446,37 @@ func TestBoxConversationBack(t *testing.T) {
 	if p := nextFrame(t, c); p.T != "conv.page" || p.Re != "on" || len(p.Events) == 0 || p.Events[len(p.Events)-1].ID != "996:0" {
 		t.Errorf("before a page that joined: %.300v", p)
 	}
+	// An app that doesn't know the mark has that page alone, and goes on from there.
+	r.tell(conv.Update{Gen: testGen, Whole: true, Entries: []conv.Entry{said(1000, "last"), said(1001, "newer")}, Same: 1001})
+	page = nextFrame(t, c)
+	if page.Reset == nil || !page.Reset.Joins {
+		t.Errorf("another page that joins: %+v", page)
+	}
+	ask(t, c, "conv.before", "old", "a-0", map[string]any{"before": page.Start})
+	if p := nextFrame(t, c); p.T != "conv.page" || p.Re != "old" || len(p.Events) == 0 || p.Events[len(p.Events)-1].ID != "999:0" {
+		t.Errorf("before the page itself: %.300v", p)
+	}
+}
+
+// Where the messages are far apart a press brings what there is after a moment, and
+// the next one goes on.
+func TestBoxConversationBackSlowly(t *testing.T) {
+	r := newReader(conv.Update{Gen: testGen, Whole: true, Entries: []conv.Entry{said(1000, "last")}})
+	r.before = func(id int64) ([]conv.Entry, bool, error) {
+		time.Sleep(boxFill * 2 / 5)
+		return []conv.Entry{said(id-1, "far apart")}, false, nil
+	}
+	f := boxAPI(t, 1, func(string) (Conversation, error) { return r, nil })
+	c, _ := connectWelcome(t, f)
+	ask(t, c, "conv.open", "open", "a-0", nil)
+	page := nextFrame(t, c)
+	for i, newest := range []string{"999:0", "996:0"} {
+		ask(t, c, "conv.before", fmt.Sprint(i), "a-0", map[string]any{"before": page.Start})
+		page = nextFrame(t, c)
+		if n := len(page.Events); page.T != "conv.page" || page.FromStart || n < 2 || n > 3 || i == 0 && page.Events[n-1].ID != newest {
+			t.Fatalf("%d messages: %+v", n, page)
+		}
+	}
 }
 
 // A page read further back and conv.fetch give a message's files with addresses

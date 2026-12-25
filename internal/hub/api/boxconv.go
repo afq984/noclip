@@ -35,6 +35,10 @@ type Conversation interface {
 // app has.
 const boxAnswer = 10 * time.Second
 
+// boxFill is how long conv.before goes on reading for a full page once it has
+// something to show.
+const boxFill = time.Second
+
 // boxPace is the least time between two updates of a conversation. One that is
 // slow to make, as with very many small parts, rests boxRest times as long as
 // it took, so that no conversation keeps a processor busy.
@@ -343,22 +347,26 @@ func (v *boxView) answer(ctx context.Context, a boxAsk) {
 }
 
 // before sends one full page, or less at the start of the conversation or if no
-// more can be read now.
+// more can be read in time.
 func (v *boxView) before(ctx context.Context, a boxAsk) error {
-	var entries []conv.Entry
-	first, fromStart, envelope := v.pages.First(), false, convEnvelopeBytes(a.id, v.m, v.pages.Key, "conv.page")
-	for !fromStart && !v.pages.Full(entries, envelope) {
-		more, start, err := v.r.Before(ctx, first)
+	start, entries := get[string](a.req, "before"), []conv.Entry(nil)
+	first, err := v.pages.From(start)
+	if err != nil {
+		return claude.ErrReplaced
+	}
+	fromStart, envelope, began := false, convEnvelopeBytes(a.id, v.m, v.pages.Key, "conv.page"), time.Now()
+	for !fromStart && !v.pages.Full(entries, envelope) && (len(entries) == 0 || time.Since(began) < boxFill) {
+		more, top, err := v.r.Before(ctx, first)
 		if err != nil && len(entries) == 0 {
 			return err
 		}
-		if fromStart = start; len(more) == 0 {
+		if fromStart = top; len(more) == 0 {
 			break
 		}
 		v.linkFiles(more) // first: the addresses count in the page's size
 		entries, first = append(more, entries...), more[0].ID
 	}
-	reply, err := v.pages.Earlier(get[string](a.req, "before"), entries, fromStart, liveness(v.state), envelope)
+	reply, err := v.pages.Earlier(start, entries, fromStart, liveness(v.state), envelope)
 	if err != nil {
 		return claude.ErrReplaced
 	}

@@ -73,16 +73,17 @@ func (r *reader) back(t *testing.T, f *feed) (added int, fromStart bool) {
 }
 
 // app is a reader that gets the pages of api.md §2.9, and does with them what that
-// says.
+// says. An old one doesn't know Reset.Joins.
 type app struct {
 	reader
+	old       bool
 	pages     conv.Pages
 	start     string
 	fromStart bool
 }
 
 func (a *app) take(page conv.Reply, earlier bool) {
-	joins := page.Reset != nil && page.Reset.Joins
+	joins := page.Reset != nil && page.Reset.Joins && !a.old
 	if page.Reset != nil {
 		maps.DeleteFunc(a.have, func(id transcript.EventID, _ transcript.Event) bool { return !joins || id.Off >= page.Start.Off })
 	}
@@ -110,7 +111,11 @@ func (a *app) follow(f *feed) {
 func (a *app) earlier(t *testing.T, f *feed) {
 	t.Helper()
 	var entries []conv.Entry
-	first, fromStart := a.pages.First(), false
+	first, err := a.pages.From(a.start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromStart := false
 	for !fromStart && !a.pages.Full(entries, 300) {
 		var more []conv.Entry
 		if more, fromStart = f.before(t, a.gen, first); len(more) > 0 {
@@ -209,7 +214,7 @@ func TestOlderWhileItGrows(t *testing.T) {
 	for range 4 {
 		f, data, n := newFeed(), "", 0
 		var filed, unfiled []string
-		readers, phone := make([]reader, 3), app{pages: conv.Pages{Key: "claude/a"}}
+		readers, phones := make([]reader, 3), []*app{{}, {old: true}}
 		write := func(rows int, live bool) {
 			for range rows {
 				if n++; rnd.IntN(3) == 0 {
@@ -235,8 +240,10 @@ func TestOlderWhileItGrows(t *testing.T) {
 		write(5+rnd.IntN(40), false)
 		f.refresh(t, data)
 		for step := range 60 {
-			if phone.follow(f); rnd.IntN(3) == 0 {
-				phone.earlier(t, f)
+			for _, phone := range phones {
+				if phone.follow(f); rnd.IntN(3) == 0 {
+					phone.earlier(t, f)
+				}
 			}
 			switch r := &readers[rnd.IntN(3)]; rnd.IntN(4) {
 			case 0:
@@ -252,8 +259,10 @@ func TestOlderWhileItGrows(t *testing.T) {
 				r.back(t, f)
 			}
 		}
-		for phone.follow(f); !phone.fromStart; {
-			phone.earlier(t, f)
+		for _, phone := range phones {
+			for phone.follow(f); !phone.fromStart; {
+				phone.earlier(t, f)
+			}
 		}
 		for i := range readers {
 			r := &readers[i]
@@ -262,7 +271,7 @@ func TestOlderWhileItGrows(t *testing.T) {
 				_, fromStart = r.back(t, f)
 			}
 		}
-		for i, r := range append(readers, phone.reader) {
+		for i, r := range append(readers, phones[0].reader, phones[1].reader) {
 			joined += r.joined
 			var got, extra []string
 			for _, s := range r.says() {

@@ -24,13 +24,22 @@ type Pages struct {
 	Key   string
 	gen   string
 	first int64    // the oldest entry the app has, or 0 for none
+	page  int64    // the same for an app that doesn't know Reset.Joins
 	last  int64    // the newest
 	top   bool     // it has all that the hub held then
 	live  Liveness // as last sent
 }
 
-// First is the ID of the oldest entry the app has, or 0.
-func (p *Pages) First() int64 { return p.first }
+// From is the ID of the entry that the app's page starts with, or 0, as conv.before
+// names it. An app that doesn't know Reset.Joins has nothing before a page that
+// joins, and goes on from there.
+func (p *Pages) From(before string) (int64, error) {
+	at, err := transcript.ParsePos(before)
+	if err != nil || at != p.pos(p.first) && at != p.pos(p.page) {
+		return 0, fmt.Errorf("the page was replaced")
+	}
+	return at.Off, nil
+}
 
 // Take gives the messages for an update. With u.Whole that is one page of the
 // newest entries, reset for the given reason. It joins what the app has before it
@@ -47,6 +56,7 @@ func (p *Pages) Take(u Update, live Liveness, reason string, envelope int) []Rep
 		out := p.reply(live)
 		out.Reset = &Reset{reason, true} // the longer of the two, for the page's size
 		out = p.fill(out, u.Entries, u.FromStart, envelope)
+		p.page = p.first
 		if out.Reset.Joins = same && first > 0 && first < p.first && p.first <= u.Same; out.Reset.Joins {
 			p.first = first
 		}
@@ -91,16 +101,16 @@ func (p *Pages) Full(entries []Entry, envelope int) bool {
 }
 
 // Earlier answers conv.before with the newest of entries, which come right
-// before First. fromStart says that the conversation starts with them. before is
-// the start of the app's page.
+// before From. fromStart says that the conversation starts with them.
 func (p *Pages) Earlier(before string, entries []Entry, fromStart bool, live Liveness, envelope int) (Reply, error) {
-	at, err := transcript.ParsePos(before)
-	if err != nil || at != p.pos(p.first) {
-		return Reply{}, fmt.Errorf("the page was replaced")
+	from, err := p.From(before)
+	if err != nil {
+		return Reply{}, err
 	}
 	out := p.fill(p.reply(live), entries, fromStart, envelope)
+	p.page = p.first
 	// The page ends where the app's began, or it sees a gap and drops it.
-	out.Cursor = p.cursor(at.Off)
+	out.Cursor = p.cursor(from)
 	return out, nil
 }
 

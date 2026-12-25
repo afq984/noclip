@@ -1491,14 +1491,16 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
   `opened`. Later ones, reason `replaced`, come when something shown is withdrawn or changes places, and when a slow
   connection has missed messages that the hub no longer holds. The other IDs stay. With `reset.joins: true` nothing has
   changed before the page's `start`: the app keeps what it has there, with its own `start` and `fromStart`, and replaces
-  only the rest. So a change at the end doesn't cost the earlier pages. A `gen` is new when the hub has built
-  the conversation anew: 30 s after the last look at it, after a hub restart, or when the file was cut or replaced.
+  only the rest. So a change at the end doesn't cost the earlier pages. An app that doesn't know the mark replaces all, and
+  can go on with that page's `start`. A `gen` is new when the hub has built the conversation anew: 30 s after the last
+  look at it, after a hub restart, or when the file was cut or replaced.
 - **`uid`** names an event for good, in every `gen`. The app finds the reader's place and the opened groups by it, and
   never merges by it. It is a hash, and an event without one goes by its ID.
 - **Earlier messages** come by `conv.before`, back to the first one of the file, `fromStart: true`. Each request brings one
-  page of up to 64 KiB, full unless the conversation starts there. It is empty, with `fromStart: true`, if only rows
-  that show nothing were left. The hub holds about the last 1 MiB of the file and reads the rest again for each page, so
-  an answer can take a moment: a tenth of a second for most, at most 10 s. Updates of the same conversation wait for it.
+  page of up to 64 KiB, full unless the conversation starts there or reading takes over a second. It is empty, with
+  `fromStart: true`, if only rows that show nothing were left. The hub holds about the last 1 MiB of the file and reads
+  the rest again for each page, so an answer can take a moment: a tenth of a second for most, at most 10 s. Updates of
+  the same conversation wait for it.
   - **A refusal** is `box_unavailable` or `box_failed`, as for `conv.open`, and `conv.fetch` has the same two. The page the
     app has stays, and the same request can be sent again.
 - **A cut text** has `more`. While `more.writing` is true the text still grows, and its rest is there once it's finished.

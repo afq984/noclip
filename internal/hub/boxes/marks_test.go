@@ -358,8 +358,8 @@ func TestMarkAgentMessages(t *testing.T) {
 	pages := &conv.Pages{Key: "claude/a"}
 	page := pages.Take(conv.Update{Gen: "4f1c09ab77de2053", Whole: true, Entries: long, FromStart: true}, conv.Liveness{State: "live"}, "opened", 300)[0]
 	shown, asked := page.Events, 1
-	for ; pages.First() > 1; asked++ {
-		page, err = pages.Earlier(page.Start.String(), long[:pages.First()-1], true, conv.Liveness{State: "live"}, 300)
+	for ; page.Start.Off > 1; asked++ {
+		page, err = pages.Earlier(page.Start.String(), long[:page.Start.Off-1], true, conv.Liveness{State: "live"}, 300)
 		check(t, err)
 		shown = append(slices.Clone(page.Events), shown...)
 	}
