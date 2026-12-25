@@ -3280,6 +3280,13 @@ pre {
   position: relative;
   z-index: 1;
 }
+/* A web page opens outside noclip, a file inside it. The joiner keeps the arrow with the last
+   word, and the selector after it keeps phones from drawing it as an emoji. */
+.prose a[href^="http"] > .words::after {
+  content: "\2060\2197\FE0E";
+  content: "\2060\2197\FE0E" / "";
+  font-size: 0.8em;
+}
 .prose hr {
   border: 0;
   border-top: 1px solid var(--border);
@@ -4348,32 +4355,48 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   max-width: var(--measure);
   margin: 0 auto;
 }
+/* Lines go from edge to edge, so that the numbers can stay at the left when the text scrolls. */
+.viewer-stage:has(> .file-lines) {
+  padding-inline: 0;
+}
+.viewer-stage:has(> .file-lines) > .ask-note {
+  margin: 0 var(--space-4) var(--space-3);
+}
 .file-lines {
   width: max-content;
   min-width: 100%;
 }
 .file-line {
-  /* Going to a line keeps the room left of its number. */
-  scroll-margin-inline: var(--space-4);
   display: flex;
   font-family: var(--font-mono);
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
 }
 .file-line-text {
+  padding-right: var(--space-4);
   white-space: pre;
+  tab-size: 4;
 }
 .file-line-number {
   flex: none;
   box-sizing: content-box;
+  position: sticky;
+  left: 0;
   width: var(--gutter-width);
-  padding-right: var(--space-2);
-  color: var(--text-faint);
+  padding-inline: var(--space-4) var(--space-3);
+  background: var(--bg-content);
+  color: var(--text-muted);
   text-align: right;
   user-select: none;
 }
-.file-line--selected {
-  background: var(--attention-bg);
+/* The line a link names. Not amber: nothing waits for the user here. */
+.file-line--selected,
+.file-line--selected .file-line-number {
+  background: var(--bg-subtle);
+}
+.file-line--selected .file-line-number {
+  box-shadow: inset 3px 0 var(--accent);
+  color: var(--text);
 }
 .file-image {
   display: grid;
