@@ -41,7 +41,7 @@ const give = (page: Page, lines = code, to = path) =>
     { to, body: lines.join("\n") + "\n" },
   );
 /** Reloads the page with the file open, which the new mock hub has before the app asks. */
-async function reloadWithFile(page: Page) {
+async function reloadWithFile(page: Page, lines = code) {
   await page.addInitScript(
     ({ path, body }) => {
       let hub: Window["__mockHub"];
@@ -59,7 +59,7 @@ async function reloadWithFile(page: Page) {
         },
       });
     },
-    { path, body: code.join("\n") + "\n" },
+    { path, body: lines.join("\n") + "\n" },
   );
   await page.reload();
   await expect(page.getByTestId("app-ready")).toBeVisible();
@@ -454,6 +454,40 @@ test.describe("desk", () => {
       "rewritten",
       "twice",
     ]);
+    // The list and the message say where the card stands; a lost one keeps what it had.
+    await close(page);
+    await chip(page).click();
+    await expect(sheet(page).locator(".comment-row")).toHaveText([
+      "serve.go:5 moves",
+      "serve.go:9 rewritten",
+      "serve.go:7 twice",
+    ]);
+    await page.keyboard.press("Escape");
+    await record(page);
+    await send(page).click();
+    await expect.poll(() => sent(page)).toHaveLength(1);
+    expect(await sent(page)).toMatchObject([
+      { comments: [{ line: 5 }, { line: 9 }, { line: 7 }] },
+    ]);
+  });
+
+  test("an open comment moves with its lines too", async ({ page }) => {
+    await open(page);
+    await file(page);
+    await number(page, 3).click();
+    await writing(page).fill("still writing");
+    // Changed while the app was closed.
+    await reloadWithFile(page, ["new", "new", ...code]);
+    await expect(writing(page)).toHaveValue("still writing");
+    await expect(writing(page)).toHaveAttribute(
+      "aria-label",
+      "Comment on line 5",
+    );
+    await close(page);
+    await chip(page).click();
+    await expect(sheet(page).locator(".comment-row")).toHaveText(
+      "serve.go:5 still writing",
+    );
   });
 
   test("the chip lists the comments, opens one at its lines, and deletes", async ({

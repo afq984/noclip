@@ -75,6 +75,27 @@ export function placeOf(file: readonly string[], c: Comment) {
   return { from: found + 1, to: found + count };
 }
 
+/** A comment under the numbers its lines have now, in the file as read at `seenAt`: the list, the
+ * message and the agent say what its card does. Nothing where it's so already, or its lines
+ * aren't to be found. */
+export function followed(
+  file: readonly string[],
+  c: Comment,
+  seenAt: number,
+): Comment | undefined {
+  const of = hashLines(file);
+  const at = of === c.of ? undefined : placeOf(file, c);
+  if (!at) return;
+  const { endLine, ...rest } = c;
+  return {
+    ...rest,
+    line: at.from,
+    ...(at.to > at.from ? { endLine: at.to } : {}),
+    of,
+    seenAt,
+  };
+}
+
 /** A comment as `box.send` takes it. */
 export const toWire = ({ id, hash, of, open, ...c }: Comment): LineComment => c;
 

@@ -16,6 +16,7 @@ import {
   commentsOf,
   commentsOwner,
   dropComment,
+  followed,
   keepComment,
   lastLine,
   placeOf,
@@ -611,6 +612,24 @@ export class HubFileView extends SignalWatcher(LitElement) {
       : [...all, open];
   }
 
+  /** The file's comments, each with where it stands in this text of it. One whose lines have
+   * moved is kept under the numbers it's shown at. */
+  private placed(lines: string[], path: string) {
+    const owner = this.owner,
+      seenAt = this.shown!.at;
+    const comments = this.comments(path);
+    const moved = comments.flatMap((c) => followed(lines, c, seenAt) ?? []);
+    if (owner && moved.length)
+      // Outside this draw, which watches what that writes.
+      queueMicrotask(() => {
+        for (const c of moved)
+          if (c.id !== this.writing?.c.id) keepComment(this.model, owner, c);
+          else
+            this.type(this.writing.c.text, { ...c, text: this.writing.c.text });
+      });
+    return comments.map((c) => ({ c, at: placeOf(lines, c) }));
+  }
+
   private card(c: Comment, range: Range) {
     const writing = c.id === this.writing?.c.id;
     const focus = c.id === this.focusOn;
@@ -740,8 +759,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
     if (link.comment) this.scrollTarget = `comment-${link.comment}`;
     else if (start && start <= total) this.scrollTarget = `L${start}`;
     const commentable = !!this.owner;
-    const comments = this.comments(link.path);
-    const placed = comments.map((c) => ({ c, at: placeOf(lines, c) }));
+    const placed = this.placed(lines, link.path);
     const first = start && start <= total ? start : from + 1;
     return html`${
         missingLine
