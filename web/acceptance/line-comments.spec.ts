@@ -403,6 +403,27 @@ test.describe("desk", () => {
     await expect(chip(page)).toContainText("1 comment");
   });
 
+  test("an app that ends before the message is saved keeps its comments", async ({
+    page,
+  }) => {
+    await open(page);
+    await file(page);
+    await comment(page, 3, "not lost");
+    await close(page);
+    // The device never gets to the end of saving the message.
+    await page.evaluate(() => {
+      const { storage } =
+        document.querySelector<HubFileView>("hub-file-view")!.model;
+      const set = storage.set.bind(storage);
+      storage.set = (key, value) =>
+        key === "boxSends" ? new Promise(() => {}) : set(key, value);
+    });
+    await send(page).click();
+    await expect(chip(page)).toHaveCount(0);
+    await reloadWithFile(page);
+    await expect(chip(page)).toContainText("1 comment");
+  });
+
   test("more than a message takes can't be sent, and nothing is lost", async ({
     page,
   }) => {

@@ -180,7 +180,8 @@ export function dropComments(model: HubStore, a: Owner) {
 /** The comments for the message that takes them. */
 export function takeComments(model: HubStore, a: Owner) {
   const all = commentsOf(model, a).map(({ open, ...c }) => c);
-  if (all.length) save(model, a, []);
+  // Not written yet: they're the draft's on the device until the message is saved there.
+  if (all.length) model.holdDraft(keyOf(identity(a)), "");
   return all;
 }
 

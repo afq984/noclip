@@ -1885,6 +1885,14 @@ export class HubStore extends HubState {
   putDraft(key: string, text: string) {
     this.writeDrafts({ ...this.drafts, [key]: text });
   }
+  /** Changes a draft without writing it: what it takes out comes back if the app ends before
+   * `keepDrafts`. */
+  holdDraft(key: string, text: string) {
+    this.drafts = { ...this.drafts, [key]: text };
+  }
+  keepDrafts() {
+    this.writeDrafts(this.drafts);
+  }
   /** Keeps, with the time, what is written on a prompt's card, or forgets it. */
   keepAnswer(key: string, written?: object) {
     const { at, ...kept } = JSON.parse(this.drafts[key] ?? "{}");
@@ -2117,6 +2125,8 @@ export class HubStore extends HubState {
         if (comments) putBackComments(this, a, comments);
         return;
       }
+      // The message is saved, comments and all: the draft gives them up.
+      if (comments) this.keepDrafts();
       if (!preserveDraft) await this.clearSent(draftKey, text);
       return;
     }
