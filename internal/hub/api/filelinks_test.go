@@ -94,10 +94,14 @@ func TestPairedFileOpenAndDeviceBoundChunkedDownload(t *testing.T) {
 		reply := until(t, c, "file.content")
 		download := get[string](reply, "download")
 		ttl := get[int64](reply, "downloadTTL")
-		if download != "" && (ttl <= 0 || ttl > fileTicketLife.Milliseconds()) {
+		file, life := get[coordapi.FileContents](reply, "file"), fileTicketLife
+		if file.Kind == "image" {
+			life = pictureFileLife
+		}
+		if download != "" && (ttl <= 0 || ttl > life.Milliseconds()) {
 			t.Fatalf("unexpected initial download TTL %d", ttl)
 		}
-		return get[coordapi.FileContents](reply, "file"), download
+		return file, download
 	}
 	meta, download := open("open", target)
 	if meta.Kind != "binary" || meta.Size != int64(len(files[target])) || download == "" || len(meta.Data) != 0 {

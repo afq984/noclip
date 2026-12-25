@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"io"
@@ -9,9 +10,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/fileview"
@@ -148,3 +151,129 @@ func TestLocalFiles(t *testing.T) {
 		t.Error("with host agents off", got)
 	}
 }
+
+// To an app that says it fetches, a long text comes over HTTP, compressed, and
+// not in one message that holds up all the others.
+func TestLongTextOverHTTP(t *testing.T) {
+	f := newAPI(t)
+	f.s.Boxes = &Boxes{Files: &fileview.Pool{}}
+	dir := t.TempDir()
+	long, short := filepath.Join(dir, "long.txt"), filepath.Join(dir, "short.txt")
+	text := []byte(strings.Repeat("a line of it\n", 80_000))
+	check(t, os.WriteFile(long, text, 0600))
+	check(t, os.WriteFile(short, []byte("short\n"), 0600))
+	c, _ := connectWelcome(t, f)
+	c.SetReadLimit(2 << 20)
+	asked := 0
+	open := func(path string, fetch bool) (map[string]json.RawMessage, coordapi.FileContents) {
+		asked++
+		send(t, c, map[string]any{"t": "file.open", "id": strconv.Itoa(asked), "m": "box:host", "path": path, "fetch": fetch})
+		reply := read(t, c)
+		return reply, get[coordapi.FileContents](reply, "file")
+	}
+	if reply, file := open(long, false); !bytes.Equal(file.Data, text) || get[string](reply, "content") != "" {
+		t.Fatal("an app that doesn't say", len(file.Data))
+	}
+	if reply, file := open(short, true); string(file.Data) != "short\n" || get[string](reply, "content") != "" {
+		t.Fatal("a short text", string(raw(reply)))
+	}
+	reply, file := open(long, true)
+	url := get[string](reply, "content")
+	if file.Kind != "text" || file.Size != int64(len(text)) || file.Data != nil || url == "" || len(raw(reply)) > 2<<10 {
+		t.Fatal(file.Kind, file.Size, len(file.Data), url)
+	}
+	get := func(url, encoding string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "https://hub.test"+url, nil)
+		r.Header.Set("Accept-Encoding", encoding)
+		w := httptest.NewRecorder()
+		f.s.ServeHTTP(w, r)
+		return w
+	}
+	w := get(url, "gzip, br")
+	if w.Code != 200 || w.Header().Get("Content-Encoding") != "gzip" || w.Body.Len() > len(text)/10 {
+		t.Fatal(w.Code, w.Header(), w.Body.Len())
+	}
+	z, err := gzip.NewReader(w.Body)
+	check(t, err)
+	if got, err := io.ReadAll(z); err != nil || !bytes.Equal(got, text) {
+		t.Error(len(got), err)
+	}
+	if w := get(url, ""); w.Code != 200 || !bytes.Equal(w.Body.Bytes(), text) || w.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
+		t.Error("as it is", w.Code, w.Header())
+	}
+	// One that is cut short is aborted, so that it doesn't pass for the whole.
+	func() {
+		defer func() {
+			if got := recover(); got != http.ErrAbortHandler {
+				t.Error("cut short", got)
+			}
+		}()
+		r := httptest.NewRequest(http.MethodGet, "https://hub.test"+url, nil)
+		r.Header.Set("Accept-Encoding", "gzip")
+		f.s.ServeHTTP(&broken{httptest.NewRecorder()}, r)
+	}()
+	// No more than file.content would hold, however the file has grown.
+	check(t, os.WriteFile(long, bytes.Repeat(text, 2), 0600))
+	if w := get(url, ""); w.Code != 413 {
+		t.Error("grown", w.Code, w.Body.Len())
+	}
+	check(t, os.Remove(long))
+	if w := get(url, ""); w.Code != 404 {
+		t.Error("gone", w.Code)
+	}
+}
+
+// An unchanged picture has the same address, which the browser may keep, and
+// which serves no other version.
+func TestPictureFileAddress(t *testing.T) {
+	f := newAPI(t)
+	f.s.Boxes = &Boxes{Files: &fileview.Pool{}}
+	path := filepath.Join(t.TempDir(), "a.png")
+	picture := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 40<<10)...)
+	check(t, os.WriteFile(path, picture, 0600))
+	c, _ := connectWelcome(t, f)
+	asked := 0
+	open := func() string {
+		asked++
+		send(t, c, map[string]any{"t": "file.open", "id": strconv.Itoa(asked), "m": "box:host", "path": path, "fetch": true})
+		reply := read(t, c)
+		if file := get[coordapi.FileContents](reply, "file"); file.Data != nil || get[string](reply, "content") != "" {
+			t.Fatal("a picture's bytes in a message", len(file.Data))
+		}
+		return get[string](reply, "download")
+	}
+	first := open()
+	time.Sleep(1100 * time.Millisecond) // an expiry counts seconds
+	if again := open(); again != first {
+		t.Error("another address", first, again)
+	}
+	get := func(url, dest string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "https://hub.test"+url, nil)
+		r.Header.Set("Sec-Fetch-Dest", dest)
+		w := httptest.NewRecorder()
+		f.s.ServeHTTP(w, r)
+		return w
+	}
+	if w := get(first, "image"); w.Code != 200 || !strings.HasPrefix(w.Header().Get("Cache-Control"), "private, max-age=") {
+		t.Error(w.Code, w.Header())
+	}
+	if w := get(first, "document"); w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {
+		t.Error("a download", w.Code, w.Header())
+	}
+	// The address without the version isn't signed for.
+	if w := get(regexp.MustCompile(`&v=[0-9.]+`).ReplaceAllString(first, ""), "image"); w.Code != 403 {
+		t.Error("without its version", w.Code)
+	}
+	check(t, os.WriteFile(path, append(picture, 0), 0600))
+	if w := get(first, "image"); w.Code != 409 {
+		t.Error("after a change", w.Code)
+	}
+	if open() == first {
+		t.Error("the same address for a changed file")
+	}
+}
+
+// broken is a response whose connection went.
+type broken struct{ *httptest.ResponseRecorder }
+
+func (*broken) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }

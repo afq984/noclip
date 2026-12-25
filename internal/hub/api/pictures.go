@@ -16,9 +16,12 @@ func pictureBinding(at transcript.ImageAt) string {
 	return url.Values{"s": {at.Session}, "o": {strconv.FormatInt(at.Row, 10)}, "c": {at.Call}, "n": {strconv.Itoa(at.N)}}.Encode()
 }
 
-// pictureURL stays the same for 12 hours and is valid 12 to 24, as a blob's.
+// pictureLife is long, as the bytes at an address never change and the app asks
+// again only for the newest page. pictureURL stays the same for 30 days.
+const pictureLife = 365 * 24 * time.Hour
+
 func (x *connection) pictureURL(at transcript.ImageAt) string {
-	expires, binding := time.Now().Truncate(12*time.Hour).Add(24*time.Hour), pictureBinding(at)
+	expires, binding := time.Now().Truncate(30*24*time.Hour).Add(pictureLife), pictureBinding(at)
 	return "/v1/picture?" + binding + "&t=" + x.s.blobToken("picture", binding, x.device, expires, "")
 }
 
@@ -54,7 +57,7 @@ func (s *Server) servePicture(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	if _, ok := s.validBlobToken(r.Context(), q.Get("t"), "picture", pictureBinding(at), "", 24*time.Hour); !ok {
+	if _, ok := s.validBlobToken(r.Context(), q.Get("t"), "picture", pictureBinding(at), "", pictureLife); !ok {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}

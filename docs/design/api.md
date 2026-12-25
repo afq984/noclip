@@ -1500,12 +1500,21 @@ file, `messageBytes` a message, `storeBytes` in all, and `perMessage` files. Wit
 have the same `links`, relative ones from the folder their own file started in, and `file.open`, `file.ticket` and
 `GET /v1/file` take `m: "local"` for them. Their tool results have no pictures' `url`, and links no `seen`.
 
+**Long texts and pictures from disk.**
+
+- `file.open` with `fetch: true`: where `file.data` would be over 32 KiB it is left out, and for a text the reply has
+  `content`, a `/v1/file?…&view=1` address that serves the same bytes (at most 1 MiB) as `text/plain`, gzip'd if
+  accepted. 413 past 1 MiB, 404 gone, 403 expired, 503 busy or offline.
+- A picture's `download` carries the file's version (`v`), stays the same for 12 hours while the file is unchanged, is
+  valid 12 to 24, and may be kept by the browser. 409 once the file has changed: ask `file.open` again.
+
 **Pictures of a host agent's** (nothing is copied or stored).
 
 - A tool result's `images[]` has `url`, `width` and `height` once its row is in Claude Code's session file. The hub
   serves `GET /v1/picture?…&t=…` from that row, one at a time: the picture as the model got it (Claude Code shrinks a long side to
-  2000 px). PNG, JPEG, GIF and WebP by content. The address is one device's, stays the same for 12 hours and is valid
-  12 to 24. A live result has none; the event is sent again with it.
+  2000 px). PNG, JPEG, GIF and WebP by content. The address is one device's, stays the same for 30 days and is
+  valid for most of a year, as older pages aren't asked for again. A live result has none; the event is sent again with
+  it.
 - A link whose path ends as a picture's has `width` and `height` of the file now, and `seen: {url, width, height,
   media, bytes}` if the agent Read that path in the same turn, before the text. Only texts within 16 MiB of
   the newest of a reading have it: one further back gets none. An app shows the file unless it has

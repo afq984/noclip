@@ -1,6 +1,7 @@
 package api
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,15 @@ import (
 )
 
 const fileTicketLife = 10 * time.Minute
+
+// A picture's address says which version of the file it is of, and stays the
+// same for 12 to 24 hours, so that the browser can keep the picture. To an app
+// that can fetch it, a text longer than inlineFile is left out of file.content:
+// one message of 1 MiB holds up a slow connection until it gives up.
+const (
+	pictureFileLife = 24 * time.Hour
+	inlineFile      = 32 << 10
+)
 
 // The host has no coordinator: the hub reads its files itself, under the name of
 // its conversations. hostImage is the largest picture that is shown from there.
@@ -137,10 +147,21 @@ func (x *connection) openLinkedFile(id string, req map[string]json.RawMessage) {
 		return
 	}
 	data := x.s.readLinkedFile(x.ctx, target, nil)
-	result := map[string]any{"t": "file.content", "file": data}
+	result := map[string]any{"t": "file.content"}
 	if data.Error == "" && data.Kind != "unknown_large" {
-		result["download"], result["downloadTTL"] = x.fileDownloadTicket(target)
+		download, ttl := x.fileDownloadTicket(target)
+		if data.Kind == "image" {
+			download, ttl = x.pictureFileTicket(target, fileVersion(data))
+		}
+		result["download"], result["downloadTTL"] = download, ttl
+		if get[bool](req, "fetch") && len(data.Data) > inlineFile {
+			if data.Kind == "text" {
+				result["content"] = download + "&view=1"
+			}
+			data.Data = nil
+		}
 	}
+	result["file"] = data
 	x.reply(id, result, 0)
 }
 
@@ -156,32 +177,27 @@ func (s *Server) serveLinkedFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	if _, ok := s.validBlobToken(ctx, query.Get("t"), "file", target.binding(), "", fileTicketLife); !ok {
+	binding, life, version := target.binding(), fileTicketLife, query.Get("v")
+	if version != "" {
+		binding, life = binding+"\x00"+version, pictureFileLife
+	}
+	if _, ok := s.validBlobToken(ctx, query.Get("t"), "file", binding, "", life); !ok {
 		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	if query.Get("view") == "1" {
+		s.serveFileView(w, r, target)
 		return
 	}
 	offset := int64(0)
 	first := s.readLinkedFile(ctx, target, &offset)
 	if first.Error != "" || first.Revision == nil {
-		status := http.StatusUnprocessableEntity
-		switch first.Error {
-		case "too_large":
-			http.Error(w, first.Reason, http.StatusRequestEntityTooLarge)
-			return
-		case "read_pending":
-			http.Error(w, first.Reason, http.StatusServiceUnavailable)
-			return
-		case "busy":
-			http.Error(w, "Too many files are being read on "+target.Machine+". Try again shortly.", http.StatusServiceUnavailable)
-			return
-		case "offline":
-			status = http.StatusServiceUnavailable
-		case "gone":
-			status = http.StatusNotFound
-		case "denied":
-			status = http.StatusForbidden
-		}
-		w.WriteHeader(status)
+		fileFailed(w, target, first)
+		return
+	}
+	// The long life of a picture's address is for that version alone.
+	if version != "" && version != fileVersion(first) {
+		w.WriteHeader(http.StatusConflict)
 		return
 	}
 	if !validFileChunk(first, first, 0) {
@@ -201,6 +217,10 @@ func (s *Server) serveLinkedFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h := w.Header()
+	if version != "" && imageView && media != "application/octet-stream" {
+		h.Set("Cache-Control", "private, max-age=86400, immutable")
+		h.Set("Vary", "Sec-Fetch-Dest") // a download has another name header
+	}
 	h.Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; sandbox")
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	h.Set("Content-Type", media)
@@ -242,4 +262,77 @@ func validFileChunk(first, chunk coordapi.FileContents, offset int64) bool {
 	}
 	expected := min(chunk.Size-offset, coordapi.FileChunkSize)
 	return n == expected || chunk.EOF && n < expected
+}
+
+// fileVersion names what a file held, as far as its time and size tell.
+func fileVersion(data coordapi.FileContents) string {
+	return strconv.FormatInt(data.Modified, 10) + "." + strconv.FormatInt(data.Size, 10)
+}
+
+// pictureFileTicket is the address of this version of a picture.
+func (x *connection) pictureFileTicket(target fileTarget, version string) (string, int64) {
+	now := time.Now()
+	expires := now.Truncate(pictureFileLife / 2).Add(pictureFileLife)
+	token := x.s.blobToken("file", target.binding()+"\x00"+version, x.device, expires, "")
+	query := url.Values{"m": {target.Machine}, "path": {target.Path}, "v": {version}, "t": {token}}
+	return "/v1/file?" + query.Encode(), expires.Sub(now).Milliseconds()
+}
+
+// fileFailed answers a request for a file that couldn't be read.
+func fileFailed(w http.ResponseWriter, target fileTarget, data coordapi.FileContents) {
+	status := http.StatusUnprocessableEntity
+	switch data.Error {
+	case "too_large":
+		http.Error(w, data.Reason, http.StatusRequestEntityTooLarge)
+		return
+	case "read_pending":
+		http.Error(w, data.Reason, http.StatusServiceUnavailable)
+		return
+	case "busy":
+		http.Error(w, "Too many files are being read on "+target.Machine+". Try again shortly.", http.StatusServiceUnavailable)
+		return
+	case "offline":
+		status = http.StatusServiceUnavailable
+	case "gone":
+		status = http.StatusNotFound
+	case "denied":
+		status = http.StatusForbidden
+	}
+	w.WriteHeader(status)
+}
+
+// serveFileView serves what file.content would hold of a text, compressed.
+func (s *Server) serveFileView(w http.ResponseWriter, r *http.Request, target fileTarget) {
+	data := s.readLinkedFile(r.Context(), target, nil)
+	switch {
+	case data.Error != "":
+		fileFailed(w, target, data)
+		return
+	case data.Kind == "large" || data.Kind == "unknown_large":
+		w.WriteHeader(http.StatusRequestEntityTooLarge)
+		return
+	case data.Kind != "text":
+		w.WriteHeader(http.StatusUnsupportedMediaType)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/plain; charset=utf-8")
+	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	h.Set("Vary", "Accept-Encoding")
+	if !acceptsEncoding(r.Header.Get("Accept-Encoding"), "gzip") {
+		h.Set("Content-Length", strconv.Itoa(len(data.Data)))
+		w.Write(data.Data)
+		return
+	}
+	h.Set("Content-Encoding", "gzip")
+	z := gzip.NewWriter(w)
+	_, err := z.Write(data.Data)
+	if err == nil {
+		err = z.Close()
+	}
+	if err != nil {
+		// As a download's: what is cut short mustn't pass for the whole text.
+		panic(http.ErrAbortHandler)
+	}
 }
