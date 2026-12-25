@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -183,27 +184,44 @@ var notedPath = regexp.MustCompile(`^> /.*/(blb_[a-z2-7]{16})/[^/]+$`)
 
 // NotedFiles reads a message with noclip's note where nothing but its text is
 // known, as in a session's file: the user's own words, and the files. The text
-// comes back as it is if the hub doesn't have every file of the note, or if more
-// follows it.
+// comes back as it is unless the hub sent these words with just these files:
+// anybody can write the note, or copy it.
 func NotedFiles(ctx context.Context, db *store.Store, text string) (words string, files []transcript.File, err error) {
 	words = withoutNote(text)
 	_, paths, _ := strings.Cut(text[len(words):], attachedNote+"\n")
+	var ids []string
 	for path := range strings.SplitSeq(paths, "\n") {
 		m := notedPath.FindStringSubmatch(path)
 		if m == nil {
 			return text, nil, nil
 		}
-		f := transcript.File{Blob: m[1]}
-		err := db.DB.QueryRowContext(ctx, `SELECT name,media,bytes,coalesce(width,0),coalesce(height,0) FROM blobs
-			WHERE id=? AND attached=1 AND state='ready'`, f.Blob).Scan(&f.Name, &f.Media, &f.Bytes, &f.Width, &f.Height)
-		if errors.Is(err, sql.ErrNoRows) {
-			return text, nil, nil
-		}
-		if err != nil {
+		ids = append(ids, m[1])
+	}
+	rows, err := db.DB.QueryContext(ctx, `SELECT f.ord,f.blob,f.name,f.media,f.bytes,f.width,f.height
+		FROM send_files first JOIN box_requests r USING(box,source,request_key) JOIN send_files f USING(box,source,request_key)
+		WHERE first.ord=0 AND first.blob=? AND r.kind='message' AND r.body_sha=? ORDER BY r.box,r.hub_id,f.ord`,
+		ids[0], promptDigest([]promptBlock{{Kind: "text", Data: []byte(words)}}))
+	if err != nil {
+		return text, nil, err
+	}
+	defer rows.Close()
+	same := func(f transcript.File, id string) bool { return f.Blob == id }
+	for rows.Next() {
+		var ord int
+		var f transcript.File
+		if err := rows.Scan(&ord, &f.Blob, &f.Name, &f.Media, &f.Bytes, &f.Width, &f.Height); err != nil {
 			return text, nil, err
 		}
-		f.Name = fileName(f.Name)
+		if ord == 0 { // the next message
+			if slices.EqualFunc(files, ids, same) {
+				break
+			}
+			files = nil
+		}
 		files = append(files, f)
+	}
+	if err := rows.Err(); err != nil || !slices.EqualFunc(files, ids, same) {
+		return text, nil, err
 	}
 	return words, files, nil
 }
