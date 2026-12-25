@@ -72,6 +72,8 @@ export interface ToolCall {
   to?: string;
   command?: Clip;
   range?: [number, number];
+  // Where a read starts, if it says; range is there only with a count of lines too.
+  line?: number;
   query?: string;
   where?: string;
   url?: string;

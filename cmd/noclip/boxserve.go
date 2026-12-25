@@ -185,6 +185,18 @@ func (h *hubBoxes) start(serving hubServing) func(context.Context, boxes.AgentSt
 	}
 }
 
+// listFiles lists the files that one of the hub's own pages of a past or
+// subagent conversation names.
+func (h *hubBoxes) listFiles(ctx context.Context) (func(folder, home string, texts []*transcript.Text), func()) {
+	h.mu.Lock()
+	m := h.manager
+	h.mu.Unlock()
+	if m == nil {
+		return func(string, string, []*transcript.Text) {}, func() {}
+	}
+	return m.Linker(ctx)
+}
+
 // picture reads a picture of a host agent's conversation for the app.
 func (h *hubBoxes) picture(ctx context.Context, at transcript.ImageAt) ([]byte, string, error) {
 	h.mu.Lock()

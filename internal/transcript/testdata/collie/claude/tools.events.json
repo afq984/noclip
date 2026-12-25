@@ -1,4 +1,4 @@
-{"callId":"0","id":"0:0","kind":"call","name":"Read","path":"a.go","range":[2,5],"title":"a.go","tool":"read"}
+{"callId":"0","id":"0:0","kind":"call","line":2,"name":"Read","path":"a.go","range":[2,5],"title":"a.go","tool":"read"}
 {"callId":"1","id":"138:0","kind":"call","name":"Grep","query":"needle","title":"needle","tool":"search","where":"src"}
 {"callId":"2","id":"268:0","kind":"call","name":"WebFetch","title":"https://example.test","tool":"fetch","url":"https://example.test"}
 {"callId":"3","diff":{"files":[{"path":"a.go","op":"modify","added":1,"removed":2,"hunks":[{"old":[0,0],"new":[0,0],"lines":["-one","-two","+three"]}]}]},"id":"399:0","kind":"call","name":"Edit","path":"a.go","replaceAll":true,"title":"a.go","tool":"edit"}

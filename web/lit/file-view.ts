@@ -3,7 +3,11 @@ import { customElement, property, state } from "lit/decorators.js";
 import { SignalWatcher } from "@lit-labs/signals";
 import { ref } from "lit/directives/ref.js";
 import { ifDefined } from "lit/directives/if-defined.js";
-import { attachmentName, type FilePlace } from "../shared/chat.ts";
+import {
+  attachmentName,
+  type FileContents,
+  type FilePlace,
+} from "../shared/chat.ts";
 import { fileSize } from "./attachments.ts";
 import { choosePicture, pictureFileName, type Opened } from "./host-file.ts";
 import { icon } from "./icons.ts";
@@ -31,6 +35,9 @@ type DownloadTicket = { url: string; expires: number };
 const renewBefore = 60_000;
 const renewalRetryDelays = [3_000, 6_000, 12_000, 30_000] as const;
 const maxPreviewLines = 20_000;
+/** A text the hub is too busy to give is asked for again in a moment, this often. */
+const busyTries = 3;
+const busyWait = 2_000;
 const count = (value: number) => value.toLocaleString("en-US");
 /** A desk has the list beside the file; a phone has the file alone. */
 const desk = () => matchMedia("(min-width: 900px)").matches;
@@ -58,6 +65,13 @@ export class HubFileView extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor selection: FileSelection | undefined;
   @property({ attribute: false }) accessor model!: HubStore;
   @state() private accessor result: Opened | undefined;
+  /** A text's bytes, where they are fetched apart from the answer. */
+  @state() private accessor fetched: Uint8Array | undefined;
+  /** They couldn't be. */
+  @state() private accessor failed = false;
+  private fetching: AbortController | undefined;
+  /** The picture's address that failed, and was asked after once more. */
+  private askedAfter = "";
   /** The addresses that gave no picture. */
   @state() private accessor broken: ReadonlySet<string> = new Set();
   @state() private accessor ticket: DownloadTicket | undefined;
@@ -95,6 +109,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
     document.removeEventListener("visibilitychange", this.visibilityChanged);
     this.clearTicket();
     this.stopAwaiting();
+    this.stopFetching();
     super.disconnectedCallback();
   }
 
@@ -115,8 +130,12 @@ export class HubFileView extends SignalWatcher(LitElement) {
   protected willUpdate(changed: PropertyValues<this>) {
     if (changed.has("selection")) {
       this.result = undefined;
+      this.fetched = undefined;
+      this.failed = false;
       this.broken = new Set();
+      this.askedAfter = "";
       this.waiting = false;
+      this.stopFetching();
       this.stopAwaiting();
       this.clearTicket();
       if (this.selection) {
@@ -135,11 +154,19 @@ export class HubFileView extends SignalWatcher(LitElement) {
       else if (this.model && this.over === this.model.route)
         before?.trigger?.focus();
     }
+    // With the connection gone, what failed is asked again when it's back.
+    if (this.failed && !this.model.online) {
+      this.failed = false;
+      this.waiting = true;
+    }
     if (this.waiting && this.selection && this.model.online) {
       this.waiting = false;
       void this.open(this.selection);
     }
-    if (changed.has("result") && this.scrollTarget) {
+    if (
+      (changed.has("result") || changed.has("fetched")) &&
+      this.scrollTarget
+    ) {
       const target = this.querySelector(`#${CSS.escape(this.scrollTarget)}`);
       target?.scrollIntoView({
         block: this.selection?.link.line ? "center" : "start",
@@ -148,17 +175,28 @@ export class HubFileView extends SignalWatcher(LitElement) {
     }
   }
 
-  private async open(selection: FileSelection) {
+  /** The answer has the file, its text with it, here since, or on its way. */
+  private get answered() {
+    const result = this.result;
+    return (
+      !!result &&
+      !result.file.error &&
+      (!result.content || !!this.fetched || !!this.fetching)
+    );
+  }
+
+  private async open(selection: FileSelection, tries = 0) {
     const { machine, path } = selection.link;
     const started = performance.now();
+    this.failed = false;
     this.awaitAnswer();
     const response = await this.model.chat.request(
-      { t: "file.open", id: this.model.id(), m: machine, path },
+      { t: "file.open", id: this.model.id(), m: machine, path, fetch: true },
       true,
     );
     if (!this.isConnected || this.selection !== selection) return;
     // Asked again, the first answer with the file is the one.
-    if (this.result && !this.result.file.error) return;
+    if (this.answered) return;
     this.stopAwaiting();
     // No reply at all: the connection is gone.
     if (!response) {
@@ -177,12 +215,87 @@ export class HubFileView extends SignalWatcher(LitElement) {
                   : "The file response was unavailable.",
             },
           };
-    if (this.result.download) {
+    const { file, download, downloadTTL } = this.result;
+    if (download) {
+      // A picture's address is of the file as it was answered for, and ends when that changes:
+      // to download it, a ticket of its own is asked for.
       this.installTicket(
-        this.result.download,
-        (this.result.downloadTTL ?? 0) - (performance.now() - started),
+        download,
+        "kind" in file && file.kind === "image"
+          ? undefined
+          : (downloadTTL ?? 0) - (performance.now() - started),
       );
     }
+    if (this.result.content && !this.result.file.error)
+      void this.load(selection, this.result.content, tries);
+  }
+
+  /** Fetches the text that the answer left out. */
+  private async load(selection: FileSelection, url: string, tries: number) {
+    const fetching = (this.fetching = new AbortController());
+    this.awaitAnswer();
+    let status = 0;
+    let bytes: Uint8Array | undefined;
+    try {
+      const response = await fetch(url, { signal: fetching.signal });
+      status = response.status;
+      if (response.ok) bytes = new Uint8Array(await response.arrayBuffer());
+    } catch {
+      // The connection failed, or it was given up.
+    }
+    if (status === 503 && tries < busyTries)
+      await new Promise((next) => setTimeout(next, busyWait));
+    // Given up: the view has been left, or the file asked for again.
+    if (this.fetching !== fetching) return;
+    this.fetching = undefined;
+    this.stopAwaiting();
+    if (bytes) this.fetched = bytes;
+    // The address has run out, or the hub is busy: asked again, it says how things are.
+    else if (
+      (status === 403 && !tries) ||
+      (status === 503 && tries < busyTries)
+    )
+      void this.open(selection, tries + 1);
+    else if (status === 404) this.result = { file: { error: "gone" } };
+    else if (status === 413) this.grown();
+    else this.failed = true;
+  }
+
+  /** It has grown past what's shown since the answer. */
+  private grown() {
+    const { content: _, ...result } = this.result!;
+    const file = result.file as Extract<FileContents, { size: number }>;
+    this.result = { ...result, file: { ...file, kind: "unknown_large" } };
+  }
+
+  private stopFetching() {
+    this.fetching?.abort();
+    this.fetching = undefined;
+  }
+
+  private again() {
+    this.stopFetching();
+    void this.open(this.selection!);
+    // The button goes with what it retries: the keyboard stays in the view.
+    this.querySelector<HTMLButtonElement>(".viewer-close")?.focus();
+  }
+
+  /** Said in the file's place, with a way to ask for it again. */
+  private retry(words: string) {
+    return this.center(
+      html`<p role="status">${words}</p>
+        <button class="btn" @click=${this.again}>Try again</button>`,
+    );
+  }
+
+  private spinner() {
+    return this.center(
+      html`<span
+        class="spinner"
+        role="status"
+        aria-label="Loading file"
+      ></span>`,
+    );
   }
 
   private awaitAnswer() {
@@ -193,6 +306,16 @@ export class HubFileView extends SignalWatcher(LitElement) {
   private stopAwaiting() {
     clearTimeout(this.slowTimer);
     this.slow = false;
+  }
+
+  private failedPicture(url: string) {
+    // The file may have changed, which ends its address: the hub says how it is now.
+    if (url === this.result?.download && url !== this.askedAfter) {
+      this.askedAfter = url;
+      this.result = undefined;
+      this.clearTicket();
+      void this.open(this.selection!);
+    } else this.broken = new Set(this.broken).add(url);
   }
 
   private close() {
@@ -349,23 +472,9 @@ export class HubFileView extends SignalWatcher(LitElement) {
         </p>`,
       );
     if (!this.result)
-      return this.center(
-        this.slow
-          ? html`<p role="status">
-                No answer yet. The file shows here when it comes.
-              </p>
-              <button
-                class="btn"
-                @click=${() => void this.open(this.selection!)}
-              >
-                Try again
-              </button>`
-          : html`<span
-              class="spinner"
-              role="status"
-              aria-label="Loading file"
-            ></span>`,
-      );
+      return this.slow
+        ? this.retry("No answer yet. The file shows here when it comes.")
+        : this.spinner();
     const { file, download } = this.result;
     // The same picture as stands in the answer that names it.
     const picture = choosePicture(
@@ -384,7 +493,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
         <img
           src=${picture.url}
           alt=${name}
-          @error=${() => (this.broken = new Set(this.broken).add(picture.url))}
+          @error=${() => this.failedPicture(picture.url)}
         />
       </div>`;
     }
@@ -432,9 +541,13 @@ export class HubFileView extends SignalWatcher(LitElement) {
           }`,
       );
     }
-    const bytes = Uint8Array.from(atob(file.data ?? ""), (ch) =>
-      ch.charCodeAt(0),
-    );
+    if (this.result.content && !this.fetched) {
+      if (this.failed) return this.retry("The file couldn't be loaded.");
+      return this.slow ? this.retry("Still loading.") : this.spinner();
+    }
+    const bytes =
+      this.fetched ??
+      Uint8Array.from(atob(file.data ?? ""), (ch) => ch.charCodeAt(0));
     const text = new TextDecoder("utf-8", { ignoreBOM: true })
       .decode(bytes)
       .replace(/\r\n?/g, "\n");

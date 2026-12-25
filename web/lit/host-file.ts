@@ -7,6 +7,8 @@ import type { FileSelection } from "./file-view.ts";
 /** What the hub said of a file that was asked for. */
 export type Opened = {
   file: FileContents;
+  /** Where a text's bytes are to be had, when the answer leaves them out. */
+  content?: string;
   download?: string;
   downloadTTL?: number;
 };

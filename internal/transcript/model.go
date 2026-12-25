@@ -143,25 +143,28 @@ type Thinking struct {
 	Ms     int  `json:"ms,omitempty"`
 }
 type ToolCall struct {
-	Channel    *ChannelCall `json:"channel,omitempty"`
-	CallID     string       `json:"callId"`
-	Name       string       `json:"name"`
-	Tool       string       `json:"tool"`
-	Title      string       `json:"title"`
-	Path       string       `json:"path,omitempty"`
-	To         string       `json:"to,omitempty"`
-	Command    *Clip        `json:"command,omitempty"`
-	Range      *[2]int      `json:"range,omitempty"`
-	Query      string       `json:"query,omitempty"`
-	Where      string       `json:"where,omitempty"`
-	URL        string       `json:"url,omitempty"`
-	Diff       *Diff        `json:"diff,omitempty"`
-	ReplaceAll bool         `json:"replaceAll,omitempty"`
-	Agent      *AgentRef    `json:"agent,omitempty"`
-	Questions  []Question   `json:"questions,omitempty"`
-	Plan       []PlanItem   `json:"plan,omitempty"`
-	Proposal   *Proposal    `json:"proposal,omitempty"`
-	Quiet      bool         `json:"quiet,omitempty"`
+	Channel *ChannelCall `json:"channel,omitempty"`
+	CallID  string       `json:"callId"`
+	Name    string       `json:"name"`
+	Tool    string       `json:"tool"`
+	Title   string       `json:"title"`
+	Path    string       `json:"path,omitempty"`
+	To      string       `json:"to,omitempty"`
+	Command *Clip        `json:"command,omitempty"`
+	Range   *[2]int      `json:"range,omitempty"`
+	// Line is where a read starts, if it says. Range is there only with a
+	// count of lines too.
+	Line       int        `json:"line,omitempty"`
+	Query      string     `json:"query,omitempty"`
+	Where      string     `json:"where,omitempty"`
+	URL        string     `json:"url,omitempty"`
+	Diff       *Diff      `json:"diff,omitempty"`
+	ReplaceAll bool       `json:"replaceAll,omitempty"`
+	Agent      *AgentRef  `json:"agent,omitempty"`
+	Questions  []Question `json:"questions,omitempty"`
+	Plan       []PlanItem `json:"plan,omitempty"`
+	Proposal   *Proposal  `json:"proposal,omitempty"`
+	Quiet      bool       `json:"quiet,omitempty"`
 }
 type AgentRef struct {
 	Type   string `json:"type,omitempty"`

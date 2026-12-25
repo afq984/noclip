@@ -280,3 +280,38 @@ func TestLargeDiffFetchBudget(t *testing.T) {
 		t.Fatal("diff lost content", e)
 	}
 }
+
+// Links whose JSON is large go before any of the text they belong to.
+func TestLargeLinks(t *testing.T) {
+	text := strings.Repeat("words ", 2000)
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	row := `{"type":"assistant","message":{"content":[{"type":"text","text":"` + text + `"}]}}` + "\n"
+	if err := os.WriteFile(path, []byte(row), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, links := range []int{1, 100} {
+		r := Resolver{Decorate: func(context.Context, string) (func([]transcript.Event), func()) {
+			return func(events []transcript.Event) {
+				for range links {
+					target := strings.Repeat("&", 100)
+					events[0].Text.Links = append(events[0].Text.Links, transcript.Link{Target: target, Path: "/" + target})
+				}
+			}, func() {}
+		}}
+		page, err := r.Service(Located{Key: "plain/x", Path: path}).Tail(Budget{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Events) != 1 || page.Events[0].Text == nil {
+			t.Fatalf("%d links: %+v", links, page.Events)
+		}
+		got := page.Events[0].Text
+		want := links
+		if links > 1 {
+			want = 0
+		}
+		if got.Text != text || len(got.Links) != want {
+			t.Error(links, "links: of the text", len(got.Text), "of", len(text), "links left", len(got.Links))
+		}
+	}
+}

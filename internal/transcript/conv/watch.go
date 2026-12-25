@@ -119,6 +119,7 @@ func (r Resolver) Watch(ctx context.Context, key string, c transcript.Cursor, cl
 				if !force && pathErr == nil && statErr == nil && path == observedPath && jsonl.SameSnapshot(observed, info) {
 					reply = svc.Empty(c)
 				} else {
+					svc.ctx = ctx
 					reply, e = svc.Since(c, b)
 					// Only suppress reads once the entire observed snapshot is drained.
 					// Stamping before Since ensures concurrent appends are polled again.

@@ -640,6 +640,9 @@ func run() error {
 		if host.hostAgents {
 			web.handler.Boxes.Files = &fileview.Pool{}
 			web.handler.Boxes.Picture = host.picture
+			if computer, ok := web.handler.Local.(*history.Computer); ok {
+				computer.ListFiles(host.listFiles)
+			}
 		}
 		if host.files != nil {
 			web.handler.Boxes.Attach = &host.files.Limits

@@ -58,8 +58,27 @@ func (m *Manager) listFiles(k viewKey, entries []conv.Entry) {
 		log.Printf("box %s: agent %s: the files it names: %v", k.box, k.agent, err)
 		return
 	}
-	check, done := m.fileCheck()
+	m.LinkFiles(ctx, folder, home, texts)
+}
+
+// LinkFiles lists the files that each text names, from folder. A text that is
+// Filed in a session also gets the pictures that the agent read for it.
+func (m *Manager) LinkFiles(ctx context.Context, folder, home string, texts []*transcript.Text) {
+	link, done := m.Linker(ctx)
 	defer done()
+	link(folder, home, texts)
+}
+
+// Linker is LinkFiles for texts that come a few at a time and share one limit
+// on looking for files, as the rows of a page do. done ends it.
+func (m *Manager) Linker(ctx context.Context) (link func(folder, home string, texts []*transcript.Text), done func()) {
+	check, done := m.fileCheck(ctx)
+	return func(folder, home string, texts []*transcript.Text) {
+		linkTexts(ctx, check, folder, home, texts)
+	}, done
+}
+
+func linkTexts(ctx context.Context, check func(string) atPath, folder, home string, texts []*transcript.Text) {
 	var filed []pictureText
 	for _, t := range slices.Backward(texts) { // the newest first
 		t.Links = linksOf(t.Text, folder, home, func(path string) bool { return check(path).regular })
@@ -225,14 +244,18 @@ func (l *looks) start(path string) *look {
 // conversation. An agent's text causes these looks, so they have places of
 // their own and none of the file view's, and past their time or number the
 // answer is no. Call done after the reading.
-func (m *Manager) fileCheck() (at func(string) atPath, done context.CancelFunc) {
-	ctx, done := context.WithTimeout(context.Background(), checkTime)
+func (m *Manager) fileCheck(parent context.Context) (at func(string) atPath, done context.CancelFunc) {
+	ctx, done := context.WithCancel(parent)
+	var looking context.Context // ctx, with the time that looking may take
 	had := map[string]atPath{}
 	return func(path string) atPath {
 		if is, ok := had[path]; ok || len(had) >= checksPerRead {
 			return is
 		}
-		is, known := m.looks.at(ctx, path)
+		if looking == nil {
+			looking, _ = context.WithTimeout(ctx, checkTime) // done ends it
+		}
+		is, known := m.looks.at(looking, path)
 		if known {
 			had[path] = is
 		}

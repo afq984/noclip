@@ -1489,19 +1489,33 @@ file, `messageBytes` a message, `storeBytes` in all, and `perMessage` files. Wit
   absolute; relative ones count from the agent's folder. A Markdown link to a path is always listed, a code span
   (`path`, `path:line`, `path:line:column`, `path:line-line`) only if a regular file is there. Code blocks and the
   user's messages have none. At most 100 links and 8 KiB of them a text, the team's proposal.
-- The looks for those files have 4 places of their own, none of the file view's, 500 ms and 500 paths a reading; past
-  that a code span stays code.
+- The looks for those files have 4 places of their own, none of the file view's, 500 ms and 500 paths a page, or a
+  reading of new entries; past that a code span stays code. A past page's row that is over 40 KiB with its links goes
+  without them, so that they never push out its text.
 - `file.open`, `file.ticket` and `GET /v1/file` take `m: "box:host"` while host agents are on, as for a machine
   ([File links](file-view.md)). Text up to 1 MiB is in `data`; a picture up to 10 MiB is `kind: "image"`, loaded from
   the download URL. Besides the errors of a machine's file there are `folder` and `denied`. A `file.open` may be answered
   after later messages; with 8 under way on a connection the next is answered `busy`.
 
+**Past and subagent conversations** that the hub reads itself (`m: "local"`, no coordinator linked, host agents on)
+have the same `links`, relative ones from the folder their own file started in, and `file.open`, `file.ticket` and
+`GET /v1/file` take `m: "local"` for them. Their tool results have no pictures' `url`, and links no `seen`.
+
+**Long texts and pictures from disk.**
+
+- `file.open` with `fetch: true`: where `file.data` would be over 32 KiB it is left out, and for a text the reply has
+  `content`, a `/v1/file?…&view=1` address that serves the same bytes (at most 1 MiB) as `text/plain`, gzip'd if
+  accepted. 413 past 1 MiB, 404 gone, 403 expired, 503 busy or offline.
+- A picture's `download` carries the file's version (`v`), stays the same for 12 hours while the file is unchanged, is
+  valid 12 to 24, and may be kept by the browser. 409 once the file has changed: ask `file.open` again.
+
 **Pictures of a host agent's** (nothing is copied or stored).
 
 - A tool result's `images[]` has `url`, `width` and `height` once its row is in Claude Code's session file. The hub
   serves `GET /v1/picture?…&t=…` from that row, one at a time: the picture as the model got it (Claude Code shrinks a long side to
-  2000 px). PNG, JPEG, GIF and WebP by content. The address is one device's, stays the same for 12 hours and is valid
-  12 to 24. A live result has none; the event is sent again with it.
+  2000 px). PNG, JPEG, GIF and WebP by content. The address is one device's, stays the same for 30 days and is
+  valid for 30 to 60, as older pages aren't asked for again. A live result has none; the event is sent again with
+  it.
 - A link whose path ends as a picture's has `width` and `height` of the file now, and `seen: {url, width, height,
   media, bytes}` if the agent Read that path in the same turn, before the text. Only texts within 16 MiB of
   the newest of a reading have it: one further back gets none. An app shows the file unless it has

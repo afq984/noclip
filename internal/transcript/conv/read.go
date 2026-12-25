@@ -3,6 +3,7 @@ package conv
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"github.com/afq984/noclip/internal/transcript"
@@ -83,8 +84,13 @@ type Service struct {
 	AgentMap   func() map[string]AgentInfo
 	Self       func() *Subagent // for a subagent's
 	promptHash bool
-	maxRow     int         // optional test limit
-	readBytes  func(int64) // optional test accounting, including snapshot/anchor reads
+	// Resolver.Decorate, for this file, and for the page being made: whose
+	// request it is, and what each of its rows gets.
+	decorate  func(context.Context) (func([]transcript.Event), func())
+	ctx       context.Context
+	mark      func([]transcript.Event)
+	maxRow    int         // optional test limit
+	readBytes func(int64) // optional test accounting, including snapshot/anchor reads
 }
 
 func (s Service) version() string {
@@ -107,6 +113,20 @@ func (s Service) row(row jsonl.Row) []transcript.Event {
 	}
 	return parse(v, transcript.Context{Off: row.Off, Subagent: s.Subagent, PromptHash: s.promptHash})
 }
+
+// startPage asks what each row of the next page gets, and returns how to end it.
+func (s *Service) startPage() (done func()) {
+	if s.decorate == nil {
+		return func() {}
+	}
+	ctx := s.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.mark, done = s.decorate(ctx)
+	return done
+}
+
 func (s Service) base(r *jsonl.Reader) Reply {
 	live := s.Liveness
 	if live.State == "" {
@@ -155,6 +175,7 @@ func (s Service) backward(r *jsonl.Reader, end int64, b Budget, anchor bool) (Re
 		out.Subagent = s.self()
 	}
 	pos, turns := end, 0
+	defer s.startPage()()
 	agents := s.agents()
 	for pos > 0 {
 		row, ok, e := r.Prev(pos)
@@ -279,6 +300,7 @@ func (s Service) Since(c transcript.Cursor, b Budget) (Reply, error) {
 	out.FromStart = off == 0
 	out.More = off < r.End
 	out.Subagent = s.self() // the page may have come before it was known
+	defer s.startPage()()
 	agents := s.agents()
 	size := 0 // of the page, once a row is taken in
 	for off < r.End {
