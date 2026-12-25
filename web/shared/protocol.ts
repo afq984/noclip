@@ -404,6 +404,15 @@ export interface Driver {
    */
   loss?: { id: string; stdout: LostSpan; stderr: LostSpan };
 }
+/** A model that an agent's harness offers, in its words. */
+export interface ModelChoice {
+  /** What to ask for it with; "default" is the harness's own choice. */
+  value: string;
+  name: string;
+  description?: string;
+  /** Its levels of effort, the lowest first. Absent for a model without any. */
+  efforts?: string[];
+}
 /** One subagent or command that runs in the background. */
 export interface BackgroundTask {
   id: string;
@@ -443,6 +452,13 @@ export interface Agent extends ChatAgent {
   startedBy?: string;
   /** Box agents: the harness is in plan mode, where it changes nothing. Absent in any other mode. */
   mode?: "plan";
+  /**
+   * The name of the model that a box agent uses now, never "Default", and its effort,
+   * where the model has levels. In the harness's words. Absent while the agent isn't
+   * `live`, and where the harness doesn't say it: then it takes no `agent.models` either.
+   */
+  model?: string;
+  effort?: string;
   /**
    * Work that still runs after or beside the main turn, counted: subagents and
    * the like, also those the turn waits for, and commands. The agent takes a
@@ -922,6 +938,8 @@ export type ClientMessage =
       run?: string;
       acceptIncompleteScan?: boolean;
     }
+  /** What a live agent's harness offers and uses, asked of it now: `ok` with `models`. */
+  | { t: "agent.models"; id: string; box: BoxRef }
   /** After the first trial. */
   | { t: "agent.discard"; id: string; box: BoxRef; loss: string }
   /** After the first trial. */
@@ -1091,8 +1109,15 @@ export type HubMessage =
       };
       retry?: boolean;
     }
-  /** `box`, `agent` and `noLogin` answer box.create and agent.start. */
-  | { t: "ok"; re: string; box?: string; agent?: string; run?: string; noLogin?: string[] }
+  /**
+   * `box`, `agent` and `noLogin` answer box.create and agent.start. `models` answers
+   * agent.models, in the harness's order, with the `value` of the one that the agent uses, if
+   * it is in the list, and its `effort`, if it has levels.
+   */
+  | {
+      t: "ok"; re: string; box?: string; agent?: string; run?: string; noLogin?: string[];
+      models?: ModelChoice[]; value?: string; effort?: string;
+    }
   | {
       t: "agents.snapshot";
       epoch: string;

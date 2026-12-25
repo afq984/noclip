@@ -17,6 +17,7 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/boxes"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/transcript"
 )
@@ -36,6 +37,8 @@ type Boxes struct {
 	Stop func(context.Context, boxes.AgentStop) error
 	// Resume runs agent.resume, and returns the new run.
 	Resume func(context.Context, boxes.AgentResume) (string, error)
+	// Models runs agent.models.
+	Models func(ctx context.Context, box, agent string) (boxes.AgentModels, error)
 	// Converse opens a box agent's conversation; without it there is none.
 	Converse func(box, agent string) (Conversation, error)
 	// Changed puts a box's agents in the app's list again, after a request changed
@@ -81,6 +84,8 @@ func (x *connection) boxRequest(id, t string, req map[string]json.RawMessage) {
 		x.startAgent(id, req)
 	case t == "agent.stop":
 		x.stopAgent(id, req)
+	case t == "agent.models":
+		x.agentModels(id, req)
 	default:
 		x.resumeAgent(id, req)
 	}
@@ -201,6 +206,35 @@ func (s *Server) stopped(q boxes.AgentStop, err error) map[string]any {
 	return s.refusedAgent("agent.stop", q.Box, q.Agent, err)
 }
 
+// agentModels answers agent.models.
+func (x *connection) agentModels(id string, req map[string]json.RawMessage) {
+	at := get[hub.BoxRef](req, "box")
+	if _, listed := x.s.State.ListedBox(at.Box); !listed {
+		x.reply(id, boxError("not_found", "not_found", nil), 0)
+		return
+	}
+	go func() { // it waits for the agent
+		got, err := x.s.Boxes.Models(x.ctx, at.Box, at.Agent)
+		if err != nil {
+			x.reply(id, x.s.refusedAgent("agent.models", at.Box, at.Agent, err), 0)
+			return
+		}
+		ok := map[string]any{"t": "ok"}
+		for name, v := range map[string]string{"value": got.Value, "effort": got.Effort} {
+			if v != "" {
+				ok[name] = v
+			}
+		}
+		models := make([]claude.Model, len(got.Models))
+		for i, m := range got.Models {
+			m.Resolved = "" // the app marks the entry that value names
+			models[i] = m
+		}
+		ok["models"] = models
+		x.reply(id, ok, 0)
+	}()
+}
+
 // folderRefused says why a folder can't be an agent's.
 func folderRefused(err error) map[string]any {
 	detail := map[string]string{"reason": "folder"}
@@ -227,6 +261,8 @@ func (s *Server) refusedAgent(request, box, agent string, err error) map[string]
 		return boxError("not_found", "not_found", nil)
 	case errors.Is(err, boxes.ErrKeyReused):
 		return boxError("rid_conflict", "rid_conflict", nil)
+	case errors.Is(err, boxes.ErrNoModels):
+		return boxError("not_supported", "not_supported", nil)
 	case errors.Is(err, boxes.ErrUnknown):
 		log.Printf("box %s: %s: %v", box, request, err)
 		return boxError("outcome_unknown", "outcome_unknown", nil)

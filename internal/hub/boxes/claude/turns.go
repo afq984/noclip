@@ -157,6 +157,9 @@ func (d *decoder) turnFrame(start, end int64, typ string, f fields) (took, ok bo
 		if string(f["num_turns"]) == "0" && origin.Kind == "task-notification" && isError == false {
 			fields["empty"] = true
 		}
+		if name := f.str("local_command"); name != "" { // no model was asked: Claude Code did what the message says
+			fields["command"] = clip(name, 64)
+		}
 		if d.Background != nil { // the turn waits for nothing any more, though an end was missed
 			b := d.Background.ended(func(Task) bool { return true })
 			b.Unlisted = false

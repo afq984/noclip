@@ -13,6 +13,7 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/boxes"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/history"
 	"github.com/coder/websocket"
 )
@@ -505,6 +506,54 @@ func TestResumeAgentAnswers(t *testing.T) {
 		answer = c.err
 		if got := ask(nil); got != c.want {
 			t.Fatal(c.err, got)
+		}
+	}
+}
+
+// agent.models tells what the agent offers and uses, and leaves out what it doesn't say.
+func TestAgentModelsAnswers(t *testing.T) {
+	f := newAPI(t)
+	f.s.State.Box(hub.Box{Box: "b-1", Phase: "running", Harnesses: []string{"claude"}})
+	var got boxes.AgentModels
+	var failed error
+	f.s.Boxes = &Boxes{Models: func(_ context.Context, box, agent string) (boxes.AgentModels, error) {
+		if box != "b-1" || agent != "a-1" {
+			t.Error("asked for", box, agent)
+		}
+		return got, failed
+	}}
+	c, _ := connectWelcome(t, f)
+	n := 0
+	ask := func(box string) string {
+		t.Helper()
+		n++
+		send(t, c, map[string]any{"t": "agent.models", "id": fmt.Sprint(n), "box": map[string]any{"box": box, "agent": "a-1"}})
+		r := read(t, c)
+		delete(r, "re")
+		delete(r, "msg")
+		out, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	list := []claude.Model{{Value: "big", Resolved: "big-1", Name: "Big 1.0", Description: "For work", Efforts: []string{"low"}}, {Value: "small", Name: "Small"}}
+	const models = `"models":[{"description":"For work","efforts":["low"],"name":"Big 1.0","value":"big"},{"name":"Small","value":"small"}],"t":"ok"`
+	for _, c := range []struct {
+		box  string
+		got  boxes.AgentModels
+		err  error
+		want string
+	}{
+		{"b-9", boxes.AgentModels{}, nil, `{"code":"not_found","t":"err"}`},
+		{"b-1", boxes.AgentModels{Models: list, Value: "big", Name: "Big 1.0", Effort: "low"}, nil, `{"effort":"low",` + models + `,"value":"big"}`},
+		{"b-1", boxes.AgentModels{Models: list, Name: "other-1"}, nil, `{` + models + `}`},
+		{"b-1", boxes.AgentModels{}, fmt.Errorf("%w: unsupported", boxes.ErrNoModels), `{"code":"not_supported","t":"err"}`},
+		{"b-1", boxes.AgentModels{}, boxes.AgentState("stopped"), `{"code":"agent_state","detail":{"reason":"stopped"},"t":"err"}`},
+		{"b-1", boxes.AgentModels{}, fmt.Errorf("%w: no answer", boxes.ErrUnknown), `{"code":"outcome_unknown","t":"err"}`},
+	} {
+		if got, failed = c.got, c.err; ask(c.box) != c.want {
+			t.Error(c, ask(c.box))
 		}
 	}
 }

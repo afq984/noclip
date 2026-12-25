@@ -634,6 +634,7 @@ func run() error {
 		web.handler.Boxes.Create, web.handler.Boxes.Power = host.create(serving), host.power(serving)
 		web.handler.Boxes.Start, web.handler.Boxes.Stop = host.start(serving), host.stop(serving)
 		web.handler.Boxes.Resume = host.resume(serving)
+		web.handler.Boxes.Models = host.models
 		web.handler.Boxes.Converse, web.handler.Boxes.Send = host.converse, host.send
 		web.handler.Boxes.Changed = host.read
 		if host.files != nil {
