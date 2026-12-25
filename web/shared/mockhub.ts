@@ -123,6 +123,16 @@ export class MockHub {
   setFile(path: string, file: FileContents, download?: string, downloadTTL = 600_000) {
     this.files.set(path, download ? { file, download, downloadTTL } : { file });
   }
+  /** When a file.open is answered: at once, held until it's "now" again, or never. */
+  private fileAnswers: "now" | "late" | "never" = "now";
+  private heldFiles: (() => void)[] = [];
+  answerFiles(when: "now" | "late" | "never") {
+    this.fileAnswers = when;
+    if (when === "now") for (const answer of this.heldFiles.splice(0)) answer();
+  }
+  setFetch(handle: string, key: string, text: string) {
+    this.fixtures.fetch[handle] = { key, text };
+  }
   /** Which files the app asked for, and of whom. */
   private fileOpens: { m: string; path: string }[] = [];
   private chats = new Map<string, { version: number; message: ChatMessage }>();
@@ -1265,8 +1275,12 @@ export class MockHub {
       }
       case "file.open": {
         this.fileOpens.push({ m: q.m, path: q.path });
-        const result = this.files.get(q.path) ?? { file: { error: "gone" as const } };
-        this.emit(c, { t: "file.content", re: q.id, ...result });
+        const answer = () => {
+          const result = this.files.get(q.path) ?? { file: { error: "gone" as const } };
+          this.emit(c, { t: "file.content", re: q.id, ...result });
+        };
+        if (this.fileAnswers === "now") answer();
+        else if (this.fileAnswers === "late") this.heldFiles.push(answer);
         break;
       }
       case "file.ticket": {
@@ -2337,6 +2351,8 @@ export interface MockControl {
   listAgain(): void;
   recoverBoxes(): void;
   setFile(path: string, file: FileContents, download?: string, downloadTTL?: number): void;
+  answerFiles(when: "now" | "late" | "never"): void;
+  setFetch(handle: string, key: string, text: string): void;
   startFreshConversation(kind: "claude" | "codex", prompt: string): void;
   chatReadiness(stage: "connecting" | "unrefreshed" | "ready"): void;
   setChatIdleWake(idleWake: boolean): void;
@@ -2525,6 +2541,8 @@ export async function createMockTransport(): Promise<Transport> {
     listAgain: () => hub.listAgain(),
     recoverBoxes: () => hub.boxes.recover(),
     setFile: (path, file, download, downloadTTL) => hub.setFile(path, file, download, downloadTTL),
+    answerFiles: (when) => hub.answerFiles(when),
+    setFetch: (handle, key, text) => hub.setFetch(handle, key, text),
     startFreshConversation: (kind, prompt) => hub.startFreshConversation(kind, prompt),
     chatReadiness: (stage) => hub.chatReadiness(stage),
     setChatIdleWake: (idleWake) => hub.setChatIdleWake(idleWake),

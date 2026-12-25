@@ -2120,6 +2120,40 @@ function checkedFileLinks(
   });
 }
 
+test("a coordinator's file that comes late still opens", async ({ page }) => {
+  await page.clock.install();
+  await open(page);
+  const path = "/fixtures/slow.txt";
+  const body = "[Open the slow one](slow.txt)";
+  const row = {
+    ...fixtureChat("msg_slow_file", 20, 1_800_000_000_000),
+    dir: "in",
+    body,
+    fileLinks: checkedFileLinks(body, [{ path }]),
+  } satisfies ChatMessage;
+  await page.evaluate(
+    ({ row, path }) => {
+      window.__mockHub!.setFile(path, {
+        kind: "text",
+        size: 5,
+        modified: row.createdAt,
+        data: btoa("here\n"),
+      });
+      window.__mockHub!.appendChat(row);
+      window.__mockHub!.answerFiles("late");
+    },
+    { row, path },
+  );
+  await page.getByRole("link", { name: "Open the slow one" }).click();
+  const view = page.getByRole("dialog", { name: "File viewer" });
+  await page.clock.runFor(30_000);
+  await expect(view).toContainText(
+    "No answer yet. The file shows here when it comes.",
+  );
+  await page.evaluate(() => window.__mockHub!.answerFiles("now"));
+  await expect(view.locator("#L1")).toContainText("here");
+});
+
 test("a checked chat file link opens the current file at its line", async ({
   page,
 }) => {

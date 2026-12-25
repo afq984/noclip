@@ -398,6 +398,75 @@ test("a file changed since the message says that the line may be another", async
   await expect(view(page).getByRole("status")).toHaveCount(0);
 });
 
+for (const again of [false, true])
+  test(`a file that comes late still opens${again ? ", asked twice" : ""}`, async ({
+    page,
+  }) => {
+    await page.clock.install();
+    await named(page);
+    await page.evaluate(() => window.__mockHub!.answerFiles("late"));
+    await link(page, "the server").click();
+    await page.clock.runFor(30_000);
+    await expect(view(page)).toContainText(
+      "No answer yet. The file shows here when it comes.",
+    );
+    await expect(view(page)).not.toContainText("offline");
+    if (again) {
+      await view(page).getByRole("button", { name: "Try again" }).click();
+      await expect(
+        view(page).getByRole("status", { name: "Loading file" }),
+      ).toBeVisible();
+    }
+    await page.evaluate(() => window.__mockHub!.answerFiles("now"));
+    await expect(view(page).locator("#L120")).toBeVisible();
+    await page.clock.runFor(30_000);
+    await expect(view(page).locator("#L120")).toBeVisible();
+  });
+
+test("a file that never comes can be asked for again", async ({ page }) => {
+  await page.clock.install();
+  await named(page);
+  await page.evaluate(() => window.__mockHub!.answerFiles("never"));
+  await link(page, "the server").click();
+  await page.clock.runFor(600_000);
+  const again = view(page).getByRole("button", { name: "Try again" });
+  await expect(again).toBeVisible();
+  await page.evaluate(() => window.__mockHub!.answerFiles("now"));
+  await again.click();
+  await expect(view(page).locator("#L120")).toBeVisible();
+  await expect(again).toHaveCount(0);
+});
+
+test("paths behind Show more are links", async ({ page }) => {
+  await open(page);
+  await page.evaluate(
+    ({ event, full }) => {
+      window.__mockHub!.setFetch("long1", "claude/a-2-idle", full);
+      window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [event]);
+    },
+    {
+      event: {
+        id: "900:0" as const,
+        kind: "text" as const,
+        text: "A long answer begins.",
+        more: { h: "long1", lines: 90, bytes: 4000 },
+        links: listed,
+      },
+      full: `A long answer begins.\n\n${"Words.\n\n".repeat(20)}And [the server](src/main.go:120) is last.`,
+    },
+  );
+  await give(page, main);
+  await expect(transcript(page)).toContainText("A long answer begins.");
+  await page.getByRole("button", { name: /^Show more/ }).click();
+  await expect(transcript(page)).toContainText("is last.");
+  // Once, as text, and not again as it stands in the file of the session.
+  await expect(transcript(page).getByText("A long answer begins.")).toHaveCount(
+    1,
+  );
+  await link(page, "the server").click();
+  await expect(view(page).locator("#L120")).toBeVisible();
+});
+
 test("without the hub, the file waits and opens when it's back", async ({
   page,
 }) => {
