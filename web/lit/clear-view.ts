@@ -1,6 +1,6 @@
 import { html, nothing } from "lit";
 import type { Cleared, Page } from "../shared/protocol.ts";
-import { isClear } from "./clear.ts";
+import { beginsCleared } from "./clear.ts";
 import type { HubStore } from "./model.ts";
 import { dayOrTime, time } from "./presentation.ts";
 import { openOver } from "./subagent.ts";
@@ -32,6 +32,6 @@ export function clearedLine(model: HubStore, { at, before }: Partial<Cleared>) {
 /** The same above the first event, where that isn't the command: a subagent that ran over the
  * /clear goes on without one. */
 export const clearedAbove = (model: HubStore, page: Page | undefined) =>
-  page?.cleared && page.fromStart && !page.events.some(isClear)
+  page?.cleared && page.fromStart && !beginsCleared(page)
     ? clearedLine(model, page.cleared)
     : nothing;

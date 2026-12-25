@@ -57,6 +57,16 @@ for (const [size, viewport] of [
       await expect(chip).toContainText("notes.md8 B");
       await appends(page, `claude/${idle}-2`, "Now the settings");
       await expect(transcript(page)).toContainText("Now the settings");
+      // Further on it's a command of the user's own that has this name.
+      await page.evaluate(
+        (key) =>
+          window.__mockHub!.appendEvents("box:host", key, [
+            { id: "9:0", kind: "user", source: "command", text: "/clear mine" },
+          ]),
+        `claude/${idle}-2`,
+      );
+      await expect(transcript(page)).toContainText("/clear mine");
+      await expect(cleared(page)).toHaveCount(1);
 
       await cleared(page).getByRole("button").click();
       await expect(page).toHaveURL(new RegExp(`/c/local/claude/${idle}\\b`));
