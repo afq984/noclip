@@ -123,6 +123,9 @@ func commandDone(ctx context.Context, c *sql.Conn, k child, e event) error {
 		return nil
 	}
 	var message int64
+	if claude.Clears("/" + said.Command) { // it may bring back the default, which the user hasn't chosen
+		return modelsDue(ctx, c, k, message)
+	}
 	if err := c.QueryRowContext(ctx, "SELECT coalesce(max(hub_id),0) FROM box_requests r WHERE box=? AND job=? AND line_id=? AND "+fromUser,
 		k.Box, k.Job, e.Turn).Scan(&message); err != nil {
 		return err

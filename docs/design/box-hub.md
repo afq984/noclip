@@ -343,6 +343,13 @@ The scan is advisory. A terminal can start later. If a later scan finds another
 holder, report the conflict without changing the saved outcome of the start.
 Enforce the unique claim on box, harness and session at save.
 
+After a `/clear` Claude Code goes on in another session. In the commit that applies its
+`session` event, move `session` on `box_starts` and `box_drivers` together, and keep the
+one before in `agent_moves(box, job, n, session, before)`. If a driver that hasn't ended
+has the new session, refuse the frame and suspend this child alone. A repeated save of
+that commit finds the new session and changes nothing. A repeated start compares with the
+session it once asked for, the first `before`.
+
 A refused `conversation_reset` or a different reported session leaves the live
 process on a possibly unclaimed session. Observe saves a `reset` or `session_change`
 fault and keeps the old claim. Inside Reserve's save transaction, join such faults
@@ -548,8 +555,8 @@ initialization only to the same eligible child with no such request.
 Never adopt unknown children. A corrupt record or stalled recovery in one box
 cannot prevent another box from reopening.
 
-Session moves on `/clear`, answer attribution and multi-harness login refresh need
-separate records changes. Here a reset suspends the job, questions are display
+Answer attribution and multi-harness login refresh need separate records changes.
+Here a reset that is no `/clear` suspends the job, questions are display
 only and the router never starts a login refresh. The session picker for Attach
 and controls for changing mode and model also wait.
 

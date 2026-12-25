@@ -277,6 +277,11 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 				}
 			}
 		}
+		if decision == "applied" && e.Kind == "session" && batch != nil && e.Correlation == batch.moved {
+			if err := moveSession(ctx, c, k, batch.in.Session, batch.moved); err != nil {
+				return err
+			}
+		}
 		if decision == "applied" && e.Kind == "result" {
 			if err := tellAll(ctx, c, k, e.Turn, unconfirmed); err != nil {
 				return err

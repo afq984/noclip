@@ -273,6 +273,11 @@ func (x *outputReader) consume(ctx context.Context, l localRecords, faults []str
 			}
 		}
 		in.Checkpoint = claude.Checkpoint{Stdout: p.Stdout, Stderr: p.Stderr, Version: p.Version, State: p.State}
+		if d.Moved != "" { // unless another agent has that session
+			if err := l.db.DB.QueryRowContext(ctx, "SELECT session FROM box_starts WHERE box=? AND job=?", x.k.Box, x.k.Job).Scan(&in.Session); err != nil {
+				return err
+			}
+		}
 		in.Stdout, in.Stderr, faults = in.Stdout[n:], nil, nil
 		if x.Capped || x.Stdout.Stalled && n == d.Stdout {
 			in.Stdout = nil

@@ -12,6 +12,7 @@ go_library(
         "activity.go",
         "asked.go",
         "background.go",
+        "clear.go",
         "command.go",
         "cut.go",
         "decode.go",

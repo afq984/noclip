@@ -1147,8 +1147,8 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
   bytes, only where it isn't JSON, and only what stands before any `{` or `[`, as a crash message. A message whose
   receipt was in it reads `unconfirmed`, never as not sent. `driver.reason`:
   - `output_lost`: the app says "Part of its output may be missing."
-  - `session_moved`, after a `/clear` or a change of session: once stopped the app says "It switched to another
-    conversation, which noclip doesn't show. Resume returns to this one."
+  - `session_moved`, after a change of session that no `/clear` explains: once stopped the app says "It switched to
+    another conversation, which noclip doesn't show. Resume returns to this one."
 - **Output that can't be read** while the agent runs. `driver.loss` says so, on an agent whose driver stays `stopping`.
   Discarding it is after the first trial (council session 033), so `agent.discard` is refused `not_supported`. Stopping
   the box ends the agent (`boxes/records.go:321–332`, not tested here), and `driverNote` says so.
@@ -1382,7 +1382,7 @@ diagnostic, attribution or capability a box supplies routes a request, names a t
 | `name` | The one given at `agent.start`, else empty: the app then shows the folder's last part. Only a label: nothing finds an agent by it. A name the user gives will replace it (no request yet). |
 | `session` | A Claude Code host agent's session ID, once a message has been written to it or it went on with a conversation: with `cwd`, what `claude --resume` takes. |
 | `startedBy` | The saved start's starter: the ID of the agent in the same box that started this one. Left out when the user did, as for every agent so far. |
-| `conv.key`, `cwd` | The saved start: the session and folder noclip chose, never the ones the output names. `cwd` is sent with the box's or host's home written `~` (`~` itself, or `~/…`); what is saved is the full path. |
+| `conv.key`, `cwd` | The saved start: the session and folder noclip chose. Only after a `/clear` is the session the one that Claude Code went on in, and `conv.key` changes while the agent runs. `cwd` is sent with the box's or host's home written `~` (`~` itself, or `~/…`); what is saved is the full path. |
 | `turn` | A handle the hub mints from the job and the position where it committed the turn's opening, never the harness's UUID. Not listed while the driver is `initializing`. The Interrupt checks it again after waiting to write. |
 | `status` | The first that holds: `unknown` unless the driver is live and followed (no `driver.reason`), or with `outcome: "unknown"`; `blocked` while it has an open question; `working` while a committed turn is open; else `idle`. A suspended agent keeps its `turn` and questions. |
 | `since`, `asOf` | The hub's clock, when it committed the fact. Kept in memory: after a restart they are the time of the last row in the session's file, once that is read, but none for an agent at work. One that waits for an answer has its oldest question's. Left out while the hub doesn't know them, and the app then shows no time or duration. |
@@ -1633,6 +1633,9 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
     stays split.
   - A hub from before this rule gave one event for such a row. A new hub's page has another `gen`, so it replaces the old
     one, and the two never stand side by side.
+- **After a `/clear`** the agent has another `conv.key`, by `agents.delta`. No page or change of one conversation comes
+  under the other's key: until the hub reads the new one it sends nothing, and answers `conv.before` and the like with
+  `not_found`. The app opens the new key.
 - History ends at a refused session move, and a reconnect gets the same end. The hub never sends `conv.moved` on a box's
   word; the move shows as `driver.reason: "session_moved"`.
 

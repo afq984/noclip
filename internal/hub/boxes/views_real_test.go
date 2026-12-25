@@ -80,7 +80,7 @@ exec /opt/claude "$@"
 	say := func(key, text string) {
 		t.Helper()
 		var k child
-		check(t, f.db.DB.QueryRow("SELECT box,job,instance,start_id,process FROM box_starts WHERE agent='a'").
+		check(t, f.db.DB.QueryRow("SELECT box,job,instance,start_id,process FROM box_starts WHERE agent='a' ORDER BY start_id DESC LIMIT 1").
 			Scan(&k.Box, &k.Job, &k.Instance, &k.ID, &k.Process))
 		r := f.opened(t, id)
 		held, err := r.holdPrompt(t.Context(), k, message(key), []promptBlock{{"text", "", []byte(text)}})
@@ -161,21 +161,35 @@ exec /opt/claude "$@"
 		t.Fatal("uids", got, "were", all, "gen", again.gen, gen)
 	}
 
-	wipes := again.wipes
+	// The agent goes on in another session, also for a new hub, a Stop and a Resume.
+	before := again.of
 	say("clear", "/clear")
-	until(t, "the view to start over", func() bool { again.look(); return again.wipes > wipes })
-	time.Sleep(3 * time.Second)
-	again.look()
-	t.Logf("after /clear: state %q, %d more pages, entries %q; run: %s", again.state, again.wipes-wipes, saidBy(again), f.run(t, id, "a"))
-	if !slices.Equal(saidBy(again), whole) || !slices.Equal(uids(again), all) {
-		t.Error("after /clear the view doesn't hold the old session's conversation")
+	shows(again, "after /clear", "user /clear")
+	say("three", "anew")
+	whole = []string{"user /clear", "user anew", "text done."}
+	shows(again, "a turn after /clear", whole...)
+	if again.of == before || slices.Contains(uids(again), "") {
+		t.Error("the conversation", again.of, "was", before, "with", uids(again))
 	}
+	f.hub(t)
+	f.opened(t, id)
+	again = open()
+	shows(again, "after /clear and a restart", whole...)
+	var run string
+	check(t, f.db.DB.QueryRow("SELECT job FROM box_drivers WHERE agent='a'").Scan(&run))
+	check(t, f.m.StopAgent(t.Context(), AgentStop{Device: "dev_phone", Key: "stop", Box: id, Agent: "a", Run: run}))
+	until(t, "the stop", func() bool { return strings.HasSuffix(f.run(t, id, "a"), " ended") })
+	_, err = f.m.ResumeAgent(t.Context(), f.s, AgentResume{Device: "dev_phone", Key: "resume", Box: id, Agent: "a", Run: run})
+	check(t, err)
+	until(t, "the resumed agent to be ready", func() bool {
+		var ready bool
+		err := f.db.DB.QueryRow("SELECT startup='ready' FROM box_drivers JOIN box_starts USING(box,job) JOIN box_processes USING(box,instance,process) WHERE disposition='live'").Scan(&ready)
+		return err == nil && ready
+	})
+	say("four", "once more")
+	shows(again, "after a Resume", append(whole, "user once more", "text done.")...)
 	check(t, f.m.SetRunning(t.Context(), id, f.s, false))
 	f.shows(t, id, "stopped  ")
-	again.look()
-	if !slices.Equal(saidBy(again), whole) {
-		t.Error("stopped, it has", saidBy(again))
-	}
 }
 
 // saidBy is a line for each event a reader has, in order.

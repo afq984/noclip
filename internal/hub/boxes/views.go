@@ -204,12 +204,13 @@ func (r *Reader) Next() conv.Update {
 		r.view, r.of, r.count = view, of, 0 // all of a new one
 	}
 	u, count := view.Since(r.count)
+	u.Session = r.of
 	if r.gen, r.count = u.Gen, count; u.Whole {
 		maps.DeleteFunc(r.uids, func(_ string, id int64) bool { return id >= u.Same })
 	}
 	if u.State == conv.Empty && blank != "" {
 		r.count = 0 // what comes is all there is
-		return conv.Update{Gen: u.Gen, State: blank, Whole: true}
+		return conv.Update{Gen: u.Gen, State: blank, Whole: true, Session: u.Session}
 	}
 	if limited {
 		u.State = conv.Limited
@@ -581,8 +582,9 @@ func (v *openView) take(s *viewState) {
 		case evLive:
 			switch {
 			case e.run == s.dead:
-			case e.live.Type == "conversation_reset":
-				s.moved(e.run)
+			case e.live.Type == claude.NowIn: // the record has the new session already
+				s.startOver()
+				s.stale, s.limited, s.session = true, false, ""
 			case s.limited && e.live.Type != "result": // the file is all there is
 				s.added = s.added || e.live.Type == "user" || e.live.Type == "assistant"
 				s.fresh += len(e.live.Frame)
@@ -650,8 +652,11 @@ func (v *openView) look(ctx context.Context, s *viewState) {
 		}
 		return
 	}
-	if s.session != "" && got.session != s.session {
-		s.startOver()
+	if got.session != s.session {
+		if s.session != "" {
+			s.startOver()
+		}
+		s.path = ""
 	}
 	s.session, s.begun = got.session, got.begun
 	s.want = s.want || s.home != "" && got.home == "" // it was resumed, and nobody looks any more

@@ -29,7 +29,7 @@ type Checkpoint struct {
 // Input is everything one call reads. Decode depends on nothing else.
 type Input struct {
 	Checkpoint
-	Session              string // the job's immutable session, read with version zero
+	Session              string // the run's session, read with version zero
 	Stdout, Stderr       []byte // the bytes after each saved position
 	StdoutEOF, StderrEOF bool   // whether each stream has ended after those bytes
 }
@@ -69,7 +69,13 @@ type Output struct {
 	Version        int
 	State          []byte
 	Recounted      bool // the work in the background changed
+	// Moved is the session that Claude Code went on with after a /clear. The frame
+	// that says so is the last one read: the next ones are that session's.
+	Moved string
 }
+
+// NowIn is the type of the Live item after which the frames are another session's.
+const NowIn = "now_in"
 
 // ErrInput reports a checkpoint no router should hold.
 var ErrInput = errors.New("claude: invalid decoder input")
@@ -187,7 +193,7 @@ func decode(in Input, readAhead bool) (Output, error) {
 		} else if d.frame(start, start+int64(n), f, rest[:n]) {
 			continue
 		}
-		if !readAhead {
+		if !readAhead || d.out.Moved != "" {
 			break
 		}
 	}
@@ -207,7 +213,12 @@ func decode(in Input, readAhead bool) (Output, error) {
 // It reports false on a frame that ends a single batch.
 func (d *decoder) frame(start, end int64, f fields, raw []byte) bool {
 	typ := f.str("type")
-	if took, ok := d.turnFrame(start, end, typ, f); !ok || took && typ != "result" {
+	took, ok := d.turnFrame(start, end, typ, f)
+	if d.out.Moved != "" {
+		d.out.Live = append(d.out.Live, Live{End: end, Type: NowIn, Frame: raw})
+		return false
+	}
+	if !ok || took && typ != "result" {
 		return ok
 	}
 	if typ == "system" && d.tasks(f) {

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"log"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/afq984/noclip/internal/hub"
@@ -147,7 +148,7 @@ type boxView struct {
 	ref   hub.BoxRef
 	pages conv.Pages
 	r     Conversation
-	paged bool       // the app has a page
+	paged bool       // the app has a page, of the session that the reader reads
 	state conv.State // the last update's
 }
 
@@ -242,6 +243,12 @@ func (x *connection) fail(id, code string) {
 // nothing, if that would be more than boxFrames.
 func (v *boxView) update() (written chan error, ok bool) {
 	u := v.r.Next()
+	// An agent can go on in another session, and then has another key. The reader
+	// tells that before or after the list does, and the app opens the new one.
+	if u.Session != "" && !strings.HasSuffix(v.pages.Key, "/"+u.Session) {
+		v.paged = false
+		return nil, true
+	}
 	switch u.State {
 	case conv.Reading:
 		return nil, true

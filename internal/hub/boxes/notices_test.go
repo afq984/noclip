@@ -29,8 +29,8 @@ import (
 // players are talkers whose agents answer a message that names a play, as @name,
 // with that play's lines, and any other with a turn that says ok. In a play UUID
 // is the message's ID and SID the session's. A line "wait x" waits for the file x,
-// "play x" goes on with that play, "hear answer" waits for one and prints it, and
-// "exit" ends the program.
+// "play x" goes on with that play, "hear answer" waits for one and prints it, "new
+// session" makes SID another one, and "exit" ends the program. /clear is a play too.
 type players struct {
 	*talkers
 	boss StartedAgent
@@ -42,6 +42,8 @@ const (
 	goesOn    = `{"type":"system","subtype":"init","session_id":"SID","capabilities":["msg_lifecycle_v1"]}` // by itself
 	subagent  = `{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_type":"local_agent"}]}`
 	noneLeft  = `{"type":"system","subtype":"background_tasks_changed","tasks":[]}`
+	resets    = `{"type":"conversation_reset","trigger":"clear","user_message_uuid":"UUID","session_id":"SID"}`
+	cleared   = `{"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":"","local_command":"clear","session_id":"SID"}`
 	abortedAt = `{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["[diagnostic]"],"terminal_reason":"aborted_streaming","session_id":"SID"}`
 )
 
@@ -64,6 +66,7 @@ func newPlayers(t *testing.T) *players {
 	s = strings.Replace(s, "while read -r line; do :; done", `
 	play() { while read -r out; do case $out in
 		"wait "*) wait "${out#wait }";; "play "*) play "${out#play }";; exit) exit 0;;
+		"new session") read -r sid </proc/sys/kernel/random/uuid;;
 		"hear answer") read -r out <&3; printf '%s\n' "$out";;
 		*) printf '%s\n' "$out" | sed "s/UUID/$v/g; s/SID/$sid/g";; esac; done <"$dir/$1"; }
 	exec 3<&0
@@ -71,13 +74,14 @@ func newPlayers(t *testing.T) *players {
 		case $line in *'"type":"user"'*) ;; *) continue;; esac
 		printf '%s\n' "$line" >>"$dir/heard-$sid"
 		v=${line#*\"uuid\":\"}; v=${v%%\"*}
-		case $line in *'text":"@'*|*'> @'*) n=${line#*@}; n=${n%%[!a-z0-9-]*};; *) n=plain;; esac
+		case $line in *'text":"@'*|*'> @'*) n=${line#*@}; n=${n%%[!a-z0-9-]*};; *'text":"/clear'*) n=clear;; *) n=plain;; esac
 		[ "$n" = quiet ] || for s in queued started; do printf '{"type":"command_lifecycle","command_uuid":"%s","state":"%s","session_id":"%s"}\n' "$v" $s "$sid"; done
 		play "$n"
 		printf '{"type":"command_lifecycle","command_uuid":"%s","state":"completed","session_id":"%s"}\n' "$v" "$sid"
 	done`, 1)
 	check(t, os.WriteFile(cli, []byte(s), 0700))
 	f.play(t, "plain", opens, says("ok"))
+	f.play(t, "clear", resets, "new session", opens, cleared)
 	f.boss = f.owner(t, launch.HostID, "boss")
 	return f
 }

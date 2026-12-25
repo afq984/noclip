@@ -544,7 +544,7 @@ func TestOutputCheckpoint(t *testing.T) {
 }
 func TestOutputLaterMove(t *testing.T) {
 	for _, tc := range []struct{ kind, line string }{
-		{"reset", resetFrame}, {"session", sessionFrame(secondLine)}, {"own", sessionFrame(firstLine)},
+		{"reset", resetFrame}, {"session", sessionFrame(secondLine)}, {"own", sessionFrame(firstLine)}, {"clear", clearFrame + sessionFrame(secondLine)},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			p := newOutputPeer(t)
@@ -560,6 +560,11 @@ func TestOutputLaterMove(t *testing.T) {
 			p.restart(t)
 			p.faultAt(t, 0, 7, "malformed")
 			p.driverTurn(t, "")
+			var moved bool
+			check(t, p.db.DB.QueryRow("SELECT bad_move FROM box_processes").Scan(&moved))
+			if moved != (tc.kind != "own") {
+				t.Error("saved as moved:", moved)
+			}
 			if tc.kind == "own" {
 				// The refused session still matches the original claim.
 				p.decisions(t, p.k, "refused0,refused0,refused0,recorded0")

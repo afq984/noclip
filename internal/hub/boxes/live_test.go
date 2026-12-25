@@ -293,7 +293,7 @@ func (f *fleet) prompt(t *testing.T, r *router, agent, text string) {
 	t.Helper()
 	var k child
 	check(t, f.db.DB.QueryRow("SELECT box,job,instance,start_id,process FROM box_starts WHERE agent=?", agent).Scan(&k.Box, &k.Job, &k.Instance, &k.ID, &k.Process))
-	hold, err := r.holdPrompt(t.Context(), k, message(agent), []promptBlock{{"text", "", []byte(text)}})
+	hold, err := r.holdPrompt(t.Context(), k, message(agent+" "+text), []promptBlock{{"text", "", []byte(text)}})
 	check(t, err)
 	r.dispatchPrompt(t.Context(), hold, func(claude.Queue) (bool, error) { return true, nil })
 }
