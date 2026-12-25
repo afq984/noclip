@@ -411,6 +411,15 @@ export interface Driver {
    */
   loss?: { id: string; stdout: LostSpan; stderr: LostSpan };
 }
+/** A model that an agent's harness offers, in its words. */
+export interface ModelChoice {
+  /** What to ask for it with; "default" is the harness's own choice. */
+  value: string;
+  name: string;
+  description?: string;
+  /** Its levels of effort, the lowest first. Absent for a model without any. */
+  efforts?: string[];
+}
 /** One subagent or command that runs in the background. */
 export interface BackgroundTask {
   id: string;
@@ -450,6 +459,13 @@ export interface Agent extends ChatAgent {
   startedBy?: string;
   /** Box agents: the harness is in plan mode, where it changes nothing. Absent in any other mode. */
   mode?: "plan";
+  /**
+   * The name of the model that a box agent uses now, never "Default", and its effort,
+   * where the model has levels. In the harness's words. Absent while the agent isn't
+   * `live`, and where the harness doesn't say it: then it takes no `agent.models` either.
+   */
+  model?: string;
+  effort?: string;
   /**
    * Work that still runs after or beside the main turn, counted: subagents and
    * the like, also those the turn waits for, and commands. The agent takes a
@@ -844,6 +860,8 @@ export type ErrorCode =
   | "chat_unavailable" | "chat_off" | "agent_gone" | "codex_daemon" | "queue_full"
   | "bad_body" | "bad_type" | "bad_attachment" | "storage_full" | "too_many_files" | "cid_conflict"
   | "box_unavailable" | "box_failed" | "outcome_unknown" | "agent_state" | "loss_changed"
+  /** The harness refused what was asked of it; `msg` is its own sentence. */
+  | "harness_refused"
   | "not_supported" | "agent_starting" | "busy" | "session_held" | "scan_incomplete" | "scan_failed"
   /** The session is an agent's already; `detail.box` and `detail.agent` name it. */
   | "session_taken";
@@ -927,6 +945,18 @@ export type ClientMessage =
       key?: string;
       run?: string;
       acceptIncompleteScan?: boolean;
+    }
+  /** What a live agent's harness offers and uses, asked of it now: `ok` with `models`. */
+  | { t: "agent.models"; id: string; box: BoxRef }
+  /** Changes the model or the effort of a live agent: `ok` with what holds then. */
+  | {
+      t: "agent.configure";
+      id: string;
+      key: string;
+      box: BoxRef;
+      run: string;
+      model?: string;
+      effort?: string;
     }
   /** After the first trial. */
   | { t: "agent.discard"; id: string; box: BoxRef; loss: string }
@@ -1097,8 +1127,15 @@ export type HubMessage =
       };
       retry?: boolean;
     }
-  /** `box`, `agent` and `noLogin` answer box.create and agent.start. */
-  | { t: "ok"; re: string; box?: string; agent?: string; run?: string; noLogin?: string[] }
+  /**
+   * `box`, `agent` and `noLogin` answer box.create and agent.start. `models` answers
+   * agent.models, in the harness's order, with the `value` of the one that the agent uses, if
+   * it is in the list, and its `effort`, if it has levels.
+   */
+  | {
+      t: "ok"; re: string; box?: string; agent?: string; run?: string; noLogin?: string[];
+      models?: ModelChoice[]; value?: string; effort?: string;
+    }
   | {
       t: "agents.snapshot";
       epoch: string;

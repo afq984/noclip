@@ -2,7 +2,7 @@ import { boxMachine, isBoxRid } from "./box-address.ts";
 import { boxStatus, startsItself } from "./box-status.ts";
 import { boxLimits, encodedBytes, shownQuestions } from "./box-budget.ts";
 import type {
-  Agent, AskQuestion, Box, BoxHarness, BoxQuestion, BoxReason, ClientMessage, ElsewhereWords, ErrorCode, HubMessage, Reason, Send,
+  Agent, AskQuestion, Box, BoxHarness, BoxQuestion, BoxReason, BoxRef, ClientMessage, ElsewhereWords, ErrorCode, HubMessage, ModelChoice, Reason, Send,
 } from "./protocol.ts";
 
 /** The mock hub's box messages (docs/design/api.md §2.9). Nothing here runs. */
@@ -14,6 +14,7 @@ export type BoxFailure =
   | "stop_unconfirmed" | "session_held" | "scan_incomplete" | "stop_lost" | "box_unavailable" | "session_taken"
   | "init_failed" | "init_silent" | "scan_failed" | "not_folder" | "no_access" | "box_home"
   | "setup" | "partial_login" | "check_failed" | "unit_active" | "settings_changed" | "incompatible" | "cancelled" | "folder" | "start_unknown"
+  | "no_models" | "models_unanswered" | "change_refused" | "change_unanswered"
   | "busy" | "unacknowledged" | "write_unknown" | "not_written" | "harness_refused" | "waiting" | "turn_ending"
   // An answer's refusals: `answered_elsewhere` names the device that was first.
   | "question_gone" | "question_answered" | "answered_elsewhere" | "agent_gone" | "run_changed";
@@ -27,7 +28,7 @@ export interface BoxHost {
   resumed(agent: Agent): void;
 }
 type Request = Extract<ClientMessage,
-  { t: "box.create" | "box.start" | "box.stop" | "agent.start" | "agent.stop" | "agent.resume" }>;
+  { t: "box.create" | "box.start" | "box.stop" | "agent.start" | "agent.stop" | "agent.resume" | "agent.models" | "agent.configure" }>;
 /** `undated`: the agent carries no times. */
 type Scene = { box: Pick<Box, "phase" | "router" | "reason" | "agent">; agent?: Partial<Agent>; undated?: boolean };
 
@@ -128,7 +129,15 @@ const wholeQuestions: Record<string, AskQuestion[]> = {
 
 const fail = (code: ErrorCode, detail?: Extract<BoxReply, { t: "err" }>["detail"]): BoxReply =>
   ({ t: "err", code, msg: code, ...(detail ? { detail } : {}) });
-const ok = (result: { box?: string; agent?: string; run?: string; noLogin?: string[] } = {}): BoxReply => ({ t: "ok", ...result });
+const ok = (result: Omit<Extract<BoxReply, { t: "ok" }>, "t" | "re"> = {}): BoxReply => ({ t: "ok", ...result });
+
+/** What the mock's harness offers, as Claude Code words it. */
+const modelChoices: ModelChoice[] = [
+  { value: "default", name: "Default (recommended)", description: "Opus 5.6 · for complex work", efforts: ["low", "medium", "high"] },
+  { value: "sonnet", name: "Sonnet 5.6", description: "For everyday work", efforts: ["low", "medium", "high"] },
+  { value: "haiku", name: "Haiku 5.5", description: "Fastest, for small tasks" },
+];
+const modelNames: Record<string, string> = { default: "Opus 5.6", sonnet: "Sonnet 5.6", haiku: "Haiku 5.5" };
 
 /** A start's refused folder, each way it can be (start-contract.md row 4). */
 const folderWhy = { folder: "missing", not_folder: "not_folder", no_access: "no_access", box_home: "box_home" } as const;
@@ -218,6 +227,8 @@ export class MockBoxes {
   }
   /** The key of every agent.stop asked, in order. */
   readonly stopKeys: string[] = [];
+  /** The key of every agent.configure asked, in order. */
+  readonly configureKeys: string[] = [];
   /** Why boxes are off, when they are. */
   off?: string;
   load(name: keyof typeof boxScenarios | "old-hub" | "off" | "off-recorded" | "host" | "host-failed" | "host-mixed") {
@@ -425,7 +436,7 @@ export class MockBoxes {
     return this.take("unacknowledged", "write_unknown", "not_written", "harness_refused", "waiting", "turn_ending");
   }
   handle(device: string, q: ClientMessage): BoxReply | undefined {
-    if (!/^(box\.(create|start|stop|delete)|agent\.(start|stop|resume|discard))$/.test(q.t)) return;
+    if (!/^(box\.(create|start|stop|delete)|agent\.(start|stop|resume|discard|models|configure))$/.test(q.t)) return;
     // An older hub doesn't know the message.
     if (!this.harnesses) return fail("bad_request");
     // After the first trial.
@@ -438,6 +449,8 @@ export class MockBoxes {
       case "box.start":
       case "box.stop": return this.power(r.box, r.t === "box.start");
       case "agent.start": return this.start(device, r);
+      case "agent.models": return this.models(r);
+      case "agent.configure": return this.configure(r);
       default: return this.act(device, r);
     }
   }
@@ -631,6 +644,36 @@ export class MockBoxes {
       this.host.boxChanged(Object.assign(box, { models: ["example-large", "example-small"] }));
     }
     this.host.changed(a);
+  }
+  private running(ref: BoxRef) {
+    return this.host.agents().find((a) => a.box?.box === ref.box && a.box.agent === ref.agent);
+  }
+  private marked(a: Agent) {
+    return Object.keys(modelNames).find((value) => value !== "default" && modelNames[value] === a.model) ?? "default";
+  }
+  private models(q: Extract<Request, { t: "agent.models" }>): BoxReply {
+    const a = this.running(q.box);
+    if (!a) return fail("not_found");
+    if (this.take("no_models")) return fail("not_supported");
+    if (this.take("models_unanswered")) return fail("outcome_unknown");
+    if (a.driver?.state !== "live") return fail("agent_state", { reason: a.driver?.state ?? "live" });
+    return ok({ models: modelChoices, value: this.marked(a), ...(a.effort ? { effort: a.effort } : {}) });
+  }
+  private configure(q: Extract<Request, { t: "agent.configure" }>): BoxReply {
+    const a = this.running(q.box);
+    if (!a) return fail("not_found");
+    this.configureKeys.push(q.key);
+    if (a.driver?.state !== "live" || q.run !== a.driver.run) return fail("agent_state", { reason: "run_changed" });
+    if (this.take("change_refused")) return { t: "err", code: "harness_refused", msg: "This model is not available to you." };
+    if (this.take("change_unanswered")) return fail("outcome_unknown");
+    const choice = modelChoices.find((m) => m.value === (q.model ?? this.marked(a)));
+    if (!choice) return fail("not_supported");
+    if (q.model) a.model = modelNames[q.model]!;
+    const effort = q.effort ?? a.effort;
+    if (choice.efforts) a.effort = effort ?? "medium";
+    else delete a.effort;
+    this.host.changed(a);
+    return ok({ value: q.model ?? this.marked(a), ...(a.effort ? { effort: a.effort } : {}) });
   }
   private act(device: string, q: Extract<Request, { t: "agent.stop" | "agent.resume" }>): BoxReply {
     const { box: id, agent } = q.box;
