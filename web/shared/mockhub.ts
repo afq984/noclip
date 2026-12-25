@@ -1153,7 +1153,7 @@ export class MockHub {
       this.emit(c, { ...this.boxes.elsewhere(q), re } as HubMessage);
       return;
     }
-    if (this.heldBoxes && (q.t.startsWith("box.") || q.t === "agent.stop" || q.t === "agent.configure")) {
+    if (this.heldBoxes && (q.t.startsWith("box.") || q.t === "agent.stop" || q.t === "agent.configure" || q.t === "agent.rename")) {
       this.heldBoxes.push(() => this.request(c, q));
       return;
     }
@@ -2377,6 +2377,8 @@ export interface MockControl {
   setMachine(m: string, state: "up" | "connecting" | "down"): void;
   restartEmpty(): void;
   listAgain(): void;
+  /** Changes a listed agent's record, as from elsewhere. */
+  patchAgent(m: string, term: string, patch: Partial<Agent>): void;
   recoverBoxes(): void;
   setFile(path: string, file: FileContents, download?: string, downloadTTL?: number, content?: string): void;
   answerFiles(when: "now" | "late" | "never"): void;
@@ -2568,6 +2570,7 @@ export async function createMockTransport(): Promise<Transport> {
     setMachine: (m, state) => hub.setMachine(m, state),
     restartEmpty: () => hub.restartEmpty(),
     listAgain: () => hub.listAgain(),
+    patchAgent: (m, term, patch) => hub.patchAgent(m, term, patch),
     recoverBoxes: () => hub.boxes.recover(),
     setFile: (path, file, download, downloadTTL, content) => hub.setFile(path, file, download, downloadTTL, content),
     answerFiles: (when) => hub.answerFiles(when),

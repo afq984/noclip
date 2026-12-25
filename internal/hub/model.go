@@ -257,6 +257,7 @@ type Agent struct {
 	AgyMode       string           `json:"agyMode,omitempty"`
 	CodexMode     string           `json:"codexMode,omitempty"`
 	Name          string           `json:"name"`
+	Renamed       Renamed          `json:"renamed,omitzero"` // a box's or host's agent whose name was given since its start
 	Label         string           `json:"label,omitempty"`
 	Title         string           `json:"title,omitempty"`
 	Cwd           string           `json:"cwd,omitempty"`
@@ -277,6 +278,13 @@ type Agent struct {
 	Queued        int              `json:"queued"`
 	Stale         bool             `json:"stale"`
 	AsOf          int64            `json:"asOf,omitempty"`
+}
+
+// Renamed says who gave an agent its name since it started, "user" or "agent",
+// and Was is the name it would have without, or "".
+type Renamed struct {
+	By  string `json:"by"`
+	Was string `json:"was"`
 }
 
 // BoxBackground is the work that still runs beside or after an agent's main turn,

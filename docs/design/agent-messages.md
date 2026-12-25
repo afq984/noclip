@@ -79,6 +79,24 @@ The agents the caller started, and no others. No `key`: it changes nothing.
 - `since` is when it got into that state, in Unix milliseconds, or 0 where the hub doesn't know.
 - The hub leaves out the oldest to stay within the answer's limit and counts them in `more`.
 
+### `rename`
+
+Names the caller, or with `to` an agent that it started. No `key` and no `text`: saying a name again changes nothing.
+
+```json
+{"v":1,"op":"rename","token":"j-4f1c.9Qm","name":"login-fix"}
+{"v":1,"op":"rename","token":"j-4f1c.9Qm","to":"a-018f3c2a91b4-81d2c07e","name":"reviewer"}
+```
+
+```json
+{"ok":true,"agent":"a-018f3c2a91b4-81d2c07e","name":"reviewer"}
+```
+
+- `name` follows `agent.start`'s rules: 1 to 64 bytes, one line, with something to see in it.
+- A name that the user gave stays. The answer is `not_allowed`, "The user chose this agent's name, so it stays. …",
+  which the command doesn't repeat.
+- Messages go by the ID, so a rename breaks none on its way.
+
 `text` is UTF-8, not only white space, at most 16384 bytes. The command drops one final newline, the heredoc's.
 
 ## Refusals

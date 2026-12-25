@@ -292,7 +292,7 @@ func (x *connection) hostRows() (out []historyRow, err error) {
 		}
 	}
 	// A resumed session has a driver for each agent that had it; the latest tells.
-	rows, err := x.s.Store.DB.QueryContext(x.ctx, `SELECT d.agent,d.session,d.name,coalesce(s.folder,''),i.first_seen_at
+	rows, err := x.s.Store.DB.QueryContext(x.ctx, `SELECT d.agent,d.session,`+boxes.ShownName+`,coalesce(s.folder,''),i.first_seen_at
 		FROM box_drivers d JOIN box_starts s USING(box,job) JOIN box_instances i USING(box,instance)
 		WHERE (d.box,d.agent) IN (SELECT d.box,d.agent `+boxes.HostConversations+`) ORDER BY i.first_seen_at DESC`)
 	if err != nil {

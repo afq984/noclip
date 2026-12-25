@@ -30,10 +30,10 @@ const (
 
 // promptRecord is what the records say of one line.
 type promptRecord struct {
-	source, kind, name string // name is the sending agent's, or of the one that a notice is about
-	event              string // a notice's
-	sum                []byte // of what was sent, without noclip's line and marks
-	files              []transcript.File
+	source, kind string
+	event        string // a notice's
+	sum          []byte // of what was sent, without noclip's line and marks
+	files        []transcript.File
 }
 
 // mark is what a reading of a conversation adds to its entries, which are copies.
@@ -94,11 +94,11 @@ func (m *Manager) markAgents(k viewKey, entries []conv.Entry, known map[string]p
 			r := known[u.Sends[0]]
 			if agent, ok := strings.CutPrefix(r.source, agentSource); ok {
 				if text, ok := underHeading(u.Text, agent); ok {
-					u.From.Agent, u.From.Name, u.Text = agent, r.name, text
+					u.From.Agent, u.From.Name, u.Text = agent, saidName(u.Text, agent), text
 				}
 			} else if agent, ok := strings.CutPrefix(r.source, noclipSource); ok {
 				if text, ok := underNotice(u.Text, agent); ok {
-					*u.From, u.Text = transcript.From{Agent: agent, Name: r.name, Event: r.event}, text
+					*u.From, u.Text = transcript.From{Agent: agent, Name: saidName(u.Text, agent), Event: r.event}, text
 				}
 			}
 		// The records may lack the line: a list of joined prompts could miss
@@ -155,8 +155,7 @@ func (m *Manager) promptRecords(ctx context.Context, box string, ids []string) (
 	}
 	// Lines are indexed within their run, so this looks each up in each of the
 	// box's runs, and doesn't grow with all that was ever sent.
-	rows, err := m.store.DB.QueryContext(ctx, `SELECT r.line_id,r.source,r.request_key,r.kind,r.body_sha,
-		coalesce((SELECT max(name) FROM box_drivers WHERE box=r.box AND agent=substr(r.source,instr(r.source,':')+1)),'')
+	rows, err := m.store.DB.QueryContext(ctx, `SELECT r.line_id,r.source,r.request_key,r.kind,r.body_sha
 		FROM box_starts s CROSS JOIN box_requests r INDEXED BY box_request_line ON r.box=s.box AND r.job=s.job
 		WHERE s.box=?1 AND r.line_id IS NOT NULL AND r.line_id IN (SELECT value FROM json_each(?2))`,
 		box, string(list))
@@ -168,7 +167,7 @@ func (m *Manager) promptRecords(ctx context.Context, box string, ids []string) (
 	for rows.Next() {
 		var line, key string
 		var r promptRecord
-		if err := rows.Scan(&line, &r.source, &key, &r.kind, &r.sum, &r.name); err != nil {
+		if err := rows.Scan(&line, &r.source, &key, &r.kind, &r.sum); err != nil {
 			return nil, err
 		}
 		if about, ok := strings.CutPrefix(key, noticeKey); ok {
@@ -201,6 +200,15 @@ func usersOwn(u *transcript.UserMsg, records map[string]promptRecord) bool {
 	}
 	r := records[u.Sends[0]]
 	return r.kind == "message" && bytes.Equal(r.sum, promptDigest([]promptBlock{{Kind: "text", Data: []byte(u.Text)}}))
+}
+
+// saidName is what noclip's line above a message called the agent: its name
+// when that was said, which it keeps however it is renamed. "" without one.
+func saidName(text, agent string) string {
+	line, _, _ := strings.Cut(text, "\n")
+	_, name, _ := strings.Cut(line, agent+`, named "`)
+	name, _, _ = strings.Cut(name, `"`) // named leaves a name none
+	return name
 }
 
 // underHeading is what an agent's message says, without noclip's line naming it

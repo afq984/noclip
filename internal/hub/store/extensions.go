@@ -17,6 +17,7 @@ var extensions = []struct{ marker, file string }{
 	{"agent_choices", "migrations/ext_0007_agent_choices.sql"},
 	{"agent_moves", "migrations/ext_0008_agent_moves.sql"},
 	{"agent_clears", "migrations/ext_0009_agent_clears.sql"},
+	{"agent_names", "migrations/ext_0010_agent_names.sql"},
 }
 
 func (s *Store) migrateExtensions() error {

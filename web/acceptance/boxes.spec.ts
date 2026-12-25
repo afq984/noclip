@@ -479,7 +479,7 @@ for (const size of sizes)
       await expect(needsRow(page, "web-docs")).toBeFocused();
     });
 
-    test("More's close button sits on the first heading's line; box agents get no hold switch", async ({
+    test("More's close button sits on the first line's middle; box agents get no hold switch", async ({
       page,
     }) => {
       await boot(page, "/a/local/api-claude");
@@ -491,7 +491,14 @@ for (const size of sizes)
       expect(
         Math.abs(
           (await middle(page.getByRole("button", { name: "Close dialog" }))) -
-            (await middle(page.locator(".sheet-prompts h2"))),
+            // The agent's name and Rename stand above the prompts.
+            (await middle(page.locator(".sheet-name .btn"))),
+        ),
+      ).toBeLessThanOrEqual(2);
+      expect(
+        Math.abs(
+          (await middle(page.getByRole("button", { name: "Close dialog" }))) -
+            (await middle(page.locator(".sheet-name bdi"))),
         ),
       ).toBeLessThanOrEqual(2);
       await expect(page.getByTestId("hold-switch")).toHaveCount(0);

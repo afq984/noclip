@@ -472,6 +472,11 @@ export interface Agent extends ChatAgent {
   session?: string;
   /** The agent in the same box that started this one. */
   startedBy?: string;
+  /**
+   * Box agents, only where `name` was given since the start: who gave it, and `was`, the
+   * name without it, which may be "": then it's called by its folder.
+   */
+  renamed?: { by: "user" | "agent"; was: string };
   /** Box agents: the harness is in plan mode, where it changes nothing. Absent in any other mode. */
   mode?: "plan";
   /**
@@ -978,6 +983,12 @@ export type ClientMessage =
    * Refused `harness_refused`, the harness's own sentence is in `msg`.
    */
   | { t: "agent.configure"; id: string; key: string; box: BoxRef; run: string; model?: string; effort?: string }
+  /**
+   * Names the agent for the user, running or stopped; "" takes the given name away. It has no
+   * `key`, as saying a name again changes nothing. Refused `not_found`, `bad_request` for what
+   * can't be a name (as `agent.start`'s), `box_unavailable`.
+   */
+  | { t: "agent.rename"; id: string; box: BoxRef; name: string }
   /** After the first trial. */
   | { t: "agent.discard"; id: string; box: BoxRef; loss: string }
   /** After the first trial. */

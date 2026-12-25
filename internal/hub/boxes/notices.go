@@ -68,7 +68,7 @@ func tell(ctx context.Context, c *sql.Conn, k startKey, save func() error) error
 // aboutRun begins a notice about a run's agent. It isn't ok for the user's agents.
 func aboutRun(ctx context.Context, c *sql.Conn, box, job string) (n notice, ok bool, err error) {
 	n = notice{box: box, at: job}
-	err = c.QueryRowContext(ctx, `SELECT s.agent,s.starter,d.name FROM box_starts s JOIN box_drivers d USING(box,agent)
+	err = c.QueryRowContext(ctx, `SELECT s.agent,s.starter,`+ShownName+` FROM box_starts s JOIN box_drivers d USING(box,agent)
 		WHERE s.box=? AND s.job=? AND s.starter<>'owner'`, box, job).Scan(&n.agent, &n.to, &n.name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return n, false, nil
@@ -93,7 +93,7 @@ func undelivered(ctx context.Context, c *sql.Conn, box string, hubID uint64, why
 	k.Box = box
 	n := notice{box: box, event: "undelivered", at: fmt.Sprint(hubID)}
 	var body []byte
-	err := c.QueryRowContext(ctx, `SELECT s.job,substr(r.source,length(?3)+1),r.body,s.agent,d.name
+	err := c.QueryRowContext(ctx, `SELECT s.job,substr(r.source,length(?3)+1),r.body,s.agent,`+ShownName+`
 		FROM box_requests r JOIN box_starts s USING(box,job) JOIN box_drivers d ON d.box=s.box AND d.agent=s.agent
 		LEFT JOIN box_processes p ON p.box=s.box AND p.instance=s.instance AND p.process=s.process
 		WHERE r.box=?1 AND r.hub_id=?2 AND r.kind='message' AND substr(r.source,1,length(?3))=?3

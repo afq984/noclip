@@ -273,6 +273,17 @@ func (h *hubBoxes) configure(ctx context.Context, q boxes.AgentChoice) (boxes.Ag
 	return m.ConfigureAgent(ctx, q)
 }
 
+// rename runs the app's agent.rename. It turns nothing on, either.
+func (h *hubBoxes) rename(ctx context.Context, box, agent, name string) error {
+	h.mu.Lock()
+	m := h.manager
+	h.mu.Unlock()
+	if m == nil {
+		return boxes.ErrNotOpen
+	}
+	return m.Rename(ctx, box, agent, name, boxes.ByUser)
+}
+
 // later reads a box's agents on a goroutine of its own, once for all that is
 // asked of the box meanwhile: the hub's live loop must not wait.
 func later(read func(box string)) func(boxes.AgentRun) {
