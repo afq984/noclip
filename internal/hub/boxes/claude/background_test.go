@@ -117,10 +117,12 @@ func TestBackgroundWaited(t *testing.T) {
 // is short, and the state can be saved.
 func TestBackgroundBounds(t *testing.T) {
 	var c Checkpoint
-	var many []string
-	for i := range 500 {
+	many := []string{`{"task_type":"local_agent"}`} // without an ID it takes no room
+	for i := range 498 {
 		many = append(many, fmt.Sprintf(`{"task_id":"t%d","task_type":"local_agent","description":"%s"}`, i, strings.Repeat("é", 2500)))
 	}
+	// The list ends with the first that doesn't fit: trying each of very many is slow.
+	many = append(many, `{"task_id":"small","task_type":"local_agent"}`)
 	feedBackground(t, &c, listFrame(many...))
 	var saved state
 	if err := json.Unmarshal(c.State, &saved); err != nil {
@@ -128,7 +130,13 @@ func TestBackgroundBounds(t *testing.T) {
 	}
 	b := *saved.Background
 	list, _ := json.Marshal(b.Tasks)
-	if b.Agents != 500 || len(b.Tasks) < 8 || len(list) > maxTasks || b.Tasks[0].Description != strings.Repeat("é", 100) {
+	// One that the turn waits for has no room, so nothing would tell of its end.
+	full, _ := feedBackground(t, &c, `{"type":"system","subtype":"init","session_id":"`+session+`"}`,
+		`{"type":"system","subtype":"task_started","task_id":"w","description":"`+strings.Repeat("w", 200)+`","task_type":"local_agent","is_backgrounded":false}`)
+	if !strings.HasPrefix(full, "500+0 ") || strings.Contains(full, " w:") {
+		t.Errorf("with one more that is waited for: %.40s", full)
+	}
+	if b.Agents != 500 || len(b.Tasks) < 8 || len(list) > maxTasks || b.Tasks[len(b.Tasks)-1].ID == "small" || b.Tasks[0].Description != strings.Repeat("é", 100) {
 		t.Errorf("%d agents, %d listed in %d bytes: %.300s", b.Agents, len(b.Tasks), len(list), list)
 	}
 	long := strings.Repeat(`\u0001`, 5000)

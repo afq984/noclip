@@ -103,10 +103,15 @@ func newTask(f fields) Task {
 		Description: clip(f.str("description"), maxDescription)}
 }
 
-// add reports whether it could list a task: one with an ID that isn't there
-// yet, as long as there is room.
+// takes reports whether a task can be listed if there is room: its ID is one, and
+// isn't there yet.
+func (b *Background) takes(t Task) bool {
+	return t.ID != "" && len(t.ID) <= maxTaskName && !slices.ContainsFunc(b.Tasks, func(o Task) bool { return o.ID == t.ID })
+}
+
+// add lists a task, and reports whether it could.
 func (b *Background) add(t Task) bool {
-	if t.ID == "" || len(t.ID) > maxTaskName || slices.ContainsFunc(b.Tasks, func(o Task) bool { return o.ID == t.ID }) {
+	if !b.takes(t) {
 		return false
 	}
 	tasks := append(slices.Clone(b.Tasks), t)
@@ -166,7 +171,9 @@ func (b Background) listed(list json.RawMessage) (n Background) {
 		}
 	}
 	for _, t := range tasks {
-		n.add(t)
+		if n.takes(t) && !n.add(t) {
+			break // full: a box can list very many, and each try takes time
+		}
 	}
 	return n
 }

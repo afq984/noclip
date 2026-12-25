@@ -280,7 +280,7 @@ type Agent struct {
 type BoxBackground struct {
 	Agents   int       `json:"agents,omitempty"`
 	Commands int       `json:"commands,omitempty"`
-	Tasks    []BoxTask `json:"tasks,omitempty"` // in the order they came; those that don't fit are only counted
+	Tasks    []BoxTask `json:"tasks,omitempty"` // in the order they came, as many as fit
 }
 
 // BoxTask is one of them. ID is the harness's, the words the model's.
