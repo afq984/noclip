@@ -33,6 +33,7 @@
       "callId": "0",
       "id": "372:0",
       "kind": "call",
+      "line": 2,
       "name": "Read",
       "path": "a.go",
       "range": [
