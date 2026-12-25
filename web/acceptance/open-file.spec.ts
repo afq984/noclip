@@ -82,7 +82,7 @@ test("a Read opens at the line it began at, and the row still opens the step", a
 }) => {
   await open(page);
   await give(page, `${root}/main.go`);
-  await append(page, [call(1, { range: [120, 170] }), result(1)]);
+  await append(page, [call(1, { line: 120, range: [120, 170] }), result(1)]);
   await expect(button(page)).toBeHidden();
   await row(page, "Read").click();
   await button(page).click();
@@ -94,6 +94,15 @@ test("a Read opens at the line it began at, and the row still opens the step", a
   await expect(button(page)).toBeFocused();
 });
 
+test("a Read that only says where it starts opens there", async ({ page }) => {
+  await open(page);
+  await give(page, `${root}/main.go`);
+  await append(page, [call(1, { line: 120 }), result(1)]);
+  await row(page, "Read").click();
+  await button(page).click();
+  await expect(view(page).locator("#L120")).toHaveClass(/selected/);
+});
+
 test("a Read from the top, an Edit and a Write open the file", async ({
   page,
 }) => {
@@ -102,7 +111,7 @@ test("a Read from the top, an Edit and a Write open the file", async ({
   await append(
     page,
     apart([
-      [call(1, { range: [1, 50] }), result(1)],
+      [call(1, { line: 1, range: [1, 50] }), result(1)],
       [call(2, { tool: "edit", name: "Edit" }), result(2)],
       [call(3, { tool: "edit", name: "Write" }), result(3)],
     ]),
@@ -120,7 +129,7 @@ test("a Read from the top, an Edit and a Write open the file", async ({
 test("a file changed after the step says so", async ({ page }) => {
   await open(page);
   await give(page, `${root}/main.go`, at + 60_000);
-  await append(page, [call(1, { range: [120, 170] }), result(1)]);
+  await append(page, [call(1, { line: 120, range: [120, 170] }), result(1)]);
   await row(page, "Read").click();
   await button(page).click();
   await expect(view(page)).toContainText("Changed since this step");
@@ -131,7 +140,7 @@ test("a line past the end of the file is said of the step", async ({
 }) => {
   await open(page);
   await give(page, `${root}/main.go`);
-  await append(page, [call(1, { range: [900, 950] }), result(1)]);
+  await append(page, [call(1, { line: 900, range: [900, 950] }), result(1)]);
   await row(page, "Read").click();
   await button(page).click();
   await expect(view(page)).toContainText("changed since this step.");

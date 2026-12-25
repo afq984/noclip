@@ -550,3 +550,71 @@ test("a narrow picture that changed says only that, and reads out the rest", asy
   expect((await note.boundingBox())!.height).toBeLessThan(30);
   expect((await note.boundingBox())!.width).toBeLessThan(80);
 });
+
+/** The address `one` answers as the hub does once the file has changed, and the hub then has the
+ * picture at `now`. */
+async function changed(page: Page, path: string, now: string) {
+  await page.route(/\/v1\/file\?t=one/, async (route) => {
+    await give(page, path, now);
+    await route.fulfill({ status: 409, body: "" });
+  });
+}
+
+test("a picture that changed since the hub's answer is asked for again", async ({
+  page,
+}) => {
+  await serve(page, { two: png(800, 400) });
+  await open(page);
+  await changed(page, `${root}/shot.png`, "two");
+  await give(page, `${root}/shot.png`, "one");
+  await say(page, "![The header](shot.png)", [
+    link("shot.png", { width: 800, height: 400 }),
+  ]);
+  await expect(frames(page).locator("img")).toHaveAttribute(
+    "src",
+    "/v1/file?t=two",
+  );
+  expect(await opens(page)).toBe(2);
+});
+
+test("so is one in the file view, and its download has a ticket of its own", async ({
+  page,
+}) => {
+  await serve(page, { two: png(800, 400) });
+  await open(page);
+  await changed(page, `${root}/shot.png`, "two");
+  await give(page, `${root}/shot.png`, "one");
+  await say(page, "Here is [the header](shot.png).", [link("shot.png")]);
+  await transcript(page).locator("a.file-link").click();
+  await expect(view(page).locator("img")).toHaveAttribute(
+    "src",
+    "/v1/file?t=two",
+  );
+  expect(await opens(page)).toBe(2);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window.__mockHub!.inspect() as { fileTickets: string[] })
+            .fileTickets,
+      ),
+    )
+    .toContain(`${root}/shot.png`);
+  await expect(
+    view(page).getByRole("link", { name: "Download file" }),
+  ).toHaveAttribute("href", "/v1/file?t=two");
+});
+
+test("a picture's file is asked for without its text", async ({ page }) => {
+  await serve(page, { shot: png(800, 400) });
+  await open(page);
+  await give(page, `${root}/shot.png`, "shot");
+  await say(page, "![The header](shot.png)", [link("shot.png")]);
+  await expect(frames(page).locator("img")).toBeVisible();
+  expect(
+    await page.evaluate(
+      () =>
+        (window.__mockHub!.inspect() as { fileFetches: string[] }).fileFetches,
+    ),
+  ).toEqual([`${root}/shot.png`]);
+});

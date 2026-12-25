@@ -154,7 +154,7 @@ export class HubEvent extends SignalWatcher(LitElement) {
     )
       return nothing;
     // Where a Read began, if not at the top.
-    const line = e.range && e.range[0] > 1 ? e.range[0] : undefined;
+    const line = e.line && e.line > 1 ? e.line : undefined;
     // From the result on: before it, the change may be the step's own.
     const since = this.result?.ts ? Date.parse(this.result.ts) : undefined;
     return html`<button

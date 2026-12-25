@@ -70,6 +70,8 @@ export class HubFileView extends SignalWatcher(LitElement) {
   /** They couldn't be. */
   @state() private accessor failed = false;
   private fetching: AbortController | undefined;
+  /** The picture's address that failed, and was asked after once more. */
+  private askedAfter = "";
   /** The addresses that gave no picture. */
   @state() private accessor broken: ReadonlySet<string> = new Set();
   @state() private accessor ticket: DownloadTicket | undefined;
@@ -131,6 +133,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
       this.fetched = undefined;
       this.failed = false;
       this.broken = new Set();
+      this.askedAfter = "";
       this.waiting = false;
       this.stopFetching();
       this.stopAwaiting();
@@ -212,10 +215,15 @@ export class HubFileView extends SignalWatcher(LitElement) {
                   : "The file response was unavailable.",
             },
           };
-    if (this.result.download) {
+    const { file, download, downloadTTL } = this.result;
+    if (download) {
+      // A picture's address is of the file as it was answered for, and ends when that changes:
+      // to download it, a ticket of its own is asked for.
       this.installTicket(
-        this.result.download,
-        (this.result.downloadTTL ?? 0) - (performance.now() - started),
+        download,
+        "kind" in file && file.kind === "image"
+          ? undefined
+          : (downloadTTL ?? 0) - (performance.now() - started),
       );
     }
     if (this.result.content && !this.result.file.error)
@@ -298,6 +306,16 @@ export class HubFileView extends SignalWatcher(LitElement) {
   private stopAwaiting() {
     clearTimeout(this.slowTimer);
     this.slow = false;
+  }
+
+  private failedPicture(url: string) {
+    // The file may have changed, which ends its address: the hub says how it is now.
+    if (url === this.result?.download && url !== this.askedAfter) {
+      this.askedAfter = url;
+      this.result = undefined;
+      this.clearTicket();
+      void this.open(this.selection!);
+    } else this.broken = new Set(this.broken).add(url);
   }
 
   private close() {
@@ -475,7 +493,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
         <img
           src=${picture.url}
           alt=${name}
-          @error=${() => (this.broken = new Set(this.broken).add(picture.url))}
+          @error=${() => this.failedPicture(picture.url)}
         />
       </div>`;
     }

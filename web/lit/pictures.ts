@@ -103,6 +103,8 @@ export class HubPicture extends SignalWatcher(LitElement) {
   @state() private accessor answer: Opened | undefined;
   @state() private accessor broken: ReadonlySet<string> = new Set();
   private observer: IntersectionObserver | undefined;
+  /** The file's address that gave no picture, and was asked after once more. */
+  private askedAfter = "";
   /** What the answer is of. */
   private asked = "";
   private asking = false;
@@ -165,6 +167,8 @@ export class HubPicture extends SignalWatcher(LitElement) {
           id: this.model.id(),
           m: boxMachine("host"),
           path: this.link.path,
+          // A file that's no picture is shown as its name: its text isn't wanted.
+          fetch: true,
         },
         true,
       );
@@ -192,6 +196,11 @@ export class HubPicture extends SignalWatcher(LitElement) {
     this.done?.();
     // Without a connection it says nothing of the picture: all is asked again.
     if (!this.model.online) return this.again();
+    // The file may have changed, which ends its address: the hub says how it is now.
+    if (url === this.answer?.download && url !== this.askedAfter) {
+      this.askedAfter = url;
+      return this.again();
+    }
     this.broken = new Set(this.broken).add(url);
     if (url === this.link.seen?.url) this.model.renewPictures();
   }
