@@ -168,33 +168,36 @@ export class BoxSends {
     const { device, since, all: mine } = this;
     const added = [...this.added],
       changed = [...this.changed];
+    let kept: Set<string> | undefined;
     const done = await model.storage.update(
       "boxSends",
       (stored?: SavedBoxSends): SavedBoxSends => {
         const theirs = stored?.messages ?? [];
-        return {
-          device,
-          since,
-          messages: [
-            ...theirs
-              .filter((t) => !this.removed.has(t.rid))
-              .map(
-                (t) =>
-                  (changed.includes(t.rid) &&
-                    mine.find((m) => m.rid === t.rid)) ||
-                  t,
-              ),
-            ...mine.filter(
-              (m) =>
-                added.includes(m.rid) && !theirs.some((t) => t.rid === m.rid),
+        const messages = [
+          ...theirs
+            .filter((t) => !this.removed.has(t.rid))
+            .map(
+              (t) =>
+                (changed.includes(t.rid) &&
+                  mine.find((m) => m.rid === t.rid)) ||
+                t,
             ),
-          ],
-        };
+          ...mine.filter(
+            (m) =>
+              added.includes(m.rid) && !theirs.some((t) => t.rid === m.rid),
+          ),
+        ];
+        kept = new Set(messages.map((m) => m.rid));
+        return { device, since, messages };
       },
     );
     if (done) {
       for (const rid of added) this.added.delete(rid);
       for (const rid of changed) this.changed.delete(rid);
+      // One that was stored before, and isn't now, another tab has taken out.
+      if (kept)
+        for (const { rid } of mine)
+          if (!added.includes(rid) && !kept.has(rid)) this.drop(rid);
     }
     return done;
   }
@@ -481,9 +484,10 @@ export class BoxSends {
     this.change(rid, { posted: true, unsaved: false });
     await this.save(model);
     if (generation !== this.generation) return;
-    if (!model.online) {
+    // Without a connection, or taken out in another tab: it doesn't go.
+    if (!model.online || !this.find(rid)) {
       this.posting.delete(rid);
-      return;
+      return this.pump(model);
     }
     const reply = await model.askRequest({
       t: "box.send",
@@ -559,7 +563,13 @@ export class BoxSends {
   /** Drops one that was never posted, or one the user has seen the end of. */
   dismiss(model: HubStore, m: BoxMessage) {
     this.drop(m.rid);
+    model.storage.tellRemoved([m.rid]);
     void this.save(model);
+    this.pump(model);
+  }
+  /** Drops what another tab's user has cancelled, edited, sent again or let go. */
+  removedElsewhere(model: HubStore, ids: string[]) {
+    for (const rid of ids) if (this.find(rid)) this.drop(rid);
     this.pump(model);
   }
   /** A new message with the same text, aimed at the run the agent has now. */
@@ -572,6 +582,7 @@ export class BoxSends {
     )
       return;
     this.drop(m.rid);
+    model.storage.tellRemoved([m.rid]);
     await this.press(model, a, m.text, false, m.rid, m.files, m.comments);
   }
 

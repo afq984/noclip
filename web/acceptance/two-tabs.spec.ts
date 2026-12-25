@@ -218,3 +218,67 @@ test("what is picked on a question's card outlasts another tab that shows the ca
   await page.reload();
   await expect(one(page)).toBeChecked();
 });
+
+test("a message held in two tabs and cancelled in one isn't sent by the other", async ({
+  page,
+}) => {
+  const held = (page: Page) =>
+    page.getByTestId("pending-message").filter({ hasText: "held one" });
+  await open(page);
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await field(page).fill("held one");
+  await send(page).click();
+  await expect(held(page)).toBeVisible();
+  // A second tab loads with the message, and its hub takes none for now.
+  const other = await page.context().newPage();
+  await other.addInitScript(() => {
+    let hub: Window["__mockHub"];
+    Object.defineProperty(window, "__mockHub", {
+      configurable: true,
+      get: () => hub,
+      set: (made: NonNullable<Window["__mockHub"]>) => {
+        hub = made;
+        made.boxesOff("starting");
+      },
+    });
+  });
+  await other.goto(idle);
+  await expect(held(other)).toBeVisible();
+  await held(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(field(page)).toHaveValue("held one");
+  await expect(held(other)).toHaveCount(0);
+  // Its hub takes messages again. What the second tab sends goes first of all, as nothing
+  // waits ahead of it.
+  await other.evaluate(() => {
+    window.__mockHub!.boxesOff("");
+    window.__mockHub!.online(true);
+    window.__mockHub!.recoverBoxes();
+  });
+  await field(other).fill("after");
+  await send(other).click();
+  await expect
+    .poll(() =>
+      other.evaluate(() =>
+        window
+          .__mockHub!.inspect()
+          .sends.map((s) => (s.request.payload as { text: string }).text),
+      ),
+    )
+    .toEqual(["after"]);
+});
+
+test("files sent or removed in one tab leave the other's field too", async ({
+  page,
+}) => {
+  await open(page);
+  await attach(page, "first.md");
+  await attach(page, "second.md");
+  const other = await tab(page);
+  await expect(chips(other)).toHaveCount(2);
+  await page.getByRole("button", { name: "Remove first.md" }).click();
+  await expect(chips(other)).toHaveText([/second\.md/]);
+  await field(page).fill("with a file");
+  await send(page).click();
+  await expect(chips(page)).toHaveCount(0);
+  await expect(chips(other)).toHaveCount(0);
+});

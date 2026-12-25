@@ -367,13 +367,31 @@ export class BoxFiles {
     this.attempts.delete(id);
   }
   remove(model: HubStore, key: string, id: string) {
-    this.abort(id);
-    this.removed.add(id);
-    this.tries.delete(id);
-    this.unanswered.delete(id);
+    model.storage.tellRemoved([id]);
+    this.takeOut(model, key, [id]);
+  }
+  /** Takes out what another tab's user has removed or sent. */
+  removedElsewhere(model: HubStore, ids: string[]) {
+    for (const [key, files] of Object.entries(this.trays.get())) {
+      const gone = files.filter((f) => ids.includes(f.id));
+      if (gone.length)
+        this.takeOut(
+          model,
+          key,
+          gone.map((f) => f.id),
+        );
+    }
+  }
+  private takeOut(model: HubStore, key: string, ids: string[]) {
+    for (const id of ids) {
+      this.abort(id);
+      this.removed.add(id);
+      this.tries.delete(id);
+      this.unanswered.delete(id);
+    }
     this.set(
       key,
-      this.of(key).filter((f) => f.id !== id),
+      this.of(key).filter((f) => !ids.includes(f.id)),
     );
     this.fit(model, key);
   }
@@ -525,6 +543,7 @@ export class BoxFiles {
     const files = this.of(key);
     if (files.some((f) => f.state !== "ready")) return;
     for (const f of files) this.removed.add(f.id);
+    model.storage.tellRemoved(files.map((f) => f.id));
     this.set(key, []);
     this.save(model);
     return files.map(({ blob, name, media, bytes, width, height }) => ({

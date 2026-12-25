@@ -716,6 +716,12 @@ export class HubStore extends HubState {
    * of it. Not what is written on a prompt's card: the card open here holds its own, and would
    * delete the other's as something taken out here. */
   private writtenElsewhere = (event: StorageEvent) => {
+    const removed = this.storage.removedElsewhere(event);
+    if (removed.length) {
+      this.boxSends.removedElsewhere(this, removed);
+      this.boxFiles.removedElsewhere(this, removed);
+      return;
+    }
     const theirs = this.storage
       .draftsElsewhere(event)
       .filter(([key]) => !key.startsWith("ask:"));

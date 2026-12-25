@@ -43,7 +43,10 @@ export const notSent = (online: boolean) =>
 export class LocalData {
   private db: Promise<IDBDatabase | undefined> | undefined;
   private name = boxPreview ? "hub-lit-preview" : "hub-lit-v1";
-  private journal = `${this.name === "hub-lit-v1" ? "hub-lit" : this.name}-draft-recovery`;
+  private prefix = this.name === "hub-lit-v1" ? "hub-lit" : this.name;
+  private journal = `${this.prefix}-draft-recovery`;
+  /** Where a page says which unsent things the user has just taken out, for the others. */
+  private removal = `${this.prefix}-removed`;
   private said = new Signal.State("");
   /** What the app says of this store. */
   get warning() {
@@ -163,6 +166,29 @@ export class LocalData {
       return [];
     }
   }
+  /** Says which messages and files are gone, by their IDs: the other pages drop them too. */
+  tellRemoved(ids: string[]) {
+    try {
+      if (this.gone || !ids.length || typeof localStorage === "undefined")
+        return;
+      localStorage.setItem(this.removal, JSON.stringify(ids));
+    } catch {
+      // A message is still looked up in the database before it's posted.
+    }
+  }
+  /** What another page's `tellRemoved` named, as this page's `storage` event tells. */
+  removedElsewhere(event: {
+    key: string | null;
+    newValue: string | null;
+  }): string[] {
+    if (this.gone || event.key !== this.removal || event.newValue === null)
+      return [];
+    try {
+      return JSON.parse(event.newValue);
+    } catch {
+      return [];
+    }
+  }
   /** Records what data stored before this was recorded belongs to: its hub ("" if no credential
    * names one) or its device. False if the database takes no write: then nobody can pair, as the
    * next start would take that data for the new pairing's. */
@@ -263,8 +289,10 @@ export class LocalData {
       }));
     if (done) {
       try {
-        if (typeof localStorage !== "undefined")
+        if (typeof localStorage !== "undefined") {
           localStorage.removeItem(this.journal);
+          localStorage.removeItem(this.removal);
+        }
       } catch {
         // Unavailable storage holds no journal.
       }

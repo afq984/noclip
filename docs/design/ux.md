@@ -805,9 +805,11 @@ delivered, so its text stays in the send log with Edit retained text rather than
 own.
 
 With noclip open in two tabs, neither loses the other's: a write changes only the drafts that tab
-changed, and text and comments written in one show in the other. Files added or taken out in one
-are added to or taken from what is stored, and the other tab shows them after a reload. Where both
-edit the same field, the later edit wins. Known limit: three lists of what waits are still one record each, so a second tab's write
+changed, and text and comments written in one show in the other. A file added in one is added to
+what is stored, and the other tab shows it after a reload. What one tab takes back or sends leaves
+the other at once: a file removed or sent, and a message to a box's agent that was cancelled, edited
+or sent again, which the other tab then doesn't send. Where both edit the same field, the later edit
+wins. Known limit: three lists of what waits are still one record each, so a second tab's write
 can lose what another holds in them: messages held for a terminal's agent, held chat messages, and answers held
 offline (5 min).
 
