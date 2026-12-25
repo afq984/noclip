@@ -2,16 +2,19 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/history"
+	"github.com/afq984/noclip/internal/transcript"
 )
 
 func sessionID(n int) string { return fmt.Sprintf("%08d-1111-4111-8111-111111111111", n) }
@@ -233,6 +236,91 @@ func TestHistoryOfARewoundSession(t *testing.T) {
 		if len(rows) != 1 || rows[0].Key != "codex/"+first+"_"+sessionID(2) || !rows[0].Open || rows[0].Live != up {
 			t.Fatalf("linked %v: %+v", up, rows)
 		}
+	}
+}
+
+// In a conversation read from its file, a message that was sent with files has them in
+// the place of noclip's note about them, unless the page would get too long.
+func TestFilesOfPastMessages(t *testing.T) {
+	f := newAPI(t)
+	home := t.TempDir()
+	f.fake.Up, f.s.Local = false, history.New(home)
+	const one, two = "blb_aaaaaaaaaaaaaaaa", "blb_bbbbbbbbbbbbbbbb"
+	for _, id := range []string{one, two} {
+		_, err := f.s.Store.DB.Exec(`INSERT INTO blobs(id,state,uploader,name,media,kind,bytes,sha256,width,height,created_at,attached)
+			VALUES(?,'ready','dev_other',?,'image/png','image',5,x'',3,4,0,1)`, id, id[4:6]+".png")
+		check(t, err)
+	}
+	note := transcript.AttachedNote + ", saved on this computer. Read them first:\n> /home/u/attached/" + one + "/aa.png\n> /home/u/attached/" + two + "/bb.png"
+	path := filepath.Join(home, ".claude/projects/-w", sessionID(1)+".jsonl")
+	check(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	add := func(text string) {
+		row, err := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": text}})
+		check(t, err)
+		file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		check(t, err)
+		_, err = file.Write(append(row, '\n'))
+		check(t, errors.Join(err, file.Close()))
+	}
+	add("Look <here>\n\n" + note)
+	add("Not at the end: " + note)
+	c, _ := connectWelcome(t, f)
+	is := func(page map[string]json.RawMessage, want ...string) {
+		t.Helper()
+		var got []string
+		for _, e := range get[[]struct {
+			Text  string
+			Files []transcript.File
+		}](page, "events") {
+			said, _, noted := strings.Cut(e.Text, "[noclip]")
+			for _, file := range e.Files {
+				if !strings.HasPrefix(file.URL, "/v1/blob/"+file.Blob+"?t=") || file.Media != "image/png" || file.Bytes != 5 || file.Width != 3 || file.Height != 4 {
+					t.Errorf("file %+v", file)
+				}
+				said += " " + file.Name
+			}
+			got = append(got, fmt.Sprint(said, " ", noted))
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("shows %q, want %q", got, want)
+		}
+	}
+	key := "claude/" + sessionID(1)
+	send(t, c, map[string]any{"t": "conv.open", "id": "1", "m": "local", "key": key})
+	is(until(t, c, "conv.page"), "Look <here> aa.png bb.png false", "Not at the end:  true")
+	add(note) // while it's open
+	news := until(t, c, "conv.events")
+	for string(news["events"]) == "[]" {
+		news = until(t, c, "conv.events")
+	}
+	is(news, " aa.png bb.png false")
+
+	// Where only one of two fits, the second message keeps its note. An agent's words
+	// are left alone.
+	x := &connection{s: f.s, ctx: t.Context(), device: "dev_phone"}
+	size := func(page map[string]json.RawMessage) int {
+		whole, err := json.Marshal(page)
+		check(t, err)
+		return len(whole)
+	}
+	page := func(kinds ...string) map[string]json.RawMessage {
+		var events []map[string]string
+		for _, kind := range kinds {
+			events = append(events, map[string]string{"kind": kind, "text": note})
+		}
+		raw, err := json.Marshal(events)
+		check(t, err)
+		return map[string]json.RawMessage{"events": raw}
+	}
+	single, all := page("user"), page("text", "user", "user")
+	grown := -size(single)
+	x.showFiles(single, 1<<20)
+	grown += size(single)
+	limit := size(all) + grown*3/2
+	x.showFiles(all, limit)
+	is(all, " true", " aa.png bb.png false", " true")
+	if size(all) > limit {
+		t.Errorf("%d bytes, over %d", size(all), limit)
 	}
 }
 

@@ -634,12 +634,12 @@ func TestRealClaudePlanAnswer(t *testing.T) {
 				plans = append(plans, e.Result.Status, e.Result.Said.Text)
 			case e.Result != nil && e.Result.Approved != nil:
 				plans = append(plans, e.Result.Status, fmt.Sprint(e.Result.Approved.Sum == sum))
-			case e.Result != nil && e.Result.Status == "denied":
-				plans = append(plans, e.Result.Status)
+			case e.Result != nil && (e.Result.Status == "stopped" || e.Result.Status == "denied"): // the latter from 2.1.332
+				plans = append(plans, "not approved")
 			}
 		}
 	}
-	if got := strings.Join(plans, ", "); got != "The plan, denied, Make it smaller, A smaller plan, denied, A smaller plan, ok, true" {
+	if got := strings.Join(plans, ", "); got != "The plan, denied, Make it smaller, A smaller plan, not approved, A smaller plan, ok, true" {
 		t.Errorf("the conversation tells %s", got)
 	}
 }

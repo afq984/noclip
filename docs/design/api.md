@@ -1514,7 +1514,9 @@ file, `messageBytes` a message, `storeBytes` in all, and `perMessage` files. Wit
 - The agent gets one text: the user's words, then noclip's note with a path per file and "Read them first". The paths
   are copies on the host, so the agent may change them; those of files that were sent stay.
 - In a conversation the message is the user's words alone, and its event has `files: [{blob, name, media, bytes,
-  width?, height?, url}]`. `images` stays for pictures that didn't come through noclip.
+  width?, height?, url}]`. `images` stays for pictures that didn't come through noclip. A machine's conversation, as on
+  the read-only page, has the files too, if the note is the last of the message's text, the hub still has them all, and
+  the page's bytes allow it. Else the message keeps the note.
 - A `url` of a blob is good for 12 to 24 hours and stays the same within each 12, and what it serves never changes
   (`Cache-Control: private, immutable`), so the app need not fetch a picture twice.
 

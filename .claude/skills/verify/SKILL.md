@@ -12,7 +12,7 @@ realistic size. It doesn't replace them.
 node .claude/skills/verify/verify.mjs
 ```
 
-About half a minute once Bazel has built; a step has two minutes, and the account ends a run after
+About a minute once Bazel has built; a step has two minutes, and the account ends a run after
 20 minutes whatever happens. It ends `PASSED` or `FAILED: n`, with a line for each
 step and a screenshot after each in the folder it names (`account.log` there is the hub's log).
 Read the screenshots of what you changed: a step that passes says nothing about how it looks.
@@ -27,9 +27,9 @@ Read the screenshots of what you changed: a step that passes says nothing about 
   another size), and a 3 MiB one.
 - In the browser, at a desk's size: pairs, goes on with the long conversation ("Continue here"),
   sends, loads earlier messages, reloads, goes back to the first message of the short one while the
-  agent writes, starts a new agent, has one run a subagent and a command in the background, uses
-  the app's own Reload (also without the hub, and into a newer build), and looks at the long
-  conversation at a phone's width.
+  agent writes, starts a new agent, has one run subagents and a command in the background and opens
+  the subagents' conversations (running, ended and interrupted), uses the app's own Reload (also
+  without the hub, and into a newer build), and looks at the long conversation at a phone's width.
 
 ## Check your own change
 

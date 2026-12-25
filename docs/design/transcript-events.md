@@ -135,7 +135,7 @@ type Proposal struct { Clip; Sum string } // Sum: of the whole text without the 
 
 type ToolResult struct {
 	CallID  string  // "" when the row names none
-	Status  string  // ok|error|denied|running
+	Status  string  // ok|error|denied|stopped|running
 	Clip            // the output
 	Lines   int     // full line count of the output (ux.md §7.2 chips: "12 lines", "7 matches")
 	Exit    *int    `json:"exit"`
@@ -183,9 +183,9 @@ the origin kind for `non-human-origin`. The step body holds the notice text.
    - A call with no result is pending. A `running` result stays running until its `task` arrives.
    - A `result` whose call isn't held is a standalone card until an older page brings the call in.
    - Under a `proposal`, `approved` tells that the user approved it, and another `Sum` than the call's that the plan was
-     changed after they saw it. `denied` with `said` tells that they sent it back, and without that it was stopped, or
-     turned down in a terminal, where the text says how. Under any other call `said` and `approved` mean nothing: a tool
-     can print the same words.
+     changed after they saw it. `denied` with `said` tells that they sent it back, and without that, or as `stopped`, it
+     was stopped, or turned down in a terminal, where the text says how. Under any other call `said` and `approved` mean
+     nothing: a tool can print the same words.
 2. **Grouping.** Quiet calls fold into their group with no row of their own. Consecutive
    `unknown` events show as one "Unsupported records (types …)" row.
 3. **Order and de-duplication.** Events are drawn in id order. Pages may overlap, so they are
@@ -265,7 +265,13 @@ Each block becomes `result{callId: tool_use_id}`.
 - **Status**, the first that applies:
   - `running`: `toolUseResult.status == "async_launched"` or `isAsync == true`. The text is
     empty; the report arrives later as a `task` (`claude.ts:975-988`).
-  - `denied`: `is_error` and the text matches collie's `REFUSED` (`claude.ts:244-262`).
+  - `stopped`: `is_error`, and the user's Interrupt ended the call, though nobody refused it. Claude Code gives a
+    refusal's words then too. If the call was running, they go on with "this call was stopped while running" (tried with
+    2.1.332 and 2.1.358). 2.1.358 also marks it, and calls that hadn't begun: `toolCallEnded` in the file,
+    `tool_result_meta[].call_ended` as printed, both beginning with `stopped_`. With 2.1.332 a call that hadn't begun
+    can't be told from a refused one.
+  - `denied`: `is_error` and the text begins as Claude Code's own words for a call that wasn't let run. Only the
+    beginning counts, for `stopped` too: a command that failed may have printed the same words.
   - `error`: `is_error`.
   - `ok`: otherwise.
 - **`image` blocks** become `Images` (`claude.ts:223-239`).

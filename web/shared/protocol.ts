@@ -114,7 +114,8 @@ type EventBody =
       kind: "result";
       channel?: ChannelResult;
       callId: string;
-      status: "ok" | "error" | "denied" | "running";
+      /** "stopped": the user's Interrupt ended the call. Nobody had refused it. */
+      status: "ok" | "error" | "denied" | "stopped" | "running";
       lines: number;
       exit?: number;
       diff?: Diff;
@@ -125,8 +126,9 @@ type EventBody =
       /** The result of a call with `tool: "proposal"`. The user approved this plan, there in
        * place of `text`: if its `sum` isn't the call's, they saw another one. */
       approved?: Proposal;
-      /** Or they sent it back with these words, and `status` is "denied"; without them it was
-       * stopped. Not the user's under any other call: a tool can print what looks like it. */
+      /** Or they sent it back with these words, and `status` is "denied"; without them, also as
+       * "stopped", it was stopped. Not the user's under any other call: a tool can print what
+       * looks like it. */
       said?: Clip;
     } & Clip)
   | ({ kind: "task"; callId?: string; agentId?: string; status: string } & Clip)

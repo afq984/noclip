@@ -90,8 +90,8 @@ const size = (r: Result) =>
 const outcome = (r: Result) =>
   r.exit
     ? `✕ exit ${r.exit}`
-    : r.status === "denied"
-      ? "denied"
+    : r.status === "denied" || r.status === "stopped"
+      ? r.status
       : `${r.status === "error" ? "failed · " : ""}${size(r)}`;
 
 @customElement("hub-event")
@@ -302,7 +302,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
     const questions = e.questions ?? [];
     const answers = r?.answers ?? [];
     const answered = answers.map((a) => a.answer).join(" · ");
-    const unanswered = r?.status === "denied" || r?.status === "error";
+    const unanswered = !!r && r.status !== "ok" && r.status !== "running";
     const open = this.expanded;
     // Opened, each answer that belongs to a question is marked among its choices.
     const marked =
@@ -638,7 +638,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
           class=${`tool-result ${e.status === "error" || e.status === "denied" ? "error-text" : "muted"}`}
         >
           <small
-            >${e.status === "ok" ? "✓" : e.status === "running" ? "◐" : "✕"}
+            >${{ ok: "✓", running: "◐", stopped: "■" }[e.status as string] ?? "✕"}
             ${e.status}${e.exit !== undefined ? ` · exit ${e.exit}` : ""} ·
             ${size(e)}</small
           >${e.text || e.more ? this.clip(this.commandPrefix ? { ...e, text: `$ ${this.commandPrefix}\n${e.text}` } : e) : nothing}${this.pictures(e)}${this.fullDiff(e.diff)}${e.answers?.map((a) => html`<p>${a.question ? `${a.question}: ` : ""}${a.answer}</p>`)}
