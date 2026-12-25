@@ -167,6 +167,25 @@ func TestHostWithoutBoxes(t *testing.T) {
 	}
 }
 
+// Turned off, a host recorded earlier stays out of the app's list, whatever is told
+// of the boxes.
+func TestHostChanges(t *testing.T) {
+	e := createEnv(t)
+	host := *e.hostSetups(t, new(unitCalls)).Host
+	e.m.Close()
+	for _, on := range []bool{true, false} {
+		var told []string
+		h := &hubBoxes{db: e.db, hostAgents: on, tell: func(b hub.Box) { told = append(told, b.Box) }, read: func(string) {}}
+		m, err := h.on()
+		createCheck(t, err)
+		createCheck(t, m.RecordHost(t.Context(), host)) // tells of it, also when it's there
+		m.Close()
+		if (len(told) == 1) != on {
+			t.Errorf("on: %v, told of %q", on, told)
+		}
+	}
+}
+
 // A host agent gets these of the hub's variables and no others, so herdr's
 // hooks can't take it for the agent of the pane the hub was started in.
 func TestHostEnvironment(t *testing.T) {

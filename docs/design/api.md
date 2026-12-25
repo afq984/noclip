@@ -1081,12 +1081,12 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
   first. In the first trial only modes that don't ask are listed (council session 033): for Claude Code
   `["bypassPermissions"]`. An omitted folder means the home. Resume keeps all choices.
 - **The model and effort of a new agent** come from `Box.models`, the same list as `agent.models` gives: what Claude
-  Code told last, to the box's agent that started latest, or if none was told, to the latest of all. Without a list there
-  is nothing to choose, and the field is absent. It is told with the box, so the page has it at once, and the box targets
-  below leave it out. A choice that isn't in it is `not_supported`; an effort without a model has to be one of `default`'s.
-  What is left out isn't said to Claude Code, which then does what the user's own settings say. `default` is said: it's
-  the harness's choice, and may be another model than the settings have (tried with 2.1.358). The choices are saved in
-  `agent_choices`, as those of `agent.configure`, with the request 0.
+  Code told last, to the box's agent that started latest, or if none was told, to the latest of all. A list that names
+  none doesn't count. Without a list there is nothing to choose, and the field is absent. It is told with the box, so the
+  page has it at once, and the box targets below leave it out. A choice that isn't in it is `not_supported`; an effort
+  without a model has to be one of `default`'s. What is left out isn't said to Claude Code, which then does what the
+  user's own settings say. `default` is said: it's the harness's choice, and may be another model than the settings have
+  (tried with 2.1.358). The choices are saved in `agent_choices`, as those of `agent.configure`, with the request 0.
 - **Answers to agent.start.** An `err` other than `outcome_unknown` means that this request saved no agent, except while
   boxes are off: the hub looks nothing up then, so the app keeps the key. After `rid_conflict` the key belongs to an
   agent with other choices. `outcome_unknown` means the hub couldn't look the key up, so an agent may be saved: the app

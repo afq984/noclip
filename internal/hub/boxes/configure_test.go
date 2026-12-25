@@ -152,6 +152,10 @@ func TestStartChoices(t *testing.T) {
 		defer c.mu.Unlock()
 		return len(c.last[launch.HostID].Models) == 4
 	})
+	c.mu.Lock() // whoever is told of the box is slow, and the agent answers all the same
+	_, err := c.m.AgentModels(t.Context(), launch.HostID, c.agent)
+	c.mu.Unlock()
+	check(t, err)
 	start := func(key, model, effort string) error {
 		made, err := c.m.StartAgent(t.Context(), c.s, AgentStart{Device: "device", Key: key, Box: launch.HostID, Harness: "claude", Model: model, Effort: effort})
 		if err == nil {
@@ -225,6 +229,13 @@ func TestOffered(t *testing.T) {
 	is("one", "[{new new  []}]")
 	is("two", "[{newest newest  []}]")
 	is("three", "[{newest newest  []}]")
+	f.exec(t, "UPDATE agent_models SET list='[]' WHERE job IN ('new','newest')") // which offers nothing
+	is("one", "[{old old  []}]")
+	is("two", "[{undated undated  []}]")
+	is("three", "[{old old  []}]")
+	f.exec(t, "UPDATE agent_models SET list='[{' WHERE job='old'")
+	is("one", "[]")
+	is("two", "[{undated undated  []}]")
 }
 
 // What a command that the user sends changes is a choice like the app's, in the

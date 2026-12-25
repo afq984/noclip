@@ -121,6 +121,9 @@ func TestShowBoxes(t *testing.T) {
 	defer db.Close()
 	recordCutOff(t, db)
 	want, _ := json.Marshal([]hub.Box{cutOff})
+	// A damaged list of models costs only the choice of one.
+	_, err = db.DB.Exec("INSERT INTO agent_models(box,agent,job,list,model,effort,since,due,message) VALUES('b-1','a','j','[{','','',0,0,0)")
+	createCheck(t, err)
 	for _, tc := range []struct {
 		off  error
 		says string
