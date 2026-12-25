@@ -46,6 +46,7 @@ type Start struct {
 	Folder    string // absolute, inside the box
 	Mode      string
 	Model     string // empty for the CLI's default
+	Effort    string // the same
 	StockText string // the stock start-up text, naming the original starter
 	Snapshot  Snapshot
 	Programs  string // a folder of noclip's programs for PATH, or empty
@@ -71,7 +72,7 @@ func Command(home string, s Start) (client.Command, error) {
 	h, ok := harness.Lookup(harness.ClaudeCode)
 	if !ok || !path.IsAbs(home) || path.Clean(home) != home || !validUUID(s.Session) ||
 		!path.IsAbs(s.Folder) || path.Clean(s.Folder) != s.Folder || s.Mode != ModeNoAsk ||
-		!argument(s.Model, true) || !argument(s.StockText, false) ||
+		!argument(s.Model, true) || !argument(s.Effort, true) || !argument(s.StockText, false) ||
 		s.Programs != "" && (!path.IsAbs(s.Programs) || strings.ContainsAny(s.Programs, ":\x00")) {
 		return client.Command{}, ErrStart
 	}
@@ -91,6 +92,9 @@ func Command(home string, s Start) (client.Command, error) {
 		"--permission-prompt-tool", "stdio", "--permission-mode", s.Mode}
 	if s.Model != "" {
 		args = append(args, "--model", s.Model)
+	}
+	if s.Effort != "" {
+		args = append(args, "--effort", s.Effort)
 	}
 	args = append(append(args, "--append-system-prompt", s.StockText), target...)
 	search := path.Join(home, ".local/bin") + ":" + boxPath

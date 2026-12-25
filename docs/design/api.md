@@ -1052,6 +1052,7 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
 | `agent.stop{key,box,run}` | `ok` once saved; not proof of exit | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the current one) | Same key: `ok`. A new key once it's stopping: `agent_state`. | stopping, then stopped, stopping with a `loss`, or unconfirmed (exit_unknown) |
 | `agent.resume{key,box,run,acceptIncompleteScan?}`, `run` from `driver.run` | `ok{run}` once saved, the new run | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the latest; else not offered, or `session_move`), `session_held`, `scan_failed`, `scan_incomplete`, `rid_conflict`; on the host `bad_request` for its folder | The same attempt. | driver starting; `outcome` stays until it is live |
 | `agent.models{box}` | `ok{models,value?,effort?}` | `box_unavailable`, `agent_state` (the driver's state, or its `reason`), `not_supported`, `outcome_unknown` (no answer in 5 s) | Asks again. | the record's `model` and `effort` |
+| `agent.configure{key,box,run,model?,effort?}`, at least one of the two | `ok{value?,effort?}`: what holds then | `box_unavailable`, `agent_state` (as `agent.models`, or `run_changed`), `not_supported` (not in the list), `harness_refused` with the harness's sentence in `msg`, `rid_conflict`, `outcome_unknown` (no answer in 5 s) | Changes nothing again, and says what holds now. After `outcome_unknown` a new key is harmless. | the record's `model` and `effort` |
 | `agent.discard{box,loss}`, after the trial | `ok` once recorded | `not_supported` in the trial; later `agent_state`, `loss_changed` | `ok` if that loss was discarded. | `driver.loss` is gone |
 
 - **Stopping a box** ends every process in it and keeps its home. A turn without a result becomes `outcome: "unknown"`,
@@ -1408,7 +1409,15 @@ with control requests, which Claude Code answers in about 20 ms, also at work an
 - **`agent.models`** asks for the list (`list_models`) and what holds now (`get_settings`) and waits for both. A model is
   `{value, name, description?, efforts?}`, in Claude Code's order. What an entry lacks, or has in a form that isn't
   known, is left out; one without a usable `value` isn't listed. `value` in the answer is the entry that stands for the model
-  in use, the first if several do, and left out if none does.
+  in use, and left out if none does. If several do, it's the one the user chose, otherwise the first.
+- **`agent.configure`** has the agent use a model of the list (`set_model`), one of its efforts (`apply_flag_settings`), or
+  both, and then asks what holds. The hub refuses what isn't in the list, as Claude Code says yes to any word. A model
+  starts with Claude Code's next request to its API, so also in the middle of a turn, and an effort with the next turn. A
+  subagent that runs keeps its model. Nothing is written into the user's settings.
+- **The next run** gets the user's choice, as `--model` and `--effort`: Claude Code itself goes on with the model of its last
+  answer, and forgets the effort. An agent whose user never chose gets neither. A `/model` or an `/effort` that was sent
+  as a message and changed something is a choice, too. `agent_choices` has each with its request, so the latest counts
+  that wasn't refused, also if no answer came.
 - **Names.** Claude Code calls an entry "Big" and begins its description with "Big 1.0 · ". Then the hub takes that as the
   name, and the rest as the description.
 - **The record's `model`** is a name of the model that runs, never "Default": that of the first other entry for the same model,

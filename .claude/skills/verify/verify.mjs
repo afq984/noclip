@@ -139,7 +139,7 @@ try {
   page.on("pageerror", (error) => errors.push(String(error)));
   const url = `http://127.0.0.1:${front.port}`;
   /** What every step gets. `questions` is the number of each made-up conversation's last one. */
-  const context = { page, url, sessions, out, questions: { big: ready.big, small: ready.small }, send, until, continueHere, reach: front.reach };
+  const context = { page, url, sessions, out, questions: { big: ready.big, small: ready.small }, send, until, continueHere, reach: front.reach, asked: api.asked };
   const all = [...steps.map(([name, step]) => [name, (given) => step({ ...given, code: ready.pair.code, stage })]), ...own];
   for (const [name, step] of all) {
     const from = Date.now();

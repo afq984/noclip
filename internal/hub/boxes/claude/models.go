@@ -71,14 +71,19 @@ func readApplied(raw json.RawMessage) Applied {
 	return Applied{word(f.str("model")), word(f.str("effort"))}
 }
 
-// ModelLine asks what Claude Code offers ("models") or what it uses ("settings").
-// The answer has a Model for each entry, or an Applied.
-func ModelLine(id, kind string) (Line, error) {
-	switch kind {
-	case "models":
+// ModelLine asks what Claude Code offers ("models") or what it uses ("settings"):
+// the answer has a Model for each entry, or an Applied. Or it has Claude Code use
+// another "model", from its next step on, or "effort", from the next turn on.
+func ModelLine(id, kind, to string) (Line, error) {
+	switch {
+	case kind == "models" && to == "":
 		return control(id, object{"subtype": "list_models"})
-	case "settings":
+	case kind == "settings" && to == "":
 		return control(id, object{"subtype": "get_settings"})
+	case kind == "model" && Word(to):
+		return control(id, object{"subtype": "set_model", "model": to})
+	case kind == "effort" && Word(to):
+		return control(id, object{"subtype": "apply_flag_settings", "settings": object{"effortLevel": to}})
 	}
 	return Line{}, errLine
 }

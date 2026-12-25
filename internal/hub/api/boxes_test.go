@@ -510,6 +510,56 @@ func TestResumeAgentAnswers(t *testing.T) {
 	}
 }
 
+// agent.configure passes on the choice, and tells what the agent uses then, or why not.
+func TestConfigureAgentAnswers(t *testing.T) {
+	f := newAPI(t)
+	f.s.State.Box(hub.Box{Box: "b-1", Phase: "running", Harnesses: []string{"claude"}})
+	var asked []boxes.AgentChoice
+	var got boxes.AgentModels
+	var failed error
+	f.s.Boxes = &Boxes{Configure: func(_ context.Context, q boxes.AgentChoice) (boxes.AgentModels, error) {
+		asked = append(asked, q)
+		return got, failed
+	}}
+	c, _ := connectWelcome(t, f)
+	for n, a := range []struct {
+		change string // to the request, or the message
+		got    boxes.AgentModels
+		err    error
+		want   string
+	}{
+		{`"model":"big"`, boxes.AgentModels{Value: "big", Name: "Big 1.0", Effort: "low"}, nil, `{"effort":"low","t":"ok","value":"big"}`},
+		{`"effort":"low"`, boxes.AgentModels{Name: "other"}, nil, `{"t":"ok"}`},
+		{`"model":"big","effort":"low"`, boxes.AgentModels{}, boxes.NotTaken("Not for you."), `{"code":"harness_refused","msg":"Not for you.","t":"err"}`},
+		{`"model":"big"`, boxes.AgentModels{}, boxes.ErrNoModels, `{"code":"not_supported","msg":"not_supported","t":"err"}`},
+		{`"model":"big"`, boxes.AgentModels{}, boxes.ErrKeyReused, `{"code":"rid_conflict","msg":"rid_conflict","t":"err"}`},
+		{`"model":"big"`, boxes.AgentModels{}, boxes.AgentState("run_changed"), `{"code":"agent_state","detail":{"reason":"run_changed"},"msg":"agent_state","t":"err"}`},
+		{`"model":"big"`, boxes.AgentModels{}, boxes.ErrUnknown, `{"code":"outcome_unknown","msg":"outcome_unknown","t":"err"}`},
+		{`"box":{"box":"b-9","agent":"a-1"},"model":"big"`, boxes.AgentModels{}, nil, `{"code":"not_found","msg":"not_found","t":"err"}`},
+		{`"mode":"plan"`, boxes.AgentModels{}, nil, `{"code":"bad_request","msg":"bad_request","t":"err"}`},
+		{`"model":""`, boxes.AgentModels{}, nil, `{"code":"bad_request","msg":"bad_request","t":"err"}`},
+		{`"model":"big","effort":"--low"`, boxes.AgentModels{}, nil, `{"code":"bad_request","msg":"bad_request","t":"err"}`},
+		{`"model":"big","run":""`, boxes.AgentModels{}, nil, `{"code":"bad_request","msg":"bad_request","t":"err"}`},
+		{`"model":"big","key":"a key"`, boxes.AgentModels{}, nil, `{"code":"bad_request","msg":"bad_request","t":"err"}`},
+	} {
+		got, failed = a.got, a.err
+		q := map[string]any{"t": "agent.configure", "id": fmt.Sprint(n), "key": "k", "box": map[string]any{"box": "b-1", "agent": "a-1"}, "run": "j-1"}
+		if err := json.Unmarshal([]byte("{"+a.change+"}"), &q); err != nil {
+			t.Fatal(err)
+		}
+		send(t, c, q)
+		r := read(t, c)
+		delete(r, "re")
+		if out, err := json.Marshal(r); err != nil || string(out) != a.want {
+			t.Errorf("%s: %s %v", a.change, out, err)
+		}
+	}
+	want := boxes.AgentChoice{Device: asked[0].Device, Key: "k", Box: "b-1", Agent: "a-1", Run: "j-1", Model: "big", Effort: "low"}
+	if len(asked) != 7 || asked[2] != want || want.Device == "" {
+		t.Errorf("asked for %+v", asked)
+	}
+}
+
 // agent.models tells what the agent offers and uses, and leaves out what it doesn't say.
 func TestAgentModelsAnswers(t *testing.T) {
 	f := newAPI(t)

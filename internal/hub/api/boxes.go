@@ -39,6 +39,8 @@ type Boxes struct {
 	Resume func(context.Context, boxes.AgentResume) (string, error)
 	// Models runs agent.models.
 	Models func(ctx context.Context, box, agent string) (boxes.AgentModels, error)
+	// Configure runs agent.configure, and returns what the agent uses then.
+	Configure func(context.Context, boxes.AgentChoice) (boxes.AgentModels, error)
 	// Converse opens a box agent's conversation; without it there is none.
 	Converse func(box, agent string) (Conversation, error)
 	// Changed puts a box's agents in the app's list again, after a request changed
@@ -86,6 +88,8 @@ func (x *connection) boxRequest(id, t string, req map[string]json.RawMessage) {
 		x.stopAgent(id, req)
 	case t == "agent.models":
 		x.agentModels(id, req)
+	case t == "agent.configure":
+		x.configureAgent(id, req)
 	default:
 		x.resumeAgent(id, req)
 	}
@@ -219,12 +223,7 @@ func (x *connection) agentModels(id string, req map[string]json.RawMessage) {
 			x.reply(id, x.s.refusedAgent("agent.models", at.Box, at.Agent, err), 0)
 			return
 		}
-		ok := map[string]any{"t": "ok"}
-		for name, v := range map[string]string{"value": got.Value, "effort": got.Effort} {
-			if v != "" {
-				ok[name] = v
-			}
-		}
+		ok := uses(got)
 		models := make([]claude.Model, len(got.Models))
 		for i, m := range got.Models {
 			m.Resolved = "" // the app marks the entry that value names
@@ -233,6 +232,45 @@ func (x *connection) agentModels(id string, req map[string]json.RawMessage) {
 		ok["models"] = models
 		x.reply(id, ok, 0)
 	}()
+}
+
+// uses is an answer with what an agent uses now.
+func uses(got boxes.AgentModels) map[string]any {
+	ok := map[string]any{"t": "ok"}
+	for name, v := range map[string]string{"value": got.Value, "effort": got.Effort} {
+		if v != "" {
+			ok[name] = v
+		}
+	}
+	return ok
+}
+
+// configureAgent answers agent.configure.
+func (x *connection) configureAgent(id string, req map[string]json.RawMessage) {
+	at := get[hub.BoxRef](req, "box")
+	q := boxes.AgentChoice{Device: x.device, Key: get[string](req, "key"), Box: at.Box, Agent: at.Agent, Run: get[string](req, "run"),
+		Model: get[string](req, "model"), Effort: get[string](req, "effort")}
+	_, model := req["model"]
+	_, effort := req["effort"]
+	switch _, listed := x.s.State.ListedBox(q.Box); {
+	case !listed:
+		x.reply(id, boxError("not_found", "not_found", nil), 0)
+	case !boxKey.MatchString(q.Key) || q.Run == "" || !model && !effort || model && badModel(q.Model) || effort && badModel(q.Effort):
+		x.err(id, "bad_request")
+	default:
+		go func() { // the change goes on when this connection drops
+			got, err := x.s.Boxes.Configure(context.Background(), q)
+			why, refused := errors.AsType[boxes.NotTaken](err)
+			switch {
+			case err == nil:
+				x.reply(id, uses(got), 0)
+			case refused:
+				x.reply(id, boxError("harness_refused", string(why), nil), 0)
+			default:
+				x.reply(id, x.s.refusedAgent("agent.configure", q.Box, q.Agent, err), 0)
+			}
+		}()
+	}
 }
 
 // folderRefused says why a folder can't be an agent's.

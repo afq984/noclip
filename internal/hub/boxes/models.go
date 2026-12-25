@@ -22,7 +22,7 @@ import (
 // AgentModels is what an agent's harness offers, and what the agent uses.
 type AgentModels struct {
 	Models []claude.Model
-	Value  string // the entry that stands for the agent's model, or ""
+	Value  string // the entry that stands for the agent's model, the chosen one if several do, or ""
 	Name   string // that model's own name, never "Default"
 	Effort string // "" for a model without levels
 }
@@ -60,9 +60,21 @@ func saveModels(ctx context.Context, c *sql.Conn, k child, kind string, id int64
 		return changeOne(ctx, c, `INSERT OR REPLACE INTO agent_models(box,agent,job,list,model,effort,asked,due)
 			SELECT box,agent,job,?3,'','',0,1 FROM box_starts WHERE box=?1 AND job=?2`, k.Box, k.Job, string(list))
 	case kind == "settings" && said.Applied != nil:
-		// Claude Code may answer an earlier request later.
-		_, err := c.ExecContext(ctx, "UPDATE agent_models SET model=?3,effort=?4,asked=?5"+ofRun+" AND asked<?5",
-			k.Box, k.Job, said.Applied.Model, said.Applied.Effort, id)
+		var was claude.Applied
+		err := c.QueryRowContext(ctx, "SELECT model,effort FROM agent_models"+ofRun+" AND asked<?3", k.Box, k.Job, id).Scan(&was.Model, &was.Effort)
+		if errors.Is(err, sql.ErrNoRows) { // Claude Code may answer an earlier request later
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		now := *said.Applied
+		if _, err := c.ExecContext(ctx, "UPDATE agent_models SET model=?3,effort=?4,asked=?5"+ofRun, k.Box, k.Job, now.Model, now.Effort, id); err != nil {
+			return err
+		}
+		return errors.Join(changedTo(ctx, c, k, "model", id, was.Model, now.Model), changedTo(ctx, c, k, "effort", id, was.Effort, now.Effort))
+	case kind == "model" || kind == "effort": // the app may not wait for what holds then
+		_, err := c.ExecContext(ctx, "UPDATE agent_models SET due=1"+ofRun, k.Box, k.Job)
 		return err
 	}
 	return nil
@@ -76,26 +88,32 @@ func modelsDue(ctx context.Context, c *sql.Conn, k child, result []byte) error {
 	if said.Command != "model" && said.Command != "effort" {
 		return nil
 	}
-	_, err := c.ExecContext(ctx, "UPDATE agent_models SET due=1"+ofRun, k.Box, k.Job)
-	return err
+	if _, err := c.ExecContext(ctx, "UPDATE agent_models SET due=1"+ofRun, k.Box, k.Job); err != nil {
+		return err
+	}
+	return changedBy(ctx, c, k, said.Command)
 }
 
 // readModels is what the harness said last in an agent's run, empty if it hasn't.
 func readModels(ctx context.Context, db *store.Store, box, job string) (AgentModels, error) {
 	var a AgentModels
-	var list, model string
-	err := db.DB.QueryRowContext(ctx, "SELECT list,model,effort FROM agent_models"+ofRun, box, job).Scan(&list, &model, &a.Effort)
+	var agent, list, model string
+	err := db.DB.QueryRowContext(ctx, "SELECT agent,list,model,effort FROM agent_models"+ofRun, box, job).Scan(&agent, &list, &model, &a.Effort)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, nil
 	}
 	if err == nil {
 		err = json.Unmarshal([]byte(list), &a.Models)
 	}
+	if err != nil {
+		return a, err
+	}
+	choice, err := chosen(ctx, db, box, agent, "model")
 	for _, m := range a.Models {
 		if !m.Is(model) {
 			continue
 		}
-		if a.Value == "" {
+		if a.Value == "" || m.Value == choice {
 			a.Value = m.Value
 		}
 		if a.Name == "" && m.Value != "default" {
@@ -117,19 +135,12 @@ func (m *Manager) AgentModels(ctx context.Context, box, agent string) (AgentMode
 	}
 	ctx, cancel := context.WithTimeout(ctx, answerWait)
 	defer cancel()
-	var asked []uint64
 	for _, kind := range []string{"models", "settings"} {
-		w, err := open.ask(k, kind)
-		if errors.Is(err, context.Canceled) {
-			return AgentModels{}, fmt.Errorf("%w: another write waits", ErrUnknown)
+		err := open.put(ctx, k, ofHub(kind), "")
+		if why, ok := errors.AsType[NotTaken](err); ok {
+			err = fmt.Errorf("%w: %w", ErrNoModels, why)
 		}
 		if err != nil {
-			return AgentModels{}, fmt.Errorf("%w: %w", ErrNotOpen, err)
-		}
-		asked = append(asked, w.HubID)
-	}
-	for _, id := range asked {
-		if err := (records{m.store}).answered(ctx, box, id); err != nil {
 			return AgentModels{}, err
 		}
 	}
@@ -138,6 +149,28 @@ func (m *Manager) AgentModels(ctx context.Context, box, agent string) (AgentMode
 		err = ErrNoModels
 	}
 	return got, err
+}
+
+// ofHub is a new question of the hub's own.
+func ofHub(kind string) request {
+	return request{Source: "hub", Key: hub.ID(kind+":", 10), Kind: kind}
+}
+
+// put sends an agent a request about its models and waits until it has answered.
+func (r *router) put(ctx context.Context, k child, q request, to string) error {
+	w, err := r.ask(k, q, to)
+	if errors.Is(err, errStale) {
+		if _, used := loadInput(ctx, r.local.db.DB, k, q); !errors.Is(used, sql.ErrNoRows) {
+			return ErrKeyReused // for something else
+		}
+	}
+	switch {
+	case errors.Is(err, context.Canceled):
+		return fmt.Errorf("%w: another write waits", ErrUnknown)
+	case err != nil:
+		return fmt.Errorf("%w: %w", ErrNotOpen, err)
+	}
+	return records{r.local.db}.answered(ctx, k.Box, w.HubID)
 }
 
 // asks finds the process of an agent that a request about its models is for.
@@ -174,7 +207,7 @@ func (r records) answered(ctx context.Context, box string, id uint64) error {
 			WHERE box=? AND matched_hub_id=? AND kind IN ('control_ok','control_error')`, box, id).Scan(&ok, &why)
 		switch {
 		case err == nil && !ok:
-			return fmt.Errorf("%w: %s", ErrNoModels, why)
+			return NotTaken(why)
 		case err == nil || !errors.Is(err, sql.ErrNoRows):
 			return err
 		}
@@ -186,12 +219,12 @@ func (r records) answered(ctx context.Context, box string, id uint64) error {
 	}
 }
 
-// ask sends an agent a question of the hub's about its models, and returns once
-// that is saved. The write goes on by itself, as an agent that doesn't read its
-// input could hold it up for good, and one cut off would close the box.
-func (r *router) ask(k child, kind string) (input, error) {
-	q := request{Source: "hub", Key: hub.ID(kind+":", 10), Kind: kind}
-	line, err := claudeLine(claude.ModelLine(claude.LineID(k.Box, q.Source, q.Key), kind))
+// ask sends an agent a request about its models, to being the model or the effort
+// chosen, and returns once that is saved. The write goes on by itself, as an agent
+// that doesn't read its input could hold it up for good, and one cut off would
+// close the box.
+func (r *router) ask(k child, q request, to string) (input, error) {
+	line, err := claudeLine(claude.ModelLine(claude.LineID(k.Box, q.Source, q.Key), q.Kind, to))
 	if err != nil {
 		return input{}, err
 	}
@@ -210,7 +243,7 @@ func (r *router) ask(k child, kind string) (input, error) {
 			if !late.Stop() { // from here on nothing may cut it off
 				return input{}, false, context.Canceled
 			}
-			w, send, err := db.saveAsk(ctx, w)
+			w, send, err := db.saveAsk(ctx, w, to)
 			results <- result{w, err}
 			return w, send, err
 		})
@@ -220,14 +253,18 @@ func (r *router) ask(k child, kind string) (input, error) {
 	return got.input, got.error
 }
 
-// saveAsk saves the question with its write.
-func (r records) saveAsk(ctx context.Context, w input) (input, bool, error) {
+// saveAsk saves the request with its write, and a choice with it.
+func (r records) saveAsk(ctx context.Context, w input, to string) (input, bool, error) {
 	send := false
 	err := r.db.Tx(ctx, func(c *sql.Conn) error {
-		if err := allocate(ctx, c, &w, &send, false, nil, nil); err != nil || w.Kind != "settings" {
-			return err
+		err := allocate(ctx, c, &w, &send, false, nil, nil)
+		switch {
+		case err != nil || !send:
+		case w.Kind == "settings":
+			_, err = c.ExecContext(ctx, "UPDATE agent_models SET due=0"+ofRun, w.Box, w.Job)
+		case to != "":
+			err = choose(ctx, c, w, to)
 		}
-		_, err := c.ExecContext(ctx, "UPDATE agent_models SET due=0"+ofRun, w.Box, w.Job)
 		return err
 	})
 	if err != nil && send {
@@ -264,7 +301,7 @@ func (x *liveLoop) askModels(ctx context.Context, a *liveAgent) error {
 	}
 	k, name := a.child, a.Agent
 	x.beside.Go(func() {
-		_, err := x.ask(k, kind)
+		_, err := x.ask(k, ofHub(kind), "")
 		switch {
 		case ctx.Err() != nil || errors.Is(err, context.Canceled):
 		case err != nil: // the records changed under it; the next pass looks again

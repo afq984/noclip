@@ -19,21 +19,28 @@ import (
 const offered = `{"models":[` +
 	`{"value":"default","resolvedModel":"big-1","displayName":"Default","description":"The default (Big 1.0) · $4","supportedEffortLevels":["low","high"]},` +
 	`{"value":"big","resolvedModel":"big-1","displayName":"Big","description":"Big 1.0 · For work","supportedEffortLevels":["low","high"],"more":1},` +
-	`{"value":"small","resolvedModel":"small-1","displayName":"Small"},{"displayName":"Nothing to ask for it with"}]}`
+	`{"value":"small","resolvedModel":"small-1","displayName":"Small"},{"value":"closed"},{"displayName":"Nothing to ask for it with"}]}`
 
-// withModels is a harness that tells its models and does what a message says of
-// them. It keeps what it is sent in $1/in, and stops reading while $1/deaf is there.
+// withModels is a harness that tells its models and does what a request or a
+// message says of them. It keeps what it is sent in $1/in, and stops reading while
+// $1/deaf is there.
 const withModels = `dir=$1 model=big-1 effort=low
 	answer() { printf '{"type":"control_response","response":{"request_id":"%s","subtype":"success","response":%s}}\n' "$id" "$1"; }
+	word() { to=${line#*\"$1\":\"}; to=${to%%\"*}; }
 	while read -r line; do
 		printf '%s\n' "$line" >>"$dir/in"
-		id=${line#*\"request_id\":\"}; id=${id%%\"*}
+		word request_id; id=$to
 		case $line in
 		*'"initialize"'* | *'"list_models"'*) answer '` + offered + `';;
 		*'"get_settings"'*) answer '{"applied":{"model":"'$model'","effort":"'$effort'","more":1},"effective":{}}';;
-		*'"text":"/model small"'*)
-			model=small-1
-			printf '{"type":"command_lifecycle","command_uuid":"00000000-0000-4000-8000-000000000001","state":"started"}\n'
+		*'"model":"closed"'*)
+			printf '{"type":"control_response","response":{"request_id":"%s","subtype":"error","error":"Not for you."}}\n' "$id";;
+		*'"set_model"'*) word model; case $to in small) model=small-1;; *) model=big-1;; esac; answer '{}';;
+		*'"apply_flag_settings"'*) word effortLevel; effort=$to; answer '{}';;
+		*'"text":"/model'*)
+			case $line in *small*) model=small-1; esac
+			word uuid
+			printf '{"type":"command_lifecycle","command_uuid":"%s","state":"started"}\n' "$to"
 			printf '{"type":"result","subtype":"success","is_error":false,"num_turns":0,"local_command":"model"}\n';;
 		esac
 		while [ -e "$dir/deaf" ]; do sleep .02; done
@@ -87,7 +94,7 @@ func TestAgentModels(t *testing.T) {
 	want := AgentModels{Value: "default", Name: "Big 1.0", Effort: "low", Models: []claude.Model{
 		{Value: "default", Resolved: "big-1", Name: "Default", Description: "The default (Big 1.0) · $4", Efforts: []string{"low", "high"}},
 		{Value: "big", Resolved: "big-1", Name: "Big 1.0", Description: "For work", Efforts: []string{"low", "high"}},
-		{Value: "small", Resolved: "small-1", Name: "Small"}}}
+		{Value: "small", Resolved: "small-1", Name: "Small"}, {Value: "closed", Name: "closed"}}}
 	got, err := f.m.AgentModels(t.Context(), id, "a")
 	if check(t, err); string(asJSON(got)) != string(asJSON(want)) {
 		t.Fatalf("offers %s", asJSON(got))
@@ -156,7 +163,7 @@ func TestModelsUnread(t *testing.T) {
 	_, k, err := f.m.asks(t.Context(), id, "a")
 	check(t, err)
 	for err == nil {
-		_, err = r.ask(k, "settings")
+		_, err = r.ask(k, ofHub("settings"), "")
 	}
 	if !errors.Is(err, context.Canceled) {
 		t.Fatal(err)

@@ -26,6 +26,7 @@ go_library(
         "migrations/ext_0004_run_starts.sql",
         "migrations/ext_0005_send_files.sql",
         "migrations/ext_0006_agent_models.sql",
+        "migrations/ext_0007_agent_choices.sql",
         "schema.sql",
         "boxes.sql",
     ],
