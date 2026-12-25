@@ -2777,6 +2777,13 @@ p {
   color: var(--text-muted);
   font-size: var(--text-sm);
 }
+/* It stands where the message field would, between the conversation's two lines. */
+.ended {
+  padding-inline: max(
+    var(--conv-inset),
+    (100% - var(--measure-conversation)) / 2
+  );
+}
 /* The composer's inset, which leaves a short machine name whole on a narrow phone. */
 hub-transcript .skeleton {
   padding-inline: 0;

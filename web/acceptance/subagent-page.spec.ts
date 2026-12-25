@@ -1,5 +1,5 @@
 import { test, expect } from "../shared/browser-test.ts";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type {
   Agent,
   BackgroundTask,
@@ -187,6 +187,26 @@ for (const [size, viewport] of [
       await expect(meta(page).locator(".mark--blocked")).toBeVisible();
       await expect(meta(page)).not.toContainText("Working");
     });
+  });
+
+for (const width of [390, 1106, 1700])
+  test(`"Read only" stands under the conversation's text at ${width} px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 723 });
+    await start(page);
+    await line(page).getByRole("button").click();
+    const said = transcript(page).getByText("Reading the docs first.");
+    await expect(said).toBeVisible();
+    const left = (words: Locator) =>
+      words.evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return range.getBoundingClientRect().left;
+      });
+    const ended = pane(page).locator(".ended");
+    await expect(ended).toContainText("Read only");
+    expect(Math.abs((await left(ended)) - (await left(said)))).toBeLessThan(1);
   });
 
 test.describe("at a desk", () => {
