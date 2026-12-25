@@ -148,14 +148,14 @@ export function startFilesHint(m: HubStore, text: string) {
   const files = m.boxFiles.of(newAgent);
   if (!files.length) return;
   if (!startTakesFiles(m))
-    return "Files only work on Host for now. Remove them or choose another place.";
+    return "Files only work on Host. Remove them or pick Host.";
   const trouble = troubleHint(m, files);
   if (trouble) return trouble;
   if (!m.online) return offlineHint;
   if (!text.trim()) return "Add a few words: they give the agent its name.";
   // `/model` alone opens the picker, and sends nothing.
   if (isCommand(text.trim(), []) && !asksPicker(text.trim()))
-    return "Files can't go with a command. Remove them or write a message.";
+    return "Files can't go with a command. Remove them.";
   const uploads = files.filter((f) => f.state !== "ready").length;
   if (uploads)
     return `Waiting for ${uploads} upload${uploads === 1 ? "" : "s"}`;

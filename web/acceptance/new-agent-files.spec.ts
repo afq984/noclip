@@ -93,7 +93,7 @@ test("with a box ticked the chips stay, and Start is off", async ({ page }) => {
   await expect(start(page)).toBeEnabled();
   await place(page, "Box web").click();
   await expect(why(page)).toHaveText(
-    "Files only work on Host for now. Remove them or choose another place.",
+    "Files only work on Host. Remove them or pick Host.",
   );
   await expect(chips(page)).toHaveCount(1);
   await expect(start(page)).toBeDisabled();
@@ -110,7 +110,7 @@ test("files can't go with a command", async ({ page }) => {
   await attach(page);
   await field(page).fill("/compact");
   await expect(why(page)).toHaveText(
-    "Files can't go with a command. Remove them or write a message.",
+    "Files can't go with a command. Remove them.",
   );
   await expect(start(page)).toBeDisabled();
   await field(page).fill("/home/u/x.go is wrong");
@@ -182,6 +182,7 @@ test("Start again brings the failed start's files with its words", async ({
 
 for (const [where, size] of [
   ["on a phone", { width: 390, height: 844 }],
+  ["on a narrow phone", { width: 320, height: 640 }],
   ["at a desk", { width: 1100, height: 720 }],
 ] as const)
   test(`${where} the files' notes move no place, and Start keeps its edge`, async ({
@@ -217,14 +218,26 @@ for (const [where, size] of [
     await field(page).fill("Read this.");
     await expect(why(page)).toHaveText("");
     expect(await at()).toEqual(before);
-    // The longest note, two lines on a phone, and no paperclip.
+    await field(page).fill("/clear");
+    await expect(why(page)).toContainText("command");
+    expect(await at()).toEqual(before);
+    await field(page).fill("Read this.");
+    // The longest one, and no paperclip.
     await place(page, "Box web").click();
-    await expect(why(page)).toContainText("Files only work on Host for now.");
+    await expect(why(page)).toContainText("Files only work on Host.");
     await expect(paperclip(page)).toHaveCount(0);
     expect(await at()).toEqual(before);
     await home.click();
     await expect(why(page)).toHaveText("");
     expect(await at()).toEqual(before);
+    // A drop that a box refuses, with no files there.
+    await screen(page).getByRole("button", { name: "Remove notes.md" }).click();
+    await place(page, "Box web").click();
+    await expect(why(page)).toHaveCount(0);
+    const bare = await at();
+    await give(page, "drop", "dropped.md");
+    await expect(why(page)).toHaveText("Files only work on Host for now.");
+    expect(await at()).toEqual(bare);
   });
 
 test.describe("with a finger", () => {

@@ -754,8 +754,11 @@ hub-new-agent {
 }
 /* With a box ticked the note on Host is unsaid, and its line is free for the longer words. */
 .start-why--box {
-  grid-area: 1 / 1 / span 2;
+  grid-area: 1 / 1;
   align-self: end;
+}
+.start-notes:has(+ .att-tray) .start-why--box {
+  grid-row: 1 / span 2;
 }
 /* The places rest on the message, within reach of the thumb that types it. */
 .places {
