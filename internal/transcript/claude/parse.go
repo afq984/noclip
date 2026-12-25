@@ -186,6 +186,10 @@ func userText(raw, source string, exact bool) []t.Event {
 	return []t.Event{{Kind: "user", User: &t.UserMsg{Source: source, Clip: t.Clip{Text: s}}}}
 }
 
+// underWords matches the beginning of what noclip writes under the user's words:
+// their comments, or their files.
+var underWords = regexp.MustCompile(`^(?:[0-9]+ comments? on files\. ` + regexp.QuoteMeta(t.CommentsNote) + `|` + regexp.QuoteMeta(t.AttachedNote) + `)`)
+
 // ranCommand is what the user typed to run a skill or a command that is a prompt,
 // such as one of their own. Claude Code puts these tags in the place of it, and
 // nothing else in the row. It starts a turn, so it is a prompt as any other, and
@@ -205,7 +209,11 @@ func ranCommand(s string) (typed string, ok bool) {
 			return "", false
 		}
 	}
-	return strings.TrimSpace("/" + name + " " + args), true
+	between := " "
+	if underWords.MatchString(args) { // there were no words, only a file or a comment
+		between = "\n\n"
+	}
+	return strings.TrimSpace("/" + name + between + args), true
 }
 
 func commandOutput(s string) []t.Event {
