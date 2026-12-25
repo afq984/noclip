@@ -11,7 +11,7 @@ const (
 	maxQuestion      = 1 << 20 // an encoded question, whose input the user must see
 	maxOpenQuestions = 64      // questions tracked in the state; later ones are unanswerable
 	maxToolUse       = 128
-	maxName          = 256 // a command's name in an initialize summary
+	maxName          = 256 // a command's name
 	maxReason        = 1 << 10
 )
 
@@ -119,14 +119,6 @@ func (p summary) entries(f fields, key string, room *int, read func(fields) any)
 	}
 }
 
-// commandName is a command's name, or nil for a damaged one or one over maxName.
-func commandName(f fields) any {
-	if name := f.str("name"); name != "" && len(name) <= maxName {
-		return name
-	}
-	return nil
-}
-
 // receipt reports a command_lifecycle frame for the prompt it names, by its
 // command_uuid; the frame's own uuid names only the frame.
 func (d *decoder) receipt(end int64, f fields) {
@@ -207,7 +199,7 @@ func (d *decoder) controlFrame(end int64, typ string, f fields) {
 		room -= models
 		p.entries(inner, "models", &models, readModel)
 		room += models
-		p.entries(inner, "commands", &room, commandName)
+		p.entries(inner, "commands", &room, readCommand)
 		d.observe(end, "control", "", "", id, p)
 		for _, key := range []string{"cancelled", "still_queued"} {
 			for _, id := range inner.strs(key) {

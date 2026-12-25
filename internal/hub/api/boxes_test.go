@@ -609,6 +609,42 @@ func TestAgentModelsAnswers(t *testing.T) {
 	}
 }
 
+// agent.commands tells what the agent takes, an empty list too.
+func TestAgentCommandsAnswers(t *testing.T) {
+	f := newAPI(t)
+	f.s.State.Box(hub.Box{Box: "b-1", Phase: "running", Harnesses: []string{"claude"}})
+	var got []claude.SlashCommand
+	var failed error
+	f.s.Boxes = &Boxes{Commands: func(_ context.Context, box, agent string) ([]claude.SlashCommand, error) {
+		if box != "b-1" || agent != "a-1" {
+			t.Error("asked for", box, agent)
+		}
+		return got, failed
+	}}
+	c, _ := connectWelcome(t, f)
+	for i, a := range []struct {
+		box  string
+		got  []claude.SlashCommand
+		err  error
+		want string
+	}{
+		{"b-9", nil, nil, `{"code":"not_found","t":"err"}`},
+		{"b-1", nil, boxes.ErrNoAgent, `{"code":"not_found","t":"err"}`},
+		{"b-1", []claude.SlashCommand{}, nil, `{"commands":[],"t":"ok"}`},
+		{"b-1", []claude.SlashCommand{{Name: "ship", Hint: "[where]", Description: "Ship it", Aliases: []string{"go"}, Own: true}, {Name: "clear"}}, nil,
+			`{"commands":[{"aliases":["go"],"description":"Ship it","hint":"[where]","name":"ship","own":true},{"name":"clear"}],"t":"ok"}`},
+	} {
+		got, failed = a.got, a.err
+		send(t, c, map[string]any{"t": "agent.commands", "id": fmt.Sprint(i), "box": map[string]any{"box": a.box, "agent": "a-1"}})
+		r := read(t, c)
+		delete(r, "re")
+		delete(r, "msg")
+		if out, _ := json.Marshal(r); string(out) != a.want {
+			t.Errorf("%d: %s", i, out)
+		}
+	}
+}
+
 // welcome.boxes says what a host agent's message may carry, only while the hub
 // takes files.
 func TestWelcomeAttach(t *testing.T) {

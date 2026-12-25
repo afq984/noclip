@@ -18,6 +18,7 @@ var extensions = []struct{ marker, file string }{
 	{"agent_moves", "migrations/ext_0008_agent_moves.sql"},
 	{"agent_clears", "migrations/ext_0009_agent_clears.sql"},
 	{"agent_names", "migrations/ext_0010_agent_names.sql"},
+	{"agent_commands", "migrations/ext_0011_agent_commands.sql"},
 	{"send_comments", "migrations/ext_0012_send_comments.sql"},
 }
 

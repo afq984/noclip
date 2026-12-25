@@ -2,7 +2,7 @@ import { boxMachine, isBoxRid } from "./box-address.ts";
 import { boxStatus, startsItself } from "./box-status.ts";
 import { boxLimits, encodedBytes, shownQuestions } from "./box-budget.ts";
 import type {
-  Agent, AskQuestion, Box, BoxHarness, BoxQuestion, BoxReason, ClientMessage, ElsewhereWords, ErrorCode, HubMessage, ModelChoice, Reason,
+  Agent, AgentCommand, AskQuestion, Box, BoxHarness, BoxQuestion, BoxReason, ClientMessage, ElsewhereWords, ErrorCode, HubMessage, ModelChoice, Reason,
   Send,
 } from "./protocol.ts";
 
@@ -30,7 +30,7 @@ export interface BoxHost {
   resumed(agent: Agent): void;
 }
 type Request = Extract<ClientMessage,
-  { t: "box.create" | "box.start" | "box.stop" | "agent.start" | "agent.stop" | "agent.resume" | "agent.models" | "agent.configure" | "agent.rename" }>;
+  { t: "box.create" | "box.start" | "box.stop" | "agent.start" | "agent.stop" | "agent.resume" | "agent.models" | "agent.commands" | "agent.configure" | "agent.rename" }>;
 /** `undated`: the agent carries no times. */
 type Scene = { box: Pick<Box, "phase" | "router" | "reason" | "agent">; agent?: Partial<Agent>; undated?: boolean };
 
@@ -123,6 +123,20 @@ const models: ModelChoice[] = [
   { value: "small", name: "Small 1.5", description: "The fastest for quick answers" },
 ];
 
+/** What its agents take as commands, some of the user's own first. */
+const commands: AgentCommand[] = [
+  { name: "ship", hint: "[where] [when]", description: "Ship it, my way", own: true },
+  { name: "web:check", description: "Check the web app.", own: true },
+  { name: "tidy", own: true },
+  { name: "compact", hint: "<optional custom summarization instructions>", description: "Free up context by summarizing the conversation so far" },
+  { name: "clear", hint: "[name]", description: "Start a new session with empty context", aliases: ["reset", "new"] },
+  { name: "context", description: "Show current context usage" },
+  { name: "loop", hint: "[interval] [prompt]", description: "Run a prompt or slash command on a recurring interval", aliases: ["proactive"] },
+  { name: "model", hint: "<model>", description: "Set the AI model" },
+  { name: "color", hint: "[red|blue|default]", description: "Set the prompt bar color for this session" },
+  { name: "usage", description: "Show session cost, plan usage, and what's contributing to your limits", aliases: ["cost", "stats"] },
+];
+
 /** What `ask.fetch` has of the questions that the list cuts. */
 const longPlan = [{ header: "Plan", multiSelect: false, options: [], question: ["# Add a dark theme", "",
   "1. Read the colours from style.css.",
@@ -200,6 +214,8 @@ export class MockBoxes {
   private asked = new Map<string, BoxQuestion[]>();
   /** What each agent was told to use, kept for its next run. */
   private chosen = new Map<string, { value: string; effort: string }>();
+  /** What agent.commands tells of each agent that was once ready. */
+  commands = commands;
   private failure: BoxFailure | undefined;
   private n = 0;
   constructor(host: BoxHost, boxes: Box[]) {
@@ -444,7 +460,7 @@ export class MockBoxes {
     return this.take("unacknowledged", "write_unknown", "not_written", "harness_refused", "waiting", "turn_ending");
   }
   handle(device: string, q: ClientMessage): BoxReply | undefined {
-    if (!/^(box\.(create|start|stop|delete)|agent\.(start|stop|resume|discard|models|configure|rename))$/.test(q.t)) return;
+    if (!/^(box\.(create|start|stop|delete)|agent\.(start|stop|resume|discard|models|commands|configure|rename))$/.test(q.t)) return;
     // An older hub doesn't know the message.
     if (!this.harnesses) return fail("bad_request");
     // After the first trial.
@@ -457,6 +473,10 @@ export class MockBoxes {
       case "box.start":
       case "box.stop": return this.power(r.box, r.t === "box.start");
       case "agent.start": return this.start(device, r);
+      case "agent.commands": {
+        const a = this.host.agents().find((a) => a.box?.box === r.box.box && a.box.agent === r.box.agent);
+        return a ? ok({ commands: this.ready.has(a.term) || a.driver?.state === "live" ? this.commands : [] }) : fail("not_found");
+      }
       case "agent.models":
       case "agent.configure": return this.models(device, r);
       case "agent.rename": return this.rename(r);

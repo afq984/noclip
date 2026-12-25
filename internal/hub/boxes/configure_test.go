@@ -67,19 +67,28 @@ func (c *chooser) under(t *testing.T, key, model, effort string) string {
 	return strings.TrimSpace(got.Value + " " + got.Effort)
 }
 
-// resumed stops the agent and resumes it, and returns the new run's arguments.
-func (c *chooser) resumed(t *testing.T) string {
+// resume resumes the agent, which it stops first if it runs.
+func (c *chooser) resume(t *testing.T) {
 	t.Helper()
 	c.keys++
-	run := c.driverOf(t, launch.HostID, c.agent).Run
-	check(t, c.m.StopAgent(t.Context(), AgentStop{Device: "device", Key: strconv.Itoa(c.keys), Box: launch.HostID, Agent: c.agent, Run: run}))
-	c.ended(t, launch.HostID, c.agent)
+	was := c.driverOf(t, launch.HostID, c.agent)
+	run := was.Run
+	if was.State == "live" {
+		check(t, c.m.StopAgent(t.Context(), AgentStop{Device: "device", Key: strconv.Itoa(c.keys), Box: launch.HostID, Agent: c.agent, Run: run}))
+		c.ended(t, launch.HostID, c.agent)
+	}
 	run, err := c.m.ResumeAgent(t.Context(), c.s, AgentResume{Device: "device", Key: strconv.Itoa(c.keys), Box: launch.HostID, Agent: c.agent, Run: run})
 	check(t, err)
 	until(t, "the next run", func() bool {
 		d := c.driverOf(t, launch.HostID, c.agent)
 		return d.Run == run && d.State == "live"
 	})
+}
+
+// resumed resumes the agent, and returns the new run's arguments.
+func (c *chooser) resumed(t *testing.T) string {
+	t.Helper()
+	c.resume(t)
 	c.uses(t, launch.HostID, c.agent, "Big 1.0 low") // as the stand-in always begins
 	return c.lastRun(t)
 }

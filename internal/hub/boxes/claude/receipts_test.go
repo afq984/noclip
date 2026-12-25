@@ -120,6 +120,8 @@ func TestReceiptEdges(t *testing.T) {
 
 // Control replies are summarized, and each entry of their lists is its own observation.
 func TestControls(t *testing.T) {
+	const offers = `[{"name":"deep-research","description":"Deep research harness — fan-out web searches, fetch sources, adversarially verify claims, synthesize a cited report. (dynamic workflow)"},` +
+		`{"name":"dataviz","description":"Use this skill whenever you are about to create ANY chart, graph, plot, dashboard, or data visualization, in ANY output medium — an HTML or React artifact, inline SVG, plotting code in any library ("}]`
 	for name, want := range map[string][]string{
 		"interrupt-queued": {`control  int-2 {"still_queued":1,"subtype":"success"}`, `listed  59973cae-b55b-438a-98d9-812d69939dfc {"list":"still_queued"}`},
 		// A withdrawal's reply says whether it cancelled; the second, after the first, didn't.
@@ -131,7 +133,7 @@ func TestControls(t *testing.T) {
 		var r fields
 		json.Unmarshal(init["response"], &r)
 		want = append([]string{`control  ` + r.str("request_id") + ` {"account":{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"},` +
-			`"commands":["deep-research","dataviz"],"models":[{"value":"default","resolved":"model-x","name":"Default (recommended)","description":"Use the default model (currently model-x) · $4/$20 per Mtok","efforts":["low","medium","high","xhigh","max"]},` +
+			`"commands":` + offers + `,"models":[{"value":"default","resolved":"model-x","name":"Default (recommended)","description":"Use the default model (currently model-x) · $4/$20 per Mtok","efforts":["low","medium","high","xhigh","max"]},` +
 			`{"value":"model-x","resolved":"model-x","name":"model-x","description":"model-x· Best for everyday, complex tasks · $4/$20 per Mtok","efforts":["low","medium","high","xhigh","max"]}],"session_state":"idle","subtype":"success"}`}, want...)
 		var s []string
 		for _, o := range kinds(got, "control", "listed") {
@@ -355,9 +357,7 @@ func TestControlSummary(t *testing.T) {
 	}
 	long := strings.Repeat("n", maxName+1)
 	for inner, want := range map[string]string{
-		// Names, not counts: equal sizes with different names differ.
-		`"commands":[{"name":"aa"},{"name":"bb"}]`: `{"commands":["aa","bb"],"subtype":"success"}`,
-		`"commands":[{"name":"cc"},{"name":"dd"}]`: `{"commands":["cc","dd"],"subtype":"success"}`,
+		`"commands":[{"name":"aa","builtin":true},{"name":"bb"}]`: `{"commands":[{"name":"aa"},{"name":"bb","own":true}],"subtype":"success"}`,
 		// A model has all that the entry says in the form expected, and its whole name.
 		`"models":[{"value":"m1","displayName":"M","more":{}}]`: `{"models":[{"value":"m1","name":"M"}],"subtype":"success"}`,
 		`"models":[{"value":"big","resolvedModel":"big-1","displayName":"Big","description":"Big 1.0 · For work · $4","supportedEffortLevels":["low",7,"--x","max"]}]`: `{"models":[{"value":"big","resolved":"big-1","name":"Big 1.0","description":"For work · $4","efforts":["low","max"]}],"subtype":"success"}`,
@@ -370,7 +370,7 @@ func TestControlSummary(t *testing.T) {
 		`"model":"big-1"`:   `{"model":"big-1","subtype":"success"}`,
 		`"model":["big-1"]`: `{"subtype":"success"}`,
 		// Damaged entries and overlong names are counted, not named.
-		`"commands":[{"name":"a"},"x",{"name":7},{"name":""},{"name":"` + long + `"},{}]`: `{"commands":["a"],"commandsOmitted":5,"subtype":"success"}`,
+		`"commands":[{"name":"a"},"x",{"name":7},{"name":""},{"name":"` + long + `"},{}]`: `{"commands":[{"name":"a","own":true}],"commandsOmitted":5,"subtype":"success"}`,
 		`"commands":[]`:   `{"commands":[],"subtype":"success"}`,
 		`"commands":null`: `{"invalid":["commands"],"subtype":"success"}`,
 		`"models":{}`:     `{"invalid":["models"],"subtype":"success"}`,
@@ -391,7 +391,7 @@ func TestControlSummary(t *testing.T) {
 		// Absent, empty and unreadable fields in one frame.
 		`"cancelled":[],"still_queued":null,"session_state":5,"commands":[]`: `{"cancelled":0,"commands":[],"invalid":["session_state","still_queued"],"subtype":"success"}`,
 		// A name too long to keep, even one longer than the room, doesn't stop the names after it.
-		`"commands":[{"name":"` + strings.Repeat("&", 12000) + `"},{"name":"good"}]`:                                                    `{"commands":["good"],"commandsOmitted":1,"subtype":"success"}`,
+		`"commands":[{"name":"` + strings.Repeat("&", 12000) + `"},{"name":"good"}]`:                                                    `{"commands":[{"name":"good","own":true}],"commandsOmitted":1,"subtype":"success"}`,
 		`"models":[{"value":"` + strings.Repeat("&", 12000) + `"},{"value":"` + strings.Repeat("&", maxWord+1) + `"},{"value":"good"}]`: `{"models":[{"value":"good","name":"good"}],"modelsOmitted":2,"subtype":"success"}`,
 		`"session_state":""`: `{"session_state":"","subtype":"success"}`,
 		`"session_state":5`:  `{"invalid":["session_state"],"subtype":"success"}`,
@@ -418,20 +418,20 @@ func TestControlSummary(t *testing.T) {
 	}
 	o := reply(`"models":[{"value":"m1"}],"commands":[` + strings.Join(commands, ",") + `]`)
 	var p struct {
-		Commands        []string
+		Commands        []SlashCommand
 		CommandsOmitted int
 		Models          []Model
 		Bounded         bool
 	}
 	all, _ := json.Marshal(o)
 	if json.Unmarshal(o.Payload, &p); len(all) > maxPayload || p.Bounded || len(p.Models) != 1 || len(p.Commands) == 0 ||
-		len(p.Commands)+p.CommandsOmitted != 2000 || !slices.Equal(p.Commands, names[:len(p.Commands)]) {
+		len(p.Commands)+p.CommandsOmitted != 2000 || !slices.EqualFunc(p.Commands, names[:len(p.Commands)], named) {
 		t.Errorf("2,000 commands: %d bytes, %d named, %d omitted", len(all), len(p.Commands), p.CommandsOmitted)
 	}
 	// A name of exactly 256 bytes is kept, one of 257 isn't.
 	at, over := strings.Repeat("n", maxName), strings.Repeat("o", maxName+1)
 	o = reply(`"commands":[{"name":"` + at + `"},{"name":"` + over + `"}]`)
-	if want := `{"commands":["` + at + `"],"commandsOmitted":1,"subtype":"success"}`; string(o.Payload) != want || maxName != 256 {
+	if want := `{"commands":[{"name":"` + at + `","own":true}],"commandsOmitted":1,"subtype":"success"}`; string(o.Payload) != want || maxName != 256 {
 		t.Errorf("at and over the limit: %.80s", o.Payload)
 	}
 	// Models have a part of the room, so that the commands keep theirs.
@@ -440,7 +440,7 @@ func TestControlSummary(t *testing.T) {
 	var many struct {
 		Models        []Model
 		ModelsOmitted int
-		Commands      []string
+		Commands      []SlashCommand
 	}
 	json.Unmarshal(o.Payload, &many)
 	if list, _ := json.Marshal(many.Models); len(list) > maxModels || len(many.Models) < 50 || len(many.Models)+many.ModelsOmitted != 2001 || len(many.Commands) != 1 {
@@ -601,14 +601,14 @@ func TestControlSummaryRoom(t *testing.T) {
 	o, _ := Decode(Input{Session: session, Stdout: frames(frame)})
 	var p struct {
 		Subtype, Error  string
-		Commands        []string
+		Commands        []SlashCommand
 		Models          []Model
 		CommandsOmitted int
 	}
 	json.Unmarshal(o.Observations[0].Payload, &p)
 	all, _ := json.Marshal(o.Observations[0])
 	if len(all) > maxPayload || p.Subtype != "error" || p.Error != amp(256) || len(p.Models) != 1 || len(p.Commands) == 0 ||
-		len(p.Commands)+p.CommandsOmitted != 240 || !slices.Equal(p.Commands, names[:len(p.Commands)]) {
+		len(p.Commands)+p.CommandsOmitted != 240 || !slices.EqualFunc(p.Commands, names[:len(p.Commands)], named) {
 		t.Errorf("%d bytes: %.200s…, %d named, %d omitted", len(all), o.Observations[0].Payload, len(p.Commands), p.CommandsOmitted)
 	}
 }
