@@ -1,6 +1,6 @@
 {
   "harnesses": [
-    { "kind": "claude", "name": "Claude Code", "agents": true, "modes": ["bypassPermissions"], "models": ["default"] },
+    { "kind": "claude", "name": "Claude Code", "agents": true, "modes": ["bypassPermissions"] },
     { "kind": "codex", "name": "Codex", "agents": false }
   ],
   "examples": [

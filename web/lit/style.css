@@ -2384,6 +2384,10 @@ hub-ask > .ask[data-collapsed="false"] {
 .composer button {
   cursor: pointer;
 }
+/* On "New agent" the model stands before Start. */
+.new-composer .field + .model-button {
+  grid-area: attach;
+}
 .composer .field {
   grid-area: field;
   min-width: 0;

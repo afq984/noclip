@@ -1951,38 +1951,6 @@ test("no place moves when a notice comes or goes, or an agent turns up", async (
   expect(await rows()).toEqual(before);
 });
 
-test("the model shown is the one that starts, after picking back and forth", async ({
-  page,
-}) => {
-  const screen = await newAgentScreen(page);
-  // Two places whose boxes offer different models, listed at the next visit.
-  await page.getByRole("button", { name: "Back to Agents" }).click();
-  await page.evaluate(() => {
-    const box = (id: string, label: string, models: string[]) => ({
-      box: id,
-      label,
-      harnesses: ["claude"],
-      phase: "running",
-      models,
-    });
-    window.__mockHub!.upsert(
-      [],
-      [
-        box("b-scenario", "web", ["example-large"]),
-        { ...box("host", "Host", ["example-small"]), kind: "host" },
-      ],
-    );
-  });
-  await page.getByRole("button", { name: "New agent" }).click();
-  const model = screen.getByRole("combobox", { name: "Harness and model" });
-  await screen.locator(".place", { hasText: "Box web" }).click();
-  await model.selectOption({ index: 1 });
-  await model.selectOption({ index: 0 });
-  await model.selectOption({ index: 1 });
-  await screen.getByRole("button", { name: /Home/ }).click();
-  await expect(model.locator("option:checked")).toContainText("Default model");
-});
-
 test("a start without an answer is given up, or tried again", async ({
   page,
 }) => {

@@ -2,7 +2,7 @@ import { boxReason, startsItself } from "../shared/box-status.ts";
 import { Signal } from "signal-polyfill";
 import { boxMachine, boxRid } from "../shared/box-address.ts";
 import { encodedBytes } from "../shared/box-budget.ts";
-import type { Box } from "../shared/protocol.ts";
+import type { Box, ModelChoice } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
 import type { Refusal } from "./start-refused.ts";
 import { boxText } from "./box-send.ts";
@@ -10,12 +10,17 @@ import { pressLimit } from "./storage.ts";
 
 /** Where an agent starts: a box, or the host, and a folder as that box takes it ("" is home). */
 export type Place = { box: string; folder: string };
+/** A model and effort that a start names; without, as the user's own settings have it. */
+export type Uses = { model?: string; effort?: string };
 /** The last choices made on this device, and the last place typed, which stays listed. */
 export type Choice = {
   place?: Place;
   typed?: Place;
   harness?: string;
-  model?: string;
+  /** Picked for the next start, which then has the usual one again. */
+  uses?: Uses;
+  /** What the last start named, for "Start again…" of its agent. */
+  last?: Uses & { box: string; agent: string };
 };
 /** A start as it's saved before it's sent, until the hub answers it. */
 export type Starting = {
@@ -24,6 +29,7 @@ export type Starting = {
   harness: string;
   folder?: string;
   model?: string;
+  effort?: string;
   name?: string;
   message: { rid: string; text: string };
   /** When Start was pressed. */
@@ -130,20 +136,27 @@ export const takesAgents = (model: HubStore, box: Box | undefined) =>
   ((box.phase === "running" && !box.router && boxReason(box) !== "closed") ||
     startsItself(box));
 
-/** Each harness and model that can be started in a box, the hub's default first. */
+/** Each harness that can be started in a box. */
 export function picks(model: HubStore, box: Box | undefined) {
   return (model.boxSupport?.harnesses ?? [])
     .filter((h) => h.agents && box?.harnesses.includes(h.kind))
-    .flatMap((h) =>
-      [...new Set([...(h.models ?? ["default"]), ...(box?.models ?? [])])].map(
-        (name, i) => ({
-          harness: h.kind,
-          model: name,
-          first: i === 0,
-          label: `${h.name} · ${name === "default" ? "Default model" : name}`,
-        }),
-      ),
-    );
+    .map((h) => ({ harness: h.kind, label: h.name }));
+}
+
+/** What of `uses` a list has: a model that isn't listed is the usual one, and the usual one's
+ * levels aren't known. */
+function listed(list: ModelChoice[] | undefined, uses: Uses = {}): Uses {
+  // "default" is the harness's own choice, which isn't offered beside the usual one.
+  const found = list?.find(
+    (m) => m.value === uses.model && m.value !== "default",
+  );
+  if (!found) return {};
+  return {
+    model: found.value,
+    ...(uses.effort && found.efforts?.includes(uses.effort)
+      ? { effort: uses.effort }
+      : {}),
+  };
 }
 
 /** The boxes a start can go to now, given a connection. */
@@ -161,7 +174,7 @@ export class AgentStart {
   private left = new Signal.State(0);
   /** The agent the hub named, until it's listed. */
   private made = new Signal.State<
-    { box: string; agent: string; text: string } | undefined
+    { box: string; agent: string; text: string; uses: Uses } | undefined
   >(undefined);
   private sent = 0;
   /** While a press is being saved: nothing says it's under way, the field takes no typing,
@@ -265,25 +278,62 @@ export class AgentStart {
       ? wanted
       : undefined;
   }
-  /** The harness and model to start with: the last picked, if the box still offers it. */
-  pick(model: HubStore) {
+  /** The box that's asked what it offers. Before a place is ticked, the first one's. */
+  private offering(model: HubStore) {
     const place = this.place(model);
-    const box = model.boxes.find((b) => b.box === place?.box);
-    // Before a place is ticked, what the first place would offer.
-    const all = picks(
-      model,
-      box ?? model.boxes.find((b) => picks(model, b)[0]),
-    );
-    const { harness, model: name } = this.chosen.get();
     return (
-      all.find((p) => p.harness === harness && p.model === name) ??
-      all.find((p) => p.harness === harness) ??
-      all[0]
+      model.boxes.find((b) => b.box === place?.box) ??
+      model.boxes.find((b) => picks(model, b)[0])
     );
+  }
+  /** The harness to start: the last picked, if the box still offers it. */
+  pick(model: HubStore) {
+    const all = picks(model, this.offering(model));
+    return all.find((p) => p.harness === this.chosen.get().harness) ?? all[0];
+  }
+  /** The models a start can name there, or undefined while none are known. The hub's list is
+   * the box's: only one harness starts agents. */
+  offered(model: HubStore) {
+    return this.offering(model)?.models;
+  }
+  /** The model and effort the next start names, or those of the one under way. */
+  uses(model: HubStore): Uses {
+    const starting = this.asking;
+    if (starting) {
+      const { model: named, effort } = starting;
+      return {
+        ...(named ? { model: named } : {}),
+        ...(effort ? { effort } : {}),
+      };
+    }
+    return (
+      this.made.get()?.uses ??
+      listed(this.offered(model), this.chosen.get().uses)
+    );
+  }
+  /** Keeps a pick for the next start. Nothing is asked of anyone. */
+  use(model: HubStore, uses: Uses) {
+    this.choose(model, { uses: listed(this.offered(model), uses) });
+  }
+  /** What the start that made an agent named. */
+  usedBy(box: string, agent: string): Uses {
+    const last = this.chosen.get().last;
+    if (last?.box !== box || last.agent !== agent) return {};
+    const { model, effort } = last;
+    return {
+      ...(model ? { model } : {}),
+      ...(effort ? { effort } : {}),
+    };
   }
   choose(model: HubStore, choice: Choice) {
     this.refused.set(undefined);
     this.chosen.set({ ...this.chosen.get(), ...choice });
+    // A place whose list hasn't the picked model has the usual one.
+    if (choice.place)
+      this.chosen.set({
+        ...this.chosen.get(),
+        uses: listed(this.offered(model), this.chosen.get().uses),
+      });
     void model.storage.set("agentChoice", this.chosen.get());
   }
   /** Whether Start can be pressed with what's typed. */
@@ -304,6 +354,7 @@ export class AgentStart {
     if (this.saving || !this.ready(model, typed)) return;
     const place = this.place(model)!;
     const pick = this.pick(model)!;
+    const uses = this.uses(model);
     const text = boxText(typed).trim();
     const name = firstWords(text);
     const record: Starting = {
@@ -311,14 +362,14 @@ export class AgentStart {
       box: place.box,
       harness: pick.harness,
       ...(place.folder ? { folder: place.folder } : {}),
-      // The default is left out, so that the hub's own choice holds.
-      ...(pick.first ? {} : { model: pick.model }),
+      // Left out, the user's own settings hold.
+      ...uses,
       // Left out if the message has nothing to make one of: the list shows the folder's.
       ...(name ? { name } : {}),
       message: { rid: boxRid(), text },
       pressed: Date.now(),
     };
-    this.choose(model, { place, harness: pick.harness, model: pick.model });
+    this.choose(model, { place, harness: pick.harness, uses });
     // Saved before it shows as under way or is sent: a reload then loses nothing the app has
     // said it's doing, and however the answer is lost, the same key is asked again.
     const mine = this.sent;
@@ -364,11 +415,23 @@ export class AgentStart {
       return;
     }
     if (reply.t === "ok" && reply.agent) {
+      const uses = {
+        ...(record.model ? { model: record.model } : {}),
+        ...(record.effort ? { effort: record.effort } : {}),
+      };
       this.made.set({
         box: record.box,
         agent: reply.agent,
         text: record.message.text,
+        uses,
       });
+      // The next new agent has the usual one again.
+      this.chosen.set({
+        ...this.chosen.get(),
+        uses: {},
+        last: { ...uses, box: record.box, agent: reply.agent },
+      });
+      void model.storage.set("agentChoice", this.chosen.get());
       this.record.set(undefined);
       // The message is the hub's now, and is kept like any other until the agent starts on it.
       // A field that holds something else by now keeps it.

@@ -20,6 +20,9 @@ export function turnToStop(model: HubStore, a: Agent, held: string) {
     ? a.turn
     : undefined;
 }
+/** Typed alone, this asks for the model picker and is no message. */
+export const asksPicker = (text: string) => /^\/(model|effort)\s*$/.test(text);
+
 /** Whether the agent's model can be changed: the hub names it for one that runs and can be
  * asked. */
 export const takesModel = (a: Agent) =>

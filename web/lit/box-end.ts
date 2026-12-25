@@ -16,6 +16,8 @@ function startAgain(model: HubStore, a: Agent) {
   model.agentStart.choose(model, {
     place: { box: a.box!.box, folder: homeRelative(a.cwd ?? "") },
     harness: a.kind,
+    // What this device had picked for it comes back with its words.
+    uses: model.agentStart.usedBy(a.box!.box, a.term),
   });
   model.navigate(newAgent);
   // Its × leads back to this conversation.
