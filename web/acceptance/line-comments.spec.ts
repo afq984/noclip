@@ -311,6 +311,21 @@ test.describe("desk", () => {
     await expect(writing(page)).toBeFocused();
   });
 
+  test("after a comment, Shift+arrows mark from where they start", async ({
+    page,
+  }) => {
+    await open(page);
+    await file(page);
+    await number(page, 1).focus();
+    await page.keyboard.press("Shift+ArrowDown");
+    await page.keyboard.press("Enter");
+    await writing(page).fill("the first");
+    await writing(page).press("Enter");
+    await number(page, 5).focus();
+    await page.keyboard.press("Shift+ArrowDown");
+    await expect(marked(page)).toHaveCount(2);
+  });
+
   test("a field that's open comes back after a reload, with what's in it", async ({
     page,
   }) => {
