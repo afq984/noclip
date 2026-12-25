@@ -68,6 +68,31 @@ for (const [size, viewport] of [
         : { viewport },
     );
 
+    test("the name's line is as wide as the sheet's text, and stays put when words come below it", async ({
+      page,
+    }) => {
+      await open(page);
+      await rename(page);
+      const at = () =>
+        line(page).evaluate((el) => el.getBoundingClientRect().top);
+      const before = await at();
+      const [field, text] = await line(page).evaluate((el) => {
+        const sheet = el.closest(".sheet")!;
+        const style = getComputedStyle(sheet);
+        return [
+          el.getBoundingClientRect().right,
+          sheet.getBoundingClientRect().left +
+            sheet.clientLeft +
+            sheet.clientWidth -
+            parseFloat(style.paddingRight),
+        ];
+      });
+      expect(Math.abs(field! - text!)).toBeLessThan(1);
+      await line(page).fill("x".repeat(80));
+      await expect(words(page)).toHaveText("This name is too long.");
+      expect(await at()).toBe(before);
+    });
+
     test("Rename in ⋯ gives an agent a name, shown in place", async ({
       page,
     }) => {

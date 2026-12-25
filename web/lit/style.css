@@ -3257,7 +3257,7 @@ hub-screen {
   display: flex;
   align-items: flex-start;
   gap: var(--space-3);
-  margin-bottom: var(--space-3);
+  margin-bottom: var(--space-5);
 }
 .sheet-name bdi {
   flex: 1;
@@ -3268,6 +3268,16 @@ hub-screen {
 }
 .sheet-name .btn {
   margin-block: calc((var(--leading-lg) - var(--target)) / 2);
+}
+/* Below the ×, or its line would end short of the sheet's text. */
+.rename-form {
+  clear: both;
+  padding-top: var(--space-2);
+}
+/* There from the start, so that a first line of words doesn't move the name being typed. */
+.rename-form > p {
+  min-height: var(--leading-ui);
+  margin-block: 0;
 }
 /* The end of a sheet, below a line, that stays in reach however long what's above it is. */
 .sheet-end {
