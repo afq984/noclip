@@ -37,6 +37,34 @@ test("the synchronous draft journal survives navigation before the IndexedDB deb
   assert.equal(first.draftJournal(), undefined);
 });
 
+test("a page's write of some drafts leaves what another page has written", (t) => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const memory = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => memory.get(key) ?? null,
+      setItem: (key: string, value: string) => memory.set(key, value),
+    },
+  });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "localStorage", previous);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  });
+  const one = new LocalData(),
+    other = new LocalData();
+  // Neither has heard of the other's: each passes only what it holds itself.
+  one.journalDrafts({ a: "one's", c: "both had" }, ["a", "c"]);
+  other.journalDrafts({ b: "other's" }, ["b"]);
+  assert.deepEqual(one.draftJournal(), {
+    a: "one's",
+    b: "other's",
+    c: "both had",
+  });
+  one.journalDrafts({ a: "one's" }, ["c"]);
+  assert.deepEqual(one.draftJournal(), { a: "one's", b: "other's" });
+});
+
 test("a page opened before a pairing ended writes nothing back", (t) => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   const memory = new Map<string, string>();

@@ -804,6 +804,11 @@ gone it stays in the send log, refused, with the page's banner. The two verifica
 delivered, so its text stays in the send log with Edit retained text rather than returning on its
 own.
 
+With noclip open in two tabs, neither loses the other's: a write changes only the drafts that tab
+changed, and text and comments written in one show in the other. Files added or taken out in one
+are added to or taken from what is stored, and the other tab shows them after a reload. Where both
+edit the same field, the later edit wins.
+
 ### 5.4 Held while offline
 
 The outbox (IndexedDB) stores request id, conversation, aim, payload and `createdAt`. On reconnect
