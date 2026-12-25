@@ -42,6 +42,9 @@ type Background struct {
 	Agents   int    `json:"agents,omitempty"`
 	Commands int    `json:"commands,omitempty"`
 	Tasks    []Task `json:"tasks,omitempty"` // those that fit into maxTasks, in the order they came
+	// The turn waits for a subagent that had no room, so it isn't counted and nothing
+	// tells of its end. Until the turn's.
+	Unlisted bool `json:"unlisted,omitempty"`
 }
 
 // Task is one of them, as the app gets it (hub.BoxTask).
@@ -82,8 +85,8 @@ func (s *state) tasks(f fields) bool {
 			t.StartedAt = at.UnixMilli()
 		}
 		t.Call = clip(f.str("tool_use_id"), maxTaskName)
-		if t.Waited = true; b.add(t) { // else its end couldn't be counted
-			b.Agents++
+		if t.Waited = true; b.takes(t) {
+			b.wait(t)
 		}
 	case "task_notification":
 		b = b.ended(func(t Task) bool { return t.ID == f.str("task_id") })
@@ -95,7 +98,7 @@ func (s *state) tasks(f fields) bool {
 }
 
 func (s *state) setBackground(b Background) {
-	if s.Background = &b; b.Agents+b.Commands == 0 {
+	if s.Background = &b; b.Agents+b.Commands == 0 && !b.Unlisted {
 		s.Background = nil
 	}
 }
@@ -124,9 +127,18 @@ func (b *Background) add(t Task) bool {
 	return true
 }
 
+// wait lists and counts a subagent that the turn waits for.
+func (b *Background) wait(t Task) {
+	if b.add(t) {
+		b.Agents++
+	} else {
+		b.Unlisted = true // its end couldn't be counted
+	}
+}
+
 // ended is b without those of the subagents the turn waits for that are over.
 func (b Background) ended(over func(Task) bool) (n Background) {
-	n.Agents, n.Commands = b.Agents, b.Commands
+	n.Agents, n.Commands, n.Unlisted = b.Agents, b.Commands, b.Unlisted
 	for _, t := range b.Tasks {
 		if t.Waited && over(t) {
 			n.Agents--
@@ -146,6 +158,7 @@ func (b Background) listed(list json.RawMessage) (n Background) {
 	if json.Unmarshal(list, &all) != nil {
 		return b
 	}
+	n.Unlisted = b.Unlisted
 	var tasks []Task
 	for _, f := range all {
 		if string(f["ambient"]) == "true" { // not the user's work
@@ -168,8 +181,8 @@ func (b Background) listed(list json.RawMessage) (n Background) {
 	for _, t := range b.Tasks {
 		if i := slices.IndexFunc(tasks, func(o Task) bool { return o.ID == t.ID }); i >= 0 {
 			n.add(tasks[i])
-		} else if t.Waited && n.add(t) {
-			n.Agents++
+		} else if t.Waited {
+			n.wait(t)
 		}
 	}
 	for _, t := range tasks {

@@ -234,6 +234,22 @@ test.describe("at a desk", () => {
     await expect(transcript(page)).not.toContainText("Nothing written yet.");
   });
 
+  test("one opened before anything is written says Ended, too, when it has", async ({
+    page,
+  }) => {
+    await page.goto(`/a/box:host/${term}${scenario}`);
+    await expect(page.locator(".working-row")).toBeVisible();
+    await runs(page, [links]);
+    await line(page).getByRole("button").click();
+    await expect(transcript(page)).toContainText("Nothing written yet.");
+    await file(page, "a1", [], { desc: "Check the links" });
+    await grows(page, "a1", asked);
+    await expect(transcript(page)).toContainText("Report the broken ones.");
+    await runs(page, []);
+    await expect(meta(page)).toContainText("Ended");
+    await expect(title(page)).toHaveText("Check the links");
+  });
+
   test("a step that started one opens it, while it runs and after; from it, one step back at a time", async ({
     page,
   }) => {
@@ -256,6 +272,8 @@ test.describe("at a desk", () => {
     const row = transcript(page).getByText("Look around").first();
     await row.click();
     await expect(transcript(page)).toContainText("Do it.");
+    // In its row, which may be cut, and once below.
+    await expect(transcript(page).getByText("Look around")).toHaveCount(2);
     // Until the hub tells which one it is, there's nothing to open.
     await expect(opens).toHaveCount(0);
     await runs(page, [{ ...links, call: "c900001" }]);

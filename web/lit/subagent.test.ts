@@ -18,6 +18,7 @@ const agent = (change: object = {}) =>
     term: "a-1",
     box: { box: "host", agent: "a-1" },
     status: "idle",
+    driver: { state: "live" },
     conv: { key: session, liveness: "live" },
     ...change,
   }) as unknown as Agent;
@@ -94,7 +95,15 @@ test("Ended is said only where a running one would be listed", () => {
   assert.ok(!ended(agent(), { subagent: { nested: true } }), "nested");
   assert.ok(!ended(agent(), {}), "nothing known of it");
   assert.ok(!ended(undefined), "no agent");
-  assert.ok(!ended(agent({ box: undefined })), "a terminal's");
+  assert.ok(!ended(agent({ driver: undefined })), "a terminal's");
+  const other = (state: string) => agent({ elsewhere: { state } });
+  assert.ok(!ended(other("open")), "another program can have started it");
+  assert.ok(ended(other("both")), "that program is gone");
+  assert.ok(!ended(agent({ driver: { state: "stopped" } })), "not looked for");
+  assert.ok(
+    !ended(agent({ background: { unlisted: true } })),
+    "no room for one",
+  );
   assert.ok(!ended(agent({ stale: true })), "out of contact");
   assert.ok(!ended(agent({ status: "unknown" })), "unknown");
 });

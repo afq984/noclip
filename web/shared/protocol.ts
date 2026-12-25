@@ -457,9 +457,10 @@ export interface Agent extends ChatAgent {
    * has ended and no `agents` run. A command may never end, so it doesn't hold
    * that back, and stays shown. A zero is left out, and the field when both are.
    * `tasks` is each of them in the order they came; where they don't all fit,
-   * the rest are only counted. An old hub sends none.
+   * the rest are only counted. An old hub sends none. `unlisted`: the turn waits for a
+   * subagent, too, that is neither listed nor counted, as there was no room.
    */
-  background?: { agents?: number; commands?: number; tasks?: BackgroundTask[] };
+  background?: { agents?: number; commands?: number; tasks?: BackgroundTask[]; unlisted?: true };
   /**
    * Another program has a live host agent's session, or had it.
    * `open`: the program has the session now. `written`: it's gone, and only it wrote.
@@ -567,7 +568,7 @@ export interface Page {
   peerChat?: PeerChat | undefined;
   peerChatMissing?: string[] | undefined;
   agents?: Record<string, AgentInfo>;
-  /** On a page of the end of a subagent's own conversation. */
+  /** On a page of the end of a subagent's own conversation, or with what is new in it. */
   subagent?: SubagentInfo | undefined;
   previousPrompt?: EventID | undefined;
   start: Pos;
@@ -1147,6 +1148,7 @@ export type HubMessage =
       peerChat?: PeerChat;
       cursor: Cursor;
       agents?: Record<string, AgentInfo>;
+      subagent?: SubagentInfo;
       liveness?: Liveness;
     }
   | { t: "conv.moved"; m: string; key: string; to: string }

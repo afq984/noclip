@@ -1196,6 +1196,7 @@ export class HubStore extends HubState {
             events: growEvents(page.events, m.events),
             cursor: m.cursor,
             agents: { ...page.agents, ...m.agents },
+            subagent: m.subagent ?? page.subagent,
             ...mergePeerChat(page, m.events, m.peerChat, omitted),
             liveness: m.liveness ?? page.liveness,
           };

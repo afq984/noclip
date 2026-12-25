@@ -71,15 +71,24 @@ export const subagentName = ({ task, info }: Subagent) =>
 
 /** Whether it's over, as far as the app can know: it's in no list of the hub's, and would be. */
 export function subagentEnded({ agent, task, info }: Subagent) {
-  const { agents = 0, commands = 0, tasks = [] } = agent?.background ?? {};
+  const {
+    agents = 0,
+    commands = 0,
+    tasks = [],
+    unlisted,
+  } = agent?.background ?? {};
   return (
     !task &&
     !!info &&
     // What a subagent waits for itself is never listed.
     !info.nested &&
-    !!agent?.box &&
+    // Another program in the session can have started it, and only of a live agent does the
+    // hub know that there is one.
+    agent?.driver?.state === "live" &&
+    agent.elsewhere?.state !== "open" &&
     !agent.stale &&
     agent.status !== "unknown" &&
+    !unlisted &&
     agents + commands === tasks.length
   );
 }

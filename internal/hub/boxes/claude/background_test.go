@@ -8,7 +8,7 @@ import (
 )
 
 // feedBackground decodes frames after c, and gives what the state then says of the work in
-// the background: the counts, and each listed task.
+// the background: the counts, each listed task, and whether one had no room.
 func feedBackground(t *testing.T, c *Checkpoint, lines ...string) (got string, recounted bool) {
 	t.Helper()
 	o, err := Decode(Input{Checkpoint: *c, Session: session, Stdout: frames(lines...)})
@@ -30,6 +30,9 @@ func feedBackground(t *testing.T, c *Checkpoint, lines ...string) (got string, r
 		if x.Call != "" {
 			got += ":" + x.Call
 		}
+	}
+	if b.Unlisted {
+		got += " unlisted"
 	}
 	return got, o.Recounted
 }
@@ -136,8 +139,15 @@ func TestBackgroundBounds(t *testing.T) {
 	// One that the turn waits for has no room, so nothing would tell of its end.
 	full, _ := feedBackground(t, &c, `{"type":"system","subtype":"init","session_id":"`+session+`"}`,
 		`{"type":"system","subtype":"task_started","task_id":"w","description":"`+strings.Repeat("w", 200)+`","task_type":"local_agent","is_backgrounded":false}`)
-	if !strings.HasPrefix(full, "500+0 ") || strings.Contains(full, " w:") {
+	if !strings.HasPrefix(full, "500+0 ") || strings.Contains(full, " w:") || !strings.HasSuffix(full, " unlisted") {
 		t.Errorf("with one more that is waited for: %.40s", full)
+	}
+	// It may be all that runs, until the turn ends.
+	if got, _ := feedBackground(t, &c, listFrame()); got != "0+0 unlisted" {
+		t.Errorf("alone: %q", got)
+	}
+	if got, _ := feedBackground(t, &c, `{"type":"result","subtype":"success","is_error":false}`); got != "" {
+		t.Errorf("after the turn: %q", got)
 	}
 	if b.Agents != 500 || len(b.Tasks) < 8 || len(list) > maxTasks || b.Tasks[len(b.Tasks)-1].ID == "small" || b.Tasks[0].Description != strings.Repeat("é", 100) {
 		t.Errorf("%d agents, %d listed in %d bytes: %.300s", b.Agents, len(b.Tasks), len(list), list)

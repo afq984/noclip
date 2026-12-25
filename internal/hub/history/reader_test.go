@@ -110,9 +110,10 @@ func TestSubagent(t *testing.T) {
 			Type, Desc string
 			Nested     bool
 		}
-		Cursor    json.RawMessage
-		Start     string
-		FromStart bool
+		Cursor         json.RawMessage
+		Start          string
+		FromStart      bool
+		PreviousPrompt string
 	}
 	tail := func() (p page) {
 		t.Helper()
@@ -124,15 +125,16 @@ func TestSubagent(t *testing.T) {
 		}
 		return p
 	}
-	if p := tail(); p.Subagent != nil || p.Stream.Gen != "" || len(p.Events) != 0 {
-		t.Fatalf("with no file: %+v", p)
+	first := tail()
+	if first.Subagent != nil || first.Stream.Gen != "" || len(first.Events) != 0 {
+		t.Fatalf("with no file: %+v", first)
 	}
 	write(t, filepath.Join(folder, "agent-a1234567.meta.json"), `{"agentType":"Explore","description":"Check the links","toolUseId":"call"}`)
 	p := tail()
 	if p.Subagent == nil || p.Subagent.Type != "Explore" || p.Subagent.Desc != "Check the links" || p.Subagent.Nested || p.Stream.Gen != "" {
 		t.Fatalf("before its file: %+v", p)
 	}
-	w, err := c.Watch(ctx, "transcript.watch", map[string]any{"key": aside["key"], "cursor": p.Cursor})
+	w, err := c.Watch(ctx, "transcript.watch", map[string]any{"key": aside["key"], "cursor": first.Cursor})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,14 +149,16 @@ func TestSubagent(t *testing.T) {
 		if err != nil || json.Unmarshal(b, &next) != nil {
 			t.Fatal("what it wrote didn't come:", err)
 		}
-		seen += len(next.Events)
+		if seen += len(next.Events); len(next.Events) > 0 && (next.Subagent == nil || next.Subagent.Desc != "Check the links") {
+			t.Fatalf("a page opened before that was known never says it: %s", b)
+		}
 	}
 	// A long one comes page by page, to its task.
 	for range 300 {
 		write(t, file, aSide(strings.Replace(more, "Done", strings.Repeat("word ", 200), 1)))
 	}
 	p = tail()
-	if p.Subagent == nil || p.FromStart || len(p.Events) == 0 {
+	if p.Subagent == nil || p.FromStart || len(p.Events) == 0 || p.PreviousPrompt != "" { // finding that reads all of it
 		t.Fatalf("a long one: %+v", p)
 	}
 	for n := len(p.Events); !p.FromStart || n != 302; n += len(p.Events) {
@@ -187,6 +191,19 @@ func TestOnlyKeysInTheHarnessFolders(t *testing.T) {
 		if len(page.Events) != 0 {
 			t.Error(k, "was read")
 		}
+	}
+	write(t, filepath.Join(outside, "secret.json"), `{"agentType":"secret"}`)
+	aside := filepath.Join(home, ".claude/projects/-home-u-web/22222222-2222-4222-8222-222222222222/subagents")
+	write(t, filepath.Join(aside, "agent-a1234567.jsonl"), said)
+	if err := os.Symlink(filepath.Join(outside, "secret.json"), filepath.Join(aside, "agent-a1234567.meta.json")); err != nil {
+		t.Fatal(err)
+	}
+	var page struct {
+		Events   []json.RawMessage
+		Subagent json.RawMessage
+	}
+	if err := c.Call(t.Context(), "transcript.read", map[string]any{"key": "claude/22222222-2222-4222-8222-222222222222/a1234567", "mode": "tail"}, &page); err != nil || len(page.Events) != 1 || page.Subagent != nil {
+		t.Error("what lies beside a subagent's file was followed outside:", err, len(page.Events), string(page.Subagent))
 	}
 	if err := c.Call(t.Context(), "herdr.call", map[string]any{}, nil); err == nil {
 		t.Error("answered herdr")

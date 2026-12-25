@@ -281,6 +281,8 @@ type BoxBackground struct {
 	Agents   int       `json:"agents,omitempty"`
 	Commands int       `json:"commands,omitempty"`
 	Tasks    []BoxTask `json:"tasks,omitempty"` // in the order they came, as many as fit
+	// The turn waits for a subagent, too, that had no room and isn't counted.
+	Unlisted bool `json:"unlisted,omitempty"`
 }
 
 // BoxTask is one of them. ID is the harness's, the words the model's.
