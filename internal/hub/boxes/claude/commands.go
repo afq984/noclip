@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"strings"
+	"unicode"
 )
 
 // SlashCommand is an entry of the list of commands that Claude Code gives as it starts:
@@ -13,7 +14,7 @@ type SlashCommand struct {
 	Hint        string   `json:"hint,omitempty"` // what the words are, as "[interval] [prompt]"
 	Description string   `json:"description,omitempty"`
 	Aliases     []string `json:"aliases,omitempty"` // names that do the same
-	Own         bool     `json:"own,omitempty"`     // the user's or the project's, not Claude Code's own
+	Own         bool     `json:"own,omitempty"`     // not one of Claude Code's
 }
 
 // UnmarshalJSON also takes a name alone, which is all that an earlier hub saved.
@@ -25,19 +26,38 @@ func (c *SlashCommand) UnmarshalJSON(b []byte) error {
 	return json.Unmarshal(b, (*plain)(c))
 }
 
-// readCommand is an entry of the list, or nil without a name, or for one over maxName.
+// oneLine is the first line of a text that Claude Code shows, as text for a menu.
+func oneLine(text string) string {
+	text, _, _ = strings.Cut(strings.TrimSpace(text), "\n")
+	return strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsPrint(r):
+			return r
+		case unicode.IsSpace(r):
+			return ' '
+		}
+		return -1
+	}, text)
+}
+
+// goodName says whether a message can begin with the name. It can have spaces, as
+// an MCP server's "server:prompt (MCP)".
+func goodName(name string) bool {
+	return name != "" && len(name) <= maxName && !strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) })
+}
+
+// readCommand is an entry of the list, or nil without a good name.
 func readCommand(f fields) any {
-	c := SlashCommand{Name: f.str("name"), Hint: clip(f.str("argumentHint"), 128), Own: string(f["builtin"]) != "true"}
-	if c.Name == "" || len(c.Name) > maxName {
+	c := SlashCommand{Name: f.str("name"), Hint: clip(oneLine(f.str("argumentHint")), 128), Own: string(f["builtin"]) != "true"}
+	if !goodName(c.Name) {
 		return nil
 	}
 	// The shorter one is written for a menu. The other can be the model's whole
 	// instructions on when to use a skill, and ends with whose the command is.
 	text := cmp.Or(f.str("menuDescription"), strings.TrimSuffix(f.str("description"), f.str("descriptionEnding")))
-	text, _, _ = strings.Cut(strings.TrimSpace(text), "\n")
-	c.Description = clip(text, 200)
+	c.Description = clip(oneLine(text), 200)
 	for _, name := range f.strs("aliases") {
-		if name != "" && len(name) <= maxName && len(c.Aliases) < 8 {
+		if goodName(name) && len(c.Aliases) < 8 {
 			c.Aliases = append(c.Aliases, name)
 		}
 	}
