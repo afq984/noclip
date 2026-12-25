@@ -88,6 +88,20 @@ export type MdBlock =
 
 export type MdAlign = "left" | "center" | "right" | null;
 
+/** A part of a document that can be pointed at by itself: a quote counts as a paragraph, and a
+ * list item is its own words, without what's nested under it. */
+export type MdPart =
+  "Paragraph" | "Heading" | "List item" | "Table row" | "Code block";
+
+/** Told of each part: what stands for it in the result (the block, the item, or the table row's
+ * cells) and its source lines, the first being 1. */
+export type OnPart = (
+  node: object,
+  from: number,
+  to: number,
+  part: MdPart,
+) => void;
+
 // Only these schemes may become a real link. Everything else (javascript:, data:, file:, vbscript:,
 // or a made-up one) renders as its label, never as an anchor and never as its raw source: a link is
 // the one place this view could otherwise hand a URL straight to the browser.
@@ -698,6 +712,7 @@ export function parseMarkdown(
     maxTableCells?: number;
     refs?: RefDefs;
     onHeading?: (line: number, block: number) => void;
+    onPart?: OnPart;
   } = {},
 ): MdBlock[] {
   const lines = source.split("\n");
@@ -711,7 +726,14 @@ export function parseMarkdown(
       ? { remainingTableCells: opts.maxTableCells }
       : {}),
   };
-  return parseBlocks(lines, doc, opts.breaks ? "\n" : " ", 0, opts.onHeading);
+  return parseBlocks(
+    lines,
+    doc,
+    opts.breaks ? "\n" : " ",
+    0,
+    opts.onHeading,
+    opts.onPart,
+  );
 }
 
 function parseBlocks(
@@ -720,10 +742,16 @@ function parseBlocks(
   separator: string,
   depth: number,
   onHeading?: (line: number, block: number) => void,
+  onPart?: OnPart,
 ): MdBlock[] {
   const { chat } = doc;
   const blocks: MdBlock[] = [];
   let i = 0;
+  /** Adds a block that began at line `start` and ends before line `i`. */
+  const part = (block: MdBlock, start: number, kind: MdPart) => {
+    blocks.push(block);
+    onPart?.(block, start + 1, Math.min(i, lines.length), kind);
+  };
 
   while (i < lines.length) {
     const line = lines[i]!;
@@ -739,15 +767,12 @@ function parseBlocks(
       const { lang } = fence;
       const indent = indentOf(line);
       const body: string[] = [];
-      i++;
+      const start = i++;
       while (i < lines.length && !closesFence(lines[i]!, fence.mark, chat))
         body.push(lines[i++]!);
       i++; // consume the closing fence (or run off the end on an unterminated block)
-      blocks.push({
-        kind: "code",
-        lang,
-        text: dedentCode(body, indent).join("\n"),
-      });
+      const text = dedentCode(body, indent).join("\n");
+      part({ kind: "code", lang, text }, start, "Code block");
       continue;
     }
 
@@ -769,27 +794,27 @@ function parseBlocks(
     const heading = HEADING.exec(line);
     if (heading) {
       onHeading?.(i, blocks.length);
-      blocks.push({
-        kind: "heading",
-        level: heading[1]!.length,
-        spans: parseBounded(heading[2] ?? "", [line], doc),
-      });
-      i++;
+      const spans = parseBounded(heading[2] ?? "", [line], doc);
+      const start = i++;
+      part(
+        { kind: "heading", level: heading[1]!.length, spans },
+        start,
+        "Heading",
+      );
       continue;
     }
 
     if (QUOTE.test(line)) {
       const body: string[] = [];
+      const start = i;
       while (i < lines.length) {
         const q = QUOTE.exec(lines[i]!);
         if (!q) break;
         body.push(q[1] ?? "");
         i++;
       }
-      blocks.push({
-        kind: "quote",
-        spans: parseBounded(body.join(separator).trim(), body, doc),
-      });
+      const spans = parseBounded(body.join(separator).trim(), body, doc);
+      part({ kind: "quote", spans }, start, "Paragraph");
       continue;
     }
 
@@ -824,16 +849,23 @@ function parseBlocks(
             lines.slice(start, i),
             doc,
           );
+          if (md.spans.length) onPart?.(md, start + 1, i, "List item");
         }
         const end = nests ? itemEnd(lines, i, indent, chat, first) : i;
         if (end > i) {
           const inner = lines.slice(i, end);
           if (first !== undefined) inner[0] = first;
+          // Its lines are counted from here.
+          const above = i;
           md.blocks = parseBlocks(
             dedentItem(inner, chat),
             doc,
             separator,
             depth + 1,
+            undefined,
+            onPart &&
+              ((node, from, to, kind) =>
+                onPart(node, above + from, above + to, kind)),
           );
           i = end;
         }
@@ -891,19 +923,23 @@ function parseBlocks(
         rows,
         ...(clipped ? { clipped: true } : {}),
       });
+      // The delimiter row draws nothing; a body row is its own line, until the table is cut.
+      onPart?.(header, start + 1, start + 1, "Table row");
+      rows.forEach((row, k) =>
+        onPart?.(row, start + 3 + k, start + 3 + k, "Table row"),
+      );
       continue;
     }
 
     // Paragraph: consecutive lines until a blank or the start of another block.
+    const start = i;
     const para = [lines[i++]!.trim()];
     while (i < lines.length && !endsParagraph(lines[i]!, lines[i + 1], chat)) {
       para.push(lines[i]!.trim());
       i++;
     }
-    blocks.push({
-      kind: "paragraph",
-      spans: parseBounded(para.join(separator), para, doc),
-    });
+    const spans = parseBounded(para.join(separator), para, doc);
+    part({ kind: "paragraph", spans }, start, "Paragraph");
   }
 
   return blocks;

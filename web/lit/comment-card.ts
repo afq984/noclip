@@ -12,6 +12,21 @@ import type { Range } from "./line-picking.ts";
 export const lineRange = ({ from, to }: Range) =>
   to > from ? `Lines ${from}–${to}` : `Line ${from}`;
 
+/** What a comment is on: `on` as it's read out, `above` as it stands over the added words, which
+ * it does only where there's more than one. */
+export type Names = { on: string; above?: string };
+
+export const lineNames = (range: Range): Names => ({
+  on: lineRange(range).toLowerCase(),
+  ...(range.to > range.from ? { above: lineRange(range) } : {}),
+});
+
+/** In prose, which shows no line numbers, a comment is on `kinds`: a paragraph, a list item. */
+export const partNames = (kinds: readonly string[]): Names =>
+  kinds.length > 1
+    ? { on: `${kinds.length} parts`, above: `On ${kinds.length} parts` }
+    : { on: kinds[0]?.toLowerCase() ?? "this part" };
+
 export type CardActions = {
   type(text: string): void;
   /** Keeps it as it stands, and closes its field. */
@@ -25,26 +40,23 @@ const fit = (field: HTMLTextAreaElement) => {
   field.style.height = `${field.scrollHeight + 2}px`;
 };
 
-/** `range` is where the lines are now. With `focus`, a field that comes up takes the cursor. */
+/** `names` is what it's on now. With `focus`, a field that comes up takes the cursor. */
 export function commentCard(
   c: Comment,
-  range: Range,
+  { on, above }: Names,
   editing: boolean,
   focus: boolean,
   actions: CardActions,
 ) {
-  const lines = lineRange(range);
   if (!editing)
     return html`<div class="comment" data-comment id=${`comment-${c.id}`}>
       <button
         type="button"
         class="comment-added"
-        aria-label=${`Edit the comment on ${lines.toLowerCase()}: ${c.text}`}
+        aria-label=${`Edit the comment on ${on}: ${c.text}`}
         @click=${actions.edit}
       >
-        ${range.to > range.from ? html`<small>${lines}</small>` : nothing}<span
-          >${c.text}</span
-        >
+        ${above ? html`<small>${above}</small>` : nothing}<span>${c.text}</span>
       </button>
     </div>`;
   return html`<div
@@ -55,7 +67,7 @@ export function commentCard(
     <textarea
       rows="1"
       placeholder="Comment…"
-      aria-label=${`Comment on ${lines.toLowerCase()}`}
+      aria-label=${`Comment on ${on}`}
       enterkeyhint="enter"
       .value=${c.text}
       ${ref((element) => {
@@ -106,7 +118,7 @@ export function lostComment(c: Comment, card: unknown) {
 /** Below a file on a phone, where comments can be written: what a tap has marked, or how many
  * comments wait. */
 export function commentBar(
-  marked: Range | undefined,
+  marked: string | undefined,
   waiting: number,
   what: "line" | "paragraph",
   actions: { comment(): void; unmark(): void; write(): void },
@@ -114,7 +126,7 @@ export function commentBar(
   return html`<div class="comment-bar" data-testid="comment-bar">
     ${
       marked
-        ? html`<span role="status">${lineRange(marked)}</span>
+        ? html`<span role="status">${marked}</span>
             <button type="button" class="text-button" @click=${actions.comment}>
               Comment
             </button>

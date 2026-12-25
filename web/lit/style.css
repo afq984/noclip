@@ -4738,6 +4738,123 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   /* The code's font, which the numbers' width is counted in. What's in it has the text's. */
   font: var(--text-sm) / var(--leading-sm) var(--font-mono);
 }
+/* In prose a comment can go on a paragraph, a heading, a list item, a table row or a code block. */
+.md-part,
+tr[data-from] > :first-child {
+  position: relative;
+}
+/* Picked, or named by a link: as a marked line, the bar beside the text. */
+.md-part:is([data-marked], .md-part--selected)::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 calc(-1 * var(--space-2)) 0 calc(-1 * var(--space-3));
+  border-left: 3px solid var(--accent);
+  background: var(--bg-subtle);
+}
+/* Beside a point's dot, which shows over the ground. */
+.prose li > .md-part::before {
+  inset-inline-start: calc(-1 * var(--space-5));
+}
+tr:is([data-marked], .md-part--selected) {
+  background: var(--bg-subtle);
+}
+tr:is([data-marked], .md-part--selected) > :first-child {
+  box-shadow: inset 3px 0 var(--accent);
+}
+/* While parts are picked for a comment, what a link named isn't marked beside them. */
+.prose:has([data-marked]) .md-part--selected:not([data-marked])::before {
+  content: none;
+}
+.prose:has([data-marked]) tr.md-part--selected:not([data-marked]) {
+  background: transparent;
+}
+.prose:has([data-marked]) tr.md-part--selected:not([data-marked]) > * {
+  box-shadow: none;
+}
+/* The space of a point's words is the point's. */
+.prose li > .md-part {
+  margin-block: 0;
+}
+.prose li > .md-part > input {
+  width: 14px;
+  height: 14px;
+  min-height: 0;
+  margin: 0 var(--space-2) 0 calc(-14px - var(--space-2));
+  vertical-align: -2px;
+  accent-color: var(--text-muted);
+}
+.prose li:has(> .md-part > input) {
+  list-style: none;
+}
+/* A heading keeps its place with the wrapper around it. */
+.prose > .md-part:has(> .md-heading) + * {
+  margin-top: 0;
+}
+.prose > .md-part:first-child > .md-heading {
+  margin-top: 0;
+}
+/* Its **+**, at the part's left edge. */
+.md-plus {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  left: -20px;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-xs);
+}
+tr > * > .md-plus {
+  top: 4px;
+  left: 0;
+}
+@media (pointer: fine) {
+  .md-plus {
+    cursor: pointer;
+  }
+  .md-part:hover > .md-plus::after,
+  tr:hover .md-plus::after,
+  .md-plus:focus-visible::after {
+    content: "+";
+    display: grid;
+    place-items: center;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--accent);
+    color: var(--on-accent);
+    font: var(--text-md) / 1 var(--font-sans);
+  }
+  /* Room in the cell for the **+**. */
+  tr[data-from] > :first-child {
+    padding-left: var(--space-5);
+  }
+}
+@media (pointer: coarse) {
+  /* A tap on a part marks it; nothing lies over it. */
+  .md-plus {
+    pointer-events: none;
+  }
+}
+.md-after > td {
+  max-width: none;
+  padding: 0;
+  border: 0;
+}
+/* A narrow table is widened for a comment, rather than squeeze it. */
+.md-after .comment {
+  min-width: min(360px, 100cqi - var(--space-4) * 2);
+}
+/* In prose a comment stands in the text's column. */
+.prose .comment {
+  --comment-inset: 0px;
+  position: static;
+  width: auto;
+  max-width: 560px;
+  margin-left: 0;
+}
+.prose .comment-lost {
+  padding-inline: 0;
+}
 .comment-added {
   display: block;
   width: 100%;

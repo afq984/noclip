@@ -11,7 +11,15 @@ import {
 } from "../shared/chat.ts";
 import { uuid4 } from "../shared/uuid.ts";
 import { fileSize } from "./attachments.ts";
-import { commentBar, commentCard, lostComment } from "./comment-card.ts";
+import {
+  commentBar,
+  commentCard,
+  lineNames,
+  lineRange,
+  lostComment,
+  partNames,
+  type Names,
+} from "./comment-card.ts";
 import {
   commentsOf,
   commentsOwner,
@@ -27,7 +35,7 @@ import { atDesk } from "./enter.ts";
 import { byTap, LinePicking, type Range } from "./line-picking.ts";
 import { choosePicture, pictureFileName, type Opened } from "./host-file.ts";
 import { icon } from "./icons.ts";
-import { markdownBlocks } from "./markdown-view.ts";
+import { markdownBlocks, type Pickable } from "./markdown-view.ts";
 import {
   collectRefDefs,
   headingAnchors,
@@ -36,6 +44,11 @@ import {
   markdownWindowStart,
   MAX_MARKDOWN_TABLE_CELLS,
   parseMarkdown,
+  spansText,
+  type MdBlock,
+  type MdItem,
+  type MdPart,
+  type MdSpan,
 } from "./markdown.ts";
 import type { HubStore } from "./model.ts";
 import { lineCount, shownPath, time } from "./presentation.ts";
@@ -80,6 +93,24 @@ const indented = (space: string) =>
           );
       })
     : nothing;
+/** A part of a Markdown file that a comment can go on: what stands for it in the parsed text, and
+ * its lines of the file. */
+type Part = { node: object; from: number; to: number; kind: MdPart };
+/** The first words of a part, to tell its **+** from the others. */
+const firstWords = (node: object) => {
+  const n = node as Partial<MdItem> & { text?: string };
+  const words = Array.isArray(node)
+    ? (node as MdSpan[][]).map(spansText).join(", ")
+    : n.spans
+      ? spansText(n.spans)
+      : (n.text ?? "").split("\n")[0]!;
+  return [...words.trim()].slice(0, 40).join("");
+};
+/** The last part that begins at or before `line`: what a comment ending there stands under. */
+const partAt = (parts: readonly Part[], line: number) =>
+  parts.findLast((part) => part.from <= line);
+const overlaps = (part: Part, { from, to }: Range) =>
+  part.from <= to && part.to >= from;
 const previewStart = (total: number, line: number) =>
   line > maxPreviewLines
     ? Math.min(
@@ -119,7 +150,12 @@ export class HubFileView extends SignalWatcher(LitElement) {
   /** The line of the comment the file was opened at, which the part shown is chosen by. It
    * stays when that comment is deleted: the text doesn't jump away. */
   private around: number | undefined;
+  /** The text on screen is one whose lines can be picked. */
   private showsLines = false;
+  /** The parts of the Markdown on screen; none where a text shows its lines. */
+  private parts: Part[] | undefined;
+  /** The last Markdown parsed: every letter of a comment draws the view again. */
+  private prose: ReturnType<HubFileView["parse"]> | undefined;
   /** The comment whose field is open, as it stands there, and whose it is. */
   @state() private accessor writing:
     { c: Comment; owner: { m: string; term: string } } | undefined;
@@ -634,10 +670,19 @@ export class HubFileView extends SignalWatcher(LitElement) {
     return comments.map((c) => ({ c, at: placeOf(lines, c) }));
   }
 
-  private card(c: Comment, range: Range) {
+  /** What the lines `range` of the text on screen are called. */
+  private names(range: Range): Names {
+    return this.parts
+      ? partNames(
+          this.parts.filter((p) => overlaps(p, range)).map((p) => p.kind),
+        )
+      : lineNames(range);
+  }
+
+  private card(c: Comment, names: Names) {
     const writing = c.id === this.writing?.c.id;
     const focus = c.id === this.focusOn;
-    return commentCard(c, range, writing, focus, {
+    return commentCard(c, names, writing, focus, {
       type: (text) => this.type(text),
       done: () => this.finish(),
       remove: () => this.discard(c.id),
@@ -661,6 +706,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
 
   private stage(link: FilePlace, name: string) {
     this.showsLines = false;
+    this.parts = undefined;
     // What the file may have changed since.
     const said = link.step ? "this step" : "this message";
     const sent = link.step ? "this step" : "the link was sent";
@@ -751,7 +797,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
     const total = lines.length;
     // A comment's lines don't turn a Markdown file into its source; a link to a line does.
     if (/\.(?:md|markdown)$/i.test(name) && (!link.line || link.near)) {
-      return this.markdownPreview(lines, link.heading);
+      return this.markdownPreview(lines, link);
     }
     // A comment that waits is shown by itself, not by marking its old numbers.
     const start = link.comment ? 0 : (link.line ?? 0);
@@ -785,7 +831,10 @@ export class HubFileView extends SignalWatcher(LitElement) {
       ${placed
         .filter(({ at }) => !at)
         .map(({ c }) =>
-          lostComment(c, this.card(c, { from: c.line, to: lastLine(c) })),
+          lostComment(
+            c,
+            this.card(c, lineNames({ from: c.line, to: lastLine(c) })),
+          ),
         )}
       <div
         class="file-lines"
@@ -799,21 +848,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
         })}
       >
         ${guard(
-          [
-            lines,
-            from,
-            start,
-            end,
-            commentable,
-            this.writing?.c.id,
-            // Not the words in the open field: it has them already.
-            placed
-              .map(
-                ({ c, at }) =>
-                  `${c.id} ${at?.from} ${at?.to} ${c.id === this.writing?.c.id ? "" : c.text}`,
-              )
-              .join("\n"),
-          ],
+          [lines, from, start, end, commentable, this.drawn(placed)],
           () =>
             lines.slice(from, to).map((line, i) => {
               const number = from + i + 1;
@@ -839,7 +874,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
                 </div>
                 ${placed
                   .filter(({ at }) => at?.to === number)
-                  .map(({ c, at }) => this.card(c, at!))}`;
+                  .map(({ c, at }) => this.card(c, this.names(at!)))}`;
             }),
         )}
       </div>`;
@@ -861,35 +896,124 @@ export class HubFileView extends SignalWatcher(LitElement) {
     return this.shown.lines;
   }
 
-  private markdownPreview(lines: string[], heading: string | undefined) {
+  /** What the cards in a text are drawn from. Not the words in the open field: it has them
+   * already. */
+  private drawn(placed: readonly { c: Comment; at: Range | undefined }[]) {
+    const open = this.writing?.c.id;
+    return [
+      open,
+      ...placed.map(
+        ({ c, at }) =>
+          `${c.id} ${at?.from} ${at?.to} ${c.id === open ? "" : c.text}`,
+      ),
+    ].join("\n");
+  }
+
+  /** `around` is the line the file was opened at, if it's a comment's. */
+  private parse(
+    lines: string[],
+    heading: string | undefined,
+    around: number | undefined,
+  ) {
     const total = lines.length;
     const refs = total > maxPreviewLines ? collectRefDefs(lines) : undefined;
     const target =
       heading && refs ? locateHeading(lines, heading, refs) : undefined;
-    const desired = previewStart(total, (target ?? -1) + 1);
+    const desired = previewStart(
+      total,
+      target === undefined ? (around ?? 0) : target + 1,
+    );
     const from = desired ? markdownWindowStart(lines, desired) : 0;
     const to = Math.min(total, from + maxPreviewLines);
     let targetBlock: number | undefined;
-    const blocks = parseMarkdown(lines.slice(from, to).join("\n"), {
+    const parts: Part[] = [];
+    const blocks: MdBlock[] = parseMarkdown(lines.slice(from, to).join("\n"), {
       maxTableCells: MAX_MARKDOWN_TABLE_CELLS,
       ...(refs ? { refs } : {}),
       onHeading: (line, block) => {
         if (line + from === target) targetBlock = block;
       },
+      onPart: (node, first, last, kind) =>
+        parts.push({ node, from: from + first, to: from + last, kind }),
     });
     const anchors = headingAnchors(blocks);
-    if (heading) {
-      if (targetBlock !== undefined)
-        this.scrollTarget = anchors[targetBlock] ?? undefined;
-      else if (anchors.includes(heading)) this.scrollTarget = heading;
-      else if (anchors.includes(headingSlug(heading)))
-        this.scrollTarget = headingSlug(heading);
-    }
+    const anchor = !heading
+      ? undefined
+      : targetBlock !== undefined
+        ? (anchors[targetBlock] ?? undefined)
+        : [heading, headingSlug(heading)].find((a) => anchors.includes(a));
+    const byNode = new Map(parts.map((p) => [p.node, p]));
+    return {
+      ...{ lines, heading, around, from, to },
+      ...{ blocks, anchors, anchor, parts, byNode },
+    };
+  }
+
+  private markdownPreview(lines: string[], link: FilePlace) {
+    const { heading } = link;
+    const placed = this.placed(lines, link.path);
+    this.around ??= link.near
+      ? link.line
+      : placed.find(({ c }) => c.id === link.comment)?.at?.from;
+    if (
+      this.prose?.lines !== lines ||
+      this.prose.heading !== heading ||
+      this.prose.around !== this.around
+    )
+      this.prose = this.parse(lines, heading, this.around);
+    const { from, to, blocks, anchors, anchor, parts, byNode } = this.prose;
+    const total = lines.length;
+    this.parts = parts;
+    this.showsLines = true;
+    const commentable = !!this.owner;
+    // A comment's lines in the file, as its list or its message names them.
+    const named =
+      link.near && link.line
+        ? { from: link.line, to: link.endLine ?? link.line }
+        : undefined;
+    this.scrollTarget = link.comment
+      ? `comment-${link.comment}`
+      : named
+        ? `L${partAt(parts, named.from)?.from ?? parts[0]?.from}`
+        : anchor;
+    const tabbed = (named && parts.find((p) => overlaps(p, named))) ?? parts[0];
     const clippedTable = blocks.some(
       (block) => block.kind === "table" && block.clipped,
     );
+    const content = guard(
+      [this.prose, commentable, named?.from, named?.to, this.drawn(placed)],
+      () => {
+        const under = new Map<Part | undefined, unknown[]>();
+        for (const { c, at } of placed) {
+          if (!at) continue;
+          // Lines before the first part, as a rule's, stand at the top.
+          const part = partAt(parts, at.to);
+          const cards = under.get(part) ?? [];
+          under.set(part, [...cards, this.card(c, this.names(at))]);
+        }
+        const pickable = (node: object): Pickable | undefined => {
+          const p = byNode.get(node);
+          if (!p || (!commentable && !named)) return;
+          return {
+            from: p.from,
+            to: p.to,
+            label: `Comment on ${p.kind.toLowerCase()}: ${firstWords(node)}`,
+            tabbed: p === tabbed,
+            selected: !!named && overlaps(p, named),
+            after: under.get(p) ?? [],
+          };
+        };
+        return [
+          under.get(undefined) ?? nothing,
+          markdownBlocks(blocks, {
+            anchors,
+            ...(commentable || named ? { part: pickable } : {}),
+          }),
+        ];
+      },
+    );
     return html`${
-        heading && !this.scrollTarget
+        heading && !anchor
           ? this.note(
               `No heading “${attachmentName(heading)}” in the file now. It may have changed since the link was sent.`,
             )
@@ -897,7 +1021,21 @@ export class HubFileView extends SignalWatcher(LitElement) {
       }
       ${total > maxPreviewLines ? this.lineLimitNote(from, to, total) : nothing}
       ${clippedTable ? this.note(`Table preview limited to ${count(MAX_MARKDOWN_TABLE_CELLS)} cells. Download for the rest.`) : nothing}
-      <div class="prose">${markdownBlocks(blocks, { anchors })}</div>`;
+      <div class="prose">
+        ${placed
+          .filter(({ at }) => !at)
+          .map(({ c }) =>
+            lostComment(c, this.card(c, { on: "the old lines" })),
+          )}
+        ${content}
+      </div>`;
+  }
+
+  /** What the phone's bar says is marked. */
+  private marked(range: Range) {
+    if (!this.parts) return lineRange(range);
+    const marked = this.parts.filter((p) => overlaps(p, range));
+    return marked.length > 1 ? `${marked.length} parts` : marked[0]?.kind;
   }
 
   protected render() {
@@ -918,12 +1056,13 @@ export class HubFileView extends SignalWatcher(LitElement) {
         : undefined;
     const stage = this.stage(link, name);
     // Only where one can comment: a text that shows its lines, by tap.
+    const marked = this.picking.marked;
     const bar =
       byTap() && this.owner && this.showsLines
         ? commentBar(
-            this.picking.marked,
+            marked && this.marked(marked),
             commentsOf(this.model, this.owner).length,
-            "line",
+            this.parts ? "paragraph" : "line",
             {
               comment: () => this.picking.comment(),
               unmark: () => this.picking.unmark(),
