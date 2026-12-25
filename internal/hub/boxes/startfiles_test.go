@@ -96,3 +96,38 @@ func TestStartWithFiles(t *testing.T) {
 		t.Error("sent twice", saved())
 	}
 }
+
+// Where the agent's program fails, the saved start's message is discarded with
+// its files, and a new start takes the same upload, copied afresh.
+func TestStartWithFilesFails(t *testing.T) {
+	f := newPlayers(t)
+	copies := t.TempDir()
+	f.m.TakeFiles(Attachments{f.db.BlobDir(), copies, blob.DefaultLimits()})
+	cli := filepath.Join(f.s.Home, ".local/bin/claude")
+	good, err := os.ReadFile(cli)
+	check(t, err)
+	check(t, os.WriteFile(cli, []byte("#!/bin/sh\nexit 3\n"), 0700))
+	id := f.upload(t, "dev_phone", "notes.md", "first")
+	q := AgentStart{Device: "dev_phone", Key: "fails", Box: launch.HostID, Harness: "claude",
+		Message: StartMessage{RID: randomRID(), Text: "look", Blocks: string(blocksOf(id))}}
+	made, err := f.m.StartAgent(t.Context(), f.s, q)
+	check(t, err)
+	until(t, "the message discarded", func() bool {
+		s, ok, err := ReadSend(t.Context(), f.db, q.Device, q.Message.RID)
+		return err == nil && ok && s.State == "done" && s.Reason == "agent_gone"
+	})
+	if again, err := f.m.StartAgent(t.Context(), f.s, q); err != nil || again != made {
+		t.Error("a repeat", again, err)
+	}
+
+	copied := filepath.Join(copies, id, "notes.md")
+	check(t, os.WriteFile(copied, []byte("changed"), 0600))
+	check(t, os.WriteFile(cli, good, 0700))
+	q.Key, q.Message.RID = "anew", randomRID()
+	made, err = f.m.StartAgent(t.Context(), f.s, q)
+	check(t, err)
+	f.heard(t, made, attachedNote)
+	if data, err := os.ReadFile(copied); err != nil || string(data) != "first" {
+		t.Error(string(data), err)
+	}
+}
