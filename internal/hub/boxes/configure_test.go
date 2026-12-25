@@ -1,12 +1,12 @@
 package boxes
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"os"
 	"path"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -113,8 +113,10 @@ func TestConfigureAgent(t *testing.T) {
 	is(c.under(t, "same", "big", "high"), "big high")
 	had = len(subtypes(t, c.dir))
 	is(c.under(t, "same", "big", "high"), "big high")
-	if got := subtypes(t, c.dir)[had:]; !slices.Equal(got, []string{"get_settings"}) {
-		t.Error("again, it was asked", got)
+	for _, q := range subtypes(t, c.dir)[had:] {
+		if q != "get_settings" { // the hub may still be asking after the first change
+			t.Error("again, it was asked", q)
+		}
 	}
 	is(c.under(t, "same", "small", ""), ErrKeyReused.Error())
 	if _, err := c.m.ConfigureAgent(t.Context(), AgentChoice{Device: "device", Key: "old", Box: launch.HostID, Agent: c.agent,
@@ -129,11 +131,17 @@ func TestConfigureAgent(t *testing.T) {
 	c.uses(t, launch.HostID, c.agent, "Big 1.0 low")
 }
 
-// A /model that the user sends is a choice like the app's. One that changes
-// nothing isn't.
+// What a command that the user sends changes is a choice like the app's, in the
+// user's word for a model, if there is one. A command that changes nothing isn't.
 func TestConfiguredByMessage(t *testing.T) {
 	c := newChooser(t)
 	c.paired(t, "device")
+	is := func(want string) {
+		t.Helper()
+		if got := c.resumed(t); got != want {
+			t.Errorf("resumed with %q, want %q", got, want)
+		}
+	}
 	if got := c.configure(t, "big", "high"); got != "big high" {
 		t.Fatal(got)
 	}
@@ -144,69 +152,124 @@ func TestConfiguredByMessage(t *testing.T) {
 	n := asked()
 	c.message(t, "device", launch.HostID, c.agent, "/model")
 	until(t, "another look", func() bool { return asked() > n })
-	if got := c.resumed(t); got != "run --model big --effort high" {
-		t.Errorf("after /model alone: %q", got)
-	}
-	c.message(t, "device", launch.HostID, c.agent, "/model small")
+	is("run --model big --effort high")
+
+	// Stopped before the harness has said what it uses.
+	check(t, os.WriteFile(c.dir+"/mute", nil, 0600))
+	c.message(t, "device", launch.HostID, c.agent, "/model")
+	until(t, "the question", func() bool { _, err := os.Stat(c.dir + "/mute"); return err != nil })
+	is("run --model big --effort high")
+
+	c.message(t, "device", launch.HostID, c.agent, "/model small[1m]")
 	c.uses(t, launch.HostID, c.agent, "Small")
-	if got := c.resumed(t); got != "run --model small-1 --effort high" {
-		t.Errorf("after /model small: %q", got)
-	}
+	is("run --model small[1m] --effort high")
+	c.message(t, "device", launch.HostID, c.agent, "/config model=small")
+	c.uses(t, launch.HostID, c.agent, "Small")
+	is("run --model small-1 --effort high")
+	c.message(t, "device", launch.HostID, c.agent, "/effort max")
+	c.uses(t, launch.HostID, c.agent, "Big 1.0 max")
+	is("run --model small-1 --effort max")
 }
 
-// A choice whose answer the app didn't get counts, unless it never arrived. What
-// a message changed counts once the harness has said it.
+// The latest choice is the one that the harness took last, whenever it was asked
+// for. It's no choice before the harness has said so.
 func TestChosen(t *testing.T) {
 	f := newFixture(t)
-	_, k := f.claudeAgent(t)
-	var agent string
-	check(t, f.db.DB.QueryRow("SELECT agent FROM box_starts WHERE job=?", k.Job).Scan(&agent))
-	do := func(change func(*sql.Conn) error) { t.Helper(); check(t, f.db.Tx(t.Context(), change)) }
+	b, k := f.claudeAgent(t)
+	f.exec(t, "UPDATE box_processes SET startup='ready'")
+	r, n := records{f.db}, 0
+	do := func(change func(context.Context, *sql.Conn) error) {
+		t.Helper()
+		check(t, f.db.Tx(t.Context(), func(c *sql.Conn) error { return change(t.Context(), c) }))
+	}
 	is := func(want string) {
 		t.Helper()
-		model, err := chosen(t.Context(), f.db, k.Box, agent, "model")
+		model, err := chosen(t.Context(), f.db, k.Box, "one", "model")
 		check(t, err)
-		effort, err := chosen(t.Context(), f.db, k.Box, agent, "effort")
+		effort, err := chosen(t.Context(), f.db, k.Box, "one", "effort")
 		check(t, err)
 		if got := fmt.Sprint(model, "/", effort); got != want {
 			t.Errorf("chosen: %s, want %s", got, want)
 		}
 	}
-	says := func(id int64, model, effort string) {
+	asks := func(kind, to string) int64 { // for a request of the app's or a question
 		t.Helper()
-		do(func(c *sql.Conn) error {
-			return saveModels(t.Context(), c, k, "settings", id, asJSON(map[string]any{"applied": map[string]string{"model": model, "effort": effort}}))
+		n++
+		w := input{child: k, request: request{Source: "device", Key: fmt.Sprint("configure/", n), Kind: kind}}
+		line, err := claudeLine(claude.ModelLine(claude.LineID(k.Box, w.Source, w.Key), kind, to))
+		check(t, err)
+		w.inputLine, w.LineBytes = line, len(line.Body)
+		w, send, err := r.saveAsk(t.Context(), w, to)
+		if check(t, err); !send {
+			t.Fatal("not to be sent")
+		}
+		check(t, r.settleInput(t.Context(), w, client.Written))
+		return int64(w.HubID)
+	}
+	answers := func(id int64, kind, payload string) {
+		t.Helper()
+		do(func(ctx context.Context, c *sql.Conn) error { return saveModels(ctx, c, k, kind, id, []byte(payload)) })
+	}
+	uses := func(id int64, model, effort string) {
+		t.Helper()
+		answers(id, "settings", fmt.Sprintf(`{"applied":{"model":%q,"effort":%q}}`, model, effort))
+	}
+	says := func(text string) (turn string) {
+		t.Helper()
+		n++
+		s := prompt(b, k)
+		s.RID, s.Text = fmt.Sprintf("b%064d", n), text
+		line, err := s.line()
+		check(t, err)
+		do(func(ctx context.Context, c *sql.Conn) error { _, err := saveSend(ctx, c, s, k, "", line); return err })
+		return line.LineID
+	}
+	done := func(turn string) { // a turn in which the harness did what a message said
+		t.Helper()
+		do(func(ctx context.Context, c *sql.Conn) error {
+			return commandDone(ctx, c, k, event{Kind: "result", Turn: turn, Payload: []byte(`{"command":"any"}`)})
 		})
 	}
-	do(func(c *sql.Conn) error {
-		return saveModels(t.Context(), c, k, "initialize", 1, []byte(`{"models":[{"value":"m"}]}`))
-	})
-	says(2, "m", "low")
-	is("/")
-	do(func(c *sql.Conn) error {
-		return choose(t.Context(), c, input{child: k, request: request{Kind: "model"}, HubID: 3}, "m")
-	})
-	is("m/")
-	says(4, "n", "high") // which follows from the model, and nobody chose
-	is("m/")
-	do(func(c *sql.Conn) error { return changedBy(t.Context(), c, k, "effort") })
-	is("m/")
-	says(5, "n", "high")
-	is("m/")
-	do(func(c *sql.Conn) error { return changedBy(t.Context(), c, k, "effort") })
-	says(6, "n", "max")
-	is("m/max")
 
-	f.exec(t, "UPDATE box_processes SET startup='ready'")
-	w := input{child: k, request: request{Source: "device", Key: "configure/1/effort", Kind: "effort"}}
-	line, err := claudeLine(claude.ModelLine(claude.LineID(k.Box, w.Source, w.Key), "effort", "high"))
-	check(t, err)
-	w.inputLine, w.LineBytes = line, len(line.Body)
-	w, send, err := records{f.db}.saveAsk(t.Context(), w, "high")
-	if check(t, err); !send {
-		t.Fatal("not to be sent")
-	}
-	is("m/high")
-	check(t, records{f.db}.settleInput(t.Context(), w, client.NotWritten))
-	is("m/max")
+	answers(asks("models", ""), "models", `{"models":[{"value":"m"}]}`)
+	uses(asks("settings", ""), "m", "low")
+	is("/")
+	big := asks("model", "big")
+	is("/")
+	answers(big, "model", `{"model":"big-1"}`)
+	is("big/")
+	uses(asks("settings", ""), "big-1", "high") // which follows from the model, and nobody chose
+	is("big/")
+
+	// A message that waited for the turn's end is later than what the app asked for
+	// after it.
+	queued := says("/model small ")
+	answers(asks("model", "big"), "model", `{"model":"big-1"}`)
+	early := asks("settings", "")
+	done(queued)
+	uses(early, "big-1", "high")
+	is("big/")
+	uses(asks("settings", ""), "small-1", "high")
+	is("small/")
+
+	// The app is later than the message, whose effect wasn't told yet.
+	done(says("/model other"))
+	answers(asks("model", "big"), "model", `{"model":"big-1"}`)
+	uses(asks("settings", ""), "big-1", "high")
+	is("big/")
+
+	done(says("/effort max"))
+	uses(asks("settings", ""), "big-1", "max")
+	is("big/max")
+	done(says("/model")) // which only says it
+	uses(asks("settings", ""), "big-1", "max")
+	done(says("/model no-such-model"))
+	uses(asks("settings", ""), "big-1", "max")
+	is("big/max")
+	done("not a message of the user's")
+	uses(asks("settings", ""), "small-1", "low")
+	is("big/max")
+	done(says("/config model=big"))
+	uses(asks("settings", ""), "big-1", "")
+	is("big-1/max")
 }

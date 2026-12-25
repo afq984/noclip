@@ -185,6 +185,9 @@ func (d *decoder) controlFrame(end int64, typ string, f fields) {
 		for _, key := range []string{"cancelled", "still_queued"} {
 			p.count(inner, key)
 		}
+		if model := word(inner.str("model")); model != "" { // which it changed to
+			p["model"] = model
+		}
 		if raw, ok := inner["applied"]; ok {
 			p["applied"] = readApplied(raw)
 		}

@@ -15,7 +15,8 @@ import (
 )
 
 // interruptWait is how long an Interrupt waits for another write, and for the hub
-// to read the end of a turn. An answer waits as long for another write.
+// to read the end of a turn. An answer waits as long for another write, and so does
+// a request about the models.
 const interruptWait = 2 * time.Second
 
 // interruptRead is how long it waits, of that, for the hub to read all but the end
@@ -41,11 +42,8 @@ func (r *router) atOnce(ctx context.Context, db records, s boxSend, a *reply) (s
 	}
 	results := make(chan result, 1)
 	go func() {
-		ctx, cancel := context.WithCancel(r.ctx)
-		defer cancel()
-		late := time.AfterFunc(interruptWait, cancel)
 		answered := false
-		_, err := r.issueInput(ctx, input{child: w.child, request: w.request}, nil, func(ctx context.Context, db records) (input, bool, error) {
+		_, err := r.issueAlone(input{child: w.child, request: w.request}, func(ctx context.Context, db records, begin func() error) (input, bool, error) {
 			if a == nil { // an answer that comes after its turn's end does nothing
 				done, err := r.readUp(ctx, w.child)
 				if err != nil {
@@ -53,8 +51,8 @@ func (r *router) atOnce(ctx context.Context, db records, s boxSend, a *reply) (s
 				}
 				defer done()
 			}
-			if !late.Stop() { // from here on nothing may cut it off
-				return input{}, false, context.Canceled
+			if err := begin(); err != nil {
+				return input{}, false, err
 			}
 			w, out, err := db.admitAtOnce(ctx, s, a, true, true)
 			results <- result{out, err}
@@ -65,7 +63,7 @@ func (r *router) atOnce(ctx context.Context, db records, s boxSend, a *reply) (s
 		case answered:
 			return
 		case err == nil: // another post of the same one got there first
-			_, out, err := db.admitAtOnce(ctx, s, a, true, false)
+			_, out, err := db.admitAtOnce(r.ctx, s, a, true, false)
 			results <- result{out, err}
 		case errors.Is(err, context.Canceled) && r.ctx.Err() == nil:
 			results <- result{error: sendError("busy")}

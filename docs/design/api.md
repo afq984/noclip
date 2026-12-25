@@ -1415,14 +1415,18 @@ with control requests, which Claude Code answers in about 20 ms, also at work an
   starts with Claude Code's next request to its API, so also in the middle of a turn, and an effort with the next turn. A
   subagent that runs keeps its model. Nothing is written into the user's settings.
 - **The next run** gets the user's choice, as `--model` and `--effort`: Claude Code itself goes on with the model of its last
-  answer, and forgets the effort. An agent whose user never chose gets neither. A `/model` or an `/effort` that was sent
-  as a message and changed something is a choice, too. `agent_choices` has each with its request, so the latest counts
-  that wasn't refused, also if no answer came.
+  answer, and forgets the effort. An agent whose user never chose gets neither. A message that was a command, such as
+  `/model`, `/effort` or `/config`, makes a choice too, if Claude Code uses another model or effort after it. For
+  `/model NAME` that is the name, as Claude Code only tells the ID of the model that runs. A choice counts once Claude
+  Code has taken it, and the last taken goes to the next run (`agent_choices`). So a `/model` that waited for the turn's
+  end wins over what the app asked for meanwhile.
+  - **Limits:** a choice is lost if the agent ends in the few milliseconds before Claude Code has said what it uses. A
+    `/model` that names the model in use in another way is no choice: `opusplan` while its everyday model runs already.
 - **Names.** Claude Code calls an entry "Big" and begins its description with "Big 1.0 · ". Then the hub takes that as the
   name, and the rest as the description.
 - **The record's `model`** is a name of the model that runs, never "Default": that of the first other entry for the same model,
-  otherwise the model's ID. The hub asks for it when a run is ready, and after a message that was a `/model` or an
-  `/effort`. A run from before an update of the hub is asked once, too.
+  otherwise the model's ID. The hub asks for it when a run is ready, after a change that the app asked for, and after each
+  message that was a command. A run from before an update of the hub is asked once, too.
 - **Saved** in `agent_models`, one row for each agent, in the step that saves Claude Code's answer. So a hub restart asks
   nothing again.
 

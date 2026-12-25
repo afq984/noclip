@@ -296,7 +296,7 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 			}
 		}
 		if decision == "applied" && e.Kind == "result" {
-			if err := modelsDue(ctx, c, k, e.Payload); err != nil {
+			if err := commandDone(ctx, c, k, e); err != nil {
 				return err
 			}
 		}

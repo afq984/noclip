@@ -79,7 +79,7 @@ type liveAgent struct {
 	changed        bool   // since the last pass
 	stopAsked      bool   // the user stopped it
 	turn           bool   // it had one open as the pass began
-	models         int    // what the hub has to ask of its models: modelsUnknown, modelsKnown, or what it uses
+	models         int64  // what the hub has to ask of its models: modelsUnknown, modelsKnown, or what it uses
 }
 
 func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
@@ -90,7 +90,7 @@ func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
 		coalesce(s.folder,''),coalesce(s.session,''),
 		EXISTS (SELECT 1 FROM box_drivers d WHERE d.box=s.box AND d.agent=s.agent AND d.job=s.job AND d.turn IS NOT NULL),
 		CASE WHEN EXISTS (SELECT 1 FROM box_stream_ranges f WHERE (f.box,f.instance,f.process)=(s.box,s.instance,s.process) AND f.kind='fault')
-			THEN 0 ELSE coalesce((SELECT due FROM agent_models m WHERE m.box=s.box AND m.agent=s.agent AND m.job=s.job),-1) END
+			THEN 0 ELSE coalesce((SELECT due*since FROM agent_models m WHERE m.box=s.box AND m.agent=s.agent AND m.job=s.job),-1) END
 		FROM box_starts s JOIN box_processes p USING(box,instance,process)
 		WHERE s.box=? AND s.instance=? AND s.kind='agent' AND s.outcome='started' AND p.forget_state='kept'
 		ORDER BY s.process`, r.local.id, r.client.Instance())
@@ -119,7 +119,7 @@ type liveLoop struct {
 	news   chan error        // nil unless a wait is under way
 	stuck  sync.Map          // messages whose failure is logged, by number
 	owed   map[string]bool   // runs that may still be owed a refusal
-	asked  map[string]bool   // runs that an earlier hub didn't ask for their models
+	asked  sync.Map          // by run, what of its models it was asked for
 	stops  map[string]*stopping
 	left   map[string]leftOpen // runs whose process is gone and output isn't
 	others others              // programs in the sessions of the host's agents
@@ -131,7 +131,7 @@ type liveLoop struct {
 func (m *Manager) live(r *router, pass outputPass, wake <-chan struct{}) error {
 	ctx, cancel := context.WithCancel(r.ctx)
 	x := &liveLoop{router: r, m: m, own: client.New(fmt.Sprintf("/proc/self/fd/%d", r.socket), r.client.Instance()),
-		owed: make(map[string]bool), asked: make(map[string]bool), stops: make(map[string]*stopping), left: make(map[string]leftOpen)}
+		owed: make(map[string]bool), stops: make(map[string]*stopping), left: make(map[string]leftOpen)}
 	defer x.beside.Wait()
 	defer x.own.Close()
 	defer cancel()

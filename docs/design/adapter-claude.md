@@ -72,8 +72,8 @@ conversation, and a box has none to give.
 ### What is protected
 
 - **The user's authority.** Nothing a box writes sends a prompt, answers a question, picks a session or changes a
-  start's choices. One exception: after a message that was a `/model` or an `/effort`, the agent's own next run gets the
-  model or the effort that Claude Code said it uses then. The only lines the hub writes without a user request are
+  start's choices. One exception: after a user's message that Claude Code took for a command, such as `/effort` or
+  `/config`, the agent's own next run gets the model or the effort that Claude Code said it uses then. The only lines the hub writes without a user request are
   `initialize`, the questions about the agent's models, and a refusal ("Refusing"). The adapter never replies to a
   request from the CLI otherwise.
 - **The session.** At most one driver per session (Harness interfaces). Claude Code doesn't enforce that (row 12), so

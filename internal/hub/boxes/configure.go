@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
@@ -56,8 +57,7 @@ func (m *Manager) ConfigureAgent(ctx context.Context, q AgentChoice) (AgentModel
 			return AgentModels{}, err
 		}
 	}
-	// Not before the change is answered: Claude Code may answer a later question first.
-	if err := open.put(ctx, k, ofHub("settings"), ""); err != nil {
+	if err := (records{m.store}).settled(ctx, k); err != nil {
 		return AgentModels{}, err
 	}
 	return readModels(ctx, m.store, k.Box, k.Job)
@@ -70,45 +70,40 @@ func (a AgentModels) offers(model, effort string) bool {
 	return i >= 0 && (effort == "" || slices.Contains(a.Models[i].Efforts, effort))
 }
 
-// choose saves what the user chose, with the request w for it.
-func choose(ctx context.Context, c *sql.Conn, w input, to string) error {
+// choose saves what the user asks for with the request w. It's no choice until
+// the harness has taken it.
+func choose(ctx context.Context, c *sql.Conn, w input, kind, to string) error {
 	return changeOne(ctx, c, `INSERT INTO agent_choices(box,agent,kind,request,value)
-		SELECT box,agent,?3,?4,?5 FROM box_starts WHERE box=?1 AND job=?2`, w.Box, w.Job, w.Kind, w.HubID, to)
+		SELECT box,agent,?3,?4,?5 FROM box_starts WHERE box=?1 AND job=?2`, w.Box, w.Job, kind, w.HubID, to)
 }
 
-// chosen is the model or the effort that the user chose last for an agent: "" for
-// none, or if a message changed it and the harness hasn't said to what. What the
-// harness refused, or never got, is no choice.
+// taken saves that a harness has taken a request as its last. value is what it uses
+// then, for a message that doesn't say what it chooses.
+func taken(ctx context.Context, c *sql.Conn, k child, kind string, request int64, value string) error {
+	_, err := c.ExecContext(ctx, `INSERT INTO agent_choices(box,agent,kind,request,value,took)
+		SELECT box,agent,?3,?4,?5,(SELECT coalesce(max(took),0)+1 FROM agent_choices c WHERE (c.box,c.agent)=(s.box,s.agent))
+		FROM box_starts s WHERE box=?1 AND job=?2 ON CONFLICT DO UPDATE SET took=excluded.took`, k.Box, k.Job, kind, request, value)
+	return err
+}
+
+// chosen is the model or the effort that the user chose last for an agent and its
+// harness took, or "".
 func chosen(ctx context.Context, db *store.Store, box, agent, kind string) (value string, err error) {
-	err = db.DB.QueryRowContext(ctx, `SELECT value FROM agent_choices c WHERE box=? AND agent=? AND kind=?
-		AND NOT EXISTS (SELECT 1 FROM box_events INDEXED BY box_event_match
-			WHERE box=c.box AND matched_hub_id=c.request AND kind='control_error')
-		AND NOT EXISTS (SELECT 1 FROM box_requests r JOIN box_inputs i USING(box,source,request_key)
-			WHERE r.box=c.box AND r.hub_id=c.request AND i.outcome='notWritten')
-		ORDER BY request DESC LIMIT 1`, box, agent, kind).Scan(&value)
+	err = db.DB.QueryRowContext(ctx, `SELECT value FROM agent_choices WHERE box=? AND agent=? AND kind=? AND took IS NOT NULL
+		ORDER BY took DESC LIMIT 1`, box, agent, kind).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
 	return value, err
 }
 
-// changedBy keeps that a message was a /model or an /effort, which is a choice of
-// the user's too.
-func changedBy(ctx context.Context, c *sql.Conn, k child, command string) error {
-	_, err := c.ExecContext(ctx, `INSERT OR IGNORE INTO agent_choices(box,agent,kind,request,value)
-		SELECT box,agent,?3,(SELECT coalesce(max(hub_id),0) FROM box_requests r WHERE r.box=s.box AND r.job=s.job AND r.kind='message'),''
-		FROM box_starts s WHERE box=?1 AND job=?2`, k.Box, k.Job, command)
-	return err
-}
+var modelMessage = regexp.MustCompile(`^/model\s+(\S+)\s*$`)
 
-// changedTo completes that with what the answer to a later question, id, says. A
-// message that changed nothing, as "/model" alone, was no choice.
-func changedTo(ctx context.Context, c *sql.Conn, k child, kind string, id int64, was, now string) error {
-	do := "UPDATE agent_choices SET value=?5"
-	if was == now {
-		do = "DELETE FROM agent_choices"
+// namedModel is the model that a message chooses, if it takes effect, or "". Claude
+// Code only tells the ID of the model in use, and "opusplan" is two.
+func namedModel(text string) string {
+	if m := modelMessage.FindStringSubmatch(text); m != nil && claude.Word(m[1]) {
+		return m[1]
 	}
-	_, err := c.ExecContext(ctx, do+` WHERE box=?1 AND agent=(SELECT agent FROM box_starts WHERE box=?1 AND job=?2)
-		AND kind=?3 AND request<?4 AND value='' AND ?5<>''`, k.Box, k.Job, kind, id, now)
-	return err
+	return ""
 }

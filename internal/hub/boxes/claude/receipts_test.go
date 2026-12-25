@@ -366,6 +366,9 @@ func TestControlSummary(t *testing.T) {
 		`"applied":{"model":"big-1","effort":"low","ultracode":false}`:                                                                                                 `{"applied":{"model":"big-1","effort":"low"},"subtype":"success"}`,
 		`"applied":{"model":"small-1","effort":null}`:                                                                                                                  `{"applied":{"model":"small-1"},"subtype":"success"}`,
 		`"applied":[]`: `{"applied":{},"subtype":"success"}`,
+		// What it changed to.
+		`"model":"big-1"`:   `{"model":"big-1","subtype":"success"}`,
+		`"model":["big-1"]`: `{"subtype":"success"}`,
 		// Damaged entries and overlong names are counted, not named.
 		`"commands":[{"name":"a"},"x",{"name":7},{"name":""},{"name":"` + long + `"},{}]`: `{"commands":["a"],"commandsOmitted":5,"subtype":"success"}`,
 		`"commands":[]`:   `{"commands":[],"subtype":"success"}`,

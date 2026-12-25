@@ -209,6 +209,11 @@ func saveSend(ctx context.Context, c *sql.Conn, s boxSend, k child, reason strin
 		if err := insertRequest(ctx, c, &w); err != nil {
 			return out, err
 		}
+		if model := namedModel(s.Text); model != "" {
+			if err := choose(ctx, c, w, "model", model); err != nil {
+				return out, err
+			}
+		}
 		held = w.HubID
 	}
 	return recordSend(ctx, c, s, held, reason)

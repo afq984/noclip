@@ -22,8 +22,8 @@ const offered = `{"models":[` +
 	`{"value":"small","resolvedModel":"small-1","displayName":"Small"},{"value":"closed"},{"displayName":"Nothing to ask for it with"}]}`
 
 // withModels is a harness that tells its models and does what a request or a
-// message says of them. It keeps what it is sent in $1/in, and stops reading while
-// $1/deaf is there.
+// message says of them. It keeps what it is sent in $1/in, stops reading while
+// $1/deaf is there, and removes $1/mute instead of telling what it uses.
 const withModels = `dir=$1 model=big-1 effort=low
 	answer() { printf '{"type":"control_response","response":{"request_id":"%s","subtype":"success","response":%s}}\n' "$id" "$1"; }
 	word() { to=${line#*\"$1\":\"}; to=${to%%\"*}; }
@@ -32,16 +32,17 @@ const withModels = `dir=$1 model=big-1 effort=low
 		word request_id; id=$to
 		case $line in
 		*'"initialize"'* | *'"list_models"'*) answer '` + offered + `';;
-		*'"get_settings"'*) answer '{"applied":{"model":"'$model'","effort":"'$effort'","more":1},"effective":{}}';;
+		*'"get_settings"'*) [ -e "$dir/mute" ] && rm "$dir/mute" && continue
+			answer '{"applied":{"model":"'$model'","effort":"'$effort'","more":1},"effective":{}}';;
 		*'"model":"closed"'*)
 			printf '{"type":"control_response","response":{"request_id":"%s","subtype":"error","error":"Not for you."}}\n' "$id";;
-		*'"set_model"'*) word model; case $to in small) model=small-1;; *) model=big-1;; esac; answer '{}';;
+		*'"set_model"'*) word model; case $to in small) model=small-1;; *) model=big-1;; esac; answer '{"model":"'$model'"}';;
 		*'"apply_flag_settings"'*) word effortLevel; effort=$to; answer '{}';;
-		*'"text":"/model'*)
-			case $line in *small*) model=small-1; esac
-			word uuid
-			printf '{"type":"command_lifecycle","command_uuid":"%s","state":"started"}\n' "$to"
-			printf '{"type":"result","subtype":"success","is_error":false,"num_turns":0,"local_command":"model"}\n';;
+		*'"text":"/'*)
+			case $line in *small*) model=small-1;; *both*) model=big-1;; *max*) effort=max; esac
+			word uuid; id=$to; word text; to=${to#/}
+			printf '{"type":"command_lifecycle","command_uuid":"%s","state":"started"}\n' "$id"
+			printf '{"type":"result","subtype":"success","is_error":false,"num_turns":0,"local_command":"%s"}\n' "${to%% *}";;
 		esac
 		while [ -e "$dir/deaf" ]; do sleep .02; done
 	done`
@@ -142,6 +143,35 @@ func TestModelsAfterUpdate(t *testing.T) {
 	}
 	if got := subtypes(t, silent); !slices.Equal(got, []string{"initialize"}) {
 		t.Error("without models was asked", got)
+	}
+}
+
+// A hub that ends before it has written its question leaves it to the next one.
+func TestModelsAskedAfterRestart(t *testing.T) {
+	f := liveFleet(t, 1)
+	id := f.ids[0]
+	f.withModels(t, id, "a")
+	_, k, err := f.m.asks(t.Context(), id, "a")
+	check(t, err)
+	f.m.Bar()
+	f.m.Close()
+	f.m = nil
+	f.reopen(t)
+	f.exec(t, "UPDATE agent_models SET model='small-1',effort=''")
+	check(t, f.db.Tx(t.Context(), func(c *sql.Conn) error { return modelsDue(t.Context(), c, k, 0) }))
+	q := ofHub("settings")
+	line, err := claudeLine(claude.ModelLine(claude.LineID(id, q.Source, q.Key), q.Kind, ""))
+	check(t, err)
+	if _, send, err := (records{f.db}).saveAsk(t.Context(), input{child: k, request: q, inputLine: line, LineBytes: len(line.Body)}, ""); err != nil || !send {
+		t.Fatal(send, err)
+	}
+	f.uses(t, id, "a", "Small")
+	f.hub(t)
+	check(t, f.m.SetRunning(t.Context(), id, f.s, true))
+	f.uses(t, id, "a", "Big 1.0 low")
+	w, err := loadInput(t.Context(), f.db.DB, k, q)
+	if check(t, err); w.Outcome != "notWritten" {
+		t.Error("the first question is", w.Outcome)
 	}
 }
 
