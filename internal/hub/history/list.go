@@ -201,7 +201,7 @@ func readHead(s Session) (Head, error) {
 		line, err := r.ReadBytes('\n')
 		if err == io.EOF {
 			if s.Kind == "claude" && s.size > headBytes {
-				out.Title, err = endTitle(f, s.size)
+				out.Title, err = endTitle(f, s.size, out.Cwd)
 				return out, err
 			}
 			return out, nil
@@ -240,12 +240,15 @@ func readHead(s Session) (Head, error) {
 // endTitle names a long Claude Code conversation whose start has no message of
 // the user's, as when the file was begun anew in the middle of it. Claude Code
 // writes these rows again and again as the file grows, so that the end has them.
-func endTitle(f io.ReaderAt, size int64) (string, error) {
+// The name the user gave counts, else what they last wrote. A title that Claude
+// Code generated (ai-title) doesn't: with only that, the folder names it.
+func endTitle(f io.ReaderAt, size int64, folder string) (string, error) {
 	end, err := io.ReadAll(io.NewSectionReader(f, size-headBytes, headBytes))
 	if err != nil {
 		return "", err
 	}
-	var named, guessed, last string
+	var named, last string
+	var titled bool
 	for line := range bytes.Lines(end) {
 		// Only these rows are worth decoding; the first line may be half a row.
 		if !bytes.HasPrefix(line, []byte(`{"type":"`)) || len(line) > headRow {
@@ -257,7 +260,8 @@ func endTitle(f io.ReaderAt, size int64) (string, error) {
 		case "custom-title":
 			at, field = &named, "customTitle"
 		case "ai-title":
-			at, field = &guessed, "aiTitle"
+			titled = true
+			continue
 		case "last-prompt":
 			at, field = &last, "lastPrompt"
 		default:
@@ -271,5 +275,9 @@ func endTitle(f io.ReaderAt, size int64) (string, error) {
 			*at = text
 		}
 	}
-	return transcript.Chars(transcript.FirstLine(cmp.Or(named, guessed, last)), 160), nil
+	name := cmp.Or(named, last)
+	if name == "" && titled && folder != "" {
+		name = filepath.Base(folder)
+	}
+	return transcript.Chars(transcript.FirstLine(name), 160), nil
 }

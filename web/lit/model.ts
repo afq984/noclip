@@ -153,17 +153,13 @@ function peerRefKey(
 }
 export type InputOrigin = "stop" | "keys" | "ask";
 export type ListOrigin = { id: string; needs: boolean };
-/** A box agent started without a name is called by its folder (api.md §2.9). */
+/** What a box agent without a name is called: its folder's (api.md §2.9). */
+export const folderName = (a: Agent) =>
+  a.cwd?.split("/").findLast((part) => part && part !== "~") ??
+  a.harnessName ??
+  a.kind;
 const named = (a: Agent): Agent =>
-  a.name || !a.box
-    ? a
-    : {
-        ...a,
-        name:
-          a.cwd?.split("/").findLast((part) => part && part !== "~") ??
-          a.harnessName ??
-          a.kind,
-      };
+  a.name || !a.box ? a : { ...a, name: folderName(a) };
 function originOf(state: unknown): ListOrigin | undefined {
   const origin = (state as { origin?: Partial<ListOrigin> } | null)?.origin;
   return typeof origin?.id === "string" && typeof origin.needs === "boolean"

@@ -96,7 +96,7 @@ var refusals = []struct {
 // new one here, as one without a process has nothing else to tell of it.
 func (x *msgServer) saved(ctx context.Context, agent string, isNew bool) msgwire.Answer {
 	a, run := msgwire.Answer{OK: true, Agent: agent}, AgentRun{Box: x.box, Agent: agent}
-	x.m.store.DB.QueryRowContext(ctx, "SELECT name,job FROM box_drivers WHERE box=? AND agent=?", x.box, agent).Scan(&a.Name, &run.Run)
+	x.m.store.DB.QueryRowContext(ctx, "SELECT "+ShownName+",d.job FROM box_drivers d WHERE d.box=? AND d.agent=?", x.box, agent).Scan(&a.Name, &run.Run)
 	if isNew && x.m.agents.Changed != nil {
 		x.m.agents.Changed(run)
 	}
@@ -121,7 +121,7 @@ func (x *msgServer) fault(me asker, err error) msgwire.Answer {
 // within the pair's bound. It returns what it counted under.
 func (x *msgServer) mayWrite(ctx context.Context, me asker, r AgentRequest) (string, error) {
 	var name, starter string
-	err := x.m.store.DB.QueryRowContext(ctx, `SELECT d.name,s.starter FROM box_drivers d JOIN box_starts s USING(box,job)
+	err := x.m.store.DB.QueryRowContext(ctx, `SELECT `+ShownName+`,s.starter FROM box_drivers d JOIN box_starts s USING(box,job)
 		WHERE d.box=? AND d.agent=?`, x.box, r.To).Scan(&name, &starter)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", err

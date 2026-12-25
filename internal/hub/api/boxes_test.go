@@ -624,3 +624,59 @@ func TestWelcomeAttach(t *testing.T) {
 		}
 	}
 }
+
+// agent.rename is the user's: an empty name takes theirs away, and one that
+// isn't said is refused.
+func TestRenameAgentAnswers(t *testing.T) {
+	f := newAPI(t)
+	f.s.State.Box(hub.Box{Box: "b-1", Phase: "running", Harnesses: []string{"claude"}})
+	var asked []string
+	var answer error
+	f.s.Boxes = &Boxes{Rename: func(_ context.Context, box, agent, name string) error {
+		asked = append(asked, box+" "+agent+" "+name)
+		return answer
+	}}
+	c, _ := connectWelcome(t, f)
+	n := 0
+	ask := func(q map[string]any) string {
+		t.Helper()
+		n++
+		q["t"], q["id"] = "agent.rename", fmt.Sprint(n)
+		if q["box"] == nil {
+			q["box"] = map[string]any{"box": "b-1", "agent": "a-1"}
+		}
+		send(t, c, q)
+		r := read(t, c)
+		delete(r, "re")
+		delete(r, "msg")
+		out, err := json.Marshal(r)
+		check(t, err)
+		return string(out)
+	}
+	for _, bad := range []map[string]any{{}, {"name": 1}, {"name": nil}} {
+		if got := ask(bad); got != `{"code":"bad_request","t":"err"}` || len(asked) != 0 {
+			t.Fatal(bad, got, asked)
+		}
+	}
+	if got := ask(map[string]any{"name": "x", "box": map[string]any{"box": "b-9", "agent": "a-1"}}); got != `{"code":"not_found","t":"err"}` || len(asked) != 0 {
+		t.Fatal(got, asked)
+	}
+	for _, name := range []string{"Login work", ""} {
+		if got := ask(map[string]any{"name": name}); got != `{"t":"ok"}` || asked[len(asked)-1] != "b-1 a-1 "+name {
+			t.Fatal(name, got, asked)
+		}
+	}
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{boxes.ErrBadName, `{"code":"bad_request","t":"err"}`},
+		{boxes.ErrNoAgent, `{"code":"not_found","t":"err"}`},
+		{fmt.Errorf("%w: cut", boxes.ErrNotOpen), `{"code":"box_unavailable","detail":{"reason":"recovering"},"t":"err"}`},
+	} {
+		answer = c.err
+		if got := ask(map[string]any{"name": "x"}); got != c.want {
+			t.Error(c.err, got)
+		}
+	}
+}

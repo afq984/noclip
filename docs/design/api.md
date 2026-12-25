@@ -1053,6 +1053,7 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
 | `agent.resume{key,box,run,acceptIncompleteScan?}`, `run` from `driver.run` | `ok{run}` once saved, the new run | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the latest; else not offered, or `session_move`), `session_held`, `scan_failed`, `scan_incomplete`, `rid_conflict`; on the host `bad_request` for its folder | The same attempt. | driver starting; `outcome` stays until it is live |
 | `agent.models{box}` | `ok{models,value?,effort?}` | `box_unavailable`, `agent_state` (the driver's state, or its `reason`), `not_supported`, `outcome_unknown` (no answer in 5 s) | Asks again. | the record's `model` and `effort` |
 | `agent.configure{key,box,run,model?,effort?}`, at least one of the two | `ok{value?,effort?}`: what holds then | `box_unavailable`, `agent_state` (as `agent.models`, or `run_changed`), `not_supported` (not in the list), `harness_refused` with the harness's sentence in `msg`, `rid_conflict`, `outcome_unknown` (no answer in 5 s) | Changes nothing again, and says what holds now. After `outcome_unknown` a new key is harmless. | the record's `model` and `effort` |
+| `agent.rename{box,name}`, `box` as `{box,agent}`; `name` as at `agent.start`, or `""` | `ok` once saved | `not_found`, `bad_request` (no `name`, or one that can't be a name), `box_unavailable` | Changes nothing again. It has no `key`. | the record's `name` and `renamed` |
 | `agent.discard{box,loss}`, after the trial | `ok` once recorded | `not_supported` in the trial; later `agent_state`, `loss_changed` | `ok` if that loss was discarded. | `driver.loss` is gone |
 
 - **Stopping a box** ends every process in it and keeps its home. A turn without a result becomes `outcome: "unknown"`,
@@ -1379,7 +1380,8 @@ diagnostic, attribution or capability a box supplies routes a request, names a t
 | Agent field | Where the hub gets it |
 |---|---|
 | `m`, `term`, `box`, `kind`, `harnessName` | Its own box record and the harness chosen at `agent.start`. |
-| `name` | The one given at `agent.start`, else empty: the app then shows the folder's last part. Only a label: nothing finds an agent by it. A name the user gives will replace it (no request yet). |
+| `name` | The one given since its start ("Names", below), else the one given at `agent.start`, else empty: the app then shows the folder's last part. Only a label: nothing finds an agent by it. |
+| `renamed` | `{by: "user"\|"agent", was}`, only where `name` was given since the start: who gave it, and the name without it, which may be `""`. |
 | `session` | A Claude Code host agent's session ID, once a message has been written to it or it went on with a conversation: with `cwd`, what `claude --resume` takes. |
 | `startedBy` | The saved start's starter: the ID of the agent in the same box that started this one. Left out when the user did, as for every agent so far. |
 | `conv.key`, `cwd` | The saved start: the session and folder noclip chose, never the ones the output names. `cwd` is sent with the box's or host's home written `~` (`~` itself, or `~/…`); what is saved is the full path. |
@@ -1412,6 +1414,12 @@ with control requests, which Claude Code answers in about 20 ms, also at work an
   `{value, name, description?, efforts?}`, in Claude Code's order. What an entry lacks, or has in a form that isn't
   known, is left out; one without a usable `value` isn't listed. `value` in the answer is the entry that stands for the model
   in use, and left out if none does. If several do, it's the one the user chose, otherwise the first.
+- **Names.** `agent.rename` names an agent for the user, running or stopped, and `noclip-msg rename` lets an agent name
+  itself and those it started ([Messages between agents](agent-messages.md)). The hub saves such a name beside the one
+  from the start, which stays: an empty name from the user takes the given one away, and `renamed.was` shows again. A
+  name that the user gave can't be changed by an agent until the user takes it away. The name holds over Stop, Resume
+  and a restart of the hub, reaches every device with the record, and is what notifications, messages between agents and
+  the history list call the agent from then on. Messages already sent keep the old one.
 - **`agent.configure`** has the agent use a model of the list (`set_model`), one of its efforts (`apply_flag_settings`), or
   both, and then asks what holds. The hub refuses what isn't in the list, as Claude Code says yes to any word. A model
   starts with Claude Code's next request to its API, so also in the middle of a turn, and an effort with the next turn. A
@@ -1614,8 +1622,8 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
   it that begins `[noclip] ` and says that the message is every line that starts with `>`, and marks every line of the
   agent's text with `> `, so that nothing in it reads as noclip's or the user's. The hub marks the event from its records
   of who sent each prompt. A text with a line that begins `[noclip] ` it marks whatever the records say, unless it is
-  exactly what the user sent. `agent` and `name` are there when the whole row is one agent's: `text` is then what the agent wrote,
-  without noclip's line and marks. It is empty on a row the hub can't tell about. Without `from` the message is the user's.
+  exactly what the user sent. `agent` and `name` are there when the whole row is one agent's: `name` is what noclip's line called the agent
+  when it was said, so a later rename leaves it, and `text` is what the agent wrote, without that line and the marks. It is empty on a row the hub can't tell about. Without `from` the message is the user's.
   - **With `event` the row is noclip's notice** about `agent`, which this one started: `ended`, `interrupted`, `error`,
     `stopped`, `cut_off` (it stopped in the middle of its work), `failed` (it didn't start) or `unknown` (nobody can tell
     whether it did). `text` is what that agent said, without noclip's line and marks: its last message, its error, or what
