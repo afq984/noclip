@@ -593,9 +593,9 @@ test.describe("desk", () => {
     await page.evaluate(() => {
       const { storage } =
         document.querySelector<HubFileView>("hub-file-view")!.model;
-      const set = storage.set.bind(storage);
-      storage.set = (key, value) =>
-        key === "boxSends" ? new Promise(() => {}) : set(key, value);
+      const update = storage.update.bind(storage);
+      storage.update = (key, change) =>
+        key === "boxSends" ? new Promise(() => {}) : update(key, change);
     });
     await send(page).click();
     await expect(chip(page)).toHaveCount(0);

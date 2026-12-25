@@ -43,7 +43,10 @@ export const notSent = (online: boolean) =>
 export class LocalData {
   private db: Promise<IDBDatabase | undefined> | undefined;
   private name = boxPreview ? "hub-lit-preview" : "hub-lit-v1";
-  private journal = `${this.name === "hub-lit-v1" ? "hub-lit" : this.name}-draft-recovery`;
+  private prefix = this.name === "hub-lit-v1" ? "hub-lit" : this.name;
+  private journal = `${this.prefix}-draft-recovery`;
+  /** Where a page says which unsent things the user has just taken out, for the others. */
+  private removal = `${this.prefix}-removed`;
   private said = new Signal.State("");
   /** What the app says of this store. */
   get warning() {
@@ -124,13 +127,66 @@ export class LocalData {
       return undefined;
     }
   }
-  journalDrafts(drafts: Record<string, string>) {
+  /** Every tab writes the one journal, so a write says which drafts it changes: what `drafts` has
+   * for those `keys` goes in, or comes out, and the rest stays as stored. With no `keys`, `drafts`
+   * is the whole of it. */
+  journalDrafts(drafts: Record<string, string>, keys?: string[]) {
     try {
-      if (!this.gone && typeof localStorage !== "undefined")
-        localStorage.setItem(this.journal, JSON.stringify(drafts));
+      if (this.gone || typeof localStorage === "undefined") return;
+      const stored = keys && this.draftJournal();
+      let all = drafts;
+      if (stored) {
+        all = stored;
+        for (const key of keys)
+          if (drafts[key] === undefined) delete all[key];
+          else all[key] = drafts[key];
+      }
+      localStorage.setItem(this.journal, JSON.stringify(all));
     } catch {
       this.warning =
         "Draft recovery storage unavailable; allow the draft to save before closing.";
+    }
+  }
+  /** The drafts another page has just written or taken out, as its `storage` event tells; a draft
+   * taken out has no value. */
+  draftsElsewhere(event: {
+    key: string | null;
+    oldValue: string | null;
+    newValue: string | null;
+  }): [string, string | undefined][] {
+    if (this.gone || event.key !== this.journal || event.newValue === null)
+      return [];
+    try {
+      const was = JSON.parse(event.oldValue ?? "{}"),
+        is = JSON.parse(event.newValue);
+      return Object.keys({ ...was, ...is })
+        .filter((key) => was[key] !== is[key])
+        .map((key) => [key, is[key]]);
+    } catch {
+      return [];
+    }
+  }
+  /** Says which messages and files are gone, by their IDs: the other pages drop them too. */
+  tellRemoved(ids: string[]) {
+    try {
+      if (this.gone || !ids.length || typeof localStorage === "undefined")
+        return;
+      localStorage.setItem(this.removal, JSON.stringify(ids));
+    } catch {
+      // A message is still looked up in the database before it's posted.
+    }
+  }
+  /** What another page's `tellRemoved` named, as this page's `storage` event tells. */
+  removedElsewhere(event: {
+    key: string | null;
+    newValue: string | null;
+  }): string[] {
+    if (this.gone || event.key !== this.removal || event.newValue === null)
+      return [];
+    try {
+      return JSON.parse(event.newValue);
+    } catch {
+      return [];
     }
   }
   /** Records what data stored before this was recorded belongs to: its hub ("" if no credential
@@ -233,8 +289,10 @@ export class LocalData {
       }));
     if (done) {
       try {
-        if (typeof localStorage !== "undefined")
+        if (typeof localStorage !== "undefined") {
           localStorage.removeItem(this.journal);
+          localStorage.removeItem(this.removal);
+        }
       } catch {
         // Unavailable storage holds no journal.
       }
@@ -278,12 +336,26 @@ export class LocalData {
    * the write however long that takes, unless the caller gives a `limit` in milliseconds: then
    * it answers false after that, and the write may still be taken later. */
   set(key: string, value: unknown, limit?: number): Promise<boolean> {
+    return this.write((store) => store.put(value, key), limit);
+  }
+  /** Stores what `change` makes of what is stored, in one transaction, so that another tab's
+   * write comes before it or after it. Else as `set`. */
+  update<T>(key: string, change: (stored: T | undefined) => T) {
+    return this.write((store) => {
+      const read = store.get(key);
+      read.onsuccess = () => store.put(change(read.result), key);
+    });
+  }
+  private write(
+    work: (store: IDBObjectStore) => void,
+    limit?: number,
+  ): Promise<boolean> {
     const written = this.using(
       true,
       (db) =>
         new Promise<boolean>((resolve) => {
           const tx = db.transaction("data", "readwrite");
-          tx.objectStore("data").put(value, key);
+          work(tx.objectStore("data"));
           tx.oncomplete = () => {
             if (this.warning === unsaved) this.warning = "";
             resolve(true);

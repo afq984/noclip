@@ -136,6 +136,10 @@ export class BoxFiles {
   private timers = new Set<ReturnType<typeof setTimeout>>();
   /** The minute of the last pasted picture, and how many it has had. */
   private pasted = { minute: "", count: 0 };
+  /** The files this tab has put in a tray and not yet seen stored, and those it has taken out:
+   * what it knows better than the store, which other tabs write too. */
+  private added = new Set<string>();
+  private removed = new Set<string>();
   /** The last write of the trays, for a reload to wait for. */
   saved: Promise<unknown> = Promise.resolve();
 
@@ -172,26 +176,56 @@ export class BoxFiles {
       this.of(key).map((f) => (f.id === id ? { ...f, ...changes } : f)),
     );
   }
+  /** Stores this tab's trays among the others': a file another tab has added stays, and one
+   * that another has taken out stays out. */
   private save(model: HubStore) {
+    const mine = Object.entries(this.trays.get()),
+      added = [...this.added];
     // What the hub has is kept by its ID; what it doesn't have yet is kept whole.
-    const rows = (whole: boolean) =>
-      Object.fromEntries(
-        Object.entries(this.trays.get()).map(([key, files]) => [
-          key,
-          files.map(({ state, progress, file, blob, ...kept }) => ({
-            ...kept,
-            ...(blob
-              ? { blob }
-              : whole && file && !final.has(kept.error)
-                ? { file }
-                : {}),
-          })),
-        ]),
-      ) satisfies SavedBoxFiles;
+    const row = (
+      { state, progress, file, blob, ...kept }: BoxFile,
+      whole: boolean,
+    ) => ({
+      ...kept,
+      ...(blob
+        ? { blob }
+        : whole && file && !final.has(kept.error)
+          ? { file }
+          : {}),
+    });
+    const merged =
+      (whole: boolean) =>
+      (stored: SavedBoxFiles = {}): SavedBoxFiles => {
+        const trays = new Map(mine);
+        return Object.fromEntries(
+          Object.keys({ ...stored, ...Object.fromEntries(mine) }).flatMap(
+            (key) => {
+              const theirs = stored[key] ?? [],
+                ours = trays.get(key) ?? [];
+              const files = [
+                ...ours
+                  .filter(
+                    (f) =>
+                      added.includes(f.id) || theirs.some((t) => t.id === f.id),
+                  )
+                  .map((f) => row(f, whole)),
+                ...theirs.filter(
+                  (t) =>
+                    !this.removed.has(t.id) && !ours.some((f) => f.id === t.id),
+                ),
+              ];
+              return files.length ? [[key, files]] : [];
+            },
+          ),
+        );
+      };
     this.saved = model.storage
-      .set("boxFiles", rows(true))
+      .update("boxFiles", merged(true))
       // No room for the files themselves: the rest still gets written.
-      .then((done) => done || model.storage.set("boxFiles", rows(false)));
+      .then((done) => done || model.storage.update("boxFiles", merged(false)))
+      .then((done) => {
+        if (done) for (const id of added) this.added.delete(id);
+      });
   }
   restore(saved: SavedBoxFiles | undefined) {
     this.trays.set(
@@ -266,6 +300,7 @@ export class BoxFiles {
           : { state: "waiting" }),
       };
     });
+    for (const f of files) this.added.add(f.id);
     this.set(key, [...this.of(key), ...files]);
     this.fit(model, key);
   }
@@ -348,12 +383,31 @@ export class BoxFiles {
     this.attempts.delete(id);
   }
   remove(model: HubStore, key: string, id: string) {
-    this.abort(id);
-    this.tries.delete(id);
-    this.unanswered.delete(id);
+    model.storage.tellRemoved([id]);
+    this.takeOut(model, key, [id]);
+  }
+  /** Takes out what another tab's user has removed or sent. */
+  removedElsewhere(model: HubStore, ids: string[]) {
+    for (const [key, files] of Object.entries(this.trays.get())) {
+      const gone = files.filter((f) => ids.includes(f.id));
+      if (gone.length)
+        this.takeOut(
+          model,
+          key,
+          gone.map((f) => f.id),
+        );
+    }
+  }
+  private takeOut(model: HubStore, key: string, ids: string[]) {
+    for (const id of ids) {
+      this.abort(id);
+      this.removed.add(id);
+      this.tries.delete(id);
+      this.unanswered.delete(id);
+    }
     this.set(
       key,
-      this.of(key).filter((f) => f.id !== id),
+      this.of(key).filter((f) => !ids.includes(f.id)),
     );
     this.fit(model, key);
   }
@@ -504,6 +558,8 @@ export class BoxFiles {
   take(model: HubStore, key: string): SentFile[] | undefined {
     const files = this.of(key);
     if (files.some((f) => f.state !== "ready")) return;
+    for (const f of files) this.removed.add(f.id);
+    model.storage.tellRemoved(files.map((f) => f.id));
     this.set(key, []);
     this.save(model);
     return files.map(({ blob, name, media, bytes, width, height }) => ({
@@ -518,14 +574,13 @@ export class BoxFiles {
   /** A message's files back into a draft, ahead of what has been added since. */
   putBack(model: HubStore, key: string, files: SentFile[]) {
     const there = new Set(this.of(key).map((f) => f.blob));
-    this.set(key, [
-      ...files
-        .filter((f) => !there.has(f.blob))
-        .map(({ url, ...f }): BoxFile => {
-          return { ...f, id: uuid4(), state: "ready", progress: 100 };
-        }),
-      ...this.of(key),
-    ]);
+    const back = files
+      .filter((f) => !there.has(f.blob))
+      .map(({ url, ...f }): BoxFile => {
+        return { ...f, id: uuid4(), state: "ready", progress: 100 };
+      });
+    for (const f of back) this.added.add(f.id);
+    this.set(key, [...back, ...this.of(key)]);
     this.fit(model, key);
     void this.query(
       model,
@@ -544,6 +599,8 @@ export class BoxFiles {
     this.stop();
     this.tries.clear();
     this.unanswered.clear();
+    this.added.clear();
+    this.removed.clear();
     this.pasted = { minute: "", count: 0 };
     this.trays.set({});
     this.infos.set(new Map());

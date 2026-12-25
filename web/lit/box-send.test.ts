@@ -43,6 +43,13 @@ async function run(t: T, hub: MockHub, storage = new Map<string, unknown>()) {
       storage.set(key, structuredClone(data));
       return true;
     },
+    update: async <T>(key: string, change: (stored: T | undefined) => T) => {
+      storage.set(
+        key,
+        structuredClone(change(structuredClone(storage.get(key)) as T)),
+      );
+      return true;
+    },
   });
   model.storage.get = async <T>(key: string) => storage.get(key) as T;
   const sent: ClientMessage[] = [];
@@ -660,13 +667,13 @@ test("a message that goes out as the agent moves on after a /clear leaves no cop
   const hub = boxHub("working");
   const app = await run(t, hub);
   const { model } = app;
-  const { set } = model.storage;
+  const { update } = model.storage;
   for (const typed of ["next task", "next task, and more"]) {
     const held: (() => void)[] = [];
-    model.storage.set = async (key: string, data: unknown) => {
+    model.storage.update = async (key, change) => {
       if (key === "boxSends")
         await new Promise<void>((done) => held.push(done));
-      return set(key, data);
+      return update(key, change);
     };
     model.setDraft("next task");
     const going = model.compose("next task");
@@ -677,7 +684,7 @@ test("a message that goes out as the agent moves on after a /clear leaves no cop
     assert.notEqual(model.key, from);
     assert.equal(model.draft, "next task");
     if (typed !== model.draft) model.setDraft(typed);
-    model.storage.set = set;
+    model.storage.update = update;
     for (const save of held) save();
     await going;
     await settle();
@@ -706,9 +713,48 @@ test("a message the device can't save keeps its comments", async (t) => {
   app.model.setDraft("look");
   hub.online(false);
   await settle();
-  app.model.storage.set = async (key: string) => key !== "boxSends";
+  app.model.storage.update = async (key: string) => key !== "boxSends";
   await app.model.compose();
   assert.equal(commentsOf(app.model, a)[0]?.text, "why");
   assert.equal(app.model.draft, "look");
   assert.deepEqual(app.model.boxSends.all, []);
+});
+
+test("a held message that another run has taken out of the store isn't posted", async (t) => {
+  const hub = boxHub("background");
+  const { model, posted, saved, storage } = await run(t, hub);
+  hub.online(false);
+  await model.compose("Cancelled there.");
+  await settle();
+  assert.equal(saved().messages.length, 1);
+  // Another tab's Cancel, of which this one is told nothing.
+  storage.set("boxSends", { ...saved(), messages: [] });
+  hub.online(true);
+  await settle();
+  assert.deepEqual(posted(), []);
+  assert.deepEqual(model.boxSends.all, []);
+  assert.deepEqual(saved().messages, []);
+});
+
+test("sending one again tells the other tabs that the old one is gone", async (t) => {
+  const rid = `b${"6".repeat(64)}`;
+  const old = {
+    box: "b-scenario",
+    agent: "a-scenario",
+    run: "j-scenario",
+    rid,
+    text: "one",
+    createdAt: 1,
+    posted: true,
+    rejected: "not_found",
+  };
+  const storage = new Map<string, unknown>([
+    ["boxSends", { since: 0, messages: [old] }],
+  ]);
+  const { model } = await run(t, boxHub("background"), storage);
+  const told: string[] = [];
+  model.storage.tellRemoved = (ids) => void told.push(...ids);
+  await model.boxSends.again(model, model.boxSends.all[0]!);
+  // Theirs still offers to send it again, which would send it a second time.
+  assert.deepEqual(told, [rid]);
 });

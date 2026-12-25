@@ -704,9 +704,30 @@ export class HubStore extends HubState {
   listen() {
     if (typeof window !== "undefined") {
       window.addEventListener("popstate", this.pop);
+      window.addEventListener("storage", this.writtenElsewhere);
       document.addEventListener("visibilitychange", this.visibility);
     }
   }
+  /** Takes on what another tab writes in a draft, so that what is written here next goes on top
+   * of it. Not what is written on a prompt's card: the card open here holds its own, and would
+   * delete the other's as something taken out here. */
+  private writtenElsewhere = (event: StorageEvent) => {
+    const removed = this.storage.removedElsewhere(event);
+    if (removed.length) {
+      this.boxSends.removedElsewhere(this, removed);
+      this.boxFiles.removedElsewhere(this, removed);
+      return;
+    }
+    const theirs = this.storage
+      .draftsElsewhere(event)
+      .filter(([key]) => !key.startsWith("ask:"));
+    if (!theirs.length) return;
+    const drafts = { ...this.drafts };
+    for (const [key, value] of theirs)
+      if (value === undefined) delete drafts[key];
+      else drafts[key] = value;
+    this.drafts = drafts;
+  };
   /** Has what must outlast this page written, and waits for that. */
   async keep() {
     // A draft waits a moment after the last key, and a page that is growing for longer.
@@ -738,6 +759,7 @@ export class HubStore extends HubState {
     for (const timer of this.interruptTimers.values()) clearTimeout(timer);
     if (typeof window !== "undefined") {
       window.removeEventListener("popstate", this.pop);
+      window.removeEventListener("storage", this.writtenElsewhere);
       document.removeEventListener("visibilitychange", this.visibility);
     }
     this.agentStart.stop();
@@ -1475,7 +1497,7 @@ export class HubStore extends HubState {
     const text = p.request.payload.text;
     if (draft.includes(text)) return id;
     this.drafts = { ...this.drafts, [id]: draft ? `${draft}\n${text}` : text };
-    this.storage.journalDrafts(this.drafts);
+    this.storage.journalDrafts(this.drafts, [id]);
     void this.storage.set("drafts", this.drafts);
     return id;
   }
@@ -1839,6 +1861,7 @@ export class HubStore extends HubState {
     this.device = undefined;
     this.chat.reset();
     this.drafts = {};
+    this.held.clear();
     this.pending = [];
     this.inputNotices = {};
     this.interrupting = {};
@@ -1912,11 +1935,14 @@ export class HubStore extends HubState {
   /** Changes a draft without writing it: what it takes out comes back if the app ends before
    * `keepDrafts`. */
   holdDraft(key: string, text: string) {
+    this.held.add(key);
     this.drafts = { ...this.drafts, [key]: text };
   }
   keepDrafts() {
-    this.writeDrafts(this.drafts);
+    this.writeDrafts(this.drafts, [...this.held]);
+    this.held.clear();
   }
+  private held = new Set<string>();
   /** Keeps, with the time, what is written on a prompt's card, or forgets it. */
   keepAnswer(key: string, written?: object) {
     const { at, ...kept } = JSON.parse(this.drafts[key] ?? "{}");
@@ -1954,9 +1980,14 @@ export class HubStore extends HubState {
     });
     if (kept.length < all.length) this.writeDrafts(Object.fromEntries(kept));
   }
-  private writeDrafts(drafts: Record<string, string>) {
+  private writeDrafts(
+    drafts: Record<string, string>,
+    keys = Object.keys({ ...this.drafts, ...drafts }).filter(
+      (key) => this.drafts[key] !== drafts[key],
+    ),
+  ) {
     this.drafts = drafts;
-    this.storage.journalDrafts(this.drafts);
+    this.storage.journalDrafts(drafts, keys);
     clearTimeout(this.persistTimer);
     this.persistTimer = setTimeout(() => {
       void this.storage.set("drafts", this.drafts);
@@ -1966,7 +1997,7 @@ export class HubStore extends HubState {
   dropDraft(key: string) {
     const { [key]: _, ...rest } = this.drafts;
     this.drafts = rest;
-    this.storage.journalDrafts(rest);
+    this.storage.journalDrafts(rest, [key]);
     void this.storage.set("drafts", rest);
   }
   private updatePending(p: Pending, changes: Partial<Pending>) {
@@ -2216,7 +2247,7 @@ export class HubStore extends HubState {
       draftKey = conversationID(a.m, now);
     if (this.drafts[draftKey] !== text) return;
     this.drafts = { ...this.drafts, [draftKey]: "" };
-    this.storage.journalDrafts(this.drafts);
+    this.storage.journalDrafts(this.drafts, [draftKey]);
     await this.storage.set("drafts", this.drafts);
   }
   answer(ask: Ask, option: string, label: string, text?: string) {

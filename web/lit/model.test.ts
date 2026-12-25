@@ -2005,6 +2005,13 @@ async function creator(
       storage.set(key, structuredClone(data));
       return true;
     },
+    update: async <T>(key: string, change: (stored: T | undefined) => T) => {
+      storage.set(
+        key,
+        structuredClone(change(structuredClone(storage.get(key)) as T)),
+      );
+      return true;
+    },
   });
   model.storage.get = async <T>(key: string) => storage.get(key) as T;
   const sent: { t: string; key?: string }[] = [];
@@ -2606,7 +2613,7 @@ test("offline, a message that couldn't be saved stays in its field and isn't que
   for (const [whose, at] of Object.entries(agents))
     for (const saves of [false, true]) {
       const model = new HubStore();
-      model.storage.set = async () => saves;
+      model.storage.set = model.storage.update = async () => saves;
       model.route = `/a/${at.m}/one`;
       const a = {
         ...at,
@@ -2660,7 +2667,10 @@ test("connected, a message that couldn't be saved behind one unanswered isn't to
   Object.assign(model, {
     askRequest: () => (asked++, new Promise(() => {})),
   });
-  Object.assign(model.storage, { set: async () => false });
+  Object.assign(model.storage, {
+    set: async () => false,
+    update: async () => false,
+  });
   model.setDraft("first");
   await model.compose();
   assert.equal(model.draft, "");

@@ -74,6 +74,11 @@ const cancelled = (s: BoxSendState) =>
 /** The messages to boxes' agents: a list and a cursor of their own, apart from the terminals'. */
 export class BoxSends {
   private list = new Signal.State<BoxMessage[]>([]);
+  /** What this tab has added to the list, changed or taken from it: all that it writes into
+   * the store, which other tabs write too. */
+  private added = new Set<string>();
+  private changed = new Set<string>();
+  private removed = new Set<string>();
   private tick = new Signal.State(0);
   private since = 0;
   private device: string | undefined;
@@ -180,22 +185,55 @@ export class BoxSends {
       }
     }
   }
-  private save(model: HubStore) {
-    return model.storage.set("boxSends", {
-      device: this.device,
-      since: this.since,
-      messages: this.all,
-    } satisfies SavedBoxSends);
+  /** A message another tab has added stays, and one that another has taken out stays out. */
+  private async save(model: HubStore) {
+    const { device, since, all: mine } = this;
+    const added = [...this.added],
+      changed = [...this.changed];
+    let kept: Set<string> | undefined;
+    const done = await model.storage.update(
+      "boxSends",
+      (stored?: SavedBoxSends): SavedBoxSends => {
+        const theirs = stored?.messages ?? [];
+        const messages = [
+          ...theirs
+            .filter((t) => !this.removed.has(t.rid))
+            .map(
+              (t) =>
+                (changed.includes(t.rid) &&
+                  mine.find((m) => m.rid === t.rid)) ||
+                t,
+            ),
+          ...mine.filter(
+            (m) =>
+              added.includes(m.rid) && !theirs.some((t) => t.rid === m.rid),
+          ),
+        ];
+        kept = new Set(messages.map((m) => m.rid));
+        return { device, since, messages };
+      },
+    );
+    if (done) {
+      for (const rid of added) this.added.delete(rid);
+      for (const rid of changed) this.changed.delete(rid);
+      // One that was stored before, and isn't now, another tab has taken out.
+      if (kept)
+        for (const { rid } of mine)
+          if (!added.includes(rid) && !kept.has(rid)) this.drop(rid);
+    }
+    return done;
   }
   private find(rid: string) {
     return this.all.find((m) => m.rid === rid);
   }
   private change(rid: string, changes: Partial<BoxMessage>) {
+    this.changed.add(rid);
     this.list.set(
       this.all.map((m) => (m.rid === rid ? { ...m, ...changes } : m)),
     );
   }
   private drop(rid: string) {
+    this.removed.add(rid);
     this.list.set(this.all.filter((m) => m.rid !== rid));
     this.records.delete(rid);
     this.settled(rid);
@@ -223,6 +261,7 @@ export class BoxSends {
       this.since = 0;
       // One the agent has started on arrived: nothing is left to say of it.
       for (const m of this.all) if (started(m.state)) this.drop(m.rid);
+      for (const m of this.all) this.changed.add(m.rid);
       this.list.set(
         this.all.map(({ notNow, ...m }) => ({ ...m, elsewhere: true })),
       );
@@ -304,6 +343,7 @@ export class BoxSends {
     comments?: Comment[],
   ) {
     const rid = boxRid();
+    this.added.add(rid);
     this.list.set([
       ...this.all,
       {
@@ -332,6 +372,7 @@ export class BoxSends {
       posted: true,
       first: true,
     };
+    this.added.add(m.rid);
     this.list.set([...this.all, m]);
     void this.save(model);
     // What the hub pushed of it before now was about no message of ours.
@@ -379,6 +420,7 @@ export class BoxSends {
           this.edit(model, m);
         else {
           const { notNow, rejected, unsaved, ...rest } = m;
+          this.changed.add(m.rid);
           this.list.set(
             this.all.map((x) => (x === m ? { ...rest, state } : x)),
           );
@@ -467,9 +509,10 @@ export class BoxSends {
     this.change(rid, { posted: true, unsaved: false });
     await this.save(model);
     if (generation !== this.generation) return;
-    if (!model.online) {
+    // Without a connection, or taken out in another tab: it doesn't go.
+    if (!model.online || !this.find(rid)) {
       this.posting.delete(rid);
-      return;
+      return this.pump(model);
     }
     const reply = await model.askRequest({
       t: "box.send",
@@ -558,7 +601,13 @@ export class BoxSends {
   /** Drops one that was never posted, or one the user has seen the end of. */
   dismiss(model: HubStore, m: BoxMessage) {
     this.drop(m.rid);
+    model.storage.tellRemoved([m.rid]);
     void this.save(model);
+    this.pump(model);
+  }
+  /** Drops what another tab's user has cancelled, edited, sent again or let go. */
+  removedElsewhere(model: HubStore, ids: string[]) {
+    for (const rid of ids) if (this.find(rid)) this.drop(rid);
     this.pump(model);
   }
   /** A new message with the same text, aimed at the run the agent has now. */
@@ -571,6 +620,7 @@ export class BoxSends {
     )
       return;
     this.drop(m.rid);
+    model.storage.tellRemoved([m.rid]);
     await this.press(model, a, m.text, false, m.rid, m.files, m.comments);
   }
 
@@ -591,6 +641,9 @@ export class BoxSends {
     this.overdue.clear();
     this.device = undefined;
     this.since = 0;
+    this.added.clear();
+    this.changed.clear();
+    this.removed.clear();
     this.list.set([]);
   }
 }
