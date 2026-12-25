@@ -117,6 +117,8 @@ export class HubApp extends SignalWatcher(LitElement) {
   @state() accessor holdFailed = "";
   @state() private accessor managerPending: string | undefined;
   @state() private accessor managerFailed = "";
+  /** Why the last Reload did nothing, where it's said beside what was pressed. */
+  @state() private accessor reloadFailed = "";
   @state() accessor ctrlArmed = false;
   @state() accessor query = "";
   @state() private accessor dragFiles = false;
@@ -339,6 +341,30 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.requestUpdate();
   }
   private leaveAsked = () => this.leavePage();
+  /** What the Chat view holds only in this page, which a reload would take, or "". */
+  private heldInChat() {
+    if (this.hub.chat.attached) return "Files attached in Chat aren't";
+    const answer =
+      [
+        ...this.querySelectorAll<HTMLTextAreaElement>(
+          "[data-testid=chat-text]",
+        ),
+      ].some((field) => field.value.trim()) ||
+      !!this.querySelector("[data-testid=chat-option]:checked");
+    return answer ? "An answer to a question in Chat isn't" : "";
+  }
+  private reload = async () => {
+    if (this.connection.reloading) return;
+    this.reloadFailed = "";
+    const held = this.heldInChat();
+    if (held && !confirm(`${held} kept over a reload. Reload anyway?`)) return;
+    const said = await this.connection.reload();
+    if (!said) return;
+    // In the sheet or on the update screen, the page's own line for errors isn't seen.
+    if (this.promptsOpen || this.connection.phase === "update")
+      this.reloadFailed = said;
+    else this.hub.error = said;
+  };
   private rowClicked = (event: Event) => {
     const row = (event.target as Element).closest<HTMLElement>(
       // A row of the list, or an agent's name in a notice.
@@ -1116,6 +1142,7 @@ export class HubApp extends SignalWatcher(LitElement) {
           aria-label="More"
           @click=${() => {
             this.managerFailed = "";
+            this.reloadFailed = "";
             this.promptsOpen = true;
           }}
         >
@@ -1820,7 +1847,6 @@ export class HubApp extends SignalWatcher(LitElement) {
     const m = this.hub,
       terminal = forTerminal(m, m.agent),
       stop = stoppableAgent(m, m.agent) && !m.agentStops.of(m.agent!)?.waiting;
-    if (!terminal && !stop) return nothing;
     return html`<div class="sheet-end">
       ${
         terminal
@@ -1851,6 +1877,18 @@ export class HubApp extends SignalWatcher(LitElement) {
             </button>`
           : nothing
       }
+      <div class="sheet-app">
+        <button
+          type="button"
+          class="btn btn-quiet"
+          data-once
+          aria-busy=${this.connection.reloading}
+          @click=${() => void this.reload()}
+        >
+          ${this.connection.reloading ? html`<span class="spinner"></span>Reloading…` : "Reload noclip"}
+        </button>
+        ${this.reloadFailed ? html`<p role="alert">${this.reloadFailed}</p>` : nothing}
+      </div>
     </div>`;
   }
   protected render() {
@@ -1871,7 +1909,14 @@ export class HubApp extends SignalWatcher(LitElement) {
           This app needs the latest version.
           ${this.connection.health?.error ?? "Reloading when the update is ready."}
         </p>
-        <button @click=${() => location.reload()}>Reload</button>
+        <button
+          data-once
+          aria-busy=${this.connection.reloading}
+          @click=${() => void this.reload()}
+        >
+          ${this.connection.reloading ? "Reloading…" : "Reload"}
+        </button>
+        ${this.reloadFailed ? html`<p role="alert">${this.reloadFailed}</p>` : nothing}
       </main>`;
     document.title = `noclip · ${m.agent?.name ?? (m.route === "/history" ? "History" : m.route === "/settings" ? "Settings" : starting ? "New agent" : "Agents")}`;
     return html`<main
@@ -1932,6 +1977,8 @@ export class HubApp extends SignalWatcher(LitElement) {
               .showHealth=${() => {
                 this.healthOpen = true;
               }}
+              .reload=${() => void this.reload()}
+              .reloading=${this.connection.reloading}
             ></hub-agents>
           </aside>
           ${

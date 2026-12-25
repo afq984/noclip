@@ -698,6 +698,18 @@ export class HubStore extends HubState {
       document.addEventListener("visibilitychange", this.visibility);
     }
   }
+  /** Has what must outlast this page written, and waits for that. */
+  async keep() {
+    // A draft waits a moment after the last key, and a page that is growing for longer.
+    if (this.persistTimer !== undefined) {
+      clearTimeout(this.persistTimer);
+      void this.storage.set("drafts", this.drafts);
+    }
+    this.savePages();
+    await this.boxFiles.saved;
+    // A read is answered after the writes asked for before it.
+    await this.storage.get("drafts").catch(() => {});
+  }
   dispose() {
     clearTimeout(this.reopen);
     this.forgetLulls();
