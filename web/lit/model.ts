@@ -7,7 +7,7 @@ import {
   readRecoveryText,
 } from "../shared/recovery.ts";
 import { canSendAgain } from "../shared/recovery.ts";
-import type { PeerChat } from "../shared/chat.ts";
+import type { FilePlace, PeerChat } from "../shared/chat.ts";
 import { PushEntry } from "./push-entry.ts";
 import { ChatModel } from "./chat-model.ts";
 import { BoxAsks } from "./box-asks.ts";
@@ -23,7 +23,7 @@ import { asksByQuestions, BoxAnswers, type BoxAnswer } from "./box-answer.ts";
 import { BoxStops } from "./box-stop.ts";
 import type { SavedBoxSends } from "./box-send.ts";
 import { BoxFiles, takesFiles, type SavedBoxFiles } from "./box-files.ts";
-import { HubState, type BoxSupport } from "./state.ts";
+import { fileOf, HubState, type BoxSupport } from "./state.ts";
 import type {
   Agent,
   ApprovalDefault,
@@ -554,6 +554,11 @@ export class HubStore extends HubState {
   private persistTimer: ReturnType<typeof setTimeout> | undefined;
   private flushing = false;
   private pop = () => {
+    const over = this.file;
+    this.file = fileOf(history.state);
+    this.closingFile = false;
+    // Only a file over the screen came or went: the screen under it stays as it was.
+    if ((over || this.file) && location.pathname === this.route) return;
     this.entryVersion++;
     this.agentStops.quiet();
     this.contextKey = undefined;
@@ -1557,8 +1562,29 @@ export class HubStore extends HubState {
       });
     else this.transport?.connect();
   }
+  private closingFile = false;
+  /** Shows a file over the screen, in a history entry of its own. */
+  openFile(file: FilePlace) {
+    history[this.file ? "replaceState" : "pushState"](
+      { ...history.state, file },
+      "",
+      location.href,
+    );
+    this.file = file;
+  }
+  closeFile() {
+    // Back happens a moment later. A second press until then would go back twice.
+    if (!this.file || this.closingFile) return;
+    this.closingFile = true;
+    history.back();
+  }
   /** `replace` is for a screen that has become another: Back doesn't return to it. */
   navigate(path: string, replace = false) {
+    // With a file open, its entry becomes the new screen's: Back goes to what was under it.
+    // The agent already on screen only has the file to close.
+    const over = !!this.file;
+    if (over && path === this.route) return this.closeFile();
+    this.file = undefined;
     this.entryVersion++;
     this.agentStops.quiet();
     this.contextKey = undefined;
@@ -1575,7 +1601,7 @@ export class HubStore extends HubState {
     const next = this.nextOrigin;
     this.nextOrigin = undefined;
     this.listOrigin = next && `/a/${next.id}` === path ? next : undefined;
-    history[replace ? "replaceState" : "pushState"](
+    history[replace || over ? "replaceState" : "pushState"](
       this.listOrigin ? { origin: this.listOrigin } : null,
       "",
       `${path}${query}`,

@@ -130,7 +130,13 @@ export class HubApp extends SignalWatcher(LitElement) {
   @state() accessor query = "";
   @state() private accessor dragFiles = false;
   @state() private accessor media: MediaSelection | undefined;
-  @state() private accessor file: FileSelection | undefined;
+  private fileShown: FileSelection | undefined;
+  /** What the file view is to show. One object for one file, or the view would read it again. */
+  private fileSelection() {
+    const link = this.hub.file;
+    if (link && this.fileShown?.link !== link) this.fileShown = { link };
+    return link && this.fileShown;
+  }
   /** Where the cursor was in the message field when Settings or History was opened. */
   private typing: { agent: string; from: number; to: number } | undefined;
   /** The list's button for a page is about to take the focus from wherever it is. */
@@ -228,13 +234,14 @@ export class HubApp extends SignalWatcher(LitElement) {
       void this.hub.storage.set("drafts", this.hub.drafts);
   };
   private keyboard = (e: KeyboardEvent) => {
-    if (this.media || this.file) return;
+    if (this.media) return;
     // Wherever the focus is: a press on a sheet's text takes it out of the sheet.
     if (e.key === "Escape" && (this.healthOpen || this.promptsOpen)) {
       this.healthOpen = false;
       this.promptsOpen = false;
       return;
     }
+    if (this.hub.file) return;
     // What lies on top closes first: a sheet, then the words of a search.
     if (
       e.key === "Escape" &&
@@ -541,7 +548,6 @@ export class HubApp extends SignalWatcher(LitElement) {
       this.terminalFor = undefined;
       this.newBox = false;
       this.media = undefined;
-      this.file = undefined;
       this.holdBusy = false;
       this.holdFailed = "";
       this.managerPending = undefined;
@@ -1090,7 +1096,11 @@ export class HubApp extends SignalWatcher(LitElement) {
       @drop=${this.drop}
       @chat-context=${(event: CustomEvent<ChatSlot>) => this.chooseFilter("all", event.detail)}
       @chat-media=${(event: CustomEvent<MediaSelection>) => (this.media = event.detail)}
-      @chat-file=${(event: CustomEvent<FileSelection>) => (this.file = event.detail)}
+      @chat-file=${(event: CustomEvent<FileSelection>) => {
+        this.fileShown = event.detail;
+        this.hub.openFile(event.detail.link);
+      }}
+      .inert=${!!m.file}
     >
       <header class="conv-header">
         <button
@@ -2059,8 +2069,8 @@ export class HubApp extends SignalWatcher(LitElement) {
       ></hub-chat-viewer
       ><hub-file-view
         .model=${m}
-        .selection=${this.file}
-        @close=${() => (this.file = undefined)}
+        .selection=${this.fileSelection()}
+        @close=${() => m.closeFile()}
       ></hub-file-view>`;
   }
 }

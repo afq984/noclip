@@ -1,12 +1,14 @@
 import { html } from "lit";
 import { until } from "lit/directives/until.js";
 import type { FileLink } from "../shared/chat.ts";
+import type { TextLink } from "../shared/protocol.ts";
 import {
   fileOccurrenceDigest,
   parseFileTarget,
   scanFileMarkdown,
   type FileOccurrence,
 } from "./file-links.ts";
+import { atDesk } from "./enter.ts";
 import { markdownBlocks, spans } from "./markdown-view.ts";
 import {
   MAX_MARKDOWN_TABLE_CELLS,
@@ -76,10 +78,6 @@ export function chatMarkdown(
   const byOccurrence = new Map(
     records.map((record) => [record.occurrence, record]),
   );
-  const chars = Array.from(source);
-  const marker = /\ue006([0-9]+)\ue006/g;
-  const rendered = new Set<number>();
-
   const renderOccurrence = (link: FileOccurrence, i: number) => {
     const record = byOccurrence.get(i);
     const label = spans(labelSpans(link));
@@ -93,7 +91,7 @@ export function chatMarkdown(
               event.preventDefault();
               open(record, event.currentTarget as HTMLElement);
             }}
-            >${label}</a
+            ><span class="words">${label}</span></a
           >`
         : fallback;
     const match = verifiedOccurrence(record, link);
@@ -102,9 +100,42 @@ export function chatMarkdown(
       : until(match.then(show), fallback);
   };
 
+  return markedBlocks(source, links, {
+    removed: definitions,
+    options: chatOptions,
+    show: renderOccurrence,
+    plain: inertText,
+    isLink: (i) => !!byOccurrence.get(i)?.digest,
+    lost: (link) => html`<p>${inertText(link)}</p>`,
+  });
+}
+
+type Marked = {
+  /** Spans of the source that are dropped from it. */
+  removed?: { start: number; end: number }[];
+  options?: Parameters<typeof parseMarkdown>[1];
+  show: (link: FileOccurrence, i: number) => unknown;
+  /** What an occurrence reads as where nothing can be drawn, as in a code block. */
+  plain: (link: FileOccurrence, source: string) => string;
+  isLink: (i: number) => boolean;
+  /** Draws an occurrence whose marker the Markdown around it swallowed. */
+  lost: (link: FileOccurrence, i: number) => unknown;
+  code?: (text: string) => unknown;
+};
+
+/** Renders `source` as Markdown with each of `links` drawn by `show`: a marker stands in for it
+ * while the Markdown is read. */
+function markedBlocks(
+  source: string,
+  links: FileOccurrence[],
+  { removed = [], options, show, plain, isLink, lost, code }: Marked,
+) {
+  const chars = Array.from(source);
+  const marker = /\ue006([0-9]+)\ue006/g;
+  const rendered = new Set<number>();
   const replacements = [
-    ...definitions.map((def) => ({ ...def, index: -1 })),
-    ...links.map((link, index) => ({ ...link, index })),
+    ...removed.map((span) => ({ ...span, index: -1 })),
+    ...links.map(({ start, end }, index) => ({ start, end, index })),
   ].sort((a, b) => a.start - b.start || b.end - a.end);
   const chunks: string[] = [];
   let cursor = 0;
@@ -119,22 +150,23 @@ export function chatMarkdown(
 
   const containsFileLink = (span: MdSpan): boolean => {
     if (span.kind === "text")
-      return [...span.text.matchAll(marker)].some(
-        (match) => !!byOccurrence.get(Number(match[1]))?.digest,
+      return [...span.text.matchAll(marker)].some((match) =>
+        isLink(Number(match[1])),
       );
     return "spans" in span && span.spans.some(containsFileLink);
   };
   const renderedBlocks = markdownBlocks(
-    parseMarkdown(chunks.join(""), chatOptions),
+    parseMarkdown(chunks.join(""), options),
     {
       containsFileLink,
+      code,
       literal: (text) =>
         escapeMarker(
           text.replace(marker, (raw, index: string) => {
             const link = links[Number(index)];
             if (!link) return raw;
             rendered.add(Number(index));
-            return inertText(link);
+            return plain(link, chars.slice(link.start, link.end).join(""));
           }),
         ),
       text: (text) => {
@@ -146,7 +178,7 @@ export function chatMarkdown(
           if (link) rendered.add(i);
           parts.push(
             escapeMarker(text.slice(offset, match.index)),
-            link ? renderOccurrence(link, i) : escapeMarker(match[0]),
+            link ? show(link, i) : escapeMarker(match[0]),
           );
           offset = match.index + match[0].length;
         }
@@ -157,13 +189,51 @@ export function chatMarkdown(
     },
   );
   // A Markdown construct may consume a marker entirely. Keep the occurrence
-  // visible as inert text even in that case.
+  // visible even in that case.
   return [
     ...renderedBlocks,
-    ...links.flatMap((link, i) =>
-      rendered.has(i) ? [] : [html`<p>${inertText(link)}</p>`],
-    ),
+    ...links.flatMap((link, i) => (rendered.has(i) ? [] : [lost(link, i)])),
   ];
+}
+
+/** A host agent's text, with the paths the hub lists as `links` opening as files: a Markdown
+ * link to one, and a code span that is one. */
+export function textMarkdown(
+  source: string,
+  links: TextLink[],
+  open: (link: TextLink, trigger: HTMLElement) => void,
+) {
+  const byTarget = new Map(links.map((link) => [link.target, link]));
+  const anchor = (link: TextLink, content: unknown) =>
+    html`<a
+      href="#"
+      class="file-link"
+      @mousedown=${(event: MouseEvent) => {
+        // At a desk a field keeps its focus, so that it can return there.
+        if (atDesk()) event.preventDefault();
+      }}
+      @click=${(event: MouseEvent) => {
+        event.preventDefault();
+        open(link, event.currentTarget as HTMLElement);
+      }}
+      ><span class="words">${content}</span></a
+    >`;
+  // Found in the text as the hub finds them; other links, web ones among them, stay as written.
+  const found = scanFileMarkdown(source).links.filter((link) =>
+    byTarget.has(link.target),
+  );
+  const show = (occurrence: FileOccurrence) =>
+    anchor(byTarget.get(occurrence.target)!, spans(labelSpans(occurrence)));
+  return markedBlocks(source, found, {
+    show,
+    plain: (_, written) => written,
+    isLink: () => true,
+    lost: (occurrence) => html`<p>${show(occurrence)}</p>`,
+    code: (text) => {
+      const link = byTarget.get(text);
+      return link && anchor(link, html`<code>${text}</code>`);
+    },
+  });
 }
 
 export function inertFileLinks(source: string) {

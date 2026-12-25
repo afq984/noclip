@@ -1,11 +1,12 @@
 import { LitElement, html, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+import { SignalWatcher } from "@lit-labs/signals";
 import { ref } from "lit/directives/ref.js";
 import { ifDefined } from "lit/directives/if-defined.js";
 import {
   attachmentName,
   type FileContents,
-  type FileLink,
+  type FilePlace,
 } from "../shared/chat.ts";
 import { fileSize } from "./attachments.ts";
 import { icon } from "./icons.ts";
@@ -20,12 +21,13 @@ import {
   parseMarkdown,
 } from "./markdown.ts";
 import type { HubStore } from "./model.ts";
-import { lineCount, time } from "./presentation.ts";
+import { lineCount, shownPath, time } from "./presentation.ts";
 import { placeName } from "./boxes.ts";
 
 export interface FileSelection {
-  link: FileLink;
-  trigger: HTMLElement;
+  link: FilePlace;
+  /** What gets the focus back. A file that history brought up has none. */
+  trigger?: HTMLElement;
 }
 
 type Opened = { file: FileContents; download?: string; downloadTTL?: number };
@@ -34,6 +36,19 @@ const renewBefore = 60_000;
 const renewalRetryDelays = [3_000, 6_000, 12_000, 30_000] as const;
 const maxPreviewLines = 20_000;
 const count = (value: number) => value.toLocaleString("en-US");
+/** A desk has the list beside the file; a phone has the file alone. */
+const desk = () => matchMedia("(min-width: 900px)").matches;
+/** The time of day of a change made today, else its day. */
+function modified(at: number) {
+  const then = new Date(at),
+    now = new Date();
+  if (then.toDateString() === now.toDateString()) return time(at);
+  return then.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    ...(then.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  });
+}
 const previewStart = (total: number, line: number) =>
   line > maxPreviewLines
     ? Math.min(
@@ -43,12 +58,16 @@ const previewStart = (total: number, line: number) =>
     : 0;
 
 @customElement("hub-file-view")
-export class HubFileView extends LitElement {
+export class HubFileView extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor selection: FileSelection | undefined;
   @property({ attribute: false }) accessor model!: HubStore;
   @state() private accessor result: Opened | undefined;
   @state() private accessor failedImage = false;
   @state() private accessor ticket: DownloadTicket | undefined;
+  /** The app had no hub to ask; it asks again when it has one. */
+  @state() private accessor waiting = false;
+  /** The screen the file was opened over. */
+  private over = "";
   private renewTimer: ReturnType<typeof setTimeout> | undefined;
   private expireTimer: ReturnType<typeof setTimeout> | undefined;
   private renewing: object | undefined;
@@ -80,6 +99,13 @@ export class HubFileView extends LitElement {
 
   private escape = (event: KeyboardEvent) => {
     if (!this.selection || event.key !== "Escape") return;
+    // A sheet opened from the list beside the file lies over it, and the words of a search go first.
+    const at = event.target;
+    if (
+      document.querySelector(".sheet-backdrop") ||
+      (at instanceof HTMLInputElement && at.type === "search" && at.value)
+    )
+      return;
     event.preventDefault();
     event.stopPropagation();
     this.close();
@@ -89,14 +115,28 @@ export class HubFileView extends LitElement {
     if (changed.has("selection")) {
       this.result = undefined;
       this.failedImage = false;
+      this.waiting = false;
       this.clearTicket();
-      if (this.selection) void this.open(this.selection);
+      if (this.selection) {
+        this.over = this.model.route;
+        void this.open(this.selection);
+      }
     }
   }
 
   protected updated(changed: Map<PropertyKey, unknown>) {
-    if (changed.has("selection") && this.selection)
-      this.querySelector<HTMLButtonElement>(".viewer-close")?.focus();
+    if (changed.has("selection")) {
+      const before = changed.get("selection") as FileSelection | undefined;
+      if (this.selection)
+        this.querySelector<HTMLButtonElement>(".viewer-close")?.focus();
+      // Not when another screen closed it: that has a focus of its own.
+      else if (this.model && this.over === this.model.route)
+        before?.trigger?.focus();
+    }
+    if (this.waiting && this.selection && this.model.online) {
+      this.waiting = false;
+      void this.open(this.selection);
+    }
     if (changed.has("result") && this.scrollTarget) {
       const target = this.querySelector(`#${CSS.escape(this.scrollTarget)}`);
       target?.scrollIntoView({
@@ -116,6 +156,10 @@ export class HubFileView extends LitElement {
       path,
     });
     if (!this.isConnected || this.selection !== selection) return;
+    if (!response && !this.model.online) {
+      this.waiting = true;
+      return;
+    }
     this.result =
       response?.t === "file.content"
         ? response
@@ -140,11 +184,11 @@ export class HubFileView extends LitElement {
 
   private close() {
     this.dispatchEvent(new Event("close"));
-    this.selection?.trigger.focus();
   }
 
   private key(event: KeyboardEvent) {
-    if (event.key === "Tab") {
+    // At a desk the list beside the file is within reach of Tab.
+    if (event.key === "Tab" && !desk()) {
       const focusable = this.querySelectorAll<HTMLElement>(
         "button:not(:disabled), a[href]",
       );
@@ -278,8 +322,16 @@ export class HubFileView extends LitElement {
     return html`<div class="file-center">${content}</div>`;
   }
 
-  private stage(link: FileLink, name: string) {
+  private stage(link: FilePlace, name: string) {
     this.scrollTarget = undefined;
+    // Read whatever the app's state, so that the page follows the hub coming back.
+    const online = this.model.online;
+    if (this.waiting && !online)
+      return this.center(
+        html`<p role="status">
+          noclip isn't connected. The file opens when it's back.
+        </p>`,
+      );
     if (!this.result)
       return this.center(
         html`<span
@@ -293,15 +345,19 @@ export class HubFileView extends LitElement {
       const machine = placeName(this.model, link.machine);
       const reason =
         file.error === "gone"
-          ? `This file is gone: ${attachmentName(link.path)}`
-          : file.error === "offline"
-            ? `${machine} is offline, so this file can't be opened now.`
-            : file.error === "busy"
-              ? `Too many files are being read on ${machine}. Try again shortly.`
-              : file.error === "read_pending"
-                ? (file.reason ??
-                  "Still waiting for an earlier read of this file. Try again later.")
-                : `noclip can't read this file: ${file.reason ?? "unknown error"}`;
+          ? `There's no file here now: ${attachmentName(shownPath(link.path))}`
+          : file.error === "folder"
+            ? "This is a folder. noclip can't show folders yet."
+            : file.error === "denied"
+              ? `noclip can't read this file: ${file.reason ?? "permission denied"}`
+              : file.error === "offline"
+                ? `${machine} is offline, so this file can't be opened now.`
+                : file.error === "busy"
+                  ? `Too many files are being read on ${machine}. Try again shortly.`
+                  : file.error === "read_pending"
+                    ? (file.reason ??
+                      "Still waiting for an earlier read of this file. Try again later.")
+                    : `noclip can't read this file: ${file.reason ?? "unknown error"}`;
       return this.center(html`<p role="status">${reason}</p>`);
     }
     if (file.kind === "image" && download && !this.failedImage) {
@@ -360,11 +416,15 @@ export class HubFileView extends LitElement {
           ? this.note(
               `Line ${missingLine} is past the end of the file (${lineCount(lines.length)}). It may have changed since the link was sent.`,
             )
-          : link.heading
+          : link.since && file.modified > link.since && start
             ? this.note(
-                `No heading “${attachmentName(link.heading)}” in the file now. It may have changed since the link was sent.`,
+                `Changed since this message. Line ${start} may be a different one now.`,
               )
-            : nothing
+            : link.heading
+              ? this.note(
+                  `No heading “${attachmentName(link.heading)}” in the file now. It may have changed since the link was sent.`,
+                )
+              : nothing
       }
       ${total > maxPreviewLines ? this.lineLimitNote(from, to, total) : nothing}
       <div
@@ -435,13 +495,15 @@ export class HubFileView extends LitElement {
     if (!link) return nothing;
     const slash = link.path.lastIndexOf("/");
     const name = attachmentName(link.path.slice(slash + 1));
-    const directory = attachmentName(link.path.slice(0, slash) || "/");
+    const directory = attachmentName(
+      shownPath(link.path.slice(0, slash) || "/"),
+    );
     const file = this.result?.file;
     const download = this.result?.download;
     return html`<section
       class="viewer viewer--file"
       role="dialog"
-      aria-modal="true"
+      aria-modal=${desk() ? "false" : "true"}
       aria-label="File viewer"
       @keydown=${this.key}
     >
@@ -453,20 +515,16 @@ export class HubFileView extends LitElement {
         >
           ${icon("close")}
         </button>
-        ${
-          file && !file.error
-            ? html`<span
-                class="viewer-details"
-                title=${attachmentName(link.path)}
-              >
-                <b>${name}</b
-                ><small
+        <span class="viewer-details" title=${attachmentName(link.path)}>
+          <b>${name}</b>${
+            file && !file.error
+              ? html`<small
                   >${file.kind === "unknown_large" ? "Over 1 MiB" : fileSize(file.size)}
-                  · modified ${time(file.modified)} · ${directory}</small
-                >
-              </span>`
-            : nothing
-        }
+                  · modified ${modified(file.modified)} · ${directory}</small
+                >`
+              : nothing
+          }
+        </span>
         ${
           download
             ? html`<a

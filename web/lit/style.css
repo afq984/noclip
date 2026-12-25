@@ -3274,6 +3274,12 @@ pre {
 .prose a {
   padding-block: calc((var(--target) - 1em) / 2);
 }
+/* That room reaches over the lines around. A link's own words lie over a neighbour's room, so a
+   tap on them opens theirs. */
+.prose a > .words {
+  position: relative;
+  z-index: 1;
+}
 .prose hr {
   border: 0;
   border-top: 1px solid var(--border);
@@ -4309,8 +4315,17 @@ hub-sent-files:has(.file, .thumb + .thumb) {
 
 .viewer--file {
   grid-template-rows: auto minmax(0, 1fr);
+  /* A long path is cut short, rather than widen the screen and take Download off it. */
+  grid-template-columns: minmax(0, 1fr);
   background: var(--bg-content);
   color: var(--text);
+}
+/* At a desk the file stands where the conversation is, and a sheet of the list lies over it. */
+@media (min-width: 900px) {
+  .viewer--file {
+    left: var(--list-w);
+    z-index: 5;
+  }
 }
 .viewer--file .viewer-bar {
   border-bottom: 1px solid var(--border-subtle);
@@ -4323,6 +4338,9 @@ hub-sent-files:has(.file, .thumb + .thumb) {
 }
 .viewer--file .viewer-stage {
   display: block;
+  /* The picture viewer's centring would hold here too, and put the start of a long line out of
+     reach, left of the screen. */
+  place-items: normal;
   overflow: auto;
   padding: var(--space-4);
 }
@@ -4335,6 +4353,8 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   min-width: 100%;
 }
 .file-line {
+  /* Going to a line keeps the room left of its number. */
+  scroll-margin-inline: var(--space-4);
   display: flex;
   font-family: var(--font-mono);
   font-size: var(--text-sm);

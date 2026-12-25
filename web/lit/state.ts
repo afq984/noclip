@@ -12,12 +12,21 @@ import type {
   Page,
   Rules,
 } from "../shared/protocol.ts";
+import type { FilePlace } from "../shared/chat.ts";
 import type { Pending, InputNotice } from "./model.ts";
 
 /** What a hub that runs boxes says of them in its welcome. */
 export type BoxSupport = NonNullable<
   Extract<HubMessage, { t: "welcome" }>["boxes"]
 >;
+
+/** The file that a history entry has over its screen, if it has one. */
+export function fileOf(state: unknown): FilePlace | undefined {
+  const file = (state as { file?: Partial<FilePlace> } | null)?.file;
+  return typeof file?.machine === "string" && typeof file.path === "string"
+    ? (file as FilePlace)
+    : undefined;
+}
 
 /** Observable values only: no DOM, timers, transport or persistence. */
 export class HubState {
@@ -142,6 +151,17 @@ export class HubState {
   }
   set entryVersion(value: number) {
     this._entryVersion.set(value);
+  }
+  private _file = new Signal.State<FilePlace | undefined>(
+    typeof history === "undefined" ? undefined : fileOf(history.state),
+  );
+  /** The file shown over the screen. It is kept in the history entry, so Back closes it, Forward
+   * opens it again and a reload brings it back. */
+  get file() {
+    return this._file.get();
+  }
+  set file(value: FilePlace | undefined) {
+    this._file.set(value);
   }
   private _terminalInput = new Signal.State(false);
   get terminalInput() {

@@ -123,6 +123,8 @@ export class MockHub {
   setFile(path: string, file: FileContents, download?: string, downloadTTL = 600_000) {
     this.files.set(path, download ? { file, download, downloadTTL } : { file });
   }
+  /** Which files the app asked for, and of whom. */
+  private fileOpens: { m: string; path: string }[] = [];
   private chats = new Map<string, { version: number; message: ChatMessage }>();
   private chatRequests: Extract<ClientMessage, {t: "chat.send"}>[] = [];
   private refuseNextChat = false;
@@ -744,6 +746,7 @@ export class MockHub {
       conversationReads: this.conversationReads,
       earlierReads: this.long?.asked ?? 0,
       historyRequests: this.historyRequests,
+      fileOpens: this.fileOpens,
       stopKeys: this.boxes.stopKeys,
       agents: this.agents,
       chatRequests: this.chatRequests,
@@ -1136,7 +1139,9 @@ export class MockHub {
     // A box address never reaches a handler written for terminals.
     const targets = ["m" in q ? q.m : undefined, "by" in q ? q.by?.m : undefined,
       "peer" in q ? q.peer?.m : undefined, ...("items" in q ? q.items.map((i) => i.m) : [])];
-    if (!boxMessages.has(q.t) && targets.some((m) => m && isBoxTarget(m))) {
+    // The hub reads this computer's files for its host agents itself.
+    const hostFile = (q.t === "file.open" || q.t === "file.ticket") && q.m === boxMachine("host");
+    if (!boxMessages.has(q.t) && !hostFile && targets.some((m) => m && isBoxTarget(m))) {
       if (re) err("not_supported");
       return;
     }
@@ -1259,6 +1264,7 @@ export class MockHub {
         break;
       }
       case "file.open": {
+        this.fileOpens.push({ m: q.m, path: q.path });
         const result = this.files.get(q.path) ?? { file: { error: "gone" as const } };
         this.emit(c, { t: "file.content", re: q.id, ...result });
         break;

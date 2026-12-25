@@ -1,4 +1,4 @@
-import type { AttachLimits, ChannelCall, ChannelResult, ChatAgent, ChatReply, ChatRequest, PeerChat } from "./chat.ts";
+import type { AttachLimits, ChannelCall, ChannelResult, ChatAgent, ChatReply, ChatRequest, FilePosition, PeerChat } from "./chat.ts";
 /** Hand-written hub.v1 wire model: docs/design/api.md §2 and transcript-events.md §1. */
 export type AgentKind = string;
 export type Status = "idle" | "working" | "blocked" | "done" | "unknown";
@@ -100,7 +100,8 @@ type EventBody =
        * message has no `images`: those are pictures pasted in a terminal. */
       files?: SentFile[];
     } & Clip)
-  | ({ kind: "text" } & Clip)
+  /** `links`: of a finished text of a host agent, the paths in it that open as files. */
+  | ({ kind: "text"; links?: TextLink[] } & Clip)
   | ({ kind: "thinking"; hidden?: boolean; ms?: number } & Clip)
   | ({ kind: "call" } & ToolCall)
   | ({
@@ -357,6 +358,12 @@ export interface BoxQuestion {
  * `blocks` is refused `not_supported`.
  */
 export type PromptBlock = { blob: string };
+/** A path in a text that opens as a file (api.md §2.9, "Files a host agent names"). `target` is what
+ * the text has, a Markdown link's destination or a code span's content; `path` is absolute. */
+export interface TextLink extends FilePosition {
+  target: string;
+  path: string;
+}
 /** A picture or file of a message. `media` is what the hub found in it. No `url`: the hub no
  * longer has it, or can't serve it. */
 export interface SentFile {

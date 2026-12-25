@@ -11,12 +11,15 @@ import type {
   TranscriptEvent,
 } from "../shared/protocol.ts";
 import { markdown } from "./markdown-view.ts";
+import { textMarkdown } from "./chat-markdown.ts";
+import { atDesk } from "./enter.ts";
+import type { FileSelection } from "./file-view.ts";
 import { stepIcon } from "./icons.ts";
 import { placeKey } from "./grouping.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { lineCount, shownPath } from "./presentation.ts";
 import { openSubagent, startedBy, subagentOf } from "./subagent.ts";
-import { isBoxTarget } from "../shared/box-address.ts";
+import { boxMachine, isBoxTarget } from "../shared/box-address.ts";
 export function diffView(diff: Diff | undefined, named = false) {
   if (!diff) return nothing;
   return html`<div data-testid="diff" class="diff">
@@ -115,6 +118,29 @@ export class HubEvent extends SignalWatcher(LitElement) {
   /** Whether this event's `details` was left open. The transcript keeps that. */
   private get opened() {
     return this.model.unfolded.has(`details:${this.event.uid}`);
+  }
+  /** A host agent's text, its paths opening the file they name (api.md §2.9). */
+  private hostText(e: Extract<TranscriptEvent, { kind: "text" }>) {
+    return textMarkdown(e.text, e.links!, (link, trigger) => {
+      const { target: _, ...place } = link;
+      // At a desk, typing goes on where it was. A phone's keyboard would come up over the text.
+      const at = document.activeElement;
+      this.dispatchEvent(
+        new CustomEvent<FileSelection>("chat-file", {
+          bubbles: true,
+          detail: {
+            // Only this computer's files are listed, a subagent's page included.
+            link: {
+              ...place,
+              machine: boxMachine("host"),
+              ...(e.ts ? { since: Date.parse(e.ts) } : {}),
+            },
+            trigger:
+              atDesk() && at instanceof HTMLTextAreaElement ? at : trigger,
+          },
+        }),
+      );
+    });
   }
   private clip(clip: Clip) {
     const more = clip.more,
@@ -437,10 +463,12 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
           </div>
           ${e.more ? this.clip(e) : nothing}`;
         break;
-      case "text":
-        body = html`<div class="prose">${markdown(e.text)}</div>
+      case "text": {
+        const text = e.links?.length ? this.hostText(e) : markdown(e.text);
+        body = html`<div class="prose">${text}</div>
           ${e.more ? this.clip(e) : nothing}`;
         break;
+      }
       case "thinking":
         body = this.model.thinkingHidden
           ? nothing
