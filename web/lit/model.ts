@@ -11,6 +11,7 @@ import type { PeerChat } from "../shared/chat.ts";
 import { PushEntry } from "./push-entry.ts";
 import { ChatModel } from "./chat-model.ts";
 import { BoxAsks } from "./box-asks.ts";
+import { TaskLists } from "./tasks.ts";
 import { AgentStart, type Choice, type Starting } from "./agent-start.ts";
 import { failureSeen, firstList, resultsSeen } from "./boxes.ts";
 import { BoxResumes, type Resume } from "./box-resume.ts";
@@ -813,6 +814,7 @@ export class HubStore extends HubState {
           this.screenAgent = undefined;
           this.opened = undefined;
           this.opening.clear();
+          this.tasks.offline();
           this.before.set(undefined);
           this.stopPeerChat();
           this.chat.disconnect();
@@ -831,6 +833,7 @@ export class HubStore extends HubState {
   }
   /** What this app has asked of boxes and not yet seen answered. */
   readonly boxAsks = new BoxAsks();
+  readonly tasks = new TaskLists();
   readonly boxCreate = new BoxCreate();
   readonly agentStart = new AgentStart();
   readonly boxResumes = new BoxResumes();
@@ -903,6 +906,7 @@ export class HubStore extends HubState {
         this.authenticated = true;
         this.signedIn ??= {};
         this.now = m.now;
+        this.tasks.back();
         this.boxSupport = m.boxes;
         void this.storage.set("boxSupport", m.boxes);
         void this.boxCreate.send(this);
@@ -940,6 +944,7 @@ export class HubStore extends HubState {
       case "agents.snapshot":
         this.forgetLulls();
         this.agents = m.agents.map(named);
+        this.tasks.seen(this.agents, this.now);
         this.seeFirstList();
         this.reconcileInputStatus();
         this.retireAnswered(m.agents);
@@ -996,6 +1001,7 @@ export class HubStore extends HubState {
             return line2 ? { ...rest, line2 } : rest;
           });
         }
+        this.tasks.seen(upsert, this.now);
         // One that finishes while it's on screen is seen.
         this.seeResults();
         this.reconcileInputStatus();
@@ -1633,6 +1639,7 @@ export class HubStore extends HubState {
         this.agents = this.agents.map((b) => {
           if (identity(b) !== id) return b;
           const { background: _, ...rest } = b;
+          this.tasks.seen([rest], this.now);
           return rest;
         });
         this.seeResults();

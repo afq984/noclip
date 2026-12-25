@@ -232,7 +232,7 @@ type Agent struct {
 	MoreQuestions int           `json:"moreQuestions,omitempty"`
 	// Mode is "plan" while a box agent is in its harness's plan mode, and else empty.
 	Mode string `json:"mode,omitempty"`
-	// Background is a box agent's work that still runs beside or after its main turn; nil when none is known.
+	// Background is a box agent's work beside its main turn; nil when none is known.
 	Background *BoxBackground `json:"background,omitempty"`
 	// Elsewhere says that another program has a live host agent's session, or wrote in it.
 	Elsewhere *BoxElsewhere `json:"elsewhere,omitempty"`
@@ -275,10 +275,21 @@ type Agent struct {
 	AsOf          int64            `json:"asOf,omitempty"`
 }
 
-// BoxBackground is how much work still runs beside or after an agent's main turn.
+// BoxBackground is the work that still runs beside or after an agent's main turn,
+// and the subagents that the turn waits for.
 type BoxBackground struct {
-	Agents   int `json:"agents,omitempty"`
-	Commands int `json:"commands,omitempty"`
+	Agents   int       `json:"agents,omitempty"`
+	Commands int       `json:"commands,omitempty"`
+	Tasks    []BoxTask `json:"tasks,omitempty"` // in the order they came, as many as fit
+}
+
+// BoxTask is one of them. ID is the harness's, the words the model's.
+type BoxTask struct {
+	ID          string `json:"id"`
+	Kind        string `json:"kind"`           // "agent" or "command"
+	Type        string `json:"type,omitempty"` // of a subagent, as "Explore"
+	Description string `json:"description,omitempty"`
+	StartedAt   int64  `json:"startedAt,omitempty"` // 0 when unknown
 }
 
 // BoxElsewhere is another program in the session of a host agent, which gets no

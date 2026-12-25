@@ -107,8 +107,11 @@ func (p *Pages) Earlier(before string, entries []Entry, fromStart bool, live Liv
 	if err != nil {
 		return Reply{}, err
 	}
+	whole := from == p.page // else an app that doesn't know Reset.Joins may have the page by now
 	out := p.fill(p.reply(live), entries, fromStart, envelope)
-	p.page = p.first
+	if whole {
+		p.page = p.first
+	}
 	// The page ends where the app's began, or it sees a gap and drops it.
 	out.Cursor = p.cursor(from)
 	return out, nil

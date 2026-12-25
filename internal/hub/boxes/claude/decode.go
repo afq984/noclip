@@ -68,7 +68,7 @@ type Output struct {
 	Live           []Live
 	Version        int
 	State          []byte
-	Recounted      bool // the counts of work in the background changed
+	Recounted      bool // the work in the background changed
 }
 
 // ErrInput reports a checkpoint no router should hold.
@@ -210,7 +210,7 @@ func (d *decoder) frame(start, end int64, f fields, raw []byte) bool {
 	if took, ok := d.turnFrame(start, end, typ, f); !ok || took && typ != "result" {
 		return ok
 	}
-	if typ == "system" && f.str("subtype") == "background_tasks_changed" && d.background(f["tasks"]) {
+	if typ == "system" && d.tasks(f) {
 		d.out.Recounted = true
 	}
 	switch typ {
