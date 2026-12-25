@@ -313,7 +313,7 @@ test("the marked row and the one under the mouse look different, and the text st
       .nth(row)
       .evaluate((el) => {
         const style = getComputedStyle(el);
-        return `${style.backgroundColor} ${style.boxShadow}`;
+        return `${style.backgroundColor} ${style.outlineStyle}`;
       });
   const grounds = [await ground(0), await ground(1), await ground(2)];
   expect(new Set(grounds).size).toBe(3);
@@ -329,4 +329,19 @@ test("the marked row and the one under the mouse look different, and the text st
     );
   });
   expect(Math.abs(text - typed)).toBeLessThan(1);
+});
+
+test("with forced colours the marked row can be told apart", async ({
+  page,
+}) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  await open(page);
+  await field(page).fill("/");
+  const outline = (row: number) =>
+    rows(page)
+      .nth(row)
+      .evaluate((el) => getComputedStyle(el).outlineStyle);
+  await expect(rows(page).first()).toBeVisible();
+  expect(await outline(0)).toBe("solid");
+  expect(await outline(1)).toBe("none");
 });
