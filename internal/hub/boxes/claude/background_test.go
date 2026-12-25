@@ -27,6 +27,9 @@ func feedBackground(t *testing.T, c *Checkpoint, lines ...string) (got string, r
 	got = fmt.Sprintf("%d+%d", b.Agents, b.Commands)
 	for _, x := range b.Tasks {
 		got += fmt.Sprintf(" %s:%s:%s:%s:%d", x.ID, x.Kind, x.Type, x.Description, x.StartedAt)
+		if x.Call != "" {
+			got += ":" + x.Call
+		}
 	}
 	return got, o.Recounted
 }
@@ -83,7 +86,7 @@ func TestBackgroundWaited(t *testing.T) {
 	}
 	const waited = `"task_type":"local_agent","is_backgrounded":false`
 	const inBack = `{"task_id":"back","task_type":"local_agent"}`
-	const one, two, back = " one:agent:Explore:work one:1798158065955", " two:agent:Explore:work two:1798158065955", " back:agent:::0"
+	const one, two, back = " one:agent:Explore:work one:1798158065955:toolu_1", " two:agent:Explore:work two:1798158065955", " back:agent:::0"
 	var c Checkpoint
 	for _, step := range []struct {
 		frame, want string
@@ -91,7 +94,7 @@ func TestBackgroundWaited(t *testing.T) {
 	}{
 		{started("early", waited), "", false}, // no turn waits for it, and none would end it
 		{opens, "", false},
-		{started("one", waited), "1+0" + one, true},
+		{started("one", waited+`,"tool_use_id":"toolu_1"`), "1+0" + one, true},
 		{started("one", waited), "1+0" + one, false},
 		{started("listed", `"task_type":"local_agent","is_backgrounded":true`), "1+0" + one, false},
 		{started("old", `"task_type":"local_agent"`), "1+0" + one, false},

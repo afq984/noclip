@@ -329,6 +329,15 @@ func (r Resolver) Service(l Located) Service {
 				}
 				return out
 			}
+			if k.Subagent != "" {
+				s.Self = func() *Subagent {
+					m, ok := claude.Agent(home, k.Session, k.Subagent)
+					if !ok {
+						return nil
+					}
+					return &Subagent{Type: transcript.Chars(m.Type, 80), Desc: transcript.Chars(m.Desc, 160), Nested: m.Parent != ""}
+				}
+			}
 		}
 	}
 	return s

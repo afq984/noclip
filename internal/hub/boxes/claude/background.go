@@ -52,6 +52,7 @@ type Task struct {
 	Description string `json:"description,omitempty"` // the model's words, or a command without any
 	StartedAt   int64  `json:"startedAt,omitempty"`   // ms, by the harness's clock; 0 if it doesn't say
 	Waited      bool   `json:"waited,omitempty"`      // the main turn waits for it
+	Call        string `json:"call,omitempty"`        // then, the tool use that started it
 }
 
 const (
@@ -80,6 +81,7 @@ func (s *state) tasks(f fields) bool {
 		if at, err := time.Parse(time.RFC3339, f.str("written_at")); err == nil {
 			t.StartedAt = at.UnixMilli()
 		}
+		t.Call = clip(f.str("tool_use_id"), maxTaskName)
 		if t.Waited = true; b.add(t) { // else its end couldn't be counted
 			b.Agents++
 		}

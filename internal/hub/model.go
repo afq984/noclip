@@ -290,6 +290,7 @@ type BoxTask struct {
 	Type        string `json:"type,omitempty"` // of a subagent, as "Explore"
 	Description string `json:"description,omitempty"`
 	StartedAt   int64  `json:"startedAt,omitempty"` // 0 when unknown
+	Call        string `json:"call,omitempty"`      // the tool use that started a subagent the turn waits for
 }
 
 // BoxElsewhere is another program in the session of a host agent, which gets no

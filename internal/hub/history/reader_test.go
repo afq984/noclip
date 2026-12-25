@@ -95,6 +95,82 @@ func TestReadWithoutHerdr(t *testing.T) {
 	}
 }
 
+// A subagent's own conversation is there before its file is, and after it's gone, and says what
+// it was started as.
+func TestSubagent(t *testing.T) {
+	home, ctx := t.TempDir(), t.Context()
+	c := New(home)
+	write(t, claudeFile(home, sid), said)
+	folder := filepath.Join(filepath.Dir(claudeFile(home, sid)), sid, "subagents")
+	file, aside := filepath.Join(folder, "agent-a1234567.jsonl"), map[string]any{"key": key + "/a1234567", "mode": "tail"}
+	type page struct {
+		Stream   struct{ Gen string }
+		Events   []json.RawMessage
+		Subagent *struct {
+			Type, Desc string
+			Nested     bool
+		}
+		Cursor    json.RawMessage
+		Start     string
+		FromStart bool
+	}
+	tail := func() (p page) {
+		t.Helper()
+		if err := c.Call(ctx, "transcript.open", map[string]any{"key": aside["key"]}, &struct{}{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Call(ctx, "transcript.read", aside, &p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	if p := tail(); p.Subagent != nil || p.Stream.Gen != "" || len(p.Events) != 0 {
+		t.Fatalf("with no file: %+v", p)
+	}
+	write(t, filepath.Join(folder, "agent-a1234567.meta.json"), `{"agentType":"Explore","description":"Check the links","toolUseId":"call"}`)
+	p := tail()
+	if p.Subagent == nil || p.Subagent.Type != "Explore" || p.Subagent.Desc != "Check the links" || p.Subagent.Nested || p.Stream.Gen != "" {
+		t.Fatalf("before its file: %+v", p)
+	}
+	w, err := c.Watch(ctx, "transcript.watch", map[string]any{"key": aside["key"], "cursor": p.Cursor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	aSide := func(line string) string { return strings.Replace(line, "{", `{"isSidechain":true,`, 1) }
+	write(t, file, aSide(said), aSide(more))
+	for seen := 0; seen < 2; {
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		b, err := w.Recv(ctx)
+		cancel()
+		var next page
+		if err != nil || json.Unmarshal(b, &next) != nil {
+			t.Fatal("what it wrote didn't come:", err)
+		}
+		seen += len(next.Events)
+	}
+	// A long one comes page by page, to its task.
+	for range 300 {
+		write(t, file, aSide(strings.Replace(more, "Done", strings.Repeat("word ", 200), 1)))
+	}
+	p = tail()
+	if p.Subagent == nil || p.FromStart || len(p.Events) == 0 {
+		t.Fatalf("a long one: %+v", p)
+	}
+	for n := len(p.Events); !p.FromStart || n != 302; n += len(p.Events) {
+		start := p.Start
+		p = page{}
+		if err := c.Call(ctx, "transcript.read", map[string]any{"key": aside["key"], "mode": "before", "before": start}, &p); err != nil || len(p.Events) == 0 {
+			t.Fatal("no earlier page:", n, err)
+		}
+	}
+	write(t, filepath.Join(folder, "agent-a7654321.meta.json"), `{"agentType":"Explore","toolUseId":"inner","parentAgentId":"a1234567"}`)
+	aside["key"] = key + "/a7654321"
+	if p := tail(); p.Subagent == nil || !p.Subagent.Nested {
+		t.Fatalf("a subagent's subagent: %+v", p)
+	}
+}
+
 // What comes from the app is a key, and a key names no file outside the folders.
 func TestOnlyKeysInTheHarnessFolders(t *testing.T) {
 	home, outside := t.TempDir(), t.TempDir()

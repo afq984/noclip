@@ -414,6 +414,8 @@ export interface BackgroundTask {
   description?: string;
   /** By the clock of Claude Code's machine, where it says. */
   startedAt?: number;
+  /** The tool use that started it, of a subagent the turn waits for: its step has no result yet. */
+  call?: string;
 }
 export interface Agent extends ChatAgent {
   harnessName?: string;
