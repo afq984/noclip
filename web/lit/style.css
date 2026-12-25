@@ -4587,7 +4587,7 @@ hub-sent-files:has(.file, .thumb + .thumb) {
 }
 
 .viewer--file {
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
   /* A long path is cut short, rather than widen the screen and take Download off it. */
   grid-template-columns: minmax(0, 1fr);
   background: var(--bg-content);
@@ -4616,6 +4616,8 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   place-items: normal;
   overflow: auto;
   padding: var(--space-4);
+  /* For a comment's width, which is the screen's and not the longest line's. */
+  container-type: inline-size;
 }
 .viewer--file .prose {
   max-width: var(--measure);
@@ -4664,6 +4666,210 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   box-shadow: inset 3px 0 var(--accent);
   color: var(--text);
 }
+/* Picked for a comment: as the line a link names. */
+.file-line[data-marked],
+.file-line[data-marked] .file-line-number {
+  background: var(--bg-subtle);
+}
+.file-line[data-marked] .file-line-number {
+  box-shadow: inset 3px 0 var(--accent);
+  color: var(--text);
+}
+.file-line-number[data-gutter] {
+  cursor: pointer;
+}
+/* While lines are picked for a comment, the line a link named isn't marked beside them. */
+.file-lines:has([data-marked]) .file-line--selected:not([data-marked]),
+.file-lines:has([data-marked])
+  .file-line--selected:not([data-marked])
+  .file-line-number {
+  background: var(--bg-content);
+  box-shadow: none;
+}
+@media (pointer: fine) {
+  /* Over the end of the number. */
+  .file-line:hover .file-line-number[data-gutter]::after {
+    content: "+";
+    position: absolute;
+    top: 50%;
+    right: 2px;
+    width: 20px;
+    height: 20px;
+    translate: 0 -50%;
+    border-radius: var(--radius-xs);
+    background: var(--accent);
+    color: var(--on-accent);
+    font-family: var(--font-sans);
+    font-weight: var(--weight-strong);
+    line-height: 20px;
+    text-align: center;
+  }
+}
+/* On a phone long lines wrap, two characters further in than their line. */
+@media (max-width: 899px) {
+  .file-lines {
+    width: auto;
+  }
+  .file-line-text {
+    min-width: 0;
+    padding-left: calc((var(--indent, 0) + 2) * 1ch);
+    text-indent: calc((var(--indent, 0) + 2) * -1ch);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    tab-size: 2;
+  }
+}
+
+/* ---------- comments on lines ---------- */
+/* Under its lines, from where the code starts, and in sight when the code scrolls sideways. */
+.comment {
+  --comment-inset: calc(
+    var(--gutter-width, 0px) + var(--space-4) + var(--space-3)
+  );
+  position: sticky;
+  left: var(--comment-inset);
+  width: min(560px, 100cqi - var(--comment-inset) - var(--space-4));
+  margin: var(--space-2) 0 var(--space-3) var(--comment-inset);
+  font-family: var(--font-sans);
+  font-size: var(--text-md);
+  line-height: var(--leading-ui);
+}
+.comment-added {
+  display: block;
+  width: 100%;
+  padding: var(--space-3);
+  border: 1px dashed var(--text-muted);
+  border-radius: var(--radius-2xl);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+/* The words' own line breaks, and none of the markup's. */
+.comment-added span {
+  white-space: pre-wrap;
+}
+.comment-added small {
+  display: block;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+.comment--writing {
+  padding: var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-2xl);
+  background: var(--bg-card);
+}
+.comment textarea {
+  display: block;
+  width: 100%;
+  max-height: 40vh;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  resize: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+}
+.comment-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.comment-lost {
+  margin-bottom: var(--space-4);
+  padding-inline: var(--space-4);
+  --gutter-width: 0px;
+}
+.comment-lost p {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+.comment-lost pre {
+  max-height: 12em;
+  overflow: auto;
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+.comment-lost .comment {
+  --comment-inset: 0px;
+}
+.comment-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: calc(52px + env(safe-area-inset-bottom));
+  padding: 0 var(--space-4) env(safe-area-inset-bottom);
+  border-top: 1px solid var(--border-subtle);
+}
+.comment-bar > span {
+  flex: 1;
+}
+.comment-bar .text-button {
+  min-height: var(--target);
+}
+.att--comments {
+  padding-right: var(--space-3);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.att--comments .file-ext {
+  display: grid;
+  place-items: center;
+}
+.comment-row {
+  display: block;
+  width: 100%;
+  min-height: var(--target);
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.comment-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.comment-list li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.comment-list .comment-row {
+  flex: 1;
+  min-width: 0;
+}
+hub-sent-comments {
+  display: block;
+  white-space: normal;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+/* In the message all their words show: once sent they're nowhere else. */
+hub-sent-comments .comment-row {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+hub-sent-comments .comment-row span {
+  white-space: pre-wrap;
+}
+.message-text:not(:empty) + hub-sent-comments {
+  margin-top: var(--space-2);
+}
+
 .file-image {
   display: grid;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);

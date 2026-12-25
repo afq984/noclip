@@ -1,0 +1,199 @@
+import type { Agent, LineComment } from "../shared/protocol.ts";
+import { boxOf } from "./boxes.ts";
+import { identity, type HubStore } from "./model.ts";
+import { subagentOf } from "./subagent.ts";
+
+// The user's comments on lines of files, until a message takes them (api.md, "Comments on
+// lines"). Nothing here knows the file view: Changes is to use the same comments.
+
+/** A comment as it's kept: what goes on the wire, and what finds its lines again. */
+export type Comment = LineComment & {
+  id: string;
+  /** A hash of every line of the range: `lines` holds only the first of them. */
+  hash: number;
+  /** A hash of the whole file as it was. In that same file the comment stands at its numbers. */
+  of: number;
+  /** Its field is open. */
+  open?: true;
+};
+
+/** How much of a range is quoted: in lines, and in characters of one of them. */
+export const quoted = { lines: 10, chars: 500 };
+
+/** FNV-1a: enough to tell whether lines are still the same ones. */
+export function hashLines(lines: readonly string[]) {
+  let hash = 0x811c9dc5;
+  for (const line of lines) {
+    for (let i = 0; i <= line.length; i++) {
+      hash ^= i < line.length ? line.charCodeAt(i) : 10;
+      hash = Math.imul(hash, 0x01000193);
+    }
+  }
+  return hash >>> 0;
+}
+
+/** As the wire takes a line: a tab is its only control character. */
+function cut(line: string) {
+  const plain = line.replace(/(?!\t)\p{Cc}/gu, "");
+  if (plain.length <= quoted.chars) return plain;
+  // Not between the two halves of a character.
+  const end = /[\ud800-\udbff]/.test(plain[quoted.chars - 2]!)
+    ? quoted.chars - 2
+    : quoted.chars - 1;
+  return `${plain.slice(0, end)}…`;
+}
+
+/** What a comment holds of the lines `from` to `to` of a file, the first being 1. */
+export function quote(file: readonly string[], from: number, to: number) {
+  const range = file.slice(from - 1, to);
+  const more = range.length - quoted.lines;
+  return {
+    line: from,
+    ...(to > from ? { endLine: to } : {}),
+    lines: range.slice(0, quoted.lines).map(cut),
+    ...(more > 0 ? { more } : {}),
+    hash: hashLines(range),
+    of: hashLines(file),
+  };
+}
+
+export const lastLine = (c: LineComment) => c.endLine ?? c.line;
+
+/** Where a comment's lines stand in a file now: where they were, if the file is the same, else
+ * the one place that has them. Nothing where there's none, or more than one. */
+export function placeOf(file: readonly string[], c: Comment) {
+  if (hashLines(file) === c.of) return { from: c.line, to: lastLine(c) };
+  const count = lastLine(c) - c.line + 1;
+  let found: number | undefined;
+  for (let at = 0; at + count <= file.length; at++) {
+    if (cut(file[at]!) !== c.lines[0]) continue;
+    if (hashLines(file.slice(at, at + count)) !== c.hash) continue;
+    if (found !== undefined) return;
+    found = at;
+  }
+  if (found === undefined) return;
+  return { from: found + 1, to: found + count };
+}
+
+/** A comment as `box.send` takes it. */
+export const toWire = ({ id, hash, of, open, ...c }: Comment): LineComment => c;
+
+/** Whether this agent takes comments with a message: a host's, of a hub that takes them. */
+export const takesComments = (model: HubStore, a: Agent | undefined) =>
+  !!a?.box && !!model.boxSupport?.comments && boxOf(model, a)?.kind === "host";
+
+const keyOf = (agent: string) => `comments:${agent}`;
+
+/** The agent whose comments a file of `machine`, opened from the screen there is, takes: the
+ * conversation's, or the one a subagent belongs to. */
+export function commentsOwner(model: HubStore, machine: string) {
+  const sub = model.agent ? undefined : subagentOf(model);
+  const a = model.agent ?? sub?.agent;
+  // A host's subagent is read, with its links, as a conversation of this computer's.
+  const same = a?.m === machine || (sub && machine === "local");
+  return same && takesComments(model, a) ? a : undefined;
+}
+
+/** An agent, as far as its comments go: they're its, whatever conversation it's in. */
+type Owner = { m: string; term: string };
+
+/** An agent's comments, oldest first. They're kept like the half-written message: from the first
+ * letter, over a reload too. */
+export function commentsOf(model: HubStore, a: Owner | undefined): Comment[] {
+  const saved = a && model.drafts[keyOf(identity(a))];
+  return saved ? (JSON.parse(saved) as Comment[]) : [];
+}
+
+function save(model: HubStore, a: Owner, comments: Comment[]) {
+  model.putDraft(
+    keyOf(identity(a)),
+    comments.length ? JSON.stringify(comments) : "",
+  );
+}
+
+/** Keeps a comment, a new one or in the place of the one with its ID. One with no words is let
+ * go: there's nothing to send. */
+export function keepComment(model: HubStore, a: Owner, comment: Comment) {
+  const all = commentsOf(model, a);
+  if (!comment.text.trim()) return dropComment(model, a, comment.id);
+  save(
+    model,
+    a,
+    all.some((c) => c.id === comment.id)
+      ? all.map((c) => (c.id === comment.id ? comment : c))
+      : [...all, comment],
+  );
+}
+
+export function dropComment(model: HubStore, a: Owner, id: string) {
+  const all = commentsOf(model, a);
+  if (all.some((c) => c.id === id))
+    save(
+      model,
+      a,
+      all.filter((c) => c.id !== id),
+    );
+}
+
+export function dropComments(model: HubStore, a: Owner) {
+  save(model, a, []);
+}
+
+/** The comments for the message that takes them. */
+export function takeComments(model: HubStore, a: Owner) {
+  const all = commentsOf(model, a).map(({ open, ...c }) => c);
+  if (all.length) save(model, a, []);
+  return all;
+}
+
+/** A message's comments back to wait, ahead of what has been written since. */
+export function putBackComments(
+  model: HubStore,
+  a: Owner,
+  comments: Comment[],
+) {
+  const there = commentsOf(model, a);
+  save(model, a, [
+    ...comments.filter((c) => !there.some((t) => t.id === c.id)),
+    ...there,
+  ]);
+}
+
+const bytes = (text: string) => new TextEncoder().encode(text).length;
+
+/** Whether they're more than one message takes, counted as the hub counts them. */
+export function tooManyComments(
+  model: HubStore,
+  text: string,
+  comments: LineComment[],
+) {
+  const limits = model.boxSupport?.comments;
+  if (!limits || !comments.length) return false;
+  if (comments.length > limits.count) return true;
+  let total = bytes(text);
+  for (const c of comments) total += bytes(c.path + c.lines.join("") + c.text);
+  return total > limits.bytes;
+}
+
+/** What stands under the field about the comments that wait, if anything. `asked` is what's open:
+ * the message waits behind it, as a comment can't be part of an answer. */
+export function commentsHint(
+  model: HubStore,
+  a: Agent,
+  asked: "question" | "plan" | undefined,
+) {
+  const comments = commentsOf(model, a);
+  if (!comments.length) return;
+  if (!takesComments(model, a))
+    return "Delete the comments: they can't be sent now";
+  if (tooManyComments(model, model.draft, comments))
+    return "Too many comments for one message";
+  if (asked) return `With comments, it goes in once the ${asked} is answered`;
+}
+
+/** "1 comment", "3 comments". */
+export const commentCount = (n: number) => `${n} comment${n === 1 ? "" : "s"}`;
+
+/** `serve.go:42`, `serve.go:42–43`. */
+export const commentPlace = (c: LineComment) =>
+  `${c.path.slice(c.path.lastIndexOf("/") + 1)}:${c.line}${c.endLine ? `–${c.endLine}` : ""}`;

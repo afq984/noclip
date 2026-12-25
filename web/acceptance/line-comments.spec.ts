@@ -1,0 +1,548 @@
+import type { Page } from "@playwright/test";
+import { expect, test } from "../shared/browser-test.ts";
+import type { HubFileView } from "../lit/file-view.ts";
+import type { TranscriptEvent } from "../shared/protocol.ts";
+
+// Comments on lines of a host agent's file (api.md, "Comments on lines").
+const idle = "/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed";
+const path = "/home/wh/website/serve.go";
+const code = Array.from({ length: 30 }, (_, i) =>
+  i % 7 === 6 ? "}" : `line ${i + 1}`,
+);
+
+const transcript = (page: Page) => page.getByTestId("transcript");
+const view = (page: Page) => page.getByRole("dialog", { name: "File viewer" });
+const field = (page: Page) => page.getByTestId("composer-input");
+const send = (page: Page) => page.getByTestId("composer-send");
+const hint = (page: Page) => page.locator("#composer-hint");
+const chip = (page: Page) => page.getByTestId("comment-chip");
+const pending = (page: Page) => page.getByTestId("pending-message");
+const said = (page: Page) => transcript(page).locator("hub-event .msg-user");
+const sheet = (page: Page) => page.getByRole("dialog", { name: "Comments" });
+const row = (page: Page, line: number) => view(page).locator(`#L${line}`);
+const number = (page: Page, line: number) =>
+  row(page, line).locator(".file-line-number");
+const writing = (page: Page) =>
+  view(page).getByRole("textbox", { name: /^Comment on/ });
+const added = (page: Page) => view(page).locator(".comment-added");
+const marked = (page: Page) => view(page).locator(".file-line[data-marked]");
+const bar = (page: Page) => page.getByTestId("comment-bar");
+const close = (page: Page) =>
+  view(page).getByRole("button", { name: "Close file" }).click();
+
+const give = (page: Page, lines = code, to = path) =>
+  page.evaluate(
+    ({ to, body }) =>
+      window.__mockHub!.setFile(
+        to,
+        { kind: "text", size: body.length, modified: 1, data: btoa(body) },
+        "/v1/file?t=one",
+      ),
+    { to, body: lines.join("\n") + "\n" },
+  );
+/** Reloads the page with the file open, which the new mock hub has before the app asks. */
+async function reloadWithFile(page: Page) {
+  await page.addInitScript(
+    ({ path, body }) => {
+      let hub: Window["__mockHub"];
+      Object.defineProperty(window, "__mockHub", {
+        configurable: true,
+        get: () => hub,
+        set: (made: NonNullable<Window["__mockHub"]>) => {
+          hub = made;
+          const size = body.length;
+          made.setFile(
+            path,
+            { kind: "text", size, modified: 1, data: btoa(body) },
+            "/v1/file?t=one",
+          );
+        },
+      });
+    },
+    { path, body: code.join("\n") + "\n" },
+  );
+  await page.reload();
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+}
+const link: TranscriptEvent = {
+  id: "900:0",
+  kind: "text",
+  text: "It's in [serve.go](serve.go).",
+  links: [{ target: "serve.go", path }],
+  ts: "2026-11-07T12:00:00Z",
+};
+
+async function open(page: Page, url = idle) {
+  await page.goto(url);
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await expect(field(page)).toBeVisible();
+  await give(page);
+  await page.evaluate(
+    (event) =>
+      window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [event]),
+    link,
+  );
+}
+async function file(page: Page) {
+  await transcript(page).getByRole("link", { name: "serve.go" }).click();
+  await expect(row(page, 1)).toBeVisible();
+}
+/** Keeps the payload of each `box.send`. */
+const record = (page: Page) =>
+  page.evaluate(() => {
+    const store = document.querySelector<HubFileView>("hub-file-view")!.model;
+    const ask = store.askRequest.bind(store);
+    const sent: unknown[] = [];
+    Object.assign(window, { sent });
+    store.askRequest = (message) => {
+      if (message.t === "box.send") sent.push(message.payload);
+      return ask(message);
+    };
+  });
+const sent = (page: Page) =>
+  page.evaluate(() => (window as unknown as { sent: unknown[] }).sent);
+const offline = (page: Page, offline: boolean) =>
+  page.evaluate((online) => window.__mockHub!.online(online), !offline);
+const reconnect = async (page: Page) => {
+  await offline(page, true);
+  await offline(page, false);
+};
+
+test.describe("desk", () => {
+  test.use({ viewport: { width: 1106, height: 723 } });
+
+  /** Writes a comment on a line by its number. */
+  async function comment(page: Page, line: number, text: string) {
+    await number(page, line).click();
+    await writing(page).fill(text);
+    await writing(page).press("Enter");
+    await expect(writing(page)).toHaveCount(0);
+  }
+
+  test("a comment waits below its line and as a chip, and goes with the next message", async ({
+    page,
+  }) => {
+    await open(page);
+    await record(page);
+    await file(page);
+    await number(page, 3).click();
+    await expect(writing(page)).toBeFocused();
+    await expect(marked(page)).toHaveCount(1);
+    await writing(page).fill("Why here?");
+    await view(page).getByRole("button", { name: "Add comment" }).click();
+    await expect(added(page)).toHaveText("Why here?");
+    await expect(marked(page)).toHaveCount(0);
+    await close(page);
+    await expect(chip(page)).toContainText("1 comment");
+    await expect(chip(page)).toContainText("serve.go");
+    // Comments are enough to send.
+    await expect(field(page)).toHaveValue("");
+    await expect(send(page)).toBeEnabled();
+    await send(page).click();
+    await expect(said(page).getByText("Why here?")).toBeVisible();
+    await expect(said(page).locator(".comment-row")).toHaveText(
+      "serve.go:3 · Why here?",
+    );
+    await expect(chip(page)).toHaveCount(0);
+    expect(await sent(page)).toEqual([
+      {
+        text: "",
+        comments: [
+          {
+            path,
+            line: 3,
+            lines: ["line 3"],
+            seenAt: expect.any(Number),
+            text: "Why here?",
+          },
+        ],
+      },
+    ]);
+    // Sent, it's gone from the file.
+    await file(page);
+    await expect(added(page)).toHaveCount(0);
+  });
+
+  test("lines picked for a comment take over the mark of a linked line", async ({
+    page,
+  }) => {
+    await open(page);
+    await page.evaluate(
+      (event) =>
+        window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [event]),
+      {
+        ...link,
+        id: "901:0" as const,
+        text: "See [line five](serve.go:5).",
+        links: [{ target: "serve.go:5", path, line: 5 }],
+      },
+    );
+    await transcript(page).getByRole("link", { name: "line five" }).click();
+    const mark = () =>
+      number(page, 5).evaluate((el) => getComputedStyle(el).boxShadow);
+    await expect(row(page, 5)).toHaveClass(/selected/);
+    expect(await mark()).not.toBe("none");
+    await number(page, 8).click();
+    await expect(writing(page)).toBeFocused();
+    expect(await mark()).toBe("none");
+    await page.keyboard.press("Escape");
+    expect(await mark()).not.toBe("none");
+  });
+
+  test("a drag along the numbers takes several lines, and Shift+click moves the nearer end", async ({
+    page,
+  }) => {
+    await open(page);
+    await file(page);
+    await number(page, 8).hover();
+    await page.mouse.down();
+    await number(page, 10).hover();
+    await page.mouse.up();
+    await expect(writing(page)).toBeFocused();
+    await expect(writing(page)).toHaveAttribute(
+      "aria-label",
+      "Comment on lines 8–10",
+    );
+    await expect(marked(page)).toHaveCount(3);
+    await writing(page).fill("These.");
+    await number(page, 12).click({ modifiers: ["Shift"] });
+    await expect(writing(page)).toHaveAttribute(
+      "aria-label",
+      "Comment on lines 8–12",
+    );
+    await number(page, 6).click({ modifiers: ["Shift"] });
+    await expect(writing(page)).toHaveAttribute(
+      "aria-label",
+      "Comment on lines 6–12",
+    );
+    await expect(writing(page)).toHaveValue("These.");
+    await writing(page).press("Enter");
+    await expect(added(page).locator("small")).toHaveText("Lines 6–12");
+  });
+
+  test("Escape keeps what's written and closes the field, then the file; an empty one keeps nothing", async ({
+    page,
+  }) => {
+    await open(page);
+    await file(page);
+    await number(page, 2).click();
+    await page.keyboard.press("Escape");
+    await expect(writing(page)).toHaveCount(0);
+    await expect(added(page)).toHaveCount(0);
+    await number(page, 2).click();
+    await writing(page).fill("kept");
+    await page.keyboard.press("Escape");
+    await expect(added(page)).toHaveText("kept");
+    await page.keyboard.press("Escape");
+    await expect(view(page)).toHaveCount(0);
+    await expect(chip(page)).toContainText("1 comment");
+    // Closing the file with a field open keeps it too.
+    await file(page);
+    await number(page, 4).click();
+    await writing(page).fill("also");
+    await close(page);
+    await expect(chip(page)).toContainText("2 comments");
+    await file(page);
+    await expect(added(page)).toHaveText(["kept", "also"]);
+    await expect(writing(page)).toHaveCount(0);
+    // A press edits one, and Delete lets it go.
+    await added(page).filter({ hasText: "also" }).click();
+    await expect(writing(page)).toHaveValue("also");
+    await view(page).getByRole("button", { name: "Delete" }).click();
+    await expect(added(page)).toHaveText("kept");
+  });
+
+  test("a comment made from a subagent's page goes to its agent", async ({
+    page,
+  }) => {
+    const sub = "/c/local/claude/a-6-working/a1?mock=1&scenario=box-host-mixed";
+    await open(page, idle.replace("a-2-idle", "a-6-working"));
+    await page.evaluate(
+      (events) =>
+        window.__mockHub!.setSubagent("claude/a-6-working/a1", events, {
+          type: "Explore",
+          desc: "Look",
+        }),
+      [
+        {
+          id: "1:0",
+          kind: "text",
+          text: "Read [it](serve.go).",
+          links: [{ target: "serve.go", path }],
+        } as TranscriptEvent,
+      ],
+    );
+    await page.evaluate((url) => {
+      history.pushState({}, "", url);
+      dispatchEvent(new PopStateEvent("popstate"));
+    }, sub);
+    await transcript(page).getByRole("link", { name: "it" }).click();
+    await comment(page, 3, "for its agent");
+    await close(page);
+    await page.locator(".page-close").click();
+    await expect(chip(page)).toContainText("1 comment");
+  });
+
+  test("by keyboard the numbers are one stop: arrows move, Shift extends, Enter comments", async ({
+    page,
+  }) => {
+    await open(page);
+    await file(page);
+    await expect(view(page).locator("[data-gutter][tabindex='0']")).toHaveCount(
+      1,
+    );
+    await number(page, 1).focus();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Shift+ArrowDown");
+    await expect(marked(page)).toHaveCount(2);
+    await expect(number(page, 3)).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(writing(page)).toHaveAttribute(
+      "aria-label",
+      "Comment on lines 2–3",
+    );
+    await expect(writing(page)).toBeFocused();
+  });
+
+  test("a field that's open comes back after a reload, with what's in it", async ({
+    page,
+  }) => {
+    await open(page);
+    await file(page);
+    await number(page, 5).click();
+    await writing(page).fill("half a thou");
+    await reloadWithFile(page);
+    await expect(writing(page)).toHaveValue("half a thou");
+    await expect(writing(page)).toBeFocused();
+  });
+
+  test("without a connection a comment is written and held with the message", async ({
+    page,
+  }) => {
+    await open(page);
+    await record(page);
+    await file(page);
+    await offline(page, true);
+    await comment(page, 3, "offline words");
+    await close(page);
+    await send(page).click();
+    await expect(pending(page)).toContainText("serve.go:3 · offline words");
+    await expect(chip(page)).toHaveCount(0);
+    await offline(page, false);
+    await expect(said(page).locator(".comment-row")).toHaveText(
+      "serve.go:3 · offline words",
+    );
+  });
+
+  test("a refused send keeps the comments, and Edit brings them back", async ({
+    page,
+  }) => {
+    await open(page);
+    await file(page);
+    await comment(page, 3, "keep me");
+    await close(page);
+    // The hub stopped taking them, and the page hasn't heard.
+    await page.evaluate(() => window.__mockHub!.offerComments(false));
+    await field(page).fill("look");
+    await send(page).click();
+    await expect(pending(page)).toContainText("Not sent");
+    await expect(pending(page)).toContainText("keep me");
+    await pending(page).getByRole("button", { name: "Edit" }).click();
+    await expect(field(page)).toHaveValue("look");
+    await expect(chip(page)).toContainText("1 comment");
+  });
+
+  test("more than a message takes can't be sent, and nothing is lost", async ({
+    page,
+  }) => {
+    await open(page);
+    await file(page);
+    await comment(page, 3, "a long enough thought");
+    await close(page);
+    await page.evaluate(() =>
+      window.__mockHub!.offerComments({ bytes: 20, count: 50 }),
+    );
+    await reconnect(page);
+    await expect(hint(page)).toHaveText("Too many comments for one message");
+    await expect(send(page)).toBeDisabled();
+    await expect(chip(page)).toContainText("1 comment");
+  });
+
+  test("a hub that takes no comments offers none", async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => window.__mockHub!.offerComments(false));
+    await reconnect(page);
+    await file(page);
+    await expect(view(page).locator("[data-gutter]")).toHaveCount(0);
+    await number(page, 3).click();
+    await expect(writing(page)).toHaveCount(0);
+  });
+
+  test("in a changed file a comment follows its lines, or says it couldn't", async ({
+    page,
+  }) => {
+    await open(page);
+    await file(page);
+    await comment(page, 3, "moves");
+    await comment(page, 9, "rewritten");
+    // Line 7 is "}", which stands several times.
+    await comment(page, 7, "twice");
+    await close(page);
+    const changed = ["new", "new", ...code];
+    changed[10] = "other";
+    await give(page, changed);
+    await file(page);
+    await expect(row(page, 5).locator("+ .comment")).toHaveText("moves");
+    const lost = view(page).locator(".comment-lost");
+    await expect(lost).toHaveCount(2);
+    await expect(lost.first()).toContainText(
+      "The file has changed. Your comment was on these lines:",
+    );
+    await expect(lost.locator("pre")).toHaveText(["line 9", "}"]);
+    await expect(lost.locator(".comment-added")).toHaveText([
+      "rewritten",
+      "twice",
+    ]);
+  });
+
+  test("the chip lists the comments, opens one at its lines, and deletes", async ({
+    page,
+  }) => {
+    await open(page);
+    await file(page);
+    for (const line of [25, 2, 3]) await comment(page, line, `on ${line}`);
+    await close(page);
+    await chip(page).click();
+    await expect(sheet(page).locator(".comment-row")).toHaveText([
+      "serve.go:25 · on 25",
+      "serve.go:2 · on 2",
+      "serve.go:3 · on 3",
+    ]);
+    await sheet(page).getByText("on 25").click();
+    await expect(sheet(page)).toHaveCount(0);
+    await expect(added(page).filter({ hasText: "on 25" })).toBeInViewport();
+    await close(page);
+    await chip(page).click();
+    await sheet(page)
+      .getByRole("button", {
+        name: "Delete the comment on serve.go:2",
+        exact: true,
+      })
+      .click();
+    await expect(chip(page)).toContainText("2 comments");
+    page.once("dialog", (dialog) => void dialog.dismiss());
+    await sheet(page).getByRole("button", { name: "Delete all" }).click();
+    await expect(chip(page)).toContainText("2 comments");
+    page.once("dialog", (dialog) => void dialog.accept());
+    await sheet(page).getByRole("button", { name: "Delete all" }).click();
+    await expect(sheet(page)).toHaveCount(0);
+    await expect(chip(page)).toHaveCount(0);
+  });
+
+  test("a message's comments show three at first, and a press opens the file there", async ({
+    page,
+  }) => {
+    await open(page);
+    await file(page);
+    for (const line of [1, 2, 3, 4, 25])
+      await comment(page, line, `on ${line}`);
+    await close(page);
+    await send(page).click();
+    const rows = said(page).locator(".comment-row");
+    await expect(rows).toHaveCount(3);
+    await said(page).getByRole("button", { name: "2 more" }).click();
+    await expect(rows).toHaveCount(5);
+    await rows.last().click();
+    await expect(row(page, 25)).toHaveClass(/selected/);
+    await expect(row(page, 25)).toBeInViewport();
+  });
+});
+
+test.describe("phone", () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  test("a tap marks, a second takes the lines between, and the bar leads on", async ({
+    page,
+  }) => {
+    await open(page);
+    await file(page);
+    await expect(bar(page)).toHaveText("Tap a line to comment");
+    await row(page, 3).tap();
+    await expect(bar(page)).toContainText("Line 3");
+    await expect(writing(page)).toHaveCount(0);
+    await row(page, 6).tap();
+    await expect(bar(page)).toContainText("Lines 3–6");
+    await expect(marked(page)).toHaveCount(4);
+    await row(page, 4).tap();
+    await expect(marked(page)).toHaveCount(0);
+    await row(page, 2).tap();
+    await bar(page).getByRole("button", { name: "Unmark" }).tap();
+    await expect(marked(page)).toHaveCount(0);
+    await row(page, 3).tap();
+    await bar(page).getByRole("button", { name: "Comment" }).tap();
+    await expect(writing(page)).toBeFocused();
+    await writing(page).fill("one");
+    // Enter is the keyboard's new line.
+    await writing(page).press("Enter");
+    await writing(page).pressSequentially("two");
+    await view(page).getByRole("button", { name: "Add comment" }).tap();
+    await expect(added(page)).toHaveText("one\ntwo");
+    await expect(bar(page)).toContainText("1 comment");
+    await bar(page).getByRole("button", { name: "Write message" }).tap();
+    await expect(view(page)).toHaveCount(0);
+    await expect(field(page)).toBeFocused();
+    await expect(chip(page)).toContainText("1 comment");
+  });
+
+  test("an open field comes back after a reload without the keyboard", async ({
+    page,
+  }) => {
+    await open(page);
+    await file(page);
+    await row(page, 3).tap();
+    await bar(page).getByRole("button", { name: "Comment" }).tap();
+    await writing(page).fill("later");
+    await reloadWithFile(page);
+    await expect(writing(page)).toHaveValue("later");
+    await expect(writing(page)).not.toBeFocused();
+  });
+
+  test("a comment shows its words and no other space, and all of them once sent", async ({
+    page,
+  }) => {
+    await open(page);
+    await file(page);
+    await row(page, 3).tap();
+    await bar(page).getByRole("button", { name: "Comment" }).tap();
+    const words = `one\n${"a long thought ".repeat(30)}end`;
+    await writing(page).fill(words);
+    await view(page).getByRole("button", { name: "Add comment" }).tap();
+    expect(await added(page).innerText()).toBe(words);
+    await close(page);
+    await send(page).tap();
+    const sentRow = said(page).locator(".comment-row");
+    await expect(sentRow).toBeVisible();
+    expect(
+      await sentRow.evaluate((row) => [
+        row.scrollWidth <= row.clientWidth,
+        row.clientHeight > 100,
+      ]),
+    ).toEqual([true, true]);
+  });
+
+  test("long lines wrap, further in than they began", async ({ page }) => {
+    await open(page);
+    await give(page, [`    ${"word ".repeat(40)}`, "short"]);
+    await file(page);
+    const height = (line: number) =>
+      row(page, line)
+        .boundingBox()
+        .then((box) => box!.height);
+    expect(await height(1)).toBeGreaterThan(2 * (await height(2)));
+    expect(
+      await view(page)
+        .locator(".viewer-stage")
+        .evaluate((stage) => stage.scrollWidth <= stage.clientWidth),
+    ).toBe(true);
+  });
+});

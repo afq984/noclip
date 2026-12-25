@@ -56,6 +56,10 @@ export interface FilePlace extends FilePosition {
   since?: number;
   /** A tool's step names it, not a link in a text: `since` is that step's time. */
   step?: true;
+  /** A comment's lines, not a link to them: the file is shown as it always is, scrolled there. */
+  near?: true;
+  /** The waiting comment to scroll to. */
+  comment?: string;
   /** A picture as the agent saw it, for when the file has changed or gone. */
   seen?: {
     url: string;

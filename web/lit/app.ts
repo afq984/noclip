@@ -35,6 +35,7 @@ import { subagentDock, subagentWorking } from "./subagent-view.ts";
 import "./box-sheet.ts";
 import "./agent-stop-sheet.ts";
 import { dropped, takesFiles } from "./box-files.ts";
+import { commentsOf, takesComments, tooManyComments } from "./comments.ts";
 import { elsewhereStrip } from "./elsewhere.ts";
 import { forTerminal } from "./terminal-sheet.ts";
 import {
@@ -71,7 +72,7 @@ import type { Key } from "../shared/protocol.ts";
 import { consumePushOpen } from "../client/index.ts";
 import { Connection } from "./connection.ts";
 import "./pairing.ts";
-import { HubStore } from "./model.ts";
+import { identity, HubStore } from "./model.ts";
 import type { HubTranscript } from "./transcript.ts";
 import { awayLine } from "./transcript.ts";
 import { isNotice, sender } from "./event.ts";
@@ -142,6 +143,9 @@ export class HubApp extends SignalWatcher(LitElement) {
   @state() accessor query = "";
   @state() private accessor dragFiles = false;
   @state() private accessor media: MediaSelection | undefined;
+  /** Whose comments are listed in a sheet, and the chip that opened it. */
+  @state() private accessor commentsFor:
+    { a: Agent; chip: HTMLElement } | undefined;
   private fileShown: FileSelection | undefined;
   /** What the file view is to show. One object for one file, or the view would read it again. */
   private fileSelection() {
@@ -714,10 +718,12 @@ export class HubApp extends SignalWatcher(LitElement) {
       : boxHold(m, a);
     // A host agent's draft can have files, and can be only those.
     const files = a.box ? m.boxFiles.of(m.draftKey) : [];
-    const written = !!m.draft || files.length > 0;
+    const comments = a.box ? commentsOf(m, a) : [];
+    const written = !!m.draft || files.length > 0 || comments.length > 0;
     // What Send does while a box agent's question is open. A file can't be part of an answer.
     const open = held ? undefined : m.boxAnswers.mode(a, m.draft);
-    const mode = open === "answer" && files.length ? "message" : open;
+    const mode =
+      open === "answer" && (files.length || comments.length) ? "message" : open;
     const planOpen = m.boxAnswers.current(a)?.kind === "plan";
     // Another program in the session holds messages back, not answers. Nothing is held once
     // both have gone on and the program is gone.
@@ -762,9 +768,11 @@ export class HubApp extends SignalWatcher(LitElement) {
         m.chat.chips.some((x) => x.state !== "ready")
       : !!held ||
         !m.key ||
-        (!m.draft.trim() && !files.length) ||
+        (!m.draft.trim() && !files.length && !comments.length) ||
         files.some((f) => f.state !== "ready") ||
         (files.length > 0 && !takesFiles(m, a)) ||
+        (comments.length > 0 &&
+          (!takesComments(m, a) || tooManyComments(m, m.draft, comments))) ||
         (mode === "answer" && !m.online) ||
         // It would only be dropped at the Stop: the draft stays.
         behind === "written";
@@ -860,7 +868,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                 </div>`
             : nothing
         }
-        ${attachmentTray(m)}
+        ${attachmentTray(m, (chip) => (this.commentsFor = { a, chip }))}
         ${line?.show === "resume" && line.above ? refusalNote(line.above) : nothing}
         <form
           class=${`composer ${model ? "composer--model" : ""} ${
@@ -1770,6 +1778,43 @@ export class HubApp extends SignalWatcher(LitElement) {
         ></hub-model-picker>`
       : nothing;
   }
+  /** Leaves the file for the agent's message field, the cursor in it. */
+  private async write(to: { m: string; term: string }) {
+    const field = () =>
+      this.querySelector<HTMLTextAreaElement>("[data-testid=composer-input]");
+    const a = this.hub.agent;
+    if (a && identity(a) === identity(to)) {
+      // At once, within the tap, or a phone wouldn't bring up its keyboard.
+      const conversation = this.querySelector<HTMLElement>(
+        "[data-testid=conversation]",
+      );
+      if (conversation) conversation.inert = false;
+      field()?.focus({ preventScroll: true });
+      this.hub.closeFile();
+    } else {
+      // From a subagent's page, whose words go to its agent.
+      this.navigate(`/a/${to.m}/${to.term}`);
+      await this.updateComplete;
+      field()?.focus({ preventScroll: true });
+    }
+  }
+  private commentsSheet() {
+    const open = this.commentsFor,
+      a = this.hub.agent;
+    // Not over another screen than the one whose chip was pressed.
+    if (!open || !a || identity(a) !== identity(open.a)) return nothing;
+    return html`<hub-comments-sheet
+      .model=${this.hub}
+      .m=${a.m}
+      .term=${a.term}
+      .chip=${open.chip}
+      @chat-file=${(event: CustomEvent<FileSelection>) => {
+        this.fileShown = event.detail;
+        this.hub.openFile(event.detail.link);
+      }}
+      @close=${() => (this.commentsFor = undefined)}
+    ></hub-comments-sheet>`;
+  }
   private sheets() {
     const m = this.hub;
     if (!this.healthOpen && !this.promptsOpen) return nothing;
@@ -2096,7 +2141,7 @@ export class HubApp extends SignalWatcher(LitElement) {
           }
         </div>
       </main>
-      ${this.agentStop ? html`<hub-agent-stop-sheet .model=${m} .box=${this.agentStop.box} .agent=${this.agentStop.agent} .resume=${!!this.agentStop.resume} @close=${() => (this.agentStop = undefined)}></hub-agent-stop-sheet>` : nothing}${this.terminalFor ? html`<hub-terminal-sheet .model=${m} .box=${this.terminalFor.box} .agent=${this.terminalFor.agent} @close=${() => (this.terminalFor = undefined)}></hub-terminal-sheet>` : nothing}${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.newBox ? html`<hub-new-box .model=${m} @close=${() => (this.newBox = false)}></hub-new-box>` : nothing}${this.sheets()}${this.modelPicker()}<hub-chat-viewer
+      ${this.agentStop ? html`<hub-agent-stop-sheet .model=${m} .box=${this.agentStop.box} .agent=${this.agentStop.agent} .resume=${!!this.agentStop.resume} @close=${() => (this.agentStop = undefined)}></hub-agent-stop-sheet>` : nothing}${this.terminalFor ? html`<hub-terminal-sheet .model=${m} .box=${this.terminalFor.box} .agent=${this.terminalFor.agent} @close=${() => (this.terminalFor = undefined)}></hub-terminal-sheet>` : nothing}${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.newBox ? html`<hub-new-box .model=${m} @close=${() => (this.newBox = false)}></hub-new-box>` : nothing}${this.sheets()}${this.modelPicker()}${this.commentsSheet()}<hub-chat-viewer
         .selection=${this.media}
         .model=${m}
         @close=${() => (this.media = undefined)}
@@ -2105,6 +2150,8 @@ export class HubApp extends SignalWatcher(LitElement) {
         .model=${m}
         .selection=${this.fileSelection()}
         @close=${() => m.closeFile()}
+        @write-message=${(event: CustomEvent<{ m: string; term: string }>) =>
+          void this.write(event.detail)}
       ></hub-file-view>`;
   }
 }

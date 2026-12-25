@@ -2,6 +2,7 @@ import type { Agent } from "../shared/protocol.ts";
 import { takesAgents } from "./agent-start.ts";
 import { filesHint } from "./box-files.ts";
 import { boxOf, boxOffer } from "./boxes.ts";
+import { commentsHint, commentsOf } from "./comments.ts";
 import { heldHint } from "./catch-up.ts";
 import type { HubStore } from "./model.ts";
 
@@ -16,7 +17,8 @@ export type ChatLine = { word: string; text: string; attention: boolean };
 export function turnToStop(model: HubStore, a: Agent, held: string) {
   return takesStop(a, held) &&
     !model.draft.trim() &&
-    !model.boxFiles.of(model.draftKey).length
+    !model.boxFiles.of(model.draftKey).length &&
+    !commentsOf(model, a).length
     ? a.turn
     : undefined;
 }
@@ -39,8 +41,8 @@ export const takesStop = (a: Agent, held: string) =>
 /** What Send does while a box agent's question is open (BoxAnswers.mode). */
 type Mode = "answer" | "message" | "wait" | undefined;
 
-/** composerLine's `hint`: why nothing can be sent, what the draft's files are at, or how Send
- * will go. `behind`: another program in the session holds messages back. `whole`: a sentence
+/** composerLine's `hint`: why nothing can be sent, what the draft's files or the comments are
+ * at, or how Send will go. `behind`: another program in the session holds messages back. `whole`: a sentence
  * that mustn't be cut. */
 export function sendHint(
   model: HubStore,
@@ -61,11 +63,17 @@ export function sendHint(
           : "Can't send yet: waiting for the agent's session",
     };
   const written =
-    !!model.draft || (!!a.box && model.boxFiles.of(model.draftKey).length > 0);
+    !!model.draft ||
+    (!!a.box &&
+      (model.boxFiles.of(model.draftKey).length > 0 ||
+        commentsOf(model, a).length > 0));
   if (behind && !written) return { hint: "" };
-  // What the draft's files have to say stands in place of how Send will go.
-  const files = filesHint(model, a, mode && (planOpen ? "plan" : "question"));
-  if (files) return { hint: files, whole: true };
+  // What the draft's files and the comments have to say stands in place of how Send will go.
+  const asked = mode && (planOpen ? "plan" : "question");
+  const said =
+    filesHint(model, a, asked) ??
+    (a.box ? commentsHint(model, a, asked) : undefined);
+  if (said) return { hint: said, whole: true };
   return {
     hint: behind ? heldHint(a) : howItGoes(model, a, mode, planOpen, written),
   };

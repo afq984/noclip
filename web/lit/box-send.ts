@@ -1,5 +1,5 @@
 import { Signal } from "signal-polyfill";
-import { boxRid } from "../shared/box-address.ts";
+import { boxMachine, boxRid } from "../shared/box-address.ts";
 import { boxRetryMs } from "../shared/recovery.ts";
 import type {
   Agent,
@@ -7,6 +7,7 @@ import type {
   HubMessage,
   SentFile,
 } from "../shared/protocol.ts";
+import { putBackComments, toWire, type Comment } from "./comments.ts";
 import type { HubStore } from "./model.ts";
 import { notSent } from "./storage.ts";
 import { hasWords } from "./terminal-words.ts";
@@ -27,6 +28,8 @@ export type BoxMessage = {
   text: string;
   /** A host agent's: the pictures and files sent with it, which the hub has. */
   files?: SentFile[];
+  /** A host agent's: the comments on lines sent with it. */
+  comments?: Comment[];
   createdAt: number;
   /** Posted at least once, so the hub may have it. */
   posted?: true;
@@ -251,13 +254,14 @@ export class BoxSends {
     /** The message this one is sent again in place of. */
     from?: string,
     files?: SentFile[],
+    comments?: Comment[],
   ) {
     let text = boxText(typed);
     if (!text.trim()) {
-      if (!files?.length) return false;
+      if (!files?.length && !comments?.length) return false;
       text = "";
     }
-    const rid = this.add(a, text, files);
+    const rid = this.add(a, text, files, comments);
     model.terminalWords.carry(model, rid, a.box!, text, from);
     const saved = await this.save(model);
     this.pump(model);
@@ -271,7 +275,12 @@ export class BoxSends {
     }
     return true;
   }
-  private add(a: Agent, text: string, files?: SentFile[]) {
+  private add(
+    a: Agent,
+    text: string,
+    files?: SentFile[],
+    comments?: Comment[],
+  ) {
     const rid = boxRid();
     this.list.set([
       ...this.all,
@@ -282,6 +291,7 @@ export class BoxSends {
         run: a.driver?.run ?? "",
         text,
         ...(files?.length ? { files } : {}),
+        ...(comments?.length ? { comments } : {}),
         createdAt: Date.now(),
       },
     ]);
@@ -449,6 +459,7 @@ export class BoxSends {
       payload: {
         text: m.text,
         ...(m.files ? { blocks: m.files.map((f) => ({ blob: f.blob })) } : {}),
+        ...(m.comments ? { comments: m.comments.map(toWire) } : {}),
       },
     });
     if (generation !== this.generation) return;
@@ -498,6 +509,12 @@ export class BoxSends {
     if (!hasWords(model.draft)) model.terminalWords.back(model, m.rid);
     model.setDraft([model.draft, m.text].filter(Boolean).join("\n"));
     if (m.files) model.boxFiles.putBack(model, model.draftKey, m.files);
+    if (m.comments)
+      putBackComments(
+        model,
+        { m: boxMachine(m.box), term: m.agent },
+        m.comments,
+      );
     this.dismiss(model, m);
   }
   /** Drops one that was never posted, or one the user has seen the end of. */
@@ -516,7 +533,7 @@ export class BoxSends {
     )
       return;
     this.drop(m.rid);
-    await this.press(model, a, m.text, false, m.rid, m.files);
+    await this.press(model, a, m.text, false, m.rid, m.files, m.comments);
   }
 
   /** The app is going: what's kept is the next run's. */
