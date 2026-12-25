@@ -121,6 +121,22 @@ func TestAgentModels(t *testing.T) {
 	}
 }
 
+// What couldn't be asked, as another write stood in the way, is asked again.
+func TestModelsAskedAgain(t *testing.T) {
+	f := liveFleet(t, 1)
+	f.withModels(t, f.ids[0], "a")
+	r := f.opened(t, f.ids[0])
+	all, err := r.liveAgents(t.Context())
+	check(t, err)
+	x, a := &liveLoop{router: r, m: f.m}, all[0]
+	a.models, a.Process = 1, 99 // which there isn't
+	check(t, x.askModels(t.Context(), a))
+	x.beside.Wait()
+	if _, asked := x.asked.Load(a.Run); asked {
+		t.Error("the next pass wouldn't ask")
+	}
+}
+
 // An agent that began under a hub that didn't ask is asked by the next one, once.
 // One whose harness lists no models never is.
 func TestModelsAfterUpdate(t *testing.T) {
@@ -204,6 +220,15 @@ func TestModelsUnread(t *testing.T) {
 	f.withModels(t, id, "b")
 	if f.opened(t, id) != r {
 		t.Error("the box was opened again")
+	}
+}
+
+// The time can also run out during a look at the records, which then fails.
+func TestAwaited(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	err := awaited(ctx, func() (bool, error) { cancel(); return false, ctx.Err() })
+	if !errors.Is(err, ErrUnknown) {
+		t.Error(err)
 	}
 }
 

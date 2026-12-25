@@ -251,13 +251,18 @@ func (r records) settled(ctx context.Context, k child) error {
 // awaited looks again and again until something is there.
 func awaited(ctx context.Context, there func() (bool, error)) error {
 	for {
-		if ok, err := there(); ok || err != nil && !errors.Is(err, sql.ErrNoRows) {
+		ok, err := there()
+		switch {
+		case ok:
+			return nil
+		case ctx.Err() != nil: // also if that is why the look failed
+			return fmt.Errorf("%w: no answer", ErrUnknown)
+		case err != nil && !errors.Is(err, sql.ErrNoRows):
 			return err
 		}
 		select {
 		case <-time.After(20 * time.Millisecond):
 		case <-ctx.Done():
-			return fmt.Errorf("%w: no answer", ErrUnknown)
 		}
 	}
 }
@@ -299,6 +304,9 @@ func (r records) saveAsk(ctx context.Context, w input, to string) (input, bool, 
 		err := allocate(ctx, c, &w, &send, false, nil, nil)
 		if err == nil && send && to != "" {
 			err = choose(ctx, c, w, w.Kind, to)
+		}
+		if err == nil && send && w.Kind == "settings" {
+			_, err = c.ExecContext(ctx, "UPDATE agent_models SET due=2"+ofRun+" AND due=1", w.Box, w.Job)
 		}
 		return err
 	})

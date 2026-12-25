@@ -1420,8 +1420,11 @@ with control requests, which Claude Code answers in about 20 ms, also at work an
   `/model NAME` that is the name, as Claude Code only tells the ID of the model that runs. A choice counts once Claude
   Code has taken it, and the last taken goes to the next run (`agent_choices`). So a `/model` that waited for the turn's
   end wins over what the app asked for meanwhile.
+  - **Before a message goes,** the hub has asked what the agent uses, if that is due. Claude Code answers before it reads
+    on. So the hub also sees what a start's own message changes, and the second of two commands.
   - **Limits:** a choice is lost if the agent ends in the few milliseconds before Claude Code has said what it uses. A
     `/model` that names the model in use in another way is no choice: `opusplan` while its everyday model runs already.
+    If a `/model` and an `/effort` both wait in Claude Code for the same turn's end, only the model is a choice.
 - **Names.** Claude Code calls an entry "Big" and begins its description with "Big 1.0 · ". Then the hub takes that as the
   name, and the rest as the description.
 - **The record's `model`** is a name of the model that runs, never "Default": that of the first other entry for the same model,
