@@ -1,5 +1,5 @@
 import { boxReason, startsItself } from "../shared/box-status.ts";
-import { startTakesFiles } from "./box-files.ts";
+import { startTakesFiles, tooManyFiles } from "./box-files.ts";
 import { isCommand } from "./commands.ts";
 import { Signal } from "signal-polyfill";
 import { boxMachine, boxRid } from "../shared/box-address.ts";
@@ -346,6 +346,7 @@ export class AgentStart {
     const files = model.boxFiles.ready(newAgent);
     return (
       !!files &&
+      !tooManyFiles(model, files) &&
       // Files go to the host, and not with a command: none is left behind.
       (!files.length ||
         (startTakesFiles(model) && !isCommand(text.trim(), []))) &&

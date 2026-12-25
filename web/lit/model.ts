@@ -22,7 +22,12 @@ import { boxText, BoxSends } from "./box-send.ts";
 import { asksByQuestions, BoxAnswers, type BoxAnswer } from "./box-answer.ts";
 import { BoxStops } from "./box-stop.ts";
 import type { SavedBoxSends } from "./box-send.ts";
-import { BoxFiles, takesFiles, type SavedBoxFiles } from "./box-files.ts";
+import {
+  BoxFiles,
+  takesFiles,
+  tooManyFiles,
+  type SavedBoxFiles,
+} from "./box-files.ts";
 import { fileOf, HubState, type BoxSupport } from "./state.ts";
 import { takesModel, asksPicker } from "./composer-line.ts";
 import { Commands, goesAlone, isCommand } from "./commands.ts";
@@ -2147,7 +2152,8 @@ export class HubStore extends HubState {
       !goesAlone(text, commands);
     const files = whole ? this.boxFiles.of(this.draftKey) : [];
     const written = whole ? commentsOf(this, a) : [];
-    if (files.length && !takesFiles(this, a)) return;
+    if (files.length && (!takesFiles(this, a) || tooManyFiles(this, files)))
+      return;
     if (
       written.length &&
       (!takesComments(this, a) || tooManyComments(this, text, written))

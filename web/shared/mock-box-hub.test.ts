@@ -961,6 +961,16 @@ test("a start saves its first message with the agent, once, and never for an age
   assert.ok(last?.t === "box.send.state" && last.state === "done" && last.reason === "not_written");
 });
 
+test("more files than a message takes are refused, as by the hub", async () => {
+  const { hub, result } = await setup("host");
+  hub.attach.offer({ perMessage: 1 });
+  const blocks = ["a.md", "b.md"].map((name) => ({ blob: hub.attach.begin({ name, media: "text/markdown", bytes: 8 }) }));
+  const start = (key: string, files: typeof blocks) => result({ t: "agent.start", box: "host", harness: "claude", key,
+    folder: "d/noclip", name: "go", message: { rid: rid(key), text: "go", blocks: files } });
+  assert.equal(await start("two", blocks), "too_large");
+  assert.equal(await start("one", blocks.slice(1)), "ok");
+});
+
 test("a refused folder says what's wrong with it, as the hub resolved it", async () => {
   const { hub, request } = await setup("host");
   const start = { t: "agent.start", box: "host", harness: "claude" } as const;
