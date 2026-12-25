@@ -36,7 +36,12 @@ import { subagentDock, subagentWorking } from "./subagent-view.ts";
 import "./box-sheet.ts";
 import "./agent-stop-sheet.ts";
 import "./rename-sheet.ts";
-import { dropped, startTakesFiles, takesFiles } from "./box-files.ts";
+import {
+  dropped,
+  startTakesFiles,
+  takesFiles,
+  tooManyFiles,
+} from "./box-files.ts";
 import { commentsOf, takesComments, tooManyComments } from "./comments.ts";
 import { elsewhereStrip } from "./elsewhere.ts";
 import { forTerminal } from "./terminal-sheet.ts";
@@ -906,6 +911,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         (!m.draft.trim() && !files.length && !comments.length) ||
         files.some((f) => f.state !== "ready") ||
         (files.length > 0 && !takesFiles(m, a)) ||
+        tooManyFiles(m, files) ||
         (comments.length > 0 &&
           (!takesComments(m, a) || tooManyComments(m, m.draft, comments))) ||
         (mode === "answer" && !m.online) ||

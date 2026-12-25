@@ -71,6 +71,8 @@ export class MockFiles {
   }
   /** A message's blocks: its files, or why it's refused. */
   take(blocks: { blob: string }[]): SentFile[] | "file_gone" | "too_large" {
+    // As the hub does, before it looks for any of them.
+    if (blocks.length > (this.limits?.perMessage ?? 0)) return "too_large";
     const files: SentFile[] = [];
     for (const { blob } of blocks) {
       const kept = this.saved.blobs[blob];

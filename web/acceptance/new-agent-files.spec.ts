@@ -245,3 +245,100 @@ test.describe("with a finger", () => {
     expect(name.y - box.y).toBeGreaterThanOrEqual(4);
   });
 });
+
+/** From the next welcome, a message takes `n` files. */
+const takes = (page: Page, n: number) =>
+  page.evaluate((n) => {
+    window.__mockHub!.offerAttach({ perMessage: n });
+    window.__mockHub!.online(false);
+    window.__mockHub!.online(true);
+  }, n);
+
+test('"Edit" beside other files says that there are too many, and Send waits', async ({
+  page,
+}) => {
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
+  const composer = page.getByTestId("composer-input"),
+    send = page.getByTestId("composer-send"),
+    line = page.locator("#composer-hint"),
+    chip = page.getByTestId("file-chip"),
+    picker = page.locator('[data-testid="attach"] + input[type=file]');
+  await expect(page.getByTestId("attach")).toBeVisible();
+  await takes(page, 2);
+  await picker.setInputFiles([notes("a.md"), notes("b.md")]);
+  await expect(chip.filter({ hasText: "8 B" })).toHaveCount(2);
+  // The message is held, and another file waits in the field as it's taken back.
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await composer.fill("Read these.");
+  await send.click();
+  await expect(chip).toHaveCount(0);
+  await picker.setInputFiles(notes("c.md"));
+  await page
+    .getByTestId("pending-message")
+    .getByRole("button", { name: "Cancel" })
+    .click();
+  await expect(chip).toHaveCount(3);
+  await expect(line).toHaveText("Too many files · max 2 per message");
+  await page.evaluate(() => window.__mockHub!.online(true));
+  await expect(chip.filter({ hasText: "8 B" })).toHaveCount(3);
+  await expect(line).toHaveText("Too many files · max 2 per message");
+  await expect(send).toBeDisabled();
+  await composer.press("Control+Enter");
+  await expect(composer).toHaveValue("Read these.");
+  // Nor by a submit that doesn't ask the button.
+  await composer.evaluate((el: HTMLTextAreaElement) =>
+    el.form!.requestSubmit(),
+  );
+  await expect(composer).toHaveValue("Read these.");
+  await expect(chip).toHaveCount(3);
+  // Over the limit already, so none of these is added.
+  await picker.setInputFiles([notes("d.md"), notes("e.md")]);
+  await expect(
+    page.getByText("Only 2 files per message. 2 weren't added."),
+  ).toBeVisible();
+  await expect(chip).toHaveCount(3);
+  await page.getByRole("button", { name: "Remove c.md" }).click();
+  await expect(send).toBeEnabled();
+  await expect(line).toHaveCount(0);
+});
+
+test('"Start again" beside other files says that there are too many, and Start waits', async ({
+  page,
+}) => {
+  // A file waits on "New agent" while a message with two is on its way elsewhere.
+  await open(page);
+  await attach(page, "c.md");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
+  await expect(page.getByTestId("attach")).toBeVisible();
+  await page.evaluate(() => {
+    window.__mockHub!.boxScene("a-2-idle", {
+      driver: { state: "starting", run: "j-scenario" },
+    });
+    window.__mockHub!.holdSendRequests(true);
+  });
+  await page
+    .locator('[data-testid="attach"] + input[type=file]')
+    .setInputFiles([notes("a.md"), notes("b.md")]);
+  await expect(
+    page.getByTestId("file-chip").filter({ hasText: "8 B" }),
+  ).toHaveCount(2);
+  await page.getByTestId("composer-input").fill("Read these.");
+  await page.getByTestId("composer-send").click();
+  await expect(page.getByTestId("pending-message")).toContainText("a.md");
+  await page.evaluate(() =>
+    window.__mockHub!.boxScene("a-2-idle", {
+      driver: { state: "failed", run: "j-scenario", reason: "init_failed" },
+    }),
+  );
+  await takes(page, 2);
+  await page.getByRole("button", { name: "Start again…" }).click();
+  await expect(chips(page)).toHaveCount(3);
+  await expect(why(page)).toHaveText("Too many files · max 2 per message");
+  await expect(start(page)).toBeDisabled();
+  await field(page).press("Control+Enter");
+  await expect(field(page)).toHaveValue("Read these.");
+  await expect(chips(page)).toHaveCount(3);
+  await screen(page).getByRole("button", { name: "Remove c.md" }).click();
+  await expect(start(page)).toBeEnabled();
+  await expect(why(page)).toHaveText("");
+});

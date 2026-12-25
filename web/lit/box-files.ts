@@ -110,7 +110,12 @@ export function filesHint(
 
 const offlineHint = "Offline. You can send files when you reconnect.";
 
-/** What to do about a file that failed or can't be sent. */
+/** More files than the hub takes with one message: "Edit" and "Start again…" put a message's
+ * files beside those that are there. */
+export const tooManyFiles = (m: HubStore, files: unknown[]) =>
+  files.length > (m.boxSupport?.attach?.perMessage ?? Infinity);
+
+/** What to do about a file that failed or can't be sent, or about too many. */
 function troubleHint(m: HubStore, files: BoxFile[]) {
   const error = files.find((f) => f.error)?.error;
   if (error === "failed")
@@ -120,6 +125,8 @@ function troubleHint(m: HubStore, files: BoxFile[]) {
     return `Too much for one message · max ${(m.boxSupport?.attach?.messageBytes ?? 0) >> 20} MB`;
   if (error === "storage_full") return "No room left on the hub";
   if (error) return "Remove the file that can't be sent";
+  if (tooManyFiles(m, files))
+    return `Too many files · max ${m.boxSupport!.attach!.perMessage} per message`;
 }
 
 /** Whether a start takes files: a host's, of a hub that takes them. Before a place is
@@ -325,13 +332,13 @@ export class BoxFiles {
   add(model: HubStore, key: string, added: Added[]) {
     const limits = model.boxSupport?.attach;
     if (!limits || !added.length) return;
-    const room = limits.perMessage - this.of(key).length;
+    const room = Math.max(0, limits.perMessage - this.of(key).length);
     if (added.length > room)
       this.say(
         key,
         `Only ${limits.perMessage} files per message. ${added.length - room} weren't added.`,
       );
-    const files = added.slice(0, Math.max(0, room)).map((one): BoxFile => {
+    const files = added.slice(0, room).map((one): BoxFile => {
       const at = { id: uuid4(), progress: 0 };
       if (!(one instanceof File))
         return {
