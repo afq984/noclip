@@ -2773,7 +2773,7 @@ test("a page sent anew with joins replaces only from its own start", () => {
   assert.equal(model.pages.get("box:host/k")!.fromStart, false);
 });
 
-test("what's written to a box agent goes with it over a /clear, and to no field that has words", () => {
+test("what's written to a box agent goes with it over a /clear, after what its new field has", () => {
   const model = new HubStore();
   model.agents = ["a-1", "a-2", "a-3"].map((term) => ({
     m: "box:host",
@@ -2819,8 +2819,8 @@ test("what's written to a box agent goes with it over a /clear, and to no field 
   });
   assert.deepEqual(model.drafts, {
     [of("a-1-new")]: "one",
-    [of("a-2")]: "two",
-    [of("a-2-new")]: "written since",
+    // The new field had words already, from another tab: neither's are lost.
+    [of("a-2-new")]: "written since\ntwo",
     [of("a-3")]: "three",
     [of("t1")]: "a terminal's",
   });

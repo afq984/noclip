@@ -1912,8 +1912,7 @@ export class HubStore extends HubState {
       if (!key || !was || key === was) continue;
       const from = conversationID(a.m, was),
         to = conversationID(a.m, key);
-      const { [from]: text, ...drafts } = this.drafts;
-      if (text && !drafts[to]) this.writeDrafts({ ...drafts, [to]: text });
+      this.moveDraft(from, to);
       this.boxFiles.move(this, from, to);
       const id = this.route.startsWith(`/c/local/${was}/`)
         ? this.route.split("/").at(-1)
@@ -1927,6 +1926,22 @@ export class HubStore extends HubState {
         );
       }
     }
+  }
+  /** Another tab may have heard first, and have moved, changed or sent what was written: what is
+   * stored says so. What is still under `from` was written after, and goes to the end. */
+  private moveDraft(from: string, to: string) {
+    const stored = this.storage.draftJournal() ?? this.drafts;
+    const { [from]: _, [to]: __, ...drafts } = this.drafts;
+    const text = stored[from],
+      there = stored[to];
+    if (!text) {
+      this.drafts = there === undefined ? drafts : { ...drafts, [to]: there };
+      return;
+    }
+    this.writeDrafts(
+      { ...drafts, [to]: [there, text].filter(Boolean).join("\n") },
+      [from, to],
+    );
   }
   /** Text put back into a conversation's field that isn't on screen. */
   putDraft(key: string, text: string) {

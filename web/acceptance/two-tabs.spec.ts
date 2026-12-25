@@ -282,3 +282,82 @@ test("files sent or removed in one tab leave the other's field too", async ({
   await expect(chips(page)).toHaveCount(0);
   await expect(chips(other)).toHaveCount(0);
 });
+
+// An agent's /clear moves what is written and attached to its new conversation. Each tab has its
+// own mock hub, so a tab hears of it when its own is told.
+const clear = (page: Page) =>
+  page.evaluate(() => window.__mockHub!.clear("a-2-idle"));
+const cleared = (page: Page) =>
+  page.getByTestId("transcript").getByTestId("cleared");
+
+test("what is typed or attached in a tab that hasn't heard of a /clear yet follows it", async ({
+  page,
+}) => {
+  await open(page);
+  await attach(page, "first.md");
+  await field(page).fill("then the");
+  const other = await tab(page);
+  await expect(chips(other)).toHaveCount(1);
+  await clear(page);
+  await expect(cleared(page)).toBeVisible();
+  // What was written has left the old conversation's field.
+  await expect(field(other)).toHaveValue("");
+  await field(other).fill("and this");
+  await attach(other, "second.md");
+  await clear(other);
+  for (const at of [other, page])
+    await expect(field(at)).toHaveValue("then the\nand this");
+  await expect(chips(other)).toHaveText([/first\.md/, /second\.md/]);
+});
+
+test("a tab that hears of a /clear late overwrites nothing newer, and brings nothing sent back", async ({
+  page,
+}) => {
+  await open(page);
+  await field(page).fill("then the");
+  await attach(page, "first.md");
+  // Two more tabs, which are told nothing of what the first writes from here on.
+  const deaf = async () => {
+    const other = await page.context().newPage();
+    await other.addInitScript(() =>
+      window.addEventListener(
+        "storage",
+        (event) => event.stopImmediatePropagation(),
+        true,
+      ),
+    );
+    await open(other);
+    await expect(field(other)).toHaveValue("then the");
+    return other;
+  };
+  const late = await deaf(),
+    later = await deaf();
+  await clear(page);
+  await expect(cleared(page)).toBeVisible();
+  await field(page).fill("then the settings");
+  await clear(late);
+  await expect(field(late)).toHaveValue("then the settings");
+  await expect(field(page)).toHaveValue("then the settings");
+
+  // Sent meanwhile.
+  await send(page).click();
+  await expect(field(page)).toHaveValue("");
+  await clear(later);
+  await expect(cleared(later)).toBeVisible();
+  await expect(field(later)).toHaveValue("");
+  // Nor is the file that went with it stored as waiting again.
+  const waiting = await later.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const open = indexedDB.open("hub-lit-v1");
+        open.onsuccess = () => {
+          const read = open.result
+            .transaction("data")
+            .objectStore("data")
+            .get("boxFiles");
+          read.onsuccess = () => resolve(read.result);
+        };
+      }),
+  );
+  expect(waiting).toEqual({});
+});

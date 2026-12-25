@@ -70,6 +70,60 @@ for (const [size, viewport] of [
     });
   });
 
+/** The keys of the drafts that have files, as stored. */
+const trays = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<string[]>((resolve) => {
+        const open = indexedDB.open("hub-lit-v1");
+        open.onsuccess = () => {
+          const read = open.result
+            .transaction("data")
+            .objectStore("data")
+            .get("boxFiles");
+          read.onsuccess = () => resolve(Object.keys(read.result ?? {}));
+        };
+      }),
+  );
+
+test("what moves to the new conversation is stored there, for after a reload", async ({
+  page,
+}) => {
+  await page.goto(`/a/box:host/${idle}${scenario}`);
+  await field(page).fill("then the");
+  await page
+    .locator('[data-testid="attach"] + input[type=file]')
+    .setInputFiles({
+      name: "notes.md",
+      mimeType: "text/markdown",
+      buffer: Buffer.from("# Notes\n"),
+    });
+  const chip = page.getByTestId("file-chip");
+  await expect(chip).toContainText("notes.md8 B");
+  await expect.poll(() => trays(page)).toHaveLength(1);
+  const [before] = await trays(page);
+  await clear(page);
+  await expect(cleared(page)).toBeVisible();
+  await expect.poll(() => trays(page)).toEqual([`${before}-2`]);
+  // The next run's hub has the agent in its new conversation from the start, so the app is told
+  // of no move: it shows what is stored for that one.
+  await page.addInitScript(() => {
+    let hub: Window["__mockHub"];
+    Object.defineProperty(window, "__mockHub", {
+      configurable: true,
+      get: () => hub,
+      set: (made: NonNullable<Window["__mockHub"]>) => {
+        hub = made;
+        made.clear("a-2-idle");
+      },
+    });
+  });
+  await page.reload();
+  await expect(cleared(page)).toBeVisible();
+  await expect(chip).toContainText("notes.md8 B");
+  await expect(field(page)).toHaveValue("then the");
+});
+
 test("one that waits for the turn's end says so", async ({ page }) => {
   await page.goto(`/a/box:host/${working}${scenario}`);
   await field(page).fill("/clear");

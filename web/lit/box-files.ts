@@ -139,6 +139,8 @@ export class BoxFiles {
   /** The files this tab has put in a tray and not yet seen stored, and those it has taken out:
    * what it knows better than the store, which other tabs write too. */
   private added = new Set<string>();
+  /** Those that have gone with their draft to another key, and aren't yet stored there. */
+  private moved = new Set<string>();
   private removed = new Set<string>();
   /** The last write of the trays, for a reload to wait for. */
   saved: Promise<unknown> = Promise.resolve();
@@ -180,7 +182,8 @@ export class BoxFiles {
    * that another has taken out stays out. */
   private save(model: HubStore) {
     const mine = Object.entries(this.trays.get()),
-      added = [...this.added];
+      added = [...this.added],
+      moved = [...this.moved];
     // What the hub has is kept by its ID; what it doesn't have yet is kept whole.
     const row = (
       { state, progress, file, blob, ...kept }: BoxFile,
@@ -197,6 +200,10 @@ export class BoxFiles {
       (whole: boolean) =>
       (stored: SavedBoxFiles = {}): SavedBoxFiles => {
         const trays = new Map(mine);
+        // A moved file goes under its new key, unless another tab has taken it out.
+        const anywhere = new Set(
+          Object.values(stored).flatMap((files) => files.map((f) => f.id)),
+        );
         return Object.fromEntries(
           Object.keys({ ...stored, ...Object.fromEntries(mine) }).flatMap(
             (key) => {
@@ -206,12 +213,16 @@ export class BoxFiles {
                 ...ours
                   .filter(
                     (f) =>
-                      added.includes(f.id) || theirs.some((t) => t.id === f.id),
+                      added.includes(f.id) ||
+                      theirs.some((t) => t.id === f.id) ||
+                      (moved.includes(f.id) && anywhere.has(f.id)),
                   )
                   .map((f) => row(f, whole)),
                 ...theirs.filter(
                   (t) =>
-                    !this.removed.has(t.id) && !ours.some((f) => f.id === t.id),
+                    !this.removed.has(t.id) &&
+                    !moved.includes(t.id) &&
+                    !ours.some((f) => f.id === t.id),
                 ),
               ];
               return files.length ? [[key, files]] : [];
@@ -224,7 +235,9 @@ export class BoxFiles {
       // No room for the files themselves: the rest still gets written.
       .then((done) => done || model.storage.update("boxFiles", merged(false)))
       .then((done) => {
-        if (done) for (const id of added) this.added.delete(id);
+        if (!done) return;
+        for (const id of added) this.added.delete(id);
+        for (const id of moved) this.moved.delete(id);
       });
   }
   restore(saved: SavedBoxFiles | undefined) {
@@ -253,15 +266,18 @@ export class BoxFiles {
   /** A draft that goes on under another key. */
   move(model: HubStore, from: string, to: string) {
     const files = this.of(from);
-    if (!files.length || this.of(to).length) return;
-    for (const { id } of files) this.abort(id);
+    if (!files.length) return;
+    for (const { id } of files) {
+      this.abort(id);
+      this.moved.add(id);
+    }
     this.set(from, []);
-    this.set(
-      to,
-      files.map((f) =>
-        f.state === "uploading" ? { ...f, state: "waiting" } : f,
+    this.set(to, [
+      ...this.of(to),
+      ...files.map((f) =>
+        f.state === "uploading" ? { ...f, state: "waiting" as const } : f,
       ),
-    );
+    ]);
     this.fit(model, to);
   }
   add(model: HubStore, key: string, added: Added[]) {
@@ -600,6 +616,7 @@ export class BoxFiles {
     this.tries.clear();
     this.unanswered.clear();
     this.added.clear();
+    this.moved.clear();
     this.removed.clear();
     this.pasted = { minute: "", count: 0 };
     this.trays.set({});
