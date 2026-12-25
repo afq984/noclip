@@ -237,6 +237,28 @@ test.describe("desk", () => {
     await expect(header(page)).toHaveText("slow");
   });
 
+  test("while it's saved the line takes no more, and a late answer closes no other sheet", async ({
+    page,
+  }) => {
+    await open(page);
+    const hold = (on: boolean) =>
+      page.evaluate((on) => window.__mockHub!.holdBoxRequests(on), on);
+    await rename(page);
+    await line(page).fill("first");
+    await hold(true);
+    await line(page).press("Enter");
+    // What's typed now would go with the sheet when the answer comes.
+    await line(page).press("End");
+    await line(page).pressSequentially(" and more");
+    await expect(line(page)).toHaveValue("first");
+    await sheet(page).getByRole("button", { name: "Close" }).click();
+    await rename(page);
+    await line(page).fill("second");
+    await hold(false);
+    await expect(header(page)).toHaveText("first");
+    await expect(line(page)).toHaveValue("second");
+  });
+
   test("a pasted line break is a space, and too long a name isn't saved", async ({
     page,
   }) => {

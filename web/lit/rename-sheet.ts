@@ -55,9 +55,9 @@ export class HubRenameSheet extends SheetElement {
   /** A pasted line break is a space; the line itself would only drop it. */
   private paste = (event: ClipboardEvent) => {
     const text = event.clipboardData?.getData("text/plain") ?? "";
-    if (text.search(breaks) < 0) return;
-    event.preventDefault();
     const line = event.target as HTMLInputElement;
+    if (line.readOnly || text.search(breaks) < 0) return;
+    event.preventDefault();
     line.setRangeText(
       text.replace(breaks, " "),
       line.selectionStart!,
@@ -83,6 +83,8 @@ export class HubRenameSheet extends SheetElement {
       name,
     });
     this.pending = false;
+    // Closed meanwhile: a sheet opened since is not this answer's to close.
+    if (!this.isConnected) return;
     if (reply?.t === "ok") return this.close();
     this.trouble =
       reply?.t === "err" && reply.code in refusals
@@ -128,6 +130,7 @@ export class HubRenameSheet extends SheetElement {
             enterkeyhint="done"
             placeholder=${a ? earlier(a) : ""}
             .value=${this.typed}
+            ?readonly=${this.pending}
             @input=${(event: Event) =>
               this.type((event.target as HTMLInputElement).value)}
           />
