@@ -2,6 +2,7 @@ import type { Agent } from "../shared/protocol.ts";
 import { takesAgents } from "./agent-start.ts";
 import { filesHint } from "./box-files.ts";
 import { boxOf, boxOffer } from "./boxes.ts";
+import { commandHint, commandOf, goesAlone } from "./commands.ts";
 import { commentCount, commentsHint, commentsOf } from "./comments.ts";
 import { heldHint } from "./catch-up.ts";
 import { clears } from "./clear.ts";
@@ -23,10 +24,6 @@ export function turnToStop(model: HubStore, a: Agent, held: string) {
     ? a.turn
     : undefined;
 }
-/** A command of the agent's own: it reads what comes with one as part of it, so the draft's files
- * and comments wait for the next message. These, until the hub lists an agent's commands. */
-export const isCommand = (text: string) =>
-  /^\/(clear|new|reset|compact|model|effort)(\s|$)/.test(text);
 /** Typed alone, this asks for the model picker and is no message. */
 export const asksPicker = (text: string) => /^\/(model|effort)\s*$/.test(text);
 
@@ -48,7 +45,7 @@ type Mode = "answer" | "message" | "wait" | undefined;
 
 /** What a command leaves waiting, said before Send. */
 function staysHint(model: HubStore, a: Agent) {
-  if (!a.box || !isCommand(model.draft)) return;
+  if (!a.box || !goesAlone(model.draft, model.commands.of(a))) return;
   if (asksPicker(model.draft) && takesModel(a)) return;
   const files = model.boxFiles.of(model.draftKey).length,
     comments = commentsOf(model, a).length;
@@ -124,6 +121,9 @@ function howItGoes(
       ? "Goes in once the plan is answered"
       : "Goes in once the question is answered";
   }
+  const list = model.commands.of(a);
+  const follows = commandHint(model.draft, list);
+  if (follows) return follows;
   if (model.sendLabel === "Type") return "types straight into the terminal";
   if (model.sendLabel !== "Queue") return "";
   if (!a.box)
@@ -135,7 +135,7 @@ function howItGoes(
   if (a.ask) return "goes in once the question is answered";
   return a.driver?.state === "starting" || a.driver?.state === "initializing"
     ? "goes in when the agent is ready"
-    : clears(model.draft)
+    : clears(model.draft) && !commandOf(model.draft, list)?.own
       ? "clears after this turn"
       : "goes in at a safe point, without interrupting";
 }

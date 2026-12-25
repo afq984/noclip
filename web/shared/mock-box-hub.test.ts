@@ -799,6 +799,25 @@ test("a passing refusal saves nothing; a lasting one is final for its rid", asyn
   assert.ok(encodedBytes(unsure) <= 400);
 });
 
+test("an agent tells its commands once it has been ready", async () => {
+  const { hub, request, result, agent } = await setup("agent-models");
+  const { box, driver } = agent("a-scenario");
+  const names = async () => {
+    const got = await request({ t: "agent.commands", box: box! });
+    assert.ok(got.t === "ok" && got.commands);
+    return got.commands.map((c) => c.name);
+  };
+  assert.deepEqual((await names()).slice(0, 5), ["ship", "web:check", "tidy", "compact", "clear"]);
+  hub.boxes.commands = [{ name: "clear", own: true }];
+  assert.deepEqual(await names(), ["clear"]);
+  assert.equal(await result({ t: "agent.stop", key: "s1", box: box!, run: driver!.run }), "ok");
+  assert.deepEqual(await names(), ["clear"]);
+  assert.equal(await result({ t: "agent.commands", box: { ...box!, agent: "a-none" } }), "not_found");
+  const early = await setup("agent-starting");
+  const got = await early.request({ t: "agent.commands", box: early.agent("a-scenario").box! });
+  assert.ok(got.t === "ok" && got.commands?.length === 0);
+});
+
 test("a live agent's model and effort can be chosen, and its next run keeps them", async () => {
   const { hub, request, result, agent } = await setup("agent-models");
   const { box, driver } = agent("a-scenario");
@@ -940,6 +959,16 @@ test("a start saves its first message with the agent, once, and never for an age
   assert.deepEqual([failed.driver!.state, failed.driver!.error?.split("\n")[0]], ["failed", "Error: no API key found"]);
   const last = messages.findLast((m) => m.t === "box.send.state" && m.rid === rid("second"));
   assert.ok(last?.t === "box.send.state" && last.state === "done" && last.reason === "not_written");
+});
+
+test("more files than a message takes are refused, as by the hub", async () => {
+  const { hub, result } = await setup("host");
+  hub.attach.offer({ perMessage: 1 });
+  const blocks = ["a.md", "b.md"].map((name) => ({ blob: hub.attach.begin({ name, media: "text/markdown", bytes: 8 }) }));
+  const start = (key: string, files: typeof blocks) => result({ t: "agent.start", box: "host", harness: "claude", key,
+    folder: "d/noclip", name: "go", message: { rid: rid(key), text: "go", blocks: files } });
+  assert.equal(await start("two", blocks), "too_large");
+  assert.equal(await start("one", blocks.slice(1)), "ok");
 });
 
 test("a refused folder says what's wrong with it, as the hub resolved it", async () => {

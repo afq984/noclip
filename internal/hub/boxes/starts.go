@@ -10,6 +10,7 @@ import (
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/transcript"
 )
 
 // An empty request field means omitted. An explicit default has a name.
@@ -85,6 +86,7 @@ type start struct {
 	Resolved                         startChoices
 	StockVersion                     int64
 	First                            StartMessage // saved with a new start, as a held message
+	files                            *Attachments // takes First's files
 	asked                            *asked       // an agent's start: its run is checked again as the start is saved
 	unsaved                          bool         // a Resume of a session with nothing saved; only the command shows it
 	model, effort                    string       // what the user chose since the agent began; only the command shows them
@@ -203,12 +205,17 @@ func (r records) saveStart(ctx context.Context, s start, p client.Pending) error
 		return errStale
 	}
 	// The first message goes in as any other, under the app's rid and for this run.
-	first := boxSend{Device: s.Source, RID: s.First.RID, Box: s.Box, Agent: s.Agent, Kind: "text", Run: s.Job, Text: s.First.Text}
+	first := boxSend{Device: s.Source, RID: s.First.RID, Box: s.Box, Agent: s.Agent, Kind: "text", Run: s.Job, Text: s.First.Text,
+		Blocks: s.First.blocks()}
 	var line inputLine
 	if s.Message != s.First.digest() {
 		return errStale
 	}
-	if s.Message != "" {
+	ids, withFiles := attached(first.Blocks)
+	if withFiles && s.files == nil {
+		return errStale
+	}
+	if s.Message != "" && !withFiles {
 		var err error
 		said := first
 		if s.asked != nil {
@@ -255,7 +262,25 @@ func (r records) saveStart(ctx context.Context, s start, p client.Pending) error
 			}
 		}
 		if s.Message != "" {
+			var files []transcript.File
+			if withFiles {
+				var reason string
+				var err error
+				if files, reason, err = s.files.take(ctx, c, s.Source, ids); err != nil {
+					return err
+				} else if reason != "" {
+					return Refusal(reason) // and nothing of the start is saved
+				}
+				noted := first
+				noted.Text = s.files.note(first.Text, files)
+				if line, err = noted.line(); err != nil {
+					return err
+				}
+			}
 			if err := saveFirst(ctx, c, first, child{startKey: s.startKey}, line); err != nil {
+				return err
+			}
+			if err := saveFiles(ctx, c, s.Box, s.Source, first.request().Key, files); err != nil {
 				return err
 			}
 		}

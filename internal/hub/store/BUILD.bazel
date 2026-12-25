@@ -32,6 +32,7 @@ go_library(
         "migrations/ext_0008_agent_moves.sql",
         "migrations/ext_0009_agent_clears.sql",
         "migrations/ext_0010_agent_names.sql",
+        "migrations/ext_0011_agent_commands.sql",
         "migrations/ext_0012_send_comments.sql",
     ],
     importpath = "github.com/afq984/noclip/internal/hub/store",

@@ -62,6 +62,7 @@ type startIn struct {
 	folder string
 	env    []string
 	first  StartMessage
+	files  *Attachments // where the first message has files
 	asked  *asked
 	// unsaved marks a Resume of a session that has nothing saved.
 	unsaved bool
@@ -98,7 +99,7 @@ func (r *router) startClaude(ctx context.Context, i startIntent, scan registrySc
 	done()
 	return r.issueStart(ctx, i, func(s *start) (client.Command, error) {
 		for _, in := range with {
-			s.First, s.asked, s.unsaved, s.model, s.effort = in.first, in.asked, in.unsaved, in.model, in.effort
+			s.First, s.files, s.asked, s.unsaved, s.model, s.effort = in.first, in.files, in.asked, in.unsaved, in.model, in.effort
 			if in.asked != nil {
 				s.Starter = in.asked.Agent
 			}

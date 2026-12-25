@@ -18,6 +18,7 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/boxes"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/transcript"
 )
@@ -41,6 +42,8 @@ type Boxes struct {
 	Resume func(context.Context, boxes.AgentResume) (string, error)
 	// Models runs agent.models.
 	Models func(ctx context.Context, box, agent string) (boxes.AgentModels, error)
+	// Commands runs agent.commands.
+	Commands func(ctx context.Context, box, agent string) ([]claude.SlashCommand, error)
 	// Configure runs agent.configure, and returns what the agent uses then.
 	Configure func(context.Context, boxes.AgentChoice) (boxes.AgentModels, error)
 	// Rename runs agent.rename for the user.
@@ -97,6 +100,8 @@ func (x *connection) boxRequest(id, t string, req map[string]json.RawMessage) {
 		x.stopAgent(id, req)
 	case t == "agent.models":
 		x.agentModels(id, req)
+	case t == "agent.commands":
+		x.agentCommands(id, req)
 	case t == "agent.configure":
 		x.configureAgent(id, req)
 	case t == "agent.rename":
@@ -148,12 +153,14 @@ func (x *connection) startAgent(id string, req map[string]json.RawMessage) {
 	q := boxes.AgentStart{Device: x.device, Key: get[string](req, "key"), Box: get[string](req, "box"), Harness: get[string](req, "harness"),
 		Folder: get[string](req, "folder"), Mode: get[string](req, "mode"), Model: get[string](req, "model"), Effort: get[string](req, "effort"),
 		Name: get[string](req, "name"), AcceptIncompleteScan: get[bool](req, "acceptIncompleteScan")}
-	if m := get[struct{ RID, Text string }](req, "message"); m.RID != "" || m.Text != "" {
-		q.Message = boxes.StartMessage{RID: m.RID, Text: m.Text}
+	if m := get[struct {
+		RID, Text string
+		Blocks    json.RawMessage
+	}](req, "message"); m.RID != "" || m.Text != "" || m.Blocks != nil {
+		q.Message = boxes.StartMessage{RID: m.RID, Text: m.Text, Blocks: string(m.Blocks)}
 	}
-	// A first message takes neither: refused, not left out without a word.
-	with := get[map[string]json.RawMessage](req, "message")
-	extra := with["blocks"] != nil || with["comments"] != nil
+	// A first message takes no comments: refused, not left out without a word.
+	extra := get[map[string]json.RawMessage](req, "message")["comments"] != nil
 	given := func(name string) bool { _, ok := req[name]; return ok }
 	_, listed := x.s.State.ListedBox(q.Box)
 	var kept transcript.Key // the conversation to go on with
@@ -265,6 +272,21 @@ func (x *connection) agentModels(id string, req map[string]json.RawMessage) {
 		ok["models"] = boxes.Choices(got.Models)
 		x.reply(id, ok, 0)
 	}()
+}
+
+// agentCommands answers agent.commands.
+func (x *connection) agentCommands(id string, req map[string]json.RawMessage) {
+	at := get[hub.BoxRef](req, "box")
+	if _, listed := x.s.State.ListedBox(at.Box); !listed {
+		x.reply(id, boxError("not_found", "not_found", nil), 0)
+		return
+	}
+	list, err := x.s.Boxes.Commands(x.ctx, at.Box, at.Agent)
+	if err != nil {
+		x.reply(id, x.s.refusedAgent("agent.commands", at.Box, at.Agent, err), 0)
+		return
+	}
+	x.reply(id, map[string]any{"t": "ok", "commands": list}, 0)
 }
 
 // uses is an answer with what an agent uses now.

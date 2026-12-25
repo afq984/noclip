@@ -220,11 +220,12 @@ an offending frame.
 | Frame | Observations | Forwarded live only |
 |---|---|---|
 | `control_response` naming an open question | `answer`, with the question's turn, request and tool use IDs; the question is no longer open | |
-| Any other `control_response` | `control`: request ID, success or error, and a small summary (below): for `initialize`, the models it offers, command names, account kind and session state; for `list_models` the same list; for `get_settings`, the model and effort `applied`, and none of the user's settings; for an Interrupt, the counts of its `cancelled` and `still_queued` lists; for a withdrawal, its `cancelled` boolean. Never the whole body, which grows with the box's skills and plugins | |
+| Any other `control_response` | `control`: request ID, success or error, and a small summary (below): for `initialize`, the models it offers, the commands it takes, account kind and session state; for `list_models` the same list; for `get_settings`, the model and effort `applied`, and none of the user's settings; for an Interrupt, the counts of its `cancelled` and `still_queued` lists; for a withdrawal, its `cancelled` boolean. Never the whole body, which grows with the box's skills and plugins | |
 | The same reply's `cancelled` and `still_queued` lists | One `listed` per entry, in order: its UUID and which list | |
 | `system`/`init`, once per turn | `turn` if it opens one (none open); `session` with its session ID; one `listed` per entry of `user_message_uuids`, in order, with the turn and its ordinal. Its capability flags (such as `msg_lifecycle_v1`, `interrupt_cancel_queued_v1`), model, mode and version go to the state as this process's latest advertisement | |
 | `command_lifecycle` | `turn` if a `started` opens one; a `receipt` for every frame, keyed by its `command_uuid` (its `uuid` names the frame), with its state, its `session_id` and the open turn if any | |
 | `system`/`background_tasks_changed` | No row: the decoder's state keeps the counts of agents and commands its list holds, and the tasks themselves (api.md §2.9), saved with each commit | `ambient` tasks |
+| `system`/`commands_changed` | `commands`: the whole new list, as in the answer to `initialize` | |
 | `system`/`task_started` in a turn, with `is_backgrounded: false`, `task_type: local_agent` and no `parent_task_id` | No row: a subagent that the turn waits for, which no list has. It joins the same state until its `task_notification`, a list that has it, or the turn's `result` | Every other one: a list has it, or it's part of a subagent's work |
 | `system`/`status` with `permissionMode` | `mode`, display only | Other status frames |
 | `conversation_reset` | `reset`, naming the prompt in its `user_message_uuid` | |
@@ -248,9 +249,9 @@ an offending frame.
   other kinds of request, and ones whose mark or tool name is damaged. The agent's questions wait for the user.
 
 - **Summaries.** A `control` payload holds `subtype` and `error` from the reply, `session_state`, and:
-  - `models`: each entry's `value`, and `commands`: each entry's `name`, in order, as long as their encoding fits the
-    room the rest of the observation leaves. `modelsOmitted` and `commandsOmitted` count the entries not named: damaged
-    entries, names over 256 bytes, and every name after the first that doesn't fit;
+  - `models` and `commands`: of each entry what the app shows (api.md §2.9, "Models" and "Commands"), in order, as long
+    as their encoding fits the room the rest of the observation leaves. `modelsOmitted` and `commandsOmitted` count the
+    entries left out: damaged ones, those with a name over 256 bytes, and every one after the first that doesn't fit;
   - `account`: its kind only, `apiProvider`, `apiKeySource`, `tokenSource` and `subscriptionType` (the last
     unmeasured, from a live login); never who it is;
   - `cancelled` and `still_queued`: list lengths, an empty list counted as 0; a withdrawal's `cancelled` as a boolean.

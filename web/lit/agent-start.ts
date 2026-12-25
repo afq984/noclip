@@ -1,8 +1,10 @@
 import { boxReason, startsItself } from "../shared/box-status.ts";
+import { startTakesFiles, tooManyFiles } from "./box-files.ts";
+import { isCommand } from "./commands.ts";
 import { Signal } from "signal-polyfill";
 import { boxMachine, boxRid } from "../shared/box-address.ts";
 import { encodedBytes } from "../shared/box-budget.ts";
-import type { Box, ModelChoice } from "../shared/protocol.ts";
+import type { Box, ModelChoice, SentFile } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
 import type { Refusal } from "./start-refused.ts";
 import { boxText } from "./box-send.ts";
@@ -31,7 +33,8 @@ export type Starting = {
   model?: string;
   effort?: string;
   name?: string;
-  message: { rid: string; text: string };
+  /** `files` goes on the wire as `blocks`. */
+  message: { rid: string; text: string; files?: SentFile[] };
   /** When Start was pressed. */
   pressed?: number;
   /** Found too old to be sent unasked. */
@@ -339,7 +342,14 @@ export class AgentStart {
   /** Whether Start can be pressed with what's typed. */
   ready(model: HubStore, text: string) {
     const place = this.place(model);
+    // Undefined while one is still being uploaded, or can't be.
+    const files = model.boxFiles.ready(newAgent);
     return (
+      !!files &&
+      !tooManyFiles(model, files) &&
+      // Files go to the host, and not with a command: none is left behind.
+      (!files.length ||
+        (startTakesFiles(model) && !isCommand(text.trim(), []))) &&
       model.online &&
       !this.waiting &&
       takingBoxes(model).some((b) => b.box === place?.box) &&
@@ -357,6 +367,7 @@ export class AgentStart {
     const uses = this.uses(model);
     const text = boxText(typed).trim();
     const name = firstWords(text);
+    const files = model.boxFiles.ready(newAgent)!;
     const record: Starting = {
       key: crypto.randomUUID(),
       box: place.box,
@@ -366,7 +377,8 @@ export class AgentStart {
       ...uses,
       // Left out if the message has nothing to make one of: the list shows the folder's.
       ...(name ? { name } : {}),
-      message: { rid: boxRid(), text },
+      // They stay in the draft until the hub has them: a refused start loses nothing.
+      message: { rid: boxRid(), text, ...(files.length ? { files } : {}) },
       pressed: Date.now(),
     };
     this.choose(model, { place, harness: pick.harness, uses });
@@ -400,11 +412,16 @@ export class AgentStart {
     // With boxes off the hub looks no key up, so it's kept for later (api.md §2.9).
     if (!model.online || !model.boxSupport || model.boxSupport.off) return;
     const mine = ++this.sent;
-    const { pressed, over, unsure, ...request } = record;
+    const { pressed, over, unsure, message, ...request } = record;
+    const { files, ...words } = message;
     const reply = await model.askRequest({
       t: "agent.start",
       id: model.id(),
       ...request,
+      message: {
+        ...words,
+        ...(files ? { blocks: files.map((f) => ({ blob: f.blob })) } : {}),
+      },
     });
     if (mine !== this.sent) return;
     if (!reply || (reply.t === "err" && reply.code === "outcome_unknown")) {
@@ -437,17 +454,22 @@ export class AgentStart {
       // A field that holds something else by now keeps it.
       const draft = boxText(model.drafts[newAgent] ?? "").trim();
       if (draft === record.message.text) model.dropDraft(newAgent);
+      if (files) model.boxFiles.went(model, newAgent, files);
       model.boxSends.adopt(model, {
         rid: record.message.rid,
         box: record.box,
         agent: reply.agent,
         run: reply.run ?? "",
         text: record.message.text,
+        ...(files ? { files } : {}),
       });
     } else {
       this.record.set(undefined);
-      // Nothing was saved, so the text and the choices stay.
+      // Nothing was saved, so the text, the files and the choices stay.
       if (reply.t === "err") {
+        // The hub says which of them it no longer has, and their chips say so.
+        if (reply.code === "file_gone")
+          for (const f of files ?? []) void model.boxFiles.renew(model, f.blob);
         const asked = { box: record.box, folder: record.folder ?? "" };
         this.refused.set({ ...reply, asked });
       }
