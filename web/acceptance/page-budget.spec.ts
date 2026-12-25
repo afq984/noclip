@@ -9,13 +9,12 @@ test("a mid-turn first page renders and load earlier reaches the start", async (
   await expect(transcript).toHaveAttribute("data-event-count", "2");
   await expect(page.getByTestId("event").first()).toBeAttached();
   const earlier = page.getByRole("button", { name: "Load earlier messages" });
-  const steps = Math.ceil(claude.events.length / 2);
-  for (let n = 1; n < steps; n++) {
+  const count = () => transcript.getAttribute("data-event-count").then(Number);
+  // A press reads on through pages of steps alone, so it may bring several.
+  for (let have = 2; have < claude.events.length; have = await count()) {
     await earlier.click();
-    await expect(transcript).toHaveAttribute(
-      "data-event-count",
-      String(Math.min((n + 1) * 2, claude.events.length)),
-    );
+    await expect.poll(count).toBeGreaterThan(have);
+    await page.waitForTimeout(100);
   }
   await expect(earlier).toHaveCount(0);
   await expect(page.locator('[data-kind="user"]').first()).toBeAttached();

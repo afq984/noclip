@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/crc32"
+	"slices"
 	"strings"
 
 	"github.com/afq984/noclip/internal/transcript"
@@ -23,27 +24,43 @@ type Pages struct {
 	Key   string
 	gen   string
 	first int64    // the oldest entry the app has, or 0 for none
+	page  int64    // the same for an app that doesn't know Reset.Joins
 	last  int64    // the newest
 	top   bool     // it has all that the hub held then
 	live  Liveness // as last sent
 }
 
-// First is the ID of the oldest entry the app has, or 0.
-func (p *Pages) First() int64 { return p.first }
+// From is the ID of the entry that the app's page starts with, or 0, as conv.before
+// names it. An app that doesn't know Reset.Joins has nothing before a page that
+// joins, and goes on from there.
+func (p *Pages) From(before string) (int64, error) {
+	at, err := transcript.ParsePos(before)
+	if err != nil || at != p.pos(p.first) && at != p.pos(p.page) {
+		return 0, fmt.Errorf("the page was replaced")
+	}
+	return at.Off, nil
+}
 
 // Take gives the messages for an update. With u.Whole that is one page of the
-// newest entries, reset for the given reason. Else it is as many conv.events,
+// newest entries, reset for the given reason. It joins what the app has before it
+// if nothing there has changed. Else it is as many conv.events,
 // which have no Reset, as the new and changed entries need, and none if there
 // is nothing to say. envelope is what the sender adds to each.
 func (p *Pages) Take(u Update, live Liveness, reason string, envelope int) []Reply {
 	if u.Whole {
+		same, first := u.Gen == p.gen, p.first
 		p.gen, p.first, p.last = u.Gen, 0, 0
 		if n := len(u.Entries); n > 0 {
 			p.last = u.Entries[n-1].ID
 		}
 		out := p.reply(live)
-		out.Reset = &Reset{reason}
-		return []Reply{p.fill(out, u.Entries, u.FromStart, envelope)}
+		out.Reset = &Reset{reason, true} // the longer of the two, for the page's size
+		out = p.fill(out, u.Entries, u.FromStart, envelope)
+		p.page = p.first
+		if out.Reset.Joins = same && first > 0 && first < p.first && p.first <= u.Same; out.Reset.Joins {
+			p.first = first
+		}
+		return []Reply{out}
 	}
 	told := p.live
 	base := p.reply(live)
@@ -78,44 +95,57 @@ func (p *Pages) Take(u Update, live Liveness, reason string, envelope int) []Rep
 	return out
 }
 
-// Earlier answers conv.before with the newest of entries, which are all that
-// the hub holds before First. before is the start of the app's page.
+// Full reports whether a page has no room for all of entries.
+func (p *Pages) Full(entries []Entry, envelope int) bool {
+	return len(p.newest(p.reply(p.live), entries, envelope)) < len(entries)
+}
+
+// Earlier answers conv.before with the newest of entries, which come right
+// before From. fromStart says that the conversation starts with them.
 func (p *Pages) Earlier(before string, entries []Entry, fromStart bool, live Liveness, envelope int) (Reply, error) {
-	at, err := transcript.ParsePos(before)
-	if err != nil || at != p.pos(p.first) {
-		return Reply{}, fmt.Errorf("the page was replaced")
+	from, err := p.From(before)
+	if err != nil {
+		return Reply{}, err
 	}
 	out := p.fill(p.reply(live), entries, fromStart, envelope)
+	p.page = p.first
 	// The page ends where the app's began, or it sees a gap and drops it.
-	out.Cursor = p.cursor(at.Off)
+	out.Cursor = p.cursor(from)
 	return out, nil
 }
 
 // fill puts into a page the newest entries that fit, at least one if there is
-// any. With the oldest the hub holds, the page says what comes before.
+// any.
 func (p *Pages) fill(out Reply, entries []Entry, fromStart bool, envelope int) Reply {
-	// Measured with the longest positions and marks; each entry adds its bytes.
-	out.Start, out.Cursor, out.Stops = p.pos(maxID), p.cursor(maxID), true
-	size := replyBytes(out)
-	var kept [][]transcript.Event
-	i := len(entries)
-	for ; i > 0; i-- {
-		events := p.preview(entries[i-1])
+	kept := p.newest(out, entries, envelope)
+	for _, events := range slices.Backward(kept) {
+		out.Events = append(out.Events, events...)
+	}
+	oldest := len(entries) - len(kept)
+	if len(kept) > 0 {
+		p.first = entries[oldest].ID
+	}
+	p.top = oldest == 0
+	out.FromStart = p.top && fromStart
+	out.Start, out.Cursor = p.pos(p.first), p.cursor(p.last)
+	return out
+}
+
+// newest is what page would show of the newest entries that fit into it, the last
+// one first.
+func (p *Pages) newest(page Reply, entries []Entry, envelope int) (kept [][]transcript.Event) {
+	// Measured with the longest positions; each entry adds its bytes.
+	page.Start, page.Cursor = p.pos(maxID), p.cursor(maxID)
+	size := replyBytes(page)
+	for _, e := range slices.Backward(entries) {
+		events := p.preview(e)
 		size += replyBytes(events) - 1
 		if size > 64<<10-envelope && len(kept) > 0 {
 			break
 		}
 		kept = append(kept, events)
-		p.first = entries[i-1].ID
 	}
-	for j := len(kept) - 1; j >= 0; j-- {
-		out.Events = append(out.Events, kept[j]...)
-	}
-	p.top = i == 0
-	// An empty page, as while the file is read, says nothing of earlier ones.
-	out.FromStart, out.Stops = i == 0 && fromStart, i == 0 && !fromStart && p.first > 0
-	out.Start, out.Cursor = p.pos(p.first), p.cursor(p.last)
-	return out
+	return kept
 }
 
 func (p *Pages) reply(live Liveness) Reply {

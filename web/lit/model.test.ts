@@ -60,6 +60,11 @@ test("transcriptRange reads the six-field cursor and ignores older ones", () => 
 const settle = async () => {
   for (let i = 0; i < 8; i++) await setImmediate();
 };
+/** Until the mock's earlier page is here: it comes in a task of its own. */
+const arrived = async (model: HubStore) => {
+  while (model.readingEarlier) await setImmediate();
+  await settle();
+};
 async function setup(
   t: { after: (fn: () => void) => void },
   route = "/a/local/claude",
@@ -1311,7 +1316,7 @@ test("earlier pages retain the live cursor and merge scoped agent metadata", asy
   for (let n = 0; !model.page!.fromStart; n++) {
     assert.ok(n < fixtures.claude.events.length);
     model.earlier();
-    await settle();
+    await arrived(model);
     assert.equal(model.page!.cursor, cursor);
   }
   assert.deepEqual(model.page!.events, fixtures.claude.events);
@@ -1339,7 +1344,7 @@ test("a prompt-free tail supplies the composer anchor across earlier pages", asy
   );
   assert.equal(send.state.state === "done" && send.state.outcome, "delivered");
   model.earlier();
-  await settle();
+  await arrived(model);
   assert.equal(model.page!.previousPrompt, anchor);
 });
 
@@ -2667,4 +2672,93 @@ test("connected, a message that couldn't be saved behind one unanswered isn't to
     "Not sent: this device couldn't save it. Send it again in a moment.",
   );
   assert.equal(asked, 1);
+});
+
+test("a refusal of an earlier page says nothing once that page is replaced", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.enableChat(false);
+  hub.replayChatTranscript([{ id: "300:0", kind: "text", text: "Tail" }], [], {
+    start: 300,
+  });
+  const model = new HubStore();
+  const transport = hub.transport();
+  const send = transport.send.bind(transport);
+  model.route = "/a/local/builder";
+  transport.send = (q) => {
+    if (q.t !== "conv.before") return send(q);
+    const tail = model.page!;
+    transport.emit({
+      ...tail,
+      t: "conv.page",
+      start: "fixture:next:300",
+      reset: { reason: "replaced" },
+    });
+    transport.emit({ t: "err", re: q.id, code: "not_found", msg: "" });
+  };
+  t.after(() => model.dispose());
+  await model.start(new Session(transport, mockAuth, model.resume));
+  await settle();
+  model.earlier();
+  await settle();
+  assert.equal(model.readingEarlier, false);
+  assert.equal(model.earlierRefusal, undefined);
+  assert.equal(model.error, "");
+});
+
+test("a box's text that can't be fetched says why, as its conversation would", () => {
+  const model = new HubStore();
+  model.fetching.set("f1", { handle: "h", m: "box:host", key: "k" });
+  (model as unknown as { receive(m: object): void }).receive({
+    t: "err",
+    re: "f1",
+    code: "box_failed",
+    msg: "",
+  });
+  assert.equal(model.error, "The conversation couldn’t be read from Host.");
+});
+
+test("a page sent anew with joins replaces only from its own start", () => {
+  const model = new HubStore();
+  const receive = (more: object) =>
+    (model as unknown as { receive(m: object): void }).receive({
+      t: "conv.page",
+      m: "box:host",
+      key: "k",
+      stream: { key: "k", gen: "g", pv: "p" },
+      liveness: { state: "live" },
+      cursor: "c",
+      fromStart: false,
+      more: false,
+      ...more,
+    });
+  const text = (id: string, text = id) => ({ id, kind: "text", text });
+  model.route = "/a/box:host/a-1/c/k";
+  const ids = () => model.pages.get("box:host/k")!.events.map((e) => e.id);
+  // As the pages read one by one have left it: from the first message.
+  receive({
+    start: "k:g:1",
+    fromStart: true,
+    agents: { old: { desc: "Old" } },
+    events: ["1:0", "50:0", "200:0", "250:0"].map((id) => text(id)),
+  });
+  const joined = { reason: "replaced", joins: true };
+  receive({
+    start: "k:g:200",
+    reset: joined,
+    events: [text("200:0", "new"), text("300:0")],
+  });
+  assert.deepEqual(ids(), ["1:0", "50:0", "200:0", "300:0"]);
+  const page = model.pages.get("box:host/k")!;
+  assert.equal((page.events[2] as { text: string }).text, "new");
+  assert.equal(page.start, "k:g:1");
+  assert.equal(page.fromStart, true);
+  assert.deepEqual(Object.keys(page.agents!), ["old"]);
+  receive({
+    start: "k:g:200",
+    reset: { reason: "replaced" },
+    events: [text("200:0")],
+  });
+  assert.deepEqual(ids(), ["200:0"]);
+  assert.equal(model.pages.get("box:host/k")!.start, "k:g:200");
+  assert.equal(model.pages.get("box:host/k")!.fromStart, false);
 });

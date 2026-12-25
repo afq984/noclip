@@ -281,7 +281,7 @@ test("All extends its history window when an earlier transcript page arrives", a
   await expect(log.getByTestId("chat-pending")).toContainText(
     "Open the PR as a draft",
   );
-  await log.getByRole("button", { name: "Load earlier messages" }).click();
+  // The page before this one is steps alone, so the press reads the one before that too.
   await log.getByRole("button", { name: "Load earlier messages" }).click();
   await expect(old).toBeAttached();
   const requests = await page.evaluate(

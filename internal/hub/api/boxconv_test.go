@@ -1,10 +1,16 @@
 package api
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -12,8 +18,11 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/channel"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
@@ -26,7 +35,9 @@ type reader struct {
 	mu     sync.Mutex
 	queue  []conv.Update
 	held   []conv.Entry
-	early  []conv.Entry // before the first entry of the page
+	early  []conv.Entry                               // before the first entry of the page
+	before func(id int64) ([]conv.Entry, bool, error) // instead of early
+	fail   error                                      // of Before and Entry
 	nexts  []time.Time
 	slow   time.Duration
 	closed bool
@@ -68,16 +79,23 @@ func (r *reader) Next() conv.Update {
 	time.Sleep(slow)
 	return u
 }
-func (r *reader) Before(int64) ([]conv.Entry, bool, bool) { return r.early, true, true }
-func (r *reader) Entry(id int64) (conv.Entry, bool) {
+func (r *reader) Before(_ context.Context, id int64) ([]conv.Entry, bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.before != nil && r.fail == nil {
+		return r.before(id)
+	}
+	return r.early, true, r.fail
+}
+func (r *reader) Entry(_ context.Context, id int64) (conv.Entry, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, e := range r.held {
 		if e.ID == id {
-			return e, true
+			return e, nil
 		}
 	}
-	return conv.Entry{}, false
+	return conv.Entry{}, cmp.Or(r.fail, claude.ErrReplaced)
 }
 func (r *reader) Close() {
 	time.Sleep(20 * time.Millisecond) // a reader takes a moment to be free
@@ -142,6 +160,7 @@ func ask(t *testing.T, c *websocket.Conn, typ, id, agent string, more map[string
 
 type pageFrame struct {
 	T, Re, Key, Code, Start, Text string
+	FromStart                     bool
 	Events                        []struct {
 		ID, Text string
 		More     *transcript.More
@@ -328,6 +347,229 @@ func TestBoxConversationLater(t *testing.T) {
 		if p := nextFrame(t, c); p.T != "conv.page" || p.Re != "" || p.Reset.Reason != "opened" || p.texts() != "here" {
 			t.Fatalf("%s: %+v", state, p)
 		}
+	}
+}
+
+// Each conv.before brings a full page, however little a read gives, until one
+// says that the conversation starts there. That one can be empty. A refusal says
+// why, and the same request works later.
+func TestBoxConversationBack(t *testing.T) {
+	r := newReader(conv.Update{Gen: testGen, Whole: true, Entries: []conv.Entry{said(1000, strings.Repeat("last ", 5000))}})
+	r.before = func(id int64) ([]conv.Entry, bool, error) { // three at a time, from 999 down to 100
+		var out []conv.Entry
+		for i := max(100, id-3); i < id; i++ {
+			out = append(out, said(i, strings.Repeat("word ", 100)))
+		}
+		return out, len(out) == 0, nil
+	}
+	f := boxAPI(t, 1, func(string) (Conversation, error) { return r, nil })
+	c, _ := connectWelcome(t, f)
+	c.SetReadLimit(1 << 20)
+	ask(t, c, "conv.open", "open", "a-0", nil)
+	page := nextFrame(t, c)
+	if len(page.Events) != 1 || page.Events[0].More == nil || page.FromStart {
+		t.Fatalf("%+v", page)
+	}
+	handle := page.Events[0].More.Handle
+	fails := func(err error) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.fail = err
+	}
+	refused := func(id, code, reason string, err error) {
+		t.Helper()
+		fails(err)
+		defer fails(nil)
+		ask(t, c, "conv.before", id, "a-0", map[string]any{"before": page.Start})
+		ask(t, c, "conv.fetch", id+"f", "a-0", map[string]any{"handle": handle})
+		for _, re := range []string{id, id + "f"} {
+			if p := nextFrame(t, c); p.Re != re || p.Code != code || p.Detail["reason"] != reason {
+				t.Fatalf("%v: %+v", err, p)
+			}
+		}
+	}
+	refused("r1", "box_failed", "unread", errors.New("broken"))
+	refused("r2", "box_unavailable", "recovering", boxes.ErrAway)
+	refused("r3", "not_found", "", claude.ErrReplaced)
+	var got []string
+	pages := 0
+	for ; !page.FromStart; pages++ {
+		id := "p" + strconv.Itoa(pages)
+		ask(t, c, "conv.before", id, "a-0", map[string]any{"before": page.Start})
+		m := read(t, c)
+		next := pageFrame{}
+		check(t, json.Unmarshal(raw(m), &next))
+		if next.T != "conv.page" || next.Re != id || next.Reset != nil || len(raw(m)) > 64<<10 ||
+			!next.FromStart && len(raw(m)) < 48<<10 || strings.Contains(string(raw(m)), "stops") {
+			t.Fatalf("page %d has %d bytes: %.300s", pages, len(raw(m)), raw(m))
+		}
+		var ids []string
+		for _, e := range next.Events {
+			ids = append(ids, e.ID)
+		}
+		got, page = append(ids, got...), next
+	}
+	if len(got) != 900 || got[0] != "100:0" || !slices.IsSorted(got) || pages > 20 {
+		t.Errorf("%d events from %q on, in %d pages", len(got), got[0], pages)
+	}
+	ask(t, c, "conv.before", "z", "a-0", map[string]any{"before": page.Start})
+	if p := nextFrame(t, c); p.Re != "z" || !p.FromStart || len(p.Events) != 0 || p.Start != page.Start {
+		t.Errorf("before the first message: %+v", p)
+	}
+	// What could be read is shown, though the next read fails.
+	r.tell(conv.Update{Gen: testGen, Whole: true, Entries: []conv.Entry{said(1000, "last")}})
+	page = nextFrame(t, c)
+	r.mu.Lock()
+	before := r.before
+	r.before = func(id int64) ([]conv.Entry, bool, error) {
+		if id < 1000 {
+			return nil, false, errors.New("broken")
+		}
+		return before(id)
+	}
+	r.mu.Unlock()
+	ask(t, c, "conv.before", "part", "a-0", map[string]any{"before": page.Start})
+	if p := nextFrame(t, c); p.T != "conv.page" || p.FromStart || len(p.Events) != 3 {
+		t.Errorf("with one read of two: %+v", p)
+	} else {
+		page = p
+	}
+	// A new page can leave what was read. The next request goes on from there.
+	r.tell(conv.Update{Gen: testGen, Whole: true, Entries: []conv.Entry{said(1000, "last"), said(1001, "new")}, Same: 1001})
+	if p := nextFrame(t, c); p.Reset == nil || !p.Reset.Joins || p.texts() != "last,new" {
+		t.Errorf("a page that joins: %+v", p)
+	}
+	r.mu.Lock()
+	r.before = before
+	r.mu.Unlock()
+	ask(t, c, "conv.before", "on", "a-0", map[string]any{"before": page.Start})
+	if p := nextFrame(t, c); p.T != "conv.page" || p.Re != "on" || len(p.Events) == 0 || p.Events[len(p.Events)-1].ID != "996:0" {
+		t.Errorf("before a page that joined: %.300v", p)
+	}
+	// An app that doesn't know the mark has that page alone, and goes on from there.
+	r.tell(conv.Update{Gen: testGen, Whole: true, Entries: []conv.Entry{said(1000, "last"), said(1001, "newer")}, Same: 1001})
+	page = nextFrame(t, c)
+	if page.Reset == nil || !page.Reset.Joins {
+		t.Errorf("another page that joins: %+v", page)
+	}
+	ask(t, c, "conv.before", "old", "a-0", map[string]any{"before": page.Start})
+	if p := nextFrame(t, c); p.T != "conv.page" || p.Re != "old" || len(p.Events) == 0 || p.Events[len(p.Events)-1].ID != "999:0" {
+		t.Errorf("before the page itself: %.300v", p)
+	}
+}
+
+// Where the messages are far apart a press brings what there is after a moment, and
+// the next one goes on.
+func TestBoxConversationBackSlowly(t *testing.T) {
+	r := newReader(conv.Update{Gen: testGen, Whole: true, Entries: []conv.Entry{said(1000, "last")}})
+	r.before = func(id int64) ([]conv.Entry, bool, error) {
+		time.Sleep(boxFill * 2 / 5)
+		return []conv.Entry{said(id-1, "far apart")}, false, nil
+	}
+	f := boxAPI(t, 1, func(string) (Conversation, error) { return r, nil })
+	c, _ := connectWelcome(t, f)
+	ask(t, c, "conv.open", "open", "a-0", nil)
+	page := nextFrame(t, c)
+	for i, newest := range []string{"999:0", "996:0"} {
+		ask(t, c, "conv.before", fmt.Sprint(i), "a-0", map[string]any{"before": page.Start})
+		page = nextFrame(t, c)
+		if n := len(page.Events); page.T != "conv.page" || page.FromStart || n < 2 || n > 3 || i == 0 && page.Events[n-1].ID != newest {
+			t.Fatalf("%d messages: %+v", n, page)
+		}
+	}
+}
+
+// A page read further back and conv.fetch give a message's files with addresses
+// that the files can be read from. These count in the page's size.
+func TestBoxConversationFilesBack(t *testing.T) {
+	const data = "what the user attached"
+	r := newReader(conv.Update{Gen: testGen, Whole: true, Entries: []conv.Entry{said(1000, "last")}})
+	f := boxAPI(t, 1, func(string) (Conversation, error) { return r, nil })
+	files, err := channel.New(t.Context(), f.s.Store, channel.DefaultLimits())
+	check(t, err)
+	f.s.Chat = channel.NewService(files, f.s.State.All, false)
+	upload, err := files.BeginBlob(t.Context(), f.device.ID, agentwire.BlobPut{Name: "notes.txt", Bytes: int64(len(data)),
+		SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(data)))}, "text/plain")
+	check(t, err)
+	_, err = files.FinishBlob(t.Context(), upload, []byte(data))
+	check(t, err)
+	attached := func(id int64, messages int) conv.Entry {
+		e := conv.Entry{ID: id}
+		for n := range messages {
+			u := &transcript.UserMsg{Clip: transcript.Clip{Text: "see"}, Source: "prompt"}
+			for range 10 {
+				u.Files = append(u.Files, transcript.File{Blob: upload.File.Blob, Name: "notes.txt", Media: "text/plain", Bytes: int64(len(data))})
+			}
+			e.Events = append(e.Events, transcript.Event{ID: transcript.EventID{Off: id, N: n}, Kind: "user", User: u})
+		}
+		return e
+	}
+	readable := func(events []transcript.Event) (n int) {
+		t.Helper()
+		for _, e := range events {
+			for _, file := range e.User.Files {
+				got := httptest.NewRecorder()
+				if f.s.ServeHTTP(got, httptest.NewRequest(http.MethodGet, "https://hub.test"+file.URL, nil)); got.Code != 200 || got.Body.String() != data {
+					t.Fatalf("message %v: a file at %q: %d", e.ID, file.URL, got.Code)
+				}
+				n++
+			}
+		}
+		return n
+	}
+	// 70 messages, three to a read, and one row that is too large for a page.
+	r.held = []conv.Entry{attached(100, 48)}
+	r.before = func(id int64) (out []conv.Entry, fromStart bool, err error) {
+		if id == 930 {
+			return []conv.Entry{attached(100, 48)}, true, nil
+		}
+		for i := max(930, id-3); i < id; i++ {
+			out = append(out, attached(i, 1))
+		}
+		return out, false, nil
+	}
+
+	c, _ := connectWelcome(t, f)
+	c.SetReadLimit(1 << 20)
+	ask(t, c, "conv.open", "open", "a-0", nil)
+	page := struct {
+		Start     string
+		FromStart bool
+		Events    []transcript.Event
+	}{Start: nextFrame(t, c).Start}
+	seen, pages := 0, 0
+	for ; !page.FromStart; pages++ {
+		ask(t, c, "conv.before", fmt.Sprint("b", pages), "a-0", map[string]any{"before": page.Start})
+		m := raw(read(t, c))
+		page.Events = nil
+		if check(t, json.Unmarshal(m, &page)); len(m) > 64<<10 || pages == 20 {
+			t.Fatalf("page %d has %d bytes: %.300s", pages, len(m), m)
+		}
+		if !page.FromStart {
+			seen += readable(page.Events)
+		}
+	}
+	large := page.Events[0].Notice
+	if large == nil || large.More == nil {
+		t.Fatalf("the large row: %+v", page.Events[0])
+	}
+	seen += readable(page.Events[1:])
+	var text strings.Builder
+	for {
+		ask(t, c, "conv.fetch", fmt.Sprint("f", text.Len()), "a-0", map[string]any{"handle": large.More.Handle, "offset": text.Len()})
+		p := nextFrame(t, c)
+		if p.T != "conv.text" {
+			t.Fatalf("%+v", p)
+		}
+		if p.Text == "" {
+			break
+		}
+		text.WriteString(p.Text)
+	}
+	var row []transcript.Event
+	check(t, json.Unmarshal([]byte(text.String()), &row))
+	if whole := readable(row); seen != 700 || pages < 2 || whole != 480 {
+		t.Errorf("%d files in %d pages, and %d in the large row", seen, pages, whole)
 	}
 }
 

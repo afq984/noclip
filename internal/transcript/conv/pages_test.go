@@ -150,6 +150,91 @@ func cuts(t *testing.T, e transcript.Event) (handles []string) {
 	return handles
 }
 
+// A new page joins what the app has before it only if nothing there has changed,
+// and conv.before goes on from there.
+func TestPagesJoin(t *testing.T) {
+	var all []Entry
+	for i := range 200 {
+		all = append(all, entry(int64(i+1), said(strings.Repeat("word ", 200))))
+	}
+	take := func(p *Pages, gen string, same int64) Reply {
+		return p.Take(Update{Gen: gen, Whole: true, Entries: slices.Clone(all), Same: same}, live, "replaced", testEnvelope)[0]
+	}
+	first := take(&Pages{Key: "claude/a"}, testGen, 0).Start.Off
+	if first < 100 || first > 190 {
+		t.Fatal("a page starts at", first)
+	}
+	for i, test := range []struct {
+		what   string
+		back   bool
+		gen    string
+		same   int64
+		joined bool
+	}{
+		{"after the page's start", true, testGen, 200, true},
+		{"for an app that doesn't know it", true, testGen, 200, true},
+		{"at the page's start", true, testGen, first, true},
+		{"just before it", true, testGen, first - 1, false},
+		{"anywhere", true, testGen, 0, false},
+		{"another gen", true, "00000000000000ff", 200, false},
+		{"nothing before the page", false, testGen, 200, false},
+	} {
+		p := &Pages{Key: "claude/a"}
+		page := take(p, testGen, 0)
+		if page.Reset.Joins {
+			t.Errorf("%s: the first page joins one", test.what)
+		}
+		if test.back {
+			var err error
+			if page, err = p.Earlier(page.Start.String(), slices.Clone(all[:first-1]), false, live, testEnvelope); err != nil {
+				t.Fatal(err)
+			}
+		}
+		old := page.Start
+		page = take(p, test.gen, test.same)
+		if page.Reset.Joins != test.joined || page.Start.Off != first || page.Reset.Reason != "replaced" {
+			t.Errorf("%s: %+v from %d on", test.what, *page.Reset, page.Start.Off)
+		}
+		if n := replyBytes(page) + testEnvelope; n > 64<<10 {
+			t.Errorf("%s: %d bytes", test.what, n)
+		}
+		if !test.joined || i == 1 { // it has only the last page
+			old = page.Start
+		}
+		if _, err := p.Earlier(old.String(), slices.Clone(all[:old.Off-1]), false, live, testEnvelope); err != nil {
+			t.Errorf("%s: before what the app has now: %v", test.what, err)
+		}
+		if _, err := p.From(p.pos(old.Off - 1).String()); err == nil {
+			t.Errorf("%s: before an entry that starts no page of the app's", test.what)
+		}
+	}
+}
+
+// The mark that a page joins has its room, in one that is full to the last byte.
+func TestPagesJoinInAFullPage(t *testing.T) {
+	const base = 1 << 52 // an ID as long as they get
+	var all []Entry
+	for i := range int64(80) {
+		all = append(all, entry(base+i, said(strings.Repeat("x", 900))))
+	}
+	size := func(longer int) int {
+		all[79] = entry(base+79, said("joins"+strings.Repeat("x", longer)))
+		p := &Pages{Key: "claude/a", gen: testGen, first: 1}
+		page := p.Take(Update{Gen: testGen, Whole: true, Entries: slices.Clone(all), Same: base + 79}, live, "replaced", testEnvelope)[0]
+		if !page.Reset.Joins {
+			t.Fatal("the page doesn't join")
+		}
+		return replyBytes(page) + testEnvelope
+	}
+	room, fullest := 64<<10-size(0), 0
+	for n := room - 20; n < room+20; n++ {
+		fullest = max(fullest, size(n))
+	}
+	if fullest > 64<<10 || fullest < 64<<10-3 {
+		t.Errorf("the fullest page has %d bytes", fullest)
+	}
+}
+
 func TestPagesEarlierReachesEveryEntryOnce(t *testing.T) {
 	rand := rand.New(rand.NewPCG(1, 2))
 	for _, fromStart := range []bool{true, false} {
@@ -166,20 +251,20 @@ func TestPagesEarlierReachesEveryEntryOnce(t *testing.T) {
 				ids = append(ids, ev.ID.Off)
 			}
 			got = append(ids, got...)
-			if page.Start.Off != p.First() || len(ids) == 0 || ids[0] != p.First() {
-				t.Fatalf("page %d starts at %d, First is %d", pages, page.Start.Off, p.First())
+			if page.Start.Off != p.first || len(ids) == 0 || ids[0] != p.first {
+				t.Fatalf("page %d starts at %d, First is %d", pages, page.Start.Off, p.first)
 			}
 			if n := replyBytes(page) + testEnvelope; n > 64<<10 {
 				t.Fatalf("page %d has %d bytes", pages, n)
 			}
 			top := len(got) == len(all)
-			if page.FromStart != (top && fromStart) || page.Stops != (top && !fromStart) {
-				t.Fatalf("page %d: fromStart %v, stops %v", pages, page.FromStart, page.Stops)
+			if page.FromStart != (top && fromStart) {
+				t.Fatalf("page %d: fromStart %v", pages, page.FromStart)
 			}
 			if top {
 				break
 			}
-			before, former := page.Start.String(), p.First()
+			before, former := page.Start.String(), p.first
 			i := slices.IndexFunc(all, func(e Entry) bool { return e.ID == former })
 			var err error
 			page, err = p.Earlier(before, slices.Clone(all[:i]), fromStart, live, testEnvelope)
@@ -275,7 +360,7 @@ func TestPagesKeepAnAppCurrent(t *testing.T) {
 		fresh := &Pages{Key: "claude/a", gen: testGen}
 		held := 0
 		for _, e := range hub {
-			if e.ID < p.First() {
+			if e.ID < p.first {
 				continue
 			}
 			for _, ev := range fresh.preview(e) {
@@ -300,7 +385,7 @@ func TestPagesDropWhatTheAppLacksAndSayLiveness(t *testing.T) {
 		all = append(all, entry(int64(i+1)*100, said(big)))
 	}
 	p.Take(Update{Gen: testGen, Whole: true, Entries: slices.Clone(all)}, live, "opened", testEnvelope)
-	if p.First() <= 100 {
+	if p.first <= 100 {
 		t.Fatal("the page was to leave entries out")
 	}
 	if got := p.Take(Update{Gen: testGen, Entries: []Entry{entry(100, said("changed"))}}, live, "", testEnvelope); len(got) != 0 {
@@ -318,7 +403,7 @@ func TestPagesDropWhatTheAppLacksAndSayLiveness(t *testing.T) {
 	}
 	// While the file is read there is no entry, and nothing to say of earlier ones.
 	reading := (&Pages{Key: "claude/a"}).Take(Update{Gen: testGen, Whole: true}, Liveness{State: "unknown"}, "opened", testEnvelope)[0]
-	if reading.Stops || reading.FromStart {
+	if reading.FromStart {
 		t.Fatalf("an unread conversation: %+v", reading)
 	}
 }
@@ -330,8 +415,8 @@ func TestPagesSendWhatIsFiledAboveTheFirst(t *testing.T) {
 	p.Take(Update{Gen: testGen, Whole: true, Entries: []Entry{entry(500, said("second"))}, FromStart: true}, live, "opened", testEnvelope)
 	got := p.Take(Update{Gen: testGen, Entries: []Entry{entry(400, said("first")), entry(450, said("between"))}}, live, "", testEnvelope)
 	if len(got) != 1 || len(got[0].Events) != 2 || got[0].Events[0].ID.Off != 400 || got[0].Start.Off != 400 ||
-		got[0].Cursor.Off != 500 || p.First() != 400 {
-		t.Fatalf("filed above the first: %+v, First %d", got, p.First())
+		got[0].Cursor.Off != 500 || p.first != 400 {
+		t.Fatalf("filed above the first: %+v, First %d", got, p.first)
 	}
 }
 
@@ -340,8 +425,8 @@ func TestPagesCountFromTheFirstMessageAfterAnEmptyPage(t *testing.T) {
 	p := &Pages{Key: "claude/a"}
 	p.Take(Update{Gen: testGen, Whole: true, FromStart: true}, Liveness{State: "none"}, "opened", testEnvelope)
 	got := p.Take(Update{Gen: testGen, Entries: []Entry{entry(100, said("one")), entry(200, said("two"))}}, live, "", testEnvelope)
-	if len(got) != 1 || got[0].Start.Off != 100 || p.First() != 100 {
-		t.Fatalf("the first messages: %+v, First %d", got, p.First())
+	if len(got) != 1 || got[0].Start.Off != 100 || p.first != 100 {
+		t.Fatalf("the first messages: %+v, First %d", got, p.first)
 	}
 }
 

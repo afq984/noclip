@@ -36,11 +36,17 @@ type numbered struct {
 type numbering struct {
 	gen     string
 	entries []*numbered
-	used    int64 // the highest ID ever given out before the first entry
-	count   int64 // of the changes
-	whole   int64 // the count when something was last withdrawn or moved
-	left    int64 // the last change of the rows that have left at the top
+	used    int64   // the highest ID ever given out before the first entry, from idBase on
+	above   []above // since all was last replaced, in order
+	count   int64   // of the changes
+	moves   []move  // when something was withdrawn or moved, the last at the end
+	left    int64   // the last change of the rows that have left at the top
 }
+
+// move says that at one count a reader could no longer go on with the entries from
+// one ID on, or from 0 with none. A list of them leaves out those that a later one
+// covers, so both numbers rise.
+type move struct{ count, from int64 }
 
 // UID names what Claude Code gave the ID id, a prompt's line for example, on the
 // screen. An event's uid has its number after it.
@@ -55,30 +61,37 @@ func (v *View) Since(count int64) (conv.Update, int64) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.number()
-	u := conv.Update{Gen: v.gen, Whole: count < max(v.whole, v.left), FromStart: !v.window.cut}
+	u := conv.Update{Gen: v.gen, Whole: count < v.left, FromStart: v.window.start == 0}
+	if i := slices.IndexFunc(v.moves, func(m move) bool { return m.count > count }); i >= 0 && !u.Whole {
+		u.Whole, u.Same = true, v.moves[i].from
+	}
 	if len(v.entries) == 0 {
 		u.State = conv.Empty
 	}
 	for _, e := range v.entries {
-		if u.Whole || e.changed > count {
+		if e.changed > count {
+			u.Same = min(u.Same, e.id)
+		}
+		if e.id > v.edge() && (u.Whole || e.changed > count) {
 			u.Entries = append(u.Entries, e.copied())
 		}
 	}
 	return u, v.count
 }
 
-// Before is what the View holds before the entry id, and whether the
-// conversation starts with it. It isn't ok once gen is over.
+// Before is what the View holds before the entry id, or nothing for ID 0, and
+// whether the conversation starts with that. If not, Older has the rest. It isn't
+// ok once gen is over.
 func (v *View) Before(gen string, id int64) (out []conv.Entry, fromStart, ok bool) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.number()
 	for _, e := range v.entries {
-		if e.id < id {
+		if e.id < id && e.id > v.edge() {
 			out = append(out, e.copied())
 		}
 	}
-	return out, !v.window.cut, gen == v.gen
+	return out, v.window.start == 0, gen == v.gen
 }
 
 // Entry is one entry as it is now, if the View still holds it.
@@ -86,11 +99,15 @@ func (v *View) Entry(gen string, id int64) (conv.Entry, bool) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.number()
-	i, found := slices.BinarySearchFunc(v.entries, id, func(e *numbered, id int64) int { return cmp.Compare(e.id, id) })
-	if !found || gen != v.gen {
+	i, held := v.find(id)
+	if !held || gen != v.gen {
 		return conv.Entry{}, false
 	}
 	return v.entries[i].copied(), true
+}
+
+func (v *View) find(id int64) (i int, held bool) {
+	return slices.BinarySearchFunc(v.entries, id, func(e *numbered, id int64) int { return cmp.Compare(e.id, id) })
 }
 
 // joined are the IDs of the prompts before a message's own, if it keeps all apart.
@@ -129,7 +146,7 @@ func (e *numbered) copied() conv.Entry {
 func (v *View) number() {
 	items, now := v.items(), v.count+1
 	if v.gen == "" || !v.follows() {
-		v.numbering = numbering{count: v.count, whole: now}
+		v.numbering = numbering{count: v.count, used: idBase}
 		v.gen = newGen()
 	}
 	known, heirs, uids := map[int64]*numbered{}, map[int64]*numbered{}, map[string]bool{}
@@ -155,13 +172,15 @@ func (v *View) number() {
 			next[i], stays[e], last = e, true, e.id
 		}
 	}
-	// Then no reader knows what was between, or what comes before all it has.
-	moved := rows && !met || len(next) > 0 && next[0] == nil && (len(stays) > 0 || v.window.cut)
+	from := int64(math.MaxInt64) // the lowest ID of what is withdrawn or moved
+	if len(v.moves) == 0 || rows && !met || len(next) > 0 && next[0] == nil && (len(stays) > 0 || v.window.start > 0) {
+		from = 0 // No reader knows what was between, or what comes before all it has.
+	}
 	first := int64(math.MaxInt64)
 	if len(v.window.Rows) > 0 {
 		first = v.window.Rows[0].Off
 	}
-	used := &v.used
+	used, left := &v.used, []above(nil)
 	for _, e := range v.entries {
 		if stays[e] {
 			used = &e.used
@@ -173,8 +192,9 @@ func (v *View) number() {
 		}
 		if delete(uids, e.uid); e.Off >= 0 && e.Off < first {
 			v.left = max(v.left, e.changed)
+			left = append(left, above{e.id, e.Off})
 		} else {
-			moved = true
+			from = min(from, e.id)
 		}
 	}
 	claim := func(name string) string { // so that no two events have one uid
@@ -185,7 +205,7 @@ func (v *View) number() {
 		uids[uid] = true
 		return uid
 	}
-	change := moved || v.whole == now
+	change := false
 	for i, r := range items {
 		e := next[i]
 		if e == nil {
@@ -207,27 +227,35 @@ func (v *View) number() {
 				delete(uids, uid)
 			}
 			ids := r.joined()
-			moved = moved || len(ids) < len(e.joined) // as with fewer events
+			if len(ids) < len(e.joined) { // as with fewer events
+				from = min(from, e.id)
+			}
 			e.joined = nil
 			for _, id := range ids {
 				e.joined = append(e.joined, claim(id))
 			}
 		}
-		moved = moved || len(r.Events) < len(e.Events)
+		if len(r.Events) < len(e.Events) {
+			from = min(from, e.id)
+		}
 		change = change || e.changed == now
 		e.Row, e.writing = r, writing
 	}
 	if v.entries = next; !v.place() {
-		v.gen, v.used, moved, change = newGen(), 0, true, true
+		v.gen, v.used, from = newGen(), idBase, 0
 		for i, e := range next {
-			e.id = int64(i+1) * idGap
+			e.id = idBase + int64(i+1)*idGap
 			e.used = e.id
 		}
 	}
-	if moved {
-		v.whole = now
+	if v.above = append(v.above, left...); from == 0 {
+		v.above = nil
 	}
-	if change || moved {
+	if from < math.MaxInt64 {
+		change = true
+		v.moves = append(slices.DeleteFunc(v.moves, func(m move) bool { return m.from >= from }), move{now, from})
+	}
+	if change {
 		v.count = now
 	}
 }

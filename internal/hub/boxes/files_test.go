@@ -267,6 +267,46 @@ func TestSendFiles(t *testing.T) {
 	}
 }
 
+// A message far back in the session file has its files too, in a page and by
+// itself.
+func TestFilesFurtherBack(t *testing.T) {
+	f := newPlayers(t)
+	f.m.TakeFiles(Attachments{f.db.BlobDir(), t.TempDir(), blob.DefaultLimits()})
+	until(t, "a message saved", func() bool {
+		_, err := f.m.Send(t.Context(), Send{Device: "dev_phone", RID: randomRID(), Box: launch.HostID, Agent: f.boss.Agent, Kind: "text",
+			Run: f.boss.Run, Text: "look at this", Blocks: blocksOf(f.upload(t, "dev_phone", "notes.md", "x"))}, 1<<10, 8)
+		return err == nil
+	})
+	f.heard(t, f.boss, attachedNote)
+	var session string
+	check(t, f.db.DB.QueryRow("SELECT session FROM box_drivers WHERE agent=?", f.boss.Agent).Scan(&session))
+	lines, err := os.ReadFile(filepath.Join(f.said, "heard-"+session))
+	check(t, err)
+	lines = append(lines, `{"type":"mode","pad":"`+strings.Repeat("x", 2<<20)+"\"}\n"...)
+	lines = append(lines, `{"type":"user","uuid":"00000000-0000-4000-8000-000000000001","message":{"role":"user","content":"last"}}`+"\n"...)
+	file := filepath.Join(f.s.Home, ".claude/projects/-tmp", session+".jsonl")
+	check(t, os.MkdirAll(filepath.Dir(file), 0700))
+	check(t, os.WriteFile(file, lines, 0600))
+
+	r, err := f.m.Converse(launch.HostID, f.boss.Agent)
+	check(t, err)
+	defer r.Close()
+	until(t, "the conversation", func() bool { return len(r.Next().Entries) > 0 })
+	page, _, err := r.Before(t.Context(), 0)
+	check(t, err)
+	i := slices.IndexFunc(page, func(e conv.Entry) bool { return len(e.Events[0].User.Files) > 0 })
+	if i < 0 {
+		t.Fatalf("no files in %+v", page)
+	}
+	one, err := r.Entry(t.Context(), page[i].ID)
+	check(t, err)
+	for _, e := range []conv.Entry{page[i], one} {
+		if u := e.Events[0].User; u.Text != "look at this" || len(u.Files) != 1 || u.Files[0].Name != "notes.md" {
+			t.Errorf("%q %+v", u.Text, u.Files)
+		}
+	}
+}
+
 // A hub that takes no files, and a box, refuse a message with them.
 func TestSendFilesNotTaken(t *testing.T) {
 	f := newPlayers(t)

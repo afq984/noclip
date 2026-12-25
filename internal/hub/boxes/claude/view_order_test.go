@@ -373,7 +373,7 @@ func TestViewOrder(t *testing.T) {
 			}
 		}
 		cut := 1 + rnd.IntN(len(file)-1)
-		f.window.Rows, f.window.cut, f.dirty = f.window.Rows[cut:], true, true
+		f.window.Rows, f.window.start, f.dirty = f.window.Rows[cut:], f.window.Rows[cut].Off, true
 		wholes := f.all[0].wholes
 		if f.look("after the window slid"); f.all[0].wholes != wholes {
 			fail("a reader who had all got it again")

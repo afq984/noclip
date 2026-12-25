@@ -15,18 +15,29 @@ import (
 
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
-// Conversation is boxes.Reader. One goroutine uses it. None of its methods
-// waits for a box; those that give entries read the hub's records.
+// Conversation is boxes.Reader. One goroutine uses it. Those of its methods that
+// give entries read the hub's records, and those that take a context can also
+// wait for a box.
 type Conversation interface {
 	News() <-chan struct{}
 	Next() conv.Update
-	Before(id int64) (entries []conv.Entry, fromStart, ok bool)
-	Entry(id int64) (conv.Entry, bool)
+	Before(ctx context.Context, id int64) (entries []conv.Entry, fromStart bool, err error)
+	Entry(ctx context.Context, id int64) (conv.Entry, error)
 	Close()
 }
+
+// boxAnswer is how long conv.before and conv.fetch may take. Until then the
+// updates of the same conversation wait, as an answer must fit the page that the
+// app has.
+const boxAnswer = 10 * time.Second
+
+// boxFill is how long conv.before goes on reading for a full page once it has
+// something to show.
+const boxFill = time.Second
 
 // boxPace is the least time between two updates of a conversation. One that is
 // slow to make, as with very many small parts, rests boxRest times as long as
@@ -189,7 +200,9 @@ func (x *connection) serveBox(c *boxConversation, watchKey string, before []<-ch
 		case <-v.r.News():
 			news = true
 		case a := <-c.asks:
-			v.answer(a)
+			ctx, cancel := context.WithTimeout(c.ctx, boxAnswer)
+			v.answer(ctx, a)
+			cancel()
 		case <-pause:
 			pause = nil
 		case err := <-written:
@@ -234,7 +247,8 @@ func (v *boxView) update() (written chan error, ok bool) {
 		return nil, true
 	case conv.Away, conv.Unread:
 		if !v.paged && v.id != "" {
-			v.refuse(u.State)
+			v.x.reply(v.id, v.refusal(u.State), 2)
+			v.id = ""
 		}
 		return nil, true
 	}
@@ -265,20 +279,18 @@ func (v *boxView) update() (written chan error, ok bool) {
 	return written, true
 }
 
-// refuse answers conv.open where there is nothing to show yet. The conversation
-// stays open, and its page follows.
-func (v *boxView) refuse(state conv.State) {
-	reply := boxError("box_failed", "box_failed", map[string]string{"box": v.ref.Box, "reason": "unread"})
-	if state == conv.Away {
-		b, _ := v.x.s.State.ListedBox(v.ref.Box)
-		status := boxState(b)
-		if status == "running" { // and yet it can't be read
-			status = "recovering"
-		}
-		reply = boxError("box_unavailable", "box_unavailable", map[string]string{"reason": status})
+// refusal says why there is nothing to show. The conversation stays open: after a
+// conv.open its page follows, and conv.before and conv.fetch can be sent again.
+func (v *boxView) refusal(state conv.State) map[string]any {
+	if state != conv.Away {
+		return boxError("box_failed", "box_failed", map[string]string{"box": v.ref.Box, "reason": "unread"})
 	}
-	v.x.reply(v.id, reply, 2)
-	v.id = ""
+	b, _ := v.x.s.State.ListedBox(v.ref.Box)
+	status := boxState(b)
+	if status == "running" { // and yet it can't be read
+		status = "recovering"
+	}
+	return boxError("box_unavailable", "box_unavailable", map[string]string{"reason": status})
 }
 
 // liveness is what the reader's state says of the page. The agent's own state
@@ -313,56 +325,84 @@ func (v *boxView) linkFiles(entries []conv.Entry) {
 func (v *boxView) envelope(t string) int { return convEnvelopeBytes(v.id, v.m, v.pages.Key, t) }
 
 // answer serves conv.before and conv.fetch, for the page the app has.
-func (v *boxView) answer(a boxAsk) {
-	if !v.paged {
+func (v *boxView) answer(ctx context.Context, a boxAsk) {
+	err := claude.ErrReplaced
+	switch {
+	case !v.paged:
+	case a.t == "conv.before":
+		err = v.before(ctx, a)
+	default:
+		err = v.fetch(ctx, a)
+	}
+	switch {
+	case err == nil:
+	case errors.Is(err, claude.ErrReplaced) || errors.Is(err, context.Canceled): // canceled as the conversation was closed
 		v.x.fail(a.id, "not_found")
-		return
+	case errors.Is(err, boxes.ErrAway):
+		v.x.reply(a.id, v.refusal(conv.Away), 2)
+	default:
+		log.Printf("box %s: agent %s: earlier messages: %v", v.ref.Box, v.ref.Agent, err)
+		v.x.reply(a.id, v.refusal(conv.Unread), 2)
 	}
-	switch a.t {
-	case "conv.before":
-		entries, fromStart, ok := v.r.Before(v.pages.First())
-		if !ok {
-			break
-		}
-		v.linkFiles(entries)
-		reply, err := v.pages.Earlier(get[string](a.req, "before"), entries, fromStart, liveness(v.state),
-			convEnvelopeBytes(a.id, v.m, v.pages.Key, "conv.page"))
-		if err != nil {
-			break
-		}
-		v.x.out.push(boxPage{"conv.page", a.id, v.m, v.pages.Key, reply}, 2)
-		return
-	case "conv.fetch":
-		handle := get[string](a.req, "handle")
-		id, err := v.pages.Handle(handle)
-		if err != nil {
-			break
-		}
-		e, ok := v.r.Entry(id)
-		if !ok {
-			break
-		}
-		v.linkFiles([]conv.Entry{e})
-		limit := get[int](a.req, "limit")
-		if limit <= 0 || limit > 18<<10 {
-			limit = 18 << 10
-		}
-		text, err := v.pages.Text(handle, e, get[int](a.req, "offset"), limit,
-			convEnvelopeBytes(a.id, v.m, v.pages.Key, "conv.text"))
-		if err != nil {
-			break
-		}
-		// FetchReply encodes itself, so the address can't be embedded around it.
-		var out map[string]json.RawMessage
-		b, err := json.Marshal(text)
-		if err != nil || json.Unmarshal(b, &out) != nil {
-			break
-		}
-		out["t"], _ = json.Marshal("conv.text")
-		out["m"], _ = json.Marshal(v.m)
-		out["key"], _ = json.Marshal(v.pages.Key)
-		v.x.reply(a.id, out, 2)
-		return
+}
+
+// before sends one full page, or less at the start of the conversation or if no
+// more can be read in time.
+func (v *boxView) before(ctx context.Context, a boxAsk) error {
+	start, entries := get[string](a.req, "before"), []conv.Entry(nil)
+	first, err := v.pages.From(start)
+	if err != nil {
+		return claude.ErrReplaced
 	}
-	v.x.fail(a.id, "not_found")
+	fromStart, envelope, began := false, convEnvelopeBytes(a.id, v.m, v.pages.Key, "conv.page"), time.Now()
+	for !fromStart && !v.pages.Full(entries, envelope) && (len(entries) == 0 || time.Since(began) < boxFill) {
+		more, top, err := v.r.Before(ctx, first)
+		if err != nil && len(entries) == 0 {
+			return err
+		}
+		if fromStart = top; len(more) == 0 {
+			break
+		}
+		v.linkFiles(more) // first: the addresses count in the page's size
+		entries, first = append(more, entries...), more[0].ID
+	}
+	reply, err := v.pages.Earlier(start, entries, fromStart, liveness(v.state), envelope)
+	if err != nil {
+		return claude.ErrReplaced
+	}
+	v.x.out.push(boxPage{"conv.page", a.id, v.m, v.pages.Key, reply}, 2)
+	return nil
+}
+
+func (v *boxView) fetch(ctx context.Context, a boxAsk) error {
+	handle := get[string](a.req, "handle")
+	id, err := v.pages.Handle(handle)
+	if err != nil {
+		return claude.ErrReplaced
+	}
+	e, err := v.r.Entry(ctx, id)
+	if err != nil {
+		return err
+	}
+	v.linkFiles([]conv.Entry{e})
+	limit := get[int](a.req, "limit")
+	if limit <= 0 || limit > 18<<10 {
+		limit = 18 << 10
+	}
+	text, err := v.pages.Text(handle, e, get[int](a.req, "offset"), limit,
+		convEnvelopeBytes(a.id, v.m, v.pages.Key, "conv.text"))
+	if err != nil {
+		return claude.ErrReplaced
+	}
+	// FetchReply encodes itself, so the address can't be embedded around it.
+	var out map[string]json.RawMessage
+	b, err := json.Marshal(text)
+	if err != nil || json.Unmarshal(b, &out) != nil {
+		return claude.ErrReplaced
+	}
+	out["t"], _ = json.Marshal("conv.text")
+	out["m"], _ = json.Marshal(v.m)
+	out["key"], _ = json.Marshal(v.pages.Key)
+	v.x.reply(a.id, out, 2)
+	return nil
 }

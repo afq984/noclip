@@ -33,6 +33,7 @@ type Update struct {
 	Gen     string // 16 hex digits. Within one Gen an ID never stands for two things.
 	State   State
 	Whole   bool    // Entries are all that the hub holds, and replace what the reader had
+	Same    int64   // but with a lower ID than this it's what the reader had, if they had it
 	Entries []Entry // in order: with Whole all, else those that are new or changed
 	// FromStart says that the conversation starts with the first entry the hub
 	// holds. Otherwise the file goes further back.

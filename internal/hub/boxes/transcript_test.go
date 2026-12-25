@@ -75,6 +75,10 @@ func viewTexts(v *claude.View) (out []string) {
 	return out
 }
 
+func refreshView(ctx context.Context, r *router, session string, v *claude.View) (waiting, unfinished bool, err error) {
+	return v.Refresh(ctx, func(off, n int64) (claude.Range, error) { return readTranscript(ctx, r, session, off, n) })
+}
+
 func (p *transcriptPeer) read(t *testing.T, v *claude.View, unfinished bool, want ...string) {
 	t.Helper()
 	waiting, more, err := refreshView(t.Context(), p.r, firstLine, v)

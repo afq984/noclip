@@ -24,6 +24,7 @@ type Liveness struct {
 }
 type Reset struct {
 	Reason string `json:"reason"`
+	Joins  bool   `json:"joins,omitempty"` // boxes: what the app has before the page's start stays
 }
 type AgentInfo struct {
 	AgentID string `json:"agentId"`
@@ -39,7 +40,6 @@ type Reply struct {
 	Start          transcript.Pos       `json:"start"`
 	Cursor         transcript.Cursor    `json:"cursor"`
 	FromStart      bool                 `json:"fromStart"`
-	Stops          bool                 `json:"stops,omitempty"` // boxes: earlier messages exist, and can't be shown yet
 	More           bool                 `json:"more"`
 	Reset          *Reset               `json:"reset,omitempty"`
 	ChatTimes      *[2]int64            `json:"chatTimes,omitempty"`
@@ -139,7 +139,7 @@ func (s Service) backward(r *jsonl.Reader, end int64, b Budget, anchor bool) (Re
 	out.Start.Off = end
 	out.FromStart = end == 0
 	// Reserve the largest reset reason even on ordinary pages. Since may add it.
-	out.Reset = &Reset{"truncated"}
+	out.Reset = &Reset{Reason: "truncated"}
 	if anchor {
 		// Reserve space for an off-page prompt ID in the same frame budget.
 		out.PreviousPrompt = (transcript.EventID{Off: math.MaxInt64, N: math.MaxInt}).String()
@@ -257,7 +257,7 @@ func (s Service) Since(c transcript.Cursor, b Budget) (Reply, error) {
 	}
 	if reason != "" {
 		out, e = s.backward(r, r.End, b, true)
-		out.Reset = &Reset{reason}
+		out.Reset = &Reset{Reason: reason}
 		return out, e
 	}
 	b = b.defaults()

@@ -2,6 +2,7 @@ import { chatFixture } from "./mock-chat.ts";
 import { boxFixtures, simulateBoxes } from "./mock-boxes.ts";
 import { boxPreview } from "./preview.ts";
 import { MockFiles } from "./mock-files.ts";
+import { MockLong, type LongControl } from "./mock-long.ts";
 import { MockBoxes, type BoxFailure } from "./mock-box-hub.ts";
 import { boxMachine, isBoxRid, isBoxTarget } from "./box-address.ts";
 import { boxLimits, encodedBytes, snapshotPages } from "./box-budget.ts";
@@ -141,6 +142,7 @@ export class MockHub {
   private clients = new Set<MockTransport>();
   private pages: Map<string, Page>;
   pageRows = 0;
+  private long: MockLong | undefined;
   private chatTailStart = 0;
   private chatHistoryLimit = 50;
   private peerChatOverflow = new Map<string, NonNullable<Page["peerChat"]>>();
@@ -699,9 +701,33 @@ export class MockHub {
   now(): number {
     return this.clock;
   }
+  /** Gives an agent's conversation many pages before the one it opens with. */
+  longConversation(m: string, term: string) {
+    const key = this.agents.find((a) => a.m === m && a.term === term)!.conv!.key;
+    const identity = `${m}/${key}`;
+    this.long = new MockLong(identity, isBoxTarget(m));
+    const stream = { key, gen: "gen", pv: "pv" };
+    const page: Page = {
+      ...clone(this.fixtures.claude),
+      m, key, stream,
+      ...this.long.newest(),
+      // As a box's hub opens one: whatever the app had is replaced.
+      reset: { reason: "opened" },
+    };
+    delete page.startTime;
+    delete page.previousPrompt;
+    this.pages.set(identity, page);
+    this.cursors.set(identity, new Map([[page.cursor, page.events.length]]));
+  }
+  /** Changes what the long conversation answers; its opening page follows its pages. */
+  setLong(control: LongControl) {
+    this.long!.set(control);
+    if (control.pages) Object.assign(this.pages.get(this.long!.identity)!, this.long!.newest());
+  }
   inspect() {
     return clone({
       conversationReads: this.conversationReads,
+      earlierReads: this.long?.asked ?? 0,
       historyRequests: this.historyRequests,
       stopKeys: this.boxes.stopKeys,
       agents: this.agents,
@@ -967,14 +993,14 @@ export class MockHub {
     ];
     this.pushEvents(m, key, events);
   }
-  resetPage(m: string, key: string) {
+  resetPage(m: string, key: string, reset: NonNullable<Page["reset"]> = { reason: "mock reset" }) {
     const page = this.pages.get(`${m}/${key}`)!;
     for (const client of this.clients)
       if (client.watches.has(`${m}/${key}`))
         this.emit(client, {
           ...clone(page),
           t: "conv.page",
-          reset: { reason: "mock reset" },
+          reset,
         });
   }
   online(value: boolean) {
@@ -1393,6 +1419,14 @@ export class MockHub {
           break;
         }
         c.watches.add(`${q.m}/${key}`);
+        if (q.t === "conv.before" && this.long?.identity === identity) {
+          this.long.before(q.before, (earlier) => {
+            const reply: Extract<HubMessage, { t: "conv.page" }> = { ...clone(p), ...earlier, m: q.m, t: "conv.page", re };
+            delete reply.reset;
+            this.emit(c, reply);
+          }, (code) => err(code));
+          break;
+        }
         let events = p.events;
         if (q.t === "conv.more" || (q.t === "conv.open" && q.cursor)) {
           const cursor = q.cursor!;
@@ -1445,7 +1479,10 @@ export class MockHub {
           this.emit(c, { t: "chat.peerRefs", m: q.m, key, forCursor: reply.cursor,
             forRequest: re, msgs: Object.keys(omitted) });
         }
-        this.emit(c, reply);
+        // An earlier page is read from a file: it comes in a task of its own, never before the
+        // app has drawn the last one.
+        if (q.t === "conv.before") setTimeout(() => this.emit(c, reply), 0);
+        else this.emit(c, reply);
         break;
       }
       case "conv.close":
@@ -2295,7 +2332,9 @@ export interface MockControl {
   append(m: string, key: string, text: string, from?: Extract<TranscriptEvent, { kind: "user" }>["from"]): void;
   appendEvents(m: string, key: string, events: TranscriptEvent[]): void;
   appendJoined(m: string, key: string, messages: JoinedMessage[]): void;
-  resetPage(m: string, key: string): void;
+  resetPage(m: string, key: string, reset?: { reason: string; joins?: true }): void;
+  /** Changes how the long conversation of the "long-host" scenario answers. */
+  setLong(control: LongControl): void;
   inputFailure(reason?: Reason): void;
   failNextManage(code: ErrorCode): void;
   setStatus(m: string, term: string, status: Status): void;
@@ -2446,6 +2485,13 @@ export async function createMockTransport(): Promise<Transport> {
   if (scenario === "midturn") hub.pageRows = 2;
   if (scenario === "scroll-paged") hub.pageRows = 1400;
   if (scenario === "scroll-threshold") hub.pageRows = 100;
+  // An agent with a conversation that takes many pages to read back: the host's working one,
+  // or a terminal's.
+  if (scenario === "long-host") {
+    hub.boxes.load("host-mixed");
+    hub.longConversation("box:host", "a-6-working");
+  }
+  if (scenario === "long-terminal") hub.longConversation("local", "claude");
   window.__mockHub = {
     failNextBox: (failure) => hub.boxes.failNext(failure),
     pageSnapshots: (bytes) => (hub.pageBytes = bytes),
@@ -2474,7 +2520,8 @@ export async function createMockTransport(): Promise<Transport> {
     },
     appendJoined: (m, key, messages) => hub.appendJoined(m, key, messages),
     appendEvents: (m, key, events) => hub.appendEvents(m, key, events),
-    resetPage: (m, key) => hub.resetPage(m, key),
+    resetPage: (m, key, reset) => hub.resetPage(m, key, reset),
+    setLong: (control) => hub.setLong(control),
     inputFailure: reason => hub.inputFailure(reason),
     failNextManage: code => hub.failNextManage(code),
     setStatus: (m,term,status) => hub.setStatus(m,term,status),

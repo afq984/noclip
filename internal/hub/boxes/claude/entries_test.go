@@ -3,6 +3,7 @@ package claude
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"reflect"
 	"slices"
@@ -19,13 +20,15 @@ type reader struct {
 	count  int64
 	have   map[transcript.EventID]transcript.Event
 	wholes int
+	joined int // of the wholes, those that left some of what it had
 }
 
 func (r *reader) ask(t *testing.T, what string, v *View) conv.Update {
 	t.Helper()
 	u, count := v.Since(r.count)
 	if u.Whole {
-		r.have, r.wholes = map[transcript.EventID]transcript.Event{}, r.wholes+1
+		r.keep(t, what, u)
+		r.wholes++
 	} else if u.Gen != r.gen {
 		t.Fatalf("%s: a new gen without all of it", what)
 	} else if len(u.Entries) > 0 {
@@ -55,6 +58,30 @@ func (r *reader) ask(t *testing.T, what string, v *View) conv.Update {
 		t.Fatalf("%s: asked again, a reader gets %+v", what, again)
 	}
 	return u
+}
+
+// keep drops what u replaces. What stays must be all that u has from the first
+// entry of the reader's on, up to Same.
+func (r *reader) keep(t *testing.T, what string, u conv.Update) {
+	t.Helper()
+	first, given := r.first(), map[transcript.EventID]bool{}
+	for _, e := range u.Entries {
+		for _, x := range e.Events {
+			if given[x.ID] = true; first > 0 && first <= e.ID && e.ID < u.Same && !reflect.DeepEqual(r.have[x.ID], x) {
+				t.Fatalf("%s: up to %d all is as it was, and yet %d is %s, not %s", what, u.Same, e.ID, quoted(r.have[x.ID]), quoted(x))
+			}
+		}
+	}
+	for id := range r.have {
+		if id.N == 0 && id.Off < u.Same && len(u.Entries) > 0 && id.Off >= u.Entries[0].ID && !given[id] {
+			t.Fatalf("%s: up to %d all is as it was, and yet %d is gone", what, u.Same, id.Off)
+		}
+	}
+	if maps.DeleteFunc(r.have, func(id transcript.EventID, _ transcript.Event) bool { return id.Off >= u.Same }); len(r.have) > 0 {
+		r.joined++
+	} else {
+		r.have = map[transcript.EventID]transcript.Event{}
+	}
 }
 
 // readers follow one View. The first asks after every step, the others now and
@@ -95,7 +122,10 @@ func (r *readers) look(what string) {
 	}
 	items, fresh := r.v.Items(), reader{}
 	u := fresh.ask(r.t, what, r.v)
-	if len(u.Entries) != len(items) || (u.State == conv.Empty) != (len(items) == 0) || u.FromStart == r.v.window.cut {
+	for len(items) > 0 && r.v.entries[len(r.v.entries)-len(items)].id < r.v.edge() {
+		items = items[1:] // It stands among the rows above the window, and comes with those.
+	}
+	if len(u.Entries) != len(items) || (u.State == conv.Empty) != (len(r.v.entries) == 0) || u.FromStart != (r.v.window.start == 0) {
 		r.t.Fatalf("%s: %d entries of %d items, state %q, from the start %t", what, len(u.Entries), len(items), u.State, u.FromStart)
 	}
 	if u.Gen != r.gen {
@@ -137,7 +167,8 @@ func (r *readers) look(what string) {
 	}
 	for id, off := range r.offs {
 		if _, ok := offs[id]; !ok {
-			if r.retired[id] = 0; off >= 0 && len(r.v.window.Rows) > 0 && off < r.v.window.Rows[0].Off {
+			_, held := r.v.find(id)
+			if r.retired[id] = 0; held || off >= 0 && len(r.v.window.Rows) > 0 && off < r.v.window.Rows[0].Off {
 				r.retired[id] = r.step
 			}
 		}
@@ -291,7 +322,7 @@ func TestEntriesNumberAnew(t *testing.T) {
 		if u.Gen == old.Gen || !u.Whole {
 			t.Errorf("at the end %t: the gen stayed", tail)
 		}
-		if !slices.IsSortedFunc(u.Entries, func(a, b conv.Entry) int { return cmp.Compare(a.ID, b.ID) }) || u.Entries[0].ID != idGap {
+		if !slices.IsSortedFunc(u.Entries, func(a, b conv.Entry) int { return cmp.Compare(a.ID, b.ID) }) || u.Entries[0].ID != idBase+idGap {
 			t.Errorf("at the end %t: %+v", tail, u.Entries)
 		}
 		if _, _, ok := f.Before(old.Gen, u.Entries[1].ID); ok {

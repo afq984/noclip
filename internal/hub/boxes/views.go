@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -24,7 +25,8 @@ import (
 // ErrTooManyOpen means that eight conversations are being read.
 var ErrTooManyOpen = errors.New("too many open conversations")
 
-var errAway = errors.New("the box isn't open")
+// ErrAway means that a conversation's box isn't open, so its file can't be read.
+var ErrAway = errors.New("the box isn't open")
 
 // The team's limits (hub-13c-design.md, section 2).
 const (
@@ -66,7 +68,7 @@ type viewKey struct{ box, agent string }
 type convs struct {
 	clock  clock
 	record func(context.Context, viewKey) (viewRecord, error)
-	read   func(ctx context.Context, box, session string, v *claude.View) (waiting, unfinished bool, err error)
+	read   readFile
 	turn   readTurn
 	mark   func(viewKey, []conv.Entry, map[string]promptRecord) // says which messages aren't the user's
 
@@ -75,8 +77,10 @@ type convs struct {
 	open  map[string]bool // boxes
 }
 
-func newConvs(record func(context.Context, viewKey) (viewRecord, error),
-	read func(context.Context, string, string, *claude.View) (bool, bool, error)) *convs {
+// readFile reads n bytes at off of a session's file in its box.
+type readFile func(ctx context.Context, box, session string, off, n int64) (claude.Range, error)
+
+func newConvs(record func(context.Context, viewKey) (viewRecord, error), read readFile) *convs {
 	return &convs{clock: wallClock{}, record: record, read: read, views: map[viewKey]*openView{}, open: map[string]bool{}}
 }
 
@@ -107,6 +111,7 @@ type openView struct {
 	queue  []viewEvent
 	queued int
 	view   *claude.View // the one readers see
+	of     string       // the session it's of
 	// blank is why there's nothing to show, until a read succeeds: Reading,
 	// before readers are first told, Away or Unread.
 	blank   conv.State
@@ -120,9 +125,11 @@ type Reader struct {
 	v     *openView
 	news  chan struct{}
 	view  *claude.View // of the last Next
+	of    string       // the session that is of
 	gen   string
 	count int64
 	known map[string]promptRecord // what the records said of its messages, by line
+	uids  map[string]int64        // of all events it has, and in which entry
 }
 
 // Converse opens an agent's conversation. It doesn't wait for anything.
@@ -151,7 +158,7 @@ func (m *Manager) Converse(box, agent string) (*Reader, error) {
 		c.views[k] = v
 		m.actions.Go(func() { v.run(ctx, open) })
 	}
-	r := &Reader{v: v, news: make(chan struct{}, 1), known: map[string]promptRecord{}}
+	r := &Reader{v: v, news: make(chan struct{}, 1), known: map[string]promptRecord{}, uids: map[string]int64{}}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.readers[r] = true
@@ -186,16 +193,18 @@ func (r *Reader) News() <-chan struct{} { return r.news }
 // Next is all that changed since the last Next.
 func (r *Reader) Next() conv.Update {
 	r.v.mu.Lock()
-	view, blank, limited := r.v.view, r.v.blank, r.v.limited
+	view, of, blank, limited := r.v.view, r.v.of, r.v.blank, r.v.limited
 	r.v.mu.Unlock()
 	if blank == conv.Reading {
 		return conv.Update{State: blank}
 	}
 	if view != r.view {
-		r.view, r.count = view, 0 // all of a new one
+		r.view, r.of, r.count = view, of, 0 // all of a new one
 	}
 	u, count := view.Since(r.count)
-	r.gen, r.count = u.Gen, count
+	if r.gen, r.count = u.Gen, count; u.Whole {
+		maps.DeleteFunc(r.uids, func(_ string, id int64) bool { return id >= u.Same })
+	}
 	if u.State == conv.Empty && blank != "" {
 		r.count = 0 // what comes is all there is
 		return conv.Update{Gen: u.Gen, State: blank, Whole: true}
@@ -208,33 +217,103 @@ func (r *Reader) Next() conv.Update {
 }
 
 // mark reads the records, as Next, Before and Entry do for their entries. All
-// three must, so that a text is the same in a page and fetched.
+// three must, so that a text is the same in a page and fetched. It also takes
+// away a uid that the reader has already, as another row of the file can have it.
 func (r *Reader) mark(entries []conv.Entry) {
+	mine := func(uid *string, id int64) {
+		if had, ok := r.uids[*uid]; *uid != "" && ok && had != id {
+			*uid = ""
+		} else if *uid != "" {
+			r.uids[*uid] = id
+		}
+	}
+	for _, e := range slices.Backward(entries) { // the newest keeps it, as it's always loaded first
+		for i := range e.Events {
+			mine(&e.Events[i].UID, e.ID)
+			if u := e.Events[i].User; u != nil {
+				for n := range u.Parts {
+					mine(&u.Parts[n].UID, e.ID)
+				}
+			}
+		}
+	}
 	if r.v.c.mark != nil {
 		r.v.c.mark(r.v.viewKey, entries, r.known)
 	}
 }
 
-// Before is all that the hub holds before the entry id. It isn't ok if the hub
-// has numbered anew since the last Next.
-func (r *Reader) Before(id int64) (entries []conv.Entry, fromStart, ok bool) {
+// Before gives entries that come right before the entry id, or for ID 0 before
+// all that Next gave, and whether the conversation starts with them. They are
+// what the hub holds, and once that's done, what it reads in the file. There are
+// none only at the start. The error is claude.ErrReplaced if the next Next
+// replaces all the reader has, ErrAway, or why the file can't be read.
+func (r *Reader) Before(ctx context.Context, id int64) (entries []conv.Entry, fromStart bool, err error) {
 	if r.view == nil {
-		return nil, false, false
+		return nil, false, claude.ErrReplaced
 	}
-	entries, fromStart, ok = r.view.Before(r.gen, id)
+	entries, fromStart, ok := r.view.Before(r.gen, id)
+	if !ok {
+		return nil, false, claude.ErrReplaced
+	}
+	if len(entries) == 0 && !fromStart {
+		view, gen := r.view, r.gen
+		entries, fromStart, err = r.read(ctx, func(read rangeReader) ([]conv.Entry, bool, error) { return view.Older(ctx, gen, id, read) })
+	}
 	r.mark(entries)
-	return entries, fromStart, ok
+	return entries, fromStart, err
 }
 
-// Entry is one entry as it is now, if the hub still holds it.
-func (r *Reader) Entry(id int64) (conv.Entry, bool) {
+// Entry is one entry as it is now. The errors are those of Before.
+func (r *Reader) Entry(ctx context.Context, id int64) (entry conv.Entry, err error) {
 	if r.view == nil {
-		return conv.Entry{}, false
+		return entry, claude.ErrReplaced
 	}
 	entry, ok := r.view.Entry(r.gen, id)
 	entries := []conv.Entry{entry}
+	if !ok {
+		view, gen := r.view, r.gen
+		entries, _, err = r.read(ctx, func(read rangeReader) ([]conv.Entry, bool, error) {
+			entry, err := view.OlderEntry(ctx, gen, id, read)
+			return []conv.Entry{entry}, false, err
+		})
+	}
+	if err != nil {
+		return entry, err
+	}
 	r.mark(entries)
-	return entries[0], ok
+	return entries[0], nil
+}
+
+type rangeReader = func(off, n int64) (claude.Range, error)
+
+// read has f read the file of the conversation, before the reads of other views:
+// someone waits for it. Once ctx has ended it doesn't wait for the box, which can
+// take a while to let go of a read.
+func (r *Reader) read(ctx context.Context, f func(rangeReader) ([]conv.Entry, bool, error)) ([]conv.Entry, bool, error) {
+	type result struct {
+		entries   []conv.Entry
+		fromStart bool
+		err       error
+	}
+	v, session, done := r.v, r.of, make(chan result, 1)
+	go func() {
+		var got result
+		if err := v.c.inTurn(ctx, true, func() {
+			got.entries, got.fromStart, got.err = f(func(off, n int64) (claude.Range, error) { return v.c.read(ctx, v.box, session, off, n) })
+		}); err != nil {
+			got.err = err
+		}
+		done <- got
+	}()
+	select {
+	case got := <-done:
+		if errors.Is(got.err, claude.ErrOtherFile) {
+			v.push(viewEvent{kind: evFiled}) // so that it can be tried again
+		}
+		return got.entries, got.fromStart, got.err
+	case <-ctx.Done():
+		return nil, false, ctx.Err()
+	}
 }
 
 // Close may be called from anywhere, and twice.
@@ -597,26 +676,40 @@ func (v *openView) start(ctx context.Context, s *viewState, done chan<- readDone
 	s.reading, s.want, s.opening, s.added, s.fresh, s.look, s.began = true, false, false, false, 0, time.Time{}, c.clock.Now()
 	go func() {
 		got := readDone{into: into}
-		if got.err = c.turn.take(ctx, opening); got.err == nil {
+		if err := c.inTurn(ctx, opening, func() {
 			began := c.clock.Now()
-			slow, stop := c.clock.After(slowRead)
-			read := make(chan struct{})
-			go func() {
-				defer close(read)
-				got.waiting, got.unfinished, got.err = c.read(ctx, box, session, into)
-			}()
-			select {
-			case <-read:
-				c.turn.give()
-			case <-slow: // it goes on, but holds up nobody
-				c.turn.give()
-				<-read
-			}
-			stop()
+			got.waiting, got.unfinished, got.err = into.Refresh(ctx, func(off, n int64) (claude.Range, error) {
+				return c.read(ctx, box, session, off, n)
+			})
 			got.took = c.clock.Now().Sub(began)
+		}); err != nil {
+			got.err = err
 		}
 		done <- got
 	}()
+}
+
+// inTurn runs a read once it's its turn, ahead of the others if first. The error
+// is only that ctx ended before that.
+func (c *convs) inTurn(ctx context.Context, first bool, read func()) error {
+	if err := c.turn.take(ctx, first); err != nil {
+		return err
+	}
+	slow, stop := c.clock.After(slowRead)
+	defer stop()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		read()
+	}()
+	select {
+	case <-done:
+		c.turn.give()
+	case <-slow: // it goes on, but holds up nobody
+		c.turn.give()
+		<-done
+	}
+	return nil
 }
 
 // took takes the result of a read.
@@ -632,7 +725,7 @@ func (v *openView) took(s *viewState, got readDone) {
 	// fault: Claude Code deletes old files, for one.
 	case got.err == nil || !s.begun && errors.Is(got.err, claude.ErrNoFile):
 		s.retry, s.next = 0, nil
-		v.view, v.blank = got.into, ""
+		v.view, v.of, v.blank = got.into, s.session, ""
 		if s.again {
 			s.again, s.look = false, s.ended.Add(slowRead)
 		}
@@ -647,7 +740,7 @@ func (v *openView) took(s *viewState, got readDone) {
 		}
 	default:
 		s.want, s.retry = true, min(max(2*s.retry, readApart), maxRetry) // while the box is open
-		if !s.open || errors.Is(got.err, errAway) {
+		if !s.open || errors.Is(got.err, ErrAway) {
 			if v.blank != "" {
 				v.blank = conv.Away
 			}
@@ -732,12 +825,12 @@ func (m *Manager) viewRecord(ctx context.Context, k viewKey) (got viewRecord, er
 }
 
 // readSession reads a session's file in its box, if that's open.
-func (m *Manager) readSession(ctx context.Context, box, session string, v *claude.View) (waiting, unfinished bool, err error) {
+func (m *Manager) readSession(ctx context.Context, box, session string, off, n int64) (claude.Range, error) {
 	m.mu.Lock()
 	r := m.routers[box]
 	m.mu.Unlock()
 	if r == nil || !m.open(box) {
-		return false, false, errAway
+		return claude.Range{}, ErrAway
 	}
-	return refreshView(ctx, r, session, v)
+	return readTranscript(ctx, r, session, off, n)
 }

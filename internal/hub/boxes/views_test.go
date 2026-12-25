@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -73,13 +74,15 @@ type world struct {
 	reads  map[string]int           // by box
 	hang   map[string]chan struct{} // a box's reads wait for it
 	broken bool
+	deaf   bool   // a read that hangs doesn't end with its context
+	disk   string // the ID of every file
 	end    int64
 	row    int
 }
 
 func newWorld(t *testing.T) *world {
 	w := &world{t: t, clock: &movedClock{now: time.Unix(1e9, 0), timers: map[chan time.Time]time.Time{}},
-		files: map[string]string{}, recs: map[viewKey]viewRecord{}, reads: map[string]int{}, hang: map[string]chan struct{}{}}
+		files: map[string]string{}, recs: map[viewKey]viewRecord{}, disk: "1:2", reads: map[string]int{}, hang: map[string]chan struct{}{}}
 	ctx, cancel := context.WithCancel(context.Background())
 	w.m = &Manager{ctx: ctx, cancel: cancel}
 	w.m.convs = newConvs(w.record, w.read)
@@ -114,32 +117,33 @@ func (w *world) record(_ context.Context, k viewKey) (viewRecord, error) {
 	return got, nil
 }
 
-func (w *world) read(ctx context.Context, box, session string, v *claude.View) (bool, bool, error) {
+func (w *world) read(ctx context.Context, box, session string, off, n int64) (claude.Range, error) {
 	w.mu.Lock()
-	hang := w.hang[box]
+	hang, deaf := w.hang[box], w.deaf
 	w.reads[box]++
 	w.mu.Unlock()
+	if hang != nil && deaf {
+		<-hang
+	}
 	if hang != nil {
 		select {
 		case <-hang:
 		case <-ctx.Done():
-			return false, false, ctx.Err()
+			return claude.Range{}, ctx.Err()
 		}
 	}
 	w.mu.Lock()
 	file, filed := w.files[session]
-	broken := w.broken
+	broken, disk := w.broken, w.disk
 	w.mu.Unlock()
 	if broken {
-		return false, false, errors.New("broken")
+		return claude.Range{}, errors.New("broken")
 	}
-	return v.Refresh(ctx, func(off, n int64) (claude.Range, error) {
-		if !filed {
-			return claude.Range{}, nil
-		}
-		off = min(off, int64(len(file)))
-		return claude.Range{ID: "1:2", Size: int64(len(file)), Data: []byte(file[off:min(off+n, int64(len(file)))])}, nil
-	})
+	if !filed {
+		return claude.Range{}, nil
+	}
+	off = min(off, int64(len(file)))
+	return claude.Range{ID: disk, Size: int64(len(file)), Data: []byte(file[off:min(off+n, int64(len(file)))])}, nil
 }
 
 func (w *world) count(box string) int {
@@ -213,7 +217,8 @@ func (e *eyes) look() string {
 	u := e.r.Next()
 	e.state = u.State
 	if u.Whole {
-		e.have, e.gen = map[int64]conv.Entry{}, u.Gen
+		maps.DeleteFunc(e.have, func(id int64, _ conv.Entry) bool { return id >= u.Same })
+		e.gen = u.Gen
 		e.wipes++
 	}
 	for _, x := range u.Entries {
@@ -286,11 +291,11 @@ func TestViewsFollow(t *testing.T) {
 	if got := e.look(); got != "user:hi|text:I'll run it." {
 		t.Error("stopped, the reader has", got)
 	}
-	if entries, fromStart, ok := e.r.Before(id); !ok || !fromStart || len(entries) != 1 {
-		t.Error("before:", entries, fromStart, ok)
+	if entries, fromStart, err := e.r.Before(t.Context(), id); err != nil || !fromStart || len(entries) != 1 {
+		t.Error("before:", entries, fromStart, err)
 	}
-	if x, ok := e.r.Entry(id); !ok || x.ID != id {
-		t.Error("entry:", x, ok)
+	if x, err := e.r.Entry(t.Context(), id); err != nil || x.ID != id {
+		t.Error("entry:", x, err)
 	}
 }
 
@@ -519,6 +524,152 @@ func TestViewsSlowRead(t *testing.T) {
 	}
 	w.clock.move(time.Second)
 	w.sees(e, "user:hi")
+}
+
+// back goes one step back from the oldest entry that the reader has.
+func (e *eyes) back(ctx context.Context) (fromStart bool, err error) {
+	first := slices.Min(slices.Collect(maps.Keys(e.have)))
+	entries, fromStart, err := e.r.Before(ctx, first)
+	for _, x := range entries {
+		e.have[x.ID] = x
+	}
+	return fromStart, err
+}
+
+// Going back reads the file as far as it goes, while the agent writes on. No two
+// events that a reader has share a uid, though two rows of a file can.
+func TestViewsBack(t *testing.T) {
+	w := newWorld(t)
+	w.m.convs.box("b", true)
+	a := w.agent("b", "a")
+	pad := `{"type":"mode","pad":"` + strings.Repeat("x", 700<<10) + `"}`
+	var want []string
+	for i, message := range []int{0, 1, 2, 3, 1, 5, 6, 0} { // two IDs are there twice
+		w.add(a, answerLine(i, fmt.Sprint("m", message), fmt.Sprint("answer ", i)))
+		w.add(a, pad)
+		want = append(want, fmt.Sprint("text:answer ", i))
+	}
+	e := w.open(a)
+	w.sees(e, "text:answer 7")
+	for i, fromStart := 0, false; !fromStart; i++ {
+		var err error
+		if fromStart, err = e.back(t.Context()); err != nil || i == 20 {
+			t.Fatal("going back:", err)
+		}
+		if i == 2 { // it has all from answer 4 on
+			w.starts(a, "gone", "a text that is given up")
+			until(t, "the text", func() bool { return strings.HasSuffix(e.look(), "given up") })
+			w.frame(a, "result", `{"type":"result"}`)
+			until(t, "the text goes", func() bool { return e.look() == strings.Join(want[4:], "|") })
+			w.add(a, promptLine(100, "go on"))
+			w.frame(a, "user", promptLine(100, "go on"))
+			settle()
+		}
+	}
+	want = append(want, "user:go on")
+	w.sees(e, strings.Join(want, "|"))
+	uids, ids := map[string]bool{}, slices.Sorted(maps.Keys(e.have))
+	for i, id := range ids {
+		uid := e.have[id].Events[0].UID
+		if uid != "" && uids[uid] || (uid == "") != (i < 2) {
+			t.Errorf("entry %d has the uid %q", i, uid)
+		}
+		uids[uid] = true
+		if x, err := e.r.Entry(t.Context(), id); err != nil || !reflect.DeepEqual(x, e.have[id]) {
+			t.Errorf("entry %d by itself: %+v, %v", i, x, err)
+		}
+	}
+	if e.wipes != 2 {
+		t.Errorf("the reader was given all %d times", e.wipes)
+	}
+}
+
+// Two prompts change places as the file gets them. The one that moves has another
+// ID, and keeps its uid.
+func TestViewsMovedKeepsUID(t *testing.T) {
+	w := newWorld(t)
+	w.m.convs.box("b", true)
+	a := w.agent("b", "a")
+	w.add(a, promptLine(0, "first"))
+	e := w.open(a)
+	w.sees(e, "user:first")
+	w.frame(a, "user", promptLine(1, "one"))
+	w.frame(a, "user", promptLine(2, "two"))
+	w.sees(e, "user:first|user:one|user:two")
+	one := func() (int64, string) {
+		for id, x := range e.have {
+			if x.Events[0].User.Text == "one" {
+				return id, x.Events[0].UID
+			}
+		}
+		return 0, ""
+	}
+	id, uid := one()
+	w.add(a, promptLine(2, "two"))
+	w.add(a, promptLine(1, "one"))
+	w.frame(a, "result", `{"type":"result"}`)
+	w.sees(e, "user:first|user:two|user:one")
+	if moved, kept := one(); moved == id || kept != uid || uid == "" {
+		t.Errorf("entry %d with the uid %q is now %d with %q", id, uid, moved, kept)
+	}
+}
+
+// A file that was replaced is refused and read again, so that the next try works.
+// A box that doesn't answer keeps others waiting for 2 s, and the reader who asked
+// until they give up. One that isn't open says so.
+func TestViewsBackRefused(t *testing.T) {
+	w := newWorld(t)
+	w.m.convs.box("b", true)
+	a := w.agent("b", "a")
+	w.add(a, promptLine(1, "one"))
+	w.add(a, `{"type":"mode","pad":"`+strings.Repeat("x", 2<<20)+`"}`)
+	w.add(a, promptLine(2, "two"))
+	e := w.open(a)
+	w.sees(e, "user:two")
+	w.mu.Lock()
+	w.disk = "1:3"
+	w.mu.Unlock()
+	if _, err := e.back(t.Context()); !errors.Is(err, claude.ErrOtherFile) {
+		t.Fatal("another file:", err)
+	}
+	until(t, "the file is read again", func() bool {
+		w.clock.move(time.Second)
+		_, err := e.back(t.Context())
+		return err == nil
+	})
+	if got := e.look(); got != "user:one|user:two" {
+		t.Error("then the reader has", got)
+	}
+
+	w.mu.Lock()
+	hang := make(chan struct{})
+	w.hang["b"], w.deaf = hang, true
+	reads := w.reads["b"]
+	w.mu.Unlock()
+	defer close(hang)
+	late := w.open(a)
+	w.sees(late, "user:two")
+	ctx, cancel := context.WithCancel(t.Context())
+	gone := make(chan error)
+	go func() {
+		_, err := late.back(ctx)
+		gone <- err
+	}()
+	until(t, "the hanging read", func() bool { return w.count("b") > reads })
+	w.m.convs.box("other", true)
+	b := w.agent("other", "a")
+	w.add(b, promptLine(3, "hi"))
+	o := w.open(b)
+	settle()
+	w.clock.move(2 * time.Second)
+	w.sees(o, "user:hi")
+	cancel()
+	if err := <-gone; !errors.Is(err, context.Canceled) {
+		t.Error("given up:", err)
+	}
+	if _, err := w.m.readSession(t.Context(), "b", "s", 0, 1); !errors.Is(err, ErrAway) {
+		t.Error("a box that isn't open:", err)
+	}
 }
 
 // Closing doesn't wait for a read, and nothing is signalled afterwards. The
