@@ -24,7 +24,8 @@ import { BoxStops } from "./box-stop.ts";
 import type { SavedBoxSends } from "./box-send.ts";
 import { BoxFiles, takesFiles, type SavedBoxFiles } from "./box-files.ts";
 import { fileOf, HubState, type BoxSupport } from "./state.ts";
-import { takesModel, asksPicker, isCommand } from "./composer-line.ts";
+import { takesModel, asksPicker } from "./composer-line.ts";
+import { Commands, goesAlone, isCommand } from "./commands.ts";
 import {
   commentsOf,
   putBackComments,
@@ -887,6 +888,7 @@ export class HubStore extends HubState {
   readonly boxSends = new BoxSends();
   readonly boxAnswers = new BoxAnswers();
   readonly boxFiles = new BoxFiles();
+  readonly commands = new Commands();
   readonly boxStops = new BoxStops();
   /** The agent whose model picker is open, as `m/term`. */
   readonly picking = new Signal.State<string | undefined>(undefined);
@@ -1879,6 +1881,7 @@ export class HubStore extends HubState {
     this.boxSends.reset();
     this.boxAnswers.reset();
     this.boxFiles.reset();
+    this.commands.reset();
     this.pages = new Map();
     this.frames = new Map();
     this.ready = false;
@@ -2135,9 +2138,13 @@ export class HubStore extends HubState {
       return void (await this.clearSent(this.draftKey, text));
     }
     // A host agent's message takes the draft's files and the agent's comments, and can be only
-    // those. A command takes neither.
+    // those. A command of the harness's takes neither.
+    const commands = this.commands.of(a);
     const whole =
-      a?.box && !preserveDraft && text === this.draft && !isCommand(text);
+      a?.box &&
+      !preserveDraft &&
+      text === this.draft &&
+      !goesAlone(text, commands);
     const files = whole ? this.boxFiles.of(this.draftKey) : [];
     const written = whole ? commentsOf(this, a) : [];
     if (files.length && !takesFiles(this, a)) return;
@@ -2160,7 +2167,7 @@ export class HubStore extends HubState {
       // can't be part of an answer: with one, it's a message, which waits. So is a command.
       if (
         inField &&
-        !isCommand(text) &&
+        !isCommand(text, commands) &&
         !files.length &&
         !written.length &&
         this.boxAnswers.mode(a, text) === "answer"

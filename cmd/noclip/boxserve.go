@@ -262,6 +262,17 @@ func (h *hubBoxes) models(ctx context.Context, box, agent string) (boxes.AgentMo
 	return m.AgentModels(ctx, box, agent)
 }
 
+// commands runs the app's agent.commands. It turns nothing on, either.
+func (h *hubBoxes) commands(ctx context.Context, box, agent string) ([]claude.SlashCommand, error) {
+	h.mu.Lock()
+	m := h.manager
+	h.mu.Unlock()
+	if m == nil {
+		return nil, boxes.ErrNotOpen
+	}
+	return m.AgentCommands(ctx, box, agent)
+}
+
 // configure runs the app's agent.configure. It turns nothing on, either.
 func (h *hubBoxes) configure(ctx context.Context, q boxes.AgentChoice) (boxes.AgentModels, error) {
 	h.mu.Lock()

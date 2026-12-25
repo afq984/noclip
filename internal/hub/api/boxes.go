@@ -18,6 +18,7 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/boxes"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/transcript"
 )
@@ -41,6 +42,8 @@ type Boxes struct {
 	Resume func(context.Context, boxes.AgentResume) (string, error)
 	// Models runs agent.models.
 	Models func(ctx context.Context, box, agent string) (boxes.AgentModels, error)
+	// Commands runs agent.commands.
+	Commands func(ctx context.Context, box, agent string) ([]claude.SlashCommand, error)
 	// Configure runs agent.configure, and returns what the agent uses then.
 	Configure func(context.Context, boxes.AgentChoice) (boxes.AgentModels, error)
 	// Rename runs agent.rename for the user.
@@ -97,6 +100,8 @@ func (x *connection) boxRequest(id, t string, req map[string]json.RawMessage) {
 		x.stopAgent(id, req)
 	case t == "agent.models":
 		x.agentModels(id, req)
+	case t == "agent.commands":
+		x.agentCommands(id, req)
 	case t == "agent.configure":
 		x.configureAgent(id, req)
 	case t == "agent.rename":
@@ -265,6 +270,21 @@ func (x *connection) agentModels(id string, req map[string]json.RawMessage) {
 		ok["models"] = boxes.Choices(got.Models)
 		x.reply(id, ok, 0)
 	}()
+}
+
+// agentCommands answers agent.commands.
+func (x *connection) agentCommands(id string, req map[string]json.RawMessage) {
+	at := get[hub.BoxRef](req, "box")
+	if _, listed := x.s.State.ListedBox(at.Box); !listed {
+		x.reply(id, boxError("not_found", "not_found", nil), 0)
+		return
+	}
+	list, err := x.s.Boxes.Commands(x.ctx, at.Box, at.Agent)
+	if err != nil {
+		x.reply(id, x.s.refusedAgent("agent.commands", at.Box, at.Agent, err), 0)
+		return
+	}
+	x.reply(id, map[string]any{"t": "ok", "commands": list}, 0)
 }
 
 // uses is an answer with what an agent uses now.

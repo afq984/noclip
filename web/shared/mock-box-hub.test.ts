@@ -799,6 +799,25 @@ test("a passing refusal saves nothing; a lasting one is final for its rid", asyn
   assert.ok(encodedBytes(unsure) <= 400);
 });
 
+test("an agent tells its commands once it has been ready", async () => {
+  const { hub, request, result, agent } = await setup("agent-models");
+  const { box, driver } = agent("a-scenario");
+  const names = async () => {
+    const got = await request({ t: "agent.commands", box: box! });
+    assert.ok(got.t === "ok" && got.commands);
+    return got.commands.map((c) => c.name);
+  };
+  assert.deepEqual((await names()).slice(0, 5), ["ship", "web:check", "tidy", "compact", "clear"]);
+  hub.boxes.commands = [{ name: "clear", own: true }];
+  assert.deepEqual(await names(), ["clear"]);
+  assert.equal(await result({ t: "agent.stop", key: "s1", box: box!, run: driver!.run }), "ok");
+  assert.deepEqual(await names(), ["clear"]);
+  assert.equal(await result({ t: "agent.commands", box: { ...box!, agent: "a-none" } }), "not_found");
+  const early = await setup("agent-starting");
+  const got = await early.request({ t: "agent.commands", box: early.agent("a-scenario").box! });
+  assert.ok(got.t === "ok" && got.commands?.length === 0);
+});
+
 test("a live agent's model and effort can be chosen, and its next run keeps them", async () => {
   const { hub, request, result, agent } = await setup("agent-models");
   const { box, driver } = agent("a-scenario");

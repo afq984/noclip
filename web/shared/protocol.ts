@@ -453,6 +453,18 @@ export interface ModelChoice {
   /** Its levels of effort, the lowest first. Absent for a model without any. */
   efforts?: string[];
 }
+/** A command that an agent's harness takes, in its words: a message that begins "/name" runs it. */
+export interface AgentCommand {
+  name: string;
+  /** What can follow the name, as "[interval] [prompt]". */
+  hint?: string;
+  /** One line, of at most 200 bytes. */
+  description?: string;
+  /** Other names for the same. */
+  aliases?: string[];
+  /** The user's or the project's own command or skill. One named "clear" stands in the place of the harness's. */
+  own?: true;
+}
 /** One subagent or command that runs in the background. */
 export interface BackgroundTask {
   id: string;
@@ -996,6 +1008,11 @@ export type ClientMessage =
   /** What a live agent's harness offers and uses, asked of it now: `ok` with `models`. */
   | { t: "agent.models"; id: string; box: BoxRef }
   /**
+   * What an agent's harness said last that it takes as commands: `ok` with `commands`, empty until
+   * it has said any. The hub answers from its records, so ask each time the list is to be shown.
+   */
+  | { t: "agent.commands"; id: string; box: BoxRef }
+  /**
    * Has the agent use a model from the list, one of its efforts, or both, also while it works, and
    * keeps the choice for its next run. The `ok` says what it uses then, as `value` and `effort`.
    * Refused `harness_refused`, the harness's own sentence is in `msg`.
@@ -1182,10 +1199,11 @@ export type HubMessage =
    * `box`, `agent` and `noLogin` answer box.create and agent.start. `models` answers
    * agent.models, in the harness's order. With them, and to agent.configure: the `value` of the
    * one that the agent uses, if it is in the list, and the `effort`, if it has levels.
+   * `commands` answers agent.commands, in the harness's order: the user's and the project's own first.
    */
   | {
       t: "ok"; re: string; box?: string; agent?: string; run?: string; noLogin?: string[];
-      models?: ModelChoice[]; value?: string; effort?: string;
+      models?: ModelChoice[]; value?: string; effort?: string; commands?: AgentCommand[];
     }
   | {
       t: "agents.snapshot";

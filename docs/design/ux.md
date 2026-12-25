@@ -760,6 +760,22 @@ Agent ended: the composer is replaced by the Ended dock (§4.2). The composer al
 visible for a live agent, including with an Ask open. Limit 16 KB
 ("Too long to send from here, max 16 KB"). Text goes as typed, including slash commands.
 
+**The "/" menu** (box agents that run). "/" as the first character of the field opens the commands
+the hub lists for the agent, above the field: by name and other names, those that begin with what is
+typed first, then those that contain it. A space, or no match, closes it, as do Escape and leaving
+the field. With "/" alone, the user's own come first under "Your commands". Those that do nothing
+without a terminal (`/fast`, `/focus`, `/color`, `/agents`, `/heapdump` and two of the harness's
+internal ones) are left out, though typed they still go. It stays closed where what is typed would
+answer an open question or plan, and where the hub lists nothing.
+
+A pick puts "/name " into the field and sends nothing, and the line under the field says what may
+follow; `/model` and `/effort` open the picker instead. At a desk Up and Down move the mark, Tab
+picks, and Enter picks too, but sends a name that is already complete. On a phone a tap picks, the
+keyboard stays, and Enter is a new line.
+
+A command of the harness's own takes only words: the draft's files and comments stay for the next
+message. With one of the user's own they go along. No command answers a question.
+
 ### 5.2 Local echo and the life of a send
 
 On Send the text leaves the field and a **pending message** appears at the end of the transcript, in
@@ -1325,7 +1341,7 @@ Files and Changes are in scope: an agent presents its changes for review (`docs/
 | New page, launchers, worktrees, resume | agent launch and resume are handled in herdr |
 | Pane, tab and space management (rename, close, pin) | herdr's job; mistakes there are destructive |
 | Key-board editor, chords, presets, layout codes | one fixed key pad covers Claude Code and Codex |
-| Slash-command palette, harness bar (Compact, effort) | type `/compact`; palettes break with each agent release |
+| Harness bar (Compact, effort) | the "/" menu (§5.1), whose list the agent itself gives, and the model button |
 | Output search, find-in-history | metadata search plus Jump to prompt is enough at first |
 | Pinned panes, Activity / Cache sorting | *Needs you* is our only reordering |
 | Cache countdown and cache-cold alerts; machine load charts | not about answering agents; noisy |

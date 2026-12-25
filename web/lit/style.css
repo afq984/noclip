@@ -2328,6 +2328,49 @@ hub-ask > .ask[data-collapsed="false"] {
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
 }
+/* The commands that "/" opens, above the message field: about five rows, then it scrolls. */
+.command-menu {
+  max-height: min(17rem, 35dvh);
+  margin-top: var(--space-2);
+  padding: var(--space-1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
+  box-shadow: var(--shadow-1);
+}
+.command-head {
+  padding: var(--space-1) var(--space-2) 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+.command-row {
+  display: block;
+  width: 100%;
+  min-height: var(--target);
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.command-row > * {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.command-row small {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+.command-row:hover,
+.command-row[aria-selected="true"] {
+  background: var(--bg-hover);
+}
+
 .composer {
   cursor: text;
   display: grid;

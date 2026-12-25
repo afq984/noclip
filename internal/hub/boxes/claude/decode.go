@@ -224,6 +224,9 @@ func (d *decoder) frame(start, end int64, f fields, raw []byte) bool {
 	if typ == "system" && d.tasks(f) {
 		d.out.Recounted = true
 	}
+	if typ == "system" && f.str("subtype") == "commands_changed" {
+		d.commands(end, f)
+	}
 	switch typ {
 	case "stream_event", "assistant", "user", "system", "result":
 		d.out.Live = append(d.out.Live, Live{End: end, Type: typ, Frame: raw})

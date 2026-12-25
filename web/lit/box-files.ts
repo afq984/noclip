@@ -2,7 +2,7 @@ import { Signal } from "signal-polyfill";
 import type { Agent, SentFile } from "../shared/protocol.ts";
 import { uuid4 } from "../shared/uuid.ts";
 import { boxOf } from "./boxes.ts";
-import { isCommand } from "./composer-line.ts";
+import { goesAlone } from "./commands.ts";
 import type { HubStore } from "./model.ts";
 import { UploadError, uploadFile, type Uploaded } from "./upload.ts";
 
@@ -94,7 +94,7 @@ export function filesHint(
   const notice = a.box ? m.boxFiles.notice(key) : "";
   if (notice) return notice;
   // A command goes without them, whatever they're at.
-  if (!files.length || isCommand(m.draft)) return;
+  if (!files.length || goesAlone(m.draft, m.commands.of(a))) return;
   if (!takesFiles(m, a)) return "Remove the files: they can't be sent now";
   const error = files.find((f) => f.error)?.error;
   if (error === "failed")

@@ -50,12 +50,19 @@ import "./new-agent.ts";
 import { newAgent, shownFolder } from "./agent-start.ts";
 import {
   composerLine,
-  isCommand,
   sendHint,
   takesModel,
   takesStop,
   turnToStop,
 } from "./composer-line.ts";
+import {
+  commandMenu,
+  goesAlone,
+  isCommand,
+  menuRows,
+  commandOf,
+  type MenuRow,
+} from "./commands.ts";
 import { modelButton } from "./model-picker.ts";
 import { canStartAgents, firstAgent, firstAgentButton } from "./new-agent.ts";
 import {
@@ -124,6 +131,10 @@ export class HubApp extends SignalWatcher(LitElement) {
   private hub = new HubStore();
   private connection = new Connection(this.hub);
   @state() accessor feedbackPlaceholder = false;
+  /** The row of the command menu that the keys have marked, for what was in the field then. */
+  @state() private accessor commandAt = { draft: "", row: 0 };
+  /** The draft whose command menu Escape closed: it stays closed while it begins with "/". */
+  @state() private accessor commandsOff = "";
   @state() accessor composerFocused = false;
   @state() accessor dock: "keys" | "" = "";
   @state() accessor healthOpen = false;
@@ -686,6 +697,55 @@ export class HubApp extends SignalWatcher(LitElement) {
       ),
     );
   };
+  /** The keys of the command menu, at a desk. False for one that's the field's. */
+  private commandKey(
+    e: KeyboardEvent,
+    rows: MenuRow[],
+    marked: number,
+    pick: (row: MenuRow) => void,
+  ) {
+    const m = this.hub;
+    if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey)
+      return false;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const by = e.key === "ArrowDown" ? 1 : rows.length - 1;
+      const row = (marked + by) % rows.length;
+      this.commandAt = { draft: m.draft, row };
+      void this.updateComplete.then(() =>
+        this.querySelector(`#command-${row}`)?.scrollIntoView({
+          block: "nearest",
+        }),
+      );
+    } else if (e.key === "Escape") {
+      this.commandsOff = m.draftKey;
+      e.stopPropagation();
+    } else if (e.key === "Tab") pick(rows[marked]!);
+    else if (e.key === "Enter" && atDesk()) {
+      // Enter sends a name that's complete, unless the mark has been moved to pick another.
+      const complete = commandOf(m.draft, m.commands.of(m.agent));
+      if (complete && this.commandAt.draft !== m.draft) return false;
+      if (!e.repeat) pick(rows[marked]!);
+    } else return false;
+    e.preventDefault();
+    return true;
+  }
+  /** Puts the command into the field, to be completed or sent. The model is picked at once. */
+  private pickCommand(a: Agent, { command }: MenuRow) {
+    const m = this.hub;
+    if (
+      /^(model|effort)$/.test(command.name) &&
+      !command.own &&
+      takesModel(a)
+    ) {
+      m.setDraft("");
+      m.picking.set(`${a.m}/${a.term}`);
+      return;
+    }
+    m.setDraft(`/${command.name} `);
+    this.querySelector<HTMLTextAreaElement>(
+      "[data-testid=composer-input]",
+    )?.focus();
+  }
   /** Stands where the composer is, so that it is seen wherever the transcript is scrolled to. */
   private copyNote() {
     const m = this.hub,
@@ -723,8 +783,9 @@ export class HubApp extends SignalWatcher(LitElement) {
       ? "Can't send: the agent is stopping"
       : boxHold(m, a);
     // A host agent's draft can have files, and can be only those.
-    // Not for a command: it goes alone, and they wait.
-    const goes = a.box && !isCommand(m.draft);
+    // Not for a command of the harness's: it goes alone, and they wait.
+    const commands = m.commands.of(a);
+    const goes = a.box && !goesAlone(m.draft, commands);
     const files = goes ? m.boxFiles.of(m.draftKey) : [];
     const comments = goes ? commentsOf(m, a) : [];
     const written = !!m.draft || files.length > 0 || comments.length > 0;
@@ -733,7 +794,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     const open = held ? undefined : m.boxAnswers.mode(a, m.draft);
     const mode =
       open === "answer" &&
-      (files.length || comments.length || isCommand(m.draft))
+      (files.length || comments.length || isCommand(m.draft, commands))
         ? "message"
         : open;
     const planOpen = m.boxAnswers.current(a)?.kind === "plan";
@@ -789,6 +850,20 @@ export class HubApp extends SignalWatcher(LitElement) {
         // It would only be dropped at the Stop: the draft stays.
         behind === "written";
     const model = !m.chat.route && takesModel(a);
+    // Closed where what's typed would answer an open question or plan.
+    const rows =
+      a.driver?.state === "live" &&
+      !m.chat.route &&
+      this.composerFocused &&
+      this.commandsOff !== m.draftKey &&
+      open !== "answer"
+        ? menuRows(commands, m.draft)
+        : [];
+    const marked =
+      this.commandAt.draft === m.draft
+        ? Math.min(this.commandAt.row, rows.length - 1)
+        : 0;
+    const pick = (row: MenuRow) => this.pickCommand(a, row);
     return html`<div class="conversation-dock dock">
       <div class="dock-inner">
         ${elsewhereStrip(
@@ -882,6 +957,17 @@ export class HubApp extends SignalWatcher(LitElement) {
         }
         ${attachmentTray(m, (chip) => (this.commentsFor = { a, chip }))}
         ${line?.show === "resume" && line.above ? refusalNote(line.above) : nothing}
+        ${
+          rows.length
+            ? commandMenu(rows, {
+                draft: m.draft,
+                marked,
+                harness: a.harnessName ?? "Agent",
+                kept: boxOf(m, a)?.kind === "host",
+                pick,
+              })
+            : nothing
+        }
         <form
           class=${`composer ${model ? "composer--model" : ""} ${
             line && (line.show !== "hint" || line.whole)
@@ -936,8 +1022,11 @@ export class HubApp extends SignalWatcher(LitElement) {
             placeholder=${planOpen && mode === "answer" ? "Ask for changes…" : m.chat.on ? (m.chat.route ? `Chat with ${a.label || a.name}…` : `Type into ${a.label || a.name}’s terminal…`) : this.feedbackPlaceholder ? `Tell ${a.harnessName ?? "the agent"} what to do instead` : m.sendLabel === "Type" ? "Type into the terminal…" : "Message the agent…"}
             rows="1"
             enterkeyhint="enter"
+            aria-controls=${rows.length ? "command-menu" : nothing}
+            aria-activedescendant=${rows.length ? `command-${marked}` : nothing}
             @input=${(e: Event) => {
               const el = e.target as HTMLTextAreaElement;
+              if (!el.value.startsWith("/")) this.commandsOff = "";
               m.setDraft(el.value);
               if (el.value) this.feedbackPlaceholder = false;
               this.resizeComposer(el);
@@ -951,12 +1040,14 @@ export class HubApp extends SignalWatcher(LitElement) {
                 this.querySelector<HubAsk>("hub-ask")?.collapse();
               if (a.status === "unknown" && !m.chat.route) m.setView("screen");
             }}
-            @keydown=${(e: KeyboardEvent) =>
+            @keydown=${(e: KeyboardEvent) => {
+              if (rows.length && this.commandKey(e, rows, marked, pick)) return;
               enterToSend(e, () => {
                 // As Send does. Never the Stop that stands there with nothing typed.
                 if (!disabled)
                   (e.target as HTMLTextAreaElement).form!.requestSubmit();
-              })}
+              });
+            }}
           ></textarea>
           ${
             line?.show === "resume" ||
@@ -1460,6 +1551,7 @@ export class HubApp extends SignalWatcher(LitElement) {
   private stopTurn = "";
   private stopSince = 0;
   protected updated() {
+    this.hub.commands.look(this.hub, this.hub.agent);
     const was = this.beforeStrip,
       log = this.querySelector<HTMLElement>("[data-testid=transcript]");
     // Someone reading further up keeps the text where it is; at the end it stays by itself.

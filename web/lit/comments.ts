@@ -1,7 +1,7 @@
 import type { Agent, LineComment } from "../shared/protocol.ts";
 import { boxText } from "./box-send.ts";
 import { boxOf } from "./boxes.ts";
-import { isCommand } from "./composer-line.ts";
+import { goesAlone } from "./commands.ts";
 import { identity, type HubStore } from "./model.ts";
 import { subagentOf } from "./subagent.ts";
 
@@ -227,7 +227,7 @@ export function commentsHint(
   asked: "question" | "plan" | undefined,
 ) {
   const comments = commentsOf(model, a);
-  if (!comments.length || isCommand(model.draft)) return;
+  if (!comments.length || goesAlone(model.draft, model.commands.of(a))) return;
   if (!takesComments(model, a))
     return "Delete the comments: they can't be sent now";
   if (tooManyComments(model, model.draft, comments))
