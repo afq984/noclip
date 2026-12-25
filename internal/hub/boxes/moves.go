@@ -37,7 +37,7 @@ func moveSession(ctx context.Context, c *sql.Conn, k child, from, to string, sai
 }
 
 // clearOrName saves of a message, as it goes to the agent, that it is a /clear: those
-// after it wait until its turn is over. The first other one that the user sends after a
+// after it wait until its turn is over. The first other one with words that the user sends after a
 // move gives the agent its name, as the app names an agent after its first message.
 // An agent that another one started keeps the name it was given.
 func clearOrName(ctx context.Context, c *sql.Conn, w input) error {
@@ -46,8 +46,9 @@ func clearOrName(ctx context.Context, c *sql.Conn, w input) error {
 		_, err := c.ExecContext(ctx, "INSERT OR IGNORE INTO agent_clears(box,hub_id) VALUES(?,?)", w.Box, w.HubID)
 		return err
 	}
-	name := agentwire.FirstWords(text)
-	if !strings.HasPrefix(w.Key, "send/") || strings.Contains(w.Source, ":") || name == "" {
+	name := agentwire.FirstWords(withoutNote(text))
+	// "/model big" says nothing of the work. The next message can.
+	if !strings.HasPrefix(w.Key, "send/") || strings.Contains(w.Source, ":") || name == "" || name[0] == '/' {
 		return nil
 	}
 	moved, err := c.ExecContext(ctx, `UPDATE agent_moves SET named=1 WHERE named=0 AND box=?1

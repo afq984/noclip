@@ -66,7 +66,8 @@ goes on in a new session, with its background commands, subagents and timers (**
 - **The time of a move** is that of the report, as a hub that was away reads it late. Both versions give one
   (**measured**). Without it, or with one still to come, it's the hub's.
 - **The name.** An agent that the user started is named after its first message, by the app. After a `/clear` the hub does
-  the same with the next message from the user. An agent that another one started keeps the name it was given.
+  the same with the next message from the user that has words of its own and is no command. An agent that another one
+  started keeps the name it was given.
 
 ### After a refused session move
 
