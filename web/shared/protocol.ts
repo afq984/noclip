@@ -453,6 +453,19 @@ export interface ModelChoice {
   /** Its levels of effort, the lowest first. Absent for a model without any. */
   efforts?: string[];
 }
+/** A command that an agent's harness takes, in its words: a message that begins "/name" runs it. */
+export interface AgentCommand {
+  name: string;
+  /** What can follow the name, as "[interval] [prompt]". */
+  hint?: string;
+  /** One line, of at most 200 bytes. */
+  description?: string;
+  /** Other names for the same. */
+  aliases?: string[];
+  /** Not one of the harness's: the user's, the project's, a plugin's or an MCP server's. One
+   * named "clear" stands in the place of the harness's. */
+  own?: true;
+}
 /** One subagent or command that runs in the background. */
 export interface BackgroundTask {
   id: string;
@@ -904,6 +917,8 @@ export type ErrorCode =
   | "bad_body" | "bad_type" | "bad_attachment" | "storage_full" | "too_many_files" | "cid_conflict"
   | "box_unavailable" | "box_failed" | "outcome_unknown" | "agent_state" | "loss_changed"
   | "not_supported" | "harness_refused" | "agent_starting" | "busy" | "session_held" | "scan_incomplete" | "scan_failed"
+  /** The hub no longer has one of an agent.start's files, or it is another device's. */
+  | "file_gone"
   /** The session is an agent's already; `detail.box` and `detail.agent` name it. */
   | "session_taken";
 export interface Meta {
@@ -978,9 +993,11 @@ export type ClientMessage =
       name?: string;
       /**
        * The agent's first message, saved in the same step as the start and then
-       * sent as a box.send is. With the same key, another text is rid_conflict.
+       * sent as a box.send is. With the same key, another text or other blocks are
+       * rid_conflict. A host's takes `blocks` where `welcome.boxes.attach` is there, and
+       * with them its text may be empty.
        */
-      message?: { rid: string; text: string };
+      message?: { rid: string; text: string; blocks?: { blob: string }[] };
     }
   | BoxSend
   | { t: "agent.stop"; id: string; key: string; box: BoxRef; run: string }
@@ -995,6 +1012,11 @@ export type ClientMessage =
     }
   /** What a live agent's harness offers and uses, asked of it now: `ok` with `models`. */
   | { t: "agent.models"; id: string; box: BoxRef }
+  /**
+   * What an agent's harness said last that it takes as commands: `ok` with `commands`, empty until
+   * it has said any. The hub answers from its records, so ask each time the list is to be shown.
+   */
+  | { t: "agent.commands"; id: string; box: BoxRef }
   /**
    * Has the agent use a model from the list, one of its efforts, or both, also while it works, and
    * keeps the choice for its next run. The `ok` says what it uses then, as `value` and `effort`.
@@ -1182,10 +1204,11 @@ export type HubMessage =
    * `box`, `agent` and `noLogin` answer box.create and agent.start. `models` answers
    * agent.models, in the harness's order. With them, and to agent.configure: the `value` of the
    * one that the agent uses, if it is in the list, and the `effort`, if it has levels.
+   * `commands` answers agent.commands, in the harness's order: the user's and the project's own first.
    */
   | {
       t: "ok"; re: string; box?: string; agent?: string; run?: string; noLogin?: string[];
-      models?: ModelChoice[]; value?: string; effort?: string;
+      models?: ModelChoice[]; value?: string; effort?: string; commands?: AgentCommand[];
     }
   | {
       t: "agents.snapshot";

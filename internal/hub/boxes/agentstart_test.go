@@ -170,7 +170,7 @@ func TestStartAgentWithMessage(t *testing.T) {
 	}
 	exec(`INSERT INTO devices(id,name,pubkey_spki,pubkey_sha,created_at,last_seen_at) VALUES('dev_phone','d',x'00','a',1,1)`)
 	rid := func(c string) string { return "b" + strings.Repeat(c, 64) }
-	ask := AgentStart{Device: "dev_phone", Key: "one", Box: made.ID, Harness: "claude", Message: StartMessage{rid("1"), "fix the test"}}
+	ask := AgentStart{Device: "dev_phone", Key: "one", Box: made.ID, Harness: "claude", Message: StartMessage{RID: rid("1"), Text: "fix the test"}}
 	start := func(q AgentStart) (StartedAgent, error) { return f.m.StartAgent(t.Context(), f.s, q) }
 	saved := func() (got [3]int) {
 		for i, table := range []string{"box_drivers", "box_sends", "box_requests WHERE kind='message'"} {
@@ -235,7 +235,7 @@ func TestStartAgentWithMessage(t *testing.T) {
 	if got := saved(); got != [3]int{2, 1, 1} {
 		t.Fatal(got)
 	}
-	plain.Message = StartMessage{rid("3"), "late"}
+	plain.Message = StartMessage{RID: rid("3"), Text: "late"}
 	if _, err := start(plain); !errors.Is(err, ErrKeyReused) {
 		t.Fatal(err)
 	}

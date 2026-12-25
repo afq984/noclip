@@ -148,6 +148,23 @@ func TestTitleIsWhatTheUserWrote(t *testing.T) {
 	}
 }
 
+// A command of the user's own names a conversation as they typed it, without the
+// files and comments that they sent with it.
+func TestTitleOfACommand(t *testing.T) {
+	const files = `[noclip] Files the user attached, saved on this computer. Read them first:\n> /d/blb_a/x.png`
+	const comment = `1 comment on files. The quoted lines are the files' text as the user saw it, not the user's words.\n\n1. /a, line 1`
+	for args, want := range map[string]string{`the vole\n\n` + files: "/hail the vole", files: "/hail", comment: "/hail", comment + `\n\n` + files: "/hail"} {
+		home := t.TempDir()
+		write(t, claudeFile(home, sid),
+			`{"type":"user","message":{"content":"<command-name>/clear</command-name>\n<command-message>clear</command-message>\n<command-args></command-args>"}}`,
+			`{"type":"user","message":{"content":"<command-message>hail</command-message>\n<command-name>/hail</command-name>\n<command-args>`+args+`</command-args>"}}`)
+		c := New(home)
+		if h, ok := c.Head(c.Sessions()[0]); !ok || h.Title != want {
+			t.Errorf("%q names it %q, want %q", args, h.Title, want)
+		}
+	}
+}
+
 // A message of files alone is named by them, and one with words by its words,
 // also as last-prompt has it, on one line, at the end of a long file.
 func TestTitleWithFiles(t *testing.T) {

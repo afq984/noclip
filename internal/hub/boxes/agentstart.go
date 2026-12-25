@@ -42,24 +42,39 @@ type AgentStart struct {
 }
 
 // StartMessage is a new agent's first message, with the rid a box.send of it
-// would carry.
-type StartMessage struct{ RID, Text string }
+// would carry. Blocks is its payload.blocks as posted, or "": a host agent's
+// files.
+type StartMessage struct{ RID, Text, Blocks string }
 
 // Valid says whether the message has the form of a box.send, with at most limit
 // bytes of text.
 func (m StartMessage) Valid(limit int) bool {
-	return sendRID.MatchString(m.RID) && m.Text != "" && len(m.Text) <= limit && utf8.ValidString(m.Text) &&
-		!strings.ContainsFunc(m.Text, control)
+	_, files := attached(m.blocks())
+	return sendRID.MatchString(m.RID) && (m.Text != "" && m.Blocks == "" || files) && len(m.Text) <= limit &&
+		utf8.ValidString(m.Text) && !strings.ContainsFunc(m.Text, control)
 }
 
-// A repeat of a key is the same request only with the same rid and text: the hub
-// has the message under that rid alone, and an app left waiting under another
-// would take it for lost and send it again. A valid rid has a fixed length.
+// blocks is Blocks as a box.send has them.
+func (m StartMessage) blocks() []promptBlock {
+	if m.Blocks == "" {
+		return nil
+	}
+	return []promptBlock{{Kind: "blocks", Data: []byte(m.Blocks)}}
+}
+
+// A repeat of a key is the same request only with the same rid, text and files:
+// the hub has the message under that rid alone, and an app left waiting under another
+// would take it for lost and send it again. A valid rid has a fixed length, and
+// no text has the NUL before the files.
 func (m StartMessage) digest() string {
 	if m == (StartMessage{}) {
 		return ""
 	}
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(m.RID+m.Text)))
+	said := m.RID + m.Text
+	if m.Blocks != "" {
+		said += "\x00" + m.Blocks
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(said)))
 }
 
 // StartedAgent is a saved start: the agent and its first run.
@@ -132,6 +147,18 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 		return none, fmt.Errorf("%w: %w", ErrUnknown, err)
 	}
 
+	// Only the host takes files. Their copies are made now, as saving the start
+	// holds the store's only connection.
+	var files *Attachments
+	if ids, ok := attached(q.Message.blocks()); ok {
+		if files = m.files; files == nil || q.Box != launch.HostID {
+			return none, ErrNotOffered
+		}
+		if err := files.copy(ctx, m.store.DB, q.Device, ids); err != nil {
+			return none, fmt.Errorf("%w: %w", ErrNotOpen, err)
+		}
+	}
+
 	r := records{m.store}
 	folder := q.Folder
 	if q.Session != "" {
@@ -179,7 +206,7 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 		return none, err
 	}
 	intent.Agent = agentID(newest, time.Now())
-	in.first, in.asked = q.Message, q.asked
+	in.first, in.files, in.asked = q.Message, files, q.asked
 	if q.Session == "" {
 		return m.launch(ctx, open, intent, nil, messaging{s.RunKey, s.DataHome}, in)
 	}

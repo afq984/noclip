@@ -1052,6 +1052,7 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
 | `agent.stop{key,box,run}` | `ok` once saved; not proof of exit | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the current one) | Same key: `ok`. A new key once it's stopping: `agent_state`. | stopping, then stopped, stopping with a `loss`, or unconfirmed (exit_unknown) |
 | `agent.resume{key,box,run,acceptIncompleteScan?}`, `run` from `driver.run` | `ok{run}` once saved, the new run | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the latest; else not offered, or `session_move`), `session_held`, `scan_failed`, `scan_incomplete`, `rid_conflict`; on the host `bad_request` for its folder | The same attempt. | driver starting; `outcome` stays until it is live |
 | `agent.models{box}` | `ok{models,value?,effort?}` | `box_unavailable`, `agent_state` (the driver's state, or its `reason`), `not_supported`, `outcome_unknown` (no answer in 5 s) | Asks again. | the record's `model` and `effort` |
+| `agent.commands{box}` | `ok{commands}`, empty until the harness has said any | `box_unavailable` (only while boxes are off) | Reads again. | none |
 | `agent.configure{key,box,run,model?,effort?}`, at least one of the two | `ok{value?,effort?}`: what holds then | `box_unavailable`, `agent_state` (as `agent.models`, or `run_changed`), `not_supported` (not in the list), `harness_refused` with the harness's sentence in `msg`, `rid_conflict`, `outcome_unknown` (no answer in 5 s) | Changes nothing again, and says what holds now. After `outcome_unknown` a new key is harmless. | the record's `model` and `effort` |
 | `agent.rename{box,name}`, `box` as `{box,agent}`; `name` as at `agent.start`, or `""` | `ok` once saved | `not_found`, `bad_request` (no `name`, or one that can't be a name), `box_unavailable` | Changes nothing again. It has no `key`. | the record's `name` and `renamed` |
 | `agent.discard{box,loss}`, after the trial | `ok` once recorded | `not_supported` in the trial; later `agent_state`, `loss_changed` | `ok` if that loss was discarded. | `driver.loss` is gone |
@@ -1444,6 +1445,35 @@ with control requests, which Claude Code answers in about 20 ms, also at work an
 - **Saved** in `agent_models`, one row for each agent, in the step that saves Claude Code's answer. So a hub restart asks
   nothing again.
 
+**Commands.** A message that begins with "/name" runs the harness's command of that name, or a skill. Which ones an agent
+takes is Claude Code's to say, for each agent: they depend on its folder, its version and the user's own files.
+
+- **`agent.commands`** gets what Claude Code said last, from the hub's records, whatever state the agent is in. An entry
+  is `{name, hint?, description?, aliases?, own?}`, in Claude Code's order: the user's and the project's own first. What
+  an entry lacks is left out, and one without a usable `name` isn't listed. A `name` can have a space: an MCP server's
+  prompt is "server:prompt (MCP)", and a message begins with all of that (**measured** with 2.1.358).
+- **When to ask:** each time the list is to be shown, for instance as the user types "/". There is no event for a change,
+  and the answer takes one read of the records. The last answer can be shown meanwhile. A hub from before this answers
+  `bad_request`.
+- **`own: true`** is one that isn't Claude Code's: of the user's, the project's, a plugin's ("plugin:name") or an MCP
+  server's. One of the first two takes the place of Claude Code's own
+  with the same name, `clear` too (measured with 2.1.332 and 2.1.358). Then what the app says of `/clear` doesn't hold.
+- **In the conversation** the message has its `text` as typed, "/name words", with one space between the two. An MCP
+  server's prompt has its long name there, "/mcp__server__prompt", as Claude Code files no other, and a command
+  that Claude Code runs itself the name that it goes by: "/usage" for "/cost". Only these have the `source` `command`.
+- **`description`** is one line: what Claude Code wrote for its own menu, otherwise the first line of the description. It
+  and `hint` have no control characters.
+  Many of those are written for the model and are long. Up to 2.1.332 (what's between isn't measured) it ends with
+  " (user)" or " (project)" for one of their own.
+- **From where:** Claude Code's answer to `initialize` has the list, and `commands_changed` the whole new one, within
+  seconds after a file of a command or skill came or went, also while the agent is idle. Where there was no folder for
+  them yet as the agent started, it comes with one of the next turns (**measured** with both). `/clear` changes
+  nothing. Both are saved in `agent_commands`, one row for each agent, in the step that saves the frame
+  (`internal/hub/boxes/commands.go`). An agent that runs since before an update of the hub that brought this has its
+  commands' names alone, without `own`, until its list changes or its next run.
+- **Not all are of use in the app.** Claude Code also lists some that change only its own screen, such as `color` and
+  `focus`. The hub passes on what Claude Code says: which to show is the app's choice.
+
 **Another program in the session.** The user can open a running host agent's session in a terminal
 (`claude --resume ID`). Two programs in one session don't hear each other, and Claude Code later goes on with only one
 side ([adapter](adapter-claude.md), "While a host agent runs"). So the agent's `elsewhere` says so, and the hub writes
@@ -1519,7 +1549,15 @@ file, `messageBytes` a message, `storeBytes` in all, and `perMessage` files. Wit
   its uploader. It is how the app renews a `url` that ran out on an open page.
 - `box.send` takes `payload.blocks: [{blob}]` beside `payload.text`, which may then be empty. The blobs must be ready
   and this device's: else `file_gone`, or `too_large` past the limits. A box refuses them `not_supported`, as an
-  older hub does; `agent.start` takes none. A repeat of a `rid` is answered as before, also once the upload is gone.
+  older hub does. A repeat of a `rid` is answered as before, also once the upload is gone.
+- `agent.start` takes them for a host agent's first message, `message: {rid, text, blocks?: [{blob}]}`, where
+  `welcome.boxes.attach` is there; `text` may then be empty. The limits, the blobs' refusals and what the agent and
+  the conversation get are as for `box.send`. Refused: `not_supported` for a box, `file_gone`, `too_large`; each
+  saved no agent and sends no file, so the app keeps its draft and may try again under the same `key`. A saved
+  start's message is the one `box.send` would save under the `rid`, so a repeat of either, with the same blocks in
+  the same JSON, is answered from it; other blocks are `rid_conflict`. If the agent then fails to start, its message
+  is discarded with its files as any waiting one; the uploads stay, and the same device can send them again.
+  `agent.start` takes no `comments` (`bad_request`).
 - The agent gets one text: the user's words, then noclip's note with a path per file and "Read them first". The paths
   are copies on the host, so the agent may change them; those of files that were sent stay.
 - In a conversation the message is the user's words alone, and its event has `files: [{blob, name, media, bytes,
@@ -1705,6 +1743,7 @@ don't fit a box agent, whose real IDs alone come to more; these figures are this
 |---|---|
 | `label`, `folder`, `model` and `effort`, `name` | 64, 256, 128, 64 B; no control character (Unicode's Cc); a longer one is refused |
 | The list of `agent.models` | 32 KiB; a `value` or an effort 128 B, a `name` 64 B, a `description` 256 B; what doesn't fit is left out |
+| The list of `agent.commands` | 64 KiB; a `name` or alias 256 B, 8 aliases, a `hint` 128 B, a `description` 200 B; entries that don't fit are left out from the end |
 | One item of `questions`, its header and options included | 1,024 B. Over that, the options' descriptions go first, then the questions' text, the longest first; headers and labels stay while they fit. Where those of all don't, questions are left out from the end, counted in `moreParts`. Marked `clipped` |
 | `questions` of one agent | 3,072 B; the rest are only counted in `moreQuestions` |
 | `background.tasks` of one agent | 3,072 B; one that Claude Code lists is then only counted in `agents` or `commands`, and a subagent that the turn waits for not at all, which `unlisted` says |

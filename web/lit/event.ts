@@ -13,7 +13,7 @@ import type {
 } from "../shared/protocol.ts";
 import { markdown } from "./markdown-view.ts";
 import { textMarkdown } from "./chat-markdown.ts";
-import { isClear } from "./clear.ts";
+import { beginsCleared } from "./clear.ts";
 import { clearedLine } from "./clear-view.ts";
 import { openHostFile } from "./host-file.ts";
 import "./pictures.ts";
@@ -473,7 +473,10 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
     let body;
     switch (e.kind) {
       case "user":
-        if (isClear(e)) {
+        if (
+          this.model.page?.events[0]?.id === e.id &&
+          beginsCleared(this.model.page)
+        ) {
           const at = Date.parse(e.ts ?? "");
           body = clearedLine(
             this.model,

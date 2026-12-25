@@ -9,8 +9,10 @@ import type { HubStore } from "./model.ts";
 import { chatDeliveryHint } from "./chat-model.ts";
 import type { UploadChip } from "./chat-model.ts";
 import { fileSize } from "./attachments.ts";
+import { newAgent } from "./agent-start.ts";
 import {
   isPicture,
+  startTakesFiles,
   takesFiles,
   type BoxFile,
   type FileError,
@@ -117,6 +119,8 @@ type Chip = {
   uploading?: number | undefined;
   retry?: (() => void) | undefined;
   remove: () => void;
+  /** A start under way has the file: it can't be taken out meanwhile. */
+  held?: boolean;
 };
 
 /** A chip's ✕ takes the focus off itself: the next chip moves under it, and a second Enter
@@ -172,6 +176,7 @@ function tray(
           type="button"
           class="icon-btn"
           aria-label=${`${chip.uploading === undefined ? "Remove" : "Cancel upload of"} ${name}`}
+          ?disabled=${chip.held}
           @click=${(event: MouseEvent) => {
             leave(event);
             chip.remove();
@@ -271,6 +276,7 @@ function paperclip(
   testid: string,
   accept: string | undefined,
   into: () => Add,
+  disabled = false,
 ) {
   const typing = (input: HTMLInputElement) => {
     const button = input.previousElementSibling as HTMLElement;
@@ -281,6 +287,7 @@ function paperclip(
       type="button"
       class="icon-btn attach"
       data-testid=${testid}
+      ?disabled=${disabled}
       aria-label="Attach photos or files"
       title="Attach photos or files"
       @pointerdown=${(event: Event) => {
@@ -331,6 +338,39 @@ export function attachButton(m: HubStore) {
     const key = m.draftKey;
     return (files) => m.boxFiles.add(m, key, files);
   });
+}
+
+/** The paperclip and the chips of New agent. `held` while a start is under way. */
+export function startAttach(m: HubStore, held: boolean) {
+  if (!startTakesFiles(m)) return nothing;
+  return paperclip(
+    "attach",
+    undefined,
+    () => (files) => m.boxFiles.add(m, newAgent, files),
+    held,
+  );
+}
+export function startTray(m: HubStore, held: boolean) {
+  const files = m.boxFiles.of(newAgent);
+  if (!files.length) return nothing;
+  return tray(
+    files.map((f) => ({
+      ...hostChip(m, newAgent, f),
+      ...(held ? { held, retry: undefined } : {}),
+    })),
+    "file",
+    "att-tray--files",
+  );
+}
+
+/** What covers a page while files are dragged over it. */
+export function dropOverlay(on: boolean, title: unknown, below: string) {
+  return html`<div class=${`drop ${on ? "" : "drop--off"}`}>
+    <div class="drop-box">
+      <b>${title}</b>
+      <span>${below}</span>
+    </div>
+  </div>`;
 }
 
 export function chatHint(m: HubStore, a: Agent, terminalHint: string) {

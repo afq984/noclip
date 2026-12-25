@@ -1,8 +1,10 @@
 import { Signal } from "signal-polyfill";
 import type { Agent, SentFile } from "../shared/protocol.ts";
 import { uuid4 } from "../shared/uuid.ts";
+import { newAgent } from "./agent-start.ts";
 import { boxOf } from "./boxes.ts";
-import { isCommand } from "./composer-line.ts";
+import { goesAlone, isCommand } from "./commands.ts";
+import { asksPicker } from "./composer-line.ts";
 import type { HubStore } from "./model.ts";
 import { UploadError, uploadFile, type Uploaded } from "./upload.ts";
 
@@ -94,8 +96,27 @@ export function filesHint(
   const notice = a.box ? m.boxFiles.notice(key) : "";
   if (notice) return notice;
   // A command goes without them, whatever they're at.
-  if (!files.length || isCommand(m.draft)) return;
+  if (!files.length || goesAlone(m.draft, m.commands.of(a))) return;
   if (!takesFiles(m, a)) return "Remove the files: they can't be sent now";
+  const trouble = troubleHint(m, files);
+  if (trouble) return trouble;
+  const uploads = files.filter((f) => f.state !== "ready").length;
+  if (uploads)
+    return m.online
+      ? `Waiting for ${uploads} upload${uploads === 1 ? "" : "s"}`
+      : offlineHint;
+  if (asked) return `With a file, it goes in once the ${asked} is answered`;
+}
+
+const offlineHint = "Offline. You can send files when you reconnect.";
+
+/** More files than the hub takes with one message: "Edit" and "Start again…" put a message's
+ * files beside those that are there. */
+export const tooManyFiles = (m: HubStore, files: unknown[]) =>
+  files.length > (m.boxSupport?.attach?.perMessage ?? Infinity);
+
+/** What to do about a file that failed or can't be sent, or about too many. */
+function troubleHint(m: HubStore, files: BoxFile[]) {
   const error = files.find((f) => f.error)?.error;
   if (error === "failed")
     return "Retry or remove the file that wasn't uploaded";
@@ -104,12 +125,40 @@ export function filesHint(
     return `Too much for one message · max ${(m.boxSupport?.attach?.messageBytes ?? 0) >> 20} MB`;
   if (error === "storage_full") return "No room left on the hub";
   if (error) return "Remove the file that can't be sent";
+  if (tooManyFiles(m, files))
+    return `Too many files · max ${m.boxSupport!.attach!.perMessage} per message`;
+}
+
+/** Whether a start takes files: a host's, of a hub that takes them. Before a place is
+ * ticked, as long as there's a host. */
+export function startTakesFiles(m: HubStore) {
+  const place = m.agentStart.place(m);
+  const box = m.boxes.find((b) => b.box === place?.box);
+  return (
+    !!m.boxSupport?.attach &&
+    (box ? box.kind === "host" : m.boxes.some((b) => b.kind === "host"))
+  );
+}
+
+/** What stands above Start about the files on New agent, if anything (host-files-ux.md):
+ * one line, the first that's true. */
+export function startFilesHint(m: HubStore, text: string) {
+  const notice = m.boxFiles.notice(newAgent);
+  if (notice) return notice;
+  const files = m.boxFiles.of(newAgent);
+  if (!files.length) return;
+  if (!startTakesFiles(m))
+    return "Files only work on Host. Remove them or pick Host.";
+  const trouble = troubleHint(m, files);
+  if (trouble) return trouble;
+  if (!m.online) return offlineHint;
+  if (!text.trim()) return "Add a few words: they give the agent its name.";
+  // `/model` alone opens the picker, and sends nothing.
+  if (isCommand(text.trim(), []) && !asksPicker(text.trim()))
+    return "Files can't go with a command. Remove them.";
   const uploads = files.filter((f) => f.state !== "ready").length;
   if (uploads)
-    return m.online
-      ? `Waiting for ${uploads} upload${uploads === 1 ? "" : "s"}`
-      : "Offline. You can send files when you reconnect.";
-  if (asked) return `With a file, it goes in once the ${asked} is answered`;
+    return `Waiting for ${uploads} upload${uploads === 1 ? "" : "s"}`;
 }
 
 /** Errors that no retry changes. */
@@ -283,13 +332,13 @@ export class BoxFiles {
   add(model: HubStore, key: string, added: Added[]) {
     const limits = model.boxSupport?.attach;
     if (!limits || !added.length) return;
-    const room = limits.perMessage - this.of(key).length;
+    const room = Math.max(0, limits.perMessage - this.of(key).length);
     if (added.length > room)
       this.say(
         key,
         `Only ${limits.perMessage} files per message. ${added.length - room} weren't added.`,
       );
-    const files = added.slice(0, Math.max(0, room)).map((one): BoxFile => {
+    const files = added.slice(0, room).map((one): BoxFile => {
       const at = { id: uuid4(), progress: 0 };
       if (!(one instanceof File))
         return {
@@ -356,7 +405,8 @@ export class BoxFiles {
       { type: one.type },
     );
   }
-  private say(key: string, text: string) {
+  /** A short word under a draft's field, about its files. */
+  say(key: string, text: string) {
     this.notices.set({ ...this.notices.get(), [key]: text });
     this.later(noticed, () =>
       this.notices.set({ ...this.notices.get(), [key]: "" }),
@@ -570,14 +620,10 @@ export class BoxFiles {
           });
   }
 
-  /** The draft's files for the message that takes them. Undefined while one isn't ready. */
-  take(model: HubStore, key: string): SentFile[] | undefined {
+  /** The draft's files as a message has them. Undefined while one isn't ready. */
+  ready(key: string): SentFile[] | undefined {
     const files = this.of(key);
     if (files.some((f) => f.state !== "ready")) return;
-    for (const f of files) this.removed.add(f.id);
-    model.storage.tellRemoved(files.map((f) => f.id));
-    this.set(key, []);
-    this.save(model);
     return files.map(({ blob, name, media, bytes, width, height }) => ({
       blob: blob!,
       name,
@@ -586,6 +632,24 @@ export class BoxFiles {
       ...(width ? { width } : {}),
       ...(height ? { height } : {}),
     }));
+  }
+  /** The draft's files for the message that takes them. Undefined while one isn't ready. */
+  take(model: HubStore, key: string): SentFile[] | undefined {
+    const sent = this.ready(key);
+    if (sent) this.went(model, key, sent);
+    return sent;
+  }
+  /** Takes out of a draft what a message has gone with. */
+  went(model: HubStore, key: string, sent: SentFile[]) {
+    const gone = new Set(sent.map((f) => f.blob));
+    const taken = this.of(key).filter((f) => f.blob && gone.has(f.blob));
+    for (const f of taken) this.removed.add(f.id);
+    model.storage.tellRemoved(taken.map((f) => f.id));
+    this.set(
+      key,
+      this.of(key).filter((f) => !taken.includes(f)),
+    );
+    this.save(model);
   }
   /** A message's files back into a draft, ahead of what has been added since. */
   putBack(model: HubStore, key: string, files: SentFile[]) {

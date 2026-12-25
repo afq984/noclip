@@ -24,12 +24,16 @@ func TestPastPages(t *testing.T) {
 	f.m.TakeFiles(Attachments{f.db.BlobDir(), t.TempDir(), blob.DefaultLimits()})
 	id := f.upload(t, "dev_phone", "notes.md", "x")
 	comments := []transcript.Comment{{Path: "/src/serve.go", Line: 42, Lines: []string{"x"}, SeenAt: 1, Text: "why"}}
-	until(t, "a message saved", func() bool {
-		s, err := f.m.Send(t.Context(), Send{Device: "dev_phone", RID: randomRID(), Box: launch.HostID, Agent: f.boss.Agent, Kind: "text",
-			Run: f.boss.Run, Text: "look", Blocks: blocksOf(id), Comments: asJSON(comments)}, 1<<10, 8)
-		return err == nil && s.Reason == ""
-	})
-	f.heard(t, f.boss, attachedNote)
+	send := func(q Send, file string) {
+		t.Helper()
+		q.Device, q.RID, q.Box, q.Agent, q.Kind, q.Run = "dev_phone", randomRID(), launch.HostID, f.boss.Agent, "text", f.boss.Run
+		until(t, "a message saved", func() bool {
+			s, err := f.m.Send(t.Context(), q, 1<<10, 8)
+			return err == nil && s.Reason == ""
+		})
+		f.heard(t, f.boss, file)
+	}
+	send(Send{Text: "look", Blocks: blocksOf(id), Comments: asJSON(comments)}, "notes.md")
 	task := strings.TrimSpace(strings.Repeat("<&<&<& task>\n", 1200))
 	helper := f.start(t, "helper", task)
 	f.heard(t, f.boss, "ended its turn: "+helper.Agent)
@@ -107,6 +111,18 @@ func TestPastPages(t *testing.T) {
 	at, last := len(rows[0])+1, len(rows[0])+len(rows[1])+2
 	is(session(f.boss.Agent), "0:0 "+sent, fmt.Sprintf("%d:0 ", at)+notice,
 		fmt.Sprintf("%d:0 ", last)+sent, fmt.Sprintf("%d:1 ", last)+notice)
+
+	// A command of the user's own, which Claude Code doesn't file as they typed it.
+	command := f.upload(t, "dev_phone", "log.txt", "x")
+	send(Send{Text: "/hail  all", Blocks: blocksOf(command)}, "log.txt")
+	rows = heard(f.boss.Agent)
+	var typed line
+	check(t, json.Unmarshal([]byte(rows[len(rows)-1]), &typed))
+	_, args, _ := strings.Cut(typed.Message.Content[0]["text"], "  ")
+	tags, err := json.Marshal(map[string]any{"type": "user", "uuid": typed.UUID, "message": map[string]string{"role": "user", "content": "<command-message>hail</command-message>\n<command-name>/hail</command-name>\n<command-args>" + args + "</command-args>"}})
+	check(t, err)
+	write(session(f.boss.Agent), string(tags))
+	is(session(f.boss.Agent), `0:0 user: "/hail all" log.txt at /phone/`+command)
 
 	// Another agent's, whose JSON is too long for a page.
 	write(session(helper.Agent), heard(helper.Agent)...)

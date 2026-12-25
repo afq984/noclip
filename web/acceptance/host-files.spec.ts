@@ -495,43 +495,73 @@ test("an address that has ended is renewed once, then said", async ({
   await expect(said(page).last().locator("img")).toHaveCount(0);
 });
 
-for (const [words, files, said_] of [
+/** A message with files that is still on its way when the start fails, and "Start again…". */
+async function startAgainWith(
+  page: Page,
+  words: string,
+  files: readonly string[],
+  before?: () => Promise<void>,
+) {
+  await ready(page);
+  await page.evaluate(() => {
+    window.__mockHub!.boxScene("a-2-idle", {
+      driver: { state: "starting", run: "j-scenario" },
+    });
+    window.__mockHub!.holdSendRequests(true);
+  });
+  await input(page).setInputFiles(files.map((name) => notes(name)));
+  await expect(chips(page).last()).toContainText("8 B");
+  await field(page).fill(words);
+  await send(page).click();
+  await expect(pending(page)).toContainText(files[0]!);
+  await page.evaluate(() =>
+    window.__mockHub!.boxScene("a-2-idle", {
+      driver: { state: "failed", run: "j-scenario", reason: "init_failed" },
+    }),
+  );
+  await before?.();
+  await page.getByRole("button", { name: "Start again…" }).click();
+  const form = page.getByTestId("new-agent");
+  await expect(form.locator("textarea")).toHaveValue(words);
+  return form;
+}
+
+for (const [words, files] of [
+  ["Read these.", ["a.md"]],
+  ["", ["a.md", "b.md"]],
+] as const)
+  test(`Start again brings the ${files.length} of a message that didn't arrive`, async ({
+    page,
+  }) => {
+    const form = await startAgainWith(page, words, files);
+    await expect(form.getByTestId("file-chip")).toHaveText(
+      files.map((name) => new RegExp(name)),
+    );
+    await expect(form).not.toContainText("taken along");
+  });
+
+for (const [files, said_] of [
   [
-    "Read these.",
     ["a.md"],
     "1 file wasn't taken along. Attach it again once the agent has started.",
   ],
   [
-    "",
     ["a.md", "b.md"],
     "2 files weren't taken along. Attach them again once the agent has started.",
   ],
 ] as const)
-  test(`Start again says that ${files.length} of a message weren't taken along`, async ({
+  test(`where a start takes none, Start again says that ${files.length} stayed`, async ({
     page,
   }) => {
-    await ready(page);
-    // The message is still on its way when the start fails.
-    await page.evaluate(() => {
-      window.__mockHub!.boxScene("a-2-idle", {
-        driver: { state: "starting", run: "j-scenario" },
-      });
-      window.__mockHub!.holdSendRequests(true);
-    });
-    await input(page).setInputFiles(files.map((name) => notes(name)));
-    await expect(chips(page).last()).toContainText("8 B");
-    await field(page).fill(words);
-    await send(page).click();
-    await expect(pending(page)).toContainText(files[0]);
-    await page.evaluate(() =>
-      window.__mockHub!.boxScene("a-2-idle", {
-        driver: { state: "failed", run: "j-scenario", reason: "init_failed" },
+    const form = await startAgainWith(page, "Read these.", files, () =>
+      page.evaluate(() => {
+        window.__mockHub!.offerAttach(false);
+        window.__mockHub!.online(false);
+        window.__mockHub!.online(true);
       }),
     );
-    await page.getByRole("button", { name: "Start again…" }).click();
-    const form = page.getByTestId("new-agent");
     await expect(form.getByRole("status")).toHaveText(said_);
-    await expect(form.locator("textarea")).toHaveValue(words);
+    await expect(form.getByTestId("file-chip")).toHaveCount(0);
     // Said of this visit only.
     await form.getByRole("button", { name: "Back to Agents" }).click();
     await page.getByRole("button", { name: "New agent" }).click();

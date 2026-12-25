@@ -1,0 +1,239 @@
+/** The commands an agent's harness takes, and the menu of them that "/" opens (api.md §2.9,
+ * "Commands"). */
+import { html } from "lit";
+import { Signal } from "signal-polyfill";
+import type { Agent, AgentCommand, BoxRef } from "../shared/protocol.ts";
+import type { HubStore } from "./model.ts";
+
+/** The names that every harness of ours takes, for while the hub has listed none of an agent's
+ * own. */
+const usual = /^(clear|new|reset|compact|model|effort)$/;
+/** Left out of the menu, as none does anything for an agent without a terminal. Typed, each still
+ * goes. */
+const useless = new Set([
+  "fast",
+  "focus",
+  "color",
+  "agents",
+  "heapdump",
+  "__remote-workflow",
+  "workflow-launch-exec",
+]);
+const none: AgentCommand[] = [];
+
+const namesOf = (c: AgentCommand) => [c.name, ...(c.aliases ?? [])];
+
+/** The command that a message begins with, if the agent takes one of that name. */
+export function commandOf(
+  text: string,
+  list: AgentCommand[],
+): AgentCommand | undefined {
+  const rest = /^\/(?=\S)([^]*)/.exec(text)?.[1];
+  if (rest === undefined) return;
+  if (!list.length) {
+    const name = /^\S+/.exec(rest)![0];
+    return usual.test(name) ? { name } : undefined;
+  }
+  // A name can have a space, so each is looked for whole. Of two that are there, the longer one
+  // is meant.
+  let found: AgentCommand | undefined,
+    length = 0;
+  for (const command of list)
+    for (const name of namesOf(command))
+      if (
+        name.length > length &&
+        rest.startsWith(name) &&
+        /^(\s|$)/.test(rest.slice(name.length))
+      )
+        [found, length] = [command, name.length];
+  return found;
+}
+/** A command is never the answer to a question. */
+export const isCommand = (text: string, list: AgentCommand[]) =>
+  !!commandOf(text, list);
+/** A command of the harness's takes only words, so the draft's files and comments wait for the
+ * next message. One of the user's own may be made to take them. */
+export const goesAlone = (text: string, list: AgentCommand[]) => {
+  const command = commandOf(text, list);
+  return !!command && !command.own;
+};
+/** What may follow the command, while only its name is in the field. */
+export const commandHint = (draft: string, list: AgentCommand[]) => {
+  const typed = draft.trimEnd();
+  const command = typed === draft ? undefined : commandOf(draft, list);
+  return command && namesOf(command).includes(typed.slice(1))
+    ? command.hint
+    : undefined;
+};
+
+/** The list as the app takes it. A control character would go into the field with a name. A name
+ * can have a space, as an MCP server's "server:prompt (MCP)" has, but no line break or tab. */
+export function usable(list: AgentCommand[]): AgentCommand[] {
+  /** The name as it's listed, or nothing where no message could begin with it. */
+  const good = (name: string) => {
+    const bare = name.replace(/\p{Cc}/gu, "");
+    return /[^\S ]/.test(name) || bare !== bare.trim() ? "" : bare;
+  };
+  const line = (text: string) => text.replace(/\p{Cc}+/gu, " ").trim();
+  // The mark is kept by name, so a second of one name is left out.
+  const listed = new Set<string>();
+  return list.flatMap(({ name: given, hint, description, aliases, own }) => {
+    const name = good(given);
+    if (!name || listed.has(name)) return [];
+    listed.add(name);
+    return {
+      name,
+      ...(hint && { hint: line(hint) }),
+      ...(description && { description: line(description) }),
+      ...(aliases && {
+        aliases: aliases.map(good).filter(Boolean),
+      }),
+      ...(own && { own }),
+    };
+  });
+}
+
+/** A command in the menu; `also` is the other name it was found by. */
+export type MenuRow = { command: AgentCommand; also?: string | undefined };
+
+/** What the menu shows for what's in the field. With nothing to show, it's closed. */
+export function menuRows(list: AgentCommand[], draft: string): MenuRow[] {
+  const typed = /^\/(\S*)$/.exec(draft)?.[1]?.toLowerCase();
+  if (typed === undefined) return [];
+  const begins: MenuRow[] = [],
+    contains: MenuRow[] = [];
+  for (const command of list) {
+    if (!command.own && useless.has(command.name)) continue;
+    const names = namesOf(command);
+    const first = names.find((n) => n.toLowerCase().startsWith(typed));
+    const by = first ?? names.find((n) => n.toLowerCase().includes(typed));
+    if (by === undefined) continue;
+    (first === undefined ? contains : begins).push({
+      command,
+      also: by === command.name ? undefined : by,
+    });
+  }
+  const rows = [...begins, ...contains];
+  // With nothing but "/", the user's own stand together, under a heading.
+  if (!typed) rows.sort((a, b) => +!!b.command.own - +!!a.command.own);
+  return rows;
+}
+
+function description(c: AgentCommand, kept: boolean) {
+  // Said in our words: it's the one whose doing the app shows.
+  if (c.name === "clear" && !c.own)
+    return `Start an empty conversation.${kept ? " This one is kept." : ""}`;
+  // Older versions of a harness say whose it is at the end.
+  return c.own
+    ? c.description?.replace(/ \((user|project)\)$/, "")
+    : c.description;
+}
+
+/** A long name gives way in its middle: where a command comes from can be at either end, as in
+ * "plugin:name" and "server:prompt (MCP)". It's drawn in two parts, and read as one. */
+function commandName(name: string) {
+  return name.length <= 28
+    ? html`<b>/${name}</b>`
+    : html`<span class="sr-only">/${name}</span
+        ><b class="command-long" aria-hidden="true"
+          ><span>/${name.slice(0, -10)}</span><span>${name.slice(-10)}</span></b
+        >`;
+}
+
+export function commandMenu(
+  rows: MenuRow[],
+  {
+    draft,
+    marked,
+    harness,
+    kept,
+    pick,
+  }: {
+    draft: string;
+    marked: number;
+    /** What the harness's own are headed with. */
+    harness: string;
+    /** Whether the conversation left behind by `/clear` can be read. */
+    kept: boolean;
+    pick: (row: MenuRow) => void;
+  },
+) {
+  const headed = draft === "/" && !!rows[0]?.command.own;
+  const heading = (row: MenuRow, i: number) =>
+    headed && (!i || !row.command.own !== !rows[i - 1]!.command.own)
+      ? html`<div class="command-head" role="presentation">
+          ${row.command.own ? "Your commands" : harness}
+        </div>`
+      : "";
+  return html`<div
+    class="command-menu"
+    id="command-menu"
+    role="listbox"
+    aria-label="Commands"
+    @mousedown=${(e: Event) => e.preventDefault()}
+  >
+    ${rows.map(
+      (row, i) =>
+        html`${heading(row, i)}<button
+            type="button"
+            class="command-row"
+            role="option"
+            id=${`command-${i}`}
+            tabindex="-1"
+            aria-selected=${i === marked}
+            @click=${() => pick(row)}
+          >
+            <span class="command-name"
+              >${commandName(row.command.name)}${
+                row.also
+                  ? ` · also /${row.also}`
+                  : row.command.hint
+                    ? ` ${row.command.hint}`
+                    : ""
+              }</span
+            >
+            <small>${description(row.command, kept) ?? ""}</small>
+          </button>`,
+    )}
+  </div>`;
+}
+
+/** What the hub last listed for each box agent. */
+export class Commands {
+  private lists = new Signal.State<Record<string, AgentCommand[]>>({});
+  /** The agent asked about since its field last began with "/". */
+  private asked = "";
+
+  of(a: Agent | undefined) {
+    return (a?.box && this.lists.get()[id(a.box)]) || none;
+  }
+  /** Asks for the agent's list each time "/" is typed first, and shows the last one meanwhile.
+   * Called as the app has drawn. */
+  look(model: HubStore, a: Agent | undefined) {
+    if (!a?.box || !model.online || !model.draft.startsWith("/")) {
+      this.asked = "";
+      return;
+    }
+    if (this.asked === id(a.box)) return;
+    this.asked = id(a.box);
+    void this.ask(model, a.box);
+  }
+  private async ask(model: HubStore, box: BoxRef) {
+    const reply = await model.askRequest({
+      t: "agent.commands",
+      id: model.id(),
+      box,
+    });
+    // A hub from before the list refuses: there's no menu then.
+    if (reply?.t === "ok" && reply.commands)
+      this.lists.set({
+        ...this.lists.get(),
+        [id(box)]: usable(reply.commands),
+      });
+  }
+  reset() {
+    this.lists.set({});
+    this.asked = "";
+  }
+}
+const id = (box: BoxRef) => `${box.box}/${box.agent}`;

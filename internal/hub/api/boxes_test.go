@@ -106,6 +106,14 @@ func TestAgentStart(t *testing.T) {
 	if got := asked[1].Message; got != (boxes.StartMessage{RID: rid, Text: "fix\n\tit"}) {
 		t.Fatal(got)
 	}
+	// Files go on as posted, to the manager, which knows whose box takes them.
+	files := map[string]any{"message": map[string]any{"rid": rid, "text": "", "blocks": []any{map[string]any{"blob": "blb_aaaaaaaaaaaaaaaa"}}}}
+	if got := ask(files); got != `{"agent":"a-1","box":"b-1","run":"j-1","t":"ok"}` {
+		t.Fatal(got)
+	}
+	if got := asked[2].Message; got != (boxes.StartMessage{RID: rid, Blocks: `[{"blob":"blb_aaaaaaaaaaaaaaaa"}]`}) {
+		t.Fatal(got)
+	}
 	for want, forms := range map[string][]map[string]any{
 		"bad_request": {message("b1", "a"), message(rid, ""), message(rid, "a\x1b"), message(rid, 5), message(rid, strings.Repeat("a", 16<<10+1)),
 			{"message": "a"}, {"message": nil}, {"message": map[string]any{"rid": rid, "text": "a", "comments": []any{}}},
@@ -120,7 +128,7 @@ func TestAgentStart(t *testing.T) {
 			}
 		}
 	}
-	if len(asked) != 2 {
+	if len(asked) != 3 {
 		t.Fatal("a refused form reached the manager", asked)
 	}
 	for _, c := range []struct {
@@ -133,6 +141,8 @@ func TestAgentStart(t *testing.T) {
 			`{"code":"bad_request","detail":{"box":"b-1","boxFolder":"~/src/web","folder":"~/s/web","from":"~/web","reason":"folder","why":"box_home"},"t":"err"}`},
 		{&boxes.FolderError{Why: "missing", Folder: "~/gone"}, `{"code":"bad_request","detail":{"folder":"~/gone","reason":"folder","why":"missing"},"t":"err"}`},
 		{boxes.ErrNotOffered, `{"code":"not_supported","t":"err"}`},
+		// As the manager returns it: what refused the message's files comes first.
+		{fmt.Errorf("%w: %w", boxes.ErrNotOpen, boxes.Refusal("file_gone")), `{"code":"file_gone","t":"err"}`},
 		{BoxesOff("the hub listens on TCP"), `{"code":"box_unavailable","detail":{"reason":"failed"},"t":"err"}`},
 		{fmt.Errorf("%w: cut", boxes.ErrUnknown), `{"code":"outcome_unknown","t":"err"}`},
 		{fmt.Errorf("%w: cut", boxes.ErrNotOpen), `{"code":"box_unavailable","detail":{"reason":"recovering"},"t":"err"}`},
@@ -605,6 +615,42 @@ func TestAgentModelsAnswers(t *testing.T) {
 	} {
 		if got, failed = c.got, c.err; ask(c.box) != c.want {
 			t.Error(c, ask(c.box))
+		}
+	}
+}
+
+// agent.commands tells what the agent takes, an empty list too.
+func TestAgentCommandsAnswers(t *testing.T) {
+	f := newAPI(t)
+	f.s.State.Box(hub.Box{Box: "b-1", Phase: "running", Harnesses: []string{"claude"}})
+	var got []claude.SlashCommand
+	var failed error
+	f.s.Boxes = &Boxes{Commands: func(_ context.Context, box, agent string) ([]claude.SlashCommand, error) {
+		if box != "b-1" || agent != "a-1" {
+			t.Error("asked for", box, agent)
+		}
+		return got, failed
+	}}
+	c, _ := connectWelcome(t, f)
+	for i, a := range []struct {
+		box  string
+		got  []claude.SlashCommand
+		err  error
+		want string
+	}{
+		{"b-9", nil, nil, `{"code":"not_found","t":"err"}`},
+		{"b-1", nil, boxes.ErrNoAgent, `{"code":"not_found","t":"err"}`},
+		{"b-1", []claude.SlashCommand{}, nil, `{"commands":[],"t":"ok"}`},
+		{"b-1", []claude.SlashCommand{{Name: "ship", Hint: "[where]", Description: "Ship it", Aliases: []string{"go"}, Own: true}, {Name: "clear"}}, nil,
+			`{"commands":[{"aliases":["go"],"description":"Ship it","hint":"[where]","name":"ship","own":true},{"name":"clear"}],"t":"ok"}`},
+	} {
+		got, failed = a.got, a.err
+		send(t, c, map[string]any{"t": "agent.commands", "id": fmt.Sprint(i), "box": map[string]any{"box": a.box, "agent": "a-1"}})
+		r := read(t, c)
+		delete(r, "re")
+		delete(r, "msg")
+		if out, _ := json.Marshal(r); string(out) != a.want {
+			t.Errorf("%d: %s", i, out)
 		}
 	}
 }

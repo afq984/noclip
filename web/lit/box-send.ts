@@ -363,7 +363,7 @@ export class BoxSends {
    * fate shown like any other. A second call for the same `rid` does nothing. */
   adopt(
     model: HubStore,
-    first: Pick<BoxMessage, "rid" | "box" | "agent" | "run" | "text">,
+    first: Pick<BoxMessage, "rid" | "box" | "agent" | "run" | "text" | "files">,
   ) {
     if (this.find(first.rid)) return;
     const m: BoxMessage = {

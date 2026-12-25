@@ -2,6 +2,7 @@ import type { ChatFilter, ChatSlot } from "../shared/chat.ts";
 import {
   attachmentTray,
   attachButton,
+  dropOverlay,
   chatHint,
   chatSwitch,
 } from "./chat-controls.ts";
@@ -35,7 +36,12 @@ import { subagentDock, subagentWorking } from "./subagent-view.ts";
 import "./box-sheet.ts";
 import "./agent-stop-sheet.ts";
 import "./rename-sheet.ts";
-import { dropped, takesFiles } from "./box-files.ts";
+import {
+  dropped,
+  startTakesFiles,
+  takesFiles,
+  tooManyFiles,
+} from "./box-files.ts";
 import { commentsOf, takesComments, tooManyComments } from "./comments.ts";
 import { elsewhereStrip } from "./elsewhere.ts";
 import { forTerminal } from "./terminal-sheet.ts";
@@ -50,12 +56,20 @@ import "./new-agent.ts";
 import { newAgent, shownFolder } from "./agent-start.ts";
 import {
   composerLine,
-  isCommand,
   sendHint,
   takesModel,
   takesStop,
   turnToStop,
 } from "./composer-line.ts";
+import {
+  commandHint,
+  commandMenu,
+  goesAlone,
+  isCommand,
+  menuRows,
+  commandOf,
+  type MenuRow,
+} from "./commands.ts";
 import { modelButton } from "./model-picker.ts";
 import { canStartAgents, firstAgent, firstAgentButton } from "./new-agent.ts";
 import {
@@ -124,6 +138,13 @@ export class HubApp extends SignalWatcher(LitElement) {
   private hub = new HubStore();
   private connection = new Connection(this.hub);
   @state() accessor feedbackPlaceholder = false;
+  /** The command that the keys have marked in the menu, and the field as it was then: any change
+   * of that takes the mark off again. */
+  @state() private accessor commandAt = { field: "", name: "" };
+  /** What the command menu last showed. */
+  private menuShown = "";
+  /** The draft whose command menu Escape closed: it stays closed while it begins with "/". */
+  @state() private accessor commandsOff = "";
   @state() accessor composerFocused = false;
   @state() accessor dock: "keys" | "" = "";
   @state() accessor healthOpen = false;
@@ -545,7 +566,19 @@ export class HubApp extends SignalWatcher(LitElement) {
   }
   private entryVersion = -1;
   private stopHadFocus = false;
+  /** Whose field, and what's in it. */
+  private get fieldNow() {
+    return `${this.hub.draftKey}\n${this.hub.draft}`;
+  }
   protected willUpdate() {
+    if (this.commandAt.name && this.commandAt.field !== this.fieldNow)
+      this.commandAt = { field: "", name: "" };
+    // However the "/" went: sent, deleted or taken by another tab.
+    if (
+      this.commandsOff === this.hub.draftKey &&
+      !this.hub.draft.startsWith("/")
+    )
+      this.commandsOff = "";
     const log = this.querySelector<HTMLElement>("[data-testid=transcript]"),
       strip = !!this.querySelector("[data-testid=connection-state]");
     this.beforeStrip =
@@ -616,7 +649,8 @@ export class HubApp extends SignalWatcher(LitElement) {
     )
       return;
     event.preventDefault();
-    if (this.hub.chat.route || !this.hub.chat.on) this.dragFiles = true;
+    if (this.hub.route === newAgent || this.hub.chat.route || !this.hub.chat.on)
+      this.dragFiles = true;
   }
   private dragLeave(event: DragEvent) {
     if (
@@ -631,8 +665,19 @@ export class HubApp extends SignalWatcher(LitElement) {
     event.preventDefault();
     this.dragFiles = false;
     const m = this.hub;
-    if (takesFiles(m, m.agent)) m.boxFiles.add(m, m.draftKey, dropped(data));
+    if (m.route === newAgent) {
+      // A start under way has its files.
+      if (m.agentStart.waiting || m.agentStart.saving) return;
+      if (startTakesFiles(m)) m.boxFiles.add(m, newAgent, dropped(data));
+      else this.refuseFiles();
+    } else if (takesFiles(m, m.agent))
+      m.boxFiles.add(m, m.draftKey, dropped(data));
     else if (!m.agent?.box) m.chat.add([...data.files]);
+  }
+  /** A box is ticked: what was pasted or dropped isn't attached, and that's said. */
+  private refuseFiles() {
+    if (this.hub.boxSupport?.attach)
+      this.hub.boxFiles.say(newAgent, "Files only work on Host for now.");
   }
   /** A file let go beside the conversation does nothing: the browser would open it in place of
    * the app. */
@@ -659,11 +704,20 @@ export class HubApp extends SignalWatcher(LitElement) {
   };
   private paste = (event: ClipboardEvent) => {
     const m = this.hub;
-    if (
-      !(event.target instanceof HTMLElement) ||
-      !event.target.matches("[data-testid=composer-input]")
-    )
+    if (!(event.target instanceof HTMLElement)) return;
+    if (event.target.matches(".new-composer .field")) {
+      const data = event.clipboardData;
+      if (!data?.files.length) return;
+      if (m.agentStart.waiting || m.agentStart.saving) return;
+      if (startTakesFiles(m)) {
+        if (m.boxFiles.paste(m, newAgent, data)) event.preventDefault();
+      } else if (m.boxSupport?.attach && !data.getData("text/plain").trim()) {
+        event.preventDefault();
+        this.refuseFiles();
+      }
       return;
+    }
+    if (!event.target.matches("[data-testid=composer-input]")) return;
     if (!m.chat.route) {
       if (
         takesFiles(m, m.agent) &&
@@ -686,6 +740,79 @@ export class HubApp extends SignalWatcher(LitElement) {
       ),
     );
   };
+  /** The keys of the command menu, at a desk. False for one that's the field's. */
+  private commandKey(
+    e: KeyboardEvent,
+    rows: MenuRow[],
+    marked: number,
+    pick: (row: MenuRow) => void,
+  ) {
+    const m = this.hub;
+    // 229: as in enterToSend, the Enter that only ends a composed word.
+    if (e.isComposing || e.keyCode === 229) return false;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
+    // Escape closes wherever there's a key for it. The rest goes with the mark, at a desk.
+    if (e.key !== "Escape" && !atDesk()) return false;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const by = e.key === "ArrowDown" ? 1 : rows.length - 1;
+      const { name } = rows[(marked + by) % rows.length]!.command;
+      this.commandAt = { field: this.fieldNow, name };
+    } else if (e.key === "Escape") {
+      this.commandsOff = m.draftKey;
+      e.stopPropagation();
+    } else if (e.key === "Tab" || e.key === "Enter") {
+      if (e.key === "Enter") {
+        // Enter sends a name that's complete, unless the mark has been moved to another.
+        const complete = commandOf(m.draft, m.commands.of(m.agent));
+        const { command } = rows[marked]!;
+        if (complete && (!this.commandAt.name || command === complete))
+          return false;
+      }
+      // Never a row that has been scrolled out of sight: it's shown first.
+      if (!this.commandInSight()) this.showCommand();
+      else if (!e.repeat) pick(rows[marked]!);
+    } else return false;
+    e.preventDefault();
+    return true;
+  }
+  private markedCommand() {
+    return this.querySelector('#command-menu [aria-selected="true"]');
+  }
+  private commandInSight() {
+    const menu = this.querySelector("#command-menu")?.getBoundingClientRect(),
+      row = this.markedCommand()?.getBoundingClientRect();
+    return (
+      !!menu &&
+      !!row &&
+      row.top >= menu.top - 1 &&
+      row.bottom <= menu.bottom + 1
+    );
+  }
+  /** Brings the mark into sight; with the first row marked, or none, the menu's top. */
+  private showCommand() {
+    const menu = this.querySelector("#command-menu"),
+      row = this.markedCommand();
+    if (!menu) return;
+    if (!row || row.id === "command-0") menu.scrollTop = 0;
+    else row.scrollIntoView({ block: "nearest" });
+  }
+  /** Puts the command into the field, to be completed or sent. The model is picked at once. */
+  private pickCommand(a: Agent, { command }: MenuRow) {
+    const m = this.hub;
+    if (
+      /^(model|effort)$/.test(command.name) &&
+      !command.own &&
+      takesModel(a)
+    ) {
+      m.setDraft("");
+      m.picking.set(`${a.m}/${a.term}`);
+      return;
+    }
+    m.setDraft(`/${command.name} `);
+    this.querySelector<HTMLTextAreaElement>(
+      "[data-testid=composer-input]",
+    )?.focus();
+  }
   /** Stands where the composer is, so that it is seen wherever the transcript is scrolled to. */
   private copyNote() {
     const m = this.hub,
@@ -723,8 +850,9 @@ export class HubApp extends SignalWatcher(LitElement) {
       ? "Can't send: the agent is stopping"
       : boxHold(m, a);
     // A host agent's draft can have files, and can be only those.
-    // Not for a command: it goes alone, and they wait.
-    const goes = a.box && !isCommand(m.draft);
+    // Not for a command of the harness's: it goes alone, and they wait.
+    const commands = m.commands.of(a);
+    const goes = a.box && !goesAlone(m.draft, commands);
     const files = goes ? m.boxFiles.of(m.draftKey) : [];
     const comments = goes ? commentsOf(m, a) : [];
     const written = !!m.draft || files.length > 0 || comments.length > 0;
@@ -733,7 +861,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     const open = held ? undefined : m.boxAnswers.mode(a, m.draft);
     const mode =
       open === "answer" &&
-      (files.length || comments.length || isCommand(m.draft))
+      (files.length || comments.length || isCommand(m.draft, commands))
         ? "message"
         : open;
     const planOpen = m.boxAnswers.current(a)?.kind === "plan";
@@ -783,12 +911,31 @@ export class HubApp extends SignalWatcher(LitElement) {
         (!m.draft.trim() && !files.length && !comments.length) ||
         files.some((f) => f.state !== "ready") ||
         (files.length > 0 && !takesFiles(m, a)) ||
+        tooManyFiles(m, files) ||
         (comments.length > 0 &&
           (!takesComments(m, a) || tooManyComments(m, m.draft, comments))) ||
         (mode === "answer" && !m.online) ||
         // It would only be dropped at the Stop: the draft stays.
         behind === "written";
     const model = !m.chat.route && takesModel(a);
+    // Closed where what's typed would answer an open question or plan.
+    const rows =
+      a.driver?.state === "live" &&
+      !m.chat.route &&
+      this.composerFocused &&
+      this.commandsOff !== m.draftKey &&
+      open !== "answer"
+        ? menuRows(commands, m.draft)
+        : [];
+    // At a desk alone: on a phone Enter is a new line, and no row is the one it would pick.
+    const marked =
+      !atDesk() || !rows.length
+        ? -1
+        : Math.max(
+            0,
+            rows.findIndex((r) => r.command.name === this.commandAt.name),
+          );
+    const pick = (row: MenuRow) => this.pickCommand(a, row);
     return html`<div class="conversation-dock dock">
       <div class="dock-inner">
         ${elsewhereStrip(
@@ -882,6 +1029,20 @@ export class HubApp extends SignalWatcher(LitElement) {
         }
         ${attachmentTray(m, (chip) => (this.commentsFor = { a, chip }))}
         ${line?.show === "resume" && line.above ? refusalNote(line.above) : nothing}
+        <span class="sr-only" aria-live="polite"
+          >${rows.length ? `${rows.length} command${rows.length === 1 ? "" : "s"}` : ""}</span
+        >
+        ${
+          rows.length
+            ? commandMenu(rows, {
+                draft: m.draft,
+                marked,
+                harness: a.harnessName || "Built in",
+                kept: boxOf(m, a)?.kind === "host",
+                pick,
+              })
+            : nothing
+        }
         <form
           class=${`composer ${model ? "composer--model" : ""} ${
             line && (line.show !== "hint" || line.whole)
@@ -936,6 +1097,11 @@ export class HubApp extends SignalWatcher(LitElement) {
             placeholder=${planOpen && mode === "answer" ? "Ask for changes…" : m.chat.on ? (m.chat.route ? `Chat with ${a.label || a.name}…` : `Type into ${a.label || a.name}’s terminal…`) : this.feedbackPlaceholder ? `Tell ${a.harnessName ?? "the agent"} what to do instead` : m.sendLabel === "Type" ? "Type into the terminal…" : "Message the agent…"}
             rows="1"
             enterkeyhint="enter"
+            aria-autocomplete=${a.box ? "list" : "none"}
+            aria-controls=${rows.length ? "command-menu" : nothing}
+            aria-activedescendant=${
+              rows.length && marked >= 0 ? `command-${marked}` : nothing
+            }
             @input=${(e: Event) => {
               const el = e.target as HTMLTextAreaElement;
               m.setDraft(el.value);
@@ -951,12 +1117,14 @@ export class HubApp extends SignalWatcher(LitElement) {
                 this.querySelector<HubAsk>("hub-ask")?.collapse();
               if (a.status === "unknown" && !m.chat.route) m.setView("screen");
             }}
-            @keydown=${(e: KeyboardEvent) =>
+            @keydown=${(e: KeyboardEvent) => {
+              if (rows.length && this.commandKey(e, rows, marked, pick)) return;
               enterToSend(e, () => {
                 // As Send does. Never the Stop that stands there with nothing typed.
                 if (!disabled)
                   (e.target as HTMLTextAreaElement).form!.requestSubmit();
-              })}
+              });
+            }}
           ></textarea>
           ${
             line?.show === "resume" ||
@@ -1031,7 +1199,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                       </p>`
                     : line
                       ? html`<p
-                          class=${`composer-hint ${line.whole ? "composer-hint--whole" : ""}`}
+                          class=${`composer-hint ${line.whole ? "composer-hint--whole" : ""} ${line.text === commandHint(m.draft, commands) ? "composer-hint--command" : ""}`}
                           id="composer-hint"
                         >
                           ${hintWords(line.text)}
@@ -1107,16 +1275,21 @@ export class HubApp extends SignalWatcher(LitElement) {
       a = m.agent;
     const limits = takesFiles(m, a) ? m.boxSupport?.attach : undefined;
     const on = !!m.chat.route || !!limits;
-    return html`<div class=${`drop ${on ? "" : "drop--off"}`}>
-      <div class="drop-box">
-        <b
-          >${on ? "Drop to attach" : a?.box ? "Can't send files" : html`Chat is off for <bdi>${a?.label ?? a?.name ?? ""}</bdi>`}</b
-        >
-        <span
-          >${m.chat.route ? `Images and text files · up to ${m.chat.limits.imageBytes >> 20} MB each · ${m.chat.limits.perMessage} per message` : limits ? `Images up to ${limits.imageBytes >> 20} MB, text files up to ${limits.textBytes >> 20} MB` : a?.box ? "Agents in boxes can't take files yet" : "Turn on chat in ⋯ to send files"}</span
-        >
-      </div>
-    </div>`;
+    return dropOverlay(
+      on,
+      on
+        ? "Drop to attach"
+        : a?.box
+          ? "Can't send files"
+          : html`Chat is off for <bdi>${a?.label ?? a?.name ?? ""}</bdi>`,
+      m.chat.route
+        ? `Images and text files · up to ${m.chat.limits.imageBytes >> 20} MB each · ${m.chat.limits.perMessage} per message`
+        : limits
+          ? `Images up to ${limits.imageBytes >> 20} MB, text files up to ${limits.textBytes >> 20} MB`
+          : a?.box
+            ? "Agents in boxes can't take files yet"
+            : "Turn on chat in ⋯ to send files",
+    );
   }
   private conversation() {
     const m = this.hub,
@@ -1460,6 +1633,16 @@ export class HubApp extends SignalWatcher(LitElement) {
   private stopTurn = "";
   private stopSince = 0;
   protected updated() {
+    this.hub.commands.look(this.hub, this.hub.agent);
+    // Only as what it shows changes, so that scrolling through it is left alone.
+    const menu = this.querySelector("#command-menu");
+    const shown = menu
+      ? `${this.fieldNow}\n${this.markedCommand()?.id}\n${menu.textContent}`
+      : "";
+    if (shown !== this.menuShown) {
+      this.menuShown = shown;
+      this.showCommand();
+    }
     const was = this.beforeStrip,
       log = this.querySelector<HTMLElement>("[data-testid=transcript]");
     // Someone reading further up keeps the text where it is; at the end it stays by itself.
@@ -2150,6 +2333,13 @@ export class HubApp extends SignalWatcher(LitElement) {
                   .model=${m}
                   .back=${() => this.navigate("/")}
                   .close=${() => this.leavePage()}
+                  .dragging=${this.dragFiles}
+                  @dragenter=${this.dragEnter}
+                  @dragleave=${this.dragLeave}
+                  @dragover=${(event: DragEvent) => {
+                    if (this.dragFiles) event.preventDefault();
+                  }}
+                  @drop=${this.drop}
                 ></hub-new-agent>`
               : conversation
                 ? this.conversation()

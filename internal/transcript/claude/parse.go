@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const Version = "claude11"
+const Version = "claude12"
 
 // PlanSaid goes before the user's words about a plan that they send back from the
 // app. Claude Code hands them to the model as the tool's error, which doesn't say
@@ -186,6 +186,36 @@ func userText(raw, source string, exact bool) []t.Event {
 	return []t.Event{{Kind: "user", User: &t.UserMsg{Source: source, Clip: t.Clip{Text: s}}}}
 }
 
+// underWords matches the beginning of what noclip writes under the user's words:
+// their comments, or their files.
+var underWords = regexp.MustCompile(`^(?:[0-9]+ comments? on files\. ` + regexp.QuoteMeta(t.CommentsNote) + `|` + regexp.QuoteMeta(t.AttachedNote) + `)`)
+
+// ranCommand is what the user typed to run a skill or a command that is a prompt,
+// such as one of their own. Claude Code puts these tags in the place of it, and
+// nothing else in the row. It starts a turn, so it is a prompt as any other, and
+// not like a command that Claude Code runs itself, whose name comes first.
+func ranCommand(s string) (typed string, ok bool) {
+	s, ok = strings.CutPrefix(s, "<command-message>")
+	_, s, named := strings.Cut(s, "</command-message>\n<command-name>/")
+	name, args, ended := strings.Cut(s, "</command-name>")
+	if !ok || !named || !ended {
+		return "", false
+	}
+	if args != "" {
+		var opened, closed bool
+		args, opened = strings.CutPrefix(args, "\n<command-args>")
+		args, closed = strings.CutSuffix(args, "</command-args>") // the last: they can hold these tags too
+		if !opened || !closed {
+			return "", false
+		}
+	}
+	between := " "
+	if underWords.MatchString(args) { // there were no words, only a file or a comment
+		between = "\n\n"
+	}
+	return strings.TrimSpace("/" + name + between + args), true
+}
+
 func commandOutput(s string) []t.Event {
 	if s == "" {
 		return nil
@@ -278,8 +308,12 @@ func Parse(v *t.Value, ctx t.Context) []t.Event {
 		}
 		if interrupted(v, content) {
 			out = []t.Event{{Kind: "notice", Notice: &t.Notice{Code: "interrupted", Clip: t.Clip{Text: "Interrupted"}}}}
-		} else if _, ok := scalarString(content); ok {
-			out = userText(content.String(), source, ctx.PromptHash)
+		} else if text, ok := scalarString(content); ok {
+			// What the user wrote has a promptSource, or is a list on stream-json.
+			if typed, ran := ranCommand(text); ran && !v.Has("promptSource") {
+				text = typed
+			}
+			out = userText(text, source, ctx.PromptHash)
 		} else {
 			out = userBlocks(v, content.List(), source, ctx)
 			keepParts(out, content.List(), ctx.PromptHash)

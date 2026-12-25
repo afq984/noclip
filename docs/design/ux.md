@@ -667,6 +667,24 @@ that key until the hub answers, so no second agent is made. The screen then beco
 conversation, and Back leads to the list. A phone that was paired again is a new device and doesn't
 send what the old one saved: the text stays in the field, as one that may not have started.
 
+**Files with the first message** (host agents). "New agent" takes pictures and text files as a
+conversation does: the paperclip, paste and drop, with the same chips, also while no place is ticked
+if there is a host that takes them. With a box ticked there is no paperclip, and what is pasted or
+dropped isn't attached. Start is off until the files can go, and a line above it says why, the first
+of these: a box is ticked; a file failed or can't be sent; more files than a message takes;
+offline; files but no words ("Add a few words: they give the agent its name."); the message is a
+command of the harness's own ("Files can't go with a command. Remove them."); an upload still runs. The line stands between the note on Host and the chips. Its room is there as long
+as the files are, so that no place moves as the reason changes; with a box ticked it takes the
+note's room too.
+
+"Edit" and "Start again" can put a message's files beside those already in the draft. Over the
+number the hub takes with one message, Start or Send is off, a line says "Too many files · max 10
+per message" (the hub's number), and no file is added until enough are removed.
+
+A start that was refused or not answered keeps the words and the files. After a start the files show
+on the message. "Start again" on an agent that never got the message brings its files with its
+words, and says how many stayed where the next start takes none.
+
 ## 5. Composer
 
 ### 5.1 Layout, Send and keys
@@ -759,6 +777,33 @@ longer than a line. Rows that follow each other stand together.
 Agent ended: the composer is replaced by the Ended dock (§4.2). The composer always remains
 visible for a live agent, including with an Ask open. Limit 16 KB
 ("Too long to send from here, max 16 KB"). Text goes as typed, including slash commands.
+
+**The "/" menu** (box agents that run). "/" as the first character of the field opens the commands
+the hub lists for the agent, above the field: by name and other names, those that begin with what is
+typed first, then those that contain it. A space, or no match, closes it, as do Escape and leaving
+the field. With "/" alone, the user's own come first under "Your commands". Those that do nothing
+without a terminal (`/fast`, `/focus`, `/color`, `/agents`, `/heapdump` and two of the harness's
+internal ones) are left out, though typed they still go. It stays closed where what is typed would
+answer an open question or plan, and where the hub lists nothing.
+
+"Your commands" are all that aren't the harness's: also a plugin's ("plugin:name") and an MCP
+server's ("server:prompt (MCP)", which a message begins with in full, spaces and all). Where one
+comes from is in its name, so a name too long for its row is cut in the middle and keeps both ends.
+
+Its rows are equally high and their text stands where the field's does. It is at most five and three
+quarter rows high, or half the screen, and a longer list is cut in the middle of a row, which says
+that there are more. The row that Enter picks has a frame; the one under the mouse only a tint, and
+on a phone none is marked. Where the hub names no harness, its commands are headed "Built in".
+
+A pick puts "/name " into the field and sends nothing, and the line under the field says what may
+follow; `/model` and `/effort` open the picker instead. At a desk Up and Down move the mark, Tab
+picks, and Enter picks too, but sends a name that is already complete. The mark stays on its command
+when a newer list arrives, and goes back to the first row with any change of what's typed. A key
+never takes a row that has been scrolled out of sight: the first press brings it back. On a phone a
+tap picks, the keyboard stays, and Enter is a new line.
+
+A command of the harness's own takes only words: the draft's files and comments stay for the next
+message. With one of the user's own they go along. No command answers a question.
 
 ### 5.2 Local echo and the life of a send
 
@@ -1325,7 +1370,7 @@ Files and Changes are in scope: an agent presents its changes for review (`docs/
 | New page, launchers, worktrees, resume | agent launch and resume are handled in herdr |
 | Pane, tab and space management (rename, close, pin) | herdr's job; mistakes there are destructive |
 | Key-board editor, chords, presets, layout codes | one fixed key pad covers Claude Code and Codex |
-| Slash-command palette, harness bar (Compact, effort) | type `/compact`; palettes break with each agent release |
+| Harness bar (Compact, effort) | the "/" menu (§5.1), whose list the agent itself gives, and the model button |
 | Output search, find-in-history | metadata search plus Jump to prompt is enough at first |
 | Pinned panes, Activity / Cache sorting | *Needs you* is our only reordering |
 | Cache countdown and cache-cold alerts; machine load charts | not about answering agents; noisy |
