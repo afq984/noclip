@@ -153,7 +153,9 @@ func TestTitleIsWhatTheUserWrote(t *testing.T) {
 func TestTitleWithFiles(t *testing.T) {
 	note := `[noclip] Files the user attached, saved on this computer. Read them first:\n> /d/blb_a/shot one.png\n> /d/blb_b/notes.md`
 	filler := `{"type":"assistant","cwd":"/w","x":"` + strings.Repeat("a", 1<<20) + `"}`
-	for text, want := range map[string]string{note: "shot one.png, notes.md", `Look\n\n` + note: "Look"} {
+	comments := `2 comments on files. The quoted lines are the files' text as the user saw it, not the user's words.\n\n1. /a, line 1`
+	for text, want := range map[string]string{note: "shot one.png, notes.md", `Look\n\n` + note: "Look",
+		comments + `\n\n` + note: "2 comments on files", `Look\n\n` + comments: "Look"} {
 		for name, rows := range map[string][]string{
 			"first": {`{"type":"user","message":{"content":"` + text + `"}}`},
 			"last": append(slices.Repeat([]string{filler}, 9),

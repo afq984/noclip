@@ -346,6 +346,22 @@ func TestFilesOfPastMessages(t *testing.T) {
 	if size(all) > limit {
 		t.Errorf("%d bytes, over %d", size(all), limit)
 	}
+
+	// A message with comments shows them beside the user's words.
+	said := "Fix it\n\n1 comment on files. " + transcript.CommentsNote + "\n\n1. /a, line 1"
+	sum := sha256.Sum256([]byte(said))
+	exec(`INSERT INTO send_comments VALUES('host','dev_other','send/c',?,'Fix it','[{"path":"/a","line":1,"text":"why"}]')`, sum[:])
+	raw, err := json.Marshal([]map[string]string{{"kind": "user", "text": said}})
+	check(t, err)
+	commented := map[string]json.RawMessage{"events": raw}
+	x.showFiles(commented, 1<<20)
+	got := get[[]struct {
+		Text     string
+		Comments []transcript.Comment
+	}](commented, "events")
+	if got[0].Text != "Fix it" || len(got[0].Comments) != 1 || got[0].Comments[0].Text != "why" {
+		t.Errorf("%+v", got)
+	}
 }
 
 func cmpTitle(r historyRow) string {

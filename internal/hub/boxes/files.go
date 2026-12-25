@@ -70,13 +70,17 @@ func attachedFile(ctx context.Context, row interface {
 }
 
 // fileName is an upload's name as it stands in a path on a line of the note.
-func fileName(name string) string {
-	return blob.CleanName(strings.Map(func(r rune) rune {
+func fileName(name string) string { return blob.CleanName(printable(name)) }
+
+// printable takes out what could end a line of what noclip writes, or can't be
+// seen in it: control and format characters and the line separators.
+func printable(text string) string {
+	return strings.Map(func(r rune) rune {
 		if unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) {
 			return -1
 		}
 		return r
-	}, name))
+	}, text)
 }
 
 func (a Attachments) path(f transcript.File) string {

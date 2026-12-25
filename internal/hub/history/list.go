@@ -58,6 +58,8 @@ var notTheUsers = regexp.MustCompile(`^(<(command-name|command-message|command-a
 	`ide_opened_file|ide_selection|hook_prompt|turn_aborted|subagent_notification|user_shell_command)[ >/]` +
 	`|\[Request interrupted by user|\[noclip\] Not from the user|# AGENTS\.md instructions)`)
 
+var commented = regexp.MustCompile(`(?:^|\n\n|  )([0-9]+ comments? on files)\. ` + regexp.QuoteMeta(transcript.CommentsNote))
+
 // titleOf is what a title takes from a message: its words, the files' names for
 // one of files alone, or nothing for what a program wrote. Claude Code's
 // last-prompt has a message on one line, so noclip's note starts after two
@@ -65,6 +67,13 @@ var notTheUsers = regexp.MustCompile(`^(<(command-name|command-message|command-a
 func titleOf(text string) string {
 	if notTheUsers.MatchString(text) {
 		return ""
+	}
+	// Comments on files stand under the words, over the files' note.
+	if at := commented.FindStringSubmatchIndex(text); at != nil {
+		if words := strings.TrimSpace(text[:at[0]]); words != "" {
+			return words
+		}
+		return text[at[2]:at[3]]
 	}
 	i := strings.LastIndex(text, transcript.AttachedNote)
 	if i < 0 || i > 0 && !strings.HasSuffix(text[:i], "\n\n") && !strings.HasSuffix(text[:i], "  ") {
