@@ -264,3 +264,41 @@ func TestChangedWhileConfigured(t *testing.T) {
 		}
 	}
 }
+
+// A box without a list of models offers the latest of all, so it's told of when that
+// is another one, and only then. One with its own list isn't.
+func TestModelsChanged(t *testing.T) {
+	m, f := manager(t)
+	var told []string
+	names := map[string]string{}
+	m.OnChange(func(b hub.Box) { told = append(told, fmt.Sprint(names[b.Box], b.Models)) })
+	id := map[string]string{}
+	for _, name := range []string{"a", "b", "c", "d"} {
+		b, _, err := f.create(t.Context(), CreateRequest{"device", name, name, []string{"claude"}}, paths)
+		check(t, err)
+		id[name], names[b.ID] = b.ID, name
+	}
+	list := func(name, model string, at int) {
+		f.exec(t, "INSERT OR REPLACE INTO run_starts(box,job,at) VALUES(?,'j',?)", id[name], at)
+		f.exec(t, `INSERT OR REPLACE INTO agent_models(box,agent,job,list,model,effort,since,due,message)
+			VALUES(?1,'a','j',CASE ?2 WHEN '' THEN '[]' ELSE json_array(json_object('value',?2,'name',?2)) END,'','',0,0,0)`, id[name], model)
+	}
+	is := func(name string, want ...string) {
+		t.Helper()
+		told = nil
+		m.modelsChanged(id[name])
+		slices.Sort(told)
+		if !slices.Equal(told, want) {
+			t.Errorf("told %q, want %q", told, want)
+		}
+	}
+	is("a", "a[]")
+	list("d", "", 9)
+	list("a", "big", 1)
+	is("a", "a[{big big  []}]", "b[{big big  []}]", "c[{big big  []}]", "d[{big big  []}]")
+	is("a", "a[{big big  []}]")
+	list("b", "small", 2)
+	is("b", "b[{small small  []}]", "c[{small small  []}]", "d[{small small  []}]")
+	list("a", "older", 1)
+	is("a", "a[{older older  []}]")
+}

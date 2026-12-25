@@ -110,8 +110,11 @@ func TestSaveAgentRequest(t *testing.T) {
 	unnamed := start
 	unnamed.Name = "a\u202eb"
 	refused(ErrNotOffered, unnamed, allow)
+	unlisted := start
+	unlisted.Model = "opusplan"
+	refused(ErrNotOffered, unlisted, allow)
 
-	// The new agent has its starter's folder, mode and model, and the message
+	// The new agent has its starter's folder and mode, and the message
 	// under noclip's line.
 	helper, err := ask(start)
 	check(t, err)
@@ -199,9 +202,13 @@ func TestSaveAgentRequest(t *testing.T) {
 	}
 	two := start
 	two.Key, two.Name = "k2", "second"
+	f.exec(t, "INSERT INTO agent_choices(box,agent,kind,request,value,took) VALUES(?,?,'model',1,'opusplan',1)", made.ID, boss.Agent)
 	second := atOnce(two)
 	if got := saved(); got != [3]int{3, 2, 2} {
 		t.Fatal(got)
+	}
+	if got := choices(second); got != "/tmp bypassPermissions opusplan" { // also a model that isn't listed
+		t.Error("the user's choice for the starter:", got)
 	}
 
 	up(helper)

@@ -172,12 +172,13 @@ const badMessage = ({ rid, text }: { rid: string; text: string }) =>
   !isBoxRid(rid) || !text || /[\x00-\x08\x0b-\x1f\x7f]/.test(text) || new TextEncoder().encode(text).length > 16384;
 /** The start choices the hub would refuse, whatever the box's state. */
 function badChoices(q: Extract<Request, { t: "agent.start" }>): BoxReply | undefined {
-  const { folder, model, name } = q;
+  const { folder, model, effort, name } = q;
   // Any folder the box can use. The mock doesn't know the mounts, so it checks only the path's form.
   if (folder !== undefined && folder !== "/" && (size(folder) > boxLimits.folder || control.test(folder)
     || folder.replace(/^\//, "").split("/").some((part) => !part || part === "." || part === ".."))) return fail("bad_request");
-  if (model !== undefined && (!model || size(model) > boxLimits.model || model.startsWith("-") || control.test(model)))
-    return fail("bad_request");
+  for (const word of [model, effort])
+    if (word !== undefined && (!word || size(word) > boxLimits.model || word.startsWith("-") || control.test(word)))
+      return fail("bad_request");
   if (name !== undefined && (size(name) > boxLimits.name || !validName(name))) return fail("bad_request");
   return;
 }
@@ -186,7 +187,7 @@ export class MockBoxes {
   boxes: Box[];
   /** Undefined is a hub without box support. */
   harnesses: BoxHarness[] | undefined = [
-    { kind: "claude", name: "Claude Code", agents: true, modes: ["bypassPermissions"], models: ["default"] },
+    { kind: "claude", name: "Claude Code", agents: true, modes: ["bypassPermissions"] },
     { kind: "codex", name: "Codex", agents: false },
   ];
   private host: BoxHost;
@@ -591,15 +592,16 @@ export class MockBoxes {
       ?? this.refusedFolder(q.folder);
     if (bad) return bad;
     const key = `${device}/start/${q.box}/${q.key}`;
-    const sig = JSON.stringify([q.t, q.harness, q.folder, q.mode, q.model, q.name, q.message?.rid, q.message?.text, q.session]);
+    const sig = JSON.stringify([q.t, q.harness, q.folder, q.mode, q.model, q.effort, q.name, q.message?.rid, q.message?.text, q.session]);
     const old = this.keys.get(key);
     if (old) return old.sig === sig ? ok({ box: old.box, agent: old.agent!, run: old.run! }) : fail("rid_conflict");
     this.wake(box);
     if (box.phase !== "running" || box.router)
       return fail("box_unavailable", { reason: boxStatus(box).status });
     const h = this.harnesses!.find((h) => h.kind === q.harness && h.agents);
+    const model = box.models?.find((m) => m.value === (q.model ?? "default"));
     if (!h || !box.harnesses.includes(q.harness) || q.mode !== undefined && !h.modes!.includes(q.mode)
-      || q.model !== undefined && ![...h.models!, ...(box.models ?? [])].includes(q.model)) return fail("not_supported");
+      || q.model !== undefined && !model || q.effort !== undefined && !model?.efforts?.includes(q.effort)) return fail("not_supported");
     if (q.session) {
       if (q.harness !== "claude" || box.kind !== "host") return fail("not_supported");
       const failure = this.take("session_held", "scan_failed")
@@ -625,6 +627,7 @@ export class MockBoxes {
     const { run } = a.driver;
     this.keys.set(key, { sig, box: q.box, agent: term, run });
     if (q.message) this.firsts.add(q.message.rid);
+    if (q.model || q.effort) this.chosen.set(term, { value: q.model ?? "default", effort: q.effort ?? "medium" });
     this.host.add(a);
     this.launch(a);
     // Saved, and the hub can't say so: the same key gets the agent.
@@ -649,7 +652,7 @@ export class MockBoxes {
       delete a.outcome;
       this.uses(a);
       const box = this.boxes.find((b) => b.box === a.box!.box)!;
-      this.host.boxChanged(Object.assign(box, { models: ["example-large", "example-small"] }));
+      this.host.boxChanged(Object.assign(box, { models }));
     }
     this.host.changed(a);
   }

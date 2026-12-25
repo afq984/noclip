@@ -26,7 +26,8 @@ import (
 // AgentStart is what the app asks for. An empty choice means the default.
 type AgentStart struct {
 	Device, Key, Box, Harness string
-	Folder, Mode, Model       string
+	Folder, Mode              string
+	Model, Effort             string       // from the box's list
 	Message                   StartMessage // zero for none
 	Name                      string       // a label only; addresses and records use the ID
 
@@ -86,9 +87,8 @@ const HostConversations = `FROM box_drivers d JOIN box_starts s USING(box,job)
 	WHERE d.box='` + launch.HostID + `' AND d.harness='claude' AND d.session<>''
 	AND NOT (s.operation='attach' AND d.disposition='ended' AND coalesce(p.startup,'')<>'ready')`
 
-// ClaudeModes and ClaudeModels are what a Claude Code agent can be started
-// with, the default first.
-var ClaudeModes, ClaudeModels = []string{claude.ModeNoAsk}, []string{"default"}
+// ClaudeModes are what a Claude Code agent can be started in, the default first.
+var ClaudeModes = []string{claude.ModeNoAsk}
 
 // StartAgent saves a new agent and starts its harness. A nil error means the
 // start is saved, however it went: the agent's driver says that. The same device
@@ -112,7 +112,7 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 	defer done()
 
 	intent := startIntent{Source: q.Device, Key: q.Key, Kind: "agent", Harness: q.Harness, Operation: "create",
-		Requested: startChoices{q.Folder, q.Mode, q.Model}, Message: q.Message.digest(), Name: q.Name}
+		Requested: startChoices{q.Folder, q.Mode, q.Model, q.Effort}, Message: q.Message.digest(), Name: q.Name}
 	if q.Session != "" {
 		intent.Operation, intent.RequestedSession, intent.AcceptIncompleteScan = "attach", q.Session, q.AcceptIncompleteScan
 	}
@@ -160,8 +160,18 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 		return none, err
 	}
 	if q.Harness != "claude" || !slices.Contains(settings.Harnesses, q.Harness) ||
-		q.Mode != "" && !slices.Contains(ClaudeModes, q.Mode) || q.Model != "" && !slices.Contains(ClaudeModels, q.Model) {
+		q.Mode != "" && !slices.Contains(ClaudeModes, q.Mode) {
 		return none, ErrNotOffered
+	}
+	// What an agent passes on of its own needn't be in the list, as "opusplan".
+	if passed := q.asked != nil && q.asked.Model == ""; !passed && (q.Model != "" || q.Effort != "") {
+		list, err := r.offered(ctx, b.ID)
+		if err != nil {
+			return none, err
+		}
+		if !(AgentModels{Models: list, Value: "default"}).offers(q.Model, q.Effort) {
+			return none, ErrNotOffered
+		}
 	}
 	var newest string
 	if err := m.store.DB.QueryRowContext(ctx, "SELECT coalesce(max(agent),'') FROM box_drivers WHERE box=?",

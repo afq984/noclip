@@ -311,8 +311,11 @@ export interface Box {
   reason?: BoxReason;
   /** The agent `stalled` or `recovery_failed` is about. */
   agent?: string;
-  /** Model names Claude Code last reported in this box, offered beside `default`. */
-  models?: string[];
+  /**
+   * What a new Claude Code agent can be started with here, as Claude Code listed it last.
+   * Absent as long as it never has: then a start names no model and no effort.
+   */
+  models?: ModelChoice[];
 }
 /** A harness a box can be given. `agents` says whether the hub can start its agents. */
 export interface BoxHarness {
@@ -320,11 +323,10 @@ export interface BoxHarness {
   name: string;
   agents: boolean;
   /**
-   * The start choices, the default first; present when `agents` is. The app sends
-   * only listed values. `modes` are ones that don't ask for permission.
+   * The modes it can be started in, the default first; present when `agents` is. The
+   * app sends only listed ones. They are ones that don't ask for permission.
    */
   modes?: string[];
-  models?: string[];
 }
 /**
  * A box agent's identity: the box's ID and the agent's ID within it, for the
@@ -938,7 +940,13 @@ export type ClientMessage =
       /** After scan_incomplete, as with agent.resume. */
       acceptIncompleteScan?: boolean;
       mode?: string;
+      /**
+       * The `value` of one of `Box.models`, and one of its efforts, or, without a model, one
+       * of the "default" one's. What is left out is as the user's own settings have it, which
+       * "default" may not be: that's the harness's choice.
+       */
       model?: string;
+      effort?: string;
       /** What the list calls the agent: the app sends the first words of the message. */
       name?: string;
       /**

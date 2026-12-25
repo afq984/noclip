@@ -177,11 +177,13 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 		}
 	}
 	x.last = last
+	models := false // whether an agent answered, maybe with the models it offers
 	commit := func(ctx context.Context, k child, in claude.Input, d claude.Output, faults ...streamRange) error {
 		busy = 1
 		by[k].changed = by[k].changed || d.Recounted || len(d.Observations)+len(d.Faults)+len(faults) > 0
 		for _, o := range d.Observations {
 			x.owed[by[k].Run] = x.owed[by[k].Run] || o.Kind == "permission"
+			models = models || o.Kind == "control"
 		}
 		return x.local.commitOutput(ctx, k, in, d, faults...)
 	}
@@ -197,6 +199,9 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 			x.m.agents.Live(by[k].AgentRun, l)
 		}
 	})
+	if models {
+		x.beside.Go(func() { x.m.modelsChanged(x.local.id) }) // the loop mustn't wait for who is told
+	}
 	if pass.blocked {
 		err = refuse(pass.Stalled[0], "its unread output blocks the box", errReleaseWaiting)
 	}

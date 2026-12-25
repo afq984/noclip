@@ -445,11 +445,12 @@ test("start choices the hub would refuse are refused", async () => {
   const bad = ["../etc", "/srv/", "a/../b", "a//b", ".", "a\nb", "a\u0085b", "x".repeat(257)];
   for (const [i, folder] of bad.entries())
     assert.equal(await result({ ...start, key: `f${i}`, folder }), "bad_request", folder);
-  for (const [i, model] of ["", "-x", "a\0b", "m".repeat(129)].entries())
-    assert.equal(await result({ ...start, key: `m${i}`, model }), "bad_request");
-  // Only the listed choices, the first of each being what omitting it means.
-  const listed = hub.boxes.harnesses!.find((h) => h.kind === "claude")!;
-  assert.deepEqual([listed.modes, listed.models![0]], [["bypassPermissions"], "default"]);
+  for (const [i, word] of ["", "-x", "a\0b", "m".repeat(129)].entries())
+    for (const choice of [{ model: word }, { effort: word }])
+      assert.equal(await result({ ...start, key: `m${i}`, ...choice }), "bad_request");
+  // Only a listed mode, the first being what omitting it means.
+  const { modes } = hub.boxes.harnesses!.find((h) => h.kind === "claude")!;
+  assert.deepEqual(modes, ["bypassPermissions"]);
   for (const [i, choice] of [{ mode: "plan" }, { mode: "default" }, { model: "unlisted" }].entries())
     assert.equal(await result({ ...start, key: `p${i}`, ...choice }), "not_supported");
   hub.boxes.failNext("folder");
@@ -457,8 +458,29 @@ test("start choices the hub would refuse are refused", async () => {
   assert.ok(outside.t === "err" && outside.detail?.reason === "folder");
   // A picked host folder is as good as one in the box's home.
   for (const [i, folder] of ["src/api", "/srv/shared", "/"].entries())
-    assert.equal(await result({ ...start, key: `ok${i}`, folder, mode: listed.modes![0]!, model: listed.models![i]! }),
-      "ok", folder);
+    assert.equal(await result({ ...start, key: `ok${i}`, folder, mode: modes![0]! }), "ok", folder);
+});
+
+test("a start names a model and an effort that the box lists", async () => {
+  const { hub, result, box } = await setup("running");
+  const start = { t: "agent.start", box: "b-scenario", harness: "claude" } as const;
+  // Nothing is listed until an agent has run.
+  assert.equal(box("b-scenario").models, undefined);
+  for (const [i, choice] of [{ model: "default" }, { effort: "low" }].entries())
+    assert.equal(await result({ ...start, key: `n${i}`, ...choice }), "not_supported");
+  assert.equal(await result({ ...start, key: "s1" }), "ok");
+  assert.deepEqual(box("b-scenario").models!.map((m) => m.value), ["default", "large", "medium", "small"]);
+  for (const [i, choice] of [{ model: "huge" }, { effort: "max" }, { model: "small", effort: "low" }].entries())
+    assert.equal(await result({ ...start, key: `o${i}`, ...choice }), "not_supported");
+  const made = async (key: string, choice: { model?: string; effort?: string }) => {
+    assert.equal(await result({ ...start, key, ...choice }), "ok");
+    const { model, effort } = hub.inspect().agents.at(-1)!;
+    return [model, effort].join(" ");
+  };
+  assert.equal(await made("s2", { model: "large", effort: "max" }), "Large 2.0 max");
+  assert.equal(await made("s3", { effort: "low" }), "Large 2.0 low");
+  assert.equal(await made("s4", { model: "small" }), "Small 1.5 ");
+  assert.equal(await result({ ...start, key: "s3", effort: "high" }), "rid_conflict");
 });
 
 test("a start after an unconfirmed stop ends the old runs first", async () => {

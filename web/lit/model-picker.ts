@@ -8,19 +8,78 @@ import { atDesk } from "./enter.ts";
 import type { HubStore } from "./model.ts";
 import { SheetElement } from "./sheet.ts";
 
-/** The button in the message field's row that names what runs, and opens the picker. */
-export function modelButton(a: Agent, open: () => void) {
+/** The button in the message field's row that names a model, and opens the picker. */
+export function modelButton(
+  { model, effort }: { model?: string; effort?: string },
+  open: () => void,
+  said = `Model ${model}`,
+  disabled = false,
+) {
   return html`<button
     type="button"
     class="btn btn-quiet model-button"
     data-testid="model-button"
     aria-haspopup="dialog"
-    aria-label=${a.effort ? `Model ${a.model}, effort ${a.effort}. Change` : `Model ${a.model}. Change`}
+    aria-label=${effort ? `${said}, effort ${effort}. Change` : `${said}. Change`}
+    ?disabled=${disabled}
     @click=${open}
   >
-    <span class="model-name">${a.model}</span
-    >${a.effort ? html`<span class="model-effort">&nbsp;· ${a.effort}</span>` : nothing}
+    <span class="model-name">${model}</span
+    >${effort ? html`<span class="model-effort">&nbsp;· ${effort}</span>` : nothing}
   </button>`;
+}
+
+/** What a new agent is said to use where nothing is picked: not "Default", which is a choice of
+ * the harness's own. */
+export const usualModel = "Usual model";
+
+type Press = {
+  pressed: boolean;
+  waiting?: boolean;
+  disabled?: boolean;
+  press: () => void;
+};
+function row(kind: string, at: Press, content: unknown) {
+  return html`<button
+    type="button"
+    class=${kind}
+    aria-pressed=${at.pressed}
+    aria-busy=${!!at.waiting}
+    ?disabled=${!!at.disabled}
+    @click=${at.press}
+  >
+    ${content}${at.waiting ? html`<span class="spinner" aria-hidden="true"></span>` : nothing}
+  </button>`;
+}
+/** A row for each model, and below them the marked one's levels of effort. */
+function rows(
+  models: { name: string; description?: string; at: Press }[],
+  levels: { name: string; at: Press }[],
+) {
+  return html`<div class="model-list" role="group" aria-label="Model">
+      ${models.map(({ name, description, at }) =>
+        row(
+          "model-row",
+          at,
+          html`<span class="model-words"
+            ><b>${name}</b
+            >${description ? html`<small>${description}</small>` : nothing}</span
+          >`,
+        ),
+      )}
+    </div>
+    ${
+      levels.length
+        ? html`<h3 id="effort-label">Effort</h3>
+            <div
+              class="effort-list"
+              role="group"
+              aria-labelledby="effort-label"
+            >
+              ${levels.map(({ name, at }) => row("effort-choice", at, name))}
+            </div>`
+        : nothing
+    }`;
 }
 
 type Change = { model?: string; effort?: string };
@@ -140,65 +199,32 @@ export class HubModelPicker extends SheetElement {
       if (reply.code === "not_supported") void this.load();
     }
   }
-  private row(
-    pressed: boolean,
-    waiting: boolean,
-    change: Change,
-    kind: string,
-    content: unknown,
-  ) {
-    return html`<button
-      type="button"
-      class=${kind}
-      aria-pressed=${pressed}
-      aria-busy=${waiting}
-      ?disabled=${!this.model.online || !!this.pending}
-      @click=${() => {
+  private at(pressed: boolean, waiting: boolean, change: Change): Press {
+    return {
+      pressed,
+      waiting,
+      disabled: !this.model.online || !!this.pending,
+      press: () => {
         if (!pressed) void this.configure(change);
-      }}
-    >
-      ${content}${waiting ? html`<span class="spinner" aria-hidden="true"></span>` : nothing}
-    </button>`;
+      },
+    };
   }
   private list(choices: ModelChoice[]) {
     const marked = choices.find((choice) => choice.value === this.value);
-    return html`<div class="model-list" role="group" aria-label="Model">
-        ${choices.map((choice) =>
-          this.row(
-            choice === marked,
-            this.pending?.model === choice.value,
-            { model: choice.value },
-            "model-row",
-            html`<span class="model-words"
-              ><b>${choice.name}</b>${
-                choice.description
-                  ? html`<small>${choice.description}</small>`
-                  : nothing
-              }</span
-            >`,
-          ),
-        )}
-      </div>
-      ${
-        marked?.efforts?.length
-          ? html`<h3 id="effort-label">Effort</h3>
-              <div
-                class="effort-list"
-                role="group"
-                aria-labelledby="effort-label"
-              >
-                ${marked.efforts.map((level) =>
-                  this.row(
-                    level === this.effort,
-                    this.pending?.effort === level,
-                    { effort: level },
-                    "effort-choice",
-                    level,
-                  ),
-                )}
-              </div>`
-          : nothing
-      }`;
+    return rows(
+      choices.map((choice) => ({
+        ...choice,
+        at: this.at(choice === marked, this.pending?.model === choice.value, {
+          model: choice.value,
+        }),
+      })),
+      (marked?.efforts ?? []).map((level) => ({
+        name: level,
+        at: this.at(level === this.effort, this.pending?.effort === level, {
+          effort: level,
+        }),
+      })),
+    );
   }
   render() {
     const a = this.agent,
@@ -268,8 +294,75 @@ export class HubModelPicker extends SheetElement {
   }
 }
 
+/** The picker on "New agent": a pick is only kept, for the start to name. */
+@customElement("hub-start-picker")
+export class HubStartPicker extends SheetElement {
+  @property({ attribute: false }) accessor model!: HubStore;
+
+  disconnectedCallback() {
+    // At a desk the cursor goes back to the message, however the picker was opened.
+    if (atDesk())
+      this.from = document.querySelector(".new-composer textarea") ?? this.from;
+    super.disconnectedCallback();
+  }
+  render() {
+    const start = this.model.agentStart;
+    // The harness's own "default" isn't offered beside the usual one.
+    const choices = (start.offered(this.model) ?? []).filter(
+      (choice) => choice.value !== "default",
+    );
+    const uses = start.uses(this.model);
+    const marked = choices.find((choice) => choice.value === uses.model);
+    const use = (next: { model?: string; effort?: string }) =>
+      start.use(this.model, next);
+    return this.sheet(
+      "Model",
+      html`<h2 class="model-title">Model</h2>
+        <div class="model-picker">
+          ${rows(
+            [
+              {
+                name: usualModel,
+                description: `As set in ${start.pick(this.model)?.label}, or its own default`,
+                at: { pressed: !marked, press: () => use({}) },
+              },
+              ...choices.map((choice) => ({
+                ...choice,
+                at: {
+                  pressed: choice === marked,
+                  // The level stays, if the other model has it.
+                  press: () => use({ ...uses, model: choice.value }),
+                },
+              })),
+            ],
+            (marked?.efforts ?? []).map((level) => ({
+              name: level,
+              at: {
+                pressed: level === uses.effort,
+                press: () =>
+                  use({
+                    model: marked!.value,
+                    ...(level === uses.effort ? {} : { effort: level }),
+                  }),
+              },
+            })),
+          )}
+          ${
+            choices.length
+              ? nothing
+              : html`<p class="model-note">
+                  Other models show here once an agent has run in this place.
+                  You can also change the model while the agent runs.
+                </p>`
+          }
+        </div>`,
+    );
+  }
+}
+
 declare global {
   interface HTMLElementTagNameMap {
     "hub-model-picker": HubModelPicker;
+    "hub-start-picker": HubStartPicker;
   }
 }

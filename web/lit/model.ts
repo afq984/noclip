@@ -24,7 +24,7 @@ import { BoxStops } from "./box-stop.ts";
 import type { SavedBoxSends } from "./box-send.ts";
 import { BoxFiles, takesFiles, type SavedBoxFiles } from "./box-files.ts";
 import { fileOf, HubState, type BoxSupport } from "./state.ts";
-import { takesModel } from "./composer-line.ts";
+import { takesModel, asksPicker } from "./composer-line.ts";
 import type {
   Agent,
   ApprovalDefault,
@@ -2043,7 +2043,7 @@ export class HubStore extends HubState {
       a &&
       !preserveDraft &&
       text === this.draft &&
-      /^\/(model|effort)\s*$/.test(text) &&
+      asksPicker(text) &&
       takesModel(a) &&
       !this.boxFiles.of(this.draftKey).length
     ) {

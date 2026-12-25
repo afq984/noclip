@@ -1048,7 +1048,7 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
 | `box.create{key,label,harnesses}`; `label` as under Budgets | `ok{box,noLogin?}` once set up | `rid_conflict`; `box_failed`: setup (no `box`: nothing to show), incomplete or pending_install | The box as it is, without `noLogin`. incomplete stays so (logins are never copied again; a new box needs a new key). pending_install tries installing again. | The box is listed; resending tells which is yours. |
 | `box.start{box}` | `ok` once running | `box_unavailable`, `box_failed{box,reason}`, `outcome_unknown` | Acts on the current state. | starting, then running or failed |
 | `box.stop{box}` | `ok` once confirmed stopped | `box_unavailable`, `box_failed{reason: setup, check_failed or unit_active}`, `outcome_unknown` | `ok` if stopped. | stopping, then stopped |
-| `agent.start{key,box,harness,folder?,mode?,model?,name?,message?,session?,acceptIncompleteScan?}` | `ok{box,agent,run}` once saved, before the harness is ready | `box_unavailable` (also while recovering), `not_supported`, `rid_conflict`, `outcome_unknown`; with `session` also `session_taken`, `agent_state` (`session_move`), `session_held`, `scan_failed`, `scan_incomplete` | The same agent, even a failed one; a new try needs a new key. | driver starting, initializing, then live, failed or unconfirmed |
+| `agent.start{key,box,harness,folder?,mode?,model?,effort?,name?,message?,session?,acceptIncompleteScan?}` | `ok{box,agent,run}` once saved, before the harness is ready | `box_unavailable` (also while recovering), `not_supported`, `rid_conflict`, `outcome_unknown`; with `session` also `session_taken`, `agent_state` (`session_move`), `session_held`, `scan_failed`, `scan_incomplete` | The same agent, even a failed one; a new try needs a new key. | driver starting, initializing, then live, failed or unconfirmed |
 | `agent.stop{key,box,run}` | `ok` once saved; not proof of exit | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the current one) | Same key: `ok`. A new key once it's stopping: `agent_state`. | stopping, then stopped, stopping with a `loss`, or unconfirmed (exit_unknown) |
 | `agent.resume{key,box,run,acceptIncompleteScan?}`, `run` from `driver.run` | `ok{run}` once saved, the new run | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the latest; else not offered, or `session_move`), `session_held`, `scan_failed`, `scan_incomplete`, `rid_conflict`; on the host `bad_request` for its folder | The same attempt. | driver starting; `outcome` stays until it is live |
 | `agent.models{box}` | `ok{models,value?,effort?}` | `box_unavailable`, `agent_state` (the driver's state, or its `reason`), `not_supported`, `outcome_unknown` (no answer in 5 s) | Asks again. | the record's `model` and `effort` |
@@ -1077,19 +1077,21 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
 - **agent.start.** The hub looks up the key first: a repeat is answered with the agent saved under it. Only a new key
   gets an agent ID, which the hub picks. It begins with the time of creation, so IDs sort oldest first, and that is the
   order of a box's agents, new ones last. The user chooses harness, folder, mode and model
-  (`docs/decisions.md`). Each harness in `welcome.boxes` whose agents the hub can start lists `modes` and `models`, the
-  default first, and the app offers those, sends one as `mode` or `model` or leaves it out for the default, and never
-  reads a choice off an earlier run. Resume keeps both. In the first trial only modes that don't ask are listed (council
-  session 033): for Claude Code `["bypassPermissions"]`. The hub offers the model `default`, the harness's own
-  choice, until an agent has started in the box, and after that also the names Claude Code last reported there
-  (`Box.models`, at most 16, each within `model`'s limits; the box targets below leave them out). The app must work with
-  `default` alone. An omitted folder means the home.
-  An `err` other than `outcome_unknown` means that this request saved no agent, except while boxes are off: the hub
-  looks nothing up then, so the app keeps the key. After `rid_conflict` the key belongs to an agent with other choices.
-  `outcome_unknown` means the hub couldn't look the key up, so an agent may be saved: the app sends the same request
-  again, never a new key. `ok` comes when the
-  start has been sent, and in a box that doesn't answer only after 10 s, though the agent is saved at once: the app
-  mustn't call a start failed before that.
+  (`docs/decisions.md`). Each harness in `welcome.boxes` whose agents the hub can start lists its `modes`, the default
+  first. In the first trial only modes that don't ask are listed (council session 033): for Claude Code
+  `["bypassPermissions"]`. An omitted folder means the home. Resume keeps all choices.
+- **The model and effort of a new agent** come from `Box.models`, the same list as `agent.models` gives: what Claude
+  Code told last, to the box's agent that started latest, or if none was told, to the latest of all. A list that names
+  none doesn't count. Without a list there is nothing to choose, and the field is absent. It is told with the box, so the
+  page has it at once, and the box targets below leave it out. A choice that isn't in it is `not_supported`; an effort
+  without a model has to be one of `default`'s. What is left out isn't said to Claude Code, which then does what the
+  user's own settings say. `default` is said: it's the harness's choice, and may be another model than the settings have
+  (tried with 2.1.358). The choices are saved in `agent_choices`, as those of `agent.configure`, with the request 0.
+- **Answers to agent.start.** An `err` other than `outcome_unknown` means that this request saved no agent, except while
+  boxes are off: the hub looks nothing up then, so the app keeps the key. After `rid_conflict` the key belongs to an
+  agent with other choices. `outcome_unknown` means the hub couldn't look the key up, so an agent may be saved: the app
+  sends the same request again, never a new key. `ok` comes when the start has been sent, and in a box that doesn't
+  answer only after 10 s, though the agent is saved at once: the app mustn't call a start failed before that.
   Refused whatever the box's state:
   - `folder`: any folder the box can use, as the box sees it: absolute, or relative to its home (`~` and `~/…` too). A host folder the user
     picked is one, read-only there (picking isn't built). Within its budget, with no control character and no empty, `.`
@@ -1101,12 +1103,12 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
     `folder` is the folder after its links, with the home as `~`; `from` is what was asked, when a link led elsewhere;
     `box` is the box whose home or journals hold it, and `boxFolder` the same folder as that box sees it (`~/src/web`),
     both only with `box_home`, and `boxFolder` not for a journal folder.
-  - `model`: within its budget, no control character, not starting `-`, else `bad_request`.
+  - `model` and `effort`: within their budget, no control character, not starting `-`, else `bad_request`.
   - `name`: a label for the new agent. Within its budget, with something visible in it, and with no control,
     invisible, direction or line-breaking character, else `bad_request`. Zero-width joiners and variation selectors may
     follow something visible, as emoji and some scripts need them. The app cleans the words it takes from a message.
     Leave it out for none. It is part of the request: the same key with another name is `rid_conflict`.
-  - `mode` or `model`: one the harness doesn't list is `not_supported`. That includes the mode `default`, which Claude
+  - `mode`, `model` or `effort`: one that isn't listed is `not_supported`. That includes the mode `default`, which Claude
     Code uses for one that asks.
 - **A first message:** `message: {rid, text}`, with `rid` as for `box.send`. The hub saves it in the step that saves
   the start, as a held message of the new run, so it waits, goes in and has its states as a `box.send` of that `rid`,
@@ -1642,7 +1644,7 @@ don't fit a box agent, whose real IDs alone come to more; these figures are this
 
 | What | Limit |
 |---|---|
-| `label`, `folder`, `model`, `name` | 64, 256, 128, 64 B; no control character (Unicode's Cc); a longer one is refused |
+| `label`, `folder`, `model` and `effort`, `name` | 64, 256, 128, 64 B; no control character (Unicode's Cc); a longer one is refused |
 | The list of `agent.models` | 32 KiB; a `value` or an effort 128 B, a `name` 64 B, a `description` 256 B; what doesn't fit is left out |
 | One item of `questions`, its header and options included | 1,024 B. Over that, the options' descriptions go first, then the questions' text, the longest first; headers and labels stay while they fit. Where those of all don't, questions are left out from the end, counted in `moreParts`. Marked `clipped` |
 | `questions` of one agent | 3,072 B; the rest are only counted in `moreQuestions` |

@@ -15,8 +15,10 @@ import {
   newAgent,
 } from "./agent-start.ts";
 import { boxName, boxNote } from "./boxes.ts";
+import { asksPicker } from "./composer-line.ts";
 import "./folder-sheet.ts";
 import { icon } from "./icons.ts";
+import { modelButton, usualModel } from "./model-picker.ts";
 import { startRefused } from "./start-refused.ts";
 import type { HubStore } from "./model.ts";
 import { atDesk, enterToSend } from "./enter.ts";
@@ -28,6 +30,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor back!: () => void;
   @property({ attribute: false }) accessor close!: () => void;
   @state() private accessor folder = false;
+  @state() private accessor choosing = false;
   /** Said until the next Start: the one given up may have happened. */
   @state() private accessor gaveUp = false;
   /** This visit's rows, kept once the hub has said what there is. */
@@ -104,8 +107,23 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
   }
   private submit() {
     const { agentStart, draft } = this.model;
+    // Where there's a button for it, `/model` alone opens the picker and starts nothing.
+    if (this.pickerAsked(agentStart.text ?? draft)) {
+      this.choosing = true;
+      this.model.setDraft("");
+      return;
+    }
     if (agentStart.ready(this.model, draft)) this.gaveUp = false;
     void agentStart.press(this.model, draft);
+  }
+  private pickerAsked(text: string) {
+    const start = this.model.agentStart;
+    return (
+      !start.waiting &&
+      !start.saving &&
+      !!start.pick(this.model) &&
+      asksPicker(text)
+    );
   }
   private placeRow(place: Place) {
     const m = this.model;
@@ -166,10 +184,12 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     const place = start.place(m);
     const box = m.boxes.find((b) => b.box === place?.box);
     const pick = start.pick(m);
-    const options = picks(
+    const harnesses = picks(
       m,
       box ?? m.boxes.find((b) => picks(m, b).length > 0),
     );
+    const uses = start.uses(m);
+    const named = start.offered(m)?.find((c) => c.value === uses.model)?.name;
     const text = start.text ?? m.draft;
     const stalled = start.stalled(m);
     const targets = takingBoxes(m).map((b) => b.box);
@@ -296,41 +316,65 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
               @keydown=${(event: KeyboardEvent) =>
                 enterToSend(event, () => this.submit())}
             ></textarea>
-            <select
-              class="pick"
-              aria-label="Harness and model"
-              ?disabled=${start.waiting || !options.length}
-              @change=${(event: Event) => {
-                const chosen =
-                  options[(event.target as HTMLSelectElement).selectedIndex]!;
-                start.choose(m, {
-                  harness: chosen.harness,
-                  model: chosen.model,
-                });
-              }}
-            >
-              ${options.map(
-                (o) =>
-                  // `live`: the user's own tap moves the choice too, and lit must see it.
-                  html`<option
-                    .selected=${live(o.harness === pick?.harness && o.model === pick.model)}
+            ${
+              harnesses.length > 1
+                ? html`<select
+                    class="pick"
+                    aria-label="Harness"
+                    ?disabled=${start.waiting}
+                    @change=${(event: Event) => {
+                      const { selectedIndex } =
+                        event.target as HTMLSelectElement;
+                      start.choose(m, {
+                        harness: harnesses[selectedIndex]!.harness,
+                      });
+                    }}
                   >
-                    ${o.label}
-                  </option>`,
-              )}
-            </select>
+                    ${harnesses.map(
+                      (o) =>
+                        // `live`: the user's own tap moves the choice too, and lit must see it.
+                        html`<option
+                          .selected=${live(o.harness === pick?.harness)}
+                        >
+                          ${o.label}
+                        </option>`,
+                    )}
+                  </select>`
+                : nothing
+            }
+            ${
+              pick
+                ? modelButton(
+                    {
+                      model: named ?? uses.model ?? usualModel,
+                      ...(uses.effort ? { effort: uses.effort } : {}),
+                    },
+                    () => (this.choosing = true),
+                    named || uses.model ? undefined : usualModel,
+                    start.waiting,
+                  )
+                : nothing
+            }
             <button
               type="submit"
               class="btn btn-primary"
               data-once
               title=${`Start (${atDesk() ? "Enter" : "Ctrl+Enter"})`}
-              ?disabled=${!start.ready(m, text)}
+              ?disabled=${!start.ready(m, text) && !this.pickerAsked(text)}
             >
               ${start.waiting && !stalled && m.online ? html`<span class="spinner"></span>Starting…` : "Start"}
             </button>
           </form>
         </div>
       </div>
+      ${
+        this.choosing
+          ? html`<hub-start-picker
+              .model=${m}
+              @close=${() => (this.choosing = false)}
+            ></hub-start-picker>`
+          : nothing
+      }
       ${
         this.folder
           ? html`<hub-folder-sheet
