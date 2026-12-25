@@ -93,6 +93,8 @@ func TestRequests(t *testing.T) {
 			"Started ui (a-2). You'll get its last message when its turn ends.\n"},
 		{[]string{"send", "starter"}, msgwire.Request{Op: "send", To: "starter", Text: "<a> & b\nc"},
 			"Saved for ui. It goes in as soon as it can.\n"},
+		{[]string{"rename", "--name", "ui"}, msgwire.Request{Op: "rename", Name: "ui"}, "You're now called ui.\n"},
+		{[]string{"rename", "--name", "ui", "a-2"}, msgwire.Request{Op: "rename", Name: "ui", To: "a-2"}, "a-2 is now called ui.\n"},
 	} {
 		h := listen(t, filepath.Join(t.TempDir(), "s"), always(ok))
 		code, out, errs := command(h.path, "<a> & b\nc\n", quick, c.args...)
@@ -100,7 +102,8 @@ func TestRequests(t *testing.T) {
 			t.Fatalf("%v: %d %q %q", c.args, code, out, errs)
 		}
 		q := h.got()[0]
-		if len(q.Key) < 16 || len(q.Key) > 64 {
+		keyed := c.want.Op != "rename" // saying a name again does no harm
+		if keyed != (len(q.Key) >= 16 && len(q.Key) <= 64) {
 			t.Errorf("key %q", q.Key)
 		}
 		c.want.V, c.want.Token, c.want.Key = 1, "j-1.mac", q.Key
@@ -108,7 +111,7 @@ func TestRequests(t *testing.T) {
 			t.Errorf("got %+v\nwant %+v", q, c.want)
 		}
 		command(h.path, "x", quick, c.args...)
-		if h.got()[1].Key == q.Key {
+		if keyed && h.got()[1].Key == q.Key {
 			t.Error("two invocations have one key")
 		}
 	}
@@ -165,6 +168,9 @@ func TestBadInput(t *testing.T) {
 		"nothing":           {"x", nil},
 		"unknown command":   {"x", []string{"stop", "a-2"}},
 		"no receiver":       {"x", []string{"send"}},
+		"rename to nothing": {"", []string{"rename"}},
+		"rename two":        {"", []string{"rename", "--name", "a", "a-2", "a-3"}},
+		"name after ID":     {"", []string{"rename", "a-2", "--name", "a"}},
 		"text as argument":  {"", []string{"send", "a-2", "hello"}},
 		"flag as receiver":  {"x", []string{"send", "--help"}},
 		"no name":           {"x", []string{"start"}},

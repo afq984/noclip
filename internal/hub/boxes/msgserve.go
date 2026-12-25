@@ -5,6 +5,7 @@ package boxes
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -169,8 +170,35 @@ func (x *msgServer) answer(q msgwire.Request, late <-chan time.Time) msgwire.Ans
 		return x.list(me)
 	case "start", "send":
 		return x.ask(me, q, late)
+	case "rename":
+		return x.rename(me, q)
 	}
 	return sayNo("bad_request", unreadable)
+}
+
+// rename names the asking agent, or one that it started.
+func (x *msgServer) rename(me asker, q msgwire.Request) msgwire.Answer {
+	agent := cmp.Or(q.To, me.agent)
+	if agent != me.agent {
+		var starter string
+		err := x.m.store.DB.QueryRowContext(x.ctx, `SELECT s.starter FROM box_drivers d JOIN box_starts s USING(box,job)
+			WHERE d.box=? AND d.agent=?`, x.box, agent).Scan(&starter)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return x.fault(me, err)
+		}
+		if starter != me.agent {
+			return sayNo("not_allowed", "You can rename yourself and agents you started (`noclip-msg list` shows them). Nothing was changed.")
+		}
+	}
+	switch err := x.m.Rename(context.WithoutCancel(x.ctx), x.box, agent, q.Name, ByAgent); {
+	case errors.Is(err, ErrUsersName):
+		return sayNo("not_allowed", "The user chose this agent's name, so it stays. Nothing was changed, and trying again won't change it.")
+	case errors.Is(err, ErrBadName):
+		return sayNo("bad_request", fmt.Sprintf("A name is one line of at most %d bytes, with something to see in it. Nothing was changed.", msgwire.MaxName))
+	case err != nil:
+		return x.fault(me, err)
+	}
+	return msgwire.Answer{OK: true, Agent: agent, Name: q.Name}
 }
 
 // msgListed is how many agents a list has at most, which fit whatever their names are.

@@ -354,3 +354,25 @@ func cmpTitle(r historyRow) string {
 	}
 	return r.Title
 }
+
+// A host agent's conversation is listed and found under the name it was given.
+func TestHistoryShowsAGivenName(t *testing.T) {
+	f := newAPI(t)
+	home := t.TempDir()
+	computer := history.New(home)
+	f.s.Local, f.s.Files, f.s.Boxes = computer, computer, &Boxes{}
+	check(t, f.s.Store.InstallBoxes())
+	exec := func(q string, args ...any) {
+		_, err := f.s.Store.DB.Exec(q, args...)
+		check(t, err)
+	}
+	onDisk(t, home, 3, 30)
+	hostAgent(exec, home, sessionID(3))
+	exec(`INSERT INTO agent_names(box,agent,name,by) VALUES('host','a-1','Login work','user')`)
+	c, _ := connectWelcome(t, f)
+	send(t, c, map[string]any{"t": "history.query", "id": "h", "q": "login"})
+	rows := get[[]historyRow](until(t, c, "history.page"), "rows")
+	if len(rows) != 1 || rows[0].Label != "Login work" {
+		t.Errorf("%+v", rows)
+	}
+}

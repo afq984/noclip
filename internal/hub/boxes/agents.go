@@ -111,7 +111,7 @@ const userStopped = `EXISTS (SELECT 1 FROM box_starts us LEFT JOIN box_processes
 func turnHandle(job string, opened int64) string { return fmt.Sprintf("t-%s-%d", job, opened) }
 
 func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Agent, error) {
-	var job, harness, session, starter, turn, home string
+	var job, harness, session, starter, turn, home, started, by string
 	var opened int64
 	var operation string
 	var begun int64
@@ -122,7 +122,8 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 	var resume, lost, asks, stopped bool
 	var told bool // something was said in its session
 	a := hub.Agent{M: "box:" + box, Term: agent, Box: &hub.BoxRef{Box: box, Agent: agent}, Status: "unknown"}
-	if err := db.DB.QueryRowContext(ctx, `SELECT d.job,d.harness,d.disposition,d.name,coalesce(s.starter,''),coalesce(s.session,''),
+	if err := db.DB.QueryRowContext(ctx, `SELECT d.job,d.harness,d.disposition,`+ShownName+`,
+		d.name,coalesce((SELECT by FROM agent_names n WHERE n.box=d.box AND n.agent=d.agent),''),coalesce(s.starter,''),coalesce(s.session,''),
 		coalesce(s.folder,''),s.outcome,coalesce(p.startup,''),coalesce(p.input_state,'open'),p.exit_code IS NOT NULL,
 		coalesce(p.exit_unknown,0),coalesce(p.bad_move,0),d.resume_job IS NOT NULL,d.resume_turn IS NOT NULL,
 		coalesce((SELECT f.code FROM box_stream_ranges f WHERE f.box=p.box AND f.instance=p.instance
@@ -150,11 +151,15 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 		coalesce((SELECT at FROM run_starts WHERE box=d.box AND job=d.job),0)
 		FROM box_drivers d JOIN box_starts s USING(box,job)
 		LEFT JOIN box_processes p USING(box,instance,process)
-		WHERE d.box=? AND d.agent=?`, box, agent).Scan(&job, &harness, &r.disposition, &a.Name, &starter, &session, &a.Cwd, &r.outcome, &r.startup,
+		WHERE d.box=? AND d.agent=?`, box, agent).Scan(&job, &harness, &r.disposition, &a.Name,
+		&started, &by, &starter, &session, &a.Cwd, &r.outcome, &r.startup,
 		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &a.CompletionSeq, &home, &saved, &background, &plans, &r.unread, &stopped, &told, &operation, &begun); err != nil {
 		return hub.Agent{}, err
 	}
 	a.Kind, a.HarnessName = harness, cmp.Or(harnessNames[harness], harness)
+	if by != "" {
+		a.Renamed = hub.Renamed{By: by, Was: started}
+	}
 	a.Transcript = harness == "claude" // the hub reads no other box agent's conversation (viewRecord)
 	homes := []string{home}            // the box's own
 	if box == launch.HostID {

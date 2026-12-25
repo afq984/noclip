@@ -243,7 +243,7 @@ func TestNotices(t *testing.T) {
 			}
 			return *u.From, u.Text
 		}
-		if from, text := read(got); from != (transcript.From{Agent: who.Agent, Name: c.play + ` "x"`, Event: event}) || text != c.text {
+		if from, text := read(got); from != (transcript.From{Agent: who.Agent, Name: c.play + ` 'x'`, Event: event}) || text != c.text {
 			t.Errorf("%s: the app reads %+v %.100q", c.play, from, text)
 		}
 		for _, other := range []string{got + "\nmore", "more\n" + got, "more " + got, got + "\n\nmore", strings.Replace(got, who.Agent, f.boss.Agent, 1)} {
@@ -307,6 +307,8 @@ func TestUndelivered(t *testing.T) {
 	who = f.up(t, launch.HostID, who.Agent)
 	f.turns(t, f.boss, 1) // the notice of its turn's end
 	busy(who)
+	// The notices call it as it is called when it is told of.
+	check(t, f.m.Rename(t.Context(), launch.HostID, who.Agent, "do[cs]", ByUser))
 	long := "[noclip] first\nsecond " + strings.Repeat("é", undeliveredText)
 	f.send(t, who, long)
 	f.send(t, who, "short")
@@ -318,12 +320,12 @@ func TestUndelivered(t *testing.T) {
 	cut := transcript.Head(long, undeliveredText)
 	for part, text := range map[string]string{"> second": cut, "> short": "short"} {
 		got := f.heard(t, f.boss, part)
-		want := `[noclip] Not from the user. Your message to ` + who.Agent + `, named "help(er)", wasn't delivered: that agent takes no more messages. ` +
+		want := `[noclip] Not from the user. Your message to ` + who.Agent + `, named "do(cs)", wasn't delivered: that agent takes no more messages. ` +
 			"It begins with every line that starts with >:\n\n> " + strings.ReplaceAll(text, "\n", "\n> ")
 		if got != want {
 			t.Errorf("heard %q, want %q", got, want)
 		}
-		for line, from := range map[string]transcript.From{got: {Agent: who.Agent, Name: "help[er]", Event: "undelivered"}, got + "\nmore": {}, "more " + got: {}} {
+		for line, from := range map[string]transcript.From{got: {Agent: who.Agent, Name: "do(cs)", Event: "undelivered"}, got + "\nmore": {}, "more " + got: {}} {
 			var id string
 			check(t, f.db.DB.QueryRow("SELECT line_id FROM box_requests WHERE request_key GLOB 'notice/undelivered/*' LIMIT 1").Scan(&id))
 			u := &transcript.UserMsg{Clip: transcript.Clip{Text: line}, Sends: []string{id}}

@@ -33,10 +33,10 @@ const BadToken = "token"
 // Request is one line to the hub.
 type Request struct {
 	V      int    `json:"v"`
-	Op     string `json:"op"` // start, send or list
+	Op     string `json:"op"` // start, send, rename or list
 	Token  string `json:"token"`
 	Key    string `json:"key,omitempty"`
-	To     string `json:"to,omitempty"` // send: an agent's ID, or "starter"
+	To     string `json:"to,omitempty"` // send: an agent's ID, or "starter"; rename: an ID, or "" for itself
 	Name   string `json:"name,omitempty"`
 	Folder string `json:"folder,omitempty"`
 	Model  string `json:"model,omitempty"`

@@ -201,6 +201,7 @@ func claudeCommand(home string, s *start, msg messaging, state string) (client.C
 	} else {
 		stock += "`noclip-msg start --name NAME` starts an agent, and `noclip-msg send ID` writes to one you started, " +
 			"or to your `starter`; both read the text on stdin. `noclip-msg list` shows yours. " +
+			"`noclip-msg rename --name NAME` renames you, or with an ID after the name one you started. " +
 			"End your turn instead of waiting or polling. noclip wakes you when an agent you started ends its turn."
 		if s.Starter != "owner" {
 			stock += " Your starter gets your last message when your turn ends: use send only for what can't wait."

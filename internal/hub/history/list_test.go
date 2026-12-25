@@ -182,10 +182,11 @@ func TestLongFileIsNamedByItsEnd(t *testing.T) {
 	}{
 		"the user's name":      {[]string{named, guessed, last}, "Login work"},
 		"the latest name":      {[]string{`{"type":"custom-title","customTitle":"Old"}`, named}, "Login work"},
-		"Claude Code's name":   {[]string{last, guessed}, "Fixing a page"},
+		"not a generated one":  {[]string{last, guessed}, "Try again"},
+		"only a generated one": {[]string{guessed}, "web"},
 		"the last message":     {[]string{last}, "Try again"},
 		"not a notification":   {[]string{`{"type":"last-prompt","lastPrompt":"<task-notification>x"}`}, ""},
-		"half a row":           {[]string{guessed, named[:len(named)-4]}, "Fixing a page"},
+		"half a row":           {[]string{last, named[:len(named)-4]}, "Try again"},
 		"nothing that says it": {nil, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
