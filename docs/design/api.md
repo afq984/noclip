@@ -1450,13 +1450,19 @@ takes is Claude Code's to say, for each agent: they depend on its folder, its ve
 
 - **`agent.commands`** gets what Claude Code said last, from the hub's records, whatever state the agent is in. An entry
   is `{name, hint?, description?, aliases?, own?}`, in Claude Code's order: the user's and the project's own first. What
-  an entry lacks is left out, and one without a usable `name` isn't listed.
+  an entry lacks is left out, and one without a usable `name` isn't listed. A `name` can have a space: an MCP server's
+  prompt is "server:prompt (MCP)", and a message begins with all of that (**measured** with 2.1.358).
 - **When to ask:** each time the list is to be shown, for instance as the user types "/". There is no event for a change,
   and the answer takes one read of the records. The last answer can be shown meanwhile. A hub from before this answers
   `bad_request`.
-- **`own: true`** is a command or skill of the user's or the project's. One of theirs takes the place of Claude Code's own
+- **`own: true`** is one that isn't Claude Code's: of the user's, the project's, a plugin's ("plugin:name") or an MCP
+  server's. One of the first two takes the place of Claude Code's own
   with the same name, `clear` too (measured with 2.1.332 and 2.1.358). Then what the app says of `/clear` doesn't hold.
-- **`description`** is one line: what Claude Code wrote for its own menu, otherwise the first line of the description.
+- **In the conversation** the message has its `text` as typed, "/name words", with one space between the two. An MCP
+  server's prompt has its long name there, "/mcp__server__prompt", as Claude Code files no other, and a command
+  that Claude Code runs itself the name that it goes by: "/usage" for "/cost". Only these have the `source` `command`.
+- **`description`** is one line: what Claude Code wrote for its own menu, otherwise the first line of the description. It
+  and `hint` have no control characters.
   Many of those are written for the model and are long. Up to 2.1.332 (what's between isn't measured) it ends with
   " (user)" or " (project)" for one of their own.
 - **From where:** Claude Code's answer to `initialize` has the list, and `commands_changed` the whole new one, within

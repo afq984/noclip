@@ -462,7 +462,8 @@ export interface AgentCommand {
   description?: string;
   /** Other names for the same. */
   aliases?: string[];
-  /** The user's or the project's own command or skill. One named "clear" stands in the place of the harness's. */
+  /** Not one of the harness's: the user's, the project's, a plugin's or an MCP server's. One
+   * named "clear" stands in the place of the harness's. */
   own?: true;
 }
 /** One subagent or command that runs in the background. */

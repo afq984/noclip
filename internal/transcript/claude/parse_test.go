@@ -608,3 +608,40 @@ func TestOwnRecordsAreLeftOut(tst *testing.T) {
 		tst.Error("a model that the user typed:", events)
 	}
 }
+
+// A skill, or a command that is a prompt, shows as it was typed. Claude Code files
+// it in tags, as measured with 2.1.332 and 2.1.358, in a terminal and with
+// stream-json. The user can write the same tags, which stay.
+func TestRanCommand(tst *testing.T) {
+	const name, noted = "<command-message>hail</command-message>\n<command-name>/hail</command-name>", "the vole\n\n[noclip] Files the user attached"
+	args := func(s string) string { return name + "\n<command-args>" + s + "</command-args>" }
+	quoted := func(v any) string { b, _ := json.Marshal(v); return string(b) }
+	row := func(content any, more string) string {
+		return `{"type":"user"` + more + `,"message":{"role":"user","content":` + quoted(content) + `}}`
+	}
+	list := []map[string]string{{"type": "text", "text": args("x")}}
+	for i, c := range []struct{ row, want, source string }{
+		{row(args("the vole"), ""), "/hail the vole", "prompt"},
+		{row(args("the vole"), `,"origin":{"kind":"human"},"turnOrigin":"human"`), "/hail the vole", "prompt"},
+		{row(name, ""), "/hail", "prompt"},
+		{row(args(""), ""), "/hail", "prompt"},
+		{row(args("two\nlines </command-args> <b>"), ""), "/hail two\nlines </command-args> <b>", "prompt"},
+		{row(args(noted), ""), "/hail " + noted, "prompt"},
+		{row(strings.ReplaceAll(args("Ann"), "hail", "mcp__srv__greet"), ""), "/mcp__srv__greet Ann", "prompt"},
+		{row("<command-name>/usage</command-name>\n            <command-message>usage</command-message>\n            <command-args></command-args>", ""), "/usage", "command"},
+		// The user's words.
+		{row(list, ""), args("x"), "prompt"},
+		{row(list, `,"promptSource":"sdk"`), args("x"), "prompt"},
+		{row(args("x"), `,"origin":{"kind":"human"},"promptSource":"typed"`), args("x"), "prompt"},
+		{row(args("x")+" why?", ""), args("x") + " why?", "prompt"},
+		{row(name+" why?", ""), name + " why?", "prompt"},
+		{row(name+"</command-args>", ""), name + "</command-args>", "prompt"},
+		{row("<command-message>hail</command-message>", ""), "<command-message>hail</command-message>", "prompt"},
+		{row("I see "+args("x"), ""), "I see " + args("x"), "prompt"},
+	} {
+		events := parse(tst, c.row, false)
+		if len(events) != 1 || events[0].User == nil || events[0].User.Text != c.want || events[0].User.Source != c.source {
+			tst.Errorf("%d: %s gives %s, want %q", i, c.row, quoted(events), c.want)
+		}
+	}
+}

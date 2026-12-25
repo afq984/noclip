@@ -22,6 +22,10 @@ func TestReadCommand(t *testing.T) {
 		`{"name":"long","description":"` + long + `","argumentHint":"` + long + `","builtin":true}`:          `{"name":"long","hint":"` + long[:128] + `","description":"` + long[:200] + `"}`,
 		`{"name":"many","aliases":["","1",7,"` + long + `","2","3","4","5","6","7","8","9"],"builtin":true}`: `{"name":"many","aliases":["1","2","3","4","5","6","7","8"]}`,
 		`{"name":"odd","description":7,"argumentHint":{},"aliases":"x","builtin":"true"}`:                    `{"name":"odd","own":true}`,
+		// What an MCP server, a plugin or a project says is only words on a line.
+		`{"name":"srv:greet (MCP)","description":"Greets\u001b[31m\tthem\u202e","argumentHint":"a\nb"}`: `{"name":"srv:greet (MCP)","hint":"a","description":"Greets[31m them","own":true}`,
+		`{"name":"bad","aliases":["a\nb","\u001b","\u202eb","ok"],"builtin":true}`:                      `{"name":"bad","aliases":["ok"]}`,
+		`{"name":"a\nb"}`: `null`,
 	} {
 		var f fields
 		if err := json.Unmarshal([]byte(entry), &f); err != nil {
