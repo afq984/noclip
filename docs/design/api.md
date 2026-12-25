@@ -1482,6 +1482,19 @@ file, `messageBytes` a message, `storeBytes` in all, and `perMessage` files. Wit
 - A `url` of a blob is good for 12 to 24 hours and stays the same within each 12, and what it serves never changes
   (`Cache-Control: private, immutable`), so the app need not fetch a picture twice.
 
+**Files a host agent names.** The hub reads the host's files itself; no coordinator is needed.
+
+- A finished `text` event of a host agent has `links: [{target, path, line?, column?, endLine?, heading?}]`, in every
+  page and update. `target` is what the text has: a Markdown link's destination, or a code span's content. `path` is
+  absolute; relative ones count from the agent's folder. A Markdown link to a path is always listed, a code span
+  (`path`, `path:line`, `path:line:column`, `path:line-line`) only if a regular file is there. Code blocks and the
+  user's messages have none. At most 100 links and 8 KiB of them a text, the team's proposal.
+- The looks for those files have 4 places of their own, none of the file view's, 500 ms and 500 paths a reading; past
+  that a code span stays code.
+- `file.open`, `file.ticket` and `GET /v1/file` take `m: "box:host"` while host agents are on, as for a machine
+  ([File links](file-view.md)). Text up to 1 MiB is in `data`; a picture up to 10 MiB is `kind: "image"`, loaded from
+  the download URL. Besides the errors of a machine's file there are `folder` and `denied`.
+
 **Conversations** (13c). `conv.open`, `conv.before`, `conv.fetch` and `conv.close` with the box's address as `m` serve
 what the hub makes of the agent's live output and its session file. `key` is the agent's own `conv.key`: the hub finds
 the agent in its own list, never by what a box says. `conv.more`, and a `parent`, are `not_supported` for now.
