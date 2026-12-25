@@ -4,6 +4,10 @@ package blob
 import (
 	"bytes"
 	"errors"
+	"image"
+	_ "image/gif"  // for DecodeConfig
+	_ "image/jpeg" // for DecodeConfig
+	_ "image/png"  // for DecodeConfig
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -55,6 +59,26 @@ func SniffImage(data []byte) (string, Processor) {
 		return "image/webp", WebP
 	}
 	return "", nil
+}
+
+// Size is the pixel size of a picture that SniffImage knows, from its start.
+func Size(head []byte) (width, height int, ok bool) {
+	switch media, _ := SniffImage(head); media {
+	case "":
+		return 0, 0, false
+	case "image/webp":
+		if len(head) < 30 {
+			return 0, 0, false
+		}
+		kind, p := string(head[12:16]), head[20:]
+		if kind == "VP8X" { // the canvas
+			return triple(p[4:]) + 1, triple(p[7:]) + 1, true
+		}
+		width, height, _ = webpDimensions(kind, p)
+		return width, height, width > 0 && height > 0
+	}
+	c, _, err := image.DecodeConfig(bytes.NewReader(head))
+	return c.Width, c.Height, err == nil
 }
 
 func Sniff(name string, data []byte) (string, Processor) {

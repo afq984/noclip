@@ -50,6 +50,22 @@ type More struct {
 type Image struct {
 	Media string `json:"media"`
 	Bytes int    `json:"bytes"`
+	// Width and Height are of the picture's pixels, where the hub can tell.
+	Width  int `json:"width,omitempty"`
+	Height int `json:"height,omitempty"`
+	// URL is where the app loads the picture from. Only the hub sets it, for a
+	// host agent's picture that is filed At a place in its session file.
+	URL string   `json:"url,omitempty"`
+	At  *ImageAt `json:"-"`
+}
+
+// ImageAt is where a picture of a tool's result stands: the N-th of the call's,
+// in the row at Row of a session's file.
+type ImageAt struct {
+	Session string
+	Row     int64
+	Call    string
+	N       int
 }
 
 // AttachedNote begins the note that noclip puts under the words of a message
@@ -103,6 +119,10 @@ type Text struct {
 	Clip
 	// Links are the files that the text names, by how it names them.
 	Links []Link `json:"links,omitempty"`
+	// Row is where the text's row stands in the session file Session, plus 1. 0
+	// means that it isn't filed.
+	Session string `json:"-"`
+	Row     int64  `json:"-"`
 }
 
 // Link is a file that a text names, in a Markdown link or in code marks. Target
@@ -111,6 +131,11 @@ type Link struct {
 	Target string `json:"target"`
 	Path   string `json:"path"`
 	filelink.Position
+	// For a picture: the size of the file's now, and the picture as the agent
+	// last read it in the same turn, before it wrote this.
+	Width  int    `json:"width,omitempty"`
+	Height int    `json:"height,omitempty"`
+	Seen   *Image `json:"seen,omitempty"`
 }
 type Thinking struct {
 	Clip

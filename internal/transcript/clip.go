@@ -84,6 +84,7 @@ func Copy(events []Event) []Event {
 			if own(&e.Result.Said) {
 				own(&e.Result.Said.More)
 			}
+			e.Result.Images = slices.Clone(e.Result.Images)
 			if own(&e.Result.Diff) {
 				e.Result.Diff.Files = slices.Clone(e.Result.Diff.Files)
 			}

@@ -165,6 +165,7 @@ func parseWindow(ctx context.Context, data []byte, off int64, inside bool) (Wind
 		}
 		if v, err := transcript.Decode(row); err == nil {
 			r := Row{Off: at, Events: cut(rows.Parse(v, transcript.Context{Off: at}))}
+			filed(r.Events, v, at)
 			if r.link(v); len(r.Events) > 0 {
 				if out = append(out, r); w.last == w.end {
 					w.last = at

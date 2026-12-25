@@ -18,6 +18,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/hub/store"
+	"github.com/afq984/noclip/internal/transcript"
 )
 
 // hubBoxes turns boxes on at startup, or when the user creates the first box.
@@ -182,6 +183,17 @@ func (h *hubBoxes) start(serving hubServing) func(context.Context, boxes.AgentSt
 		h.read(q.Box) // a start with no process may have settled with nothing else to tell of it
 		return made, err
 	}
+}
+
+// picture reads a picture of a host agent's conversation for the app.
+func (h *hubBoxes) picture(ctx context.Context, at transcript.ImageAt) ([]byte, string, error) {
+	h.mu.Lock()
+	m := h.manager
+	h.mu.Unlock()
+	if m == nil {
+		return nil, "", errors.New("boxes are off")
+	}
+	return m.SessionPicture(ctx, at)
 }
 
 // converse opens a box agent's conversation for the app. It turns nothing on: an

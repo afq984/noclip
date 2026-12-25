@@ -227,6 +227,7 @@ func (r *Reader) mark(entries []conv.Entry) {
 			r.uids[*uid] = id
 		}
 	}
+	placeRows(r.of, entries)
 	for _, e := range slices.Backward(entries) { // the newest keeps it, as it's always loaded first
 		for i := range e.Events {
 			mine(&e.Events[i].UID, e.ID)
