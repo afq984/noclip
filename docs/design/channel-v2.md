@@ -913,7 +913,8 @@ list drops `image/heic`.
 3. After processing, the hub replies 201 `{blob, media, bytes, sha256, width?, height?, frames?}`,
    describing the stored bytes. Errors are 400, 403, 409, 413, 415 or 507, each with `{code}`.
 4. `chat.send` may reference only ready, unattached blobs that this device uploaded within the last
-   hour; each blob attaches once. Pending blobs are swept after an hour.
+   hour; each blob attaches once. Pending blobs are swept after an hour, finished ones that
+   were never sent after 7 days.
 
 **Agent upload,** over the agent socket:
 - `blob.put{name, bytes, sha256}` returns `{blob, chunk:98304}`. Then
@@ -996,7 +997,7 @@ allows it; never a `blob:` URL (channel.md L4).
   `filename*=UTF-8''<percent-encoded name>` plus an ASCII `filename` fallback;
   `X-Content-Type-Options: nosniff`; `Content-Security-Policy: default-src 'none'; img-src 'self';
   sandbox`; `Cross-Origin-Resource-Policy: same-origin`; `Referrer-Policy: no-referrer`;
-  `Cache-Control: private, max-age=3600`.
+  `Cache-Control: private, max-age=31536000, immutable`.
 - Status codes: 403 for a bad token, 404 for an unknown blob, 410 once it is `deleted`. The access log
   drops the query string for `/v1/blob/`.
 

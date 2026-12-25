@@ -50,6 +50,21 @@ type Image struct {
 	Bytes int    `json:"bytes"`
 }
 
+// AttachedNote begins the note that noclip puts under the words of a message
+// with files, which is all of a message without words.
+const AttachedNote = "[noclip] Files the user attached"
+
+// File is one attached file of a user's message.
+type File struct {
+	Blob   string `json:"blob"`
+	Name   string `json:"name"`
+	Media  string `json:"media"`
+	Bytes  int64  `json:"bytes"`
+	Width  int    `json:"width,omitempty"`
+	Height int    `json:"height,omitempty"`
+	URL    string `json:"url,omitempty"`
+}
+
 // From names the agent that wrote the whole of a message. It is empty where
 // only part is an agent's, or where the hub can't tell.
 type From struct {
@@ -63,6 +78,9 @@ type UserMsg struct {
 	Clip
 	Source string  `json:"source"`
 	Images []Image `json:"images,omitempty"`
+	// Files are those the user attached through noclip. Only the hub sets them,
+	// from its own records, on the conversation of an agent in a box.
+	Files []File `json:"files,omitempty"`
 	// From is set when not all of the message is the user's: an agent wrote
 	// some of it, or may have. Only the hub sets it, from its own records, on
 	// the conversation of an agent in a box.

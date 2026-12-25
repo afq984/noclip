@@ -17,6 +17,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/api"
 	"github.com/afq984/noclip/internal/hub/approvals"
 	"github.com/afq984/noclip/internal/hub/auth"
+	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/channel"
 	"github.com/afq984/noclip/internal/hub/history"
 	"github.com/afq984/noclip/internal/hub/machines"
@@ -579,6 +580,10 @@ func run() error {
 		return slices.DeleteFunc(registry.All(), func(a hub.Agent) bool { return a.M != "box:"+box })
 	}
 	defer host.close()
+	copies := filepath.Join(xdg("XDG_DATA_HOME", ".local/share"), "noclip", "attached")
+	if host.hostAgents {
+		host.files = &boxes.Attachments{Blobs: db.BlobDir(), Copies: copies, Limits: cfg.Channel.Attach.OrDefault()}
+	}
 	if used && off == nil || host.hostAgents {
 		if _, e := host.on(); e != nil {
 			fmt.Fprintln(os.Stderr, "noclip: boxes can't start:", e)
@@ -591,7 +596,7 @@ func run() error {
 	}
 	manager := machines.New(registry, machines.List, machines.Connector(transport.Config{Binaries: binaries, Args: cfg.CoordinatorArgs, Stderr: &machines.SafeStderr{}}))
 	manager.Configured = cfg.Machines
-	agentChannel, e := channel.New(ctx, db, cfg.Channel)
+	agentChannel, e := channel.New(ctx, db, cfg.Channel, func(ids []string) { boxes.RemoveAttached(copies, ids) })
 	if e != nil {
 		return e
 	}
@@ -631,6 +636,9 @@ func run() error {
 		web.handler.Boxes.Resume = host.resume(serving)
 		web.handler.Boxes.Converse, web.handler.Boxes.Send = host.converse, host.send
 		web.handler.Boxes.Changed = host.read
+		if host.files != nil {
+			web.handler.Boxes.Attach = &host.files.Limits
+		}
 		unstoppable = unstoppable || web.handler.Boxes.Off != "" // box records that can't be listed turn boxes off too
 		host.supervise(ctx, serving)                             // once the app's list is filled
 	}
