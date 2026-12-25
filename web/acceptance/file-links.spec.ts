@@ -88,6 +88,15 @@ async function named(page: Page, url = idle) {
 
 const place = (page: Page) =>
   link(page, "the server").evaluate((e) => e.getBoundingClientRect().top);
+/** Where the digits of line 120's number start. */
+const digits = (page: Page) =>
+  view(page)
+    .locator("#L120 .file-line-number")
+    .evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return range.getBoundingClientRect().left;
+    });
 const opens = (page: Page) =>
   page.evaluate(
     () => (window.__mockHub!.inspect() as { fileOpens: unknown[] }).fileOpens,
@@ -147,10 +156,70 @@ test("a file with long lines starts at its left edge", async ({ page }) => {
   await give(page, main, `${"long ".repeat(40)}\n`.repeat(130));
   await link(page, "the server").click();
   await expect(view(page).locator("#L120")).toBeInViewport();
-  const number = (await view(page)
-    .locator("#L120 .file-line-number")
-    .boundingBox())!;
-  expect(number.x).toBeGreaterThanOrEqual(16);
+  expect(await digits(page)).toBeGreaterThanOrEqual(16);
+});
+
+test("the line's number stays in sight when the text scrolls sideways", async ({
+  page,
+}) => {
+  await named(page);
+  await give(page, main, `\t${"long ".repeat(60)}\n`.repeat(130));
+  await link(page, "the server").click();
+  const line = view(page).locator("#L120");
+  await expect(line).toBeInViewport();
+  const before = await digits(page);
+  const text = line.locator(".file-line-text");
+  const x = (await text.boundingBox())!.x;
+  await view(page)
+    .locator(".viewer-stage")
+    .evaluate((el) => (el.scrollLeft = 150));
+  await expect
+    .poll(async () => (await text.boundingBox())!.x)
+    .toBeCloseTo(x - 150, 0);
+  expect(await digits(page)).toBeCloseTo(before, 0);
+  // The text passes under the number, so the number's ground has to be solid.
+  for (const at of ["#L120", "#L119"])
+    expect(
+      await view(page)
+        .locator(`${at} .file-line-number`)
+        .evaluate((el) => getComputedStyle(el).backgroundColor),
+    ).not.toMatch(/^rgba\(|\/ |transparent/);
+});
+
+test("the line a link names isn't marked in the colour of a question", async ({
+  page,
+}) => {
+  await named(page);
+  await link(page, "the server").click();
+  const line = view(page).locator("#L120");
+  await expect(line).toHaveClass(/file-line--selected/);
+  const [marked, plain, attention] = await line.evaluate((el) => {
+    const probe = document.createElement("i");
+    probe.style.background = "var(--attention-bg)";
+    el.append(probe);
+    const colours = [el, el.previousElementSibling!, probe].map(
+      (e) => getComputedStyle(e).backgroundColor,
+    );
+    probe.remove();
+    return colours;
+  });
+  expect(marked).not.toBe(plain);
+  expect(marked).not.toBe(attention);
+});
+
+test("only a web link has the arrow, and its name leaves it out", async ({
+  page,
+}) => {
+  await named(page);
+  const arrow = (name: string) =>
+    transcript(page)
+      .getByRole("link", { name, exact: true })
+      .locator(".words")
+      .evaluate((el) => getComputedStyle(el, "::after").content);
+  // With the selector for text: phones may draw the bare arrow as an emoji.
+  expect(await arrow("the docs")).toContain("\u2197\ufe0e");
+  expect(await arrow("the server")).toBe("none");
+  expect(await arrow("src/util.go:2")).toBe("none");
 });
 
 test("a link opens the file at its line, and Back returns to the same place", async ({
