@@ -120,6 +120,11 @@ text starts.
   with "⋯ 1,164 lines ⋯" where elided, and **Show all · 212 lines · 9 KB** (44 px).
 - **Diff:** old number, new number, sign, code (13/20 mono); added rows green-3, removed red-3; the
   hunk header spans the width; lines wrap; no file header when the step names the file.
+- **Links:** underlined, in the link colour. A web link ends in a small "↗", since it opens outside
+  noclip; a file link has none. A path in code marks keeps its code font and ground.
+- **File view:** 13/20 mono from edge to edge, tabs 4 wide. The line numbers are muted and stay at the
+  left when the text scrolls sideways. The line a link names has the subtle grey ground and a 3 px
+  blue bar at its left; not amber, which means "waits for you".
 - **Thinking:** a step row with an italic first line and the duration, or "(hidden)".
 - **Working row:** "◐ Working · 1m 12s · ‹activity›" (ellipsis) with a quiet **■ Stop** at its right
   end, 44 px tall, only while the agent works and the hub is reachable. Stop sends Esc (loose aim),

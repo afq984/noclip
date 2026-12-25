@@ -8,3 +8,4 @@ export { RealTransport } from "./transport.ts";
 export type { Health } from "./transport.ts";
 export { Session } from "./session.ts";
 export { enablePush, attachPush } from "./push.ts";
+export { newestShell } from "./update.ts";

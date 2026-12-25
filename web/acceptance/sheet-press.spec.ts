@@ -52,21 +52,8 @@ for (const [device, viewport, touch] of [
     });
 
     test("a double tap asks and stops nothing", async ({ page }) => {
-      // Where the question's button comes: on a phone, over the row that asks for it.
       await openMenu(page);
-      await press(page, await middle(stopItem(page)));
-      const button = await middle(answer(page));
-      await page.keyboard.press("Escape");
-      await expect(question(page)).toHaveCount(0);
-      await openMenu(page);
-      const spot = touch ? button : await middle(stopItem(page));
-      expect(
-        await page.evaluate(
-          ({ x, y }) =>
-            document.elementFromPoint(x, y)?.closest("button")?.textContent,
-          spot,
-        ),
-      ).toContain("Stop agent…");
+      const spot = await middle(stopItem(page));
       await press(page, spot);
       await page.waitForTimeout(100);
       await press(page, spot);
@@ -74,18 +61,14 @@ for (const [device, viewport, touch] of [
       expect(await stopKeys(page)).toBe(0);
       // The refused press started no new wait: the next one counts.
       await page.waitForTimeout(600);
-      await press(page, touch ? spot : await middle(answer(page)));
+      await press(page, await middle(answer(page)));
       await expect(question(page)).toHaveCount(0);
       expect(await stopKeys(page)).toBe(1);
     });
 
     test("a triple tap, however unhurried, stops nothing", async ({ page }) => {
       await openMenu(page);
-      await press(page, await middle(stopItem(page)));
-      const button = await middle(answer(page));
-      await page.keyboard.press("Escape");
-      await openMenu(page);
-      const spot = touch ? button : await middle(stopItem(page));
+      const spot = await middle(stopItem(page));
       // Each within half a second of the one before, the last well over that after the first.
       for (let tap = 0; tap < 4; tap++) {
         if (tap) await page.waitForTimeout(300);
@@ -94,7 +77,7 @@ for (const [device, viewport, touch] of [
       await expect(question(page)).toBeVisible();
       expect(await stopKeys(page)).toBe(0);
       await page.waitForTimeout(600);
-      await press(page, touch ? spot : await middle(answer(page)));
+      await press(page, await middle(answer(page)));
       await expect(question(page)).toHaveCount(0);
       expect(await stopKeys(page)).toBe(1);
     });

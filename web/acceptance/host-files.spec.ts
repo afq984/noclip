@@ -381,12 +381,10 @@ test("chips are part of the draft, through another page and a reload", async ({
     "naturalWidth",
     240,
   );
-  await expect(chips(page).last()).toContainText(
-    "Not uploaded · attach it again",
-  );
-  await expect(line(page)).toHaveText("Remove the file that wasn't uploaded");
+  // The one that wasn't uploaded was kept, and its upload begins again.
+  await expect(chips(page).last()).toContainText("Uploading");
   await expect(send(page)).toBeDisabled();
-  await page.getByRole("button", { name: "Remove slow.md" }).click();
+  await page.getByRole("button", { name: "Cancel upload of slow.md" }).click();
   await expect(send(page)).toBeEnabled();
 
   // The hub no longer has the other.

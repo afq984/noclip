@@ -25,6 +25,13 @@ import {
 import "./screen.ts";
 import "./settings.ts";
 import { needsYou, turnWaitsForBox } from "./agents.ts";
+import {
+  subagentEnded,
+  subagentName,
+  subagentOf,
+  type Subagent,
+} from "./subagent.ts";
+import { subagentDock, subagentWorking } from "./subagent-view.ts";
 import "./box-sheet.ts";
 import "./agent-stop-sheet.ts";
 import { dropped, takesFiles } from "./box-files.ts";
@@ -117,11 +124,19 @@ export class HubApp extends SignalWatcher(LitElement) {
   @state() accessor holdFailed = "";
   @state() private accessor managerPending: string | undefined;
   @state() private accessor managerFailed = "";
+  /** Why the last Reload did nothing, where it's said beside what was pressed. */
+  @state() private accessor reloadFailed = "";
   @state() accessor ctrlArmed = false;
   @state() accessor query = "";
   @state() private accessor dragFiles = false;
   @state() private accessor media: MediaSelection | undefined;
-  @state() private accessor file: FileSelection | undefined;
+  private fileShown: FileSelection | undefined;
+  /** What the file view is to show. One object for one file, or the view would read it again. */
+  private fileSelection() {
+    const link = this.hub.file;
+    if (link && this.fileShown?.link !== link) this.fileShown = { link };
+    return link && this.fileShown;
+  }
   /** Where the cursor was in the message field when Settings or History was opened. */
   private typing: { agent: string; from: number; to: number } | undefined;
   /** The list's button for a page is about to take the focus from wherever it is. */
@@ -219,17 +234,20 @@ export class HubApp extends SignalWatcher(LitElement) {
       void this.hub.storage.set("drafts", this.hub.drafts);
   };
   private keyboard = (e: KeyboardEvent) => {
-    if (this.media || this.file) return;
+    if (this.media) return;
     // Wherever the focus is: a press on a sheet's text takes it out of the sheet.
     if (e.key === "Escape" && (this.healthOpen || this.promptsOpen)) {
       this.healthOpen = false;
       this.promptsOpen = false;
       return;
     }
+    if (this.hub.file) return;
     // What lies on top closes first: a sheet, then the words of a search.
     if (
       e.key === "Escape" &&
-      (isPage(this.hub.route) || this.hub.route === newAgent) &&
+      (isPage(this.hub.route) ||
+        this.hub.route === newAgent ||
+        subagentOf(this.hub)) &&
       !e.defaultPrevented &&
       !e.isComposing &&
       !e.repeat &&
@@ -339,6 +357,30 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.requestUpdate();
   }
   private leaveAsked = () => this.leavePage();
+  /** What the Chat view holds only in this page, which a reload would take, or "". */
+  private heldInChat() {
+    if (this.hub.chat.attached) return "Files attached in Chat aren't";
+    const answer =
+      [
+        ...this.querySelectorAll<HTMLTextAreaElement>(
+          "[data-testid=chat-text]",
+        ),
+      ].some((field) => field.value.trim()) ||
+      !!this.querySelector("[data-testid=chat-option]:checked");
+    return answer ? "An answer to a question in Chat isn't" : "";
+  }
+  private reload = async () => {
+    if (this.connection.reloading) return;
+    this.reloadFailed = "";
+    const held = this.heldInChat();
+    if (held && !confirm(`${held} kept over a reload. Reload anyway?`)) return;
+    const said = await this.connection.reload();
+    if (!said) return;
+    // In the sheet or on the update screen, the page's own line for errors isn't seen.
+    if (this.promptsOpen || this.connection.phase === "update")
+      this.reloadFailed = said;
+    else this.hub.error = said;
+  };
   private rowClicked = (event: Event) => {
     const row = (event.target as Element).closest<HTMLElement>(
       // A row of the list, or an agent's name in a notice.
@@ -407,11 +449,13 @@ export class HubApp extends SignalWatcher(LitElement) {
   private get overScreen() {
     return !!(history.state as { over?: boolean } | null)?.over;
   }
-  /** Leaves Settings, History or New agent for the screen it was opened over: by its button, by
-   * Escape, and a page also by the list's button that opened it. The browser's Back does the same. */
+  /** Leaves Settings, History, New agent or a subagent for the screen it was opened over: by its
+   * button, by Escape, and a page also by the list's button that opened it. The browser's Back
+   * does the same. */
   private leavePage() {
     if (this.leaving) return;
-    if (!this.overScreen) return this.navigate("/");
+    if (!this.overScreen)
+      return this.navigate(subagentOf(this.hub)?.home ?? "/");
     // Back happens a moment later. A second press until then would go back twice.
     this.leaving = true;
     window.addEventListener("popstate", () => (this.leaving = false), {
@@ -504,7 +548,6 @@ export class HubApp extends SignalWatcher(LitElement) {
       this.terminalFor = undefined;
       this.newBox = false;
       this.media = undefined;
-      this.file = undefined;
       this.holdBusy = false;
       this.holdFailed = "";
       this.managerPending = undefined;
@@ -1037,6 +1080,7 @@ export class HubApp extends SignalWatcher(LitElement) {
   private conversation() {
     const m = this.hub,
       a = m.agent,
+      sub = subagentOf(m),
       box = boxOf(m, a),
       // A host that starts itself is said where the user acts, not beside every agent's name.
       note = box && !startsItself(box) ? boxNote(box, !!m.boxSupport?.off) : "";
@@ -1052,25 +1096,29 @@ export class HubApp extends SignalWatcher(LitElement) {
       @drop=${this.drop}
       @chat-context=${(event: CustomEvent<ChatSlot>) => this.chooseFilter("all", event.detail)}
       @chat-media=${(event: CustomEvent<MediaSelection>) => (this.media = event.detail)}
-      @chat-file=${(event: CustomEvent<FileSelection>) => (this.file = event.detail)}
+      @chat-file=${(event: CustomEvent<FileSelection>) => {
+        this.fileShown = event.detail;
+        this.hub.openFile(event.detail.link);
+      }}
+      .inert=${!!m.file}
     >
       <header class="conv-header">
         <button
           data-testid="back-agents"
           class="icon-btn back"
-          aria-label="Back to Agents"
-          @click=${() => this.navigate("/")}
+          aria-label=${sub ? "Close subagent" : "Back to Agents"}
+          @click=${() => (sub ? this.leavePage() : this.navigate("/"))}
         >
           ${icon("back")}
         </button>
         <div class="conv-title">
           <span class="name"
             ><bdi
-              >${a?.label || a?.name || this.pastName() || "Conversation"}</bdi
+              >${sub ? subagentName(sub) : a?.label || a?.name || this.pastName() || "Conversation"}</bdi
             ></span
           >
           <span class="meta"
-            >${a ? this.headerStatus(a) : nothing}${a?.managed ? this.managedMeta(a) : nothing}${this.whereMeta(a, box, note)}</span
+            >${a ? this.headerStatus(a) : nothing}${a?.managed ? this.managedMeta(a) : nothing}${sub ? this.subagentMeta(sub) : this.whereMeta(a, box, note)}</span
           >
         </div>
         <div
@@ -1116,11 +1164,24 @@ export class HubApp extends SignalWatcher(LitElement) {
           aria-label="More"
           @click=${() => {
             this.managerFailed = "";
+            this.reloadFailed = "";
             this.promptsOpen = true;
           }}
         >
           ${icon("more")}
         </button>
+        ${
+          sub
+            ? html`<button
+                class="icon-btn page-close"
+                aria-label="Close subagent"
+                title="Close (Esc)"
+                @click=${() => this.leavePage()}
+              >
+                ${icon("close")}
+              </button>`
+            : nothing
+        }
       </header>
       ${filterBar(m, (filter) => this.chooseFilter(filter))} ${this.strip()}
       <div class="conversation-body">
@@ -1135,39 +1196,41 @@ export class HubApp extends SignalWatcher(LitElement) {
       ${
         a
           ? this.composer()
-          : this.offered()
-            ? this.continueDock()
-            : html`<div class="ended">
-                <hub-ask
-                  ?hidden=${this.dock === "keys"}
-                  @open-keys=${() => {
-                    m.setView("screen");
-                    this.dock = "keys";
-                    m.terminalInput = true;
-                  }}
-                  .model=${m}
-                  .composerFocused=${this.composerFocused}
-                  @answer-feedback=${() => {
-                    this.feedbackPlaceholder = true;
-                    this.querySelector<HTMLTextAreaElement>(
-                      "[data-testid=composer-input]",
-                    )?.focus();
-                  }}
-                ></hub-ask
-                >${
-                  // Only what the hub knows to have ended: one read from its files may still run.
-                  m.page?.liveness.state === "exited"
-                    ? "Ended conversation · "
-                    : ""
-                }Read
-                only${
-                  this.hostOff()
-                    ? html`<p>
-                        To continue it here, turn on host agents in hub.toml.
-                      </p>`
-                    : nothing
-                }
-              </div>`
+          : sub
+            ? subagentDock(sub)
+            : this.offered()
+              ? this.continueDock()
+              : html`<div class="ended">
+                  <hub-ask
+                    ?hidden=${this.dock === "keys"}
+                    @open-keys=${() => {
+                      m.setView("screen");
+                      this.dock = "keys";
+                      m.terminalInput = true;
+                    }}
+                    .model=${m}
+                    .composerFocused=${this.composerFocused}
+                    @answer-feedback=${() => {
+                      this.feedbackPlaceholder = true;
+                      this.querySelector<HTMLTextAreaElement>(
+                        "[data-testid=composer-input]",
+                      )?.focus();
+                    }}
+                  ></hub-ask
+                  >${
+                    // Only what the hub knows to have ended: one read from its files may still run.
+                    m.page?.liveness.state === "exited"
+                      ? "Ended conversation · "
+                      : ""
+                  }Read
+                  only${
+                    this.hostOff()
+                      ? html`<p>
+                          To continue it here, turn on host agents in hub.toml.
+                        </p>`
+                      : nothing
+                  }
+                </div>`
       }
     </section>`;
   }
@@ -1244,13 +1307,32 @@ export class HubApp extends SignalWatcher(LitElement) {
     </div>`;
   }
   /** The state as the list says it, then what runs in the background (choice 3). */
-  private headerStatus(listed: Agent) {
+  private headerStatus(listed: Agent, all = true) {
     const m = this.hub,
       a = asStopping(m, listed),
       state = shownStatus(m, a),
       { since: _, turnStartedAt: __, ...untimed } = a;
     // Only an open turn is timed.
-    return html`${status(state === a.status ? a : { ...untimed, status: state }, m.now)}${a.mode === "plan" ? html`<span class="background">· Plan mode</span>` : nothing}${backgroundCounts(a).map((part) => html`<span class="background">· ${part}</span>`)}`;
+    return html`${status(state === a.status ? a : { ...untimed, status: state }, m.now)}${a.mode === "plan" ? html`<span class="background">· Plan mode</span>` : nothing}${(all ? backgroundCounts(a) : []).map((part) => html`<span class="background">· ${part}</span>`)}`;
+  }
+  /** What a subagent does, as far as that's known, and whose it is. Its agent waiting for the
+   * user comes first: on a phone nothing else here says so. */
+  private subagentMeta(sub: Subagent) {
+    const m = this.hub,
+      a = sub.agent,
+      state =
+        a && needsYou(m, a)
+          ? this.headerStatus(a, false)
+          : sub.task
+            ? html`<span class="status working"
+                >${subagentWorking(m, sub)}</span
+              >`
+            : subagentEnded(sub)
+              ? "Ended"
+              : "";
+    return html`${state}<span class="where"
+        >${state ? "· " : ""}Subagent${a ? html` of <bdi>${a.label || a.name}</bdi>` : nothing}</span
+      >`;
   }
   /** The name an old conversation's row has in History. */
   private pastName() {
@@ -1820,7 +1902,6 @@ export class HubApp extends SignalWatcher(LitElement) {
     const m = this.hub,
       terminal = forTerminal(m, m.agent),
       stop = stoppableAgent(m, m.agent) && !m.agentStops.of(m.agent!)?.waiting;
-    if (!terminal && !stop) return nothing;
     return html`<div class="sheet-end">
       ${
         terminal
@@ -1851,6 +1932,18 @@ export class HubApp extends SignalWatcher(LitElement) {
             </button>`
           : nothing
       }
+      <div class="sheet-app">
+        <button
+          type="button"
+          class="btn btn-quiet"
+          data-once
+          aria-busy=${this.connection.reloading}
+          @click=${() => void this.reload()}
+        >
+          ${this.connection.reloading ? html`<span class="spinner"></span>Reloading…` : "Reload noclip"}
+        </button>
+        ${this.reloadFailed ? html`<p role="alert">${this.reloadFailed}</p>` : nothing}
+      </div>
     </div>`;
   }
   protected render() {
@@ -1871,7 +1964,14 @@ export class HubApp extends SignalWatcher(LitElement) {
           This app needs the latest version.
           ${this.connection.health?.error ?? "Reloading when the update is ready."}
         </p>
-        <button @click=${() => location.reload()}>Reload</button>
+        <button
+          data-once
+          aria-busy=${this.connection.reloading}
+          @click=${() => void this.reload()}
+        >
+          ${this.connection.reloading ? "Reloading…" : "Reload"}
+        </button>
+        ${this.reloadFailed ? html`<p role="alert">${this.reloadFailed}</p>` : nothing}
       </main>`;
     document.title = `noclip · ${m.agent?.name ?? (m.route === "/history" ? "History" : m.route === "/settings" ? "Settings" : starting ? "New agent" : "Agents")}`;
     return html`<main
@@ -1932,6 +2032,8 @@ export class HubApp extends SignalWatcher(LitElement) {
               .showHealth=${() => {
                 this.healthOpen = true;
               }}
+              .reload=${() => void this.reload()}
+              .reloading=${this.connection.reloading}
             ></hub-agents>
           </aside>
           ${
@@ -1967,8 +2069,8 @@ export class HubApp extends SignalWatcher(LitElement) {
       ></hub-chat-viewer
       ><hub-file-view
         .model=${m}
-        .selection=${this.file}
-        @close=${() => (this.file = undefined)}
+        .selection=${this.fileSelection()}
+        @close=${() => m.closeFile()}
       ></hub-file-view>`;
   }
 }

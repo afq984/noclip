@@ -29,7 +29,8 @@ export type BoxFile = {
   state: "waiting" | "uploading" | "ready" | "error";
   error?: FileError | undefined;
   progress: number;
-  /** Only until the app is closed: what's sent again after a broken connection. */
+  /** What's sent again after a broken connection. Kept on the device until the hub has it, so
+   * that the upload outlasts the page. */
   file?: File | undefined;
 };
 
@@ -40,7 +41,15 @@ export type SavedBoxFiles = Record<
   string,
   Pick<
     BoxFile,
-    "id" | "name" | "media" | "bytes" | "width" | "height" | "blob" | "error"
+    | "id"
+    | "name"
+    | "media"
+    | "bytes"
+    | "width"
+    | "height"
+    | "blob"
+    | "error"
+    | "file"
   >[]
 >;
 
@@ -125,6 +134,8 @@ export class BoxFiles {
   private timers = new Set<ReturnType<typeof setTimeout>>();
   /** The minute of the last pasted picture, and how many it has had. */
   private pasted = { minute: "", count: 0 };
+  /** The last write of the trays, for a reload to wait for. */
+  saved: Promise<unknown> = Promise.resolve();
 
   of(key: string) {
     return this.trays.get()[key] ?? [];
@@ -160,18 +171,25 @@ export class BoxFiles {
     );
   }
   private save(model: HubStore) {
-    void model.storage.set(
-      "boxFiles",
+    // What the hub has is kept by its ID; what it doesn't have yet is kept whole.
+    const rows = (whole: boolean) =>
       Object.fromEntries(
         Object.entries(this.trays.get()).map(([key, files]) => [
           key,
-          files.map(({ state, progress, file, blob, ...kept }) =>
-            // Only what the hub has is kept by its ID.
-            ({ ...kept, ...(blob ? { blob } : {}) }),
-          ),
+          files.map(({ state, progress, file, blob, ...kept }) => ({
+            ...kept,
+            ...(blob
+              ? { blob }
+              : whole && file && !final.has(kept.error)
+                ? { file }
+                : {}),
+          })),
         ]),
-      ) satisfies SavedBoxFiles,
-    );
+      ) satisfies SavedBoxFiles;
+    this.saved = model.storage
+      .set("boxFiles", rows(true))
+      // No room for the files themselves: the rest still gets written.
+      .then((done) => done || model.storage.set("boxFiles", rows(false)));
   }
   restore(saved: SavedBoxFiles | undefined) {
     this.trays.set(
@@ -181,14 +199,14 @@ export class BoxFiles {
           files.map((f): BoxFile => {
             const error = final.has(f.error)
               ? f.error
-              : f.blob
+              : f.blob || f.file
                 ? undefined
                 : "lost";
             return {
               ...f,
               error,
-              state: error ? "error" : "ready",
-              progress: error ? 0 : 100,
+              state: error ? "error" : f.blob ? "ready" : "waiting",
+              progress: !error && f.blob ? 100 : 0,
             };
           }),
         ]),

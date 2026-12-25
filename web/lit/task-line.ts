@@ -3,6 +3,7 @@ import { repeat } from "lit/directives/repeat.js";
 import type { Agent } from "../shared/protocol.ts";
 import { span } from "./age.ts";
 import type { HubStore } from "./model.ts";
+import { openSubagent } from "./subagent.ts";
 import { atMost, type Row } from "./tasks.ts";
 
 /** The line under "Working", and opened, a row for each task. */
@@ -23,9 +24,7 @@ export function taskLine(model: HubStore) {
     commands = background!.commands ?? 0;
   if (agents + commands === 1 && rows.length === 1)
     return html`<div class="tasks" data-testid="tasks">
-      <div class="task-row">
-        ${words(rows[0]!, true)}${time(model, a, rows[0]!)}
-      </div>
+      ${line(model, a, rows[0]!, true)}
     </div>`;
   const counts = [
     agents ? `${agents} subagent${agents > 1 ? "s" : ""}` : "",
@@ -55,10 +54,8 @@ export function taskLine(model: HubStore) {
               shown,
               (row) => row.id,
               (row) =>
-                html`<li
-                  class=${`task-row ${row.ended ? "task-row--ended" : ""}`}
-                >
-                  ${words(row, false)}${time(model, a, row)}
+                html`<li class=${row.ended ? "task-row--ended" : ""}>
+                  ${line(model, a, row, false)}
                 </li>`,
             )}
             ${
@@ -82,6 +79,20 @@ export function taskLine(model: HubStore) {
         : nothing
     }
   </div>`;
+}
+
+/** One task. A subagent's opens its conversation; a workflow, which has no type, has none. */
+function line(model: HubStore, a: Agent, task: Row, alone: boolean) {
+  const inside = html`${words(task, alone)}${time(model, a, task)}`;
+  const open =
+    task.kind === "agent" && task.type
+      ? openSubagent(model, task.id)
+      : undefined;
+  return open
+    ? html`<button type="button" class="task-row" @click=${open}>
+        ${inside}<span class="chev" aria-hidden="true"></span>
+      </button>`
+    : html`<div class="task-row">${inside}</div>`;
 }
 
 /** What a task is. `alone`, its row is the whole line, and says which kind it is of. */

@@ -49,6 +49,12 @@ export interface FilePosition {
   endLine?: number;
   heading?: string;
 }
+/** A file as the file view is asked for it. `since`: when the text that names it was written. */
+export interface FilePlace extends FilePosition {
+  machine: string;
+  path: string;
+  since?: number;
+}
 export interface FileLink extends FilePosition {
   occurrence: number;
   digest: string;
@@ -57,7 +63,7 @@ export interface FileLink extends FilePosition {
 }
 export type FileContents =
   | { kind: "text" | "binary" | "large" | "unknown_large" | "image"; size: number; modified: number; data?: string; error?: never }
-  | { error: "gone" | "offline" | "unreadable" | "busy" | "read_pending"; reason?: string };
+  | { error: "gone" | "folder" | "denied" | "offline" | "unreadable" | "busy" | "read_pending"; reason?: string };
 
 export interface ChatMessage {
   msg: string;

@@ -106,17 +106,14 @@ test("in the headings the marks, words and buttons stand on one line", async ({
       expect(Math.abs((await middle(part)) - word)).toBeLessThanOrEqual(1);
   }
   const buttons = await page.locator(".pane-header .icon-btn").all();
-  expect(buttons.length).toBe(3);
-  const title = (await page.locator(".pane-header .health").boundingBox())!;
-  for (const button of buttons) {
-    expect(
-      Math.abs((await middle(button)) - (title.y + title.height / 2)),
-    ).toBeLessThanOrEqual(1);
-    // Its square, seen under the pointer, keeps clear of the words.
-    expect(
-      (await button.boundingBox())!.x - (title.x + title.width),
-    ).toBeGreaterThanOrEqual(4);
-  }
+  expect(buttons.length).toBe(4);
+  const line = await middle(buttons[0]!);
+  for (const button of buttons)
+    expect(Math.abs((await middle(button)) - line)).toBeLessThanOrEqual(1);
+  // In a list this narrow the word on the connection stands under the title, not among them.
+  const title = (await page.locator(".pane-header h1").boundingBox())!;
+  const word = (await page.locator(".pane-header .health").boundingBox())!;
+  expect(word.y + word.height).toBeGreaterThan(title.y + title.height);
 });
 
 for (const colorScheme of ["light", "dark"] as const)

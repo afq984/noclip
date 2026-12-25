@@ -11,11 +11,15 @@ import type {
   TranscriptEvent,
 } from "../shared/protocol.ts";
 import { markdown } from "./markdown-view.ts";
+import { textMarkdown } from "./chat-markdown.ts";
+import { atDesk } from "./enter.ts";
+import type { FileSelection } from "./file-view.ts";
 import { stepIcon } from "./icons.ts";
 import { placeKey } from "./grouping.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { lineCount, shownPath } from "./presentation.ts";
-import { isBoxTarget } from "../shared/box-address.ts";
+import { openSubagent, startedBy, subagentOf } from "./subagent.ts";
+import { boxMachine, isBoxTarget } from "../shared/box-address.ts";
 export function diffView(diff: Diff | undefined, named = false) {
   if (!diff) return nothing;
   return html`<div data-testid="diff" class="diff">
@@ -115,6 +119,32 @@ export class HubEvent extends SignalWatcher(LitElement) {
   private get opened() {
     return this.model.unfolded.has(`details:${this.event.uid}`);
   }
+  /** A host agent's text, its paths opening the file they name (api.md §2.9). */
+  private hostText(
+    e: Extract<TranscriptEvent, { kind: "text" }>,
+    text: string,
+  ) {
+    return textMarkdown(text, e.links!, (link, trigger) => {
+      const { target: _, ...place } = link;
+      // At a desk, typing goes on where it was. A phone's keyboard would come up over the text.
+      const at = document.activeElement;
+      this.dispatchEvent(
+        new CustomEvent<FileSelection>("chat-file", {
+          bubbles: true,
+          detail: {
+            // Only this computer's files are listed, a subagent's page included.
+            link: {
+              ...place,
+              machine: boxMachine("host"),
+              ...(e.ts ? { since: Date.parse(e.ts) } : {}),
+            },
+            trigger:
+              atDesk() && at instanceof HTMLTextAreaElement ? at : trigger,
+          },
+        }),
+      );
+    });
+  }
   private clip(clip: Clip) {
     const more = clip.more,
       full = more && this.model.fetched.get(more.h);
@@ -127,14 +157,15 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
     const more = diff?.files.find((file) => file.more)?.more;
     return html`${diffView(diff)}${more ? this.clip({ text: "", more }) : nothing}`;
   }
-  /** A plan's text, formatted as an agent's is. */
-  private planText(clip: Clip) {
+  /** Text that may be clipped, formatted as an agent's: its head and end until all of it is
+   * asked for. */
+  private prose(clip: Clip, draw: (text: string) => unknown = markdown) {
     const more = clip.more,
       full = more && this.model.fetched.get(more.h);
     const text =
       full?.text ??
       `${clip.text}${more?.tail ? `\n\n⋯ ${lineCount(more.lines)} ⋯\n\n${more.tail}` : ""}`;
-    return html`<div class="prose">${markdown(text)}</div>
+    return html`<div class="prose">${draw(text)}</div>
       ${more && (!full || (full.loaded ?? 0) < (full.total ?? 0)) ? html`<button class="btn btn-quiet more" ?disabled=${!this.model.online} @click=${() => this.model.fetchMore(more.h)}>Show more · ${lineCount(more.lines)} · ${Math.ceil(more.bytes / 1024)} KB</button>` : nothing}`;
   }
   /** Whether the card has this plan now, so that it isn't there twice. */
@@ -205,7 +236,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
       ${
         open && (text || rest)
           ? html`<div class="step-body tool-body" data-testid="tool-body">
-              ${text ? this.planText(text) : nothing}
+              ${text ? this.prose(text) : nothing}
               ${rest ? html`<div class="muted">${this.clip(rest)}</div>` : nothing}
             </div>`
           : nothing
@@ -293,13 +324,17 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
   }
   /** A message that isn't the user's, drawn as a terminal agent's messages are (chat-view.ts).
    * Some of a mixed one may be the user's, so that is open from the start. */
-  private fromAgent(e: Extract<TranscriptEvent, { kind: "user" }>) {
+  private fromAgent(
+    e: Extract<TranscriptEvent, { kind: "user" }>,
+    from = e.from!,
+    open = !from.agent,
+  ) {
     return html`<div class="steps">
-      <details data-testid="agent-message" ?open=${!e.from!.agent}>
+      <details data-testid="agent-message" ?open=${open}>
         <summary class="step step--msg">
           ${stepIcon("chat")}
           <span class="tool">Message</span
-          ><span class="msg-dir">← <bdi>${sender(e.from!)}</bdi></span>
+          ><span class="msg-dir">← <bdi>${sender(from)}</bdi></span>
           <span class="target">${e.text.split("\n", 1)[0]}</span>
           <span class="chev" aria-hidden="true"></span>
         </summary>
@@ -309,6 +344,21 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
         </div>
       </details>
     </div>`;
+  }
+  /** The way to what the subagent that this step started says and does. */
+  private conversation(call: string) {
+    const m = this.model,
+      open = openSubagent(m, startedBy(m, call, this.result?.agentId));
+    return open
+      ? html`<button
+          type="button"
+          class="btn btn-quiet"
+          data-testid="open-subagent"
+          @click=${open}
+        >
+          Show conversation
+        </button>`
+      : nothing;
   }
   /** One row, with what the other agent said folded under it. */
   private notice(e: Extract<TranscriptEvent, { kind: "user" }>) {
@@ -384,6 +434,17 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
           body = this.fromAgent(e);
           break;
         }
+        // A subagent hears from the agent that started it, never from the user.
+        const subagent = subagentOf(this.model);
+        if (subagent) {
+          const { label, name, term } = subagent.agent ?? {};
+          body = this.fromAgent(
+            e,
+            { agent: term ?? "?", name: label || name || "" },
+            true,
+          );
+          break;
+        }
         // What was sent through noclip comes with its files. A picture pasted in a terminal is
         // only known in words.
         body = html`<div class="msg-user">
@@ -407,8 +468,10 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
           ${e.more ? this.clip(e) : nothing}`;
         break;
       case "text":
-        body = html`<div class="prose">${markdown(e.text)}</div>
-          ${e.more ? this.clip(e) : nothing}`;
+        body = this.prose(
+          e,
+          e.links?.length ? (text) => this.hostText(e, text) : markdown,
+        );
         break;
       case "thinking":
         body = this.model.thinkingHidden
@@ -476,16 +539,17 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
             class="step-body tool-body"
             ?hidden=${!this.expanded}
           >
-            ${e.title && e.title !== e.command?.text && e.title !== e.path && e.name !== planning ? html`<p class="desc">${e.title}</p>` : nothing}
+            ${e.title && e.title !== e.command?.text && e.title !== e.path && !e.agent?.desc && e.name !== planning ? html`<p class="desc">${e.title}</p>` : nothing}
             ${e.command && (!this.result || e.command.more) ? this.clip(e.command) : nothing}
             ${e.query ? html`<p>Search: ${e.query} ${e.where ?? ""}</p>` : nothing}
             ${e.url ? html`<p>${e.url}</p>` : nothing} ${this.fullDiff(e.diff)}
             ${
               e.agent
-                ? html`<p>${e.agent.desc}</p>
-                    ${e.agent.prompt ? this.clip(e.agent.prompt) : nothing}`
+                ? html`${e.agent.desc ? html`<p>${e.agent.desc}</p>` : nothing}
+                  ${e.agent.prompt ? this.clip(e.agent.prompt) : nothing}`
                 : nothing
             }
+            ${e.tool === "task" ? this.conversation(e.callId) : nothing}
             ${
               e.plan
                 ? html`<ul class="plan">

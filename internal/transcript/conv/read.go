@@ -31,11 +31,19 @@ type AgentInfo struct {
 	Type    string `json:"type,omitempty"`
 	Desc    string `json:"desc,omitempty"`
 }
+
+// Subagent says what a subagent's own conversation is, on a page of its end.
+type Subagent struct {
+	Type   string `json:"type,omitempty"`
+	Desc   string `json:"desc,omitempty"`
+	Nested bool   `json:"nested,omitempty"` // another subagent started it
+}
 type Reply struct {
 	Stream         Stream               `json:"stream"`
 	Liveness       Liveness             `json:"liveness"`
 	Events         []transcript.Event   `json:"events"`
 	Agents         map[string]AgentInfo `json:"agents,omitzero"`
+	Subagent       *Subagent            `json:"subagent,omitempty"`
 	PreviousPrompt string               `json:"previousPrompt,omitempty"`
 	Start          transcript.Pos       `json:"start"`
 	Cursor         transcript.Cursor    `json:"cursor"`
@@ -73,6 +81,7 @@ type Service struct {
 	PV         string
 	Liveness   Liveness
 	AgentMap   func() map[string]AgentInfo
+	Self       func() *Subagent // for a subagent's
 	promptHash bool
 	decorate   func([]transcript.Event) // Resolver.Decorate, for this file
 	maxRow     int                      // optional test limit
@@ -144,6 +153,7 @@ func (s Service) backward(r *jsonl.Reader, end int64, b Budget, anchor bool) (Re
 	if anchor {
 		// Reserve space for an off-page prompt ID in the same frame budget.
 		out.PreviousPrompt = (transcript.EventID{Off: math.MaxInt64, N: math.MaxInt}).String()
+		out.Subagent = s.self()
 	}
 	pos, turns := end, 0
 	agents := s.agents()
@@ -191,7 +201,9 @@ func (s Service) backward(r *jsonl.Reader, end int64, b Budget, anchor bool) (Re
 	out.Reset = nil
 	out.PreviousPrompt = ""
 	setChatTimes(r, &out, b)
-	if anchor && turns == 0 {
+	// Nobody writes to a subagent, which is what the prompt is for, and its only one is the first
+	// row: the search would read the whole file.
+	if anchor && turns == 0 && !s.Subagent {
 		var err error
 		out.PreviousPrompt, err = s.previousPrompt(r, out.Start.Off)
 		return out, err
@@ -267,6 +279,7 @@ func (s Service) Since(c transcript.Cursor, b Budget) (Reply, error) {
 	out.Cursor = s.cursor(r, off)
 	out.FromStart = off == 0
 	out.More = off < r.End
+	out.Subagent = s.self() // the page may have come before it was known
 	agents := s.agents()
 	size := 0 // of the page, once a row is taken in
 	for off < r.End {
@@ -371,6 +384,13 @@ func replyBytes(v any) int {
 func (s Service) agents() map[string]AgentInfo {
 	if s.AgentMap != nil {
 		return s.AgentMap()
+	}
+	return nil
+}
+
+func (s Service) self() *Subagent {
+	if s.Self != nil {
+		return s.Self()
 	}
 	return nil
 }

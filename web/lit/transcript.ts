@@ -16,6 +16,8 @@ import { blocks } from "./blocks.ts";
 import { placeKey } from "./grouping.ts";
 import { inputNotice } from "./input-notice.ts";
 import { asOf, time } from "./presentation.ts";
+import { subagentOf } from "./subagent.ts";
+import { subagentEmpty, subagentWorking } from "./subagent-view.ts";
 import { taskLine } from "./task-line.ts";
 import { icon } from "./icons.ts";
 import { boxHold } from "./boxes.ts";
@@ -156,14 +158,44 @@ export function awayLine([name, wrong]: [string, string], rest = "") {
   >`;
 }
 
-const keptPlaces = new WeakMap<
-  HubStore,
-  {
-    places: Map<string, ScrollPosition>;
-    rows: Map<string, { anchor: TranscriptAnchor; places: Place[] }>;
-    heights: Map<string, Map<string, number>>;
+type Kept = {
+  places: Map<string, ScrollPosition>;
+  rows: Map<string, { anchor: TranscriptAnchor; places: Place[] }>;
+  heights: Map<string, Map<string, number>>;
+};
+const keptPlaces = new WeakMap<HubStore, Kept>();
+/** Where the places of a reader who isn't at the end are kept over a reload. */
+const overReload = "noclip.places";
+/** Begins with what the page before a reload left, and leaves it for the next. */
+function startPlaces() {
+  const kept: Kept = {
+    places: new Map(),
+    rows: new Map(),
+    heights: new Map(),
+  };
+  try {
+    for (const [key, position, rows] of JSON.parse(
+      sessionStorage.getItem(overReload) ?? "[]",
+    ) as [string, ScrollPosition, ReturnType<Kept["rows"]["get"]>][]) {
+      kept.places.set(key, position);
+      if (rows) kept.rows.set(key, rows);
+    }
+    sessionStorage.removeItem(overReload);
+  } catch {
+    // Without it, a conversation opens at its end.
   }
->();
+  addEventListener("pagehide", () => {
+    const places = [...kept.places]
+      .filter(([, position]) => position !== "end")
+      .map(([key, position]) => [key, position, kept.rows.get(key)]);
+    try {
+      sessionStorage.setItem(overReload, JSON.stringify(places));
+    } catch {
+      // As above.
+    }
+  });
+  return kept;
+}
 @customElement("hub-transcript")
 export class HubTranscript extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor model!: HubStore;
@@ -177,11 +209,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
    * this element goes while Settings or History stands in its place. */
   private get kept() {
     let kept = keptPlaces.get(this.model);
-    if (!kept)
-      keptPlaces.set(
-        this.model,
-        (kept = { places: new Map(), rows: new Map(), heights: new Map() }),
-      );
+    if (!kept) keptPlaces.set(this.model, (kept = startPlaces()));
     return kept;
   }
   private get scrollPositions() {
@@ -947,7 +975,13 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       this.rememberAnchor();
     });
     const restoration = this.restoringScroll;
-    const ready = this.scrollReady;
+    // A place in a transcript waits for the page, which after a reload comes after this element.
+    const ready =
+      this.scrollReady &&
+      (chat ||
+        typeof restoration?.position !== "number" ||
+        !!this.model.page ||
+        this.model.chatWithoutTranscript);
     if (chat) this.pageForHistoryAnchor();
     void Promise.all(
       [...this.querySelectorAll("hub-chat-message")].map(
@@ -1109,6 +1143,11 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   }
   /** "Working", and under it what runs in the background. */
   private renderWorking() {
+    const sub = subagentOf(this.model);
+    if (sub?.task)
+      return html`<div class="working working-row">
+        ${subagentWorking(this.model, sub)}
+      </div>`;
     return html`${this.renderTurn()}${taskLine(this.model)}`;
   }
   private renderTurn() {
@@ -1199,7 +1238,9 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     const rows = chat ? m.chat.conversation : [];
     const slots = transcriptChats(m, events, rows);
     const pending = chat ? [...slots.pending, ...m.chat.localPending] : [];
+    const sub = page && !events.length ? subagentOf(m) : undefined;
     return html`<div class="col">
+      ${sub ? subagentEmpty(m, sub) : nothing}
       ${page && !page.fromStart ? this.renderEarlier() : nothing}
       ${unstarted ? nothing : waiting ? (own && agent.transcript !== false ? nothing : html`<p class="skeleton" role="status">${agent.transcript !== false ? "No conversation yet." : agent.box ? "noclip can’t show this agent’s conversation yet." : "Transcript unavailable for this agent. Use Screen to see its output."}</p>`) : !page && (!own || cannot || m.refusal) ? html`<div class="skeleton">${cannot ?? m.refusal ?? "Loading conversation…"}</div>` : nothing}
       ${

@@ -1,4 +1,4 @@
-import type { AttachLimits, ChannelCall, ChannelResult, ChatAgent, ChatReply, ChatRequest, PeerChat } from "./chat.ts";
+import type { AttachLimits, ChannelCall, ChannelResult, ChatAgent, ChatReply, ChatRequest, FilePosition, PeerChat } from "./chat.ts";
 /** Hand-written hub.v1 wire model: docs/design/api.md §2 and transcript-events.md §1. */
 export type AgentKind = string;
 export type Status = "idle" | "working" | "blocked" | "done" | "unknown";
@@ -100,7 +100,8 @@ type EventBody =
        * message has no `images`: those are pictures pasted in a terminal. */
       files?: SentFile[];
     } & Clip)
-  | ({ kind: "text" } & Clip)
+  /** `links`: of a finished text of a host agent, the paths in it that open as files. */
+  | ({ kind: "text"; links?: TextLink[] } & Clip)
   | ({ kind: "thinking"; hidden?: boolean; ms?: number } & Clip)
   | ({ kind: "call" } & ToolCall)
   | ({
@@ -357,6 +358,12 @@ export interface BoxQuestion {
  * `blocks` is refused `not_supported`.
  */
 export type PromptBlock = { blob: string };
+/** A path in a text that opens as a file (api.md §2.9, "Files a host agent names"). `target` is what
+ * the text has, a Markdown link's destination or a code span's content; `path` is absolute. */
+export interface TextLink extends FilePosition {
+  target: string;
+  path: string;
+}
 /** A picture or file of a message. `media` is what the hub found in it. No `url`: the hub no
  * longer has it, or can't serve it. */
 export interface SentFile {
@@ -414,6 +421,8 @@ export interface BackgroundTask {
   description?: string;
   /** By the clock of Claude Code's machine, where it says. */
   startedAt?: number;
+  /** The tool use that started it, of a subagent the turn waits for: its step has no result yet. */
+  call?: string;
 }
 export interface Agent extends ChatAgent {
   harnessName?: string;
@@ -448,9 +457,10 @@ export interface Agent extends ChatAgent {
    * has ended and no `agents` run. A command may never end, so it doesn't hold
    * that back, and stays shown. A zero is left out, and the field when both are.
    * `tasks` is each of them in the order they came; where they don't all fit,
-   * the rest are only counted. An old hub sends none.
+   * the rest are only counted. An old hub sends none. `unlisted`: the turn waits for a
+   * subagent, too, that is neither listed nor counted, as there was no room.
    */
-  background?: { agents?: number; commands?: number; tasks?: BackgroundTask[] };
+  background?: { agents?: number; commands?: number; tasks?: BackgroundTask[]; unlisted?: true };
   /**
    * Another program has a live host agent's session, or had it.
    * `open`: the program has the session now. `written`: it's gone, and only it wrote.
@@ -539,6 +549,12 @@ export interface AgentInfo {
   type?: string;
   desc?: string;
 }
+/** What a subagent was started as; `nested`, by another subagent. */
+export interface SubagentInfo {
+  type?: string;
+  desc?: string;
+  nested?: true;
+}
 export interface Budget {
   bytes: number;
   turns: number;
@@ -552,6 +568,8 @@ export interface Page {
   peerChat?: PeerChat | undefined;
   peerChatMissing?: string[] | undefined;
   agents?: Record<string, AgentInfo>;
+  /** On a page of the end of a subagent's own conversation, or with what is new in it. */
+  subagent?: SubagentInfo | undefined;
   previousPrompt?: EventID | undefined;
   start: Pos;
   startTime?: number | undefined;
@@ -1130,6 +1148,7 @@ export type HubMessage =
       peerChat?: PeerChat;
       cursor: Cursor;
       agents?: Record<string, AgentInfo>;
+      subagent?: SubagentInfo;
       liveness?: Liveness;
     }
   | { t: "conv.moved"; m: string; key: string; to: string }

@@ -16,6 +16,7 @@ import { agentHasNeed, badge } from "./chat-view.ts";
 import { icon } from "./icons.ts";
 import { newAgent, picks } from "./agent-start.ts";
 import { asStopping } from "./agent-stop.ts";
+import { subagentOf } from "./subagent.ts";
 import { canStartAgents, firstAgent, firstAgentButton } from "./new-agent.ts";
 import {
   rowSays,
@@ -57,6 +58,8 @@ export class HubAgents extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor navigate = (path: string) =>
     this.model.navigate(path);
   @property({ attribute: false }) accessor showHealth = () => {};
+  @property({ attribute: false }) accessor reload = () => {};
+  @property({ type: Boolean }) accessor reloading = false;
   @property() accessor health = "Live";
   private listBusyUntil = 0;
   private displayedNeeds: Agent[] = [];
@@ -239,8 +242,9 @@ export class HubAgents extends SignalWatcher(LitElement) {
         : fromNeeds
           ? inNeeds || !groupShown
           : inNeeds && !groupShown;
+    const shown = m.agent ?? subagentOf(m)?.agent;
     const current =
-      m.agent?.m === a.m && m.agent?.term === a.term && needs === wantNeeds;
+      shown?.m === a.m && shown.term === a.term && needs === wantNeeds;
     const driven = driverShown(a);
     const state = shownStatus(m, a);
     const word =
@@ -347,6 +351,17 @@ export class HubAgents extends SignalWatcher(LitElement) {
     >
       <header class="pane-header">
         <h1>Agents</h1>
+        <!-- An installed app has no browser menu, so no other way to a new version. -->
+        <button
+          class="icon-btn reload"
+          data-once
+          aria-label=${this.reloading ? "Reloading…" : "Reload noclip"}
+          aria-busy=${this.reloading}
+          title=${this.reloading ? "Reloading…" : "Reload noclip"}
+          @click=${this.reload}
+        >
+          ${icon("reload")}
+        </button>
         ${
           // Said only while something is wrong, and not of a break of a moment.
           this.health === "Live" || this.health === "Connecting"

@@ -32,6 +32,7 @@ import type {
   SendDetail,
   SendState,
   Status,
+  SubagentInfo,
   TranscriptEvent,
   Transport,
 } from "./protocol.ts";
@@ -122,6 +123,18 @@ export class MockHub {
   setFile(path: string, file: FileContents, download?: string, downloadTTL = 600_000) {
     this.files.set(path, download ? { file, download, downloadTTL } : { file });
   }
+  /** When a file.open is answered: at once, held until it's "now" again, or never. */
+  private fileAnswers: "now" | "late" | "never" = "now";
+  private heldFiles: (() => void)[] = [];
+  answerFiles(when: "now" | "late" | "never") {
+    this.fileAnswers = when;
+    if (when === "now") for (const answer of this.heldFiles.splice(0)) answer();
+  }
+  setFetch(handle: string, key: string, text: string) {
+    this.fixtures.fetch[handle] = { key, text };
+  }
+  /** Which files the app asked for, and of whom. */
+  private fileOpens: { m: string; path: string }[] = [];
   private chats = new Map<string, { version: number; message: ChatMessage }>();
   private chatRequests: Extract<ClientMessage, {t: "chat.send"}>[] = [];
   private refuseNextChat = false;
@@ -395,6 +408,20 @@ export class MockHub {
       liveness: { state: "pending" }, events: [], start: "fixture::0", cursor: "c3:fixture::pv:0:00000000",
       fromStart: true, more: false,
     };
+  }
+  /** A subagent's own conversation, as its file has it. Without events there is no file. */
+  setSubagent(key: string, events?: TranscriptEvent[], subagent?: SubagentInfo) {
+    const page = { ...this.subagentPage(key), subagent }, id = `local/${key}`;
+    if (events) {
+      page.stream.gen = "file";
+      page.start = "fixture:file:0";
+      page.events = events;
+    }
+    this.pages.set(id, page);
+    this.cursors.set(id, new Map([[page.cursor, page.events.length]]));
+  }
+  private subagentPage(key: string): Page {
+    return { ...this.freshPage("claude"), key, stream: { ...this.fixtures.claude.stream, key, gen: "" }, liveness: { state: "none" } };
   }
   startFreshConversation(kind: "claude" | "codex", prompt: string) {
     const agent = this.agents.find((a) => a.m === "local" && a.term === `fresh-${kind}`)!;
@@ -729,6 +756,7 @@ export class MockHub {
       conversationReads: this.conversationReads,
       earlierReads: this.long?.asked ?? 0,
       historyRequests: this.historyRequests,
+      fileOpens: this.fileOpens,
       stopKeys: this.boxes.stopKeys,
       agents: this.agents,
       chatRequests: this.chatRequests,
@@ -937,7 +965,7 @@ export class MockHub {
     this.cursors.get(`${m}/${key}`)!.set(page.cursor, page.events.length);
     for (const client of this.clients)
       if (publish && client.watches.has(`${m}/${key}`))
-        this.emit(client, { t: "conv.events", m, key, events, cursor: page.cursor });
+        this.emit(client, { t: "conv.events", m, key, events, cursor: page.cursor, ...(page.subagent ? { subagent: page.subagent } : {}) });
   }
   /** The terminal moves on to another conversation, as after /clear. */
   setConversation(m: string, term: string, key: string, liveness: "live" | "exited" | "missing" = "live") {
@@ -1121,7 +1149,9 @@ export class MockHub {
     // A box address never reaches a handler written for terminals.
     const targets = ["m" in q ? q.m : undefined, "by" in q ? q.by?.m : undefined,
       "peer" in q ? q.peer?.m : undefined, ...("items" in q ? q.items.map((i) => i.m) : [])];
-    if (!boxMessages.has(q.t) && targets.some((m) => m && isBoxTarget(m))) {
+    // The hub reads this computer's files for its host agents itself.
+    const hostFile = (q.t === "file.open" || q.t === "file.ticket") && q.m === boxMachine("host");
+    if (!boxMessages.has(q.t) && !hostFile && targets.some((m) => m && isBoxTarget(m))) {
       if (re) err("not_supported");
       return;
     }
@@ -1244,8 +1274,13 @@ export class MockHub {
         break;
       }
       case "file.open": {
-        const result = this.files.get(q.path) ?? { file: { error: "gone" as const } };
-        this.emit(c, { t: "file.content", re: q.id, ...result });
+        this.fileOpens.push({ m: q.m, path: q.path });
+        const answer = () => {
+          const result = this.files.get(q.path) ?? { file: { error: "gone" as const } };
+          this.emit(c, { t: "file.content", re: q.id, ...result });
+        };
+        if (this.fileAnswers === "now") answer();
+        else if (this.fileAnswers === "late") this.heldFiles.push(answer);
         break;
       }
       case "file.ticket": {
@@ -1413,7 +1448,7 @@ export class MockHub {
           break;
         }
         const identity = `${q.m}/${key}`;
-        const p = this.pages.get(identity);
+        const p = this.pages.get(identity) ?? (key.split("/").length === 3 ? this.subagentPage(key) : undefined);
         if (!p) {
           err("not_found");
           break;
@@ -2316,6 +2351,8 @@ export interface MockControl {
   listAgain(): void;
   recoverBoxes(): void;
   setFile(path: string, file: FileContents, download?: string, downloadTTL?: number): void;
+  answerFiles(when: "now" | "late" | "never"): void;
+  setFetch(handle: string, key: string, text: string): void;
   startFreshConversation(kind: "claude" | "codex", prompt: string): void;
   chatReadiness(stage: "connecting" | "unrefreshed" | "ready"): void;
   setChatIdleWake(idleWake: boolean): void;
@@ -2366,6 +2403,8 @@ export interface MockControl {
   loseBlobs(): void;
   /** Changes a box agent as the hub would on seeing something. */
   boxScene(term: string, change: Partial<Agent>): void;
+  /** What the file of a subagent of this computer's has; without events there is none. */
+  setSubagent(key: string, events?: TranscriptEvent[], subagent?: SubagentInfo): void;
   /** What `elsewhere.fetch` answers: null where the hub can't give the words. */
   terminalSaid(said: MockBoxes["said"]): void;
 }
@@ -2502,6 +2541,8 @@ export async function createMockTransport(): Promise<Transport> {
     listAgain: () => hub.listAgain(),
     recoverBoxes: () => hub.boxes.recover(),
     setFile: (path, file, download, downloadTTL) => hub.setFile(path, file, download, downloadTTL),
+    answerFiles: (when) => hub.answerFiles(when),
+    setFetch: (handle, key, text) => hub.setFetch(handle, key, text),
     startFreshConversation: (kind, prompt) => hub.startFreshConversation(kind, prompt),
     chatReadiness: (stage) => hub.chatReadiness(stage),
     setChatIdleWake: (idleWake) => hub.setChatIdleWake(idleWake),
@@ -2548,6 +2589,7 @@ export async function createMockTransport(): Promise<Transport> {
     boxScene: (term, change) => hub.boxes.scene(term, change),
     offerAttach: (limits) => hub.attach.offer(limits),
     loseBlobs: () => hub.attach.lose(),
+    setSubagent: (key, events, subagent) => hub.setSubagent(key, events, subagent),
     terminalSaid: (said) => (hub.boxes.said = said),
   };
   return hub.transport();

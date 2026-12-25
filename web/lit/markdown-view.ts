@@ -13,6 +13,8 @@ type RenderOptions = {
   text?: TextRenderer;
   literal?: (text: string) => string;
   containsFileLink?: (span: MdSpan) => boolean;
+  /** A code span drawn as something else, or undefined for code as usual. */
+  code?: ((text: string) => unknown) | undefined;
 };
 
 export function spans(
@@ -26,7 +28,10 @@ export function spans(
       case "break":
         return html`<br />`;
       case "code":
-        return html`<code>${opts.literal?.(s.text) ?? s.text}</code>`;
+        return (
+          opts.code?.(s.text) ??
+          html`<code>${opts.literal?.(s.text) ?? s.text}</code>`
+        );
       case "bold":
         return html`<strong>${spans(s.spans, opts)}</strong>`;
       case "italic":
@@ -37,7 +42,9 @@ export function spans(
         return s.rel || s.spans.some((part) => opts.containsFileLink?.(part))
           ? spans(s.spans, opts)
           : html`<a href=${s.href} target="_blank" rel="noopener noreferrer"
-              >${spans(s.spans, opts)}</a
+              ><span class="words"
+                >${spans(s.spans, { ...opts, code: undefined })}</span
+              ></a
             >`;
       }
       case "image":

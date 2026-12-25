@@ -538,6 +538,66 @@ button.group-h:active {
 .list-pane {
   container-type: inline-size;
 }
+/* The list's header. Reload stands right beside the title, and stays there whatever the
+   connection does. */
+hub-agents .pane-header {
+  position: relative;
+}
+hub-agents .pane-header h1 {
+  flex: none;
+}
+hub-agents .pane-header .reload {
+  margin: 0 auto 0 calc(-1 * var(--space-1));
+}
+@container (max-width: 380px) {
+  /* No room beside the title: what is wrong with the connection stands under it. */
+  hub-agents .pane-header h1:has(~ .health) {
+    translate: 0 -8px;
+  }
+  hub-agents .pane-header .health {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    align-items: end;
+    gap: 6px;
+    width: 83px;
+    min-height: var(--header-h);
+    padding: 0 0 3px calc(var(--space-4) + var(--space-0));
+    line-height: 1rem;
+    white-space: nowrap;
+    background: none;
+  }
+  hub-agents .pane-header .health::before {
+    margin-bottom: 4px;
+  }
+  /* Its longest word needs the mark's room, or it runs under the icon. */
+  hub-agents .pane-header .health[data-state="reconnecting"]::before {
+    display: none;
+  }
+  hub-agents .pane-header .reload {
+    z-index: 1;
+  }
+}
+@media (pointer: fine) {
+  /* The smaller button's fill would touch the title. */
+  hub-agents .pane-header .reload {
+    margin-left: 0;
+  }
+  @container (max-width: 380px) {
+    hub-agents .pane-header .health {
+      width: 72px;
+      padding-left: 20px;
+    }
+  }
+}
+.reload[aria-busy="true"] {
+  color: var(--text);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .reload[aria-busy="true"] svg {
+    animation: turn 0.8s linear infinite;
+  }
+}
 .row-line2 .row-word {
   display: none;
 }
@@ -545,14 +605,6 @@ button.group-h:active {
   display: none;
 }
 @container (max-width: 319px) {
-  /* What is wrong with the connection stands in the title's place: there's no room for both. */
-  .pane-header h1:has(+ .health) {
-    position: absolute;
-    clip-path: inset(50%);
-  }
-  .pane-header .health {
-    margin: 0 auto 0 calc(-1 * var(--space-2));
-  }
   .row-line2--word {
     display: block;
   }
@@ -2725,6 +2777,13 @@ p {
   color: var(--text-muted);
   font-size: var(--text-sm);
 }
+/* It stands where the message field would, between the conversation's two lines. */
+.ended {
+  padding-inline: max(
+    var(--conv-inset),
+    (100% - var(--measure-conversation)) / 2
+  );
+}
 /* The composer's inset, which leaves a short machine name whole on a narrow phone. */
 hub-transcript .skeleton {
   padding-inline: 0;
@@ -3082,11 +3141,19 @@ hub-screen {
   border-top: 1px solid var(--border-subtle);
   background: var(--bg-card);
 }
-/* Its words stand where the sheet's other text does. */
-.sheet-end > .btn {
+/* About the app, apart from what's about the agent. */
+.sheet-app:not(:first-child) {
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border-subtle);
+}
+/* Its words stand where the sheet's other text does, and the fill under them reaches further. */
+.sheet-end > .btn,
+.sheet-app > .btn {
   justify-content: flex-start;
-  width: 100%;
-  padding-inline: 0;
+  width: calc(100% + 2 * var(--space-2) + 2px);
+  margin-inline: calc(-1 * var(--space-2) - 1px);
+  padding-inline: var(--space-2);
   text-align: left;
 }
 .chat-sheet:has(.chat-sheet-head) .sheet-end {
@@ -3213,6 +3280,21 @@ pre {
 /* The room for a finger lies around the words, and leaves the lines as high as they are. */
 .prose a {
   padding-block: calc((var(--target) - 1em) / 2);
+}
+/* That room reaches over the lines around. A link's own words lie over a neighbour's room, so a
+   tap on them opens theirs. */
+.prose a > .words {
+  position: relative;
+  z-index: 1;
+}
+/* A web page opens outside noclip, a file inside it. The joiner keeps the arrow with the last
+   word, and the selector after it keeps phones from drawing it as an emoji. */
+.prose a[href^="http"] > .words::after {
+  content: "\2060\2197\FE0E";
+  content: "\2060\2197\FE0E" / "";
+  font-size: 0.8em;
+  /* Else it makes its line higher than the others. */
+  line-height: 0;
 }
 .prose hr {
   border: 0;
@@ -4249,8 +4331,17 @@ hub-sent-files:has(.file, .thumb + .thumb) {
 
 .viewer--file {
   grid-template-rows: auto minmax(0, 1fr);
+  /* A long path is cut short, rather than widen the screen and take Download off it. */
+  grid-template-columns: minmax(0, 1fr);
   background: var(--bg-content);
   color: var(--text);
+}
+/* At a desk the file stands where the conversation is, and a sheet of the list lies over it. */
+@media (min-width: 900px) {
+  .viewer--file {
+    left: var(--list-w);
+    z-index: 5;
+  }
 }
 .viewer--file .viewer-bar {
   border-bottom: 1px solid var(--border-subtle);
@@ -4263,12 +4354,22 @@ hub-sent-files:has(.file, .thumb + .thumb) {
 }
 .viewer--file .viewer-stage {
   display: block;
+  /* The picture viewer's centring would hold here too, and put the start of a long line out of
+     reach, left of the screen. */
+  place-items: normal;
   overflow: auto;
   padding: var(--space-4);
 }
 .viewer--file .prose {
   max-width: var(--measure);
   margin: 0 auto;
+}
+/* Lines go from edge to edge, so that the numbers can stay at the left when the text scrolls. */
+.viewer-stage:has(> .file-lines) {
+  padding-inline: 0;
+}
+.viewer-stage:has(> .file-lines) > .ask-note {
+  margin: 0 var(--space-4) var(--space-3);
 }
 .file-lines {
   width: max-content;
@@ -4281,19 +4382,30 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   line-height: var(--leading-sm);
 }
 .file-line-text {
+  padding-right: var(--space-4);
   white-space: pre;
+  tab-size: 4;
 }
 .file-line-number {
   flex: none;
   box-sizing: content-box;
+  position: sticky;
+  left: 0;
   width: var(--gutter-width);
-  padding-right: var(--space-2);
-  color: var(--text-faint);
+  padding-inline: var(--space-4) var(--space-3);
+  background: var(--bg-content);
+  color: var(--text-muted);
   text-align: right;
   user-select: none;
 }
-.file-line--selected {
-  background: var(--attention-bg);
+/* The line a link names. Not amber: nothing waits for the user here. */
+.file-line--selected,
+.file-line--selected .file-line-number {
+  background: var(--bg-subtle);
+}
+.file-line--selected .file-line-number {
+  box-shadow: inset 3px 0 var(--accent);
+  color: var(--text);
 }
 .file-image {
   display: grid;

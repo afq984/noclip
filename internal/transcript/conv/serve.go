@@ -55,7 +55,9 @@ func (r Resolver) Read(ctx context.Context, raw json.RawMessage) (any, error) {
 		if p.Mode == "tail" {
 			header, _ := svc.Header()
 			c := transcript.Cursor{KeyH: transcript.KeyHash(p.Key), PV: header.PV}
-			return svc.Empty(c), nil
+			out := svc.Empty(c)
+			out.Subagent = svc.self()
+			return out, nil
 		}
 		return nil, fmt.Errorf("transcript unavailable")
 	}

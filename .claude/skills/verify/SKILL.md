@@ -1,0 +1,77 @@
+---
+name: verify
+description: Check a change to noclip end to end before calling it done - the hub and web app built from this checkout, a real Claude Code, a real browser and a conversation as long as the owner's. Use after any change to the hub, the web app or the harness adapters, besides the Bazel tests.
+---
+
+# Verify a change end to end
+
+The Bazel tests use small made-up data and stand-ins for most parts. This runs the whole of it at
+realistic size. It doesn't replace them.
+
+```sh
+node .claude/skills/verify/verify.mjs
+```
+
+About half a minute once Bazel has built; a step has two minutes, and the account ends a run after
+20 minutes whatever happens. It ends `PASSED` or `FAILED: n`, with a line for each
+step and a screenshot after each in the folder it names (`account.log` there is the hub's log).
+Read the screenshots of what you changed: a step that passes says nothing about how it looks.
+
+## What it does
+
+- Builds `//cmd/noclip`, `//web/lit:dist` and the pinned Claude Code and Chromium.
+- Runs the hub and the host agents on the test account, in a new folder and units made for the run,
+  against a stand-in for Claude's API (`standin.mjs`). No login, no real key, nothing leaves the
+  computer.
+- Makes a 190 MiB conversation as a terminal would have left it (`conversation.mjs`; `--mib N` for
+  another size), and a 3 MiB one.
+- In the browser, at a desk's size: pairs, goes on with the long conversation ("Continue here"),
+  sends, loads earlier messages, reloads, goes back to the first message of the short one while the
+  agent writes, starts a new agent, has one run a subagent and a command in the background, uses
+  the app's own Reload (also without the hub, and into a newer build), and looks at the long
+  conversation at a phone's width.
+
+## Check your own change
+
+The built-in steps don't know what you changed. Write a step that does it and checks the result,
+and pass it (it runs after the others, in the same browser):
+
+```js
+// /some/temporary/folder/rename.mjs
+export default async ({ page, url, sessions, out }) => {
+  await page.goto(url);
+  await page.getByRole("button", { name: "More" }).first().click();
+  // … do it, and throw if it went wrong.
+};
+```
+
+```sh
+node .claude/skills/verify/verify.mjs --step /some/temporary/folder/rename.mjs
+```
+
+A step gets `page` (Playwright's, at a desk's size), `url` (the hub), `sessions.big` and
+`sessions.small` (the made-up conversations), `questions.big` and `questions.small` (the number of
+each one's last question), `out` (the folder for your own screenshots), and:
+
+- `reach(false)` takes the hub out of the browser's reach, `reach(true)` brings it back.
+- `continueHere(page, url, sessions.small)` goes on with a made-up conversation, or, once a step
+  has, goes back to its agent. Its History page is `${url}/c/local/claude/<session>`; its agent's
+  address begins `${url}/a/` (`page.url()` once there).
+- `send(page, "words")` sends a message and waits for the answer, `Done: words`.
+- `until("what went wrong", async () => …)` waits for something to be so.
+
+A message with `@do [["Bash",{"command":"…"}]]` makes the agent run that tool; `@slow 20` keeps it
+working for 20 s. A step that's worth keeping goes into `steps.mjs`.
+
+## The test account
+
+It needs `ssh wh-test-linger@localhost` to work without a password (another account:
+`NOCLIP_VERIFY_ACCOUNT`), with Linger on and `node` there, and `node` and `bazel` here.
+
+A run leaves the account as it found it: what it makes is removed when it ends, also when it's
+killed, and the next run removes what a lost connection or a reboot left. It refuses to start while
+noclip runs there, or another run does. It never touches your own hub, settings or conversations.
+Don't add a way to point it at them, and don't put anybody's real conversation into it.
+
+The hub listens on the loopback address, which every account on the computer can reach, and pairing
+needs a code only the run has.

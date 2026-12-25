@@ -558,7 +558,7 @@ Ask = {"id":"dlg_7kq2…","hash":"9f1c…","exact":"77ab…","kind":"permission"
   merges agent maps across pages. Agent maps contain only calls referenced on a page;
   type/description previews are capped at 80/160 characters.
 - **Prompt anchor:** a prompt-free tail or reset page includes `previousPrompt` when
-  an earlier prompt exists. It is the latest prompt ID before `start` in the same
+  an earlier prompt exists, except in a subagent's own conversation, which nobody writes to. It is the latest prompt ID before `start` in the same
   file snapshot. The client keeps this ID alongside its events and uses the
   newest of the two sources. Earlier pages and watch updates can advance this
   knowledge. A reset or new stream generation discards the old anchor.
@@ -1385,7 +1385,7 @@ diagnostic, attribution or capability a box supplies routes a request, names a t
 | `driver.startedAt` | The hub's clock, in ms, when it accepted the start or Resume that made `driver.run`. It is saved, so it is the same on every device and after a restart. Left out for a run started before the hub saved it. |
 | `completionSeq` | The hub's count of committed results. A turn of Claude Code's own in which the model wasn't asked, as it tells of work a stopped run left, isn't counted. |
 | `mode` | `"plan"` while the harness says that it is in plan mode: it plans, and changes nothing. No other mode is sent. Only while `status` isn't `unknown`. |
-| `background` | `{agents?, commands?, tasks?}`: the work Claude Code lists as running beside or after its main turn (`system/background_tasks_changed`, the whole list each time), and the subagents that the turn itself waits for, which aren't in that list. `commands` counts `local_bash` (the Monitor tool's too), `monitor_ws`, `monitor_mcp` and `mcp_task`; `agents` counts every other type, ones the hub doesn't know included. `ambient` tasks aren't counted. A zero is left out, and the field when both are. Only while `status` isn't `unknown`. `tasks` is each of them, `{id, kind: "agent"\|"command", type?, description?, startedAt?}`, in the order they came: one that still runs never moves. `id` is Claude Code's, `type` a subagent's ("Explore"), `description` the model's words, or a command that it gave none; the two are cut to 80 and 200 B. `startedAt` is in ms, by the clock of Claude Code's machine, and left out where Claude Code doesn't say it (2.1.332). What doesn't fit is left out ("Hard limits", below). |
+| `background` | `{agents?, commands?, tasks?, unlisted?}`: the work Claude Code lists as running beside or after its main turn (`system/background_tasks_changed`, the whole list each time), and the subagents that the turn itself waits for, which aren't in that list. `commands` counts `local_bash` (the Monitor tool's too), `monitor_ws`, `monitor_mcp` and `mcp_task`; `agents` counts every other type, ones the hub doesn't know included. `ambient` tasks aren't counted. A zero is left out, and the field when both are. Only while `status` isn't `unknown`. `tasks` is each of them, `{id, kind: "agent"\|"command", type?, description?, startedAt?, call?}`, in the order they came: one that still runs never moves. `id` is Claude Code's, `type` a subagent's ("Explore"), `description` the model's words, or a command that it gave none; the two are cut to 80 and 200 B. `startedAt` is in ms, by the clock of Claude Code's machine, and left out where Claude Code doesn't say it (2.1.332). `call` is the tool use that started a subagent the turn waits for: its step has no result yet to name it. What doesn't fit is left out ("Hard limits", below). `unlisted: true`: that includes a subagent the turn waits for, which isn't counted either; until the turn ends. |
 | `elsewhere` | `{state, both?, said?, terminal?, since?, pid?}`: another program has the session of a host agent, or had it ("Another program in the session"). From Claude Code's own list of its live sessions and the session's file. `open` and `written` only while the driver is `live`, `both` always. |
 | `stale` | True while the hub can't watch the box (`router` set, closed, or in any phase but `running`), and while it can't read the agent's records; `asOf` is its last contact. Never for an agent whose driver is `stopped` or `failed`: nothing about it can change unseen. |
 | `conv.liveness` | From `driver.state`: `pending` before the driver is live, `live` while live or stopping, `exited` once it ends or fails, `stale` while unconfirmed. |
@@ -1542,6 +1542,13 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
 - **`liveness`** has state `none` while there is nothing yet, else `live`, and reason `limited` while the agent prints
   too much to show live: until its turn ends, only what the file has is shown. Whether the agent still runs is in the
   list only, as its `conv.liveness`.
+- **A subagent's own conversation** is read from its file, as an old conversation is: `conv.open` with `m` `local` and the
+  key `claude/<session>/<agent id>`, for a host agent too. The ID is a task's `id` in `background`, or `agentId` of the
+  result of the step that started it. It follows the file while the subagent writes. A page of its end, and
+  `conv.events` with what it wrote since, have `subagent: {type?, desc?, nested?}`, from the file beside it that says
+  what it was started as; `nested` if another subagent started it. Without a file the page is empty and its `stream.gen`
+  is `""`: it's about to be written, or gone.
+  Its first `user` event is the task, and every other is the agent's, too, never the user's.
 - **Only for the conversation this connection has open:** a `conv.before` or `conv.fetch` for another one, or for a page
   that was replaced, is `not_found`.
 - **Refusals of `conv.open`:** `not_found`; `queue_full` when eight conversations are being read; `box_unavailable` with
@@ -1591,7 +1598,7 @@ don't fit a box agent, whose real IDs alone come to more; these figures are this
 | `label`, `folder`, `model`, `name` | 64, 256, 128, 64 B; no control character (Unicode's Cc); a longer one is refused |
 | One item of `questions`, its header and options included | 1,024 B. Over that, the options' descriptions go first, then the questions' text, the longest first; headers and labels stay while they fit. Where those of all don't, questions are left out from the end, counted in `moreParts`. Marked `clipped` |
 | `questions` of one agent | 3,072 B; the rest are only counted in `moreQuestions` |
-| `background.tasks` of one agent | 3,072 B; one that Claude Code lists is then only counted in `agents` or `commands`, and a subagent that the turn waits for not at all |
+| `background.tasks` of one agent | 3,072 B; one that Claude Code lists is then only counted in `agents` or `commands`, and a subagent that the turn waits for not at all, which `unlisted` says |
 | One `box.send.state` | 400 B |
 | `driver.error` | 512 B |
 | One `agents.snapshot`, `agents.page` or `agents.delta` | 65,536 B, half of what closes the socket (`internal/hub/api/outbound.go:45–89`) |
