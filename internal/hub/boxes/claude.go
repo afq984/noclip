@@ -191,7 +191,9 @@ func claudeCommand(home string, s *start, msg messaging, state string) (client.C
 	if model == "default" {
 		model = ""
 	}
-	model = cmp.Or(s.model, model) // a chosen "default" is said: a session goes on with its last model
+	// A chosen "default" is said: without it, the user's settings or the session's last
+	// model decide.
+	model = cmp.Or(s.model, s.Requested.Model, model)
 	// Every start words the text anew, for the version the agent began with.
 	stock := "Started by " + s.Starter + " in noclip. The user may talk to you directly. "
 	if s.StockVersion == 1 {
@@ -215,7 +217,7 @@ func claudeCommand(home string, s *start, msg messaging, state string) (client.C
 	}
 	cmd, err := claude.Command(home, claude.Start{
 		Operation: operation, Session: s.Session, Snapshot: claude.Snapshot(s.SnapshotPolicy),
-		Folder: s.Resolved.Folder, Mode: s.Resolved.Mode, Model: model, Effort: s.effort,
+		Folder: s.Resolved.Folder, Mode: s.Resolved.Mode, Model: model, Effort: cmp.Or(s.effort, s.Requested.Effort),
 		StockText: stock, Programs: msg.programs(s.Box),
 	})
 	if err == nil {

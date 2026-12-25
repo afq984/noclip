@@ -81,6 +81,11 @@ func (c *chooser) resumed(t *testing.T) string {
 		return d.Run == run && d.State == "live"
 	})
 	c.uses(t, launch.HostID, c.agent, "Big 1.0 low") // as the stand-in always begins
+	return c.lastRun(t)
+}
+
+func (c *chooser) lastRun(t *testing.T) string {
+	t.Helper()
 	data, err := os.ReadFile(c.dir + "/args")
 	check(t, err)
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
@@ -136,6 +141,90 @@ func TestConfigureAgent(t *testing.T) {
 	_, err = r.ask(k, request{Source: "device", Key: "configure/gone/effort", Kind: "effort"}, "low")
 	check(t, err)
 	c.uses(t, launch.HostID, c.agent, "Big 1.0 low")
+}
+
+// A new agent uses what the user chose of what the harness listed last, and so do
+// its later runs. The app has that list with the box.
+func TestStartChoices(t *testing.T) {
+	c := newChooser(t, "", "Big 1.0 low")
+	until(t, "the list", func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return len(c.last[launch.HostID].Models) == 4
+	})
+	start := func(key, model, effort string) error {
+		made, err := c.m.StartAgent(t.Context(), c.s, AgentStart{Device: "device", Key: key, Box: launch.HostID, Harness: "claude", Model: model, Effort: effort})
+		if err == nil {
+			c.agent = made.Agent
+			c.uses(t, launch.HostID, c.agent, "Big 1.0 low") // as the stand-in always begins
+		}
+		return err
+	}
+	for _, x := range []struct{ model, effort, run string }{
+		{"small", "", "run --model small"},
+		{"", "high", "run --effort high"},
+		{"default", "", "run --model default"}, // which the user's settings may not have
+		{"big", "high", "run --model big --effort high"},
+	} {
+		if err := start(x.run, x.model, x.effort); err != nil {
+			t.Fatal(x, err)
+		}
+		if got := c.lastRun(t); got != x.run {
+			t.Errorf("began with %q, want %q", got, x.run)
+		}
+		if got := c.resumed(t); got != x.run {
+			t.Errorf("resumed with %q, want %q", got, x.run)
+		}
+		run := c.driverOf(t, launch.HostID, c.agent).Run
+		if s, err := scanStart(c.db.DB.QueryRow(selectStart+" WHERE job=?", run)); err != nil || s.Requested != (startChoices{}) {
+			t.Error("a Resume asked for", s.Requested, err)
+		}
+	}
+	agent := c.agent
+	if err := start("run --model big --effort high", "big", "high"); err != nil || c.agent != agent {
+		t.Error("the same start again:", err, c.agent, agent)
+	}
+	if err := start("run --model big --effort high", "big", "low"); err != ErrKeyReused {
+		t.Error("another effort under its key:", err)
+	}
+	if got := c.configure(t, "small", ""); got != "small" {
+		t.Fatal(got)
+	}
+	if got := c.resumed(t); got != "run --model small --effort high" {
+		t.Errorf("after another choice: %q", got)
+	}
+	for _, x := range [][2]string{{"huge", ""}, {"", "highest"}, {"small", "low"}} {
+		if err := start("not listed", x[0], x[1]); err != ErrNotOffered {
+			t.Error(x, err)
+		}
+	}
+	c.exec(t, "DELETE FROM agent_models")
+	if err := start("no list", "big", ""); err != ErrNotOffered {
+		t.Error("without a list:", err)
+	}
+}
+
+// A box offers what its own latest agent was told, or else the latest of all.
+func TestOffered(t *testing.T) {
+	f := newFixture(t)
+	is := func(box, want string) {
+		t.Helper()
+		list, err := records{f.db}.offered(t.Context(), box)
+		check(t, err)
+		if got := fmt.Sprint(Choices(list)); got != want {
+			t.Errorf("%s offers %s, want %s", box, got, want)
+		}
+	}
+	is("one", "[]")
+	for i, x := range [][2]string{{"one", "new"}, {"one", "old"}, {"two", "newest"}, {"two", "undated"}} {
+		f.exec(t, `INSERT INTO agent_models(box,agent,job,list,model,effort,since,due,message) VALUES(?1,?2,?2,json_array(json_object('value',?2,'name',?2)),'','',0,0,0)`, x[0], x[1])
+		if x[1] != "undated" {
+			f.exec(t, "INSERT INTO run_starts(box,job,at) VALUES(?,?,?)", x[0], x[1], []int{2, 1, 3}[i])
+		}
+	}
+	is("one", "[{new new  []}]")
+	is("two", "[{newest newest  []}]")
+	is("three", "[{newest newest  []}]")
 }
 
 // What a command that the user sends changes is a choice like the app's, in the

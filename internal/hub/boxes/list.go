@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"slices"
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
@@ -68,6 +69,13 @@ func (r records) view(ctx context.Context, id string, last *found) (hub.Box, err
 		log.Printf("box %s is closed, its record can't be read: %v (to stop it: systemctl --user stop %s)", id, err, launch.UnitName(id))
 		closed.Kind = kind(id)
 		return closed, nil
+	}
+	if slices.Contains(v.Harnesses, "claude") {
+		offers, err := r.offered(ctx, id)
+		if err != nil {
+			return v, err
+		}
+		v.Models = Choices(offers)
 	}
 	if b.Phase == "running" {
 		v.Router = "recovering"

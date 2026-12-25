@@ -5,7 +5,6 @@ package boxes
 // held messages, under the asking agent's own keys.
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -216,13 +215,14 @@ func (m *Manager) saveAgentSend(ctx context.Context, q AgentRequest, rid, sum st
 	})
 }
 
-// A new agent gets its starter's folder, mode and model. In a box it can't have
-// another folder (docs/decisions.md).
+// A new agent gets its starter's folder and mode, and the model that the user chose
+// for its starter, unless the starter names one. In a box it can't have another
+// folder (docs/decisions.md).
 func (m *Manager) saveAgentStart(ctx context.Context, s Setup, q AgentRequest, rid, sum string) (string, error) {
-	var folder, mode, model, name string
-	err := m.store.DB.QueryRowContext(ctx, `SELECT s.folder,s.mode,s.model,d.name FROM box_starts s
+	var folder, mode, name string
+	err := m.store.DB.QueryRowContext(ctx, `SELECT s.folder,s.mode,d.name FROM box_starts s
 		JOIN box_drivers d USING(box,agent) WHERE s.box=? AND s.job=? AND s.agent=?`,
-		q.Box, q.Run, q.Agent).Scan(&folder, &mode, &model, &name)
+		q.Box, q.Run, q.Agent).Scan(&folder, &mode, &name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrCallerGone
 	} else if err != nil {
@@ -238,9 +238,15 @@ func (m *Manager) saveAgentStart(ctx context.Context, s Setup, q AgentRequest, r
 	if q.Name != "" && !agentwire.ValidName(q.Name) {
 		return "", ErrNotOffered
 	}
+	model := q.Model
+	if model == "" {
+		if model, err = chosen(ctx, m.store, q.Box, q.Agent, "model"); err != nil {
+			return "", err
+		}
+	}
 	source := agentSource + q.Agent
 	got, err := m.StartAgent(ctx, s, AgentStart{Device: source, Key: q.Key, Box: q.Box, Harness: "claude",
-		Folder: folder, Mode: mode, Model: cmp.Or(q.Model, model), Name: q.Name,
+		Folder: folder, Mode: mode, Model: model, Name: q.Name,
 		Message: StartMessage{RID: rid, Text: q.Text},
 		asked:   &asked{q, heading("the agent that started you", q.Agent, name), sum}})
 	return got.Agent, err

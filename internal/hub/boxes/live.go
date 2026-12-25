@@ -169,14 +169,18 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 		return 0, err
 	}
 	kids, by, last := make([]child, len(all)), make(map[child]*liveAgent), make(map[string]string)
+	news := false // which may be another list of models for the box
 	for i, a := range all {
 		kids[i], by[a.child], last[a.Run] = a.child, a, a.input+" "+a.startup
 		a.changed = x.last[a.Run] != last[a.Run]
+		news = news || a.changed
 		if _, seen := x.last[a.Run]; !seen {
 			x.owed[a.Run] = true // an earlier hub may have saved a request and not answered it
 		}
 	}
-	x.last = last
+	if x.last = last; news {
+		x.m.changed(x.local.id, nil)
+	}
 	commit := func(ctx context.Context, k child, in claude.Input, d claude.Output, faults ...streamRange) error {
 		busy = 1
 		by[k].changed = by[k].changed || d.Recounted || len(d.Observations)+len(d.Faults)+len(faults) > 0

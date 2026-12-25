@@ -44,7 +44,7 @@ makes afresh for each invocation and repeats on every retry of it.
 - `name`: 1 to 64 bytes, no control character. The sender picks it, so it must not be able to shape the line noclip
   writes above a message.
 - `folder` is absolute, or left out. In a box the new agent gets its starter's, and the hub refuses another.
-- `model` is one of the box's list, or left out.
+- `model` is one of the box's list, or left out. Then it's the one that the user chose for the starter, if any.
 - `ok` means the agent and its first message are saved, however the start then goes.
 
 ### `send`

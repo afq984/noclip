@@ -14,7 +14,7 @@ import (
 
 // An empty request field means omitted. An explicit default has a name.
 type startChoices struct {
-	Folder, Mode, Model string
+	Folder, Mode, Model, Effort string
 }
 
 // Compare only the original request on retry. Source comes from the
@@ -98,7 +98,9 @@ const selectStart = `SELECT box,job,instance,start_id,source,request_key,kind,co
 	coalesce(operation,''),coalesce(requested_folder,''),coalesce(requested_mode,''),coalesce(requested_model,''),
 	coalesce(folder,''),coalesce(mode,''),coalesce(model,''),coalesce(starter,''),
 	coalesce(stock_version,0),coalesce(snapshot_policy,''),coalesce(accept_incomplete_scan,0),
-	coalesce(expected_job,''),coalesce(origin_job,''),coalesce(origin_turn,''),coalesce(message,''),coalesce(requested_name,'') FROM box_starts`
+	coalesce(expected_job,''),coalesce(origin_job,''),coalesce(origin_turn,''),coalesce(message,''),coalesce(requested_name,''),
+	coalesce((SELECT value FROM agent_choices c WHERE operation<>'resume'
+		AND (c.box,c.agent,c.kind,c.request)=(box_starts.box,box_starts.agent,'effort',0)),'') FROM box_starts`
 
 func scanStart(row *sql.Row) (start, error) {
 	var s start
@@ -107,7 +109,7 @@ func scanStart(row *sql.Row) (start, error) {
 		&s.Operation, &s.Requested.Folder, &s.Requested.Mode, &s.Requested.Model,
 		&s.Resolved.Folder, &s.Resolved.Mode, &s.Resolved.Model, &s.Starter,
 		&s.StockVersion, &s.SnapshotPolicy, &s.AcceptIncompleteScan, &s.ExpectedJob, &s.OriginJob, &s.OriginTurn,
-		&s.Message, &s.Name)
+		&s.Message, &s.Name, &s.Requested.Effort)
 	if s.Operation != "create" {
 		s.RequestedSession = s.Session
 	}
@@ -245,6 +247,9 @@ func (r records) saveStart(ctx context.Context, s start, p client.Pending) error
 			}
 			if _, err := c.ExecContext(ctx, "INSERT INTO run_starts(box,job,at) VALUES(?,?,?)",
 				s.Box, s.Job, time.Now().UnixMilli()); err != nil {
+				return err
+			}
+			if err := chooseFirst(ctx, c, s); err != nil {
 				return err
 			}
 		}

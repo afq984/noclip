@@ -86,6 +86,15 @@ func taken(ctx context.Context, c *sql.Conn, k child, kind string, request int64
 	return err
 }
 
+// chooseFirst saves what the user chose for a new agent. No request of the agent's
+// has the ID 0, so whatever is taken later replaces it.
+func chooseFirst(ctx context.Context, c *sql.Conn, s start) error {
+	_, err := c.ExecContext(ctx, `INSERT INTO agent_choices(box,agent,kind,request,value,took)
+		SELECT ?1,?2,column1,0,column2,0 FROM (VALUES('model',?3),('effort',?4)) WHERE column2<>''`,
+		s.Box, s.Agent, s.Requested.Model, s.Requested.Effort)
+	return err
+}
+
 // chosen is the model or the effort that the user chose last for an agent and its
 // harness took, or "".
 func chosen(ctx context.Context, db *store.Store, box, agent, kind string) (value string, err error) {
