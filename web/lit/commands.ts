@@ -50,8 +50,11 @@ export function usable(list: AgentCommand[]): AgentCommand[] {
   const word = (name: string) => !/\s/.test(name);
   const bare = (name: string) => name.replace(/\p{Cc}/gu, "");
   const line = (text: string) => text.replace(/\p{Cc}+/gu, " ").trim();
+  // The mark is kept by name, so a second of one name is left out.
+  const listed = new Set<string>();
   return list.flatMap(({ name, hint, description, aliases, own }) => {
-    if (!word(name) || !bare(name)) return [];
+    if (!word(name) || !bare(name) || listed.has(bare(name))) return [];
+    listed.add(bare(name));
     return {
       name: bare(name),
       ...(hint && { hint: line(hint) }),

@@ -87,3 +87,10 @@ test("control characters are taken out, and a name with a space isn't listed", (
     ],
   );
 });
+
+test("of two with one name, the first is listed", () => {
+  assert.deepEqual(
+    usable([{ name: "one", own: true }, { name: "two" }, { name: "one" }]),
+    [{ name: "one", own: true }, { name: "two" }],
+  );
+});

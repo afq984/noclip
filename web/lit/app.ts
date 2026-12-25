@@ -722,8 +722,10 @@ export class HubApp extends SignalWatcher(LitElement) {
   ) {
     const m = this.hub;
     // 229: as in enterToSend, the Enter that only ends a composed word.
-    if (!atDesk() || e.isComposing || e.keyCode === 229) return false;
+    if (e.isComposing || e.keyCode === 229) return false;
     if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
+    // Escape closes wherever there's a key for it. The rest goes with the mark, at a desk.
+    if (e.key !== "Escape" && !atDesk()) return false;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       const by = e.key === "ArrowDown" ? 1 : rows.length - 1;
       const { name } = rows[(marked + by) % rows.length]!.command;
