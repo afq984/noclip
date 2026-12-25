@@ -27,6 +27,15 @@ type AgentModels struct {
 	Effort string // "" for a model without levels
 }
 
+// Choices is a harness's list as the app gets it.
+func Choices(list []claude.Model) []hub.ModelChoice {
+	var out []hub.ModelChoice
+	for _, m := range list {
+		out = append(out, hub.ModelChoice{Value: m.Value, Name: m.Name, Description: m.Description, Efforts: m.Efforts})
+	}
+	return out
+}
+
 // ErrNoModels means that the agent's harness doesn't tell its models.
 var ErrNoModels = errors.New("the harness doesn't tell its models")
 
@@ -152,6 +161,21 @@ func readModels(ctx context.Context, db *store.Store, box, job string) (AgentMod
 	}
 	a.Name = cmp.Or(a.Name, model)
 	return a, err
+}
+
+// offered is what Claude Code listed last, for a new agent in a box: to the box's
+// agent that started latest, or if none was told, to the latest of all.
+func (r records) offered(ctx context.Context, box string) (list []claude.Model, err error) {
+	var said []byte
+	err = r.db.DB.QueryRowContext(ctx, `SELECT m.list FROM agent_models m LEFT JOIN run_starts s USING(box,job)
+		ORDER BY m.box=? DESC, s.at DESC LIMIT 1`, box).Scan(&said)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(said, &list)
+	}
+	return list, err
 }
 
 // AgentModels asks the harness of an agent that runs, and returns what it says.

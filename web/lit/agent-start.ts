@@ -15,7 +15,8 @@ export type Choice = {
   place?: Place;
   typed?: Place;
   harness?: string;
-  model?: string;
+  /** What it runs with, as `agent.start` takes it. Empty for the user's own settings. */
+  uses?: { model?: string };
 };
 /** A start as it's saved before it's sent, until the hub answers it. */
 export type Starting = {
@@ -130,19 +131,21 @@ export const takesAgents = (model: HubStore, box: Box | undefined) =>
   ((box.phase === "running" && !box.router && boxReason(box) !== "closed") ||
     startsItself(box));
 
-/** Each harness and model that can be started in a box, the hub's default first. */
+/** Each harness and model that can be started in a box, first what the user's own settings
+ * have. The harness's default, which may be another model, isn't offered beside that. */
 export function picks(model: HubStore, box: Box | undefined) {
   return (model.boxSupport?.harnesses ?? [])
     .filter((h) => h.agents && box?.harnesses.includes(h.kind))
     .flatMap((h) =>
-      [...new Set([...(h.models ?? ["default"]), ...(box?.models ?? [])])].map(
-        (name, i) => ({
-          harness: h.kind,
-          model: name,
-          first: i === 0,
-          label: `${h.name} · ${name === "default" ? "Default model" : name}`,
-        }),
-      ),
+      [
+        { value: "", name: "Default model" },
+        ...(box?.models ?? []).filter((m) => m.value !== "default"),
+      ].map(({ value, name }) => ({
+        harness: h.kind,
+        model: value,
+        first: !value,
+        label: `${h.name} · ${name}`,
+      })),
     );
 }
 
@@ -274,9 +277,11 @@ export class AgentStart {
       model,
       box ?? model.boxes.find((b) => picks(model, b)[0]),
     );
-    const { harness, model: name } = this.chosen.get();
+    const { harness, uses } = this.chosen.get();
     return (
-      all.find((p) => p.harness === harness && p.model === name) ??
+      all.find(
+        (p) => p.harness === harness && p.model === (uses?.model ?? ""),
+      ) ??
       all.find((p) => p.harness === harness) ??
       all[0]
     );
@@ -318,7 +323,11 @@ export class AgentStart {
       message: { rid: boxRid(), text },
       pressed: Date.now(),
     };
-    this.choose(model, { place, harness: pick.harness, model: pick.model });
+    this.choose(model, {
+      place,
+      harness: pick.harness,
+      uses: { model: pick.model },
+    });
     // Saved before it shows as under way or is sent: a reload then loses nothing the app has
     // said it's doing, and however the answer is lost, the same key is asked again.
     const mine = this.sent;

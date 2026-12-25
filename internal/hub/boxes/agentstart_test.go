@@ -97,7 +97,7 @@ func TestStartAgent(t *testing.T) {
 	}
 
 	// A later agent sorts after an earlier one, also in a folder under the home.
-	changed.Key, changed.Mode, changed.Model = "two", "bypassPermissions", "default"
+	changed.Key, changed.Mode = "two", "bypassPermissions"
 	changed.Name = "" // none given, none made up
 	check(t, os.Mkdir(filepath.Join(f.s.Home, "work"), 0700))
 	second, err := start(changed)

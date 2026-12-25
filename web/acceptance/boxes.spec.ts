@@ -1963,7 +1963,7 @@ test("the model shown is the one that starts, after picking back and forth", asy
       label,
       harnesses: ["claude"],
       phase: "running",
-      models,
+      models: models.map((value) => ({ value, name: value })),
     });
     window.__mockHub!.upsert(
       [],

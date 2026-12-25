@@ -17,7 +17,6 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/boxes"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/transcript"
 )
@@ -135,7 +134,7 @@ func (x *connection) powerBox(id, box string, on bool) {
 // startAgent answers agent.start, refusing in the mock's order.
 func (x *connection) startAgent(id string, req map[string]json.RawMessage) {
 	q := boxes.AgentStart{Device: x.device, Key: get[string](req, "key"), Box: get[string](req, "box"), Harness: get[string](req, "harness"),
-		Folder: get[string](req, "folder"), Mode: get[string](req, "mode"), Model: get[string](req, "model"),
+		Folder: get[string](req, "folder"), Mode: get[string](req, "mode"), Model: get[string](req, "model"), Effort: get[string](req, "effort"),
 		Name: get[string](req, "name"), AcceptIncompleteScan: get[bool](req, "acceptIncompleteScan")}
 	if m := get[struct{ RID, Text string }](req, "message"); m.RID != "" || m.Text != "" {
 		q.Message = boxes.StartMessage{RID: m.RID, Text: m.Text}
@@ -157,7 +156,7 @@ func (x *connection) startAgent(id string, req map[string]json.RawMessage) {
 		x.reply(id, boxError("not_found", "not_found", nil), 0)
 	case given("session") && (q.Box != launch.HostID || kept.Agent != "claude" || q.Harness != "claude"):
 		x.err(id, "not_supported") // a box has no conversation noclip didn't start
-	case !boxKey.MatchString(q.Key) || q.Harness == "" || given("folder") && badFolder(q.Folder) || given("model") && badModel(q.Model) ||
+	case !boxKey.MatchString(q.Key) || q.Harness == "" || given("folder") && badFolder(q.Folder) || given("model") && badModel(q.Model) || given("effort") && badModel(q.Effort) ||
 		given("name") && !agentwire.ValidName(q.Name) || given("message") && !q.Message.Valid(x.s.Queue.Limits.TextBytes):
 		x.err(id, "bad_request")
 	case given("mode") && q.Mode == "": // an empty one here would mean the default
@@ -224,12 +223,7 @@ func (x *connection) agentModels(id string, req map[string]json.RawMessage) {
 			return
 		}
 		ok := uses(got)
-		models := make([]claude.Model, len(got.Models))
-		for i, m := range got.Models {
-			m.Resolved = "" // the app marks the entry that value names
-			models[i] = m
-		}
-		ok["models"] = models
+		ok["models"] = boxes.Choices(got.Models)
 		x.reply(id, ok, 0)
 	}()
 }
@@ -503,7 +497,7 @@ func boxError(code, msg string, detail map[string]string) map[string]any {
 }
 
 // The hub can start Claude Code in a box. It can't start Codex yet.
-var boxHarnesses = []map[string]any{{"kind": "claude", "name": "Claude Code", "agents": true, "modes": boxes.ClaudeModes, "models": boxes.ClaudeModels},
+var boxHarnesses = []map[string]any{{"kind": "claude", "name": "Claude Code", "agents": true, "modes": boxes.ClaudeModes},
 	{"kind": "codex", "name": "Codex", "agents": false}}
 
 // welcomeBoxes adds what an app is told about boxes. Box records that

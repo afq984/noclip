@@ -305,7 +305,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
                   options[(event.target as HTMLSelectElement).selectedIndex]!;
                 start.choose(m, {
                   harness: chosen.harness,
-                  model: chosen.model,
+                  uses: { model: chosen.model },
                 });
               }}
             >
