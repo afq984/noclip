@@ -87,11 +87,8 @@ const keyOf = (agent: string) => `comments:${agent}`;
 /** The agent whose comments a file of `machine`, opened from the screen there is, takes: the
  * conversation's, or the one a subagent belongs to. */
 export function commentsOwner(model: HubStore, machine: string) {
-  const sub = model.agent ? undefined : subagentOf(model);
-  const a = model.agent ?? sub?.agent;
-  // A host's subagent is read, with its links, as a conversation of this computer's.
-  const same = a?.m === machine || (sub && machine === "local");
-  return same && takesComments(model, a) ? a : undefined;
+  const a = model.agent ?? subagentOf(model)?.agent;
+  return a?.m === machine && takesComments(model, a) ? a : undefined;
 }
 
 /** An agent, as far as its comments go: they're its, whatever conversation it's in. */

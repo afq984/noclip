@@ -178,13 +178,20 @@ test.describe("desk", () => {
       },
     );
     await transcript(page).getByRole("link", { name: "line five" }).click();
+    // The bar at the number, and the line's own tint.
     const mark = () =>
       number(page, 5).evaluate((el) => getComputedStyle(el).boxShadow);
+    const tint = (line: number) =>
+      row(page, line).evaluate((el) => getComputedStyle(el).backgroundColor);
     await expect(row(page, 5)).toHaveClass(/selected/);
     expect(await mark()).not.toBe("none");
+    const linked = await tint(5);
+    expect(linked).not.toBe(await tint(4));
     await number(page, 8).click();
     await expect(writing(page)).toBeFocused();
     expect(await mark()).toBe("none");
+    expect(await tint(8)).toBe(linked);
+    expect(await tint(5)).not.toBe(linked);
     await page.keyboard.press("Escape");
     expect(await mark()).not.toBe("none");
   });

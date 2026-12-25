@@ -1525,13 +1525,14 @@ the next message. `welcome.boxes.comments: {bytes, count}` says that host agents
 way to write one.
 
 - `box.send` takes `payload.comments` beside `payload.text` and `blocks`; the text may then be empty. Each is
-  `{path, line, endLine?, lines, more?, seenAt, text}`: `path` absolute, `line` and `endLine` as the file had them,
-  `lines` what the user saw there, at most 10, each at most 500 characters (the app cuts a longer one and ends it "…"),
-  `more` how many lines of the range `lines` leaves out, `seenAt` in Unix ms when the file was read, `text` the
-  comment. `text` has the control characters a `box.send` text may have, `lines` a tab besides none, `path` none; else
+  `{path, line, endLine?, lines, more?, seenAt, text}`: `path` absolute, `line` and `endLine` as the file had them
+  (`endLine` only when past `line`), `lines` what the user saw there, at least 1 and at most 10, each at most 500 code
+  points (the app cuts a longer one and ends it "…"), `more` how many lines of the range `lines` leaves out, `seenAt`
+  in Unix ms when the file was read, `text` the comment, never empty. `text` has the control characters a `box.send` text may have, `lines` a tab besides none, `path` none; else
   `bad_request`.
 - Limits: at most `count` comments, and at most `bytes` of UTF-8 counted as the payload's `text` plus every comment's
-  `path`, `lines` and `text`; past either, `too_large`. What the hub writes around them isn't counted, so the app can
+  `path`, `lines` and `text`; past either, `too_large`. They're 30 and 16384: comments are never cut or previewed, so
+  they must fit a client message and a page of the conversation. What the hub writes around them isn't counted, so the app can
   count the same. A box refuses `comments` `not_supported`, and `agent.start` takes none.
 - The agent gets one text: the user's words, then the comments written out, then the files' note. The hub writes:
 
@@ -1545,10 +1546,11 @@ way to write one.
       Comment: Answer 400 when the path is empty.
 
   "line 7" for one line; `(12 more lines)` under the quote where `more` is; the fence is longer than any run of `~`
-  that begins a quoted line; the time is in the hub's zone, which is the agent's.
+  that begins a quoted line, after up to 3 spaces too; the time is in the hub's zone, which is the agent's.
 - In a conversation the event's `text` is the user's words alone, and it has `comments: [...]`, the same records as
   sent. As with files: where the hub can't tell that it wrote the message, it keeps the whole text.
-- A repeat of a `rid` with other comments is `rid_conflict`.
+- A repeat of a `rid` with other comments is `rid_conflict`: they're part of what's compared. A message the app takes
+  back while the hub can't have it gives its comments back to the agent, as it does files.
 
 **Files a host agent names.** The hub reads the host's files itself; no coordinator is needed.
 

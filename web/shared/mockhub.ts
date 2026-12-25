@@ -123,7 +123,7 @@ export class MockHub {
   private chatVersion = 0;
   private files = new Map<string, { file: FileContents; content?: string; download?: string; downloadTTL?: number }>();
   /** What welcome offers of comments on lines. Null is a hub that takes none. */
-  comments: CommentLimits | null = { bytes: 64 * 1024, count: 50 };
+  comments: CommentLimits | null = { bytes: 16384, count: 30 };
   // With `content`, the text goes by that address where the app asks for that. A test serves it.
   setFile(path: string, file: FileContents, download?: string, downloadTTL = 600_000, content?: string) {
     this.files.set(path, { file, ...(download ? { download, downloadTTL } : {}), ...(content ? { content } : {}) });
