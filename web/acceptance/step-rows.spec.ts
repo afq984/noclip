@@ -235,6 +235,7 @@ test("a step that went wrong says so in words", async ({ page }) => {
     ["error", undefined, "failed · 20 lines"],
     ["error", 2, "✕ exit 2"],
     ["denied", undefined, "denied"],
+    ["stopped", undefined, "stopped"], // by the user's Interrupt, so not in red
   ] as const;
   const events = outcomes.flatMap(([status, exit], i) => [
     {

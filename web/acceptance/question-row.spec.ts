@@ -151,34 +151,35 @@ test.describe("on a phone", () => {
     ).toHaveText("Neither.");
   });
 
-  test("an unanswered one says so, and turning to planning is said in words", async ({
-    page,
-  }) => {
-    await append(page, [
-      call(1, "q3"),
-      result(2, "q3", { status: "denied", text: "The user said no." }),
-      {
-        id: `${900000003}:${0}` as const,
-        kind: "call",
-        uid: "p",
-        callId: "p",
-        name: "EnterPlanMode",
-        tool: "other",
-        title: "EnterPlanMode",
-      } as TranscriptEvent,
-    ]);
-    const line = rows(page).locator(".question-answer");
-    await expect(line).toHaveText("Not answered");
-    await expect(page.locator("hub-transcript")).toContainText(
-      "Started planning",
-    );
-    await expect(page.locator("hub-transcript")).not.toContainText(
-      "EnterPlanMode",
-    );
-    await rows(page).getByRole("button").click();
-    await expect(rows(page)).toContainText("The user said no.");
-    await expect(line).toHaveText("Not answered");
-  });
+  for (const status of ["denied", "stopped"])
+    test(`an unanswered one (${status}) says so, and turning to planning is said in words`, async ({
+      page,
+    }) => {
+      await append(page, [
+        call(1, "q3"),
+        result(2, "q3", { status, text: "The user said no." }),
+        {
+          id: `${900000003}:${0}` as const,
+          kind: "call",
+          uid: "p",
+          callId: "p",
+          name: "EnterPlanMode",
+          tool: "other",
+          title: "EnterPlanMode",
+        } as TranscriptEvent,
+      ]);
+      const line = rows(page).locator(".question-answer");
+      await expect(line).toHaveText("Not answered");
+      await expect(page.locator("hub-transcript")).toContainText(
+        "Started planning",
+      );
+      await expect(page.locator("hub-transcript")).not.toContainText(
+        "EnterPlanMode",
+      );
+      await rows(page).getByRole("button").click();
+      await expect(rows(page)).toContainText("The user said no.");
+      await expect(line).toHaveText("Not answered");
+    });
 });
 
 test("while the card asks it, the conversation has no row for it", async ({

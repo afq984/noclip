@@ -166,6 +166,36 @@ func TestPlan(tst *testing.T) {
 	}
 }
 
+// A call that the user's Interrupt ended wasn't refused, though Claude Code's words
+// begin as for one that was. The rows are as 2.1.332 and 2.1.358 write them, and
+// tool_result_meta is what the latter prints.
+func TestStopped(tst *testing.T) {
+	const refusal = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed."
+	const running = refusal + " Correction to the text above: this call was stopped while running, not refused before it ran. It may have run in part or in full."
+	block := func(id, text string, failed bool) string {
+		return fmt.Sprintf(`{"type":"tool_result","tool_use_id":%q,"is_error":%v,"content":%q}`, id, failed, text)
+	}
+	for name, c := range map[string]struct{ blocks, extra, want string }{
+		"running, by its words":         {block("c", running, true), `"toolDenialKind":"user-rejected"`, "stopped"},
+		"not begun, as filed":           {block("c", refusal, true), `"toolDenialBeforeRun":true,"toolCallEnded":"stopped_before_run"`, "stopped"},
+		"not begun, as printed":         {block("c", refusal, true), `"tool_result_meta":[{"id":"x","call_ended":""},{"id":"c","call_ended":"stopped_before_run"}]`, "stopped"},
+		"refused":                       {block("c", refusal, true), `"toolDenialKind":"user-rejected"`, "denied"},
+		"another one stopped":           {block("c", refusal, true), `"tool_result_meta":[{"id":"x","call_ended":"stopped_before_run"}]`, "denied"},
+		"ended by itself":               {block("c", "x", true), `"toolCallEnded":"completed"`, "error"},
+		"no error":                      {block("c", running, false), `"toolCallEnded":"stopped_during_run"`, "ok"},
+		"of two, which isn't said":      {block("c", refusal, true) + "," + block("d", "x", true), `"toolCallEnded":"stopped_before_run"`, "denied error"},
+		"of two, each marked by itself": {block("c", refusal, true) + "," + block("d", "x", true), `"tool_result_meta":[{"id":"c","call_ended":"stopped_before_run"}]`, "stopped error"},
+	} {
+		var got []string
+		for _, e := range parse(tst, `{"type":"user","message":{"content":[`+c.blocks+`]},`+c.extra+`}`, false) {
+			got = append(got, e.Result.Status)
+		}
+		if strings.Join(got, " ") != c.want {
+			tst.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
 func TestResultFactsAndOrder(tst *testing.T) {
 	events := parse(tst, `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c","is_error":true,"content":[{"type":"text","text":"user rejected"},{"type":"tool_reference","tool_name":"Read"},{"type":"image","source":{"media_type":"image/png","data":"YWJjZA=="}}]}]},"toolUseResult":{"agentId":"a123abc","answers":{"z":"raw, answer","a":"other"},"returnCode":2,"structuredPatch":[],"filePath":"new"}}`, false)
 	r := events[0].Result

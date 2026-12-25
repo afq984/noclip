@@ -4,6 +4,7 @@
 package claude
 
 import (
+	"cmp"
 	t "github.com/afq984/noclip/internal/transcript"
 	"regexp"
 	"slices"
@@ -11,7 +12,7 @@ import (
 	"time"
 )
 
-const Version = "claude10"
+const Version = "claude11"
 
 // PlanSaid goes before the user's words about a plan that they send back from the
 // app. Claude Code hands them to the model as the tool's error, which doesn't say
@@ -20,6 +21,11 @@ const PlanSaid = "The user read this plan and doesn't approve it yet. To tell yo
 
 var agentID = regexp.MustCompile(`(?i)^a[0-9a-f]{6,32}$`)
 var refused = regexp.MustCompile(`(?i)The user doesn't want to proceed|Request interrupted by user for tool use|user rejected|was rejected|dismissed the question`)
+
+// stoppedRunning is how Claude Code goes on after the words of a refusal if the
+// call was running when the user pressed Interrupt.
+const stoppedRunning = "this call was stopped while running, not refused before it ran"
+
 var pasteOpen = regexp.MustCompile(`<pasted_content id="([0-9a-f]+)">\n?`)
 var pasteClose = regexp.MustCompile(`</pasted_content(?: id="([0-9a-f]+)")?>`)
 var promptID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -357,8 +363,15 @@ func userBlocks(row *t.Value, blocks []*t.Value, source string, ctx t.Context) [
 			results++
 		}
 	}
+	// How a newer Claude Code says that a call ended: beside each result as it prints
+	// them, and for the row in the file.
+	ended := map[string]string{}
+	for _, m := range row.Get("tool_result_meta").List() {
+		ended[m.Get("id").String()] = m.Get("call_ended").String()
+	}
+	filed := row.Get("toolCallEnded").String()
 	if results > 1 {
-		raw = nil
+		raw, filed = nil, ""
 	}
 	for _, b := range blocks {
 		switch b.Get("type").String() {
@@ -374,7 +387,8 @@ func userBlocks(row *t.Value, blocks []*t.Value, source string, ctx t.Context) [
 			pending.Images = append(pending.Images, t.ImageBlock(b))
 		case "tool_result":
 			flush()
-			out = append(out, result(raw, b))
+			how := cmp.Or(ended[b.Get("tool_use_id").String()], filed)
+			out = append(out, result(raw, b, strings.HasPrefix(how, "stopped_")))
 		default:
 			flush()
 		}
@@ -410,8 +424,9 @@ func scalarString(v *t.Value) (string, bool) {
 	return s, ok
 }
 
-// result maps a tool_result block. raw is the row's toolUseResult, if it is this block's.
-func result(raw, b *t.Value) t.Event {
+// result maps a tool_result block. raw is the row's toolUseResult, if it is this
+// block's, and stopped is whether the row says that an Interrupt ended the call.
+func result(raw, b *t.Value, stopped bool) t.Event {
 	text := t.StripANSI(t.Flatten(b.Get("content")))
 	r := &t.ToolResult{Channel: t.ParseChannelResult(text), CallID: b.Get("tool_use_id").String(), Status: "ok", Clip: t.Clip{Text: text}, Lines: t.Lines(text)}
 	words, back := strings.CutPrefix(text, PlanSaid)
@@ -422,6 +437,8 @@ func result(raw, b *t.Value) t.Event {
 		r.Lines = 0
 	case b.Get("is_error").Bool() && back: // before the user's words are taken for the harness's
 		r.Status, r.Said = "denied", &t.Clip{Text: words}
+	case b.Get("is_error").Bool() && (stopped || strings.Contains(text, stoppedRunning)):
+		r.Status = "stopped"
 	case b.Get("is_error").Bool() && refused.MatchString(text):
 		r.Status = "denied"
 	case b.Get("is_error").Bool():
