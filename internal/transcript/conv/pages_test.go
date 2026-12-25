@@ -210,6 +210,32 @@ func TestPagesJoin(t *testing.T) {
 	}
 }
 
+// An app that doesn't know the mark asks for more just before it gets a page that
+// joins. It drops the answer, which has a gap to that page, and then asks again.
+func TestPagesJoinWhileAsked(t *testing.T) {
+	var all []Entry
+	for i := range 400 {
+		all = append(all, entry(int64(i+1), said(strings.Repeat("word ", 200))))
+	}
+	p := &Pages{Key: "claude/a"}
+	earlier := func(before Reply) Reply {
+		t.Helper()
+		page, err := p.Earlier(before.Start.String(), slices.Clone(all[:before.Start.Off-1]), false, live, testEnvelope)
+		if err != nil || len(page.Events) == 0 || page.Cursor.Off != before.Start.Off {
+			t.Fatalf("before %d: %v, %d events up to %d", before.Start.Off, err, len(page.Events), page.Cursor.Off)
+		}
+		return page
+	}
+	update := Update{Gen: testGen, Whole: true, Entries: slices.Clone(all), Same: 400}
+	old := earlier(p.Take(update, live, "opened", testEnvelope)[0])
+	joining := p.Take(update, live, "replaced", testEnvelope)[0]
+	if !joining.Reset.Joins {
+		t.Fatal("the page doesn't join")
+	}
+	earlier(old)
+	earlier(earlier(joining))
+}
+
 // The mark that a page joins has its room, in one that is full to the last byte.
 func TestPagesJoinInAFullPage(t *testing.T) {
 	const base = 1 << 52 // an ID as long as they get

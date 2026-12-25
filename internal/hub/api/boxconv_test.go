@@ -469,13 +469,15 @@ func TestBoxConversationBackSlowly(t *testing.T) {
 	f := boxAPI(t, 1, func(string) (Conversation, error) { return r, nil })
 	c, _ := connectWelcome(t, f)
 	ask(t, c, "conv.open", "open", "a-0", nil)
-	page := nextFrame(t, c)
-	for i, newest := range []string{"999:0", "996:0"} {
+	page, newest := nextFrame(t, c), 999
+	for i := range 2 {
 		ask(t, c, "conv.before", fmt.Sprint(i), "a-0", map[string]any{"before": page.Start})
 		page = nextFrame(t, c)
-		if n := len(page.Events); page.T != "conv.page" || page.FromStart || n < 2 || n > 3 || i == 0 && page.Events[n-1].ID != newest {
-			t.Fatalf("%d messages: %+v", n, page)
+		n := len(page.Events)
+		if page.T != "conv.page" || page.FromStart || n < 1 || n > 3 || page.Events[n-1].ID != fmt.Sprintf("%d:0", newest) {
+			t.Fatalf("%d messages, to end with %d: %+v", n, newest, page)
 		}
+		newest -= n
 	}
 }
 
