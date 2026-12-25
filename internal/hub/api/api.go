@@ -258,6 +258,7 @@ type connection struct {
 	screenStops  map[string]func()
 	ids          map[string]bool
 	sends, convs []time.Time
+	opens        chan struct{} // one place for each file.open under way
 }
 
 func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
@@ -327,7 +328,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer unregister()
-	x := &connection{s: s, c: c, out: newOutbound(c), ctx: ctx, cancel: cancel, device: d.ID, id: hub.ID("conn_", 10), watches: map[string]context.CancelFunc{}, screenStops: map[string]func(){}, ids: map[string]bool{}}
+	x := &connection{s: s, c: c, out: newOutbound(c), ctx: ctx, cancel: cancel, device: d.ID, id: hub.ID("conn_", 10), watches: map[string]context.CancelFunc{}, screenStops: map[string]func(){}, ids: map[string]bool{}, opens: make(chan struct{}, 8)}
 	defer func() {
 		s.Notify.Drop(x.id)
 		x.mu.Lock()
@@ -468,7 +469,16 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 	}
 	switch t {
 	case "file.open":
-		x.openLinkedFile(id, req)
+		// Off the read loop: a file on a dead mount takes seconds.
+		select {
+		case x.opens <- struct{}{}:
+			go func() {
+				defer func() { <-x.opens }()
+				x.openLinkedFile(id, req)
+			}()
+		default:
+			x.reply(id, map[string]any{"t": "file.content", "file": coordapi.FileContents{Error: "busy"}}, 0)
+		}
 	case "file.ticket":
 		x.linkedFileTicket(id, req)
 	case "ping":

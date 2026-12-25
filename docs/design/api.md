@@ -1493,7 +1493,8 @@ file, `messageBytes` a message, `storeBytes` in all, and `perMessage` files. Wit
   that a code span stays code.
 - `file.open`, `file.ticket` and `GET /v1/file` take `m: "box:host"` while host agents are on, as for a machine
   ([File links](file-view.md)). Text up to 1 MiB is in `data`; a picture up to 10 MiB is `kind: "image"`, loaded from
-  the download URL. Besides the errors of a machine's file there are `folder` and `denied`.
+  the download URL. Besides the errors of a machine's file there are `folder` and `denied`. A `file.open` may be answered
+  after later messages; with 8 under way on a connection the next is answered `busy`.
 
 **Conversations** (13c). `conv.open`, `conv.before`, `conv.fetch` and `conv.close` with the box's address as `m` serve
 what the hub makes of the agent's live output and its session file. `key` is the agent's own `conv.key`: the hub finds

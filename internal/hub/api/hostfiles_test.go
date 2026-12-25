@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/fileview"
 )
 
@@ -71,5 +73,38 @@ func TestHostFiles(t *testing.T) {
 	f.s.Boxes.Files = nil
 	if got := open("a.go"); !strings.Contains(got, `"error":"offline"`) {
 		t.Error("with host agents off", got)
+	}
+}
+
+// A file that is slow to read holds up nothing else of its connection.
+func TestSlowFileDoesNotHoldTheConnection(t *testing.T) {
+	f := newAPI(t)
+	f.s.Boxes = &Boxes{Files: &fileview.Pool{}}
+	path := filepath.Join(t.TempDir(), "a.go")
+	check(t, os.WriteFile(path, []byte("package a\n"), 0600))
+	// The connection's read waits its turn behind this one.
+	entered, release := make(chan struct{}), make(chan struct{})
+	go f.s.Boxes.Files.Read(context.Background(), path, func(context.Context) (coordapi.FileContents, error) {
+		close(entered)
+		<-release
+		return coordapi.FileContents{}, nil
+	})
+	<-entered
+	c, _ := connectWelcome(t, f)
+	for i := range 9 {
+		send(t, c, map[string]any{"t": "file.open", "id": "open" + strconv.Itoa(i), "m": "box:host", "path": path})
+	}
+	if got := string(raw(read(t, c))); !strings.Contains(got, `"error":"busy"`) || !strings.Contains(got, `"re":"open8"`) {
+		t.Fatal("the ninth at once", got)
+	}
+	send(t, c, map[string]any{"t": "ping", "id": "ping"})
+	if got := string(raw(read(t, c))); !strings.Contains(got, `"t":"pong"`) {
+		t.Fatal(got)
+	}
+	close(release)
+	for range 8 {
+		if got := string(raw(read(t, c))); !strings.Contains(got, `"t":"file.content"`) {
+			t.Fatal(got)
+		}
 	}
 }
