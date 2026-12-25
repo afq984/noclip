@@ -12,8 +12,8 @@ import type {
 } from "../shared/protocol.ts";
 import { markdown } from "./markdown-view.ts";
 import { textMarkdown } from "./chat-markdown.ts";
-import { atDesk } from "./enter.ts";
-import type { FileSelection } from "./file-view.ts";
+import { openHostFile } from "./host-file.ts";
+import "./pictures.ts";
 import { stepIcon } from "./icons.ts";
 import { placeKey } from "./grouping.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
@@ -124,26 +124,57 @@ export class HubEvent extends SignalWatcher(LitElement) {
     e: Extract<TranscriptEvent, { kind: "text" }>,
     text: string,
   ) {
-    return textMarkdown(text, e.links!, (link, trigger) => {
-      const { target: _, ...place } = link;
-      // At a desk, typing goes on where it was. A phone's keyboard would come up over the text.
-      const at = document.activeElement;
-      this.dispatchEvent(
-        new CustomEvent<FileSelection>("chat-file", {
-          bubbles: true,
-          detail: {
-            // Only this computer's files are listed, a subagent's page included.
-            link: {
-              ...place,
-              machine: boxMachine("host"),
-              ...(e.ts ? { since: Date.parse(e.ts) } : {}),
-            },
-            trigger:
-              atDesk() && at instanceof HTMLTextAreaElement ? at : trigger,
+    const since = e.ts ? Date.parse(e.ts) : undefined;
+    return textMarkdown(
+      text,
+      e.links!,
+      ({ target: _, width, height, ...place }, trigger) =>
+        openHostFile(
+          this,
+          { ...place, ...(since === undefined ? {} : { since }) },
+          trigger,
+        ),
+      (link, words) =>
+        html`<hub-picture
+          .model=${this.model}
+          .link=${link}
+          words=${words}
+          .since=${since}
+        ></hub-picture>`,
+    );
+  }
+  /** To the file of a Read, Edit or Write, where it's on this computer (api.md §2.9, "Files a
+   * host agent names"). */
+  private openStepFile(e: Extract<TranscriptEvent, { kind: "call" }>) {
+    const path = e.path;
+    if (
+      (e.tool !== "read" && e.tool !== "edit") ||
+      !path?.startsWith("/") ||
+      this.model.machine !== boxMachine("host")
+    )
+      return nothing;
+    // Where a Read began, if not at the top.
+    const line = e.range && e.range[0] > 1 ? e.range[0] : undefined;
+    // From the result on: before it, the change may be the step's own.
+    const since = this.result?.ts ? Date.parse(this.result.ts) : undefined;
+    return html`<button
+      type="button"
+      class="btn btn-quiet"
+      data-testid="open-file"
+      @click=${(event: Event) =>
+        openHostFile(
+          this,
+          {
+            path,
+            step: true,
+            ...(line ? { line } : {}),
+            ...(since === undefined ? {} : { since }),
           },
-        }),
-      );
-    });
+          event.currentTarget as HTMLElement,
+        )}
+    >
+      Open file
+    </button>`;
   }
   private clip(clip: Clip) {
     const more = clip.more,
@@ -152,6 +183,20 @@ export class HubEvent extends SignalWatcher(LitElement) {
 ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)} ⋯\n${more.tail}` : ""}</pre>
       ${full?.diff ? diffView(full.diff) : nothing}
       ${more && (!full || (full.loaded ?? 0) < (full.total ?? 0)) ? html`<button class="btn btn-quiet more" ?disabled=${!this.model.online} @click=${() => this.model.fetchMore(more.h)}>Show more · ${lineCount(more.lines)} · ${Math.ceil(more.bytes / 1024)} KB</button>` : nothing}`;
+  }
+  /** A result's pictures, where the hub has an address for them. Without one they are only
+   * counted, at the result's top. */
+  private pictures(e: Result) {
+    const at = e.ts ? Date.parse(e.ts) : undefined;
+    return e.images?.map((picture) =>
+      picture.url
+        ? html`<hub-step-picture
+            .model=${this.model}
+            .picture=${picture}
+            .at=${at}
+          ></hub-step-picture>`
+        : nothing,
+    );
   }
   private fullDiff(diff: Diff | undefined) {
     const more = diff?.files.find((file) => file.more)?.more;
@@ -470,7 +515,12 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
       case "text":
         body = this.prose(
           e,
-          e.links?.length ? (text) => this.hostText(e, text) : markdown,
+          e.links?.length
+            ? (text) => this.hostText(e, text)
+            : isBoxTarget(this.model.machine ?? "")
+              ? // A picture from the web is a link to it, not only its words.
+                (text) => markdown(text, { images: true })
+              : markdown,
         );
         break;
       case "thinking":
@@ -493,7 +543,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
               ${e.more ? this.clip(e) : html`<p>${e.text || "Reasoning is private."}</p>`}
             </details>`;
         break;
-      case "call":
+      case "call": {
         if (e.tool === "proposal") {
           body = this.plan(e);
           break;
@@ -502,6 +552,25 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
           body = this.question(e);
           break;
         }
+        // The row says it: the path, of which the title may be the last part.
+        const named =
+          !!e.path && (e.title === e.path || e.path.endsWith(`/${e.title}`));
+        const titled =
+          !!e.title &&
+          e.title !== e.command?.text &&
+          !named &&
+          !e.agent?.desc &&
+          e.name !== planning;
+        const r = this.result;
+        const nothingYet =
+          !titled &&
+          !(e.command || e.query || e.url || e.diff || e.agent || e.plan) &&
+          e.tool !== "task" &&
+          // A picture without an address isn't there yet.
+          (!r ||
+            (!!r.images?.length &&
+              !r.images.some((picture) => picture.url) &&
+              !(r.text || r.more || r.diff || r.answers?.length)));
         body = html` <div
           class=${e.tool === "task" ? "subagent-card" : "tool-step"}
           data-testid=${e.tool === "task" ? "subagent" : nothing}
@@ -539,7 +608,8 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
             class="step-body tool-body"
             ?hidden=${!this.expanded}
           >
-            ${e.title && e.title !== e.command?.text && e.title !== e.path && !e.agent?.desc && e.name !== planning ? html`<p class="desc">${e.title}</p>` : nothing}
+            ${titled ? html`<p class="desc">${e.title}</p>` : nothing}
+            ${this.openStepFile(e)}
             ${e.command && (!this.result || e.command.more) ? this.clip(e.command) : nothing}
             ${e.query ? html`<p>Search: ${e.query} ${e.where ?? ""}</p>` : nothing}
             ${e.url ? html`<p>${e.url}</p>` : nothing} ${this.fullDiff(e.diff)}
@@ -557,11 +627,12 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
                   </ul>`
                 : nothing
             }
-            ${!e.command && !e.diff && !e.agent && !e.plan && !e.query && !e.url && e.name !== planning ? html`<p>${e.title || e.name}</p>` : nothing}
+            ${nothingYet ? html`<p>No result so far.</p>` : nothing}
             ${this.result ? html`<hub-event .event=${this.result as TranscriptEvent} .commandPrefix=${e.command?.text ?? ""} .model=${this.model}></hub-event>` : nothing}
           </div>
         </div>`;
         break;
+      }
       case "result": {
         const output = html`<div
           class=${`tool-result ${e.status === "error" || e.status === "denied" ? "error-text" : "muted"}`}
@@ -570,7 +641,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
             >${e.status === "ok" ? "✓" : e.status === "running" ? "◐" : "✕"}
             ${e.status}${e.exit !== undefined ? ` · exit ${e.exit}` : ""} ·
             ${size(e)}</small
-          >${e.text || e.more ? this.clip(this.commandPrefix ? { ...e, text: `$ ${this.commandPrefix}\n${e.text}` } : e) : nothing}${this.fullDiff(e.diff)}${e.answers?.map((a) => html`<p>${a.question ? `${a.question}: ` : ""}${a.answer}</p>`)}
+          >${e.text || e.more ? this.clip(this.commandPrefix ? { ...e, text: `$ ${this.commandPrefix}\n${e.text}` } : e) : nothing}${this.pictures(e)}${this.fullDiff(e.diff)}${e.answers?.map((a) => html`<p>${a.question ? `${a.question}: ` : ""}${a.answer}</p>`)}
         </div>`;
         body = this.orphan
           ? html`<details ?open=${this.opened}>

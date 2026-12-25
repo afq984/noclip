@@ -1391,6 +1391,26 @@ hub-new-agent {
   direction: rtl;
   text-align: left;
 }
+/* Opened, the row has the whole path. */
+.step[aria-expanded="true"] .target--path {
+  direction: ltr;
+  margin-bottom: calc((var(--step-h) - var(--leading-ui)) / 2);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* What stands beside a path of several lines stays on its first. */
+.step[aria-expanded="true"]:has(.target--path) {
+  align-items: flex-start;
+}
+.step[aria-expanded="true"]:has(.target--path) > .step-icon {
+  height: var(--step-h);
+}
+.step[aria-expanded="true"]:has(.target--path) > .chip {
+  align-self: baseline;
+}
+.step[aria-expanded="true"]:has(.target--path) > .chev {
+  margin-top: calc((var(--step-h) - 14px) / 2);
+}
 /* A plan in the conversation is something to read: its words, not a tool's name and output. */
 .plan-row .step .tool {
   color: var(--text);
@@ -3949,6 +3969,143 @@ details > summary.step + .step-body {
   font-weight: var(--weight-strong);
 }
 
+/* A host agent's pictures. The frame has the picture's shape before the picture comes, and a shape
+   that can't be known is a file card's, so that nothing moves when it does. */
+.pictures {
+  max-width: var(--media-max);
+}
+/* Two in a row, or more where they are narrow. */
+.pictures--grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.pictures--grid > hub-picture {
+  max-width: calc(50% - var(--space-2) / 2);
+}
+hub-picture,
+hub-step-picture {
+  display: block;
+  min-width: 0;
+}
+hub-step-picture {
+  max-width: var(--media-max);
+  margin-bottom: var(--space-2);
+}
+:not(small) + hub-step-picture {
+  margin-top: var(--space-2);
+}
+.picture-frame {
+  container-type: inline-size;
+  position: relative;
+  width: min(
+    100%,
+    calc(var(--w) * 1px),
+    calc(var(--thumb-max) * var(--w) / var(--h))
+  );
+  aspect-ratio: var(--w) / var(--h);
+  min-width: var(--target);
+  min-height: 4rem;
+  max-height: var(--thumb-max);
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+}
+/* The edge lies over the picture: a border would take from the frame's shape, and leave a sliver
+   beside the picture. */
+.picture-frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--border);
+  pointer-events: none;
+}
+.picture-frame--unsized {
+  width: min(100%, 14rem);
+  aspect-ratio: auto;
+  height: 4rem;
+}
+/* As wide as its picture, not as its half of the row. */
+.pictures--grid .picture-frame {
+  width: min(
+    calc(var(--w) * 1px),
+    calc(var(--thumb-max) * var(--w) / var(--h))
+  );
+  max-width: 100%;
+}
+.pictures--grid .picture-frame--unsized {
+  width: 14rem;
+}
+.picture-open {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+.picture-open img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: scale-down;
+}
+/* A whole page is a sliver at this height: its top shows, and fades where it goes on. */
+.picture-frame--cut img {
+  object-fit: cover;
+  object-position: top;
+  mask-image: linear-gradient(#000 75%, transparent);
+}
+.picture-note {
+  position: absolute;
+  inset: auto auto var(--space-2) var(--space-2);
+  max-width: calc(100% - 2 * var(--space-2));
+  padding: 2px var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-content);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  pointer-events: none;
+}
+/* Where the sentence takes more than a line, only its first word shows; it's still read out. */
+@container (max-width: 210px) {
+  .picture-note > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+.picture-said {
+  position: absolute;
+  inset: 0;
+  display: block;
+  align-content: center;
+  overflow: auto;
+  padding: 0 var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  text-align: center;
+  text-wrap: balance;
+}
+/* Its own room for a finger is space enough after the "·". */
+.picture-said > .text-button {
+  margin-left: calc(-1 * var(--space-2));
+}
+.picture-frame > .btn {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+
 /* The pictures and files of the user's message to a host agent: a lone picture keeps the bubble
    to its own width. */
 hub-sent-files {
@@ -4412,6 +4569,9 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   height: 100%;
   place-items: center;
+}
+.file-image:has(> .ask-note) {
+  grid-template-rows: auto minmax(0, 1fr);
 }
 .file-center {
   display: grid;

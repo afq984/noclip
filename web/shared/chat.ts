@@ -54,6 +54,16 @@ export interface FilePlace extends FilePosition {
   machine: string;
   path: string;
   since?: number;
+  /** A tool's step names it, not a link in a text: `since` is that step's time. */
+  step?: true;
+  /** A picture as the agent saw it, for when the file has changed or gone. */
+  seen?: {
+    url: string;
+    media: string;
+    bytes: number;
+    width?: number;
+    height?: number;
+  };
 }
 export interface FileLink extends FilePosition {
   occurrence: number;
@@ -128,7 +138,8 @@ export interface ChatAgent {
 }
 type AgentRef = { m: string; term: string };
 export type ChatRequest =
-  | { t: "file.open"; id: string; m: string; path: string }
+  // fetch: a text too large to send in the reply is given as an address instead.
+  | { t: "file.open"; id: string; m: string; path: string; fetch?: true }
   | { t: "file.ticket"; id: string; m: string; path: string }
   | ({ t: "chat.set"; id: string; on: boolean } & AgentRef)
   | ({
@@ -186,7 +197,7 @@ export interface PeerMessage {
 export type PeerChat = Record<string, PeerMessage>;
 
 export type ChatReply =
-  | { t: "file.content"; re: string; file: FileContents; download?: string; downloadTTL?: number }
+  | { t: "file.content"; re: string; file: FileContents; content?: string; download?: string; downloadTTL?: number }
   | { t: "file.ticket"; re: string; download: string; downloadTTL: number }
   | { t: "chat.msg"; re?: string; version: number; msg: ChatMessage }
   | { t: "chat.page"; re: string; msgs: ChatMessage[]; more: boolean; bounded?: boolean; peerChat?: PeerChat }

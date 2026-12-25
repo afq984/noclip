@@ -3,7 +3,7 @@ import { ifDefined } from "lit/directives/if-defined.js";
 import "./copy-button.ts";
 import { codeParts } from "./code-colours.ts";
 import type { MdBlock, MdItem, MdSpan } from "./markdown.ts";
-import { parseMarkdown, spansText } from "./markdown.ts";
+import { externalHref, parseMarkdown, spansText } from "./markdown.ts";
 
 // Parser adapted from Collie (MIT), Copyright (c) 2026 Altan Sarisin.
 // The parser is markdown.ts; its license ships in public/COLLIE-LICENSE.
@@ -13,6 +13,8 @@ type RenderOptions = {
   text?: TextRenderer;
   literal?: (text: string) => string;
   containsFileLink?: (span: MdSpan) => boolean;
+  /** A paragraph drawn as something else, or undefined for a paragraph as usual. */
+  paragraph?: ((spans: readonly MdSpan[]) => unknown) | undefined;
   /** A code span drawn as something else, or undefined for code as usual. */
   code?: ((text: string) => unknown) | undefined;
 };
@@ -47,10 +49,17 @@ export function spans(
               ></a
             >`;
       }
-      case "image":
-        return html`<span class="image-stub"
-          >Image · ${opts.literal?.(s.alt) ?? s.alt}</span
-        >`;
+      case "image": {
+        // Nothing is loaded from the web, which would tell it when this is read: a web
+        // picture is a link to it. Any other is its words.
+        const href = externalHref(s.src),
+          alt = opts.literal?.(s.alt) ?? s.alt;
+        return href
+          ? html`<a href=${href} target="_blank" rel="noopener noreferrer"
+              ><span class="words">${alt || href}</span></a
+            >`
+          : alt;
+      }
       case "tint":
       case "stretch":
         return spans(s.spans, opts);
@@ -73,7 +82,10 @@ const item = (it: MdItem, opts: RenderOptions) =>
     }${spans(it.spans, opts)}${it.blocks ? markdownBlocks(it.blocks, opts) : nothing}
   </li>`;
 
-export function markdown(text: string, opts?: { breaks?: boolean }) {
+export function markdown(
+  text: string,
+  opts?: { breaks?: boolean; images?: boolean },
+) {
   return markdownBlocks(parseMarkdown(text, opts));
 }
 
@@ -86,7 +98,9 @@ export function markdownBlocks(
   return blocks.map((b, i) => {
     switch (b.kind) {
       case "paragraph":
-        return html`<p>${spans(b.spans, opts)}</p>`;
+        return (
+          opts.paragraph?.(b.spans) ?? html`<p>${spans(b.spans, opts)}</p>`
+        );
       case "heading":
         return html`<div
           id=${ifDefined(anchors?.[i] ?? undefined)}

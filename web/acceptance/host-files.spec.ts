@@ -291,7 +291,7 @@ test("too much for one message, and too many files", async ({ page }) => {
   await expect(send(page)).toBeDisabled();
   // Without the first, the second fits and goes.
   await page.getByRole("button", { name: "Remove one.png" }).click();
-  await expect(chips(page)).toContainText("KB");
+  await expect(chips(page)).toContainText("1.6 MB");
   await expect(send(page)).toBeEnabled();
   await page.getByRole("button", { name: "Remove two.png" }).click();
 

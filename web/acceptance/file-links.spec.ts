@@ -350,7 +350,7 @@ for (const [name, file, words] of [
   [
     "a file too big to show",
     { kind: "large", size: 3 << 20, modified: 1 },
-    "3072 KB, not shown here.",
+    "3 MB, not shown here.",
   ],
 ] as const)
   test(`${name} is a plain sentence`, async ({ page }) => {

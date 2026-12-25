@@ -122,6 +122,11 @@ text starts.
   hunk header spans the width; lines wrap; no file header when the step names the file.
 - **Links:** underlined, in the link colour. A web link ends in a small "↗", since it opens outside
   noclip; a file link has none. A path in code marks keeps its code font and ground.
+- **Pictures from an agent:** up to 240 px high and 480 wide, radius 6, with a 1 px edge drawn over the
+  picture, so that a white one ends in light colours and a black one in dark. Several in a paragraph
+  stand 8 px apart, two in a row or more where they are narrow. One taller than 2.4 times its width
+  shows its top and fades at the bottom. "Changed since this message" is a small label in its lower
+  left corner, or only "Changed" where that takes more than a line.
 - **File view:** 13/20 mono from edge to edge, tabs 4 wide. The line numbers are muted and stay at the
   left when the text scrolls sideways. The line a link names has the subtle grey ground and a 3 px
   blue bar at its left; not amber, which means "waits for you".

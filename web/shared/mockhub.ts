@@ -119,9 +119,10 @@ export class MockHub {
   private version = 1;
   private sendVersion = 0;
   private chatVersion = 0;
-  private files = new Map<string, { file: FileContents; download?: string; downloadTTL?: number }>();
-  setFile(path: string, file: FileContents, download?: string, downloadTTL = 600_000) {
-    this.files.set(path, download ? { file, download, downloadTTL } : { file });
+  private files = new Map<string, { file: FileContents; content?: string; download?: string; downloadTTL?: number }>();
+  // With `content`, the text goes by that address where the app asks for that. A test serves it.
+  setFile(path: string, file: FileContents, download?: string, downloadTTL = 600_000, content?: string) {
+    this.files.set(path, { file, ...(download ? { download, downloadTTL } : {}), ...(content ? { content } : {}) });
   }
   /** When a file.open is answered: at once, held until it's "now" again, or never. */
   private fileAnswers: "now" | "late" | "never" = "now";
@@ -1276,8 +1277,12 @@ export class MockHub {
       case "file.open": {
         this.fileOpens.push({ m: q.m, path: q.path });
         const answer = () => {
-          const result = this.files.get(q.path) ?? { file: { error: "gone" as const } };
-          this.emit(c, { t: "file.content", re: q.id, ...result });
+          const { content, ...result } = this.files.get(q.path) ?? { file: { error: "gone" as const }, content: undefined };
+          const { file } = result;
+          if (q.fetch && content && !file.error) {
+            const { data: _, ...without } = file;
+            this.emit(c, { t: "file.content", re: q.id, ...result, file: without, content: `${content}&n=${this.fileOpens.length}` });
+          } else this.emit(c, { t: "file.content", re: q.id, ...result });
         };
         if (this.fileAnswers === "now") answer();
         else if (this.fileAnswers === "late") this.heldFiles.push(answer);
@@ -2350,7 +2355,7 @@ export interface MockControl {
   restartEmpty(): void;
   listAgain(): void;
   recoverBoxes(): void;
-  setFile(path: string, file: FileContents, download?: string, downloadTTL?: number): void;
+  setFile(path: string, file: FileContents, download?: string, downloadTTL?: number, content?: string): void;
   answerFiles(when: "now" | "late" | "never"): void;
   setFetch(handle: string, key: string, text: string): void;
   startFreshConversation(kind: "claude" | "codex", prompt: string): void;
@@ -2540,7 +2545,7 @@ export async function createMockTransport(): Promise<Transport> {
     restartEmpty: () => hub.restartEmpty(),
     listAgain: () => hub.listAgain(),
     recoverBoxes: () => hub.boxes.recover(),
-    setFile: (path, file, download, downloadTTL) => hub.setFile(path, file, download, downloadTTL),
+    setFile: (path, file, download, downloadTTL, content) => hub.setFile(path, file, download, downloadTTL, content),
     answerFiles: (when) => hub.answerFiles(when),
     setFetch: (handle, key, text) => hub.setFetch(handle, key, text),
     startFreshConversation: (kind, prompt) => hub.startFreshConversation(kind, prompt),
