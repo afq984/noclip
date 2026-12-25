@@ -524,6 +524,33 @@ test.describe("desk", () => {
     await expect(chip(page)).toHaveCount(0);
   });
 
+  test("a comment past what's shown of a very long file opens with its lines", async ({
+    page,
+  }) => {
+    await open(page);
+    await give(
+      page,
+      Array.from({ length: 20_100 }, (_, i) => `line ${i + 1}`),
+    );
+    await page.evaluate(
+      (event) =>
+        window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [event]),
+      {
+        ...link,
+        id: "903:0" as const,
+        text: "See [far down](serve.go:20090).",
+        links: [{ target: "serve.go:20090", path, line: 20090 }],
+      },
+    );
+    await transcript(page).getByRole("link", { name: "far down" }).click();
+    await comment(page, 20_090, "down here");
+    await close(page);
+    await chip(page).click();
+    await sheet(page).getByText("down here").click();
+    await expect(added(page)).toBeInViewport();
+    await expect(row(page, 20_090)).toBeInViewport();
+  });
+
   test("a message's comments show three at first, and a press opens the file there", async ({
     page,
   }) => {

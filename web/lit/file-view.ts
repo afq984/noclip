@@ -116,6 +116,9 @@ export class HubFileView extends SignalWatcher(LitElement) {
   private retryAttempt = 0;
   private retryAt = 0;
   private scrollTarget: string | undefined;
+  /** The line of the comment the file was opened at, which the part shown is chosen by. It
+   * stays when that comment is deleted: the text doesn't jump away. */
+  private around: number | undefined;
   private showsLines = false;
   /** The comment whose field is open, as it stands there, and whose it is. */
   @state() private accessor writing:
@@ -179,6 +182,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
       this.writing = undefined;
       this.picking.unmark();
       this.shown = undefined;
+      this.around = undefined;
       this.result = undefined;
       this.fetched = undefined;
       this.failed = false;
@@ -753,13 +757,14 @@ export class HubFileView extends SignalWatcher(LitElement) {
     const start = link.comment ? 0 : (link.line ?? 0);
     const end = link.endLine ?? start;
     const missingLine = start > total ? start : end > total ? end : 0;
-    const from = previewStart(total, start);
+    const placed = this.placed(lines, link.path);
+    this.around ??= placed.find(({ c }) => c.id === link.comment)?.at?.from;
+    const from = previewStart(total, start || (this.around ?? 0));
     const to = Math.min(total, from + maxPreviewLines);
     this.showsLines = true;
     if (link.comment) this.scrollTarget = `comment-${link.comment}`;
     else if (start && start <= total) this.scrollTarget = `L${start}`;
     const commentable = !!this.owner;
-    const placed = this.placed(lines, link.path);
     const first = start && start <= total ? start : from + 1;
     return html`${
         missingLine
