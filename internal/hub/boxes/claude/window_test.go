@@ -459,6 +459,10 @@ func TestWindowRandom(t *testing.T) {
 				}
 				s.data, rest = s.data+rest+row[:cut], row[cut:]
 			}
+			// A file replaced by a longer one looks as if it had grown.
+			if keep := m.end - 1; !grew && keep >= 0 && len(s.data) > keep {
+				s.data, rest = s.data[:keep], s.data[keep:]+rest
+			}
 			if s.data == "" && rnd.IntN(2) == 0 {
 				s.data = "missing"
 			}
