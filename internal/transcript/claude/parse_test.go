@@ -627,6 +627,11 @@ func TestRanCommand(tst *testing.T) {
 		{row(args(""), ""), "/hail", "prompt"},
 		{row(args("two\nlines </command-args> <b>"), ""), "/hail two\nlines </command-args> <b>", "prompt"},
 		{row(args(noted), ""), "/hail " + noted, "prompt"},
+		// Without words, what noclip wrote stays apart, as it was sent.
+		{row(args(t.AttachedNote+", saved"), ""), "/hail\n\n" + t.AttachedNote + ", saved", "prompt"},
+		{row(args("1 comment on files. "+t.CommentsNote), ""), "/hail\n\n1 comment on files. " + t.CommentsNote, "prompt"},
+		{row(args("12 comments on files. "+t.CommentsNote+"\n\n1. /a\n\n"+t.AttachedNote), ""), "/hail\n\n12 comments on files. " + t.CommentsNote + "\n\n1. /a\n\n" + t.AttachedNote, "prompt"},
+		{row(args("about "+t.AttachedNote), ""), "/hail about " + t.AttachedNote, "prompt"},
 		{row(strings.ReplaceAll(args("Ann"), "hail", "mcp__srv__greet"), ""), "/mcp__srv__greet Ann", "prompt"},
 		{row("<command-name>/usage</command-name>\n            <command-message>usage</command-message>\n            <command-args></command-args>", ""), "/usage", "command"},
 		// The user's words.

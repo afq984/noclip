@@ -1458,7 +1458,9 @@ takes is Claude Code's to say, for each agent: they depend on its folder, its ve
 - **`own: true`** is one that isn't Claude Code's: of the user's, the project's, a plugin's ("plugin:name") or an MCP
   server's. One of the first two takes the place of Claude Code's own
   with the same name, `clear` too (measured with 2.1.332 and 2.1.358). Then what the app says of `/clear` doesn't hold.
-- **In the conversation** the message has its `text` as typed, "/name words", with one space between the two. An MCP
+- **In the conversation** the message has its `text` as typed, "/name words", with one space between the two. Where the
+  user wrote another space there and sent a file or a comment along, the page of an earlier conversation has noclip's
+  note in the text, for now. An MCP
   server's prompt has its long name there, "/mcp__server__prompt", as Claude Code files no other, and a command
   that Claude Code runs itself the name that it goes by: "/usage" for "/cost". Only these have the `source` `command`.
 - **`description`** is one line: what Claude Code wrote for its own menu, otherwise the first line of the description. It
