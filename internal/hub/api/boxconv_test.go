@@ -397,6 +397,20 @@ func TestBoxConversationBack(t *testing.T) {
 	ask(t, c, "conv.before", "part", "a-0", map[string]any{"before": page.Start})
 	if p := nextFrame(t, c); p.T != "conv.page" || p.FromStart || len(p.Events) != 3 {
 		t.Errorf("with one read of two: %+v", p)
+	} else {
+		page = p
+	}
+	// A new page can leave what was read. The next request goes on from there.
+	r.tell(conv.Update{Gen: testGen, Whole: true, Entries: []conv.Entry{said(1000, "last"), said(1001, "new")}, Same: 1001})
+	if p := nextFrame(t, c); p.Reset == nil || !p.Reset.Joins || p.texts() != "last,new" {
+		t.Errorf("a page that joins: %+v", p)
+	}
+	r.mu.Lock()
+	r.before = before
+	r.mu.Unlock()
+	ask(t, c, "conv.before", "on", "a-0", map[string]any{"before": page.Start})
+	if p := nextFrame(t, c); p.T != "conv.page" || p.Re != "on" || len(p.Events) == 0 || p.Events[len(p.Events)-1].ID != "996:0" {
+		t.Errorf("before a page that joined: %.300v", p)
 	}
 }
 

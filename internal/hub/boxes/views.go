@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -157,7 +158,7 @@ func (m *Manager) Converse(box, agent string) (*Reader, error) {
 		c.views[k] = v
 		m.actions.Go(func() { v.run(ctx, open) })
 	}
-	r := &Reader{v: v, news: make(chan struct{}, 1), known: map[string]promptRecord{}}
+	r := &Reader{v: v, news: make(chan struct{}, 1), known: map[string]promptRecord{}, uids: map[string]int64{}}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.readers[r] = true
@@ -202,7 +203,7 @@ func (r *Reader) Next() conv.Update {
 	}
 	u, count := view.Since(r.count)
 	if r.gen, r.count = u.Gen, count; u.Whole {
-		r.uids = map[string]int64{}
+		maps.DeleteFunc(r.uids, func(_ string, id int64) bool { return id >= u.Same })
 	}
 	if u.State == conv.Empty && blank != "" {
 		r.count = 0 // what comes is all there is
@@ -222,7 +223,7 @@ func (r *Reader) mark(entries []conv.Entry) {
 	mine := func(uid *string, id int64) {
 		if had, ok := r.uids[*uid]; *uid != "" && ok && had != id {
 			*uid = ""
-		} else if *uid != "" && r.uids != nil {
+		} else if *uid != "" {
 			r.uids[*uid] = id
 		}
 	}

@@ -150,6 +150,87 @@ func cuts(t *testing.T, e transcript.Event) (handles []string) {
 	return handles
 }
 
+// A new page joins what the app has before it only if nothing there has changed,
+// and conv.before goes on from there.
+func TestPagesJoin(t *testing.T) {
+	var all []Entry
+	for i := range 200 {
+		all = append(all, entry(int64(i+1), said(strings.Repeat("word ", 200))))
+	}
+	take := func(p *Pages, gen string, same int64) Reply {
+		return p.Take(Update{Gen: gen, Whole: true, Entries: slices.Clone(all), Same: same}, live, "replaced", testEnvelope)[0]
+	}
+	first := take(&Pages{Key: "claude/a"}, testGen, 0).Start.Off
+	if first < 100 || first > 190 {
+		t.Fatal("a page starts at", first)
+	}
+	for _, test := range []struct {
+		what   string
+		back   bool
+		gen    string
+		same   int64
+		joined bool
+	}{
+		{"after the page's start", true, testGen, 200, true},
+		{"at the page's start", true, testGen, first, true},
+		{"just before it", true, testGen, first - 1, false},
+		{"anywhere", true, testGen, 0, false},
+		{"another gen", true, "00000000000000ff", 200, false},
+		{"nothing before the page", false, testGen, 200, false},
+	} {
+		p := &Pages{Key: "claude/a"}
+		page := take(p, testGen, 0)
+		if page.Reset.Joins {
+			t.Errorf("%s: the first page joins one", test.what)
+		}
+		if test.back {
+			var err error
+			if page, err = p.Earlier(page.Start.String(), slices.Clone(all[:first-1]), false, live, testEnvelope); err != nil {
+				t.Fatal(err)
+			}
+		}
+		old := page.Start
+		page = take(p, test.gen, test.same)
+		if page.Reset.Joins != test.joined || page.Start.Off != first || page.Reset.Reason != "replaced" {
+			t.Errorf("%s: %+v from %d on", test.what, *page.Reset, page.Start.Off)
+		}
+		if n := replyBytes(page) + testEnvelope; n > 64<<10 {
+			t.Errorf("%s: %d bytes", test.what, n)
+		}
+		if !test.joined {
+			old = page.Start
+		}
+		if _, err := p.Earlier(old.String(), slices.Clone(all[:old.Off-1]), false, live, testEnvelope); err != nil {
+			t.Errorf("%s: before what the app has now: %v", test.what, err)
+		}
+	}
+}
+
+// The mark that a page joins has its room, in one that is full to the last byte.
+func TestPagesJoinInAFullPage(t *testing.T) {
+	const base = 1 << 52 // an ID as long as they get
+	var all []Entry
+	for i := range int64(80) {
+		all = append(all, entry(base+i, said(strings.Repeat("x", 900))))
+	}
+	size := func(longer int) int {
+		all[79] = entry(base+79, said("joins"+strings.Repeat("x", longer)))
+		p := &Pages{Key: "claude/a", gen: testGen, first: 1}
+		page := p.Take(Update{Gen: testGen, Whole: true, Entries: slices.Clone(all), Same: base + 79}, live, "replaced", testEnvelope)[0]
+		if !page.Reset.Joins {
+			t.Fatal("the page doesn't join")
+		}
+		return replyBytes(page) + testEnvelope
+	}
+	room, fullest := 64<<10-size(0), 0
+	for n := room - 20; n < room+20; n++ {
+		fullest = max(fullest, size(n))
+	}
+	if fullest > 64<<10 || fullest < 64<<10-3 {
+		t.Errorf("the fullest page has %d bytes", fullest)
+	}
+}
+
 func TestPagesEarlierReachesEveryEntryOnce(t *testing.T) {
 	rand := rand.New(rand.NewPCG(1, 2))
 	for _, fromStart := range []bool{true, false} {

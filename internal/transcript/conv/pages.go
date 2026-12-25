@@ -33,18 +33,24 @@ type Pages struct {
 func (p *Pages) First() int64 { return p.first }
 
 // Take gives the messages for an update. With u.Whole that is one page of the
-// newest entries, reset for the given reason. Else it is as many conv.events,
+// newest entries, reset for the given reason. It joins what the app has before it
+// if nothing there has changed. Else it is as many conv.events,
 // which have no Reset, as the new and changed entries need, and none if there
 // is nothing to say. envelope is what the sender adds to each.
 func (p *Pages) Take(u Update, live Liveness, reason string, envelope int) []Reply {
 	if u.Whole {
+		same, first := u.Gen == p.gen, p.first
 		p.gen, p.first, p.last = u.Gen, 0, 0
 		if n := len(u.Entries); n > 0 {
 			p.last = u.Entries[n-1].ID
 		}
 		out := p.reply(live)
-		out.Reset = &Reset{reason}
-		return []Reply{p.fill(out, u.Entries, u.FromStart, envelope)}
+		out.Reset = &Reset{reason, true} // the longer of the two, for the page's size
+		out = p.fill(out, u.Entries, u.FromStart, envelope)
+		if out.Reset.Joins = same && first > 0 && first < p.first && p.first <= u.Same; out.Reset.Joins {
+			p.first = first
+		}
+		return []Reply{out}
 	}
 	told := p.live
 	base := p.reply(live)

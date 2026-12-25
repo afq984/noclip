@@ -217,7 +217,8 @@ func (e *eyes) look() string {
 	u := e.r.Next()
 	e.state = u.State
 	if u.Whole {
-		e.have, e.gen = map[int64]conv.Entry{}, u.Gen
+		maps.DeleteFunc(e.have, func(id int64, _ conv.Entry) bool { return id >= u.Same })
+		e.gen = u.Gen
 		e.wipes++
 	}
 	for _, x := range u.Entries {
@@ -543,8 +544,8 @@ func TestViewsBack(t *testing.T) {
 	a := w.agent("b", "a")
 	pad := `{"type":"mode","pad":"` + strings.Repeat("x", 700<<10) + `"}`
 	var want []string
-	for i := range 8 {
-		w.add(a, answerLine(i, fmt.Sprint("m", i%7), fmt.Sprint("answer ", i))) // the last has the first one's ID
+	for i, message := range []int{0, 1, 2, 3, 1, 5, 6, 0} { // two IDs are there twice
+		w.add(a, answerLine(i, fmt.Sprint("m", message), fmt.Sprint("answer ", i)))
 		w.add(a, pad)
 		want = append(want, fmt.Sprint("text:answer ", i))
 	}
@@ -555,7 +556,11 @@ func TestViewsBack(t *testing.T) {
 		if fromStart, err = e.back(t.Context()); err != nil || i == 20 {
 			t.Fatal("going back:", err)
 		}
-		if i == 2 {
+		if i == 2 { // it has all from answer 4 on
+			w.starts(a, "gone", "a text that is given up")
+			until(t, "the text", func() bool { return strings.HasSuffix(e.look(), "given up") })
+			w.frame(a, "result", `{"type":"result"}`)
+			until(t, "the text goes", func() bool { return e.look() == strings.Join(want[4:], "|") })
 			w.add(a, promptLine(100, "go on"))
 			w.frame(a, "user", promptLine(100, "go on"))
 			settle()
@@ -566,7 +571,7 @@ func TestViewsBack(t *testing.T) {
 	uids, ids := map[string]bool{}, slices.Sorted(maps.Keys(e.have))
 	for i, id := range ids {
 		uid := e.have[id].Events[0].UID
-		if uids[uid] || (uid == "") != (i == 0) {
+		if uid != "" && uids[uid] || (uid == "") != (i < 2) {
 			t.Errorf("entry %d has the uid %q", i, uid)
 		}
 		uids[uid] = true
@@ -574,7 +579,7 @@ func TestViewsBack(t *testing.T) {
 			t.Errorf("entry %d by itself: %+v, %v", i, x, err)
 		}
 	}
-	if e.wipes != 1 {
+	if e.wipes != 2 {
 		t.Errorf("the reader was given all %d times", e.wipes)
 	}
 }

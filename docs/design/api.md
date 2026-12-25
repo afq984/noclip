@@ -1473,7 +1473,9 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
   files for it. So `conv.events` repeats IDs, and the later event replaces the earlier one.
 - **A whole page** is a `conv.page` with `reset`, and replaces what the app has. Every `conv.open` gets one, reason
   `opened`. Later ones, reason `replaced`, come when something shown is withdrawn or changes places, and when a slow
-  connection has missed messages that the hub no longer holds. The other IDs stay. A `gen` is new when the hub has built
+  connection has missed messages that the hub no longer holds. The other IDs stay. With `reset.joins: true` nothing has
+  changed before the page's `start`: the app keeps what it has there, with its own `start` and `fromStart`, and replaces
+  only the rest. So a change at the end doesn't cost the earlier pages. A `gen` is new when the hub has built
   the conversation anew: 30 s after the last look at it, after a hub restart, or when the file was cut or replaced.
 - **`uid`** names an event for good, in every `gen`. The app finds the reader's place and the opened groups by it, and
   never merges by it. It is a hash, and an event without one goes by its ID.

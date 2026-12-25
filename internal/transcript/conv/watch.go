@@ -66,9 +66,9 @@ func (s Service) Empty(c transcript.Cursor) Reply {
 	var reset *Reset
 	switch {
 	case c.KeyH != transcript.KeyHash(s.Key):
-		reset = &Reset{"foreign"}
+		reset = &Reset{Reason: "foreign"}
 	case c.Legacy:
-		reset = &Reset{"version"}
+		reset = &Reset{Reason: "version"}
 	}
 	if reset != nil {
 		c = transcript.Cursor{KeyH: transcript.KeyHash(s.Key), PV: s.version()}

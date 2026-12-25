@@ -29,17 +29,16 @@ func (r *reader) first() int64 {
 	return first
 }
 
-// back asks for what comes before all that r has, as boxes.Reader does.
-func (r *reader) back(t *testing.T, f *feed) (added int, fromStart bool) {
+// before is a step back from the entry id, as boxes.Reader makes it.
+func (f *feed) before(t *testing.T, gen string, id int64) (out []conv.Entry, fromStart bool) {
 	t.Helper()
-	id := r.first()
-	out, fromStart, ok := f.Before(r.gen, id)
+	out, fromStart, ok := f.Before(gen, id)
 	if !ok {
 		t.Fatal("a gen is over that isn't")
 	}
 	if len(out) == 0 && !fromStart {
 		var err error
-		if out, fromStart, err = f.Older(t.Context(), r.gen, id, f.file.read); err != nil {
+		if out, fromStart, err = f.Older(t.Context(), gen, id, f.file.read); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -56,10 +55,73 @@ func (r *reader) back(t *testing.T, f *feed) (added int, fromStart bool) {
 			if x.ID != (transcript.EventID{Off: e.ID, N: i}) {
 				t.Fatalf("event %d of entry %d has ID %v", i, e.ID, x.ID)
 			}
+		}
+	}
+	return out, fromStart
+}
+
+// back takes a step back from all that r has.
+func (r *reader) back(t *testing.T, f *feed) (added int, fromStart bool) {
+	t.Helper()
+	out, fromStart := f.before(t, r.gen, r.first())
+	for _, e := range out {
+		for _, x := range e.Events {
 			r.have[x.ID] = x
 		}
 	}
 	return len(out), fromStart
+}
+
+// app is a reader that gets the pages of api.md §2.9, and does with them what that
+// says.
+type app struct {
+	reader
+	pages     conv.Pages
+	start     string
+	fromStart bool
+}
+
+func (a *app) take(page conv.Reply, earlier bool) {
+	joins := page.Reset != nil && page.Reset.Joins
+	if page.Reset != nil {
+		maps.DeleteFunc(a.have, func(id transcript.EventID, _ transcript.Event) bool { return !joins || id.Off >= page.Start.Off })
+	}
+	for _, x := range page.Events {
+		a.have[x.ID] = x
+	}
+	if joins {
+		a.joined++
+	} else if page.Reset != nil || earlier {
+		a.start, a.fromStart = page.Start.String(), page.FromStart
+	}
+}
+
+func (a *app) follow(f *feed) {
+	if a.have == nil {
+		a.have = map[transcript.EventID]transcript.Event{}
+	}
+	u, count := f.Since(a.count)
+	a.gen, a.count = u.Gen, count
+	for _, page := range a.pages.Take(u, conv.Liveness{State: "live"}, "replaced", 300) {
+		a.take(page, false)
+	}
+}
+
+func (a *app) earlier(t *testing.T, f *feed) {
+	t.Helper()
+	var entries []conv.Entry
+	first, fromStart := a.pages.First(), false
+	for !fromStart && !a.pages.Full(entries, 300) {
+		var more []conv.Entry
+		if more, fromStart = f.before(t, a.gen, first); len(more) > 0 {
+			entries, first = append(more, entries...), more[0].ID
+		}
+	}
+	page, err := a.pages.Earlier(a.start, entries, fromStart, conv.Liveness{State: "live"}, 300)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.take(page, true)
 }
 
 // says is what r has, in order.
@@ -143,9 +205,11 @@ func TestOlderWhileItGrows(t *testing.T) {
 			t.Log("seed ", seed)
 		}
 	}()
+	joined := 0
 	for range 4 {
 		f, data, n := newFeed(), "", 0
 		var filed, unfiled []string
+		readers, phone := make([]reader, 3), app{pages: conv.Pages{Key: "claude/a"}}
 		write := func(rows int, live bool) {
 			for range rows {
 				if n++; rnd.IntN(3) == 0 {
@@ -154,6 +218,11 @@ func TestOlderWhileItGrows(t *testing.T) {
 				row := pastRow(n, sizes[rnd.IntN(len(sizes))])
 				if live && rnd.IntN(2) == 0 {
 					f.send(row)
+				}
+				if live && rnd.IntN(4) == 0 { // a text that is given up
+					f.send(begins(fmt.Sprint("g", n)), starts(fmt.Sprint("g", n), 0, "given up"))
+					readers[rnd.IntN(3)].ask(t, "asked while a text is written", f.View)
+					f.send(`{"type":"result"}` + "\n")
 				}
 				data, filed = data+row, append(filed, fmt.Sprint("m ", n))
 				if live && rnd.IntN(8) == 0 { // a prompt that never gets a row
@@ -165,8 +234,10 @@ func TestOlderWhileItGrows(t *testing.T) {
 		}
 		write(5+rnd.IntN(40), false)
 		f.refresh(t, data)
-		readers := make([]reader, 3)
 		for step := range 60 {
+			if phone.follow(f); rnd.IntN(3) == 0 {
+				phone.earlier(t, f)
+			}
 			switch r := &readers[rnd.IntN(3)]; rnd.IntN(4) {
 			case 0:
 				write(rnd.IntN(3), true)
@@ -181,12 +252,18 @@ func TestOlderWhileItGrows(t *testing.T) {
 				r.back(t, f)
 			}
 		}
+		for phone.follow(f); !phone.fromStart; {
+			phone.earlier(t, f)
+		}
 		for i := range readers {
 			r := &readers[i]
 			r.ask(t, "at last", f.View)
 			for fromStart := false; !fromStart; {
 				_, fromStart = r.back(t, f)
 			}
+		}
+		for i, r := range append(readers, phone.reader) {
+			joined += r.joined
 			var got, extra []string
 			for _, s := range r.says() {
 				if slices.Contains(unfiled, s) {
@@ -199,6 +276,38 @@ func TestOlderWhileItGrows(t *testing.T) {
 				t.Fatalf("reader %d has %d messages of %d, and %d of %d without a row:\n%q\nwant\n%q\nand\n%q\nwant\n%q", i, len(got), len(filed), len(extra), len(unfiled), got, filed, extra, unfiled)
 			}
 		}
+	}
+	t.Logf("%d times a reader kept what it had before a change", joined)
+}
+
+// Rows left the window, and then the file grows by so much that the window goes on
+// past all it had. What nobody saw in between comes in its place.
+func TestOlderAfterAJump(t *testing.T) {
+	f, data, r := newFeed(), "", reader{}
+	var want []string
+	for i := range 6 {
+		data += pastRow(i, 600<<10)
+		want = append(want, fmt.Sprint("m ", i))
+		f.refresh(t, data)
+		r.ask(t, "it grows", f.View)
+	}
+	if len(f.above) == 0 {
+		t.Fatal("nothing left the window")
+	}
+	for i := range 4 {
+		name := fmt.Sprint("d", i)
+		data += dense(name, valueBound-100)
+		want = append(want, name)
+	}
+	f.refresh(t, data)
+	if u := r.ask(t, "a jump", f.View); !u.Whole || u.Same != 0 || len(r.have) != 1 {
+		t.Fatalf("whole %t, up to %d as it was, %q", u.Whole, u.Same, r.says())
+	}
+	for fromStart := false; !fromStart; {
+		_, fromStart = r.back(t, f)
+	}
+	if got := r.says(); !slices.Equal(got, want) {
+		t.Errorf("%q, want %q", got, want)
 	}
 }
 
