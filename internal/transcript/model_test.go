@@ -105,4 +105,13 @@ func TestReadLine(t *testing.T) {
 	if c := Tool("toolu_1", "Read", v); c.Line != 40 || c.Range != nil {
 		t.Error(c.Line, c.Range)
 	}
+	for _, offset := range []string{"0", "-3"} {
+		v, err := Decode([]byte(`{"file_path":"/w/a.go","offset":` + offset + `}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c := Tool("toolu_1", "Read", v); c.Line != 0 {
+			t.Error(offset, c.Line)
+		}
+	}
 }

@@ -152,6 +152,7 @@ func (x *connection) openLinkedFile(id string, req map[string]json.RawMessage) {
 		download, ttl := x.fileDownloadTicket(target)
 		if data.Kind == "image" {
 			download, ttl = x.pictureFileTicket(target, fileVersion(data))
+			data.Revision = nil // the address has what of it matters
 		}
 		result["download"], result["downloadTTL"] = download, ttl
 		if get[bool](req, "fetch") && len(data.Data) > inlineFile {
@@ -178,6 +179,11 @@ func (s *Server) serveLinkedFile(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	binding, life, version := target.binding(), fileTicketLife, query.Get("v")
+	// A view shows what the file holds now, so it takes no picture's address.
+	if version != "" && query.Get("view") != "" {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
 	if version != "" {
 		binding, life = binding+"\x00"+version, pictureFileLife
 	}
@@ -196,7 +202,11 @@ func (s *Server) serveLinkedFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The long life of a picture's address is for that version alone.
-	if version != "" && version != fileVersion(first) {
+	held := first
+	if strings.Count(version, ".") == 1 { // an older coordinator told no revision
+		held.Revision = nil
+	}
+	if version != "" && version != fileVersion(held) {
 		w.WriteHeader(http.StatusConflict)
 		return
 	}
@@ -264,9 +274,14 @@ func validFileChunk(first, chunk coordapi.FileContents, offset int64) bool {
 	return n == expected || chunk.EOF && n < expected
 }
 
-// fileVersion names what a file held, as far as its time and size tell.
+// fileVersion names what a file held, as far as its time and size tell, and its
+// inode and change time where they are known: a copy can keep the other two.
 func fileVersion(data coordapi.FileContents) string {
-	return strconv.FormatInt(data.Modified, 10) + "." + strconv.FormatInt(data.Size, 10)
+	version := strconv.FormatInt(data.Modified, 10) + "." + strconv.FormatInt(data.Size, 10)
+	if r := data.Revision; r != nil {
+		version += "." + strconv.FormatUint(r.Inode, 10) + "." + strconv.FormatInt(r.ChangedNS, 10)
+	}
+	return version
 }
 
 // pictureFileTicket is the address of this version of a picture.

@@ -1514,7 +1514,7 @@ have the same `links`, relative ones from the folder their own file started in, 
 - A tool result's `images[]` has `url`, `width` and `height` once its row is in Claude Code's session file. The hub
   serves `GET /v1/picture?…&t=…` from that row, one at a time: the picture as the model got it (Claude Code shrinks a long side to
   2000 px). PNG, JPEG, GIF and WebP by content. The address is one device's, stays the same for 30 days and is
-  valid for most of a year, as older pages aren't asked for again. A live result has none; the event is sent again with
+  valid for 30 to 60, as older pages aren't asked for again. A live result has none; the event is sent again with
   it.
 - A link whose path ends as a picture's has `width` and `height` of the file now, and `seen: {url, width, height,
   media, bytes}` if the agent Read that path in the same turn, before the text. Only texts within 16 MiB of

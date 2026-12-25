@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/fileview"
+	"github.com/afq984/noclip/internal/transcript"
 )
 
 // The hub reads the host's files itself, while host agents are on.
@@ -264,12 +266,70 @@ func TestPictureFileAddress(t *testing.T) {
 	if w := get(regexp.MustCompile(`&v=[0-9.]+`).ReplaceAllString(first, ""), "image"); w.Code != 403 {
 		t.Error("without its version", w.Code)
 	}
+	if w := get(first+"&view=1", "image"); w.Code != 400 {
+		t.Error("viewed", w.Code)
+	}
 	check(t, os.WriteFile(path, append(picture, 0), 0600))
 	if w := get(first, "image"); w.Code != 409 {
 		t.Error("after a change", w.Code)
 	}
 	if open() == first {
 		t.Error("the same address for a changed file")
+	}
+	// A copy that keeps the time and the size, of a picture small and large.
+	for _, size := range []int{40 << 10, 2 << 20} {
+		check(t, os.WriteFile(path, append(picture[:8:8], make([]byte, size)...), 0600))
+		old := open()
+		info, err := os.Stat(path)
+		check(t, err)
+		time.Sleep(50 * time.Millisecond) // the change time is coarse
+		check(t, os.WriteFile(path, append(picture[:8:8], bytes.Repeat([]byte{1}, size)...), 0600))
+		check(t, os.Chtimes(path, time.Time{}, info.ModTime()))
+		if w := get(old, "image"); w.Code != 409 {
+			t.Error(size, "a copy with the old time", w.Code)
+		}
+		if again := open(); again == old {
+			t.Error(size, "the same address for a copy")
+		} else if w := get(again, "image"); w.Code != 200 {
+			t.Error(size, "the copy", w.Code)
+		}
+	}
+}
+
+// A coordinator that tells no revision with a picture, as an older one, gets an
+// address by time and size, and that address is served.
+func TestPictureAddressWithoutRevision(t *testing.T) {
+	f := newAPI(t)
+	f.s.Boxes = &Boxes{Files: &fileview.Pool{}}
+	path := filepath.Join(t.TempDir(), "a.png")
+	check(t, os.WriteFile(path, []byte("\x89PNG\r\n\x1a\n"), 0600))
+	c, _ := connectWelcome(t, f)
+	send(t, c, map[string]any{"t": "file.open", "id": "f", "m": "box:host", "path": path})
+	first, err := url.Parse(get[string](read(t, c), "download"))
+	check(t, err)
+	device, _, _ := strings.Cut(first.Query().Get("t"), ".")
+	info, err := os.Stat(path)
+	check(t, err)
+	old := fileVersion(coordapi.FileContents{Modified: info.ModTime().UnixMilli(), Size: info.Size()})
+	address, _ := (&connection{s: f.s, device: device}).pictureFileTicket(fileTarget{"box:host", path}, old)
+	w := httptest.NewRecorder()
+	f.s.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "https://hub.test"+address, nil))
+	if w.Code != 200 {
+		t.Error(w.Code, address)
+	}
+}
+
+// A step picture's address lasts from 30 to 60 days.
+func TestStepPictureAddressLife(t *testing.T) {
+	f := newAPI(t)
+	address := (&connection{s: f.s, device: "dev_x"}).pictureURL(transcript.ImageAt{Session: "s"})
+	parsed, err := url.Parse(address)
+	check(t, err)
+	parts := strings.Split(parsed.Query().Get("t"), ".")
+	expires, err := strconv.ParseInt(parts[1], 10, 64)
+	check(t, err)
+	if days := time.Until(time.Unix(expires, 0)).Hours() / 24; days < 29 || days > 60 {
+		t.Error("days", days, address)
 	}
 }
 

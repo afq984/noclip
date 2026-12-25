@@ -18,7 +18,7 @@ func pictureBinding(at transcript.ImageAt) string {
 
 // pictureLife is long, as the bytes at an address never change and the app asks
 // again only for the newest page. pictureURL stays the same for 30 days.
-const pictureLife = 365 * 24 * time.Hour
+const pictureLife = 60 * 24 * time.Hour
 
 func (x *connection) pictureURL(at transcript.ImageAt) string {
 	expires, binding := time.Now().Truncate(30*24*time.Hour).Add(pictureLife), pictureBinding(at)
@@ -73,7 +73,7 @@ func (s *Server) servePicture(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Content-Type", media)
 	h.Set("Content-Length", strconv.Itoa(len(data)))
-	h.Set("Cache-Control", "private, max-age=31536000, immutable")
+	h.Set("Cache-Control", "private, max-age=5184000, immutable")
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	w.Write(data)

@@ -137,7 +137,8 @@ func Open(ctx context.Context, request coordapi.FileRead, image int64) (coordapi
 			return coordapi.FileContents{}, err
 		}
 		if media, _ := blob.SniffImage(head[:n]); media != "" {
-			return coordapi.FileContents{Size: info.Size(), Modified: info.ModTime().UnixMilli(), Kind: "image", Media: media}, nil
+			revision := fileRevision(info)
+			return coordapi.FileContents{Size: info.Size(), Modified: info.ModTime().UnixMilli(), Kind: "image", Media: media, Revision: &revision}, nil
 		}
 		if _, err := file.Seek(0, io.SeekStart); err != nil {
 			return coordapi.FileContents{}, err
@@ -242,6 +243,9 @@ func filePreview(ctx context.Context, file fileReader, info os.FileInfo, path st
 	}
 	if media, _ := blob.SniffImage(data); media != "" {
 		out.Kind, out.Media = "image", media
+		// A picture's address is for one version of it.
+		revision := fileRevision(current)
+		out.Revision = &revision
 	} else if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 || svg(data, path) {
 		out.Kind = "binary"
 	} else {
