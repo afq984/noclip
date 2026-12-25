@@ -9,13 +9,25 @@ import type { Agent, BackgroundTask } from "../shared/protocol.ts";
  * in ms; not there where the app can't tell. */
 export type Row = BackgroundTask & { ended?: { ran?: number } };
 type List = { open: boolean; all: boolean; rows: Row[] };
+
+/** A list longer than this shows one fewer, and says how many more there are. */
+export const atMost = 6;
+/** With all of them shown, so many ended ones stay. The team's choice. */
+const endedAtMost = 10;
+
 const shut: List = { open: false, all: false, rows: [] };
 
 const idOf = (a: Agent) => `${a.m}/${a.term}`;
 
 /** The rows as they were, with what has ended marked where it stands and what is new at the
- * end, so that no row moves up under the finger. */
-function merge(rows: Row[], tasks: BackgroundTask[], now: number | undefined) {
+ * end, so that no row moves up under the finger. Only when there are too many do ended ones go,
+ * from the top: none keeps one that runs out of view, and they don't pile up beside a command
+ * that never ends. */
+function merge(
+  { rows, all }: List,
+  tasks: BackgroundTask[],
+  now: number | undefined,
+) {
   const running = new Map(tasks.map((task) => [task.id, task]));
   const kept = rows.flatMap((row): Row[] => {
     const task = running.get(row.id);
@@ -31,7 +43,9 @@ function merge(rows: Row[], tasks: BackgroundTask[], now: number | undefined) {
         : Math.max(0, now - row.startedAt);
     return [{ ...row, ended: ran === undefined ? {} : { ran } }];
   });
-  return [...kept, ...running.values()];
+  const merged: Row[] = [...kept, ...running.values()];
+  let over = merged.length - (all ? tasks.length + endedAtMost : atMost);
+  return merged.filter((row) => !row.ended || over-- <= 0);
 }
 
 /** Which agents' lists are open, and the rows of those. Never saved. */
@@ -69,7 +83,7 @@ export class TaskLists {
         tasks?.length
           ? {
               ...list,
-              rows: merge(list.rows, tasks, late ? undefined : now),
+              rows: merge(list, tasks, late ? undefined : now),
             }
           : { open: true, all: false, rows: [] },
       );

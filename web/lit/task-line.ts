@@ -3,10 +3,7 @@ import { repeat } from "lit/directives/repeat.js";
 import type { Agent } from "../shared/protocol.ts";
 import { span } from "./age.ts";
 import type { HubStore } from "./model.ts";
-import type { Row } from "./tasks.ts";
-
-/** A list longer than this shows one fewer, and says how many more there are. */
-const atMost = 6;
+import { atMost, type Row } from "./tasks.ts";
 
 /** The line under "Working", and opened, a row for each task. */
 export function taskLine(model: HubStore) {
@@ -36,7 +33,8 @@ export function taskLine(model: HubStore) {
   ]
     .filter(Boolean)
     .join(", ");
-  const shown = list.all || rows.length <= atMost ? rows : rows.slice(0, 5);
+  const shown =
+    list.all || rows.length <= atMost ? rows : rows.slice(0, atMost - 1);
   // Those the hub had no room to list are counted and no more.
   const unlisted = Math.max(0, agents + commands - tasks.length),
     hidden = rows.length - shown.length;
