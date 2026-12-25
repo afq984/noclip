@@ -196,64 +196,64 @@ export class HubModelPicker extends SheetElement {
     const again = this.trouble?.again;
     return this.sheet(
       "Model",
-      html`<div class="model-picker">
-        <h2>Model</h2>
-        ${
-          online
-            ? nothing
-            : html`<p role="status">
-                Offline. You can change this when you reconnect.
-              </p>`
-        }
-        ${
-          this.choices
-            ? this.list(this.choices)
-            : this.failed
-              ? html`<p role="alert">Couldn't load the models.</p>
-                  <button
-                    type="button"
-                    class="btn"
-                    ?disabled=${!online}
-                    @click=${() => void this.load()}
-                  >
-                    Retry
-                  </button>`
-              : online
-                ? html`<span
-                    class="spinner"
-                    role="status"
-                    aria-label="Loading models"
-                  ></span>`
-                : nothing
-        }
-        ${
-          this.trouble
-            ? html`<p class="model-trouble" role="alert">
-                  ${this.trouble.text}
-                </p>
-                ${
-                  again
-                    ? html`<button
-                        type="button"
-                        class="btn"
-                        ?disabled=${!online}
-                        @click=${() => void this.configure(again)}
-                      >
-                        Retry
-                      </button>`
-                    : nothing
-                }`
-            : nothing
-        }
-        ${
-          a?.turn
-            ? html`<p class="model-note">
-                The agent is working. A new model starts with its next step, a
-                new effort after this turn.
-              </p>`
-            : nothing
-        }
-      </div>`,
+      html`<h2 class="model-title">Model</h2>
+        <div class="model-picker">
+          ${
+            online
+              ? nothing
+              : html`<p role="status">
+                  Offline. You can change this when you reconnect.
+                </p>`
+          }
+          ${
+            this.choices
+              ? this.list(this.choices)
+              : this.failed
+                ? html`<p role="alert">Couldn't load the models.</p>
+                    <button
+                      type="button"
+                      class="btn"
+                      ?disabled=${!online}
+                      @click=${() => void this.load()}
+                    >
+                      Retry
+                    </button>`
+                : online
+                  ? html`<span
+                      class="spinner"
+                      role="status"
+                      aria-label="Loading models"
+                    ></span>`
+                  : nothing
+          }
+          ${
+            this.trouble
+              ? html`<p class="model-trouble" role="alert">
+                    ${this.trouble.text}
+                  </p>
+                  ${
+                    again
+                      ? html`<button
+                          type="button"
+                          class="btn"
+                          ?disabled=${!online}
+                          @click=${() => void this.configure(again)}
+                        >
+                          Retry
+                        </button>`
+                      : nothing
+                  }`
+              : nothing
+          }
+          ${
+            a?.turn
+              ? html`<p class="model-note">
+                  The agent is working. A new model starts with its next step, a
+                  new effort after this turn.
+                </p>`
+              : nothing
+          }
+        </div>`,
     );
   }
 }

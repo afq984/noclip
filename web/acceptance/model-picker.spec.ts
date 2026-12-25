@@ -88,6 +88,16 @@ test("a press applies at once, and the picker stays", async ({ page }) => {
   await expect(picker(page)).toHaveCount(0);
 });
 
+test("the rows have the sheet's whole width", async ({ page }) => {
+  await picking(page);
+  const [left, right] = await model(page, "Default").evaluate((row) => {
+    const sheet = row.closest(".sheet")!.getBoundingClientRect(),
+      own = row.getBoundingClientRect();
+    return [own.left - sheet.left, sheet.right - own.right];
+  });
+  expect(right).toBeCloseTo(left!, 0);
+});
+
 test("the mark moves when the harness has answered", async ({ page }) => {
   await picking(page);
   await page.evaluate(() => window.__mockHub!.holdBoxRequests(true));

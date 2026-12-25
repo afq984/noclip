@@ -2476,10 +2476,13 @@ hub-ask > .ask[data-collapsed="false"] {
 
 /* ---------- the model picker ---------- */
 .model-picker {
+  /* Below the floated ×, so that it has the sheet's whole width. */
+  clear: right;
+  margin-top: var(--space-3);
   display: grid;
   gap: var(--space-3);
 }
-.model-picker h2,
+.model-title,
 .model-picker h3 {
   font-size: var(--text-md);
   font-weight: var(--weight-strong);
