@@ -78,12 +78,12 @@ test("one subagent is its own line, under Working, with how long it has run", as
     "Subagent · Check the links in the docs",
   );
   await expect(line(page).locator(".task-time")).toHaveText(/^2m \d+s$/);
-  await expect(line(page).getByRole("button")).toHaveCount(0);
   const working = (await page.locator(".working-row").boundingBox())!;
   const own = (await line(page).boundingBox())!;
   expect(own.y).toBeGreaterThanOrEqual(working.y + working.height - 1);
   await runs(page, [server]);
   await expect(line(page)).toContainText("Command · npm run dev");
+  await expect(line(page).getByRole("button")).toHaveCount(0);
 });
 
 test("several are counted on a line that opens to a row each", async ({

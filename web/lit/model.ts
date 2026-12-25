@@ -1143,6 +1143,7 @@ export class HubStore extends HubState {
             ? m.previousPrompt
             : latestEventID(previous?.previousPrompt, m.previousPrompt),
           agents: { ...keep?.agents, ...m.agents },
+          subagent: m.subagent ?? previous?.subagent,
           ...mergePeerChat(keep, m.events, m.peerChat, omitted),
           events: !replace
             ? mergeEvents(previous?.events ?? [], m.events)

@@ -25,6 +25,13 @@ import {
 import "./screen.ts";
 import "./settings.ts";
 import { needsYou, turnWaitsForBox } from "./agents.ts";
+import {
+  subagentEnded,
+  subagentName,
+  subagentOf,
+  type Subagent,
+} from "./subagent.ts";
+import { subagentDock, subagentWorking } from "./subagent-view.ts";
 import "./box-sheet.ts";
 import "./agent-stop-sheet.ts";
 import { dropped, takesFiles } from "./box-files.ts";
@@ -231,7 +238,9 @@ export class HubApp extends SignalWatcher(LitElement) {
     // What lies on top closes first: a sheet, then the words of a search.
     if (
       e.key === "Escape" &&
-      (isPage(this.hub.route) || this.hub.route === newAgent) &&
+      (isPage(this.hub.route) ||
+        this.hub.route === newAgent ||
+        subagentOf(this.hub)) &&
       !e.defaultPrevented &&
       !e.isComposing &&
       !e.repeat &&
@@ -433,11 +442,13 @@ export class HubApp extends SignalWatcher(LitElement) {
   private get overScreen() {
     return !!(history.state as { over?: boolean } | null)?.over;
   }
-  /** Leaves Settings, History or New agent for the screen it was opened over: by its button, by
-   * Escape, and a page also by the list's button that opened it. The browser's Back does the same. */
+  /** Leaves Settings, History, New agent or a subagent for the screen it was opened over: by its
+   * button, by Escape, and a page also by the list's button that opened it. The browser's Back
+   * does the same. */
   private leavePage() {
     if (this.leaving) return;
-    if (!this.overScreen) return this.navigate("/");
+    if (!this.overScreen)
+      return this.navigate(subagentOf(this.hub)?.home ?? "/");
     // Back happens a moment later. A second press until then would go back twice.
     this.leaving = true;
     window.addEventListener("popstate", () => (this.leaving = false), {
@@ -1063,6 +1074,7 @@ export class HubApp extends SignalWatcher(LitElement) {
   private conversation() {
     const m = this.hub,
       a = m.agent,
+      sub = subagentOf(m),
       box = boxOf(m, a),
       // A host that starts itself is said where the user acts, not beside every agent's name.
       note = box && !startsItself(box) ? boxNote(box, !!m.boxSupport?.off) : "";
@@ -1084,19 +1096,19 @@ export class HubApp extends SignalWatcher(LitElement) {
         <button
           data-testid="back-agents"
           class="icon-btn back"
-          aria-label="Back to Agents"
-          @click=${() => this.navigate("/")}
+          aria-label=${sub ? "Close subagent" : "Back to Agents"}
+          @click=${() => (sub ? this.leavePage() : this.navigate("/"))}
         >
           ${icon("back")}
         </button>
         <div class="conv-title">
           <span class="name"
             ><bdi
-              >${a?.label || a?.name || this.pastName() || "Conversation"}</bdi
+              >${sub ? subagentName(sub) : a?.label || a?.name || this.pastName() || "Conversation"}</bdi
             ></span
           >
           <span class="meta"
-            >${a ? this.headerStatus(a) : nothing}${a?.managed ? this.managedMeta(a) : nothing}${this.whereMeta(a, box, note)}</span
+            >${a ? this.headerStatus(a) : nothing}${a?.managed ? this.managedMeta(a) : nothing}${sub ? this.subagentMeta(sub) : this.whereMeta(a, box, note)}</span
           >
         </div>
         <div
@@ -1148,6 +1160,18 @@ export class HubApp extends SignalWatcher(LitElement) {
         >
           ${icon("more")}
         </button>
+        ${
+          sub
+            ? html`<button
+                class="icon-btn page-close"
+                aria-label="Close subagent"
+                title="Close (Esc)"
+                @click=${() => this.leavePage()}
+              >
+                ${icon("close")}
+              </button>`
+            : nothing
+        }
       </header>
       ${filterBar(m, (filter) => this.chooseFilter(filter))} ${this.strip()}
       <div class="conversation-body">
@@ -1162,39 +1186,41 @@ export class HubApp extends SignalWatcher(LitElement) {
       ${
         a
           ? this.composer()
-          : this.offered()
-            ? this.continueDock()
-            : html`<div class="ended">
-                <hub-ask
-                  ?hidden=${this.dock === "keys"}
-                  @open-keys=${() => {
-                    m.setView("screen");
-                    this.dock = "keys";
-                    m.terminalInput = true;
-                  }}
-                  .model=${m}
-                  .composerFocused=${this.composerFocused}
-                  @answer-feedback=${() => {
-                    this.feedbackPlaceholder = true;
-                    this.querySelector<HTMLTextAreaElement>(
-                      "[data-testid=composer-input]",
-                    )?.focus();
-                  }}
-                ></hub-ask
-                >${
-                  // Only what the hub knows to have ended: one read from its files may still run.
-                  m.page?.liveness.state === "exited"
-                    ? "Ended conversation · "
-                    : ""
-                }Read
-                only${
-                  this.hostOff()
-                    ? html`<p>
-                        To continue it here, turn on host agents in hub.toml.
-                      </p>`
-                    : nothing
-                }
-              </div>`
+          : sub
+            ? subagentDock(sub)
+            : this.offered()
+              ? this.continueDock()
+              : html`<div class="ended">
+                  <hub-ask
+                    ?hidden=${this.dock === "keys"}
+                    @open-keys=${() => {
+                      m.setView("screen");
+                      this.dock = "keys";
+                      m.terminalInput = true;
+                    }}
+                    .model=${m}
+                    .composerFocused=${this.composerFocused}
+                    @answer-feedback=${() => {
+                      this.feedbackPlaceholder = true;
+                      this.querySelector<HTMLTextAreaElement>(
+                        "[data-testid=composer-input]",
+                      )?.focus();
+                    }}
+                  ></hub-ask
+                  >${
+                    // Only what the hub knows to have ended: one read from its files may still run.
+                    m.page?.liveness.state === "exited"
+                      ? "Ended conversation · "
+                      : ""
+                  }Read
+                  only${
+                    this.hostOff()
+                      ? html`<p>
+                          To continue it here, turn on host agents in hub.toml.
+                        </p>`
+                      : nothing
+                  }
+                </div>`
       }
     </section>`;
   }
@@ -1271,13 +1297,32 @@ export class HubApp extends SignalWatcher(LitElement) {
     </div>`;
   }
   /** The state as the list says it, then what runs in the background (choice 3). */
-  private headerStatus(listed: Agent) {
+  private headerStatus(listed: Agent, all = true) {
     const m = this.hub,
       a = asStopping(m, listed),
       state = shownStatus(m, a),
       { since: _, turnStartedAt: __, ...untimed } = a;
     // Only an open turn is timed.
-    return html`${status(state === a.status ? a : { ...untimed, status: state }, m.now)}${a.mode === "plan" ? html`<span class="background">· Plan mode</span>` : nothing}${backgroundCounts(a).map((part) => html`<span class="background">· ${part}</span>`)}`;
+    return html`${status(state === a.status ? a : { ...untimed, status: state }, m.now)}${a.mode === "plan" ? html`<span class="background">· Plan mode</span>` : nothing}${(all ? backgroundCounts(a) : []).map((part) => html`<span class="background">· ${part}</span>`)}`;
+  }
+  /** What a subagent does, as far as that's known, and whose it is. Its agent waiting for the
+   * user comes first: on a phone nothing else here says so. */
+  private subagentMeta(sub: Subagent) {
+    const m = this.hub,
+      a = sub.agent,
+      state =
+        a && needsYou(m, a)
+          ? this.headerStatus(a, false)
+          : sub.task
+            ? html`<span class="status working"
+                >${subagentWorking(m, sub)}</span
+              >`
+            : subagentEnded(sub)
+              ? "Ended"
+              : "";
+    return html`${state}<span class="where"
+        >${state ? "· " : ""}Subagent${a ? html` of <bdi>${a.label || a.name}</bdi>` : nothing}</span
+      >`;
   }
   /** The name an old conversation's row has in History. */
   private pastName() {

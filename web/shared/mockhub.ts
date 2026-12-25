@@ -32,6 +32,7 @@ import type {
   SendDetail,
   SendState,
   Status,
+  SubagentInfo,
   TranscriptEvent,
   Transport,
 } from "./protocol.ts";
@@ -395,6 +396,20 @@ export class MockHub {
       liveness: { state: "pending" }, events: [], start: "fixture::0", cursor: "c3:fixture::pv:0:00000000",
       fromStart: true, more: false,
     };
+  }
+  /** A subagent's own conversation, as its file has it. Without events there is no file. */
+  setSubagent(key: string, events?: TranscriptEvent[], subagent?: SubagentInfo) {
+    const page = { ...this.subagentPage(key), subagent }, id = `local/${key}`;
+    if (events) {
+      page.stream.gen = "file";
+      page.start = "fixture:file:0";
+      page.events = events;
+    }
+    this.pages.set(id, page);
+    this.cursors.set(id, new Map([[page.cursor, page.events.length]]));
+  }
+  private subagentPage(key: string): Page {
+    return { ...this.freshPage("claude"), key, stream: { ...this.fixtures.claude.stream, key, gen: "" }, liveness: { state: "none" } };
   }
   startFreshConversation(kind: "claude" | "codex", prompt: string) {
     const agent = this.agents.find((a) => a.m === "local" && a.term === `fresh-${kind}`)!;
@@ -1413,7 +1428,7 @@ export class MockHub {
           break;
         }
         const identity = `${q.m}/${key}`;
-        const p = this.pages.get(identity);
+        const p = this.pages.get(identity) ?? (key.split("/").length === 3 ? this.subagentPage(key) : undefined);
         if (!p) {
           err("not_found");
           break;
@@ -2366,6 +2381,8 @@ export interface MockControl {
   loseBlobs(): void;
   /** Changes a box agent as the hub would on seeing something. */
   boxScene(term: string, change: Partial<Agent>): void;
+  /** What the file of a subagent of this computer's has; without events there is none. */
+  setSubagent(key: string, events?: TranscriptEvent[], subagent?: SubagentInfo): void;
   /** What `elsewhere.fetch` answers: null where the hub can't give the words. */
   terminalSaid(said: MockBoxes["said"]): void;
 }
@@ -2548,6 +2565,7 @@ export async function createMockTransport(): Promise<Transport> {
     boxScene: (term, change) => hub.boxes.scene(term, change),
     offerAttach: (limits) => hub.attach.offer(limits),
     loseBlobs: () => hub.attach.lose(),
+    setSubagent: (key, events, subagent) => hub.setSubagent(key, events, subagent),
     terminalSaid: (said) => (hub.boxes.said = said),
   };
   return hub.transport();

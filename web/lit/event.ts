@@ -15,6 +15,7 @@ import { stepIcon } from "./icons.ts";
 import { placeKey } from "./grouping.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { lineCount, shownPath } from "./presentation.ts";
+import { openSubagent, startedBy, subagentOf } from "./subagent.ts";
 import { isBoxTarget } from "../shared/box-address.ts";
 export function diffView(diff: Diff | undefined, named = false) {
   if (!diff) return nothing;
@@ -293,13 +294,17 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
   }
   /** A message that isn't the user's, drawn as a terminal agent's messages are (chat-view.ts).
    * Some of a mixed one may be the user's, so that is open from the start. */
-  private fromAgent(e: Extract<TranscriptEvent, { kind: "user" }>) {
+  private fromAgent(
+    e: Extract<TranscriptEvent, { kind: "user" }>,
+    from = e.from!,
+    open = !from.agent,
+  ) {
     return html`<div class="steps">
-      <details data-testid="agent-message" ?open=${!e.from!.agent}>
+      <details data-testid="agent-message" ?open=${open}>
         <summary class="step step--msg">
           ${stepIcon("chat")}
           <span class="tool">Message</span
-          ><span class="msg-dir">← <bdi>${sender(e.from!)}</bdi></span>
+          ><span class="msg-dir">← <bdi>${sender(from)}</bdi></span>
           <span class="target">${e.text.split("\n", 1)[0]}</span>
           <span class="chev" aria-hidden="true"></span>
         </summary>
@@ -309,6 +314,21 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
         </div>
       </details>
     </div>`;
+  }
+  /** The way to what the subagent that this step started says and does. */
+  private conversation(call: string) {
+    const m = this.model,
+      open = openSubagent(m, startedBy(m, call, this.result?.agentId));
+    return open
+      ? html`<button
+          type="button"
+          class="btn btn-quiet"
+          data-testid="open-subagent"
+          @click=${open}
+        >
+          Show conversation
+        </button>`
+      : nothing;
   }
   /** One row, with what the other agent said folded under it. */
   private notice(e: Extract<TranscriptEvent, { kind: "user" }>) {
@@ -382,6 +402,17 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
         }
         if (e.from) {
           body = this.fromAgent(e);
+          break;
+        }
+        // A subagent hears from the agent that started it, never from the user.
+        const subagent = subagentOf(this.model);
+        if (subagent) {
+          const { label, name, term } = subagent.agent ?? {};
+          body = this.fromAgent(
+            e,
+            { agent: term ?? "?", name: label || name || "" },
+            true,
+          );
           break;
         }
         // What was sent through noclip comes with its files. A picture pasted in a terminal is
@@ -486,6 +517,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
                     ${e.agent.prompt ? this.clip(e.agent.prompt) : nothing}`
                 : nothing
             }
+            ${e.tool === "task" ? this.conversation(e.callId) : nothing}
             ${
               e.plan
                 ? html`<ul class="plan">

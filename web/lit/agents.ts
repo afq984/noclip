@@ -16,6 +16,7 @@ import { agentHasNeed, badge } from "./chat-view.ts";
 import { icon } from "./icons.ts";
 import { newAgent, picks } from "./agent-start.ts";
 import { asStopping } from "./agent-stop.ts";
+import { subagentOf } from "./subagent.ts";
 import { canStartAgents, firstAgent, firstAgentButton } from "./new-agent.ts";
 import {
   rowSays,
@@ -241,8 +242,9 @@ export class HubAgents extends SignalWatcher(LitElement) {
         : fromNeeds
           ? inNeeds || !groupShown
           : inNeeds && !groupShown;
+    const shown = m.agent ?? subagentOf(m)?.agent;
     const current =
-      m.agent?.m === a.m && m.agent?.term === a.term && needs === wantNeeds;
+      shown?.m === a.m && shown.term === a.term && needs === wantNeeds;
     const driven = driverShown(a);
     const state = shownStatus(m, a);
     const word =

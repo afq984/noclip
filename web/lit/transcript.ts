@@ -16,6 +16,8 @@ import { blocks } from "./blocks.ts";
 import { placeKey } from "./grouping.ts";
 import { inputNotice } from "./input-notice.ts";
 import { asOf, time } from "./presentation.ts";
+import { subagentOf } from "./subagent.ts";
+import { subagentEmpty, subagentWorking } from "./subagent-view.ts";
 import { taskLine } from "./task-line.ts";
 import { icon } from "./icons.ts";
 import { boxHold } from "./boxes.ts";
@@ -1141,6 +1143,11 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   }
   /** "Working", and under it what runs in the background. */
   private renderWorking() {
+    const sub = subagentOf(this.model);
+    if (sub?.task)
+      return html`<div class="working working-row">
+        ${subagentWorking(this.model, sub)}
+      </div>`;
     return html`${this.renderTurn()}${taskLine(this.model)}`;
   }
   private renderTurn() {
@@ -1231,7 +1238,9 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     const rows = chat ? m.chat.conversation : [];
     const slots = transcriptChats(m, events, rows);
     const pending = chat ? [...slots.pending, ...m.chat.localPending] : [];
+    const sub = page && !events.length ? subagentOf(m) : undefined;
     return html`<div class="col">
+      ${sub ? subagentEmpty(m, sub) : nothing}
       ${page && !page.fromStart ? this.renderEarlier() : nothing}
       ${unstarted ? nothing : waiting ? (own && agent.transcript !== false ? nothing : html`<p class="skeleton" role="status">${agent.transcript !== false ? "No conversation yet." : agent.box ? "noclip can’t show this agent’s conversation yet." : "Transcript unavailable for this agent. Use Screen to see its output."}</p>`) : !page && (!own || cannot || m.refusal) ? html`<div class="skeleton">${cannot ?? m.refusal ?? "Loading conversation…"}</div>` : nothing}
       ${

@@ -541,6 +541,12 @@ export interface AgentInfo {
   type?: string;
   desc?: string;
 }
+/** What a subagent was started as; `nested`, by another subagent. */
+export interface SubagentInfo {
+  type?: string;
+  desc?: string;
+  nested?: true;
+}
 export interface Budget {
   bytes: number;
   turns: number;
@@ -554,6 +560,8 @@ export interface Page {
   peerChat?: PeerChat | undefined;
   peerChatMissing?: string[] | undefined;
   agents?: Record<string, AgentInfo>;
+  /** On a page of the end of a subagent's own conversation. */
+  subagent?: SubagentInfo | undefined;
   previousPrompt?: EventID | undefined;
   start: Pos;
   startTime?: number | undefined;
