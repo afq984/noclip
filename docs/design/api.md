@@ -1523,13 +1523,10 @@ file, `messageBytes` a message, `storeBytes` in all, and `perMessage` files. Wit
 - The agent gets one text: the user's words, then noclip's note with a path per file and "Read them first". The paths
   are copies on the host, so the agent may change them; those of files that were sent stay.
 - In a conversation the message is the user's words alone, and its event has `files: [{blob, name, media, bytes,
-  width?, height?, url}]`. `images` stays for pictures that didn't come through noclip. A machine's conversation, as on
-  the read-only page, has the files too, if the hub sent a message with just these words and files, and the page's
-  bytes allow it. Else the message keeps the note, as anybody can write one or copy it.
+  width?, height?, url}]`. `images` stays for pictures that didn't come through noclip. The hub's records say
+  which files a message had: one that they don't know keeps the note, as anybody can write one or copy it.
 - A `url` of a blob is good for 12 to 24 hours and stays the same within each 12, and what it serves never changes
   (`Cache-Control: private, immutable`), so the app need not fetch a picture twice.
-- A page read from a session's file knows a message with comments only by its whole text. Past 16 KiB that is cut
-  before it is looked up, so the page shows the text as the agent got it, comments written out.
 
 **Comments on lines** (proposed; the host only). The user writes comments on the lines of a host file and they go with
 the next message. `welcome.boxes.comments: {bytes, count}` says that host agents take them; without it the app offers no
@@ -1585,7 +1582,10 @@ way to write one.
 
 **Past and subagent conversations** that the hub reads itself (`m: "local"`, no coordinator linked, host agents on)
 have the same `links`, relative ones from the folder their own file started in, and `file.open`, `file.ticket` and
-`GET /v1/file` take `m: "local"` for them. Their tool results have no pictures' `url`, and links no `seen`.
+`GET /v1/file` take `m: "local"` for them. Their tool results have no pictures' `url`, and links no `seen`. A host
+agent's messages have the same `files`, `comments` and `from` there as on its own page, and an event for each prompt
+("Conversations", below), in every page, update and fetched text. On a page that a coordinator reads they have none of
+these: an agent's message stands there with noclip's line above it. A subagent's messages have no `from`.
 
 **Long texts and pictures from disk.**
 

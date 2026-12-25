@@ -10,7 +10,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -18,7 +17,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/transcript"
 )
 
@@ -107,7 +105,8 @@ func fence(lines []string) string {
 	return strings.Repeat("~", n)
 }
 
-// saveComments records the comments of the message s, whose whole text is said.
+// saveComments records the comments of the message s, whose whole text is said:
+// the table has a digest of it, which nothing reads.
 func saveComments(ctx context.Context, c *sql.Conn, s boxSend, said string) error {
 	list, err := json.Marshal(s.Comments)
 	if err != nil {
@@ -117,46 +116,4 @@ func saveComments(ctx context.Context, c *sql.Conn, s boxSend, said string) erro
 	_, err = c.ExecContext(ctx, "INSERT INTO send_comments(box,source,request_key,said_sha,words,comments) VALUES(?,?,?,?,?,?)",
 		s.Box, s.Device, s.request().Key, sum[:], s.Text, string(list))
 	return err
-}
-
-// Noted is NotedFiles for a message that may have comments too: the user's own
-// words, and what was sent with them. A message with comments is known by its
-// whole text, so the text comes back as it is where that is cut or changed.
-func Noted(ctx context.Context, db *store.Store, text string) (words string, files []transcript.File, comments []transcript.Comment, err error) {
-	if !strings.Contains(text, transcript.CommentsNote) {
-		words, files, err = NotedFiles(ctx, db, text)
-		return words, files, nil, err
-	}
-	var box, source, key, list string
-	sum := sha256.Sum256([]byte(text))
-	err = db.DB.QueryRowContext(ctx, `SELECT box,source,request_key,words,comments FROM send_comments
-		WHERE said_sha=? LIMIT 1`, sum[:]).Scan(&box, &source, &key, &words, &list)
-	if errors.Is(err, sql.ErrNoRows) {
-		// The words can say what noclip's heading says.
-		words, files, err = NotedFiles(ctx, db, text)
-		return words, files, nil, err
-	}
-	if err != nil {
-		return text, nil, nil, err
-	}
-	if err := json.Unmarshal([]byte(list), &comments); err != nil {
-		return text, nil, nil, err
-	}
-	rows, err := db.DB.QueryContext(ctx, `SELECT blob,name,media,bytes,width,height FROM send_files
-		WHERE box=? AND source=? AND request_key=? ORDER BY ord`, box, source, key)
-	if err != nil {
-		return text, nil, nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var f transcript.File
-		if err := rows.Scan(&f.Blob, &f.Name, &f.Media, &f.Bytes, &f.Width, &f.Height); err != nil {
-			return text, nil, nil, err
-		}
-		files = append(files, f)
-	}
-	if err := rows.Err(); err != nil {
-		return text, nil, nil, err
-	}
-	return words, files, comments, nil
 }

@@ -643,7 +643,7 @@ func run() error {
 			web.handler.Boxes.Files = &fileview.Pool{}
 			web.handler.Boxes.Picture = host.picture
 			if computer, ok := web.handler.Local.(*history.Computer); ok {
-				computer.ListFiles(host.listFiles)
+				computer.Mark(host.mark)
 			}
 		}
 		if host.files != nil {

@@ -85,10 +85,10 @@ type Service struct {
 	Self       func() *Subagent // for a subagent's
 	promptHash bool
 	// Resolver.Decorate, for this file, and for the page being made: whose
-	// request it is, and what each of its rows gets.
-	decorate  func(context.Context) (func([]transcript.Event), func())
+	// request it is, and what each of its rows goes through.
+	decorate  func(context.Context) (func([]transcript.Event) []transcript.Event, func())
 	ctx       context.Context
-	mark      func([]transcript.Event)
+	mark      func([]transcript.Event) []transcript.Event
 	maxRow    int         // optional test limit
 	readBytes func(int64) // optional test accounting, including snapshot/anchor reads
 }
@@ -114,7 +114,17 @@ func (s Service) row(row jsonl.Row) []transcript.Event {
 	return parse(v, transcript.Context{Off: row.Off, Subagent: s.Subagent, PromptHash: s.promptHash})
 }
 
-// startPage asks what each row of the next page gets, and returns how to end it.
+// shown is a row's events as a page has them, but for their length.
+func (s Service) shown(row jsonl.Row) []transcript.Event {
+	events := s.row(row)
+	if s.mark != nil {
+		events = s.mark(events)
+	}
+	return events
+}
+
+// startPage asks what each row of the next page goes through, and returns how to
+// end it.
 func (s *Service) startPage() (done func()) {
 	if s.decorate == nil {
 		return func() {}

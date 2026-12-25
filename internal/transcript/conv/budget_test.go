@@ -290,12 +290,13 @@ func TestLargeLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, links := range []int{1, 100} {
-		r := Resolver{Decorate: func(context.Context, string) (func([]transcript.Event), func()) {
-			return func(events []transcript.Event) {
+		r := Resolver{Decorate: func(context.Context, Located) (func([]transcript.Event) []transcript.Event, func()) {
+			return func(events []transcript.Event) []transcript.Event {
 				for range links {
 					target := strings.Repeat("&", 100)
 					events[0].Text.Links = append(events[0].Text.Links, transcript.Link{Target: target, Path: "/" + target})
 				}
+				return events
 			}, func() {}
 		}}
 		page, err := r.Service(Located{Key: "plain/x", Path: path}).Tail(Budget{})

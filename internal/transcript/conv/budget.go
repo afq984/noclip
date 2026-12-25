@@ -10,10 +10,7 @@ import (
 // Keep 40 KiB for its events and referenced agents, leaving room for page metadata.
 // Bodies displaced from a preview are always available through a More handle.
 func (s Service) pageRow(row jsonl.Row, gen string, agents map[string]AgentInfo) []transcript.Event {
-	events := s.row(row)
-	if s.mark != nil {
-		s.mark(events)
-	}
+	events := s.shown(row)
 	transcript.Trim(events, s.Key, gen)
 	size := func() int {
 		return replyBytes(struct {

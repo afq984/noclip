@@ -50,7 +50,8 @@ func (s Service) Fetch(handle string, offset, limit int, envelopes ...int) (Fetc
 		}
 		return fetchText(string(data), offset, limit, budget)
 	}
-	events := s.row(row)
+	defer s.startPage()()
+	events := s.shown(row)
 	if h.N >= len(events) {
 		return FetchReply{}, fmt.Errorf("missing event")
 	}

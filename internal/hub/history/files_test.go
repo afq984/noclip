@@ -12,9 +12,10 @@ import (
 	"github.com/afq984/noclip/internal/transcript"
 )
 
-// A past conversation's texts, and a subagent's, list their files from the
-// folder that their own file started in.
-func TestListFiles(t *testing.T) {
+// What marks a page is told the user's home, the folder that the page's own file
+// started in, and whether it's a subagent's. The page has the events as it gives
+// them back.
+func TestMark(t *testing.T) {
 	home := t.TempDir()
 	write(t, claudeFile(home, sid), said, more, `{"type":"assistant","cwd":"/home/u/web/deeper","message":{"content":[{"type":"text","text":"Then"}]}}`)
 	write(t, filepath.Join(home, ".claude/projects/-home-u-web", sid, "subagents", "agent-a1234567.jsonl"),
@@ -23,31 +24,33 @@ func TestListFiles(t *testing.T) {
 	c := New(home)
 	var folders []string
 	pages, ended := 0, 0
-	c.ListFiles(func(context.Context) (func(string, string, []*transcript.Text), func()) {
+	c.Mark(func(_ context.Context, f File) (func([]transcript.Event) []transcript.Event, func()) {
 		pages++
-		return func(folder, user string, texts []*transcript.Text) {
-			if user != home {
-				t.Error(user)
+		return func(events []transcript.Event) []transcript.Event {
+			if f.Home != home {
+				t.Error(f.Home)
+			}
+			folder := f.Folder()
+			if f.Subagent {
+				folder += " of a subagent"
 			}
 			folders = append(folders, folder)
-			for _, text := range texts {
-				text.Links = []transcript.Link{{Target: "a.go", Path: folder + "/a.go"}}
-			}
+			return append(events, transcript.Event{Kind: "text", Text: &transcript.Text{Clip: transcript.Clip{Text: folder}}})
 		}, func() { ended++ }
 	})
-	for k, want := range map[string]string{key: "/home/u/web", key + "/a1234567": "/home/u/tree"} {
+	for k, want := range map[string]string{key: "/home/u/web", key + "/a1234567": "/home/u/tree of a subagent"} {
 		folders = nil
 		var page struct{ Events []transcript.Event }
 		if err := c.Call(t.Context(), "transcript.read", map[string]any{"key": k, "mode": "tail"}, &page); err != nil {
 			t.Fatal(err)
 		}
-		listed := 0
+		added := 0
 		for _, e := range page.Events {
-			if e.Text != nil && len(e.Text.Links) == 1 && e.Text.Links[0].Path == want+"/a.go" {
-				listed++
+			if e.Text != nil && e.Text.Text == want {
+				added++
 			}
 		}
-		if listed == 0 || slices.ContainsFunc(folders, func(f string) bool { return f != want }) {
+		if added == 0 || added != len(folders) || slices.ContainsFunc(folders, func(f string) bool { return f != want }) {
 			raw, _ := json.Marshal(page.Events)
 			t.Error(k, folders, string(raw))
 		}

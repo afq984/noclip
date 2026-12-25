@@ -333,6 +333,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 	}
 	defer unregister()
 	x := &connection{s: s, c: c, out: newOutbound(c), ctx: ctx, cancel: cancel, device: d.ID, id: hub.ID("conn_", 10), watches: map[string]context.CancelFunc{}, screenStops: map[string]func(){}, ids: map[string]bool{}, opens: make(chan struct{}, 8)}
+	x.ctx = boxes.WithBlobURLs(ctx, x.blobURL)
 	defer func() {
 		s.Notify.Drop(x.id)
 		x.mu.Lock()

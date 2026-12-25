@@ -8,28 +8,24 @@ import (
 	"io"
 
 	"github.com/afq984/noclip/internal/transcript"
+	"github.com/afq984/noclip/internal/transcript/conv"
 	"github.com/afq984/noclip/internal/transcript/jsonl"
 )
 
-// ListFiles has the files that the texts of a page name listed. page is asked
-// once for each page, with the request's context. It returns what lists them,
-// for the texts of one row, given the folder that the conversation's own file
-// started in, or "", and the user's home; and what ends the page. Call it
-// before the first read.
-func (c *Computer) ListFiles(page func(context.Context) (list func(folder, home string, texts []*transcript.Text), done func())) {
-	c.resolver.Decorate = func(ctx context.Context, path string) (func([]transcript.Event), func()) {
-		list, done := page(ctx)
-		return func(events []transcript.Event) {
-			var texts []*transcript.Text
-			for _, e := range events {
-				if e.Text != nil {
-					texts = append(texts, e.Text)
-				}
-			}
-			if len(texts) > 0 {
-				list(c.startFolder(path), c.resolver.Home, texts)
-			}
-		}, done
+// File is a session's file that a page is read from, or a subagent's.
+type File struct {
+	Home     string        // the user's
+	Folder   func() string // the one that it started in, or ""
+	Subagent bool
+}
+
+// Mark has the pages marked with what the hub knows. page is asked once for each
+// page, and for each text fetched, with the request's context. It returns what
+// gives the events of one row as they are to be shown, and what ends the page.
+// Call it before the first read.
+func (c *Computer) Mark(page func(context.Context, File) (mark func([]transcript.Event) []transcript.Event, done func())) {
+	c.resolver.Decorate = func(ctx context.Context, l conv.Located) (func([]transcript.Event) []transcript.Event, func()) {
+		return page(ctx, File{c.resolver.Home, func() string { return c.startFolder(l.Path) }, l.Subagent})
 	}
 }
 

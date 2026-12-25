@@ -118,8 +118,7 @@ type UserMsg struct {
 	// alone. Only the hub sets them, from its own records.
 	Comments []Comment `json:"comments,omitempty"`
 	// From is set when not all of the message is the user's: an agent wrote
-	// some of it, or may have. Only the hub sets it, from its own records, on
-	// the conversation of an agent in a box.
+	// some of it, or may have. Only the hub sets it, from its own records.
 	From *From `json:"from,omitempty"`
 	// Sends are the IDs of the prompts this message stands for, in the order
 	// they were sent, for matching a box's live echoes in the hub. Not sent to

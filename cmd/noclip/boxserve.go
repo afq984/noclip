@@ -16,6 +16,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/api"
 	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/history"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/transcript"
@@ -189,16 +190,15 @@ func (h *hubBoxes) start(serving hubServing) func(context.Context, boxes.AgentSt
 	}
 }
 
-// listFiles lists the files that one of the hub's own pages of a past or
-// subagent conversation names.
-func (h *hubBoxes) listFiles(ctx context.Context) (func(folder, home string, texts []*transcript.Text), func()) {
+// mark marks one of the hub's own pages of a past or subagent conversation.
+func (h *hubBoxes) mark(ctx context.Context, f history.File) (func([]transcript.Event) []transcript.Event, func()) {
 	h.mu.Lock()
 	m := h.manager
 	h.mu.Unlock()
 	if m == nil {
-		return func(string, string, []*transcript.Text) {}, func() {}
+		return func(events []transcript.Event) []transcript.Event { return events }, func() {}
 	}
-	return m.Linker(ctx)
+	return m.MarkFile(ctx, f)
 }
 
 // picture reads a picture of a host agent's conversation for the app.

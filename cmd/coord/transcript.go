@@ -79,7 +79,7 @@ func (s *server) transcriptCall(ctx context.Context, method string, raw json.Raw
 	case "transcript.read":
 		return r.Read(ctx, raw)
 	case "transcript.fetch":
-		return r.FetchRequest(raw)
+		return r.FetchRequest(ctx, raw)
 	}
 	return nil, fmt.Errorf("unknown transcript method")
 }

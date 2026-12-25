@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -9,10 +8,7 @@ import (
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
-	"github.com/afq984/noclip/internal/hub/boxes"
-	"github.com/afq984/noclip/internal/transcript"
 	"log"
-	"maps"
 	"strings"
 	"time"
 )
@@ -182,7 +178,6 @@ func (x *connection) convReply(id, m, key, t string, page map[string]json.RawMes
 	if t == "conv.text" {
 		limit = 20 << 10
 	}
-	x.showFiles(page, limit)
 	b, _ := json.Marshal(page)
 	if len(b) > limit {
 		log.Printf("conversation reply exceeds frame limit: type=%s bytes=%d limit=%d", t, len(b), limit)
@@ -208,45 +203,6 @@ func (x *connection) convReply(id, m, key, t string, page map[string]json.RawMes
 		missing = missing[n:]
 	}
 	return x.out.push(page, 2)
-}
-
-// showFiles puts the files and comments that a message was sent with in the place
-// of what noclip wrote about them, as on the agent's own page. Where the page would get longer
-// than limit, a message keeps the note.
-func (x *connection) showFiles(page map[string]json.RawMessage, limit int) {
-	if !bytes.Contains(page["events"], []byte(transcript.AttachedNote)) &&
-		!bytes.Contains(page["events"], []byte(transcript.CommentsNote)) {
-		return
-	}
-	events := get[[]map[string]json.RawMessage](page, "events")
-	for i, e := range events {
-		if get[string](e, "kind") != "user" {
-			continue
-		}
-		words, files, comments, err := boxes.Noted(x.ctx, x.s.Store, get[string](e, "text"))
-		if err != nil {
-			log.Printf("the files and comments of a message aren't shown: %v", err)
-		}
-		if len(files) == 0 && len(comments) == 0 {
-			continue
-		}
-		for j := range files {
-			files[j].URL = x.blobURL(files[j].Blob)
-		}
-		was := page["events"]
-		events[i] = maps.Clone(e)
-		events[i]["text"], _ = json.Marshal(words)
-		if len(files) > 0 {
-			events[i]["files"], _ = json.Marshal(files)
-		}
-		if len(comments) > 0 {
-			events[i]["comments"], _ = json.Marshal(comments)
-		}
-		page["events"], _ = json.Marshal(events)
-		if b, _ := json.Marshal(page); len(b) > limit {
-			events[i], page["events"] = e, was
-		}
-	}
 }
 
 // watch registers an open conversation under watchKey, closing an earlier one

@@ -52,7 +52,7 @@ func (c *Computer) Call(ctx context.Context, method string, params, out any) err
 	case "transcript.read":
 		result, err = c.resolver.Read(ctx, raw)
 	case "transcript.fetch":
-		result, err = c.resolver.FetchRequest(raw)
+		result, err = c.resolver.FetchRequest(ctx, raw)
 	case "transcript.summaries":
 		var p coordapi.SummariesParams
 		if err = json.Unmarshal(raw, &p); err == nil {

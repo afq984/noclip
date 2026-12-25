@@ -1,8 +1,6 @@
 package api
 
 import (
-	"crypto/sha256"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +13,7 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/history"
 	"github.com/afq984/noclip/internal/transcript"
 )
@@ -249,118 +248,99 @@ func TestHistoryOfARewoundSession(t *testing.T) {
 	}
 }
 
-// In a conversation read from its file, a message that was sent with files has them in
-// the place of noclip's note about them, unless the page would get too long.
-func TestFilesOfPastMessages(t *testing.T) {
+// In a conversation read from its file, a message sent with files has them in the
+// place of noclip's note about them, each with an address for the device that asks,
+// and an agent's message says whose it is. Both also come while the file grows.
+func TestPastMessages(t *testing.T) {
 	f := newAPI(t)
-	home := t.TempDir()
-	f.fake.Up, f.s.Local = false, history.New(home)
-	const one, two = "blb_aaaaaaaaaaaaaaaa", "blb_bbbbbbbbbbbbbbbb"
+	home, run := t.TempDir(), t.TempDir()
+	check(t, os.Chmod(run, 0o700))
 	check(t, f.s.Store.InstallBoxes())
+	m, err := boxes.LockRuntime(run)
+	check(t, err)
+	t.Cleanup(func() { m.Close() })
+	check(t, m.Attach(f.s.Store))
+	computer := history.New(home)
+	computer.Mark(m.MarkFile)
+	f.fake.Up, f.s.Local = false, computer
 	exec := func(q string, args ...any) {
 		_, err := f.s.Store.DB.Exec(q, args...)
 		check(t, err)
 	}
 	hostAgent(exec, "/home/u", sessionID(9))
-	for n, words := range []string{"Look <here>", ""} { // as the hub saves the two that it sent
-		sum := sha256.New()
-		for _, field := range []string{"text", "", words} {
-			sum.Write(binary.BigEndian.AppendUint64(nil, uint64(len(field))))
-			sum.Write([]byte(field))
-		}
+	sent := func(n int, source string) string {
 		exec(`INSERT INTO box_requests(box,hub_id,source,request_key,job,kind,state,body_sha,line_id,line_version,line_bytes)
-			VALUES('host',?,'dev_other','send/'||?,'j-1','message','dispatched',?,?,'1',1)`, n+1, n, sum.Sum(nil), sessionID(n+1))
-		for i, id := range []string{one, two} {
-			exec(`INSERT INTO send_files VALUES('host','dev_other','send/'||?,?,?,?,'image/png',5,3,4)`, n, i, id, id[4:6]+".png")
+			VALUES('host',?,?,'send/'||?,'j-1','message','dispatched',zeroblob(32),?,'1',1)`, n, source, n, sessionID(n))
+		return sessionID(n)
+	}
+	const last, most = 80, 8 // messages, and files of one
+	ids := []string{sent(1, "agent:a-2")}
+	for n := 2; n < last; n++ {
+		ids = append(ids, sent(n, "dev_other"))
+		for i := range most {
+			if n > 3 || i == 0 {
+				exec(`INSERT INTO send_files VALUES('host','dev_other','send/'||?,?,'blb_aaaaaaaaaaaaaaaa','aa.png','image/png',5,3,4)`, n, i)
+			}
 		}
 	}
-	note := transcript.AttachedNote + ", saved on this computer. Read them first:\n> /home/u/attached/" + one + "/aa.png\n> /home/u/attached/" + two + "/bb.png"
 	path := filepath.Join(home, ".claude/projects/-w", sessionID(1)+".jsonl")
 	check(t, os.MkdirAll(filepath.Dir(path), 0o700))
-	add := func(text string) {
-		row, err := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": text}})
+	add := func(id, text string) {
+		row, err := json.Marshal(map[string]any{"type": "user", "uuid": id, "message": map[string]any{"role": "user", "content": text}})
 		check(t, err)
 		file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		check(t, err)
 		_, err = file.Write(append(row, '\n'))
 		check(t, errors.Join(err, file.Close()))
 	}
-	add("Look <here>\n\n" + note)
-	add("Not at the end: " + note)
-	add("What's this?\n\n" + note) // it never went out with files
+	note := transcript.AttachedNote + ", saved on this computer. Read them first:\n> /home/u/attached/blb_aaaaaaaaaaaaaaaa/aa.png"
+	const heading = "[noclip] Not from the user. From another agent, a-2. Its message is every line that starts with >:\n\n> "
+	add(ids[1], "Look <here>\n\n"+note)
+	add(ids[0], heading+"Done.")
 	c, _ := connectWelcome(t, f)
+	c.SetReadLimit(1 << 20)
 	is := func(page map[string]json.RawMessage, want ...string) {
 		t.Helper()
 		var got []string
 		for _, e := range get[[]struct {
 			Text  string
+			From  transcript.From
 			Files []transcript.File
 		}](page, "events") {
-			said, _, noted := strings.Cut(e.Text, "[noclip]")
+			said := e.From.Agent + ": " + e.Text
 			for _, file := range e.Files {
 				if !strings.HasPrefix(file.URL, "/v1/blob/"+file.Blob+"?t=") || file.Media != "image/png" || file.Bytes != 5 || file.Width != 3 || file.Height != 4 {
 					t.Errorf("file %+v", file)
 				}
 				said += " " + file.Name
 			}
-			got = append(got, fmt.Sprint(said, " ", noted))
+			got = append(got, said)
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("shows %q, want %q", got, want)
 		}
 	}
-	key := "claude/" + sessionID(1)
-	send(t, c, map[string]any{"t": "conv.open", "id": "1", "m": "local", "key": key})
-	is(until(t, c, "conv.page"), "Look <here> aa.png bb.png false", "Not at the end:  true", "What's this?\n\n true")
-	add(note) // while it's open
+	open := map[string]any{"t": "conv.open", "id": "1", "m": "local", "key": "claude/" + sessionID(1)}
+	send(t, c, open)
+	is(until(t, c, "conv.page"), ": Look <here> aa.png", "a-2: Done.")
+	add(ids[2], note) // while it's open
 	news := until(t, c, "conv.events")
 	for string(news["events"]) == "[]" {
 		news = until(t, c, "conv.events")
 	}
-	is(news, " aa.png bb.png false")
+	is(news, ":  aa.png")
 
-	// Where only one of two fits, the second message keeps its note. An agent's words
-	// are left alone.
-	x := &connection{s: f.s, ctx: t.Context(), device: "dev_phone"}
-	size := func(page map[string]json.RawMessage) int {
-		whole, err := json.Marshal(page)
-		check(t, err)
-		return len(whole)
+	// The addresses count in the size of a page.
+	for _, id := range ids[3:] {
+		add(id, note)
 	}
-	page := func(kinds ...string) map[string]json.RawMessage {
-		var events []map[string]string
-		for _, kind := range kinds {
-			events = append(events, map[string]string{"kind": kind, "text": note})
-		}
-		raw, err := json.Marshal(events)
-		check(t, err)
-		return map[string]json.RawMessage{"events": raw}
-	}
-	single, all := page("user"), page("text", "user", "user")
-	grown := -size(single)
-	x.showFiles(single, 1<<20)
-	grown += size(single)
-	limit := size(all) + grown*3/2
-	x.showFiles(all, limit)
-	is(all, " true", " aa.png bb.png false", " true")
-	if size(all) > limit {
-		t.Errorf("%d bytes, over %d", size(all), limit)
-	}
-
-	// A message with comments shows them beside the user's words.
-	said := "Fix it\n\n1 comment on files. " + transcript.CommentsNote + "\n\n1. /a, line 1"
-	sum := sha256.Sum256([]byte(said))
-	exec(`INSERT INTO send_comments VALUES('host','dev_other','send/c',?,'Fix it','[{"path":"/a","line":1,"text":"why"}]')`, sum[:])
-	raw, err := json.Marshal([]map[string]string{{"kind": "user", "text": said}})
+	open["id"], open["budget"] = "2", map[string]int{"turns": last, "bytes": 60 << 10}
+	send(t, c, open)
+	page := until(t, c, "conv.page")
+	whole, err := json.Marshal(page)
 	check(t, err)
-	commented := map[string]json.RawMessage{"events": raw}
-	x.showFiles(commented, 1<<20)
-	got := get[[]struct {
-		Text     string
-		Comments []transcript.Comment
-	}](commented, "events")
-	if got[0].Text != "Fix it" || len(got[0].Comments) != 1 || got[0].Comments[0].Text != "why" {
-		t.Errorf("%+v", got)
+	if n := len(get[[]json.RawMessage](page, "events")); n < 10 || n >= last-1 || len(whole) > 64<<10 {
+		t.Errorf("%d events in %d bytes", n, len(whole))
 	}
 }
 

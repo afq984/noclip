@@ -102,13 +102,13 @@ func TestListFilesOfAPage(t *testing.T) {
 	path := filepath.Join(home, ".claude/projects/-w", sid+".jsonl")
 	check(t, os.MkdirAll(filepath.Dir(path), 0700))
 	check(t, os.WriteFile(path, []byte(rows.String()), 0600))
-	m := &Manager{}
+	m := &Manager{ctx: t.Context(), store: newFixture(t).db}
 	m.looks.stat = func(string) (os.FileInfo, error) {
 		time.Sleep(30 * time.Millisecond)
 		return nil, os.ErrNotExist
 	}
 	c := history.New(home)
-	c.ListFiles(m.Linker)
+	c.Mark(m.MarkFile)
 	read := func(ctx context.Context) time.Duration {
 		began := time.Now()
 		var page struct{ Events []transcript.Event }

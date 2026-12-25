@@ -52,15 +52,6 @@ func TestSendComments(t *testing.T) {
 		t.Fatalf("the agent got %q, want %q", got, want)
 	}
 
-	// Where only the text is known, as on a page read from the session's file.
-	words, files, again, err := Noted(t.Context(), f.db, got)
-	if err != nil || words != "look" || len(files) != 1 || !slices.EqualFunc(again, comments, sameComment) {
-		t.Errorf("%q %v %v %v", words, files, again, err)
-	}
-	if words, _, again, err := Noted(t.Context(), f.db, got+"!"); err != nil || words != got+"!" || again != nil {
-		t.Error("another text", words, again, err)
-	}
-
 	// As Claude Code keeps it in the session's file.
 	var session string
 	check(t, f.db.DB.QueryRow("SELECT session FROM box_drivers WHERE agent=?", who.Agent).Scan(&session))
@@ -69,16 +60,6 @@ func TestSendComments(t *testing.T) {
 	file := filepath.Join(f.s.Home, ".claude/projects/-tmp", session+".jsonl")
 	check(t, os.MkdirAll(filepath.Dir(file), 0700))
 	check(t, os.WriteFile(file, lines, 0600))
-	quoting := q
-	quoting.RID, quoting.Text, quoting.Comments = randomRID(), "See: "+transcript.CommentsNote, nil
-	if s := say(quoting); s.Reason != "" {
-		t.Fatal(s)
-	}
-	heard := f.heard(t, who, "See: ")
-	if words, files, _, err := Noted(t.Context(), f.db, heard); err != nil || words != quoting.Text || len(files) != 1 {
-		t.Error("words that quote the heading", words, files, err)
-	}
-
 	r, err := f.m.Converse(launch.HostID, who.Agent)
 	check(t, err)
 	defer r.Close()

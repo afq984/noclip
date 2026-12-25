@@ -78,7 +78,7 @@ func (r Resolver) Read(ctx context.Context, raw json.RawMessage) (any, error) {
 }
 
 // FetchRequest is transcript.fetch.
-func (r Resolver) FetchRequest(raw json.RawMessage) (any, error) {
+func (r Resolver) FetchRequest(ctx context.Context, raw json.RawMessage) (any, error) {
 	var p struct {
 		Key           string `json:"key"`
 		Handle        string `json:"handle"`
@@ -96,7 +96,9 @@ func (r Resolver) FetchRequest(raw json.RawMessage) (any, error) {
 	if loc.Path == "" {
 		return nil, fmt.Errorf("transcript unavailable")
 	}
-	return r.Service(loc).Fetch(p.Handle, p.Offset, p.Limit, p.EnvelopeBytes)
+	svc := r.Service(loc)
+	svc.ctx = ctx
+	return svc.Fetch(p.Handle, p.Offset, p.Limit, p.EnvelopeBytes)
 }
 
 // Summaries is transcript.summaries.
