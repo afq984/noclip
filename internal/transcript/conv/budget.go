@@ -11,8 +11,8 @@ import (
 // Bodies displaced from a preview are always available through a More handle.
 func (s Service) pageRow(row jsonl.Row, gen string, agents map[string]AgentInfo) []transcript.Event {
 	events := s.row(row)
-	if s.decorate != nil {
-		s.decorate(events)
+	if s.mark != nil {
+		s.mark(events)
 	}
 	transcript.Trim(events, s.Key, gen)
 	size := func() int {
@@ -20,6 +20,14 @@ func (s Service) pageRow(row jsonl.Row, gen string, agents map[string]AgentInfo)
 			Events []transcript.Event   `json:"events"`
 			Agents map[string]AgentInfo `json:"agents,omitempty"`
 		}{events, pageAgents(agents, events)})
+	}
+	// Links never push out the text they belong to.
+	if size() > 40<<10 {
+		for _, e := range events {
+			if e.Text != nil {
+				e.Text.Links = nil
+			}
+		}
 	}
 	if shrink(events, transcript.Handles(s.Key, gen), size) {
 		return events

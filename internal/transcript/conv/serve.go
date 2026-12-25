@@ -48,6 +48,7 @@ func (r Resolver) Read(ctx context.Context, raw json.RawMessage) (any, error) {
 	}
 	loc, _ := r.Lookup(ctx, p.Key)
 	svc := r.Service(loc)
+	svc.ctx = ctx
 	if svc.Path == "" {
 		if p.Mode == "since" && p.Cursor != nil {
 			return svc.Empty(*p.Cursor), nil

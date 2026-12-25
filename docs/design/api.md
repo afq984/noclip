@@ -1489,8 +1489,9 @@ file, `messageBytes` a message, `storeBytes` in all, and `perMessage` files. Wit
   absolute; relative ones count from the agent's folder. A Markdown link to a path is always listed, a code span
   (`path`, `path:line`, `path:line:column`, `path:line-line`) only if a regular file is there. Code blocks and the
   user's messages have none. At most 100 links and 8 KiB of them a text, the team's proposal.
-- The looks for those files have 4 places of their own, none of the file view's, 500 ms and 500 paths a reading; past
-  that a code span stays code.
+- The looks for those files have 4 places of their own, none of the file view's, 500 ms and 500 paths a page, or a
+  reading of new entries; past that a code span stays code. A past page's row that is over 40 KiB with its links goes
+  without them, so that they never push out its text.
 - `file.open`, `file.ticket` and `GET /v1/file` take `m: "box:host"` while host agents are on, as for a machine
   ([File links](file-view.md)). Text up to 1 MiB is in `data`; a picture up to 10 MiB is `kind: "image"`, loaded from
   the download URL. Besides the errors of a machine's file there are `folder` and `denied`. A `file.open` may be answered

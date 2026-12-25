@@ -1,6 +1,7 @@
 package boxes
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub/history"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
@@ -87,6 +89,45 @@ func TestListFiles(t *testing.T) {
 
 }
 
+// The time for looking is one for a whole page, however many rows its texts
+// are in, and ends with the request.
+func TestListFilesOfAPage(t *testing.T) {
+	const sid = "11111111-1111-4111-8111-111111111111"
+	home := t.TempDir()
+	var rows strings.Builder
+	rows.WriteString(`{"type":"user","cwd":"/w","message":{"content":"look"}}` + "\n")
+	for i := range 100 {
+		fmt.Fprintf(&rows, `{"type":"assistant","cwd":"/w","message":{"id":"m%d","content":[{"type":"text","text":"See `+"`"+`a%d.go`+"`"+` and `+"`"+`b%d.go`+"`"+`"}]}}`+"\n", i, i, i)
+	}
+	path := filepath.Join(home, ".claude/projects/-w", sid+".jsonl")
+	check(t, os.MkdirAll(filepath.Dir(path), 0700))
+	check(t, os.WriteFile(path, []byte(rows.String()), 0600))
+	m := &Manager{}
+	m.looks.stat = func(string) (os.FileInfo, error) {
+		time.Sleep(30 * time.Millisecond)
+		return nil, os.ErrNotExist
+	}
+	c := history.New(home)
+	c.ListFiles(m.Linker)
+	read := func(ctx context.Context) time.Duration {
+		began := time.Now()
+		var page struct{ Events []transcript.Event }
+		check(t, c.Call(ctx, "transcript.read", map[string]any{"key": "claude/" + sid, "mode": "tail"}, &page))
+		if len(page.Events) < 100 {
+			t.Fatal("events", len(page.Events))
+		}
+		return time.Since(began)
+	}
+	if took := read(t.Context()); took < checkTime || took > 3*checkTime {
+		t.Error("a page took", took)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if took := read(ctx); took > checkTime {
+		t.Error("a page whose request ended took", took)
+	}
+}
+
 // A look on a mount that is gone never ends. It keeps one place, however often
 // its path is read, and with all places so taken a reading doesn't wait.
 func TestLooksThatHang(t *testing.T) {
@@ -107,7 +148,7 @@ func TestLooksThatHang(t *testing.T) {
 	}
 	read := func(paths ...string) (found int, took time.Duration) {
 		began := time.Now()
-		is, done := m.fileCheck()
+		is, done := m.fileCheck(t.Context())
 		defer done()
 		for _, path := range paths {
 			if is(path).regular {
