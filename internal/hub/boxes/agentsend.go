@@ -221,7 +221,7 @@ func (m *Manager) saveAgentSend(ctx context.Context, q AgentRequest, rid, sum st
 // (docs/decisions.md).
 func (m *Manager) saveAgentStart(ctx context.Context, s Setup, q AgentRequest, rid, sum string) (string, error) {
 	var folder, mode, name string
-	err := m.store.DB.QueryRowContext(ctx, `SELECT s.folder,s.mode,d.name FROM box_starts s
+	err := m.store.DB.QueryRowContext(ctx, `SELECT s.folder,s.mode,`+ShownName+` FROM box_starts s
 		JOIN box_drivers d USING(box,agent) WHERE s.box=? AND s.job=? AND s.agent=?`,
 		q.Box, q.Run, q.Agent).Scan(&folder, &mode, &name)
 	if errors.Is(err, sql.ErrNoRows) {

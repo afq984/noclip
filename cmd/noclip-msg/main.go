@@ -26,6 +26,7 @@ import (
 const usage = `usage, with the message on standard input:
   noclip-msg start --name NAME [--folder DIR] [--model MODEL] <<'EOF'
   noclip-msg send AGENT-ID|starter <<'EOF'
+  noclip-msg rename --name NAME [AGENT-ID]
   noclip-msg list
 `
 
@@ -63,7 +64,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 		return fail(misused, "messages between agents aren't available here (%s and %s aren't set). Nothing was sent.",
 			msgwire.SocketEnv, msgwire.TokenEnv)
 	}
-	if q.Op != "list" {
+	if q.Op == "start" || q.Op == "send" {
 		if q.Text, err = text(stdin); err != nil {
 			return fail(misused, "%v. Nothing was sent.", err)
 		}
@@ -112,6 +113,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 }
 
 func mayBeSaved(op string) string {
+	if op == "rename" {
+		return "The name may have changed: running the command again does no harm."
+	}
 	if op == "start" {
 		return "The agent may have started: look with `noclip-msg list` before you start it again."
 	}
@@ -138,8 +142,7 @@ func parse(args []string) (msgwire.Request, error) {
 		if f.NArg() != 0 {
 			return q, fmt.Errorf("unexpected %q: the message goes on standard input", f.Arg(0))
 		}
-		if q.Name == "" || len(q.Name) > msgwire.MaxName || !utf8.ValidString(q.Name) ||
-			strings.ContainsFunc(q.Name, unicode.IsControl) {
+		if !validName(q.Name) {
 			return q, fmt.Errorf("start needs --name, of at most %d bytes and no control characters", msgwire.MaxName)
 		}
 		if q.Folder != "" {
@@ -148,6 +151,20 @@ func parse(args []string) (msgwire.Request, error) {
 				return q, err
 			}
 			q.Folder = folder
+		}
+	case "rename":
+		f := flag.NewFlagSet("rename", flag.ContinueOnError)
+		f.SetOutput(io.Discard)
+		f.StringVar(&q.Name, "name", "", "")
+		if err := f.Parse(args); err != nil {
+			return q, err
+		}
+		if f.NArg() > 1 || f.NArg() == 1 && (f.Arg(0) == "" || f.Arg(0)[0] == '-') {
+			return q, errors.New("rename takes --name, then an agent's ID if it isn't you")
+		}
+		q.To = f.Arg(0)
+		if !validName(q.Name) {
+			return q, fmt.Errorf("rename needs --name, of at most %d bytes and no control characters", msgwire.MaxName)
 		}
 	case "send":
 		if len(args) != 1 || args[0] == "" || args[0][0] == '-' {
@@ -162,6 +179,11 @@ func parse(args []string) (msgwire.Request, error) {
 		return q, fmt.Errorf("unknown command %q", q.Op)
 	}
 	return q, nil
+}
+
+// validName is what the command refuses itself; the hub checks the rest.
+func validName(name string) bool {
+	return name != "" && len(name) <= msgwire.MaxName && utf8.ValidString(name) && !strings.ContainsFunc(name, unicode.IsControl)
 }
 
 // text reads the message, without the newline that ends a heredoc.
@@ -228,6 +250,12 @@ func report(w io.Writer, q msgwire.Request, a msgwire.Answer) {
 			name = a.Agent
 		}
 		fmt.Fprintf(w, "Saved for %s. It goes in as soon as it can.\n", name)
+	case "rename":
+		who := "You're"
+		if q.To != "" {
+			who = q.To + " is"
+		}
+		fmt.Fprintf(w, "%s now called %s.\n", who, name)
 	default:
 		if len(a.Agents) == 0 && a.More == 0 {
 			fmt.Fprintln(w, "You haven't started any agent.")

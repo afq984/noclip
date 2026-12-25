@@ -41,6 +41,8 @@ type Boxes struct {
 	Models func(ctx context.Context, box, agent string) (boxes.AgentModels, error)
 	// Configure runs agent.configure, and returns what the agent uses then.
 	Configure func(context.Context, boxes.AgentChoice) (boxes.AgentModels, error)
+	// Rename runs agent.rename for the user.
+	Rename func(ctx context.Context, box, agent, name string) error
 	// Converse opens a box agent's conversation; without it there is none.
 	Converse func(box, agent string) (Conversation, error)
 	// Changed puts a box's agents in the app's list again, after a request changed
@@ -95,6 +97,8 @@ func (x *connection) boxRequest(id, t string, req map[string]json.RawMessage) {
 		x.agentModels(id, req)
 	case t == "agent.configure":
 		x.configureAgent(id, req)
+	case t == "agent.rename":
+		x.renameAgent(id, req)
 	default:
 		x.resumeAgent(id, req)
 	}
@@ -213,6 +217,30 @@ func (s *Server) stopped(q boxes.AgentStop, err error) map[string]any {
 		return map[string]any{"t": "ok"}
 	}
 	return s.refusedAgent("agent.stop", q.Box, q.Agent, err)
+}
+
+// renameAgent answers agent.rename. The name is the user's from then on; an
+// empty one takes it away again.
+func (x *connection) renameAgent(id string, req map[string]json.RawMessage) {
+	at := get[hub.BoxRef](req, "box")
+	name, said := get[any](req, "name").(string)
+	switch _, listed := x.s.State.ListedBox(at.Box); {
+	case !listed:
+		x.reply(id, boxError("not_found", "not_found", nil), 0)
+	case !said:
+		x.err(id, "bad_request")
+	default:
+		go func() { // the change goes on when this connection drops
+			switch err := x.s.Boxes.Rename(context.Background(), at.Box, at.Agent, name); {
+			case err == nil:
+				x.reply(id, map[string]any{"t": "ok"}, 0)
+			case errors.Is(err, boxes.ErrBadName):
+				x.err(id, "bad_request")
+			default:
+				x.reply(id, x.s.refusedAgent("agent.rename", at.Box, at.Agent, err), 0)
+			}
+		}()
+	}
 }
 
 // agentModels answers agent.models.
