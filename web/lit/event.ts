@@ -507,14 +507,14 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
             class="step-body tool-body"
             ?hidden=${!this.expanded}
           >
-            ${e.title && e.title !== e.command?.text && e.title !== e.path && e.name !== planning ? html`<p class="desc">${e.title}</p>` : nothing}
+            ${e.title && e.title !== e.command?.text && e.title !== e.path && !e.agent?.desc && e.name !== planning ? html`<p class="desc">${e.title}</p>` : nothing}
             ${e.command && (!this.result || e.command.more) ? this.clip(e.command) : nothing}
             ${e.query ? html`<p>Search: ${e.query} ${e.where ?? ""}</p>` : nothing}
             ${e.url ? html`<p>${e.url}</p>` : nothing} ${this.fullDiff(e.diff)}
             ${
               e.agent
-                ? html`<p>${e.agent.desc}</p>
-                    ${e.agent.prompt ? this.clip(e.agent.prompt) : nothing}`
+                ? html`${e.agent.desc ? html`<p>${e.agent.desc}</p>` : nothing}
+                  ${e.agent.prompt ? this.clip(e.agent.prompt) : nothing}`
                 : nothing
             }
             ${e.tool === "task" ? this.conversation(e.callId) : nothing}

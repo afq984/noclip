@@ -200,7 +200,9 @@ func (s Service) backward(r *jsonl.Reader, end int64, b Budget, anchor bool) (Re
 	out.Reset = nil
 	out.PreviousPrompt = ""
 	setChatTimes(r, &out, b)
-	if anchor && turns == 0 {
+	// Nobody writes to a subagent, which is what the prompt is for, and its only one is the first
+	// row: the search would read the whole file.
+	if anchor && turns == 0 && !s.Subagent {
 		var err error
 		out.PreviousPrompt, err = s.previousPrompt(r, out.Start.Off)
 		return out, err
@@ -276,6 +278,7 @@ func (s Service) Since(c transcript.Cursor, b Budget) (Reply, error) {
 	out.Cursor = s.cursor(r, off)
 	out.FromStart = off == 0
 	out.More = off < r.End
+	out.Subagent = s.self() // the page may have come before it was known
 	agents := s.agents()
 	size := 0 // of the page, once a row is taken in
 	for off < r.End {

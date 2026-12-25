@@ -952,7 +952,7 @@ export class MockHub {
     this.cursors.get(`${m}/${key}`)!.set(page.cursor, page.events.length);
     for (const client of this.clients)
       if (publish && client.watches.has(`${m}/${key}`))
-        this.emit(client, { t: "conv.events", m, key, events, cursor: page.cursor });
+        this.emit(client, { t: "conv.events", m, key, events, cursor: page.cursor, ...(page.subagent ? { subagent: page.subagent } : {}) });
   }
   /** The terminal moves on to another conversation, as after /clear. */
   setConversation(m: string, term: string, key: string, liveness: "live" | "exited" | "missing" = "live") {
