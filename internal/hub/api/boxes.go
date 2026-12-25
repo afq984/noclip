@@ -47,6 +47,9 @@ type Boxes struct {
 	Attach *blob.Limits
 	// Files reads the host's files for the file view; nil while host agents are off.
 	Files *fileview.Pool
+	// Picture reads a picture of a tool's result from a session of a host
+	// agent's. It is set with Files.
+	Picture func(context.Context, transcript.ImageAt) (data []byte, media string, err error)
 }
 
 // NotSetUp is what the hub's host refused, in words the app may show: nothing

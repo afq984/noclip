@@ -201,6 +201,9 @@ func claudeCommand(home string, s *start, msg messaging, state string) (client.C
 			stock += " Your starter gets your last message when your turn ends: use send only for what can't wait."
 		}
 	}
+	if s.Box == launch.HostID { // the app shows a host agent's pictures
+		stock += " To show the user a picture, Read it, then write ![what it shows](path)."
+	}
 	operation := claude.Operation(s.Operation)
 	// A session noclip made itself can be made again under its ID. Claude Code
 	// refuses that for a session it has, so nothing can be written over.

@@ -32,51 +32,52 @@ type fileReader interface {
 
 const (
 	maxFileReads = 4
-	// turnWait is how long a read waits for an earlier one of its file, as long
-	// as the hub waits for an answer.
-	turnWait = 5 * time.Second
+	// turnWait is how long a read waits for an earlier one of its file or for a
+	// free slot. It is shorter than the hub waits for an answer, so that the
+	// reason gets there.
+	turnWait = 3 * time.Second
 )
 
 // Pool bounds the reads under way. Its zero value is ready.
 type Pool struct {
 	mu    sync.Mutex
-	paths map[string]chan struct{} // closed as the read ends
+	paths map[string]bool // of the reads under way
+	freed chan struct{}   // closed, and made anew, as a read ends
 }
 
-// Read runs open for a path, one read of a path at a time: another of the same
-// path, as of a second download, waits its turn. A canceled request keeps its
-// path and slot until the underlying syscall returns.
+// Read runs open for a path, one read of a path at a time and maxFileReads in
+// all. Another, as of a second or a fifth download, waits its turn. A canceled
+// request keeps its path and slot until the underlying syscall returns.
 func (p *Pool) Read(ctx context.Context, path string, open func(context.Context) (coordapi.FileContents, error)) coordapi.FileContents {
 	turn, cancel := context.WithTimeout(ctx, turnWait)
 	defer cancel()
 	p.mu.Lock()
-	for p.paths[path] != nil {
-		earlier := p.paths[path]
+	if p.paths == nil {
+		p.paths, p.freed = make(map[string]bool, maxFileReads), make(chan struct{})
+	}
+	for p.paths[path] || len(p.paths) >= maxFileReads {
+		same, freed := p.paths[path], p.freed
 		p.mu.Unlock()
 		select {
-		case <-earlier:
+		case <-freed:
 		case <-turn.Done():
-			return coordapi.FileContents{
-				Error: "read_pending", Reason: "Still waiting for an earlier read of this file. Try again later.",
+			if same {
+				return coordapi.FileContents{
+					Error: "read_pending", Reason: "Still waiting for an earlier read of this file. Try again later.",
+				}
 			}
+			return coordapi.FileContents{Error: "busy"}
 		}
 		p.mu.Lock()
 	}
-	if len(p.paths) >= maxFileReads {
-		p.mu.Unlock()
-		return coordapi.FileContents{Error: "busy"}
-	}
-	if p.paths == nil {
-		p.paths = make(map[string]chan struct{}, maxFileReads)
-	}
-	done := make(chan struct{})
-	p.paths[path] = done
+	p.paths[path] = true
 	p.mu.Unlock()
 	defer func() {
 		p.mu.Lock()
+		defer p.mu.Unlock()
 		delete(p.paths, path)
-		p.mu.Unlock()
-		close(done)
+		close(p.freed)
+		p.freed = make(chan struct{})
 	}()
 
 	out, err := open(ctx)

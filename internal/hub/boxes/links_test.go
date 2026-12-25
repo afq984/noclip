@@ -110,7 +110,7 @@ func TestLooksThatHang(t *testing.T) {
 		is, done := m.fileCheck()
 		defer done()
 		for _, path := range paths {
-			if is(path) {
+			if is(path).regular {
 				found++
 			}
 		}

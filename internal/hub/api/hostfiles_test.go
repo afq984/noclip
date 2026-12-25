@@ -107,4 +107,11 @@ func TestSlowFileDoesNotHoldTheConnection(t *testing.T) {
 			t.Fatal(got)
 		}
 	}
+	// Each gave its place back.
+	for i := range 9 {
+		send(t, c, map[string]any{"t": "file.open", "id": "after" + strconv.Itoa(i), "m": "box:host", "path": path})
+		if got := string(raw(read(t, c))); !strings.Contains(got, `"data"`) {
+			t.Fatal(i, got)
+		}
+	}
 }

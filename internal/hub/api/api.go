@@ -130,6 +130,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.serveBlob(w, r)
 		return
 	}
+	if r.URL.Path == "/v1/picture" {
+		s.servePicture(w, r)
+		return
+	}
 	if r.URL.Path == "/v1/file" {
 		s.serveLinkedFile(w, r)
 		return

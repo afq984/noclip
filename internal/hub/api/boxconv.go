@@ -306,12 +306,15 @@ func liveness(state conv.State) conv.Liveness {
 	return out
 }
 
-// linkFiles gives each attached file of the entries an address that this
-// connection's device can read it from. The entries are copies, and so are
-// their files.
+// linkFiles gives each attached file of the entries, and each picture of a host
+// agent's, an address that this connection's device can read it from. The
+// entries are copies, and so are their files and pictures.
 func (v *boxView) linkFiles(entries []conv.Entry) {
 	for _, e := range entries {
 		for _, event := range e.Events {
+			if v.m == hostMachine {
+				v.linkPictures(event)
+			}
 			if event.User == nil {
 				continue
 			}
