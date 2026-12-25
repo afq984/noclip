@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/coordapi"
@@ -29,36 +30,53 @@ type fileReader interface {
 	Stat() (os.FileInfo, error)
 }
 
-const maxFileReads = 4
+const (
+	maxFileReads = 4
+	// turnWait is how long a read waits for an earlier one of its file, as long
+	// as the hub waits for an answer.
+	turnWait = 5 * time.Second
+)
 
 // Pool bounds the reads under way. Its zero value is ready.
 type Pool struct {
 	mu    sync.Mutex
-	paths map[string]struct{}
+	paths map[string]chan struct{} // closed as the read ends
 }
 
-// A canceled request keeps its path and slot until the underlying syscall returns.
+// Read runs open for a path, one read of a path at a time: another of the same
+// path, as of a second download, waits its turn. A canceled request keeps its
+// path and slot until the underlying syscall returns.
 func (p *Pool) Read(ctx context.Context, path string, open func(context.Context) (coordapi.FileContents, error)) coordapi.FileContents {
+	turn, cancel := context.WithTimeout(ctx, turnWait)
+	defer cancel()
 	p.mu.Lock()
-	if _, outstanding := p.paths[path]; outstanding {
+	for p.paths[path] != nil {
+		earlier := p.paths[path]
 		p.mu.Unlock()
-		return coordapi.FileContents{
-			Error: "read_pending", Reason: "Still waiting for an earlier read of this file. Try again later.",
+		select {
+		case <-earlier:
+		case <-turn.Done():
+			return coordapi.FileContents{
+				Error: "read_pending", Reason: "Still waiting for an earlier read of this file. Try again later.",
+			}
 		}
+		p.mu.Lock()
 	}
 	if len(p.paths) >= maxFileReads {
 		p.mu.Unlock()
 		return coordapi.FileContents{Error: "busy"}
 	}
 	if p.paths == nil {
-		p.paths = make(map[string]struct{}, maxFileReads)
+		p.paths = make(map[string]chan struct{}, maxFileReads)
 	}
-	p.paths[path] = struct{}{}
+	done := make(chan struct{})
+	p.paths[path] = done
 	p.mu.Unlock()
 	defer func() {
 		p.mu.Lock()
 		delete(p.paths, path)
 		p.mu.Unlock()
+		close(done)
 	}()
 
 	out, err := open(ctx)

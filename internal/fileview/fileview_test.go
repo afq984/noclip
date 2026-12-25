@@ -213,7 +213,11 @@ func TestStalledFileReadRejectsRetriesAndLeavesOtherSlotsFree(t *testing.T) {
 	}
 	for range 3 {
 		retry := make(chan coordapi.FileContents, 1)
-		go func() { retry <- pool.Read(t.Context(), path, open) }()
+		go func() { // one that gives up its turn soon
+			soon, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+			defer cancel()
+			retry <- pool.Read(soon, path, open)
+		}()
 		if got := receive(retry); got.Error != "read_pending" || got.Reason != "Still waiting for an earlier read of this file. Try again later." {
 			t.Fatalf("retry: %+v", got)
 		}
@@ -302,6 +306,43 @@ func TestLargePicture(t *testing.T) {
 		got, err := Open(t.Context(), coordapi.FileRead{Path: path}, limit)
 		if err != nil || got.Kind != want || got.Data != nil {
 			t.Error(limit, got.Kind, err, "want", want)
+		}
+	}
+}
+
+// Two downloads of one file ask for its pieces at the same time: the second
+// waits for the first, and both get theirs.
+func TestSecondReadWaitsItsTurn(t *testing.T) {
+	var pool Pool
+	entered, release := make(chan struct{}), make(chan struct{})
+	got := make(chan coordapi.FileContents, 2)
+	go func() {
+		got <- pool.Read(t.Context(), "/a", func(context.Context) (coordapi.FileContents, error) {
+			close(entered)
+			<-release
+			return coordapi.FileContents{Data: []byte("one")}, nil
+		})
+	}()
+	<-entered
+	go func() {
+		got <- pool.Read(t.Context(), "/a", func(context.Context) (coordapi.FileContents, error) {
+			return coordapi.FileContents{Data: []byte("two")}, nil
+		})
+	}()
+	select {
+	case early := <-got:
+		t.Fatalf("didn't wait: %+v", early)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	for range 2 {
+		select {
+		case read := <-got:
+			if read.Error != "" || read.Data == nil {
+				t.Errorf("%+v", read)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("never read")
 		}
 	}
 }
