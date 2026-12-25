@@ -44,15 +44,16 @@ func lineTail(s string, n, cap int) string {
 	return s
 }
 
-// Copy returns events whose texts and diffs can be cut, as Trim does, without
-// changing the ones given. They share what is never cut: a diff's lines, lists,
-// questions and the texts themselves.
+// Copy returns events whose texts and diffs can be cut, as Trim does, and whose
+// files can be given addresses, without changing the ones given. They share what
+// is never changed: a diff's lines, lists, questions and the texts themselves.
 func Copy(events []Event) []Event {
 	events = slices.Clone(events)
 	for i := range events {
 		e := &events[i]
 		if own(&e.User) {
 			own(&e.User.More)
+			e.User.Files = slices.Clone(e.User.Files)
 		}
 		if own(&e.Text) {
 			own(&e.Text.More)

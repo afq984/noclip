@@ -239,7 +239,6 @@ type connection struct {
 	sendPaused   bool
 	chatPaused   bool
 	chatVersion  int64
-	blobExpires  int64
 	s            *Server
 	c            *websocket.Conn
 	out          *outbound
@@ -328,7 +327,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer unregister()
-	x := &connection{s: s, c: c, out: newOutbound(c), ctx: ctx, cancel: cancel, device: d.ID, blobExpires: time.Now().Add(24 * time.Hour).Unix(), id: hub.ID("conn_", 10), watches: map[string]context.CancelFunc{}, screenStops: map[string]func(){}, ids: map[string]bool{}}
+	x := &connection{s: s, c: c, out: newOutbound(c), ctx: ctx, cancel: cancel, device: d.ID, id: hub.ID("conn_", 10), watches: map[string]context.CancelFunc{}, screenStops: map[string]func(){}, ids: map[string]bool{}}
 	defer func() {
 		s.Notify.Drop(x.id)
 		x.mu.Lock()

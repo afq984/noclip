@@ -23,8 +23,9 @@ import (
 // hubBoxes turns boxes on at startup, or when the user creates the first box.
 type hubBoxes struct {
 	db         *store.Store
-	off        error // why startup keeps boxes off
-	hostAgents bool  // the user turned the host on
+	off        error              // why startup keeps boxes off
+	hostAgents bool               // the user turned the host on
+	files      *boxes.Attachments // what messages to host agents may carry
 	mu         sync.Mutex
 	manager    *boxes.Manager // nil while boxes are off
 	closed     bool
@@ -83,6 +84,9 @@ func (h *hubBoxes) on() (*boxes.Manager, error) {
 		}
 	}
 	m.OnAgents(events)
+	if h.files != nil {
+		m.TakeFiles(*h.files)
+	}
 	h.manager = m
 	return m, nil
 }

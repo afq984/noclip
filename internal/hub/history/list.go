@@ -58,6 +58,32 @@ var notTheUsers = regexp.MustCompile(`^(<(command-name|command-message|command-a
 	`ide_opened_file|ide_selection|hook_prompt|turn_aborted|subagent_notification|user_shell_command)[ >/]` +
 	`|\[Request interrupted by user|\[noclip\] Not from the user|# AGENTS\.md instructions)`)
 
+// titleOf is what a title takes from a message: its words, the files' names for
+// one of files alone, or nothing for what a program wrote. Claude Code's
+// last-prompt has a message on one line, so noclip's note starts after two
+// spaces there, not on a line of its own.
+func titleOf(text string) string {
+	if notTheUsers.MatchString(text) {
+		return ""
+	}
+	i := strings.LastIndex(text, transcript.AttachedNote)
+	if i < 0 || i > 0 && !strings.HasSuffix(text[:i], "\n\n") && !strings.HasSuffix(text[:i], "  ") {
+		return text
+	}
+	if words := strings.TrimSpace(text[:i]); words != "" {
+		return words
+	}
+	// Each path follows "> ". A long message can be cut in one.
+	var names []string
+	for _, path := range strings.Split(text[i:], "> /")[1:] {
+		path = strings.TrimSpace(path)
+		if strings.HasPrefix(filepath.Base(filepath.Dir(path)), "blb_") {
+			names = append(names, filepath.Base(path))
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
 // Sessions is every conversation of the user's own, the latest written first. A
 // subagent's file of Claude Code's lies deeper or has another kind of name, and
 // isn't listed. A folder that can't be read is left out.
@@ -192,8 +218,8 @@ func readHead(s Session) (Head, error) {
 			if ev.User == nil || ev.User.Source != "prompt" {
 				continue
 			}
-			text := strings.TrimSpace(ev.User.Text)
-			if text == "" || notTheUsers.MatchString(text) {
+			text := titleOf(strings.TrimSpace(ev.User.Text))
+			if text == "" {
 				continue
 			}
 			out.Title = transcript.Chars(transcript.FirstLine(text), 160)
@@ -232,7 +258,7 @@ func endTitle(f io.ReaderAt, size int64) (string, error) {
 		if err != nil {
 			continue
 		}
-		if text := strings.TrimSpace(v.Get(field).String()); text != "" && !notTheUsers.MatchString(text) {
+		if text := titleOf(strings.TrimSpace(v.Get(field).String())); text != "" {
 			*at = text
 		}
 	}

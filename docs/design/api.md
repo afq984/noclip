@@ -1223,7 +1223,7 @@ first state on. The app hides its own copy once the conversation shows an event 
 - **A retry is the same message:** `rid`, `box`, `agent`, `kind`, `aim` and `payload`. `heldMs` is the time since the
   tap, worked out again for each post, and the comparison leaves out `id`, `clientAt` and `heldMs`. The hub looks up the
   `rid` before the agent: the same message gets the saved state, and a changed one `rid_conflict`.
-- **Prompt:** `kind: "text"`, `payload: {text}`. An agent that is initializing or busy takes a hold, which also waits
+- **Prompt:** `kind: "text"`, `payload: {text, blocks?}` ("Files", above). An agent that is initializing or busy takes a hold, which also waits
   through a recovery. `send.cancel` drops a held one, and says `cancelled` again if repeated; later it is `too_late`.
   A `text` has no control character but newline and tab: another one is `bad_request`, and the app takes them out before
   it sends.
@@ -1461,8 +1461,24 @@ as those are and then marked `truncated`. It's `not_found` once the question is 
 the user: no question, no `blocked`, no push. The conversation shows the step as failed with the hub's words and Claude
 Code's reason ([adapter](adapter-claude.md), "Refusing").
 
-**Text only, for the first trial** (again the team's proposal; the owner's decision has the user write to the agent,
-"images included"). Images would be `payload.blocks`, ordered text and image parts, refused `not_supported` until then.
+**Files** (the host only, so far). `welcome.boxes.attach` is what a message can take: `imageBytes` and `textBytes` a
+file, `messageBytes` a message, `storeBytes` in all, and `perMessage` files. Without it the hub takes none.
+
+- A file is uploaded before its message, by `blob.begin` and `PUT /v1/blob/<id>` ([channel-v2](channel-v2.md), "Device
+  upload"). A full store refuses it `storage_full`; nothing sent is evicted to make room. A finished upload that isn't
+  sent is kept 7 days, an unfinished one an hour.
+- `blob.query{id, blobs:[…]}`, at most 20, answers `blob.states{blobs:[{blob, state, name, media, bytes, width?,
+  height?, url?}]}`, `state` `ready`, `pending` or `gone`. A sent file answers any paired device, an unsent one only
+  its uploader. It is how the app renews a `url` that ran out on an open page.
+- `box.send` takes `payload.blocks: [{blob}]` beside `payload.text`, which may then be empty. The blobs must be ready
+  and this device's: else `file_gone`, or `too_large` past the limits. A box refuses them `not_supported`, as an
+  older hub does; `agent.start` takes none. A repeat of a `rid` is answered as before, also once the upload is gone.
+- The agent gets one text: the user's words, then noclip's note with a path per file and "Read them first". The paths
+  are copies on the host, so the agent may change them; those of files that were sent stay.
+- In a conversation the message is the user's words alone, and its event has `files: [{blob, name, media, bytes,
+  width?, height?, url}]`. `images` stays for pictures that didn't come through noclip.
+- A `url` of a blob is good for 12 to 24 hours and stays the same within each 12, and what it serves never changes
+  (`Cache-Control: private, immutable`), so the app need not fetch a picture twice.
 
 **Conversations** (13c). `conv.open`, `conv.before`, `conv.fetch` and `conv.close` with the box's address as `m` serve
 what the hub makes of the agent's live output and its session file. `key` is the agent's own `conv.key`: the hub finds

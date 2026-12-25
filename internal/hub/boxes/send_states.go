@@ -61,7 +61,7 @@ func (m *Manager) Send(ctx context.Context, q Send, text, perAgent int) (SendSta
 	if q.Blocks != nil {
 		s.Blocks = []promptBlock{{Kind: "blocks", Data: q.Blocks}}
 	}
-	if _, err := m.send(ctx, s, sendLimits{Text: text, PerAgent: perAgent}); err != nil {
+	if _, err := m.send(ctx, s, sendLimits{Text: text, PerAgent: perAgent, Files: m.files}); err != nil {
 		return SendState{}, err
 	}
 	m.mu.Lock()

@@ -29,6 +29,14 @@ type Limits struct {
 	PerMessage int   `json:"perMessage"`
 }
 
+// OrDefault is l, or the default limits where none were set.
+func (l Limits) OrDefault() Limits {
+	if l == (Limits{}) {
+		return DefaultLimits()
+	}
+	return l
+}
+
 func DefaultLimits() Limits {
 	return Limits{10 << 20, 1 << 20, 20 << 20, 2048 << 20, 10}
 }

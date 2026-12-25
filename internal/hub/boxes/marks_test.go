@@ -94,7 +94,7 @@ func TestMarkAgentMessages(t *testing.T) {
 		t.Helper()
 		sends++
 		got, err := f.m.send(t.Context(), boxSend{Device: "dev_phone", RID: fmt.Sprintf("b%064d", sends), Box: made.ID,
-			Agent: to.Agent, Kind: "text", Run: to.Run, Text: words}, sendLimits{16 << 10, 8})
+			Agent: to.Agent, Kind: "text", Run: to.Run, Text: words}, sendLimits{16 << 10, 8, nil})
 		if err != nil || got.Reason != "" {
 			t.Fatal(got, err)
 		}

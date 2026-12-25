@@ -198,8 +198,16 @@ func (c *Channel) removeBlobs(ids []string) {
 	}
 }
 
+// An upload that nothing has taken is kept this long once it is all there, as it
+// may wait in a message that isn't written yet, and one that isn't, an hour.
+const uploadKept = 7 * 24 * time.Hour
+
+// sweepBlobs removes the records of the uploads that are too old, and names
+// them: their files are still to be removed.
 func (c *Channel) sweepBlobs(ctx context.Context, db *sql.Conn, now int64) ([]string, error) {
-	rows, err := db.QueryContext(ctx, `DELETE FROM blobs WHERE attached=0 AND state!='deleted' AND created_at<=? RETURNING id`, now-time.Hour.Milliseconds())
+	rows, err := db.QueryContext(ctx, `DELETE FROM blobs WHERE attached=0 AND state!='deleted'
+		AND (created_at<=? OR state='pending' AND created_at<=?) RETURNING id`,
+		now-uploadKept.Milliseconds(), now-time.Hour.Milliseconds())
 	if err != nil {
 		return nil, err
 	}
@@ -258,6 +266,25 @@ func (c *Channel) relayFile(ctx context.Context, target Coordinator, term, msg s
 		}
 	}
 	return nil
+}
+
+// State is an upload as device may be told of it: a file that was sent is every
+// paired device's, one that wasn't only its uploader's. It isn't ok for one that
+// the hub doesn't have, or not for this device.
+func (c *Channel) State(ctx context.Context, device, id string) (u Upload, ok bool, err error) {
+	if !ValidBlob(id) {
+		return u, false, nil
+	}
+	var mine bool
+	err = c.store.DB.QueryRowContext(ctx, `SELECT uploader=? OR attached=1 AND state='ready' FROM blobs
+		WHERE id=? AND state!='deleted'`, device, id).Scan(&mine)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !mine {
+		return u, false, nil
+	}
+	if err == nil {
+		u, err = c.Blob(ctx, id)
+	}
+	return u, err == nil, err
 }
 
 type uploadsKey struct{}

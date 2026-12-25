@@ -25,7 +25,7 @@ import (
 
 func (x *connection) chatRequest(t, id, m, term string, req map[string]json.RawMessage) bool {
 	switch t {
-	case "chat.set", "chat.send", "chat.answer", "chat.cancel", "chat.delete", "chat.seen", "chat.get", "chat.history", "blob.begin":
+	case "chat.set", "chat.send", "chat.answer", "chat.cancel", "chat.delete", "chat.seen", "chat.get", "chat.history", "blob.begin", "blob.query":
 	default:
 		return false
 	}
@@ -167,6 +167,16 @@ func (x *connection) chatRequest(t, id, m, term string, req map[string]json.RawM
 		if err == nil {
 			x.reply(id, map[string]any{"t": "blob.ready", "blob": u.File.Blob, "put": x.uploadURL(u)}, 0)
 		}
+	case "blob.query":
+		ids := get[[]string](req, "blobs")
+		if len(ids) == 0 || len(ids) > blobsAsked {
+			err = agentwire.Refuse("bad_request")
+			break
+		}
+		var states []blobState
+		if states, err = x.blobStates(ctx, c, ids); err == nil {
+			x.reply(id, map[string]any{"t": "blob.states", "blobs": states}, 0)
+		}
 	}
 	if err != nil && id != "" {
 		var unavailable channel.Unavailable
@@ -296,14 +306,50 @@ func (x *connection) attachments(files []agentwire.File) []attachment {
 		if strings.HasPrefix(f.Media, "image/") {
 			kind = "image"
 		}
-		expires := time.Unix(x.blobExpires, 0)
-		if time.Until(expires) < time.Hour {
-			expires = time.Now().Add(24 * time.Hour)
-		}
-		token := x.s.blobToken("blob", f.Blob, x.device, expires, "")
-		result = append(result, attachment{f.Blob, agentwire.FilenameDisplay(f.Name), f.Media, kind, f.Bytes, f.Width, f.Height, f.Frames, "/v1/blob/" + f.Blob + "?t=" + token})
+		result = append(result, attachment{f.Blob, agentwire.FilenameDisplay(f.Name), f.Media, kind, f.Bytes, f.Width, f.Height, f.Frames, x.blobURL(f.Blob)})
 	}
 	return result
+}
+
+// blobURL is where this device reads a blob. It is one and the same for 12
+// hours, and good for 12 to 24, so that a browser keeps what it read.
+func (x *connection) blobURL(id string) string {
+	expires := time.Now().Truncate(12 * time.Hour).Add(24 * time.Hour)
+	return "/v1/blob/" + id + "?t=" + x.s.blobToken("blob", id, x.device, expires, "")
+}
+
+const blobsAsked = 20 // by one blob.query
+
+type blobState struct {
+	Blob   string `json:"blob"`
+	State  string `json:"state"` // ready, pending or gone
+	Name   string `json:"name,omitempty"`
+	Media  string `json:"media,omitempty"`
+	Bytes  int64  `json:"bytes,omitempty"`
+	Width  int    `json:"width,omitempty"`
+	Height int    `json:"height,omitempty"`
+	URL    string `json:"url,omitempty"`
+}
+
+func (x *connection) blobStates(ctx context.Context, c *channel.Channel, ids []string) ([]blobState, error) {
+	out := make([]blobState, len(ids))
+	for i, id := range ids {
+		out[i] = blobState{Blob: id, State: "gone"}
+		u, ok, err := c.State(ctx, x.device, id)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			continue
+		}
+		f := u.File
+		out[i] = blobState{Blob: id, State: u.State, Name: agentwire.FilenameDisplay(f.Name), Media: f.Media,
+			Bytes: f.Bytes, Width: f.Width, Height: f.Height}
+		if u.State == "ready" {
+			out[i].URL = x.blobURL(id)
+		}
+	}
+	return out, nil
 }
 
 func (x *connection) chatFrame(m channel.Message) map[string]any {
@@ -519,7 +565,7 @@ func (s *Server) getBlob(w http.ResponseWriter, r *http.Request, id string) {
 	h := w.Header()
 	h.Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; sandbox")
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
-	h.Set("Cache-Control", "private, max-age=3600")
+	h.Set("Cache-Control", "private, max-age=31536000, immutable") // an ID's bytes never change
 	h.Set("Content-Type", u.File.Media)
 	h.Set("Content-Disposition", "inline")
 	if u.File.Media == "text/plain" {

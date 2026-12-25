@@ -3,8 +3,12 @@ package api
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,9 +18,11 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/channel"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
@@ -243,6 +249,34 @@ func TestBoxConversation(t *testing.T) {
 	eventually(t, r.isClosed)
 }
 
+// A message's files have an address in every page that shows them.
+func TestBoxConversationFiles(t *testing.T) {
+	attached := func(id int64) conv.Entry {
+		return conv.Entry{ID: id, Events: []transcript.Event{{ID: transcript.EventID{Off: id}, Kind: "user",
+			User: &transcript.UserMsg{Clip: transcript.Clip{Text: "see"}, Source: "prompt",
+				Files: []transcript.File{{Blob: "blb_aaaaaaaaaaaaaaaa", Name: "a.png"}}}}}}
+	}
+	r := newReader(whole(attached(10)))
+	r.early = []conv.Entry{attached(5)}
+	f := boxAPI(t, 1, func(string) (Conversation, error) { return r, nil })
+	c, _ := connectWelcome(t, f)
+	linked := func(m map[string]json.RawMessage) {
+		t.Helper()
+		if !strings.Contains(string(raw(m)), `"url":"/v1/blob/blb_aaaaaaaaaaaaaaaa?t=`) {
+			t.Fatalf("%s", raw(m))
+		}
+	}
+	ask(t, c, "conv.open", "1", "a-0", nil)
+	first := read(t, c)
+	linked(first)
+	var page pageFrame
+	check(t, json.Unmarshal(raw(first), &page))
+	r.tell(conv.Update{Gen: testGen, Entries: []conv.Entry{attached(20)}})
+	linked(read(t, c))
+	ask(t, c, "conv.before", "2", "a-0", map[string]any{"before": page.Start})
+	linked(read(t, c))
+}
+
 func check(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
@@ -411,6 +445,100 @@ func TestBoxConversationBack(t *testing.T) {
 	ask(t, c, "conv.before", "on", "a-0", map[string]any{"before": page.Start})
 	if p := nextFrame(t, c); p.T != "conv.page" || p.Re != "on" || len(p.Events) == 0 || p.Events[len(p.Events)-1].ID != "996:0" {
 		t.Errorf("before a page that joined: %.300v", p)
+	}
+}
+
+// A page read further back and conv.fetch give a message's files with addresses
+// that the files can be read from. These count in the page's size.
+func TestBoxConversationFilesBack(t *testing.T) {
+	const data = "what the user attached"
+	r := newReader(conv.Update{Gen: testGen, Whole: true, Entries: []conv.Entry{said(1000, "last")}})
+	f := boxAPI(t, 1, func(string) (Conversation, error) { return r, nil })
+	files, err := channel.New(t.Context(), f.s.Store, channel.DefaultLimits())
+	check(t, err)
+	f.s.Chat = channel.NewService(files, f.s.State.All, false)
+	upload, err := files.BeginBlob(t.Context(), f.device.ID, agentwire.BlobPut{Name: "notes.txt", Bytes: int64(len(data)),
+		SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(data)))}, "text/plain")
+	check(t, err)
+	_, err = files.FinishBlob(t.Context(), upload, []byte(data))
+	check(t, err)
+	attached := func(id int64, messages int) conv.Entry {
+		e := conv.Entry{ID: id}
+		for n := range messages {
+			u := &transcript.UserMsg{Clip: transcript.Clip{Text: "see"}, Source: "prompt"}
+			for range 10 {
+				u.Files = append(u.Files, transcript.File{Blob: upload.File.Blob, Name: "notes.txt", Media: "text/plain", Bytes: int64(len(data))})
+			}
+			e.Events = append(e.Events, transcript.Event{ID: transcript.EventID{Off: id, N: n}, Kind: "user", User: u})
+		}
+		return e
+	}
+	readable := func(events []transcript.Event) (n int) {
+		t.Helper()
+		for _, e := range events {
+			for _, file := range e.User.Files {
+				got := httptest.NewRecorder()
+				if f.s.ServeHTTP(got, httptest.NewRequest(http.MethodGet, "https://hub.test"+file.URL, nil)); got.Code != 200 || got.Body.String() != data {
+					t.Fatalf("message %v: a file at %q: %d", e.ID, file.URL, got.Code)
+				}
+				n++
+			}
+		}
+		return n
+	}
+	// 70 messages, three to a read, and one row that is too large for a page.
+	r.held = []conv.Entry{attached(100, 48)}
+	r.before = func(id int64) (out []conv.Entry, fromStart bool, err error) {
+		if id == 930 {
+			return []conv.Entry{attached(100, 48)}, true, nil
+		}
+		for i := max(930, id-3); i < id; i++ {
+			out = append(out, attached(i, 1))
+		}
+		return out, false, nil
+	}
+
+	c, _ := connectWelcome(t, f)
+	c.SetReadLimit(1 << 20)
+	ask(t, c, "conv.open", "open", "a-0", nil)
+	page := struct {
+		Start     string
+		FromStart bool
+		Events    []transcript.Event
+	}{Start: nextFrame(t, c).Start}
+	seen, pages := 0, 0
+	for ; !page.FromStart; pages++ {
+		ask(t, c, "conv.before", fmt.Sprint("b", pages), "a-0", map[string]any{"before": page.Start})
+		m := raw(read(t, c))
+		page.Events = nil
+		if check(t, json.Unmarshal(m, &page)); len(m) > 64<<10 || pages == 20 {
+			t.Fatalf("page %d has %d bytes: %.300s", pages, len(m), m)
+		}
+		if !page.FromStart {
+			seen += readable(page.Events)
+		}
+	}
+	large := page.Events[0].Notice
+	if large == nil || large.More == nil {
+		t.Fatalf("the large row: %+v", page.Events[0])
+	}
+	seen += readable(page.Events[1:])
+	var text strings.Builder
+	for {
+		ask(t, c, "conv.fetch", fmt.Sprint("f", text.Len()), "a-0", map[string]any{"handle": large.More.Handle, "offset": text.Len()})
+		p := nextFrame(t, c)
+		if p.T != "conv.text" {
+			t.Fatalf("%+v", p)
+		}
+		if p.Text == "" {
+			break
+		}
+		text.WriteString(p.Text)
+	}
+	var row []transcript.Event
+	check(t, json.Unmarshal([]byte(text.String()), &row))
+	if whole := readable(row); seen != 700 || pages < 2 || whole != 480 {
+		t.Errorf("%d files in %d pages, and %d in the large row", seen, pages, whole)
 	}
 }
 

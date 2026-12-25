@@ -54,16 +54,20 @@ type Channel struct {
 	limits  Limits
 	now     func() time.Time
 	started int64
+	swept   func(ids []string)
 }
 
-func New(ctx context.Context, db *store.Store, limits Limits) (*Channel, error) {
+// New is the hub's channel. It sweeps at once; swept is told of the uploads that
+// this and each later Sweep removes.
+func New(ctx context.Context, db *store.Store, limits Limits, swept ...func(ids []string)) (*Channel, error) {
 	if limits.StopRingsPerTurn <= 0 {
 		limits.StopRingsPerTurn = DefaultLimits().StopRingsPerTurn
 	}
-	if limits.Attach == (blob.Limits{}) {
-		limits.Attach = blob.DefaultLimits()
-	}
+	limits.Attach = limits.Attach.OrDefault()
 	c := &Channel{store: db, limits: limits, now: time.Now, started: time.Now().UnixMilli()}
+	if len(swept) > 0 {
+		c.swept = swept[0]
+	}
 	if _, err := db.DB.ExecContext(ctx, `UPDATE deliveries
 		SET state='queued', claim=NULL, lease_until=NULL, attempts=attempts+1 WHERE state='claimed'`); err != nil {
 		return nil, err
