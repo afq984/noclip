@@ -127,6 +127,28 @@ func TestSendFiles(t *testing.T) {
 		t.Error("sent files aren't kept", sentFiles)
 	}
 
+	// The text alone tells the files too, if the hub has all of them and nothing follows.
+	unsent := attachedNote + "\n> " + filepath.Join(copies, f.upload(t, "dev_phone", "x.png", "x"), "x.png")
+	for text, want := range map[string]string{
+		got:                                "look at this [ab c.png notes.md]",
+		attachedNote + "\n> " + two:        " [notes.md]",
+		got + "\nand more":                 got + "\nand more []",
+		got + "\n> /c/" + b:                got + "\n> /c/" + b + " []",
+		got + "\n> /c/blb_" + b[5:] + "/x": got + "\n> /c/blb_" + b[5:] + "/x []",
+		unsent:                             unsent + " []",
+		"see " + attachedNote:              "see " + attachedNote + " []",
+		plain:                              plain + " []",
+	} {
+		words, files, err := NotedFiles(t.Context(), f.db, text)
+		names := []string{}
+		for _, file := range files {
+			names = append(names, file.Name)
+		}
+		if said := fmt.Sprint(words, " ", names); err != nil || said != want {
+			t.Errorf("%q tells %q, want %q, %v", text, said, want, err)
+		}
+	}
+
 	// The agent may change its copy. A repeat leaves it, is answered as before
 	// also where no copy can be written, and also once the upload is gone.
 	check(t, os.WriteFile(one, []byte("changed"), 0600))

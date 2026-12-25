@@ -18,6 +18,7 @@ import (
 	"unicode"
 
 	"github.com/afq984/noclip/internal/hub/blob"
+	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/transcript"
 )
 
@@ -175,6 +176,36 @@ func withoutNote(text string) string {
 		return strings.TrimSuffix(text[:i], "\n\n")
 	}
 	return text
+}
+
+// notedPath is a line of the note.
+var notedPath = regexp.MustCompile(`^> /.*/(blb_[a-z2-7]{16})/[^/]+$`)
+
+// NotedFiles reads a message with noclip's note where nothing but its text is
+// known, as in a session's file: the user's own words, and the files. The text
+// comes back as it is if the hub doesn't have every file of the note, or if more
+// follows it.
+func NotedFiles(ctx context.Context, db *store.Store, text string) (words string, files []transcript.File, err error) {
+	words = withoutNote(text)
+	_, paths, _ := strings.Cut(text[len(words):], attachedNote+"\n")
+	for path := range strings.SplitSeq(paths, "\n") {
+		m := notedPath.FindStringSubmatch(path)
+		if m == nil {
+			return text, nil, nil
+		}
+		f := transcript.File{Blob: m[1]}
+		err := db.DB.QueryRowContext(ctx, `SELECT name,media,bytes,coalesce(width,0),coalesce(height,0) FROM blobs
+			WHERE id=? AND attached=1 AND state='ready'`, f.Blob).Scan(&f.Name, &f.Media, &f.Bytes, &f.Width, &f.Height)
+		if errors.Is(err, sql.ErrNoRows) {
+			return text, nil, nil
+		}
+		if err != nil {
+			return text, nil, err
+		}
+		f.Name = fileName(f.Name)
+		files = append(files, f)
+	}
+	return words, files, nil
 }
 
 // saveFiles records the files of the line that request key of device's is.

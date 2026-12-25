@@ -97,7 +97,7 @@ type UserMsg struct {
 	Source string  `json:"source"`
 	Images []Image `json:"images,omitempty"`
 	// Files are those the user attached through noclip. Only the hub sets them,
-	// from its own records, on the conversation of an agent in a box.
+	// from its own records.
 	Files []File `json:"files,omitempty"`
 	// From is set when not all of the message is the user's: an agent wrote
 	// some of it, or may have. Only the hub sets it, from its own records, on

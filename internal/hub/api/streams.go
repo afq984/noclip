@@ -1,13 +1,17 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/boxes"
+	"github.com/afq984/noclip/internal/transcript"
 	"log"
+	"maps"
 	"strings"
 	"time"
 )
@@ -156,11 +160,12 @@ func (x *connection) convReply(id, m, key, t string, page map[string]json.RawMes
 	delete(page, "chatTimes")
 	delete(page, "peerChat")
 	delete(page, "peerChatMissing")
-	b, _ := json.Marshal(page)
 	limit := 64 << 10
 	if t == "conv.text" {
 		limit = 20 << 10
 	}
+	x.showFiles(page, limit)
+	b, _ := json.Marshal(page)
 	if len(b) > limit {
 		log.Printf("conversation reply exceeds frame limit: type=%s bytes=%d limit=%d", t, len(b), limit)
 		x.err(id, "too_large")
@@ -185,6 +190,39 @@ func (x *connection) convReply(id, m, key, t string, page map[string]json.RawMes
 		missing = missing[n:]
 	}
 	return x.out.push(page, 2)
+}
+
+// showFiles puts the files that a message was sent with in the place of noclip's
+// note about them, as on the agent's own page. Where the page would get longer
+// than limit, a message keeps the note.
+func (x *connection) showFiles(page map[string]json.RawMessage, limit int) {
+	if !bytes.Contains(page["events"], []byte(transcript.AttachedNote)) {
+		return
+	}
+	events := get[[]map[string]json.RawMessage](page, "events")
+	for i, e := range events {
+		if get[string](e, "kind") != "user" {
+			continue
+		}
+		words, files, err := boxes.NotedFiles(x.ctx, x.s.Store, get[string](e, "text"))
+		if err != nil {
+			log.Printf("the files of a message aren't shown: %v", err)
+		}
+		if len(files) == 0 {
+			continue
+		}
+		for j := range files {
+			files[j].URL = x.blobURL(files[j].Blob)
+		}
+		was := page["events"]
+		events[i] = maps.Clone(e)
+		events[i]["text"], _ = json.Marshal(words)
+		events[i]["files"], _ = json.Marshal(files)
+		page["events"], _ = json.Marshal(events)
+		if b, _ := json.Marshal(page); len(b) > limit {
+			events[i], page["events"] = e, was
+		}
+	}
 }
 
 // watch registers an open conversation under watchKey, closing an earlier one
