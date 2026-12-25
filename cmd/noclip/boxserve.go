@@ -68,7 +68,11 @@ func (h *hubBoxes) on() (*boxes.Manager, error) {
 		m.Close()
 		return nil, fmt.Errorf("%w: %w", errBoxRecords, err)
 	}
-	m.OnChange(h.tell)
+	m.OnChange(func(b hub.Box) {
+		if h.hostAgents || b.Box != launch.HostID { // off, the app doesn't mention it
+			h.tell(b)
+		}
+	})
 	events := boxes.AgentEvents{Changed: later(h.read)}
 	if tell := h.elsewhere; tell != nil {
 		events.Elsewhere = func(a boxes.AgentRun, now *hub.BoxElsewhere) { tell(a.Box, a.Agent, a.Run, now) }

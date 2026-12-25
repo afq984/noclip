@@ -5,6 +5,7 @@ package boxes
 import (
 	"log"
 	"slices"
+	"strings"
 
 	"github.com/afq984/noclip/internal/hub"
 )
@@ -49,6 +50,34 @@ func (m *Manager) changed(id string, now *found) {
 		}
 	}
 	m.tell(b)
+}
+
+// modelsChanged tells the hub what box id offers, once its agents may have listed
+// other models. A box without a list of its own offers the latest of all, so if that
+// is another one than when this last looked, those boxes are told of too.
+func (m *Manager) modelsChanged(id string) {
+	m.changed(id, nil)
+	latest, err := records{m.store}.latestModels(m.ctx, "")
+	if err == nil && m.newest(latest) {
+		var others string
+		err = m.store.DB.QueryRowContext(m.ctx, `SELECT coalesce(group_concat(id,' '),'') FROM boxes
+			WHERE id<>? AND id NOT IN (SELECT box FROM agent_models WHERE list<>'[]')`, id).Scan(&others)
+		for _, other := range strings.Fields(others) {
+			m.changed(other, nil)
+		}
+	}
+	if err != nil && m.ctx.Err() == nil {
+		log.Printf("other boxes may not be told of the models that box %s lists: %v", id, err)
+	}
+}
+
+// newest keeps the latest list of models, and says whether it's another one.
+func (m *Manager) newest(list string) bool {
+	m.telling.Lock()
+	defer m.telling.Unlock()
+	was := m.latest
+	m.latest = list
+	return was != list
 }
 
 // last reports whether the last attempt on box id gave one of these reasons.

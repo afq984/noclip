@@ -215,9 +215,10 @@ func (m *Manager) saveAgentSend(ctx context.Context, q AgentRequest, rid, sum st
 	})
 }
 
-// A new agent gets its starter's folder and mode, and the model that the user chose
-// for its starter, unless the starter names one. In a box it can't have another
-// folder (docs/decisions.md).
+// A new agent gets its starter's folder and mode, and the model that was
+// chosen for its starter, by the user or by the agent that started that one,
+// unless the starter names another. In a box it can't have another folder
+// (docs/decisions.md).
 func (m *Manager) saveAgentStart(ctx context.Context, s Setup, q AgentRequest, rid, sum string) (string, error) {
 	var folder, mode, name string
 	err := m.store.DB.QueryRowContext(ctx, `SELECT s.folder,s.mode,d.name FROM box_starts s

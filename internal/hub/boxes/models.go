@@ -164,16 +164,27 @@ func readModels(ctx context.Context, db *store.Store, box, job string) (AgentMod
 }
 
 // offered is what Claude Code listed last, for a new agent in a box: to the box's
-// agent that started latest, or if none was told, to the latest of all.
+// agent that started latest, or if none was told, to the latest of all. A damaged
+// list offers nothing, and the log says so: the box works without one.
 func (r records) offered(ctx context.Context, box string) (list []claude.Model, err error) {
-	var said []byte
-	err = r.db.DB.QueryRowContext(ctx, `SELECT m.list FROM agent_models m LEFT JOIN run_starts s USING(box,job)
-		ORDER BY m.box=? DESC, s.at DESC LIMIT 1`, box).Scan(&said)
-	if errors.Is(err, sql.ErrNoRows) {
+	said, err := r.latestModels(ctx, box)
+	if err != nil || said == "" {
+		return nil, err
+	}
+	if err := json.Unmarshal([]byte(said), &list); err != nil {
+		log.Printf("box %s offers no models, the list saved last can't be read: %v", box, err)
 		return nil, nil
 	}
-	if err == nil {
-		err = json.Unmarshal(said, &list)
+	return list, nil
+}
+
+// latestModels is that list as saved, or "", and for the box "" the latest of all.
+// One that names no model is passed over.
+func (r records) latestModels(ctx context.Context, box string) (list string, err error) {
+	err = r.db.DB.QueryRowContext(ctx, `SELECT m.list FROM agent_models m LEFT JOIN run_starts s USING(box,job)
+		WHERE m.list<>'[]' ORDER BY m.box=? DESC, s.at DESC LIMIT 1`, box).Scan(&list)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
 	}
 	return list, err
 }
