@@ -578,7 +578,7 @@ func waitResult(t *testing.T, s *scenarioStub, id string, values ...string) {
 }
 
 var messageIDPattern = regexp.MustCompile(`(?m)^\[noclip\] message (msg_[a-z2-7]{16}) `)
-var traceMSPattern = regexp.MustCompile(`ms=([0-9]+)`)
+var traceMSPattern = regexp.MustCompile(`(?m)^(\S+) \S+ ms=([0-9]+)`)
 
 func agentPID(t *testing.T, m *testherdr.Machine) int {
 	t.Helper()
@@ -1031,7 +1031,10 @@ func runChannelRefusal(t *testing.T, name string) {
 			}
 		}
 		for _, match := range traceMSPattern.FindAllStringSubmatch(hookTrace(), -1) {
-			ms, _ := strconv.Atoi(match[1])
+			if strings.HasSuffix(match[1], ".wake") {
+				continue // Waits in the background by design; the agent doesn't wait for it.
+			}
+			ms, _ := strconv.Atoi(match[2])
 			if ms >= 300 {
 				t.Fatalf("slow fail-open hook: %s", hookTrace())
 			}
