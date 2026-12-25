@@ -339,6 +339,15 @@ func TestFilesFurtherBack(t *testing.T) {
 	}
 }
 
+// The hub keeps every message, so finding a sent message by its files must begin
+// with the files, which are fewer.
+func TestSentFilesLookup(t *testing.T) {
+	plan := queryPlan(t, newFixture(t).db.DB, sentWithFirst)
+	if len(plan) != 3 || plan[0] != "SCAN first" || slices.ContainsFunc(plan[1:], func(step string) bool { return !strings.HasPrefix(step, "SEARCH ") }) {
+		t.Errorf("%q", plan)
+	}
+}
+
 // A hub that takes no files, and a box, refuse a message with them.
 func TestSendFilesNotTaken(t *testing.T) {
 	f := newPlayers(t)
