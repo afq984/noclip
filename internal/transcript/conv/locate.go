@@ -55,6 +55,9 @@ type Resolver struct {
 	// Unwatched says that nobody can tell which sessions run, so a file found by
 	// its key alone isn't one that ended.
 	Unwatched bool
+	// Decorate, if set, may add to the events of a row of the file at path as
+	// they go into a page.
+	Decorate  func(path string, events []transcript.Event)
 	PaneRead     func(context.Context, string, string, int) (string, error)
 	readBytes    func(int64)
 }
@@ -311,6 +314,9 @@ func (r Resolver) Open(ctx context.Context, req OpenRequest) Located {
 func (r Resolver) Service(l Located) Service {
 	s := l.Service()
 	s.readBytes = r.readBytes
+	if r.Decorate != nil {
+		s.decorate = func(events []transcript.Event) { r.Decorate(l.Path, events) }
+	}
 	home, _ := r.roots()
 	if strings.HasPrefix(l.Key, "codex/") {
 		s.Root = filepath.Join(home, ".codex/sessions")

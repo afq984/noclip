@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "history",
     srcs = [
+        "files.go",
         "list.go",
         "reader.go",
     ],
@@ -22,9 +23,13 @@ go_library(
 go_test(
     name = "history_test",
     srcs = [
+        "files_test.go",
         "list_test.go",
         "reader_test.go",
     ],
     embed = [":history"],
-    deps = ["//internal/coordapi"],
+    deps = [
+        "//internal/coordapi",
+        "//internal/transcript",
+    ],
 )

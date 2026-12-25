@@ -58,6 +58,12 @@ func (m *Manager) listFiles(k viewKey, entries []conv.Entry) {
 		log.Printf("box %s: agent %s: the files it names: %v", k.box, k.agent, err)
 		return
 	}
+	m.LinkFiles(ctx, folder, home, texts)
+}
+
+// LinkFiles lists the files that each text names, from folder. A text that is
+// Filed in a session also gets the pictures that the agent read for it.
+func (m *Manager) LinkFiles(ctx context.Context, folder, home string, texts []*transcript.Text) {
 	check, done := m.fileCheck()
 	defer done()
 	var filed []pictureText

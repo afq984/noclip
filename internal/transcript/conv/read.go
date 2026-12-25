@@ -74,8 +74,9 @@ type Service struct {
 	Liveness   Liveness
 	AgentMap   func() map[string]AgentInfo
 	promptHash bool
-	maxRow     int         // optional test limit
-	readBytes  func(int64) // optional test accounting, including snapshot/anchor reads
+	decorate   func([]transcript.Event) // Resolver.Decorate, for this file
+	maxRow     int                      // optional test limit
+	readBytes  func(int64)              // optional test accounting, including snapshot/anchor reads
 }
 
 func (s Service) version() string {

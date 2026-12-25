@@ -1496,6 +1496,10 @@ file, `messageBytes` a message, `storeBytes` in all, and `perMessage` files. Wit
   the download URL. Besides the errors of a machine's file there are `folder` and `denied`. A `file.open` may be answered
   after later messages; with 8 under way on a connection the next is answered `busy`.
 
+**Past and subagent conversations** that the hub reads itself (`m: "local"`, no coordinator linked, host agents on)
+have the same `links`, relative ones from the folder their own file started in, and `file.open`, `file.ticket` and
+`GET /v1/file` take `m: "local"` for them. Their tool results have no pictures' `url`, and links no `seen`.
+
 **Pictures of a host agent's** (nothing is copied or stored).
 
 - A tool result's `images[]` has `url`, `width` and `height` once its row is in Claude Code's session file. The hub

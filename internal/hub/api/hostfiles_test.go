@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -113,5 +114,37 @@ func TestSlowFileDoesNotHoldTheConnection(t *testing.T) {
 		if got := string(raw(read(t, c))); !strings.Contains(got, `"data"`) {
 			t.Fatal(i, got)
 		}
+	}
+}
+
+// This computer's files are the hub's to read while no coordinator is linked
+// for it and host agents are on: its past and subagent conversations name them.
+func TestLocalFiles(t *testing.T) {
+	f := newAPI(t)
+	f.s.Boxes = &Boxes{Files: &fileview.Pool{}}
+	path := filepath.Join(t.TempDir(), "big.png")
+	picture := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 2<<20)...)
+	check(t, os.WriteFile(path, picture, 0600))
+	f.fake.SetUp(false) // no coordinator
+	c, _ := connectWelcome(t, f)
+	open := func(id string) map[string]json.RawMessage {
+		send(t, c, map[string]any{"t": "file.open", "id": id, "m": "local", "path": path})
+		return read(t, c)
+	}
+	reply := open("on")
+	url := get[string](reply, "download")
+	if !strings.Contains(string(raw(reply)), `"kind":"image"`) || url == "" {
+		t.Fatal(string(raw(reply)))
+	}
+	r := httptest.NewRequest(http.MethodGet, "https://hub.test"+url, nil)
+	r.Header.Set("Sec-Fetch-Dest", "image")
+	w := httptest.NewRecorder()
+	f.s.ServeHTTP(w, r)
+	if w.Code != 200 || w.Header().Get("Content-Type") != "image/png" || w.Body.Len() != len(picture) {
+		t.Error("download", w.Code, w.Header(), w.Body.Len())
+	}
+	f.s.Boxes.Files = nil
+	if got := string(raw(open("off"))); !strings.Contains(got, `"error":"offline"`) {
+		t.Error("with host agents off", got)
 	}
 }

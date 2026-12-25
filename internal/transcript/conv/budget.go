@@ -11,6 +11,9 @@ import (
 // Bodies displaced from a preview are always available through a More handle.
 func (s Service) pageRow(row jsonl.Row, gen string, agents map[string]AgentInfo) []transcript.Event {
 	events := s.row(row)
+	if s.decorate != nil {
+		s.decorate(events)
+	}
 	transcript.Trim(events, s.Key, gen)
 	size := func() int {
 		return replyBytes(struct {

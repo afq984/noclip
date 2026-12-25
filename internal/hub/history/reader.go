@@ -24,6 +24,7 @@ type Computer struct {
 	summaries conv.SummaryCache
 	mu        sync.Mutex
 	heads     map[string]headEntry // by path
+	folders   map[string]string    // and the folder each file started in
 }
 
 var _ hub.Coordinator = (*Computer)(nil)

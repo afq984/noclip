@@ -26,9 +26,20 @@ const (
 	hostImage   = 10 << 20
 )
 
+// readsItself says that the hub reads the files of machine: the host agents',
+// and this computer's, whose conversations it reads too, while no coordinator
+// is linked for it and host agents are on.
+func (s *Server) readsItself(machine string) bool {
+	if machine != "local" {
+		return machine == hostMachine
+	}
+	_, linked := s.Coords.Get(machine)
+	return !linked && s.Boxes != nil && s.Boxes.Files != nil
+}
+
 // imageLimit is the largest picture of a machine's that is served as one.
-func imageLimit(machine string) int64 {
-	if machine == hostMachine {
+func (s *Server) imageLimit(machine string) int64 {
+	if s.readsItself(machine) {
 		return hostImage
 	}
 	return coordapi.FilePreviewLimit
@@ -79,7 +90,7 @@ func (target fileTarget) binding() string {
 }
 
 func (s *Server) readLinkedFile(ctx context.Context, target fileTarget, offset *int64) coordapi.FileContents {
-	if target.Machine == hostMachine {
+	if s.readsItself(target.Machine) {
 		if s.Boxes == nil || s.Boxes.Files == nil {
 			return coordapi.FileContents{Error: "offline"}
 		}
@@ -180,7 +191,7 @@ func (s *Server) serveLinkedFile(w http.ResponseWriter, r *http.Request) {
 	media := "application/octet-stream"
 	switch first.Media {
 	case "image/png", "image/jpeg", "image/gif", "image/webp":
-		if first.Size <= imageLimit(target.Machine) {
+		if first.Size <= s.imageLimit(target.Machine) {
 			media = first.Media
 		}
 	}
