@@ -311,6 +311,39 @@ test('"Start again…" brings the pick back with the words', async ({ page }) =>
   await expect(button(page)).toHaveText("Large 2.0 · high");
 });
 
+test('"Start again…" leaves the pick of words already typed', async ({
+  page,
+}) => {
+  await open(page, [host()]);
+  await started(page);
+  const older = page.url();
+  await another(page);
+  await record(page);
+  await started(page);
+  const to = (url: string) =>
+    page.evaluate((url) => {
+      history.pushState({}, "", url);
+      dispatchEvent(new PopStateEvent("popstate"));
+    }, url);
+  // The older one's choice isn't known: only the last start's is.
+  await another(page);
+  await field(page).fill("next");
+  await pick(page, "Large 2.0", "high");
+  await to(older);
+  const term = older.split("?")[0]!.split("/").at(-1)!;
+  await page.evaluate(
+    (term) =>
+      window.__mockHub!.boxScene(term, {
+        status: "unknown",
+        driver: { state: "failed", run: "j-1", reason: "start_failed" },
+      }),
+    term,
+  );
+  await page.getByRole("button", { name: "Start again…" }).click();
+  await expect(field(page)).toHaveValue("next\nlook into it");
+  await expect(button(page)).toHaveText("Large 2.0 · high");
+});
+
 test.describe("desk", () => {
   test.use({ viewport: { width: 1106, height: 723 } });
 

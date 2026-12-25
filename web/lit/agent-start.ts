@@ -315,10 +315,10 @@ export class AgentStart {
   use(model: HubStore, uses: Uses) {
     this.choose(model, { uses: listed(this.offered(model), uses) });
   }
-  /** What the start that made an agent named. */
-  usedBy(box: string, agent: string): Uses {
+  /** What the start that made an agent named, if this device still knows: empty for none. */
+  usedBy(box: string, agent: string): Uses | undefined {
     const last = this.chosen.get().last;
-    if (last?.box !== box || last.agent !== agent) return {};
+    if (last?.box !== box || last.agent !== agent) return undefined;
     const { model, effort } = last;
     return {
       ...(model ? { model } : {}),

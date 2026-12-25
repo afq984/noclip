@@ -16,14 +16,16 @@ function startAgain(model: HubStore, a: Agent) {
   model.agentStart.choose(model, {
     place: { box: a.box!.box, folder: homeRelative(a.cwd ?? "") },
     harness: a.kind,
-    // What this device had picked for it comes back with its words.
-    uses: model.agentStart.usedBy(a.box!.box, a.term),
   });
   model.navigate(newAgent);
   // Its × leads back to this conversation.
   history.replaceState({ ...history.state, over: true }, "", location.href);
   // Not over a start that is on its way. What was already written there stays.
   if (model.agentStart.waiting) return;
+  // A pick made for words already there stays. Else the failed one's comes with its words.
+  const uses = model.agentStart.usedBy(a.box!.box, a.term);
+  if (uses && !(model.draft.trim() && model.agentStart.choice.uses?.model))
+    model.agentStart.use(model, uses);
   if (text && !model.draft.includes(text))
     model.setDraft([model.draft, text].filter(Boolean).join("\n"));
   // The form takes no files: it says that theirs have to be attached again.
