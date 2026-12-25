@@ -1620,8 +1620,8 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
   it that begins `[noclip] ` and says that the message is every line that starts with `>`, and marks every line of the
   agent's text with `> `, so that nothing in it reads as noclip's or the user's. The hub marks the event from its records
   of who sent each prompt. A text with a line that begins `[noclip] ` it marks whatever the records say, unless it is
-  exactly what the user sent. `agent` and `name` are there when the whole row is one agent's: `text` is then what the agent wrote,
-  without noclip's line and marks. It is empty on a row the hub can't tell about. Without `from` the message is the user's.
+  exactly what the user sent. `agent` and `name` are there when the whole row is one agent's: `name` is what noclip's line called the agent
+  when it was said, so a later rename leaves it, and `text` is what the agent wrote, without that line and the marks. It is empty on a row the hub can't tell about. Without `from` the message is the user's.
   - **With `event` the row is noclip's notice** about `agent`, which this one started: `ended`, `interrupted`, `error`,
     `stopped`, `cut_off` (it stopped in the middle of its work), `failed` (it didn't start) or `unknown` (nobody can tell
     whether it did). `text` is what that agent said, without noclip's line and marks: its last message, its error, or what

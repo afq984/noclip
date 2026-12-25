@@ -158,7 +158,7 @@ func (m *Manager) saveAgentSend(ctx context.Context, q AgentRequest, rid, sum st
 	msg := boxSend{Device: agentSource + q.Agent, RID: rid, Box: q.Box, Agent: q.To, Kind: "text", Text: q.Text, sum: sum}
 	// The line's heading needs how the two stand to each other, which never changes.
 	var name string
-	if err := db.db.DB.QueryRowContext(ctx, "SELECT coalesce(max(name),'') FROM box_drivers WHERE box=? AND agent=?",
+	if err := db.db.DB.QueryRowContext(ctx, "SELECT coalesce(max("+ShownName+"),'') FROM box_drivers d WHERE d.box=? AND d.agent=?",
 		q.Box, q.Agent).Scan(&name); err != nil {
 		return err
 	}

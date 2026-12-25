@@ -6,6 +6,8 @@ import (
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/transcript"
+	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
 // The user names any agent, and an agent itself and those it started, until the
@@ -106,12 +108,40 @@ func TestRename(t *testing.T) {
 	is(other, "Later", hub.Renamed{By: ByUser, Was: "other"})
 }
 
-// What noclip tells a starter names an agent as it is called then.
+// What noclip writes above a message, and tells a starter, names an agent as it
+// is called then, and the app's row of it keeps that name.
 func TestRenamedInNotices(t *testing.T) {
 	f := newPlayers(t)
+	rename := func(agent, name string) {
+		t.Helper()
+		check(t, f.m.Rename(t.Context(), launch.HostID, agent, name, ByUser))
+	}
+	// from is who the app says wrote the last message of source, as to heard it.
+	from := func(to StartedAgent, source, want string) transcript.From {
+		t.Helper()
+		u := &transcript.UserMsg{Clip: transcript.Clip{Text: f.heard(t, to, want)}}
+		var id string
+		check(t, f.db.DB.QueryRow("SELECT line_id FROM box_requests WHERE source=? ORDER BY hub_id DESC LIMIT 1", source).Scan(&id))
+		u.Sends = []string{id}
+		f.m.markAgents(viewKey{launch.HostID, to.Agent}, []conv.Entry{{Events: []transcript.Event{{User: u}}}}, map[string]promptRecord{})
+		if u.From == nil {
+			t.Fatalf("no one wrote %q", want)
+		}
+		return *u.From
+	}
 	who := f.start(t, "helper", "look")
 	f.heard(t, f.boss, `named "helper"`)
-	check(t, f.m.Rename(t.Context(), launch.HostID, who.Agent, "Docs", ByUser))
+	rename(f.boss.Agent, "Login work")
+	rename(who.Agent, "Docs")
 	f.send(t, who, "again")
+	if got := from(who, agentSource+f.boss.Agent, `the agent that started you, `+f.boss.Agent+`, named "Login work"`); got.Name != "Login work" {
+		t.Errorf("a message is from %+v", got)
+	}
 	f.heard(t, f.boss, `named "Docs"`)
+	second := f.start(t, "second", "look")
+	f.heard(t, second, `the agent that started you, `+f.boss.Agent+`, named "Login work"`)
+	rename(who.Agent, "Later")
+	if got := from(f.boss, noclipSource+who.Agent, `named "Docs"`); got.Name != "Docs" {
+		t.Errorf("a notice is about %+v", got)
+	}
 }
