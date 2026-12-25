@@ -32,6 +32,19 @@ export function hashLines(lines: readonly string[]) {
   return hash >>> 0;
 }
 
+/** What's been worked out of a file's text. Every letter of a comment draws its view again, and a
+ * large file takes long to go through. An array of lines is one text: it isn't changed. */
+const read = new WeakMap<
+  readonly string[],
+  { hash: number; places: Map<string, ReturnType<typeof search>> }
+>();
+function reading(file: readonly string[]) {
+  let known = read.get(file);
+  if (!known)
+    read.set(file, (known = { hash: hashLines(file), places: new Map() }));
+  return known;
+}
+
 /** As the wire takes a line: a tab is its only control character. */
 function cut(line: string) {
   const plain = line.replace(/(?!\t)\p{Cc}/gu, "");
@@ -53,7 +66,7 @@ export function quote(file: readonly string[], from: number, to: number) {
     lines: range.slice(0, quoted.lines).map(cut),
     ...(more > 0 ? { more } : {}),
     hash: hashLines(range),
-    of: hashLines(file),
+    of: reading(file).hash,
   };
 }
 
@@ -62,7 +75,14 @@ export const lastLine = (c: LineComment) => c.endLine ?? c.line;
 /** Where a comment's lines stand in a file now: where they were, if the file is the same, else
  * the one place that has them. Nothing where there's none, or more than one. */
 export function placeOf(file: readonly string[], c: Comment) {
-  if (hashLines(file) === c.of) return { from: c.line, to: lastLine(c) };
+  const { hash, places } = reading(file);
+  if (hash === c.of) return { from: c.line, to: lastLine(c) };
+  const key = `${c.line} ${lastLine(c)} ${c.hash}`;
+  if (!places.has(key)) places.set(key, search(file, c));
+  return places.get(key);
+}
+
+function search(file: readonly string[], c: Comment) {
   const count = lastLine(c) - c.line + 1;
   let found: number | undefined;
   for (let at = 0; at + count <= file.length; at++) {
@@ -83,7 +103,7 @@ export function followed(
   c: Comment,
   seenAt: number,
 ): Comment | undefined {
-  const of = hashLines(file);
+  const of = reading(file).hash;
   const at = of === c.of ? undefined : placeOf(file, c);
   if (!at) return;
   const { endLine, ...rest } = c;

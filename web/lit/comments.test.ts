@@ -77,3 +77,21 @@ test("the limit counts the message's text and each comment's path, lines and wor
   assert.equal(tooManyComments(model(9), "é", [c]), true);
   assert.equal(tooManyComments(model(1000, 1), "", [c, c]), true);
 });
+
+test("a file is gone through once, however often its comments are placed", () => {
+  let reads = 0;
+  const changed = new Proxy(["new", ...file], {
+    get(lines, key) {
+      if (typeof key === "string" && /^\d+$/.test(key)) reads++;
+      return Reflect.get(lines, key) as unknown;
+    },
+  });
+  const comments = [comment(2, 3), comment(4, 4)];
+  const places = () => comments.map((c) => placeOf(changed, c));
+  const first = places();
+  assert.deepEqual(first, [{ from: 3, to: 4 }, undefined]);
+  const once = reads;
+  assert.ok(once > 0);
+  assert.deepEqual(places(), first);
+  assert.equal(reads, once);
+});
