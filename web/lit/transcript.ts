@@ -37,8 +37,8 @@ type Place = TranscriptAnchor & {
   /** Not a row the reader saw, but one near those. A closed group stands for it. */
   near?: true;
 };
-/** As many earlier pages as are read to find the reader's place: a box's hub holds about 1 MiB,
- * 64 KiB to a page. */
+/** How many times earlier messages are read to find the reader's place. The hub reads back to the
+ * first message, so this bounds how long one who was far up waits: each is a read of the file. */
 const seekPages = 20;
 
 function spacer(height: number) {
@@ -75,7 +75,6 @@ function placesOn(
   const past =
     anyway ||
     page.fromStart ||
-    page.stops ||
     first > 0 ||
     (!first && order.get(uids[0]!)! < from);
   if (!past) return;
@@ -189,6 +188,8 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   }
   /** Where the last move to the end came to. */
   private endTop = -1;
+  /** Where the last scroll left the transcript: a move up from it is the reader's. */
+  private lastTop = 0;
   private restoringScroll:
     { key: string; position: ScrollPosition | HistoryAnchor } | undefined;
   private frame = 0;
@@ -403,7 +404,8 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     const range = transcriptRange(page);
     if (range && targetOffset >= range.end) return;
     if (targetOffset < start && !page.fromStart) {
-      this.model.earlier();
+      // Not again after a refusal: that's for the reader to ask.
+      if (!this.model.earlierRefusal) this.model.earlier();
       return;
     }
     const all = [...this.querySelectorAll<HTMLElement>("[data-event-id]")];
@@ -497,17 +499,23 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     if (!log || !anchor || this.following) return true;
     const elements = [...this.querySelectorAll<HTMLElement>("[data-event-id]")];
     // An event without a `uid` doesn't stand in for one with: its ID may now be another's.
-    for (const at of this.places.length ? this.places : [anchor])
+    for (const at of this.places.length ? this.places : [anchor]) {
+      // A closed group goes by its first row. Once an earlier page has brought steps to it,
+      // it's found by that row, now inside it.
+      const gone =
+        at.id.startsWith("steps:") &&
+        !elements.some((e) => e.dataset.eventId === at.id);
+      const id = gone ? at.id.slice("steps:".length) : at.id;
       for (let element of elements) {
         if (
           at.msg
             ? element.dataset.chatMsg !== at.msg
-            : element.dataset.eventId !== at.id
+            : element.dataset.eventId !== id
         )
           continue;
         const folded = element.closest("details:not([open]) > :not(summary)");
         if (folded) {
-          if (!("near" in at)) continue;
+          if (!("near" in at) && !gone) continue;
           element = folded.parentElement!.querySelector("summary")!;
         }
         const rect = element.getBoundingClientRect();
@@ -515,6 +523,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         log.scrollTop += rect.top - log.getBoundingClientRect().top - at.offset;
         return true;
       }
+    }
     return false;
   }
   /** A box's page can replace the one on screen and begin below what the reader is at, which is
@@ -591,6 +600,27 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     this.start = Math.max(0, index - 4);
     this.end = Math.min(this.turnList.length, index + 16);
     this.requestUpdate();
+  }
+  /** What stands above the oldest row, while there is more of the conversation. */
+  private renderEarlier() {
+    const m = this.model;
+    // The pages read for the reader's place are on their way too.
+    if (this.seek || m.readingEarlier)
+      return html`<div class="chat-edge" role="status">
+        <span class="spinner" aria-hidden="true"></span>Loading earlier
+        messages…
+      </div>`;
+    if (!m.online)
+      return html`<div class="chat-edge">
+        Earlier messages load when you’re connected again.
+      </div>`;
+    const refusal = m.earlierRefusal;
+    return html`${refusal ? html`<div class="chat-edge" role="alert">${refusal}</div>` : nothing}<button
+        class="load-earlier"
+        @click=${() => m.earlier()}
+      >
+        ${refusal ? "Try again" : "Load earlier messages"}
+      </button>`;
   }
   /** What stands on the screen for the event with this ID. */
   private placeOf(id: string) {
@@ -697,6 +727,19 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     // Resuming early lets the next live update pull us through the remaining
     // gap, adding a jump to an otherwise native wheel step.
     this.following = atEnd;
+    const up = el.scrollTop < this.lastTop;
+    this.lastTop = el.scrollTop;
+    // Near the top, the earlier messages are read before they're asked for. After a refusal
+    // the button is left to the reader.
+    if (
+      up &&
+      el.scrollTop < el.clientHeight / 2 &&
+      !this.seek &&
+      !this.model.earlierRefusal &&
+      this.model.chat.filter !== "chat" &&
+      !this.model.chatWithoutTranscript
+    )
+      this.model.earlier();
     this.scrollPositions.set(
       this.scrollKey,
       this.following ? "end" : el.scrollTop,
@@ -762,6 +805,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       this.anchor = undefined;
       this.places = [];
       this.seek = undefined;
+      this.lastTop = 0;
       const { heights } = this.kept;
       this.heights = heights.get(key) ?? new Map<string, number>();
       heights.set(key, this.heights);
@@ -855,7 +899,11 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         this.end = this.turnList.length;
       }
     }
-    if (goTo) this.goTo(goTo);
+    if (goTo) {
+      // Where the search puts them is no move of theirs: nothing more is read for it.
+      this.lastTop = 0;
+      this.goTo(goTo);
+    }
   }
   protected updated() {
     const chat = this.model.chat.filter === "chat";
@@ -952,7 +1000,8 @@ export class HubTranscript extends SignalWatcher(LitElement) {
               (chat
                 ? this.model.chat.historyMore
                 : this.model.page && !this.model.page.fromStart) &&
-              this.model.chat.filter !== "log"
+              this.model.chat.filter !== "log" &&
+              !this.model.earlierRefusal
             )
               this.model.earlier();
           }
@@ -1146,7 +1195,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     const slots = transcriptChats(m, events, rows);
     const pending = chat ? [...slots.pending, ...m.chat.localPending] : [];
     return html`<div class="col">
-      ${page && !page.fromStart ? html`<button class="load-earlier" @click=${() => m.earlier()}>Load earlier messages</button>` : nothing}
+      ${page && !page.fromStart ? this.renderEarlier() : nothing}
       ${unstarted ? nothing : waiting ? (own && agent.transcript !== false ? nothing : html`<p class="skeleton" role="status">${agent.transcript !== false ? "No conversation yet." : agent.box ? "noclip can’t show this agent’s conversation yet." : "Transcript unavailable for this agent. Use Screen to see its output."}</p>`) : !page && (!own || cannot || m.refusal) ? html`<div class="skeleton">${cannot ?? m.refusal ?? "Loading conversation…"}</div>` : nothing}
       ${
         this.turnList.length

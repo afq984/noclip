@@ -8,8 +8,6 @@ type Hub = {
   gen: number;
   /** How many rows an opening page has, and an earlier one. */
   size: number;
-  /** The first row the hub can still show; above it, its page says `stops`. */
-  floor: number;
   asked: number;
   /** How many openings were answered; whether one isn't, and the pages asked for meanwhile. */
   opened: number;
@@ -89,7 +87,6 @@ async function open(page: Page, boxed = true) {
           start: `k:g:${at(from)}`,
           cursor: "live:0",
           fromStart: from === 0,
-          ...(from && from === hub.floor ? { stops: true } : {}),
           more: false,
           ...more,
         });
@@ -107,7 +104,6 @@ async function open(page: Page, boxed = true) {
         boxed,
         gen: 1,
         size: rows,
-        floor: 0,
         asked: 0,
         opened: 0,
         opening: false,
@@ -152,7 +148,7 @@ async function open(page: Page, boxed = true) {
           setTimeout(() => {
             hub.opening = false;
             hub.opened++;
-            reply(Math.max(hub.floor, rows - hub.size), rows, {
+            reply(Math.max(0, rows - hub.size), rows, {
               re,
               ...(hub.boxed ? { reset: { reason: "opened" } } : {}),
             });
@@ -167,7 +163,7 @@ async function open(page: Page, boxed = true) {
           const answer = () =>
             hub.refuse
               ? model.receive({ t: "err", re, code: "bad_request", msg: "No" })
-              : reply(Math.max(hub.floor, to - hub.size), to, { re });
+              : reply(Math.max(0, to - hub.size), to, { re });
           if (hub.held) hub.held.push(answer);
           else setTimeout(answer, 5);
         } else send(message);
@@ -352,7 +348,6 @@ test("a row that lands before an open one leaves that one open", async ({
 for (const [name, change, reads, rowsLeft, oldest] of [
   // 20 pages of 8 rows, and the opening one.
   ["after 20 pages", { size: 8 }, 20, 168, 39],
-  ["where the hub can show no more", { size: 40, floor: 400 }, 1, 80, 50],
   ["when the hub refuses a page", { size: 40, refuse: true }, 1, 40, 55],
 ] as const)
   test(`the search ends ${name}`, async ({ page }) => {

@@ -335,9 +335,10 @@ for (const viewport of [
       await page
         .getByRole("button", { name: "Load earlier messages" })
         .evaluate((button) => (button as HTMLButtonElement).click());
+      // The page before this one is steps alone: the one with messages is read with it.
       await expect(page.getByTestId("transcript")).toHaveAttribute(
         "data-event-count",
-        "200",
+        "300",
       );
       await settle(page);
       await expectStationary(page, before);

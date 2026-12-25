@@ -297,16 +297,53 @@ export class HubStore extends HubState {
       : {}),
     boxSends: { since: this.boxSends.cursor },
   });
-  private beforeRequests = new Set<string>();
-  private refused = new Signal.State(0);
+  /** The earlier page asked for, until it comes. `refused` is the hub's no, kept until the
+   * page is replaced or the earlier one is asked for again. `left`: how many more to read after
+   * it, for as long as they have no message. */
+  private before = new Signal.State<
+    | {
+        re: string;
+        conv: string;
+        start: Page["start"];
+        left: number;
+        refused?: string;
+      }
+    | undefined
+  >(undefined);
+  private refusals = new Signal.State(0);
   /** How many earlier pages the hub has refused. */
   get earlierFailures() {
-    return this.refused.get();
+    return this.refusals.get();
+  }
+  private get earlierPending() {
+    const asked = this.before.get();
+    return !!asked && !asked.refused;
+  }
+  /** What was asked for of the page on screen. */
+  private get askedEarlier() {
+    const asked = this.before.get(),
+      page = this.page;
+    return asked && page && asked.conv === conversationID(page.m, page.key)
+      ? asked
+      : undefined;
+  }
+  get readingEarlier() {
+    const asked = this.askedEarlier;
+    return !!asked && !asked.refused;
+  }
+  /** Why the hub didn't give the page before the one on screen. */
+  get earlierRefusal() {
+    const code = this.askedEarlier?.refused;
+    if (!code) return undefined;
+    const m = this.page!.m;
+    return isBoxTarget(m)
+      ? boxReadText(code, m === boxMachine("host"))
+      : readRecoveryText(code);
   }
   /** Not before the hub has answered this connection's opening of the conversation: until then
    * the page on screen may be one it no longer knows. Nor while an earlier page is on its way. */
   get canReadEarlier() {
-    return this.online && !!this.opened?.answered && !this.beforeRequests.size;
+    return this.online && !!this.opened?.answered && !this.earlierPending;
   }
   /** The boxes whose stopped agents this page has shown unasked (showsStopped). */
   readonly stoppedKeptOpen = new Set<string>();
@@ -776,7 +813,7 @@ export class HubStore extends HubState {
           this.screenAgent = undefined;
           this.opened = undefined;
           this.opening.clear();
-          this.beforeRequests.clear();
+          this.before.set(undefined);
           this.stopPeerChat();
           this.chat.disconnect();
         }
@@ -1027,7 +1064,9 @@ export class HubStore extends HubState {
         if (this.unavailableTranscript.get() === id)
           this.unavailableTranscript.set(undefined);
         if (this.boxRefusal.get()?.id === id) this.boxRefusal.set(undefined);
-        const earlier = !!m.re && this.beforeRequests.delete(m.re);
+        const asked = this.before.get();
+        const earlier = !!asked && !asked.refused && m.re === asked.re;
+        if (earlier) this.before.set(undefined);
         if (this.opened && this.opened.id === m.re) this.opened.answered = true;
         const generationChanged =
           !!previous?.stream.gen && previous.stream.gen !== m.stream.gen;
@@ -1066,7 +1105,15 @@ export class HubStore extends HubState {
         }
         const oldStartsFirst =
           oldRange && newRange ? oldRange.start <= newRange.start : !earlier;
-        const keep = replace ? undefined : previous;
+        // `joins`: what the app has before the new page's start is still so.
+        const from = Number(m.start.split(":").at(-1));
+        const older =
+          m.reset?.joins &&
+          previous &&
+          Number(previous.start.split(":").at(-1)) < from
+            ? previous
+            : undefined;
+        const keep = replace ? older : previous;
         const page: Page = {
           ...m,
           start: keep && oldStartsFirst ? keep.start : m.start,
@@ -1077,17 +1124,36 @@ export class HubStore extends HubState {
           previousPrompt: replace
             ? m.previousPrompt
             : latestEventID(previous?.previousPrompt, m.previousPrompt),
-          agents: replace
-            ? (m.agents ?? {})
-            : { ...previous?.agents, ...m.agents },
+          agents: { ...keep?.agents, ...m.agents },
           ...mergePeerChat(keep, m.events, m.peerChat, omitted),
-          events: replace
-            ? m.events
-            : mergeEvents(previous?.events ?? [], m.events),
+          events: !replace
+            ? mergeEvents(previous?.events ?? [], m.events)
+            : older
+              ? mergeEvents(
+                  older.events.filter((e) => Number(e.id.split(":")[0]) < from),
+                  m.events,
+                )
+              : m.events,
         };
         this.pages = new Map(this.pages).set(id, page);
         this.storePage(id, page);
         this.chat.syncPage(page);
+        if (earlier) {
+          // A page of nothing but steps brings no message: the one before it is asked for.
+          if (
+            asked.left > 0 &&
+            !page.fromStart &&
+            !m.events.some((e) => e.kind === "user" || e.kind === "text")
+          )
+            this.askEarlier(page, asked.left - 1);
+        } else if (
+          replace &&
+          !m.reset?.joins &&
+          asked?.refused &&
+          asked.conv === id
+        )
+          // What was refused of the old page says nothing of this one.
+          this.before.set(undefined);
         if (id === this.draftKey) {
           void this.chat.loadAllHistory();
           void this.loadPeerChat();
@@ -1201,9 +1267,24 @@ export class HubStore extends HubState {
 
       case "err":
         if (m.re) {
-          if (this.beforeRequests.delete(m.re))
-            this.refused.set(this.refused.get() + 1);
+          const asked = this.before.get();
+          if (asked && !asked.refused && m.re === asked.re) {
+            // Said at the button, unless the page it was asked of has been replaced since.
+            if (this.pages.get(asked.conv)?.start !== asked.start)
+              this.before.set(undefined);
+            else {
+              this.before.set({ ...asked, refused: m.code });
+              this.refusals.set(this.refusals.get() + 1);
+            }
+            break;
+          }
+          const fetched = this.fetching.get(m.re);
           this.fetching.delete(m.re);
+          // A box's or the host's file is read for this, and refused as its opening is.
+          if (fetched && isBoxTarget(fetched.m)) {
+            this.error = boxReadText(m.code, fetched.m === boxMachine("host"));
+            break;
+          }
           const box = this.opened?.id === m.re && isBoxTarget(this.opened.m);
           if (this.opened?.id === m.re) {
             // Not for a machine the list still shows up: that would ask at every update. If
@@ -1600,7 +1681,7 @@ export class HubStore extends HubState {
     if (this.opened && (this.opened.m !== m || this.opened.key !== key)) {
       this.send({ t: "conv.close", m: this.opened.m, key: this.opened.key });
       this.opened = undefined;
-      this.beforeRequests.clear();
+      this.before.set(undefined);
     }
     if (chat) void this.chat.loadHistory();
     else void this.chat.loadAllHistory();
@@ -2239,6 +2320,8 @@ export class HubStore extends HubState {
       limit: 20480,
     });
   }
+  /** Reads what is before the page on screen, unless that is on its way. A page with only
+   * steps is followed at once by the one before it, five of them at most. */
   earlier() {
     if (this.chat.filter === "chat") {
       void this.chat.loadHistory(true);
@@ -2249,18 +2332,25 @@ export class HubStore extends HubState {
       return;
     }
     const page = this.page;
-    if (page && this.online && !page.fromStart && !this.beforeRequests.size) {
-      const id = this.id();
-      this.beforeRequests.add(id);
-      this.send({
-        t: "conv.before",
-        id,
-        m: page.m,
-        key: page.key,
-        before: page.start,
-        budget: { bytes: 65536, turns: 3 },
-      });
-    }
+    if (page && this.online && !page.fromStart && !this.earlierPending)
+      this.askEarlier(page, 4);
+  }
+  private askEarlier(page: Page, left: number) {
+    const id = this.id();
+    this.before.set({
+      re: id,
+      conv: conversationID(page.m, page.key),
+      start: page.start,
+      left,
+    });
+    this.send({
+      t: "conv.before",
+      id,
+      m: page.m,
+      key: page.key,
+      before: page.start,
+      budget: { bytes: 65536, turns: 3 },
+    });
   }
   keypress(
     key: Key,

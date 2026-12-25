@@ -544,11 +544,10 @@ export interface Page {
   startTime?: number | undefined;
   cursor: Cursor;
   fromStart: boolean;
-  /** Boxes: there are earlier messages, but the hub can't show them yet. */
-  stops?: true;
   more: boolean;
-  /** From boxes "opened" or "replaced": both only replace the page. */
-  reset?: { reason: string };
+  /** From boxes "opened" or "replaced": both replace the page. With `joins`, what the app has
+   * before this page's `start` stays. */
+  reset?: { reason: string; joins?: true };
 }
 export type Style = { fg?: number | string; bg?: number | string } & Partial<
   Record<"b" | "d" | "i" | "u" | "r" | "s", 1>
