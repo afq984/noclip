@@ -1,6 +1,8 @@
 package boxes
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -8,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/blob"
@@ -149,4 +152,65 @@ func TestPastPages(t *testing.T) {
 	is(unknown, `0:0 user: "plain"`, fmt.Sprintf(`%d:0 //: "[noclip] Not"`, len(quoting[0])+1))
 	write(unknown+"/subagents/agent-a1234567", quoting[1])
 	is(unknown+"/a1234567", `0:0 user: "[noclip] Not"`)
+}
+
+// A page waits for the records once, not for each of its rows, and no longer
+// than its request does. Its messages then don't show as the user's.
+func TestPastPageWithRecordsBusy(t *testing.T) {
+	f := newPlayers(t)
+	const name = "22222222-2222-4222-8222-222222222222"
+	rows := []string{}
+	for i := range 20 {
+		rows = append(rows, fmt.Sprintf(`{"type":"user","uuid":"44444444-4444-4444-8444-%012d","message":{"role":"user","content":"hello"}}`, i))
+	}
+	path := filepath.Join(f.s.Home, ".claude/projects/-tmp", name+".jsonl")
+	check(t, os.MkdirAll(filepath.Dir(path), 0700))
+	check(t, os.WriteFile(path, []byte(strings.Join(rows, "\n")+"\n"), 0600))
+	computer := history.New(f.s.Home)
+	computer.Mark(f.m.MarkFile)
+
+	busy, free, ended := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		ended <- f.db.Tx(context.Background(), func(*sql.Conn) error { close(busy); <-free; return nil })
+	}()
+	<-busy
+	short, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	type result struct {
+		page conv.Reply
+		err  error
+		took time.Duration
+	}
+	read := func(ctx context.Context) chan result {
+		c, began := make(chan result, 1), time.Now()
+		go func() {
+			var r result
+			r.err = computer.Call(ctx, "transcript.read", map[string]any{"key": "claude/" + name, "mode": "tail", "budget": conv.Budget{Turns: 50}}, &r.page)
+			r.took = time.Since(began)
+			c <- r
+		}()
+		return c
+	}
+	within, once := read(short), read(t.Context())
+	time.AfterFunc(9*time.Second, func() { close(free) })
+	for _, c := range []struct {
+		what string
+		read chan result
+		most time.Duration
+	}{{"a request of 0.2 s", within, 4 * time.Second}, {"a request without an end", once, 8 * time.Second}} {
+		r := <-c.read
+		check(t, r.err)
+		if r.took > c.most {
+			t.Errorf("%s took %v", c.what, r.took)
+		}
+		if len(r.page.Events) != len(rows) {
+			t.Errorf("%s: %d messages", c.what, len(r.page.Events))
+		}
+		for _, e := range r.page.Events {
+			if e.User.From == nil {
+				t.Errorf("%s shows %v as the user's", c.what, e.ID)
+			}
+		}
+	}
+	check(t, <-ended)
 }

@@ -22,15 +22,19 @@ func WithBlobURLs(ctx context.Context, url func(blob string) string) context.Con
 }
 
 // MarkFile is what history.Computer.Mark takes. The rows of a page come one at a
-// time and share one limit on looking for files.
+// time and share one limit on looking for files. Once the records couldn't be
+// read, the page's other rows don't wait for them too.
 func (m *Manager) MarkFile(ctx context.Context, f history.File) (mark func([]transcript.Event) []transcript.Event, done func()) {
-	link, done := m.Linker(ctx)
+	link, linked := m.Linker(ctx)
+	asking, stop := context.WithCancel(ctx)
 	url, _ := ctx.Value(blobURLs{}).(func(string) string)
 	known := map[string]promptRecord{}
 	return func(events []transcript.Event) []transcript.Event {
 		if !f.Subagent { // none of whose messages is the user's, as the app knows
 			row := []conv.Entry{{Events: events}}
-			m.markAgents(viewKey{box: launch.HostID}, row, known)
+			if m.markAgentsWithin(asking, viewKey{box: launch.HostID}, row, known) != nil {
+				stop()
+			}
 			events = row[0].Events
 		}
 		var texts []*transcript.Text
@@ -48,5 +52,5 @@ func (m *Manager) MarkFile(ctx context.Context, f history.File) (mark func([]tra
 			link(f.Folder(), f.Home, texts)
 		}
 		return events
-	}, done
+	}, func() { stop(); linked() }
 }

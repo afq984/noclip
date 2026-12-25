@@ -53,21 +53,30 @@ func (m *Manager) mark(k viewKey, entries []conv.Entry, known map[string]promptR
 // say now. So a message once split stays split, also while they can't be read: an
 // update with fewer events for it would leave the others on the screen.
 func (m *Manager) markAgents(k viewKey, entries []conv.Entry, known map[string]promptRecord) {
+	m.markAgentsWithin(m.ctx, k, entries, known)
+}
+
+// markAgentsWithin is markAgents for a reader whose context is ctx: once that
+// ended, it doesn't ask the records. It returns why they couldn't be read.
+func (m *Manager) markAgentsWithin(ctx context.Context, k viewKey, entries []conv.Entry, known map[string]promptRecord) error {
 	said := userMessages(entries)
 	var ids []string
 	for _, u := range said {
 		ids = append(ids, u.Sends...)
 	}
 	if len(said) == 0 {
-		return
+		return nil
 	}
 	// Read after the entries: a line is saved before its box gets it, so
 	// whatever they hold is here.
-	ctx, cancel := context.WithTimeout(m.ctx, 5*time.Second)
-	defer cancel()
-	records, err := m.promptRecords(ctx, k.box, ids)
-	if err != nil {
-		log.Printf("box %s: agent %s: who wrote its messages: %v", k.box, k.agent, err)
+	var records map[string]promptRecord
+	err := ctx.Err()
+	if err == nil {
+		wait, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		if records, err = m.promptRecords(wait, k.box, ids); err != nil {
+			log.Printf("box %s: agent %s: who wrote its messages: %v", k.box, k.agent, err)
+		}
 	}
 	maps.Copy(known, records)
 	for i := range entries {
@@ -114,6 +123,7 @@ func (m *Manager) markAgents(k viewKey, entries []conv.Entry, known map[string]p
 			u.From = &transcript.From{}
 		}
 	}
+	return err
 }
 
 func userMessages(entries []conv.Entry) (all []*transcript.UserMsg) {
