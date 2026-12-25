@@ -22,6 +22,7 @@ const model = (on: Box, more: { off?: string; sendNote?: string } = {}) =>
     boxSupport: { harnesses: [], ...(more.off ? { off: more.off } : {}) },
     sendNote: more.sendNote ?? "",
     draftKey: "a1",
+    drafts: {},
     boxFiles: { of: () => [] },
     boxResumes: { of: () => undefined },
     agentStops: { of: () => undefined, underWay: () => false },
@@ -113,6 +114,20 @@ test("a hold while a turn is open leaves no Stop", () => {
   } as unknown as HubStore;
   assert.equal(
     turnToStop(attached, { ...agent(host, { state: "live" }), turn: "t1" }, ""),
+    undefined,
+  );
+  // Nor is one of only comments.
+  const commented = {
+    ...model(host),
+    draft: "",
+    drafts: { "comments:box:host/a1": JSON.stringify([{ id: "c" }]) },
+  } as unknown as HubStore;
+  assert.equal(
+    turnToStop(
+      commented,
+      { ...agent(host, { state: "live" }), turn: "t1" },
+      "",
+    ),
     undefined,
   );
   // A host's agent isn't held by boxes being off.

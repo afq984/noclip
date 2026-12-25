@@ -152,6 +152,8 @@ test("a long path leaves Download on the screen", async ({ page }) => {
 });
 
 test("a file with long lines starts at its left edge", async ({ page }) => {
+  // At a desk a long line doesn't wrap.
+  await page.setViewportSize({ width: 1106, height: 723 });
   await named(page);
   await give(page, main, `${"long ".repeat(40)}\n`.repeat(130));
   await link(page, "the server").click();
@@ -162,6 +164,8 @@ test("a file with long lines starts at its left edge", async ({ page }) => {
 test("the line's number stays in sight when the text scrolls sideways", async ({
   page,
 }) => {
+  // At a desk a long line doesn't wrap.
+  await page.setViewportSize({ width: 1106, height: 723 });
   await named(page);
   await give(page, main, `\t${"long ".repeat(60)}\n`.repeat(130));
   await link(page, "the server").click();

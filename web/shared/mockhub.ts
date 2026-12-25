@@ -9,6 +9,8 @@ import { boxLimits, encodedBytes, snapshotPages } from "./box-budget.ts";
 import { managerChainIncludes } from "./management.ts";
 import type { AttachLimits, ChatMessage, FileContents } from "./chat.ts";
 import type {
+  CommentLimits,
+  LineComment,
   SentFile,
   PromptBlock,
   Box,
@@ -120,6 +122,8 @@ export class MockHub {
   private sendVersion = 0;
   private chatVersion = 0;
   private files = new Map<string, { file: FileContents; content?: string; download?: string; downloadTTL?: number }>();
+  /** What welcome offers of comments on lines. Null is a hub that takes none. */
+  comments: CommentLimits | null = { bytes: 16384, count: 30 };
   // With `content`, the text goes by that address where the app asks for that. A test serves it.
   setFile(path: string, file: FileContents, download?: string, downloadTTL = 600_000, content?: string) {
     this.files.set(path, { file, ...(download ? { download, downloadTTL } : {}), ...(content ? { content } : {}) });
@@ -906,6 +910,7 @@ export class MockHub {
     uid?: string,
     from?: Extract<TranscriptEvent, { kind: "user" }>["from"],
     files?: SentFile[],
+    comments?: LineComment[],
   ) {
     const identity = `${m}/${key}`;
     const p = this.pages.get(identity)!;
@@ -919,11 +924,12 @@ export class MockHub {
       text,
       ...(from ? { from } : {}),
       ...(files ? { files, ts: new Date(this.clock).toISOString() } : {}),
+      ...(comments ? { comments } : {}),
     };
     this.prompts
       .get(identity)!
       .push({ id: event.id, device, text: normalize(text) });
-    if (files) this.attach.record({ m, key, event: event as Extract<TranscriptEvent, { kind: "user" }> });
+    if (files || comments) this.attach.record({ m, key, event: event as Extract<TranscriptEvent, { kind: "user" }> });
     this.pushEvents(m, key, [event], publish);
     return event.id;
   }
@@ -1105,7 +1111,8 @@ export class MockHub {
         ...(this.boxes.harnesses ? { boxes: { harnesses: this.boxes.harnesses, sendVersion: Math.max(0,
           ...[...this.sends.values()].filter((r) => r.device === c.device && isBoxTarget(r.request.m))
             .map((r) => r.state.version)), ...(this.boxes.off ? { off: this.boxes.off } : {}),
-          ...(this.attach.limits && this.boxes.boxes.some((b) => b.kind === "host") ? { attach: this.attach.limits } : {}) } } : {}),
+          ...(this.attach.limits && this.boxes.boxes.some((b) => b.kind === "host") ? { attach: this.attach.limits } : {}),
+          ...(this.comments && this.boxes.boxes.some((b) => b.kind === "host") ? { comments: this.comments } : {}) } } : {}),
       });
       return;
     }
@@ -1905,6 +1912,19 @@ export class MockHub {
       this.finish(r, "refused", files);
       return;
     }
+    const comments = q.kind === "text" && "comments" in q.payload ? (q.payload.comments as LineComment[]) : undefined;
+    if (comments) {
+      if (!(this.comments && this.boxes.boxes.some((b) => b.box === a.box?.box && b.kind === "host"))) {
+        this.finish(r, "refused", "not_supported");
+        return;
+      }
+      const size = (text: string) => new TextEncoder().encode(text).length;
+      const bytes = comments.reduce((n, c) => n + size(c.path + c.lines.join("") + c.text), size((q.payload as { text: string }).text));
+      if (comments.length > this.comments.count || bytes > this.comments.bytes) {
+        this.finish(r, "refused", "too_large");
+        return;
+      }
+    }
     if (q.kind === "text") {
       const behind = !releasing && [...this.sends.values()].some(
         (s) => s !== r && s.state.state === "queued" && agentID(s.request) === agentID(q));
@@ -1936,7 +1956,7 @@ export class MockHub {
     }
     r.receipt = fate ? ["acknowledged"] : ["acknowledged", "started"];
     if (q.kind === "text") {
-      this.append(q.m, a.conv!.key, q.payload.text, r.device, true, r.promptUid, undefined, files);
+      this.append(q.m, a.conv!.key, q.payload.text, r.device, true, r.promptUid, undefined, files, comments);
       this.finish(r, "delivered");
       a.turn = this.boxes.openTurn();
       this.setStatus(q.m, q.term, "working");
@@ -2413,6 +2433,8 @@ export interface MockControl {
   holdBoxRequests(hold: boolean): void;
   /** What the next welcome offers for files; false as from a hub that takes none. */
   offerAttach(limits: Partial<AttachLimits> | false): void;
+  /** What the next welcome offers for comments; false as from a hub that takes none. */
+  offerComments(limits: CommentLimits | false): void;
   /** The hub no longer has what was uploaded. */
   loseBlobs(): void;
   /** Changes a box agent as the hub would on seeing something. */
@@ -2603,6 +2625,7 @@ export async function createMockTransport(): Promise<Transport> {
     holdBoxRequests: (hold) => hub.holdBoxRequests(hold),
     boxScene: (term, change) => hub.boxes.scene(term, change),
     offerAttach: (limits) => hub.attach.offer(limits),
+    offerComments: (limits) => (hub.comments = limits || null),
     loseBlobs: () => hub.attach.lose(),
     setSubagent: (key, events, subagent) => hub.setSubagent(key, events, subagent),
     terminalSaid: (said) => (hub.boxes.said = said),

@@ -1,0 +1,174 @@
+import { LitElement, html, nothing } from "lit";
+import { customElement, property, state } from "lit/decorators.js";
+import { SignalWatcher } from "@lit-labs/signals";
+import { attachmentName, type FilePlace } from "../shared/chat.ts";
+import type { LineComment } from "../shared/protocol.ts";
+import {
+  commentCount,
+  commentPlace,
+  commentsOf,
+  dropComment,
+  dropComments,
+  type Comment,
+} from "./comments.ts";
+import type { FileSelection } from "./file-view.ts";
+import { icon } from "./icons.ts";
+import type { HubStore } from "./model.ts";
+import { SheetElement } from "./sheet.ts";
+
+// Comments on lines where they're seen apart from their file: the chip above the message field,
+// its list, and a message that took them.
+
+/** In the tray above the field. No × of its own: one press would delete several texts. */
+export function commentChip(
+  comments: readonly Comment[],
+  open: (trigger: HTMLElement) => void,
+) {
+  const files = [...new Set(comments.map((c) => c.path))];
+  return html`<button
+    type="button"
+    class="att att--comments"
+    data-testid="comment-chip"
+    @click=${(event: Event) => open(event.currentTarget as HTMLElement)}
+  >
+    <span class="file-ext">${icon("chat")}</span>
+    <span class="att-text"
+      ><b>${commentCount(comments.length)}</b
+      ><small
+        >${
+          files.length === 1
+            ? attachmentName(files[0]!.slice(files[0]!.lastIndexOf("/") + 1))
+            : `${files.length} files`
+        }</small
+      ></span
+    >
+  </button>`;
+}
+
+/** One comment in a list: its place and words. */
+const row = (c: LineComment, open: (event: Event) => void) =>
+  html`<button type="button" class="comment-row" @click=${open}>
+    <small>${attachmentName(commentPlace(c))}</small> <span>${c.text}</span>
+  </button>`;
+
+/** Asks the screen to show a comment's file at its lines, as a link to it would. */
+function show(
+  from: Element,
+  link: FilePlace,
+  trigger: HTMLElement | undefined,
+) {
+  from.dispatchEvent(
+    new CustomEvent<FileSelection>("chat-file", {
+      bubbles: true,
+      detail: { link, ...(trigger ? { trigger } : {}) },
+    }),
+  );
+}
+const place = (machine: string, c: LineComment): FilePlace => ({
+  machine,
+  path: c.path,
+  line: c.line,
+  ...(c.endLine ? { endLine: c.endLine } : {}),
+  near: true,
+});
+
+/** The comments of a message that took them: three, and the rest when asked for. */
+@customElement("hub-sent-comments")
+export class HubSentComments extends LitElement {
+  @property() accessor machine = "";
+  @property({ attribute: false }) accessor comments: LineComment[] = [];
+  @state() private accessor all = false;
+
+  protected createRenderRoot() {
+    return this;
+  }
+  protected render() {
+    const shown = this.all ? this.comments : this.comments.slice(0, 3);
+    const rest = this.comments.length - shown.length;
+    return html`${shown.map((c) =>
+      row(c, (event) =>
+        show(this, place(this.machine, c), event.currentTarget as HTMLElement),
+      ),
+    )}${
+      rest
+        ? html`<button
+            type="button"
+            class="text-button"
+            @click=${() => (this.all = true)}
+          >
+            ${rest} more
+          </button>`
+        : nothing
+    }`;
+  }
+}
+
+/** The comments that wait for an agent's next message. */
+@customElement("hub-comments-sheet")
+export class HubCommentsSheet extends SheetElement {
+  @property({ attribute: false }) accessor model!: HubStore;
+  @property() accessor m = "";
+  @property() accessor term = "";
+  /** The chip, which gets the focus back. */
+  @property({ attribute: false }) accessor chip: HTMLElement | undefined;
+
+  private get agent() {
+    return { m: this.m, term: this.term };
+  }
+  protected updated() {
+    if (!commentsOf(this.model, this.agent).length) this.close();
+  }
+  protected render() {
+    const comments = commentsOf(this.model, this.agent);
+    if (!comments.length) return nothing;
+    return this.sheet(
+      "Comments",
+      html`<h2 class="model-title">${commentCount(comments.length)}</h2>
+        <ul class="comment-list">
+          ${comments.map(
+            (c) =>
+              html`<li>
+                ${row(c, () => {
+                  show(this, { ...place(this.m, c), comment: c.id }, this.chip);
+                  this.close();
+                })}
+                <button
+                  type="button"
+                  class="icon-btn"
+                  aria-label=${`Delete the comment on ${attachmentName(commentPlace(c))}`}
+                  @click=${() => dropComment(this.model, this.agent, c.id)}
+                >
+                  ${icon("delete")}
+                </button>
+              </li>`,
+          )}
+        </ul>
+        ${
+          comments.length > 1
+            ? html`<div class="sheet-end">
+                <button
+                  type="button"
+                  class="btn btn-quiet"
+                  data-once
+                  @click=${() => {
+                    if (
+                      window.confirm(`Delete all ${comments.length} comments?`)
+                    )
+                      dropComments(this.model, this.agent);
+                  }}
+                >
+                  Delete all
+                </button>
+              </div>`
+            : nothing
+        }`,
+    );
+  }
+}
+
+declare global {
+  interface HTMLElementTagNameMap {
+    "hub-sent-comments": HubSentComments;
+    "hub-comments-sheet": HubCommentsSheet;
+  }
+}

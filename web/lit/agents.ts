@@ -1,3 +1,4 @@
+import { commentsOf } from "./comments.ts";
 import { LitElement, html, nothing } from "lit";
 import { mustCatchUp } from "./catch-up.ts";
 import { customElement, property, state } from "lit/decorators.js";
@@ -295,7 +296,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
       <span class="row-name"
         ><bdi>${a.label || a.name}</bdi>${badge(a.unreadChat ?? 0)}<span
           class="flags"
-          >${unseen ? html`<span aria-label="Unread reply">■</span>` : nothing}${key && (m.drafts[key] || m.boxFiles.of(key).length) ? html`<span aria-label="Draft saved">✎</span>` : nothing}</span
+          >${unseen ? html`<span aria-label="Unread reply">■</span>` : nothing}${(key && (m.drafts[key] || m.boxFiles.of(key).length)) || commentsOf(m, a).length ? html`<span aria-label="Draft saved">✎</span>` : nothing}</span
         ></span
       >
       <span

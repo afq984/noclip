@@ -1,3 +1,5 @@
+import { commentChip } from "./comment-list.ts";
+import { commentsOf } from "./comments.ts";
 import { attachmentName } from "../shared/chat.ts";
 import { html, nothing } from "lit";
 import { ref } from "lit/directives/ref.js";
@@ -130,9 +132,14 @@ function leave(event: MouseEvent) {
   } else button.blur();
 }
 
-function tray(chips: Chip[], testid: string, extra = "") {
+function tray(
+  chips: Chip[],
+  testid: string,
+  extra = "",
+  first: unknown = nothing,
+) {
   return html`<div class=${`att-tray ${extra}`} data-testid=${`${testid}-tray`}>
-    ${chips.map((chip) => {
+    ${first}${chips.map((chip) => {
       const name = attachmentName(chip.name);
       return html`<div
         class=${`att ${chip.failed ? "att--error" : ""}`}
@@ -215,7 +222,10 @@ function hostChip(m: HubStore, key: string, f: BoxFile): Chip {
   };
 }
 
-export function attachmentTray(m: HubStore) {
+export function attachmentTray(
+  m: HubStore,
+  openComments: (trigger: HTMLElement) => void,
+) {
   if (m.chat.route) {
     if (!m.chat.chips.length) return nothing;
     return tray(
@@ -241,11 +251,13 @@ export function attachmentTray(m: HubStore) {
   }
   const key = m.draftKey;
   const files = m.agent?.box ? m.boxFiles.of(key) : [];
-  if (!files.length) return nothing;
+  const comments = m.agent?.box ? commentsOf(m, m.agent) : [];
+  if (!files.length && !comments.length) return nothing;
   return tray(
     files.map((f) => hostChip(m, key, f)),
     "file",
     "att-tray--files",
+    comments.length ? commentChip(comments, openComments) : nothing,
   );
 }
 

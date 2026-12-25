@@ -24,7 +24,14 @@ import { BoxStops } from "./box-stop.ts";
 import type { SavedBoxSends } from "./box-send.ts";
 import { BoxFiles, takesFiles, type SavedBoxFiles } from "./box-files.ts";
 import { fileOf, HubState, type BoxSupport } from "./state.ts";
-import { takesModel, asksPicker } from "./composer-line.ts";
+import { takesModel, asksPicker, isCommand } from "./composer-line.ts";
+import {
+  commentsOf,
+  putBackComments,
+  takeComments,
+  takesComments,
+  tooManyComments,
+} from "./comments.ts";
 import type {
   Agent,
   ApprovalDefault,
@@ -1874,6 +1881,14 @@ export class HubStore extends HubState {
   putDraft(key: string, text: string) {
     this.writeDrafts({ ...this.drafts, [key]: text });
   }
+  /** Changes a draft without writing it: what it takes out comes back if the app ends before
+   * `keepDrafts`. */
+  holdDraft(key: string, text: string) {
+    this.drafts = { ...this.drafts, [key]: text };
+  }
+  keepDrafts() {
+    this.writeDrafts(this.drafts);
+  }
   /** Keeps, with the time, what is written on a prompt's card, or forgets it. */
   keepAnswer(key: string, written?: object) {
     const { at, ...kept } = JSON.parse(this.drafts[key] ?? "{}");
@@ -2040,19 +2055,25 @@ export class HubStore extends HubState {
       !preserveDraft &&
       text === this.draft &&
       asksPicker(text) &&
-      takesModel(a) &&
-      !this.boxFiles.of(this.draftKey).length
+      takesModel(a)
     ) {
       this.picking.set(`${a.m}/${a.term}`);
       return void (await this.clearSent(this.draftKey, text));
     }
-    // A host agent's message takes the draft's files, and can be only those.
-    const files =
-      a?.box && !preserveDraft && text === this.draft
-        ? this.boxFiles.of(this.draftKey)
-        : [];
+    // A host agent's message takes the draft's files and the agent's comments, and can be only
+    // those. A command takes neither.
+    const whole =
+      a?.box && !preserveDraft && text === this.draft && !isCommand(text);
+    const files = whole ? this.boxFiles.of(this.draftKey) : [];
+    const written = whole ? commentsOf(this, a) : [];
     if (files.length && !takesFiles(this, a)) return;
-    if (!a || !this.key || (!text.trim() && !files.length)) return;
+    if (
+      written.length &&
+      (!takesComments(this, a) || tooManyComments(this, text, written))
+    )
+      return;
+    if (!a || !this.key || (!text.trim() && !files.length && !written.length))
+      return;
     if (new TextEncoder().encode(text).length > 16384) {
       this.error = "Too long to send from here, max 16 KB";
       return;
@@ -2061,11 +2082,12 @@ export class HubStore extends HubState {
     if (isBoxTarget(a.m)) {
       const draftKey = this.draftKey;
       const inField = !preserveDraft && this.drafts[draftKey] === text;
-      // With a question open, what's written since it came answers it. A file can't be part of
-      // an answer: with one, it's a message, which waits.
+      // With a question open, what's written since it came answers it. A file or a comment
+      // can't be part of an answer: with one, it's a message, which waits.
       if (
         inField &&
         !files.length &&
+        !written.length &&
         this.boxAnswers.mode(a, text) === "answer"
       ) {
         const said = boxText(text);
@@ -2083,19 +2105,24 @@ export class HubStore extends HubState {
         ? this.boxFiles.take(this, draftKey)
         : undefined;
       if (files.length && !sent) return;
+      const comments = written.length ? takeComments(this, a) : undefined;
       if (
         !(await this.boxSends.press(
           this,
           a,
           text,
-          inField || !!sent,
+          inField || !!sent || !!comments,
           undefined,
           sent,
+          comments,
         ))
       ) {
         if (sent) this.boxFiles.putBack(this, draftKey, sent);
+        if (comments) putBackComments(this, a, comments);
         return;
       }
+      // The message is saved, comments and all: the draft gives them up.
+      if (comments) this.keepDrafts();
       if (!preserveDraft) await this.clearSent(draftKey, text);
       return;
     }

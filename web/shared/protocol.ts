@@ -105,6 +105,8 @@ type EventBody =
       /** The pictures and files sent with a host agent's message, in the order attached. Such a
        * message has no `images`: those are pictures pasted in a terminal. */
       files?: SentFile[];
+      /** The comments sent with a host agent's message; `text` is then the user's words alone. */
+      comments?: LineComment[];
     } & Clip)
   /** `links`: of a finished text of a host agent, the paths in it that open as files. */
   | ({ kind: "text"; links?: TextLink[] } & Clip)
@@ -390,6 +392,22 @@ export interface SentFile {
   height?: number;
   url?: string;
 }
+/** A comment on lines of a host file, as `box.send` takes it and a user's message has it
+ * (api.md, "Comments on lines"). */
+export interface LineComment {
+  path: string;
+  line: number;
+  endLine?: number;
+  /** What the user saw there: the first lines of the range, long ones cut. */
+  lines: string[];
+  /** How many lines of the range `lines` leaves out. */
+  more?: number;
+  seenAt: number;
+  text: string;
+}
+/** What a message can take of comments. `bytes` counts its text and every comment's path, lines
+ * and text. */
+export interface CommentLimits { bytes: number; count: number }
 /** The hub's process for a box agent's session. */
 export interface Driver {
   /**
@@ -1085,7 +1103,7 @@ export type BoxSend = {
   heldMs: number;
 } & (
   /** `run` is the agent's driver.run as the app saw it at the tap. */
-  | { kind: "text"; aim: { run: string }; payload: { text: string; blocks?: PromptBlock[] } }
+  | { kind: "text"; aim: { run: string }; payload: { text: string; blocks?: PromptBlock[]; comments?: LineComment[] } }
   | { kind: "interrupt"; aim: { run: string; turn: string }; payload: { key: "Escape" } }
   /**
    * An answer to each part of the question, or one text in place of them all. A plan takes
@@ -1124,6 +1142,8 @@ export type HubMessage =
         off?: string;
         /** Host agents take files with a message, up to these. Absent: offer no way to add one. */
         attach?: AttachLimits;
+        /** Host agents take comments on lines with a message. Absent: offer no way to write one. */
+        comments?: CommentLimits;
       };
     }
   | { t: "pong"; re?: string; now: number }
