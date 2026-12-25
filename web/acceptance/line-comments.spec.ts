@@ -596,3 +596,221 @@ test.describe("phone", () => {
     ).toBe(true);
   });
 });
+
+const notes = "/home/wh/website/notes.md";
+const prose = [
+  "# Plan", // 1
+  "",
+  "The hub answers 400", // 3
+  "when the path is empty.", // 4
+  "",
+  "- first point", // 6
+  "- second point", // 7
+  "  - nested point", // 8
+  "",
+  "| Name | Value |", // 10
+  "| - | - |",
+  "| a | 1 |", // 12
+  "| b | 2 |", // 13
+  "",
+  "```go", // 15
+  "func main() {}",
+  "```", // 17
+  "",
+  "Read [the site](https://example.com) too.", // 19
+];
+
+test.describe("Markdown", () => {
+  const part = (page: Page, line: number) =>
+    view(page).locator(`[data-from="${line}"]`);
+  const plus = (page: Page, line: number) =>
+    part(page, line).locator("[data-gutter]");
+  async function openNotes(page: Page) {
+    await open(page);
+    await give(page, prose, notes);
+    await page.evaluate(
+      (event) =>
+        window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [event]),
+      {
+        ...link,
+        id: "902:0" as const,
+        text: "The [notes](notes.md).",
+        links: [{ target: "notes.md", path: notes }],
+      },
+    );
+    await transcript(page).getByRole("link", { name: "notes" }).click();
+    await expect(view(page).locator(".prose")).toContainText("Plan");
+  }
+  /** What's drawn right after a part. */
+  const under = (page: Page, line: number) =>
+    part(page, line).locator("xpath=following-sibling::*[1]");
+
+  test.describe("desk", () => {
+    test.use({ viewport: { width: 1106, height: 723 } });
+    async function comment(page: Page, line: number, text: string) {
+      await part(page, line).hover();
+      await plus(page, line).click();
+      await writing(page).fill(text);
+      await writing(page).press("Enter");
+      await expect(writing(page)).toHaveCount(0);
+    }
+
+    test("a paragraph is commented from its plus, and goes as its source lines", async ({
+      page,
+    }) => {
+      await openNotes(page);
+      await record(page);
+      const shown = () =>
+        plus(page, 3).evaluate((el) => getComputedStyle(el, "::after").content);
+      // The pointer was left where the link was.
+      await page.mouse.move(0, 0);
+      expect(await shown()).toBe("none");
+      await part(page, 3).hover();
+      expect(await shown()).toBe('"+"');
+      await plus(page, 3).click();
+      await expect(writing(page)).toBeFocused();
+      await expect(writing(page)).toHaveAttribute(
+        "aria-label",
+        "Comment on paragraph",
+      );
+      await expect(view(page).locator("[data-marked]")).toHaveCount(1);
+      await writing(page).fill("say which");
+      await writing(page).press("Enter");
+      // Prose shows no line numbers, so nothing there names any.
+      await expect(under(page, 3)).toHaveText("say which");
+      await close(page);
+      await chip(page).click();
+      await expect(sheet(page)).toContainText("notes.md:3–4");
+      await page.keyboard.press("Escape");
+      await send(page).click();
+      await expect.poll(() => sent(page)).toHaveLength(1);
+      expect(await sent(page)).toMatchObject([
+        {
+          comments: [
+            {
+              path: notes,
+              line: 3,
+              endLine: 4,
+              lines: ["The hub answers 400", "when the path is empty."],
+              text: "say which",
+            },
+          ],
+        },
+      ]);
+      // Pressed in the message, it opens the prose with those lines marked.
+      await said(page)
+        .getByRole("button", { name: /say which/ })
+        .click();
+      await expect(part(page, 3)).toHaveClass(/selected/);
+      await expect(view(page).locator(".md-part--selected")).toHaveCount(1);
+      await expect(view(page).locator(".file-line")).toHaveCount(0);
+    });
+
+    test("a drag over several parts is one comment, below the last", async ({
+      page,
+    }) => {
+      await openNotes(page);
+      await part(page, 3).hover();
+      const from = (await plus(page, 3).boundingBox())!,
+        to = (await part(page, 7).boundingBox())!;
+      await page.mouse.move(from.x + 5, from.y + 5);
+      await page.mouse.down();
+      await page.mouse.move(to.x + 5, to.y + 5, { steps: 4 });
+      await page.mouse.up();
+      await expect(writing(page)).toHaveAttribute(
+        "aria-label",
+        "Comment on 3 parts",
+      );
+      await expect(view(page).locator("[data-marked]")).toHaveCount(3);
+      await writing(page).fill("these");
+      await writing(page).press("Enter");
+      await expect(under(page, 7).locator("small")).toHaveText("On 3 parts");
+      // Before what's nested under the last one.
+      const top = async (at: ReturnType<typeof part>) =>
+        (await at.boundingBox())!.y;
+      expect(await top(added(page))).toBeLessThan(await top(part(page, 8)));
+    });
+
+    test("list items, table rows and code blocks take comments where they stand", async ({
+      page,
+    }) => {
+      await openNotes(page);
+      await comment(page, 8, "nested");
+      await expect(under(page, 8)).toHaveText("nested");
+      await comment(page, 12, "row");
+      await expect(under(page, 12)).toHaveText("row");
+      await comment(page, 15, "code");
+      await expect(under(page, 15)).toHaveText("code");
+      await expect(added(page)).toHaveText(["nested", "row", "code"]);
+      await close(page);
+      await chip(page).click();
+      for (const place of ["notes.md:8", "notes.md:12", "notes.md:15–17"])
+        await expect(sheet(page)).toContainText(place);
+      await sheet(page).getByRole("button", { name: /code/ }).first().click();
+      await expect(added(page).filter({ hasText: "code" })).toBeInViewport();
+    });
+
+    test("in a changed file a comment follows its paragraph, or says it couldn't", async ({
+      page,
+    }) => {
+      await openNotes(page);
+      await comment(page, 3, "moves");
+      await comment(page, 19, "gone");
+      await close(page);
+      await give(
+        page,
+        ["New.", "", ...prose.slice(0, -1), "Rewritten."],
+        notes,
+      );
+      await transcript(page).getByRole("link", { name: "notes" }).click();
+      await expect(under(page, 5)).toHaveText("moves");
+      await expect(view(page).locator(".comment-lost")).toContainText(
+        "Read [the site](https://example.com) too.",
+      );
+      await expect(
+        view(page).locator(".comment-lost .comment-added"),
+      ).toHaveText("gone");
+    });
+  });
+
+  test.describe("phone", () => {
+    test.use({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+    });
+
+    test("a tap marks a part, the bar says which, and several are parts", async ({
+      page,
+    }) => {
+      await openNotes(page);
+      await expect(bar(page)).toHaveText("Tap a paragraph to comment");
+      for (const [line, what] of [
+        [1, "Heading"],
+        [3, "Paragraph"],
+        [8, "List item"],
+        [12, "Table row"],
+        [15, "Code block"],
+      ] as const) {
+        await part(page, line).tap();
+        await expect(bar(page)).toContainText(what);
+        await bar(page).getByRole("button", { name: "Unmark" }).tap();
+      }
+      // A link in it still opens, and marks nothing.
+      const site = view(page).getByRole("link", { name: "the site" });
+      await site.evaluate((a) =>
+        a.addEventListener("click", (event) => event.preventDefault()),
+      );
+      await site.tap();
+      await expect(bar(page)).toHaveText("Tap a paragraph to comment");
+      await part(page, 3).tap();
+      await part(page, 7).tap();
+      await expect(bar(page)).toContainText("3 parts");
+      await bar(page).getByRole("button", { name: "Comment" }).tap();
+      await writing(page).fill("all of it");
+      await view(page).getByRole("button", { name: "Add comment" }).tap();
+      await expect(under(page, 7)).toContainText("On 3 parts");
+      await expect(bar(page)).toContainText("1 comment");
+    });
+  });
+});
