@@ -737,13 +737,28 @@ hub-new-agent {
     display: none;
   }
 }
-/* Why the files on New agent can't go yet, above the message. */
+/* Under the places on New agent: what holds for Host, and why the files can't go yet. */
+.start-notes {
+  display: grid;
+  grid-auto-rows: minmax(var(--leading-sm), auto);
+}
+.start-notes > .host-note {
+  grid-area: 1 / 1;
+}
 .start-why {
-  margin: var(--space-2) 0 0;
-  padding: 0 var(--space-2);
+  grid-row: 2;
+  margin: 0 var(--space-1);
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   color: var(--text-muted);
+}
+/* With a box ticked the note on Host is unsaid, and its line is free for the longer words. */
+.start-why--box {
+  grid-area: 1 / 1;
+  align-self: end;
+}
+.start-notes:has(+ .att-tray) .start-why--box {
+  grid-row: 1 / span 2;
 }
 /* The places rest on the message, within reach of the thumb that types it. */
 .places {
@@ -882,7 +897,7 @@ hub-new-agent {
     min-height: var(--target);
   }
 }
-.new-composer {
+.composer.new-composer {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -4541,6 +4556,8 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   min-width: 0;
   display: flex;
   flex-direction: column;
+  /* With Retry it's a button, as high as a finger needs. */
+  justify-content: center;
 }
 .att-text b {
   font-size: var(--text-sm);

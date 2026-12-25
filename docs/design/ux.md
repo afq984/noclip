@@ -673,8 +673,9 @@ if there is a host that takes them. With a box ticked there is no paperclip, and
 dropped isn't attached. Start is off until the files can go, and a line above it says why, the first
 of these: a box is ticked; a file failed or can't be sent; more files than a message takes;
 offline; files but no words ("Add a few words: they give the agent its name."); the message is a
-command of the harness's own ("Files can't go with a command. Remove them or write a message."); an
-upload still runs.
+command of the harness's own ("Files can't go with a command. Remove them."); an upload still runs. The line stands between the note on Host and the chips. Its room is there as long
+as the files are, so that no place moves as the reason changes; with a box ticked it takes the
+note's room too.
 
 "Edit" and "Start again" can put a message's files beside those already in the draft. Over the
 number the hub takes with one message, Start or Send is off, a line says "Too many files · max 10

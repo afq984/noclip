@@ -65,7 +65,7 @@ test("a first message takes files, and they are on it in the conversation", asyn
   );
   await expect(start(page)).toBeDisabled();
   await field(page).fill("Read these.");
-  await expect(why(page)).toHaveCount(0);
+  await expect(why(page)).toHaveText("");
   await start(page).click();
   const message = said(page).filter({ hasText: "Read these." });
   for (const name of ["notes.md", "pasted.md", "dropped.md"])
@@ -93,7 +93,7 @@ test("with a box ticked the chips stay, and Start is off", async ({ page }) => {
   await expect(start(page)).toBeEnabled();
   await place(page, "Box web").click();
   await expect(why(page)).toHaveText(
-    "Files only work on Host for now. Remove them or choose another place.",
+    "Files only work on Host. Remove them or pick Host.",
   );
   await expect(chips(page)).toHaveCount(1);
   await expect(start(page)).toBeDisabled();
@@ -110,11 +110,11 @@ test("files can't go with a command", async ({ page }) => {
   await attach(page);
   await field(page).fill("/compact");
   await expect(why(page)).toHaveText(
-    "Files can't go with a command. Remove them or write a message.",
+    "Files can't go with a command. Remove them.",
   );
   await expect(start(page)).toBeDisabled();
   await field(page).fill("/home/u/x.go is wrong");
-  await expect(why(page)).toHaveCount(0);
+  await expect(why(page)).toHaveText("");
   await expect(start(page)).toBeEnabled();
 });
 
@@ -178,6 +178,85 @@ test("Start again brings the failed start's files with its words", async ({
   await expect(said(page).filter({ hasText: "Read this." })).toContainText(
     "notes.md",
   );
+});
+
+for (const [where, size] of [
+  ["on a phone", { width: 390, height: 844 }],
+  ["on a narrow phone", { width: 320, height: 640 }],
+  ["at a desk", { width: 1100, height: 720 }],
+] as const)
+  test(`${where} the files' notes move no place, and Start keeps its edge`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    await page.goto("/?mock=1&scenario=box-host-mixed");
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+    await page.evaluate(() =>
+      window.__mockHub!.upsert(
+        [],
+        [
+          {
+            box: "b-web",
+            label: "web",
+            harnesses: ["claude"],
+            phase: "running",
+          },
+        ],
+      ),
+    );
+    await page.getByRole("button", { name: "New agent" }).click();
+    const home = place(page, "Host ·");
+    await home.click();
+    await attach(page);
+    await expect(why(page)).toContainText("Add a few words");
+    const at = async () => ({
+      home: (await home.boundingBox())!.y,
+      start: (await start(page).boundingBox())!.x,
+    });
+    const before = await at();
+    // The words are said: the note goes, its room stays.
+    await field(page).fill("Read this.");
+    await expect(why(page)).toHaveText("");
+    expect(await at()).toEqual(before);
+    await field(page).fill("/clear");
+    await expect(why(page)).toContainText("command");
+    expect(await at()).toEqual(before);
+    await field(page).fill("Read this.");
+    // The longest one, and no paperclip.
+    await place(page, "Box web").click();
+    await expect(why(page)).toContainText("Files only work on Host.");
+    await expect(paperclip(page)).toHaveCount(0);
+    expect(await at()).toEqual(before);
+    await home.click();
+    await expect(why(page)).toHaveText("");
+    expect(await at()).toEqual(before);
+    // A drop that a box refuses, with no files there.
+    await screen(page).getByRole("button", { name: "Remove notes.md" }).click();
+    await place(page, "Box web").click();
+    await expect(why(page)).toHaveCount(0);
+    const bare = await at();
+    await give(page, "drop", "dropped.md");
+    await expect(why(page)).toHaveText("Files only work on Host for now.");
+    expect(await at()).toEqual(bare);
+  });
+
+test.describe("with a finger", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  test("a chip that offers Retry shows its whole name", async ({ page }) => {
+    await page.route("**/v1/blob/**", (route) =>
+      route.fulfill({ status: 500, body: "" }),
+    );
+    await open(page);
+    await input(page).setInputFiles(notes());
+    const chip = chips(page);
+    await expect(chip.locator("button.att-text")).toBeVisible();
+    const box = (await chip.boundingBox())!;
+    const name = (await chip
+      .getByText("notes.md", { exact: true })
+      .boundingBox())!;
+    // Clear of the chip's top edge.
+    expect(name.y - box.y).toBeGreaterThanOrEqual(4);
+  });
 });
 
 /** From the next welcome, a message takes `n` files. */
@@ -274,5 +353,5 @@ test('"Start again" beside other files says that there are too many, and Start w
   await expect(chips(page)).toHaveCount(3);
   await screen(page).getByRole("button", { name: "Remove c.md" }).click();
   await expect(start(page)).toBeEnabled();
-  await expect(why(page)).toHaveCount(0);
+  await expect(why(page)).toHaveText("");
 });

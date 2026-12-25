@@ -199,6 +199,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     const targets = takingBoxes(m).map((b) => b.box);
     const held = start.waiting || start.saving;
     const why = startFilesHint(m, text);
+    const tray = startTray(m, held);
     const limits = startTakesFiles(m) ? m.boxSupport?.attach : undefined;
     return html`<section class="new-agent conv-pane" data-testid="new-agent">
       <header class="pane-header">
@@ -286,28 +287,35 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
       </div>
       <div class="dock">
         <div class="dock-inner">
-          <p class="host-note">
+          <div class="start-notes">
+            <p class="host-note">
+              ${
+                // Both are there whatever is ticked, so that no place moves under the tap.
+                m.boxes.some((b) => b.kind === "host")
+                  ? html`<span ?data-unsaid=${box?.kind !== "host"}
+                      >${icon("host")}<span
+                        ><b>Host.</b> It can do anything you can, without
+                        asking.</span
+                      ></span
+                    >`
+                  : nothing
+              }
+              <span ?data-unsaid=${!!place}>Choose where it should run.</span>
+            </p>
             ${
-              // Both are there whatever is ticked, so that no place moves under the tap.
-              m.boxes.some((b) => b.kind === "host")
-                ? html`<span ?data-unsaid=${box?.kind !== "host"}
-                    >${icon("host")}<span
-                      ><b>Host.</b> It can do anything you can, without
-                      asking.</span
-                    ></span
-                  >`
+              // Its room is there as long as the files are: no place moves as the words change.
+              why || tray !== nothing
+                ? html`<p
+                    class=${`start-why ${box && box.kind !== "host" ? "start-why--box" : ""}`}
+                    role="status"
+                    data-testid="start-why"
+                  >
+                    ${why ?? ""}
+                  </p>`
                 : nothing
             }
-            <span ?data-unsaid=${!!place}>Choose where it should run.</span>
-          </p>
-          ${startTray(m, held)}
-          ${
-            why
-              ? html`<p class="start-why" role="status" data-testid="start-why">
-                  ${why}
-                </p>`
-              : nothing
-          }
+          </div>
+          ${tray}
           <form
             class="composer new-composer"
             @submit=${(event: Event) => {
