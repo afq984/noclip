@@ -963,6 +963,7 @@ export class HubStore extends HubState {
         break;
       case "agents.snapshot":
         this.forgetLulls();
+        this.moveDrafts(m.agents);
         this.agents = m.agents.map(named);
         this.tasks.seen(this.agents, this.now);
         this.seeFirstList();
@@ -1001,6 +1002,7 @@ export class HubStore extends HubState {
         this.boxSends.pump(this);
         break;
       case "agents.delta": {
+        this.moveDrafts(m.upsert ?? []);
         const upsert = (m.upsert ?? []).map((a) => this.overLull(named(a))),
           remove = m.remove ?? [],
           previousKey = this.key,
@@ -1152,6 +1154,7 @@ export class HubStore extends HubState {
             : latestEventID(previous?.previousPrompt, m.previousPrompt),
           agents: { ...keep?.agents, ...m.agents },
           subagent: m.subagent ?? previous?.subagent,
+          cleared: m.cleared ?? previous?.cleared,
           ...mergePeerChat(keep, m.events, m.peerChat, omitted),
           events: !replace
             ? mergeEvents(previous?.events ?? [], m.events)
@@ -1873,6 +1876,19 @@ export class HubStore extends HubState {
     this.sendNoteState.set(undefined);
     this.agentStops.quiet();
     this.writeDrafts({ ...this.drafts, [this.draftKey]: text });
+  }
+  /** What is being written to a box agent goes with it into its next conversation. */
+  private moveDrafts(told: Agent[]) {
+    for (const a of told) {
+      const key = a.box && a.conv?.key,
+        was = this.agents.find((b) => identity(b) === identity(a))?.conv?.key;
+      if (!key || !was || key === was) continue;
+      const from = conversationID(a.m, was),
+        to = conversationID(a.m, key);
+      const { [from]: text, ...drafts } = this.drafts;
+      if (text && !drafts[to]) this.writeDrafts({ ...drafts, [to]: text });
+      this.boxFiles.move(this, from, to);
+    }
   }
   /** Text put back into a conversation's field that isn't on screen. */
   putDraft(key: string, text: string) {

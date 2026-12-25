@@ -13,6 +13,7 @@ import type { HubStore, Pending } from "./model.ts";
 import { echoCovered, transcriptRange } from "./model.ts";
 import "./event.ts";
 import { blocks } from "./blocks.ts";
+import { clearedAbove } from "./clear-view.ts";
 import { placeKey } from "./grouping.ts";
 import { inputNotice } from "./input-notice.ts";
 import { asOf, time } from "./presentation.ts";
@@ -1242,6 +1243,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     return html`<div class="col">
       ${sub ? subagentEmpty(m, sub) : nothing}
       ${page && !page.fromStart ? this.renderEarlier() : nothing}
+      ${clearedAbove(m, page)}
       ${unstarted ? nothing : waiting ? (own && agent.transcript !== false ? nothing : html`<p class="skeleton" role="status">${agent.transcript !== false ? "No conversation yet." : agent.box ? "noclip can’t show this agent’s conversation yet." : "Transcript unavailable for this agent. Use Screen to see its output."}</p>`) : !page && (!own || cannot || m.refusal) ? html`<div class="skeleton">${cannot ?? m.refusal ?? "Loading conversation…"}</div>` : nothing}
       ${
         this.turnList.length

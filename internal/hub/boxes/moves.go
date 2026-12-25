@@ -6,11 +6,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/store"
 )
 
 // moveSession saves that a run went on in the session to. The one it had is over:
@@ -34,6 +36,17 @@ func moveSession(ctx context.Context, c *sql.Conn, k child, from, to string, sai
 	}
 	return changeOne(ctx, c, `INSERT INTO agent_moves(box,job,n,session,before,at)
 		SELECT ?1,?2,count(*),?4,?3,?5 FROM agent_moves WHERE box=?1 AND job=?2`, k.Box, k.Job, from, to, at)
+}
+
+// Before is the session that an agent had before it went on in this one, and when it
+// did in ms, or "" if it began there.
+func Before(ctx context.Context, db *store.Store, box, session string) (before string, at int64, err error) {
+	err = db.DB.QueryRowContext(ctx, "SELECT before,at FROM agent_moves WHERE box=? AND session=? ORDER BY at DESC LIMIT 1",
+		box, session).Scan(&before, &at)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return before, at, err
 }
 
 // clearOrName saves of a message, as it goes to the agent, that it is a /clear: those

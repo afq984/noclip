@@ -50,11 +50,13 @@ export function openSubagent(model: HubStore, id: string | undefined) {
   const m = filesOf(model.machine),
     [session] = parts(model.key);
   if (!m || !session || !id) return;
-  return () => {
-    model.navigate(`/c/${m}/${session}/${id}`);
-    // × and Escape lead back to where it was opened, as Back does.
-    history.replaceState({ ...history.state, over: true }, "", location.href);
-  };
+  return () => openOver(model, `/c/${m}/${session}/${id}`);
+}
+
+/** Opens a conversation over the one on screen: its × and Escape lead back there, as Back does. */
+export function openOver(model: HubStore, path: string) {
+  model.navigate(path);
+  history.replaceState({ ...history.state, over: true }, "", location.href);
 }
 
 /** The ID of the subagent that a step started, as soon as anything tells it. */

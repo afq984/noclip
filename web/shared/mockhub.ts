@@ -19,6 +19,7 @@ import type {
   ApprovalDefault,
   Ask,
   BoxSend,
+  Cleared,
   ClientMessage,
   CloseCode,
   Frame,
@@ -330,12 +331,27 @@ export class MockHub {
     this.agents.push(agent);
   }
   private addBoxAgent(a: Agent) {
+    this.emptyPage(a);
+    this.agents.push(a);
+    this.delta(a);
+  }
+  private emptyPage(a: Agent) {
     const key = a.conv!.key, identity = `${a.m}/${key}`;
-    const page = { ...this.fixtures.claude, m: a.m, key, stream: { ...this.fixtures.claude.stream, key }, events: [] };
+    const page: Page = { ...this.fixtures.claude, m: a.m, key, stream: { ...this.fixtures.claude.stream, key }, events: [] };
     this.pages.set(identity, page);
     this.cursors.set(identity, new Map([[page.cursor, 0]]));
     this.prompts.set(identity, []);
-    this.agents.push(a);
+    return page;
+  }
+  /** A box agent goes on with an empty conversation, as after a /clear. The one before can
+   * still be read on this computer. */
+  clear(term: string) {
+    const a = this.agents.find((a) => a.box?.agent === term)!, before = a.conv!.key;
+    this.pages.set(`local/${before}`, { ...clone(this.pages.get(`${a.m}/${before}`)!), m: "local", liveness: { state: "none" } });
+    a.conv = { ...a.conv!, key: `${before}-2` };
+    const page = this.emptyPage(a);
+    page.events = [{ id: "1:0", kind: "user", source: "command", text: "/clear" }];
+    page.cleared = { at: this.clock, before };
     this.delta(a);
   }
   /** What noclip holds for a run that can't take it was never sent. */
@@ -414,8 +430,8 @@ export class MockHub {
     };
   }
   /** A subagent's own conversation, as its file has it. Without events there is no file. */
-  setSubagent(key: string, events?: TranscriptEvent[], subagent?: SubagentInfo) {
-    const page = { ...this.subagentPage(key), subagent }, id = `local/${key}`;
+  setSubagent(key: string, events?: TranscriptEvent[], subagent?: SubagentInfo, cleared?: Cleared) {
+    const page = { ...this.subagentPage(key), subagent, cleared }, id = `local/${key}`;
     if (events) {
       page.stream.gen = "file";
       page.start = "fixture:file:0";
@@ -2416,7 +2432,8 @@ export interface MockControl {
   /** Changes a box agent as the hub would on seeing something. */
   boxScene(term: string, change: Partial<Agent>): void;
   /** What the file of a subagent of this computer's has; without events there is none. */
-  setSubagent(key: string, events?: TranscriptEvent[], subagent?: SubagentInfo): void;
+  setSubagent(key: string, events?: TranscriptEvent[], subagent?: SubagentInfo, cleared?: Cleared): void;
+  clear(term: string): void;
   /** What `elsewhere.fetch` answers: null where the hub can't give the words. */
   terminalSaid(said: MockBoxes["said"]): void;
 }
@@ -2601,7 +2618,8 @@ export async function createMockTransport(): Promise<Transport> {
     boxScene: (term, change) => hub.boxes.scene(term, change),
     offerAttach: (limits) => hub.attach.offer(limits),
     loseBlobs: () => hub.attach.lose(),
-    setSubagent: (key, events, subagent) => hub.setSubagent(key, events, subagent),
+    setSubagent: (key, events, subagent, cleared) => hub.setSubagent(key, events, subagent, cleared),
+    clear: (term) => hub.clear(term),
     terminalSaid: (said) => (hub.boxes.said = said),
   };
   return hub.transport();

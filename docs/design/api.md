@@ -1637,6 +1637,14 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
 - **After a `/clear`** the agent has another `conv.key`, by `agents.delta`. No page or change of one conversation comes
   under the other's key: until the hub reads the new one it sends nothing, and answers `conv.before` and the like with
   `not_found`. The app opens the new key.
+  - **`cleared: {at, before?}`** is on every whole page of a conversation that an agent began with a `/clear`, also on one
+    read as an old conversation: when, in ms, and the key of the conversation before it, to be opened with `m` `local`.
+    `before` is missing for a box's agent, whose files the hub can't read, and where the `/clear` was the first
+    message, which leaves no file. The page's first event is the command itself, a `user` event with `source: "command"`.
+  - **A subagent that runs over a `/clear`** goes on under the new session's key, and Claude Code writes the rest of its
+    file there, from its next step on. Until then the hub answers for the new key with the part before. Then it sends a
+    `conv.page` without `re` and with another `gen`, which has only the new part. Its `cleared.before` is the key of the
+    part before. A subagent that began after the `/clear` has no `cleared`.
 - History ends at a refused session move, and a reconnect gets the same end. The hub never sends `conv.moved` on a box's
   word; the move shows as `driver.reason: "session_moved"`.
 

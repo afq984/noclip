@@ -71,6 +71,7 @@ type boxPage struct {
 	M   string `json:"m"`
 	Key string `json:"key"`
 	conv.Reply
+	Cleared *clearedPage `json:"cleared,omitempty"` // on a whole page
 }
 
 // boxConversation serves a conv message whose m is a box's address. It runs on
@@ -150,6 +151,8 @@ type boxView struct {
 	r     Conversation
 	paged bool       // the app has a page, of the session that the reader reads
 	state conv.State // the last update's
+
+	cleared *clearedPage
 }
 
 func (x *connection) serveBox(c *boxConversation, watchKey string, before []<-chan struct{}, v *boxView) {
@@ -189,6 +192,7 @@ func (x *connection) serveBox(c *boxConversation, watchKey string, before []<-ch
 	}
 	v.r = r
 	defer func() { v.r.Close() }()
+	v.cleared = x.cleared(v.ref.Box, v.pages.Key)
 	var (
 		news    bool
 		written chan error       // set while an update is on its way to the socket
@@ -273,7 +277,7 @@ func (v *boxView) update() (written chan error, ok bool) {
 		// Re is set unless conv.open has had its answer.
 		p := boxPage{T: "conv.events", Re: v.id, M: v.m, Key: v.pages.Key, Reply: reply}
 		if reply.Reset != nil {
-			p.T = "conv.page"
+			p.T, p.Cleared = "conv.page", v.cleared
 		}
 		v.id, v.paged = "", true
 		if i == len(replies)-1 {
@@ -332,7 +336,14 @@ func (v *boxView) linkFiles(entries []conv.Entry) {
 	}
 }
 
-func (v *boxView) envelope(t string) int { return convEnvelopeBytes(v.id, v.m, v.pages.Key, t) }
+func (v *boxView) envelope(t string) int {
+	n := convEnvelopeBytes(v.id, v.m, v.pages.Key, t)
+	if v.cleared != nil {
+		b, _ := json.Marshal(v.cleared)
+		n += len(b) + len(`,"cleared":`)
+	}
+	return n
+}
 
 // answer serves conv.before and conv.fetch, for the page the app has.
 func (v *boxView) answer(ctx context.Context, a boxAsk) {
@@ -380,7 +391,7 @@ func (v *boxView) before(ctx context.Context, a boxAsk) error {
 	if err != nil {
 		return claude.ErrReplaced
 	}
-	v.x.out.push(boxPage{"conv.page", a.id, v.m, v.pages.Key, reply}, 2)
+	v.x.out.push(boxPage{T: "conv.page", Re: a.id, M: v.m, Key: v.pages.Key, Reply: reply}, 2)
 	return nil
 }
 

@@ -610,7 +610,11 @@ export interface Page {
   /** From boxes "opened" or "replaced": both replace the page. With `joins`, what the app has
    * before this page's `start` stays. */
   reset?: { reason: string; joins?: true };
+  /** On a whole page of a conversation that a box's or host's agent began with a /clear. */
+  cleared?: Cleared | undefined;
 }
+/** When, in ms, and the key of the conversation before it, on `local`, if the hub can show that. */
+export type Cleared = { at: number; before?: string };
 export type Style = { fg?: number | string; bg?: number | string } & Partial<
   Record<"b" | "d" | "i" | "u" | "r" | "s", 1>
 >;

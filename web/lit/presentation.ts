@@ -69,6 +69,17 @@ export function time(time: number) {
   });
 }
 
+/** The time of day of what happened today, else its day. */
+export function dayOrTime(at: number) {
+  const then = new Date(at),
+    now = new Date();
+  if (then.toDateString() === now.toDateString()) return time(at);
+  return then.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    ...(then.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  });
+}
 /** A home folder, where a path starts with one: a host's, a box's or a Mac's. */
 const userHome = /^(?:\/(?:home|Users)\/[^/]+|\/root)(?=\/|$)/;
 /** A file as its row names it: from the agent's folder, else from home (`cwd` comes with `~`,

@@ -22,7 +22,7 @@ import {
   parseMarkdown,
 } from "./markdown.ts";
 import type { HubStore } from "./model.ts";
-import { lineCount, shownPath, time } from "./presentation.ts";
+import { dayOrTime, lineCount, shownPath } from "./presentation.ts";
 import { placeName } from "./boxes.ts";
 
 export interface FileSelection {
@@ -41,17 +41,6 @@ const busyWait = 2_000;
 const count = (value: number) => value.toLocaleString("en-US");
 /** A desk has the list beside the file; a phone has the file alone. */
 const desk = () => matchMedia("(min-width: 900px)").matches;
-/** The time of day of a change made today, else its day. */
-function modified(at: number) {
-  const then = new Date(at),
-    now = new Date();
-  if (then.toDateString() === now.toDateString()) return time(at);
-  return then.toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "short",
-    ...(then.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
-  });
-}
 const previewStart = (total: number, line: number) =>
   line > maxPreviewLines
     ? Math.min(
@@ -682,7 +671,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
               : file && !file.error
                 ? html`<small
                     >${file.kind === "unknown_large" ? "Over 1 MiB" : fileSize(file.size)}
-                    · modified ${modified(file.modified)} · ${directory}</small
+                    · modified ${dayOrTime(file.modified)} · ${directory}</small
                   >`
                 : nothing
           }
