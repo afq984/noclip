@@ -215,15 +215,20 @@ test.describe("desk", () => {
     await field(page).fill("/clear");
     await send(page).click();
     await expect(field(page)).toHaveValue("");
-    expect(await sent(page)).toEqual([{ text: "/clear" }]);
+    await expect.poll(() => sent(page)).toEqual([{ text: "/clear" }]);
     await expect(chip(page)).toContainText("1 comment");
     await field(page).fill("/home/u/x.go is wrong here");
     await send(page).click();
     await expect(chip(page)).toHaveCount(0);
-    expect(await sent(page)).toMatchObject([
-      { text: "/clear" },
-      { text: "/home/u/x.go is wrong here", comments: [{ text: "Why here?" }] },
-    ]);
+    await expect
+      .poll(() => sent(page))
+      .toMatchObject([
+        { text: "/clear" },
+        {
+          text: "/home/u/x.go is wrong here",
+          comments: [{ text: "Why here?" }],
+        },
+      ]);
   });
 
   test("lines picked for a comment take over the mark of a linked line", async ({
@@ -472,12 +477,17 @@ test.describe("desk", () => {
       await send(page).click();
       await expect(pending(page)).toContainText("/clear");
       await expect(chip(page)).toContainText("1 comment");
-      const posted = await page.evaluate(() =>
-        window
-          .__mockHub!.inspect()
-          .sends.map((s) => ({ kind: s.request.kind, ...s.request.payload })),
-      );
-      expect(posted).toEqual([{ kind: "text", text: "/clear" }]);
+      // It's posted once the device has saved it, which the row doesn't wait for.
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            window.__mockHub!.inspect().sends.map((s) => ({
+              kind: s.request.kind,
+              ...s.request.payload,
+            })),
+          ),
+        )
+        .toEqual([{ kind: "text", text: "/clear" }]);
     });
 
   test("what can't be answered from here says so, also of a command", async ({
