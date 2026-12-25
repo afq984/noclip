@@ -163,6 +163,69 @@ test.describe("desk", () => {
     await expect(added(page)).toHaveCount(0);
   });
 
+  test("a command goes alone: comments and files wait, and the line says so", async ({
+    page,
+  }) => {
+    await open(page);
+    await record(page);
+    await page
+      .locator('[data-testid="attach"] + input[type=file]')
+      .setInputFiles({
+        name: "notes.md",
+        mimeType: "text/markdown",
+        buffer: Buffer.from("# Notes\n"),
+      });
+    const files = page.getByTestId("file-chip");
+    await expect(files).toContainText("8 B");
+    await field(page).fill("/compact");
+    await expect(hint(page)).toHaveText("1 file stays for your next message");
+    await field(page).fill("");
+    await file(page);
+    await comment(page, 3, "Why here?");
+    await close(page);
+    await field(page).fill("/compact now");
+    await expect(hint(page)).toHaveText(
+      "Comments and files stay for your next message",
+    );
+    await page.getByRole("button", { name: "Remove notes.md" }).click();
+    await expect(hint(page)).toHaveText(
+      "1 comment stays for your next message",
+    );
+    // A file that can't be sent doesn't hold a command back.
+    await page
+      .locator('[data-testid="attach"] + input[type=file]')
+      .setInputFiles({
+        name: "a.zip",
+        mimeType: "application/zip",
+        buffer: Buffer.alloc(4),
+      });
+    await expect(files).toContainText("Can't send .zip files");
+    await expect(hint(page)).toHaveText(
+      "Comments and files stay for your next message",
+    );
+    await expect(send(page)).toBeEnabled();
+    await page.getByRole("button", { name: "Remove a.zip" }).click();
+    // A path, and a word that only begins like a command, are words to the agent.
+    for (const words of ["/home/u/x.go is wrong here", "/clearly wrong"]) {
+      await field(page).fill(words);
+      await expect(hint(page).filter({ hasText: "next message" })).toHaveCount(
+        0,
+      );
+    }
+    await field(page).fill("/clear");
+    await send(page).click();
+    await expect(field(page)).toHaveValue("");
+    expect(await sent(page)).toEqual([{ text: "/clear" }]);
+    await expect(chip(page)).toContainText("1 comment");
+    await field(page).fill("/home/u/x.go is wrong here");
+    await send(page).click();
+    await expect(chip(page)).toHaveCount(0);
+    expect(await sent(page)).toMatchObject([
+      { text: "/clear" },
+      { text: "/home/u/x.go is wrong here", comments: [{ text: "Why here?" }] },
+    ]);
+  });
+
   test("lines picked for a comment take over the mark of a linked line", async ({
     page,
   }) => {

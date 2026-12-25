@@ -24,7 +24,7 @@ import { BoxStops } from "./box-stop.ts";
 import type { SavedBoxSends } from "./box-send.ts";
 import { BoxFiles, takesFiles, type SavedBoxFiles } from "./box-files.ts";
 import { fileOf, HubState, type BoxSupport } from "./state.ts";
-import { takesModel, asksPicker } from "./composer-line.ts";
+import { takesModel, asksPicker, isCommand } from "./composer-line.ts";
 import {
   commentsOf,
   putBackComments,
@@ -2059,15 +2059,15 @@ export class HubStore extends HubState {
       !preserveDraft &&
       text === this.draft &&
       asksPicker(text) &&
-      takesModel(a) &&
-      !this.boxFiles.of(this.draftKey).length
+      takesModel(a)
     ) {
       this.picking.set(`${a.m}/${a.term}`);
       return void (await this.clearSent(this.draftKey, text));
     }
     // A host agent's message takes the draft's files and the agent's comments, and can be only
-    // those.
-    const whole = a?.box && !preserveDraft && text === this.draft;
+    // those. A command takes neither.
+    const whole =
+      a?.box && !preserveDraft && text === this.draft && !isCommand(text);
     const files = whole ? this.boxFiles.of(this.draftKey) : [];
     const written = whole ? commentsOf(this, a) : [];
     if (files.length && !takesFiles(this, a)) return;

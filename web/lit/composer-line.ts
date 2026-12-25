@@ -2,7 +2,7 @@ import type { Agent } from "../shared/protocol.ts";
 import { takesAgents } from "./agent-start.ts";
 import { filesHint } from "./box-files.ts";
 import { boxOf, boxOffer } from "./boxes.ts";
-import { commentsHint, commentsOf } from "./comments.ts";
+import { commentCount, commentsHint, commentsOf } from "./comments.ts";
 import { heldHint } from "./catch-up.ts";
 import type { HubStore } from "./model.ts";
 
@@ -22,6 +22,10 @@ export function turnToStop(model: HubStore, a: Agent, held: string) {
     ? a.turn
     : undefined;
 }
+/** A command of the agent's own: it reads what comes with one as part of it, so the draft's files
+ * and comments wait for the next message. These, until the hub lists an agent's commands. */
+export const isCommand = (text: string) =>
+  /^\/(clear|new|reset|compact|model|effort)(\s|$)/.test(text);
 /** Typed alone, this asks for the model picker and is no message. */
 export const asksPicker = (text: string) => /^\/(model|effort)\s*$/.test(text);
 
@@ -41,8 +45,21 @@ export const takesStop = (a: Agent, held: string) =>
 /** What Send does while a box agent's question is open (BoxAnswers.mode). */
 type Mode = "answer" | "message" | "wait" | undefined;
 
+/** What a command leaves waiting, said before Send. */
+function staysHint(model: HubStore, a: Agent) {
+  if (!a.box || !isCommand(model.draft)) return;
+  if (asksPicker(model.draft) && takesModel(a)) return;
+  const files = model.boxFiles.of(model.draftKey).length,
+    comments = commentsOf(model, a).length;
+  if (files && comments) return "Comments and files stay for your next message";
+  if (comments)
+    return `${commentCount(comments)} ${comments === 1 ? "stays" : "stay"} for your next message`;
+  if (files)
+    return `${files} ${files === 1 ? "file stays" : "files stay"} for your next message`;
+}
+
 /** composerLine's `hint`: why nothing can be sent, what the draft's files or the comments are
- * at, or how Send will go. `behind`: another program in the session holds messages back. `whole`: a sentence
+ * at, what a command leaves behind, or how Send will go. `behind`: another program in the session holds messages back. `whole`: a sentence
  * that mustn't be cut. */
 export function sendHint(
   model: HubStore,
@@ -70,8 +87,12 @@ export function sendHint(
   if (behind && !written) return { hint: "" };
   // What the draft's files and the comments have to say stands in place of how Send will go.
   const asked = mode && (planOpen ? "plan" : "question");
+  // Offline, a typed answer can't be sent: that goes before what would stay.
+  const stays =
+    mode === "answer" && !model.online ? undefined : staysHint(model, a);
   const said =
     filesHint(model, a, asked) ??
+    stays ??
     (a.box ? commentsHint(model, a, asked) : undefined);
   if (said) return { hint: said, whole: true };
   return {

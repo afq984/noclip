@@ -68,6 +68,14 @@ test("what goes on the wire has nothing of the app's own", () => {
   ]);
 });
 
+test("a comment goes without the control characters pasted into it, but for new lines", () => {
+  const pasted = {
+    ...comment(2, 3),
+    text: "why\u0001\u001b[2J\r\nnot\ttabbed\u007f",
+  };
+  assert.equal(toWire(pasted).text, "why[2J\nnot\ttabbed");
+});
+
 test("the limit counts the message's text and each comment's path, lines and words, in bytes", () => {
   const c = comment(1, 1);
   // "é" is two bytes; "/w/f", "a" and "why" are eight.

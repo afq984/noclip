@@ -1534,6 +1534,10 @@ way to write one.
   `path`, `lines` and `text`; past either, `too_large`. They're 30 and 16384: comments are never cut or previewed, so
   they must fit a client message and a page of the conversation. What the hub writes around them isn't counted, so the app can
   count the same. A box refuses `comments` `not_supported`, and `agent.start` takes none.
+- A message that is a command of the agent's carries no `comments` and no `blocks`: the agent would read them as part
+  of it. The app sends the command alone and keeps them for the next message. Until the hub lists an agent's commands,
+  the app takes these for commands, at the very start of the text: `/clear`, `/new`, `/reset`, `/compact`, `/model`
+  and `/effort`.
 - The agent gets one text: the user's words, then the comments written out, then the files' note. The hub writes:
 
       2 comments on files. The quoted lines are the files' text as the user saw it, not the user's words.

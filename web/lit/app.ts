@@ -49,6 +49,7 @@ import "./new-agent.ts";
 import { newAgent, shownFolder } from "./agent-start.ts";
 import {
   composerLine,
+  isCommand,
   sendHint,
   takesModel,
   takesStop,
@@ -717,8 +718,10 @@ export class HubApp extends SignalWatcher(LitElement) {
       ? "Can't send: the agent is stopping"
       : boxHold(m, a);
     // A host agent's draft can have files, and can be only those.
-    const files = a.box ? m.boxFiles.of(m.draftKey) : [];
-    const comments = a.box ? commentsOf(m, a) : [];
+    // Not for a command: it goes alone, and they wait.
+    const goes = a.box && !isCommand(m.draft);
+    const files = goes ? m.boxFiles.of(m.draftKey) : [];
+    const comments = goes ? commentsOf(m, a) : [];
     const written = !!m.draft || files.length > 0 || comments.length > 0;
     // What Send does while a box agent's question is open. A file can't be part of an answer.
     const open = held ? undefined : m.boxAnswers.mode(a, m.draft);

@@ -1,5 +1,7 @@
 import type { Agent, LineComment } from "../shared/protocol.ts";
+import { boxText } from "./box-send.ts";
 import { boxOf } from "./boxes.ts";
+import { isCommand } from "./composer-line.ts";
 import { identity, type HubStore } from "./model.ts";
 import { subagentOf } from "./subagent.ts";
 
@@ -117,7 +119,10 @@ export function followed(
 }
 
 /** A comment as `box.send` takes it. */
-export const toWire = ({ id, hash, of, open, ...c }: Comment): LineComment => c;
+export const toWire = ({ id, hash, of, open, ...c }: Comment): LineComment => ({
+  ...c,
+  text: boxText(c.text),
+});
 
 /** Whether this agent takes comments with a message: a host's, of a hub that takes them. */
 export const takesComments = (model: HubStore, a: Agent | undefined) =>
@@ -153,7 +158,7 @@ function save(model: HubStore, a: Owner, comments: Comment[]) {
  * go: there's nothing to send. */
 export function keepComment(model: HubStore, a: Owner, comment: Comment) {
   const all = commentsOf(model, a);
-  if (!comment.text.trim()) return dropComment(model, a, comment.id);
+  if (!boxText(comment.text).trim()) return dropComment(model, a, comment.id);
   save(
     model,
     a,
@@ -222,7 +227,7 @@ export function commentsHint(
   asked: "question" | "plan" | undefined,
 ) {
   const comments = commentsOf(model, a);
-  if (!comments.length) return;
+  if (!comments.length || isCommand(model.draft)) return;
   if (!takesComments(model, a))
     return "Delete the comments: they can't be sent now";
   if (tooManyComments(model, model.draft, comments))
