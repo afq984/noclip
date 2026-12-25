@@ -265,6 +265,44 @@ test("a step that went wrong says so in words", async ({ page }) => {
   await expect(page.locator(".tool-toggle .chip--danger")).toHaveCount(3);
 });
 
+test("a picture that was read is said to be one, not no lines", async ({
+  page,
+}) => {
+  const image = { media: "image/png", bytes: 2048 };
+  const events = [1, 2].flatMap((n) => [
+    {
+      kind: "call",
+      id: `${3 * n}:0`,
+      callId: `c${n}`,
+      tool: "read",
+      name: "Read",
+      title: "shot.png",
+    },
+    {
+      kind: "result",
+      id: `${3 * n + 1}:0`,
+      callId: `c${n}`,
+      status: "ok",
+      images: Array<typeof image>(n).fill(image),
+      lines: 0,
+      text: "",
+    },
+    { kind: "text", id: `${3 * n + 2}:0`, text: "Seen." },
+  ]) as TranscriptEvent[];
+  await page.route("**/fixtures/claude.json", (r) =>
+    r.fulfill({ json: { ...claude, events } }),
+  );
+  await page.goto("/a/local/claude?mock=1");
+  await expect(page.locator(".tool-toggle .chip")).toHaveText([
+    "picture",
+    "2 pictures",
+  ]);
+  await page.getByTestId("tool-toggle").first().click();
+  await expect(page.locator(".tool-result small").first()).toHaveText(
+    "✓ ok · picture",
+  );
+});
+
 for (const size of sizes) {
   test(`A step's words stand on one line, in the middle of its row, ${size.name}`, async ({
     newPage,

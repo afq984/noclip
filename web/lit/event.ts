@@ -75,13 +75,20 @@ export const isNotice = (e: TranscriptEvent) =>
 const planning = "EnterPlanMode";
 type Result = Extract<TranscriptEvent, { kind: "result" }>;
 const wentWrong = (r: Result) => r.status === "error" || r.status === "denied";
+/** How much a result says: its lines, or that it's a picture, which has none. */
+const size = (r: Result) =>
+  r.lines || !r.images?.length
+    ? lineCount(r.lines)
+    : r.images.length > 1
+      ? `${r.images.length} pictures`
+      : "picture";
 /** What came of a step, at the end of its row. Never by its colour alone. */
 const outcome = (r: Result) =>
   r.exit
     ? `✕ exit ${r.exit}`
     : r.status === "denied"
       ? "denied"
-      : `${r.status === "error" ? "failed · " : ""}${lineCount(r.lines)}`;
+      : `${r.status === "error" ? "failed · " : ""}${size(r)}`;
 
 @customElement("hub-event")
 export class HubEvent extends SignalWatcher(LitElement) {
@@ -498,7 +505,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
           <small
             >${e.status === "ok" ? "✓" : e.status === "running" ? "◐" : "✕"}
             ${e.status}${e.exit !== undefined ? ` · exit ${e.exit}` : ""} ·
-            ${lineCount(e.lines)}</small
+            ${size(e)}</small
           >${e.text || e.more ? this.clip(this.commandPrefix ? { ...e, text: `$ ${this.commandPrefix}\n${e.text}` } : e) : nothing}${this.fullDiff(e.diff)}${e.answers?.map((a) => html`<p>${a.question ? `${a.question}: ` : ""}${a.answer}</p>`)}
         </div>`;
         body = this.orphan
