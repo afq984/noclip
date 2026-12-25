@@ -510,7 +510,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
               ${e.more ? this.clip(e) : html`<p>${e.text || "Reasoning is private."}</p>`}
             </details>`;
         break;
-      case "call":
+      case "call": {
         if (e.tool === "proposal") {
           body = this.plan(e);
           break;
@@ -519,6 +519,24 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
           body = this.question(e);
           break;
         }
+        // The row says it: the path, of which the title may be the last part.
+        const named =
+          !!e.path && (e.title === e.path || e.path.endsWith(`/${e.title}`));
+        const titled =
+          !!e.title &&
+          e.title !== e.command?.text &&
+          !named &&
+          e.name !== planning;
+        const r = this.result;
+        const nothingYet =
+          !titled &&
+          !(e.command || e.query || e.url || e.diff || e.agent || e.plan) &&
+          e.tool !== "task" &&
+          // A picture without an address isn't there yet.
+          (!r ||
+            (!!r.images?.length &&
+              !r.images.some((picture) => picture.url) &&
+              !(r.text || r.more || r.diff || r.answers?.length)));
         body = html` <div
           class=${e.tool === "task" ? "subagent-card" : "tool-step"}
           data-testid=${e.tool === "task" ? "subagent" : nothing}
@@ -556,7 +574,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
             class="step-body tool-body"
             ?hidden=${!this.expanded}
           >
-            ${e.title && e.title !== e.command?.text && e.title !== e.path && e.name !== planning ? html`<p class="desc">${e.title}</p>` : nothing}
+            ${titled ? html`<p class="desc">${e.title}</p>` : nothing}
             ${e.command && (!this.result || e.command.more) ? this.clip(e.command) : nothing}
             ${e.query ? html`<p>Search: ${e.query} ${e.where ?? ""}</p>` : nothing}
             ${e.url ? html`<p>${e.url}</p>` : nothing} ${this.fullDiff(e.diff)}
@@ -574,11 +592,12 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
                   </ul>`
                 : nothing
             }
-            ${!e.command && !e.diff && !e.agent && !e.plan && !e.query && !e.url && e.name !== planning ? html`<p>${e.title || e.name}</p>` : nothing}
+            ${nothingYet ? html`<p>No result so far.</p>` : nothing}
             ${this.result ? html`<hub-event .event=${this.result as TranscriptEvent} .commandPrefix=${e.command?.text ?? ""} .model=${this.model}></hub-event>` : nothing}
           </div>
         </div>`;
         break;
+      }
       case "result": {
         const output = html`<div
           class=${`tool-result ${e.status === "error" || e.status === "denied" ? "error-text" : "muted"}`}

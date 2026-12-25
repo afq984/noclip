@@ -62,6 +62,8 @@ const busyTries = 3;
 const busyWait = 2_000;
 
 const least = { width: 224, height: 64 };
+/** A picture taller than this, for its width, shows only its top. A phone's screen fits whole. */
+const tallest = 2.4;
 
 /** A picture's box: of its shape if that's known, else of a file card's. */
 function frame(
@@ -70,13 +72,16 @@ function frame(
   content: unknown,
 ) {
   const sized = !!width && !!height;
+  // A tiny picture keeps a frame that words fit in; it stands in it at its own size.
+  const w = Math.max(width ?? 0, least.width),
+    h = Math.max(height ?? 0, least.height);
+  const cut = sized && h > w * tallest;
   return html`<div
-    class="picture-frame ${sized ? "" : "picture-frame--unsized"}"
+    class="picture-frame ${sized ? "" : "picture-frame--unsized"} ${cut ? "picture-frame--cut" : ""}"
     ${ref((element) => {
       if (!sized || !(element instanceof HTMLElement)) return;
-      // A tiny picture keeps a frame that words fit in; it stands in it at its own size.
-      element.style.setProperty("--w", String(Math.max(width, least.width)));
-      element.style.setProperty("--h", String(Math.max(height, least.height)));
+      element.style.setProperty("--w", String(w));
+      element.style.setProperty("--h", String(cut ? w * tallest : h));
     })}
   >
     ${content}
@@ -243,7 +248,7 @@ export class HubPicture extends SignalWatcher(LitElement) {
           >${
             choice.show === "changed"
               ? html`<span class="picture-note"
-                  >Changed since this message</span
+                  >Changed<span> since this message</span></span
                 >`
               : nothing
           }`,

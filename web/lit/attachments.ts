@@ -9,7 +9,9 @@ import type { HubStore } from "./model.ts";
 import type { MediaSelection, Picture } from "./viewer.ts";
 
 export function fileSize(bytes: number) {
-  return bytes < 1024 ? `${bytes} B` : `${Math.ceil(bytes / 1024)} KB`;
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = Math.ceil(bytes / 1024);
+  return kb < 1024 ? `${kb} KB` : `${Math.ceil((kb / 1024) * 10) / 10} MB`;
 }
 const extension = (name: string) =>
   name.split(".").at(-1)?.slice(0, 4).toUpperCase();

@@ -228,6 +228,50 @@ for (const [shape, width, height] of [
     expect([await box(page), await place()]).toEqual(before);
   });
 
+test("two narrow pictures stand side by side, with nothing between them", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await serve(page, { a: png(390, 844), b: png(390, 844) });
+  await open(page);
+  await give(page, `${root}/a.png`, "a");
+  await give(page, `${root}/b.png`, "b");
+  await say(page, "![A](a.png)\n![B](b.png)", [
+    link("a.png", { width: 390, height: 844 }),
+    link("b.png", { width: 390, height: 844 }),
+  ]);
+  await expect(shown(page)).toHaveCount(2);
+  const first = (await frames(page).nth(0).boundingBox())!;
+  const second = (await frames(page).nth(1).boundingBox())!;
+  expect(second.y).toBeCloseTo(first.y, 0);
+  expect(second.x - first.x - first.width).toBeCloseTo(8, 0);
+  expect(first.width / first.height).toBeCloseTo(390 / 844, 1);
+});
+
+test("a whole page shows its top, wide enough to see, and a phone's screen all of it", async ({
+  page,
+}) => {
+  await serve(page, { page: png(800, 4000), phone: png(390, 844) });
+  await open(page);
+  await give(page, `${root}/page.png`, "page");
+  await give(page, `${root}/phone.png`, "phone");
+  await say(page, "![Page](page.png)\n\n![Phone](phone.png)", [
+    link("page.png", { width: 800, height: 4000 }),
+    link("phone.png", { width: 390, height: 844 }),
+  ]);
+  await expect(shown(page)).toHaveCount(2);
+  const fit = (nth: number) =>
+    shown(page)
+      .nth(nth)
+      .evaluate((e) => {
+        const { objectFit, objectPosition } = getComputedStyle(e);
+        return `${objectFit} ${objectPosition}`;
+      });
+  expect((await box(page)).width).toBeGreaterThanOrEqual(96);
+  expect(await fit(0)).toBe("cover 50% 0%");
+  expect(await fit(1)).toMatch(/^scale-down/);
+});
+
 test("a picture is fetched once the reader comes near it", async ({ page }) => {
   await serve(page, { shot: png(800, 400) });
   await open(page);
@@ -407,6 +451,11 @@ test("a step shows its picture once opened, and a tap has it whole", async ({
   expect(served.asked).toEqual([]);
   await row.click();
   await expect(shown(page)).toHaveAttribute("src", "/v1/picture?t=step");
+  // The row names the file; below it is only the picture.
+  await expect(transcript(page).getByTestId("tool-body").last()).toHaveText(
+    "",
+    { useInnerText: true },
+  );
   const { width, height } = await box(page);
   expect(width / height).toBeCloseTo(1.5, 1);
   await frames(page).getByRole("button", { name: "Open image" }).click();
@@ -451,4 +500,53 @@ test("a step's picture with no address yet is only counted", async ({
   await row.click();
   await expect(row).toContainText("picture");
   await expect(frames(page)).toHaveCount(0);
+  await expect(transcript(page).getByTestId("tool-body").last()).toHaveText(
+    "No result so far.",
+    { useInnerText: true },
+  );
+});
+
+test("a step without a result says so, and its whole path is in the row", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  const [call] = step(undefined);
+  const path = `${root}/${"a-long-folder-name/".repeat(4)}shot.png`;
+  await append(page, [{ ...call, path } as TranscriptEvent]);
+  const row = transcript(page).getByTestId("tool-toggle").last();
+  const top = (part: string) =>
+    row.locator(part).evaluate((e) => {
+      const { top, height } = e.getBoundingClientRect();
+      return top + height / 2;
+    });
+  await row.click();
+  await expect(transcript(page).getByTestId("tool-body").last()).toHaveText(
+    "No result so far.",
+    { useInnerText: true },
+  );
+  const target = row.locator(".target");
+  expect(
+    await target.evaluate((e) => e.scrollWidth - e.clientWidth),
+  ).toBeLessThanOrEqual(0);
+  expect((await target.boundingBox())!.height).toBeGreaterThan(40);
+  // The icon and the arrow stay beside the tool's name, on the first line.
+  for (const part of [".step-icon", ".chev"])
+    expect(Math.abs((await top(part)) - (await top(".tool")))).toBeLessThan(3);
+});
+
+test("a narrow picture that changed says only that, and reads out the rest", async ({
+  page,
+}) => {
+  await serve(page, { now: png(390, 844) });
+  await open(page);
+  await give(page, `${root}/shot.png`, "now", at + 60_000);
+  await say(page, "![The phone](shot.png)", [
+    link("shot.png", { width: 390, height: 844 }),
+  ]);
+  const note = frames(page).locator(".picture-note");
+  await expect(note).toHaveText("Changed since this message");
+  // One line of 20 px, its padding and its edge.
+  expect((await note.boundingBox())!.height).toBeLessThan(30);
+  expect((await note.boundingBox())!.width).toBeLessThan(80);
 });
