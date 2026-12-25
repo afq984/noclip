@@ -1519,6 +1519,8 @@ file, `messageBytes` a message, `storeBytes` in all, and `perMessage` files. Wit
   bytes allow it. Else the message keeps the note, as anybody can write one or copy it.
 - A `url` of a blob is good for 12 to 24 hours and stays the same within each 12, and what it serves never changes
   (`Cache-Control: private, immutable`), so the app need not fetch a picture twice.
+- A page read from a session's file knows a message with comments only by its whole text. Past 16 KiB that is cut
+  before it is looked up, so the page shows the text as the agent got it, comments written out.
 
 **Files a host agent names.** The hub reads the host's files itself; no coordinator is needed.
 

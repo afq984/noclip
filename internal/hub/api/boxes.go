@@ -145,6 +145,9 @@ func (x *connection) startAgent(id string, req map[string]json.RawMessage) {
 	if m := get[struct{ RID, Text string }](req, "message"); m.RID != "" || m.Text != "" {
 		q.Message = boxes.StartMessage{RID: m.RID, Text: m.Text}
 	}
+	// A first message takes neither: refused, not left out without a word.
+	with := get[map[string]json.RawMessage](req, "message")
+	extra := with["blocks"] != nil || with["comments"] != nil
 	given := func(name string) bool { _, ok := req[name]; return ok }
 	_, listed := x.s.State.ListedBox(q.Box)
 	var kept transcript.Key // the conversation to go on with
@@ -163,7 +166,7 @@ func (x *connection) startAgent(id string, req map[string]json.RawMessage) {
 	case given("session") && (q.Box != launch.HostID || kept.Agent != "claude" || q.Harness != "claude"):
 		x.err(id, "not_supported") // a box has no conversation noclip didn't start
 	case !boxKey.MatchString(q.Key) || q.Harness == "" || given("folder") && badFolder(q.Folder) || given("model") && badModel(q.Model) || given("effort") && badModel(q.Effort) ||
-		given("name") && !agentwire.ValidName(q.Name) || given("message") && !q.Message.Valid(x.s.Queue.Limits.TextBytes):
+		given("name") && !agentwire.ValidName(q.Name) || given("message") && (extra || !q.Message.Valid(x.s.Queue.Limits.TextBytes)):
 		x.err(id, "bad_request")
 	case given("mode") && q.Mode == "": // an empty one here would mean the default
 		x.err(id, "not_supported")

@@ -74,7 +74,7 @@ func withComments(words string, comments []transcript.Comment) string {
 		}
 		// The time is in the hub's zone, which is the host agent's.
 		fence := fence(c.Lines)
-		fmt.Fprintf(&b, "\n\n%d. %s, %s (seen at %s):\n%s\n%s\n%s\n", i+1, c.Path, at,
+		fmt.Fprintf(&b, "\n\n%d. %s, %s (seen at %s):\n%s\n%s\n%s\n", i+1, printable(c.Path), at,
 			time.UnixMilli(c.SeenAt).Format("15:04"), fence, strings.Join(c.Lines, "\n"), fence)
 		if c.More > 0 {
 			plural := "s"
@@ -88,14 +88,20 @@ func withComments(words string, comments []transcript.Comment) string {
 	return b.String()
 }
 
-// fence is a run of tildes that none of the lines can end: longer than any that
-// begins one, after up to three spaces too.
+// fence is a run of tildes that nothing in the lines can end: longer than any in
+// them. Wherever it stands, as a reader may break a line where a file has U+2028
+// and the like.
 func fence(lines []string) string {
 	n := 3
 	for _, line := range lines {
-		rest := strings.TrimLeft(line, " ")
-		if len(line)-len(rest) <= 3 {
-			n = max(n, len(rest)-len(strings.TrimLeft(rest, "~"))+1)
+		run := 0
+		for _, r := range line {
+			if r == '~' {
+				run++
+				n = max(n, run+1)
+			} else {
+				run = 0
+			}
 		}
 	}
 	return strings.Repeat("~", n)
@@ -126,7 +132,9 @@ func Noted(ctx context.Context, db *store.Store, text string) (words string, fil
 	err = db.DB.QueryRowContext(ctx, `SELECT box,source,request_key,words,comments FROM send_comments
 		WHERE said_sha=? LIMIT 1`, sum[:]).Scan(&box, &source, &key, &words, &list)
 	if errors.Is(err, sql.ErrNoRows) {
-		return text, nil, nil, nil
+		// The words can say what noclip's heading says.
+		words, files, err = NotedFiles(ctx, db, text)
+		return words, files, nil, err
 	}
 	if err != nil {
 		return text, nil, nil, err
