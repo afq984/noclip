@@ -130,6 +130,14 @@ text starts.
 - **File view:** 13/20 mono from edge to edge, tabs 4 wide. The line numbers are muted and stay at the
   left when the text scrolls sideways. The line a link names has the subtle grey ground and a 3 px
   blue bar at its left; not amber, which means "waits for you".
+- **Comments on lines:** picked lines look like the line a link names, which goes quiet while they do.
+  At a desk a blue 20 px "+" covers the end of the number under the mouse. The comment stands under its
+  lines from where the code starts, up to 560 px wide, in the text's font: with a solid frame and a
+  small shadow while it is written, with a dashed one a step darker than a waiting message's until it is
+  sent. Several lines are named small and grey above its words. On a phone long lines wrap two
+  characters further in, tabs are 2 wide, and the bar below the text has 52 px of its own.
+  Away from the file, in the list and in the message, a comment is its place, small and grey, above its
+  words, with a thin line between two. The list shows two lines of each, the message all.
 - **Thinking:** a step row with an italic first line and the duration, or "(hidden)".
 - **Working row:** "◐ Working · 1m 12s · ‹activity›" (ellipsis) with a quiet **■ Stop** at its right
   end, 44 px tall, only while the agent works and the hub is reachable. Stop sends Esc (loose aim),

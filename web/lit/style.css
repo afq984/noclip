@@ -4686,17 +4686,22 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   background: var(--bg-content);
   box-shadow: none;
 }
+.file-lines:has([data-marked])
+  .file-line--selected:not([data-marked])
+  .file-line-number {
+  color: var(--text-muted);
+}
 @media (pointer: fine) {
   /* Over the end of the number. */
   .file-line:hover .file-line-number[data-gutter]::after {
     content: "+";
     position: absolute;
     top: 50%;
-    right: 2px;
+    right: 0;
     width: 20px;
     height: 20px;
     translate: 0 -50%;
-    border-radius: var(--radius-xs);
+    border-radius: var(--radius-sm);
     background: var(--accent);
     color: var(--on-accent);
     font-family: var(--font-sans);
@@ -4730,21 +4735,25 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   left: var(--comment-inset);
   width: min(560px, 100cqi - var(--comment-inset) - var(--space-4));
   margin: var(--space-2) 0 var(--space-3) var(--comment-inset);
-  font-family: var(--font-sans);
-  font-size: var(--text-md);
-  line-height: var(--leading-ui);
+  /* The code's font, which the numbers' width is counted in. What's in it has the text's. */
+  font: var(--text-sm) / var(--leading-sm) var(--font-mono);
 }
 .comment-added {
   display: block;
   width: 100%;
   padding: var(--space-3);
-  border: 1px dashed var(--text-muted);
+  border: 1px dashed var(--border-focus);
   border-radius: var(--radius-2xl);
   background: transparent;
   color: var(--text);
-  font: inherit;
+  font: var(--text-md) / var(--leading-ui) var(--font-sans);
   text-align: left;
   overflow-wrap: anywhere;
+}
+@media (hover: hover) {
+  .comment-added:hover {
+    background: var(--bg-hover);
+  }
 }
 /* The words' own line breaks, and none of the markup's. */
 .comment-added span {
@@ -4760,6 +4769,11 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-2xl);
   background: var(--bg-card);
+  box-shadow: var(--shadow-1);
+}
+/* The card is the field's frame, and shows that the cursor is in it. */
+.comment--writing:has(textarea:focus) {
+  border-color: var(--border-focus);
 }
 .comment textarea {
   display: block;
@@ -4771,20 +4785,23 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   resize: none;
   background: transparent;
   color: var(--text);
-  font: inherit;
+  /* Not smaller than any other field's: a phone would zoom in on it. */
+  font: var(--text-input) / var(--leading-prose) var(--font-sans);
 }
 .comment-actions {
+  font-family: var(--font-sans);
   display: flex;
   justify-content: flex-end;
   gap: var(--space-2);
   margin-top: var(--space-2);
 }
 .comment-lost {
+  max-width: calc(560px + 2 * var(--space-4));
   margin-bottom: var(--space-4);
   padding-inline: var(--space-4);
-  --gutter-width: 0px;
 }
 .comment-lost p {
+  margin-bottom: var(--space-2);
   color: var(--text-muted);
   font-size: var(--text-sm);
 }
@@ -4796,16 +4813,19 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   background: var(--bg-subtle);
   font-family: var(--font-mono);
   font-size: var(--text-sm);
+  tab-size: 2;
 }
 .comment-lost .comment {
   --comment-inset: 0px;
+  width: auto;
 }
 .comment-bar {
   display: flex;
   align-items: center;
   gap: var(--space-3);
   min-height: calc(52px + env(safe-area-inset-bottom));
-  padding: 0 var(--space-4) env(safe-area-inset-bottom);
+  /* The × stands below Download. */
+  padding: 0 var(--space-1) env(safe-area-inset-bottom) var(--space-4);
   border-top: 1px solid var(--border-subtle);
 }
 .comment-bar > span {
@@ -4824,21 +4844,32 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   display: grid;
   place-items: center;
 }
+/* A comment away from its file: its place small and grey, and the words below it. */
 .comment-row {
   display: block;
   width: 100%;
   min-height: var(--target);
-  overflow: hidden;
-  padding: 0;
+  padding: var(--space-2) 0;
   border: 0;
+  border-radius: 0;
   background: transparent;
   color: inherit;
-  font: inherit;
+  font: var(--text-md) / var(--leading-ui) var(--font-sans);
   text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+}
+.comment-row small {
+  display: block;
+  color: var(--text-muted);
+}
+@media (hover: hover) {
+  .comment-row:hover small {
+    color: var(--text);
+  }
 }
 .comment-list {
+  /* Below the sheet's ×, or its first row would be shorter than the others. */
+  clear: both;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -4848,26 +4879,46 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   align-items: center;
   gap: var(--space-2);
 }
+.comment-list li + li {
+  border-top: 1px solid var(--border-subtle);
+}
 .comment-list .comment-row {
   flex: 1;
   min-width: 0;
 }
+/* Enough to know it by: a press shows all of it. */
+.comment-list .comment-row span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+/* Below the sheet's ×. */
+.comment-list .icon-btn {
+  margin-right: -12px;
+}
 hub-sent-comments {
   display: block;
   white-space: normal;
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
 }
 /* In the message all their words show: once sent they're nowhere else. */
-hub-sent-comments .comment-row {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
 hub-sent-comments .comment-row span {
   white-space: pre-wrap;
 }
+:is(
+  .message-text:not(:empty) + hub-sent-comments,
+  .comment-row + .comment-row
+) {
+  border-top: 1px solid var(--border-strong);
+}
 .message-text:not(:empty) + hub-sent-comments {
   margin-top: var(--space-2);
+}
+/* Its words stand where the comments' do. */
+hub-sent-comments .text-button {
+  font-size: var(--text-sm);
+  margin-left: calc(-1 * var(--space-2) - 1px);
+  padding-inline: var(--space-2);
 }
 
 .file-image {

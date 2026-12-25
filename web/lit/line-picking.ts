@@ -77,7 +77,8 @@ export class LinePicking implements ReactiveController {
   /** A comment on the marked lines, or on one row. */
   comment(range = this.marked) {
     if (!range) return;
-    this.marked = undefined;
+    // The next pick starts afresh: nothing on screen says where this one began.
+    this.marked = this.anchor = undefined;
     this.picks.pick(range);
     this.host.requestUpdate();
   }

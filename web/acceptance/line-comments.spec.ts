@@ -141,7 +141,7 @@ test.describe("desk", () => {
     await send(page).click();
     await expect(said(page).getByText("Why here?")).toBeVisible();
     await expect(said(page).locator(".comment-row")).toHaveText(
-      "serve.go:3 · Why here?",
+      "serve.go:3 Why here?",
     );
     await expect(chip(page)).toHaveCount(0);
     expect(await sent(page)).toEqual([
@@ -362,11 +362,11 @@ test.describe("desk", () => {
     await comment(page, 3, "offline words");
     await close(page);
     await send(page).click();
-    await expect(pending(page)).toContainText("serve.go:3 · offline words");
+    await expect(pending(page)).toContainText("serve.go:3 offline words");
     await expect(chip(page)).toHaveCount(0);
     await offline(page, false);
     await expect(said(page).locator(".comment-row")).toHaveText(
-      "serve.go:3 · offline words",
+      "serve.go:3 offline words",
     );
   });
 
@@ -450,9 +450,9 @@ test.describe("desk", () => {
     await close(page);
     await chip(page).click();
     await expect(sheet(page).locator(".comment-row")).toHaveText([
-      "serve.go:25 · on 25",
-      "serve.go:2 · on 2",
-      "serve.go:3 · on 3",
+      "serve.go:25 on 25",
+      "serve.go:2 on 2",
+      "serve.go:3 on 3",
     ]);
     await sheet(page).getByText("on 25").click();
     await expect(sheet(page)).toHaveCount(0);
@@ -492,10 +492,111 @@ test.describe("desk", () => {
     await expect(row(page, 25)).toHaveClass(/selected/);
     await expect(row(page, 25)).toBeInViewport();
   });
+
+  test("a comment starts where the code does, in the card's own frame, and the linked line's number goes quiet", async ({
+    page,
+  }) => {
+    await open(page);
+    // Four digits: the numbers' width is counted in the code's font.
+    await give(
+      page,
+      Array.from({ length: 1200 }, (_, i) => `line ${i + 1}`),
+    );
+    await page.evaluate(
+      (event) =>
+        window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [event]),
+      {
+        ...link,
+        id: "901:0" as const,
+        text: "See [line five](serve.go:5).",
+        links: [{ target: "serve.go:5", path, line: 5 }],
+      },
+    );
+    await transcript(page).getByRole("link", { name: "line five" }).click();
+    await number(page, 8).click();
+    await expect(writing(page)).toBeFocused();
+    const left = (of: ReturnType<Page["locator"]>) =>
+      of.evaluate((el) => el.getBoundingClientRect().left);
+    const code = await left(row(page, 8).locator(".file-line-text"));
+    expect(
+      Math.abs((await left(view(page).locator(".comment"))) - code),
+    ).toBeLessThan(1);
+    const colour = (line: number) =>
+      number(page, line).evaluate((el) => getComputedStyle(el).color);
+    expect(await colour(5)).toBe(await colour(4));
+    // The card says that the cursor is in it, as the field has no frame of its own.
+    const frame = () =>
+      view(page)
+        .locator(".comment--writing")
+        .evaluate((el) => getComputedStyle(el).borderTopColor);
+    const focused = await frame();
+    await writing(page).evaluate((el) => (el as HTMLElement).blur());
+    expect(await frame()).not.toBe(focused);
+  });
+
+  test("the rows of the comments' list are equally wide", async ({ page }) => {
+    await open(page);
+    await file(page);
+    for (const line of [2, 3]) await comment(page, line, `on ${line}`);
+    await close(page);
+    await chip(page).click();
+    const widths = await sheet(page)
+      .locator(".comment-row")
+      .evaluateAll((rows) => rows.map((row) => row.clientWidth));
+    expect(widths).toHaveLength(2);
+    expect(widths[0]).toBe(widths[1]);
+  });
 });
 
 test.describe("phone", () => {
   test.use({ hasTouch: true, isMobile: true });
+
+  test("a phone doesn't zoom in on the field", async ({ page }) => {
+    await open(page);
+    await file(page);
+    await row(page, 3).tap();
+    await bar(page).getByRole("button", { name: "Comment" }).tap();
+    expect(
+      await writing(page).evaluate((el) =>
+        parseFloat(getComputedStyle(el).fontSize),
+      ),
+    ).toBeGreaterThanOrEqual(16);
+  });
+
+  test("after a comment the next tap marks its own line only", async ({
+    page,
+  }) => {
+    await open(page);
+    await file(page);
+    await row(page, 3).tap();
+    await bar(page).getByRole("button", { name: "Comment" }).tap();
+    await writing(page).fill("one");
+    await view(page).getByRole("button", { name: "Add comment" }).tap();
+    await row(page, 6).tap();
+    await expect(bar(page)).toContainText("Line 6");
+    await expect(marked(page)).toHaveCount(1);
+  });
+
+  test("a comment whose lines are gone stays within the screen", async ({
+    page,
+  }) => {
+    await open(page);
+    await file(page);
+    await row(page, 3).tap();
+    await bar(page).getByRole("button", { name: "Comment" }).tap();
+    await writing(page).fill("rewritten");
+    await view(page).getByRole("button", { name: "Add comment" }).tap();
+    await close(page);
+    await give(page, ["other"]);
+    await file(page);
+    const card = view(page).locator(".comment-lost .comment");
+    await expect(card).toBeVisible();
+    const right = (of: ReturnType<Page["locator"]>) =>
+      of.evaluate((el) => el.getBoundingClientRect().right);
+    expect(await right(card)).toBe(
+      await right(view(page).locator(".comment-lost pre")),
+    );
+  });
 
   test("a tap marks, a second takes the lines between, and the bar leads on", async ({
     page,

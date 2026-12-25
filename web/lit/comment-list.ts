@@ -48,7 +48,7 @@ export function commentChip(
 /** One comment in a list: its place and words. */
 const row = (c: LineComment, open: (event: Event) => void) =>
   html`<button type="button" class="comment-row" @click=${open}>
-    <b>${attachmentName(commentPlace(c))}</b> · <span>${c.text}</span>
+    <small>${attachmentName(commentPlace(c))}</small> <span>${c.text}</span>
   </button>`;
 
 /** Asks the screen to show a comment's file at its lines, as a link to it would. */
