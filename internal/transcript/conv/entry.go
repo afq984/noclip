@@ -38,4 +38,5 @@ type Update struct {
 	// FromStart says that the conversation starts with the first entry the hub
 	// holds. Otherwise the file goes further back.
 	FromStart bool
+	Session   string // whose conversation it is, by the harness's ID
 }

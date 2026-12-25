@@ -163,7 +163,7 @@ func (w *world) agent(box, agent string) AgentRun {
 func (w *world) add(a AgentRun, line string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.files["s-"+a.Box+a.Agent] += line + "\n"
+	w.files[w.recs[viewKey{a.Box, a.Agent}].session] += line + "\n"
 }
 
 func rowID(n int) string { return claude.LineID("test", "row", fmt.Sprint(n)) }
@@ -203,6 +203,7 @@ type eyes struct {
 	have  map[int64]conv.Entry
 	gen   string
 	state conv.State
+	of    string // the session
 	wipes int
 }
 
@@ -215,7 +216,7 @@ func (w *world) open(a AgentRun) *eyes {
 
 func (e *eyes) look() string {
 	u := e.r.Next()
-	e.state = u.State
+	e.state, e.of = u.State, u.Session
 	if u.Whole {
 		maps.DeleteFunc(e.have, func(id int64, _ conv.Entry) bool { return id >= u.Same })
 		e.gen = u.Gen
@@ -390,6 +391,21 @@ func TestViewsEnded(t *testing.T) {
 	if got := reads(); got != before {
 		t.Error("the file of a running agent is looked at")
 	}
+
+	// It goes on in another session and ends: that one's file is looked at.
+	session, filed = "11111111-2222-4333-8444-555555555555", 0
+	path = filepath.Join(filepath.Dir(path), session+".jsonl")
+	file(promptLine(6, "/clear"))
+	is(viewRecord{run: "r-b", begun: true})
+	w.m.convs.changed(a)
+	w.sees(e, "user:/clear")
+	is(viewRecord{run: "r-b", exited: true, home: home})
+	w.m.convs.changed(a)
+	settle()
+	w.clock.move(2 * glances)
+	settle()
+	file(answerLine(7, "m5", "from the terminal"))
+	w.sees(e, "user:/clear|text:from the terminal")
 }
 
 // What a run left unfinished goes when its box opens again, and when its record
@@ -697,11 +713,45 @@ func TestViewsCloseDuringRead(t *testing.T) {
 	}
 }
 
-// After /clear the run's frames are another session's: none reaches the view,
-// which is built again from the old file, though a read of it is under way.
+// After a move that the hub doesn't follow, the run's frames are another session's:
+// none reaches the view, which is built again from the old file, though a read of
+// it is under way.
 func TestViewsMoved(t *testing.T) {
-	for _, how := range []string{"frame", "record"} {
-		t.Run(how, func(t *testing.T) {
+	w := newWorld(t)
+	a := w.agent("b", "a")
+	w.m.convs.box("b", true)
+	w.add(a, promptLine(1, "hi"))
+	e := w.open(a)
+	w.sees(e, "user:hi")
+	w.starts(a, "m1", "old")
+	w.sees(e, "user:hi|text:old")
+	hang := make(chan struct{})
+	w.mu.Lock()
+	w.hang["b"] = hang
+	before := w.reads["b"]
+	w.mu.Unlock()
+	w.frame(a, "result", `{"type":"result"}`)
+	w.clock.move(20 * time.Second)
+	until(t, "a read", func() bool { return w.count("b") == before+1 })
+	w.mu.Lock()
+	w.recs[viewKey{"b", "a"}] = viewRecord{session: "s-ba", run: "r-a", moved: true}
+	w.mu.Unlock()
+	w.m.convs.changed(a)
+	settle()
+	w.starts(a, "m2", "another session's")
+	w.mu.Lock()
+	delete(w.hang, "b")
+	w.mu.Unlock()
+	close(hang)
+	w.sees(e, "user:hi")
+}
+
+// After /clear the view is the new session's: nothing of the old one is in it, though
+// a read of its file is under way, or the record says so before the frames do. Until
+// the new file is read, a reader has the old conversation, told as such.
+func TestViewsCleared(t *testing.T) {
+	for _, first := range []string{"frame", "record"} {
+		t.Run(first, func(t *testing.T) {
 			w := newWorld(t)
 			a := w.agent("b", "a")
 			w.m.convs.box("b", true)
@@ -718,21 +768,31 @@ func TestViewsMoved(t *testing.T) {
 			w.frame(a, "result", `{"type":"result"}`)
 			w.clock.move(20 * time.Second)
 			until(t, "a read", func() bool { return w.count("b") == before+1 })
-			if how == "frame" {
-				w.frame(a, "conversation_reset", `{"type":"conversation_reset"}`)
-			} else {
-				w.mu.Lock()
-				w.recs[viewKey{"b", "a"}] = viewRecord{session: "s-ba", run: "r-a", moved: true}
-				w.mu.Unlock()
+			w.mu.Lock()
+			w.recs[viewKey{"b", "a"}] = viewRecord{session: "new", run: "r-a", begun: true}
+			w.mu.Unlock()
+			w.add(a, promptLine(2, "/clear"))
+			if first == "record" {
 				w.m.convs.changed(a)
+				settle()
+				w.starts(a, "m1", "older")
 			}
+			w.frame(a, claude.NowIn, `{"type":"system","subtype":"init"}`)
+			w.starts(a, "m2", "of the new one")
 			settle()
-			w.starts(a, "m2", "another session's")
+			if e.look(); e.of != "s-ba" {
+				t.Fatalf("%q before its file is read", e.of)
+			}
 			w.mu.Lock()
 			delete(w.hang, "b")
 			w.mu.Unlock()
 			close(hang)
-			w.sees(e, "user:hi")
+			w.sees(e, "user:/clear|text:of the new one")
+			if e.of != "new" {
+				t.Errorf("the conversation is %q", e.of)
+			}
+			late := w.open(a)
+			w.sees(late, "user:/clear|text:of the new one")
 		})
 	}
 }

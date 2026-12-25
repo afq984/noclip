@@ -2762,3 +2762,87 @@ test("a page sent anew with joins replaces only from its own start", () => {
   assert.equal(model.pages.get("box:host/k")!.start, "k:g:200");
   assert.equal(model.pages.get("box:host/k")!.fromStart, false);
 });
+
+test("what's written to a box agent goes with it over a /clear, and to no field that has words", () => {
+  const model = new HubStore();
+  model.agents = ["a-1", "a-2", "a-3"].map((term) => ({
+    m: "box:host",
+    term,
+    box: { box: "host", agent: term },
+    conv: { key: `claude/${term}`, liveness: "live" },
+  })) as Agent[];
+  model.agents.push({
+    m: "local",
+    term: "t1",
+    conv: { key: "claude/t1", liveness: "live" },
+  } as Agent);
+  const of = (key: string) =>
+    `${key.startsWith("t") ? "local" : "box:host"}/claude/${key}`;
+  model.drafts = {
+    [of("a-1")]: "one",
+    [of("a-2")]: "two",
+    [of("a-2-new")]: "written since",
+    [of("a-3")]: "three",
+    [of("t1")]: "a terminal's",
+  };
+  const file = (id: string, state: string) =>
+    ({ id, name: id, media: "", bytes: 1, state, progress: 5 }) as never;
+  model.boxFiles.restore({ [of("a-1")]: [file("f1", "ready")] });
+  const tray = model.boxFiles as unknown as {
+    set(key: string, files: unknown[]): void;
+    attempts: Map<string, AbortController>;
+  };
+  tray.set(of("a-1"), [file("f1", "ready"), file("f2", "uploading")]);
+  const upload = new AbortController();
+  tray.attempts.set("f2", upload);
+  const upsert = model.agents.map((a) => ({
+    ...a,
+    conv: {
+      ...a.conv,
+      key: a.term === "a-3" ? a.conv!.key : `${a.conv!.key}-new`,
+    },
+  }));
+  (model as unknown as { receive(m: object): void }).receive({
+    t: "agents.delta",
+    v: 1,
+    upsert,
+  });
+  assert.deepEqual(model.drafts, {
+    [of("a-1-new")]: "one",
+    [of("a-2")]: "two",
+    [of("a-2-new")]: "written since",
+    [of("a-3")]: "three",
+    [of("t1")]: "a terminal's",
+  });
+  assert.deepEqual(
+    model.boxFiles.of(of("a-1-new")).map((f) => [f.id, f.state]),
+    [
+      ["f1", "ready"],
+      ["f2", "waiting"], // it starts again, for the field it's in now
+    ],
+  );
+  assert.equal(upload.signal.aborted, true);
+  assert.deepEqual(model.boxFiles.keys, [of("a-1-new")]);
+});
+
+test("that a conversation began with a /clear stays known with what comes later", () => {
+  const model = new HubStore();
+  const receive = (more: object) =>
+    (model as unknown as { receive(m: object): void }).receive({
+      t: "conv.page",
+      m: "box:host",
+      key: "k",
+      stream: { key: "k", gen: "g", pv: "p" },
+      liveness: { state: "live" },
+      cursor: "c",
+      start: "k:g:1",
+      fromStart: true,
+      more: false,
+      events: [],
+      ...more,
+    });
+  const cleared = { at: 5, before: "claude/old" };
+  receive({ cleared });
+  receive({});
+  assert.deepEqual(model.pages.get("box:host/k")!.cleared, cleared);
+});

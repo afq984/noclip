@@ -100,7 +100,8 @@ const selectStart = `SELECT box,job,instance,start_id,source,request_key,kind,co
 	coalesce(stock_version,0),coalesce(snapshot_policy,''),coalesce(accept_incomplete_scan,0),
 	coalesce(expected_job,''),coalesce(origin_job,''),coalesce(origin_turn,''),coalesce(message,''),coalesce(requested_name,''),
 	coalesce((SELECT value FROM agent_choices c WHERE operation<>'resume'
-		AND (c.box,c.agent,c.kind,c.request)=(box_starts.box,box_starts.agent,'effort',0)),'') FROM box_starts`
+		AND (c.box,c.agent,c.kind,c.request)=(box_starts.box,box_starts.agent,'effort',0)),''),
+	coalesce((SELECT before FROM agent_moves m WHERE (m.box,m.job)=(box_starts.box,box_starts.job) ORDER BY n LIMIT 1),session,'') FROM box_starts`
 
 func scanStart(row *sql.Row) (start, error) {
 	var s start
@@ -109,9 +110,9 @@ func scanStart(row *sql.Row) (start, error) {
 		&s.Operation, &s.Requested.Folder, &s.Requested.Mode, &s.Requested.Model,
 		&s.Resolved.Folder, &s.Resolved.Mode, &s.Resolved.Model, &s.Starter,
 		&s.StockVersion, &s.SnapshotPolicy, &s.AcceptIncompleteScan, &s.ExpectedJob, &s.OriginJob, &s.OriginTurn,
-		&s.Message, &s.Name, &s.Requested.Effort)
-	if s.Operation != "create" {
-		s.RequestedSession = s.Session
+		&s.Message, &s.Name, &s.Requested.Effort, &s.RequestedSession)
+	if s.Operation == "create" {
+		s.RequestedSession = ""
 	}
 	return s, err
 }

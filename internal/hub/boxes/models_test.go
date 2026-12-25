@@ -110,6 +110,14 @@ func TestAgentModels(t *testing.T) {
 		t.Errorf("then uses %s", asJSON(got))
 	}
 
+	// A Claude Code that forgets the model with a /clear goes back to the default.
+	// That is told, but the user hasn't chosen it.
+	f.prompt(t, f.opened(t, id), "a", "/new both")
+	f.uses(t, id, "a", "Big 1.0 low")
+	if got, err := chosen(t.Context(), f.db, id, "a", "model"); err != nil || got != "small-1" {
+		t.Errorf("chose %q %v", got, err)
+	}
+
 	f.stopAgent(t, id, "a")
 	f.ended(t, id, "a")
 	f.uses(t, id, "a", "")

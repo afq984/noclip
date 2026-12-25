@@ -107,6 +107,41 @@ func TestEligibleGates(t *testing.T) {
 	}
 }
 
+// A /clear goes only once nothing is under way or waits, and what follows it only once
+// its own turn is over, whatever else runs by then.
+func TestEligibleClears(t *testing.T) {
+	queued, begun := fact(t, "receipt", "queued", false), fact(t, "receipt", "started", false)
+	idle, _ := checkpoint(t, initFrame(FlagLifecycle), result)
+	clear := LineID("b", "s", "clear")
+	own, ownKey := checkpoint(t, started(clear), initFrame(FlagLifecycle))
+	other, otherKey := checkpoint(t, started(LineID("b", "s", "other")), initFrame(FlagLifecycle))
+	for name, c := range map[string]struct {
+		cp              Checkpoint
+		turn            string
+		written         []WrittenPrompt
+		clears, cleared bool
+		want            bool
+	}{
+		"one when idle":                    {idle, "", nil, true, false, true},
+		"one in a turn":                    {other, otherKey, nil, true, false, false},
+		"one behind a message":             {idle, "", []WrittenPrompt{held("a", 1, queued)}, true, false, false},
+		"one behind a message that ran":    {idle, "", []WrittenPrompt{held("a", 1, queued, begun)}, true, false, true},
+		"one behind another that's over":   {idle, "", []WrittenPrompt{held("clear", 1, queued, begun)}, true, true, true},
+		"behind one that waits":            {idle, "", []WrittenPrompt{held("clear", 1, queued)}, false, true, false},
+		"behind one that waits for a turn": {other, otherKey, []WrittenPrompt{held("clear", 1, queued)}, false, true, false},
+		"behind one in its turn":           {own, ownKey, []WrittenPrompt{held("clear", 1, queued, begun)}, false, true, false},
+		"behind one that is over":          {idle, "", []WrittenPrompt{held("clear", 1, queued, begun)}, false, true, true},
+		"behind one, in a later turn":      {other, otherKey, []WrittenPrompt{held("clear", 1, queued, begun)}, false, true, true},
+		"behind one that was cancelled":    {other, otherKey, []WrittenPrompt{held("clear", 1, queued, fact(t, "receipt", "cancelled", false))}, false, true, true},
+		"any other in the same turn":       {own, ownKey, []WrittenPrompt{held("clear", 1, queued, begun)}, false, false, true},
+	} {
+		got, err := Eligible(Queue{Checkpoint: c.cp, Session: session, Turn: c.turn, CandidateBytes: 1, Written: c.written, Clears: c.clears, Cleared: c.cleared})
+		if err != nil || got != c.want {
+			t.Errorf("%s: %t %v, want %t", name, got, err, c.want)
+		}
+	}
+}
+
 // Each line counts once until a fact releases it, whatever the facts' order
 // or repetition; the sum, the candidate's included, may reach 16 MiB.
 func TestEligibleMembership(t *testing.T) {

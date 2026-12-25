@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // decodeAs decodes a whole trace for the job whose session is the trace's own.
@@ -21,15 +22,24 @@ func decodeAs(t *testing.T, out []byte) ([]Observation, state) {
 			break
 		}
 	}
-	o, err := Decode(Input{Session: f.SessionID, Stdout: out, StdoutEOF: true})
-	if err != nil || o.Stdout != int64(len(out)) {
-		t.Fatalf("%d %v", o.Stdout, err)
+	in := Input{Session: f.SessionID, Stdout: out, StdoutEOF: true}
+	var all []Observation
+	for {
+		o, err := Decode(in)
+		all = append(all, o.Observations...)
+		if err == nil && o.Moved != "" { // where it stops
+			in.Checkpoint, in.Stdout = Checkpoint{Stdout: in.Checkpoint.Stdout + o.Stdout, Version: o.Version, State: o.State}, in.Stdout[o.Stdout:]
+			continue
+		}
+		if err != nil || o.Stdout != int64(len(in.Stdout)) {
+			t.Fatalf("%d %v", o.Stdout, err)
+		}
+		var st state
+		if err := json.Unmarshal(o.State, &st); err != nil {
+			t.Fatal(err)
+		}
+		return all, st
 	}
-	var st state
-	if err := json.Unmarshal(o.State, &st); err != nil {
-		t.Fatal(err)
-	}
-	return o.Observations, st
 }
 
 // traceLine is one stdout line of a trace: where it starts and ends, and its fields.
@@ -220,30 +230,102 @@ func TestListedIDs(t *testing.T) {
 	}
 }
 
-// A session move is the first slice's refused effect: the reset, and the
-// init naming another session, however their other fields look.
-func TestSessionMoves(t *testing.T) {
+// After a reported /clear the next init says which session goes on. Decoding stops
+// there, as what follows is that session's, and its result is no turn to tell of.
+func TestCleared(t *testing.T) {
 	for _, name := range []string{"clear-plan", "clear-tool", "clear-text"} {
 		out := trace(t, name)
-		reset, init := lines(out, `"type":"conversation_reset"`)[0], lines(out, `"subtype":"init"`)
-		var moved traceLine
-		for _, l := range init {
-			if l.start > reset.start {
-				moved = l
+		reset := lines(out, `"type":"conversation_reset"`)[0]
+		inits := lines(out, `"subtype":"init"`)
+		moving := inits[slices.IndexFunc(inits, func(l traceLine) bool { return l.start > reset.start })]
+		from, to := reset.f.str("session_id"), moving.f.str("session_id")
+		at, err := time.Parse(time.RFC3339, reset.f.str("timestamp"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		o, err := DecodeRead(Input{Session: from, Stdout: out, StdoutEOF: true})
+		if err != nil || o.Moved != to || o.Stdout != moving.end {
+			t.Fatalf("%s: moved to %q at %d, want %q at %d: %v", name, o.Moved, o.Stdout, to, moving.end, err)
+		}
+		last := o.Live[len(o.Live)-1]
+		if last.Type != NowIn || last.End != moving.end {
+			t.Errorf("%s: %s at %d is live last", name, last.Type, last.End)
+		}
+		got, st := decodeAs(t, out)
+		if st.Session != to || st.Cleared || st.ClearedAt != 0 {
+			t.Errorf("%s: %+v", name, st)
+		}
+		var sessions []string
+		for _, o := range got {
+			if code, ok := Suspends(o); ok {
+				t.Errorf("%s: %s refused, %s", name, o.Kind, code)
+			}
+			if o.Kind == "session" {
+				sessions = append(sessions, o.Correlation+string(o.Payload))
+			}
+			if o.Kind == "result" && o.End > moving.end {
+				if p := string(o.Payload); !strings.Contains(p, `"command":"clear"`) || !strings.Contains(p, `"empty":true`) {
+					t.Errorf("%s: %s", name, o.Payload)
+				}
 				break
 			}
 		}
-		got, _ := decodeAs(t, out)
-		var refused []string
-		for _, o := range got {
-			if code, ok := Suspends(o); ok {
-				refused = append(refused, fmt.Sprintf("%d %s %s", o.End, o.Kind, code))
-			}
-		}
-		if len(refused) < 2 || refused[0] != fmt.Sprintf("%d reset reset", reset.end) || refused[1] != fmt.Sprintf("%d session session_change", moved.end) {
-			t.Errorf("%s: %q", name, refused)
+		if want := []string{from + `{"own":true}`, to + `{"at":` + fmt.Sprint(at.UnixMilli()) + `,"moved":true,"own":false}`}; !slices.Equal(sessions, want) {
+			t.Errorf("%s: %q, want %q", name, sessions, want)
 		}
 	}
+	const reset = `{"type":"conversation_reset","trigger":"clear"}`
+	init := func(id string) string {
+		return `{"type":"system","subtype":"init","session_id":"` + id + `"}`
+	}
+	other := LineID("a", "b", "c")
+	for name, c := range map[string]struct {
+		frames []string
+		moved  string
+		codes  string
+	}{
+		"saved between the two":     {[]string{reset, "", init(other)}, other, ""},
+		"with a turn's end between": {[]string{reset, `{"type":"result"}`, init(other)}, other, ""},
+		"but the same session":      {[]string{reset, init(session), init(other)}, "", "session_change"},
+		"and a damaged one":         {[]string{reset, init("x")}, "", "session_change"},
+		"twice":                     {[]string{reset, reset, init(other)}, other, ""},
+		"then a reset of its own":   {[]string{reset, `{"type":"conversation_reset","trigger":"else"}`}, "", "reset"},
+		"and too much to advertise": {[]string{reset, strings.Replace(init(other), `"}`, `","model":"`+strings.Repeat("m", maxAdvert)+`"}`, 1)}, "", "session_change"},
+		"after a reset of its own":  {[]string{`{"type":"conversation_reset","trigger":"else"}`, init(other)}, "", "reset session_change"},
+		"without the reset":         {[]string{init(other)}, "", "session_change"},
+		"and nothing more yet":      {[]string{reset}, "", ""},
+	} {
+		in := Input{Session: session}
+		var codes []string
+		moved := ""
+		for _, part := range strings.Split(strings.Join(c.frames, "\n")+"\n", "\n\n") {
+			in.Stdout = []byte(strings.TrimSuffix(part, "\n") + "\n")
+			o, err := DecodeRead(in)
+			if err != nil {
+				t.Fatal(name, err)
+			}
+			for _, x := range o.Observations {
+				if code, ok := Suspends(x); ok {
+					codes = append(codes, code)
+				}
+			}
+			in.Checkpoint, moved = Checkpoint{Stdout: in.Checkpoint.Stdout + o.Stdout, Version: o.Version, State: o.State}, o.Moved
+		}
+		if moved != c.moved || strings.Join(codes, " ") != c.codes {
+			t.Errorf("%s: moved to %q, refused %q", name, moved, codes)
+		}
+	}
+	for text, want := range map[string]bool{"/clear": true, "/reset": true, "/new": true, "/clear My name": true, "/new\nmy name": true, "/clear ": true,
+		" /clear": false, "/clearly": false, "/CLEAR": false, "clear": false, "/clear-all": false, "": false, "/newer": false, "Use /clear": false} {
+		if Clears(text) != want {
+			t.Errorf("%q clears: %v", text, !want)
+		}
+	}
+}
+
+// A session move that no /clear explains is refused: another reset, and an init
+// naming another session, however their other fields look.
+func TestSessionMoves(t *testing.T) {
 	for name, frame := range map[string]string{
 		"reset":           `{"type":"conversation_reset","state":{"value":1},"trigger":[],"user_message_uuid":7}`,
 		"another session": `{"type":"system","subtype":"init","state":{"value":1},"capabilities":"x","session_id":"` + LineID("a", "b", "c") + `"}`,

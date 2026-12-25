@@ -126,6 +126,17 @@ func RefuseLine(id, request, reason string) (Line, error) {
 			"and the user can't answer that in noclip yet. " + why + " Don't reach the same result another way. Go on without it, or tell the user what you need."}}})
 }
 
+// LineText is the text that a prompt's line begins with, or "".
+func LineText(line []byte) string {
+	var l struct {
+		Message struct{ Content []struct{ Text string } }
+	}
+	if json.Unmarshal(line, &l) != nil || len(l.Message.Content) == 0 {
+		return ""
+	}
+	return l.Message.Content[0].Text
+}
+
 // PromptLine is a user prompt of text and image blocks.
 func PromptLine(id string, blocks []Block) (Line, error) {
 	var content []any

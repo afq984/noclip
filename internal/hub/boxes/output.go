@@ -19,6 +19,7 @@ type decodedBatch struct {
 	faults  []streamRange
 	started bool       // by another agent, which hears of its turns
 	unasked *loopBound // of those that nobody asked for
+	moved   string     // the session that the run goes on in, from the batch's last frame
 
 	used, runStart int64
 	digest         []byte
@@ -32,7 +33,7 @@ func (l localRecords) commitOutput(ctx context.Context, k child, in claude.Input
 	}
 	start := in.Checkpoint
 	old := checkpoint{start.Stdout, start.Stderr, decoder{start.Version, start.State}}
-	b := decodedBatch{in: in, runtime: l.runtime, unasked: l.bound}
+	b := decodedBatch{in: in, runtime: l.runtime, unasked: l.bound, moved: d.Moved}
 	for _, f := range d.Faults {
 		b.faults = append(b.faults, streamRange{Stream: f.Stream, Start: f.Offset, Code: f.Code})
 	}
@@ -64,7 +65,7 @@ func (l localRecords) commitOutput(ctx context.Context, k child, in claude.Input
 			}
 		case "fault", "reset", "session":
 			code, stop := claude.Suspends(o)
-			if o.Kind == "session" && o.Correlation != in.Session {
+			if o.Kind == "session" && o.Correlation != in.Session && o.Correlation != d.Moved {
 				code, stop = "session_change", true
 			}
 			if stop {
@@ -82,12 +83,13 @@ func (l localRecords) commitOutput(ctx context.Context, k child, in claude.Input
 
 type outputDriver struct {
 	agent, live, claimed, origin bool
+	taken                        string // the session that the run moved to, if another agent has it
 	turn, initialize             string
 }
 
-// The job already owns its immutable session. A reported session can
-// confirm that claim but can never replace it. Check turn changes in
-// order so a whole read needs no scan of earlier results.
+// The run already owns its session. A reported one can confirm that, or follow
+// a /clear, but never take another agent's. Check turn changes in order so a
+// whole read needs no scan of earlier results.
 func (d *outputDriver) apply(e event) string {
 	switch e.Kind {
 	case "turn", "session", "question", "result":
@@ -107,7 +109,7 @@ func (d *outputDriver) apply(e event) string {
 		return "no_driver"
 	case !d.live:
 		return "driver_inactive"
-	case !d.claimed:
+	case !d.claimed, e.Kind == "session" && e.Correlation == d.taken:
 		return "session_change"
 	case e.Kind == "control_ok" || e.Kind == "control_error":
 		if e.Kind == "control_ok" && !d.origin {
@@ -136,16 +138,24 @@ func (b *decodedBatch) prepare(ctx context.Context, c *sql.Conn, k child, curren
 		coalesce((SELECT r.line_id FROM box_inputs i JOIN box_requests r USING(box,source,request_key)
 			WHERE p.startup='waiting' AND i.box=p.box AND i.instance=p.instance AND i.process=p.process
 			AND i.input_id=1 AND r.job=s.job AND r.kind='initialize'),''),p.suspended_bytes,coalesce(p.bad_start,-1),p.suspended_digest,
-		coalesce(s.starter,'owner')<>'owner'
+		coalesce(s.starter,'owner')<>'owner',
+		CASE WHEN EXISTS (SELECT 1 FROM box_drivers o WHERE o.box=s.box AND o.harness=s.harness AND o.session=?8 AND o.agent<>s.agent)
+			THEN ?8 ELSE '' END
 		FROM box_starts s JOIN box_instances i USING(box,instance) JOIN boxes b ON b.id=s.box
 		JOIN box_processes p USING(box,instance,process) LEFT JOIN box_drivers d USING(box,job,agent,harness)
-		WHERE s.box=? AND s.instance=? AND s.process=? AND s.job=? AND s.start_id=? AND b.runtime_dir=?
+		WHERE s.box=?1 AND s.instance=?2 AND s.process=?3 AND s.job=?4 AND s.start_id=?5 AND b.runtime_dir=?6
 		AND b.phase='running' AND i.revision=b.launch_revision AND s.revision=i.revision
-		AND (s.kind<>'agent' OR (s.harness='claude' AND s.session=? AND d.job IS NOT NULL))`,
-		k.Box, k.Instance, k.Process, k.Job, k.ID, b.runtime, b.in.Session).
-		Scan(&driver.agent, &driver.live, &driver.claimed, &driver.origin, &driver.turn, &driver.initialize, &b.used, &b.runStart, &b.digest, &b.started)
+		AND (s.kind<>'agent' OR (s.harness='claude' AND s.session IN (?7,?8) AND d.job IS NOT NULL))`,
+		k.Box, k.Instance, k.Process, k.Job, k.ID, b.runtime, b.in.Session, b.moved). // or this batch is saved already
+		Scan(&driver.agent, &driver.live, &driver.claimed, &driver.origin, &driver.turn, &driver.initialize, &b.used, &b.runStart, &b.digest, &b.started, &driver.taken)
 	if err != nil {
 		return err
+	}
+	if !safe && b.moved != "" { // a suspended agent doesn't go on in another session
+		if b.refused == nil {
+			b.refused, b.code = make(map[int64]bool), "session_change"
+		}
+		b.refused[out.Events[len(out.Events)-1].End] = true
 	}
 	start := b.in.Checkpoint.Stdout
 	end, code := b.end, b.code

@@ -4,6 +4,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"log"
 	"time"
 
@@ -83,6 +84,22 @@ func (x *connection) saveBoxSend(id string, q boxes.Send) {
 		code, again = "not_found", false // no box that could come back
 	}
 	x.refuseSend(id, code, again)
+}
+
+// cancelBoxSend answers a send.cancel.
+func (x *connection) cancelBoxSend(id, rid string) {
+	s, err := x.s.Boxes.Cancel(x.ctx, x.device, rid)
+	switch {
+	case err == nil:
+		x.reply(id, sendState(s), 0)
+	case errors.Is(err, boxes.ErrNoSend):
+		x.err(id, "not_found")
+	case errors.Is(err, boxes.ErrTooLate):
+		x.err(id, "too_late")
+	default:
+		log.Printf("a message not taken back: %v", err)
+		x.err(id, "internal")
+	}
 }
 
 // queryBoxSend answers one rid of a send.query.

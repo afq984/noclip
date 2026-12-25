@@ -44,7 +44,8 @@ type others struct {
 }
 
 type elsewhere struct {
-	now *hub.BoxElsewhere // "open" or "written", as the app is told
+	session string            // the agent's, which all of this is about
+	now     *hub.BoxElsewhere // "open" or "written", as the app is told
 	// closed is that of the agent's input. A message to it is refused, not held.
 	closed bool
 	came   int64        // while open, when its program started or came to the session
@@ -101,16 +102,21 @@ func (x *liveLoop) lookElsewhere(ctx context.Context, all []*liveAgent) {
 	for _, a := range all {
 		was, known := o.of[a.Run]
 		is := was
+		if known && was.session != a.session { // it went on in another one
+			is = elsewhere{}
+		}
 		is.closed = a.input != "open"
 		saved := said[a.Agent]
-		if !known {
+		if is.session == "" {
+			is.session = a.session
 			is.size, is.until = -1, o.looked.Add(lookAfter)
 			if is.sides.From = -1; saved.app() != nil {
 				is.sides.From = saved.first
 			}
 		}
+		before := is.now
 		is.look(o, a.session, holders, bad, saved.app() != nil, since)
-		news := is.judge(a, &saved, was.now, since)
+		news := is.judge(a, &saved, before, since)
 		if news {
 			if err := saveSaid(ctx, x.local.db, x.local.id, a.Agent, saved); err != nil {
 				o.log("what was said elsewhere can't be saved: " + err.Error())

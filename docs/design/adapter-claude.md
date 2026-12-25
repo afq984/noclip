@@ -37,12 +37,37 @@ follows when one occurs; nothing is recorded as something it isn't. Router tests
 
 | Deferred | What the first slice does when it occurs |
 |---|---|
-| A session move on `/clear` | The decoded `reset`, or a `session` naming another session, is a refused effect. Observe ends the batch at that frame, refusing every observation of the frame, and Suspend records the fault (`reset` or `session_change`), barring every new write and keeping the old claim. See After a refused session move, below |
+| A session move that no `/clear` explains | The decoded `reset` with another trigger, or a `session` naming another session, is a refused effect. Observe ends the batch at that frame, refusing every observation of the frame, and Suspend records the fault (`reset` or `session_change`), barring every new write and keeping the old claim. See After a refused session move, below |
 | A login refresh across harnesses | The router never starts one: no source is read and no helper starts. Box creation's first copy is M2-2 part 12's |
 | Mode changes during a session, and plan mode | Every agent starts in the mode that doesn't ask. Plan mode, which the model enters by itself, is shown from the CLI's reports. It ends when the user approves a plan, and noclip never sets a mode |
 
 Attach is how a host agent goes on with a conversation noclip didn't start (api.md §2.9): History gives the
 conversation, and a box has none to give.
+
+### `/clear`
+
+The user's `/clear` (or `/reset`, or `/new`, each with a name after it or not) empties the conversation. The same process
+goes on in a new session, with its background commands, subagents and timers (**measured**).
+
+- **What moves the agent** is Claude Code's report: a `reset` with the trigger `clear`, then the next `init` that names
+  another valid session. The report's `new_conversation_id` is not that session (**measured**). The decoder's state
+  remembers the report, so a hub restart between the two frames changes nothing. A turn's end between them doesn't either.
+- **A batch ends at that `init`.** What follows is read and saved for the new session. The commit that applies the
+  `session` moves the claim too, or, if another agent in the box has that session, refuses the frame: a fault of this
+  agent alone.
+- **The process ends between the two frames:** the agent keeps the session it had, and Resume goes on there.
+- **Its result is no turn of the agent's.** It says `empty`, so nobody is told that a turn ended.
+- **The move follows the report alone,** not whether a message from noclip asked for it. The process is in the new session
+  either way, and an agent that noclip suspended would go on there unseen.
+- **A `/clear` goes only when the agent is idle** and Claude Code has no other prompt, and what is sent later waits until
+  its turn is over (`Eligible`, `agent_clears`). Claude Code answers a prompt sent behind a waiting `/clear` in the new
+  conversation or, in 2.1.332, in the one before (**measured**). A command of the user's own called `/new` moves nothing,
+  and what waits goes after it.
+- **The time of a move** is that of the report, as a hub that was away reads it late. Both versions give one
+  (**measured**). Without it, or with one still to come, it's the hub's.
+- **The name.** An agent that the user started is named after its first message, by the app. After a `/clear` the hub does
+  the same with the next message from the user that has words of its own and is no command. An agent that another one
+  started keeps the name it was given.
 
 ### After a refused session move
 
@@ -98,7 +123,7 @@ Each row names the records side's step, and the failure test there that catches 
 | 10 | Hub restart mid-turn | The CLI runs on; its output waits in the journal | Decoding resumes from the saved checkpoint and state; a replay gives the same observations. **Measured:** an unanswered question still waited after 40 s | Reconnect, Observe · Startup cuts, Broken result |
 | 11 | Box restart | Every process in the box ends | Retire ends every driver of the instance; open turns are unknown; Resume is offered | Retire · Release evidence |
 | 12 | A session claimed by a terminal the user started | **Measured:** a second CLI resumed a session another CLI held; both ran turns into one file. Each live CLI writes `~/.claude/sessions/<pid>.json` with `sessionId`, `pid`, `procStart`, `status` and `pidDomain`, and the entry follows `/clear` to the new session | Before Resume, the registry helper (part 5) reports holders: same PID domain, process alive, start time matching. A live holder refuses; an incomplete scan needs the user's acceptance. A holder can appear after it: for a host agent the hub looks on while it runs ("While a host agent runs") | Resume · Resume twice |
-| 13 | A session move | **Measured:** `/clear` emits `conversation_reset` naming the `/clear` prompt, then an `init` on a new session, then a zero-turn `result` | A refused effect, then Suspend; no new Attach or Resume in the box until the driver ends (After a refused session move) | Observe, Suspend, Reserve · Broken result, Reset before Attach |
+| 13 | A session move | **Measured:** `/clear` emits `conversation_reset` naming the `/clear` prompt, then an `init` on a new session, then a zero-turn `result` | The agent and its claim move to the new session (`/clear`). Any other move is a refused effect, then Suspend; no new Attach or Resume in the box until the driver ends (After a refused session move) | Observe, Suspend, Reserve · Broken result, Reset before Attach |
 | 14 | Queued prompts outlive a stop | **Measured:** closing input ran two queued prompts after the turn; `interrupt` then close aborted the turn and still ran both; `interrupt` with `cancel_queued` cancelled both | Stop now includes `cancel_queued` when the latest `system/init` advertised it; Stop bars every later allocation | Stop · Stop race |
 | 15 | The interface drifts | A CLI update renames or drops frames | Unrecognised frames are shown and counted. Without lifecycle frames the records' serial fallback applies, or a stall with Stop now | Dispatch · Queue after restart, and the drift test |
 | 16 | Interrupt reaches a newer turn | A queued prompt starts between the last committed observation and the Interrupt's arrival | The CLI aborts whatever turn is running. The request keeps the user's intended turn. The CLI answers before the result of the turn it aborts (**measured**), so an answer after the intended turn's result didn't end that turn, and the app is told so | Dispatch · Stop race |
@@ -245,8 +270,8 @@ an offending frame.
   `written` and the child still eligible, and either fact may come first. An `answer` or a `withdrawn` closes its
   question's display, and says what became of the user's answer.
   A matched `receipt` or `listed` feeds the queue accounting. The rest are recorded with no effect.
-- **Refused effects.** A `session` naming the job's own session confirms it. One naming another session is a refused
-  effect, like a `reset`; the router refuses every observation at that frame's end and Suspend records the fault
+- **Refused effects.** A `session` naming the job's own session confirms it, and one with `moved` is where a `/clear`
+  leads. Any other one is a refused effect, like a `reset` with another trigger; the router refuses every observation at that frame's end and Suspend records the fault
   `session_change` or `reset`.
 - **Measured:** these frames, in the orders described here, on every probe; the installed CLI matched on the fresh-home
   and busy-agent probes. The account kind comes from the `initialize` reply; the capability flags only from
@@ -375,7 +400,7 @@ the user's own words. In place of `answers`, `response` holds one text as the re
 | Settle | Nothing |
 | Stop | Stop now's final interrupt line, plain or with `cancel_queued` |
 | Observe | `Decode`, and the state at any frame boundary by decoding a shorter prefix |
-| Suspend | `fault` observations and zero-progress faults; `reset` or another session as refused effects in this slice |
+| Suspend | `fault` observations and zero-progress faults; a `reset` or another session that no `/clear` explains, as refused effects |
 | Release, Retire | Whether a turn is open in the saved state |
 | History | Nothing |
 | Reconnect | Nothing: decoding resumes from the saved checkpoint and state |
@@ -537,7 +562,7 @@ The user can open its session in a terminal at any time. What the app is told, a
 
 **What the hub does with a view:**
 
-- **Start a new view** at a committed `reset` or `session_change`, after a hub restart too. What comes later is another
+- **Start a new view** at a committed move to another session, a refused one too, and after a hub restart. What comes later is another
   conversation.
 - **Refresh** when it opens, after each turn, when a live message arrives, and within a long turn whenever `Held` has risen by
   4 MiB since the last refresh. At most one refresh runs and one waits for each view, and they start at least 1 s apart. They
@@ -626,8 +651,7 @@ About 580 lines on the happy path, 1,740 budgeted; the largest budget is 300.
 
 ## Second slice
 
-Each comes back with its own records change: a session move on `/clear`, with reset correlation across commits and
-claim races; a login refresh across harnesses, with stable per-file keys before reading; a session picker for a box; mode
+Each comes back with its own records change: a login refresh across harnesses, with stable per-file keys before reading; a session picker for a box; mode
 changes during a session.
 
 ## Open points

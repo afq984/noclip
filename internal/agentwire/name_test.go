@@ -23,3 +23,33 @@ func TestValidName(t *testing.T) {
 		}
 	}
 }
+
+// The same cases as the app's, web/lit/agent-start.test.ts.
+func TestFirstWords(t *testing.T) {
+	for _, c := range [][2]string{
+		{"Fix the login redirect", "Fix the login redirect"},
+		{"\r\n\n  Fix it\nand the rest", "Fix it"},
+		{"\u200b\n\ufeffPasted\ttext\r\nmore", "Pasted text"},
+		{"a\u202eb c\u200bd\u0007e", "ab cde"},
+		{"❤\ufe0f\u200d🔥 👩\u200d💻 review", "❤\ufe0f\u200d🔥 👩\u200d💻 review"},
+		{"\u200d\ufe0fgo", "go"},
+		{"/home/me/src/web/index.ts", "/home/me/src/web/index.ts"},
+		{"Fix the build before the release goes out tonight", "Fix the build before the release goes out tonight"},
+		{"Fix the build before the release goes out tonight, then write the notes",
+			"Fix the build before the release goes out tonight, then write…"},
+		{"/home/me/d/noclip/web/lit/components/agents/rows/very/long/agent-start.ts",
+			"/home/me/d/noclip/web/lit/components/agents/rows/very/long/ag…"},
+		{strings.Repeat("🔥", 30), strings.Repeat("🔥", 15) + "…"},
+		{strings.Repeat("👩\u200d💻", 20), strings.Repeat("👩\u200d💻", 5) + "…"},
+		{strings.Repeat("👍🏽", 20), strings.Repeat("👍🏽", 7) + "…"},
+		{strings.Repeat("e\u0301", 40), strings.Repeat("e\u0301", 20) + "…"},
+		{strings.Repeat("<", 40), strings.Repeat("<", 10) + "…"},
+		{" \u200b\u3164 \u2800 ", ""},
+		{"\u0301", ""},
+		{"", ""},
+	} {
+		if got := FirstWords(c[0]); got != c[1] || got != "" && !ValidName(got) {
+			t.Errorf("%q: %q, want %q", c[0], got, c[1])
+		}
+	}
+}

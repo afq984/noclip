@@ -330,6 +330,9 @@ func (r *Registry) BoxAgents(box string, agents []hub.Agent) {
 		r.date(k, &a)
 		// A new line alone doesn't send the agent: it goes with the others'.
 		old, ok := r.agents[k]
+		if ok && old.Conv != nil && a.Conv != nil && old.Conv.Key != a.Conv.Key {
+			r.lines.forget(k) // it's of the conversation before
+		}
 		if a.Line2 = old.Line2; !ok || !reflect.DeepEqual(old, a) {
 			a.Line2 = r.lines.line(k, a.Status)
 			r.agents[key(m, a.Term)] = a

@@ -188,6 +188,47 @@ func (p pageFrame) texts() string {
 	return strings.Join(out, ",")
 }
 
+// An agent that goes on in another session has another conversation: nothing of one
+// is sent under the other's key, whichever the app and the reader learn of first.
+func TestBoxConversationMoves(t *testing.T) {
+	of := func(session, text string) conv.Update {
+		u := whole(said(10, text))
+		u.Session = session
+		return u
+	}
+	first, late := newReader(of("s-a-0", "the old one")), newReader(of("s-a-0", "still the old one"))
+	readers := []*reader{first, late}
+	f := boxAPI(t, 1, func(string) (Conversation, error) {
+		r := readers[0]
+		readers = readers[1:]
+		return r, nil
+	})
+	c, _ := connectWelcome(t, f)
+	ask(t, c, "conv.open", "1", "a-0", nil)
+	page := nextFrame(t, c)
+	if page.T != "conv.page" || page.texts() != "the old one" {
+		t.Fatalf("%+v", page)
+	}
+	first.tell(of("next", "the new one"))
+	eventually(t, func() bool { return len(first.read()) == 2 })
+	ask(t, c, "conv.before", "2", "a-0", map[string]any{"before": page.Start})
+	if p := nextFrame(t, c); p.Re != "2" || p.Code != "not_found" {
+		t.Fatalf("of the old one: %+v", p)
+	}
+	f.s.State.BoxAgents("b-1", []hub.Agent{{M: boxM, Term: "a-0", Box: &hub.BoxRef{Box: "b-1", Agent: "a-0"},
+		Conv: &hub.Conv{Key: "claude/next", Liveness: "live"}}})
+	ask(t, c, "conv.open", "3", "a-0", map[string]any{"key": "claude/next"})
+	eventually(t, func() bool { return len(late.read()) == 1 })
+	ask(t, c, "conv.before", "4", "a-0", map[string]any{"key": "claude/next", "before": page.Start})
+	if p := nextFrame(t, c); p.Re != "4" || p.Code != "not_found" {
+		t.Fatalf("before the new one is read: %+v", p)
+	}
+	late.tell(of("next", "the new one"))
+	if p := nextFrame(t, c); p.Re != "3" || p.Key != "claude/next" || p.texts() != "the new one" || p.Reset == nil {
+		t.Fatalf("%+v", p)
+	}
+}
+
 func TestBoxConversation(t *testing.T) {
 	long := strings.Repeat("word ", 5000)
 	channel := conv.Entry{ID: 30, Events: []transcript.Event{{ID: transcript.EventID{Off: 30}, Kind: "call",

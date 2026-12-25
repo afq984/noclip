@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes"
@@ -54,8 +55,10 @@ func (x *connection) conversation(t, id, m string, req map[string]json.RawMessag
 		x.err(id, "machine_unreachable")
 		return
 	}
-	params := map[string]any{"key": key}
+	from := x.source(m, key) // where it is read
+	params := map[string]any{"key": from}
 	method := "transcript.read"
+	var cleared []byte
 	replyType := "conv.page"
 	budget := get[map[string]int](req, "budget")
 	if budget == nil {
@@ -69,7 +72,7 @@ func (x *connection) conversation(t, id, m string, req map[string]json.RawMessag
 	}
 	params["budget"] = budget
 	if t == "conv.open" {
-		open := map[string]any{"key": key}
+		open := map[string]any{"key": from}
 		if parent, ok := req["parent"]; ok {
 			open["parent"] = parent
 			delete(open, "key")
@@ -86,9 +89,18 @@ func (x *connection) conversation(t, id, m string, req map[string]json.RawMessag
 			return
 		}
 		if stream := get[map[string]json.RawMessage](opened, "stream"); stream != nil {
-			key = get[string](stream, "key")
-			params["key"] = key
-			watchKey = m + "\x00" + key
+			same := from == key
+			from = get[string](stream, "key")
+			params["key"] = from
+			if same {
+				key = from
+				watchKey = m + "\x00" + key
+			}
+		}
+		if m == "local" {
+			if at := x.cleared(launch.HostID, from); at != nil {
+				cleared, _ = json.Marshal(at)
+			}
 		}
 		params["mode"] = "tail"
 		if cursor, ok := req["cursor"]; ok {
@@ -114,6 +126,9 @@ func (x *connection) conversation(t, id, m string, req map[string]json.RawMessag
 	}
 	// Measure exactly the fields convReply adds, including JSON escaping.
 	envelope := convEnvelopeBytes(id, m, key, replyType)
+	if cleared != nil {
+		envelope += len(cleared) + len(`,"cleared":`)
+	}
 	if replyType == "conv.text" {
 		params["envelopeBytes"] = envelope
 	} else {
@@ -129,11 +144,14 @@ func (x *connection) conversation(t, id, m string, req map[string]json.RawMessag
 		x.err(id, "coordinator")
 		return
 	}
+	if cleared != nil {
+		page["cleared"] = cleared
+	}
 	if !x.convReply(id, m, key, replyType, page) {
 		return
 	}
 	if replyType == "conv.page" && !get[bool](page, "more") && t != "conv.before" {
-		x.watchConversation(c, m, key, watchKey, page["cursor"])
+		x.watchConversation(c, m, key, from, watchKey, page["cursor"])
 	}
 }
 
@@ -262,7 +280,9 @@ func (x *connection) watch(watchKey string) context.Context {
 	return ctx
 }
 
-func (x *connection) watchConversation(c hub.Coordinator, m, key, watchKey string, cursor json.RawMessage) {
+// watchConversation sends what is new in the file from as the conversation key's. If they
+// aren't the same, it ends once key has a file of its own, with a page of that.
+func (x *connection) watchConversation(c hub.Coordinator, m, key, from, watchKey string, cursor json.RawMessage) {
 	x.mu.Lock()
 	ctx := x.watch(watchKey)
 	x.mu.Unlock()
@@ -271,7 +291,7 @@ func (x *connection) watchConversation(c hub.Coordinator, m, key, watchKey strin
 		if x.s.Chat != nil {
 			envelope += pageChatBudget
 		}
-		params := map[string]any{"key": key, "cursor": cursor, "budget": map[string]int{"bytes": min(60<<10, (64<<10)-envelope), "turns": 3, "envelopeBytes": envelope}}
+		params := map[string]any{"key": from, "cursor": cursor, "budget": map[string]int{"bytes": min(60<<10, (64<<10)-envelope), "turns": 3, "envelopeBytes": envelope}}
 		stream, e := c.Watch(ctx, "transcript.watch", params)
 		if e != nil {
 			x.err("", "coordinator")
@@ -318,6 +338,12 @@ func (x *connection) watchConversation(c hub.Coordinator, m, key, watchKey strin
 		}()
 		ticker := time.NewTicker(250 * time.Millisecond)
 		defer ticker.Stop()
+		var own <-chan time.Time
+		if from != key {
+			look := time.NewTicker(2 * time.Second)
+			defer look.Stop()
+			own = look.C
+		}
 		var pending map[string]json.RawMessage
 		flush := func() {
 			if pending != nil {
@@ -331,6 +357,13 @@ func (x *connection) watchConversation(c hub.Coordinator, m, key, watchKey strin
 				return
 			case <-ticker.C:
 				flush()
+			case <-own:
+				if x.readable(key) {
+					flush()
+					b, _ := json.Marshal(key)
+					x.conversation("conv.open", "", m, map[string]json.RawMessage{"key": b})
+					return
+				}
 			case page, ok := <-pages:
 				if !ok {
 					flush()

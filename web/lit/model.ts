@@ -966,6 +966,7 @@ export class HubStore extends HubState {
         break;
       case "agents.snapshot":
         this.forgetLulls();
+        this.followMoves(m.agents);
         this.agents = m.agents.map(named);
         this.tasks.seen(this.agents, this.now);
         this.seeFirstList();
@@ -1009,6 +1010,7 @@ export class HubStore extends HubState {
           previousKey = this.key,
           previousFilter = this.chat.filter,
           previousChatOn = this.chat.on;
+        this.followMoves(upsert);
         this.agents = this.agents
           .map((a) => upsert.find((b) => identity(a) === identity(b)) ?? a)
           .filter((a) => !remove.some((b) => identity(a) === identity(b)));
@@ -1155,6 +1157,7 @@ export class HubStore extends HubState {
             : latestEventID(previous?.previousPrompt, m.previousPrompt),
           agents: { ...keep?.agents, ...m.agents },
           subagent: m.subagent ?? previous?.subagent,
+          cleared: m.cleared ?? previous?.cleared,
           ...mergePeerChat(keep, m.events, m.peerChat, omitted),
           events: !replace
             ? mergeEvents(previous?.events ?? [], m.events)
@@ -1877,6 +1880,31 @@ export class HubStore extends HubState {
     this.agentStops.quiet();
     this.writeDrafts({ ...this.drafts, [this.draftKey]: text });
   }
+  /** A box agent that is told to be in another conversation than before takes along what is being
+   * written to it, and the page of a subagent that still runs. */
+  private followMoves(told: Agent[]) {
+    for (const a of told) {
+      const key = a.box && a.conv?.key,
+        was = this.agents.find((b) => identity(b) === identity(a))?.conv?.key;
+      if (!key || !was || key === was) continue;
+      const from = conversationID(a.m, was),
+        to = conversationID(a.m, key);
+      const { [from]: text, ...drafts } = this.drafts;
+      if (text && !drafts[to]) this.writeDrafts({ ...drafts, [to]: text });
+      this.boxFiles.move(this, from, to);
+      const id = this.route.startsWith(`/c/local/${was}/`)
+        ? this.route.split("/").at(-1)
+        : undefined;
+      if (id && a.background?.tasks?.some((task) => task.id === id)) {
+        this.route = `/c/local/${key}/${id}`;
+        history.replaceState(
+          history.state,
+          "",
+          `${this.route}${location.search}`,
+        );
+      }
+    }
+  }
   /** Text put back into a conversation's field that isn't on screen. */
   putDraft(key: string, text: string) {
     this.writeDrafts({ ...this.drafts, [key]: text });
@@ -2098,7 +2126,7 @@ export class HubStore extends HubState {
             text: said,
           })
         )
-          await this.clearSent(draftKey, text);
+          await this.clearSent(draftKey, text, a);
         return;
       }
       // Taken before anything is awaited: a second press finds them gone.
@@ -2124,7 +2152,7 @@ export class HubStore extends HubState {
       }
       // The message is saved, comments and all: the draft gives them up.
       if (comments) this.keepDrafts();
-      if (!preserveDraft) await this.clearSent(draftKey, text);
+      if (!preserveDraft) await this.clearSent(draftKey, text, a);
       return;
     }
     let input: SendInput;
@@ -2179,7 +2207,13 @@ export class HubStore extends HubState {
     if (!preserveDraft && !rejected) await this.clearSent(draftKey, text);
     return pending;
   }
-  private async clearSent(draftKey: string, text: string) {
+  /** Empties the field a message was sent from, also where the agent `a` has gone on in another
+   * conversation meanwhile, and the field with it (followMoves). */
+  private async clearSent(draftKey: string, text: string, a?: Agent) {
+    const now =
+      a && this.agents.find((b) => identity(a) === identity(b))?.conv?.key;
+    if (now && this.drafts[draftKey] === undefined)
+      draftKey = conversationID(a.m, now);
     if (this.drafts[draftKey] !== text) return;
     this.drafts = { ...this.drafts, [draftKey]: "" };
     this.storage.journalDrafts(this.drafts);

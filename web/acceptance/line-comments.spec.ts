@@ -220,6 +220,7 @@ test.describe("desk", () => {
     await field(page).fill("/home/u/x.go is wrong here");
     await send(page).click();
     await expect(chip(page)).toHaveCount(0);
+    // It goes once the hub has answered the command.
     await expect
       .poll(() => sent(page))
       .toMatchObject([
@@ -229,6 +230,43 @@ test.describe("desk", () => {
           comments: [{ text: "Why here?" }],
         },
       ]);
+  });
+
+  test("what a /clear left waiting goes with the first message of the new conversation", async ({
+    page,
+  }) => {
+    await open(page);
+    await record(page);
+    await page
+      .locator('[data-testid="attach"] + input[type=file]')
+      .setInputFiles({
+        name: "notes.md",
+        mimeType: "text/markdown",
+        buffer: Buffer.from("# Notes\n"),
+      });
+    const files = page.getByTestId("file-chip");
+    await expect(files).toContainText("8 B");
+    await file(page);
+    await comment(page, 3, "Why here?");
+    await close(page);
+    await field(page).fill("/clear");
+    await send(page).click();
+    await expect(field(page)).toHaveValue("");
+    await page.evaluate(() => window.__mockHub!.clear("a-2-idle"));
+    await expect(transcript(page).getByTestId("cleared")).toBeVisible();
+    await expect(chip(page)).toContainText("1 comment");
+    await expect(files).toContainText("notes.md");
+    expect(await sent(page)).toEqual([{ text: "/clear" }]);
+    await field(page).fill("Look");
+    await send(page).click();
+    await expect(chip(page)).toHaveCount(0);
+    await expect(files).toHaveCount(0);
+    await expect.poll(() => sent(page)).toHaveLength(2);
+    expect((await sent(page))[1]).toEqual({
+      text: "Look",
+      blocks: [expect.anything()],
+      comments: [expect.objectContaining({ text: "Why here?" })],
+    });
   });
 
   test("lines picked for a comment take over the mark of a linked line", async ({

@@ -1148,8 +1148,8 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
   bytes, only where it isn't JSON, and only what stands before any `{` or `[`, as a crash message. A message whose
   receipt was in it reads `unconfirmed`, never as not sent. `driver.reason`:
   - `output_lost`: the app says "Part of its output may be missing."
-  - `session_moved`, after a `/clear` or a change of session: once stopped the app says "It switched to another
-    conversation, which noclip doesn't show. Resume returns to this one."
+  - `session_moved`, after a change of session that no `/clear` explains: once stopped the app says "It switched to
+    another conversation, which noclip doesn't show. Resume returns to this one."
 - **Output that can't be read** while the agent runs. `driver.loss` says so, on an agent whose driver stays `stopping`.
   Discarding it is after the first trial (council session 033), so `agent.discard` is refused `not_supported`. Stopping
   the box ends the agent (`boxes/records.go:321–332`, not tested here), and `driverNote` says so.
@@ -1231,7 +1231,9 @@ first state on. The app hides its own copy once the conversation shows an event 
   tap, worked out again for each post, and the comparison leaves out `id`, `clientAt` and `heldMs`. The hub looks up the
   `rid` before the agent: the same message gets the saved state, and a changed one `rid_conflict`.
 - **Prompt:** `kind: "text"`, `payload: {text, blocks?}` ("Files", above). An agent that is initializing or busy takes a hold, which also waits
-  through a recovery. `send.cancel` drops a held one, and says `cancelled` again if repeated; later it is `too_late`.
+  through a recovery. `send.cancel` drops a held one, and says `cancelled` again if repeated; later it is `too_late`,
+  and of a `rid` that the device never sent `not_found`. The app offers Cancel once a message has waited for a second,
+  as most go at once, and puts the text back in the field.
   A `text` has no control character but newline and tab: another one is `bad_request`, and the app takes them out before
   it sends.
 - **Interrupt:** `kind: "interrupt"`, `payload: {key: "Escape"}`. It needs a live tap: the app never retries one, and the
@@ -1352,9 +1354,8 @@ the harness said to the request, and the turn ends with its own result, in the A
 After `unknown` or `unconfirmed` the app says that sending the text again could deliver it twice
 (`boxRecoveryText`). A send still `sending` after 30 seconds is shown as not confirmed yet, with Stop.
 
-**After the first trial,** though the types and this section have them: `send.cancel` of a box `rid` (the app shows no
-Cancel; stopping the agent drops a held prompt, and an unsaved one can be dropped on the device), the 24-hour limit, the
-32 per device and 4 MiB limits, `queuePos`, and the receipts `still_queued` and `conflict`.
+**After the first trial,** though the types and this section have them: the 24-hour limit, the 32 per device and 4 MiB
+limits, `queuePos`, and the receipts `still_queued` and `conflict`.
 
 **Box messages have their own stream,** and `send.state`, `sends.more` and the `sends` cursor stay as they are.
 
@@ -1380,11 +1381,11 @@ diagnostic, attribution or capability a box supplies routes a request, names a t
 | Agent field | Where the hub gets it |
 |---|---|
 | `m`, `term`, `box`, `kind`, `harnessName` | Its own box record and the harness chosen at `agent.start`. |
-| `name` | The one given since its start ("Names", below), else the one given at `agent.start`, else empty: the app then shows the folder's last part. Only a label: nothing finds an agent by it. |
+| `name` | The one given since its start ("Names", below), else the one given at `agent.start`, else empty: the app then shows the folder's last part. Only a label: nothing finds an agent by it. After a `/clear` an agent that the user started gets a new one in place of the start's, made of the first words they write next, as the app makes the first; comments and files are none. One given since holds. |
 | `renamed` | `{by: "user"\|"agent", was}`, only where `name` was given since the start: who gave it, and the name without it, which may be `""`. |
 | `session` | A Claude Code host agent's session ID, once a message has been written to it or it went on with a conversation: with `cwd`, what `claude --resume` takes. |
 | `startedBy` | The saved start's starter: the ID of the agent in the same box that started this one. Left out when the user did, as for every agent so far. |
-| `conv.key`, `cwd` | The saved start: the session and folder noclip chose, never the ones the output names. `cwd` is sent with the box's or host's home written `~` (`~` itself, or `~/…`); what is saved is the full path. |
+| `conv.key`, `cwd` | The saved start: the session and folder noclip chose. Only after a `/clear` is the session the one that Claude Code went on in, and `conv.key` changes while the agent runs. `cwd` is sent with the box's or host's home written `~` (`~` itself, or `~/…`); what is saved is the full path. |
 | `turn` | A handle the hub mints from the job and the position where it committed the turn's opening, never the harness's UUID. Not listed while the driver is `initializing`. The Interrupt checks it again after waiting to write. |
 | `status` | The first that holds: `unknown` unless the driver is live and followed (no `driver.reason`), or with `outcome: "unknown"`; `blocked` while it has an open question; `working` while a committed turn is open; else `idle`. A suspended agent keeps its `turn` and questions. |
 | `since`, `asOf` | The hub's clock, when it committed the fact. Kept in memory: after a restart they are the time of the last row in the session's file, once that is read, but none for an agent at work. One that waits for an answer has its oldest question's. Left out while the hub doesn't know them, and the app then shows no time or duration. |
@@ -1680,6 +1681,17 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
     stays split.
   - A hub from before this rule gave one event for such a row. A new hub's page has another `gen`, so it replaces the old
     one, and the two never stand side by side.
+- **After a `/clear`** the agent has another `conv.key`, by `agents.delta`. No page or change of one conversation comes
+  under the other's key: until the hub reads the new one it sends nothing, and answers `conv.before` and the like with
+  `not_found`. The app opens the new key.
+  - **`cleared: {at, before?}`** is on every whole page of a conversation that an agent began with a `/clear`, also on one
+    read as an old conversation: when, in ms, and the key of the conversation before it, to be opened with `m` `local`.
+    `before` is missing for a box's agent, whose files the hub can't read, and where the `/clear` was the first
+    message, which leaves no file. The page's first event is the command itself, a `user` event with `source: "command"`.
+  - **A subagent that runs over a `/clear`** goes on under the new session's key, and Claude Code writes the rest of its
+    file there, from its next step on. Until then the hub answers for the new key with the part before. Then it sends a
+    `conv.page` without `re` and with another `gen`, which has only the new part. Its `cleared.before` is the key of the
+    part before. A subagent that began after the `/clear` has no `cleared`.
 - History ends at a refused session move, and a reconnect gets the same end. The hub never sends `conv.moved` on a box's
   word; the move shows as `driver.reason: "session_moved"`.
 

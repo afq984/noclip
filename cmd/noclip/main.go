@@ -637,7 +637,7 @@ func run() error {
 		web.handler.Boxes.Resume = host.resume(serving)
 		web.handler.Boxes.Models, web.handler.Boxes.Configure = host.models, host.configure
 		web.handler.Boxes.Rename = host.rename
-		web.handler.Boxes.Converse, web.handler.Boxes.Send = host.converse, host.send
+		web.handler.Boxes.Converse, web.handler.Boxes.Send, web.handler.Boxes.Cancel = host.converse, host.send, host.cancel
 		web.handler.Boxes.Changed = host.read
 		if host.hostAgents {
 			web.handler.Boxes.Files = &fileview.Pool{}

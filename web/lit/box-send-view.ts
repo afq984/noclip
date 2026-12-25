@@ -8,6 +8,7 @@ import type { TranscriptEvent } from "../shared/protocol.ts";
 import type { BoxMessage } from "./box-send.ts";
 import { boxHold } from "./boxes.ts";
 import { heldFor } from "./catch-up.ts";
+import { clears } from "./clear.ts";
 import type { HubStore } from "./model.ts";
 import { time } from "./presentation.ts";
 
@@ -76,7 +77,9 @@ function progress(model: HubStore, m: BoxMessage) {
     const state = model.agent?.driver?.state;
     return state === "starting" || state === "initializing"
       ? "◷ Goes in when the agent is ready"
-      : "◷ Waiting · goes in at a safe point";
+      : clears(m.text)
+        ? "◷ Waiting · clears after this turn"
+        : "◷ Waiting · goes in at a safe point";
   }
   if (s.state !== "done")
     return model.boxSends.unconfirmed(m) ? "Not confirmed yet" : "Sending…";

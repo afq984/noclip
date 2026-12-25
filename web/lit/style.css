@@ -3554,6 +3554,10 @@ summary {
   color: var(--text-muted);
   font-size: var(--text-sm);
 }
+.boundary > .text-button {
+  margin-left: calc(-1 * var(--space-2));
+  font-size: inherit;
+}
 /* Why a box agent didn't start: a word in the error colour, then the harness's own. */
 .start-failed {
   display: flex;

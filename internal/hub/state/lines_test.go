@@ -95,6 +95,17 @@ func TestLines(t *testing.T) {
 			t.Errorf("a new app gets %s", at.Agents[0].Line2)
 		}
 
+		// It's gone once the agent goes on with an empty conversation.
+		a.Conv = &hub.Conv{Key: "claude/one"}
+		r.BoxAgents(lineBox, []hub.Agent{a})
+		want("the same conversation", "agent idle "+last)
+		a.Conv = &hub.Conv{Key: "claude/another"}
+		r.BoxAgents(lineBox, []hub.Agent{a})
+		want("another conversation", "agent idle ")
+		doing("", "Done.", false)
+		time.Sleep(time.Minute)
+		p.news(t)
+
 		// One that goes takes its line along.
 		r.BoxAgents(lineBox, nil)
 		r.BoxAgents(lineBox, []hub.Agent{a})

@@ -386,6 +386,98 @@ test("one the hub put off can be cancelled, and its text is the draft again", as
   assert.equal(app.model.draft, "Typed since.\nWhen you're up.");
 });
 
+test("one that waits in the hub can be cancelled, and its text is the draft again", async (t) => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => mock.timers.reset());
+  const hub = boxHub("working");
+  const app = await run(t, hub);
+  const of = () =>
+    app.model.boxSends.cancellable(app.model, app.model.boxSends.all[0]!);
+  await app.model.compose("/clear");
+  await app.model.compose("And then this.");
+  await settle();
+  const [m] = app.model.boxSends.all;
+  assert.equal(m!.state!.state, "queued");
+  // Most go at once: a button that comes and goes would only flicker.
+  mock.timers.tick(999);
+  assert.equal(of(), undefined);
+  mock.timers.tick(1);
+  assert.equal(of(), "yes");
+  assert.ok(!app.model.boxSends.unconfirmed(m!));
+  app.model.setDraft("Typed since.");
+  const back = app.model.boxSends.takeBack(app.model, m!);
+  assert.equal(of(), "wait");
+  void app.model.boxSends.takeBack(app.model, m!);
+  await back;
+  assert.deepEqual(
+    app.sent.filter((m) => m.t === "send.cancel").map((x) => x.rid),
+    [m!.rid],
+  );
+  assert.deepEqual(
+    app.model.boxSends.all.map((m) => m.text),
+    ["And then this."],
+  );
+  assert.equal(app.model.draft, "Typed since.\n/clear");
+  assert.equal(app.saved().messages.length, 1);
+});
+
+test("a new agent's first message has no Cancel, nor has one from before a new pairing", async (t) => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => mock.timers.reset());
+  for (const [special, want] of [
+    [{}, "yes"],
+    [{ first: true }, undefined],
+    [{ elsewhere: true }, undefined],
+  ] as const) {
+    const hub = boxHub("working");
+    const app = await run(t, hub);
+    await app.model.compose("One.");
+    await settle();
+    app.model.dispose();
+    const saved = app.saved();
+    Object.assign(saved.messages[0]!, special);
+    const later = await run(t, hub, app.storage);
+    mock.timers.tick(1000);
+    const [m] = later.model.boxSends.all;
+    assert.equal(later.model.boxSends.cancellable(later.model, m!), want);
+  }
+});
+
+test("one the agent got first stays, and one given back elsewhere waits there", async (t) => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => mock.timers.reset());
+  const hub = boxHub("working");
+  const app = await run(t, hub);
+  await app.model.compose("One.");
+  await settle();
+  mock.timers.tick(1000);
+  // The user goes to another page before the answer.
+  let [m] = app.model.boxSends.all;
+  const back = app.model.boxSends.takeBack(app.model, m!);
+  app.model.route = "/";
+  await back;
+  const [left] = app.model.boxSends.all;
+  assert.equal(
+    left!.state!.state === "done" && left!.state!.outcome,
+    "cancelled",
+  );
+  assert.equal(app.model.boxSends.cancellable(app.model, left!), undefined);
+  assert.equal(app.model.draft, "");
+
+  app.model.route = "/a/box:b-scenario/a-scenario";
+  await settle();
+  await app.model.compose("Two.");
+  await settle();
+  mock.timers.tick(1000);
+  m = app.model.boxSends.all[1];
+  hub.holdPageReplies("box.send.state", true);
+  hub.setStatus("box:b-scenario", "a-scenario", "idle");
+  await app.model.boxSends.takeBack(app.model, m!);
+  assert.ok(app.sent.some((x) => x.t === "send.cancel" && x.rid === m!.rid));
+  assert.equal(app.model.boxSends.all[1]!.text, "Two.");
+  assert.equal(app.model.draft, "");
+});
+
 test("a try under way can't be cancelled, and neither can one that lost an answer", async (t) => {
   mock.timers.enable({ apis: ["setTimeout", "Date"] });
   t.after(() => mock.timers.reset());
@@ -562,6 +654,37 @@ test("without a connection the copy stays, and waits anew once it's back", async
   assert.equal(app.model.boxSends.all.length, 1);
   t.mock.timers.tick(1);
   assert.equal(app.model.boxSends.all.length, 0);
+});
+
+test("a message that goes out as the agent moves on after a /clear leaves no copy in the field", async (t) => {
+  const hub = boxHub("working");
+  const app = await run(t, hub);
+  const { model } = app;
+  const { set } = model.storage;
+  for (const typed of ["next task", "next task, and more"]) {
+    const held: (() => void)[] = [];
+    model.storage.set = async (key: string, data: unknown) => {
+      if (key === "boxSends")
+        await new Promise<void>((done) => held.push(done));
+      return set(key, data);
+    };
+    model.setDraft("next task");
+    const going = model.compose("next task");
+    await settle();
+    const from = model.key;
+    hub.clear("a-scenario");
+    await settle();
+    assert.notEqual(model.key, from);
+    assert.equal(model.draft, "next task");
+    if (typed !== model.draft) model.setDraft(typed);
+    model.storage.set = set;
+    for (const save of held) save();
+    await going;
+    await settle();
+    // What was written since is no copy.
+    assert.equal(model.draft, typed === "next task" ? "" : typed);
+  }
+  assert.equal(app.posted().length, 2);
 });
 
 test("a message the device can't save keeps its comments", async (t) => {

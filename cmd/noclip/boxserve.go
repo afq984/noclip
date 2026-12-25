@@ -240,6 +240,17 @@ func (h *hubBoxes) send(ctx context.Context, q boxes.Send, text, perAgent int) (
 	return m.Send(ctx, q, text, perAgent)
 }
 
+// cancel runs the app's send.cancel of such a message.
+func (h *hubBoxes) cancel(ctx context.Context, device, rid string) (boxes.SendState, error) {
+	h.mu.Lock()
+	m := h.manager
+	h.mu.Unlock()
+	if m == nil {
+		return boxes.SendState{}, boxes.ErrNoSend
+	}
+	return m.Cancel(ctx, device, rid)
+}
+
 // models runs the app's agent.models. It turns nothing on, as send doesn't.
 func (h *hubBoxes) models(ctx context.Context, box, agent string) (boxes.AgentModels, error) {
 	h.mu.Lock()

@@ -13,6 +13,8 @@ import type {
 } from "../shared/protocol.ts";
 import { markdown } from "./markdown-view.ts";
 import { textMarkdown } from "./chat-markdown.ts";
+import { isClear } from "./clear.ts";
+import { clearedLine } from "./clear-view.ts";
 import { openHostFile } from "./host-file.ts";
 import "./pictures.ts";
 import { stepIcon } from "./icons.ts";
@@ -471,6 +473,14 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
     let body;
     switch (e.kind) {
       case "user":
+        if (isClear(e)) {
+          const at = Date.parse(e.ts ?? "");
+          body = clearedLine(
+            this.model,
+            this.model.page?.cleared ?? (at ? { at } : {}),
+          );
+          break;
+        }
         // The bubble is for the user's own words only (api.md §2.9, "Conversations").
         if (e.from?.event) {
           body = this.notice(e);

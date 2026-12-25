@@ -2,6 +2,7 @@ package agentwire
 
 import (
 	"encoding/json"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 )
@@ -14,23 +15,75 @@ const MaxName = 64
 // Joiners and variation selectors are part of how emoji and some scripts are
 // written, so they may follow something visible.
 func ValidName(name string) bool {
+	return utf8.ValidString(name) && fits(name, MaxName) && name != "" && shown(name) == name
+}
+
+func fits(name string, n int) bool {
 	wire, _ := json.Marshal(name)
-	if !utf8.ValidString(name) || len(wire)-2 > MaxName {
-		return false
-	}
+	return len(wire)-2 <= n
+}
+
+// shown is a line without what a name can't have, or "" if it has nothing to see.
+func shown(line string) string {
 	seen := false
-	for _, r := range name {
+	line = strings.Map(func(r rune) rune {
 		switch {
 		case unicode.In(r, unicode.Join_Control, unicode.Variation_Selector):
 			if !seen {
-				return false
+				return -1
 			}
 		case unicode.IsControl(r), r == '\u2800', // braille with no dots
 			unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp, unicode.Other_Default_Ignorable_Code_Point):
-			return false
+			return -1
 		case unicode.In(r, unicode.L, unicode.N, unicode.P, unicode.S):
 			seen = true
 		}
+		return r
+	}, line)
+	if !seen {
+		return ""
 	}
-	return seen
+	return line
+}
+
+// FirstWords is what an agent is called after a message of the user's: the first words
+// of its first line with something to see, with "…" where that line is cut, or "" if no
+// name can be made of it. The app names a new agent so too (web/lit/agent-start.ts).
+func FirstWords(text string) string {
+	const most = MaxName - len("…")
+	line := ""
+	for l := range strings.FieldsFuncSeq(text, func(r rune) bool { return strings.ContainsRune("\n\v\f\r\u0085\u2028\u2029", r) }) {
+		if line = shown(strings.ReplaceAll(l, "\t", " ")); line != "" {
+			break
+		}
+	}
+	name := ""
+	for word := range strings.FieldsSeq(line) {
+		next := strings.TrimSpace(name + " " + word)
+		if !fits(next, most) {
+			if name == "" {
+				name = head(word, most)
+			}
+			return name + "…"
+		}
+		name = next
+	}
+	return name
+}
+
+// head is as much of a longer word as fits in n, cut between characters as they're seen.
+func head(word string, n int) string {
+	cut, last := 0, rune(0)
+	for i, r := range word {
+		inside := last == '\u200d' || r >= 0x1f3fb && r <= 0x1f3ff || // an emoji's next part, or its skin
+			unicode.In(r, unicode.M, unicode.Join_Control, unicode.Variation_Selector)
+		if last = r; inside {
+			continue
+		}
+		if !fits(word[:i], n) {
+			break
+		}
+		cut = i
+	}
+	return word[:cut]
 }

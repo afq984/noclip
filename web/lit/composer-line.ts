@@ -4,6 +4,7 @@ import { filesHint } from "./box-files.ts";
 import { boxOf, boxOffer } from "./boxes.ts";
 import { commentCount, commentsHint, commentsOf } from "./comments.ts";
 import { heldHint } from "./catch-up.ts";
+import { clears } from "./clear.ts";
 import type { HubStore } from "./model.ts";
 
 /** Live chat's line, as chat-controls.ts words it. */
@@ -134,7 +135,9 @@ function howItGoes(
   if (a.ask) return "goes in once the question is answered";
   return a.driver?.state === "starting" || a.driver?.state === "initializing"
     ? "goes in when the agent is ready"
-    : "goes in at a safe point, without interrupting";
+    : clears(model.draft)
+      ? "clears after this turn"
+      : "goes in at a safe point, without interrupting";
 }
 
 /**

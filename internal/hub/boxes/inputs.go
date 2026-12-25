@@ -399,7 +399,7 @@ func allocate(ctx context.Context, c *sql.Conn, w *input, send *bool, hold bool,
 			return err
 		}
 	} else if err := errors.Join(changeOne(ctx, c, `UPDATE box_requests SET state='dispatched'
-		WHERE box=? AND hub_id=? AND state='held'`, k.Box, w.HubID), sendChanged(ctx, c, *w, "")); err != nil {
+		WHERE box=? AND hub_id=? AND state='held'`, k.Box, w.HubID), sendChanged(ctx, c, *w, ""), clearOrName(ctx, c, *w)); err != nil {
 		return err
 	}
 	w.InputID = id

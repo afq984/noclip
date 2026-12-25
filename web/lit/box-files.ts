@@ -216,6 +216,20 @@ export class BoxFiles {
     );
   }
 
+  /** A draft that goes on under another key. */
+  move(model: HubStore, from: string, to: string) {
+    const files = this.of(from);
+    if (!files.length || this.of(to).length) return;
+    for (const { id } of files) this.abort(id);
+    this.set(from, []);
+    this.set(
+      to,
+      files.map((f) =>
+        f.state === "uploading" ? { ...f, state: "waiting" } : f,
+      ),
+    );
+    this.fit(model, to);
+  }
   add(model: HubStore, key: string, added: Added[]) {
     const limits = model.boxSupport?.attach;
     if (!limits || !added.length) return;
