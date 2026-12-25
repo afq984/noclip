@@ -978,6 +978,10 @@ export class ChatModel {
       return this.discardHeld(msg);
     return this.request({ t: "chat.cancel", id: this.host.id(), msg });
   }
+  /** Whether any conversation's composer has files, which only this page holds. */
+  get attached() {
+    return Object.values(this.tray.get()).some((chips) => chips.length);
+  }
   private setChips(key: string, chips: UploadChip[]) {
     this.tray.set({ ...this.tray.get(), [key]: chips });
   }

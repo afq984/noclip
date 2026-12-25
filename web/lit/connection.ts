@@ -5,6 +5,7 @@ import {
   credentials,
   enablePush,
   mockAuth,
+  newestShell,
   pair,
   readMeta,
   realAuth,
@@ -35,7 +36,26 @@ async function release() {
   ]);
 }
 
+/** How long a reload waits for the hub before it takes the copy kept here. */
+const patience = 10_000;
+/** Whether it succeeds, and within a reload's patience. */
+const answers = (work: Promise<unknown>) =>
+  Promise.race([
+    work.then(
+      () => true,
+      () => false,
+    ),
+    new Promise<boolean>((resolve) =>
+      setTimeout(() => resolve(false), patience),
+    ),
+  ]);
+/** The page as the hub serves it now, where no service worker stands between. */
+async function fetchPage() {
+  if (!(await fetch("/", { cache: "no-store" })).ok) throw Error("no page");
+}
+
 export class Connection {
+  private reloadingState = new Signal.State(false);
   private phaseState = new Signal.State<
     "loading" | "pair" | "paired" | "app" | "update"
   >("loading");
@@ -82,6 +102,10 @@ export class Connection {
   /** What pairing with the hub here would delete. */
   get loss() {
     return this.lossState.get();
+  }
+  /** A reload has been asked for and is on its way. */
+  get reloading() {
+    return this.reloadingState.get();
   }
   get label() {
     if (boxPreview) return "Simulated";
@@ -345,6 +369,27 @@ export class Connection {
     if ("caches" in window)
       for (const key of await caches.keys()) await caches.delete(key);
     await this.end();
+  }
+  /** Reloads into the newest app the hub serves, or into the copy kept here if the hub doesn't
+   * answer. With neither it stays, as a reload would end on the browser's error page, and
+   * answers that with words to say. */
+  async reload(): Promise<string | undefined> {
+    if (this.reloadingState.get()) return;
+    this.reloadingState.set(true);
+    const registration = await navigator.serviceWorker
+      ?.getRegistration()
+      .catch(() => undefined);
+    const reached = await answers(
+      registration ? newestShell(registration) : fetchPage(),
+    );
+    const copy =
+      !!registration?.active && !!(await globalThis.caches?.match("/"));
+    if (!reached && !copy) {
+      this.reloadingState.set(false);
+      return "Can't reach the hub, so noclip wasn't reloaded.";
+    }
+    await within(this.store.keep());
+    location.reload();
   }
   dispose() {
     clearTimeout(this.grace);
