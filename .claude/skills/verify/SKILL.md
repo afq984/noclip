@@ -26,8 +26,10 @@ Read the screenshots of what you changed: a step that passes says nothing about 
 - Makes a 190 MiB conversation as a terminal would have left it (`conversation.mjs`; `--mib N` for
   another size), and a 3 MiB one.
 - In the browser, at a desk's size: pairs, goes on with the long conversation ("Continue here"),
-  sends, loads earlier messages, reloads, goes back to the first message of the short one while the agent writes, starts a
-  new agent, has one run a subagent and a command in the background, and looks at the long conversation at a phone's width.
+  sends, loads earlier messages, reloads, goes back to the first message of the short one while the
+  agent writes, starts a new agent, has one run a subagent and a command in the background, uses
+  the app's own Reload (also without the hub, and into a newer build), and looks at the long
+  conversation at a phone's width.
 
 ## Check your own change
 
@@ -51,6 +53,7 @@ A step gets `page` (Playwright's, at a desk's size), `url` (the hub), `sessions.
 `sessions.small` (the made-up conversations), `questions.big` and `questions.small` (the number of
 each one's last question), `out` (the folder for your own screenshots), and:
 
+- `reach(false)` takes the hub out of the browser's reach, `reach(true)` brings it back.
 - `continueHere(page, url, sessions.small)` goes on with a made-up conversation, or, once a step
   has, goes back to its agent. Its History page is `${url}/c/local/claude/<session>`; its agent's
   address begins `${url}/a/` (`page.url()` once there).

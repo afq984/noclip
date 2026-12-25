@@ -70,10 +70,31 @@ for (const name of ["account.sh", "conversation.mjs"]) copy(path.join(here, name
 const freePort = () => new Promise((done) => {
   const server = net.createServer().listen(0, "127.0.0.1", () => { const { port } = server.address(); server.close(() => done(port)); });
 });
+/** The way from the browser to the hub, as a reverse proxy would be, so that a step can take the
+ * hub out of reach: the browser's own "offline" leaves a service worker's requests alone. */
+async function relay(to) {
+  const open = new Set();
+  let down = false;
+  const server = net.createServer((near) => {
+    if (down) return void near.destroy();
+    const far = net.connect(to, "127.0.0.1");
+    for (const socket of [near, far]) {
+      open.add(socket);
+      socket.on("error", () => {});
+      socket.on("close", () => { open.delete(socket); near.destroy(); far.destroy(); });
+    }
+    near.pipe(far).pipe(near);
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const cut = () => { for (const socket of open) socket.destroy(); };
+  return { port: server.address().port, reach: (reachable) => { down = !reachable; if (down) cut(); }, close: () => { cut(); server.close(); } };
+}
+
 const api = await standin();
 const port = await freePort();
+const front = await relay(port);
 const sessions = { big: randomUUID(), small: randomUUID() };
-let remote, browser, failed = 0, stuck = false;
+let remote, browser, failed = 0, stuck = false, saidNo = false;
 /** A step on a page that froze would never end. */
 function limited(step, ms = 120_000) {
   let timer;
@@ -85,7 +106,7 @@ function limited(step, ms = 120_000) {
 try {
   console.log(`${seconds()}s using ${account}; making a ${args.mib} MiB conversation there`);
   remote = spawn("ssh", ["-o", "BatchMode=yes", "-o", "ServerAliveInterval=10", account,
-    `bash ${stage}/account.sh ${stage} ${port} ${api.address().port} ${Number(args.mib)} ${sessions.big} ${sessions.small}`]);
+    `bash ${stage}/account.sh ${stage} ${port} ${api.address().port} ${Number(args.mib)} ${sessions.big} ${sessions.small} ${front.port}`]);
   const log = fs.createWriteStream(path.join(out, "account.log"));
   remote.stderr.pipe(log);
   const ready = await new Promise((done, fail) => {
@@ -98,7 +119,10 @@ try {
         } catch {
           fail(Error(`the account's script said what can't be read: ${line}`));
         }
-      } else if (line.startsWith("FAIL ")) fail(Error(line.slice(5)));
+      } else if (line.startsWith("FAIL ")) {
+        saidNo = true;
+        fail(Error(line.slice(5)));
+      }
     });
     // Not "exit": what it said last may still be on its way.
     remote.on("close", (status) => fail(Error(`the account's script ended (${status}); see ${out}/account.log`)));
@@ -109,19 +133,20 @@ try {
     // As at a desk: scroll bars take their room.
     ignoreDefaultArgs: ["--hide-scrollbars"], proxy: { server: `http://127.0.0.1:${api.address().port}`, bypass: "127.0.0.1" } });
   const desk = { width: 1106, height: 723 };
-  const page = await browser.newPage({ viewport: desk, deviceScaleFactor: 1.5, serviceWorkers: "block" });
+  const page = await browser.newPage({ viewport: desk, deviceScaleFactor: 1.5, serviceWorkers: "allow" });
   page.setDefaultTimeout(15_000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(String(error)));
-  const url = `http://127.0.0.1:${port}`;
+  const url = `http://127.0.0.1:${front.port}`;
   /** What every step gets. `questions` is the number of each made-up conversation's last one. */
-  const context = { page, url, sessions, out, questions: { big: ready.big, small: ready.small }, send, until, continueHere };
-  const all = [...steps.map(([name, step]) => [name, (given) => step({ ...given, code: ready.pair.code })]), ...own];
+  const context = { page, url, sessions, out, questions: { big: ready.big, small: ready.small }, send, until, continueHere, reach: front.reach };
+  const all = [...steps.map(([name, step]) => [name, (given) => step({ ...given, code: ready.pair.code, stage })]), ...own];
   for (const [name, step] of all) {
     const from = Date.now();
     const shot = path.join(out, `${name.replace(/\W+/g, "-")}.png`);
     try {
       errors.length = 0;
+      front.reach(true);
       // Every step begins at a desk's size, whatever the last one left.
       await limited(page.setViewportSize(desk).then(() => step(context)));
       if (errors.length) throw Error(`page error: ${errors[0]}`);
@@ -139,18 +164,20 @@ try {
   console.log(`FAIL  ${error.message}`);
 } finally {
   await browser?.close().catch(() => {});
-  if (remote && remote.exitCode === null) {
+  if (remote && remote.exitCode === null && remote.signalCode === null) {
     const ended = new Promise((done) => remote.once("close", done));
     remote.stdin.end();
     await ended;
   }
   // Killed or broken off, it hasn't tidied: the run doesn't count as one that left nothing.
-  if (remote && remote.exitCode !== 0) {
+  // One that said why it stopped has tidied itself, or touched nothing.
+  if (remote && remote.exitCode !== 0 && !saidNo) {
     failed++;
     console.log(`FAIL  the account's script ended with ${remote.exitCode ?? remote.signalCode}: the next run removes what it left; see ${out}/account.log`);
   }
   api.closeAllConnections();
   api.close();
+  front.close();
 }
 console.log(`${failed ? `FAILED: ${failed}` : "PASSED"} in ${seconds()}s. Screenshots and the hub's log: ${out}`);
 process.exit(failed ? 1 : 0);

@@ -2,6 +2,7 @@
 // A step of your own has the same shape: the default export of a file given with --step.
 // It gets what these get, `send`, `until` and `continueHere` among it.
 
+import fs from "node:fs";
 import path from "node:path";
 
 const composer = (page) => page.getByTestId("composer-input");
@@ -67,11 +68,9 @@ const count = async (page) => Number(await transcript(page).getAttribute("data-e
 const loading = (page) => transcript(page).getByText("Loading earlier messages…").count();
 const settle = () => new Promise((done) => setTimeout(done, 300));
 
-/** Scrolls to the top, and gives the first question in sight there and how far below the top of
- * the transcript it stands. It's looked for two frames later: rows out of sight aren't built. */
-const top = (page) => transcript(page).evaluate(async (log) => {
-  log.scrollTop = 0;
-  for (let i = 0; i < 2; i++) await new Promise((done) => requestAnimationFrame(done));
+/** The first question in sight, how far below the top of the transcript it stands, and how many
+ * events the transcript holds. */
+const inSight = (page) => transcript(page).evaluate((log) => {
   const edge = log.getBoundingClientRect();
   const had = Number(log.getAttribute("data-event-count"));
   for (const row of log.querySelectorAll(".msg-user")) {
@@ -80,6 +79,16 @@ const top = (page) => transcript(page).evaluate(async (log) => {
     if (number && at >= 0 && at < edge.height) return { had, number, at };
   }
 });
+
+/** Scrolls to the top, and says what's in sight there. It looks two frames later: rows out of
+ * sight aren't built. */
+async function top(page) {
+  await transcript(page).evaluate(async (log) => {
+    log.scrollTop = 0;
+    for (let i = 0; i < 2; i++) await new Promise((done) => requestAnimationFrame(done));
+  });
+  return inSight(page);
+}
 
 /** Goes to the top, as one who wants what's before, and presses "Load earlier messages" if that
  * alone brings nothing: older messages must come, the reader's place staying, or the button go.
@@ -155,10 +164,18 @@ export const steps = [
     if (!placed) throw Error("the reader's place was never checked: no page was caught before it came");
   }],
   ["reload", async ({ page, questions }) => {
+    const place = await inSight(page);
+    if (!place) throw Error("no question in sight to come back to");
     await page.reload();
     await composer(page).waitFor();
-    await until("the conversation isn't there after a reload", async () =>
-      (await shown(page)).at(-1) === questions.big && (await transcript(page).getByText("Done: Say heron.", { exact: false }).count()));
+    await until(`the reader's place didn't come back: ${place.number} isn't where it was`, async () => {
+      const now = await inSight(page);
+      return now?.number === place.number && Math.abs(now.at - place.at) <= 8;
+    });
+    await until("the conversation isn't all there after a reload", async () => {
+      await transcript(page).evaluate((log) => { log.scrollTop = log.scrollHeight; });
+      return (await shown(page)).at(-1) === questions.big && (await transcript(page).getByText("Done: Say heron.", { exact: false }).count());
+    });
     await send(page, "Say otter.");
   }],
   ["back to the first message, while the agent writes", async ({ page, url, sessions, questions }) => {
@@ -193,6 +210,43 @@ export const steps = [
     await page.screenshot({ path: path.join(out, "background-open.png") });
     await until("the subagent that ended isn't marked", () => list.locator(".task-row--ended", { hasText: "Check the links" }).count(), 30_000);
     await until("the line stays after everything ended", async () => !(await list.count()), 30_000);
+  }],
+  ["Reload, in the app: draft and page back, without the hub, and into a newer build", async ({ page, url, sessions, questions, stage, reach }) => {
+    await continueHere(page, url, sessions.big);
+    const address = page.url(), words = "a draft: heron";
+    await until("no service worker is in charge", () => page.evaluate(() => !!navigator.serviceWorker.controller));
+    const newer = page.locator('meta[name="build"]');
+    const pressReload = async (after) => {
+      await page.getByRole("button", { name: "More", exact: true }).click();
+      const loaded = page.waitForEvent("load", { timeout: 40_000 });
+      await page.getByRole("dialog").getByRole("button", { name: "Reload noclip" }).click();
+      await loaded.catch(() => { throw Error(`${after}: Reload didn't reload`); });
+      await composer(page).waitFor();
+      await until(`${after}: the draft is gone`, async () => (await composer(page).inputValue()) === words);
+      if (page.url() !== address) throw Error(`${after}: another page came back, ${page.url()}`);
+      await until(`${after}: the conversation is gone`, async () => (await shown(page)).at(-1) === questions.big);
+    };
+    await composer(page).fill(words);
+    await pressReload("with the same build");
+
+    // The hub gets a newer build: the same one, marked, with a worker of another name.
+    const change = (file, from, to) => {
+      const whole = path.join(stage, "web", file);
+      const old = fs.readFileSync(whole, "utf8"), text = old.replace(from, to);
+      if (text === old) throw Error(`${file} has nothing like ${from} to change`);
+      fs.writeFileSync(whole, text);
+      for (const packed of [".br", ".gz"]) fs.rmSync(whole + packed, { force: true });
+    };
+    change("index.html", "</head>", '<meta name="build" content="newer"></head>');
+    change("sw.js", /hub-shell-[0-9a-f]{16}/, "hub-shell-0000000000000002");
+    // Out of reach first: the kept copy is still the older build, which also shows that it was.
+    reach(false);
+    await pressReload("out of the hub's reach");
+    if (await newer.count()) throw Error("the newer build came while the hub was out of reach");
+    reach(true);
+    await pressReload("with a newer build");
+    if (!(await newer.count())) throw Error("the newer build didn't come at one press");
+    await composer(page).fill("");
   }],
   ["phone width, in the long conversation", async ({ page, url, sessions }) => {
     await page.setViewportSize({ width: 390, height: 844 });

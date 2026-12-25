@@ -29,7 +29,7 @@ const record = (fields) => {
 };
 const user = (content, more = {}) => record({ type: "user", message: { role: "user", content }, ...more });
 const assistant = (content, stop) => record({ type: "assistant", requestId: `req_${++ids}`, message: { id: `msg_${ids}`, type: "message", role: "assistant",
-  model: "claude-sonnet-5-6", content: [content], stop_reason: stop, usage: { input_tokens: 2000, output_tokens: 100 } } });
+  model: "made-up-model", content: [content], stop_reason: stop, usage: { input_tokens: 2000, output_tokens: 100 } } });
 
 const size = Number(mib) * 2 ** 20;
 // One stretch of 2 MiB without a message, near the end, as a long run of steps makes.

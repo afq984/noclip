@@ -1,10 +1,10 @@
 #!/bin/bash
 # The test account's side of a run. Everything is in a new folder in its home, in units made for
 # the run, and goes when its input ends, however the run ends.
-# Usage: account.sh STAGE HUB_PORT API_PORT BIG_MIB BIG_SESSION SMALL_SESSION
+# Usage: account.sh STAGE HUB_PORT API_PORT BIG_MIB BIG_SESSION SMALL_SESSION PUBLIC_PORT
 set -eu
 umask 077
-stage=$1 hub=$2 api=$3 mib=$4 big=$5 small=$6
+stage=$1 hub=$2 api=$3 mib=$4 big=$5 small=$6 front=$7
 # The stage belongs to whoever runs the driver: never that account, which may be somebody's own.
 if [ "$(stat -c %u -- "$stage")" = "$(id -u)" ]; then
   echo "FAIL this is the account the run was started from; use a test account"
@@ -97,7 +97,7 @@ last_small=$(node "$stage/conversation.mjs" "$project/$small.jsonl" 3 "$small" "
 
 cat >"$home/.config/noclip/noclip.toml" <<TOML
 listen = "127.0.0.1:$hub"
-public_url = "http://127.0.0.1:$hub"
+public_url = "http://127.0.0.1:$front"
 assets = "$stage/web"
 host_agents = true
 TOML
