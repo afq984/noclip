@@ -952,9 +952,12 @@ export class HubFileView extends SignalWatcher(LitElement) {
   private markdownPreview(lines: string[], link: FilePlace) {
     const { heading } = link;
     const placed = this.placed(lines, link.path);
-    this.around ??= link.near
-      ? link.line
-      : placed.find(({ c }) => c.id === link.comment)?.at?.from;
+    // A comment that waits is where its card is now, not at the numbers it's listed by.
+    this.around ??= link.comment
+      ? placed.find(({ c }) => c.id === link.comment)?.at?.from
+      : link.near
+        ? link.line
+        : undefined;
     if (
       this.prose?.lines !== lines ||
       this.prose.heading !== heading ||
@@ -968,7 +971,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
     const commentable = !!this.owner;
     // A comment's lines in the file, as its list or its message names them.
     const named =
-      link.near && link.line
+      link.near && link.line && !link.comment
         ? { from: link.line, to: link.endLine ?? link.line }
         : undefined;
     this.scrollTarget = link.comment

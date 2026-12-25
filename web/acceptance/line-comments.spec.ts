@@ -974,6 +974,29 @@ test.describe("Markdown", () => {
       await expect(sheet(page)).toContainText("notes.md:5–6");
     });
 
+    test("opened from the list in a changed file, a comment marks no part by its old numbers", async ({
+      page,
+    }) => {
+      await openNotes(page);
+      await comment(page, 7, "on the second");
+      await close(page);
+      const open = async (lines: string[]) => {
+        await give(page, lines, notes);
+        await chip(page).click();
+        await sheet(page).getByText("on the second").click();
+      };
+      const selected = view(page).locator(".md-part--selected");
+      await open(["New.", "", "More.", "", ...prose]);
+      await expect(under(page, 11)).toHaveText("on the second");
+      await expect(selected).toHaveCount(0);
+      await close(page);
+      await open(prose.filter((line) => line !== "- second point"));
+      await expect(view(page).locator(".comment-lost")).toContainText(
+        "- second point",
+      );
+      await expect(selected).toHaveCount(0);
+    });
+
     test("a comment far down a very long file opens with its part", async ({
       page,
     }) => {
