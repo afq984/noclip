@@ -1,4 +1,7 @@
-package main
+// Package fileview reads a file for the app's file view: a bounded preview, or
+// one chunk of a download. A coordinator reads its machine's files with it, and
+// the hub its host's.
+package fileview
 
 import (
 	"bytes"
@@ -28,13 +31,14 @@ type fileReader interface {
 
 const maxFileReads = 4
 
-type fileReadPool struct {
+// Pool bounds the reads under way. Its zero value is ready.
+type Pool struct {
 	mu    sync.Mutex
 	paths map[string]struct{}
 }
 
 // A canceled request keeps its path and slot until the underlying syscall returns.
-func (p *fileReadPool) read(ctx context.Context, path string, open func(context.Context) (coordapi.FileContents, error)) coordapi.FileContents {
+func (p *Pool) Read(ctx context.Context, path string, open func(context.Context) (coordapi.FileContents, error)) coordapi.FileContents {
 	p.mu.Lock()
 	if _, outstanding := p.paths[path]; outstanding {
 		p.mu.Unlock()
@@ -88,7 +92,9 @@ func (r fileContextReader) Read(buf []byte) (int, error) {
 	return n, err
 }
 
-func openFile(ctx context.Context, request coordapi.FileRead) (coordapi.FileContents, error) {
+// Open reads what a request asks of its file. A picture up to the size image, if
+// that is above the preview limit, is still shown as one.
+func Open(ctx context.Context, request coordapi.FileRead, image int64) (coordapi.FileContents, error) {
 	if err := ctx.Err(); err != nil {
 		return coordapi.FileContents{}, err
 	}
@@ -97,8 +103,26 @@ func openFile(ctx context.Context, request coordapi.FileRead) (coordapi.FileCont
 		return coordapi.FileContents{}, err
 	}
 	defer file.Close()
+	large := info.Size() > coordapi.FilePreviewLimit && info.Size() <= image
 	if request.Offset != nil {
-		return fileDownload(ctx, file, info, *request.Offset)
+		out, err := fileDownload(ctx, file, info, *request.Offset)
+		if err == nil && large && *request.Offset == 0 {
+			out.Media, _ = blob.SniffImage(out.Data)
+		}
+		return out, err
+	}
+	if large {
+		head := make([]byte, 512)
+		n, err := io.ReadFull(fileContextReader{ctx, file}, head)
+		if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+			return coordapi.FileContents{}, err
+		}
+		if media, _ := blob.SniffImage(head[:n]); media != "" {
+			return coordapi.FileContents{Size: info.Size(), Modified: info.ModTime().UnixMilli(), Kind: "image", Media: media}, nil
+		}
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			return coordapi.FileContents{}, err
+		}
 	}
 	return filePreview(ctx, file, info, request.Path)
 }

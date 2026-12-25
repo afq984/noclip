@@ -12,6 +12,7 @@ import (
 	"github.com/afq984/noclip/internal/agentcli"
 	"github.com/afq984/noclip/internal/agentcli/codexinstall"
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/fileview"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/admin"
 	"github.com/afq984/noclip/internal/hub/api"
@@ -636,6 +637,9 @@ func run() error {
 		web.handler.Boxes.Resume = host.resume(serving)
 		web.handler.Boxes.Converse, web.handler.Boxes.Send = host.converse, host.send
 		web.handler.Boxes.Changed = host.read
+		if host.hostAgents {
+			web.handler.Boxes.Files = &fileview.Pool{}
+		}
 		if host.files != nil {
 			web.handler.Boxes.Attach = &host.files.Limits
 		}

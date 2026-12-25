@@ -21,3 +21,9 @@ An authenticated paired device requests a file from its machine's coordinator th
 Markdown opens as prose unless the link sets a line position. Text opens with line numbers. The view shows a window of up to 20,000 lines around the selected position. Each preview and chat message can render up to 20,000 Markdown table cells. It highlights the selected line or range and scrolls to it. Heading links scroll to the matching heading. A missing heading or line gets a note, and an absent file, offline machine, or read failure gets a reason. PNG, JPEG, GIF, and WebP within the preview limit use the same signed URL as their download. Downloads support SVG, other binary files, and large files with a known size.
 
 The download URL uses the attachment token signer with a separate purpose and binds the machine and path to the requesting device. It lasts ten minutes. While visible, the view renews the URL before it expires and backs off after failed renewals. Renewal resumes when the page becomes visible. Download uses the current URL directly and the hub checks device revocation when the browser uses it. The hub pulls one bounded chunk at a time and stops a transfer if the file's identity or revision changes between chunks. The hub ends a download at a verified EOF even when the file reports a larger size. Files that report size zero are read through EOF with a 1 MiB download cap. Preview and download responses carry `Cache-Control: no-store`.
+
+## A host agent's files
+
+The same view shows what a host agent names in its conversation, read by the hub as the user it runs as, which is what
+the agent runs as too: api.md §2.9, "Files a host agent names". Nothing is recorded, and nothing is loaded from the
+web.

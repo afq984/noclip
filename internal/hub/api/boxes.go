@@ -14,6 +14,7 @@ import (
 
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/fileview"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/boxes"
@@ -44,6 +45,8 @@ type Boxes struct {
 	// Attach is what a message to a host agent may carry, or nil while they
 	// take no files.
 	Attach *blob.Limits
+	// Files reads the host's files for the file view; nil while host agents are off.
+	Files *fileview.Pool
 }
 
 // NotSetUp is what the hub's host refused, in words the app may show: nothing

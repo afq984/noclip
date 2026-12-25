@@ -1,4 +1,4 @@
-package main
+package fileview
 
 import (
 	"bytes"
@@ -87,10 +87,10 @@ func TestFilePreviewBoundsAndFormats(t *testing.T) {
 }
 
 func TestCurrentFileAndBoundedDownloadChunk(t *testing.T) {
-	var pool fileReadPool
+	var pool Pool
 	readFile := func(request coordapi.FileRead) coordapi.FileContents {
-		return pool.read(t.Context(), request.Path, func(ctx context.Context) (coordapi.FileContents, error) {
-			return openFile(ctx, request)
+		return pool.Read(t.Context(), request.Path, func(ctx context.Context) (coordapi.FileContents, error) {
+			return Open(ctx, request, 0)
 		})
 	}
 	path := filepath.Join(t.TempDir(), "sample.txt")
@@ -177,7 +177,7 @@ func (r stalledRead) Read(p []byte) (int, error) {
 }
 
 func TestStalledFileReadRejectsRetriesAndLeavesOtherSlotsFree(t *testing.T) {
-	var pool fileReadPool
+	var pool Pool
 	info := emptyFileInfo(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -193,7 +193,7 @@ func TestStalledFileReadRejectsRetriesAndLeavesOtherSlotsFree(t *testing.T) {
 	}
 	const path = "/fixtures/stalled.txt"
 	stalled := make(chan coordapi.FileContents, 1)
-	go func() { stalled <- pool.read(ctx, path, open) }()
+	go func() { stalled <- pool.Read(ctx, path, open) }()
 	select {
 	case <-entered:
 	case <-time.After(time.Second):
@@ -213,7 +213,7 @@ func TestStalledFileReadRejectsRetriesAndLeavesOtherSlotsFree(t *testing.T) {
 	}
 	for range 3 {
 		retry := make(chan coordapi.FileContents, 1)
-		go func() { retry <- pool.read(t.Context(), path, open) }()
+		go func() { retry <- pool.Read(t.Context(), path, open) }()
 		if got := receive(retry); got.Error != "read_pending" || got.Reason != "Still waiting for an earlier read of this file. Try again later." {
 			t.Fatalf("retry: %+v", got)
 		}
@@ -234,7 +234,7 @@ func TestStalledFileReadRejectsRetriesAndLeavesOtherSlotsFree(t *testing.T) {
 	}
 	healthy := make(chan coordapi.FileContents, 3)
 	for _, path := range []string{"/fixtures/one.txt", "/fixtures/two.txt", "/fixtures/three.txt"} {
-		go func() { healthy <- pool.read(t.Context(), path, healthyOpen) }()
+		go func() { healthy <- pool.Read(t.Context(), path, healthyOpen) }()
 	}
 	for range 3 {
 		select {
@@ -244,7 +244,7 @@ func TestStalledFileReadRejectsRetriesAndLeavesOtherSlotsFree(t *testing.T) {
 		}
 	}
 	excess := make(chan coordapi.FileContents, 1)
-	go func() { excess <- pool.read(t.Context(), "/fixtures/four.txt", healthyOpen) }()
+	go func() { excess <- pool.Read(t.Context(), "/fixtures/four.txt", healthyOpen) }()
 	if got := receive(excess); got.Error != "busy" {
 		t.Fatalf("fifth concurrent read: %+v", got)
 	}
@@ -262,7 +262,7 @@ func TestStalledFileReadRejectsRetriesAndLeavesOtherSlotsFree(t *testing.T) {
 	if n := calls.Load(); n != 1 {
 		t.Fatalf("made %d reads of the stalled path", n)
 	}
-	if got := pool.read(t.Context(), path, preview); got.Error != "" || string(got.Data) != "sample" {
+	if got := pool.Read(t.Context(), path, preview); got.Error != "" || string(got.Data) != "sample" {
 		t.Fatalf("stalled path wasn't released: %+v", got)
 	}
 }
@@ -288,5 +288,20 @@ func TestDownloadChunkMarksVerifiedShortEOF(t *testing.T) {
 	reader.Reset("changed")
 	if got, err := fileDownload(t.Context(), file, info, 0); err == nil || got.Revision != nil {
 		t.Fatalf("accepted short read after stat changed: %+v", got)
+	}
+}
+
+// A picture above the preview limit is one up to the size that the caller gives.
+func TestLargePicture(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.png")
+	data := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, coordapi.FilePreviewLimit)...)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for limit, want := range map[int64]string{0: "large", int64(len(data)): "image", int64(len(data)) - 1: "large"} {
+		got, err := Open(t.Context(), coordapi.FileRead{Path: path}, limit)
+		if err != nil || got.Kind != want || got.Data != nil {
+			t.Error(limit, got.Kind, err, "want", want)
+		}
 	}
 }
