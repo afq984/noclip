@@ -182,6 +182,12 @@ func withoutNote(text string) string {
 // notedPath is a line of the note.
 var notedPath = regexp.MustCompile(`^> /.*/(blb_[a-z2-7]{16})/[^/]+$`)
 
+// sentWithFirst is the files of each message with these words whose first file this
+// is. It looks through the files that were sent, which are fewer than the messages.
+const sentWithFirst = `SELECT f.ord,f.blob,f.name,f.media,f.bytes,f.width,f.height FROM send_files first
+	CROSS JOIN box_requests r USING(box,source,request_key) CROSS JOIN send_files f USING(box,source,request_key)
+	WHERE first.ord=0 AND first.blob=? AND r.kind='message' AND r.body_sha=? ORDER BY r.box,r.hub_id,f.ord`
+
 // NotedFiles reads a message with noclip's note where nothing but its text is
 // known, as in a session's file: the user's own words, and the files. The text
 // comes back as it is unless the hub sent these words with just these files:
@@ -197,10 +203,7 @@ func NotedFiles(ctx context.Context, db *store.Store, text string) (words string
 		}
 		ids = append(ids, m[1])
 	}
-	rows, err := db.DB.QueryContext(ctx, `SELECT f.ord,f.blob,f.name,f.media,f.bytes,f.width,f.height
-		FROM send_files first JOIN box_requests r USING(box,source,request_key) JOIN send_files f USING(box,source,request_key)
-		WHERE first.ord=0 AND first.blob=? AND r.kind='message' AND r.body_sha=? ORDER BY r.box,r.hub_id,f.ord`,
-		ids[0], promptDigest([]promptBlock{{Kind: "text", Data: []byte(words)}}))
+	rows, err := db.DB.QueryContext(ctx, sentWithFirst, ids[0], promptDigest([]promptBlock{{Kind: "text", Data: []byte(words)}}))
 	if err != nil {
 		return text, nil, err
 	}
