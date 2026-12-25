@@ -723,10 +723,14 @@ export class HubApp extends SignalWatcher(LitElement) {
     const files = goes ? m.boxFiles.of(m.draftKey) : [];
     const comments = goes ? commentsOf(m, a) : [];
     const written = !!m.draft || files.length > 0 || comments.length > 0;
-    // What Send does while a box agent's question is open. A file can't be part of an answer.
+    // What Send does while a box agent's question is open. A file can't be part of an answer,
+    // and a command never is one.
     const open = held ? undefined : m.boxAnswers.mode(a, m.draft);
     const mode =
-      open === "answer" && (files.length || comments.length) ? "message" : open;
+      open === "answer" &&
+      (files.length || comments.length || isCommand(m.draft))
+        ? "message"
+        : open;
     const planOpen = m.boxAnswers.current(a)?.kind === "plan";
     // Another program in the session holds messages back, not answers. Nothing is held once
     // both have gone on and the program is gone.
