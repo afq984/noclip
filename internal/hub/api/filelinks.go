@@ -3,17 +3,65 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/coordapi"
+	"github.com/afq984/noclip/internal/fileview"
 )
 
 const fileTicketLife = 10 * time.Minute
+
+// The host has no coordinator: the hub reads its files itself, under the name of
+// its conversations. hostImage is the largest picture that is shown from there.
+const (
+	hostMachine = "box:" + launch.HostID
+	hostImage   = 10 << 20
+)
+
+// imageLimit is the largest picture of a machine's that is served as one.
+func imageLimit(machine string) int64 {
+	if machine == hostMachine {
+		return hostImage
+	}
+	return coordapi.FilePreviewLimit
+}
+
+// readHostFile is readLinkedFile for the host. A folder and a file that the user
+// may not read are told apart.
+func (s *Server) readHostFile(ctx context.Context, path string, offset *int64) coordapi.FileContents {
+	call, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	done := make(chan coordapi.FileContents, 1)
+	// A read that hangs in the kernel keeps its place in the pool until it ends.
+	go func() {
+		done <- s.Boxes.Files.Read(call, path, func(ctx context.Context) (coordapi.FileContents, error) {
+			data, err := fileview.Open(ctx, coordapi.FileRead{Path: path, Offset: offset}, hostImage)
+			if errors.Is(err, os.ErrPermission) {
+				return coordapi.FileContents{Error: "denied"}, nil
+			}
+			if err != nil {
+				if info, stat := os.Stat(path); stat == nil && info.IsDir() {
+					return coordapi.FileContents{Error: "folder"}, nil
+				}
+			}
+			return data, err
+		})
+	}()
+	select {
+	case data := <-done:
+		return data
+	case <-call.Done():
+		return coordapi.FileContents{Error: "unreadable", Reason: "the file could not be read in time"}
+	}
+}
 
 type fileTarget struct {
 	Machine string `json:"m"`
@@ -31,6 +79,12 @@ func (target fileTarget) binding() string {
 }
 
 func (s *Server) readLinkedFile(ctx context.Context, target fileTarget, offset *int64) coordapi.FileContents {
+	if target.Machine == hostMachine {
+		if s.Boxes == nil || s.Boxes.Files == nil {
+			return coordapi.FileContents{Error: "offline"}
+		}
+		return s.readHostFile(ctx, target.Path, offset)
+	}
 	coord, ok := s.Coords.Get(target.Machine)
 	if !ok {
 		return coordapi.FileContents{Error: "offline"}
@@ -113,6 +167,8 @@ func (s *Server) serveLinkedFile(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusServiceUnavailable
 		case "gone":
 			status = http.StatusNotFound
+		case "denied":
+			status = http.StatusForbidden
 		}
 		w.WriteHeader(status)
 		return
@@ -124,7 +180,7 @@ func (s *Server) serveLinkedFile(w http.ResponseWriter, r *http.Request) {
 	media := "application/octet-stream"
 	switch first.Media {
 	case "image/png", "image/jpeg", "image/gif", "image/webp":
-		if first.Size <= coordapi.FilePreviewLimit {
+		if first.Size <= imageLimit(target.Machine) {
 			media = first.Media
 		}
 	}

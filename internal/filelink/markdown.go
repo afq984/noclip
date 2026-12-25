@@ -25,6 +25,52 @@ type sourceLine struct {
 // Find reads the explicit Markdown link forms used by chat. Definitions and code
 // are never link uses. Work at each delimiter has a fixed bound.
 func Find(source string) []Occurrence {
+	full := []rune(source)
+	paragraphs, defs := split(source)
+	var found []Occurrence
+	for _, p := range paragraphs {
+		scanLinks(full[p.start:p.end], p.start, defs, &found)
+	}
+	return found
+}
+
+// Code is what stands in the code spans of a text, in order, outside its code
+// blocks: what a path in code marks is taken from.
+func Code(source string) []string {
+	full := []rune(source)
+	paragraphs, _ := split(source)
+	var found []string
+	for _, p := range paragraphs {
+		text := full[p.start:p.end]
+		ends := codeEnds(text)
+		for i := 0; i < len(text); {
+			switch {
+			case text[i] == '\\' && i+1 < len(text) && punctuation(text[i+1]):
+				i += 2
+			case text[i] == '`':
+				width := 1
+				for i+width < len(text) && text[i+width] == '`' {
+					width++
+				}
+				if end, ok := ends[i]; ok {
+					found = append(found, string(text[i+width:end-width]))
+					i = end
+				} else {
+					i += width
+				}
+			default:
+				i++
+			}
+		}
+	}
+	return found
+}
+
+type paragraph struct{ start, end int }
+
+// split gives the runs of lines in which links and code spans are read, and the
+// definitions of the reference links.
+func split(source string) (paragraphs []paragraph, defs map[string]string) {
 	var lines []sourceLine
 	start := 0
 	for _, line := range strings.Split(source, "\n") {
@@ -32,7 +78,7 @@ func Find(source string) []Occurrence {
 		lines = append(lines, sourceLine{runes, start, false})
 		start += len(runes) + 1
 	}
-	defs := make(map[string]string)
+	defs = make(map[string]string)
 	var fence rune
 	fenceWidth := 0
 	for i := range lines {
@@ -61,8 +107,6 @@ func Find(source string) []Occurrence {
 		}
 	}
 
-	var found []Occurrence
-	full := []rune(source)
 	for i := 0; i < len(lines); {
 		if lines[i].skip {
 			i++
@@ -73,9 +117,9 @@ func Find(source string) []Occurrence {
 			i++
 		}
 		last := lines[i-1]
-		scanLinks(full[start:last.start+len(last.text)], start, defs, &found)
+		paragraphs = append(paragraphs, paragraph{start, last.start + len(last.text)})
 	}
-	return found
+	return paragraphs, defs
 }
 
 func units(s []rune) int {

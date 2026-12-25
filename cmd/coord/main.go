@@ -15,6 +15,7 @@ import (
 	"github.com/afq984/noclip/internal/agentswatch"
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/coordapi"
+	"github.com/afq984/noclip/internal/fileview"
 	inputsend "github.com/afq984/noclip/internal/input"
 	"github.com/afq984/noclip/internal/transcript/claude"
 	"github.com/afq984/noclip/internal/transcript/codex"
@@ -37,7 +38,7 @@ import (
 type server struct {
 	screenChecks chan coordapi.AgentScreenCheck
 	files        fileCache
-	fileReads    fileReadPool
+	fileReads    fileview.Pool
 	agentSocket  *agentsock.Server
 	debug        bool
 	transcripts  *conv.Resolver
@@ -276,8 +277,8 @@ func (s *server) handle(ctx context.Context, req proto.Request) {
 			reply(nil, err)
 			return
 		}
-		reply(s.fileReads.read(ctx, request.Path, func(ctx context.Context) (coordapi.FileContents, error) {
-			return openFile(ctx, request)
+		reply(s.fileReads.Read(ctx, request.Path, func(ctx context.Context) (coordapi.FileContents, error) {
+			return fileview.Open(ctx, request, 0)
 		}), nil)
 		return
 	case "files.delete":

@@ -3,6 +3,7 @@ package filelink
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -61,5 +62,12 @@ func TestLongHostileMarkdown(t *testing.T) {
 	links := Find(hostile + "\n" + bounded + "\n[shown](a.txt)")
 	if len(links) != 1 || links[0].Target != "a.txt" || time.Since(start) > time.Second {
 		t.Fatalf("hostile line produced %+v in %s", links, time.Since(start))
+	}
+}
+
+func TestCodeSpans(t *testing.T) {
+	got := Code("A `one` and ``t`wo``, \\`not and `open\n\n```\n`fenced`\n```\n[`three`](x) `four\nfive`")
+	if want := []string{"one", "t`wo", "three", "four\nfive"}; !slices.Equal(got, want) {
+		t.Errorf("%q", got)
 	}
 }

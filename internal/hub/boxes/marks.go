@@ -36,6 +36,12 @@ type promptRecord struct {
 	files              []transcript.File
 }
 
+// mark is what a reading of a conversation adds to its entries, which are copies.
+func (m *Manager) mark(k viewKey, entries []conv.Entry, known map[string]promptRecord) {
+	m.markAgents(k, entries, known)
+	m.listFiles(k, entries)
+}
+
 // markAgents splits joined messages, and sets From on those that aren't all the
 // user's. In doubt it marks: the user's words shown as mixed do no harm, an
 // agent's shown as the user's do. It changes only what a copy of an entry may
