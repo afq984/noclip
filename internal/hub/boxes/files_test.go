@@ -127,28 +127,6 @@ func TestSendFiles(t *testing.T) {
 		t.Error("sent files aren't kept", sentFiles)
 	}
 
-	// The text alone tells the files too, if the hub has all of them and nothing follows.
-	unsent := attachedNote + "\n> " + filepath.Join(copies, f.upload(t, "dev_phone", "x.png", "x"), "x.png")
-	for text, want := range map[string]string{
-		got:                                "look at this [ab c.png notes.md]",
-		attachedNote + "\n> " + two:        " [notes.md]",
-		got + "\nand more":                 got + "\nand more []",
-		got + "\n> /c/" + b:                got + "\n> /c/" + b + " []",
-		got + "\n> /c/blb_" + b[5:] + "/x": got + "\n> /c/blb_" + b[5:] + "/x []",
-		unsent:                             unsent + " []",
-		"see " + attachedNote:              "see " + attachedNote + " []",
-		plain:                              plain + " []",
-	} {
-		words, files, err := NotedFiles(t.Context(), f.db, text)
-		names := []string{}
-		for _, file := range files {
-			names = append(names, file.Name)
-		}
-		if said := fmt.Sprint(words, " ", names); err != nil || said != want {
-			t.Errorf("%q tells %q, want %q, %v", text, said, want, err)
-		}
-	}
-
 	// The agent may change its copy. A repeat leaves it, is answered as before
 	// also where no copy can be written, and also once the upload is gone.
 	check(t, os.WriteFile(one, []byte("changed"), 0600))
@@ -286,6 +264,38 @@ func TestSendFiles(t *testing.T) {
 	}
 	if _, err := os.Stat(two); err != nil {
 		t.Error("a sent copy is gone", err)
+	}
+
+	// The text alone tells the files too, if it's a whole message that the hub sent.
+	for _, ids := range [][]string{{b, quoted}, {b}, {quoted, quoted}} {
+		if s := say(send("look at this", blocksOf(ids...))); s.Reason != "" {
+			t.Fatal(s)
+		}
+	}
+	const words = "look at this\n\n"
+	note, third := strings.TrimPrefix(got, words), "\n> "+filepath.Join(copies, quoted, "log.txt")
+	for text, want := range map[string]string{
+		got:                                 "look at this [ab c.png notes.md]",
+		words + attachedNote + "\n> " + two: "look at this [notes.md]",
+		words + attachedNote + "\n> " + two + third:        "look at this [notes.md log.txt]",
+		words + attachedNote + third + third:               "look at this [log.txt log.txt]",
+		words + attachedNote + "\n> " + one:                words + attachedNote + "\n> " + one + " []",
+		words + attachedNote + "\n> " + two + "\n> " + one: words + attachedNote + "\n> " + two + "\n> " + one + " []",
+		note:                            note + " []",
+		"What does it mean?\n\n" + note: "What does it mean?\n\n" + note + " []",
+		got + "\nand more":              got + "\nand more []",
+		got + "\n> /c/" + b:             got + "\n> /c/" + b + " []",
+		"see " + attachedNote:           "see " + attachedNote + " []",
+		plain:                           plain + " []",
+	} {
+		words, files, err := NotedFiles(t.Context(), f.db, text)
+		names := []string{}
+		for _, file := range files {
+			names = append(names, file.Name)
+		}
+		if said := fmt.Sprint(words, " ", names); err != nil || said != want {
+			t.Errorf("%q tells %q, want %q, %v", text, said, want, err)
+		}
 	}
 }
 

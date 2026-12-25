@@ -1,6 +1,8 @@
 package api
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,6 +32,20 @@ func onDisk(t *testing.T, home string, n, minute int) {
 	check(t, os.Chtimes(path, at, at))
 }
 
+// hostAgent records an ended agent of the host's, with a session, in run j-1.
+func hostAgent(exec func(string, ...any), home, session string) {
+	exec(`INSERT INTO boxes(id,label,created_at,phase,home,config_home,data_home,runtime_dir,state_dir,
+		create_device,create_key,create_label,create_harnesses)
+		VALUES('host','Host',1,'creating','/h','/c','/d','/r','/s','phone','k','Host','["claude"]')`)
+	exec(`INSERT INTO box_settings VALUES('host',1,'program','["claude"]','[]','/s','[]')`)
+	exec(`UPDATE boxes SET desired_revision=1,launch_revision=1,phase='running' WHERE id='host'`)
+	exec(`INSERT INTO box_instances(box,instance,revision,protocol,first_seen_at) VALUES('host','i',1,1,1)`)
+	exec(`INSERT INTO box_starts(box,instance,start_id,job,kind,source,request_key,agent,harness,revision,session,
+		operation,folder,mode,model,starter,stock_version,snapshot_policy,accept_incomplete_scan)
+		VALUES('host','i',1,'j-1','agent','device','k','a-1','claude',1,?,'create',?,'m','m','owner',1,'default',0)`, session, home+"/src")
+	exec(`INSERT INTO box_drivers(box,agent,job,harness,name,session,disposition) VALUES('host','a-1','j-1','claude','Helper',?,'ended')`, session)
+}
+
 // The list holds what terminals showed, what the files hold and what host agents
 // did, one row each, in one order across pages.
 func TestHistoryOfThisComputer(t *testing.T) {
@@ -41,6 +57,10 @@ func TestHistoryOfThisComputer(t *testing.T) {
 		onDisk(t, home, n, minute)
 	}
 	check(t, f.s.Store.InstallBoxes())
+	exec := func(q string, args ...any) {
+		_, err := f.s.Store.DB.Exec(q, args...)
+		check(t, err)
+	}
 	for _, q := range []string{
 		`DELETE FROM sightings`,
 		// 2 was seen in a terminal too, 9 only there, with no file left.
@@ -49,20 +69,10 @@ func TestHistoryOfThisComputer(t *testing.T) {
 			('local','claude/` + sessionID(9) + `','claude','t9','Gone',1,3),
 			('elsewhere','claude/` + sessionID(8) + `','claude','t8','Away',1,4)`,
 		`UPDATE sightings SET cwd='` + home + `/pane' WHERE terminal IN ('t2','t8')`,
-		`INSERT INTO boxes(id,label,created_at,phase,home,config_home,data_home,runtime_dir,state_dir,
-			create_device,create_key,create_label,create_harnesses)
-			VALUES('host','Host',1,'creating','/h','/c','/d','/r','/s','phone','k','Host','["claude"]')`,
-		`INSERT INTO box_settings VALUES('host',1,'program','["claude"]','[]','/s','[]')`,
-		`UPDATE boxes SET desired_revision=1,launch_revision=1,phase='running' WHERE id='host'`,
-		`INSERT INTO box_instances(box,instance,revision,protocol,first_seen_at) VALUES('host','i',1,1,1)`,
-		`INSERT INTO box_starts(box,instance,start_id,job,kind,source,request_key,agent,harness,revision,session,
-			operation,folder,mode,model,starter,stock_version,snapshot_policy,accept_incomplete_scan)
-			VALUES('host','i',1,'j-1','agent','device','k','a-1','claude',1,'` + sessionID(3) + `','create','` + home + `/src','m','m','owner',1,'default',0)`,
-		`INSERT INTO box_drivers(box,agent,job,harness,name,session,disposition) VALUES('host','a-1','j-1','claude','Helper','` + sessionID(3) + `','ended')`,
 	} {
-		_, err := f.s.Store.DB.Exec(q)
-		check(t, err)
+		exec(q)
 	}
+	hostAgent(exec, home, sessionID(3))
 	c, _ := connectWelcome(t, f)
 	asked := 0
 	ask := func(q map[string]any) (rows []historyRow, next string) {
@@ -246,10 +256,23 @@ func TestFilesOfPastMessages(t *testing.T) {
 	home := t.TempDir()
 	f.fake.Up, f.s.Local = false, history.New(home)
 	const one, two = "blb_aaaaaaaaaaaaaaaa", "blb_bbbbbbbbbbbbbbbb"
-	for _, id := range []string{one, two} {
-		_, err := f.s.Store.DB.Exec(`INSERT INTO blobs(id,state,uploader,name,media,kind,bytes,sha256,width,height,created_at,attached)
-			VALUES(?,'ready','dev_other',?,'image/png','image',5,x'',3,4,0,1)`, id, id[4:6]+".png")
+	check(t, f.s.Store.InstallBoxes())
+	exec := func(q string, args ...any) {
+		_, err := f.s.Store.DB.Exec(q, args...)
 		check(t, err)
+	}
+	hostAgent(exec, "/home/u", sessionID(9))
+	for n, words := range []string{"Look <here>", ""} { // as the hub saves the two that it sent
+		sum := sha256.New()
+		for _, field := range []string{"text", "", words} {
+			sum.Write(binary.BigEndian.AppendUint64(nil, uint64(len(field))))
+			sum.Write([]byte(field))
+		}
+		exec(`INSERT INTO box_requests(box,hub_id,source,request_key,job,kind,state,body_sha,line_id,line_version,line_bytes)
+			VALUES('host',?,'dev_other','send/'||?,'j-1','message','dispatched',?,?,'1',1)`, n+1, n, sum.Sum(nil), sessionID(n+1))
+		for i, id := range []string{one, two} {
+			exec(`INSERT INTO send_files VALUES('host','dev_other','send/'||?,?,?,?,'image/png',5,3,4)`, n, i, id, id[4:6]+".png")
+		}
 	}
 	note := transcript.AttachedNote + ", saved on this computer. Read them first:\n> /home/u/attached/" + one + "/aa.png\n> /home/u/attached/" + two + "/bb.png"
 	path := filepath.Join(home, ".claude/projects/-w", sessionID(1)+".jsonl")
@@ -264,6 +287,7 @@ func TestFilesOfPastMessages(t *testing.T) {
 	}
 	add("Look <here>\n\n" + note)
 	add("Not at the end: " + note)
+	add("What's this?\n\n" + note) // it never went out with files
 	c, _ := connectWelcome(t, f)
 	is := func(page map[string]json.RawMessage, want ...string) {
 		t.Helper()
@@ -287,7 +311,7 @@ func TestFilesOfPastMessages(t *testing.T) {
 	}
 	key := "claude/" + sessionID(1)
 	send(t, c, map[string]any{"t": "conv.open", "id": "1", "m": "local", "key": key})
-	is(until(t, c, "conv.page"), "Look <here> aa.png bb.png false", "Not at the end:  true")
+	is(until(t, c, "conv.page"), "Look <here> aa.png bb.png false", "Not at the end:  true", "What's this?\n\n true")
 	add(note) // while it's open
 	news := until(t, c, "conv.events")
 	for string(news["events"]) == "[]" {
