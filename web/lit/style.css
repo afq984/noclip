@@ -2382,6 +2382,16 @@ hub-ask > .ask[data-collapsed="false"] {
   color: var(--text);
   font-weight: var(--weight-medium);
 }
+.command-long {
+  display: inline-flex;
+  max-width: 100%;
+  vertical-align: bottom;
+  white-space: pre;
+}
+.command-long > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .command-row small {
   font-size: var(--text-sm);
 }

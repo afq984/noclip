@@ -785,6 +785,10 @@ without a terminal (`/fast`, `/focus`, `/color`, `/agents`, `/heapdump` and two 
 internal ones) are left out, though typed they still go. It stays closed where what is typed would
 answer an open question or plan, and where the hub lists nothing.
 
+"Your commands" are all that aren't the harness's: also a plugin's ("plugin:name") and an MCP
+server's ("server:prompt (MCP)", which a message begins with in full, spaces and all). Where one
+comes from is in its name, so a name too long for its row is cut in the middle and keeps both ends.
+
 Its rows are equally high and their text stands where the field's does. It is at most five and three
 quarter rows high, or half the screen, and a longer list is cut in the middle of a row, which says
 that there are more. The row that Enter picks has a frame; the one under the mouse only a tint, and

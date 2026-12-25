@@ -21,15 +21,32 @@ const useless = new Set([
 ]);
 const none: AgentCommand[] = [];
 
+const namesOf = (c: AgentCommand) => [c.name, ...(c.aliases ?? [])];
+
 /** The command that a message begins with, if the agent takes one of that name. */
 export function commandOf(
   text: string,
   list: AgentCommand[],
 ): AgentCommand | undefined {
-  const name = /^\/(\S+)/.exec(text)?.[1];
-  if (!name) return;
-  if (!list.length) return usual.test(name) ? { name } : undefined;
-  return list.find((c) => c.name === name || c.aliases?.includes(name));
+  const rest = /^\/(?=\S)([^]*)/.exec(text)?.[1];
+  if (rest === undefined) return;
+  if (!list.length) {
+    const name = /^\S+/.exec(rest)![0];
+    return usual.test(name) ? { name } : undefined;
+  }
+  // A name can have a space, so each is looked for whole. Of two that are there, the longer one
+  // is meant.
+  let found: AgentCommand | undefined,
+    length = 0;
+  for (const command of list)
+    for (const name of namesOf(command))
+      if (
+        name.length > length &&
+        rest.startsWith(name) &&
+        /^(\s|$)/.test(rest.slice(name.length))
+      )
+        [found, length] = [command, name.length];
+  return found;
 }
 /** A command is never the answer to a question. */
 export const isCommand = (text: string, list: AgentCommand[]) =>
@@ -41,26 +58,35 @@ export const goesAlone = (text: string, list: AgentCommand[]) => {
   return !!command && !command.own;
 };
 /** What may follow the command, while only its name is in the field. */
-export const commandHint = (draft: string, list: AgentCommand[]) =>
-  /^\/\S+\s+$/.test(draft) ? commandOf(draft, list)?.hint : undefined;
+export const commandHint = (draft: string, list: AgentCommand[]) => {
+  const typed = draft.trimEnd();
+  const command = typed === draft ? undefined : commandOf(draft, list);
+  return command && namesOf(command).includes(typed.slice(1))
+    ? command.hint
+    : undefined;
+};
 
-/** The list as the app takes it. A control character would go into the field with a name, and no
- * message could run one that has a space. */
+/** The list as the app takes it. A control character would go into the field with a name. A name
+ * can have a space, as an MCP server's "server:prompt (MCP)" has, but no line break or tab. */
 export function usable(list: AgentCommand[]): AgentCommand[] {
-  const word = (name: string) => !/\s/.test(name);
-  const bare = (name: string) => name.replace(/\p{Cc}/gu, "");
+  /** The name as it's listed, or nothing where no message could begin with it. */
+  const good = (name: string) => {
+    const bare = name.replace(/\p{Cc}/gu, "");
+    return /[^\S ]/.test(name) || bare !== bare.trim() ? "" : bare;
+  };
   const line = (text: string) => text.replace(/\p{Cc}+/gu, " ").trim();
   // The mark is kept by name, so a second of one name is left out.
   const listed = new Set<string>();
-  return list.flatMap(({ name, hint, description, aliases, own }) => {
-    if (!word(name) || !bare(name) || listed.has(bare(name))) return [];
-    listed.add(bare(name));
+  return list.flatMap(({ name: given, hint, description, aliases, own }) => {
+    const name = good(given);
+    if (!name || listed.has(name)) return [];
+    listed.add(name);
     return {
-      name: bare(name),
+      name,
       ...(hint && { hint: line(hint) }),
       ...(description && { description: line(description) }),
       ...(aliases && {
-        aliases: aliases.filter(word).map(bare).filter(Boolean),
+        aliases: aliases.map(good).filter(Boolean),
       }),
       ...(own && { own }),
     };
@@ -78,7 +104,7 @@ export function menuRows(list: AgentCommand[], draft: string): MenuRow[] {
     contains: MenuRow[] = [];
   for (const command of list) {
     if (!command.own && useless.has(command.name)) continue;
-    const names = [command.name, ...(command.aliases ?? [])];
+    const names = namesOf(command);
     const first = names.find((n) => n.toLowerCase().startsWith(typed));
     const by = first ?? names.find((n) => n.toLowerCase().includes(typed));
     if (by === undefined) continue;
@@ -101,6 +127,17 @@ function description(c: AgentCommand, kept: boolean) {
   return c.own
     ? c.description?.replace(/ \((user|project)\)$/, "")
     : c.description;
+}
+
+/** A long name gives way in its middle: where a command comes from can be at either end, as in
+ * "plugin:name" and "server:prompt (MCP)". It's drawn in two parts, and read as one. */
+function commandName(name: string) {
+  return name.length <= 28
+    ? html`<b>/${name}</b>`
+    : html`<span class="sr-only">/${name}</span
+        ><b class="command-long" aria-hidden="true"
+          ><span>/${name.slice(0, -10)}</span><span>${name.slice(-10)}</span></b
+        >`;
 }
 
 export function commandMenu(
@@ -147,7 +184,7 @@ export function commandMenu(
             @click=${() => pick(row)}
           >
             <span class="command-name"
-              ><b>/${row.command.name}</b>${
+              >${commandName(row.command.name)}${
                 row.also
                   ? ` · also /${row.also}`
                   : row.command.hint

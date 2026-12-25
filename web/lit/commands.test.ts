@@ -62,17 +62,19 @@ test("what may follow is said while only the name is there", () => {
     assert.equal(commandHint(draft, list), undefined, draft);
 });
 
-test("control characters are taken out, and a name with a space isn't listed", () => {
+test("control characters are taken out, and a name no message could begin with isn't listed", () => {
   assert.deepEqual(
     usable([
       { name: "one\ntwo" },
-      { name: "a b" },
+      { name: "one\ttwo" },
+      { name: " one" },
+      { name: "one " },
       { name: "\u0007" },
       {
         name: "sh\u0007ip",
         hint: "[where]\n[when]",
         description: "Ship\u001b[1m it",
-        aliases: ["s p", "s\u0000p"],
+        aliases: ["s p", "s\u0000p", "s\tp"],
         own: true,
       },
     ]),
@@ -81,11 +83,32 @@ test("control characters are taken out, and a name with a space isn't listed", (
         name: "ship",
         hint: "[where] [when]",
         description: "Ship [1m it",
-        aliases: ["sp"],
+        aliases: ["s p", "sp"],
         own: true,
       },
     ],
   );
+});
+
+test("a name with a space is matched whole, and the longer of two that fit is meant", () => {
+  const list = usable([
+    { name: "srv:greet", own: true },
+    { name: "srv:greet (MCP)", hint: "[who]", own: true },
+    { name: "go", aliases: ["go on"] },
+  ]);
+  for (const text of [
+    "/srv:greet (MCP)",
+    "/srv:greet (MCP) me",
+    "/srv:greet (MCP)\nme",
+  ])
+    assert.equal(commandOf(text, list)?.name, "srv:greet (MCP)", text);
+  assert.equal(commandOf("/srv:greet me", list)?.name, "srv:greet");
+  assert.equal(commandOf("/srv:greet (MCP)x", list)?.name, "srv:greet");
+  assert.equal(commandOf("/srv:greetings", list), undefined);
+  assert.equal(commandOf("/go on then", list)?.name, "go");
+  assert.equal(commandHint("/srv:greet (MCP) ", list), "[who]");
+  assert.equal(commandHint("/srv:greet (MCP) me ", list), undefined);
+  assert.equal(menuRows(list, "/srv").length, 2);
 });
 
 test("of two with one name, the first is listed", () => {

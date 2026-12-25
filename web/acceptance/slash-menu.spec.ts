@@ -520,3 +520,37 @@ test("the harness's commands are headed by its name, or as built in", async ({
     "Built in",
   ]);
 });
+
+test("a command whose name has a space is picked and run as one, and a long name keeps both ends", async ({
+  page,
+}) => {
+  const long = "claude_ai_Google_Drive:search_all_the_shared_folders (MCP)";
+  await open(page);
+  await lists(page, { commands: ["review:code (MCP)", long] });
+  await field(page).fill("/");
+  await expect(names(page)).toHaveText(["/review:code (MCP)", `/${long}`]);
+  // The long one is read whole, and it's the middle of it that isn't drawn.
+  await expect(
+    menu(page).getByRole("option", { name: `/${long}`, exact: true }),
+  ).toBeVisible();
+  const ends = await rows(page)
+    .nth(1)
+    .evaluate((row) => {
+      const [head, tail] = row.querySelectorAll<HTMLElement>("b > span");
+      return {
+        cut: head!.scrollWidth > head!.clientWidth,
+        past:
+          tail!.getBoundingClientRect().right -
+          row.getBoundingClientRect().right,
+        tail: tail!.textContent,
+      };
+    });
+  expect(ends.cut).toBe(true);
+  expect(ends.past).toBeLessThanOrEqual(0);
+  expect(ends.tail).toContain("(MCP)");
+  await rows(page).first().click();
+  await expect(field(page)).toHaveValue("/review:code (MCP) ");
+  await attach(page);
+  await field(page).fill("/review:code (MCP) the last one");
+  await expect(line(page)).toHaveText("1 file stays for your next message");
+});
