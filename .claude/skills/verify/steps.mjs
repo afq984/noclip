@@ -196,20 +196,101 @@ export const steps = [
     await startAgent(page, url, 'Run it @do [["Bash",{"command":"echo lynx > lynx.txt","description":"write"}]]');
     await until("the agent didn't finish its command", () => transcript(page).getByText("Done: the step ran").count(), 30_000);
   }],
-  ["a subagent and a command in the background are listed until they end", async ({ page, url, out }) => {
+  ["subagents and a command are listed until they end, and a subagent's conversation opens", async ({ page, url, out }) => {
+    // One subagent in the background and one the agent waits for. The times are one after the
+    // other: the first ends, then the second, then the command.
+    const agentCall = (description, prompt, background) =>
+      ["Agent", { description, prompt, subagent_type: "general-purpose", run_in_background: background }];
     const calls = [
-      ["Agent", { description: "Check the links", prompt: "Count. @slow 8", subagent_type: "general-purpose", run_in_background: true }],
-      ["Bash", { command: "sleep 15", description: "Run the dev server", run_in_background: true }],
+      agentCall("Check the links", "Look at every link. @slow 7", true),
+      ["Bash", { command: "sleep 20", description: "Run the dev server", run_in_background: true }],
+      agentCall("Read the logs", "Read them all. @slow 11", false),
     ];
     await startAgent(page, url, `Run them @do ${JSON.stringify(calls)}`);
-    const list = page.getByTestId("tasks");
-    await until("no line for what runs in the background", () => list.getByText("1 subagent, 1 command running").count());
-    await list.locator(".tasks-toggle").click();
-    await until("the subagent isn't listed", () => list.getByText("Check the links").count());
+    let agent;
+    const list = page.getByTestId("tasks"), pane = page.getByTestId("conversation");
+    const head = async () => (await pane.locator("header .conv-title").innerText()).replace(/\s+/g, " ");
+    const says = async (words) => (await transcript(page).innerText()).includes(words);
+    const step = (name) => transcript(page).locator(".tool-toggle", { hasText: name }).first();
+    const openButton = (name) => step(name).locator("xpath=ancestor::hub-event").getByTestId("open-subagent");
+    const openFrom = async (name) => {
+      // Once the turn is over its steps are folded into one line.
+      if (!(await step(name).isVisible())) await transcript(page).locator("summary.step--summary").first().click();
+      await step(name).click();
+      await openButton(name).click();
+    };
+    const back = () => until("it doesn't lead back to the agent", () => page.url() === agent, 5000)
+      .catch((error) => { throw Error(`${error.message}: ${page.url()}, not ${agent}`); });
+    // The list may still be open from before.
+    const unfold = async () => {
+      const toggle = list.locator(".tasks-toggle");
+      await until("the line for what runs is gone", () => toggle.count());
+      if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
+    };
+
+    await until("no line for what runs", () => list.getByText("2 subagents, 1 command running").count());
+    agent = page.url();
+    await unfold();
     await until("the command isn't listed", () => list.getByText("Run the dev server").count());
     await page.screenshot({ path: path.join(out, "background-open.png") });
-    await until("the subagent that ended isn't marked", () => list.locator(".task-row--ended", { hasText: "Check the links" }).count(), 30_000);
+
+    // From the list, while it runs.
+    await list.getByRole("button", { name: /Check the links/ }).click();
+    await until("the running subagent's page has no task", () => says("Look at every link."));
+    if (!/^Check the links .*Working.*Subagent of /.test(await head())) throw Error(`the subagent's header says: ${await head()}`);
+    if (!(await pane.innerText()).includes("Read only. To change something, write to")) throw Error("nothing says that the subagent can't be written to");
+    await page.screenshot({ path: path.join(out, "subagent-running.png") });
+    await page.keyboard.press("Escape");
+    await back();
+
+    // From its step, which has no result yet: only the hub's list tells which subagent it is.
+    await openFrom("Read the logs");
+    await until("the waited-for subagent's page has no task", () => says("Read them all."));
+    if (!/^Read the logs .*Working/.test(await head())) throw Error(`the header of the waited-for subagent says: ${await head()}`);
+    await until("the subagent's page never says that it ended", async () => / Ended · Subagent of /.test(await head()), 30_000);
+    await until("the ended subagent's answer isn't there", () => says("word10"));
+    await pane.getByRole("button", { name: "Close subagent" }).last().click();
+    await back();
+
+    await unfold();
+    await until("the subagent that ended isn't marked", () => list.locator(".task-row--ended", { hasText: "Check the links" }).count());
+    await openFrom("Check the links");
+    await until("the background subagent's answer isn't there", () => says("word6"));
+    if (!/^Check the links Ended · /.test(await head())) throw Error(`the header of the ended subagent says: ${await head()}`);
+    await page.reload();
+    await until("after a reload the subagent isn't ended with its answer",
+      async () => / Ended · /.test(await head()) && says("word6"));
+    await page.goBack();
+    await back();
     await until("the line stays after everything ended", async () => !(await list.count()), 30_000);
+
+    // One that an Interrupt ends: Claude Code's result of its step doesn't name it, the hub does.
+    await composer(page).fill(`Again @do ${JSON.stringify([agentCall("Count the pages", "Count them. @slow 30", false)])}`);
+    await page.getByTestId("composer-send").last().click();
+    await until("the third subagent isn't listed", () => list.getByText("Count the pages").count(), 30_000);
+    // Just after Send, a press in the same place doesn't count as Stop.
+    await new Promise((done) => setTimeout(done, 1500));
+    await page.getByTestId("composer-stop").last().click();
+    await until("the interrupted subagent stays listed", async () => !(await list.count()));
+    await step("Count the pages").click();
+    const open = openButton("Count the pages");
+    await until("the interrupted subagent can't be opened from its step", () => open.count());
+    await open.click();
+    await until("the interrupted subagent's page has no task", () => says("Count them."));
+    if (!/^Count the pages Ended · /.test(await head())) throw Error(`the header of the interrupted subagent says: ${await head()}`);
+    await page.goBack();
+    await back();
+
+    // A subagent that isn't there is said to be gone, and none is a conversation in History.
+    const session = await page.evaluate(() => document.querySelector("hub-transcript").model.key);
+    await page.goto(`${url}/c/local/${session}/a00000000000000`);
+    await until("a missing subagent isn't said to be gone", () => says("conversation isn’t there anymore"));
+    await page.goto(`${url}/history`);
+    await page.getByRole("searchbox").fill("Look at every link");
+    const rows = page.locator(".history-row");
+    await until("History's search finds nothing, not even the agent that asked", () => rows.filter({ hasText: "Run them" }).count());
+    const found = await rows.allInnerTexts();
+    if (found.some((row) => row.trim().startsWith("Look at every link"))) throw Error(`History lists the subagent: ${found}`);
   }],
   ["Reload, in the app: draft and page back, without the hub, and into a newer build", async ({ page, url, sessions, questions, stage, reach }) => {
     await continueHere(page, url, sessions.big);
