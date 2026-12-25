@@ -20,11 +20,14 @@ const Version = "claude11"
 const PlanSaid = "The user read this plan and doesn't approve it yet. To tell you what to change, the user said:\n\n"
 
 var agentID = regexp.MustCompile(`(?i)^a[0-9a-f]{6,32}$`)
-var refused = regexp.MustCompile(`(?i)The user doesn't want to proceed|Request interrupted by user for tool use|user rejected|was rejected|dismissed the question`)
 
-// stoppedRunning is how Claude Code goes on after the words of a refusal if the
-// call was running when the user pressed Interrupt.
-const stoppedRunning = "this call was stopped while running, not refused before it ran"
+// refused is how Claude Code's own words begin when a call wasn't let run. A tool's
+// output may hold any of them further on.
+var refused = regexp.MustCompile(`(?i)^(?:The user doesn't want to proceed|Permission for this tool use was denied|The agent proposed a plan that was rejected|\[?Request interrupted by user for tool use|User rejected)`)
+
+// stoppedRunning is how they go on, in the same line, if the call was running when
+// the user pressed Interrupt. What the user said stands in lines of its own.
+var stoppedRunning = regexp.MustCompile(`^The user doesn't want to proceed.* this call was stopped while running, not refused before it ran`)
 
 var pasteOpen = regexp.MustCompile(`<pasted_content id="([0-9a-f]+)">\n?`)
 var pasteClose = regexp.MustCompile(`</pasted_content(?: id="([0-9a-f]+)")?>`)
@@ -437,7 +440,7 @@ func result(raw, b *t.Value, stopped bool) t.Event {
 		r.Lines = 0
 	case b.Get("is_error").Bool() && back: // before the user's words are taken for the harness's
 		r.Status, r.Said = "denied", &t.Clip{Text: words}
-	case b.Get("is_error").Bool() && (stopped || strings.Contains(text, stoppedRunning)):
+	case b.Get("is_error").Bool() && (stopped || stoppedRunning.MatchString(text)):
 		r.Status = "stopped"
 	case b.Get("is_error").Bool() && refused.MatchString(text):
 		r.Status = "denied"

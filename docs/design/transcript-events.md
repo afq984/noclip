@@ -270,7 +270,8 @@ Each block becomes `result{callId: tool_use_id}`.
     2.1.332 and 2.1.358). 2.1.358 also marks it, and calls that hadn't begun: `toolCallEnded` in the file,
     `tool_result_meta[].call_ended` as printed, both beginning with `stopped_`. With 2.1.332 a call that hadn't begun
     can't be told from a refused one.
-  - `denied`: `is_error` and the text matches collie's `REFUSED` (`claude.ts:244-262`).
+  - `denied`: `is_error` and the text begins as Claude Code's own words for a call that wasn't let run. Only the
+    beginning counts, for `stopped` too: a command that failed may have printed the same words.
   - `error`: `is_error`.
   - `ok`: otherwise.
 - **`image` blocks** become `Images` (`claude.ts:223-239`).
