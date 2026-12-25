@@ -1456,6 +1456,9 @@ takes is Claude Code's to say, for each agent: they depend on its folder, its ve
   `bad_request`.
 - **`own: true`** is a command or skill of the user's or the project's. One of theirs takes the place of Claude Code's own
   with the same name, `clear` too (measured with 2.1.332 and 2.1.358). Then what the app says of `/clear` doesn't hold.
+- **In the conversation** the message has its `text` as typed, "/name words", with one space between the two. An MCP
+  server's prompt has its long name there, "/mcp__server__prompt", as Claude Code files no other, and a command
+  that Claude Code runs itself the name that it goes by: "/usage" for "/cost". Only these have the `source` `command`.
 - **`description`** is one line: what Claude Code wrote for its own menu, otherwise the first line of the description.
   Many of those are written for the model and are long. Up to 2.1.332 (what's between isn't measured) it ends with
   " (user)" or " (project)" for one of their own.

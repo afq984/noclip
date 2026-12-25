@@ -148,6 +148,17 @@ func TestTitleIsWhatTheUserWrote(t *testing.T) {
 	}
 }
 
+// A command of the user's own names a conversation as they typed it.
+func TestTitleOfACommand(t *testing.T) {
+	home := t.TempDir()
+	write(t, claudeFile(home, sid), `{"type":"user","message":{"content":"<command-name>/clear</command-name>\n<command-message>clear</command-message>\n<command-args></command-args>"}}`,
+		`{"type":"user","message":{"content":"<command-message>hail</command-message>\n<command-name>/hail</command-name>\n<command-args>the vole\n\n[noclip] Files the user attached, saved on this computer. Read them first:\n> /d/blb_a/x.png</command-args>"}}`)
+	c := New(home)
+	if h, ok := c.Head(c.Sessions()[0]); !ok || h.Title != "/hail the vole" {
+		t.Fatal(h, ok)
+	}
+}
+
 // A message of files alone is named by them, and one with words by its words,
 // also as last-prompt has it, on one line, at the end of a long file.
 func TestTitleWithFiles(t *testing.T) {
