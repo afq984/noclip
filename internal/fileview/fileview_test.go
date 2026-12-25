@@ -248,7 +248,9 @@ func TestStalledFileReadRejectsRetriesAndLeavesOtherSlotsFree(t *testing.T) {
 		}
 	}
 	excess := make(chan coordapi.FileContents, 1)
-	go func() { excess <- pool.Read(t.Context(), "/fixtures/four.txt", healthyOpen) }()
+	full, giveUp := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer giveUp()
+	go func() { excess <- pool.Read(full, "/fixtures/four.txt", healthyOpen) }()
 	if got := receive(excess); got.Error != "busy" {
 		t.Fatalf("fifth concurrent read: %+v", got)
 	}
@@ -344,5 +346,46 @@ func TestSecondReadWaitsItsTurn(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatal("never read")
 		}
+	}
+}
+
+// A fifth file waits for a slot, and gets one.
+func TestFifthReadWaitsForASlot(t *testing.T) {
+	var pool Pool
+	entered, release := make(chan struct{}), make(chan struct{})
+	got := make(chan coordapi.FileContents)
+	read := func(path string, hold bool) {
+		got <- pool.Read(t.Context(), path, func(context.Context) (coordapi.FileContents, error) {
+			if hold {
+				entered <- struct{}{}
+				<-release
+			}
+			return coordapi.FileContents{Data: []byte(path)}, nil
+		})
+	}
+	for _, path := range []string{"/a", "/b", "/c", "/d"} {
+		go read(path, true)
+		<-entered
+	}
+	go read("/e", false)
+	select {
+	case early := <-got:
+		t.Fatalf("didn't wait: %+v", early)
+	case <-time.After(50 * time.Millisecond):
+	}
+	release <- struct{}{}
+	for range 2 {
+		select {
+		case read := <-got:
+			if read.Error != "" {
+				t.Errorf("%+v", read)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("never read")
+		}
+	}
+	close(release)
+	for range 3 {
+		<-got
 	}
 }
