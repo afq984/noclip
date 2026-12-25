@@ -56,6 +56,7 @@ import {
   turnToStop,
 } from "./composer-line.ts";
 import {
+  commandHint,
   commandMenu,
   goesAlone,
   isCommand,
@@ -1122,7 +1123,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                       </p>`
                     : line
                       ? html`<p
-                          class=${`composer-hint ${line.whole ? "composer-hint--whole" : ""}`}
+                          class=${`composer-hint ${line.whole ? "composer-hint--whole" : ""} ${line.text === commandHint(m.draft, commands) ? "composer-hint--command" : ""}`}
                           id="composer-hint"
                         >
                           ${hintWords(line.text)}

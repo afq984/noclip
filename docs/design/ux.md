@@ -768,6 +768,11 @@ without a terminal (`/fast`, `/focus`, `/color`, `/agents`, `/heapdump` and two 
 internal ones) are left out, though typed they still go. It stays closed where what is typed would
 answer an open question or plan, and where the hub lists nothing.
 
+Its rows are equally high and their text stands where the field's does. It is at most five and three
+quarter rows high, or half the screen, and a longer list is cut in the middle of a row, which says
+that there are more. The row that Enter picks has a frame; the one under the mouse only a tint, and on a phone none
+is marked.
+
 A pick puts "/name " into the field and sends nothing, and the line under the field says what may
 follow; `/model` and `/effort` open the picker instead. At a desk Up and Down move the mark, Tab
 picks, and Enter picks too, but sends a name that is already complete. On a phone a tap picks, the

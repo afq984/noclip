@@ -265,3 +265,68 @@ test("in a box, /clear doesn't say that the conversation is kept", async ({
     "Start an empty conversation.",
   );
 });
+
+test("what may follow a command is shown as the command has it", async ({
+  page,
+}) => {
+  await open(page);
+  await field(page).fill("/loop ");
+  await expect(line(page)).toHaveText("[interval] [prompt]");
+  expect(
+    await line(page).evaluate(
+      (el) => getComputedStyle(el, "::first-letter").textTransform,
+    ),
+  ).toBe("none");
+});
+
+for (const height of [844, 500])
+  test(`a row cut in the middle says that there are more commands, in ${height} px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height });
+    await open(page);
+    // With two headings, and with none.
+    for (const text of ["/", "/c"]) {
+      await field(page).fill(text);
+      await expect(rows(page).first()).toBeVisible();
+      const cut = await menu(page).evaluate((el) => {
+        const end = el.getBoundingClientRect().bottom - 1;
+        return [...el.querySelectorAll(".command-row")]
+          .map((row) => row.getBoundingClientRect())
+          .filter((row) => row.top < end && row.bottom > end)
+          .map((row) => (end - row.top) / row.height);
+      });
+      expect(cut).toHaveLength(1);
+      expect(cut[0]).toBeGreaterThan(0.2);
+      expect(cut[0]).toBeLessThan(0.8);
+    }
+  });
+
+test("the marked row and the one under the mouse look different, and the text stands under the field's", async ({
+  page,
+}) => {
+  await open(page);
+  await field(page).fill("/");
+  await rows(page).nth(2).hover();
+  const ground = (row: number) =>
+    rows(page)
+      .nth(row)
+      .evaluate((el) => {
+        const style = getComputedStyle(el);
+        return `${style.backgroundColor} ${style.boxShadow}`;
+      });
+  const grounds = [await ground(0), await ground(1), await ground(2)];
+  expect(new Set(grounds).size).toBe(3);
+  const text = await names(page)
+    .first()
+    .evaluate((el) => el.getBoundingClientRect().left);
+  const typed = await field(page).evaluate((el) => {
+    const style = getComputedStyle(el);
+    return (
+      el.getBoundingClientRect().left +
+      parseFloat(style.borderLeftWidth) +
+      parseFloat(style.paddingLeft)
+    );
+  });
+  expect(Math.abs(text - typed)).toBeLessThan(1);
+});

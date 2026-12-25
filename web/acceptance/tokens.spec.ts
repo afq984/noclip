@@ -43,6 +43,8 @@ const pairs: [text: string, surface: string[]][] = [
   ["--text-muted", ["--bg-sidebar"]],
   ["--text-muted", ["--bg-content", "--bg-subtle"]],
   ["--text-muted", ["--bg-card", "--bg-selected"]],
+  ["--text-muted", ["--bg-card", "--bg-subtle"]],
+  ["--text-muted", ["--bg-card", "--bg-hover"]],
   ["--text-muted", ["--bg-content", "--attention-bg"]],
   ["--text-muted", ["--bg-content", "--danger-bg"]],
   ["--text-muted", ["--bg-sidebar", "--bg-row-hover"]],
