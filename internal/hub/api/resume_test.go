@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"testing"
 
@@ -191,16 +192,25 @@ func TestLaterResumeStillAnswers(t *testing.T) {
 		VALUES(?,'send-00000001',x'','local','t1','text','{}','done','delivered',1,1,1)`, f.device.ID); err != nil {
 		t.Fatal(err)
 	}
-	sent := func(c *websocket.Conn) {
+	// The send's state may arrive before, between or after the agent messages.
+	answered := func(c *websocket.Conn, n int) (agents []map[string]json.RawMessage) {
 		t.Helper()
-		if m := read(t, c); get[string](m, "rid") != "send-00000001" {
-			t.Fatal(m)
+		sent := 0
+		for range n + 1 {
+			if m := read(t, c); get[string](m, "rid") == "send-00000001" {
+				sent++
+			} else {
+				agents = append(agents, m)
+			}
 		}
+		if sent != 1 || len(agents) != n {
+			t.Fatal(sent, agents)
+		}
+		return agents
 	}
 	c := connect(t, f, websocket.CompressionDisabled)
 	send(t, c, map[string]any{"t": "resume", "id": "1"})
-	first := get[int](read(t, c), "v")
-	sent(c)
+	first := get[int](answered(c, 1)[0], "v")
 	change(t, f, "working")
 	if got := get[int](read(t, c), "v"); got != first+1 {
 		t.Fatal(got)
@@ -210,10 +220,9 @@ func TestLaterResumeStillAnswers(t *testing.T) {
 		"3": map[string]any{"epoch": "e_before_a_restart", "v": 1},
 	} {
 		send(t, c, map[string]any{"t": "resume", "id": id, "agents": agents})
-		if m := read(t, c); get[string](m, "t") != "agents.snapshot" || get[int](m, "v") != first+1 {
+		if m := answered(c, 1)[0]; get[string](m, "t") != "agents.snapshot" || get[int](m, "v") != first+1 {
 			t.Fatal(id, m)
 		}
-		sent(c)
 	}
 	for i, v := range []int{first, 0, first + 1} {
 		send(t, c, map[string]any{"t": "resume", "id": fmt.Sprint("back", i), "agents": map[string]any{"epoch": f.s.State.Epoch, "v": v},
@@ -230,9 +239,9 @@ func TestLaterResumeStillAnswers(t *testing.T) {
 	// A new connection is sent everything after the cursor it names.
 	c = connect(t, f, websocket.CompressionDisabled)
 	send(t, c, map[string]any{"t": "resume", "id": "1", "agents": map[string]any{"epoch": f.s.State.Epoch, "v": first}})
-	for v := first + 1; v <= first+2; v++ {
-		if m := read(t, c); get[string](m, "t") != "agents.delta" || get[int](m, "v") != v {
-			t.Fatal(v, m)
+	for i, m := range answered(c, 2) {
+		if get[string](m, "t") != "agents.delta" || get[int](m, "v") != first+1+i {
+			t.Fatal(first+1+i, m)
 		}
 	}
 }
