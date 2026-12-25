@@ -60,7 +60,7 @@ func (m *Manager) listFiles(k viewKey, entries []conv.Entry) {
 	}
 	check, done := m.fileCheck()
 	defer done()
-	sought := 0
+	var filed []pictureText
 	for _, t := range slices.Backward(texts) { // the newest first
 		t.Links = linksOf(t.Text, folder, home, func(path string) bool { return check(path).regular })
 		var pictures []*transcript.Link
@@ -70,11 +70,11 @@ func (m *Manager) listFiles(k viewKey, entries []conv.Entry) {
 				l.Width, l.Height, pictures = found.width, found.height, append(pictures, l)
 			}
 		}
-		if len(pictures) > 0 && t.Row > 0 && sought < seenPerReading {
-			sought++
-			seePictures(ctx, home, t, pictures)
+		if len(pictures) > 0 && t.Row > 0 {
+			filed = append(filed, pictureText{t, pictures})
 		}
 	}
+	seePictures(ctx, home, filed)
 }
 
 func linksOf(text, folder, home string, isFile func(string) bool) (links []transcript.Link) {

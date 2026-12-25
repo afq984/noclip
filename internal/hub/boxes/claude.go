@@ -189,7 +189,7 @@ func claudeCommand(home string, s *start, msg messaging, state string) (client.C
 	if model == "default" {
 		model = ""
 	}
-	// A resumed session keeps the text of its version.
+	// Every start words the text anew, for the version the agent began with.
 	stock := "Started by " + s.Starter + " in noclip. The user may talk to you directly. "
 	if s.StockVersion == 1 {
 		stock += "When available, use noclip-msg send to message another agent in this box."

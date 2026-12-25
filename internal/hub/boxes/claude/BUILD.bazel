@@ -61,6 +61,7 @@ go_test(
         "holders_test.go",
         "lines_test.go",
         "older_test.go",
+        "pictures_test.go",
         "range_test.go",
         "receipts_test.go",
         "registry_live_test.go",
