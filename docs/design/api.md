@@ -1518,7 +1518,15 @@ file, `messageBytes` a message, `storeBytes` in all, and `perMessage` files. Wit
   its uploader. It is how the app renews a `url` that ran out on an open page.
 - `box.send` takes `payload.blocks: [{blob}]` beside `payload.text`, which may then be empty. The blobs must be ready
   and this device's: else `file_gone`, or `too_large` past the limits. A box refuses them `not_supported`, as an
-  older hub does; `agent.start` takes none. A repeat of a `rid` is answered as before, also once the upload is gone.
+  older hub does. A repeat of a `rid` is answered as before, also once the upload is gone.
+- `agent.start` takes them for a host agent's first message, `message: {rid, text, blocks?: [{blob}]}`, where
+  `welcome.boxes.attach` is there; `text` may then be empty. The limits, the blobs' refusals and what the agent and
+  the conversation get are as for `box.send`. Refused: `not_supported` for a box, `file_gone`, `too_large`; each
+  saved no agent and sends no file, so the app keeps its draft and may try again under the same `key`. A saved
+  start's message is the one `box.send` would save under the `rid`, so a repeat of either, with the same blocks in
+  the same JSON, is answered from it; other blocks are `rid_conflict`. If the agent then fails to start, its message
+  is discarded with its files as any waiting one; the uploads stay, and the same device can send them again.
+  `agent.start` takes no `comments` (`bad_request`).
 - The agent gets one text: the user's words, then noclip's note with a path per file and "Read them first". The paths
   are copies on the host, so the agent may change them; those of files that were sent stay.
 - In a conversation the message is the user's words alone, and its event has `files: [{blob, name, media, bytes,

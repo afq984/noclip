@@ -146,12 +146,14 @@ func (x *connection) startAgent(id string, req map[string]json.RawMessage) {
 	q := boxes.AgentStart{Device: x.device, Key: get[string](req, "key"), Box: get[string](req, "box"), Harness: get[string](req, "harness"),
 		Folder: get[string](req, "folder"), Mode: get[string](req, "mode"), Model: get[string](req, "model"), Effort: get[string](req, "effort"),
 		Name: get[string](req, "name"), AcceptIncompleteScan: get[bool](req, "acceptIncompleteScan")}
-	if m := get[struct{ RID, Text string }](req, "message"); m.RID != "" || m.Text != "" {
-		q.Message = boxes.StartMessage{RID: m.RID, Text: m.Text}
+	if m := get[struct {
+		RID, Text string
+		Blocks    json.RawMessage
+	}](req, "message"); m.RID != "" || m.Text != "" || m.Blocks != nil {
+		q.Message = boxes.StartMessage{RID: m.RID, Text: m.Text, Blocks: string(m.Blocks)}
 	}
-	// A first message takes neither: refused, not left out without a word.
-	with := get[map[string]json.RawMessage](req, "message")
-	extra := with["blocks"] != nil || with["comments"] != nil
+	// A first message takes no comments: refused, not left out without a word.
+	extra := get[map[string]json.RawMessage](req, "message")["comments"] != nil
 	given := func(name string) bool { _, ok := req[name]; return ok }
 	_, listed := x.s.State.ListedBox(q.Box)
 	var kept transcript.Key // the conversation to go on with
