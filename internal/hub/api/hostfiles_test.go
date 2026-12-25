@@ -63,6 +63,11 @@ func TestHostFiles(t *testing.T) {
 	if w.Code != 200 || w.Header().Get("Content-Type") != "image/png" || !bytes.Equal(body, picture) {
 		t.Error("download", w.Code, w.Header(), len(body))
 	}
+	// No other box's address is let through.
+	send(t, c, map[string]any{"t": "file.open", "id": "other", "m": "box:b-1", "path": at("a.go")})
+	if got := string(raw(read(t, c))); !strings.Contains(got, `"code":"not_supported"`) {
+		t.Error("another box", got)
+	}
 	f.s.Boxes.Files = nil
 	if got := open("a.go"); !strings.Contains(got, `"error":"offline"`) {
 		t.Error("with host agents off", got)
