@@ -1514,7 +1514,8 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
   list only, as its `conv.liveness`.
 - **A subagent's own conversation** is read from its file, as an old conversation is: `conv.open` with `m` `local` and the
   key `claude/<session>/<agent id>`, for a host agent too. The ID is a task's `id` in `background`, or `agentId` of the
-  result of the step that started it. It follows the file while the subagent writes. A page of its end, and
+  result of the step that started it. The result of one that was interrupted doesn't name it in Claude Code's file, so for a
+  host agent the hub adds that from the file beside the subagent's (`toolUseId`). It follows the file while the subagent writes. A page of its end, and
   `conv.events` with what it wrote since, have `subagent: {type?, desc?, nested?}`, from the file beside it that says
   what it was started as; `nested` if another subagent started it. Without a file the page is empty and its `stream.gen`
   is `""`: it's about to be written, or gone.

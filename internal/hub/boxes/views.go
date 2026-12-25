@@ -71,6 +71,8 @@ type convs struct {
 	read   readFile
 	turn   readTurn
 	mark   func(viewKey, []conv.Entry, map[string]promptRecord) // says which messages aren't the user's
+	// name completes the steps of a session that don't say which subagent they started.
+	name func(box, session string, entries []conv.Entry)
 
 	mu    sync.Mutex // taken before a view's
 	views map[viewKey]*openView
@@ -239,6 +241,9 @@ func (r *Reader) mark(entries []conv.Entry) {
 	}
 	if r.v.c.mark != nil {
 		r.v.c.mark(r.v.viewKey, entries, r.known)
+	}
+	if r.v.c.name != nil {
+		r.v.c.name(r.v.box, r.of, entries)
 	}
 }
 
