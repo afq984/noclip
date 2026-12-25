@@ -199,6 +199,9 @@ func Parse(v *t.Value, ctx t.Context) []t.Event {
 	if v.Get("isSidechain").Bool() && !ctx.Subagent {
 		return nil
 	}
+	if v.Get("noCommandRan").Bool() { // "/model x", which a program chose and nobody typed
+		return nil
+	}
 	source := "prompt"
 	if v.Get("isMeta").Bool() {
 		source = "system"

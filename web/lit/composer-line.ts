@@ -20,6 +20,11 @@ export function turnToStop(model: HubStore, a: Agent, held: string) {
     ? a.turn
     : undefined;
 }
+/** Whether the agent's model can be changed: the hub names it for one that runs and can be
+ * asked. */
+export const takesModel = (a: Agent) =>
+  !!a.box && !!a.model && a.driver?.state === "live";
+
 /** The same, whatever is typed: the user can get at Stop. */
 export const takesStop = (a: Agent, held: string) =>
   !!a.box &&

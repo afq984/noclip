@@ -204,6 +204,11 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 		if plans {
 			a.Mode = "plan"
 		}
+		models, err := readModels(ctx, db, box, job)
+		if err != nil {
+			return hub.Agent{}, err
+		}
+		a.Model, a.Effort = models.Name, models.Effort
 		if background != nil {
 			a.Background = new(hub.BoxBackground)
 			if err := json.Unmarshal(background, a.Background); err != nil {

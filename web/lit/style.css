@@ -2311,8 +2311,8 @@ hub-ask > .ask[data-collapsed="false"] {
 .composer {
   cursor: text;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-areas: "field field field" "attach hint send";
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  grid-template-areas: "field field field field" "attach model hint send";
   align-items: center;
   margin-top: var(--space-2);
   padding: var(--space-1) var(--space-2) var(--space-2);
@@ -2324,6 +2324,42 @@ hub-ask > .ask[data-collapsed="false"] {
 
 .composer .attach {
   grid-area: attach;
+}
+.composer .model-button {
+  grid-area: model;
+  min-width: 0;
+  max-width: 50vw;
+  padding: 0 var(--space-2);
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+.model-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.model-button > span {
+  white-space: nowrap;
+}
+.model-button {
+  gap: 0;
+}
+@media (pointer: fine) {
+  .composer .model-button {
+    height: var(--row-fine);
+    min-height: var(--row-fine);
+  }
+}
+/* A phone's row hasn't room for all of both: a sentence has it to itself, and beside how Send
+   will go the button and the line say less. */
+@media (max-width: 899px) {
+  .composer--sentence .model-button {
+    display: none;
+  }
+  .composer--model:has(.composer-hint) :is(.model-effort, .hint-more) {
+    display: none;
+  }
 }
 .composer button {
   cursor: pointer;
@@ -2436,6 +2472,63 @@ hub-ask > .ask[data-collapsed="false"] {
 }
 .composer-hint b {
   font-weight: var(--weight-medium);
+}
+
+/* ---------- the model picker ---------- */
+.model-picker {
+  display: grid;
+  gap: var(--space-3);
+}
+.model-picker h2,
+.model-picker h3 {
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
+}
+.model-list {
+  display: grid;
+  gap: var(--space-1);
+}
+.model-row,
+.effort-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--target);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: transparent;
+  text-align: left;
+}
+.model-row[aria-pressed="true"],
+.effort-choice[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--bg-active);
+}
+.model-words {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.model-words small {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+.effort-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.effort-choice {
+  flex: 1;
+  justify-content: center;
+}
+.model-note {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+.model-trouble {
+  color: var(--danger);
 }
 
 /* ---------- screen view: replaces the transcript in the conversation pane, at every width ---------- */

@@ -561,4 +561,11 @@ func TestOwnRecordsAreLeftOut(tst *testing.T) {
 			tst.Error(kind, events)
 		}
 	}
+	const chosen = `"type":"user","message":{"role":"user","content":"<command-name>/model</command-name>\n<command-args>big</command-args>"}}`
+	if events := parseWithin(tst, `{"noCommandRan":true,`+chosen); len(events) != 0 {
+		tst.Error("a model that a program chose:", events)
+	}
+	if events := parse(tst, `{`+chosen, false); len(events) != 1 {
+		tst.Error("a model that the user typed:", events)
+	}
 }

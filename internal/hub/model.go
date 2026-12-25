@@ -232,6 +232,10 @@ type Agent struct {
 	MoreQuestions int           `json:"moreQuestions,omitempty"`
 	// Mode is "plan" while a box agent is in its harness's plan mode, and else empty.
 	Mode string `json:"mode,omitempty"`
+	// Model is the name of the model that a box agent uses, and Effort its level, if
+	// the model has any. Both are the harness's words, and empty when it hasn't said.
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
 	// Background is a box agent's work beside its main turn; nil when none is known.
 	Background *BoxBackground `json:"background,omitempty"`
 	// Elsewhere says that another program has a live host agent's session, or wrote in it.

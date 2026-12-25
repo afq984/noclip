@@ -777,6 +777,40 @@ test("a passing refusal saves nothing; a lasting one is final for its rid", asyn
   assert.ok(encodedBytes(unsure) <= 400);
 });
 
+test("a live agent's model and effort can be chosen, and its next run keeps them", async () => {
+  const { hub, request, result, agent } = await setup("agent-models");
+  const { box, driver } = agent("a-scenario");
+  const at = { box: box!, run: driver!.run };
+  const uses = () => [agent("a-scenario").model, agent("a-scenario").effort].join(" ");
+  const list = await request({ t: "agent.models", box: box! });
+  assert.ok(list.t === "ok" && list.models?.length === 4 && list.value === "default" && list.effort === "medium");
+  const large = await request({ t: "agent.configure", key: "k1", ...at, model: "large", effort: "max" });
+  assert.ok(large.t === "ok" && large.value === "large" && large.effort === "max");
+  assert.equal(uses(), "Large 2.0 max");
+  const small = { t: "agent.configure", key: "k2", ...at, model: "small" } as const;
+  const got = await request(small);
+  assert.ok(got.t === "ok" && got.value === "small" && !("effort" in got));
+  assert.equal(await result(small), "ok");
+  assert.equal(uses(), "Small 1.5 ");
+  assert.equal(await result({ ...small, model: "large" }), "rid_conflict");
+  assert.equal(await result({ ...small, key: "k3", effort: "low" }), "not_supported");
+  assert.equal(await result({ ...small, key: "k4", model: "huge" }), "not_supported");
+  assert.equal(await result({ ...small, key: "k5", run: "j-old" }), "agent_state");
+  hub.boxes.failNext("change_refused");
+  assert.equal(await result({ ...small, key: "k6", model: "medium" }), "harness_refused");
+  assert.equal(uses(), "Small 1.5 ");
+  hub.boxes.failNext("change_unanswered");
+  assert.equal(await result({ ...small, key: "k7", model: "medium", effort: "low" }), "outcome_unknown");
+  assert.equal(uses(), "Medium 2.0 low");
+  hub.boxes.failNext("no_models");
+  assert.equal(await result({ t: "agent.models", box: box! }), "not_supported");
+  assert.equal(await result({ t: "agent.stop", key: "s1", ...at }), "ok");
+  assert.equal(uses(), " ");
+  assert.equal(await result({ t: "agent.models", box: box! }), "agent_state");
+  assert.equal(await result({ t: "agent.resume", key: "r1", ...at }), "ok");
+  assert.equal(uses(), "Medium 2.0 low");
+});
+
 test("held prompts are bounded, cancelled once for all, and dropped unsent", async () => {
   const { hub, request, result, agent } = await setup("agent-question");
   const a = agent("a-scenario");

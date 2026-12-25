@@ -1,19 +1,22 @@
 // Stands for Claude's API, on loopback. It answers "Done: <end of what was sent>". A message with
 // `@do [[NAME, INPUT], …]` makes those tool calls first, and `@slow N` answers a word a second.
+// `asked` has the model and the effort of each request for an agent's next step, in order.
 // It is also everybody's proxy, so whatever tries to leave the computer ends here.
 import http from "node:http";
 
 export function standin() {
+  const asked = [];
   const server = http.createServer(async (request, response) => {
     let body = "";
     for await (const part of request) body += part;
     if (request.method !== "POST" || !/^(http:\/\/[^/]+)?\/v1\/messages($|\?)/.test(request.url)) return void response.writeHead(404).end("{}");
-    const { messages, model, stream, tools } = JSON.parse(body);
+    const { messages, model, stream, tools, output_config } = JSON.parse(body);
+    if (tools?.length) asked.push({ model, effort: output_config?.effort });
     // What was said since its last answer, without what Claude Code adds of its own.
     const since = messages.slice(messages.findLastIndex((m) => m.role === "assistant") + 1).filter((m) => m.role === "user")
       .flatMap((m) => (typeof m.content === "string" ? [{ type: "text", text: m.content }] : m.content));
     const result = since.some((b) => b.type === "tool_result");
-    const said = since.filter((b) => b.type === "text" && !b.text.startsWith("<system-reminder>")).map((b) => b.text).join("\n").trim();
+    const said = since.filter((b) => b.type === "text" && !/^\s*<(system-reminder|command-|local-command-)/.test(b.text)).map((b) => b.text).join("\n").trim();
     const at = said.indexOf("@do [");
     const calls = at >= 0 && !result && tools?.length ? JSON.parse(said.slice(at + 4).split("\n")[0]) : [];
     const slow = Number(/@slow (\d+)/.exec(said)?.[1] ?? 0);
@@ -47,5 +50,5 @@ export function standin() {
     response.end();
   });
   server.on("connect", (request, socket) => socket.end("HTTP/1.1 403 Forbidden\r\n\r\n"));
-  return new Promise((done) => server.listen(0, "127.0.0.1", () => done(server)));
+  return new Promise((done) => server.listen(0, "127.0.0.1", () => done(Object.assign(server, { asked }))));
 }

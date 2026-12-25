@@ -24,6 +24,7 @@ import { BoxStops } from "./box-stop.ts";
 import type { SavedBoxSends } from "./box-send.ts";
 import { BoxFiles, takesFiles, type SavedBoxFiles } from "./box-files.ts";
 import { fileOf, HubState, type BoxSupport } from "./state.ts";
+import { takesModel } from "./composer-line.ts";
 import type {
   Agent,
   ApprovalDefault,
@@ -862,6 +863,8 @@ export class HubStore extends HubState {
   readonly boxAnswers = new BoxAnswers();
   readonly boxFiles = new BoxFiles();
   readonly boxStops = new BoxStops();
+  /** The agent whose model picker is open, as `m/term`. */
+  readonly picking = new Signal.State<string | undefined>(undefined);
   private boxesListed() {
     this.boxAsks.listed(this.boxes);
     this.boxCreate.listed(this);
@@ -2025,6 +2028,18 @@ export class HubStore extends HubState {
         return;
       }
       return this.chat.send(a, text, this.chat.chips);
+    }
+    // `/model` or `/effort` alone opens the picker, also while a question is open.
+    if (
+      a &&
+      !preserveDraft &&
+      text === this.draft &&
+      /^\/(model|effort)\s*$/.test(text) &&
+      takesModel(a) &&
+      !this.boxFiles.of(this.draftKey).length
+    ) {
+      this.picking.set(`${a.m}/${a.term}`);
+      return void (await this.clearSent(this.draftKey, text));
     }
     // A host agent's message takes the draft's files, and can be only those.
     const files =

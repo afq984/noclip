@@ -212,6 +212,28 @@ func (h *hubBoxes) send(ctx context.Context, q boxes.Send, text, perAgent int) (
 	return m.Send(ctx, q, text, perAgent)
 }
 
+// models runs the app's agent.models. It turns nothing on, as send doesn't.
+func (h *hubBoxes) models(ctx context.Context, box, agent string) (boxes.AgentModels, error) {
+	h.mu.Lock()
+	m := h.manager
+	h.mu.Unlock()
+	if m == nil {
+		return boxes.AgentModels{}, boxes.ErrNotOpen
+	}
+	return m.AgentModels(ctx, box, agent)
+}
+
+// configure runs the app's agent.configure. It turns nothing on, either.
+func (h *hubBoxes) configure(ctx context.Context, q boxes.AgentChoice) (boxes.AgentModels, error) {
+	h.mu.Lock()
+	m := h.manager
+	h.mu.Unlock()
+	if m == nil {
+		return boxes.AgentModels{}, boxes.ErrNotOpen
+	}
+	return m.ConfigureAgent(ctx, q)
+}
+
 // later reads a box's agents on a goroutine of its own, once for all that is
 // asked of the box meanwhile: the hub's live loop must not wait.
 func later(read func(box string)) func(boxes.AgentRun) {

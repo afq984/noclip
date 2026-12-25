@@ -230,13 +230,13 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 		}
 		decision := "recorded"
 		var match sql.NullInt64
-		var key string
+		var key, asked string
 		switch e.Kind {
 		case "receipt", "listed", "control_ok", "control_error":
-			err := c.QueryRowContext(ctx, `SELECT r.hub_id,r.request_key FROM box_requests r JOIN box_inputs i USING(box,source,request_key)
+			err := c.QueryRowContext(ctx, `SELECT r.hub_id,r.request_key,r.kind FROM box_requests r JOIN box_inputs i USING(box,source,request_key)
 				WHERE r.box=? AND i.instance=? AND i.process=? AND r.job=? AND r.state='dispatched' AND r.line_id=?
-				AND ?='stdout' AND CASE WHEN ? THEN r.kind='message' ELSE r.kind IN ('initialize','interrupt','stop') END`,
-				k.Box, k.Instance, k.Process, k.Job, e.Correlation, stream, e.Kind == "receipt" || e.Kind == "listed").Scan(&match, &key)
+				AND ?='stdout' AND CASE WHEN ? THEN r.kind='message' ELSE r.kind IN ('initialize','interrupt','stop','models','settings','model','effort') END`,
+				k.Box, k.Instance, k.Process, k.Job, e.Correlation, stream, e.Kind == "receipt" || e.Kind == "listed").Scan(&match, &key, &asked)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
@@ -271,6 +271,11 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 			if err := sendChanged(ctx, c, input{child: k, request: request{Key: key}, HubID: uint64(match.Int64)}, ""); err != nil {
 				return err
 			}
+			if e.Kind == "control_ok" {
+				if err := saveModels(ctx, c, k, asked, match.Int64, e.Payload); err != nil {
+					return err
+				}
+			}
 		}
 		if decision == "applied" && e.Kind == "result" {
 			if err := tellAll(ctx, c, k, e.Turn, unconfirmed); err != nil {
@@ -287,6 +292,11 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 			if err := changeOne(ctx, c, `UPDATE box_drivers SET completions=completions-1 WHERE box=?1 AND agent=
 				(SELECT agent FROM box_starts WHERE box=?1 AND instance=?2 AND process=?3)`,
 				k.Box, k.Instance, k.Process); err != nil {
+				return err
+			}
+		}
+		if decision == "applied" && e.Kind == "result" {
+			if err := modelsDue(ctx, c, k, e.Payload); err != nil {
 				return err
 			}
 		}
