@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "../shared/browser-test.ts";
+import type { HubFileView } from "../lit/file-view.ts";
 import type { HubModelPicker } from "../lit/model-picker.ts";
 import type { Agent } from "../shared/protocol.ts";
 
@@ -229,6 +230,104 @@ test("a change from elsewhere moves the mark", async ({ page }) => {
     "aria-pressed",
     "true",
   );
+});
+
+/** From here the picker's requests are answered as `how` says, and `elsewhere` changes the model
+ * as another device would. */
+const answers = (
+  page: Page,
+  how: "agent.models lost once" | "agent.models held" | "agent.configure held",
+) =>
+  page.evaluate((how) => {
+    const store = document.querySelector<HubFileView>("hub-file-view")!.model;
+    const ask = store.askRequest.bind(store);
+    let release!: () => void;
+    const gate = new Promise<void>((done) => (release = done));
+    let lost = false;
+    store.askRequest = async (message) => {
+      if (how === "agent.models lost once") {
+        if (message.t !== "agent.models" || lost) return ask(message);
+        lost = true;
+        await gate;
+        return undefined;
+      }
+      // Answered by the hub at once, and a while on its way.
+      const reply = await ask(message);
+      if (how === `${message.t} held`) await gate;
+      return reply;
+    };
+    Object.assign(window, {
+      release,
+      elsewhere: (model: string) => {
+        const a = store.agents.find((a) => a.term === "a-2-idle")!;
+        return ask({
+          t: "agent.configure",
+          id: `elsewhere-${model}`,
+          key: `elsewhere-${model}`,
+          box: a.box!,
+          run: a.driver!.run!,
+          model,
+        });
+      },
+    });
+  }, how);
+type Held = Window & {
+  release(): void;
+  elsewhere(model: string): Promise<unknown>;
+};
+const elsewhere = (page: Page, model: string) =>
+  page.evaluate(
+    (model) => void (window as unknown as Held).elsewhere(model),
+    model,
+  );
+const release = (page: Page) =>
+  page.evaluate(() => (window as unknown as Held).release());
+const marked = (page: Page, name: string) =>
+  expect(model(page, name)).toHaveAttribute("aria-pressed", "true");
+
+test("a change that lands while the list is on its way is asked after", async ({
+  page,
+}) => {
+  await picking(page);
+  await answers(page, "agent.models held");
+  await elsewhere(page, "small");
+  await expect(button(page)).toHaveText("Small 1.5");
+  await elsewhere(page, "medium");
+  await expect(button(page)).toHaveText("Medium 2.0 · medium");
+  await release(page);
+  await marked(page, "Medium 2.0");
+});
+
+test("one that lands while a change is unanswered is asked after", async ({
+  page,
+}) => {
+  await picking(page);
+  await answers(page, "agent.configure held");
+  await model(page, "Small 1.5").click();
+  await expect(button(page)).toHaveText("Small 1.5");
+  await elsewhere(page, "medium");
+  await expect(button(page)).toHaveText("Medium 2.0 · medium");
+  await release(page);
+  await marked(page, "Medium 2.0");
+});
+
+test("a list lost with the connection is asked again when it's back", async ({
+  page,
+}) => {
+  await open(page);
+  await answers(page, "agent.models lost once");
+  await button(page).click();
+  await expect(
+    picker(page).getByRole("status", { name: "Loading models" }),
+  ).toBeVisible();
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await expect(picker(page)).toContainText("Offline.");
+  await page.evaluate(() => window.__mockHub!.online(true));
+  await expect(models(page)).toHaveCount(4);
+  // The lost one's wait runs out, which changes nothing.
+  await release(page);
+  await expect(models(page)).toHaveCount(4);
+  await expect(picker(page)).not.toContainText("Couldn't load");
 });
 
 for (const command of ["/model", "/effort "])

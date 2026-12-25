@@ -41,7 +41,10 @@ export class HubModelPicker extends SheetElement {
   @state() private accessor pending: Change | undefined;
   @state() private accessor trouble:
     { text: string; again?: Change } | undefined;
-  private loading = false;
+  /** The request for the list that is under way. */
+  private loading: object | undefined;
+  /** Another was wanted meanwhile. */
+  private stale = false;
   private away = false;
   /** What the record said when the list was asked for. */
   private seen: string | undefined;
@@ -66,6 +69,8 @@ export class HubModelPicker extends SheetElement {
     const a = this.agent;
     if (!this.model.online) {
       this.away = true;
+      // What was asked over the lost connection isn't waited for.
+      this.loading = undefined;
       return;
     }
     const says = `${a?.model}\n${a?.effort}`;
@@ -80,20 +85,28 @@ export class HubModelPicker extends SheetElement {
   }
   private async load() {
     const box = this.agent?.box;
-    if (!box || this.loading) return;
-    this.loading = true;
+    if (!box) return;
+    if (this.loading) {
+      // The answer on its way may be of before what this one is wanted for.
+      this.stale = true;
+      return;
+    }
+    const asked = (this.loading = {});
+    this.stale = false;
     this.failed = false;
     const reply = await this.model.askRequest({
       t: "agent.models",
       id: this.model.id(),
       box,
     });
-    this.loading = false;
+    if (this.loading !== asked) return;
+    this.loading = undefined;
     if (reply?.t === "ok" && reply.models) {
       this.choices = reply.models;
       this.value = reply.value;
       this.effort = reply.effort;
     } else if (!this.choices) this.failed = true;
+    if (this.stale) void this.load();
   }
   private async configure(change: Change) {
     const a = this.agent;
@@ -110,9 +123,6 @@ export class HubModelPicker extends SheetElement {
     });
     this.pending = undefined;
     if (reply?.t === "ok") {
-      // The answer says what holds, so the record saying it too is no news.
-      const now = this.agent;
-      this.seen = `${now?.model}\n${now?.effort}`;
       this.value = reply.value;
       this.effort = reply.effort;
     } else if (
