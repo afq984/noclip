@@ -530,6 +530,20 @@ test.describe("phone", () => {
     await expect(chip(page)).toContainText("1 comment");
   });
 
+  test("after a comment, the next tap marks its own line alone", async ({
+    page,
+  }) => {
+    await open(page);
+    await file(page);
+    await row(page, 3).tap();
+    await bar(page).getByRole("button", { name: "Comment" }).tap();
+    await writing(page).fill("one");
+    await view(page).getByRole("button", { name: "Add comment" }).tap();
+    await row(page, 9).tap();
+    await expect(bar(page)).toContainText("Line 9");
+    await expect(marked(page)).toHaveCount(1);
+  });
+
   test("an open field comes back after a reload without the keyboard", async ({
     page,
   }) => {
