@@ -31,11 +31,12 @@ import (
 type boxSend struct {
 	Device, RID, Box, Agent, Kind, Run, Turn, Question, Text string
 
-	Answers []agentwire.Answer
-	Approve bool
-	Blocks  []promptBlock
-	HeldMS  int64  // since the tap, new on each post
-	sum     string // what an agent's repeat is compared by
+	Answers  []agentwire.Answer
+	Approve  bool
+	Blocks   []promptBlock
+	Comments []transcript.Comment
+	HeldMS   int64  // since the tap, new on each post
+	sum      string // what an agent's repeat is compared by
 }
 
 // sendError is an error code for the app. Nothing is saved with it.
@@ -50,7 +51,8 @@ func (s boxSend) valid() bool {
 		s.Run != "" && len(s.Run) <= 64 && len(s.Turn) <= 64 && len(s.Question) <= 128 && s.HeldMS >= 0 && clean(s.Text) &&
 		!slices.ContainsFunc(s.Answers, func(a agentwire.Answer) bool { return !clean(a.Text) }) &&
 		(s.Kind == "ask") == (s.Question != "") && (s.Kind == "ask" || s.Answers == nil && !s.Approve) &&
-		(s.Kind == "text" && s.Turn == "" && (s.Text != "" || len(s.Blocks) > 0) ||
+		(s.Kind == "text" || s.Comments == nil) && !slices.ContainsFunc(s.Comments, badComment) &&
+		(s.Kind == "text" && s.Turn == "" && (s.Text != "" || len(s.Blocks) > 0 || len(s.Comments) > 0) ||
 			s.Kind == "interrupt" && s.Turn != "" && s.Text == "" && s.Blocks == nil ||
 			s.Kind == "ask" && s.Turn == "" && s.Blocks == nil && s.oneAnswer())
 }
@@ -82,6 +84,10 @@ func (s boxSend) digest() []byte {
 	}
 	if s.Approve {
 		fields = append(fields, "approve")
+	}
+	if len(s.Comments) > 0 {
+		b, _ := json.Marshal(s.Comments)
+		fields = append(fields, "comments", string(b))
 	}
 	for _, field := range fields {
 		h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(field))))
@@ -387,9 +393,15 @@ func (r records) admit(ctx context.Context, s boxSend, open bool, limits sendLim
 	if !s.valid() || s.Kind != "text" {
 		return out, sendError("bad_request")
 	}
+	// noted is the message as the agent gets it: the comments written out under
+	// the words, and under those the files' note.
+	noted, fits := s, commentsFit(s.Text, s.Comments)
+	if len(s.Comments) > 0 && fits {
+		noted.Text = withComments(s.Text, s.Comments)
+	}
 	var line inputLine
-	if len(s.Text) <= limits.Text && len(s.Blocks) == 0 {
-		if line, err = s.line(); err != nil {
+	if len(s.Text) <= limits.Text && len(s.Blocks) == 0 && fits {
+		if line, err = noted.line(); err != nil {
 			return out, err
 		}
 	}
@@ -444,8 +456,10 @@ func (r records) admit(ctx context.Context, s boxSend, open bool, limits sendLim
 			reason = "held_too_long"
 		case len(s.Text) > limits.Text:
 			reason = "too_large"
-		case reason == "" && len(s.Blocks) > 0 && !takes:
+		case reason == "" && (len(s.Blocks) > 0 || len(s.Comments) > 0) && !takes:
 			reason = "not_supported"
+		case reason == "" && !fits:
+			reason = "too_large"
 		}
 		var files []transcript.File
 		if reason == "" && ids != nil {
@@ -453,8 +467,7 @@ func (r records) admit(ctx context.Context, s boxSend, open bool, limits sendLim
 				return err
 			}
 			if reason == "" {
-				noted := s
-				noted.Text = limits.Files.note(s.Text, files)
+				noted.Text = limits.Files.note(noted.Text, files)
 				if line, err = noted.line(); err != nil {
 					return err
 				}
@@ -462,6 +475,11 @@ func (r records) admit(ctx context.Context, s boxSend, open bool, limits sendLim
 		}
 		if out, err = saveSend(ctx, c, s, k, reason, line); err != nil || reason != "" {
 			return err
+		}
+		if len(s.Comments) > 0 {
+			if err := saveComments(ctx, c, s, noted.Text); err != nil {
+				return err
+			}
 		}
 		return saveFiles(ctx, c, s.Box, s.Device, s.request().Key, files)
 	})

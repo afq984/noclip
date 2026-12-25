@@ -108,7 +108,8 @@ func TestAgentStart(t *testing.T) {
 	}
 	for want, forms := range map[string][]map[string]any{
 		"bad_request": {message("b1", "a"), message(rid, ""), message(rid, "a\x1b"), message(rid, 5), message(rid, strings.Repeat("a", 16<<10+1)),
-			{"message": "a"}, {"message": nil}, {"message": map[string]any{}}, {"key": ""}, {"key": "a b"}, {"harness": ""}, {"folder": ""}, {"folder": "a/"}, {"folder": "a/../b"}, {"folder": "./a"},
+			{"message": "a"}, {"message": nil}, {"message": map[string]any{"rid": rid, "text": "a", "comments": []any{}}},
+			{"message": map[string]any{"rid": rid, "text": "a", "blocks": []any{}}}, {"message": map[string]any{}}, {"key": ""}, {"key": "a b"}, {"harness": ""}, {"folder": ""}, {"folder": "a/"}, {"folder": "a/../b"}, {"folder": "./a"},
 			{"folder": "a\nb"}, {"folder": strings.Repeat("<", 43)}, {"folder": 5}, {"model": ""}, {"model": "-x"}, {"model": strings.Repeat("m", 129)}, {"effort": ""}, {"effort": "-x"},
 			{"name": ""}, {"name": "a\nb"}, {"name": strings.Repeat("n", 65)}, {"name": 5}},
 		"not_supported": {{"mode": ""}},

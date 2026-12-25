@@ -66,7 +66,7 @@ func TestCopy(t *testing.T) {
 	shared := []string{"Boundary", "Call.Channel", "Call.Diff.Files.Hunks", "Call.Diff.Files.More", "Call.Plan", "Call.Questions", "Call.Range",
 		"Result.Answers", "Result.Channel", "Result.Diff.Files.Hunks", "Result.Diff.Files.More", "Result.Exit", "Result.Images.At",
 		"Text.Links.Seen",
-		"Unknown", "User.From", "User.Images", "User.Parts", "User.Sends"}
+		"Unknown", "User.Comments", "User.From", "User.Images", "User.Parts", "User.Sends"}
 	for _, more := range []bool{true, false} { // whether the parser has cut the texts already
 		var events, want [1]Event
 		fill(reflect.ValueOf(&events).Elem(), more)

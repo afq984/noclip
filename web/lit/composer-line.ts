@@ -2,6 +2,7 @@ import type { Agent } from "../shared/protocol.ts";
 import { takesAgents } from "./agent-start.ts";
 import { filesHint } from "./box-files.ts";
 import { boxOf, boxOffer } from "./boxes.ts";
+import { commentCount, commentsHint, commentsOf } from "./comments.ts";
 import { heldHint } from "./catch-up.ts";
 import { clears } from "./clear.ts";
 import type { HubStore } from "./model.ts";
@@ -17,10 +18,15 @@ export type ChatLine = { word: string; text: string; attention: boolean };
 export function turnToStop(model: HubStore, a: Agent, held: string) {
   return takesStop(a, held) &&
     !model.draft.trim() &&
-    !model.boxFiles.of(model.draftKey).length
+    !model.boxFiles.of(model.draftKey).length &&
+    !commentsOf(model, a).length
     ? a.turn
     : undefined;
 }
+/** A command of the agent's own: it reads what comes with one as part of it, so the draft's files
+ * and comments wait for the next message. These, until the hub lists an agent's commands. */
+export const isCommand = (text: string) =>
+  /^\/(clear|new|reset|compact|model|effort)(\s|$)/.test(text);
 /** Typed alone, this asks for the model picker and is no message. */
 export const asksPicker = (text: string) => /^\/(model|effort)\s*$/.test(text);
 
@@ -40,8 +46,21 @@ export const takesStop = (a: Agent, held: string) =>
 /** What Send does while a box agent's question is open (BoxAnswers.mode). */
 type Mode = "answer" | "message" | "wait" | undefined;
 
-/** composerLine's `hint`: why nothing can be sent, what the draft's files are at, or how Send
- * will go. `behind`: another program in the session holds messages back. `whole`: a sentence
+/** What a command leaves waiting, said before Send. */
+function staysHint(model: HubStore, a: Agent) {
+  if (!a.box || !isCommand(model.draft)) return;
+  if (asksPicker(model.draft) && takesModel(a)) return;
+  const files = model.boxFiles.of(model.draftKey).length,
+    comments = commentsOf(model, a).length;
+  if (files && comments) return "Comments and files stay for your next message";
+  if (comments)
+    return `${commentCount(comments)} ${comments === 1 ? "stays" : "stay"} for your next message`;
+  if (files)
+    return `${files} ${files === 1 ? "file stays" : "files stay"} for your next message`;
+}
+
+/** composerLine's `hint`: why nothing can be sent, what the draft's files or the comments are
+ * at, what a command leaves behind, or how Send will go. `behind`: another program in the session holds messages back. `whole`: a sentence
  * that mustn't be cut. */
 export function sendHint(
   model: HubStore,
@@ -62,11 +81,20 @@ export function sendHint(
           : "Can't send yet: waiting for the agent's session",
     };
   const written =
-    !!model.draft || (!!a.box && model.boxFiles.of(model.draftKey).length > 0);
+    !!model.draft ||
+    (!!a.box &&
+      (model.boxFiles.of(model.draftKey).length > 0 ||
+        commentsOf(model, a).length > 0));
   if (behind && !written) return { hint: "" };
-  // What the draft's files have to say stands in place of how Send will go.
-  const files = filesHint(model, a, mode && (planOpen ? "plan" : "question"));
-  if (files) return { hint: files, whole: true };
+  // What the draft's files and the comments have to say stands in place of how Send will go.
+  const asked = mode && (planOpen ? "plan" : "question");
+  // Why nothing can be sent yet goes before what would stay.
+  const stays = behind || mode === "wait" ? undefined : staysHint(model, a);
+  const said =
+    filesHint(model, a, asked) ??
+    stays ??
+    (a.box ? commentsHint(model, a, asked) : undefined);
+  if (said) return { hint: said, whole: true };
   return {
     hint: behind ? heldHint(a) : howItGoes(model, a, mode, planOpen, written),
   };
@@ -79,6 +107,8 @@ function howItGoes(
   planOpen: boolean,
   written: boolean,
 ) {
+  // Send opens the picker: nothing goes.
+  if (asksPicker(model.draft) && takesModel(a)) return "";
   if (mode === "answer") {
     if (!model.draft) return "";
     if (!model.online) return "Offline. You can send this when you reconnect.";

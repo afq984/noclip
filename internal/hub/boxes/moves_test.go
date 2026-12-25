@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/msgwire"
+	"github.com/afq984/noclip/internal/transcript"
 )
 
 const (
@@ -349,6 +351,7 @@ func TestClearWaits(t *testing.T) {
 // the first of all did. One that an agent started keeps its own.
 func TestNameAfterClear(t *testing.T) {
 	f := newPlayers(t)
+	f.m.TakeFiles(Attachments{f.db.BlobDir(), t.TempDir(), blob.DefaultLimits()})
 	helper := f.up(t, launch.HostID, f.start(t, "helper", "hello").Agent)
 	named := func(who StartedAgent, want string) {
 		t.Helper()
@@ -361,6 +364,13 @@ func TestNameAfterClear(t *testing.T) {
 	say := func(who StartedAgent, text string) {
 		t.Helper()
 		f.message(t, "dev_phone", launch.HostID, who.Agent, text)
+		f.heard(t, who, text)
+	}
+	comment := func(who StartedAgent, words, text string) {
+		t.Helper()
+		_, err := f.m.Send(t.Context(), Send{Device: "dev_phone", RID: randomRID(), Box: launch.HostID, Agent: who.Agent, Kind: "text", Run: who.Run, Text: words,
+			Comments: asJSON([]transcript.Comment{{Path: "/f", Line: 1, Lines: []string{"x"}, SeenAt: 1, Text: text}})}, 1<<10, 8)
+		check(t, err)
 		f.heard(t, who, text)
 	}
 	clear := func(who StartedAgent, text string) {
@@ -384,6 +394,7 @@ func TestNameAfterClear(t *testing.T) {
 	f.boss = f.resume(t, f.boss)
 	say(f.boss, "/compact the rest")
 	say(f.boss, attachedNote+"\n> /home/me/shot.png")
+	comment(f.boss, "", "of the comment")
 	named(f.boss, "the first")
 	say(f.boss, "\n Fix the\tlogin \nand more\n\n"+attachedNote+"\n> /home/me/shot.png")
 	named(f.boss, "Fix the login")
@@ -392,6 +403,18 @@ func TestNameAfterClear(t *testing.T) {
 	clear(f.boss, "/new")
 	say(f.boss, "/tmp/log is full")
 	named(f.boss, "/tmp/log is full")
+	clear(f.boss, "/clear")
+	comment(f.boss, "look", "again")
+	named(f.boss, "look")
+
+	// A name that was given since the start stays, over the new one.
+	check(t, f.m.Rename(t.Context(), launch.HostID, f.boss.Agent, "mine", ByUser))
+	clear(f.boss, "/clear")
+	named(f.boss, "mine")
+	say(f.boss, "something else")
+	named(f.boss, "mine")
+	check(t, f.m.Rename(t.Context(), launch.HostID, f.boss.Agent, "", ByUser))
+	named(f.boss, "something else")
 
 	clear(helper, "/clear")
 	say(helper, "from the user")

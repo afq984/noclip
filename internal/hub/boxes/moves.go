@@ -50,8 +50,8 @@ func Before(ctx context.Context, db *store.Store, box, session string) (before s
 }
 
 // clearOrName saves of a message, as it goes to the agent, that it is a /clear: those
-// after it wait until its turn is over. The first other one with words that the user sends after a
-// move gives the agent its name, as the app names an agent after its first message.
+// after it wait until its turn is over. The first other one with words of the user's own after
+// a move gives the agent its name, as the app names an agent after its first message.
 // An agent that another one started keeps the name it was given.
 func clearOrName(ctx context.Context, c *sql.Conn, w input) error {
 	text := claude.LineText(w.Body)
@@ -59,7 +59,12 @@ func clearOrName(ctx context.Context, c *sql.Conn, w input) error {
 		_, err := c.ExecContext(ctx, "INSERT OR IGNORE INTO agent_clears(box,hub_id) VALUES(?,?)", w.Box, w.HubID)
 		return err
 	}
-	name := agentwire.FirstWords(withoutNote(text))
+	words := withoutNote(text)
+	err := c.QueryRowContext(ctx, "SELECT words FROM send_comments WHERE box=? AND source=? AND request_key=?", w.Box, w.Source, w.Key).Scan(&words)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	name := agentwire.FirstWords(words)
 	// "/model big" says nothing of the work, and the next message can. "/tmp/x is full" does.
 	first, _, _ := strings.Cut(name, " ")
 	if !strings.HasPrefix(w.Key, "send/") || strings.Contains(w.Source, ":") || name == "" || strings.LastIndex(first, "/") == 0 {

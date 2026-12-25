@@ -1,3 +1,4 @@
+import { commentsOf, keepComment, quote } from "./comments.ts";
 import { Session, mockAuth } from "../client/index.ts";
 import { mock, test } from "node:test";
 import assert from "node:assert/strict";
@@ -684,4 +685,30 @@ test("a message that goes out as the agent moves on after a /clear leaves no cop
     assert.equal(model.draft, typed === "next task" ? "" : typed);
   }
   assert.equal(app.posted().length, 2);
+});
+
+test("a message the device can't save keeps its comments", async (t) => {
+  const hub = boxHub("background");
+  const app = await run(t, hub);
+  app.model.boxes = app.model.boxes.map((b) => ({ ...b, kind: "host" }));
+  app.model.boxSupport = {
+    ...app.model.boxSupport!,
+    comments: { bytes: 1000, count: 5 },
+  };
+  const a = app.model.agent!;
+  keepComment(app.model, a, {
+    id: "c1",
+    path: "/w/f",
+    ...quote(["one"], 1, 1),
+    seenAt: 1,
+    text: "why",
+  });
+  app.model.setDraft("look");
+  hub.online(false);
+  await settle();
+  app.model.storage.set = async (key: string) => key !== "boxSends";
+  await app.model.compose();
+  assert.equal(commentsOf(app.model, a)[0]?.text, "why");
+  assert.equal(app.model.draft, "look");
+  assert.deepEqual(app.model.boxSends.all, []);
 });

@@ -1,5 +1,6 @@
 import { LitElement, html, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+import { guard } from "lit/directives/guard.js";
 import { SignalWatcher } from "@lit-labs/signals";
 import { ref } from "lit/directives/ref.js";
 import { ifDefined } from "lit/directives/if-defined.js";
@@ -8,10 +9,33 @@ import {
   type FileContents,
   type FilePlace,
 } from "../shared/chat.ts";
+import { uuid4 } from "../shared/uuid.ts";
 import { fileSize } from "./attachments.ts";
+import {
+  commentBar,
+  commentCard,
+  lineNames,
+  lineRange,
+  lostComment,
+  partNames,
+  type Names,
+} from "./comment-card.ts";
+import {
+  commentsOf,
+  commentsOwner,
+  dropComment,
+  followed,
+  keepComment,
+  lastLine,
+  placeOf,
+  quote,
+  type Comment,
+} from "./comments.ts";
+import { atDesk } from "./enter.ts";
+import { byTap, LinePicking, type Range } from "./line-picking.ts";
 import { choosePicture, pictureFileName, type Opened } from "./host-file.ts";
 import { icon } from "./icons.ts";
-import { markdownBlocks } from "./markdown-view.ts";
+import { markdownBlocks, type Pickable } from "./markdown-view.ts";
 import {
   collectRefDefs,
   headingAnchors,
@@ -20,6 +44,11 @@ import {
   markdownWindowStart,
   MAX_MARKDOWN_TABLE_CELLS,
   parseMarkdown,
+  spansText,
+  type MdBlock,
+  type MdItem,
+  type MdPart,
+  type MdSpan,
 } from "./markdown.ts";
 import type { HubStore } from "./model.ts";
 import { dayOrTime, lineCount, shownPath } from "./presentation.ts";
@@ -41,6 +70,36 @@ const busyWait = 2_000;
 const count = (value: number) => value.toLocaleString("en-US");
 /** A desk has the list beside the file; a phone has the file alone. */
 const desk = () => matchMedia("(min-width: 900px)").matches;
+/** How far a line is indented, a tab counting two, for where its wrapped rest goes. Set on the
+ * element: the page's policy allows no style attribute. */
+const indented = (space: string) =>
+  space
+    ? ref((element) => {
+        if (element instanceof HTMLElement)
+          element.style.setProperty(
+            "--indent",
+            String(space.replace(/\t/g, "  ").length),
+          );
+      })
+    : nothing;
+/** A part of a Markdown file that a comment can go on: what stands for it in the parsed text, and
+ * its lines of the file. */
+type Part = { node: object; from: number; to: number; kind: MdPart };
+/** The first words of a part, to tell its **+** from the others. */
+const firstWords = (node: object) => {
+  const n = node as Partial<MdItem> & { text?: string };
+  const words = Array.isArray(node)
+    ? (node as MdSpan[][]).map(spansText).join(", ")
+    : n.spans
+      ? spansText(n.spans)
+      : (n.text ?? "").split("\n")[0]!;
+  return [...words.trim()].slice(0, 40).join("");
+};
+/** The last part that begins at or before `line`: what a comment ending there stands under. */
+const partAt = (parts: readonly Part[], line: number) =>
+  parts.findLast((part) => part.from <= line);
+const overlaps = (part: Part, { from, to }: Range) =>
+  part.from <= to && part.to >= from;
 const previewStart = (total: number, line: number) =>
   line > maxPreviewLines
     ? Math.min(
@@ -77,6 +136,27 @@ export class HubFileView extends SignalWatcher(LitElement) {
   private retryAttempt = 0;
   private retryAt = 0;
   private scrollTarget: string | undefined;
+  /** The line of the comment the file was opened at, which the part shown is chosen by. It
+   * stays when that comment is deleted: the text doesn't jump away. */
+  private around: number | undefined;
+  /** The text on screen is one whose lines can be picked. */
+  private showsLines = false;
+  /** The parts of the Markdown on screen; none where a text shows its lines. */
+  private parts: Part[] | undefined;
+  /** The last Markdown parsed: every letter of a comment draws the view again. */
+  private prose: ReturnType<HubFileView["parse"]> | undefined;
+  /** The comment whose field is open, as it stands there, and whose it is. */
+  @state() private accessor writing:
+    { c: Comment; owner: { m: string; term: string } } | undefined;
+  /** The field to give the cursor to when it comes up. */
+  private focusOn = "";
+  /** The text that's on screen: its lines, decoded once, and when it came. */
+  private shown: { from: unknown; lines: string[]; at: number } | undefined;
+  private picking = new LinePicking(this, {
+    pick: (range) => this.pick(range),
+    extend: (range) => this.extend(range),
+    writing: () => this.writingAt(),
+  });
 
   protected createRenderRoot() {
     return this;
@@ -113,11 +193,21 @@ export class HubFileView extends SignalWatcher(LitElement) {
       return;
     event.preventDefault();
     event.stopPropagation();
-    this.close();
+    // An open comment closes first, then marks come off, then the file.
+    if (this.writing) this.finish();
+    else if (!this.picking.unmark()) this.close();
   };
 
   protected willUpdate(changed: PropertyValues<this>) {
     if (changed.has("selection")) {
+      // Another file, or none: what was in the field stays. Outside this update, which
+      // watches what that writes.
+      const left = this.writing;
+      if (left) queueMicrotask(() => this.keep(left));
+      this.writing = undefined;
+      this.picking.unmark();
+      this.shown = undefined;
+      this.around = undefined;
       this.result = undefined;
       this.fetched = undefined;
       this.failed = false;
@@ -315,7 +405,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
     // At a desk the list beside the file is within reach of Tab.
     if (event.key === "Tab" && !desk()) {
       const focusable = this.querySelectorAll<HTMLElement>(
-        "button:not(:disabled), a[href]",
+        "button:not(:disabled), a[href], textarea, [data-gutter][tabindex='0']",
       );
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
@@ -433,6 +523,162 @@ export class HubFileView extends SignalWatcher(LitElement) {
     this.checkTicket();
   };
 
+  private get owner() {
+    const link = this.selection?.link;
+    return link && commentsOwner(this.model, link.machine);
+  }
+
+  /** Where the open comment's lines are in the text on screen. */
+  private writingAt(): Range | undefined {
+    const c = this.writing?.c;
+    if (!c || !this.shown) return;
+    return placeOf(this.shown.lines, c) ?? { from: c.line, to: lastLine(c) };
+  }
+
+  /** A comment's field comes up below the lines. Nothing is kept before its first letter. */
+  private pick({ from, to }: Range) {
+    const owner = this.owner,
+      path = this.selection?.link.path;
+    if (!owner || !path || !this.shown) return;
+    this.finish();
+    const c: Comment = {
+      id: uuid4(),
+      path,
+      ...quote(this.shown.lines, from, to),
+      seenAt: this.shown.at,
+      text: "",
+    };
+    this.writing = { c, owner: { m: owner.m, term: owner.term } };
+    this.focusOn = c.id;
+  }
+
+  /** Shift+click with a field open: the nearer end of its lines goes there. */
+  private extend(to: Range) {
+    const at = this.writingAt();
+    if (!at || !this.writing || !this.shown) return false;
+    const first =
+      to.from < at.from ||
+      (to.to <= at.to && to.from - at.from <= at.to - to.to);
+    const range = first
+      ? { from: to.from, to: at.to }
+      : { from: at.from, to: to.to };
+    const { endLine, more, ...c } = this.writing.c;
+    this.type(c.text, {
+      ...c,
+      ...quote(this.shown.lines, range.from, range.to),
+    });
+    return true;
+  }
+
+  /** What's in the field is kept as it's typed, the field still open. */
+  private type(text: string, c = this.writing?.c) {
+    if (!this.writing || !c) return;
+    this.writing = { ...this.writing, c: { ...c, text } };
+    keepComment(this.model, this.writing.owner, {
+      ...this.writing.c,
+      open: true,
+    });
+  }
+
+  /** Closes the open field, keeping what's in it. */
+  private finish() {
+    const writing = this.writing;
+    if (!writing) return;
+    this.writing = undefined;
+    this.keep(writing);
+  }
+  private keep({ c: { open, ...c }, owner }: NonNullable<typeof this.writing>) {
+    keepComment(this.model, owner, c);
+  }
+
+  private discard(id: string) {
+    const owner = this.writing?.owner;
+    if (owner) dropComment(this.model, owner, id);
+    this.writing = undefined;
+  }
+
+  private edit(c: Comment) {
+    const owner = this.owner;
+    if (!owner) return;
+    this.finish();
+    this.writing = { c, owner: { m: owner.m, term: owner.term } };
+    this.focusOn = c.id;
+  }
+
+  /** Back to the conversation, the cursor in its message field. */
+  private write() {
+    const owner = this.owner;
+    this.finish();
+    // The field gets the focus, not what opened the file.
+    if (this.selection) delete this.selection.trigger;
+    if (owner)
+      this.dispatchEvent(
+        new CustomEvent("write-message", {
+          detail: { m: owner.m, term: owner.term },
+        }),
+      );
+  }
+
+  /** The file's comments, the open one as it stands in its field. */
+  private comments(path: string) {
+    const owner = this.owner;
+    if (!owner) return [];
+    const open = this.writing?.c;
+    const all = commentsOf(this.model, owner).filter((c) => c.path === path);
+    // One that was being written when the app went comes up open again.
+    const left = !open && all.find((c) => c.open);
+    if (left) {
+      // On a phone without the cursor, so that no keyboard comes up.
+      if (atDesk()) this.focusOn = left.id;
+      queueMicrotask(() => {
+        if (!this.writing && this.selection?.link.path === path)
+          this.writing = { c: left, owner: { m: owner.m, term: owner.term } };
+      });
+    }
+    if (!open || open.path !== path) return all;
+    return all.some((c) => c.id === open.id)
+      ? all.map((c) => (c.id === open.id ? open : c))
+      : [...all, open];
+  }
+
+  /** The file's comments, each with where it stands in this text of it. One whose lines have
+   * moved is kept under the numbers it's shown at. */
+  private placed(lines: string[], path: string) {
+    const owner = this.owner,
+      seenAt = this.shown!.at;
+    const comments = this.comments(path);
+    const moved = comments.flatMap((c) => followed(lines, c, seenAt) ?? []);
+    if (owner && moved.length)
+      // Outside this draw, which watches what that writes.
+      queueMicrotask(() => {
+        for (const c of moved)
+          if (c.id !== this.writing?.c.id) keepComment(this.model, owner, c);
+          else
+            this.type(this.writing.c.text, { ...c, text: this.writing.c.text });
+      });
+    return comments.map((c) => ({ c, at: placeOf(lines, c) }));
+  }
+
+  /** What the lines `range` of the text on screen are called. */
+  private names(range: Range): Names {
+    return this.parts
+      ? partNames(
+          this.parts.filter((p) => overlaps(p, range)).map((p) => p.kind),
+        )
+      : lineNames(range);
+  }
+
+  private card(c: Comment, names: Names) {
+    const writing = c.id === this.writing?.c.id;
+    const focus = c.id === this.focusOn;
+    return commentCard(c, names, writing, focus, {
+      type: (text) => this.type(text),
+      done: () => this.finish(),
+      remove: () => this.discard(c.id),
+      edit: () => this.edit(c),
+    });
+  }
+
   private lineLimitNote(start: number, end: number, total: number) {
     return this.note(
       `Showing lines ${count(start + 1)}–${count(end)} of ${count(total)}. Download for the rest.`,
@@ -448,6 +694,8 @@ export class HubFileView extends SignalWatcher(LitElement) {
   }
 
   private stage(link: FilePlace, name: string) {
+    this.showsLines = false;
+    this.parts = undefined;
     // What the file may have changed since.
     const said = link.step ? "this step" : "this message";
     const sent = link.step ? "this step" : "the link was sent";
@@ -534,27 +782,29 @@ export class HubFileView extends SignalWatcher(LitElement) {
       if (this.failed) return this.retry("The file couldn't be loaded.");
       return this.slow ? this.retry("Still loading.") : this.spinner();
     }
-    const bytes =
-      this.fetched ??
-      Uint8Array.from(atob(file.data ?? ""), (ch) => ch.charCodeAt(0));
-    const text = new TextDecoder("utf-8", { ignoreBOM: true })
-      .decode(bytes)
-      .replace(/\r\n?/g, "\n");
-    const lines = text ? text.replace(/\n$/, "").split("\n") : [];
+    const lines = this.lines(file.data);
     const total = lines.length;
-    if (/\.(?:md|markdown)$/i.test(name) && !link.line) {
-      return this.markdownPreview(lines, link.heading);
+    // A comment's lines don't turn a Markdown file into its source; a link to a line does.
+    if (/\.(?:md|markdown)$/i.test(name) && (!link.line || link.near)) {
+      return this.markdownPreview(lines, link);
     }
-    const start = link.line ?? 0;
+    // A comment that waits is shown by itself, not by marking its old numbers.
+    const start = link.comment ? 0 : (link.line ?? 0);
     const end = link.endLine ?? start;
     const missingLine = start > total ? start : end > total ? end : 0;
-    const from = previewStart(total, start);
+    const placed = this.placed(lines, link.path);
+    this.around ??= placed.find(({ c }) => c.id === link.comment)?.at?.from;
+    const from = previewStart(total, start || (this.around ?? 0));
     const to = Math.min(total, from + maxPreviewLines);
-    if (start && start <= total) this.scrollTarget = `L${start}`;
+    this.showsLines = true;
+    if (link.comment) this.scrollTarget = `comment-${link.comment}`;
+    else if (start && start <= total) this.scrollTarget = `L${start}`;
+    const commentable = !!this.owner;
+    const first = start && start <= total ? start : from + 1;
     return html`${
         missingLine
           ? this.note(
-              `Line ${missingLine} is past the end of the file (${lineCount(lines.length)}). It may have changed since ${sent}.`,
+              `Line ${missingLine} is past the end of the file (${lineCount(lines.length)}). It may have changed since ${link.near ? "your comment" : sent}.`,
             )
           : link.since && file.modified > link.since && start
             ? this.note(
@@ -567,6 +817,14 @@ export class HubFileView extends SignalWatcher(LitElement) {
               : nothing
       }
       ${total > maxPreviewLines ? this.lineLimitNote(from, to, total) : nothing}
+      ${placed
+        .filter(({ at }) => !at)
+        .map(({ c }) =>
+          lostComment(
+            c,
+            this.card(c, lineNames({ from: c.line, to: lastLine(c) })),
+          ),
+        )}
       <div
         class="file-lines"
         ${ref((element) => {
@@ -578,48 +836,176 @@ export class HubFileView extends SignalWatcher(LitElement) {
           }
         })}
       >
-        ${lines.slice(from, to).map((line, i) => {
-          const number = from + i + 1;
-          return html`<div
-            id=${`L${number}`}
-            class=${number >= start && number <= end ? "file-line file-line--selected" : "file-line"}
-          >
-            <span class="file-line-number" aria-hidden="true">${number}</span>
-            <span class="file-line-text">${line}</span>
-          </div>`;
-        })}
+        ${guard(
+          [lines, from, start, end, commentable, this.drawn(placed)],
+          () =>
+            lines.slice(from, to).map((line, i) => {
+              const number = from + i + 1;
+              return html`<div
+                  id=${`L${number}`}
+                  class=${number >= start && number <= end ? "file-line file-line--selected" : "file-line"}
+                  data-from=${ifDefined(commentable ? number : undefined)}
+                >
+                  <span
+                    class="file-line-number"
+                    ?data-gutter=${commentable}
+                    role=${ifDefined(commentable ? "button" : undefined)}
+                    tabindex=${ifDefined(commentable ? (number === first ? 0 : -1) : undefined)}
+                    aria-label=${ifDefined(commentable ? `Comment on line ${number}` : undefined)}
+                    aria-hidden=${ifDefined(commentable ? undefined : "true")}
+                    >${number}</span
+                  >
+                  <span
+                    class="file-line-text"
+                    ${indented(/^[ \t]*/.exec(line)![0])}
+                    >${line}</span
+                  >
+                </div>
+                ${placed
+                  .filter(({ at }) => at?.to === number)
+                  .map(({ c, at }) => this.card(c, this.names(at!)))}`;
+            }),
+        )}
       </div>`;
   }
 
-  private markdownPreview(lines: string[], heading: string | undefined) {
+  /** The lines of the text on screen. */
+  private lines(data: string | undefined) {
+    const from: unknown = this.fetched ?? data;
+    if (!this.shown || this.shown.from !== from) {
+      const bytes =
+        this.fetched ??
+        Uint8Array.from(atob(data ?? ""), (ch) => ch.charCodeAt(0));
+      const text = new TextDecoder("utf-8", { ignoreBOM: true })
+        .decode(bytes)
+        .replace(/\r\n?/g, "\n");
+      const lines = text ? text.replace(/\n$/, "").split("\n") : [];
+      this.shown = { from, lines, at: Date.now() };
+    }
+    return this.shown.lines;
+  }
+
+  /** What the cards in a text are drawn from. Not the words in the open field: it has them
+   * already. */
+  private drawn(placed: readonly { c: Comment; at: Range | undefined }[]) {
+    const open = this.writing?.c.id;
+    return [
+      open,
+      ...placed.map(
+        ({ c, at }) =>
+          `${c.id} ${at?.from} ${at?.to} ${c.id === open ? "" : c.text}`,
+      ),
+    ].join("\n");
+  }
+
+  /** `around` is the line the file was opened at, if it's a comment's. */
+  private parse(
+    lines: string[],
+    heading: string | undefined,
+    around: number | undefined,
+  ) {
     const total = lines.length;
     const refs = total > maxPreviewLines ? collectRefDefs(lines) : undefined;
     const target =
       heading && refs ? locateHeading(lines, heading, refs) : undefined;
-    const desired = previewStart(total, (target ?? -1) + 1);
+    const desired = previewStart(
+      total,
+      target === undefined ? (around ?? 0) : target + 1,
+    );
     const from = desired ? markdownWindowStart(lines, desired) : 0;
     const to = Math.min(total, from + maxPreviewLines);
     let targetBlock: number | undefined;
-    const blocks = parseMarkdown(lines.slice(from, to).join("\n"), {
+    const parts: Part[] = [];
+    const blocks: MdBlock[] = parseMarkdown(lines.slice(from, to).join("\n"), {
       maxTableCells: MAX_MARKDOWN_TABLE_CELLS,
       ...(refs ? { refs } : {}),
       onHeading: (line, block) => {
         if (line + from === target) targetBlock = block;
       },
+      onPart: (node, first, last, kind) =>
+        parts.push({ node, from: from + first, to: from + last, kind }),
     });
     const anchors = headingAnchors(blocks);
-    if (heading) {
-      if (targetBlock !== undefined)
-        this.scrollTarget = anchors[targetBlock] ?? undefined;
-      else if (anchors.includes(heading)) this.scrollTarget = heading;
-      else if (anchors.includes(headingSlug(heading)))
-        this.scrollTarget = headingSlug(heading);
-    }
+    const anchor = !heading
+      ? undefined
+      : targetBlock !== undefined
+        ? (anchors[targetBlock] ?? undefined)
+        : [heading, headingSlug(heading)].find((a) => anchors.includes(a));
+    const byNode = new Map(parts.map((p) => [p.node, p]));
+    return {
+      ...{ lines, heading, around, from, to },
+      ...{ blocks, anchors, anchor, parts, byNode },
+    };
+  }
+
+  private markdownPreview(lines: string[], link: FilePlace) {
+    const { heading } = link;
+    const placed = this.placed(lines, link.path);
+    // A comment that waits is where its card is now, not at the numbers it's listed by.
+    this.around ??= link.comment
+      ? placed.find(({ c }) => c.id === link.comment)?.at?.from
+      : link.near
+        ? link.line
+        : undefined;
+    if (
+      this.prose?.lines !== lines ||
+      this.prose.heading !== heading ||
+      this.prose.around !== this.around
+    )
+      this.prose = this.parse(lines, heading, this.around);
+    const { from, to, blocks, anchors, anchor, parts, byNode } = this.prose;
+    const total = lines.length;
+    this.parts = parts;
+    this.showsLines = true;
+    const commentable = !!this.owner;
+    // A comment's lines in the file, as its list or its message names them.
+    const named =
+      link.near && link.line && !link.comment
+        ? { from: link.line, to: link.endLine ?? link.line }
+        : undefined;
+    this.scrollTarget = link.comment
+      ? `comment-${link.comment}`
+      : named
+        ? `L${partAt(parts, named.from)?.from ?? parts[0]?.from}`
+        : anchor;
+    const tabbed = (named && parts.find((p) => overlaps(p, named))) ?? parts[0];
     const clippedTable = blocks.some(
       (block) => block.kind === "table" && block.clipped,
     );
+    const content = guard(
+      [this.prose, commentable, named?.from, named?.to, this.drawn(placed)],
+      () => {
+        const under = new Map<Part | undefined, unknown[]>();
+        for (const { c, at } of placed) {
+          if (!at) continue;
+          // Lines before the first part, as a rule's, stand at the top.
+          const part = partAt(parts, at.to);
+          const cards = under.get(part) ?? [];
+          under.set(part, [...cards, this.card(c, this.names(at))]);
+        }
+        const pickable = (node: object): Pickable | undefined => {
+          const p = byNode.get(node);
+          if (!p || (!commentable && !named)) return;
+          return {
+            from: p.from,
+            to: p.to,
+            label: `Comment on ${p.kind.toLowerCase()}: ${firstWords(node)}`,
+            tabbed: p === tabbed,
+            selected: !!named && overlaps(p, named),
+            after: under.get(p) ?? [],
+          };
+        };
+        return [
+          under.get(undefined) ?? nothing,
+          markdownBlocks(blocks, {
+            anchors,
+            ...(commentable || named ? { part: pickable } : {}),
+          }),
+        ];
+      },
+    );
     return html`${
-        heading && !this.scrollTarget
+        heading && !anchor
           ? this.note(
               `No heading “${attachmentName(heading)}” in the file now. It may have changed since the link was sent.`,
             )
@@ -627,7 +1013,21 @@ export class HubFileView extends SignalWatcher(LitElement) {
       }
       ${total > maxPreviewLines ? this.lineLimitNote(from, to, total) : nothing}
       ${clippedTable ? this.note(`Table preview limited to ${count(MAX_MARKDOWN_TABLE_CELLS)} cells. Download for the rest.`) : nothing}
-      <div class="prose">${markdownBlocks(blocks, { anchors })}</div>`;
+      <div class="prose">
+        ${placed
+          .filter(({ at }) => !at)
+          .map(({ c }) =>
+            lostComment(c, this.card(c, { on: "the old lines" })),
+          )}
+        ${content}
+      </div>`;
+  }
+
+  /** What the phone's bar says is marked. */
+  private marked(range: Range) {
+    if (!this.parts) return lineRange(range);
+    const marked = this.parts.filter((p) => overlaps(p, range));
+    return marked.length > 1 ? `${marked.length} parts` : marked[0]?.kind;
   }
 
   protected render() {
@@ -646,6 +1046,22 @@ export class HubFileView extends SignalWatcher(LitElement) {
         "seen"
         ? link.seen
         : undefined;
+    const stage = this.stage(link, name);
+    // Only where one can comment: a text that shows its lines, by tap.
+    const marked = this.picking.marked;
+    const bar =
+      byTap() && this.owner && this.showsLines
+        ? commentBar(
+            marked && this.marked(marked),
+            commentsOf(this.model, this.owner).length,
+            this.parts ? "paragraph" : "line",
+            {
+              comment: () => this.picking.comment(),
+              unmark: () => this.picking.unmark(),
+              write: () => this.write(),
+            },
+          )
+        : nothing;
     return html`<section
       class="viewer viewer--file"
       role="dialog"
@@ -699,7 +1115,8 @@ export class HubFileView extends SignalWatcher(LitElement) {
               : nothing
         }
       </header>
-      <div class="viewer-stage">${this.stage(link, name)}</div>
+      <div class="viewer-stage">${stage}</div>
+      ${bar}
     </section>`;
   }
 }

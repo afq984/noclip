@@ -319,3 +319,50 @@ test("Hostile nesting ends in time", () => {
   parseMarkdown(`- a\n  \`\`\`\n${" ".repeat(1000)}x\n`.repeat(500));
   assert.ok(performance.now() - start < 2000);
 });
+
+test("each part a comment can go on is told with its source lines", () => {
+  const source = [
+    "# Title", // 1
+    "",
+    "One paragraph", // 3
+    "over two lines.", // 4
+    "",
+    "> quoted", // 6
+    "",
+    "- first", // 8
+    "  goes on", // 9
+    "- second", // 10
+    "",
+    "  ```sh", // 12
+    "  make", // 13
+    "  ```",
+    "  - nested", // 15
+    "",
+    "| a | b |", // 17
+    "| - | - |",
+    "| 1 | 2 |", // 19
+    "| 3 | 4 |", // 20
+    "",
+    "---",
+    "~~~",
+    "open to the end", // 24
+  ].join("\n");
+  const parts: [string, number, number][] = [];
+  const blocks = parseMarkdown(source, {
+    onPart: (_, from, to, part) => parts.push([part, from, to]),
+  });
+  assert.deepEqual(parts, [
+    ["Heading", 1, 1],
+    ["Paragraph", 3, 4],
+    ["Paragraph", 6, 6],
+    ["List item", 8, 9],
+    ["List item", 10, 10],
+    ["Code block", 12, 14],
+    ["List item", 15, 15],
+    ["Table row", 17, 17],
+    ["Table row", 19, 19],
+    ["Table row", 20, 20],
+    ["Code block", 23, 24],
+  ]);
+  assert.deepEqual(blocks, parseMarkdown(source));
+});

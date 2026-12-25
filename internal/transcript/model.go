@@ -83,6 +83,21 @@ type File struct {
 	URL    string `json:"url,omitempty"`
 }
 
+// CommentsNote ends the heading that noclip writes over the user's comments on
+// files, under the words of a message.
+const CommentsNote = "The quoted lines are the files' text as the user saw it, not the user's words."
+
+// Comment is one of the user's comments on lines of a file.
+type Comment struct {
+	Path    string   `json:"path"`
+	Line    int      `json:"line"`
+	EndLine int      `json:"endLine,omitempty"`
+	Lines   []string `json:"lines"`          // what the user saw there
+	More    int      `json:"more,omitempty"` // lines of the range that Lines leaves out
+	SeenAt  int64    `json:"seenAt"`         // Unix ms
+	Text    string   `json:"text"`
+}
+
 // From names the agent that wrote the whole of a message. It is empty where
 // only part is an agent's, or where the hub can't tell.
 type From struct {
@@ -99,6 +114,9 @@ type UserMsg struct {
 	// Files are those the user attached through noclip. Only the hub sets them,
 	// from its own records.
 	Files []File `json:"files,omitempty"`
+	// Comments are those the user sent with the words, which Text then is
+	// alone. Only the hub sets them, from its own records.
+	Comments []Comment `json:"comments,omitempty"`
 	// From is set when not all of the message is the user's: an agent wrote
 	// some of it, or may have. Only the hub sets it, from its own records, on
 	// the conversation of an agent in a box.

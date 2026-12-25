@@ -4618,7 +4618,7 @@ hub-sent-files:has(.file, .thumb + .thumb) {
 }
 
 .viewer--file {
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
   /* A long path is cut short, rather than widen the screen and take Download off it. */
   grid-template-columns: minmax(0, 1fr);
   background: var(--bg-content);
@@ -4647,6 +4647,8 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   place-items: normal;
   overflow: auto;
   padding: var(--space-4);
+  /* For a comment's width, which is the screen's and not the longest line's. */
+  container-type: inline-size;
 }
 .viewer--file .prose {
   max-width: var(--measure);
@@ -4695,6 +4697,405 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   box-shadow: inset 3px 0 var(--accent);
   color: var(--text);
 }
+/* Picked for a comment: as the line a link names. */
+.file-line[data-marked],
+.file-line[data-marked] .file-line-number {
+  background: var(--bg-subtle);
+}
+.file-line[data-marked] .file-line-number {
+  box-shadow: inset 3px 0 var(--accent);
+  color: var(--text);
+}
+.file-line-number[data-gutter] {
+  cursor: pointer;
+}
+/* While lines are picked for a comment, the line a link named isn't marked beside them. */
+.file-lines:has([data-marked]) .file-line--selected:not([data-marked]),
+.file-lines:has([data-marked])
+  .file-line--selected:not([data-marked])
+  .file-line-number {
+  background: var(--bg-content);
+  box-shadow: none;
+}
+.file-lines:has([data-marked])
+  .file-line--selected:not([data-marked])
+  .file-line-number {
+  color: var(--text-muted);
+}
+@media (pointer: fine) {
+  /* Over the end of the number. */
+  .file-line:hover .file-line-number[data-gutter]::after {
+    content: "+";
+    position: absolute;
+    top: 50%;
+    right: 0;
+    width: 20px;
+    height: 20px;
+    translate: 0 -50%;
+    border-radius: var(--radius-sm);
+    background: var(--accent);
+    color: var(--on-accent);
+    font-family: var(--font-sans);
+    font-weight: var(--weight-strong);
+    line-height: 20px;
+    text-align: center;
+  }
+}
+/* On a phone long lines wrap, two characters further in than their line. */
+@media (max-width: 899px) {
+  .file-lines {
+    width: auto;
+  }
+  .file-line-text {
+    min-width: 0;
+    padding-left: calc((var(--indent, 0) + 2) * 1ch);
+    text-indent: calc((var(--indent, 0) + 2) * -1ch);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    tab-size: 2;
+  }
+}
+
+/* ---------- comments on lines ---------- */
+/* Under its lines, from where the code starts, and in sight when the code scrolls sideways. */
+.comment {
+  --comment-inset: calc(
+    var(--gutter-width, 0px) + var(--space-4) + var(--space-3)
+  );
+  position: sticky;
+  left: var(--comment-inset);
+  width: min(560px, 100cqi - var(--comment-inset) - var(--space-4));
+  margin: var(--space-2) 0 var(--space-3) var(--comment-inset);
+  /* The code's font, which the numbers' width is counted in. What's in it has the text's. */
+  font: var(--text-sm) / var(--leading-sm) var(--font-mono);
+}
+/* In prose a comment can go on a paragraph, a heading, a list item, a table row or a code block. */
+.md-part,
+tr[data-from] > :first-child {
+  position: relative;
+}
+/* Picked, or named by a link: as a marked line, the bar beside the text. */
+.md-part:is([data-marked], .md-part--selected)::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 calc(-1 * var(--space-2)) 0 calc(-1 * var(--space-3));
+  border-left: 3px solid var(--accent);
+  background: var(--bg-subtle);
+}
+/* Beside a point's dot, which shows over the ground: in line with a paragraph's. */
+.prose li > .md-part::before {
+  inset-inline-start: calc(-1 * var(--space-5) - var(--space-3));
+}
+tr:is([data-marked], .md-part--selected) {
+  background: var(--bg-subtle);
+}
+tr:is([data-marked], .md-part--selected) > :first-child::before {
+  content: "";
+  position: absolute;
+  inset: 0 100% 0 calc(-1 * var(--space-3));
+  border-left: 3px solid var(--accent);
+  background: var(--bg-subtle);
+}
+/* Code in the words is a step darker than the ground. */
+.prose :is([data-marked], .md-part--selected) :not(pre) > code {
+  background: var(--bg-active);
+}
+/* While parts are picked for a comment, what a link named isn't marked beside them. */
+.prose:has([data-marked]) .md-part--selected:not([data-marked])::before {
+  content: none;
+}
+.prose:has([data-marked]) tr.md-part--selected:not([data-marked]) {
+  background: transparent;
+}
+.prose:has([data-marked])
+  tr.md-part--selected:not([data-marked])
+  > :first-child::before {
+  content: none;
+}
+/* A table scrolls by itself, and would cut off what lies left of its rows: it reaches further
+   there, and the rows stay where they are. */
+.table-wrap:has(> table [data-gutter]) {
+  container-type: inline-size;
+  margin-left: calc(-1 * var(--space-5));
+  padding-left: var(--space-5);
+}
+/* The space of a point's words is the point's. */
+.prose li > .md-part {
+  margin-block: 0;
+}
+.prose li > .md-part > input {
+  width: 14px;
+  height: 14px;
+  min-height: 0;
+  margin: 0 var(--space-2) 0 calc(-14px - var(--space-2));
+  vertical-align: -2px;
+  accent-color: var(--text-muted);
+}
+.prose li:has(> .md-part > input) {
+  list-style: none;
+}
+/* A heading keeps its place with the wrapper around it. */
+.prose > .md-part:has(> .md-heading) + * {
+  margin-top: 0;
+}
+.prose > .md-part:first-child > .md-heading {
+  margin-top: 0;
+}
+/* Its **+**, left of the part and centred on its first line. */
+.md-plus {
+  position: absolute;
+  z-index: 2;
+  top: calc((var(--leading-prose) - 20px) / 2);
+  left: calc(-1 * var(--space-5));
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-sm);
+}
+.md-part:has(> .md-heading) > .md-plus {
+  top: calc((var(--leading-xl) - 20px) / 2);
+}
+.md-part:has(> .code-wrap) > .md-plus {
+  top: var(--space-2);
+}
+tr > * > .md-plus {
+  top: calc(6px + (var(--leading-prose) - 20px) / 2);
+}
+@media (pointer: fine) {
+  .md-plus {
+    cursor: pointer;
+  }
+  .md-part:hover > .md-plus::after,
+  tr:hover .md-plus::after,
+  .md-plus:focus-visible::after {
+    content: "+";
+    display: grid;
+    place-items: center;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--accent);
+    color: var(--on-accent);
+    font: var(--weight-strong) var(--text-sm) / 1 var(--font-sans);
+  }
+  /* Room for it at every width of the window. */
+  .viewer--file .viewer-stage:has(.md-plus) {
+    padding-inline: var(--space-5);
+  }
+}
+@media (pointer: coarse) {
+  /* A tap on a part marks it; nothing lies over it. */
+  .md-plus {
+    pointer-events: none;
+  }
+}
+.md-after > td {
+  text-wrap: wrap;
+  max-width: none;
+  padding: 0;
+  border: 0;
+}
+/* In prose a comment stands in the text's column. */
+.prose .comment {
+  --comment-inset: 0px;
+  position: static;
+  width: auto;
+  max-width: 560px;
+  margin-left: 0;
+}
+/* A narrow table is widened for a comment, rather than squeeze it. In a wide one the comment is
+   no wider than what shows of it, and stays there when the table scrolls. */
+.prose .md-after .comment {
+  position: sticky;
+  left: 0;
+  min-width: min(360px, 100cqi);
+  max-width: min(560px, 100cqi);
+}
+.prose .comment-lost {
+  padding-inline: 0;
+}
+.comment-added {
+  display: block;
+  width: 100%;
+  padding: var(--space-3);
+  border: 1px dashed var(--border-focus);
+  border-radius: var(--radius-2xl);
+  background: transparent;
+  color: var(--text);
+  font: var(--text-md) / var(--leading-ui) var(--font-sans);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+@media (hover: hover) {
+  .comment-added:hover {
+    background: var(--bg-hover);
+  }
+}
+/* The words' own line breaks, and none of the markup's. */
+.comment-added span {
+  white-space: pre-wrap;
+}
+.comment-added small {
+  display: block;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+.comment--writing {
+  padding: var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-2xl);
+  background: var(--bg-card);
+  box-shadow: var(--shadow-1);
+}
+/* The card is the field's frame, and shows that the cursor is in it. */
+.comment--writing:has(textarea:focus) {
+  border-color: var(--border-focus);
+}
+.comment textarea {
+  display: block;
+  width: 100%;
+  max-height: 40vh;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  resize: none;
+  background: transparent;
+  color: var(--text);
+  /* Not smaller than any other field's: a phone would zoom in on it. */
+  font: var(--text-input) / var(--leading-prose) var(--font-sans);
+}
+.comment-actions {
+  font-family: var(--font-sans);
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.comment-lost {
+  max-width: calc(560px + 2 * var(--space-4));
+  margin-bottom: var(--space-4);
+  padding-inline: var(--space-4);
+}
+.comment-lost p {
+  margin-bottom: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+.comment-lost pre {
+  max-height: 12em;
+  overflow: auto;
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  tab-size: 2;
+}
+.comment-lost .comment {
+  --comment-inset: 0px;
+  width: auto;
+}
+.comment-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: calc(52px + env(safe-area-inset-bottom));
+  /* The × stands below Download. */
+  padding: 0 var(--space-1) env(safe-area-inset-bottom) var(--space-4);
+  border-top: 1px solid var(--border-subtle);
+}
+.comment-bar > span {
+  flex: 1;
+}
+.comment-bar .text-button {
+  min-height: var(--target);
+}
+.att--comments {
+  padding-right: var(--space-3);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.att--comments .file-ext {
+  display: grid;
+  place-items: center;
+}
+/* A comment away from its file: its place small and grey, and the words below it. */
+.comment-row {
+  display: block;
+  width: 100%;
+  min-height: var(--target);
+  padding: var(--space-2) 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: var(--text-md) / var(--leading-ui) var(--font-sans);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.comment-row small {
+  display: block;
+  color: var(--text-muted);
+}
+@media (hover: hover) {
+  .comment-row:hover small {
+    color: var(--text);
+  }
+}
+.comment-list {
+  /* Below the sheet's ×, or its first row would be shorter than the others. */
+  clear: both;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.comment-list li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.comment-list li + li {
+  border-top: 1px solid var(--border-subtle);
+}
+.comment-list .comment-row {
+  flex: 1;
+  min-width: 0;
+}
+/* Enough to know it by: a press shows all of it. */
+.comment-list .comment-row span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+/* Below the sheet's ×. */
+.comment-list .icon-btn {
+  margin-right: -12px;
+}
+hub-sent-comments {
+  display: block;
+  white-space: normal;
+}
+/* In the message all their words show: once sent they're nowhere else. */
+hub-sent-comments .comment-row span {
+  white-space: pre-wrap;
+}
+:is(
+  .message-text:not(:empty) + hub-sent-comments,
+  .comment-row + .comment-row
+) {
+  border-top: 1px solid var(--border-strong);
+}
+.message-text:not(:empty) + hub-sent-comments {
+  margin-top: var(--space-2);
+}
+/* Its words stand where the comments' do. */
+hub-sent-comments .text-button {
+  font-size: var(--text-sm);
+  margin-left: calc(-1 * var(--space-2) - 1px);
+  padding-inline: var(--space-2);
+}
+
 .file-image {
   display: grid;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);

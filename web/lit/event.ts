@@ -1,3 +1,4 @@
+import "./comment-list.ts";
 import "./attachments.ts";
 import { ownWords } from "./own-words.ts";
 import { LitElement, html, nothing } from "lit";
@@ -504,6 +505,13 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
         // only known in words.
         body = html`<div class="msg-user">
             ${ownWords(e.text)}${
+              e.comments?.length
+                ? html`<hub-sent-comments
+                    .comments=${e.comments}
+                    .machine=${this.model.machine ?? ""}
+                  ></hub-sent-comments>`
+                : nothing
+            }${
               e.files?.length
                 ? html`<hub-sent-files
                     .files=${e.files}

@@ -1,3 +1,5 @@
+import "./comment-list.ts";
+import { boxMachine } from "../shared/box-address.ts";
 import "./attachments.ts";
 import { ownWords } from "./own-words.ts";
 import { html, nothing } from "lit";
@@ -100,6 +102,13 @@ export function boxPending(
   // As it will look once it's in, so that nothing jumps.
   const said = html`<div class="msg-user pending">
     ${ownWords(m.text)}${
+      m.comments
+        ? html`<hub-sent-comments
+            .comments=${m.comments}
+            .machine=${boxMachine(m.box)}
+          ></hub-sent-comments>`
+        : nothing
+    }${
       m.files
         ? html`<hub-sent-files
             waiting

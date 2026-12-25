@@ -210,11 +210,12 @@ func (x *connection) convReply(id, m, key, t string, page map[string]json.RawMes
 	return x.out.push(page, 2)
 }
 
-// showFiles puts the files that a message was sent with in the place of noclip's
-// note about them, as on the agent's own page. Where the page would get longer
+// showFiles puts the files and comments that a message was sent with in the place
+// of what noclip wrote about them, as on the agent's own page. Where the page would get longer
 // than limit, a message keeps the note.
 func (x *connection) showFiles(page map[string]json.RawMessage, limit int) {
-	if !bytes.Contains(page["events"], []byte(transcript.AttachedNote)) {
+	if !bytes.Contains(page["events"], []byte(transcript.AttachedNote)) &&
+		!bytes.Contains(page["events"], []byte(transcript.CommentsNote)) {
 		return
 	}
 	events := get[[]map[string]json.RawMessage](page, "events")
@@ -222,11 +223,11 @@ func (x *connection) showFiles(page map[string]json.RawMessage, limit int) {
 		if get[string](e, "kind") != "user" {
 			continue
 		}
-		words, files, err := boxes.NotedFiles(x.ctx, x.s.Store, get[string](e, "text"))
+		words, files, comments, err := boxes.Noted(x.ctx, x.s.Store, get[string](e, "text"))
 		if err != nil {
-			log.Printf("the files of a message aren't shown: %v", err)
+			log.Printf("the files and comments of a message aren't shown: %v", err)
 		}
-		if len(files) == 0 {
+		if len(files) == 0 && len(comments) == 0 {
 			continue
 		}
 		for j := range files {
@@ -235,7 +236,12 @@ func (x *connection) showFiles(page map[string]json.RawMessage, limit int) {
 		was := page["events"]
 		events[i] = maps.Clone(e)
 		events[i]["text"], _ = json.Marshal(words)
-		events[i]["files"], _ = json.Marshal(files)
+		if len(files) > 0 {
+			events[i]["files"], _ = json.Marshal(files)
+		}
+		if len(comments) > 0 {
+			events[i]["comments"], _ = json.Marshal(comments)
+		}
 		page["events"], _ = json.Marshal(events)
 		if b, _ := json.Marshal(page); len(b) > limit {
 			events[i], page["events"] = e, was
