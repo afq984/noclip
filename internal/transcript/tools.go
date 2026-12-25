@@ -104,6 +104,9 @@ func Tool(id, name string, v *Value) *ToolCall {
 		c.Path = Pick(v, "file_path", "path", "filePath")
 		start := first(v, "offset", "line", "startLine")
 		limit := first(v, "limit", "count")
+		if start != nil {
+			c.Line = start.Int()
+		}
 		if start != nil && limit != nil {
 			c.Range = &[2]int{start.Int(), start.Int() + limit.Int()}
 		}
