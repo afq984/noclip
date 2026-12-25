@@ -68,6 +68,31 @@ for (const [size, viewport] of [
         : { viewport },
     );
 
+    test("the name's line is as wide as the sheet's text, and stays put when words come below it", async ({
+      page,
+    }) => {
+      await open(page);
+      await rename(page);
+      const at = () =>
+        line(page).evaluate((el) => el.getBoundingClientRect().top);
+      const before = await at();
+      const [field, text] = await line(page).evaluate((el) => {
+        const sheet = el.closest(".sheet")!;
+        const style = getComputedStyle(sheet);
+        return [
+          el.getBoundingClientRect().right,
+          sheet.getBoundingClientRect().left +
+            sheet.clientLeft +
+            sheet.clientWidth -
+            parseFloat(style.paddingRight),
+        ];
+      });
+      expect(Math.abs(field! - text!)).toBeLessThan(1);
+      await line(page).fill("x".repeat(80));
+      await expect(words(page)).toHaveText("This name is too long.");
+      expect(await at()).toBe(before);
+    });
+
     test("Rename in ⋯ gives an agent a name, shown in place", async ({
       page,
     }) => {
@@ -235,6 +260,28 @@ test.describe("desk", () => {
     await save(page).click();
     await expect(sheet(page)).toHaveCount(0);
     await expect(header(page)).toHaveText("slow");
+  });
+
+  test("while it's saved the line takes no more, and a late answer closes no other sheet", async ({
+    page,
+  }) => {
+    await open(page);
+    const hold = (on: boolean) =>
+      page.evaluate((on) => window.__mockHub!.holdBoxRequests(on), on);
+    await rename(page);
+    await line(page).fill("first");
+    await hold(true);
+    await line(page).press("Enter");
+    // What's typed now would go with the sheet when the answer comes.
+    await line(page).press("End");
+    await line(page).pressSequentially(" and more");
+    await expect(line(page)).toHaveValue("first");
+    await sheet(page).getByRole("button", { name: "Close" }).click();
+    await rename(page);
+    await line(page).fill("second");
+    await hold(false);
+    await expect(header(page)).toHaveText("first");
+    await expect(line(page)).toHaveValue("second");
   });
 
   test("a pasted line break is a space, and too long a name isn't saved", async ({
