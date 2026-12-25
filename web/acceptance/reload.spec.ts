@@ -387,3 +387,29 @@ test.describe("with the offline copy", () => {
     expect(await marked(page)).toBe(false);
   });
 });
+
+test("a hovered button's fill stays clear of the words beside it", async ({
+  newPage,
+}) => {
+  const page = await newPage({ viewport: { width: 1106, height: 723 } });
+  await open(page);
+  const title = page.locator("hub-agents .pane-header h1");
+  const words = (await title.boundingBox())!;
+  const fill = (await header(page).boundingBox())!;
+  expect(fill.x - words.x - words.width).toBeGreaterThanOrEqual(3);
+  await page.getByRole("button", { name: "More" }).click();
+  // In the sheet the words line up with the others, and the fill reaches further.
+  const row = (await sheetRow(page).boundingBox())!;
+  const text = await sheetRow(page).evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    return range.getBoundingClientRect().x;
+  });
+  const heading = (await page
+    .getByRole("dialog")
+    .getByRole("heading")
+    .first()
+    .boundingBox())!;
+  expect(text).toBeCloseTo(heading.x, 0);
+  expect(text - row.x).toBeGreaterThanOrEqual(8);
+});

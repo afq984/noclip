@@ -579,9 +579,13 @@ hub-agents .pane-header .reload {
   }
 }
 @media (pointer: fine) {
+  /* The smaller button's fill would touch the title. */
+  hub-agents .pane-header .reload {
+    margin-left: 0;
+  }
   @container (max-width: 380px) {
     hub-agents .pane-header .health {
-      width: 68px;
+      width: 72px;
       padding-left: 20px;
     }
   }
@@ -3088,15 +3092,13 @@ hub-screen {
   padding-top: var(--space-2);
   border-top: 1px solid var(--border-subtle);
 }
-.sheet-app .spinner {
-  margin-right: var(--space-2);
-}
-/* Its words stand where the sheet's other text does. */
+/* Its words stand where the sheet's other text does, and the fill under them reaches further. */
 .sheet-end > .btn,
 .sheet-app > .btn {
   justify-content: flex-start;
-  width: 100%;
-  padding-inline: 0;
+  width: calc(100% + 2 * var(--space-2) + 2px);
+  margin-inline: calc(-1 * var(--space-2) - 1px);
+  padding-inline: var(--space-2);
   text-align: left;
 }
 .chat-sheet:has(.chat-sheet-head) .sheet-end {
