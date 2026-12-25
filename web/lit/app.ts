@@ -132,8 +132,11 @@ export class HubApp extends SignalWatcher(LitElement) {
   private hub = new HubStore();
   private connection = new Connection(this.hub);
   @state() accessor feedbackPlaceholder = false;
-  /** The row of the command menu that the keys have marked, for what was in the field then. */
-  @state() private accessor commandAt = { draft: "", row: 0 };
+  /** The command that the keys have marked in the menu, and the field as it was then: any change
+   * of that takes the mark off again. */
+  @state() private accessor commandAt = { field: "", name: "" };
+  /** What the command menu last showed. */
+  private menuShown = "";
   /** The draft whose command menu Escape closed: it stays closed while it begins with "/". */
   @state() private accessor commandsOff = "";
   @state() accessor composerFocused = false;
@@ -557,7 +560,19 @@ export class HubApp extends SignalWatcher(LitElement) {
   }
   private entryVersion = -1;
   private stopHadFocus = false;
+  /** Whose field, and what's in it. */
+  private get fieldNow() {
+    return `${this.hub.draftKey}\n${this.hub.draft}`;
+  }
   protected willUpdate() {
+    if (this.commandAt.name && this.commandAt.field !== this.fieldNow)
+      this.commandAt = { field: "", name: "" };
+    // However the "/" went: sent, deleted or taken by another tab.
+    if (
+      this.commandsOff === this.hub.draftKey &&
+      !this.hub.draft.startsWith("/")
+    )
+      this.commandsOff = "";
     const log = this.querySelector<HTMLElement>("[data-testid=transcript]"),
       strip = !!this.querySelector("[data-testid=connection-state]");
     this.beforeStrip =
@@ -706,29 +721,51 @@ export class HubApp extends SignalWatcher(LitElement) {
     pick: (row: MenuRow) => void,
   ) {
     const m = this.hub;
-    if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey)
-      return false;
+    // 229: as in enterToSend, the Enter that only ends a composed word.
+    if (!atDesk() || e.isComposing || e.keyCode === 229) return false;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       const by = e.key === "ArrowDown" ? 1 : rows.length - 1;
-      const row = (marked + by) % rows.length;
-      this.commandAt = { draft: m.draft, row };
-      void this.updateComplete.then(() =>
-        this.querySelector(`#command-${row}`)?.scrollIntoView({
-          block: "nearest",
-        }),
-      );
+      const { name } = rows[(marked + by) % rows.length]!.command;
+      this.commandAt = { field: this.fieldNow, name };
     } else if (e.key === "Escape") {
       this.commandsOff = m.draftKey;
       e.stopPropagation();
-    } else if (e.key === "Tab") pick(rows[marked]!);
-    else if (e.key === "Enter" && atDesk()) {
-      // Enter sends a name that's complete, unless the mark has been moved to pick another.
-      const complete = commandOf(m.draft, m.commands.of(m.agent));
-      if (complete && this.commandAt.draft !== m.draft) return false;
-      if (!e.repeat) pick(rows[marked]!);
+    } else if (e.key === "Tab" || e.key === "Enter") {
+      if (e.key === "Enter") {
+        // Enter sends a name that's complete, unless the mark has been moved to another.
+        const complete = commandOf(m.draft, m.commands.of(m.agent));
+        const { command } = rows[marked]!;
+        if (complete && (!this.commandAt.name || command === complete))
+          return false;
+      }
+      // Never a row that has been scrolled out of sight: it's shown first.
+      if (!this.commandInSight()) this.showCommand();
+      else if (!e.repeat) pick(rows[marked]!);
     } else return false;
     e.preventDefault();
     return true;
+  }
+  private markedCommand() {
+    return this.querySelector('#command-menu [aria-selected="true"]');
+  }
+  private commandInSight() {
+    const menu = this.querySelector("#command-menu")?.getBoundingClientRect(),
+      row = this.markedCommand()?.getBoundingClientRect();
+    return (
+      !!menu &&
+      !!row &&
+      row.top >= menu.top - 1 &&
+      row.bottom <= menu.bottom + 1
+    );
+  }
+  /** Brings the mark into sight; with the first row marked, or none, the menu's top. */
+  private showCommand() {
+    const menu = this.querySelector("#command-menu"),
+      row = this.markedCommand();
+    if (!menu) return;
+    if (!row || row.id === "command-0") menu.scrollTop = 0;
+    else row.scrollIntoView({ block: "nearest" });
   }
   /** Puts the command into the field, to be completed or sent. The model is picked at once. */
   private pickCommand(a: Agent, { command }: MenuRow) {
@@ -860,10 +897,14 @@ export class HubApp extends SignalWatcher(LitElement) {
       open !== "answer"
         ? menuRows(commands, m.draft)
         : [];
+    // At a desk alone: on a phone Enter is a new line, and no row is the one it would pick.
     const marked =
-      this.commandAt.draft === m.draft
-        ? Math.min(this.commandAt.row, rows.length - 1)
-        : 0;
+      !atDesk() || !rows.length
+        ? -1
+        : Math.max(
+            0,
+            rows.findIndex((r) => r.command.name === this.commandAt.name),
+          );
     const pick = (row: MenuRow) => this.pickCommand(a, row);
     return html`<div class="conversation-dock dock">
       <div class="dock-inner">
@@ -958,12 +999,15 @@ export class HubApp extends SignalWatcher(LitElement) {
         }
         ${attachmentTray(m, (chip) => (this.commentsFor = { a, chip }))}
         ${line?.show === "resume" && line.above ? refusalNote(line.above) : nothing}
+        <span class="sr-only" aria-live="polite"
+          >${rows.length ? `${rows.length} command${rows.length === 1 ? "" : "s"}` : ""}</span
+        >
         ${
           rows.length
             ? commandMenu(rows, {
                 draft: m.draft,
                 marked,
-                harness: a.harnessName ?? "Agent",
+                harness: a.harnessName || "Built in",
                 kept: boxOf(m, a)?.kind === "host",
                 pick,
               })
@@ -1023,11 +1067,13 @@ export class HubApp extends SignalWatcher(LitElement) {
             placeholder=${planOpen && mode === "answer" ? "Ask for changes…" : m.chat.on ? (m.chat.route ? `Chat with ${a.label || a.name}…` : `Type into ${a.label || a.name}’s terminal…`) : this.feedbackPlaceholder ? `Tell ${a.harnessName ?? "the agent"} what to do instead` : m.sendLabel === "Type" ? "Type into the terminal…" : "Message the agent…"}
             rows="1"
             enterkeyhint="enter"
+            aria-autocomplete=${a.box ? "list" : "none"}
             aria-controls=${rows.length ? "command-menu" : nothing}
-            aria-activedescendant=${rows.length ? `command-${marked}` : nothing}
+            aria-activedescendant=${
+              rows.length && marked >= 0 ? `command-${marked}` : nothing
+            }
             @input=${(e: Event) => {
               const el = e.target as HTMLTextAreaElement;
-              if (!el.value.startsWith("/")) this.commandsOff = "";
               m.setDraft(el.value);
               if (el.value) this.feedbackPlaceholder = false;
               this.resizeComposer(el);
@@ -1553,6 +1599,15 @@ export class HubApp extends SignalWatcher(LitElement) {
   private stopSince = 0;
   protected updated() {
     this.hub.commands.look(this.hub, this.hub.agent);
+    // Only as what it shows changes, so that scrolling through it is left alone.
+    const menu = this.querySelector("#command-menu");
+    const shown = menu
+      ? `${this.fieldNow}\n${this.markedCommand()?.id}\n${menu.textContent}`
+      : "";
+    if (shown !== this.menuShown) {
+      this.menuShown = shown;
+      this.showCommand();
+    }
     const was = this.beforeStrip,
       log = this.querySelector<HTMLElement>("[data-testid=transcript]");
     // Someone reading further up keeps the text where it is; at the end it stays by itself.

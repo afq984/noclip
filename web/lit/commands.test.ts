@@ -7,6 +7,7 @@ import {
   goesAlone,
   isCommand,
   menuRows,
+  usable,
 } from "./commands.ts";
 
 const list: AgentCommand[] = [
@@ -59,4 +60,30 @@ test("what may follow is said while only the name is there", () => {
   assert.equal(commandHint("/ship ", list), "[where]");
   for (const draft of ["/ship", "/ship it", "/compact ", "/zzz "])
     assert.equal(commandHint(draft, list), undefined, draft);
+});
+
+test("control characters are taken out, and a name with a space isn't listed", () => {
+  assert.deepEqual(
+    usable([
+      { name: "one\ntwo" },
+      { name: "a b" },
+      { name: "\u0007" },
+      {
+        name: "sh\u0007ip",
+        hint: "[where]\n[when]",
+        description: "Ship\u001b[1m it",
+        aliases: ["s p", "s\u0000p"],
+        own: true,
+      },
+    ]),
+    [
+      {
+        name: "ship",
+        hint: "[where] [when]",
+        description: "Ship [1m it",
+        aliases: ["sp"],
+        own: true,
+      },
+    ],
+  );
 });

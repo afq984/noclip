@@ -44,6 +44,26 @@ export const goesAlone = (text: string, list: AgentCommand[]) => {
 export const commandHint = (draft: string, list: AgentCommand[]) =>
   /^\/\S+\s+$/.test(draft) ? commandOf(draft, list)?.hint : undefined;
 
+/** The list as the app takes it. A control character would go into the field with a name, and no
+ * message could run one that has a space. */
+export function usable(list: AgentCommand[]): AgentCommand[] {
+  const word = (name: string) => !/\s/.test(name);
+  const bare = (name: string) => name.replace(/\p{Cc}/gu, "");
+  const line = (text: string) => text.replace(/\p{Cc}+/gu, " ").trim();
+  return list.flatMap(({ name, hint, description, aliases, own }) => {
+    if (!word(name) || !bare(name)) return [];
+    return {
+      name: bare(name),
+      ...(hint && { hint: line(hint) }),
+      ...(description && { description: line(description) }),
+      ...(aliases && {
+        aliases: aliases.filter(word).map(bare).filter(Boolean),
+      }),
+      ...(own && { own }),
+    };
+  });
+}
+
 /** A command in the menu; `also` is the other name it was found by. */
 export type MenuRow = { command: AgentCommand; also?: string | undefined };
 
@@ -166,7 +186,10 @@ export class Commands {
     });
     // A hub from before the list refuses: there's no menu then.
     if (reply?.t === "ok" && reply.commands)
-      this.lists.set({ ...this.lists.get(), [id(box)]: reply.commands });
+      this.lists.set({
+        ...this.lists.get(),
+        [id(box)]: usable(reply.commands),
+      });
   }
   reset() {
     this.lists.set({});

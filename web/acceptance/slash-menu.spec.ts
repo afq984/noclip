@@ -137,6 +137,11 @@ test.describe("on a phone", () => {
     await open(page);
     await field(page).tap();
     await field(page).pressSequentially("/sh");
+    // No row is marked, as no key would pick it.
+    await expect(rows(page)).toHaveCount(1);
+    await expect(
+      menu(page).getByRole("option", { selected: true }),
+    ).toHaveCount(0);
     await rows(page).first().tap();
     await expect(field(page)).toHaveValue("/ship ");
     await expect(field(page)).toBeFocused();
@@ -344,4 +349,171 @@ test("with forced colours the marked row can be told apart", async ({
   await expect(rows(page).first()).toBeVisible();
   expect(await outline(0)).toBe("solid");
   expect(await outline(1)).toBe("none");
+});
+
+/** From now the hub answers agent.commands with these lists, one for each time it's asked; an
+ * answer to `held` waits for `answer()`. */
+const lists = (
+  page: Page,
+  ...each: ({ commands: string[] } | { held: string[] })[]
+) =>
+  page.evaluate((each) => {
+    const app = document.querySelector("hub-app") as unknown as {
+      hub: { askRequest: (m: { t: string }) => Promise<unknown> };
+    };
+    const ask = app.hub.askRequest.bind(app.hub);
+    let n = 0;
+    app.hub.askRequest = (m) => {
+      if (m.t !== "agent.commands") return ask(m);
+      const next = each[Math.min(n++, each.length - 1)]!;
+      const reply = (names: string[]) => ({
+        t: "ok",
+        re: "x",
+        commands: names.map((name) => ({ name })),
+      });
+      if ("commands" in next) return Promise.resolve(reply(next.commands));
+      return new Promise((resolve) =>
+        Object.assign(window, { answer: () => resolve(reply(next.held)) }),
+      );
+    };
+  }, each);
+const many = Array.from(
+  { length: 300 },
+  (_, i) => `run-${String(i).padStart(3, "0")}`,
+);
+/** Whether the marked row is inside what the menu shows. */
+const markInSight = (page: Page) =>
+  menu(page).evaluate((menu) => {
+    const at = menu.getBoundingClientRect(),
+      row = menu
+        .querySelector('[aria-selected="true"]')!
+        .getBoundingClientRect();
+    return row.top >= at.top - 1 && row.bottom <= at.bottom + 1;
+  });
+
+test('after Escape and a send, the next "/" opens the menu again', async ({
+  page,
+}) => {
+  await open(page);
+  await field(page).pressSequentially("/co");
+  await field(page).press("Escape");
+  await field(page).press("Control+Enter");
+  await expect(field(page)).toHaveValue("");
+  await field(page).pressSequentially("/");
+  await expect(menu(page)).toBeVisible();
+});
+
+test("the mark stays in sight, and no key takes a row that isn't", async ({
+  page,
+}) => {
+  await open(page);
+  await lists(page, { commands: many });
+  await field(page).pressSequentially("/");
+  for (let i = 0; i < 30; i++) await field(page).press("ArrowDown");
+  await expect(marked(page)).toHaveText("/run-030");
+  expect(await markInSight(page)).toBe(true);
+  // Typing on takes the mark back to the first row, and the menu with it.
+  await field(page).pressSequentially("r");
+  await expect(marked(page)).toHaveText("/run-000");
+  expect(await markInSight(page)).toBe(true);
+  // Scrolled away by hand, a key only brings it back.
+  for (const key of ["Enter", "Tab"]) {
+    await menu(page).evaluate((menu) => (menu.scrollTop = menu.scrollHeight));
+    await field(page).press(key);
+    await expect(field(page)).toHaveValue("/r");
+    expect(await markInSight(page)).toBe(true);
+  }
+  await field(page).press("Enter");
+  await expect(field(page)).toHaveValue("/run-000 ");
+});
+
+test("a mark doesn't outlast what was in the field as it was set", async ({
+  page,
+}) => {
+  await open(page);
+  await field(page).pressSequentially("/co");
+  await field(page).press("ArrowDown");
+  await expect(marked(page)).toHaveText("/context");
+  await field(page).fill("");
+  await field(page).pressSequentially("/co");
+  await expect(marked(page)).toHaveText("/compact");
+  // One row alone, so that the key moves nothing: the name is complete, and Enter sends it.
+  await field(page).fill("/clear");
+  await field(page).press("ArrowDown");
+  await field(page).press("Enter");
+  await expect(field(page)).toHaveValue("");
+  await expect.poll(() => sent(page)).toMatchObject([{ text: "/clear" }]);
+});
+
+test("the mark stays on its command when a newer list arrives", async ({
+  page,
+}) => {
+  await open(page);
+  await lists(
+    page,
+    { commands: ["compact", "clear"] },
+    { held: ["added", "compact", "clear"] },
+  );
+  await field(page).pressSequentially("/");
+  await expect(names(page)).toHaveText(["/compact", "/clear"]);
+  await field(page).fill("");
+  await field(page).pressSequentially("/");
+  await field(page).press("ArrowDown");
+  await page.evaluate(() =>
+    (window as unknown as { answer: () => void }).answer(),
+  );
+  await expect(names(page)).toHaveText(["/added", "/compact", "/clear"]);
+  await expect(marked(page)).toHaveText("/clear");
+  await field(page).press("Tab");
+  await expect(field(page)).toHaveValue("/clear ");
+});
+
+test("the Enter that only ends a composed word picks nothing", async ({
+  page,
+}) => {
+  await open(page);
+  await field(page).pressSequentially("/co");
+  // Safari: the composition has ended, and the key still says 229.
+  await field(page).evaluate((field) =>
+    field.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", keyCode: 229 }),
+    ),
+  );
+  await expect(field(page)).toHaveValue("/co");
+  await expect(menu(page)).toBeVisible();
+});
+
+test("the menu's opening is said to a screen reader", async ({ page }) => {
+  await open(page);
+  await expect(field(page)).toHaveAttribute("aria-autocomplete", "list");
+  const count = page.locator("[aria-live]").filter({ hasText: "command" });
+  await field(page).pressSequentially("/co");
+  await expect(count).toHaveText("3 commands");
+  await field(page).pressSequentially("mp");
+  await expect(count).toHaveText("1 command");
+});
+
+test("a name is taken into the field without its control characters", async ({
+  page,
+}) => {
+  await open(page);
+  await lists(page, { commands: ["sh\u0007ip", "two\nwords"] });
+  await field(page).pressSequentially("/");
+  await expect(names(page)).toHaveText(["/ship"]);
+  await field(page).press("Tab");
+  await expect(field(page)).toHaveValue("/ship ");
+});
+
+test("the harness's commands are headed by its name, or as built in", async ({
+  page,
+}) => {
+  await open(page);
+  await page.evaluate(() =>
+    window.__mockHub!.boxScene("a-2-idle", { harnessName: "" }),
+  );
+  await field(page).fill("/");
+  await expect(menu(page).locator(".command-head")).toHaveText([
+    "Your commands",
+    "Built in",
+  ]);
 });
