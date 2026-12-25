@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -56,7 +57,8 @@ func (m *Manager) listFiles(k viewKey, entries []conv.Entry) {
 		log.Printf("box %s: agent %s: the files it names: %v", k.box, k.agent, err)
 		return
 	}
-	check := m.fileCheck()
+	check, done := m.fileCheck()
+	defer done()
 	for _, t := range texts {
 		t.Links = linksOf(t.Text, folder, home, check)
 	}
@@ -118,42 +120,100 @@ func codePath(code, folder, home string) (path string, pos filelink.Position, ok
 	return folder + "/" + code, pos, code != "" && folder != ""
 }
 
+// looks are the looks for files under way, by path. Each has one of
+// checksAtOnce places until the file system answers, which for a mount that is
+// gone can be never. So a path is looked at once at a time, however often it is
+// read, and nothing waits for a look that is already late.
+type looks struct {
+	mu    sync.Mutex
+	under map[string]*look
+	freed chan struct{}                     // closed, and made anew, as a look ends
+	stat  func(string) (os.FileInfo, error) // nil means os.Stat
+}
+
+type look struct {
+	began  time.Time
+	done   chan struct{} // closed once isFile is set
+	isFile bool
+}
+
+func (l *look) late() bool { return time.Since(l.began) > checkTime }
+
+// isFile says whether a regular file is at path, if that is known before ctx
+// ends.
+func (l *looks) isFile(ctx context.Context, path string) (is, known bool) {
+	for ctx.Err() == nil {
+		l.mu.Lock()
+		same := l.under[path]
+		if same == nil && len(l.under) < checksAtOnce {
+			same = l.start(path)
+		}
+		var wait chan struct{}
+		if same != nil {
+			if !same.late() {
+				wait = same.done
+			}
+		} else {
+			for _, other := range l.under {
+				if !other.late() { // one that may yet make room
+					wait = l.freed
+				}
+			}
+		}
+		l.mu.Unlock()
+		if wait == nil {
+			break
+		}
+		select {
+		case <-wait:
+			if same != nil {
+				return same.isFile, true
+			}
+		case <-ctx.Done():
+		}
+	}
+	return false, false
+}
+
+// start begins a look. l.mu is held.
+func (l *looks) start(path string) *look {
+	if l.under == nil {
+		l.under, l.freed = map[string]*look{}, make(chan struct{})
+	}
+	it := &look{began: time.Now(), done: make(chan struct{})}
+	l.under[path] = it
+	stat := l.stat
+	if stat == nil {
+		stat = os.Stat
+	}
+	go func() {
+		info, err := stat(path)
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		it.isFile = err == nil && info.Mode().IsRegular()
+		delete(l.under, path)
+		close(it.done)
+		close(l.freed)
+		l.freed = make(chan struct{})
+	}()
+	return it
+}
+
 // fileCheck says whether a regular file is at a path, for one reading of a
 // conversation. An agent's text causes these looks, so they have places of
 // their own and none of the file view's, and past their time or number the
-// answer is no.
-func (m *Manager) fileCheck() func(string) bool {
-	found, late := map[string]bool{}, time.After(checkTime)
+// answer is no. Call done after the reading.
+func (m *Manager) fileCheck() (isFile func(string) bool, done context.CancelFunc) {
+	ctx, done := context.WithTimeout(context.Background(), checkTime)
+	found := map[string]bool{}
 	return func(path string) bool {
 		if is, ok := found[path]; ok || len(found) >= checksPerRead {
 			return is
 		}
-		select {
-		case m.checks <- struct{}{}:
-		case <-late:
-			late = closed
-			return false
-		}
-		answer := make(chan bool, 1)
-		go func() {
-			defer func() { <-m.checks }() // only once the file system has answered
-			info, err := os.Stat(path)
-			answer <- err == nil && info.Mode().IsRegular()
-		}()
-		select {
-		case is := <-answer:
+		is, known := m.looks.isFile(ctx, path)
+		if known {
 			found[path] = is
-			return is
-		case <-late:
-			late = closed
-			return false
 		}
-	}
+		return is
+	}, done
 }
-
-// closed is a time that has passed.
-var closed = func() <-chan time.Time {
-	c := make(chan time.Time)
-	close(c)
-	return c
-}()

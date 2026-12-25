@@ -85,20 +85,67 @@ func TestListFiles(t *testing.T) {
 		t.Errorf("a box's text: %+v", got)
 	}
 
-	// With every place taken by looks that hang, a reading goes on without them.
-	for range checksAtOnce {
-		f.m.checks <- struct{}{}
+}
+
+// A look on a mount that is gone never ends. It keeps one place, however often
+// its path is read, and with all places so taken a reading doesn't wait.
+func TestLooksThatHang(t *testing.T) {
+	hang := make(chan struct{})
+	m := &Manager{}
+	m.looks.stat = func(path string) (os.FileInfo, error) {
+		if strings.HasPrefix(path, "/dead/") {
+			<-hang
+		}
+		return os.Stat(path)
 	}
-	began := time.Now()
-	is := f.m.fileCheck()
-	if is(file.Name()) || is(file.Name()) || time.Since(began) > 10*checkTime {
-		t.Error("a look without a place", time.Since(began))
+	good := filepath.Join(t.TempDir(), "good.go")
+	check(t, os.WriteFile(good, nil, 0600))
+	places := func() int {
+		m.looks.mu.Lock()
+		defer m.looks.mu.Unlock()
+		return len(m.looks.under)
 	}
-	for range checksAtOnce {
-		<-f.m.checks
+	read := func(paths ...string) (found int, took time.Duration) {
+		began := time.Now()
+		is, done := m.fileCheck()
+		defer done()
+		for _, path := range paths {
+			if is(path) {
+				found++
+			}
+		}
+		return found, time.Since(began)
 	}
-	if !f.m.fileCheck()(file.Name()) || f.m.fileCheck()(folder) {
-		t.Error("a file is one, a folder isn't")
+	if found, _ := read(good, filepath.Dir(good)); found != 1 {
+		t.Fatal("a file is one, a folder isn't", found)
+	}
+	read("/dead/0") // waits its time out
+	for range 8 {
+		if _, took := read("/dead/0"); took > checkTime/2 {
+			t.Error("waited for a look that is late", took)
+		}
+	}
+	if found, _ := read(good); places() != 1 || found != 1 {
+		t.Error("one dead path: places", places(), "found", found)
+	}
+	dead := []string{"/dead/1", "/dead/2", "/dead/3", "/dead/4", "/dead/5"}
+	for range checksAtOnce - 1 { // each reading takes one more place
+		if _, took := read(dead...); took > 2*checkTime {
+			t.Error("one reading took", took)
+		}
+	}
+	for range 8 {
+		if found, took := read(append(dead, good)...); found != 0 || took > checkTime/2 {
+			t.Error("with all places hanging: found", found, "in", took)
+		}
+	}
+	if places() != checksAtOnce {
+		t.Error("places", places())
+	}
+	close(hang)
+	until(t, "the places back", func() bool { return places() == 0 })
+	if found, _ := read(good); found != 1 {
+		t.Error("afterwards", found)
 	}
 }
 

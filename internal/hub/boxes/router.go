@@ -52,7 +52,7 @@ type Manager struct {
 	convs     *convs
 	busy      atomic.Int32      // boxes whose agents are writing
 	found     map[string]*found // under telling
-	checks    chan struct{}     // the looks for files that agents' texts name
+	looks     looks             // for the files that agents' texts name
 }
 
 // Open the trusted root itself, then stay on its mount. Never open a
@@ -115,7 +115,7 @@ func LockRuntime(root string) (*Manager, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	grace, abandon := context.WithCancel(context.Background())
 	m := &Manager{grace: grace, abandon: abandon, ctx: ctx, cancel: cancel, requests: make(map[string][]*unitRequest),
-		runtime: root, dir: dir, lock: lock, routers: make(map[string]*router), found: make(map[string]*found), wakes: make(map[string]chan struct{}), output: make(chan struct{}, maxVisits), checks: make(chan struct{}, checksAtOnce)}
+		runtime: root, dir: dir, lock: lock, routers: make(map[string]*router), found: make(map[string]*found), wakes: make(map[string]chan struct{}), output: make(chan struct{}, maxVisits)}
 	m.convs = newConvs(m.viewRecord, m.readSession)
 	m.convs.mark = m.mark
 	return m, nil
