@@ -138,6 +138,11 @@ text starts.
   characters further in, tabs are 2 wide, and the bar below the text has 52 px of its own.
   Away from the file, in the list and in the message, a comment is its place, small and grey, above its
   words, with a thin line between two. The list shows two lines of each, the message all.
+- **Comments in Markdown:** a picked paragraph, heading, point, table row or code block has the same
+  grey ground and blue bar, the bar 12 px left of the text or of a point's dot. The "+" stands left of
+  the words, 4 px clear of them and centred on their first line; over a list it covers the dot. A
+  table's rows start where the text does. The comment starts where the part's words do. In a table it
+  is as wide as what shows of the table, 360 to 560 px, and stays there when the table scrolls.
 - **Thinking:** a step row with an italic first line and the duration, or "(hidden)".
 - **Working row:** "◐ Working · 1m 12s · ‹activity›" (ellipsis) with a quiet **■ Stop** at its right
   end, 44 px tall, only while the agent works and the hub is reachable. Stop sends Esc (loose aim),

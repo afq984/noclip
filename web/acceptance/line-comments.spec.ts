@@ -843,6 +843,38 @@ test.describe("Markdown", () => {
   const under = (page: Page, line: number) =>
     part(page, line).locator("xpath=following-sibling::*[1]");
 
+  test.describe("in a narrow window", () => {
+    test.use({ viewport: { width: 900, height: 723 } });
+
+    test("the plus stands clear of the words and on the screen, and a table's text in line with the rest", async ({
+      page,
+    }) => {
+      await openNotes(page);
+      const column = (await part(page, 3).locator("p").boundingBox())!.x;
+      const words = await part(page, 12)
+        .locator("td")
+        .first()
+        .evaluate(
+          (cell) =>
+            cell.getBoundingClientRect().left +
+            parseFloat(getComputedStyle(cell).paddingLeft),
+        );
+      expect(Math.abs(words - column)).toBeLessThan(1);
+      for (const line of [1, 3, 12, 15]) {
+        await part(page, line).hover();
+        const box = (await plus(page, line).boundingBox())!;
+        expect(box.x + box.width).toBeLessThan(column);
+        // What's at its left edge is the plus: nothing cuts it off.
+        expect(
+          await plus(page, line).evaluate((el) => {
+            const at = el.getBoundingClientRect();
+            return document.elementFromPoint(at.left + 1, at.top + 10) === el;
+          }),
+        ).toBe(true);
+      }
+    });
+  });
+
   test.describe("desk", () => {
     test.use({ viewport: { width: 1106, height: 723 } });
     async function comment(page: Page, line: number, text: string) {
@@ -1039,6 +1071,42 @@ test.describe("Markdown", () => {
       viewport: { width: 390, height: 844 },
       hasTouch: true,
       isMobile: true,
+    });
+
+    test("a comment on a row of a wide table stays in what shows of it", async ({
+      page,
+    }) => {
+      await openNotes(page);
+      await close(page);
+      const cell = "several words for one cell";
+      await give(
+        page,
+        [
+          `| ${Array(5).fill("Name").join(" | ")} |`,
+          `| ${Array(5).fill("-").join(" | ")} |`,
+          `| ${Array(5).fill(cell).join(" | ")} |`,
+        ],
+        notes,
+      );
+      await transcript(page).getByRole("link", { name: "notes" }).click();
+      await part(page, 3).tap({ position: { x: 40, y: 10 } });
+      await bar(page).getByRole("button", { name: "Comment" }).tap();
+      await writing(page).fill("a long thought ".repeat(8));
+      await view(page).getByRole("button", { name: "Add comment" }).tap();
+      const wrap = view(page).locator(".table-wrap");
+      for (const scrolled of [0, 150]) {
+        await wrap.evaluate((el, to) => (el.scrollLeft = to), scrolled);
+        expect(await wrap.evaluate((el) => el.scrollLeft)).toBe(scrolled);
+        await expect
+          .poll(() =>
+            wrap.evaluate((el) => {
+              const seen = el.getBoundingClientRect(),
+                card = el.querySelector(".comment")!.getBoundingClientRect();
+              return card.left >= seen.left && card.right <= seen.right;
+            }),
+          )
+          .toBe(true);
+      }
     });
 
     test("a tap marks a part, the bar says which, and several are parts", async ({

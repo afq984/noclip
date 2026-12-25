@@ -4752,15 +4752,23 @@ tr[data-from] > :first-child {
   border-left: 3px solid var(--accent);
   background: var(--bg-subtle);
 }
-/* Beside a point's dot, which shows over the ground. */
+/* Beside a point's dot, which shows over the ground: in line with a paragraph's. */
 .prose li > .md-part::before {
-  inset-inline-start: calc(-1 * var(--space-5));
+  inset-inline-start: calc(-1 * var(--space-5) - var(--space-3));
 }
 tr:is([data-marked], .md-part--selected) {
   background: var(--bg-subtle);
 }
-tr:is([data-marked], .md-part--selected) > :first-child {
-  box-shadow: inset 3px 0 var(--accent);
+tr:is([data-marked], .md-part--selected) > :first-child::before {
+  content: "";
+  position: absolute;
+  inset: 0 100% 0 calc(-1 * var(--space-3));
+  border-left: 3px solid var(--accent);
+  background: var(--bg-subtle);
+}
+/* Code in the words is a step darker than the ground. */
+.prose :is([data-marked], .md-part--selected) :not(pre) > code {
+  background: var(--bg-active);
 }
 /* While parts are picked for a comment, what a link named isn't marked beside them. */
 .prose:has([data-marked]) .md-part--selected:not([data-marked])::before {
@@ -4769,8 +4777,17 @@ tr:is([data-marked], .md-part--selected) > :first-child {
 .prose:has([data-marked]) tr.md-part--selected:not([data-marked]) {
   background: transparent;
 }
-.prose:has([data-marked]) tr.md-part--selected:not([data-marked]) > * {
-  box-shadow: none;
+.prose:has([data-marked])
+  tr.md-part--selected:not([data-marked])
+  > :first-child::before {
+  content: none;
+}
+/* A table scrolls by itself, and would cut off what lies left of its rows: it reaches further
+   there, and the rows stay where they are. */
+.table-wrap:has(> table [data-gutter]) {
+  container-type: inline-size;
+  margin-left: calc(-1 * var(--space-5));
+  padding-left: var(--space-5);
 }
 /* The space of a point's words is the point's. */
 .prose li > .md-part {
@@ -4794,19 +4811,24 @@ tr:is([data-marked], .md-part--selected) > :first-child {
 .prose > .md-part:first-child > .md-heading {
   margin-top: 0;
 }
-/* Its **+**, at the part's left edge. */
+/* Its **+**, left of the part and centred on its first line. */
 .md-plus {
   position: absolute;
   z-index: 2;
-  top: 0;
-  left: -20px;
+  top: calc((var(--leading-prose) - 20px) / 2);
+  left: calc(-1 * var(--space-5));
   width: 20px;
   height: 20px;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
+}
+.md-part:has(> .md-heading) > .md-plus {
+  top: calc((var(--leading-xl) - 20px) / 2);
+}
+.md-part:has(> .code-wrap) > .md-plus {
+  top: var(--space-2);
 }
 tr > * > .md-plus {
-  top: 4px;
-  left: 0;
+  top: calc(6px + (var(--leading-prose) - 20px) / 2);
 }
 @media (pointer: fine) {
   .md-plus {
@@ -4822,11 +4844,11 @@ tr > * > .md-plus {
     border-radius: inherit;
     background: var(--accent);
     color: var(--on-accent);
-    font: var(--text-md) / 1 var(--font-sans);
+    font: var(--weight-strong) var(--text-sm) / 1 var(--font-sans);
   }
-  /* Room in the cell for the **+**. */
-  tr[data-from] > :first-child {
-    padding-left: var(--space-5);
+  /* Room for it at every width of the window. */
+  .viewer--file .viewer-stage:has(.md-plus) {
+    padding-inline: var(--space-5);
   }
 }
 @media (pointer: coarse) {
@@ -4836,13 +4858,10 @@ tr > * > .md-plus {
   }
 }
 .md-after > td {
+  text-wrap: wrap;
   max-width: none;
   padding: 0;
   border: 0;
-}
-/* A narrow table is widened for a comment, rather than squeeze it. */
-.md-after .comment {
-  min-width: min(360px, 100cqi - var(--space-4) * 2);
 }
 /* In prose a comment stands in the text's column. */
 .prose .comment {
@@ -4851,6 +4870,14 @@ tr > * > .md-plus {
   width: auto;
   max-width: 560px;
   margin-left: 0;
+}
+/* A narrow table is widened for a comment, rather than squeeze it. In a wide one the comment is
+   no wider than what shows of it, and stays there when the table scrolls. */
+.prose .md-after .comment {
+  position: sticky;
+  left: 0;
+  min-width: min(360px, 100cqi);
+  max-width: min(560px, 100cqi);
 }
 .prose .comment-lost {
   padding-inline: 0;
