@@ -169,6 +169,27 @@ test("a file sent off or taken out in another tab doesn't come back", async ({
   await expect(chips(page)).toHaveText([/second\.md/]);
 });
 
+test("a message held offline in one tab is still there after another tab sends", async ({
+  page,
+}) => {
+  const pending = page.getByTestId("pending-message");
+  await open(page);
+  const other = await tab(page, working);
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await field(page).fill("held in the first tab");
+  await send(page).click();
+  await expect(pending).toContainText("held in the first tab");
+  await field(other).fill("from the second tab");
+  await send(other).click();
+  await expect(
+    other.getByTestId("transcript").getByText("from the second tab"),
+  ).toBeVisible();
+  await reload(page);
+  await expect(
+    page.getByTestId("transcript").getByText("held in the first tab"),
+  ).toBeVisible();
+});
+
 test("what is picked on a question's card outlasts another tab that shows the card", async ({
   page,
 }) => {

@@ -43,6 +43,13 @@ async function run(t: T, hub: MockHub, storage = new Map<string, unknown>()) {
       storage.set(key, structuredClone(data));
       return true;
     },
+    update: async <T>(key: string, change: (stored: T | undefined) => T) => {
+      storage.set(
+        key,
+        structuredClone(change(structuredClone(storage.get(key)) as T)),
+      );
+      return true;
+    },
   });
   model.storage.get = async <T>(key: string) => storage.get(key) as T;
   const sent: ClientMessage[] = [];
@@ -583,7 +590,7 @@ test("a message the device can't save keeps its comments", async (t) => {
   app.model.setDraft("look");
   hub.online(false);
   await settle();
-  app.model.storage.set = async (key: string) => key !== "boxSends";
+  app.model.storage.update = async (key: string) => key !== "boxSends";
   await app.model.compose();
   assert.equal(commentsOf(app.model, a)[0]?.text, "why");
   assert.equal(app.model.draft, "look");
