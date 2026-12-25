@@ -430,6 +430,74 @@ test.describe("desk", () => {
     await expect(pending(page)).toContainText("not an answer");
   });
 
+  for (const [asked, kind] of [
+    ["question", "ask"],
+    ["plan", "plan"],
+  ] as const)
+    test(`a command doesn't answer an open ${asked}: it waits like a message`, async ({
+      page,
+    }) => {
+      await open(page);
+      await page.evaluate(
+        (kind) =>
+          window.__mockHub!.boxScene("a-2-idle", {
+            status: "blocked",
+            model: "opus",
+            questions: [
+              {
+                id: "q-new",
+                kind,
+                since: 0,
+                parts: [{ question: "Which?", options: [{ label: "A" }] }],
+              },
+            ],
+          }),
+        kind,
+      );
+      // Alone, /model opens the picker: nothing is said of how it would go.
+      await field(page).fill("/model");
+      await expect(
+        hint(page).filter({ hasText: /Answers|Goes|Asks/ }),
+      ).toHaveCount(0);
+      await field(page).fill("/clear");
+      await expect(hint(page)).toHaveText(
+        `Goes in once the ${asked} is answered`,
+      );
+      await file(page);
+      await comment(page, 3, "later");
+      await close(page);
+      await expect(hint(page)).toHaveText(
+        "1 comment stays for your next message",
+      );
+      await send(page).click();
+      await expect(pending(page)).toContainText("/clear");
+      await expect(chip(page)).toContainText("1 comment");
+      const posted = await page.evaluate(() =>
+        window
+          .__mockHub!.inspect()
+          .sends.map((s) => ({ kind: s.request.kind, ...s.request.payload })),
+      );
+      expect(posted).toEqual([{ kind: "text", text: "/clear" }]);
+    });
+
+  test("what can't be answered from here says so, also of a command", async ({
+    page,
+  }) => {
+    await open(page);
+    await file(page);
+    await comment(page, 3, "later");
+    await close(page);
+    await page.evaluate(() =>
+      window.__mockHub!.boxScene("a-2-idle", {
+        status: "blocked",
+        turn: "t-1",
+        questions: [{ id: "q-new", since: 0, parts: [] }],
+      }),
+    );
+    await field(page).fill("/clear");
+    await expect(hint(page)).toHaveText("Waits until you press Stop");
+  });
+
   test("without a connection a comment is written and held with the message", async ({
     page,
   }) => {

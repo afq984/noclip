@@ -87,9 +87,8 @@ export function sendHint(
   if (behind && !written) return { hint: "" };
   // What the draft's files and the comments have to say stands in place of how Send will go.
   const asked = mode && (planOpen ? "plan" : "question");
-  // Offline, a typed answer can't be sent: that goes before what would stay.
-  const stays =
-    mode === "answer" && !model.online ? undefined : staysHint(model, a);
+  // Why nothing can be sent yet goes before what would stay.
+  const stays = behind || mode === "wait" ? undefined : staysHint(model, a);
   const said =
     filesHint(model, a, asked) ??
     stays ??
@@ -107,6 +106,8 @@ function howItGoes(
   planOpen: boolean,
   written: boolean,
 ) {
+  // Send opens the picker: nothing goes.
+  if (asksPicker(model.draft) && takesModel(a)) return "";
   if (mode === "answer") {
     if (!model.draft) return "";
     if (!model.online) return "Offline. You can send this when you reconnect.";

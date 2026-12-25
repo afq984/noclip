@@ -2083,9 +2083,10 @@ export class HubStore extends HubState {
       const draftKey = this.draftKey;
       const inField = !preserveDraft && this.drafts[draftKey] === text;
       // With a question open, what's written since it came answers it. A file or a comment
-      // can't be part of an answer: with one, it's a message, which waits.
+      // can't be part of an answer: with one, it's a message, which waits. So is a command.
       if (
         inField &&
+        !isCommand(text) &&
         !files.length &&
         !written.length &&
         this.boxAnswers.mode(a, text) === "answer"
