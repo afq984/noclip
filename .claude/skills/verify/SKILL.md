@@ -53,6 +53,7 @@ A step gets `page` (Playwright's, at a desk's size), `url` (the hub), `sessions.
 `sessions.small` (the made-up conversations), `questions.big` and `questions.small` (the number of
 each one's last question), `out` (the folder for your own screenshots), and:
 
+- `asked`: the model and the effort of each request that the agents made of the stand-in, in order.
 - `reach(false)` takes the hub out of the browser's reach, `reach(true)` brings it back.
 - `continueHere(page, url, sessions.small)` goes on with a made-up conversation, or, once a step
   has, goes back to its agent. Its History page is `${url}/c/local/claude/<session>`; its agent's

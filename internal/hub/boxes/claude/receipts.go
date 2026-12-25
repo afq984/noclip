@@ -11,7 +11,7 @@ const (
 	maxQuestion      = 1 << 20 // an encoded question, whose input the user must see
 	maxOpenQuestions = 64      // questions tracked in the state; later ones are unanswerable
 	maxToolUse       = 128
-	maxName          = 256 // a command or model name in an initialize summary
+	maxName          = 256 // a command's name in an initialize summary
 	maxReason        = 1 << 10
 )
 
@@ -86,11 +86,10 @@ func (p summary) count(f fields, key string) {
 	}
 }
 
-// names keeps the name in field of each entry of a list, in order, while
-// their encoding fits room; the entries not named are counted in key+"Omitted":
-// damaged ones, names over maxName, and every name after the first that
-// doesn't fit.
-func (p summary) names(f fields, key, field string, room *int) {
+// entries keeps what read makes of each entry of a list, in order, while their
+// encoding fits room; the entries not kept are counted in key+"Omitted": those
+// it gives nil for, and every one after the first that doesn't fit.
+func (p summary) entries(f fields, key string, room *int, read func(fields) any) {
 	raw, ok := f[key]
 	var entries []json.RawMessage
 	if !ok {
@@ -100,24 +99,32 @@ func (p summary) names(f fields, key, field string, room *int) {
 		p.invalid(key)
 		return
 	}
-	list, full := []string{}, false
+	list, full := []any{}, false
 	for _, e := range entries {
 		var entry fields
 		json.Unmarshal(e, &entry)
-		name := entry.str(field)
-		b, _ := json.Marshal(name)
-		if kind(entry[field]) != '"' || name == "" || len(name) > maxName {
+		kept := read(entry)
+		if kept == nil {
 			continue
 		}
+		b, _ := json.Marshal(kept)
 		if full = full || len(b)+1 > *room; full {
 			continue
 		}
 		*room -= len(b) + 1
-		list = append(list, name)
+		list = append(list, kept)
 	}
 	if p[key] = list; len(entries) > len(list) {
 		p[key+"Omitted"] = len(entries) - len(list)
 	}
+}
+
+// commandName is a command's name, or nil for a damaged one or one over maxName.
+func commandName(f fields) any {
+	if name := f.str("name"); name != "" && len(name) <= maxName {
+		return name
+	}
+	return nil
 }
 
 // receipt reports a command_lifecycle frame for the prompt it names, by its
@@ -162,8 +169,8 @@ func (d *decoder) controlFrame(end int64, typ string, f fields) {
 		json.Unmarshal(f["response"], &r)
 		json.Unmarshal(r["response"], &inner)
 		// A small summary: the account's kind, counts for lists, whose entries
-		// follow one per observation, and the names that fit in the room the
-		// rest of the observation leaves.
+		// follow one per observation, and the models and commands that fit in the
+		// room the rest of the observation leaves.
 		p, id := summary{}, clip(r.str("request_id"), 128)
 		p.text(r, "subtype", 32)
 		p.text(r, "error", 256)
@@ -178,6 +185,12 @@ func (d *decoder) controlFrame(end int64, typ string, f fields) {
 		for _, key := range []string{"cancelled", "still_queued"} {
 			p.count(inner, key)
 		}
+		if model := word(inner.str("model")); model != "" { // which it changed to
+			p["model"] = model
+		}
+		if raw, ok := inner["applied"]; ok {
+			p["applied"] = readApplied(raw)
+		}
 		if raw, ok := inner["account"]; ok && (kind(raw) != '{' || json.Unmarshal(raw, &account) != nil) {
 			p.invalid("account")
 		} else if ok { // what kind of account, never whose
@@ -190,8 +203,11 @@ func (d *decoder) controlFrame(end int64, typ string, f fields) {
 		payload, _ := json.Marshal(p)
 		rest, _ := json.Marshal(Observation{end, 0, "control", "", "", id, payload})
 		room := maxPayload - len(rest) - 128 // the lists' keys, omitted counts and invalid names
-		p.names(inner, "models", "value", &room)
-		p.names(inner, "commands", "name", &room)
+		models := min(room, maxModels)
+		room -= models
+		p.entries(inner, "models", &models, readModel)
+		room += models
+		p.entries(inner, "commands", &room, commandName)
 		d.observe(end, "control", "", "", id, p)
 		for _, key := range []string{"cancelled", "still_queued"} {
 			for _, id := range inner.strs(key) {

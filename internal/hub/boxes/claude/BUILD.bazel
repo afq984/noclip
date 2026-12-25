@@ -21,6 +21,7 @@ go_library(
         "last.go",
         "lines.go",
         "link.go",
+        "models.go",
         "older.go",
         "pictures.go",
         "queue.go",

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"syscall"
+	"time"
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/wire"
@@ -121,6 +122,23 @@ func (r *router) issueInput(ctx context.Context, w input, login []byte, save fun
 		return s, err
 	}
 	return r.writeSaved(ctx, w, s, login)
+}
+
+// issueAlone issues a write that goes on by itself: cut off once it's saved, it would
+// close the box. What stands in its way for longer than interruptWait cancels it,
+// until save calls begin.
+func (r *router) issueAlone(w input, save func(ctx context.Context, db records, begin func() error) (input, bool, error)) (input, error) {
+	ctx, cancel := context.WithCancel(r.ctx)
+	defer cancel()
+	late := time.AfterFunc(interruptWait, cancel)
+	return r.issueInput(ctx, w, nil, func(ctx context.Context, db records) (input, bool, error) {
+		return save(ctx, db, func() error {
+			if !late.Stop() {
+				return context.Canceled
+			}
+			return nil
+		})
+	})
 }
 
 func (r *router) writeSaved(ctx context.Context, w, s input, login []byte) (input, error) {

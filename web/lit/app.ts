@@ -49,9 +49,11 @@ import { newAgent, shownFolder } from "./agent-start.ts";
 import {
   composerLine,
   sendHint,
+  takesModel,
   takesStop,
   turnToStop,
 } from "./composer-line.ts";
+import { modelButton } from "./model-picker.ts";
 import { canStartAgents, firstAgent, firstAgentButton } from "./new-agent.ts";
 import {
   bySince,
@@ -104,6 +106,16 @@ const refusalNote = (text: string) =>
 
 /** Settings and History take the conversation's place beside the list. */
 const isPage = (route: string) => route === "/settings" || route === "/history";
+/** What a phone leaves out of a line, to make room beside the model's button. */
+const lineEnd = ", without interrupting";
+function hintWords(text: string) {
+  return text.endsWith(lineEnd)
+    ? html`${text.slice(0, -lineEnd.length)}<span class="hint-more"
+          >${lineEnd}</span
+        >`
+    : text;
+}
+
 @customElement("hub-app")
 export class HubApp extends SignalWatcher(LitElement) {
   private hub = new HubStore();
@@ -756,6 +768,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         (mode === "answer" && !m.online) ||
         // It would only be dropped at the Stop: the draft stays.
         behind === "written";
+    const model = !m.chat.route && takesModel(a);
     return html`<div class="conversation-dock dock">
       <div class="dock-inner">
         ${elsewhereStrip(
@@ -850,7 +863,11 @@ export class HubApp extends SignalWatcher(LitElement) {
         ${attachmentTray(m)}
         ${line?.show === "resume" && line.above ? refusalNote(line.above) : nothing}
         <form
-          class="composer"
+          class=${`composer ${model ? "composer--model" : ""} ${
+            line && (line.show !== "hint" || line.whole)
+              ? "composer--sentence"
+              : ""
+          }`}
           id="composer"
           tabindex="-1"
           aria-label=${`Message ${a.name}`}
@@ -885,7 +902,11 @@ export class HubApp extends SignalWatcher(LitElement) {
               );
           }}
         >
-          ${attachButton(m)}
+          ${attachButton(m)}${
+            model
+              ? modelButton(a, () => m.picking.set(`${a.m}/${a.term}`))
+              : nothing
+          }
           <textarea
             class="field"
             aria-label=${`Message ${a.name}`}
@@ -993,7 +1014,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                           class=${`composer-hint ${line.whole ? "composer-hint--whole" : ""}`}
                           id="composer-hint"
                         >
-                          ${line.text}
+                          ${hintWords(line.text)}
                         </p>`
                       : nothing
           }
@@ -1736,6 +1757,19 @@ export class HubApp extends SignalWatcher(LitElement) {
       ${this.managerFailed ? html`<span class="switch-status switch-status--danger" role="status" data-testid="manager-status">${this.managerFailed}</span>` : nothing}
     </div>`;
   }
+  /** Open for the agent on screen, for as long as its model can be changed. */
+  private modelPicker() {
+    const m = this.hub,
+      a = m.agent;
+    return a && m.picking.get() === `${a.m}/${a.term}` && takesModel(a)
+      ? html`<hub-model-picker
+          .model=${m}
+          .m=${a.m}
+          .term=${a.term}
+          @close=${() => m.picking.set(undefined)}
+        ></hub-model-picker>`
+      : nothing;
+  }
   private sheets() {
     const m = this.hub;
     if (!this.healthOpen && !this.promptsOpen) return nothing;
@@ -2062,7 +2096,7 @@ export class HubApp extends SignalWatcher(LitElement) {
           }
         </div>
       </main>
-      ${this.agentStop ? html`<hub-agent-stop-sheet .model=${m} .box=${this.agentStop.box} .agent=${this.agentStop.agent} .resume=${!!this.agentStop.resume} @close=${() => (this.agentStop = undefined)}></hub-agent-stop-sheet>` : nothing}${this.terminalFor ? html`<hub-terminal-sheet .model=${m} .box=${this.terminalFor.box} .agent=${this.terminalFor.agent} @close=${() => (this.terminalFor = undefined)}></hub-terminal-sheet>` : nothing}${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.newBox ? html`<hub-new-box .model=${m} @close=${() => (this.newBox = false)}></hub-new-box>` : nothing}${this.sheets()}<hub-chat-viewer
+      ${this.agentStop ? html`<hub-agent-stop-sheet .model=${m} .box=${this.agentStop.box} .agent=${this.agentStop.agent} .resume=${!!this.agentStop.resume} @close=${() => (this.agentStop = undefined)}></hub-agent-stop-sheet>` : nothing}${this.terminalFor ? html`<hub-terminal-sheet .model=${m} .box=${this.terminalFor.box} .agent=${this.terminalFor.agent} @close=${() => (this.terminalFor = undefined)}></hub-terminal-sheet>` : nothing}${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.newBox ? html`<hub-new-box .model=${m} @close=${() => (this.newBox = false)}></hub-new-box>` : nothing}${this.sheets()}${this.modelPicker()}<hub-chat-viewer
         .selection=${this.media}
         .model=${m}
         @close=${() => (this.media = undefined)}

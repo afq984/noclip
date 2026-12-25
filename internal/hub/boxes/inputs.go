@@ -364,8 +364,7 @@ func allocate(ctx context.Context, c *sql.Conn, w *input, send *bool, hold bool,
 		if ok, err := g.mayDispatch(ctx, c, *w, turn); err != nil || !ok {
 			return err
 		}
-	} else if !hold && !closing && turn != q.Turn &&
-		q.Kind != "refuse" { // a refusal isn't tied to the open turn
+	} else if !hold && !closing && turn != q.Turn && !anyTurn(q.Kind) {
 		return errStale
 	}
 	// Count the wire envelope with one base64 quartet. Avoid encoding
@@ -418,6 +417,15 @@ func allocate(ctx context.Context, c *sql.Conn, w *input, send *bool, hold bool,
 	}
 	*send = true
 	return nil
+}
+
+// anyTurn says that a kind of request isn't tied to the open turn.
+func anyTurn(kind string) bool {
+	switch kind {
+	case "refuse", "models", "settings", "model", "effort":
+		return true
+	}
+	return false
 }
 
 func markClosing(ctx context.Context, c *sql.Conn, k child) error {

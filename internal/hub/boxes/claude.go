@@ -65,6 +65,8 @@ type startIn struct {
 	asked  *asked
 	// unsaved marks a Resume of a session that has nothing saved.
 	unsaved bool
+	// model and effort are what the user chose for the agent since it began.
+	model, effort string
 }
 
 // startClaude handles user starts. Check the key before scanning, even
@@ -96,7 +98,7 @@ func (r *router) startClaude(ctx context.Context, i startIntent, scan registrySc
 	done()
 	return r.issueStart(ctx, i, func(s *start) (client.Command, error) {
 		for _, in := range with {
-			s.First, s.asked, s.unsaved = in.first, in.asked, in.unsaved
+			s.First, s.asked, s.unsaved, s.model, s.effort = in.first, in.asked, in.unsaved, in.model, in.effort
 			if in.asked != nil {
 				s.Starter = in.asked.Agent
 			}
@@ -189,6 +191,7 @@ func claudeCommand(home string, s *start, msg messaging, state string) (client.C
 	if model == "default" {
 		model = ""
 	}
+	model = cmp.Or(s.model, model) // a chosen "default" is said: a session goes on with its last model
 	// Every start words the text anew, for the version the agent began with.
 	stock := "Started by " + s.Starter + " in noclip. The user may talk to you directly. "
 	if s.StockVersion == 1 {
@@ -212,7 +215,7 @@ func claudeCommand(home string, s *start, msg messaging, state string) (client.C
 	}
 	cmd, err := claude.Command(home, claude.Start{
 		Operation: operation, Session: s.Session, Snapshot: claude.Snapshot(s.SnapshotPolicy),
-		Folder: s.Resolved.Folder, Mode: s.Resolved.Mode, Model: model,
+		Folder: s.Resolved.Folder, Mode: s.Resolved.Mode, Model: model, Effort: s.effort,
 		StockText: stock, Programs: msg.programs(s.Box),
 	})
 	if err == nil {

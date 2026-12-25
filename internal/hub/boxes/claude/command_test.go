@@ -62,10 +62,14 @@ func TestCommand(t *testing.T) {
 		}
 	}
 	s.Programs = ""
-	s.Model = "some-model"
+	s.Model, s.Effort = "some-model", "low"
 	cmd, err := Command("/home/u", s)
-	if err != nil || !reflect.DeepEqual(cmd.Args[13:15], []string{"--model", "some-model"}) {
-		t.Errorf("model: %q %v", cmd.Args, err)
+	if err != nil || !reflect.DeepEqual(cmd.Args[13:17], []string{"--model", "some-model", "--effort", "low"}) {
+		t.Errorf("model and effort: %q %v", cmd.Args, err)
+	}
+	s.Effort = "--low"
+	if _, err := Command("/home/u", s); !errors.Is(err, ErrStart) {
+		t.Error("an effort that reads as a flag:", err)
 	}
 }
 

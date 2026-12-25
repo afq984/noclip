@@ -39,7 +39,7 @@ follows when one occurs; nothing is recorded as something it isn't. Router tests
 |---|---|
 | A session move on `/clear` | The decoded `reset`, or a `session` naming another session, is a refused effect. Observe ends the batch at that frame, refusing every observation of the frame, and Suspend records the fault (`reset` or `session_change`), barring every new write and keeping the old claim. See After a refused session move, below |
 | A login refresh across harnesses | The router never starts one: no source is read and no helper starts. Box creation's first copy is M2-2 part 12's |
-| Mode and model changes during a session, and plan mode | Every agent starts in the mode that doesn't ask, with the model chosen at Create. Plan mode, which the model enters by itself, is shown from the CLI's reports. It ends when the user approves a plan, and noclip never sets a mode |
+| Mode changes during a session, and plan mode | Every agent starts in the mode that doesn't ask. Plan mode, which the model enters by itself, is shown from the CLI's reports. It ends when the user approves a plan, and noclip never sets a mode |
 
 Attach is how a host agent goes on with a conversation noclip didn't start (api.md §2.9): History gives the
 conversation, and a box has none to give.
@@ -72,8 +72,10 @@ conversation, and a box has none to give.
 ### What is protected
 
 - **The user's authority.** Nothing a box writes sends a prompt, answers a question, picks a session or changes a
-  start's choices. The only line the hub writes without a user request is `initialize`. The adapter never replies to
-  a request from the CLI.
+  start's choices. One exception: after a user's message that Claude Code took for a command, such as `/effort` or
+  `/config`, the agent's own next run gets the model or the effort that Claude Code said it uses then. The only lines the hub writes without a user request are
+  `initialize`, the questions about the agent's models, and a refusal ("Refusing"). The adapter never replies to a
+  request from the CLI otherwise.
 - **The session.** At most one driver per session (Harness interfaces). Claude Code doesn't enforce that (row 12), so
   the records' claim does, and an advisory scan in the box warns about holders outside noclip.
 - **Other boxes.** All keys include the router's box.
@@ -108,7 +110,7 @@ Each row names the records side's step, and the failure test there that catches 
 ```
 $HOME/.local/bin/claude -p --input-format stream-json --output-format stream-json --verbose
     --replay-user-messages --include-partial-messages --permission-prompt-tool stdio
-    --permission-mode bypassPermissions [--model <model>] --append-system-prompt <stock start-up text>
+    --permission-mode bypassPermissions [--model <model>] [--effort <effort>] --append-system-prompt <stock start-up text>
     (--session-id <S> | --resume <S> [--system-prompt-snapshot off])
 ```
 
@@ -148,6 +150,8 @@ wire's base64 and envelope (the records side's Dispatch, rule 2), so a prompt li
 |---|---|---|
 | Initialize | `control_request` `initialize` | `request_id`: the CLI line ID |
 | Prompt | `user` message with text and image blocks, `session_id` empty | `uuid`: the CLI line ID |
+| Which models it offers, and which one and which effort it uses | `control_request` `list_models` and `get_settings` ([api](api.md), "Models") | `request_id`: the CLI line ID |
+| Another model or effort, from its list | `control_request` `set_model` with `model`, `apply_flag_settings` with `settings.effortLevel` | `request_id`: the CLI line ID |
 | Interrupt, and Stop now's final interrupt | `control_request` `interrupt`. Stop now's carries `cancel_queued: true` only when the latest committed `system/init` of this process advertised `interrupt_cancel_queued_v1` | `request_id`: the CLI line ID |
 
 **The CLI line ID** is separate from the hub ID and the child input ID. It is a name-based UUID, version 5, in the
@@ -191,7 +195,7 @@ an offending frame.
 | Frame | Observations | Forwarded live only |
 |---|---|---|
 | `control_response` naming an open question | `answer`, with the question's turn, request and tool use IDs; the question is no longer open | |
-| Any other `control_response` | `control`: request ID, success or error, and a small summary (below): for `initialize`, model and command names, account kind and session state; for an Interrupt, the counts of its `cancelled` and `still_queued` lists; for a withdrawal, its `cancelled` boolean. Never the whole body, which grows with the box's skills and plugins | |
+| Any other `control_response` | `control`: request ID, success or error, and a small summary (below): for `initialize`, the models it offers, command names, account kind and session state; for `list_models` the same list; for `get_settings`, the model and effort `applied`, and none of the user's settings; for an Interrupt, the counts of its `cancelled` and `still_queued` lists; for a withdrawal, its `cancelled` boolean. Never the whole body, which grows with the box's skills and plugins | |
 | The same reply's `cancelled` and `still_queued` lists | One `listed` per entry, in order: its UUID and which list | |
 | `system`/`init`, once per turn | `turn` if it opens one (none open); `session` with its session ID; one `listed` per entry of `user_message_uuids`, in order, with the turn and its ordinal. Its capability flags (such as `msg_lifecycle_v1`, `interrupt_cancel_queued_v1`), model, mode and version go to the state as this process's latest advertisement | |
 | `command_lifecycle` | `turn` if a `started` opens one; a `receipt` for every frame, keyed by its `command_uuid` (its `uuid` names the frame), with its state, its `session_id` and the open turn if any | |
@@ -623,8 +627,8 @@ About 580 lines on the happy path, 1,740 budgeted; the largest budget is 300.
 ## Second slice
 
 Each comes back with its own records change: a session move on `/clear`, with reset correlation across commits and
-claim races; a login refresh across harnesses, with stable per-file keys before reading; a session picker for a box; mode and
-model changes during a session.
+claim races; a login refresh across harnesses, with stable per-file keys before reading; a session picker for a box; mode
+changes during a session.
 
 ## Open points
 

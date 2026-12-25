@@ -2,7 +2,8 @@ import { boxMachine, isBoxRid } from "./box-address.ts";
 import { boxStatus, startsItself } from "./box-status.ts";
 import { boxLimits, encodedBytes, shownQuestions } from "./box-budget.ts";
 import type {
-  Agent, AskQuestion, Box, BoxHarness, BoxQuestion, BoxReason, ClientMessage, ElsewhereWords, ErrorCode, HubMessage, Reason, Send,
+  Agent, AskQuestion, Box, BoxHarness, BoxQuestion, BoxReason, ClientMessage, ElsewhereWords, ErrorCode, HubMessage, ModelChoice, Reason,
+  Send,
 } from "./protocol.ts";
 
 /** The mock hub's box messages (docs/design/api.md §2.9). Nothing here runs. */
@@ -16,7 +17,9 @@ export type BoxFailure =
   | "setup" | "partial_login" | "check_failed" | "unit_active" | "settings_changed" | "incompatible" | "cancelled" | "folder" | "start_unknown"
   | "busy" | "unacknowledged" | "write_unknown" | "not_written" | "harness_refused" | "waiting" | "turn_ending"
   // An answer's refusals: `answered_elsewhere` names the device that was first.
-  | "question_gone" | "question_answered" | "answered_elsewhere" | "agent_gone" | "run_changed";
+  | "question_gone" | "question_answered" | "answered_elsewhere" | "agent_gone" | "run_changed"
+  // Of agent.models: none told, or no answer. Of agent.configure: refused, or done and not answered.
+  | "no_models" | "models_unanswered" | "change_refused" | "change_unanswered";
 export interface BoxHost {
   agents(): Agent[];
   now(): number;
@@ -27,7 +30,7 @@ export interface BoxHost {
   resumed(agent: Agent): void;
 }
 type Request = Extract<ClientMessage,
-  { t: "box.create" | "box.start" | "box.stop" | "agent.start" | "agent.stop" | "agent.resume" }>;
+  { t: "box.create" | "box.start" | "box.stop" | "agent.start" | "agent.stop" | "agent.resume" | "agent.models" | "agent.configure" }>;
 /** `undated`: the agent carries no times. */
 type Scene = { box: Pick<Box, "phase" | "router" | "reason" | "agent">; agent?: Partial<Agent>; undated?: boolean };
 
@@ -89,6 +92,8 @@ export const boxScenarios = {
   "agent-resume-failed": { box: running,
     agent: { ...driver("failed", { reason: "start_failed", resume: true }), outcome: "unknown" } },
   "agent-working": { box: running, agent: { ...driver("live"), status: "working", turn: "t-scenario" } },
+  // Its model and effort can be changed.
+  "agent-models": { box: running, agent: { ...driver("live"), status: "idle", model: "Large 2.0", effort: "medium" } },
   // As the real hub lists a box's agent: with no `since` and no `asOf`.
   "agent-undated": { box: running, undated: true, agent: { ...driver("live"), status: "working", turn: "t-scenario" } },
   "agent-suspended": { box: running,
@@ -109,6 +114,15 @@ export const boxScenarios = {
     stderr: { from: "0", to: null, damaged: false } } }) },
 } satisfies Record<string, Scene>;
 
+const efforts = ["low", "medium", "high"];
+/** What the mock's Claude Code offers. "default" stands for the large one. */
+const models: ModelChoice[] = [
+  { value: "default", name: "Default (recommended)", description: "Use the default model (currently Large 2.0)", efforts },
+  { value: "large", name: "Large 2.0", description: "For complex work", efforts: [...efforts, "max"] },
+  { value: "medium", name: "Medium 2.0", description: "For everyday tasks", efforts },
+  { value: "small", name: "Small 1.5", description: "The fastest for quick answers" },
+];
+
 /** What `ask.fetch` has of the questions that the list cuts. */
 const longPlan = [{ header: "Plan", multiSelect: false, options: [], question: ["# Add a dark theme", "",
   "1. Read the colours from style.css.",
@@ -128,7 +142,7 @@ const wholeQuestions: Record<string, AskQuestion[]> = {
 
 const fail = (code: ErrorCode, detail?: Extract<BoxReply, { t: "err" }>["detail"]): BoxReply =>
   ({ t: "err", code, msg: code, ...(detail ? { detail } : {}) });
-const ok = (result: { box?: string; agent?: string; run?: string; noLogin?: string[] } = {}): BoxReply => ({ t: "ok", ...result });
+const ok = (result: Omit<Extract<HubMessage, { t: "ok" }>, "re" | "t"> = {}): BoxReply => ({ t: "ok", ...result });
 
 /** A start's refused folder, each way it can be (start-contract.md row 4). */
 const folderWhy = { folder: "missing", not_folder: "not_folder", no_access: "no_access", box_home: "box_home" } as const;
@@ -183,6 +197,8 @@ export class MockBoxes {
   private moved = new Set<string>();
   /** Each agent's open questions, those a record has no room for included. */
   private asked = new Map<string, BoxQuestion[]>();
+  /** What each agent was told to use, kept for its next run. */
+  private chosen = new Map<string, { value: string; effort: string }>();
   private failure: BoxFailure | undefined;
   private n = 0;
   constructor(host: BoxHost, boxes: Box[]) {
@@ -396,6 +412,8 @@ export class MockBoxes {
     delete a.moreQuestions;
     // What a terminal said and the agent doesn't know stays until it's dismissed.
     if (a.elsewhere?.state !== "both") delete a.elsewhere;
+    delete a.model;
+    delete a.effort;
     a.status = "unknown";
     a.driver = { state: "stopped", run: a.driver?.run ?? `j-${a.term}`, ...(resumable ? { resume: true } : {}),
       ...(byUser ? { userStopped: true } : {}) };
@@ -425,7 +443,7 @@ export class MockBoxes {
     return this.take("unacknowledged", "write_unknown", "not_written", "harness_refused", "waiting", "turn_ending");
   }
   handle(device: string, q: ClientMessage): BoxReply | undefined {
-    if (!/^(box\.(create|start|stop|delete)|agent\.(start|stop|resume|discard))$/.test(q.t)) return;
+    if (!/^(box\.(create|start|stop|delete)|agent\.(start|stop|resume|discard|models|configure))$/.test(q.t)) return;
     // An older hub doesn't know the message.
     if (!this.harnesses) return fail("bad_request");
     // After the first trial.
@@ -438,6 +456,8 @@ export class MockBoxes {
       case "box.start":
       case "box.stop": return this.power(r.box, r.t === "box.start");
       case "agent.start": return this.start(device, r);
+      case "agent.models":
+      case "agent.configure": return this.models(device, r);
       default: return this.act(device, r);
     }
   }
@@ -627,10 +647,46 @@ export class MockBoxes {
       a.driver = { state: "live", run };
       a.status = "idle";
       delete a.outcome;
+      this.uses(a);
       const box = this.boxes.find((b) => b.box === a.box!.box)!;
       this.host.boxChanged(Object.assign(box, { models: ["example-large", "example-small"] }));
     }
     this.host.changed(a);
+  }
+  /** Puts what a live agent uses in its record, and tells it as an answer does. */
+  private uses(a: Agent) {
+    const { value, effort } = this.chosen.get(a.term) ?? { value: "default", effort: "medium" };
+    const m = models.find((m) => m.value === (value === "default" ? "large" : value))!;
+    a.model = m.name;
+    if (m.efforts) a.effort = effort;
+    else delete a.effort;
+    return { value, ...(m.efforts ? { effort } : {}) };
+  }
+  private models(device: string, q: Extract<Request, { t: "agent.models" | "agent.configure" }>): BoxReply {
+    const a = this.host.agents().find((a) => a.box?.box === q.box.box && a.box.agent === q.box.agent);
+    if (!a) return fail("not_found");
+    if (q.t === "agent.configure" && (!q.key || !q.run || q.model === undefined && q.effort === undefined)) return fail("bad_request");
+    const { state, reason, run } = a.driver ?? { state: "live" as const, run: undefined, reason: undefined };
+    if (state !== "live" || reason) return fail("agent_state", { reason: reason ?? state });
+    if (q.t === "agent.models") {
+      if (this.take("models_unanswered")) return fail("outcome_unknown");
+      return !a.model || this.take("no_models") ? fail("not_supported") : ok({ models, ...this.uses(a) });
+    }
+    if (q.run !== run) return fail("agent_state", { reason: "run_changed" });
+    if (!a.model) return fail("not_supported");
+    const key = `${device}/configure/${q.box.box}/${q.key}`, sig = JSON.stringify([q.box.agent, q.model, q.effort]);
+    const old = this.keys.get(key);
+    if (old) return old.sig === sig ? ok(this.uses(a)) : fail("rid_conflict");
+    const now = this.uses(a);
+    const model = models.find((m) => m.value === (q.model ?? now.value));
+    if (!model || q.effort !== undefined && !model.efforts?.includes(q.effort)) return fail("not_supported");
+    if (this.take("change_refused"))
+      return { t: "err", code: "harness_refused", msg: "Your organization doesn't allow this model." };
+    this.keys.set(key, { sig, box: q.box.box });
+    this.chosen.set(a.term, { value: model.value, effort: q.effort ?? now.effort ?? "medium" });
+    const uses = this.uses(a);
+    this.host.changed(a);
+    return this.take("change_unanswered") ? fail("outcome_unknown") : ok(uses);
   }
   private act(device: string, q: Extract<Request, { t: "agent.stop" | "agent.resume" }>): BoxReply {
     const { box: id, agent } = q.box;

@@ -2,6 +2,7 @@ package claude
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -39,6 +40,20 @@ func TestLines(t *testing.T) {
 	check("prompt", l, err, `{"message":{"content":[{"text":"a <b> & \"c\"\n","type":"text"},`+
 		`{"source":{"data":"AQID","media_type":"image/png","type":"base64"},"type":"image"}],"role":"user"},"parent_tool_use_id":null,"session_id":"","type":"user","uuid":"`+id+`"}`+"\n")
 
+	for kind, want := range map[string]string{
+		"models ": `{"subtype":"list_models"}`, "settings ": `{"subtype":"get_settings"}`,
+		"model m[1]": `{"model":"m[1]","subtype":"set_model"}`, "effort low": `{"settings":{"effortLevel":"low"},"subtype":"apply_flag_settings"}`,
+	} {
+		kind, to, _ := strings.Cut(kind, " ")
+		l, err := ModelLine(id, kind, to)
+		check(kind, l, err, `{"request":`+want+`,"request_id":"`+id+`","type":"control_request"}`+"\n")
+	}
+	for _, bad := range [][2]string{{"model", ""}, {"effort", ""}, {"model", "-m"}, {"model", "a\nb"}, {"models", "m"}, {"mode", "plan"}} {
+		if _, err := ModelLine(id, bad[0], bad[1]); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+
 	for name, blocks := range map[string][]Block{
 		"no blocks":          nil,
 		"empty text":         {{}},
@@ -57,13 +72,13 @@ func TestLines(t *testing.T) {
 }
 
 func TestSupports(t *testing.T) {
-	for _, k := range []string{"initialize", "prompt", "interrupt", "answer"} {
+	for _, k := range []string{"initialize", "prompt", "interrupt", "answer", "models", "settings", "model", "effort"} {
 		if err := Supports(k); err != nil {
 			t.Errorf("%s: %v", k, err)
 		}
 	}
-	// Deferred to the second slice: login refreshes, and changes during a session.
-	for _, k := range []string{"login", "mode", "model", "withdraw"} {
+	// Deferred to the second slice: login refreshes, and other changes during a session.
+	for _, k := range []string{"login", "mode", "withdraw"} {
 		if err := Supports(k); !errors.Is(err, ErrDeferred) {
 			t.Errorf("%s: %v", k, err)
 		}

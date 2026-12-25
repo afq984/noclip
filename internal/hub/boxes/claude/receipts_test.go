@@ -131,7 +131,8 @@ func TestControls(t *testing.T) {
 		var r fields
 		json.Unmarshal(init["response"], &r)
 		want = append([]string{`control  ` + r.str("request_id") + ` {"account":{"apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty","tokenSource":"none"},` +
-			`"commands":["deep-research","dataviz"],"models":["default","model-x"],"session_state":"idle","subtype":"success"}`}, want...)
+			`"commands":["deep-research","dataviz"],"models":[{"value":"default","resolved":"model-x","name":"Default (recommended)","description":"Use the default model (currently model-x) · $4/$20 per Mtok","efforts":["low","medium","high","xhigh","max"]},` +
+			`{"value":"model-x","resolved":"model-x","name":"model-x","description":"model-x· Best for everyday, complex tasks · $4/$20 per Mtok","efforts":["low","medium","high","xhigh","max"]}],"session_state":"idle","subtype":"success"}`}, want...)
 		var s []string
 		for _, o := range kinds(got, "control", "listed") {
 			if o.Kind == "control" || string(o.Payload) != `{"list":"user_message_uuids"}` {
@@ -355,9 +356,19 @@ func TestControlSummary(t *testing.T) {
 	long := strings.Repeat("n", maxName+1)
 	for inner, want := range map[string]string{
 		// Names, not counts: equal sizes with different names differ.
-		`"commands":[{"name":"aa"},{"name":"bb"}]`:    `{"commands":["aa","bb"],"subtype":"success"}`,
-		`"commands":[{"name":"cc"},{"name":"dd"}]`:    `{"commands":["cc","dd"],"subtype":"success"}`,
-		`"models":[{"value":"m1","displayName":"M"}]`: `{"models":["m1"],"subtype":"success"}`,
+		`"commands":[{"name":"aa"},{"name":"bb"}]`: `{"commands":["aa","bb"],"subtype":"success"}`,
+		`"commands":[{"name":"cc"},{"name":"dd"}]`: `{"commands":["cc","dd"],"subtype":"success"}`,
+		// A model has all that the entry says in the form expected, and its whole name.
+		`"models":[{"value":"m1","displayName":"M","more":{}}]`: `{"models":[{"value":"m1","name":"M"}],"subtype":"success"}`,
+		`"models":[{"value":"big","resolvedModel":"big-1","displayName":"Big","description":"Big 1.0 · For work · $4","supportedEffortLevels":["low",7,"--x","max"]}]`: `{"models":[{"value":"big","resolved":"big-1","name":"Big 1.0","description":"For work · $4","efforts":["low","max"]}],"subtype":"success"}`,
+		`"models":[{"value":"m","resolvedModel":7,"displayName":[],"description":{},"supportedEffortLevels":"low"},"x",null,{"displayName":"N"},{"value":"--x"}]`:      `{"models":[{"value":"m","name":"m"}],"modelsOmitted":4,"subtype":"success"}`,
+		`"models":[{"value":"m","displayName":"Default","description":"Use the default (Big 1.0) · $4"}]`:                                                              `{"models":[{"value":"m","name":"Default","description":"Use the default (Big 1.0) · $4"}],"subtype":"success"}`,
+		`"applied":{"model":"big-1","effort":"low","ultracode":false}`:                                                                                                 `{"applied":{"model":"big-1","effort":"low"},"subtype":"success"}`,
+		`"applied":{"model":"small-1","effort":null}`:                                                                                                                  `{"applied":{"model":"small-1"},"subtype":"success"}`,
+		`"applied":[]`: `{"applied":{},"subtype":"success"}`,
+		// What it changed to.
+		`"model":"big-1"`:   `{"model":"big-1","subtype":"success"}`,
+		`"model":["big-1"]`: `{"subtype":"success"}`,
 		// Damaged entries and overlong names are counted, not named.
 		`"commands":[{"name":"a"},"x",{"name":7},{"name":""},{"name":"` + long + `"},{}]`: `{"commands":["a"],"commandsOmitted":5,"subtype":"success"}`,
 		`"commands":[]`:   `{"commands":[],"subtype":"success"}`,
@@ -381,7 +392,7 @@ func TestControlSummary(t *testing.T) {
 		`"cancelled":[],"still_queued":null,"session_state":5,"commands":[]`: `{"cancelled":0,"commands":[],"invalid":["session_state","still_queued"],"subtype":"success"}`,
 		// A name too long to keep, even one longer than the room, doesn't stop the names after it.
 		`"commands":[{"name":"` + strings.Repeat("&", 12000) + `"},{"name":"good"}]`:                                                    `{"commands":["good"],"commandsOmitted":1,"subtype":"success"}`,
-		`"models":[{"value":"` + strings.Repeat("&", 12000) + `"},{"value":"` + strings.Repeat("&", maxName+1) + `"},{"value":"good"}]`: `{"models":["good"],"modelsOmitted":2,"subtype":"success"}`,
+		`"models":[{"value":"` + strings.Repeat("&", 12000) + `"},{"value":"` + strings.Repeat("&", maxWord+1) + `"},{"value":"good"}]`: `{"models":[{"value":"good","name":"good"}],"modelsOmitted":2,"subtype":"success"}`,
 		`"session_state":""`: `{"session_state":"","subtype":"success"}`,
 		`"session_state":5`:  `{"invalid":["session_state"],"subtype":"success"}`,
 		``:                   `{"subtype":"success"}`,
@@ -409,7 +420,7 @@ func TestControlSummary(t *testing.T) {
 	var p struct {
 		Commands        []string
 		CommandsOmitted int
-		Models          []string
+		Models          []Model
 		Bounded         bool
 	}
 	all, _ := json.Marshal(o)
@@ -417,13 +428,23 @@ func TestControlSummary(t *testing.T) {
 		len(p.Commands)+p.CommandsOmitted != 2000 || !slices.Equal(p.Commands, names[:len(p.Commands)]) {
 		t.Errorf("2,000 commands: %d bytes, %d named, %d omitted", len(all), len(p.Commands), p.CommandsOmitted)
 	}
-	// A name of exactly 256 bytes is kept, one of 257 isn't, in either list.
-	for _, list := range [][2]string{{"commands", "name"}, {"models", "value"}} {
-		at, over := strings.Repeat("n", maxName), strings.Repeat("o", maxName+1)
-		o := reply(`"` + list[0] + `":[{"` + list[1] + `":"` + at + `"},{"` + list[1] + `":"` + over + `"}]`)
-		if want := `{"` + list[0] + `":["` + at + `"],"` + list[0] + `Omitted":1,"subtype":"success"}`; string(o.Payload) != want || maxName != 256 {
-			t.Errorf("%s at and over the limit: %.80s", list[0], o.Payload)
-		}
+	// A name of exactly 256 bytes is kept, one of 257 isn't.
+	at, over := strings.Repeat("n", maxName), strings.Repeat("o", maxName+1)
+	o = reply(`"commands":[{"name":"` + at + `"},{"name":"` + over + `"}]`)
+	if want := `{"commands":["` + at + `"],"commandsOmitted":1,"subtype":"success"}`; string(o.Payload) != want || maxName != 256 {
+		t.Errorf("at and over the limit: %.80s", o.Payload)
+	}
+	// Models have a part of the room, so that the commands keep theirs.
+	models := strings.Repeat(`{"value":"m","description":"`+strings.Repeat("d", 256)+`"},`, 2000)
+	o = reply(`"models":[` + models + `{}],"commands":[{"name":"c"}]`)
+	var many struct {
+		Models        []Model
+		ModelsOmitted int
+		Commands      []string
+	}
+	json.Unmarshal(o.Payload, &many)
+	if list, _ := json.Marshal(many.Models); len(list) > maxModels || len(many.Models) < 50 || len(many.Models)+many.ModelsOmitted != 2001 || len(many.Commands) != 1 {
+		t.Errorf("2,000 models: %d bytes, %d kept, %d omitted, %d commands", len(list), len(many.Models), many.ModelsOmitted, len(many.Commands))
 	}
 }
 
@@ -579,9 +600,10 @@ func TestControlSummaryRoom(t *testing.T) {
 		`","tokenSource":"` + amp(64) + `","subscriptionType":"` + amp(64) + `"},"models":[{"value":"m"}],"commands":[` + strings.Join(commands, ",") + `]}}}`
 	o, _ := Decode(Input{Session: session, Stdout: frames(frame)})
 	var p struct {
-		Subtype, Error   string
-		Commands, Models []string
-		CommandsOmitted  int
+		Subtype, Error  string
+		Commands        []string
+		Models          []Model
+		CommandsOmitted int
 	}
 	json.Unmarshal(o.Observations[0].Payload, &p)
 	all, _ := json.Marshal(o.Observations[0])
