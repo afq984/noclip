@@ -216,8 +216,9 @@ the origin kind for `non-human-origin`. The step body holds the notice text.
   - `message.usage` (Later).
 - **Codex:**
   - `session_meta`, `turn_context`, `world_state`, `token_usage_record`;
-  - every `event_msg` except `item_completed`; `UserMessage`, `AgentMessage` and `Reasoning`
-    completed items double-book `response_item`; other unmapped items stay visible as unknowns;
+  - every `event_msg` except `item_completed` and interrupted `turn_aborted`. Completed
+    `UserMessage`, `AgentMessage` and `Reasoning` items double-book `response_item`.
+    Other unmapped items stay visible as unknowns.
   - `developer` messages, `<environment_context>` user messages and encrypted reasoning;
   - row `metadata`, `internal_chat_message_metadata_passthrough`,
     `inter_agent_communication_metadata` and `response_item/additional_tools` (tool definitions).
@@ -318,6 +319,7 @@ So each item maps to a self-contained call and result, and `exec` itself is plum
 | `response_item/custom_tool_call_output` (exec) | `result{status:"ok", text:"", more:{bytes, lines, h}}`. The output stays behind a handle. |
 | `response_item/function_call`, `custom_tool_call` (other names) | `call` as collie: JSON-string `arguments`, raw-string `input` (`codex.ts:156-202`) |
 | `response_item/function_call_output`, `custom_tool_call_output` (other) | `result`: unwrap `{"output","metadata"}` and take `Exit` from `metadata.exit_code` (`codex.ts:136-154, 264-306`) |
+| `event_msg/turn_aborted` with `reason:"interrupted"` | `notice{interrupted}`. In 0.177.3 the adjacent developer message is context. |
 | `event_msg/item_completed`, `CommandExecution` | N=0 `call{callId: item.id, name:"exec_command", tool, title, command}`; N=1 `result{callId: item.id, status, exit: exit_code, text: aggregated_output}` |
 | `event_msg/item_completed`, `FileChange` | N=0 `call{callId: item.id, name:"apply_patch", tool:"edit", path, diff}`; N=1 `result{status, text: stderr}` |
 | `event_msg/item_completed`, `UserMessage`, `AgentMessage`, `Reasoning` | none (double-booked) |
@@ -763,7 +765,7 @@ new name becomes a mapping row only after the test has seen it in real data.
 - **Unverified rows**, each added once the drift test sees it:
   - Claude: `[Request interrupted by user]` (giving an `interrupt` kind), `<bash-input>`/`<bash-stdout>`,
     `system/api_error`, `isApiErrorMessage` (giving an `error` kind), and `toolUseResult.interrupted`;
-  - Codex: `turn_aborted`, `event_msg/error`, `local_shell_call`, `web_search_call`,
+  - Codex: other `turn_aborted` reasons, `event_msg/error`, `local_shell_call`, `web_search_call`,
     `parsed_cmd` `search`/`list_files`, `McpToolCall` items, and injected prefixes other than
     `<environment_context>`.
 - **Multiple roots.** `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, readable from `/proc/<pid>/environ`.

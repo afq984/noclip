@@ -142,3 +142,34 @@ func TestUsesDaemonReadsPaneHomeAndBothPIDFiles(tst *testing.T) {
 		}
 	}
 }
+
+func TestInterruptedTurn(tst *testing.T) {
+	for _, tc := range []struct{ row, want string }{
+		{`{"type":"event_msg","payload":{"type":"turn_aborted","reason":"interrupted"}}`, "interrupted"},
+		{`{"type":"event_msg","payload":{"type":"turn_aborted","reason":"replaced"}}`, ""},
+		{`{"type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"<turn_aborted>context</turn_aborted>"}]}}`, ""},
+		{`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<turn_aborted>context</turn_aborted>"}]}}`, "prompt"},
+	} {
+		v, err := t.Decode([]byte(tc.row))
+		if err != nil {
+			tst.Fatal(err)
+		}
+		events := Parse(v, t.Context{Off: 42})
+		got := ""
+		if len(events) == 1 && events[0].ID.Off == 42 {
+			switch e := events[0]; {
+			case e.Notice != nil:
+				got = e.Notice.Code
+			case e.User != nil:
+				got = e.User.Source
+			default:
+				tst.Fatal(tc.row, events)
+			}
+		} else if len(events) != 0 {
+			tst.Fatal(tc.row, events)
+		}
+		if got != tc.want {
+			tst.Errorf("%s: got %q, want %q", tc.row, got, tc.want)
+		}
+	}
+}

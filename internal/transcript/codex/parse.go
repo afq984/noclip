@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-const Version = "codex5"
+const Version = "codex6"
 
 var hookWrapper = regexp.MustCompile(`(?s)^<hook_prompt(?:[[:space:]]+([^>]*))?>(.*)</hook_prompt>$`)
 var hookRunID = regexp.MustCompile(`(?:^|[[:space:]])hook_run_id[[:space:]]*=`)
@@ -132,7 +132,12 @@ func Parse(v *t.Value, ctx t.Context) []t.Event {
 			out = []t.Event{{Kind: "unknown", Unknown: &t.Unknown{Type: "codex:response_item/" + sub}}}
 		}
 	case "event_msg":
-		if p.Get("type").String() == "item_completed" {
+		switch p.Get("type").String() {
+		case "turn_aborted":
+			if p.Get("reason").String() == "interrupted" {
+				out = []t.Event{{Kind: "notice", Notice: &t.Notice{Code: "interrupted", Clip: t.Clip{Text: "Interrupted"}}}}
+			}
+		case "item_completed":
 			item := p.Get("item")
 			switch typ := item.Get("type").String(); typ {
 			case "CommandExecution":
