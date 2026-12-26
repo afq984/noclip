@@ -1164,7 +1164,7 @@ longer lists `unconfirmed`), never an internal error.
 | starting | Reserved, with no answer yet about its process; a lost query is asked again. | `agent_starting` | `agent_starting` | `agent_state`: stop the box |
 | initializing | A process, not yet ready. Silence stays here. | held | `turn_changed` | `ok` |
 | live | Ready. | held or written | the open turn | `ok` |
-| live or initializing · stalled, session_moved, output_unusable | The hub follows it no further and writes nothing. The turn stays unresolved and written work may still run. With `stalled` and `output_unusable` the record has `outcome: "unknown"`, so that the app has it wait for the user. | `agent_suspended` | `agent_suspended` | `ok` |
+| live or initializing · stalled, session_moved, output_unusable | The hub follows it no further and writes nothing. The turn stays unresolved and written work may still run. The record has `outcome: "unknown"`, so that the app has it wait for the user. | `agent_suspended` | `agent_suspended` | `ok` |
 | stopping (with `loss`) | A close is saved, or cleanup is due. The process may still run. | `agent_gone` | `agent_gone` | `agent_state` |
 | stopped | Ended. | `agent_gone` | `agent_gone` | `agent_state` |
 | failed · start_failed, init_failed | The latest attempt never became ready. | `agent_gone` | `agent_gone` | `agent_state` |
