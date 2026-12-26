@@ -143,6 +143,22 @@ func inner(s, tag string) string {
 	}
 	return strings.TrimSpace(s[:end])
 }
+
+// escapedText matches a text in which nothing but an escape begins with "&", and
+// which has none of the characters that are escaped.
+var escapedText = regexp.MustCompile(`^(?:[^&<>]|&(?:amp|lt|gt);)*$`)
+
+// unescaped is a notification's report or summary as it was written: Claude Code
+// records &, < and > in them as entities (seen in 2.1.358). A text that can't have
+// been escaped, as in older records, stays as it is. Each entity is undone once, so
+// that what was written as one stays one.
+func unescaped(s string) string {
+	if !escapedText.MatchString(s) {
+		return s
+	}
+	return strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&").Replace(s)
+}
+
 func envelope(s, tag string) bool { return strings.HasPrefix(strings.TrimSpace(s), "<"+tag+">") }
 func userText(raw, source string, exact bool) []t.Event {
 	s := t.StripANSI(raw)
@@ -163,14 +179,14 @@ func userText(raw, source string, exact bool) []t.Event {
 		if !agentID.MatchString(aid) {
 			aid = ""
 		}
-		report := inner(s, "result")
+		report := unescaped(inner(s, "result"))
 		if report == "" {
-			report = inner(s, "summary")
+			report = unescaped(inner(s, "summary"))
 		}
 		if call != "" || aid != "" {
 			return []t.Event{{Kind: "task", Task: &t.TaskUpdate{CallID: call, AgentID: aid, Status: strings.ToLower(inner(s, "status")), Clip: t.Clip{Text: report}}}}
 		}
-		s = inner(s, "summary")
+		s = unescaped(inner(s, "summary"))
 		if s == "" {
 			return nil
 		}
@@ -443,9 +459,9 @@ func originNotice(kind string, content *t.Value) t.Event {
 	if kind == "task-notification" {
 		notice.Code, notice.Target = kind, ""
 		if envelope(text, kind) {
-			if report := inner(text, "result"); report != "" {
+			if report := unescaped(inner(text, "result")); report != "" {
 				notice.Text = report
-			} else if summary := inner(text, "summary"); summary != "" {
+			} else if summary := unescaped(inner(text, "summary")); summary != "" {
 				notice.Text = summary
 			}
 		}

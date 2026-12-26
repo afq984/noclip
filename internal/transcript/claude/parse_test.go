@@ -220,6 +220,40 @@ func TestResultFactsAndOrder(tst *testing.T) {
 		tst.Fatal(task)
 	}
 }
+
+// The rows are as 2.1.358 wrote them, shortened to what is read.
+func TestNotificationEscapes(tst *testing.T) {
+	const agent = `<task-notification>\n<task-id>a84cac2a24e124a4f</task-id>\n<tool-use-id>toolu_01XyoRpLUWdJ3Js5MiRqZ7gC</tool-use-id>\n<status>completed</status>\n<summary>Agent \"Report with escape test line\" finished</summary>\n<result>**Bold** and ` + "`code &lt;T&gt; &amp;&amp; x`" + `\nliteral entity: &amp;lt;b&amp;gt; and &amp;amp;\nquotes: \"double\" 'single'\n&lt;/result&gt; and &lt;result&gt; and &lt;summary&gt;\n- last point</result>\n</task-notification>`
+	const command = `<task-notification>\n<task-id>b8012d2bi</task-id>\n<tool-use-id>toolu_018bjxpFD2DsDxudctNMrbjV</tool-use-id>\n<status>failed</status>\n<summary>Background command \"Check a &lt; b &amp;&amp; c &gt; d &amp;lt; end\" failed with exit code 3</summary>\n</task-notification>`
+	const said = "**Bold** and `code <T> && x`\nliteral entity: &lt;b&gt; and &amp;\nquotes: \"double\" 'single'\n</result> and <result> and <summary>\n- last point"
+	const ended = `Background command "Check a < b && c > d &lt; end" failed with exit code 3`
+	older := func(report string) string {
+		return `<task-notification><tool-use-id>c</tool-use-id><status>completed</status><result>` + report + `</result></task-notification>`
+	}
+	for name, c := range map[string]struct{ prompt, want string }{
+		"report":              {agent, said},
+		"summary":             {command, ended},
+		"older, tag":          {older("Use <b> and &lt; here."), "Use <b> and &lt; here."},
+		"older, ampersand":    {older("a && b, &lt; and R&D"), "a && b, &lt; and R&D"},
+		"older, entity":       {older("&nbsp; and &amp;"), "&nbsp; and &amp;"},
+		"nothing to unescape": {older("Done."), "Done."},
+	} {
+		queued := parse(tst, `{"type":"attachment","attachment":{"type":"queued_command","commandMode":"task-notification","origin":{"kind":"task-notification","producer":"session-task"},"prompt":"`+c.prompt+`"}}`, false)
+		if len(queued) != 1 || queued[0].Task == nil || queued[0].Task.Text != c.want {
+			tst.Errorf("%s, queued: %+v", name, queued)
+		}
+		row := parse(tst, `{"type":"user","origin":{"kind":"task-notification"},"message":{"content":"`+c.prompt+`"}}`, false)
+		if len(row) != 1 || row[0].Notice == nil || row[0].Notice.Text != c.want {
+			tst.Errorf("%s, row: %+v", name, row)
+		}
+	}
+	// Without an ID there's only the summary.
+	bare := userText("<task-notification><summary>a &lt; b</summary></task-notification>", "prompt", false)
+	if len(bare) != 1 || bare[0].Notice == nil || bare[0].Notice.Text != "a < b" {
+		tst.Error(bare)
+	}
+}
+
 func TestClassifierFields(tst *testing.T) {
 	for _, tc := range []struct{ name, input, kind string }{{"Bash", `{"command":"echo hi"}`, "exec"}, {"Edit", `{"file_path":"f","old_string":"a","new_string":"b","replace_all":true}`, "edit"}, {"MultiEdit", `{"file_path":"f"}`, "edit"}, {"Read", `{"file_path":"f","offset":1,"limit":2}`, "read"}, {"Grep", `{"pattern":"needle","path":"src"}`, "search"}, {"WebSearch", `{"query":"q"}`, "search"}, {"WebFetch", `{"url":"https://example.test"}`, "fetch"}, {"move", `{"from":"a","to":"b"}`, "move"}, {"delete", `{"path":"a"}`, "delete"}, {"Agent", `{"model":"sonnet","description":"desc","prompt":"whole prompt"}`, "task"}, {"TodoWrite", `{"todos":[{"content":"work","status":"completed"}]}`, "plan"}, {"anything", `{"question":"pick","options":["a","b"]}`, "question"}, {"unknown", `{"value":"first"}`, "other"}} {
 		v, e := t.Decode([]byte(tc.input))
