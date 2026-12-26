@@ -11,6 +11,7 @@ import {
   commentsOf,
   dropComment,
   dropComments,
+  removedRange,
   type Comment,
 } from "./comments.ts";
 import type { FileSelection } from "./file-view.ts";
@@ -62,7 +63,9 @@ export function commentChip(
 
 /** One comment in a list: its place and words. */
 function row(c: LineComment, open: (event: Event) => void) {
-  const { words } = commentName(c);
+  const name = commentName(c);
+  // A removed line's place has no column: which of the same words it is stands behind them.
+  const words = removedRange(c) ? name.alone : name.words;
   return html`<button type="button" class="comment-row" @click=${open}>
     <small
       >${attachmentName(commentPlace(c))}${words ? ` · ${words}` : ""}</small

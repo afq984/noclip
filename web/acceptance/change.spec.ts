@@ -708,6 +708,15 @@ test.describe("comments on a change's lines", () => {
       .click();
     await expect(card(page)).toBeInViewport();
     await expect(summary(page)).toHaveText(/^\s*Revision\s+1\s+·/);
+    // Also with its file folded, the change still open.
+    await head(page, "orders/keys.go").click();
+    await expect(card(page)).toHaveCount(0);
+    await chip(page).click();
+    await list
+      .getByRole("button", { name: /Why fifty/ })
+      .first()
+      .click();
+    await expect(card(page)).toBeInViewport();
   });
 
   test("a hub that offers no comments has a change without them", async ({
@@ -734,7 +743,7 @@ test.describe("comments on a change's lines, on a phone", () => {
   }) => {
     await open(page);
     const bar = view(page).getByTestId("comment-bar");
-    await expect(bar).toContainText("Tap a line to comment");
+    await expect(bar).toContainText(/Tap a line or select text to\s+comment/);
     const line = (text: string) =>
       view(page)
         .locator(".change-line", { hasText: text })
@@ -754,4 +763,157 @@ test.describe("comments on a change's lines, on a phone", () => {
     await expect(view(page)).toHaveCount(0);
     await expect(page.getByTestId("composer-input")).toBeFocused();
   });
+});
+
+/** Selects from the `from`th character of one line's text to the `to`th of another's. */
+const select = (page: Page, from: [string, number], to: [string, number]) =>
+  page.evaluate(
+    ({ from, to }) => {
+      const place = ([line, at]: [string, number]) => {
+        const text = [...document.querySelectorAll(".file-line-text")].find(
+          (e) => e.textContent!.includes(line),
+        )!;
+        const node = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+        let found = node.nextNode() as Text;
+        while (!found.data) found = node.nextNode() as Text;
+        return [found, at] as const;
+      };
+      const range = document.createRange();
+      range.setStart(...place(from));
+      range.setEnd(...place(to));
+      getSelection()!.removeAllRanges();
+      getSelection()!.addRange(range);
+    },
+    { from, to },
+  );
+const underlined = (page: Page) =>
+  page.evaluate(() =>
+    [...(CSS.highlights.get("comment-words") ?? [])]
+      .concat([...(CSS.highlights.get("comment-words-stands") ?? [])])
+      .map((r) => r.toString()),
+  );
+
+test.describe("comments on words of a change", () => {
+  test.use({ viewport: { width: 1106, height: 723 } });
+  const comment = (page: Page) => view(page).locator(".select-comment");
+
+  test("selected words take a comment, which keeps them underlined also once sent", async ({
+    page,
+  }) => {
+    await open(page);
+    await record(page);
+    // "store.Insert" of the removed line.
+    await select(page, ["order := s.store", 12], ["order := s.store", 24]);
+    await page.mouse.up();
+    await comment(page).click();
+    await view(page).getByRole("textbox").fill("Keep the store.");
+    await add(page);
+    await expect(card(page).locator("small")).toContainText(
+      "Removed line 32 “",
+    );
+    await expect.poll(() => underlined(page)).toHaveLength(1);
+    const [words] = await underlined(page);
+
+    // Words of two files take none.
+    await select(page, ["// the end", 3], ["key 2", 3]);
+    await page.mouse.up();
+    await page.waitForTimeout(100);
+    await expect(comment(page)).toHaveCount(0);
+
+    await page.getByTestId("composer-input").click();
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect.poll(() => sent(page)).toHaveLength(1);
+    const [{ comments }] = (await sent(page)) as [
+      { comments: { selection: { text: string } }[] },
+    ];
+    expect(comments[0]!.selection.text).toBe(words);
+    await expect(view(page).locator(".comment--sent small")).toContainText(
+      `Removed line 32 “${words}” · Sent`,
+    );
+    await expect.poll(() => underlined(page)).toEqual([words]);
+  });
+});
+
+test.describe("comments on words of a change, on a phone", () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  test("the bar offers a comment on what's selected", async ({ page }) => {
+    await open(page);
+    await select(page, ["// the end", 3], ["// the end", 6]);
+    const bar = view(page).getByTestId("comment-bar");
+    await expect(bar).toContainText("“the”");
+    await bar.getByRole("button", { name: "Comment" }).tap();
+    await view(page).getByRole("textbox").fill("Which end?");
+    await add(page);
+    await expect(card(page).locator("small")).toContainText("“the”");
+  });
+});
+
+test("a deleted change takes the comments on it that weren't sent, also from an open field", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1106, height: 723 });
+  await page.goto(agent);
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  await page.evaluate((files) => {
+    const m = document.querySelector("hub-transcript")!.model;
+    const own = m.agent!.box!.agent;
+    const hub = window.__mockHub!;
+    const { change, title } = hub.presentChange("host", {
+      agent: own,
+      title: "Idempotency key for POST /orders",
+      files,
+    });
+    hub.presentChange("host", { agent: own, change, files });
+    m.openChange({ box: "host", change, revision: 2, title });
+  }, changed);
+  await gutter(page, "orders/handler.go", "line 33").click();
+  await field(page, "line 33").fill("One.");
+  await add(page);
+  // Still in its field as the change goes.
+  await gutter(page, "orders/handler.go", "line 91").click();
+  await field(page, "line 91").fill("Two.");
+
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  const list = page.getByRole("dialog", { name: "Changes" });
+  await expect(list.locator(".change-meta")).toContainText(
+    "2 comments not sent",
+  );
+  await list.getByRole("button", { name: /^Delete Idempotency/ }).click();
+  await expect(list).toContainText("Deletes both revisions from noclip.");
+  await expect(list).toContainText(
+    "2 comments you haven't sent are deleted too.",
+  );
+  await list.getByRole("button", { name: "Delete change" }).click();
+  await expect(view(page)).toHaveCount(0);
+  await expect(list).toContainText("No changes presented.");
+  await page.keyboard.press("Escape");
+  await expect(chip(page)).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  await expect(chip(page)).toHaveCount(0);
+});
+
+test("from the keyboard the lines' numbers are one stop, and arrows go along them", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1106, height: 723 });
+  await open(page);
+  const stops = view(page).locator("[data-gutter][tabindex='0']");
+  await expect(stops).toHaveCount(1);
+  await stops.focus();
+  await expect(gutter(page, "orders/handler.go", "line 31")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(
+    gutter(page, "orders/handler.go", "removed line 32"),
+  ).toBeFocused();
+  await page.keyboard.press("Shift+ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(field(page, "removed line 32 to line 32")).toBeFocused();
+  await page.keyboard.press("Escape");
+  // With the first file folded, the stop is in the next.
+  await head(page, "orders/handler.go").click();
+  await expect(stops).toHaveCount(1);
+  await expect(stops).toHaveAccessibleName("Comment on line 1");
 });

@@ -10,6 +10,7 @@ import { attachmentName } from "../shared/chat.ts";
 import { boxMachine } from "../shared/box-address.ts";
 import type {
   ChangeContent,
+  CommentSelection,
   FileDiff,
   SentChangeComment,
 } from "../shared/protocol.ts";
@@ -45,6 +46,8 @@ import { deskWidth } from "./file-view.ts";
 import { icon } from "./icons.ts";
 import { byTap, LinePicking, type Range } from "./line-picking.ts";
 import { RangeLines } from "./range-lines.ts";
+import { SelectingForComment, type Selected } from "./select-comment.ts";
+import { selectionIn } from "./selected-text.ts";
 import type { HubStore } from "./model.ts";
 import { keepTab, PaneEscape } from "./side-pane.ts";
 import type { ChangePlace } from "./state.ts";
@@ -111,7 +114,7 @@ type Card = Placed & { sent?: number };
 /** A line, its wrapped rest two characters further in than it begins. Set on the element: the
  * page's policy allows no style attribute. With a `number` one can comment on it: the cell that
  * has its line number is the stop for the keyboard. */
-function row(line: ChangeRow, number: number | undefined) {
+function row(line: ChangeRow, number: number | undefined, first: boolean) {
   const { mark, old, new: next, text, end } = line;
   const space = /^[ \t]*/.exec(text)![0];
   const cell = (side: "old" | "new", value: number | undefined) => {
@@ -120,7 +123,7 @@ function row(line: ChangeRow, number: number | undefined) {
       class=${`change-${side}`}
       ?data-gutter=${number !== undefined}
       role=${ifDefined(stop ? "button" : undefined)}
-      tabindex=${ifDefined(stop ? (number === 1 ? 0 : -1) : undefined)}
+      tabindex=${ifDefined(stop ? (first ? 0 : -1) : undefined)}
       aria-label=${ifDefined(stop ? `Comment on ${mark === "-" ? "removed " : ""}line ${lineOf(line)}` : undefined)}
       >${value}</span
     >`;
@@ -152,6 +155,8 @@ function row(line: ChangeRow, number: number | undefined) {
 const body = (
   { file, hunks, first, digits }: Section,
   commentable: boolean,
+  /** The row that Tab goes to is this file's first. */
+  stop: boolean,
   cards: (number: number) => unknown,
 ) => {
   let number = first;
@@ -168,7 +173,7 @@ const body = (
         html`<div class="change-hunk">${hunk.head}</div>
           ${hunk.rows.map((r) => {
             const at = number++;
-            return html`${row(r, commentable ? at : undefined)}${cards(at)}`;
+            return html`${row(r, commentable ? at : undefined, stop && at === first)}${cards(at)}`;
           })}`,
     )}
   </div>`;
@@ -211,8 +216,15 @@ export class HubChangeView extends SignalWatcher(LitElement) {
   private picking = new LinePicking(this, {
     pick: (range) => this.pick(range),
     extend: (range) => this.extend(range),
-    writing: () => this.writingAt(),
+    // Of selected words only the words are marked (range-lines.ts).
+    writing: () =>
+      this.field.writing?.c.selection ? undefined : this.writingAt(),
     together: (a, b) => this.sectionOf(a.from) === this.sectionOf(b.from),
+  });
+  private selecting = new SelectingForComment(this, {
+    read: () => this.readSelection(),
+    selecting: () => this.picking.unmark(),
+    pick: (selected) => this.pick(selected, selected.selection),
   });
 
   constructor() {
@@ -225,10 +237,12 @@ export class HubChangeView extends SignalWatcher(LitElement) {
     );
   }
 
-  /** The list closes first, then an open comment, then marks come off, then the change. */
+  /** The list closes first, then an open comment, then a selection or marks come off, then the
+   * change. */
   private escape() {
     if (this.listing) this.listing = "";
     else if (this.field.writing) this.field.finish();
+    else if (this.selecting.selected) this.selecting.unselect();
     else if (!this.picking.unmark()) this.close();
   }
   protected createRenderRoot() {
@@ -253,10 +267,14 @@ export class HubChangeView extends SignalWatcher(LitElement) {
       this.place &&
       sameChange(this.place, before) &&
       this.place.revision === before?.revision
-    )
+    ) {
+      // A comment's card may be in a folded file.
+      if (this.place.comment) this.folded = new Set();
       return;
+    }
     this.field.leave();
     this.picking.unmark();
+    this.selecting.forget();
     this.content = this.refused = undefined;
     this.sent = [];
     this.waiting = false;
@@ -455,12 +473,32 @@ export class HubChangeView extends SignalWatcher(LitElement) {
     };
   }
 
+  /** Whether words of the change can be selected for a comment. */
+  private get selectable() {
+    return !!this.owner && !!this.model.boxSupport?.comments?.selection;
+  }
+
+  private readSelection(): Selected | undefined {
+    const selection = getSelection(),
+      container = this.querySelector(".change-files");
+    if (!selection || selection.isCollapsed || !container || !this.selectable)
+      return;
+    const range = selection.getRangeAt(0);
+    if (!range.intersectsNode(container)) return;
+    const found = selectionIn(container, range, undefined);
+    // A comment is on one file's lines: words of two get none.
+    return found && this.sectionOf(found.from) === this.sectionOf(found.to)
+      ? found
+      : undefined;
+  }
+
   /** A comment's field comes up below the lines. Nothing is kept before its first letter. */
-  private pick(range: Range) {
+  private pick(range: Range, selection?: CommentSelection) {
     if (!this.owner || !this.content) return;
     this.field.open({
       id: uuid4(),
       ...this.quote(range),
+      ...(selection ? { selection } : {}),
       title: this.content.title,
       hash: 0,
       of: 0,
@@ -481,7 +519,8 @@ export class HubChangeView extends SignalWatcher(LitElement) {
     const range = first
       ? { from: to.from, to: at.to }
       : { from: at.from, to: to.to };
-    const { endLine, more, ...c } = open;
+    // A comment on selected words becomes one on lines.
+    const { endLine, more, selection, ...c } = open;
     this.field.type(c.text, { ...c, ...this.quote(range) });
     return true;
   }
@@ -516,8 +555,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
     const removed = removedRange(c);
     const name =
       removed ?? lineRange({ from: c.line, to: c.endLine ?? c.line });
-    if (sent !== undefined)
-      return sentCard(c.id, c.text, name, dayOrTime(sent), at);
+    if (sent !== undefined) return sentCard(c, name, dayOrTime(sent), at);
     return commentCard(
       c,
       { on: name.toLowerCase(), above: name, numbers: true },
@@ -566,10 +604,13 @@ export class HubChangeView extends SignalWatcher(LitElement) {
         comment: () => this.picking.comment(),
         unmark: () => this.picking.unmark(),
         write: () => this.write(),
-        press: () => {},
-        commentSelected: () => {},
+        press: this.selecting.press,
+        commentSelected: this.selecting.comment,
       },
-      { words: undefined, selectable: false },
+      {
+        words: this.selecting.selected?.words,
+        selectable: this.selectable,
+      },
     );
   }
 
@@ -673,6 +714,10 @@ export class HubChangeView extends SignalWatcher(LitElement) {
       ),
       commentable = !!this.owner,
       writing = this.field.writing?.c.id;
+    // Tab has one stop among the numbers: in the first file that's open and has lines.
+    const stop = sections(this.content).find(
+      (section) => section.rows.length && !this.folded.has(section.file),
+    );
     const files = repeat(
       sections(this.content),
       (section) => section.file,
@@ -686,7 +731,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
         const drawn = own
           .map(
             ({ c, at }) =>
-              `${c.id} ${at.from} ${at.to} ${c.id === writing ? "open" : c.text}`,
+              `${c.id} ${at.from} ${at.to} ${!!c.selection} ${c.id === writing ? "open" : c.text}`,
           )
           .join("\n");
         return html`<section class="change-file" aria-label=${named(file)}>
@@ -704,8 +749,8 @@ export class HubChangeView extends SignalWatcher(LitElement) {
           </h2>
           ${
             open
-              ? guard([file, commentable, drawn], () =>
-                  body(section, commentable, (number) =>
+              ? guard([file, commentable, drawn, section === stop], () =>
+                  body(section, commentable, section === stop, (number) =>
                     own
                       .filter(({ at }) => at.to === number)
                       .map((p) => this.card(p)),
@@ -785,7 +830,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
         }
       </header>
       <div class="viewer-stage">${this.stage()}</div>
-      ${this.bar()}
+      ${this.bar()} ${this.selecting.button()}
       ${
         this.listing === "files" && content
           ? html`<ul class="change-list" aria-label="Files">

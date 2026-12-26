@@ -5110,15 +5110,17 @@ hub-change-card {
 button:is(.change-card, .change-past):hover {
   background: var(--bg-hover);
 }
-/* An earlier revision, or a deleted change: a grey line. */
+/* An earlier revision, or a deleted change: a grey line, in the column of the steps' rows. */
 .change-past {
+  width: calc(100% + 2 * var(--space-2));
   min-height: 0;
   gap: var(--space-2);
-  margin: 0;
-  padding: var(--space-1) 0;
+  margin: 0 calc(-1 * var(--space-2));
+  padding: var(--space-1) var(--space-2);
   border: 0;
   background: none;
-  font-size: var(--text-sm);
+  font-size: var(--text-md);
+  line-height: var(--leading-ui);
   color: var(--text-muted);
   overflow-wrap: anywhere;
 }
@@ -5137,6 +5139,14 @@ button.change-past[aria-current="true"] {
 .change-icon svg {
   width: 20px;
   height: 20px;
+}
+.change-past .change-icon {
+  width: 14px;
+  place-items: center;
+}
+.change-past .change-icon svg {
+  width: 16px;
+  height: 16px;
 }
 .change-card-words {
   flex: 1;

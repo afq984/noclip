@@ -180,8 +180,9 @@ export class LinePicking implements ReactiveController {
     }
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
     event.preventDefault();
+    // A row may have more places to press: the stops are what the keyboard goes along.
     const gutters = [
-      ...this.host.querySelectorAll<HTMLElement>("[data-gutter]"),
+      ...this.host.querySelectorAll<HTMLElement>("[data-gutter][tabindex]"),
     ];
     const next =
       gutters[gutters.indexOf(gutter) + (event.key === "ArrowUp" ? -1 : 1)];
