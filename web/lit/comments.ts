@@ -294,15 +294,19 @@ export function commentName(c: LineComment) {
 }
 
 /** What a change's comment with removed lines in it is on, which its numbers alone don't say:
- * "Removed line 37", "Line 36 to removed line 38". */
+ * "Removed line 37", "Removed line 32:21", "Line 36 to removed line 38". */
 export function removedRange(c: LineComment) {
   const at = c.change;
   if (!at || !(at.old || at.endOld)) return;
-  if (c.endLine === undefined) return `Removed line ${c.line}`;
-  if (at.old && at.endOld) return `Removed lines ${c.line}–${c.endLine}`;
+  // Selected text has its columns too, as `commentName` gives them elsewhere.
+  const s = c.selection && !c.selection.shown ? c.selection : undefined;
+  const from = s ? `${c.line}:${s.from + 1}` : `${c.line}`;
+  if (c.endLine === undefined) return `Removed line ${from}`;
+  const to = s ? `${c.endLine}:${s.to}` : `${c.endLine}`;
+  if (at.old && at.endOld) return `Removed lines ${from}–${to}`;
   return at.old
-    ? `Removed line ${c.line} to line ${c.endLine}`
-    : `Line ${c.line} to removed line ${c.endLine}`;
+    ? `Removed line ${from} to line ${to}`
+    : `Line ${from} to removed line ${to}`;
 }
 
 /** `serve.go:42`, `serve.go:42–43`, `serve.go:42:5`, `serve.go, removed line 42`. */

@@ -67,7 +67,7 @@ const what = { add: "New", delete: "Deleted", copy: "Copy" } as Record<
 >;
 const counts = (added: number, removed: number) =>
   html`<span class="add">+${added}</span> <span class="del">−${removed}</span>`;
-/** Nothing for a file with no lines to count, as a binary one. */
+/** Nothing where nothing was added or removed: a binary file, a mode, an empty one. */
 const countsOf = ({ added, removed }: FileDiff) =>
   added || removed
     ? html`<span class="change-counts">${counts(added, removed)}</span>`
@@ -676,11 +676,15 @@ export class HubChangeView extends SignalWatcher(LitElement) {
           </button>`
         : files(all.length)
     }
-    ·
-    ${counts(
-      total((f) => f.added),
-      total((f) => f.removed),
-    )}`;
+    ${
+      total((f) => f.added + f.removed)
+        ? html`·
+          ${counts(
+            total((f) => f.added),
+            total((f) => f.removed),
+          )}`
+        : nothing
+    }`;
   }
 
   private stage() {

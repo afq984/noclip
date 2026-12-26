@@ -60,7 +60,7 @@ function selected(c: Comment, at: Range | undefined, numbers?: true) {
   // A change's lines don't move, and `at` counts its rows, not their numbers.
   if (c.change) at = undefined;
   const removed = removedRange(c);
-  if (removed) return `${removed} ${commentName(c).alone}`;
+  if (removed) return `${removed} ${commentName(c).words}`;
   const { endLine, ...rest } = c;
   const now = at
     ? { ...rest, line: at.from, ...(at.to > at.from ? { endLine: at.to } : {}) }

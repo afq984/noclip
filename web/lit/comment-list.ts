@@ -2,6 +2,7 @@ import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { SignalWatcher } from "@lit-labs/signals";
 import { attachmentName, type FilePlace } from "../shared/chat.ts";
+import { changeTitle } from "./change-card.ts";
 import type { LineComment } from "../shared/protocol.ts";
 import { sentID } from "./change-comments.ts";
 import {
@@ -11,7 +12,6 @@ import {
   commentsOf,
   dropComment,
   dropComments,
-  removedRange,
   type Comment,
 } from "./comments.ts";
 import type { FileSelection } from "./file-view.ts";
@@ -61,15 +61,34 @@ export function commentChip(
   </button>`;
 }
 
-/** One comment in a list: its place and words. */
-function row(c: LineComment, open: (event: Event) => void) {
-  const name = commentName(c);
-  // A removed line's place has no column: which of the same words it is stands behind them.
-  const words = removedRange(c) ? name.alone : name.words;
+/** One comment in a list: its place and words. Away from a change, "keys.go:50" alone would
+ * read as a comment on a file, so the change is named too. */
+function row(
+  model: HubStore,
+  c: LineComment & { title?: string },
+  open: (event: Event) => void,
+) {
+  const { words } = commentName(c),
+    place = attachmentName(commentPlace(c)),
+    at = c.change;
+  // A sent comment has no title: the conversation may.
+  const title = at && (c.title ?? changeTitle(model, at.id, at.revision));
   return html`<button type="button" class="comment-row" @click=${open}>
-    <small
-      >${attachmentName(commentPlace(c))}${words ? ` · ${words}` : ""}</small
-    >
+    ${
+      at
+        ? html`<small class="comment-of"
+              ><span>${`${place} · `}</span
+              ><span class="comment-change"
+                >${
+                  title
+                    ? html`<bdi>${attachmentName(title)}</bdi
+                        ><span>, revision ${at.revision}</span>`
+                    : `revision ${at.revision} of a change`
+                }</span
+              ></small
+            >${words ? html`<small>${words}</small>` : nothing}`
+        : html`<small>${place}${words ? ` · ${words}` : ""}</small>`
+    }
     <span>${c.text}</span>
   </button>`;
 }
@@ -119,7 +138,8 @@ const place = (machine: string, c: LineComment): FilePlace => ({
 
 /** The comments of a message that took them: three, and the rest when asked for. */
 @customElement("hub-sent-comments")
-export class HubSentComments extends LitElement {
+export class HubSentComments extends SignalWatcher(LitElement) {
+  @property({ attribute: false }) accessor model!: HubStore;
   @property() accessor machine = "";
   @property({ attribute: false }) accessor comments: LineComment[] = [];
   @state() private accessor all = false;
@@ -131,7 +151,7 @@ export class HubSentComments extends LitElement {
     const shown = this.all ? this.comments : this.comments.slice(0, 3);
     const rest = this.comments.length - shown.length;
     return html`${shown.map((c) =>
-      row(c, (event) => {
+      row(this.model, c, (event) => {
         if (c.change) return showChange(this, c);
         show(this, place(this.machine, c), event.currentTarget as HTMLElement);
       }),
@@ -174,7 +194,7 @@ export class HubCommentsSheet extends SheetElement {
           ${comments.map(
             (c) =>
               html`<li>
-                ${row(c, () => {
+                ${row(this.model, c, () => {
                   if (c.change) showChange(this, c);
                   else
                     show(

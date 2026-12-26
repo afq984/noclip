@@ -5131,6 +5131,19 @@ button.change-past {
 button.change-past[aria-current="true"] {
   color: var(--accent-text);
 }
+.change-past-words {
+  display: flex;
+  min-width: 0;
+}
+.change-past-words bdi {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.change-past-words span {
+  flex: none;
+  white-space: pre;
+}
 .change-icon {
   display: grid;
   flex: none;
@@ -5843,6 +5856,30 @@ tr > * > .md-plus {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+/* A change's comment names it: the title is cut, never the place or the revision. Where the
+   place leaves too little room, title and revision go to the next line together. */
+.comment-row small.comment-of {
+  display: flex;
+  flex-wrap: wrap;
+  white-space: pre-wrap;
+}
+.comment-of > span {
+  min-width: 0;
+}
+.comment-change {
+  display: flex;
+  flex: 1 1 10em;
+  max-width: max-content;
+}
+.comment-change bdi {
+  overflow: hidden;
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.comment-change span {
+  flex: none;
+}
 @media (hover: hover) {
   .comment-row:hover small {
     color: var(--text);
@@ -5868,7 +5905,7 @@ tr > * > .md-plus {
   min-width: 0;
 }
 /* Enough to know it by: a press shows all of it. */
-.comment-list .comment-row span {
+.comment-list .comment-row > span {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
@@ -5883,7 +5920,7 @@ hub-sent-comments {
   white-space: normal;
 }
 /* In the message all their words show: once sent they're nowhere else. */
-hub-sent-comments .comment-row span {
+hub-sent-comments .comment-row > span {
   white-space: pre-wrap;
 }
 :is(

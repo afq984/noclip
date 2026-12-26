@@ -143,6 +143,10 @@ test.describe("at a desk", () => {
     await expect(file(page, "logo.png")).toContainText(
       "Binary file, not shown.",
     );
+    // Where nothing was added or removed there are no counts.
+    await expect(head(page, "logo.png")).not.toContainText("+0");
+    await expect(head(page, "old.txt → new.txt")).not.toContainText("+0");
+    await expect(head(page, "orders/keys.go")).toContainText("+60 −0");
     await expect(file(page, "run.sh").locator(".change-note")).toHaveText([
       "Mode 100644 → 100755",
       "No newline at end of file",
@@ -237,6 +241,9 @@ test.describe("at a desk", () => {
     await count.click();
     const listed = view(page).getByRole("list", { name: "Files" });
     await expect(listed.getByRole("button")).toHaveCount(5);
+    await expect(
+      listed.getByRole("button", { name: /logo\.png/ }),
+    ).not.toContainText("+0");
     // Escape closes the list first.
     await page.keyboard.press("Escape");
     await expect(listed).toHaveCount(0);
@@ -531,7 +538,7 @@ test("a card stands below the step that presented, outside the folded steps, and
   await expect(card).toHaveText(/Revision 2 · 1 file ·\s*\+2\s*−1/);
   const earlier = page.locator("button.change-past");
   await expect(earlier).toHaveText(
-    /Idempotency key for POST \/orders,\s*Revision 1 ·\s*5 files/,
+    "Idempotency key for POST /orders · Revision 1",
   );
   await earlier.click();
   await expect(file(page, "run.sh")).toBeVisible();
@@ -701,7 +708,10 @@ test.describe("comments on a change's lines", () => {
     await expect(view(page)).toHaveCount(0);
     await chip(page).click();
     const list = page.getByRole("dialog", { name: "Comments" });
-    await expect(list.locator(".comment-row small")).toHaveText("keys.go:50");
+    // Away from the change, the place names it: else it would read as a file's.
+    await expect(list.locator(".comment-row small")).toHaveText(
+      "keys.go:50 · Idempotency key for POST /orders, revision 1",
+    );
     await list
       .getByRole("button", { name: /Why fifty/ })
       .first()
@@ -808,11 +818,21 @@ test.describe("comments on words of a change", () => {
     await comment(page).click();
     await view(page).getByRole("textbox").fill("Keep the store.");
     await add(page);
+    // A removed line's words have their column, as an added one's do.
     await expect(card(page).locator("small")).toContainText(
-      "Removed line 32 “",
+      "Removed line 32:13 “",
     );
     await expect.poll(() => underlined(page)).toHaveLength(1);
     const [words] = await underlined(page);
+    const named = [
+      "handler.go, removed line 32:13 · Idempotency key for POST /orders, revision 1",
+      `“${words}”`,
+    ];
+    await chip(page).click();
+    const list = page.getByRole("dialog", { name: "Comments" });
+    await expect(list.locator(".comment-row small")).toHaveText(named);
+    await page.keyboard.press("Escape");
+    await expect(list).toHaveCount(0);
 
     // Words of two files take none.
     await select(page, ["// the end", 3], ["key 2", 3]);
@@ -828,8 +848,15 @@ test.describe("comments on words of a change", () => {
     ];
     expect(comments[0]!.selection.text).toBe(words);
     await expect(view(page).locator(".comment--sent small")).toContainText(
-      `Removed line 32 “${words}” · Sent`,
+      `Removed line 32:13 “${words}” · Sent`,
     );
+    // The message has no title to go by where the conversation shows no card for the change.
+    await expect(
+      page.getByRole("log").locator(".comment-row small"),
+    ).toHaveText([
+      "handler.go, removed line 32:13 · revision 1 of a change",
+      `“${words}”`,
+    ]);
     await expect.poll(() => underlined(page)).toEqual([words]);
   });
 });
@@ -916,4 +943,60 @@ test("from the keyboard the lines' numbers are one stop, and arrows go along the
   await head(page, "orders/handler.go").click();
   await expect(stops).toHaveCount(1);
   await expect(stops).toHaveAccessibleName("Comment on line 1");
+});
+
+test("a long title is cut, never the revision or the place; no counts where nothing changed", async ({
+  page,
+}) => {
+  await page.goto(agent);
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  const title =
+    "Idempotency key for POST /orders, so that a client that retries places one order";
+  await page.evaluate(
+    ({ title, files }) => {
+      const m = document.querySelector("hub-transcript")!.model;
+      const own = m.agent!.box!.agent;
+      const hub = window.__mockHub!;
+      const { change } = hub.presentChange("host", {
+        agent: own,
+        title,
+        files,
+      });
+      hub.presentChange("host", { agent: own, change, files });
+      // Nothing added or removed in any of its files.
+      hub.presentChange("host", {
+        agent: own,
+        title: "A picture and a new name",
+        files: files.slice(2, 4),
+      });
+    },
+    { title, files: changed },
+  );
+  const log = page.getByRole("log");
+  await expect(
+    log.locator(".change-card").filter({ hasText: "A picture" }),
+  ).toHaveText(/^\s*A picture and a new name\s*2 files\s*$/);
+
+  const cut = (locator: ReturnType<Page["locator"]>) =>
+    locator.evaluate((el) => el.scrollWidth > el.clientWidth);
+  const earlier = log.locator("button.change-past");
+  await expect(earlier).toHaveText(`${title} · Revision 1`);
+  expect(await cut(earlier.locator("bdi"))).toBe(true);
+  await expect(earlier.locator("span span")).toBeInViewport({ ratio: 1 });
+
+  await earlier.click();
+  await gutter(page, "orders/keys.go", "line 50").click();
+  await field(page, "line 50").fill("Why fifty?");
+  await add(page);
+  await page.getByRole("button", { name: "Close change" }).click();
+  await page.getByTestId("composer-input").click();
+  await page.getByRole("button", { name: "Send" }).click();
+  // The message names it by the title the conversation has.
+  const named = log.locator(".comment-row small");
+  await expect(named).toHaveText(`keys.go:50 · ${title}, revision 1`);
+  expect(await cut(named.locator("bdi"))).toBe(true);
+  for (const part of await named.locator("span").all())
+    await expect(part).toBeInViewport({ ratio: 1 });
+  // One row: the title gives way before anything moves to the next.
+  expect((await named.boundingBox())!.height).toBeLessThan(24);
 });

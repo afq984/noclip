@@ -107,6 +107,7 @@ export function boxPending(
       m.comments
         ? html`<hub-sent-comments
             .comments=${m.comments}
+            .model=${model}
             .machine=${boxMachine(m.box)}
           ></hub-sent-comments>`
         : nothing
