@@ -990,6 +990,9 @@ test("selected text in a comment is checked as by the hub", async () => {
     sourceEndBelow: { ...shown, source: { from: [0, 0], to: [1, 1] } },
     sourceEmpty: { ...shown, source: { from: [0, 1], to: [0, 1] } },
   })) assert.equal(await send(name, bad), "bad_request", name);
+  assert.equal(await result({ ...prompt(agent(made.agent!), "lineStart"), payload: { text: "", comments: [{
+    ...comment, endLine: 2, lines: ["ab", "cd"], selection: { ...shown, source: { from: [0, 0], to: [1, 0] } },
+  }] } } as Without<BoxSend>), "bad_request");
   assert.equal(await send("good", { from: 0, to: 1, text: "a", nth: 1, of: 2 }), "delivered");
   // Behind the one that was taken.
   assert.equal(await send("placed", { ...shown, source: { from: [0, 0], to: [0, 1] } }), "queued");

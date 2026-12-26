@@ -118,8 +118,9 @@ function badSelection(c: LineComment) {
   return !s.text || [...s.text].length > 500 || /(?![\n\t])\p{Cc}/u.test(s.text) || s.from < 0 || s.to < 1
     || !(c.endLine || s.shown || s.from < s.to)
     || (s.nth !== undefined || s.of !== undefined) && !(s.nth! >= 1 && s.nth! <= s.of! && s.of! >= 2)
+    // `to` is the place after a character, so never at a line's start.
     || !!s.source && !(s.shown && inLines(c, s.source.from) && (!s.source.to || inLines(c, s.source.to)
-      && (s.source.to[0] - s.source.from[0] || s.source.to[1] - s.source.from[1]) > 0));
+      && s.source.to[1] >= 1 && (s.source.to[0] - s.source.from[0] || s.source.to[1] - s.source.from[1]) > 0));
 }
 const inLines = (c: LineComment, [line, character]: [number, number]) =>
   line >= 0 && character >= 0 && line <= (c.endLine ?? c.line) - c.line;
