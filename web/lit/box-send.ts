@@ -237,8 +237,11 @@ export class BoxSends {
     const n = all.filter((m) => !m.state && !m.first && !m.rejected).length;
     if (n)
       model.error = () => {
-        const listed = model.boxes.some((box) => box.box === id);
-        return `${name} ${listed ? "is being" : "was"} deleted, so ${n === 1 ? "1 message wasn't" : n + " messages weren't"} sent.`;
+        const listed = model.boxes.find((box) => box.box === id);
+        const unsent =
+          n === 1 ? "1 message wasn't sent." : `${n} messages weren't sent.`;
+        if (listed?.deletion) return `${name} wasn't fully deleted. ${unsent}`;
+        return `${name} ${listed ? "is being" : "was"} deleted, so ${unsent}`;
       };
     for (const m of all) this.drop(m.rid);
     if (all.length) void this.save(model);

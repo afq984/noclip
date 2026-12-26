@@ -812,7 +812,14 @@ test("deletion in another tab drops only this box, including offline work", asyn
       },
     ],
   });
-  assert.equal(model.deletedBox, deleting);
+  assert.equal(
+    model.deletedBox,
+    "Box agent-working wasn't fully deleted. Its conversations are gone. Try again from the list of agents.",
+  );
+  assert.equal(
+    model.error,
+    "Box agent-working wasn't fully deleted. 2 messages weren't sent.",
+  );
   receive({ t: "agents.delta", v: 102, boxRemove: [b.box] });
   assert.match(
     model.error,

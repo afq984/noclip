@@ -906,6 +906,8 @@ export class HubStore extends HubState {
     const m = this.route.split("/")[2];
     if (!m?.startsWith("box:b-")) return;
     const b = this.boxes.find((b) => boxMachine(b.box) === m);
+    if (b?.phase === "deleting" && b.deletion)
+      return `Box ${b.label} wasn't fully deleted. Its conversations are gone. Try again from the list of agents.`;
     if (b?.phase === "deleting")
       return `Box ${b.label} is being deleted. Its conversations are gone.`;
     const name = this.deleted.get(m);
