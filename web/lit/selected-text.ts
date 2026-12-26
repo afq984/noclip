@@ -1,5 +1,6 @@
 import type { CommentSelection } from "../shared/protocol.ts";
 import type { Range as Lines } from "./line-picking.ts";
+import { sourcePlace } from "./source-place.ts";
 
 // From what's selected on screen to the lines and characters a comment is kept with, and back. A
 // row is what line-picking.ts picks: a line of a file, or in prose a part of it, whose text is
@@ -90,15 +91,48 @@ function nthOf(all: string, text: string, start: number) {
   return places.length > 1 && nth ? { nth, of: places.length } : {};
 }
 
+type Found = { row: HTMLElement; read: Read; from: number; to: number };
+
+/** Where the first and the last character of a selection in prose stand in the file, counted from
+ * its first part's line. */
+function inSource(
+  file: readonly string[],
+  first: Found,
+  last: Found,
+): CommentSelection["source"] {
+  const start = Number(first.row.dataset.from);
+  const place = ({ row, read }: Found, at: number, after: boolean) => {
+    const from = Number(row.dataset.from),
+      to = Number(row.dataset.to ?? from);
+    const found = sourcePlace(
+      {
+        shown: read.text,
+        // A byte order mark is no character of the first line.
+        lines: file.slice(from - 1, to).map((l) => l.replace(/^\uFEFF/, "")),
+        code: !!row.querySelector("pre"),
+        cells: row.matches("tr"),
+      },
+      at,
+      after,
+    );
+    return found && ([from - start + found[0], found[1]] as [number, number]);
+  };
+  const from = place(first, first.from, false);
+  if (!from) return;
+  const to = place(last, last.to - 1, true);
+  return { from, ...(to ? { to } : {}) };
+}
+
 /** What's selected of the rows in `container`: the lines it's on, and the words, where they aren't
- * the whole of those lines. Nothing where no text of theirs is selected. */
+ * the whole of those lines. Nothing where no text of theirs is selected. `prose` is the file's
+ * lines, where the rows show it as Markdown. */
 export function selectionIn(
   container: Element,
   range: Range,
-  shown: boolean,
+  prose: readonly string[] | undefined,
 ): (Lines & { selection?: CommentSelection; words: string }) | undefined {
-  const found: { row: HTMLElement; read: Read; from: number; to: number }[] =
-    [];
+  const shown = !!prose;
+  const found: Found[] = [];
   const rows = [...container.querySelectorAll<HTMLElement>("[data-from]")];
   for (const row of rows) {
     if (!range.intersectsNode(row)) continue;
@@ -135,6 +169,7 @@ export function selectionIn(
     return { ...lines, words };
   // What the comment quotes of the lines: it's in that that the places are counted.
   const quoted = shown ? all : texts.slice(0, 10).join("\n");
+  const source = prose && inSource(prose, first, last);
   return {
     ...lines,
     words,
@@ -144,6 +179,7 @@ export function selectionIn(
       text: kept(words),
       ...nthOf(quoted, words, first.from),
       ...(shown ? { shown: true } : {}),
+      ...(source ? { source } : {}),
     },
   };
 }

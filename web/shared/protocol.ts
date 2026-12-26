@@ -420,6 +420,9 @@ export interface CommentSelection {
   /** Markdown: `text` is what one reads, without the markup, and `from`, `to`, `nth` and `of`
    * count in that. */
   shown?: boolean;
+  /** With `shown`, where the text stands in the source, as far as that's certain: the line, counted
+   * from 0 at the comment's `line`, and the character in it in code points, `to` not included. */
+  source?: { from: [number, number]; to?: [number, number] };
 }
 /** What a message can take of comments. `bytes` counts its text and every comment's path, lines
  * text and selected text. `selection` says that the hub takes selected text. */
