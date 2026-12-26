@@ -99,7 +99,7 @@ type start struct {
 }
 
 // runs says whether the hub can run agents of a harness. In SQL that is inRuns.
-func runs(harness string) bool { return harness == "claude" || harness == "codex" }
+func runs(harness string) bool { _, ok := codecs[harness]; return ok }
 
 const inRuns = `IN ('claude','codex')`
 
@@ -370,11 +370,11 @@ func reserveDriver(ctx context.Context, c *sql.Conn, s start) error {
 		if err := c.QueryRowContext(ctx, `SELECT EXISTS (
 			SELECT 1 FROM box_drivers d JOIN box_starts s USING(box,job)
 			JOIN box_stream_ranges f USING(box,instance,process) JOIN box_processes p USING(box,instance,process)
-			WHERE d.box=? AND d.disposition<>'ended' AND f.kind='fault'
+			WHERE d.box=? AND d.harness=? AND d.disposition<>'ended' AND f.kind='fault'
 			AND (p.bad_move OR f.code IN ('reset','session_change') OR EXISTS (
 				SELECT 1 FROM box_events e WHERE e.box=s.box AND e.instance=s.instance AND e.process=s.process
 				AND e.stream='stdout' AND e.decision='refused'
-				AND (e.kind='reset' OR (e.kind='session' AND e.correlation IS NOT s.session)))))`, s.Box).Scan(&blocked); err != nil {
+				AND (e.kind='reset' OR (e.kind='session' AND e.correlation IS NOT s.session)))))`, s.Box, s.Harness).Scan(&blocked); err != nil {
 			return err
 		}
 		if blocked {
@@ -498,7 +498,8 @@ func claimSession(ctx context.Context, c *sql.Conn, k startKey, session string) 
 	return changeOne(ctx, c, `UPDATE box_drivers SET session=?5 WHERE box=?1 AND job=?4
 		AND disposition='live' AND (session IS NULL OR session=?5) AND EXISTS
 		(SELECT 1 FROM box_starts s JOIN box_instances i USING(box,instance)
-		 WHERE s.box=?1 AND s.instance=?2 AND s.start_id=?3 AND s.job=?4 AND i.retired_at IS NULL)`,
+		 WHERE s.box=?1 AND s.instance=?2 AND s.start_id=?3 AND s.job=?4 AND i.retired_at IS NULL
+		 AND (s.session=?5 OR s.harness NOT `+inRuns+`))`,
 		k.Box, k.Instance, k.ID, k.Job, session)
 }
 

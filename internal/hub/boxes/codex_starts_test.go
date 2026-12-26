@@ -65,6 +65,10 @@ func TestCodexThreadLearned(t *testing.T) {
 	b := f.live(t, "i")
 	s := f.codexStart(t, b, "create", "", 1)
 	check(t, f.settleStart(ctx, s.startKey, "started", 7))
+	f.exec(t, "CREATE TRIGGER skip BEFORE UPDATE OF session ON box_starts BEGIN SELECT RAISE(IGNORE); END")
+	refused(t, "a claim that the start doesn't learn", f.claim(t, s.startKey, "thread"))
+	f.exec(t, "DROP TRIGGER skip")
+	f.wantDriver(t, s, "live", "", 7)
 	check(t, f.claim(t, s.startKey, "thread"))
 	f.reopen(t)
 	check(t, f.claim(t, s.startKey, "thread"))
@@ -88,21 +92,38 @@ func TestCodexThreadLearned(t *testing.T) {
 func TestCodexNamedAfterMove(t *testing.T) {
 	f, ctx := newFixture(t), t.Context()
 	b := f.live(t, "i")
+	line, err := claude.PromptLine(firstLine, []claude.Block{{Text: "tidy up"}})
+	check(t, err)
+	names := func(k child) string {
+		t.Helper()
+		w := input{child: k, request: message("send/" + k.Job), inputLine: inputLine{Body: line.Bytes}}
+		check(t, f.db.Tx(ctx, func(c *sql.Conn) error { return clearOrName(ctx, c, w) }))
+		var name string
+		check(t, f.db.DB.QueryRow("SELECT name FROM box_drivers WHERE job=?", k.Job).Scan(&name))
+		return name
+	}
 	for i, starter := range []string{"owner", "a"} {
 		thread := "thread" + starter
 		s := f.codexStart(t, b, "attach", thread, uint64(i+1))
 		check(t, f.settleStart(ctx, s.startKey, "started", i+1))
 		f.exec(t, "UPDATE agent_starts SET starter=? WHERE job=?", starter, s.Job)
 		f.exec(t, "INSERT INTO agent_moves(box,job,n,before,session,at) VALUES(?,?,1,'old',?,1)", b.ID, s.Job, thread)
-		line, err := claude.PromptLine(firstLine, []claude.Block{{Text: "tidy up"}})
-		check(t, err)
-		w := input{child: child{s.startKey, i + 1}, request: message("send/" + s.Agent), inputLine: inputLine{Body: line.Bytes}}
-		check(t, f.db.Tx(ctx, func(c *sql.Conn) error { return clearOrName(ctx, c, w) }))
-		a, err := readAgent(ctx, f.db, b.ID, s.Agent)
-		check(t, err)
-		if want := map[string]string{"owner": "tidy up", "a": "helper"}[starter]; a.Name != want {
-			t.Errorf("started by %s: called %q, want %q", starter, a.Name, want)
+		if got, want := names(child{s.startKey, i + 1}), map[string]string{"owner": "tidy up", "a": "helper"}[starter]; got != want {
+			t.Errorf("started by %s: called %q, want %q", starter, got, want)
 		}
+	}
+
+	// A move is its own agent's, also where a session of another harness has the same name.
+	mover := f.claude(t, b, "mover", 3)
+	f.exec(t, "INSERT INTO agent_moves(box,job,n,before,session,at) VALUES(?,?,1,'old','same',1)", b.ID, mover.Job)
+	s := f.codexStart(t, b, "attach", "same", 4)
+	check(t, f.settleStart(ctx, s.startKey, "started", 4))
+	if got := names(child{s.startKey, 4}); got != "helper" {
+		t.Errorf("another agent's move calls it %q", got)
+	}
+	f.exec(t, "UPDATE box_drivers SET session='same' WHERE agent='mover'")
+	if got := names(mover); got != "tidy up" {
+		t.Errorf("after its move it's called %q", got)
 	}
 }
 

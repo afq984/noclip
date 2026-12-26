@@ -2,6 +2,7 @@ package boxes
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -20,6 +21,7 @@ type decodedBatch struct {
 	started bool       // by another agent, which hears of its turns
 	unasked *loopBound // of those that nobody asked for
 	moved   string     // the session that the run goes on in, from the batch's last frame
+	named   string     // the session of a run that had none yet
 
 	used, runStart int64
 	digest         []byte
@@ -39,6 +41,7 @@ func (l localRecords) commitOutput(ctx context.Context, k child, in claude.Input
 	}
 	out := prefix{Bytes: in.Stdout[:d.Stdout]}
 	last, ordinal := start.Stdout, 0
+	codec, session := codecs[in.Harness], in.Session
 	for _, o := range d.Observations {
 		if o.End < last {
 			return errStale
@@ -64,8 +67,11 @@ func (l localRecords) commitOutput(ctx context.Context, k child, in claude.Input
 				kind = "control_error"
 			}
 		case "fault", "reset", "session":
-			code, stop := claude.Suspends(o)
-			if o.Kind == "session" && o.Correlation != in.Session && o.Correlation != d.Moved {
+			code, stop := codec.suspends(o)
+			if o.Kind == "session" && session == "" {
+				session, b.named = o.Correlation, o.Correlation
+			}
+			if o.Kind == "session" && o.Correlation != session && o.Correlation != d.Moved {
 				code, stop = "session_change", true
 			}
 			if stop {
@@ -76,20 +82,21 @@ func (l localRecords) commitOutput(ctx context.Context, k child, in claude.Input
 				b.refused[o.End] = true
 			}
 		}
-		out.Events = append(out.Events, event{o.End, kind, o.Turn, o.Question, o.Correlation, claude.PayloadVersion, o.Payload})
+		out.Events = append(out.Events, event{o.End, kind, o.Turn, o.Question, o.Correlation, codec.payload, o.Payload})
 	}
 	return (records{l.db}).saveObservation(ctx, k, old, out, prefix{Bytes: in.Stderr}, decoder{d.Version, d.State}, faults, &b)
 }
 
 type outputDriver struct {
 	agent, live, claimed, origin bool
-	taken                        string // the session that the run moved to, if another agent has it
+	codex                        bool   // what it says of its thread and of a withdrawal isn't about its open turn
+	taken                        string // the session that the run moved to or was given, if another agent has it
 	turn, initialize             string
 }
 
-// The run already owns its session. A reported one can confirm that, or follow
-// a /clear, but never take another agent's. Check turn changes in order so a
-// whole read needs no scan of earlier results.
+// The run already owns its session, unless its harness names it. A reported one can
+// confirm that, or follow a /clear, but never take another agent's. Check turn
+// changes in order so a whole read needs no scan of earlier results.
 func (d *outputDriver) apply(e event) string {
 	switch e.Kind {
 	case "turn", "session", "question", "result":
@@ -98,7 +105,7 @@ func (d *outputDriver) apply(e event) string {
 			return ""
 		}
 	case "withdrawn":
-		if e.Turn == "" {
+		if e.Turn == "" || d.codex {
 			return ""
 		}
 	default:
@@ -115,6 +122,7 @@ func (d *outputDriver) apply(e event) string {
 		if e.Kind == "control_ok" && !d.origin {
 			return "resume_conflict"
 		}
+	case e.Kind == "session" && d.codex:
 	case e.Kind == "turn":
 		if d.turn != "" || e.Turn == "" {
 			return "turn_conflict"
@@ -140,14 +148,14 @@ func (b *decodedBatch) prepare(ctx context.Context, c *sql.Conn, k child, curren
 			AND i.input_id=1 AND r.job=s.job AND r.kind='initialize'),''),p.suspended_bytes,coalesce(p.bad_start,-1),p.suspended_digest,
 		coalesce(s.starter,'owner')<>'owner',
 		CASE WHEN EXISTS (SELECT 1 FROM box_drivers o WHERE o.box=s.box AND o.harness=s.harness AND o.session=?8 AND o.agent<>s.agent)
-			THEN ?8 ELSE '' END
+			THEN ?8 ELSE '' END,s.harness='codex'
 		FROM `+starts+` s JOIN box_instances i USING(box,instance) JOIN boxes b ON b.id=s.box
 		JOIN box_processes p USING(box,instance,process) LEFT JOIN box_drivers d USING(box,job,agent,harness)
 		WHERE s.box=?1 AND s.instance=?2 AND s.process=?3 AND s.job=?4 AND s.start_id=?5 AND b.runtime_dir=?6
 		AND b.phase='running' AND i.revision=b.launch_revision AND s.revision=i.revision
-		AND (s.kind<>'agent' OR (s.harness='claude' AND s.session IN (?7,?8) AND d.job IS NOT NULL))`,
-		k.Box, k.Instance, k.Process, k.Job, k.ID, b.runtime, b.in.Session, b.moved). // or this batch is saved already
-		Scan(&driver.agent, &driver.live, &driver.claimed, &driver.origin, &driver.turn, &driver.initialize, &b.used, &b.runStart, &b.digest, &b.started, &driver.taken)
+		AND (s.kind<>'agent' OR (s.harness `+inRuns+` AND coalesce(s.session,'') IN (?7,?8) AND d.job IS NOT NULL))`,
+		k.Box, k.Instance, k.Process, k.Job, k.ID, b.runtime, b.in.Session, cmp.Or(b.moved, b.named)). // or this batch is saved already
+		Scan(&driver.agent, &driver.live, &driver.claimed, &driver.origin, &driver.turn, &driver.initialize, &b.used, &b.runStart, &b.digest, &b.started, &driver.taken, &driver.codex)
 	if err != nil {
 		return err
 	}
@@ -217,7 +225,7 @@ func (b *decodedBatch) trim(end int64, to *checkpoint, out *prefix) error {
 		}
 		in := b.in
 		in.Stdout = out.Bytes[:n]
-		d, err := claude.DecodeRead(in)
+		d, err := codecs[in.Harness].decode(in)
 		if err != nil || d.Stdout != n || len(d.Faults) > 0 {
 			return errStale
 		}

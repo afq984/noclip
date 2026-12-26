@@ -223,3 +223,23 @@ func TestStyledInput(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexFramedEditors(t *testing.T) {
+	const border = "────────────"
+	for _, c := range []struct{ body, text string }{
+		{"\x1b[2mSuggestion\x1b[0m", ""},
+		{"first\n  second", "first\nsecond"},
+		{border, border},
+	} {
+		editor := border + "\n› " + c.body + "\n" + border + "\n"
+		input := For("codex").Analyze(screen.Parse(editor + "  ? for shortcuts")).Input
+		if !input.Found || input.Text != c.text || input.Empty != (c.text == "") {
+			t.Errorf("prompt %q: %+v", c.body, input)
+		}
+		notes := "Question 1/1 (1 unanswered)\nWhich?\n  1. Blue\n› 2. None of the above  Optionally, add details in notes (tab)\n" + editor + "  tab or esc to clear notes | enter to submit answer"
+		field := For("codex").Analyze(screen.Parse(notes)).AnswerField
+		if field == nil || field.Text != c.text {
+			t.Errorf("notes %q: %+v", c.body, field)
+		}
+	}
+}

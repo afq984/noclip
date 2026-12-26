@@ -105,6 +105,17 @@ func (p agent) Analyze(g screen.Grid) screen.Analysis {
 	a.Stable = screen.Stable(t, a.Volatile)
 	return a
 }
+
+// Codex 0.177.3 frames both editors. Drop only the matching lower
+// border immediately above the footer. A draft can itself contain rules.
+func codexEnd(t screen.Text, prompt, footer int) int {
+	if prompt > 0 && footer > prompt+1 && t[prompt-1] == t[footer-1] &&
+		rule(t[prompt-1]) && strings.Contains(t[prompt-1], "─") {
+		return footer - 1
+	}
+	return footer
+}
+
 func input(g screen.Grid, p agent) screen.Input {
 	t := g.Text()
 	for i := len(t) - 1; i >= 0; i-- {
@@ -140,7 +151,7 @@ func input(g screen.Grid, p agent) screen.Input {
 			for j := i + 1; j < len(t); j++ {
 				v := strings.TrimSpace(t[j])
 				if strings.HasPrefix(v, "? for shortcuts") || strings.Contains(v, " · ") && (strings.Contains(v, "gpt-") || strings.Contains(v, "GPT-") || strings.Contains(v, "context left") || strings.Contains(v, "/tmp/") || strings.Contains(v, "/home/")) {
-					end = j
+					end = codexEnd(t, i, j)
 					break
 				}
 			}
@@ -545,7 +556,7 @@ func codexNotes(g screen.Grid, t screen.Text, d *screen.Dialog) (string, bool, *
 			continue
 		}
 		start := utf8.RuneCountInString(t[i]) - utf8.RuneCountInString(row) + 1
-		region := append(screen.Grid{}, g[i:footer]...)
+		region := append(screen.Grid{}, g[i:codexEnd(t, i, footer)]...)
 		region[0] = region[0][start:]
 		rows := region.InputText()
 		for j := range rows {

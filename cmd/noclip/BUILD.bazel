@@ -6,6 +6,7 @@
 # gazelle:exclude real_agent_chat_test.go
 # gazelle:exclude real_agent_chat_limit_test.go
 # gazelle:exclude real_agent_codex_test.go
+# gazelle:exclude real_agent_stdio_test.go
 # gazelle:exclude real_agent_responses_test.go
 # gazelle:exclude real_agent_probe_fixture_test.go
 # gazelle:exclude real_agent_codex_probe_test.go
@@ -17,6 +18,11 @@
 # gazelle:exclude real_agent_agy_channel_test.go
 load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 load("//tools:real_agent_test.bzl", "real_agent_test")
+
+exports_files(
+    ["testdata/codex-stdio.txt"],
+    visibility = ["//internal/hub/boxes/codex:__pkg__"],
+)
 
 go_library(
     name = "noclip_lib",
@@ -114,6 +120,7 @@ real_agent_test(
 real_agent_test(
     name = "real_agent_codex_test",
     codex = True,
+    stdio = True,
     test_pattern = "^TestRealCodex",
 )
 

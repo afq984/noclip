@@ -128,7 +128,8 @@ func (s streamProgress) reaches(w wire.Stream) bool {
 // past the saved position, and output that came since is the next pass's.
 // Keep the store's single connection through the gate change so no close,
 // release or lifecycle write can slip between.
-// Nil means open. Otherwise initialize these children and check again.
+// Nil means open. Otherwise initialize these children and check again. The live loop
+// sees to how agents of other harnesses start, so that none keeps the box closed.
 func (r *router) admission(ctx context.Context, m *Manager, b box, pass outputPass, epoch uint64) ([]child, error) {
 	if err := r.gate(ctx, epoch, false); err != nil {
 		return nil, err
@@ -177,10 +178,10 @@ func (r *router) admission(ctx context.Context, m *Manager, b box, pass outputPa
 		err = c.QueryRowContext(ctx, `SELECT CASE WHEN p.input_state='closing' THEN 'its input isn''t closed'
 			WHEN p.last_input_id<?7 THEN 'the box took a write that isn''t saved'
 			WHEN p.stdout_consumed<>?8 OR p.stderr_consumed<>?9 OR p.exit_code IS NOT ?10 OR p.exit_unknown<>?11 THEN 'its saved output or exit changed'
-			ELSE '' END, p.input_state='open', p.startup='waiting' AND p.last_input_id=0 AND p.input_state='open'
+			ELSE '' END, p.input_state='open', s.harness='claude' AND p.startup='waiting' AND p.last_input_id=0 AND p.input_state='open'
 			AND p.exit_code IS NULL AND NOT p.exit_unknown AND `+noFault+agentInput+`
 			AND s.revision=i.revision
-			AND (p.startup<>'waiting' OR
+			AND (s.harness<>'claude' OR p.startup<>'waiting' OR
 				p.last_input_id=0 AND NOT EXISTS (SELECT 1 FROM box_requests WHERE box=?1 AND job=?4 AND kind='initialize') OR
 				p.last_input_id=1 AND EXISTS (SELECT 1 FROM box_requests r JOIN box_inputs w USING(box,source,request_key)
 					WHERE r.box=?1 AND r.job=?4 AND r.kind='initialize' AND r.source='hub' AND r.request_key='init:'||?4

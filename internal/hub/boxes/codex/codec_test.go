@@ -1,0 +1,356 @@
+package codex
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
+)
+
+const thread = "10000000-0000-4000-8000-000000000001"
+
+func id(n int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", n) }
+
+func decode(t *testing.T, in adapter.Input) adapter.Output {
+	t.Helper()
+	out, err := DecodeRead(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestStdio(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), "cmd/noclip/testdata/codex-stdio.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sent bytes.Buffer
+	line := func(l adapter.Line, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		sent.Write(l.Bytes)
+	}
+	start := Start{Folder: "/home/test/project", Instructions: "Fixture instructions."}
+	line(InitializeLine(id(1)))
+	line(ThreadLine(id(2), start))
+	line(PromptLine(id(3), thread, "First"))
+	line(PromptLine(id(4), thread, "Second"))
+	line(InterruptLine(id(5), thread, "10000000-0000-4000-8000-000000000004"))
+	start.Thread = thread
+	line(InitializeLine(id(1)))
+	line(ThreadLine(id(2), start))
+	line(PromptLine(id(6), thread, "Third"))
+	line(RefuseLine(id(7), "0", "item/commandExecution/requestApproval"))
+	var requests, first, second bytes.Buffer
+	stdout := &first
+	for _, l := range strings.SplitAfter(string(data), "\n") {
+		if strings.HasPrefix(l, "> ") {
+			if first.Len() != 0 && strings.Contains(l, `"method":"initialize"`) {
+				stdout = &second
+			}
+			requests.WriteString(l[2:])
+		} else if strings.HasPrefix(l, "< ") {
+			stdout.WriteString(l[2:])
+		}
+	}
+	if !bytes.Equal(sent.Bytes(), requests.Bytes()) {
+		t.Errorf("client writes differ:\n%s", sent.String())
+	}
+	for _, c := range []struct {
+		session                string
+		raw                    []byte
+		want                   string
+		items, deltas, retries int
+	}{
+		{"", first.Bytes(), "control session control receipt turn result receipt turn control result", 9, 2, 1},
+		{thread, second.Bytes(), "control session control receipt turn permission withdrawn result", 6, 1, 0},
+	} {
+		out := decode(t, adapter.Input{Session: c.session, Stdout: c.raw})
+		var kinds []string
+		for i, o := range out.Observations {
+			kinds = append(kinds, o.Kind)
+			if o.Kind == "session" && (o.Correlation != thread || out.Observations[i+1].Ordinal != 1 || out.Observations[i+1].End != o.End) {
+				t.Fatal(o)
+			}
+			if (o.Kind == "permission" || o.Kind == "withdrawn") && o.Question != "0" {
+				t.Fatal(o)
+			}
+			if o.Kind == "result" {
+				want := "completed"
+				if o.Turn == "10000000-0000-4000-8000-000000000004" {
+					want = "interrupted"
+				}
+				if !strings.Contains(string(o.Payload), `"status":"`+want+`"`) {
+					t.Fatal(o)
+				}
+			}
+			if o.Kind == "receipt" && (o.Correlation == "" || o.Turn != out.Observations[i+1].Turn) {
+				t.Fatal(o)
+			}
+		}
+		if got := strings.Join(kinds, " "); got != c.want {
+			t.Fatalf("got %s, want %s", got, c.want)
+		}
+		for _, v := range out.Live {
+			if v.Unrecognized || !bytes.HasSuffix(c.raw[:v.End], v.Frame) {
+				t.Fatal(v)
+			}
+			switch v.Type {
+			case "item/started", "item/completed":
+				c.items--
+			case "item/agentMessage/delta":
+				c.deltas--
+			case "error":
+				if bytes.Contains(v.Frame, []byte(`"willRetry":true`)) {
+					c.retries--
+				}
+			}
+		}
+		if c.items != 0 || c.deltas != 0 || c.retries != 0 {
+			t.Error("missing or extra live events", c.items, c.deltas, c.retries)
+		}
+		// Read a byte at a time, restarting the decoder at every boundary.
+		var cp adapter.Checkpoint
+		var obs []adapter.Observation
+		var live []adapter.Live
+		for n := range c.raw {
+			x := decode(t, adapter.Input{Checkpoint: cp, Session: c.session, Stdout: c.raw[cp.Stdout : n+1]})
+			cp.Stdout += x.Stdout
+			cp.State, cp.Version = x.State, x.Version
+			obs = append(obs, x.Observations...)
+			live = append(live, x.Live...)
+		}
+		if cp.Stdout != int64(len(c.raw)) || !bytes.Equal(cp.State, out.State) || !reflect.DeepEqual(obs, out.Observations) || !reflect.DeepEqual(live, out.Live) {
+			t.Fatal("split reads changed the decode")
+		}
+	}
+}
+
+func TestServerRequests(t *testing.T) {
+	for _, q := range []string{`5`, `"5"`, `9007199254740993`, `"initialize:` + id(1) + `"`, `"a\nb"`} {
+		input := `{"method":"future","params":{"turnId":"t"},"id":` + q + "}\n" + `{"method":"serverRequest/resolved","params":{"requestId":` + q + "}}\n"
+		out := decode(t, adapter.Input{Stdout: []byte(input)})
+		a, b := out.Observations[0], out.Observations[1]
+		if a.Kind != "permission" || a.Question != q || a.Turn != "t" || b.Kind != "withdrawn" || b.Question != q || !out.Live[0].Unrecognized {
+			t.Fatal(a, b)
+		}
+		l, err := RefuseLine(id(7), a.Question, "future")
+		if err != nil || l.ID != id(7) || string(l.Bytes) != `{"error":{"code":-32601,"message":"Unsupported request"},"id":`+q+"}\n" {
+			t.Fatal(l, err)
+		}
+	}
+	for _, bad := range []string{"", "null", " null ", "false", "{}", "1.5", `1,"result":{}`} {
+		if _, err := RefuseLine(id(7), bad, "future"); err == nil {
+			t.Errorf("accepted request id %q", bad)
+		}
+	}
+}
+
+func TestFaultsAndReplies(t *testing.T) {
+	input := "bad\n" + `{"id":"turn/start:` + id(1) + `","error":{"code":-32600,"message":"` + strings.Repeat("世", 2000) + `"}}` + "\n" + `{"method":"future","params":[]}` + "\ncut"
+	out := decode(t, adapter.Input{Stdout: []byte(input), StdoutEOF: true, Stderr: bytes.Repeat([]byte("a"), 5000)})
+	if len(out.Live) != 1 || !out.Live[0].Unrecognized || len(out.Observations) != 3 || len(Stderr(out.State)) != 4096 {
+		t.Fatal(out)
+	}
+	for i, code := range map[int]string{0: "malformed", 2: "truncated"} {
+		if got, ok := Suspends(out.Observations[i]); !ok || got != code {
+			t.Fatal(i, got)
+		}
+	}
+	o := out.Observations[1]
+	var p struct {
+		Code             int
+		Message, Subtype string
+	}
+	if json.Unmarshal(o.Payload, &p) != nil || o.Kind != "declined" || o.Correlation != id(1) || p.Subtype != "error" || p.Code != -32600 || len(p.Message) != 4095 || !utf8.ValidString(p.Message) {
+		t.Fatal(o)
+	}
+}
+
+func TestResumeMismatchAndForeignTurns(t *testing.T) {
+	other := id(2)
+	input := `{"id":"thread/resume:` + id(1) + `","result":{"thread":{"id":"` + other + `"}}}
+{"method":"turn/started","params":{"threadId":"` + other + `","turn":{"id":"foreign"}}}
+{"method":"item/started","params":{"threadId":"` + other + `"}}
+{"method":"turn/completed","params":{"threadId":"` + other + `","turn":{"id":"foreign","status":"completed"}}}
+{"method":"turn/completed","params":{"threadId":"` + thread + `","turn":{"id":"own","status":"failed","error":{"message":"failed turn"}}}}
+`
+	out := decode(t, adapter.Input{Session: thread, Stdout: []byte(input)})
+	if len(out.Observations) != 3 || out.Observations[0].Correlation != other || len(out.Live) != 1 {
+		t.Fatal(out)
+	}
+	o := out.Observations[2]
+	if o.Kind != "result" || o.Turn != "own" || string(o.Payload) != `{"error":"failed turn","status":"failed"}` {
+		t.Fatal(o)
+	}
+}
+
+func TestBounds(t *testing.T) {
+	for _, c := range []adapter.Checkpoint{{Version: 2, State: []byte("{}")}, {Version: 1, State: []byte("null")}, {Version: 1, State: []byte("{")}} {
+		out := decode(t, adapter.Input{Checkpoint: c, Stdout: []byte("bad\n")})
+		if out.Stdout != 0 || len(out.Faults) != 1 || out.Faults[0].Code != "state" {
+			t.Error(out)
+		}
+	}
+	out := decode(t, adapter.Input{Stdout: make([]byte, adapter.MaxLine)})
+	if out.Stdout != 0 || len(out.Faults) != 1 || out.Faults[0].Code != "oversized" {
+		t.Fatal(out)
+	}
+}
+
+func TestCommandAndLines(t *testing.T) {
+	s := Start{Folder: "/work", Programs: "/run/programs"}
+	cmd, err := Command("/home/test", s)
+	if err != nil || cmd.Dir != "/work" || strings.Join(cmd.Args, " ") != "/usr/bin/codex app-server --stdio" || !strings.Contains(strings.Join(cmd.Env, " "), "HOME=/home/test") {
+		t.Fatal(cmd, err)
+	}
+	if !strings.Contains(strings.Join(cmd.Env, " "), "PATH=/run/programs:/usr/local/bin:/usr/bin:/bin") {
+		t.Fatal(cmd.Env)
+	}
+	bad := s
+	bad.Programs = "/run/bin:/tmp"
+	if _, err := Command("/home/test", bad); err == nil {
+		t.Fatal("accepted PATH list")
+	}
+	if _, err := Command("relative", s); err == nil {
+		t.Fatal("relative home")
+	}
+	s.Thread = "invalid"
+	if _, err := ThreadLine(id(1), s); err == nil {
+		t.Fatal("bad resume turned into a new start")
+	}
+	if _, err := InitializeLine("bad"); err == nil {
+		t.Fatal("bad id")
+	}
+	if _, err := InterruptLine(id(1), thread, ""); err == nil {
+		t.Fatal("missing turn")
+	}
+	if _, err := PromptLine(id(1), thread, "\xff"); err == nil {
+		t.Fatal("invalid UTF-8")
+	}
+	text := "line one\n\"line two\" & <三>"
+	line, err := PromptLine(id(1), thread, text)
+	var msg struct {
+		Params struct{ Input []struct{ Text string } }
+	}
+	if err != nil || line.ID != id(1) || bytes.Count(line.Bytes, []byte("\n")) != 1 || json.Unmarshal(line.Bytes, &msg) != nil || msg.Params.Input[0].Text != text {
+		t.Fatal(line, err)
+	}
+}
+
+func TestMalformedRepliesNeverAcknowledge(t *testing.T) {
+	for _, raw := range []string{
+		`{}`, `null`, `{"method":"x","id":null}`,
+		`{"id":"future:bad","result":{}}`,
+		`{"id":":` + id(1) + `","result":{}}`,
+		`{"id":"thread/start:` + id(1) + `","result":{}}`,
+		`{"id":"turn/start:` + id(1) + `","result":{"turn":{}}}`,
+		`{"id":"turn/interrupt:` + id(1) + `","error":{"message":"no code"}}`,
+		`{"id":"initialize:` + id(1) + `","result":{},"error":{"code":1}}`,
+		`{"method":"turn/completed","params":{"threadId":"` + thread + `","turn":{"id":"t","status":"inProgress"}}}`,
+	} {
+		out := decode(t, adapter.Input{Session: thread, Stdout: []byte(raw + "\n")})
+		if len(out.Observations) != 1 || out.Observations[0].Kind != "fault" {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+}
+
+func TestTurnBeforeReceipt(t *testing.T) {
+	raw := `{"method":"turn/started","params":{"threadId":"` + thread + `","turn":{"id":"t","status":"inProgress"}}}
+{"id":"turn/start:` + id(1) + `","result":{"turn":{"id":"t"}}}
+{"id":"turn/interrupt:` + id(2) + `","error":{"code":-32600,"message":"stale"}}
+`
+	out := decode(t, adapter.Input{Session: thread, Stdout: []byte(raw)})
+	obs := out.Observations
+	if len(obs) != 3 || obs[0].Kind != "turn" || obs[1].Kind != "receipt" || obs[1].Turn != "t" || obs[1].Correlation != id(1) || obs[2].Kind != "control" || obs[2].Correlation != id(2) || string(obs[2].Payload) != `{"code":-32600,"message":"stale","subtype":"error"}` {
+		t.Fatal(out)
+	}
+}
+
+func TestFutureReplies(t *testing.T) {
+	for _, tc := range []struct{ reply, subtype string }{
+		{`"result":{}`, "success"},
+		{`"result":[1,2]`, "success"},
+		{`"result":{"turn":true}`, "success"},
+		{`"error":{"code":-1,"message":"no"}`, "error"},
+	} {
+		raw := `{"id":"model/list:` + id(1) + `",` + tc.reply + "}\n"
+		out := decode(t, adapter.Input{Stdout: []byte(raw)})
+		if len(out.Observations) != 1 {
+			t.Fatal(out)
+		}
+		o := out.Observations[0]
+		if o.Kind != "control" || o.Correlation != id(1) || !bytes.Contains(o.Payload, []byte(`"subtype":"`+tc.subtype+`"`)) {
+			t.Error(tc.reply, o.Kind)
+		}
+	}
+}
+
+func TestWireBounds(t *testing.T) {
+	limit := strings.Repeat("x", 256)
+	long := limit + "z"
+	decodeLine := func(raw string) adapter.Output {
+		return decode(t, adapter.Input{Session: thread, Stdout: []byte(raw + "\n")})
+	}
+	for _, raw := range []string{
+		`{"id":"` + long + `","method":"ask"}`,
+		`{"id":` + strings.Repeat("9", 257) + `,"method":"ask"}`,
+		`{"method":"serverRequest/resolved","params":{"requestId":"` + long + `"}}`,
+		`{"method":"turn/diff/updated","params":{"threadId":"` + thread + `","turnId":"` + long + `"}}`,
+		`{"method":"turn/started","params":{"threadId":"` + thread + `","turn":{"id":"` + long + `"}}}`,
+		`{"method":"turn/completed","params":{"threadId":"` + thread + `","turn":{"id":"` + long + `","status":"completed"}}}`,
+		`{"id":"turn/start:` + id(1) + `","result":{"turn":{"id":"` + long + `"}}}`,
+	} {
+		out := decodeLine(raw)
+		if len(out.Observations) != 1 || out.Observations[0].Kind != "fault" || len(out.Live) != 0 {
+			t.Errorf("accepted %.45s", raw)
+		}
+	}
+	if _, err := RefuseLine(id(1), `"`+long+`"`, "ask"); err == nil {
+		t.Error("oversize refusal")
+	}
+	if _, err := InterruptLine(id(1), thread, long); err == nil {
+		t.Error("oversize interrupt")
+	}
+	method := strings.Repeat("界", 2000)
+	out := decodeLine(`{"id":"` + limit + `","method":"` + method + `","params":{"turnId":"` + long + `"}}`)
+	o := out.Observations[0]
+	if o.Kind != "permission" || o.Turn != "" || o.Question != `"`+limit+`"` {
+		t.Error("lost request or retained long turn")
+	}
+	if len(out.Live) != 1 || len(out.Live[0].Type) > 4096 || !utf8.ValidString(out.Live[0].Type) {
+		t.Error("unbounded live type")
+	}
+	if _, err := RefuseLine(id(1), o.Question, method); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestForeignNotifications(t *testing.T) {
+	raw := `{"method":"item/reasoning/textDelta","params":{"threadId":"other"}}
+{"method":"thread/status/changed","params":{"threadId":"other"}}
+{"method":"future","params":{"threadId":"other"}}
+{"method":"ask","id":0,"params":{"threadId":"other"}}
+{"method":"serverRequest/resolved","params":{"threadId":"other","requestId":0}}
+{"method":"future","params":{"threadId":"` + thread + `"}}
+{"method":"global"}
+`
+	out := decode(t, adapter.Input{Session: thread, Stdout: []byte(raw)})
+	if len(out.Observations) != 2 || out.Observations[0].Kind != "permission" || out.Observations[1].Kind != "withdrawn" {
+		t.Fatal("lost refusal or withdrawal")
+	}
+	if len(out.Live) != 2 || out.Live[0].Type != "future" || out.Live[1].Type != "global" {
+		t.Errorf("got %d live frames", len(out.Live))
+	}
+}

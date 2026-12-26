@@ -71,6 +71,7 @@ func (m *Manager) Wake(box string) {
 type liveAgent struct {
 	child
 	AgentRun
+	harness        string
 	folder         string // the one it was started in
 	session        string
 	input, startup string // as saved
@@ -87,7 +88,7 @@ func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
 		EXISTS (SELECT 1 FROM box_inputs i WHERE (i.box,i.instance,i.process)=(s.box,s.instance,s.process) AND i.outcome='pending'),
 		CASE WHEN p.input_state='open' THEN 0 -- a stop closes the input as it is saved, and all the run's messages are looked through for it
 			ELSE EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.job=s.job AND r.kind='stop') END,
-		coalesce(s.folder,''),coalesce(s.session,''),
+		s.harness,coalesce(s.folder,''),coalesce(s.session,''),
 		EXISTS (SELECT 1 FROM box_drivers d WHERE d.box=s.box AND d.agent=s.agent AND d.job=s.job AND d.turn IS NOT NULL),
 		CASE WHEN EXISTS (SELECT 1 FROM box_stream_ranges f WHERE (f.box,f.instance,f.process)=(s.box,s.instance,s.process) AND f.kind='fault')
 			THEN 0 ELSE coalesce((SELECT min(due,1)*since FROM agent_models m WHERE m.box=s.box AND m.agent=s.agent AND m.job=s.job),-1) END
@@ -100,7 +101,7 @@ func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
 	defer rows.Close()
 	for rows.Next() {
 		a := new(liveAgent)
-		if err := rows.Scan(&a.Agent, &a.Run, &a.ID, &a.Process, &a.input, &a.startup, &a.silent, &a.writing, &a.stopAsked, &a.folder, &a.session, &a.turn, &a.models); err != nil {
+		if err := rows.Scan(&a.Agent, &a.Run, &a.ID, &a.Process, &a.input, &a.startup, &a.silent, &a.writing, &a.stopAsked, &a.harness, &a.folder, &a.session, &a.turn, &a.models); err != nil {
 			return nil, err
 		}
 		a.AgentRun.Box, a.child.Box, a.Instance, a.Job = r.local.id, r.local.id, r.client.Instance(), a.Run
@@ -189,6 +190,9 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 	}
 	before := pass.status
 	*pass, err = x.readBox(ctx, kids, *pass, commit, func(k child, l claude.Live) {
+		if by[k].harness != "claude" {
+			return // nothing shows the frames of another harness
+		}
 		x.m.convs.live(by[k].AgentRun, l) // before Changed
 		if tell := x.m.agents.Activity; tell != nil {
 			if a := claude.ActivityOf(l, by[k].folder); a != (claude.Activity{}) {
@@ -284,11 +288,12 @@ func (x *liveLoop) tend(ctx context.Context, a *liveAgent, was wire.Process, pas
 		}
 		a.input = "closing"
 	}
+	cli := a.harness == "claude" // the hub writes to no other harness
 	// A write an earlier hub left goes before a refusal the agent is owed: part of
 	// it may be in the pipe, and a process has one open write at a time. The pass
 	// after it settles refuses. One the box never got is a held message again, and
 	// that and the refusal then go in either order.
-	if x.owed[a.Run] && a.input == "open" && !exited && !a.writing {
+	if cli && x.owed[a.Run] && a.input == "open" && !exited && !a.writing {
 		if err := x.refuseOwed(ctx, a); err != nil {
 			return err
 		}
@@ -311,7 +316,7 @@ func (x *liveLoop) tend(ctx context.Context, a *liveAgent, was wire.Process, pas
 	switch got := pass.seen[a.child]; {
 	case a.input == "closing" && !a.writing:
 		return x.recoverClose(ctx, a.child) // the next pass finds it changed
-	case a.silent && a.input == "open" && !exited:
+	case cli && a.silent && a.input == "open" && !exited:
 		x.beside.Go(func() { // an agent that doesn't read mustn't hold up the others
 			// It sends only one, however often it's called. Faulted output refuses it for good.
 			if _, err := x.initialize(ctx, a.child); err == nil && ctx.Err() == nil { // else the next pass can wait

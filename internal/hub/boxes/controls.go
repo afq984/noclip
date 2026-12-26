@@ -26,24 +26,24 @@ const agentInput = ` FROM box_processes p JOIN box_starts s USING(box,instance,p
 	JOIN box_drivers d USING(box,job,agent,harness) JOIN box_instances i USING(box,instance)
 	JOIN boxes b ON b.id=s.box
 	WHERE s.box=?1 AND s.instance=?2 AND s.process=?3 AND s.job=?4 AND s.start_id=?5
-	AND b.runtime_dir=?6 AND i.retired_at IS NULL AND s.harness='claude' AND s.kind='agent'
-	AND d.disposition='live' AND d.session=s.session AND p.forget_state='kept'`
+	AND b.runtime_dir=?6 AND i.retired_at IS NULL AND s.harness ` + inRuns + ` AND s.kind='agent'
+	AND d.disposition='live' AND d.session IS s.session AND p.forget_state='kept'`
 
 // Choose inside the reservation transaction, after checking the key.
 // A free slot alone doesn't rule out a pending input left by a crash.
 func (s *stopPlan) choose(ctx context.Context, c *sql.Conn, w *input) error {
 	var ready bool
 	var p claude.Checkpoint
-	var session, turn string
+	var harness, session, turn string
 	err := c.QueryRowContext(ctx, `SELECT p.input_state='open' AND p.startup='ready' AND p.last_input_id<?7 AND `+noFault+`
 		AND NOT EXISTS (SELECT 1 FROM box_inputs WHERE box=?1 AND instance=?2 AND process=?3 AND outcome='pending'),
-		p.stdout_consumed,p.stderr_consumed,coalesce(p.adapter_version,0),p.adapter_state,s.session,coalesce(d.turn,'')`+
+		p.stdout_consumed,p.stderr_consumed,coalesce(p.adapter_version,0),p.adapter_state,s.harness,coalesce(s.session,''),coalesce(d.turn,'')`+
 		agentInput, w.Box, w.Instance, w.Process, w.Job, w.ID, s.runtime, math.MaxInt64).
-		Scan(&ready, &p.Stdout, &p.Stderr, &p.Version, &p.State, &session, &turn)
+		Scan(&ready, &p.Stdout, &p.Stderr, &p.Version, &p.State, &harness, &session, &turn)
 	if err != nil {
 		return err
 	}
-	if s.final && ready {
+	if s.final && ready && harness == "claude" {
 		if cancel, ok := claude.StopFlags(p, session, turn); ok {
 			w.inputLine, err = interruptLine(w.child, w.request, cancel)
 			w.LineBytes = len(w.Body)

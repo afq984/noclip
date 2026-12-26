@@ -215,14 +215,15 @@ const lastBound = `coalesce((SELECT end_offset FROM box_events
 // An interrupted agent may not go on, so its starter hears at once.
 func (b *decodedBatch) turnEnded(ctx context.Context, c *sql.Conn, k child, e event) error {
 	var p struct {
-		Error, Empty     bool
-		Terminal         string
+		Error            any // Claude Code's says whether there was one, Codex's which
+		Empty            bool
+		Terminal, Status string // Claude Code's, Codex's
 		Agents, Commands int
 	}
 	if err := json.Unmarshal(e.Payload, &p); err != nil {
 		return err
 	}
-	interrupted := strings.HasPrefix(p.Terminal, "aborted")
+	interrupted := strings.HasPrefix(p.Terminal, "aborted") || p.Status == "interrupted"
 	if p.Agents > 0 && !interrupted {
 		return nil
 	}
@@ -265,13 +266,14 @@ func (b *decodedBatch) turnEnded(ctx context.Context, c *sql.Conn, k child, e ev
 	}
 	json.Unmarshal(frame[bytes.LastIndexByte(frame, '\n')+1:], &said) // the decoder has read it as JSON
 	n.event, n.what, n.saidIs, n.said = "ended", "ended its turn", "Its last message", said.Result
+	why, _ := p.Error.(string)
 	switch {
 	case interrupted:
 		n.event, n.what, n.said = "interrupted", "was interrupted", ""
-	case p.Error:
+	case p.Error == true || p.Status == "failed":
 		n.event, n.what, n.saidIs = "error", "ended its turn with an error", "The error"
-		n.said = cmp.Or(n.said, strings.Join(said.Errors, "\n"))
-	case n.said == "":
+		n.said = cmp.Or(n.said, strings.Join(said.Errors, "\n"), why)
+	case n.said == "" && p.Status == "": // the end of a Codex turn doesn't have its last message
 		n.what += " without a message"
 	}
 	if p.Commands == 1 {
@@ -293,19 +295,20 @@ func runEnded(ctx context.Context, c *sql.Conn, k startKey) error {
 		return err
 	}
 	var told, ready, resumed, working bool
+	var harness string
 	var state []byte
 	if err := c.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM box_requests WHERE box=?1 AND source=?3 AND request_key=?4),
-		p.startup='ready',s.operation='resume',p.adapter_state,d.turn IS NOT NULL
+		p.startup='ready',s.operation='resume',s.harness,p.adapter_state,d.turn IS NOT NULL
 		FROM box_drivers d JOIN `+starts+` s USING(box,job) JOIN box_processes p USING(box,instance,process)
 		WHERE d.box=?1 AND d.job=?2`, k.Box, k.Job, noclipSource+n.agent, noticeKey+cutOff+"/"+k.Job).
-		Scan(&told, &ready, &resumed, &state, &working); err != nil || told {
+		Scan(&told, &ready, &resumed, &harness, &state, &working); err != nil || told {
 		return err
 	}
 	var last struct{ Background claude.Background }
 	json.Unmarshal(state, &last) // a damaged state counts nothing
 	switch {
 	case !ready:
-		n.saidIs, n.said = "What it printed", lastLines(claude.Stderr(state))
+		n.saidIs, n.said = "What it printed", lastLines(codecs[harness].stderr(state))
 		return n.didNotStart(ctx, c, "notStarted", resumed)
 	case working || last.Background.Agents > 0:
 		n.event, n.what = cutOff, cutOffWhat

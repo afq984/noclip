@@ -70,8 +70,8 @@ func clearOrName(ctx context.Context, c *sql.Conn, w input) error {
 	if !strings.HasPrefix(w.Key, "send/") || strings.Contains(w.Source, ":") || name == "" || strings.LastIndex(first, "/") == 0 {
 		return nil
 	}
-	moved, err := c.ExecContext(ctx, `UPDATE agent_moves SET named=1 WHERE named=0 AND box=?1
-		AND session=(SELECT session FROM box_drivers WHERE box=?1 AND job=?2)`, w.Box, w.Job)
+	moved, err := c.ExecContext(ctx, `UPDATE agent_moves AS m SET named=1 FROM box_drivers d JOIN box_starts s USING(box,agent,harness)
+		WHERE d.box=?1 AND d.job=?2 AND m.box=?1 AND m.job=s.job AND m.session=d.session AND m.named=0`, w.Box, w.Job)
 	if err != nil {
 		return err
 	}

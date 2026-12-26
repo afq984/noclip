@@ -26,7 +26,7 @@ func sessionFrame(id string) string {
 func (p *outputPeer) decode(t *testing.T, stdout, stderr string) (claude.Input, claude.Output) {
 	t.Helper()
 	old := p.point(t, p.k)
-	in := claude.Input{Checkpoint: claude.Checkpoint{Stdout: old.Stdout, Stderr: old.Stderr, Version: old.Version, State: old.State}, Session: firstLine, Stdout: []byte(stdout), Stderr: []byte(stderr), StdoutEOF: true}
+	in := claude.Input{Checkpoint: claude.Checkpoint{Stdout: old.Stdout, Stderr: old.Stderr, Version: old.Version, State: old.State}, Harness: "claude", Session: firstLine, Stdout: []byte(stdout), Stderr: []byte(stderr), StdoutEOF: true}
 	d, err := claude.DecodeRead(in)
 	check(t, err)
 	return in, d
@@ -240,7 +240,7 @@ func TestOutputStartupBeforeFault(t *testing.T) {
 		t.Logf("split at byte %d", split)
 		w := p.initialize(t, p.k)
 		check(t, p.settleInput(ctx, w, client.Written))
-		x := outputReader{k: p.k, commit: p.commit, in: claude.Input{Session: firstLine}}
+		x := outputReader{k: p.k, commit: p.commit, in: claude.Input{Harness: "claude", Session: firstLine}}
 		for _, part := range []string{data[:split], data[split:]} {
 			x.in.Stdout = append(x.in.Stdout, part...)
 			check(t, x.consume(ctx, p.r.local, nil))
@@ -710,7 +710,7 @@ func TestOutputInactiveReader(t *testing.T) {
 func TestOutputStallAfterCut(t *testing.T) {
 	p := newOutputPeer(t)
 	data := resetFrame + startedFrame + streamText
-	x := outputReader{k: p.k, commit: p.commit, in: claude.Input{Session: firstLine, Stdout: append([]byte(data), make([]byte, claude.MaxLine)...)},
+	x := outputReader{k: p.k, commit: p.commit, in: claude.Input{Harness: "claude", Session: firstLine, Stdout: append([]byte(data), make([]byte, claude.MaxLine)...)},
 		publish: func(l claude.Live) { p.live = append(p.live, string(l.Frame)) }}
 	check(t, x.consume(t.Context(), p.r.local, nil))
 	if !x.Stdout.Stalled || !reflect.DeepEqual(p.live, []string{streamText}) || p.point(t, p.k).Stdout != int64(len(data)) {

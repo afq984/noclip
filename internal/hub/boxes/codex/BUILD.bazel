@@ -1,0 +1,24 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "codex",
+    srcs = [
+        "decode.go",
+        "lines.go",
+    ],
+    importpath = "github.com/afq984/noclip/internal/hub/boxes/codex",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//internal/box/client",
+        "//internal/box/harness",
+        "//internal/hub/boxes/adapter",
+    ],
+)
+
+go_test(
+    name = "codex_test",
+    srcs = ["codec_test.go"],
+    data = ["//cmd/noclip:testdata/codex-stdio.txt"],  # keep
+    embed = [":codex"],
+    deps = ["//internal/hub/boxes/adapter"],
+)

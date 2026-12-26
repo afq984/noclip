@@ -353,7 +353,7 @@ func (r records) ended(ctx context.Context, b box, reason string, replaced bool)
 			`UPDATE box_requests SET body=NULL WHERE box=?1 AND state='dispatched' AND body IS NOT NULL
 				AND job IN (SELECT job FROM box_starts WHERE box=?1 AND instance=?2)`,
 			`UPDATE box_processes SET exit_unknown=1 WHERE box=?1 AND instance=?2 AND exit_code IS NULL AND exit_unknown=0`,
-			finishDriver + ` AND i.retired_at IS NOT NULL AND s.harness='claude' AND s.outcome='started'`,
+			finishDriver + ` AND i.retired_at IS NOT NULL AND s.harness ` + inRuns + ` AND s.outcome='started'`,
 			// Even an unknown start can no longer be running. Preserve its
 			// outcome and any earlier Resume target, but release the claim.
 			`UPDATE box_drivers SET disposition='ended'

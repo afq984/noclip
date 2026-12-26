@@ -66,7 +66,7 @@ const selectInput = `SELECT r.box,r.job,s.instance,s.start_id,s.process,r.source
 	coalesce(r.turn,''),coalesce(r.question,''),CASE WHEN i.instance=s.instance AND i.process=s.process THEN i.input_id ELSE 0 END,
 	r.state,coalesce(i.outcome,''),r.body,r.body_sha,r.hub_id,
 	coalesce(r.line_id,''),coalesce(r.line_version,''),coalesce(r.line_bytes,0),coalesce(r.cancel_queued,0),
-	s.kind='agent' AND s.harness='claude',
+	s.kind='agent' AND s.harness ` + inRuns + `,
 	CASE WHEN m.device_id IS NULL THEN r.request_key NOT GLOB 'send/*'
 		ELSE m.device_id=r.source AND r.request_key='send/'||m.rid
 		AND m.kind=r.kind AND s.kind='agent' AND m.agent IS s.agent
@@ -322,13 +322,13 @@ func allocate(ctx context.Context, c *sql.Conn, w *input, send *bool, hold bool,
 	var last int64
 	var turn, startup string
 	var cli bool
-	if err := c.QueryRowContext(ctx, `SELECT p.last_input_id,coalesce(d.turn,''),s.kind='agent' AND s.harness='claude',coalesce(p.startup,'')
+	if err := c.QueryRowContext(ctx, `SELECT p.last_input_id,coalesce(d.turn,''),s.kind='agent' AND s.harness `+inRuns+`,coalesce(p.startup,'')
 		FROM box_processes p JOIN box_starts s USING(box,instance,process)
 		LEFT JOIN box_drivers d USING(box,job)
 		WHERE p.box=?1 AND p.instance=?2 AND p.process=?3 AND s.job=?4 AND s.start_id=?5
 		AND (s.kind='login')=?6 AND (s.agent IS NULL OR d.disposition='live')
-		AND (s.kind<>'agent' OR s.harness<>'claude' OR
-			(d.agent=s.agent AND d.harness=s.harness AND d.session=s.session))
+		AND (s.kind<>'agent' OR s.harness NOT `+inRuns+` OR
+			(d.agent=s.agent AND d.harness=s.harness AND d.session IS s.session))
 		AND (p.input_state='open' OR (?7 AND p.input_state='closing'))
 		AND p.exit_code IS NULL AND p.exit_unknown=0 AND p.forget_state='kept'
 		AND (?7 OR `+noFault+`) AND EXISTS (SELECT 1 FROM box_instances WHERE `+runningInstance+`)`,

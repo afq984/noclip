@@ -1,0 +1,46 @@
+> {"id":"initialize:00000000-0000-4000-8000-000000000001","method":"initialize","params":{"clientInfo":{"name":"noclip","version":"1"}}}
+< {"id":"initialize:00000000-0000-4000-8000-000000000001","result":{"platformOs":"linux"}}
+> {"method":"initialized"}
+> {"id":"thread/start:00000000-0000-4000-8000-000000000002","method":"thread/start","params":{"cwd":"/home/test/project","developerInstructions":"Fixture instructions."}}
+< {"id":"thread/start:00000000-0000-4000-8000-000000000002","result":{"thread":{"id":"10000000-0000-4000-8000-000000000001","status":{"type":"idle"}}}}
+> {"id":"turn/start:00000000-0000-4000-8000-000000000003","method":"turn/start","params":{"clientUserMessageId":"00000000-0000-4000-8000-000000000003","input":[{"text":"First","text_elements":[],"type":"text"}],"threadId":"10000000-0000-4000-8000-000000000001"}}
+< {"id":"turn/start:00000000-0000-4000-8000-000000000003","result":{"turn":{"error":null,"id":"10000000-0000-4000-8000-000000000002","status":"inProgress"}}}
+< {"method":"turn/started","params":{"threadId":"10000000-0000-4000-8000-000000000001","turn":{"error":null,"id":"10000000-0000-4000-8000-000000000002","status":"inProgress"}}}
+< {"method":"item/started","params":{"item":{"clientId":"00000000-0000-4000-8000-000000000003","content":[{"text":"First","text_elements":[],"type":"text"}],"id":"10000000-0000-4000-8000-000000000003","type":"userMessage"},"threadId":"10000000-0000-4000-8000-000000000001","turnId":"10000000-0000-4000-8000-000000000002"}}
+< {"method":"item/completed","params":{"item":{"clientId":"00000000-0000-4000-8000-000000000003","content":[{"text":"First","text_elements":[],"type":"text"}],"id":"10000000-0000-4000-8000-000000000003","type":"userMessage"},"threadId":"10000000-0000-4000-8000-000000000001","turnId":"10000000-0000-4000-8000-000000000002"}}
+< {"method":"error","params":{"error":{"message":"Reconnecting... 1/5"},"threadId":"10000000-0000-4000-8000-000000000001","turnId":"10000000-0000-4000-8000-000000000002","willRetry":true}}
+< {"method":"item/started","params":{"item":{"aggregatedOutput":null,"command":"/usr/bin/bash -lc 'printf hello'","exitCode":null,"id":"print","status":"inProgress","type":"commandExecution"},"threadId":"10000000-0000-4000-8000-000000000001","turnId":"10000000-0000-4000-8000-000000000002"}}
+< {"method":"item/completed","params":{"item":{"aggregatedOutput":"hello","command":"/usr/bin/bash -lc 'printf hello'","exitCode":0,"id":"print","status":"completed","type":"commandExecution"},"threadId":"10000000-0000-4000-8000-000000000001","turnId":"10000000-0000-4000-8000-000000000002"}}
+< {"method":"item/started","params":{"item":{"id":"msg_fixture_turn_1","text":"","type":"agentMessage"},"threadId":"10000000-0000-4000-8000-000000000001","turnId":"10000000-0000-4000-8000-000000000002"}}
+< {"method":"item/agentMessage/delta","params":{"delta":"Done.","itemId":"msg_fixture_turn_1","threadId":"10000000-0000-4000-8000-000000000001","turnId":"10000000-0000-4000-8000-000000000002"}}
+< {"method":"item/completed","params":{"item":{"id":"msg_fixture_turn_1","text":"Done.","type":"agentMessage"},"threadId":"10000000-0000-4000-8000-000000000001","turnId":"10000000-0000-4000-8000-000000000002"}}
+< {"method":"turn/completed","params":{"threadId":"10000000-0000-4000-8000-000000000001","turn":{"error":null,"id":"10000000-0000-4000-8000-000000000002","status":"completed"}}}
+> {"id":"turn/start:00000000-0000-4000-8000-000000000004","method":"turn/start","params":{"clientUserMessageId":"00000000-0000-4000-8000-000000000004","input":[{"text":"Second","text_elements":[],"type":"text"}],"threadId":"10000000-0000-4000-8000-000000000001"}}
+< {"id":"turn/start:00000000-0000-4000-8000-000000000004","result":{"turn":{"error":null,"id":"10000000-0000-4000-8000-000000000004","status":"inProgress"}}}
+< {"method":"turn/started","params":{"threadId":"10000000-0000-4000-8000-000000000001","turn":{"error":null,"id":"10000000-0000-4000-8000-000000000004","status":"inProgress"}}}
+< {"method":"item/started","params":{"item":{"clientId":"00000000-0000-4000-8000-000000000004","content":[{"text":"Second","text_elements":[],"type":"text"}],"id":"10000000-0000-4000-8000-000000000005","type":"userMessage"},"threadId":"10000000-0000-4000-8000-000000000001","turnId":"10000000-0000-4000-8000-000000000004"}}
+< {"method":"item/completed","params":{"item":{"clientId":"00000000-0000-4000-8000-000000000004","content":[{"text":"Second","text_elements":[],"type":"text"}],"id":"10000000-0000-4000-8000-000000000005","type":"userMessage"},"threadId":"10000000-0000-4000-8000-000000000001","turnId":"10000000-0000-4000-8000-000000000004"}}
+< {"method":"item/started","params":{"item":{"id":"msg_fixture_turn_2","text":"","type":"agentMessage"},"threadId":"10000000-0000-4000-8000-000000000001","turnId":"10000000-0000-4000-8000-000000000004"}}
+< {"method":"item/agentMessage/delta","params":{"delta":"W","itemId":"msg_fixture_turn_2","threadId":"10000000-0000-4000-8000-000000000001","turnId":"10000000-0000-4000-8000-000000000004"}}
+> {"id":"turn/interrupt:00000000-0000-4000-8000-000000000005","method":"turn/interrupt","params":{"threadId":"10000000-0000-4000-8000-000000000001","turnId":"10000000-0000-4000-8000-000000000004"}}
+< {"id":"turn/interrupt:00000000-0000-4000-8000-000000000005","result":{}}
+< {"method":"turn/completed","params":{"threadId":"10000000-0000-4000-8000-000000000001","turn":{"error":null,"id":"10000000-0000-4000-8000-000000000004","status":"interrupted"}}}
+> {"id":"initialize:00000000-0000-4000-8000-000000000001","method":"initialize","params":{"clientInfo":{"name":"noclip","version":"1"}}}
+< {"id":"initialize:00000000-0000-4000-8000-000000000001","result":{"platformOs":"linux"}}
+> {"method":"initialized"}
+> {"id":"thread/resume:00000000-0000-4000-8000-000000000002","method":"thread/resume","params":{"cwd":"/home/test/project","developerInstructions":"Fixture instructions.","excludeTurns":true,"threadId":"10000000-0000-4000-8000-000000000001"}}
+< {"id":"thread/resume:00000000-0000-4000-8000-000000000002","result":{"thread":{"id":"10000000-0000-4000-8000-000000000001","status":{"type":"idle"}}}}
+> {"id":"turn/start:00000000-0000-4000-8000-000000000006","method":"turn/start","params":{"clientUserMessageId":"00000000-0000-4000-8000-000000000006","input":[{"text":"Third","text_elements":[],"type":"text"}],"threadId":"10000000-0000-4000-8000-000000000001"}}
+< {"id":"turn/start:00000000-0000-4000-8000-000000000006","result":{"turn":{"error":null,"id":"10000000-0000-4000-8000-000000000006","status":"inProgress"}}}
+< {"method":"turn/started","params":{"threadId":"10000000-0000-4000-8000-000000000001","turn":{"error":null,"id":"10000000-0000-4000-8000-000000000006","status":"inProgress"}}}
+< {"method":"item/started","params":{"item":{"clientId":"00000000-0000-4000-8000-000000000006","content":[{"text":"Third","text_elements":[],"type":"text"}],"id":"10000000-0000-4000-8000-000000000007","type":"userMessage"},"threadId":"10000000-0000-4000-8000-000000000001","turnId":"10000000-0000-4000-8000-000000000006"}}
+< {"method":"item/completed","params":{"item":{"clientId":"00000000-0000-4000-8000-000000000006","content":[{"text":"Third","text_elements":[],"type":"text"}],"id":"10000000-0000-4000-8000-000000000007","type":"userMessage"},"threadId":"10000000-0000-4000-8000-000000000001","turnId":"10000000-0000-4000-8000-000000000006"}}
+< {"method":"item/started","params":{"item":{"aggregatedOutput":null,"command":"/usr/bin/bash -lc 'printf refused'","exitCode":null,"id":"ask","status":"inProgress","type":"commandExecution"},"threadId":"10000000-0000-4000-8000-000000000001","turnId":"10000000-0000-4000-8000-000000000006"}}
+< {"id":0,"method":"item/commandExecution/requestApproval","params":{"command":"/usr/bin/bash -lc 'printf refused'","itemId":"ask","threadId":"10000000-0000-4000-8000-000000000001","turnId":"10000000-0000-4000-8000-000000000006"}}
+> {"error":{"code":-32601,"message":"Unsupported request"},"id":0}
+< {"method":"serverRequest/resolved","params":{"requestId":0,"threadId":"10000000-0000-4000-8000-000000000001"}}
+< {"method":"item/completed","params":{"item":{"aggregatedOutput":null,"command":"/usr/bin/bash -lc 'printf refused'","exitCode":null,"id":"ask","status":"failed","type":"commandExecution"},"threadId":"10000000-0000-4000-8000-000000000001","turnId":"10000000-0000-4000-8000-000000000006"}}
+< {"method":"item/started","params":{"item":{"id":"msg_fixture_turn_4","text":"","type":"agentMessage"},"threadId":"10000000-0000-4000-8000-000000000001","turnId":"10000000-0000-4000-8000-000000000006"}}
+< {"method":"item/agentMessage/delta","params":{"delta":"Refused.","itemId":"msg_fixture_turn_4","threadId":"10000000-0000-4000-8000-000000000001","turnId":"10000000-0000-4000-8000-000000000006"}}
+< {"method":"item/completed","params":{"item":{"id":"msg_fixture_turn_4","text":"Refused.","type":"agentMessage"},"threadId":"10000000-0000-4000-8000-000000000001","turnId":"10000000-0000-4000-8000-000000000006"}}
+< {"method":"turn/completed","params":{"threadId":"10000000-0000-4000-8000-000000000001","turn":{"error":null,"id":"10000000-0000-4000-8000-000000000006","status":"completed"}}}

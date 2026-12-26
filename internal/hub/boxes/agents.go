@@ -10,7 +10,6 @@ import (
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/store"
 )
 
@@ -171,8 +170,8 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 	}
 	a.Driver = &hub.Driver{Run: job, StartedAt: begun, Resume: resume && r.disposition == "ended", UserStopped: stopped}
 	a.Driver.State, a.Driver.Reason = r.driver()
-	if a.Driver.State == "failed" {
-		a.Driver.Error = lastLines(claude.Stderr(saved))
+	if a.Driver.State == "failed" && runs(harness) {
+		a.Driver.Error = lastLines(codecs[harness].stderr(saved))
 	}
 	// One that failed to take a session over doesn't have it: its key would
 	// stand for the agent that has it now (HostConversations).

@@ -46,9 +46,10 @@ func tookUsers(turn string) string {
 // latestResults reads a run's results from the end of its output, so that the
 // cost is that of the results asked for, however long the run. An Interrupt that
 // the harness took after the turn it names had ended is that of the turn it did
-// end, as hitTurn says.
+// end, as hitTurn says. Claude Code's results have a subtype, and Codex's a status.
 var latestResults = `SELECT
-		coalesce(CAST(e.payload AS TEXT)->>'subtype'='success' AND NOT CAST(e.payload AS TEXT)->>'error',0),
+		coalesce(CAST(e.payload AS TEXT)->>'subtype'='success' AND NOT CAST(e.payload AS TEXT)->>'error',
+			CAST(e.payload AS TEXT)->>'status'='completed',0),
 		EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.job=s.job AND r.kind='interrupt'
 			AND CASE WHEN ` + tookLate + ` THEN ` + hitTurn + `=e.turn ELSE r.turn=e.turn END),
 		` + tookUsers("e.turn") + `

@@ -21,6 +21,7 @@ type Checkpoint struct {
 // Input is everything one call reads. Decoding depends on nothing else.
 type Input struct {
 	Checkpoint
+	Harness              string // the agent's, which says whose package decodes this
 	Session              string // the run's session, read with version zero
 	Stdout, Stderr       []byte // the bytes after each saved position
 	StdoutEOF, StderrEOF bool   // whether each stream has ended after those bytes

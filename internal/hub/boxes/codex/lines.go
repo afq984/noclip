@@ -1,0 +1,121 @@
+// Package codex speaks the app-server stdio protocol. The hub saves the
+// bytes before dispatch and decides which step, if any, to send next.
+package codex
+
+import (
+	"encoding/json"
+	"errors"
+	"path"
+	"regexp"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/afq984/noclip/internal/box/client"
+	"github.com/afq984/noclip/internal/box/harness"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
+)
+
+const maxID = 256 // bytes in a turn ID or a server request ID, before JSON quoting
+
+const LineVersion = "noclip-codex-line/1"
+
+type Start struct{ Thread, Folder, Model, Instructions, Programs string }
+
+type object = map[string]any
+
+var integer = regexp.MustCompile(`^-?(0|[1-9][0-9]*)$`)
+var uuid = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+var ErrInput = errors.New("codex: invalid input")
+
+func directory(s string) bool {
+	return path.IsAbs(s) && path.Clean(s) == s && utf8.ValidString(s) && !strings.ContainsRune(s, 0)
+}
+
+func (s Start) valid() bool {
+	return directory(s.Folder) && (s.Thread == "" || uuid.MatchString(s.Thread)) && utf8.ValidString(s.Model) && utf8.ValidString(s.Instructions)
+}
+
+// Command leaves the run's messaging credentials to the hub.
+func Command(home string, s Start) (client.Command, error) {
+	h, ok := harness.Lookup(harness.Codex)
+	if !ok || !directory(home) || !s.valid() {
+		return client.Command{}, ErrInput
+	}
+	search := "/usr/local/bin:/usr/bin:/bin"
+	if s.Programs != "" {
+		if !directory(s.Programs) || strings.Contains(s.Programs, ":") {
+			return client.Command{}, ErrInput
+		}
+		search = s.Programs + ":" + search
+	}
+	return client.Command{Args: []string{h.Command, "app-server", "--stdio"}, Dir: s.Folder, Env: []string{"HOME=" + home, "PATH=" + search, "LANG=C.UTF-8"}}, nil
+}
+
+func request(id, method string, params object) (adapter.Line, error) {
+	if !uuid.MatchString(id) {
+		return adapter.Line{}, ErrInput
+	}
+	b, err := json.Marshal(object{"id": method + ":" + id, "method": method, "params": params})
+	return adapter.Line{ID: id, Bytes: append(b, '\n')}, err
+}
+
+func InitializeLine(id string) (adapter.Line, error) {
+	return request(id, "initialize", object{"clientInfo": object{"name": "noclip", "version": "1"}})
+}
+
+// ThreadLine is one journaled write after initialize succeeds.
+func ThreadLine(id string, s Start) (adapter.Line, error) {
+	if !s.valid() {
+		return adapter.Line{}, ErrInput
+	}
+	method, p := "thread/start", object{"cwd": s.Folder, "developerInstructions": s.Instructions}
+	if s.Model != "" {
+		p["model"] = s.Model
+	}
+	if s.Thread != "" {
+		method, p["threadId"], p["excludeTurns"] = "thread/resume", s.Thread, true
+	}
+	line, err := request(id, method, p)
+	if err == nil {
+		line.Bytes = append([]byte("{\"method\":\"initialized\"}\n"), line.Bytes...)
+	}
+	return line, err
+}
+
+func PromptLine(id, thread, text string) (adapter.Line, error) {
+	if !uuid.MatchString(thread) || text == "" || !utf8.ValidString(text) {
+		return adapter.Line{}, ErrInput
+	}
+	return request(id, "turn/start", object{"threadId": thread, "clientUserMessageId": id, "input": []object{{"type": "text", "text": text, "text_elements": []any{}}}})
+}
+
+func InterruptLine(id, thread, turn string) (adapter.Line, error) {
+	if !uuid.MatchString(thread) || turn == "" || len(turn) > maxID || !utf8.ValidString(turn) {
+		return adapter.Line{}, ErrInput
+	}
+	return request(id, "turn/interrupt", object{"threadId": thread, "turnId": turn})
+}
+
+// Preserve the direction and type of server IDs, even beyond float64 precision.
+func serverID(id json.RawMessage) string {
+	if len(id) <= maxID && integer.Match(id) {
+		return string(id)
+	}
+	var s *string
+	if !utf8.Valid(id) || json.Unmarshal(id, &s) != nil || s == nil || len(*s) > maxID {
+		return ""
+	}
+	b, _ := json.Marshal(*s)
+	return string(b)
+}
+
+// RefuseLine answers even unfamiliar methods. Only the server ID goes on
+// the wire. The hub supplies the journal UUID in Line.ID before saving.
+func RefuseLine(id, request, method string) (adapter.Line, error) {
+	server := serverID(json.RawMessage(request))
+	if !uuid.MatchString(id) || server == "" || method == "" {
+		return adapter.Line{}, ErrInput
+	}
+	b, err := json.Marshal(object{"id": json.RawMessage(server), "error": object{"code": -32601, "message": "Unsupported request"}})
+	return adapter.Line{ID: id, Bytes: append(b, '\n')}, err
+}

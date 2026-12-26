@@ -72,7 +72,7 @@ func (x *liveLoop) lookElsewhere(ctx context.Context, all []*liveAgent) {
 	}
 	// A new run counts before it's ready: the pass that finds it so writes to it.
 	// One that is being stopped counts to its end: no later run looks at its time.
-	all = slices.DeleteFunc(slices.Clone(all), func(a *liveAgent) bool { return a.startup == "failed" })
+	all = slices.DeleteFunc(slices.Clone(all), func(a *liveAgent) bool { return a.startup == "failed" || a.harness != "claude" })
 	if x.local.id != launch.HostID || len(all) == 0 {
 		o.know(nil)
 		return

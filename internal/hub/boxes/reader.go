@@ -58,17 +58,17 @@ func (r *router) readTurn(ctx context.Context, process int) (func(), error) {
 func (l localRecords) outputStart(ctx context.Context, k child) (claude.Input, error) {
 	var in claude.Input
 	c := &in.Checkpoint
-	err := l.db.DB.QueryRowContext(ctx, `SELECT s.session,p.stdout_consumed,p.stderr_consumed,
+	err := l.db.DB.QueryRowContext(ctx, `SELECT s.harness,coalesce(s.session,''),p.stdout_consumed,p.stderr_consumed,
 		coalesce(p.adapter_version,0),p.adapter_state FROM box_starts s
 		JOIN box_processes p USING(box,instance,process) JOIN box_instances i USING(box,instance)
 		JOIN box_drivers d USING(box,job,agent,harness) JOIN boxes b ON b.id=s.box
 		WHERE s.box=? AND s.instance=? AND s.process=? AND s.job=? AND s.start_id=? AND b.runtime_dir=?
 		AND b.phase='running' AND i.revision=b.launch_revision AND s.revision=i.revision AND i.retired_at IS NULL
-		AND s.kind='agent' AND s.harness='claude' AND p.forget_state='kept'
+		AND s.kind='agent' AND s.harness `+inRuns+` AND p.forget_state='kept'
 		AND (d.disposition='live' OR EXISTS (SELECT 1 FROM box_stream_ranges f
 			WHERE f.box=s.box AND f.instance=s.instance AND f.process=s.process
 			AND f.kind='fault' AND f.code='driver_inactive'))`,
-		k.Box, k.Instance, k.Process, k.Job, k.ID, l.runtime).Scan(&in.Session, &c.Stdout, &c.Stderr, &c.Version, &c.State)
+		k.Box, k.Instance, k.Process, k.Job, k.ID, l.runtime).Scan(&in.Harness, &in.Session, &c.Stdout, &c.Stderr, &c.Version, &c.State)
 	return in, err
 }
 
@@ -232,7 +232,7 @@ func (x *outputReader) drain(ctx context.Context, r *router, unchanged int64) er
 func (x *outputReader) consume(ctx context.Context, l localRecords, faults []streamRange) error {
 	in := &x.in
 	for {
-		d, err := claude.DecodeRead(*in)
+		d, err := codecs[in.Harness].decode(*in)
 		if err != nil {
 			return err
 		}
@@ -273,8 +273,8 @@ func (x *outputReader) consume(ctx context.Context, l localRecords, faults []str
 			}
 		}
 		in.Checkpoint = claude.Checkpoint{Stdout: p.Stdout, Stderr: p.Stderr, Version: p.Version, State: p.State}
-		if d.Moved != "" { // unless another agent has that session
-			if err := l.db.DB.QueryRowContext(ctx, "SELECT session FROM box_starts WHERE box=? AND job=?", x.k.Box, x.k.Job).Scan(&in.Session); err != nil {
+		if d.Moved != "" || in.Session == "" { // unless another agent has that session
+			if err := l.db.DB.QueryRowContext(ctx, "SELECT coalesce(session,'') FROM box_starts WHERE box=? AND job=?", x.k.Box, x.k.Job).Scan(&in.Session); err != nil {
 				return err
 			}
 		}

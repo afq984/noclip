@@ -19,7 +19,7 @@ const processBinding = ` FROM box_processes p JOIN box_starts s USING(box,instan
 	AND b.runtime_dir=?6 AND b.phase='running' AND i.retired_at IS NULL
 	AND i.revision=b.launch_revision AND s.revision=i.revision AND s.outcome='started'`
 
-const agentBinding = processBinding + ` AND s.kind='agent' AND s.harness='claude'`
+const agentBinding = processBinding + ` AND s.kind='agent' AND s.harness ` + inRuns
 
 // Watch reports exit independently of the pipes. A failed wait can
 // authorize cleanup but can never become proof of a known exit.
@@ -32,7 +32,7 @@ func (l localRecords) saveExit(ctx context.Context, k child, p wire.Process, hel
 			WHERE box=?1 AND instance=?2 AND process=?3 AND forget_state='kept'
 			AND ((exit_code IS NULL AND exit_unknown=0) OR (exit_code IS ?7 AND exit_unknown=?8))
 			AND EXISTS (SELECT 1`+processBinding+` AND CASE WHEN ?9 THEN s.agent IS NULL AND s.kind<>'agent'
-				ELSE s.kind='agent' AND s.harness='claude' END)`,
+				ELSE s.kind='agent' AND s.harness `+inRuns+` END)`,
 			k.Box, k.Instance, k.Process, k.Job, k.ID, l.runtime, p.Exit, p.ExitUnknown, helper); err != nil {
 			return err
 		}
