@@ -316,6 +316,8 @@ export class HubApp extends SignalWatcher(LitElement) {
     if (this.media) return;
     // Wherever the focus is: a press on a sheet's text takes it out of the sheet.
     if (e.key === "Escape" && (this.healthOpen || this.promptsOpen)) {
+      // Taken: what stands beside the sheet lets this one go (file-view.ts).
+      e.preventDefault();
       this.healthOpen = false;
       this.promptsOpen = false;
       return;
@@ -2091,6 +2093,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         @click=${(e: Event) => e.stopPropagation()}
         @keydown=${(e: KeyboardEvent) => {
           if (e.key === "Escape") {
+            e.preventDefault();
             this.healthOpen = false;
             this.promptsOpen = false;
           }

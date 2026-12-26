@@ -215,6 +215,32 @@ test.describe("at a desk", () => {
     await expect(view(page)).toBeVisible();
   });
 
+  for (const [where, focused] of [
+    ["on ⋯", (page: Page) => page.getByRole("button", { name: "More" })],
+    ["in the field", field],
+    [
+      "in the sheet",
+      (page: Page) =>
+        page
+          .getByRole("dialog", { name: "Conversation" })
+          .getByRole("button")
+          .first(),
+    ],
+  ] as const)
+    test(`Escape with the focus ${where} closes the sheet of ⋯, and only it`, async ({
+      page,
+    }) => {
+      await open(page);
+      await file(page);
+      await page.getByRole("button", { name: "More" }).click();
+      const sheet = page.getByRole("dialog", { name: "Conversation" });
+      await expect(sheet).toBeVisible();
+      await focused(page).focus();
+      await page.keyboard.press("Escape");
+      await expect(sheet).toHaveCount(0);
+      await expect(view(page)).toBeVisible();
+    });
+
   test("a picture opened over the file closes first", async ({ page }) => {
     await open(page);
     await file(page);
@@ -397,6 +423,26 @@ test.describe("at a desk", () => {
     // It's the entry it was opened over, not a new one.
     await page.goBack();
     await expect(page).not.toHaveURL(/\/a1/);
+  });
+});
+
+test.describe("the connection's sheet beside a file", () => {
+  test.use({ viewport: { width: 1400, height: 800 } });
+
+  test("Escape with the focus on what opened it closes only the sheet", async ({
+    page,
+  }) => {
+    await open(page);
+    await file(page);
+    await page.evaluate(() => window.__mockHub!.online(false));
+    const health = page.locator(".desktop-agents button.health");
+    await health.click();
+    const sheet = page.getByRole("dialog", { name: "Connection details" });
+    await expect(sheet).toBeVisible();
+    await health.focus();
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+    await expect(view(page)).toBeVisible();
   });
 });
 
