@@ -8,7 +8,7 @@ export type BoxPress = "start" | "stop";
  * sends its code. */
 export const couldnt = (press: BoxPress, err: { code: string; msg: string }) =>
   `Couldn't ${press}${err.msg === err.code ? ". The hub's log says why." : `: ${err.msg}`}`;
-type Asked = { was: Box; press: BoxPress };
+type Asked = { was: Box; press: BoxPress | "delete" };
 
 /** What this app has asked of boxes. A press is pending until its reply, or until the hub lists
  * the box differently: from then on the hub's state is what shows. Nothing is sent again or kept
@@ -22,11 +22,24 @@ export class BoxAsks {
   /** Closed boxes a Stop worked on. They stay `closed`, so no state of theirs says it. */
   private stops = new Signal.State(new Set<string>());
 
-  readonly deleting = new Set<string>();
+  reset() {
+    this.asked.set(new Map());
+    this.failed.set(new Map());
+    this.stops.set(new Set());
+  }
+  /** Did this device request the deletion the hub now lists? An unrelated
+   * delta can still contain the old failure while a retry waits. */
+  takeDelete(id: string, listed?: Box) {
+    const asked = this.asked.get().get(id);
+    if (asked?.press !== "delete" || asked.was === listed) return false;
+    this.put(this.asked, id, undefined);
+    return true;
+  }
   async remove(model: HubStore, box: Box, leave = false) {
     const id = box.box;
-    if (!model.online || this.deleting.has(id)) return;
-    this.deleting.add(id);
+    if (!model.online || this.pending(box) === "delete") return;
+    const mine: Asked = { was: box, press: "delete" };
+    this.put(this.asked, id, mine);
     this.put(this.failed, id, undefined);
     model.catchUps.cancelBox(id);
     const reply = await model.askRequest({
@@ -35,10 +48,11 @@ export class BoxAsks {
       box: id,
       ...(leave ? { leave } : {}),
     });
+    if (this.asked.get().get(id) !== mine) return;
     const now = model.boxes.find((b) => b.box === id);
-    if (now?.deletion) this.deleting.delete(id);
+    if (reply?.t !== "ok" || !now || now.deletion)
+      this.put(this.asked, id, undefined);
     if (reply?.t !== "ok" && now && now.phase !== "deleting") {
-      this.deleting.delete(id);
       this.put(this.failed, id, {
         text:
           reply?.t === "err"
@@ -49,6 +63,8 @@ export class BoxAsks {
   }
   pending(box: Box) {
     const asked = this.asked.get().get(box.box);
+    // A queued Delete outlasts changes from the Start ahead of it.
+    if (asked?.press === "delete") return asked.press;
     return asked?.was === box ? asked.press : undefined;
   }
   failure(box: Box) {
@@ -73,7 +89,13 @@ export class BoxAsks {
   async send(model: HubStore, box: Box, press: BoxPress) {
     // A Stop goes out while a Start waits: it cancels it (api.md §2.9).
     const waits = this.pending(box);
-    if (!model.online || waits === "stop" || waits === press) return;
+    if (
+      !model.online ||
+      waits === "delete" ||
+      waits === "stop" ||
+      waits === press
+    )
+      return;
     const mine = { was: box, press };
     this.put(this.asked, box.box, mine);
     this.put(this.failed, box.box, undefined);
@@ -96,8 +118,8 @@ export class BoxAsks {
       if (model.boxes.includes(box) && !this.stopped(box))
         await new Promise((done) => setTimeout(done, 5000));
     }
-    if (this.asked.get().get(box.box) === mine)
-      this.put(this.asked, box.box, undefined);
+    if (this.asked.get().get(box.box) !== mine) return;
+    this.put(this.asked, box.box, undefined);
     const now = model.boxes.find((b) => b.box === box.box);
     if (reply?.t === "err" && reply.detail?.reason === "setup" && now)
       this.put(this.failed, box.box, {

@@ -440,15 +440,17 @@ export class HubAgents extends SignalWatcher(LitElement) {
             const ended = inBox.filter((a) => inStoppedFold(m, a));
             const others = inBox.filter((a) => !ended.includes(a));
             const off = !!m.boxSupport?.off;
-            const pending = m.online ? m.boxAsks.pending(box) : undefined;
+            const asked = m.boxAsks.pending(box);
+            const deleting = asked === "delete";
+            const pending = m.online || deleting ? asked : undefined;
             const halted = m.boxAsks.stopped(box);
-            const stopping = pending === "stop";
-            const note = stopping ? "Stopping…" : boxNote(box, off);
+            const busy = deleting || pending === "stop";
+            const note = boxNote(box, off, pending);
             const host = box.kind === "host";
-            const offer = halted || stopping ? undefined : boxOffer(box, off);
+            const offer = halted || busy ? undefined : boxOffer(box, off);
             const why = halted
               ? "Its processes have stopped."
-              : stopping
+              : busy
                 ? ""
                 : boxWhy(box, off);
             const failure = m.boxAsks.failure(box);
@@ -482,7 +484,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
                 </h2>
                 ${
                   // The room is kept where a box offers nothing, so the words stay in one column.
-                  (offer || (!stopping && canDelete(m, box))) && !host
+                  (offer || (!busy && canDelete(m, box))) && !host
                     ? html`<button
                         class="icon-btn box-more"
                         aria-label=${`Box ${box.label} actions`}
@@ -497,7 +499,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
               </div>
               <div ?hidden=${!!m.folded[`box:${box.box}`]}>
                 ${
-                  box.deletion
+                  box.deletion && !deleting
                     ? html`<div class="box-notice">
                         <p>${boxStatus(box).why}</p>
                         <button
@@ -563,7 +565,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
                 )}
                 ${ended.length ? this.stoppedFold(box.box, ended) : nothing}
                 ${
-                  !inBox.length && this.knownIdle(box)
+                  !deleting && !inBox.length && this.knownIdle(box)
                     ? html`<p class="box-notice">
                         ${picks(m, box).length ? "No agents." : "Agents can't be started here."}
                       </p>`

@@ -211,7 +211,9 @@ export const boxWaits = (note: string) => waiting.has(note);
 const unchecked = (box: Box, off: boolean) =>
   off && box.kind !== "host" && box.phase === "running";
 /** The word a box's heading shows, or "" while it runs normally. */
-export function boxNote(box: Box, off = false) {
+export function boxNote(box: Box, off = false, pending?: BoxPress | "delete") {
+  if (pending === "delete") return words.deleting;
+  if (pending === "stop") return words.stopping;
   if (box.deletion) return "Not deleted";
   if (unchecked(box, off)) return "Not checked";
   // Nothing for the user to fix, whatever stopped it.

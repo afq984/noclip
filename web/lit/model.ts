@@ -932,7 +932,7 @@ export class HubStore extends HubState {
         if (id === "host" || (b && b.phase !== "deleting")) continue;
         const label = b?.label ?? before.find((b) => b.box === id)?.label;
         const machine = boxMachine(id);
-        const mine = this.boxAsks.deleting.delete(id);
+        const mine = this.boxAsks.takeDelete(id, b);
         if (this.route.split("/")[2] === machine) {
           this.push.clear();
           if (mine) this.navigate("/", true);
@@ -1953,7 +1953,7 @@ export class HubStore extends HubState {
     this.approvalDefaults = [];
     this.machines = [];
     this.deleted.clear();
-    this.boxAsks.deleting.clear();
+    this.boxAsks.reset();
     this.boxes = [];
     this.boxSupport = undefined;
     this.boxCreate.reset();
