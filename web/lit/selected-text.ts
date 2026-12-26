@@ -1,4 +1,5 @@
 import type { CommentSelection } from "../shared/protocol.ts";
+import { rowsInRange } from "./line-blocks.ts";
 import type { Range as Lines } from "./line-picking.ts";
 import { sourcePlace } from "./source-place.ts";
 
@@ -133,7 +134,7 @@ export function selectionIn(
 ): (Lines & { selection?: CommentSelection; words: string }) | undefined {
   const shown = !!prose;
   const found: Found[] = [];
-  const rows = [...container.querySelectorAll<HTMLElement>("[data-from]")];
+  const rows = rowsInRange(container, range);
   for (const row of rows) {
     if (!range.intersectsNode(row)) continue;
     const text = read(row);

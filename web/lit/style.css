@@ -1272,6 +1272,20 @@ hub-new-agent {
 .prose > .md-heading:first-child {
   margin-top: 0;
 }
+/* A long file's text is in blocks (line-blocks.ts), whose parts stand as they would without. The
+   **+** and the bar of a picked part reach out of them on the left. */
+.prose > .line-block {
+  overflow-clip-margin: var(--space-6);
+}
+.prose > .line-block > * + * {
+  margin-top: var(--space-3);
+}
+.prose > .line-block > .md-heading + *,
+.prose > .line-block > .md-part:has(> .md-heading) + *,
+.prose > .line-block:first-child > .md-heading:first-child,
+.prose > .line-block:first-child > .md-part:first-child > .md-heading {
+  margin-top: 0;
+}
 .prose ul {
   padding-left: var(--space-5);
 }
@@ -4856,7 +4870,7 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   :root {
     --pane-at: 400px;
   }
-  :root:has(.app-shell.with-pane) {
+  :root.with-pane {
     --pane-w: var(--pane-at);
   }
   .app-shell.with-pane {
@@ -4883,7 +4897,7 @@ hub-sent-files:has(.file, .thumb + .thumb) {
     /* The list, and the conversation, 400 to 440 px. */
     --pane-at: calc(var(--list-w) + clamp(400px, 20vw + 120px, 440px));
   }
-  :root:has(.app-shell.with-pane) {
+  :root.with-pane {
     --pane-w: calc(var(--pane-at) - var(--list-w));
   }
   .app-shell.with-pane .desktop-agents {
@@ -4943,6 +4957,30 @@ hub-sent-files:has(.file, .thumb + .thumb) {
 .file-lines {
   width: max-content;
   min-width: 100%;
+}
+/* Lines in blocks, which the browser passes over while they're off screen (line-blocks.ts). What
+   a row draws just outside itself, as a focus ring, isn't cut at a block's edge. */
+.line-block {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto var(--block-height);
+  overflow-clip-margin: var(--space-1);
+}
+/* The widest line, unseen, so that the text scrolls sideways to its end though the block it's in
+   is passed over. As generated content it's no text to find or copy. */
+.file-widest {
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  tab-size: 4;
+}
+.file-widest::after {
+  content: attr(data-text);
+  display: block;
+  margin-left: calc(var(--gutter-width) + var(--space-4) + 20px);
+  padding-right: var(--space-4);
+  white-space: pre;
 }
 .file-line {
   display: flex;
@@ -5039,6 +5077,9 @@ hub-sent-files:has(.file, .thumb + .thumb) {
 @media (max-width: 899px) {
   .file-lines {
     width: auto;
+  }
+  .file-widest {
+    display: none;
   }
   .file-line-text {
     min-width: 0;
@@ -5199,7 +5240,7 @@ tr > * > .md-plus {
     font: var(--weight-strong) var(--text-sm) / 1 var(--font-sans);
   }
   /* Room for it at every width of the window. */
-  .viewer--file .viewer-stage:has(.md-plus) {
+  .viewer--file .viewer-stage:has(> .prose[data-parts]) {
     padding-inline: var(--space-5);
   }
 }

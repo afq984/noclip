@@ -5,7 +5,16 @@ import { boxPreviewRefused } from "../shared/preview.ts";
 const root = document.documentElement;
 addEventListener(
   "keydown",
-  () => root.toggleAttribute("data-keys", true),
+  (event: KeyboardEvent) => {
+    // Typing in a field moves no focus, and marking the root restyles all that's on screen, a
+    // long file with it: the first letter would wait for that.
+    const writing =
+      (event.target as Element).matches?.(
+        "textarea, input:not([type=checkbox], [type=radio])",
+      ) &&
+      (event.key.length === 1 || event.key === "Backspace");
+    if (!writing) root.toggleAttribute("data-keys", true);
+  },
   true,
 );
 addEventListener("pointerdown", () => root.removeAttribute("data-keys"), true);

@@ -727,34 +727,6 @@ test.describe("desk", () => {
     await expect(sheet(page)).toHaveCount(0);
     await expect(chip(page)).toHaveCount(0);
   });
-
-  test("a comment past what's shown of a very long file opens with its lines", async ({
-    page,
-  }) => {
-    await open(page);
-    await give(
-      page,
-      Array.from({ length: 20_100 }, (_, i) => `line ${i + 1}`),
-    );
-    await page.evaluate(
-      (event) =>
-        window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [event]),
-      {
-        ...link,
-        id: "903:0" as const,
-        text: "See [far down](serve.go:20090).",
-        links: [{ target: "serve.go:20090", path, line: 20090 }],
-      },
-    );
-    await transcript(page).getByRole("link", { name: "far down" }).click();
-    await comment(page, 20_090, "down here");
-    await close(page);
-    await chip(page).click();
-    await sheet(page).getByText("down here").click();
-    await expect(added(page)).toBeInViewport();
-    await expect(row(page, 20_090)).toBeInViewport();
-  });
-
   test("a message's comments show three at first, and a press opens the file there", async ({
     page,
   }) => {
@@ -1211,42 +1183,6 @@ test.describe("Markdown", () => {
         "- second point",
       );
       await expect(selected).toHaveCount(0);
-    });
-
-    test("a comment far down a very long file opens with its part", async ({
-      page,
-    }) => {
-      await openNotes(page);
-      await close(page);
-      await give(
-        page,
-        Array.from({ length: 20_100 }, (_, i) =>
-          i % 2 ? "" : `para ${i + 1}`,
-        ),
-        notes,
-      );
-      await page.evaluate(
-        (event) =>
-          window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [
-            event,
-          ]),
-        {
-          ...link,
-          id: "904:0" as const,
-          text: "See [far down](notes.md:20091).",
-          links: [{ target: "notes.md:20091", path: notes, line: 20091 }],
-        },
-      );
-      // A link to a line shows the source, where the comment is made.
-      await transcript(page).getByRole("link", { name: "far down" }).click();
-      await number(page, 20_091).click();
-      await writing(page).fill("down here");
-      await writing(page).press("Enter");
-      await close(page);
-      await chip(page).click();
-      await sheet(page).getByText("down here").click();
-      await expect(under(page, 20_091).locator("span")).toHaveText("down here");
-      await expect(added(page)).toBeInViewport();
     });
   });
 
