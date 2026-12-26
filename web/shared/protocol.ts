@@ -320,16 +320,33 @@ export interface Box {
    */
   models?: ModelChoice[];
 }
-/** A harness a box can be given. `agents` says whether the hub can start its agents. */
+/**
+ * A harness a box can be given, and what noclip can do with its agents. The app offers what is
+ * said here and never goes by the harness's name: what isn't said isn't offered. The entry of an
+ * agent is the one with its `kind`.
+ */
 export interface BoxHarness {
   kind: string;
   name: string;
+  /** Whether the hub can start its agents. */
   agents: boolean;
   /**
    * The modes it can be started in, the default first; present when `agents` is. The
    * app sends only listed ones. They are ones that don't ask for permission.
    */
   modes?: string[];
+  /** Where its agents can be started, among what has it in `Box.harnesses`. */
+  places?: ("host" | "box")[];
+  /** A start can name a model and an effort, of the box's `models`. */
+  models?: true;
+  /** A message sent while a turn runs goes in between two of its steps. Otherwise it waits until the turn has ended. */
+  midTurn?: true;
+  /** What an agent takes as commands before `agent.commands` has any of it. Absent: nothing is one. */
+  commands?: string[];
+  /** The program and its arguments that go on with an agent's `session` in a terminal, before the session's ID. */
+  terminal?: string[];
+  /** A conversation of the host's that noclip didn't start can go on here, where its row says so. */
+  continues?: true;
 }
 /**
  * A box agent's identity: the box's ID and the agent's ID within it, for the
@@ -520,8 +537,8 @@ export interface Agent extends ChatAgent {
   /** The box holding this agent; absent outside boxes. */
   box?: BoxRef;
   /**
-   * A Claude Code host agent's session, once it has a conversation: with `cwd`,
-   * what `claude --resume` needs in a terminal. Two writers lose messages, so
+   * A host agent's session, once it has a conversation: with `cwd`, what its
+   * harness's `terminal` needs. Two writers lose messages, so
    * the app offers the command only once `driver` says the agent has ended.
    */
   session?: string;

@@ -209,7 +209,11 @@ export class MockBoxes {
   boxes: Box[];
   /** Undefined is a hub without box support. */
   harnesses: BoxHarness[] | undefined = [
-    { kind: "claude", name: "Claude Code", agents: true, modes: ["bypassPermissions"] },
+    {
+      kind: "claude", name: "Claude Code", agents: true, modes: ["bypassPermissions"], places: ["host", "box"],
+      models: true, midTurn: true, commands: ["clear", "new", "reset", "compact", "model", "effort"],
+      terminal: ["claude", "--resume"], continues: true,
+    },
     { kind: "codex", name: "Codex", agents: false },
   ];
   private host: BoxHost;

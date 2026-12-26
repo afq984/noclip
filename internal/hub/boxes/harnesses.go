@@ -1,0 +1,45 @@
+package boxes
+
+import "slices"
+
+// Harness is what the app is told of a harness: its name, and what noclip can do with its
+// agents. The app offers what is said here, and what isn't said, not (docs/decisions.md,
+// Capabilities).
+type Harness struct {
+	Kind   string `json:"kind"`
+	Name   string `json:"name"`
+	Agents bool   `json:"agents"` // whether any can be started, resumed and written to
+	// Modes are those an agent can be started in, the default first.
+	Modes []string `json:"modes,omitempty"`
+	// Places are where an agent can be started: on the "host", in a "box".
+	Places []string `json:"places,omitempty"`
+	// Models says that a start can name a model and an effort, of the box's list.
+	Models bool `json:"models,omitempty"`
+	// MidTurn says that a message sent while a turn runs goes in between two of its steps.
+	MidTurn bool `json:"midTurn,omitempty"`
+	// Commands are what an agent takes as commands before it has listed its own.
+	Commands []string `json:"commands,omitempty"`
+	// Terminal is the program and its arguments that go on with a session in a terminal, before
+	// the session's ID.
+	Terminal []string `json:"terminal,omitempty"`
+	// Continues says that a conversation of the host's that noclip didn't start can go on here.
+	Continues bool `json:"continues,omitempty"`
+}
+
+var harnesses = []Harness{
+	{Kind: "claude", Name: "Claude Code", Modes: ClaudeModes, Places: []string{"host", "box"}, Models: true, MidTurn: true,
+		Commands: []string{"clear", "new", "reset", "compact", "model", "effort"}, Terminal: []string{"claude", "--resume"}, Continues: true},
+	{Kind: "codex", Name: "Codex", Places: []string{"host"}, Terminal: []string{"codex", "resume"}},
+}
+
+// Harnesses are all that a box can be given. Of one whose agents this hub doesn't offer it says
+// only the name.
+func Harnesses() []Harness {
+	all := slices.Clone(harnesses)
+	for i, h := range all {
+		if all[i].Agents = codecs[h.Kind].offered; !all[i].Agents {
+			all[i] = Harness{Kind: h.Kind, Name: h.Name}
+		}
+	}
+	return all
+}
