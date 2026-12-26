@@ -137,3 +137,77 @@ func TestChangedTrajectory(t *testing.T) {
 		t.Fatal("stale frames survived replacement")
 	}
 }
+
+func TestWholePageStartsWithNewestBatch(t *testing.T) {
+	s, db := database(t, "schema", "steps")
+	r, now := reader(s)
+	r.Live(chunk("step-3", "before-command", false))
+	r.Live(chunk("", "standalone", false))
+	refresh(t, r)
+	appendRows(t, db, 26, 300)
+	r.Live(chunk("step-3", "late", false))
+	*now = r.NextRead()
+	u := refresh(t, r)
+	if !u.Whole || u.FromStart || len(u.Entries) != 64 || u.Entries[0].ID != 238*spacing {
+		t.Fatal("old frame moved page start", len(u.Entries), u.Entries[0].ID)
+	}
+	all := u.Entries
+	for {
+		old, top, err := r.Before(t.Context(), u.Gen, all[0].ID)
+		if err != nil || len(old) == 0 {
+			t.Fatal(err)
+		}
+		all = append(old, all...)
+		if top {
+			break
+		}
+	}
+	if len(all) != 302 || all[4].Events[0].Text.Text != "standalone" {
+		t.Fatal(len(all))
+	}
+	for i, e := range all {
+		if i == 4 {
+			continue
+		}
+		if i > 4 {
+			i--
+		}
+		if e.ID != int64(i+1)*spacing {
+			t.Fatal("gap", i, e.ID)
+		}
+	}
+}
+
+func TestLateCommand(t *testing.T) {
+	for _, action := range []string{"update", "exit", "before"} {
+		t.Run(action, func(t *testing.T) {
+			s, db := database(t, "schema", "background")
+			r, now := reader(s)
+			refresh(t, r)
+			appendRows(t, db, 6, 103)
+			*now = now.Add(lookFor + time.Second)
+			u := refresh(t, r)
+			if !r.NextRead().IsZero() {
+				t.Fatal("unbounded polling")
+			}
+			fixture(t, db, "finished")
+			if action == "before" {
+				older, _, err := r.Before(t.Context(), u.Gen, u.Entries[0].ID)
+				if err != nil || len(older[1].Events) != 2 || older[1].Events[1].Result == nil {
+					t.Fatal("old page", err)
+				}
+				return
+			}
+			if action == "exit" {
+				r.Ended()
+			} else {
+				r.Live(adapter.Live{Type: "tool_call_update", Frame: []byte(`{"params":{"update":{"toolCallId":"20000000-0000-4000-8000-000000000001","status":"completed"}}}`)})
+			}
+			*now = r.NextRead()
+			got := refresh(t, r)
+			if got.Whole || len(got.Entries) != 1 || got.Entries[0].ID != 3*spacing || len(got.Entries[0].Events) != 2 || got.Entries[0].Events[1].Result == nil {
+				t.Fatal("missed late completion", got)
+			}
+		})
+	}
+}

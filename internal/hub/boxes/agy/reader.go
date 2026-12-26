@@ -30,13 +30,18 @@ type Reader struct {
 	gen, trajectory string
 	now             func() time.Time
 	next, earliest  time.Time
-	watch           map[int64]time.Time // entry ID -> deadline, also for rows above the page
+	watch           map[int64]watch // includes unfinished rows above the page
 	tail            map[int64]step
 	last            int64
 }
 
+type watch struct {
+	until time.Time
+	call  string
+}
+
 func NewReader(s Source) *Reader {
-	return &Reader{source: s, now: time.Now, watch: map[int64]time.Time{}}
+	return &Reader{source: s, now: time.Now, watch: map[int64]watch{}}
 }
 
 // NextRead returns zero if nothing needs another look. A result asks
@@ -55,9 +60,10 @@ func (r *Reader) wake(at time.Time) {
 }
 
 type page struct {
-	trajectory string
-	rows       []step
-	top        bool
+	trajectory  string
+	rows        []step
+	top         bool
+	first, last int64 // actual batch bounds, including hidden steps
 }
 
 func (r *Reader) page(ctx context.Context, lo, hi int64) (page, error) {
@@ -78,6 +84,8 @@ func (r *Reader) page(ctx context.Context, lo, hi int64) (page, error) {
 				return p, err
 			}
 			hi = raw.idx
+			p.first = (raw.idx + 1) * spacing
+			p.last = max(p.last, p.first)
 			s := raw.decode(r.source.Running)
 			if len(s.Events) == 0 && !s.active && !single {
 				continue
@@ -101,12 +109,15 @@ func (r *Reader) track(s step) {
 		return
 	}
 	now := r.now()
-	until, ok := r.watch[s.ID]
+	w, ok := r.watch[s.ID]
 	if !ok {
-		until = now.Add(lookFor)
-		r.watch[s.ID] = until
+		w.until = now.Add(lookFor)
 	}
-	if now.Before(until) {
+	if len(s.Events) > 0 && s.Events[0].Call != nil {
+		w.call = s.Events[0].Call.CallID
+	}
+	r.watch[s.ID] = w
+	if now.Before(w.until) {
 		r.wake(now.Add(recheck))
 	}
 }
@@ -165,7 +176,7 @@ func (r *Reader) Refresh(ctx context.Context) (conv.Update, error) {
 		// Preserve the last successful read. A file error mustn't blank
 		// the page or stop the caller from draining stdout.
 		r.fallback = true
-		p = page{trajectory: r.trajectory, rows: slices.Collect(maps.Values(r.tail))}
+		p = page{trajectory: r.trajectory, last: r.last, rows: slices.Collect(maps.Values(r.tail))}
 		if len(r.samples) == 0 && r.extras[r.last+1].ID == 0 {
 			r.place(r.last, notice("unreadable", "The conversation file could not be read."))
 		}
@@ -177,15 +188,12 @@ func (r *Reader) Refresh(ctx context.Context) (conv.Update, error) {
 		clear(r.watch)
 	}
 	rows := map[int64]step{}
-	var last int64
+	last := p.last
 	for _, s := range p.rows {
 		rows[s.ID] = s
-		if s.ID%spacing == 0 {
-			last = max(last, s.ID)
-		}
 	}
 	reset := r.gen == "" || r.trajectory != p.trajectory || last < r.last
-	if r.last != 0 && err == nil && len(p.rows) > 0 && p.rows[0].ID > r.last+spacing {
+	if r.last != 0 && err == nil && p.first > r.last+spacing {
 		reset = true
 	}
 	if e := r.revisit(ctx, p.trajectory, rows, last, err != nil); e != nil {
@@ -216,6 +224,11 @@ func (r *Reader) Refresh(ctx context.Context) (conv.Update, error) {
 	for _, id := range slices.Sorted(maps.Keys(rows)) {
 		s := rows[id]
 		r.track(s)
+		// Only the SQLite batch sets a whole page's start. Older changes
+		// belong to readers that already have that part of the file.
+		if reset && !p.top && id < p.first {
+			continue
+		}
 		if len(s.Events) > 0 && !reflect.DeepEqual(s.Entry, r.tail[id].Entry) {
 			u.Entries = append(u.Entries, s.shown(p.trajectory, r.Links))
 		}
@@ -229,15 +242,18 @@ func (r *Reader) Refresh(ctx context.Context) (conv.Update, error) {
 
 // A daemon or late frame can change an entry above the newest page.
 func (r *Reader) revisit(ctx context.Context, trajectory string, rows map[int64]step, last int64, unavailable bool) error {
-	for id, until := range r.watch {
+	for id, w := range r.watch {
 		if _, ok := rows[id]; ok {
 			continue
 		}
-		if !r.now().Before(until) {
+		if !r.now().Before(w.until) && (r.source.Running || w.call == "") {
 			if r.samples[id] != nil {
 				r.fallback = true
 			}
-			delete(r.watch, id)
+			// Stop polling, but a late tool update still names this step.
+			if w.call == "" {
+				delete(r.watch, id)
+			}
 			continue
 		}
 		if id > last || unavailable {
@@ -277,7 +293,7 @@ func (r *Reader) Before(ctx context.Context, gen string, id int64) ([]conv.Entry
 	}
 	var out []conv.Entry
 	for n, extra := range r.extras {
-		if n < id && (p.top || len(p.rows) > 0 && n > p.rows[0].ID) {
+		if n < id && (p.top || n > p.first) {
 			p.rows = append(p.rows, extra)
 		}
 	}

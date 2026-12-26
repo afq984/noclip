@@ -199,3 +199,24 @@ func BenchmarkLarge(b *testing.B) {
 		}
 	})
 }
+
+func TestHiddenLastStep(t *testing.T) {
+	s, db := database(t, "schema", "question")
+	execSQL(t, db, "DELETE FROM steps WHERE idx=2")
+	plan := readStep(t, s, 1)
+	// Keep the planner call and its metadata, changing only status.
+	body := plan.body
+	body[3] = 8
+	execSQL(t, db, "UPDATE steps SET status=8, step_payload=? WHERE idx=1", body)
+	r, now := reader(s)
+	u := refresh(t, r)
+	if len(u.Entries) != 1 || r.NextRead().IsZero() {
+		t.Fatal(u)
+	}
+	fixture(t, db, "question")
+	execSQL(t, db, "DELETE FROM steps WHERE idx=2")
+	*now = r.NextRead()
+	if v := refresh(t, r); v.Whole || len(v.Entries) != 0 || v.Gen != u.Gen || !r.NextRead().IsZero() {
+		t.Fatal(v)
+	}
+}

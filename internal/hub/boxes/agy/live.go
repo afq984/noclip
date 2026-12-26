@@ -50,12 +50,18 @@ func (r *Reader) Live(l adapter.Live) {
 	case l.Type == "tool_call" || l.Type == "tool_call_update":
 		// The tool's ID is in metadata, not the message ID space.
 		r.anchor, r.call = 0, p.Update.ToolCallID
+		for id, w := range r.watch {
+			if w.call != "" && w.call == p.Update.ToolCallID {
+				w.until = r.now().Add(lookFor)
+				r.watch[id] = w
+			}
+		}
 	case l.Type == "agent_message_chunk" || l.Type == "agent_thought_chunk":
 		n, keyed := stepNumber(p.Update.MessageID)
 		id := (n + 1) * spacing
 		if keyed {
 			r.anchor, r.call = id, ""
-			r.watch[id] = r.now().Add(lookFor)
+			r.watch[id] = watch{until: r.now().Add(lookFor)}
 			if r.checked && !r.fallback {
 				break
 			}
