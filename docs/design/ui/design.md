@@ -118,7 +118,7 @@ text starts.
   in it too. Headings are 18, 16 and 14 px, 24 above and 8 below. Lists keep their levels, 4 between
   points; code, tables and paragraphs under a point stand in it. A task shows its box, which isn't
   pressed. A table breaks only between words, scrolls by itself, and from four columns is up to 640 px
-  wide on a phone; a column holds 224 px at most there, 384 at a desk. A code block has a thin border and no bar: its language and Copy stand in it, in
+  wide on a phone; a column holds 224 px at most there, 384 at a desk. A code block has a thin border and no bar: its language and Copy stand in it, not to be selected, in
   grey. Comments are grey, keywords `--code-keyword`, strings `--code-string` (`code-colours.ts`, no
   library); an unknown language stays plain.
 - **Tool steps:** T3 Code's quiet work-log rows: muted, no box or hairlines, an 8 px radius on hover.
@@ -231,6 +231,10 @@ text starts.
   and shows a tray (Hold) or terminal (Type); the word is hidden text inside it. For every state
   but Send, a quiet 12 px line in the card's bottom row, between attach and Send, says what will
   happen: "Sends when the turn ends".
+- **Quote** is there while text of the conversation is selected: the word alone, 32 px high with a
+  mouse and 44 on touch, `--border-strong` on `--bg-card`, at the left of the row under the field. It
+  covers the line about sending, which keeps its room, so nothing moves; in a narrow row the model's
+  name is cut, not Quote. Nothing lies at the selection: the system's menu and Copy stay as they are.
 - **While an Ask card is up** the composer stays under it, as Queue, with "Sends after you answer
   the prompt". After "No, tell Claude why" it is focused with "Tell Claude what to
   do instead".

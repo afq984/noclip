@@ -813,6 +813,14 @@ tap picks, the keyboard stays, and Enter is a new line.
 A command of the harness's own takes only words: the draft's files and comments stay for the next
 message. With one of the user's own they go along. No command answers a question.
 
+**Quote.** While text of the conversation is selected (what's read in it, a waiting plan or question
+included), **Quote** stands under the field and puts what Copy would give into it, `> ` before each
+line: at the cursor, on lines of its own, after a quote the cursor is in, and the cursor goes to the
+line under it. Trailing spaces and blank lines at either end go, several blank lines become one, and
+one Undo takes the whole quote out. It's plain text of the message, any number of times, and has
+nothing to do with comments on files. A subagent's page has no field and no Quote; text selected in
+a file is for Comment. The message shows its quoted lines as quotes (§7.1).
+
 ### 5.2 Local echo and the life of a send
 
 On Send the text leaves the field and a **pending message** appears at the end of the transcript, in
@@ -1106,7 +1114,7 @@ The coordinator parses Claude Code and Codex into one record model; the client n
 
 | Record | Rendering |
 |---|---|
-| User prompt | a bubble on the right, no You label; as typed, with only text between single backticks on one line shown as code, which copies with its backticks |
+| User prompt | a bubble on the right, no You label; as typed, with only text between single backticks on one line shown as code, which copies with its backticks, and lines that begin with `> ` drawn as quotes |
 | Assistant text | Markdown renders through `web/lit/markdown.ts`, adapted from Collie under MIT. Lists keep their levels. Code wraps, tables scroll sideways. Code has Copy: "Copied" for 2 s once the browser confirms, else "Couldn’t copy" with the code selected. |
 | Tool step | one folded row (§7.2) |
 | Thinking | folded "Thinking · 12s" with a greyed first line; redacted: "Thinking (hidden)"; setting Hidden drops it |
