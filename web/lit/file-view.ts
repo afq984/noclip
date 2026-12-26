@@ -13,6 +13,7 @@ import {
 import type { CommentSelection } from "../shared/protocol.ts";
 import { uuid4 } from "../shared/uuid.ts";
 import { fileSize } from "./attachments.ts";
+import { boxText } from "./box-send.ts";
 import {
   commentBar,
   commentCard,
@@ -76,8 +77,9 @@ const maxPreviewLines = 20_000;
 const busyTries = 3;
 const busyWait = 2_000;
 const count = (value: number) => value.toLocaleString("en-US");
-/** A desk has the list beside the file; a phone has the file alone. */
-const desk = () => matchMedia("(min-width: 900px)").matches;
+/** A desk has the file beside the conversation; a phone has the file alone. */
+export const deskWidth = () => matchMedia("(min-width: 900px)");
+const desk = () => deskWidth().matches;
 /** How far a line is indented, a tab counting two, for where its wrapped rest goes. Set on the
  * element: the page's policy allows no style attribute. */
 const indented = (space: string) =>
@@ -166,6 +168,8 @@ export class HubFileView extends SignalWatcher(LitElement) {
   private release: Release | undefined;
   /** What was selected as a press on the phone's **Comment** began. */
   private pressed: Selected | undefined;
+  private width = deskWidth();
+  private widthChanged = () => this.requestUpdate();
   private picking = new LinePicking(this, {
     pick: (range) => this.pick(range),
     extend: (range) => this.extend(range),
@@ -184,7 +188,9 @@ export class HubFileView extends SignalWatcher(LitElement) {
 
   connectedCallback() {
     super.connectedCallback();
-    window.addEventListener("keydown", this.escape, true);
+    window.addEventListener("keydown", this.escapeInFile, true);
+    window.addEventListener("keydown", this.escapeBeside);
+    this.width.addEventListener("change", this.widthChanged);
     window.addEventListener("focus", this.checkTicket);
     window.addEventListener("pageshow", this.checkTicket);
     document.addEventListener("visibilitychange", this.visibilityChanged);
@@ -197,7 +203,9 @@ export class HubFileView extends SignalWatcher(LitElement) {
   }
 
   disconnectedCallback() {
-    window.removeEventListener("keydown", this.escape, true);
+    window.removeEventListener("keydown", this.escapeInFile, true);
+    window.removeEventListener("keydown", this.escapeBeside);
+    this.width.removeEventListener("change", this.widthChanged);
     window.removeEventListener("focus", this.checkTicket);
     window.removeEventListener("pageshow", this.checkTicket);
     document.removeEventListener("visibilitychange", this.visibilityChanged);
@@ -212,12 +220,26 @@ export class HubFileView extends SignalWatcher(LitElement) {
     super.disconnectedCallback();
   }
 
-  private escape = (event: KeyboardEvent) => {
+  /** Escape in the file, or with the focus nowhere. */
+  private escapeInFile = (event: KeyboardEvent) => {
+    const at = event.target as Node;
+    if (at === document.body || this.contains(at)) this.escape(event);
+  };
+
+  /** Escape beside the file, where what has the focus gets it first. */
+  private escapeBeside = (event: KeyboardEvent) => {
+    const at = event.target as Node;
+    if (at === document.body || this.contains(at)) return;
+    if (!event.defaultPrevented && !event.isComposing && !event.repeat)
+      this.escape(event);
+  };
+
+  private escape(event: KeyboardEvent) {
     if (!this.selection || event.key !== "Escape") return;
-    // A sheet opened from the list beside the file lies over it, and the words of a search go first.
+    // A sheet or a picture opened beside the file lies over it, and the words of a search go first.
     const at = event.target;
     if (
-      document.querySelector(".sheet-backdrop") ||
+      document.querySelector(".sheet-backdrop, hub-chat-viewer .viewer") ||
       (at instanceof HTMLInputElement && at.type === "search" && at.value)
     )
       return;
@@ -227,7 +249,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
     if (this.writing) this.finish();
     else if (this.selected) this.unselect();
     else if (!this.picking.unmark()) this.close();
-  };
+  }
 
   /** Whether words of the file on screen can be selected for a comment. */
   private get selectable() {
@@ -382,12 +404,33 @@ export class HubFileView extends SignalWatcher(LitElement) {
     this.placeSelectButton();
     if (changed.has("selection")) {
       const before = changed.get("selection") as FileSelection | undefined;
-      if (this.selection)
-        this.querySelector<HTMLButtonElement>(".viewer-close")?.focus();
+      if (this.selection) {
+        // What was being typed in the message field beside the file goes on there.
+        const at = document.activeElement;
+        if (!(
+          desk() &&
+          at instanceof HTMLTextAreaElement &&
+          !this.contains(at)
+        ))
+          this.querySelector<HTMLButtonElement>(".viewer-close")?.focus();
+      }
       // Not when another screen closed it: that has a focus of its own.
-      else if (this.model && this.over === this.model.route)
-        before?.trigger?.focus();
+      else if (this.model && this.over === this.model.route) {
+        // Nor from the message field, which can have it beside the file.
+        const at = document.activeElement;
+        if (!at || at === document.body || !at.checkVisibility())
+          before?.trigger?.focus();
+      }
     }
+    // Sent, or deleted from the chip's list, while its field was open beside them: the field
+    // goes, or it would keep the comment again.
+    const writing = this.writing;
+    if (
+      writing &&
+      boxText(writing.c.text).trim() &&
+      !commentsOf(this.model, writing.owner).some((c) => c.id === writing.c.id)
+    )
+      this.writing = undefined;
     // With the connection gone, what failed is asked again when it's back.
     if (this.failed && !this.model.online) {
       this.failed = false;
@@ -767,7 +810,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
     const owner = this.owner;
     this.finish();
     // The field gets the focus, not what opened the file.
-    if (this.selection) delete this.selection.trigger;
+    if (this.selection && !desk()) delete this.selection.trigger;
     if (owner)
       this.dispatchEvent(
         new CustomEvent("write-message", {
@@ -1236,7 +1279,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
           )
         : nothing;
     return html`<section
-      class="viewer viewer--file"
+      class="viewer viewer--file side-pane"
       role="dialog"
       aria-modal=${desk() ? "false" : "true"}
       aria-label="File viewer"

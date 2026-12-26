@@ -4734,12 +4734,67 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   background: var(--bg-content);
   color: var(--text);
 }
-/* At a desk the file stands where the conversation is, and a sheet of the list lies over it. */
+/* At a desk the file stands beside the conversation it was opened from, over any other screen
+   where the conversation is; a sheet lies over it. The list makes way until there's room for all
+   three. */
 @media (min-width: 900px) {
   .viewer--file {
     left: var(--list-w);
     z-index: 5;
   }
+  /* Where a pane beside the conversation begins. */
+  :root {
+    --pane-at: 400px;
+  }
+  :root:has(.app-shell.with-pane) {
+    --pane-w: var(--pane-at);
+  }
+  .app-shell.with-pane {
+    width: var(--pane-at);
+  }
+  .app-shell.with-pane .desktop-agents {
+    display: none;
+  }
+  .app-shell.with-pane ~ * .side-pane {
+    left: var(--pane-at);
+    border-left: 1px solid var(--border);
+  }
+  .app-shell.with-pane .conv-header .back {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-1);
+    width: auto;
+    min-width: var(--target);
+  }
+}
+@media (min-width: 1400px) {
+  :root {
+    /* The list, and the conversation, 400 to 440 px. */
+    --pane-at: calc(var(--list-w) + clamp(400px, 20vw + 120px, 440px));
+  }
+  :root:has(.app-shell.with-pane) {
+    --pane-w: calc(var(--pane-at) - var(--list-w));
+  }
+  .app-shell.with-pane .desktop-agents {
+    display: flex;
+  }
+  .app-shell.with-pane .conv-header .back {
+    display: none;
+  }
+}
+/* How many agents wait, where the list isn't there to say it. */
+.back-count {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: var(--attention);
+  color: var(--bg-content);
+  font-size: var(--text-xs);
+  line-height: 20px;
+  font-weight: var(--weight-strong);
+  font-variant-numeric: tabular-nums;
 }
 .viewer--file .viewer-bar {
   border-bottom: 1px solid var(--border-subtle);
