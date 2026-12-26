@@ -1,0 +1,190 @@
+package boxes
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"regexp"
+	"strings"
+
+	"golang.org/x/sys/unix"
+)
+
+var disposable = regexp.MustCompile(`^b-[a-z2-7]{26}$`)
+
+const (
+	settingsFile = iota
+	savedOutput
+	journalDir
+	runtimeDir
+	dataDir
+)
+
+// The order matters. Nothing below settingsFile may go until the unit is dead.
+func (b box) targets() []string {
+	return []string{b.ConfigHome + "/noclip/boxes/" + b.ID + ".json", b.StateDir + "/lost-output/" + b.ID + "-*",
+		b.StateDir + "/boxes/" + b.ID, b.RuntimeDir + "/noclip/boxes/" + b.ID, b.DataHome + "/noclip/boxes/" + b.ID}
+}
+
+const confined = unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV
+
+func pin(parent int, name string) (int, error) {
+	resolve := uint64(confined)
+	if parent == unix.AT_FDCWD {
+		resolve = unix.RESOLVE_NO_SYMLINKS
+	}
+	return unix.Openat2(parent, name, &unix.OpenHow{Flags: unix.O_DIRECTORY | unix.O_PATH | unix.O_CLOEXEC, Resolve: resolve})
+}
+
+func (r records) erase(ctx context.Context, b box, step int) error {
+	if !disposable.MatchString(b.ID) || b.Phase != "deleting" {
+		return errStale
+	}
+	root := []string{b.ConfigHome, b.StateDir, b.StateDir, b.RuntimeDir, b.DataHome}[step]
+	if !validPath(root) || (step == runtimeDir && root == b.DataHome) || (step == journalDir && root == b.DataHome+"/noclip") {
+		return errStale
+	}
+	fd, err := pin(unix.AT_FDCWD, root)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	if step != savedOutput && step != journalDir {
+		dir, err := pin(fd, "noclip")
+		if err != nil {
+			return err
+		}
+		defer unix.Close(dir)
+		var st unix.Stat_t
+		if err = unix.Fstat(dir, &st); err != nil || st.Uid != uint32(os.Geteuid()) || st.Mode&0022 != 0 {
+			return errors.New("unsafe noclip folder")
+		}
+		fd = dir
+	}
+	parent := "boxes"
+	if step == savedOutput {
+		parent = "lost-output"
+	}
+	dir, err := privateEntry(fd, parent, privateDir)
+	if err != nil {
+		if (step == savedOutput || step == runtimeDir) && errors.Is(err, unix.ENOENT) {
+			return nil
+		}
+		return err
+	}
+	defer unix.Close(dir)
+	regular := func(name string) error {
+		var st unix.Stat_t
+		if err := unix.Fstatat(dir, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			return err
+		}
+		if st.Mode&unix.S_IFMT != unix.S_IFREG {
+			return errors.New("expected a regular file")
+		}
+		return unix.Unlinkat(dir, name, 0)
+	}
+	switch step {
+	case settingsFile:
+		err = regular(b.ID + ".json")
+	case savedOutput:
+		return eachName(ctx, dir, func(name string) error {
+			if strings.HasPrefix(name, b.ID+"-") {
+				return regular(name)
+			}
+			return nil
+		})
+	case dataDir:
+		var data int
+		data, err = privateEntry(dir, b.ID, privateDir)
+		if err == nil {
+			defer unix.Close(data)
+			err = eraseTree(ctx, data, "home", func(home int) error {
+				var st unix.Statx_t
+				const mask = unix.STATX_INO | unix.STATX_BTIME
+				if err := unix.Statx(home, "", unix.AT_EMPTY_PATH, mask, &st); err != nil {
+					return err
+				}
+				var ok bool
+				err := r.db.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM box_folders
+					WHERE box=? AND role='home' AND inode=? AND birth_sec=? AND birth_nsec=?)`,
+					b.ID, int64(st.Ino), st.Btime.Sec, st.Btime.Nsec).Scan(&ok)
+				if err != nil || st.Mask&mask != mask || !ok {
+					return errors.New("the home folder changed or could not be verified")
+				}
+				return nil
+			})
+			if err == nil || errors.Is(err, unix.ENOENT) {
+				err = unix.Unlinkat(dir, b.ID, unix.AT_REMOVEDIR)
+			}
+		}
+	default:
+		err = eraseTree(ctx, dir, b.ID, nil)
+	}
+	if err != nil && !errors.Is(err, unix.ENOENT) {
+		return err
+	}
+	return eachName(ctx, dir, nil)
+}
+
+// Read names in batches from the pinned directory. With no visitor, sync only.
+func eachName(ctx context.Context, dir int, visit func(string) error) error {
+	fd, err := unix.Openat2(dir, ".", &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: confined})
+	if err != nil {
+		return err
+	}
+	f := os.NewFile(uintptr(fd), "folder")
+	defer f.Close()
+	for visit != nil {
+		names, err := f.Readdirnames(128)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		for _, name := range names {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := visit(name); err != nil && !errors.Is(err, unix.ENOENT) {
+				return err
+			}
+		}
+	}
+	return f.Sync()
+}
+
+// Unlink leaves (including links) without opening them. Only chmod a pinned
+// directory, after checking the mount and, for home, its recorded identity.
+func eraseTree(ctx context.Context, parent int, name string, verify func(int) error) error {
+	fd, err := pin(parent, name)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	if verify != nil {
+		if err = verify(fd); err != nil {
+			return err
+		}
+	}
+	var st unix.Stat_t
+	if err = unix.Fstat(fd, &st); err != nil {
+		return err
+	}
+	if st.Uid == uint32(os.Geteuid()) && st.Mode&0700 != 0700 {
+		if err = unix.Fchmodat(fd, "", 0700, unix.AT_EMPTY_PATH); err != nil {
+			return err
+		}
+	}
+	if err = eachName(ctx, fd, func(child string) error {
+		err := unix.Unlinkat(fd, child, 0)
+		if err == unix.EISDIR {
+			return eraseTree(ctx, fd, child, nil)
+		}
+		return err
+	}); err != nil {
+		return err
+	}
+	return unix.Unlinkat(parent, name, unix.AT_REMOVEDIR)
+}
