@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -107,7 +108,7 @@ func TestRequests(t *testing.T) {
 			t.Errorf("key %q", q.Key)
 		}
 		c.want.V, c.want.Token, c.want.Key = 1, "j-1.mac", q.Key
-		if q != c.want {
+		if !reflect.DeepEqual(q, c.want) {
 			t.Errorf("got %+v\nwant %+v", q, c.want)
 		}
 		command(h.path, "x", quick, c.args...)
@@ -128,7 +129,7 @@ func TestList(t *testing.T) {
 		!strings.HasSuffix(out, "\na-3  db  idle\n2 older ones aren't shown.\n") {
 		t.Fatalf("%d %q %q", code, out, errs)
 	}
-	if q := h.got()[0]; q != (msgwire.Request{V: 1, Op: "list", Token: "j-1.mac"}) {
+	if q := h.got()[0]; !reflect.DeepEqual(q, msgwire.Request{V: 1, Op: "list", Token: "j-1.mac"}) {
 		t.Errorf("%+v", q)
 	}
 	h = listen(t, filepath.Join(t.TempDir(), "s"), always(`{"ok":true}`+"\n"))
@@ -241,7 +242,7 @@ func TestSlowStart(t *testing.T) {
 	slow := timing{5 * time.Second, time.Second, 10 * time.Millisecond}
 	code, out, errs := command(h.path, "task", slow, "start", "--name", "ui")
 	got := h.got()
-	if code != done || !strings.HasPrefix(out, "Started ui (a-2).") || len(got) != 4 || got[0] != got[3] {
+	if code != done || !strings.HasPrefix(out, "Started ui (a-2).") || len(got) != 4 || !reflect.DeepEqual(got[0], got[3]) {
 		t.Fatalf("%d %q %q, %d requests", code, out, errs, len(got))
 	}
 }
@@ -285,7 +286,7 @@ func TestRepeats(t *testing.T) {
 		})
 		code, out, errs := command(h.path, "x", quick, "send", "a-2")
 		got := h.got()
-		if code != done || out == "" || len(got) != 3 || got[0] != got[1] || got[1] != got[2] {
+		if code != done || out == "" || len(got) != 3 || !reflect.DeepEqual(got[0], got[1]) || !reflect.DeepEqual(got[1], got[2]) {
 			t.Errorf("%s: %d %q %q, %d requests", name, code, out, errs, len(got))
 		}
 	}

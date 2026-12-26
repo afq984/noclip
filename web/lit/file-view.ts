@@ -13,7 +13,6 @@ import {
 import type { CommentSelection } from "../shared/protocol.ts";
 import { uuid4 } from "../shared/uuid.ts";
 import { fileSize } from "./attachments.ts";
-import { boxText } from "./box-send.ts";
 import {
   commentBar,
   commentCard,
@@ -26,7 +25,6 @@ import {
 import {
   commentsOf,
   commentsOwner,
-  dropComment,
   followed,
   keepComment,
   lastLine,
@@ -34,9 +32,11 @@ import {
   quote,
   type Comment,
 } from "./comments.ts";
-import { atDesk } from "./enter.ts";
 import { RangeLines } from "./range-lines.ts";
+import { CommentField } from "./comment-field.ts";
+import { keepTab, PaneEscape } from "./side-pane.ts";
 import { selectionIn } from "./selected-text.ts";
+import { SelectingForComment, type Selected } from "./select-comment.ts";
 import { byTap, LinePicking, type Range } from "./line-picking.ts";
 import {
   blockLines,
@@ -72,10 +72,6 @@ export interface FileSelection {
 }
 
 type DownloadTicket = { url: string; expires: number };
-type Selected = NonNullable<ReturnType<typeof selectionIn>>;
-/** Where **Comment** for selected words goes at a desk: by where the button was let go, and on
- * the side of the words the selection went to. */
-type Release = { x: number; y: number; upwards: boolean };
 const renewBefore = 60_000;
 const renewalRetryDelays = [3_000, 6_000, 12_000, 30_000] as const;
 const maxPreviewLines = 20_000;
@@ -188,31 +184,37 @@ export class HubFileView extends SignalWatcher(LitElement) {
   private parts: Part[] | undefined;
   /** The last Markdown parsed: every letter of a comment draws the view again. */
   private prose: ReturnType<HubFileView["parse"]> | undefined;
-  /** The comment whose field is open, as it stands there, and whose it is. */
-  @state() private accessor writing:
-    { c: Comment; owner: { m: string; term: string } } | undefined;
-  /** The field to give the cursor to when it comes up. */
-  private focusOn = "";
+  private field = new CommentField(
+    this,
+    () => this.model,
+    () => this.owner,
+  );
   /** The text that's on screen: its lines, decoded once, and when it came. */
   private shown: { from: unknown; lines: string[]; at: number } | undefined;
-  /** The text selected in the file, which a comment can go on. */
-  @state() private accessor selected: Selected | undefined;
-  /** At a desk, where its button goes. */
-  private release: Release | undefined;
-  /** What was selected as a press on the phone's **Comment** began. */
-  private pressed: Selected | undefined;
   private width = deskWidth();
   private widthChanged = () => this.requestUpdate();
   private picking = new LinePicking(this, {
     pick: (range) => this.pick(range),
     extend: (range) => this.extend(range),
     // Of selected words only the words are marked (range-lines.ts).
-    writing: () => (this.writing?.c.selection ? undefined : this.writingAt()),
+    writing: () =>
+      this.field.writing?.c.selection ? undefined : this.writingAt(),
+  });
+
+  private selecting = new SelectingForComment(this, {
+    read: () => this.readSelection(),
+    selecting: () => this.picking.unmark(),
+    pick: (selected) => this.pick(selected, selected.selection),
   });
 
   constructor() {
     super();
-    new RangeLines(this, () => this.writing?.c.id);
+    new RangeLines(this, () => this.field.writing?.c.id);
+    new PaneEscape(
+      this,
+      () => !!this.selection,
+      () => this.escape(),
+    );
   }
 
   protected createRenderRoot() {
@@ -221,66 +223,28 @@ export class HubFileView extends SignalWatcher(LitElement) {
 
   connectedCallback() {
     super.connectedCallback();
-    window.addEventListener("keydown", this.escapeInFile, true);
-    window.addEventListener("keydown", this.escapeBeside);
     this.width.addEventListener("change", this.widthChanged);
     window.addEventListener("focus", this.checkTicket);
     window.addEventListener("pageshow", this.checkTicket);
     document.addEventListener("visibilitychange", this.visibilityChanged);
-    document.addEventListener("selectionchange", this.selectionChanged);
-    window.addEventListener("pointerdown", this.pressedElsewhere, true);
-    window.addEventListener("pointerup", this.released, true);
-    window.addEventListener("pointercancel", this.pressEnded, true);
-    this.addEventListener("scroll", this.placeSelectButton, true);
     this.checkTicket();
   }
 
   disconnectedCallback() {
-    window.removeEventListener("keydown", this.escapeInFile, true);
-    window.removeEventListener("keydown", this.escapeBeside);
     this.width.removeEventListener("change", this.widthChanged);
     window.removeEventListener("focus", this.checkTicket);
     window.removeEventListener("pageshow", this.checkTicket);
     document.removeEventListener("visibilitychange", this.visibilityChanged);
-    document.removeEventListener("selectionchange", this.selectionChanged);
-    window.removeEventListener("pointerdown", this.pressedElsewhere, true);
-    window.removeEventListener("pointerup", this.released, true);
-    window.removeEventListener("pointercancel", this.pressEnded, true);
-    this.removeEventListener("scroll", this.placeSelectButton, true);
     this.clearTicket();
     this.stopAwaiting();
     this.stopFetching();
     super.disconnectedCallback();
   }
 
-  /** Escape in the file, or with the focus nowhere. */
-  private escapeInFile = (event: KeyboardEvent) => {
-    const at = event.target as Node;
-    if (at === document.body || this.contains(at)) this.escape(event);
-  };
-
-  /** Escape beside the file, where what has the focus gets it first. */
-  private escapeBeside = (event: KeyboardEvent) => {
-    const at = event.target as Node;
-    if (at === document.body || this.contains(at)) return;
-    if (!event.defaultPrevented && !event.isComposing && !event.repeat)
-      this.escape(event);
-  };
-
-  private escape(event: KeyboardEvent) {
-    if (!this.selection || event.key !== "Escape") return;
-    // A sheet or a picture opened beside the file lies over it, and the words of a search go first.
-    const at = event.target;
-    if (
-      document.querySelector(".sheet-backdrop, hub-chat-viewer .viewer") ||
-      (at instanceof HTMLInputElement && at.type === "search" && at.value)
-    )
-      return;
-    event.preventDefault();
-    event.stopPropagation();
-    // An open comment closes first, then a selection or marks come off, then the file.
-    if (this.writing) this.finish();
-    else if (this.selected) this.unselect();
+  /** An open comment closes first, then a selection or marks come off, then the file. */
+  private escape() {
+    if (this.field.writing) this.field.finish();
+    else if (this.selecting.selected) this.selecting.unselect();
     else if (!this.picking.unmark()) this.close();
   }
 
@@ -303,122 +267,12 @@ export class HubFileView extends SignalWatcher(LitElement) {
     );
   }
 
-  /** On a phone the system selects, and the app only learns of it. At a desk it learns so of
-   * what changes a selection while its button is up, as Shift and the arrows do. */
-  private selectionChanged = () => {
-    if (!byTap()) {
-      if (this.selected) this.selected = this.readSelection();
-      return;
-    }
-    const selected = this.readSelection();
-    // The tap on **Comment** may clear the selection before it arrives.
-    if (!selected && this.pressed) return;
-    if (selected) this.picking.unmark();
-    this.selected = selected;
-  };
-
-  private pressedElsewhere = (event: PointerEvent) => {
-    if (byTap() || (event.target as Element).closest?.(".select-comment"))
-      return;
-    this.selected = undefined;
-  };
-
-  /** At a desk the button comes when the mouse's is let go. */
-  private released = (event: PointerEvent) => {
-    if (byTap()) return this.pressEnded();
-    const target = event.target as Element;
-    if (event.button || target.closest?.(".select-comment")) return;
-    const { clientX: x, clientY: y } = event;
-    // Once the selection is what this press leaves.
-    setTimeout(() => {
-      const selected = this.readSelection();
-      if (selected) {
-        const selection = getSelection()!,
-          range = selection.getRangeAt(0);
-        this.release = {
-          x,
-          y,
-          upwards:
-            selection.focusNode === range.startContainer &&
-            selection.focusOffset === range.startOffset,
-        };
-        this.picking.unmark();
-      }
-      this.selected = selected;
-    });
-  };
-
-  private pressEnded = () => {
-    if (!this.pressed) return;
-    // Once its click has had its turn.
-    setTimeout(() => {
-      this.pressed = undefined;
-      this.selectionChanged();
-    }, 100);
-  };
-
-  /** Below the end of the selection, or above its start where it was made upwards, and on the
-   * other side where there's no room. */
-  private placeSelectButton = () => {
-    const button = this.querySelector<HTMLElement>(".select-comment");
-    const selection = getSelection();
-    if (!button || !this.release || !selection?.rangeCount) return;
-    const range = selection.getRangeAt(0);
-    const rects = range.getClientRects();
-    const first = rects[0],
-      last = rects[rects.length - 1];
-    if (!first || !last) return;
-    // The words' boxes are lower than their lines, which the selection's ground fills.
-    const leading = (at: Node, box: DOMRect) => {
-      const line = parseFloat(getComputedStyle(at.parentElement!).lineHeight);
-      return Math.max(0, (line - box.height) / 2) || 0;
-    };
-    const stage = this.querySelector(".viewer-stage")!.getBoundingClientRect(),
-      own = this.querySelector(".viewer--file")!.getBoundingClientRect(),
-      { width, height } = button.getBoundingClientRect(),
-      gap = 6;
-    const below = last.bottom + leading(range.endContainer, last) + gap,
-      above = first.top - leading(range.startContainer, first) - gap - height;
-    const top = this.release.upwards
-      ? above >= stage.top
-        ? above
-        : below
-      : below + height <= stage.bottom
-        ? below
-        : above;
-    const left = Math.max(
-      stage.left + gap,
-      Math.min(this.release.x, stage.right - width - gap),
-    );
-    button.style.left = `${left - own.left}px`;
-    button.style.top = `${top - own.top}px`;
-    // Scrolled away, it goes with its words.
-    button.style.visibility =
-      last.bottom < stage.top || first.top > stage.bottom ? "hidden" : "";
-  };
-
-  private unselect() {
-    getSelection()?.removeAllRanges();
-    this.selected = this.pressed = undefined;
-  }
-
-  /** A comment on selected text, or on the lines where all of theirs is selected. */
-  private commentSelected(selected = this.pressed ?? this.selected) {
-    if (!selected) return;
-    this.unselect();
-    this.picking.unmark();
-    this.pick(selected, selected.selection);
-  }
-
   protected willUpdate(changed: PropertyValues<this>) {
     if (changed.has("selection")) {
-      // Another file, or none: what was in the field stays. Outside this update, which
-      // watches what that writes.
-      const left = this.writing;
-      if (left) queueMicrotask(() => this.keep(left));
-      this.writing = undefined;
+      // Another file, or none.
+      this.field.leave();
       this.picking.unmark();
-      this.selected = this.pressed = undefined;
+      this.selecting.forget();
       this.shown = undefined;
       this.around = undefined;
       this.result = undefined;
@@ -438,7 +292,6 @@ export class HubFileView extends SignalWatcher(LitElement) {
   }
 
   protected updated(changed: Map<PropertyKey, unknown>) {
-    this.placeSelectButton();
     if (changed.has("selection")) {
       const before = changed.get("selection") as FileSelection | undefined;
       if (this.selection) {
@@ -459,15 +312,6 @@ export class HubFileView extends SignalWatcher(LitElement) {
           before?.trigger?.focus();
       }
     }
-    // Sent, or deleted from the chip's list, while its field was open beside them: the field
-    // goes, or it would keep the comment again.
-    const writing = this.writing;
-    if (
-      writing &&
-      boxText(writing.c.text).trim() &&
-      !commentsOf(this.model, writing.owner).some((c) => c.id === writing.c.id)
-    )
-      this.writing = undefined;
     // With the connection gone, what failed is asked again when it's back.
     if (this.failed && !this.model.online) {
       this.failed = false;
@@ -638,20 +482,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
 
   private key(event: KeyboardEvent) {
     // At a desk the list beside the file is within reach of Tab.
-    if (event.key === "Tab" && !desk()) {
-      const focusable = this.querySelectorAll<HTMLElement>(
-        "button:not(:disabled), a[href], textarea, [data-gutter][tabindex='0']",
-      );
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last?.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first?.focus();
-      }
-    }
+    if (!desk()) keepTab(event, this);
   }
 
   private clearTicket() {
@@ -765,7 +596,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
 
   /** Where the open comment's lines are in the text on screen. */
   private writingAt(): Range | undefined {
-    const c = this.writing?.c;
+    const c = this.field.writing?.c;
     if (!c || !this.shown) return;
     return placeOf(this.shown.lines, c) ?? { from: c.line, to: lastLine(c) };
   }
@@ -775,7 +606,6 @@ export class HubFileView extends SignalWatcher(LitElement) {
     const owner = this.owner,
       path = this.selection?.link.path;
     if (!owner || !path || !this.shown) return;
-    this.finish();
     const c: Comment = {
       id: uuid4(),
       path,
@@ -784,14 +614,14 @@ export class HubFileView extends SignalWatcher(LitElement) {
       seenAt: this.shown.at,
       text: "",
     };
-    this.writing = { c, owner: { m: owner.m, term: owner.term } };
-    this.focusOn = c.id;
+    this.field.open(c);
   }
 
   /** Shift+click with a field open: the nearer end of its lines goes there. */
   private extend(to: Range) {
     const at = this.writingAt();
-    if (!at || !this.writing || !this.shown) return false;
+    const open = this.field.writing?.c;
+    if (!at || !open || !this.shown) return false;
     const first =
       to.from < at.from ||
       (to.to <= at.to && to.from - at.from <= at.to - to.to);
@@ -799,53 +629,18 @@ export class HubFileView extends SignalWatcher(LitElement) {
       ? { from: to.from, to: at.to }
       : { from: at.from, to: to.to };
     // A comment on selected words becomes one on lines.
-    const { endLine, more, selection, ...c } = this.writing.c;
-    this.type(c.text, {
+    const { endLine, more, selection, ...c } = open;
+    this.field.type(c.text, {
       ...c,
       ...quote(this.shown.lines, range.from, range.to),
     });
     return true;
   }
 
-  /** What's in the field is kept as it's typed, the field still open. */
-  private type(text: string, c = this.writing?.c) {
-    if (!this.writing || !c) return;
-    this.writing = { ...this.writing, c: { ...c, text } };
-    keepComment(this.model, this.writing.owner, {
-      ...this.writing.c,
-      open: true,
-    });
-  }
-
-  /** Closes the open field, keeping what's in it. */
-  private finish() {
-    const writing = this.writing;
-    if (!writing) return;
-    this.writing = undefined;
-    this.keep(writing);
-  }
-  private keep({ c: { open, ...c }, owner }: NonNullable<typeof this.writing>) {
-    keepComment(this.model, owner, c);
-  }
-
-  private discard(id: string) {
-    const owner = this.writing?.owner;
-    if (owner) dropComment(this.model, owner, id);
-    this.writing = undefined;
-  }
-
-  private edit(c: Comment) {
-    const owner = this.owner;
-    if (!owner) return;
-    this.finish();
-    this.writing = { c, owner: { m: owner.m, term: owner.term } };
-    this.focusOn = c.id;
-  }
-
   /** Back to the conversation, the cursor in its message field. */
   private write() {
     const owner = this.owner;
-    this.finish();
+    this.field.finish();
     // The field gets the focus, not what opened the file.
     if (this.selection && !desk()) delete this.selection.trigger;
     if (owner)
@@ -858,24 +653,10 @@ export class HubFileView extends SignalWatcher(LitElement) {
 
   /** The file's comments, the open one as it stands in its field. */
   private comments(path: string) {
-    const owner = this.owner;
-    if (!owner) return [];
-    const open = this.writing?.c;
-    const all = commentsOf(this.model, owner).filter((c) => c.path === path);
-    // One that was being written when the app went comes up open again.
-    const left = !open && all.find((c) => c.open);
-    if (left) {
-      // On a phone without the cursor, so that no keyboard comes up.
-      if (atDesk()) this.focusOn = left.id;
-      queueMicrotask(() => {
-        if (!this.writing && this.selection?.link.path === path)
-          this.writing = { c: left, owner: { m: owner.m, term: owner.term } };
-      });
-    }
-    if (!open || open.path !== path) return all;
-    return all.some((c) => c.id === open.id)
-      ? all.map((c) => (c.id === open.id ? open : c))
-      : [...all, open];
+    return this.field.all(
+      (c) => c.path === path,
+      () => this.selection?.link.path === path,
+    );
   }
 
   /** The file's comments, each with where it stands in this text of it. One whose lines have
@@ -889,9 +670,12 @@ export class HubFileView extends SignalWatcher(LitElement) {
       // Outside this draw, which watches what that writes.
       queueMicrotask(() => {
         for (const c of moved)
-          if (c.id !== this.writing?.c.id) keepComment(this.model, owner, c);
-          else
-            this.type(this.writing.c.text, { ...c, text: this.writing.c.text });
+          if (c.id !== this.field.writing?.c.id)
+            keepComment(this.model, owner, c);
+          else {
+            const { text } = this.field.writing.c;
+            this.field.type(text, { ...c, text });
+          }
       });
     // In the order their cards stand: by where their lines end, and of two that end at the same
     // line the shorter one first.
@@ -914,13 +698,13 @@ export class HubFileView extends SignalWatcher(LitElement) {
   }
 
   private card(c: Comment, names: Names, at?: Range) {
-    const writing = c.id === this.writing?.c.id;
-    const focus = c.id === this.focusOn;
+    const writing = c.id === this.field.writing?.c.id;
+    const focus = c.id === this.field.focusOn;
     return commentCard(c, names, at, writing, focus, {
-      type: (text) => this.type(text),
-      done: () => this.finish(),
-      remove: () => this.discard(c.id),
-      edit: () => this.edit(c),
+      type: (text) => this.field.type(text),
+      done: () => this.field.finish(),
+      remove: () => this.field.discard(c.id),
+      edit: () => this.field.open(c),
     });
   }
 
@@ -1175,7 +959,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
   /** What the cards in a text are drawn from. Not the words in the open field: it has them
    * already. */
   private drawn(placed: readonly { c: Comment; at: Range | undefined }[]) {
-    const open = this.writing?.c.id;
+    const open = this.field.writing?.c.id;
     return [
       placed.some(({ c }) => c.id === open) ? open : "",
       ...placed.map(
@@ -1396,10 +1180,10 @@ export class HubFileView extends SignalWatcher(LitElement) {
               comment: () => this.picking.comment(),
               unmark: () => this.picking.unmark(),
               write: () => this.write(),
-              press: () => (this.pressed = this.selected),
-              commentSelected: () => this.commentSelected(),
+              press: this.selecting.press,
+              commentSelected: this.selecting.comment,
             },
-            { words: this.selected?.words, selectable },
+            { words: this.selecting.selected?.words, selectable },
           )
         : nothing;
     return html`<section
@@ -1456,19 +1240,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
         }
       </header>
       <div class="viewer-stage">${stage}</div>
-      ${bar}
-      ${
-        this.selected && !byTap()
-          ? html`<button
-              type="button"
-              class="select-comment"
-              @mousedown=${(e: Event) => e.preventDefault()}
-              @click=${() => this.commentSelected()}
-            >
-              ${icon("chat")}Comment
-            </button>`
-          : nothing
-      }
+      ${bar} ${this.selecting.button()}
     </section>`;
   }
 }

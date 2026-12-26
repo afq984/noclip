@@ -1,3 +1,4 @@
+import "./change-card.ts";
 import "./event.ts";
 import { html, nothing } from "lit";
 import type { TranscriptEvent } from "../shared/protocol.ts";
@@ -125,28 +126,41 @@ export function blocks(
         calls.length + chunk.filter((e) => e.kind === "thinking").length;
       // These rows stand by themselves, and take no room while the card has what they're of.
       if (ownRow(first)) return render();
-      return steps >= 3
-        ? html`<details
-            class="steps folded-steps"
-            ?open=${chunk.some((e) => model.unfolded.has(`steps:${e.uid}`))}
-          >
-            <summary
-              class="step step--summary"
-              data-event-id=${`steps:${placeKey(chunk[0]!)}`}
-              data-uid=${ifDefined(chunk[0]!.uid)}
+      // What these steps presented stands below them, never folded away.
+      const presented = chunk.flatMap((e) =>
+        e.kind === "result" && e.presented
+          ? [
+              html`<hub-change-card
+                .presented=${e.presented}
+                .model=${model}
+              ></hub-change-card>`,
+            ]
+          : [],
+      );
+      const group =
+        steps >= 3
+          ? html`<details
+              class="steps folded-steps"
+              ?open=${chunk.some((e) => model.unfolded.has(`steps:${e.uid}`))}
             >
-              ${stepIcon("steps")}<span class="tool">${steps} steps</span
-              ><span class="target">${parts.join(", ")}</span>
-              ${failures ? html`<span class="chip">${failures} failed</span>` : nothing}<span
-                class="chev"
-                aria-hidden="true"
-              ></span>
-            </summary>
-            ${render()}
-          </details>`
-        : steps || chunk.some((e) => e.kind === "result")
-          ? html`<div class="steps">${render()}</div>`
-          : render();
+              <summary
+                class="step step--summary"
+                data-event-id=${`steps:${placeKey(chunk[0]!)}`}
+                data-uid=${ifDefined(chunk[0]!.uid)}
+              >
+                ${stepIcon("steps")}<span class="tool">${steps} steps</span
+                ><span class="target">${parts.join(", ")}</span>
+                ${failures ? html`<span class="chip">${failures} failed</span>` : nothing}<span
+                  class="chev"
+                  aria-hidden="true"
+                ></span>
+              </summary>
+              ${render()}
+            </details>`
+          : steps || chunk.some((e) => e.kind === "result")
+            ? html`<div class="steps">${render()}</div>`
+            : render();
+      return html`${group}${presented}`;
     }),
   );
 }

@@ -2,7 +2,9 @@ import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { SignalWatcher } from "@lit-labs/signals";
 import { attachmentName, type FilePlace } from "../shared/chat.ts";
+import { changeTitle } from "./change-card.ts";
 import type { LineComment } from "../shared/protocol.ts";
+import { sentID } from "./change-comments.ts";
 import {
   commentCount,
   commentName,
@@ -15,6 +17,7 @@ import {
 import type { FileSelection } from "./file-view.ts";
 import { icon } from "./icons.ts";
 import type { HubStore } from "./model.ts";
+import type { ChangePlace } from "./state.ts";
 import { SheetElement } from "./sheet.ts";
 
 // Comments on lines where they're seen apart from their file: the chip above the message field,
@@ -26,6 +29,16 @@ export function commentChip(
   open: (trigger: HTMLElement) => void,
 ) {
   const files = [...new Set(comments.map((c) => c.path))];
+  // All on one revision of one change, that says more than a file's name.
+  const [first] = comments;
+  const revision = comments.every(
+    (c) =>
+      c.change &&
+      c.change.id === first!.change?.id &&
+      c.change.revision === first!.change.revision,
+  )
+    ? first!.change!.revision
+    : undefined;
   return html`<button
     type="button"
     class="att att--comments"
@@ -37,24 +50,69 @@ export function commentChip(
       ><b>${commentCount(comments.length)}</b
       ><small
         >${
-          files.length === 1
-            ? attachmentName(files[0]!.slice(files[0]!.lastIndexOf("/") + 1))
-            : `${files.length} files`
+          revision
+            ? `Revision ${revision}`
+            : files.length === 1
+              ? attachmentName(files[0]!.slice(files[0]!.lastIndexOf("/") + 1))
+              : `${files.length} files`
         }</small
       ></span
     >
   </button>`;
 }
 
-/** One comment in a list: its place and words. */
-function row(c: LineComment, open: (event: Event) => void) {
-  const { words } = commentName(c);
+/** One comment in a list: its place and words. Away from a change, "keys.go:50" alone would
+ * read as a comment on a file, so the change is named too. */
+function row(
+  model: HubStore,
+  c: LineComment & { title?: string },
+  open: (event: Event) => void,
+) {
+  const { words } = commentName(c),
+    place = attachmentName(commentPlace(c)),
+    at = c.change;
+  // A sent comment has no title: the conversation may.
+  const title = at && (c.title ?? changeTitle(model, at.id, at.revision));
   return html`<button type="button" class="comment-row" @click=${open}>
-    <small
-      >${attachmentName(commentPlace(c))}${words ? ` · ${words}` : ""}</small
-    >
+    ${
+      at
+        ? html`<small class="comment-of"
+              ><span>${`${place} · `}</span
+              ><span class="comment-change"
+                >${
+                  title
+                    ? html`<bdi>${attachmentName(title)}</bdi
+                        ><span> · revision ${at.revision}</span>`
+                    : `revision ${at.revision} of a change`
+                }</span
+              ></small
+            >${words ? html`<small>${words}</small>` : nothing}`
+        : html`<small>${place}${words ? ` · ${words}` : ""}</small>`
+    }
     <span>${c.text}</span>
   </button>`;
+}
+
+/** Asks the screen to show a change's revision at a comment on it. Only a host's agents present
+ * changes. */
+function showChange(
+  from: Element,
+  c: LineComment & { title?: string; id?: string },
+) {
+  const { id: change, revision } = c.change!;
+  from.dispatchEvent(
+    new CustomEvent<ChangePlace>("chat-change", {
+      bubbles: true,
+      detail: {
+        box: "host",
+        change,
+        revision,
+        // A sent comment doesn't have it: the view has it once it has read the change.
+        title: c.title ?? "Change",
+        comment: c.id ?? sentID(c),
+      },
+    }),
+  );
 }
 
 /** Asks the screen to show a comment's file at its lines, as a link to it would. */
@@ -80,7 +138,8 @@ const place = (machine: string, c: LineComment): FilePlace => ({
 
 /** The comments of a message that took them: three, and the rest when asked for. */
 @customElement("hub-sent-comments")
-export class HubSentComments extends LitElement {
+export class HubSentComments extends SignalWatcher(LitElement) {
+  @property({ attribute: false }) accessor model!: HubStore;
   @property() accessor machine = "";
   @property({ attribute: false }) accessor comments: LineComment[] = [];
   @state() private accessor all = false;
@@ -92,9 +151,10 @@ export class HubSentComments extends LitElement {
     const shown = this.all ? this.comments : this.comments.slice(0, 3);
     const rest = this.comments.length - shown.length;
     return html`${shown.map((c) =>
-      row(c, (event) =>
-        show(this, place(this.machine, c), event.currentTarget as HTMLElement),
-      ),
+      row(this.model, c, (event) => {
+        if (c.change) return showChange(this, c);
+        show(this, place(this.machine, c), event.currentTarget as HTMLElement);
+      }),
     )}${
       rest
         ? html`<button
@@ -134,8 +194,14 @@ export class HubCommentsSheet extends SheetElement {
           ${comments.map(
             (c) =>
               html`<li>
-                ${row(c, () => {
-                  show(this, { ...place(this.m, c), comment: c.id }, this.chip);
+                ${row(this.model, c, () => {
+                  if (c.change) showChange(this, c);
+                  else
+                    show(
+                      this,
+                      { ...place(this.m, c), comment: c.id },
+                      this.chip,
+                    );
                   this.close();
                 })}
                 <button
@@ -173,6 +239,9 @@ export class HubCommentsSheet extends SheetElement {
 }
 
 declare global {
+  interface HTMLElementEventMap {
+    "chat-change": CustomEvent<ChangePlace>;
+  }
   interface HTMLElementTagNameMap {
     "hub-sent-comments": HubSentComments;
     "hub-comments-sheet": HubCommentsSheet;

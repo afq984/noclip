@@ -23,6 +23,19 @@ export function groupEvents(
   // A plan or a question is never one of a number of steps, and has its result wherever that
   // came.
   const alone = new Map<string, TranscriptEvent[]>();
+  // A presented change's card stands below its group, so no later step joins that one, and a
+  // result still to come goes back to its call there.
+  const ended = new Set<TranscriptEvent[]>();
+  const end = (chunk: TranscriptEvent[], event: TranscriptEvent) => {
+    if (event.kind !== "result" || !event.presented) return;
+    ended.add(chunk);
+    for (const call of chunk)
+      if (
+        call.kind === "call" &&
+        !chunk.some((e) => e.kind === "result" && e.callId === call.callId)
+      )
+        alone.set(call.callId, chunk);
+  };
   for (const event of events) {
     if (event.kind === "notice" && event.code === "channel") continue;
     if (event.kind === "call" && ownRow(event)) {
@@ -34,6 +47,7 @@ export function groupEvents(
     const own = event.kind === "result" && alone.get(event.callId);
     if (own) {
       own.push(event);
+      end(own, event);
       continue;
     }
     const previous = chunks.at(-1);
@@ -41,12 +55,14 @@ export function groupEvents(
       isStep(event) &&
       !split?.(event) &&
       previous &&
+      !ended.has(previous) &&
       isStep(previous[0]!) &&
       !split?.(previous[0]!) &&
       !ownRow(previous[0]!)
     )
       previous.push(event);
     else chunks.push([event]);
+    end(chunks.at(-1)!, event);
   }
   return chunks;
 }

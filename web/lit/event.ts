@@ -559,6 +559,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
               e.comments?.length
                 ? html`<hub-sent-comments
                     .comments=${e.comments}
+                    .model=${this.model}
                     .machine=${this.model.machine ?? ""}
                   ></hub-sent-comments>`
                 : nothing

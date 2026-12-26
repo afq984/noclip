@@ -28,6 +28,30 @@ export function fileOf(state: unknown): FilePlace | undefined {
     : undefined;
 }
 
+/** A revision of a presented change (api.md, "Presented changes"), as the pane is asked for it.
+ * `title` heads it until it's read. */
+export type ChangePlace = {
+  box: string;
+  change: string;
+  revision: number;
+  title: string;
+  /** The newest revision known where this one was chosen. */
+  latest?: number;
+  /** A comment to bring into view. */
+  comment?: string;
+};
+
+/** The change that a history entry has over its screen, if it has one. */
+export function changeOf(state: unknown): ChangePlace | undefined {
+  const change = (state as { change?: Partial<ChangePlace> } | null)?.change;
+  return typeof change?.box === "string" &&
+    typeof change.change === "string" &&
+    typeof change.revision === "number" &&
+    typeof change.title === "string"
+    ? (change as ChangePlace)
+    : undefined;
+}
+
 /** Observable values only: no DOM, timers, transport or persistence. */
 export class HubState {
   private _inputNotices = new Signal.State<Record<string, InputNotice>>({});
@@ -162,6 +186,28 @@ export class HubState {
   }
   set file(value: FilePlace | undefined) {
     this._file.set(value);
+  }
+  private _change = new Signal.State<ChangePlace | undefined>(
+    typeof history === "undefined" ? undefined : changeOf(history.state),
+  );
+  /** The presented change shown where a file would be, and kept as one is. */
+  get change() {
+    return this._change.get();
+  }
+  set change(value: ChangePlace | undefined) {
+    this._change.set(value);
+  }
+  private _deletedChanges = new Signal.State<ReadonlySet<string>>(new Set());
+  /** The changes deleted here, as `box/change`: their cards say so before the hub does. */
+  get deletedChanges() {
+    return this._deletedChanges.get();
+  }
+  set deletedChanges(value: ReadonlySet<string>) {
+    this._deletedChanges.set(value);
+  }
+  /** A file or a change is over the screen, or beside the conversation. */
+  get over() {
+    return !!(this.file || this.change);
   }
   private _terminalInput = new Signal.State(false);
   get terminalInput() {

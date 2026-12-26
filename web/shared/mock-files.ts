@@ -91,7 +91,8 @@ export class MockFiles {
     return this.saved.sent.map(({ m, key, event }) => ({
       m,
       key,
-      event: { ...event, files: event.files!.map((f) => ({ ...f, url: this.url(f.blob) })) },
+      // A message may have comments alone.
+      event: { ...event, ...(event.files ? { files: event.files.map((f) => ({ ...f, url: this.url(f.blob) })) } : {}) },
     }));
   }
 }

@@ -17,6 +17,8 @@ export type Comment = LineComment & {
   of: number;
   /** Its field is open. */
   open?: true;
+  /** Of a change's comment: the change's title, to head it as it's opened again. */
+  title?: string;
 };
 
 /** How much of a range is quoted: in lines, and in characters of one of them. */
@@ -48,7 +50,7 @@ function reading(file: readonly string[]) {
 }
 
 /** As the wire takes a line: a tab is its only control character. */
-function cut(line: string) {
+export function cutLine(line: string) {
   const plain = line.replace(/(?!\t)\p{Cc}/gu, "");
   if (plain.length <= quoted.chars) return plain;
   // Not between the two halves of a character.
@@ -65,7 +67,7 @@ export function quote(file: readonly string[], from: number, to: number) {
   return {
     line: from,
     ...(to > from ? { endLine: to } : {}),
-    lines: range.slice(0, quoted.lines).map(cut),
+    lines: range.slice(0, quoted.lines).map(cutLine),
     ...(more > 0 ? { more } : {}),
     hash: hashLines(range),
     of: reading(file).hash,
@@ -88,7 +90,7 @@ function search(file: readonly string[], c: Comment) {
   const count = lastLine(c) - c.line + 1;
   let found: number | undefined;
   for (let at = 0; at + count <= file.length; at++) {
-    if (cut(file[at]!) !== c.lines[0]) continue;
+    if (cutLine(file[at]!) !== c.lines[0]) continue;
     if (hashLines(file.slice(at, at + count)) !== c.hash) continue;
     if (found !== undefined) return;
     found = at;
@@ -121,7 +123,7 @@ export function followed(
 /** A comment as `box.send` takes it. A hub that takes no selected text would drop it without a
  * word: there the words go at the head of the comment. */
 export function toWire(
-  { id, hash, of, open, selection, ...c }: Comment,
+  { id, hash, of, open, title, selection, ...c }: Comment,
   takesSelection: boolean,
 ): LineComment {
   const text = boxText(c.text);
@@ -241,7 +243,10 @@ export function commentsHint(
 ) {
   const comments = commentsOf(model, a);
   if (!comments.length || goesAlone(model.draft, model.commands.of(a))) return;
-  if (!takesComments(model, a))
+  if (
+    !takesComments(model, a) ||
+    (!model.boxSupport?.changes && comments.some((c) => c.change))
+  )
     return "Delete the comments: they can't be sent now";
   if (tooManyComments(model, model.draft, comments))
     return "Too many comments for one message";
@@ -288,6 +293,27 @@ export function commentName(c: LineComment) {
   };
 }
 
-/** `serve.go:42`, `serve.go:42–43`, `serve.go:42:5`. */
-export const commentPlace = (c: LineComment) =>
-  `${c.path.slice(c.path.lastIndexOf("/") + 1)}:${commentName(c).place}`;
+/** What a change's comment with removed lines in it is on, which its numbers alone don't say:
+ * "Removed line 37", "Removed line 32:21", "Line 36 to removed line 38". */
+export function removedRange(c: LineComment) {
+  const at = c.change;
+  if (!at || !(at.old || at.endOld)) return;
+  // Selected text has its columns too, as `commentName` gives them elsewhere.
+  const s = c.selection && !c.selection.shown ? c.selection : undefined;
+  const from = s ? `${c.line}:${s.from + 1}` : `${c.line}`;
+  if (c.endLine === undefined) return `Removed line ${from}`;
+  const to = s ? `${c.endLine}:${s.to}` : `${c.endLine}`;
+  if (at.old && at.endOld) return `Removed lines ${from}–${to}`;
+  return at.old
+    ? `Removed line ${from} to line ${to}`
+    : `Line ${from} to removed line ${to}`;
+}
+
+/** `serve.go:42`, `serve.go:42–43`, `serve.go:42:5`, `serve.go, removed line 42`. */
+export function commentPlace(c: LineComment) {
+  const name = c.path.slice(c.path.lastIndexOf("/") + 1),
+    removed = removedRange(c);
+  return removed
+    ? `${name}, ${removed.toLowerCase()}`
+    : `${name}:${commentName(c).place}`;
+}
