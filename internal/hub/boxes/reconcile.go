@@ -23,6 +23,7 @@ type recoveryWork struct {
 	last   map[child]uint64
 	calls  []func(context.Context) error
 	asks   []func(context.Context) error // about a write that may stay open, to be made once
+	held   int                           // ended agents whose release keeps failing, left to the live loop
 }
 
 // Only saved bindings authorize socket operations. A helper owns its
@@ -69,8 +70,16 @@ func (r *router) work(ctx context.Context, b box) (recoveryWork, error) {
 			call("its start isn't settled", r.queryStart)
 		case kind != "agent":
 			call("its helper isn't cleaned up", func(ctx context.Context) error { return r.finishHelper(ctx, k, true) })
+		case forget == "pending" && r.failedBefore(k, "release"):
+			w.held++
 		case forget == "pending":
-			call("its ended process isn't released", func(ctx context.Context) error { return r.release(ctx, k, outputPass{}, false) })
+			call("its ended process isn't released", func(ctx context.Context) error {
+				err := r.release(ctx, k, outputPass{}, false)
+				if err != nil && err != errReleaseWaiting && r.setAside(ctx, k, "release", err) {
+					return nil
+				}
+				return err
+			})
 		default:
 			w.agents = append(w.agents, k)
 			w.last[k] = last
@@ -156,7 +165,8 @@ func (r *router) reconcile(ctx context.Context, b box) (outputPass, error) {
 		}
 		if done == nil && pass.owner != nil && (!pass.More || pass.reached()) {
 			var released bool
-			if pass.listed != len(pass.seen) || len(w.agents) != len(pass.seen) {
+			pass.held = w.held // of which the box may still list some
+			if n := pass.listed - len(pass.seen); n < 0 || n > w.held || len(w.agents) != len(pass.seen) {
 				return outputPass{}, refuse(child{}, "its processes don't match the saved ones", errStale)
 			}
 			for _, k := range w.agents {
@@ -168,7 +178,7 @@ func (r *router) reconcile(ctx context.Context, b box) (outputPass, error) {
 				if p.Exit != nil || p.ExitUnknown {
 					if err := r.release(ctx, k, pass, false); err == nil {
 						released = true
-					} else if err != errReleaseWaiting && !r.setAside(ctx, k, "tend", err) {
+					} else if err != errReleaseWaiting && !r.setAside(ctx, k, "release", err) {
 						return outputPass{}, err
 					}
 				}

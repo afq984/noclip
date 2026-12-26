@@ -548,14 +548,17 @@ inputs**. A settled unknown write remains unknown.
 - Faulted output needs no user once the process is gone and both streams have ended: release it as discarded, and log
   the fault (api.md says what of its line). Output still open 10 s after the process is gone is read as far as it can
   be, and released so. What a command left behind writes later isn't the agent's; it gets a broken pipe.
-- **Nothing is given up unsaved.** Before such a release, what the box holds past each saved position is written to a
-  file in the hub's state folder, `lost-output/<box>-<instance>-<process>-<stream>`, and synced; the loss record's
-  reason names it. A file holds at most 256 MiB, as much as a box's journal. If it can't be written, the agent isn't
-  released, the log says so once, and each later pass tries again. Bytes the box says it no longer has can't be saved.
-  The hub never deletes these files.
+- **Output is saved before it's given up.** Before such a release, what the box holds past each saved position is
+  written to files in the hub's state folder and synced:
+  `lost-output/<box>-<instance>-<process>-<stream>-<offset>`, each a piece of at most 16 MiB named by where it begins
+  in the stream. Of each stream the first piece and the last two are kept, and the middle is dropped. All the files
+  together take at most 4 GiB; the hub deletes none but those middles. The loss record's reason names the files and
+  the bytes that aren't in them.
+- **Others never wait for it.** At the 4 GiB, or when saving fails while the journal is full, bytes are dropped, and
+  the log and the record say which. While the journal has room, an agent whose output can't be written isn't
+  released, the log says so once, and each later pass tries again; but not one that already lost some that way.
 - **A stream that is followed no further doesn't fill the journal.** When the journal is full, what it holds of such a
-  stream is saved to the same file, and the box drops it, so that the box's other agents go on. That goes on until the
-  file is full.
+  stream is saved the same way, and the box drops it.
 - An unknown exit keeps its reservation until retirement even if the box accepts
   forget. End the driver only after forget completes, when there was a loss.
 

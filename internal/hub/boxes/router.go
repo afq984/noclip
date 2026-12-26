@@ -30,6 +30,7 @@ type Manager struct {
 	naming    sync.Map // box → the lock StartAgent holds
 	asking    sync.Map // box/agent → the lock SaveAgentRequest holds
 	bound     loopBound
+	failing   sync.Map     // agentFailure → when; a reopened box goes on from it
 	files     *Attachments // TakeFiles
 	requests  map[string][]*unitRequest
 	actions   sync.WaitGroup
@@ -691,7 +692,7 @@ func (m *Manager) router(ctx context.Context, id string) (*router, error) {
 		recovering: make(chan struct{}), startSlot: make(chan struct{}, 1),
 		active:  make(map[chan struct{}]struct{}),
 		writers: make(map[int]*inputSlot), holds: make(map[int]*inputSlot),
-		readers: make(map[int]chan struct{}), gates: make(map[int]*gate), pool: m.output, waiting: make(chan struct{}, 1),
+		readers: make(map[int]chan struct{}), gates: make(map[int]*gate), pool: m.output, waiting: make(chan struct{}, 1), failing: &m.failing,
 	}
 	m.routers[id] = r
 	return r, nil
@@ -771,7 +772,8 @@ type router struct {
 	writers    map[int]*inputSlot
 	holds      map[int]*inputSlot
 	readers    map[int]chan struct{}
-	failing    sync.Map      // agentFailure → when it began
+	failing    *sync.Map     // the manager's
+	dropped    sync.Map      // a stream → how far it was dropped unsaved
 	unkept     sync.Map      // children logged as not released, as their output can't be saved
 	gates      map[int]*gate // kept until the router goes
 	pool       chan struct{}

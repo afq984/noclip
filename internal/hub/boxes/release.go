@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"os"
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/wire"
@@ -80,9 +79,7 @@ func recordLoss(ctx context.Context, c *sql.Conn, k child, stream string, saved 
 	} else if watch.EOF && !watch.Gap && watch.End >= saved {
 		span.End = &watch.End
 	}
-	if info, err := os.Stat(kept); err == nil && info.Size() > 0 {
-		span.Reason = "kept in " + kept
-	}
+	span.Reason = kept[:min(len(kept), 4096)]
 	// The fault's own line was logged when it was found (observations.go).
 	log.Printf("box %s: process %d: gave up %s from byte %d, %s %s", k.Box, k.Process, stream, span.Start, amount(span, watch), span.Reason)
 	return true, saveRange(ctx, c, k, "loss", span)
@@ -110,11 +107,11 @@ func (l localRecords) prepareRelease(ctx context.Context, c *sql.Conn, k child, 
 		return err
 	}
 	watch := pass.status[k]
-	lostOut, err := recordLoss(ctx, c, k, "stdout", out, got.Stdout, watch.Stdout, discard, pass.cut, l.keptPath(k, "stdout"))
+	lostOut, err := recordLoss(ctx, c, k, "stdout", out, got.Stdout, watch.Stdout, discard, pass.cut, l.keptNote(k, "stdout", out, watch.Stdout.End))
 	if err != nil {
 		return err
 	}
-	lostErr, err := recordLoss(ctx, c, k, "stderr", diag, got.Stderr, watch.Stderr, discard, pass.cut, l.keptPath(k, "stderr"))
+	lostErr, err := recordLoss(ctx, c, k, "stderr", diag, got.Stderr, watch.Stderr, discard, pass.cut, l.keptNote(k, "stderr", diag, watch.Stderr.End))
 	if err != nil {
 		return err
 	}
@@ -149,8 +146,11 @@ func (r *router) release(ctx context.Context, k child, pass outputPass, discard 
 	var forgetting bool
 	defer func() {
 		if err != nil && (forgetting || err != errReleaseWaiting && err != errStale && !errors.Is(err, sql.ErrNoRows)) &&
-			!r.again(ctx, k, err) {
+			!r.again(ctx, k, "release", err) {
 			r.pause()
+		}
+		if err == nil {
+			r.failing.Delete(agentFailure{k, "release"})
 		}
 	}()
 	args := []any{k.Box, k.Instance, k.Process, k.Job, k.ID, r.local.runtime}

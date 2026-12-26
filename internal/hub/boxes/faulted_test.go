@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -114,13 +115,20 @@ func keptOutput(t *testing.T, f *fleet, agent string) string {
 	var reason string
 	check(t, f.db.DB.QueryRow(`SELECT r.reason FROM box_stream_ranges r JOIN box_starts s USING(box,instance,process)
 		WHERE r.box=? AND s.agent=? AND r.stream='stdout' AND r.kind='loss'`, f.ids[0], agent).Scan(&reason))
-	path, ok := strings.CutPrefix(reason, "kept in ")
+	pattern, ok := strings.CutPrefix(reason, "kept in ")
 	if !ok {
 		t.Fatal(agent, ": the record says ", reason)
 	}
-	b, err := os.ReadFile(path)
+	pattern, _, _ = strings.Cut(pattern, ";")
+	paths, err := filepath.Glob(pattern)
 	check(t, err)
-	return string(b)
+	var all []byte
+	for _, path := range paths {
+		b, err := os.ReadFile(path)
+		check(t, err)
+		all = append(all, b...)
+	}
+	return string(all)
 }
 
 // An agent whose unread output can't be saved isn't released until it can be.

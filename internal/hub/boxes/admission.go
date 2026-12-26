@@ -137,7 +137,7 @@ func (r *router) admission(ctx context.Context, m *Manager, b box, pass outputPa
 	if err != nil {
 		return nil, err
 	}
-	if len(w.Processes) != len(pass.seen) {
+	if n := len(w.Processes) - len(pass.seen); n < 0 || n > pass.held {
 		return nil, refuse(child{}, "its processes can't be matched to the saved ones", errStale)
 	}
 	if changed, walk := m.replaced(r); changed || walk != nil {
@@ -158,7 +158,7 @@ func (r *router) admission(ctx context.Context, m *Manager, b box, pass outputPa
 			JOIN box_processes p USING(box,instance,process) WHERE i.box=?1 AND i.instance=?2 AND i.outcome='pending'
 			AND NOT (r.kind<>'initialize' AND p.input_state='open'))`,
 		b.ID, b.Instance, b.Launch, wire.Version, b.RuntimeDir).Scan(&count)
-	if err != nil || count != len(pass.seen) {
+	if err != nil || count != len(pass.seen)+pass.held {
 		return nil, refuse(child{}, "its launch, starts and writes can't be confirmed", cmp.Or(err, errStale))
 	}
 	list := make(map[int]wire.Process, count)

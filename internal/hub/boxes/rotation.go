@@ -52,6 +52,7 @@ type outputPass struct {
 	More    bool
 	Stalled []child
 	cut     bool // for a release: its output was still coming
+	held    int  // ended agents left out of an opening, their release failing
 }
 
 // unsure says that the agent's stdout ends within a line, or isn't read on.

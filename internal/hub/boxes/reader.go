@@ -148,7 +148,7 @@ func (r *router) readOutput(ctx context.Context, k child, unchanged int64, commi
 	}
 	x := outputReader{k: k, in: in, commit: commit, publish: publish}
 	if err := x.drain(ctx, r, unchanged); err != nil {
-		if !r.again(ctx, k, err) {
+		if !r.again(ctx, k, "read", err) {
 			r.pause()
 		}
 		return readProgress{}, err
@@ -195,8 +195,8 @@ func (x *outputReader) drain(ctx context.Context, r *router, unchanged int64) er
 	}
 	var aside bool
 	if err := r.local.db.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM box_stream_ranges
-		WHERE box=? AND instance=? AND process=? AND kind='fault' AND code=?)`,
-		x.k.Box, x.k.Instance, x.k.Process, unfollowed).Scan(&aside); err != nil {
+		WHERE box=? AND instance=? AND process=? AND kind='fault' AND reason GLOB ?)`,
+		x.k.Box, x.k.Instance, x.k.Process, unfollowed+": *").Scan(&aside); err != nil {
 		return err
 	}
 	if aside {
