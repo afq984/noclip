@@ -1,0 +1,45 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "agy",
+    srcs = [
+        "decode.go",
+        "history.go",
+        "lines.go",
+        "links.go",
+        "live.go",
+        "reader.go",
+        "steps.go",
+    ],
+    importpath = "github.com/afq984/noclip/internal/hub/boxes/agy",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//internal/box/client",
+        "//internal/box/harness",
+        "//internal/hub/boxes/adapter",
+        "//internal/transcript",
+        "//internal/transcript/conv",
+        "@org_modernc_sqlite//:sqlite",
+    ],
+)
+
+go_test(
+    name = "agy_test",
+    srcs = [
+        "decode_test.go",
+        "history_test.go",
+        "lines_test.go",
+        "links_test.go",
+        "live_test.go",
+        "order_test.go",
+        "reader_test.go",
+        "steps_test.go",
+        "traces_test.go",
+    ],
+    data = glob(["testdata/**"]),
+    embed = [":agy"],
+    deps = [
+        "//internal/hub/boxes/adapter",
+        "//internal/transcript/conv",
+    ],
+)

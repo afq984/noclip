@@ -24,7 +24,7 @@ import (
 )
 
 const claudeVersion = "2.1.332"
-const agyVersion = "1.5.23"
+const agyVersion = "1.6.4"
 const rewake = true
 
 type fileRecord struct {

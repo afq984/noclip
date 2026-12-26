@@ -1,0 +1,104 @@
+# Antigravity ACP over stdio
+
+One process speaks for one session. The caller saves the line before writing it once.
+Use the successful initialize control payload as `Capabilities` for `SessionLine`.
+Supply the expected session in `adapter.Input.Session` from the first read on resume.
+A successful open yields a session observation followed by the correlated control.
+
+The hub opens a turn at the prompt write using the line UUID. There is no receipt.
+Match a result to that UUID before closing the turn. An RPC error fails the turn.
+Results preserve the exact stop reason. `end_turn` reports completed, `cancelled`
+reports interrupted, and `max_tokens`, `max_turn_requests` and `refusal` report failed.
+Completed describes the protocol turn. A provider failure can appear only in a
+message chunk followed by `end_turn`. An unfamiliar reason suspends dispatch.
+EOF leaves an unanswered prompt unresolved.
+
+Serialize prompts. A cancel names the entire session. Send it at most once while
+the prompt is open. After its `cancelled` reply, the next prompt can proceed
+(100 of 100 immediate follow-ups worked with the 1.6.4 stub setup). After any
+other end, hold further dispatch for recovery. A late cancel can hit the next
+prompt. No safe delay was established. Never resend an uncertain input.
+
+## Reading between turns
+
+Keep draining stdout through EOF. Live frames retain their original JSON and byte
+offset. Decode `params` of `session/update` into `SessionUpdate`.
+
+- Use `messageId` to reread the step. Keep `agent_thought_chunk`
+  separate from `agent_message_chunk` even on the same step. Show a chunk without
+  an ID on its own at the end, except for the printed options just after
+  `ask_question`. The question itself shows them. No update belongs to
+  a turn by arrival time.
+- Join `tool_call` and `tool_call_update` by `toolCallId`. A daemon may finish and
+  cause more text after the prompt result, with no second result.
+- Usage, command lists, config options and user echoes stay live as known
+  updates. Skip them in the conversation. Other updates, non-text chunks,
+  malformed display updates and unfamiliar notifications stay live with
+  `Unrecognized` set. Show one notice per kind. They settle nothing.
+- Every server request yields a permission observation for immediate refusal.
+  Preserve the JSON type of `Question` when calling `RefuseLine`. The observation
+  keeps the method and params within 16 KiB. Oversized params become a text
+  prefix in `paramsPreview`. RPC errors keep up to 4 KiB of `data`, using
+  `dataPreview` for a text prefix when the value exceeds that limit.
+  Unfamiliar requests also have `Unrecognized` set on their live frame.
+- Foreign sessions get no live frames. Their requests still require refusal
+  and carry `foreign: true` in the saved payload.
+  Ignore session updates without a matching session ID.
+  Replies to unfamiliar client methods become control observations.
+  Broken JSON, invalid envelopes, malformed replies or request IDs and truncated
+  lines yield suspending faults. Oversized lines and invalid
+  decoder state stop the reader at the last usable checkpoint.
+
+## Conversation reader
+
+Make a `NewReader` for one session and process. Set `Source.Running` even
+between prompts. Drive the reader on one goroutine, away from writes and
+Stop. Call `Refresh` initially, then at `NextRead` when nonzero. Recheck
+the timer after `Live`, `Result`, `Ended` and earlier pages. Give it the
+committed live frames in order, the prompt result separately and `Ended`
+after draining the process. `Refresh` returns changes for `conv.Pages.Take`.
+Use `Before` and `Entry` for earlier pages and text fetches in that generation.
+
+The SQLite step supplies the text and status. A keyed chunk wakes the
+reader even after a result. Reads are at least 100 ms apart. Unfinished
+steps get another look every half second for up to two minutes without
+new frames. Each read has a five-second deadline. Transactions copy at
+most 64 steps, stopping after 4 MiB. A row over 8 MiB gets a notice.
+
+Compare stdout with steps until the first successful check. Defer comparison
+only while a step is being written. Retry a failed read quietly.
+After repeated failures, an unreadable row or a mismatch,
+show live text below its row with a notice. A later match removes both
+by refreshing the page. A tool update or exit revisits an unfinished
+command even after polling stops. `Held` lets
+the hub count this and standalone updates against its live memory limit.
+A new reader after restart starts from SQLite. Persisting supplements
+and reattaching to the output stream are hub work.
+
+Pass a prompt line and evidence from its own stdout to `Source.Resolve`
+on first output and recheck it at the result. Supply confirmed links
+in `Reader.Links` by user step, removing a link on an ambiguous result.
+Walk back from the output in at most 32 batches, matching the turn ID.
+For numbered output also check the following 63 steps for overlap.
+A missing or ambiguous prompt stays unnamed. The hub maps line IDs
+to senders.
+
+## Recordings
+
+`testdata` contains selected lines from 1.6.4 with a scripted loopback provider,
+dummy key, isolated network and disposable home. `>` marks input and `<` output.
+IDs are normalized, keys sorted and catalogs, command lists, unrelated capabilities
+and most usage data omitted. Replay needs no executable, login or network.
+
+- `new` and `resume` used the Bazel archive. The first used skip with a matching
+  ask rule, refused the request, printed question choices and cancelled a stream.
+  The second was killed during its final answer.
+- `move`, `late` and `daemon` start after session opening. They show overlapping
+  prompts, a late cancel and a background completion. They record experiments,
+  including writes the hub must avoid.
+
+The SQL fixtures are reduced 1.6.4 snapshots from the same isolated setup.
+Each test creates a fresh database with SQLite. The schema keeps the two
+tables the reader uses. The steps keep the observed field numbers and
+values for display, with replacement IDs. Omitted fields include model
+context, settings, timestamps, paths, usage and stack traces.

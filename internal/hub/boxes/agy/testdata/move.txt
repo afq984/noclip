@@ -1,0 +1,7 @@
+> {"id":"session/prompt:00000000-0000-4000-8000-000000000003","jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"input-first","type":"text"}],"sessionId":"10000000-0000-4000-8000-000000000001"}}
+< {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"10000000-0000-4000-8000-000000000001","update":{"content":{"text":"stub-part","type":"text"},"messageId":"step-1","sessionUpdate":"agent_message_chunk"}}}
+> {"id":"session/prompt:00000000-0000-4000-8000-000000000004","jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"input-second","type":"text"}],"sessionId":"10000000-0000-4000-8000-000000000001"}}
+< {"id":"session/prompt:00000000-0000-4000-8000-000000000003","jsonrpc":"2.0","result":{"stopReason":"end_turn"}}
+< {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"10000000-0000-4000-8000-000000000001","update":{"content":{"text":"stub-suffix","type":"text"},"messageId":"step-1","sessionUpdate":"agent_message_chunk"}}}
+< {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"10000000-0000-4000-8000-000000000001","update":{"content":{"text":"\n\nreply-text","type":"text"},"messageId":"step-3","sessionUpdate":"agent_message_chunk"}}}
+< {"id":"session/prompt:00000000-0000-4000-8000-000000000004","jsonrpc":"2.0","result":{"stopReason":"end_turn"}}
