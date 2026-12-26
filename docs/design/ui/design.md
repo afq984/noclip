@@ -165,9 +165,12 @@ text starts.
   below; a click elsewhere or Escape undoes it. On a phone nothing floats over the system's menu: the
   bar shows the words in quotes, cut to one line, with **Comment**. A comment's words are underlined,
   dashed 1.5 px while it waits and solid blue 2 px while it stands out, when only they have the grey
-  ground; no underline where the text there isn't those words any more. The card and the list add
-  them in quotes to the lines, in Markdown they stand alone. Selecting all the text of lines makes an
-  ordinary comment on them.
+  ground; no underline where the text there isn't those words any more. Selecting all the text of
+  lines makes an ordinary comment on them.
+- **What it's called:** the line with the column, counted from 1: "Line 29:11 “until”" on the card,
+  "notes.md:29:11 · “until”" in the list and the message; over lines "42:5–44:12". In Markdown the
+  card has the words alone. A Markdown column is the source's, and said only where the words can be
+  nowhere else in it (`source-place.ts`); without one, words that repeat get "(2nd of 3)".
 - **Thinking:** a step row with an italic first line and the duration, or "(hidden)".
 - **Working row:** "◐ Working · 1m 12s · ‹activity›" (ellipsis) with a quiet **■ Stop** at its right
   end, 44 px tall, only while the agent works and the hub is reachable. Stop sends Esc (loose aim),

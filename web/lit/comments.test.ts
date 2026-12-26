@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  commentName,
+  commentPlace,
   placeOf,
   quote,
   tooManyComments,
@@ -129,4 +131,67 @@ test("selected text counts towards what a message takes", () => {
   const prefix = `On "${c.selection.text}": `.length;
   assert.equal(over(without + prefix, false), false);
   assert.equal(over(without + prefix - 1, false), true);
+});
+
+// tasks/line-comments.md, "The column".
+test("selected text is named by line and column, or by which of the same words it is", () => {
+  const on = (more: object) => ({
+    ...{ path: "/w/notes.md", line: 29, lines: ["x"], seenAt: 1, text: "why" },
+    ...more,
+  });
+  const words = { from: 10, to: 15, text: "until", nth: 2, of: 3 };
+  const prose = { ...words, shown: true };
+  for (const [comment, place, behind, alone] of [
+    [on({}), "notes.md:29", undefined, undefined],
+    [on({ endLine: 33 }), "notes.md:29–33", undefined, undefined],
+    [
+      on({ selection: words }),
+      "notes.md:29:11",
+      "“until”",
+      "“until” (2nd of 3)",
+    ],
+    [on({ endLine: 31, selection: words }), "notes.md:29:11–31:15", "“until”"],
+    // Markdown: the column only where the source's place is certain.
+    [
+      on({ endLine: 33, selection: prose }),
+      "notes.md:29–33",
+      "“until” (2nd of 3)",
+      "“until” (2nd of 3)",
+    ],
+    [
+      on({ selection: { ...prose, source: { from: [1, 3], to: [1, 8] } } }),
+      "notes.md:30:4",
+      "“until”",
+      "“until” (2nd of 3)",
+    ],
+    [
+      on({ selection: { ...prose, source: { from: [0, 4], to: [2, 8] } } }),
+      "notes.md:29:5–31:8",
+      "“until”",
+    ],
+    [
+      on({ endLine: 33, selection: { ...prose, source: { from: [0, 4] } } }),
+      "notes.md:29:5",
+      "“until”",
+    ],
+  ] as const) {
+    assert.equal(commentPlace(comment), place);
+    const name = commentName(comment);
+    assert.equal(name.words, behind, place);
+    if (alone !== undefined) assert.equal(name.alone, alone, place);
+  }
+  for (const [nth, said] of [
+    [1, "1st"],
+    [3, "3rd"],
+    [4, "4th"],
+    [11, "11th"],
+    [12, "12th"],
+    [13, "13th"],
+    [21, "21st"],
+    [112, "112th"],
+  ] as const)
+    assert.equal(
+      commentName(on({ selection: { ...prose, nth, of: 200 } })).alone,
+      `“until” (${said} of 200)`,
+    );
 });

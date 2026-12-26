@@ -263,7 +263,11 @@ export class HubFileView extends SignalWatcher(LitElement) {
       return;
     const range = selection.getRangeAt(0);
     if (!range.intersectsNode(container)) return;
-    return selectionIn(container, range, !!this.parts);
+    return selectionIn(
+      container,
+      range,
+      this.parts ? this.shown?.lines : undefined,
+    );
   }
 
   /** On a phone the system selects, and the app only learns of it. At a desk it learns so of

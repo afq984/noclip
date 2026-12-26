@@ -976,6 +976,7 @@ test("selected text in a comment is checked as by the hub", async () => {
   const made = await request({ t: "agent.start", box: "host", harness: "claude", folder: "d/noclip", key: "k" });
   assert.ok(made.t === "ok" && made.agent);
   const comment = { path: "/w/f", line: 1, lines: ["ab"], seenAt: 1, text: "why" };
+  const shown = { from: 0, to: 1, text: "a", shown: true };
   const send = (name: string, selection: object) => result({ ...prompt(agent(made.agent!), name),
     payload: { text: "", comments: [{ ...comment, selection }] } } as Without<BoxSend>);
   for (const [name, bad] of Object.entries({
@@ -983,8 +984,15 @@ test("selected text in a comment is checked as by the hub", async () => {
     control: { from: 0, to: 1, text: "a\r" }, before: { from: -1, to: 1, text: "a" },
     backwards: { from: 1, to: 1, text: "a" }, half: { from: 0, to: 1, text: "a", nth: 1 },
     past: { from: 0, to: 1, text: "a", nth: 3, of: 2 }, one: { from: 0, to: 1, text: "a", nth: 1, of: 1 },
+    sourceNotShown: { from: 0, to: 1, text: "a", source: { from: [0, 0] } },
+    sourceBefore: { ...shown, source: { from: [0, -1] } },
+    sourceBelow: { ...shown, source: { from: [1, 0] } },
+    sourceEndBelow: { ...shown, source: { from: [0, 0], to: [1, 1] } },
+    sourceEmpty: { ...shown, source: { from: [0, 1], to: [0, 1] } },
   })) assert.equal(await send(name, bad), "bad_request", name);
   assert.equal(await send("good", { from: 0, to: 1, text: "a", nth: 1, of: 2 }), "delivered");
+  // Behind the one that was taken.
+  assert.equal(await send("placed", { ...shown, source: { from: [0, 0], to: [0, 1] } }), "queued");
 });
 
 test("a refused folder says what's wrong with it, as the hub resolved it", async () => {
