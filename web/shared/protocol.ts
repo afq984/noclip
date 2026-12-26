@@ -425,7 +425,8 @@ export interface CommentSelection {
 }
 /** Places in a comment's source lines, each `[line, character]`: the line counted from 0 at the
  * comment's `line`, the character from 0 in code points. `from` is the first character's place,
- * `to` the place after the last one's; without `to` only the first is certain. */
+ * `to` the place after the last one's, its character at least 1 (never the next line's start);
+ * without `to` only the first is certain. */
 export interface SourcePlaces { from: [number, number]; to?: [number, number] }
 /** What a message can take of comments. `bytes` counts its text and every comment's path, lines
  * text and selected text. `selection` says that the hub takes selected text. */

@@ -1582,14 +1582,15 @@ way to write one.
   and `to` the place after the last one in the last line (`endLine`, or `line`). `text` is the selected text, at most 500
   code points (the app cuts a longer one in the middle), with newlines and tabs but no other control character. `nth` and
   `of`, both or neither, say which of the places in `lines` that have `text` it is. With `shown`, `text`, `from` and `to`
-  are of what Markdown shows, without its markup, and `nth` and `of` count the places there.
-- With `shown`, `selection` may have `source: {from: [line, character], to?: [line, character]}`: where that is in the
-  file's markup, lines counted from 0 at the comment's `line` and characters from 0 in code points, `to` the place after
-  the last one, and left out where only the first character's place is certain. Checked: only with `shown`, numbers from 0
-  on, lines within the comment's, `to` after `from`. The agent then gets the source's lines and characters. A hub that
-  doesn't know it ignores it, and it isn't part of what makes two posts of a `rid` the same message. Checked, else `bad_request`: `from` at least 0, `to` at least 1, `from`
+  are of what Markdown shows, without its markup, and `nth` and `of` count the places there. Checked, else `bad_request`: `from` at least 0, `to` at least 1, `from`
   below `to` where there's no `endLine` and no `shown`, `nth` from 1 to `of`, `of` at least 2. None of it is held against
   `lines`, which are cut.
+- With `shown`, `selection` may have `source: {from: [line, character], to?: [line, character]}`: where that is in the
+  file's markup, lines counted from 0 at the comment's `line` and characters from 0 in code points, `to` the place after
+  the last one, and left out where only the first character's place is certain. Checked, else `bad_request`: only with `shown`, numbers
+  from 0 on, lines within the comment's, `to` after `from` and its character at least 1: the place after a last
+  character is that character's plus one, never the next line's start. The agent then gets the source's lines and characters. A hub that
+  doesn't know it ignores it, and it isn't part of what makes two posts of a `rid` the same message.
 - Limits: at most `count` comments, and at most `bytes` of UTF-8 counted as the payload's `text` plus every comment's
   `path`, `lines`, `text` and `selection.text`; past either, `too_large`. They're 30 and 16384: comments are never cut or previewed, so
   they must fit a client message and a page of the conversation. What the hub writes around them isn't counted, so the app can

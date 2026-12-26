@@ -58,7 +58,7 @@ func badSelection(c transcript.Comment) bool {
 // line is last lines after its first.
 func badSource(s transcript.Source, last int) bool {
 	bad := func(at []int) bool { return len(at) != 2 || at[0] < 0 || at[0] > last || at[1] < 0 }
-	return bad(s.From) || s.To != nil && (bad(s.To) || slices.Compare(s.To, s.From) <= 0)
+	return bad(s.From) || s.To != nil && (bad(s.To) || s.To[1] < 1 || slices.Compare(s.To, s.From) <= 0)
 }
 
 func commentsFit(words string, comments []transcript.Comment) bool {

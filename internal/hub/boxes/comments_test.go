@@ -307,7 +307,7 @@ func TestSelectionSource(t *testing.T) {
 	for name, source := range map[string]string{
 		"nothing": `{}`, "one number": `{"from":[0]}`, "three": `{"from":[0,1,2]}`, "negative line": `{"from":[-1,0]}`,
 		"negative character": `{"from":[0,-1]}`, "past the lines": `{"from":[2,0]}`, "to past them": `{"from":[0,0],"to":[2,0]}`,
-		"to before": `{"from":[1,0],"to":[0,5]}`, "to at from": `{"from":[0,3],"to":[0,3]}`, "empty to": `{"from":[0,3],"to":[]}`,
+		"to before": `{"from":[1,0],"to":[0,5]}`, "to at from": `{"from":[0,3],"to":[0,3]}`, "empty to": `{"from":[0,3],"to":[]}`, "to before a line": `{"from":[0,3],"to":[1,0]}`,
 	} {
 		var s transcript.Source
 		check(t, json.Unmarshal([]byte(source), &s))
