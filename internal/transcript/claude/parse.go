@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const Version = "claude12"
+const Version = "claude13"
 
 // PlanSaid goes before the user's words about a plan that they send back from the
 // app. Claude Code hands them to the model as the tool's error, which doesn't say
@@ -143,6 +143,22 @@ func inner(s, tag string) string {
 	}
 	return strings.TrimSpace(s[:end])
 }
+
+// escapedText matches a text in which nothing but an escape begins with "&", and
+// which has none of the characters that are escaped.
+var escapedText = regexp.MustCompile(`^(?:[^&<>]|&(?:amp|lt|gt);)*$`)
+
+// unescaped is a notification's report or summary as it was written: Claude Code
+// records &, < and > in them as entities (seen in 2.1.358). A text that can't have
+// been escaped, as in older records, stays as it is. Each entity is undone once, so
+// that what was written as one stays one.
+func unescaped(s string) string {
+	if !escapedText.MatchString(s) {
+		return s
+	}
+	return strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&").Replace(s)
+}
+
 func envelope(s, tag string) bool { return strings.HasPrefix(strings.TrimSpace(s), "<"+tag+">") }
 func userText(raw, source string, exact bool) []t.Event {
 	s := t.StripANSI(raw)
@@ -163,14 +179,18 @@ func userText(raw, source string, exact bool) []t.Event {
 		if !agentID.MatchString(aid) {
 			aid = ""
 		}
-		report := inner(s, "result")
+		report := unescaped(inner(s, "result"))
 		if report == "" {
-			report = inner(s, "summary")
+			report = unescaped(inner(s, "summary"))
 		}
 		if call != "" || aid != "" {
-			return []t.Event{{Kind: "task", Task: &t.TaskUpdate{CallID: call, AgentID: aid, Status: strings.ToLower(inner(s, "status")), Clip: t.Clip{Text: report}}}}
+			var desc string
+			if aid != "" {
+				desc = subagentDesc(unescaped(inner(s, "summary")))
+			}
+			return []t.Event{{Kind: "task", Task: &t.TaskUpdate{CallID: call, AgentID: aid, Status: strings.ToLower(inner(s, "status")), Desc: desc, Clip: t.Clip{Text: report}}}}
 		}
-		s = inner(s, "summary")
+		s = unescaped(inner(s, "summary"))
 		if s == "" {
 			return nil
 		}
@@ -434,18 +454,40 @@ func userBlocks(row *t.Value, blocks []*t.Value, source string, ctx t.Context) [
 	return out
 }
 
+// What Claude Code's summary of a subagent says after its description.
+// The description has its quotes as they are, so what follows is matched whole
+// where it ends the summary.
+var subagentDid = regexp.MustCompile(`" (?:finished$|is waiting on its own background work$|was stopped\b|failed: |is working again: )`)
+
+// subagentDesc is the description in `Agent "…" finished`, or "" where the
+// summary isn't worded so.
+func subagentDesc(summary string) string {
+	rest, ok := strings.CutPrefix(summary, `Agent "`)
+	at := subagentDid.FindStringIndex(rest)
+	if !ok || at == nil {
+		return ""
+	}
+	return t.OneLine(rest[:at[0]])
+}
+
 func originNotice(kind string, content *t.Value) t.Event {
 	text := t.StripANSI(t.Flatten(content))
 	if notice := t.Doorbell(text); notice != nil {
 		return t.Event{Kind: "notice", Notice: notice}
 	}
+	// Claude Code files a subagent's or a command's report this way where it
+	// begins a turn, and as an attachment within one: it is the same event.
+	if kind == "task-notification" && envelope(text, kind) &&
+		(inner(text, "tool-use-id") != "" || agentID.MatchString(inner(text, "task-id"))) {
+		return userText(text, "prompt", false)[0]
+	}
 	notice := &t.Notice{Code: "non-human-origin", Target: t.Chars(t.StripANSI(kind), 200), Clip: t.Clip{Text: text}}
 	if kind == "task-notification" {
 		notice.Code, notice.Target = kind, ""
 		if envelope(text, kind) {
-			if report := inner(text, "result"); report != "" {
+			if report := unescaped(inner(text, "result")); report != "" {
 				notice.Text = report
-			} else if summary := inner(text, "summary"); summary != "" {
+			} else if summary := unescaped(inner(text, "summary")); summary != "" {
 				notice.Text = summary
 			}
 		}

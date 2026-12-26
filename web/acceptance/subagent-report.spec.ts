@@ -104,6 +104,21 @@ test("the row says what became of it, and one without words doesn't open", async
   await expect(rows(page).nth(2).locator("summary")).toHaveCount(0);
 });
 
+test("the row says what the subagent was asked to do, where that's known", async ({
+  page,
+}) => {
+  await add(page, [
+    task(1, { text: "All good.", desc: "Check the links" }),
+    task(2, { text: "", desc: "Read the plan" }),
+  ]);
+  await expect(rows(page).nth(0).locator(".step")).toHaveText(
+    /^\s*Subagent reported\s*Check the links\s*$/,
+  );
+  await expect(rows(page).nth(1).locator(".step")).toHaveText(
+    /^\s*Subagent finished\s*Read the plan\s*$/,
+  );
+});
+
 test("a long report shows its start, and the rest when asked for", async ({
   page,
 }) => {

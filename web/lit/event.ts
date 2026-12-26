@@ -226,7 +226,9 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
       heading = html`<span class="tool">${reportHeading(e)}</span>`;
     if (!e.text && !e.more)
       return html`<div class="steps" data-testid="subagent">
-        <div class="step step--said">${icon}${heading}</div>
+        <div class="step step--said">
+          ${icon}${heading}${e.desc ? html`<span class="target">${e.desc}</span>` : nothing}
+        </div>
       </div>`;
     return html`<details
       class="steps"
@@ -237,7 +239,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
         ${icon}${
           // A command's line says by itself what it is.
           e.agentId ? heading : nothing
-        }<span class="target">${firstLine(ownReport(e.text))}</span
+        }<span class="target">${e.desc || firstLine(ownReport(e.text))}</span
         ><span class="chev" aria-hidden="true"></span>
       </summary>
       <div class="report">
