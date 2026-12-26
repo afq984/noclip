@@ -1,0 +1,110 @@
+package boxes
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+
+	"github.com/afq984/noclip/internal/box/client"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/codex"
+)
+
+// startSteps are what the hub writes to a new process before anything else, by kind.
+// An agent is ready once it has answered its harness's last one. None is sent twice.
+var startSteps = map[string]struct {
+	key   string // before the job's ID
+	after int64  // the inputs that came before it
+}{
+	"initialize": {"init:", 0}, // Claude Code's only one
+	"handshake":  {"handshake:", 0},
+	"thread":     {"thread:", 1}, // makes a Codex agent's thread or goes on with one
+}
+
+// In SQL, all of startSteps, and the last one for the harness of a start s.
+const (
+	isStartStep = `IN ('initialize','handshake','thread')`
+	lastStep    = `CASE s.harness WHEN 'claude' THEN 'initialize' ELSE 'thread' END`
+)
+
+// startCodex starts a Codex agent. The live loop then takes it through its steps.
+// Only tests call it: noclip doesn't offer Codex agents yet.
+func (r *router) startCodex(ctx context.Context, i startIntent, msg messaging, in startIn) (start, error) {
+	if i.Kind != "agent" || i.Harness != "codex" || i.Requested.Mode != "" && i.Requested.Mode != "default" || i.Requested.Effort != "" {
+		return start{}, codex.ErrInput
+	}
+	return r.issueStart(ctx, i, func(s *start) (client.Command, error) {
+		home, state, err := r.enabled(ctx, i.Harness)
+		if err != nil {
+			return client.Command{}, err
+		}
+		in.addTo(s)
+		if s.Operation != "resume" { // else planStart copied the origin's
+			s.begunBy()
+			s.Resolved = startChoices{Mode: "default", Model: cmp.Or(s.Requested.Model, "default"),
+				Folder: cmp.Or(in.folder, inHome(home, s.Requested.Folder))}
+		}
+		with := s.codex()
+		with.Programs = msg.programs(s.Box)
+		cmd, err := codex.Command(home, with)
+		if err == nil {
+			cmd.Env = append(append(cmd.Env, msg.env(s.Box, s.Job, state)...), in.env...)
+		}
+		return cmd, err
+	})
+}
+
+// codex is what Codex is told of a start.
+func (s *start) codex() codex.Start {
+	c := codex.Start{Folder: s.Resolved.Folder, Instructions: stockText(s)}
+	if s.Operation != "create" {
+		c.Thread = s.Session
+	}
+	if s.Resolved.Model != "default" {
+		c.Model = s.Resolved.Model
+	}
+	return c
+}
+
+// codexStep sends a Codex agent a step of its start, made from what is saved of it, so
+// that any hub can go on with a start.
+func (r *router) codexStep(ctx context.Context, k child, kind string) (input, error) {
+	w := input{child: k, request: request{Source: "hub", Key: startSteps[kind].key + k.Job, Kind: kind}}
+	return r.startStep(ctx, w, func(ctx context.Context, db records) (input, bool, error) {
+		return db.saveLine(ctx, k, w.request, nil, func() (inputLine, error) {
+			id := claude.LineID(w.Box, w.Source, w.Key)
+			line, err := codex.InitializeLine(id)
+			if kind == "thread" {
+				var s start
+				if s, err = scanStart(db.db.DB.QueryRowContext(ctx, selectStart+" WHERE box=? AND job=?", k.Box, k.Job)); err != nil {
+					return inputLine{}, err
+				}
+				line, err = codex.ThreadLine(id, s.codex())
+			}
+			return inputLine{LineID: line.ID, LineVersion: codex.LineVersion, Body: line.Bytes}, err
+		})
+	})
+}
+
+// textVersion marks the body of a held message that is its text, as a JSON string.
+const textVersion = "noclip-text/1"
+
+// lineFor is a message as it is held for an agent of a harness. For Claude Code that
+// is the line it is sent. For another it is the text: its line names the thread, which
+// the agent may not have yet.
+func (s boxSend) lineFor(harness string) (inputLine, error) {
+	if harness == "claude" {
+		return s.line()
+	}
+	q := s.request()
+	text, err := json.Marshal(s.Text)
+	return inputLine{LineID: claude.LineID(s.Box, q.Source, q.Key), LineVersion: textVersion, Body: append(text, '\n')}, err
+}
+
+// heldText is the text of a saved message, whichever its harness.
+func heldText(body []byte) (text string) {
+	if json.Unmarshal(body, &text) != nil {
+		text = claude.LineText(body)
+	}
+	return text
+}

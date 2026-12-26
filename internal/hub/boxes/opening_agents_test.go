@@ -58,7 +58,7 @@ func TestOpenBusy(t *testing.T) {
 	done()
 }
 
-// A write that never settles doesn't keep the box closed. An Initialize would,
+// A write that never settles doesn't keep the box closed. Claude Code's Initialize would,
 // and then the app is told whose it is, so that the user can stop that agent.
 func TestOpenStuckWrite(t *testing.T) {
 	if settleTimeout >= 30*time.Second {
@@ -66,7 +66,7 @@ func TestOpenStuckWrite(t *testing.T) {
 	}
 	defer func(d time.Duration) { settleTimeout = d }(settleTimeout)
 	settleTimeout = time.Second
-	for _, kind := range []string{"message", "interrupt", "initialize"} {
+	for _, kind := range []string{"message", "interrupt", "handshake", "thread", "initialize"} {
 		t.Run(kind, func(t *testing.T) {
 			p := readyPeer(t)
 			pendingPrompt(t, p, p.k, "stuck", firstLine)

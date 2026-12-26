@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
@@ -198,31 +197,10 @@ func TestCodexNotices(t *testing.T) {
 	}
 }
 
-// codexAgent starts an agent that writes lines, and then ends its turn with its
-// input. It keeps what it was sent in the file in.
-func (f *fleet) codexAgent(t *testing.T, id, name string, lines ...string) (dir string) {
-	t.Helper()
-	dir = t.TempDir()
-	check(t, os.WriteFile(dir+"/says", []byte(strings.Join(lines, "")), 0600))
-	check(t, os.WriteFile(dir+"/ends", []byte(codexTurn(thread1, "one", "interrupted")), 0600))
-	const script = `cat "$1/says"; while read -r line; do echo "$line" >>"$1/in"; done; cat "$1/ends"; echo bye >&2; exit 0`
-	i := startIntent{Source: "device", Key: name, Kind: "agent", Agent: name, Harness: "codex", Operation: "create"}
-	_, err := f.opened(t, id).issueStart(t.Context(), i, func(s *start) (client.Command, error) {
-		s.Starter, s.StockVersion, s.Resolved = "owner", 1, startChoices{Folder: "/work", Mode: "default", Model: "default"}
-		return client.Command{Args: []string{"/bin/sh", "-c", script, "agent", dir}, Env: []string{"PATH=/usr/bin:/bin"}, Dir: "/"}, nil
-	})
-	check(t, err)
-	return dir
-}
-
-func (f *fleet) madeReady(t *testing.T, name string) {
-	t.Helper()
-	f.exec(t, "UPDATE box_processes SET startup='ready' WHERE process=(SELECT process FROM box_starts WHERE agent=?)", name)
-}
-
 // A hub that finds Codex agents beside a Claude Code agent reads them all, however
-// much they write, sends Codex nothing, and ends it when the user stops it.
+// much they write, sends Codex no more than its start, and ends it when the user stops it.
 func TestLiveCodex(t *testing.T) {
+	withCodex(t)
 	f := liveFleet(t, 1)
 	id := f.ids[0]
 	dir := f.agent(t, id, "a", `wait one; say 1; wait two; say 2; wait quit`)
@@ -234,10 +212,11 @@ func TestLiveCodex(t *testing.T) {
 	r := f.opened(t, id)
 	long := `{"method":"item/completed","params":{"threadId":"` + thread1 + `","item":"` + strings.Repeat("x", 100<<10) + `"}}` + "\n"
 	ask := `{"id":0,"method":"item/fileChange/requestApproval","params":{"threadId":"` + thread1 + `","turnId":"one"}}` + "\n"
-	in := f.codexAgent(t, id, "x", threadReply(thread1), long, long, codexTurn(thread1, "one", "inProgress"), ask)
-	silent := f.codexAgent(t, id, "y")
-	f.madeReady(t, "x")
+	x := f.codexAgent(t, id, "x", map[string]string{"thread": thread1, "says": long + long + codexTurn(thread1, "one", "inProgress") + ask,
+		"ends": codexTurn(thread1, "one", "interrupted")})
+	y := f.codexAgent(t, id, "y", map[string]string{"thread": thread2})
 	until(t, "a turn", working)
+	f.ready(t, id, "y")
 	f.ready(t, id, "a")
 	f.quiet(id, "y")
 	if f.opened(t, id) != r {
@@ -267,9 +246,9 @@ func TestLiveCodex(t *testing.T) {
 	}
 	f.stopAgent(t, id, "y")
 	f.ended(t, id, "y")
-	for _, dir := range []string{in, silent} {
-		if sent, err := os.ReadFile(dir + "/in"); !os.IsNotExist(err) {
-			t.Errorf("was sent %q (%v)", sent, err)
+	for _, dir := range []string{x, y} {
+		if sent := codexSent(t, dir); sent != upTo["thread"] {
+			t.Error("was sent", sent)
 		}
 	}
 	says("two", "2")
@@ -280,10 +259,10 @@ func TestLiveCodex(t *testing.T) {
 
 // A box that stops ends its Codex agents too, and keeps the turn that was cut off.
 func TestCodexBoxStops(t *testing.T) {
+	withCodex(t)
 	f := liveFleet(t, 1)
 	id := f.ids[0]
-	f.codexAgent(t, id, "x", threadReply(thread1), codexTurn(thread1, "one", "inProgress"))
-	f.madeReady(t, "x")
+	f.codexAgent(t, id, "x", map[string]string{"thread": thread1, "says": codexTurn(thread1, "one", "inProgress")})
 	d := driver{}
 	until(t, "a turn", func() (on bool) {
 		var err error

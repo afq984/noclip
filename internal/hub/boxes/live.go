@@ -75,7 +75,7 @@ type liveAgent struct {
 	folder         string // the one it was started in
 	session        string
 	input, startup string // as saved
-	silent         bool   // nothing was ever written to it
+	step           string // the step of its start to send it now, or ""
 	writing        bool   // a write is under way
 	changed        bool   // since the last pass
 	stopAsked      bool   // the user stopped it
@@ -84,7 +84,13 @@ type liveAgent struct {
 }
 
 func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
-	rows, err := r.local.db.DB.QueryContext(ctx, `SELECT s.agent,s.job,s.start_id,s.process,p.input_state,p.startup,p.last_input_id=0,
+	rows, err := r.local.db.DB.QueryContext(ctx, `SELECT s.agent,s.job,s.start_id,s.process,p.input_state,p.startup,
+		CASE WHEN p.startup<>'waiting' THEN ''
+			WHEN p.last_input_id=0 THEN CASE s.harness WHEN 'claude' THEN 'initialize' ELSE 'handshake' END
+			WHEN p.last_input_id=1 AND EXISTS (SELECT 1 FROM box_inputs i JOIN box_requests r USING(box,source,request_key)
+				JOIN box_events e INDEXED BY box_event_match ON e.box=i.box AND e.instance=i.instance AND e.process=i.process AND e.matched_hub_id=r.hub_id
+				WHERE (i.box,i.instance,i.process)=(s.box,s.instance,s.process) AND i.outcome='written' AND r.kind='handshake'
+				AND e.kind='control_ok' AND e.decision='applied') THEN 'thread' ELSE '' END,
 		EXISTS (SELECT 1 FROM box_inputs i WHERE (i.box,i.instance,i.process)=(s.box,s.instance,s.process) AND i.outcome='pending'),
 		CASE WHEN p.input_state='open' THEN 0 -- a stop closes the input as it is saved, and all the run's messages are looked through for it
 			ELSE EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.job=s.job AND r.kind='stop') END,
@@ -101,7 +107,7 @@ func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
 	defer rows.Close()
 	for rows.Next() {
 		a := new(liveAgent)
-		if err := rows.Scan(&a.Agent, &a.Run, &a.ID, &a.Process, &a.input, &a.startup, &a.silent, &a.writing, &a.stopAsked, &a.harness, &a.folder, &a.session, &a.turn, &a.models); err != nil {
+		if err := rows.Scan(&a.Agent, &a.Run, &a.ID, &a.Process, &a.input, &a.startup, &a.step, &a.writing, &a.stopAsked, &a.harness, &a.folder, &a.session, &a.turn, &a.models); err != nil {
 			return nil, err
 		}
 		a.AgentRun.Box, a.child.Box, a.Instance, a.Job = r.local.id, r.local.id, r.client.Instance(), a.Run
@@ -288,7 +294,7 @@ func (x *liveLoop) tend(ctx context.Context, a *liveAgent, was wire.Process, pas
 		}
 		a.input = "closing"
 	}
-	cli := a.harness == "claude" // the hub writes to no other harness
+	cli := a.harness == "claude" // the hub refuses only what Claude Code asks
 	// A write an earlier hub left goes before a refusal the agent is owed: part of
 	// it may be in the pipe, and a process has one open write at a time. The pass
 	// after it settles refuses. One the box never got is a held message again, and
@@ -316,10 +322,16 @@ func (x *liveLoop) tend(ctx context.Context, a *liveAgent, was wire.Process, pas
 	switch got := pass.seen[a.child]; {
 	case a.input == "closing" && !a.writing:
 		return x.recoverClose(ctx, a.child) // the next pass finds it changed
-	case cli && a.silent && a.input == "open" && !exited:
+	case a.step != "" && a.input == "open" && !exited:
 		x.beside.Go(func() { // an agent that doesn't read mustn't hold up the others
-			// It sends only one, however often it's called. Faulted output refuses it for good.
-			if _, err := x.initialize(ctx, a.child); err == nil && ctx.Err() == nil { // else the next pass can wait
+			// It sends each only once, however often it's called. Faulted output refuses it for good.
+			var err error
+			if a.step == "initialize" {
+				_, err = x.initialize(ctx, a.child)
+			} else {
+				_, err = x.codexStep(ctx, a.child, a.step)
+			}
+			if err == nil && ctx.Err() == nil { // else the next pass can wait
 				x.m.Wake(x.local.id)
 			}
 		})

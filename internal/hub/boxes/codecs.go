@@ -8,6 +8,7 @@ import (
 
 // codec is how the hub reads what the agents of a harness write.
 type codec struct {
+	line     string // the version of the lines that they are sent
 	decode   func(adapter.Input) (adapter.Output, error)
 	suspends func(adapter.Observation) (code string, stop bool)
 	stderr   func(state []byte) []byte // the end of what the process printed
@@ -16,6 +17,6 @@ type codec struct {
 
 // codecs has the harnesses that the hub can run agents of, which inRuns names too.
 var codecs = map[string]codec{
-	"claude": {claude.DecodeRead, claude.Suspends, claude.Stderr, claude.PayloadVersion},
-	"codex":  {codex.DecodeRead, codex.Suspends, codex.Stderr, codex.PayloadVersion},
+	"claude": {claude.LineVersion, claude.DecodeRead, claude.Suspends, claude.Stderr, claude.PayloadVersion},
+	"codex":  {codex.LineVersion, codex.DecodeRead, codex.Suspends, codex.Stderr, codex.PayloadVersion},
 }

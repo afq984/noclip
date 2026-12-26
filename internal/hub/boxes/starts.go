@@ -41,7 +41,7 @@ func (i startIntent) valid() bool {
 	if i.Operation != "resume" && (i.ExpectedJob != "" || i.OriginJob != "" || i.OriginTurn != "") {
 		return false
 	}
-	if i.Message != "" && (i.Operation != "create" || i.Harness != "claude") { // the only one whose lines are known here
+	if i.Message != "" && (i.Operation != "create" || !runs(i.Harness)) {
 		return false
 	}
 	// Not only the app's API starts agents, so the name is checked here too.
@@ -241,7 +241,7 @@ func (r records) saveStart(ctx context.Context, s start, p client.Pending) error
 		if s.asked != nil {
 			first.sum, said.Text = s.asked.sum, s.asked.heading+quote(first.Text)
 		}
-		if line, err = said.line(); err != nil {
+		if line, err = said.lineFor(s.Harness); err != nil {
 			return err
 		}
 	}
@@ -302,7 +302,7 @@ func (r records) saveStart(ctx context.Context, s start, p client.Pending) error
 				}
 				noted := first
 				noted.Text = s.files.note(first.Text, files)
-				if line, err = noted.line(); err != nil {
+				if line, err = noted.lineFor(s.Harness); err != nil {
 					return err
 				}
 			}

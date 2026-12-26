@@ -106,7 +106,7 @@ func (r *router) issueInput(ctx context.Context, w input, login []byte, save fun
 		return saved, err
 	}
 	defer done()
-	if w.Kind == "initialize" {
+	if _, step := startSteps[w.Kind]; step {
 		call, sent, err := r.whole(ctx)
 		if err != nil {
 			return input{}, err

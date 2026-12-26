@@ -20,7 +20,7 @@ func (w input) saveInit(ctx context.Context, db records) (input, bool, error) {
 	})
 }
 
-// whole covers an Initialize from its save until it's written. No later attempt can
+// whole covers a step of an agent's start from its save until it's written. No later attempt can
 // write a saved one, so a cancel in between would fail the agent. The context ends
 // half a second after ctx does, and the router's connections stay open until then.
 func (r *router) whole(ctx context.Context) (context.Context, func(), error) {
@@ -77,7 +77,12 @@ func (r *router) firstInput(ctx context.Context, k child, epoch uint64) error {
 // A written Initialize still waits for its own matched control response.
 func (r *router) initialize(ctx context.Context, k child) (input, error) {
 	init := initialization(k)
-	w, err := r.issueInput(ctx, init, nil, init.saveInit)
+	return r.startStep(ctx, init, init.saveInit)
+}
+
+// startStep issues a step of an agent's start and settles its write.
+func (r *router) startStep(ctx context.Context, step input, save func(context.Context, records) (input, bool, error)) (input, error) {
+	w, err := r.issueInput(ctx, step, nil, save)
 	if err != nil || w.Outcome != "pending" {
 		return w, err
 	}
@@ -89,7 +94,7 @@ func (r *router) initialize(ctx context.Context, k child) (input, error) {
 		return input{}, err
 	}
 	defer done()
-	return loadInput(ctx, r.local.db.DB, k, init.request)
+	return loadInput(ctx, r.local.db.DB, step.child, step.request)
 }
 
 func claudeLine(line claude.Line, err error) (inputLine, error) {

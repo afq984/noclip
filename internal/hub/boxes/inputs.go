@@ -140,7 +140,8 @@ func (r records) oldHolds(ctx context.Context, id string) ([]input, error) {
 // The writer checks eligibility again in the allocation transaction. An agent is
 // first asked what it uses, if that is due. So what a /model or /effort changes is
 // told from what was before, also if it is the first message or follows another.
-const whereHead = ` WHERE r.box=?1 AND s.instance=?2 AND ` + isHeld + ` AND ` + currentHold + `
+// What is held for a Codex agent stays held: nothing here makes its line yet.
+const whereHead = ` WHERE r.box=?1 AND s.instance=?2 AND s.harness='claude' AND ` + isHeld + ` AND ` + currentHold + `
 		AND EXISTS (SELECT 1 FROM box_instances WHERE ` + runningInstance + `)
 		AND EXISTS (SELECT 1 FROM box_processes WHERE box=?1 AND instance=?2 AND process=s.process AND startup='ready')
 		AND NOT EXISTS (SELECT 1 FROM agent_models WHERE box=?1 AND agent=s.agent AND job=s.job AND due=1)
@@ -210,15 +211,22 @@ func rawInput(k child, q request, body []byte, hold bool) (input, error) {
 // A nil encoder selects a local Drain or Stop without an interrupt.
 func (r records) saveLine(ctx context.Context, k child, q request, blocks []promptBlock, encode func() (inputLine, error)) (input, bool, error) {
 	prompt := q.Kind == "message"
+	step, starts := startSteps[q.Kind]
 	if q.Source == "" || q.Key == "" || q.Question != "" || prompt != (len(blocks) > 0) ||
-		(q.Kind == "interrupt") != (q.Turn != "") || (q.Source == "hub") != (q.Kind == "initialize") ||
-		q.Kind == "initialize" && q.Key != "init:"+k.Job {
+		(q.Kind == "interrupt") != (q.Turn != "") || (q.Source == "hub") != starts ||
+		starts && q.Key != step.key+k.Job {
 		return input{}, false, errStale
 	}
 	switch q.Kind {
-	case "message", "initialize", "interrupt", "stop", "drain":
+	case "message", "interrupt", "stop", "drain":
 	default:
-		return input{}, false, errStale
+		if !starts {
+			return input{}, false, errStale
+		}
+	}
+	lines := 1
+	if q.Kind == "thread" {
+		lines = 2 // Codex is first told that its answer arrived
 	}
 	w := input{child: k, request: q}
 	if prompt {
@@ -246,7 +254,7 @@ func (r records) saveLine(ctx context.Context, k child, q request, blocks []prom
 		}
 		w.LineBytes = len(w.Body)
 		if w.LineID == "" || w.LineVersion == "" || w.CancelQueued && q.Kind != "stop" ||
-			!utf8.Valid(w.Body) || w.LineBytes < 2 || bytes.IndexByte(w.Body, '\n') != w.LineBytes-1 {
+			!utf8.Valid(w.Body) || w.LineBytes < 2 || w.Body[w.LineBytes-1] != '\n' || bytes.Count(w.Body, []byte("\n")) != lines {
 			return input{}, false, errStale
 		}
 	}
@@ -320,9 +328,9 @@ func allocate(ctx context.Context, c *sql.Conn, w *input, send *bool, hold bool,
 	local := w.State == "local"
 	// Neither foreign key on box_inputs proves the job owns this process.
 	var last int64
-	var turn, startup string
+	var turn, startup, harness string
 	var cli bool
-	if err := c.QueryRowContext(ctx, `SELECT p.last_input_id,coalesce(d.turn,''),s.kind='agent' AND s.harness `+inRuns+`,coalesce(p.startup,'')
+	if err := c.QueryRowContext(ctx, `SELECT p.last_input_id,coalesce(d.turn,''),s.kind='agent' AND s.harness `+inRuns+`,s.harness,coalesce(p.startup,'')
 		FROM box_processes p JOIN box_starts s USING(box,instance,process)
 		LEFT JOIN box_drivers d USING(box,job)
 		WHERE p.box=?1 AND p.instance=?2 AND p.process=?3 AND s.job=?4 AND s.start_id=?5
@@ -332,7 +340,7 @@ func allocate(ctx context.Context, c *sql.Conn, w *input, send *bool, hold bool,
 		AND (p.input_state='open' OR (?7 AND p.input_state='closing'))
 		AND p.exit_code IS NULL AND p.exit_unknown=0 AND p.forget_state='kept'
 		AND (?7 OR `+noFault+`) AND EXISTS (SELECT 1 FROM box_instances WHERE `+runningInstance+`)`,
-		k.Box, k.Instance, k.Process, k.Job, k.ID, q.Kind == "login", local).Scan(&last, &turn, &cli, &startup); err != nil {
+		k.Box, k.Instance, k.Process, k.Job, k.ID, q.Kind == "login", local).Scan(&last, &turn, &cli, &harness, &startup); err != nil {
 		return err
 	}
 	if cli != (local || w.LineID != "") {
@@ -350,8 +358,12 @@ func allocate(ctx context.Context, c *sql.Conn, w *input, send *bool, hold bool,
 		}
 		return nil
 	}
-	if cli && q.Kind == "initialize" {
-		if startup != "waiting" || last != 0 {
+	// Much here makes Claude Code's lines. No other harness is sent one.
+	if cli && !hold && harness != "claude" && w.LineVersion != codecs[harness].line {
+		return errStale
+	}
+	if step, ok := startSteps[q.Kind]; cli && ok {
+		if startup != "waiting" || last != step.after {
 			return errStale
 		}
 	} else if cli && startup != "ready" && !(hold && startup == "waiting") {
@@ -444,14 +456,14 @@ func checkStartup(ctx context.Context, c *sql.Conn, k child) error {
 	err := c.QueryRowContext(ctx, `SELECT p.input_state<>'open' OR p.exit_code IS NOT NULL OR p.exit_unknown
 		OR e.kind='control_error' AS failed
 		FROM box_processes p JOIN box_starts s USING(box,instance,process)
-		LEFT JOIN box_inputs i ON (i.box,i.instance,i.process,i.input_id)=(p.box,p.instance,p.process,1)
-		LEFT JOIN box_requests r ON r.box=s.box AND r.job=s.job AND r.kind='initialize'
+		LEFT JOIN box_inputs i ON (i.box,i.instance,i.process)=(p.box,p.instance,p.process) AND i.input_id<=2
+		LEFT JOIN box_requests r ON r.box=s.box AND r.job=s.job AND r.kind `+isStartStep+`
 			AND r.source=i.source AND r.request_key=i.request_key
 		LEFT JOIN box_events e ON (e.box,e.instance,e.process)=(p.box,p.instance,p.process)
 			AND e.matched_hub_id=r.hub_id AND e.decision='applied'
 		WHERE p.box=?1 AND p.instance=?2 AND p.process=?3 AND s.job=?4 AND s.start_id=?5
 		AND p.startup='waiting' AND (failed OR (p.forget_state='kept' AND `+noFault+`
-			AND e.kind='control_ok' AND i.outcome='written'))
+			AND e.kind='control_ok' AND i.outcome='written' AND r.kind=`+lastStep+` AND s.session IS NOT NULL))
 		ORDER BY failed DESC LIMIT 1`, k.Box, k.Instance, k.Process, k.Job, k.ID).Scan(&failed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -563,11 +575,12 @@ func (r records) finishInput(ctx context.Context, w input, outcome client.Outcom
 				return err
 			}
 		}
-		if missing || outcome == client.Unknown || w.Kind == "initialize" && outcome == client.NotWritten {
+		_, step := startSteps[w.Kind]
+		if missing || outcome == client.Unknown || step && outcome == client.NotWritten {
 			if err := markClosing(ctx, c, w.child); err != nil {
 				return err
 			}
-		} else if w.Kind == "initialize" {
+		} else if step {
 			if err := checkStartup(ctx, c, w.child); err != nil {
 				return err
 			}

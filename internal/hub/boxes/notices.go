@@ -105,7 +105,7 @@ func undelivered(ctx context.Context, c *sql.Conn, box string, hubID uint64, why
 		return err
 	}
 	return tell(ctx, c, k, func() error {
-		said, ok := underHeading(claude.LineText(body), n.to)
+		said, ok := underHeading(heldText(body), n.to)
 		if !ok {
 			return errStale
 		}

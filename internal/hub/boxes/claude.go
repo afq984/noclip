@@ -70,6 +70,13 @@ type startIn struct {
 	model, effort string
 }
 
+func (in startIn) addTo(s *start) {
+	s.First, s.files, s.asked, s.unsaved, s.model, s.effort = in.first, in.files, in.asked, in.unsaved, in.model, in.effort
+	if in.asked != nil {
+		s.Starter = in.asked.Agent
+	}
+}
+
 // startClaude handles user starts. Check the key before scanning, even
 // during recovery. The helper needs the same start slot as the agent.
 func (r *router) startClaude(ctx context.Context, i startIntent, scan registryScan, msg messaging, with ...startIn) (start, error) {
@@ -99,10 +106,7 @@ func (r *router) startClaude(ctx context.Context, i startIntent, scan registrySc
 	done()
 	return r.issueStart(ctx, i, func(s *start) (client.Command, error) {
 		for _, in := range with {
-			s.First, s.files, s.asked, s.unsaved, s.model, s.effort = in.first, in.files, in.asked, in.unsaved, in.model, in.effort
-			if in.asked != nil {
-				s.Starter = in.asked.Agent
-			}
+			in.addTo(s)
 		}
 		cmd, err := claudeCommand(home, s, msg, state)
 		for _, in := range with {
@@ -118,8 +122,9 @@ func (r *router) startClaude(ctx context.Context, i startIntent, scan registrySc
 	})
 }
 
-// checkClaude returns the box's home and the hub's state folder.
-func (r *router) checkClaude(ctx context.Context, i startIntent, scan registryScan) (string, string, error) {
+// enabled returns the box's home and the hub's state folder, if the box has a
+// harness.
+func (r *router) enabled(ctx context.Context, harness string) (home, state string, err error) {
 	db := records{r.local.db}
 	b, err := db.load(ctx, r.local.id)
 	if err != nil {
@@ -132,8 +137,16 @@ func (r *router) checkClaude(ctx context.Context, i startIntent, scan registrySc
 	if err != nil {
 		return "", "", err
 	}
-	if !slices.Contains(settings.Harnesses, "claude") {
-		return "", "", errors.New("Claude Code is disabled in this box")
+	if !slices.Contains(settings.Harnesses, harness) {
+		return "", "", errors.New(harnessNames[harness] + " is disabled in this box")
+	}
+	return b.Home, settings.State, nil
+}
+
+// checkClaude does the same for Claude Code, unless another process has the session.
+func (r *router) checkClaude(ctx context.Context, i startIntent, scan registryScan) (home, state string, err error) {
+	if home, state, err = r.enabled(ctx, "claude"); err != nil {
+		return "", "", err
 	}
 	if i.Operation != "create" {
 		if scan == nil {
@@ -150,7 +163,7 @@ func (r *router) checkClaude(ctx context.Context, i startIntent, scan registrySc
 			return "", "", errScanIncomplete
 		}
 	}
-	return b.Home, settings.State, nil
+	return home, state, nil
 }
 
 // claudeCommand builds a start's command, resolving its choices if new: planStart
@@ -158,10 +171,7 @@ func (r *router) checkClaude(ctx context.Context, i startIntent, scan registrySc
 // are for the run's messaging (messages.go).
 func claudeCommand(home string, s *start, msg messaging, state string) (client.Command, error) {
 	if s.Operation != "resume" {
-		s.Starter, s.StockVersion = cmp.Or(s.Starter, "owner"), 1
-		if hasMessages(s.Box) {
-			s.StockVersion = 2
-		}
+		s.begunBy()
 		s.SnapshotPolicy = string(claude.SnapshotOff)
 		if s.Operation == "create" {
 			id, err := claude.NewSession()
@@ -171,15 +181,7 @@ func claudeCommand(home string, s *start, msg messaging, state string) (client.C
 			s.Session, s.SnapshotPolicy = id, string(claude.SnapshotDefault)
 		}
 		s.Resolved = s.Requested
-		// ~ is the box's home, as the app writes it.
-		if rest, ok := strings.CutPrefix(s.Resolved.Folder, "~/"); ok {
-			s.Resolved.Folder = rest
-		} else if s.Resolved.Folder == "~" {
-			s.Resolved.Folder = ""
-		}
-		if !path.IsAbs(s.Resolved.Folder) {
-			s.Resolved.Folder = path.Join(home, s.Resolved.Folder)
-		}
+		s.Resolved.Folder = inHome(home, s.Requested.Folder)
 		if s.Resolved.Mode == "" || s.Resolved.Mode == "default" {
 			s.Resolved.Mode = claude.ModeNoAsk
 		}
@@ -195,19 +197,7 @@ func claudeCommand(home string, s *start, msg messaging, state string) (client.C
 	// A chosen "default" is said: without it, the user's settings or the session's last
 	// model decide.
 	model = cmp.Or(s.model, s.Requested.Model, model)
-	// Every start words the text anew, for the version the agent began with.
-	stock := "Started by " + s.Starter + " in noclip. The user may talk to you directly. "
-	if s.StockVersion == 1 {
-		stock += "When available, use noclip-msg send to message another agent in this box."
-	} else {
-		stock += "`noclip-msg start --name NAME` starts an agent, and `noclip-msg send ID` writes to one you started, " +
-			"or to your `starter`; both read the text on stdin. `noclip-msg list` shows yours. " +
-			"`noclip-msg rename --name NAME` renames you, or with an ID after the name one you started. " +
-			"End your turn instead of waiting or polling. noclip wakes you when an agent you started ends its turn."
-		if s.Starter != "owner" {
-			stock += " Your starter gets your last message when your turn ends: use send only for what can't wait."
-		}
-	}
+	stock := stockText(s)
 	if s.Box == launch.HostID { // the app shows a host agent's pictures
 		stock += " To show the user a picture, Read it, then write ![what it shows](path)."
 	}
@@ -226,4 +216,43 @@ func claudeCommand(home string, s *start, msg messaging, state string) (client.C
 		cmd.Env = append(cmd.Env, msg.env(s.Box, s.Job, state)...)
 	}
 	return cmd, err
+}
+
+// inHome is the folder that a start asks for. ~ is the box's home, as the app writes it.
+func inHome(home, folder string) string {
+	if rest, ok := strings.CutPrefix(folder, "~/"); ok {
+		folder = rest
+	} else if folder == "~" {
+		folder = ""
+	}
+	if !path.IsAbs(folder) {
+		folder = path.Join(home, folder)
+	}
+	return folder
+}
+
+// begunBy settles whom the agent is told of as its starter, and the version of that text.
+func (s *start) begunBy() {
+	s.Starter, s.StockVersion = cmp.Or(s.Starter, "owner"), 1
+	if hasMessages(s.Box) {
+		s.StockVersion = 2
+	}
+}
+
+// stockText tells an agent that it runs in noclip. Every start words it anew, for the
+// version the agent began with.
+func stockText(s *start) string {
+	stock := "Started by " + s.Starter + " in noclip. The user may talk to you directly. "
+	if s.StockVersion == 1 {
+		stock += "When available, use noclip-msg send to message another agent in this box."
+	} else {
+		stock += "`noclip-msg start --name NAME` starts an agent, and `noclip-msg send ID` writes to one you started, " +
+			"or to your `starter`; both read the text on stdin. `noclip-msg list` shows yours. " +
+			"`noclip-msg rename --name NAME` renames you, or with an ID after the name one you started. " +
+			"End your turn instead of waiting or polling. noclip wakes you when an agent you started ends its turn."
+		if s.Starter != "owner" {
+			stock += " Your starter gets your last message when your turn ends: use send only for what can't wait."
+		}
+	}
+	return stock
 }

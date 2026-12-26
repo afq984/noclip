@@ -91,7 +91,7 @@ type outputDriver struct {
 	agent, live, claimed, origin bool
 	codex                        bool   // what it says of its thread and of a withdrawal isn't about its open turn
 	taken                        string // the session that the run moved to or was given, if another agent has it
-	turn, initialize             string
+	turn, lastStep               string // lastStep is the line that the agent is ready after, while it waits for that
 }
 
 // The run already owns its session, unless its harness names it. A reported one can
@@ -101,7 +101,7 @@ func (d *outputDriver) apply(e event) string {
 	switch e.Kind {
 	case "turn", "session", "question", "result":
 	case "control_ok", "control_error":
-		if d.initialize == "" || d.initialize != e.Correlation {
+		if d.lastStep == "" || d.lastStep != e.Correlation {
 			return ""
 		}
 	case "withdrawn":
@@ -145,7 +145,7 @@ func (b *decodedBatch) prepare(ctx context.Context, c *sql.Conn, k child, curren
 		d.resume_job IS s.origin_job AND d.resume_turn IS s.origin_turn,coalesce(d.turn,''),
 		coalesce((SELECT r.line_id FROM box_inputs i JOIN box_requests r USING(box,source,request_key)
 			WHERE p.startup='waiting' AND i.box=p.box AND i.instance=p.instance AND i.process=p.process
-			AND i.input_id=1 AND r.job=s.job AND r.kind='initialize'),''),p.suspended_bytes,coalesce(p.bad_start,-1),p.suspended_digest,
+			AND i.input_id<=2 AND r.job=s.job AND r.kind=`+lastStep+`),''),p.suspended_bytes,coalesce(p.bad_start,-1),p.suspended_digest,
 		coalesce(s.starter,'owner')<>'owner',
 		CASE WHEN EXISTS (SELECT 1 FROM box_drivers o WHERE o.box=s.box AND o.harness=s.harness AND o.session=?8 AND o.agent<>s.agent)
 			THEN ?8 ELSE '' END,s.harness='codex'
@@ -155,7 +155,7 @@ func (b *decodedBatch) prepare(ctx context.Context, c *sql.Conn, k child, curren
 		AND b.phase='running' AND i.revision=b.launch_revision AND s.revision=i.revision
 		AND (s.kind<>'agent' OR (s.harness `+inRuns+` AND coalesce(s.session,'') IN (?7,?8) AND d.job IS NOT NULL))`,
 		k.Box, k.Instance, k.Process, k.Job, k.ID, b.runtime, b.in.Session, cmp.Or(b.moved, b.named)). // or this batch is saved already
-		Scan(&driver.agent, &driver.live, &driver.claimed, &driver.origin, &driver.turn, &driver.initialize, &b.used, &b.runStart, &b.digest, &b.started, &driver.taken, &driver.codex)
+		Scan(&driver.agent, &driver.live, &driver.claimed, &driver.origin, &driver.turn, &driver.lastStep, &b.used, &b.runStart, &b.digest, &b.started, &driver.taken, &driver.codex)
 	if err != nil {
 		return err
 	}

@@ -250,6 +250,8 @@ func (m *Manager) asks(ctx context.Context, box, agent string) (*router, child, 
 		return nil, child{}, ErrNoAgent
 	case err != nil:
 		return nil, child{}, fmt.Errorf("%w: %w", ErrNotOpen, err)
+	case a.Kind != "claude":
+		return nil, child{}, ErrNoModels
 	case a.Driver.State != "live" || a.Driver.Reason != "":
 		return nil, child{}, AgentState(cmp.Or(a.Driver.Reason, a.Driver.State))
 	}

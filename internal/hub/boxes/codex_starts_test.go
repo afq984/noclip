@@ -4,8 +4,6 @@ import (
 	"database/sql"
 	"strings"
 	"testing"
-
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
 // codexStart saves a start of a Codex agent, with a thread it names or none yet.
@@ -46,10 +44,6 @@ func TestCodexStart(t *testing.T) {
 		t.Errorf("%+v %v", a, err)
 	}
 
-	first := s.startIntent
-	if first.Message = "digest"; first.valid() {
-		t.Error("takes a first message, whose line only Claude Code could read")
-	}
 	next := f.plan(t, b, startIntent{Source: "device", Key: "k", Kind: "agent", Agent: "y", Harness: "codex", Operation: "create"}, 2)
 	next.Starter, next.StockVersion, next.Resolved = "owner", 2, s.Resolved
 	f.exec(t, "CREATE TRIGGER interrupt BEFORE INSERT ON agent_starts BEGIN SELECT RAISE(IGNORE); END")
@@ -92,13 +86,14 @@ func TestCodexThreadLearned(t *testing.T) {
 func TestCodexNamedAfterMove(t *testing.T) {
 	f, ctx := newFixture(t), t.Context()
 	b := f.live(t, "i")
-	line, err := claude.PromptLine(firstLine, []claude.Block{{Text: "tidy up"}})
-	check(t, err)
 	names := func(k child) string {
 		t.Helper()
-		w := input{child: k, request: message("send/" + k.Job), inputLine: inputLine{Body: line.Bytes}}
+		var harness, name string
+		check(t, f.db.DB.QueryRow("SELECT harness FROM box_drivers WHERE job=?", k.Job).Scan(&harness))
+		line, err := boxSend{Box: k.Box, Text: "tidy up"}.lineFor(harness)
+		check(t, err)
+		w := input{child: k, request: message("send/" + k.Job), inputLine: line}
 		check(t, f.db.Tx(ctx, func(c *sql.Conn) error { return clearOrName(ctx, c, w) }))
-		var name string
 		check(t, f.db.DB.QueryRow("SELECT name FROM box_drivers WHERE job=?", k.Job).Scan(&name))
 		return name
 	}

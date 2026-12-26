@@ -1,0 +1,548 @@
+package boxes
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/afq984/noclip/internal/box/client"
+	"github.com/afq984/noclip/internal/box/harness"
+	"github.com/afq984/noclip/internal/box/wire"
+	"github.com/afq984/noclip/internal/hub/boxes/codex"
+)
+
+// fakeCodex answers the steps of its start, and keeps what it is sent in the file in of
+// its folder. There it also finds its thread, what it says once it has that and what it
+// ends with, and for each step whether it exits, or fails, or answers only after a go.
+const fakeCodex = `#!/bin/sh
+printf '%s\n' "$*" >args; env >env
+while read -r line; do
+	printf '%s\n' "$line" >>in
+	case $line in
+	*'"method":"initialize"'*) step=handshake; answer='"result":{}';;
+	*'"method":"thread/'*) step=thread; answer="\"result\":{\"thread\":{\"id\":\"$(cat thread)\"}}";;
+	*) continue;;
+	esac
+	while [ -e later-$step ] && [ ! -e go-$step ]; do [ -d "/proc/$PPID" ] && [ -d "$PWD" ] || exit 9; sleep .02; done
+	[ ! -e exits-$step ] || break
+	[ ! -e fails-$step ] || answer="\"error\":{\"code\":-32600,\"message\":\"no $step\"}"
+	id=${line#*\"id\":\"}; id=${id%%\"*}
+	printf '{"id":"%s",%s}\n' "$id" "$answer"
+	[ $step = handshake ] || [ ! -e says ] || cat says
+done
+[ ! -e ends ] || cat ends
+echo bye >&2
+`
+
+// withCodex puts fakeCodex in the place of Codex. A fleet reads which it is, so this
+// comes before it.
+func withCodex(t *testing.T) {
+	t.Helper()
+	command := filepath.Join(t.TempDir(), "codex")
+	check(t, os.WriteFile(command, []byte(fakeCodex), 0700))
+	original := harness.Table
+	t.Cleanup(func() { harness.Table = original })
+	harness.Table = []harness.Entry{{Name: harness.Codex, Command: command}}
+}
+
+// codexIntent is a new agent with its own folder, which has these files.
+func codexIntent(t *testing.T, name string, files map[string]string) startIntent {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "TestCodex")
+	check(t, err)
+	t.Cleanup(func() { // it may still write there
+		until(t, "its folder to go", func() bool { return os.RemoveAll(dir) == nil })
+	})
+	for file, text := range files {
+		check(t, os.WriteFile(filepath.Join(dir, file), []byte(text), 0600))
+	}
+	return startIntent{Source: "device", Key: name, Kind: "agent", Agent: name, Harness: "codex", Operation: "create", Name: name,
+		Requested: startChoices{Folder: dir}}
+}
+
+// codexAgent starts one in an open box, and returns its folder. withCodex comes before.
+func (f *fleet) codexAgent(t *testing.T, id, name string, files map[string]string) (dir string) {
+	t.Helper()
+	i := codexIntent(t, name, files)
+	s, err := f.opened(t, id).startCodex(t.Context(), i, messaging{}, startIn{})
+	check(t, err)
+	if s.Outcome != "started" {
+		t.Fatalf("%+v", s)
+	}
+	f.m.Wake(id)
+	return i.Requested.Folder
+}
+
+// codexSent are the methods that an agent was sent, in order.
+func codexSent(t *testing.T, dir string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, "in"))
+	if !os.IsNotExist(err) {
+		check(t, err)
+	}
+	var all []string
+	for line := range strings.Lines(string(data)) {
+		var said struct{ Method string }
+		check(t, json.Unmarshal([]byte(line), &said))
+		all = append(all, said.Method)
+	}
+	return strings.Join(all, " ")
+}
+
+// upTo is what an agent was sent once it was sent a step.
+var upTo = map[string]string{"handshake": "initialize", "thread": "initialize initialized thread/start"}
+
+// A new Codex agent gets its two steps, is told where it runs, and is ready with the
+// thread that Codex gave it. After it ended it goes on with that thread.
+func TestCodexStarts(t *testing.T) {
+	noneLost(t)
+	boxMessages = true
+	t.Cleanup(func() { boxMessages = false })
+	withCodex(t)
+	f := liveFleet(t, 1)
+	id := f.ids[0]
+	r := f.opened(t, id)
+	i := codexIntent(t, "x", map[string]string{"thread": thread1})
+	dir := i.Requested.Folder
+	i.Requested.Model = "Big 1.0"
+	i.Requested.Folder = filepath.Join(t.TempDir(), "link")
+	check(t, os.Symlink(dir, i.Requested.Folder))
+	msg := messaging{key: []byte("key")}
+	in := startIn{env: []string{"EXTRA=1"}, folder: dir} // where the link leads
+
+	for name, change := range map[string]func(*startIntent){
+		"a mode":          func(i *startIntent) { i.Requested.Mode = "auto" },
+		"an effort":       func(i *startIntent) { i.Requested.Effort = "high" },
+		"another harness": func(i *startIntent) { i.Harness = "claude" },
+		"no thread":       func(i *startIntent) { i.Operation, i.RequestedSession = "attach", "last" },
+	} {
+		bad := i
+		change(&bad)
+		_, err := r.startCodex(t.Context(), bad, msg, in)
+		refused(t, name, err)
+	}
+	f.exec(t, `UPDATE box_settings SET harnesses='["claude"]'`)
+	if _, err := r.startCodex(t.Context(), i, msg, in); err == nil || err.Error() != "Codex is disabled in this box" {
+		t.Error("starts in a box without Codex:", err)
+	}
+	f.exec(t, `UPDATE box_settings SET harnesses='["claude","codex"]'`)
+	if n := count(t, f.db, "box_starts"); n != 0 {
+		t.Fatal(n, "starts saved")
+	}
+
+	s, err := r.startCodex(t.Context(), i, msg, in)
+	check(t, err)
+	again, err := r.startCodex(t.Context(), i, msg, in)
+	if err != nil || again.startKey != s.startKey {
+		t.Fatalf("again %+v (%v), first %+v", again, err, s)
+	}
+	f.m.Wake(id)
+	f.ready(t, id, "x")
+	d, err := f.loadDriver(t.Context(), id, "x")
+	check(t, err)
+	if d.Session != thread1 || codexSent(t, dir) != upTo["thread"] {
+		t.Errorf("%+v was sent %s", d, codexSent(t, dir))
+	}
+	// asks is what an agent's nth line asks of Codex.
+	asks := func(dir string, n int) (p struct{ Cwd, Model, ThreadID, DeveloperInstructions string }) {
+		t.Helper()
+		data, err := os.ReadFile(dir + "/in")
+		check(t, err)
+		said := struct{ Params any }{&p}
+		check(t, json.Unmarshal([]byte(strings.Split(string(data), "\n")[n]), &said))
+		return p
+	}
+	first := asks(dir, 2)
+	if first.Cwd != dir || first.Model != "Big 1.0" || first.ThreadID != "" ||
+		!strings.HasPrefix(first.DeveloperInstructions, "Started by owner in noclip.") || !strings.Contains(first.DeveloperInstructions, "noclip-msg send ID") {
+		t.Errorf("asks for %+v", first)
+	}
+	args, err := os.ReadFile(dir + "/args")
+	check(t, err)
+	env, err := os.ReadFile(dir + "/env")
+	check(t, err)
+	has := strings.Split(string(env), "\n")
+	for _, want := range append(msg.env(id, s.Job, f.dir), "EXTRA=1", "HOME="+f.s.Home, "PATH="+msg.programs(id)+":/usr/local/bin:/usr/bin:/bin") {
+		if !slices.Contains(has, want) {
+			t.Errorf("has no %q in %q", want, has)
+		}
+	}
+	if string(args) != "app-server --stdio\n" {
+		t.Errorf("runs with %q", args)
+	}
+
+	f.stopAgent(t, id, "x")
+	f.ended(t, id, "x")
+	s, err = r.startCodex(t.Context(), resumeIntent(start{startKey: s.startKey, startIntent: i, Session: thread1}, "more", ""), msg, in)
+	check(t, err)
+	f.m.Wake(id)
+	f.ready(t, id, "x")
+	first.ThreadID = thread1
+	if got := asks(dir, 5); got != first || codexSent(t, dir) != upTo["thread"]+" initialize initialized thread/resume" {
+		t.Errorf("asks for %+v, was sent %s", got, codexSent(t, dir))
+	}
+
+	// One that is answered with another thread than it asked for doesn't go on.
+	i = codexIntent(t, "y", map[string]string{"thread": thread1})
+	i.Operation, i.RequestedSession = "attach", thread2
+	_, err = r.startCodex(t.Context(), i, msg, startIn{})
+	check(t, err)
+	f.m.Wake(id)
+	until(t, "the wrong thread", func() bool { return f.driverOf(t, id, "y").Reason == "session_moved" })
+	if d := f.driverOf(t, id, "y"); d.State != "initializing" || codexSent(t, i.Requested.Folder) != "initialize initialized thread/resume" {
+		t.Errorf("%+v, was sent %s", d, codexSent(t, i.Requested.Folder))
+	}
+	if got := asks(i.Requested.Folder, 2); got.Model != "" || got.ThreadID != thread2 || got.Cwd != i.Requested.Folder {
+		t.Errorf("asks for %+v", got)
+	}
+	if f.opened(t, id) != r {
+		t.Error("the box was opened again")
+	}
+}
+
+// The hub can end anywhere in the starts of Codex agents. The next one goes on with each,
+// writes nothing twice and gives up one whose write was saved and never made. Neither
+// holds up a Claude Code agent in their box.
+func TestCodexStartCut(t *testing.T) {
+	withCodex(t)
+	f := liveFleet(t, 1)
+	id := f.ids[0]
+	other := f.agent(t, id, "a", `wait one; say 1; wait quit`)
+	f.ready(t, id, "a")
+	// An agent HOW-STEP is cut off in that step.
+	f.exec(t, `CREATE TEMP TRIGGER cut BEFORE INSERT ON main.box_requests WHEN (SELECT agent FROM box_starts WHERE box=new.box AND job=new.job)
+		IN ('unsaved-'||new.kind,'unwritten-'||new.kind,CASE new.kind WHEN 'thread' THEN 'unsettled-handshake' END) BEGIN SELECT RAISE(ABORT,'cut'); END`)
+	dirs, want := map[string]string{}, map[string]string{}
+	for i, step := range []string{"handshake", "thread"} {
+		for j, how := range []string{"unsaved", "unwritten", "unsettled", "unanswered", "unread"} {
+			files := map[string]string{"thread": fmt.Sprintf("10000000-0000-4000-8000-0000000001%d%d", i, j)}
+			if how == "unanswered" || how == "unread" {
+				files["later-"+step] = ""
+			}
+			dirs[how+"-"+step] = f.codexAgent(t, id, how+"-"+step, files)
+			want[how+"-"+step] = files["thread"]
+		}
+	}
+	sent := func(name string) string { return codexSent(t, dirs[name]) }
+	for name := range dirs {
+		how, step, _ := strings.Cut(name, "-")
+		until(t, name, func() bool {
+			switch how {
+			case "unsaved", "unwritten":
+				return step == "handshake" || sent(name) == "initialize"
+			case "unsettled":
+				var outcome string
+				check(t, f.db.DB.QueryRow(`SELECT coalesce(max(i.outcome),'') FROM box_inputs i JOIN box_requests r USING(box,source,request_key)
+					WHERE r.job=? AND r.kind=?`, f.childOf(t, id, name).Job, step).Scan(&outcome))
+				return outcome == "written" && (step == "handshake" || f.run(t, id, name) == "ready open - kept live")
+			}
+			return sent(name) == upTo[step]
+		})
+	}
+
+	f.m.Bar()
+	if !f.m.Close() {
+		t.Fatal("shutdown left a box call behind")
+	}
+	f.m = nil
+	for step := range upTo {
+		// A hub can end between a save and its write, and before it has the outcome.
+		k := f.childOf(t, id, "unwritten-"+step)
+		f.exec(t, "DROP TRIGGER IF EXISTS cut")
+		f.saveStep(t, k, step)
+		k = f.childOf(t, id, "unsettled-"+step)
+		f.exec(t, "UPDATE box_inputs SET outcome='pending' WHERE request_key=?", step+":"+k.Job)
+		f.exec(t, "UPDATE box_requests SET body=CAST(printf('%.*c',line_bytes-1,'x')||char(10) AS BLOB) WHERE request_key=?", step+":"+k.Job)
+		f.exec(t, "UPDATE box_processes SET startup='waiting' WHERE process=?", k.Process)
+		check(t, os.WriteFile(dirs["unread-"+step]+"/go-"+step, nil, 0600))
+	}
+
+	f.hub(t)
+	f.hear()
+	r := f.opened(t, id)
+	check(t, os.WriteFile(other+"/one", nil, 0600))
+	until(t, "the other agent", func() bool { return slices.Contains(f.told(id, "a"), `{"type":"assistant","n":"1"}`+"\n") })
+	for step := range upTo {
+		check(t, os.WriteFile(dirs["unanswered-"+step]+"/go-"+step, nil, 0600))
+	}
+	for name, dir := range dirs {
+		how, step, _ := strings.Cut(name, "-")
+		if how != "unwritten" {
+			f.ready(t, id, name)
+			if d, err := f.loadDriver(t.Context(), id, name); err != nil || d.Session != want[name] || sent(name) != upTo["thread"] {
+				t.Errorf("%s: %+v (%v), was sent %s", name, d, err, codexSent(t, dir))
+			}
+			continue
+		}
+		before := map[string]string{"handshake": "", "thread": "initialize"}[step]
+		if d := f.ended(t, id, name); d.State != "failed" || d.Resume || sent(name) != before {
+			t.Errorf("%s: %+v, was sent %s", name, d, sent(name))
+		}
+	}
+	if f.opened(t, id) != r {
+		t.Error("the box was opened again")
+	}
+}
+
+// saveStep reserves the write of a step, as a hub does before it writes.
+func (f *fixture) saveStep(t *testing.T, k child, step string) input {
+	t.Helper()
+	w, send, err := f.saveLine(t.Context(), k, stepOf(k, step), nil, func() (inputLine, error) { return stepLine(step) })
+	if err != nil || !send {
+		t.Fatal(step, "not saved", err)
+	}
+	return w
+}
+
+func stepOf(k child, step string) request {
+	return request{Source: "hub", Key: step + ":" + k.Job, Kind: step}
+}
+
+func stepLine(step string) (inputLine, error) {
+	line, err := codex.InitializeLine(firstLine)
+	if step == "thread" {
+		line, err = codex.ThreadLine(secondLine, codex.Start{Folder: "/work"})
+	}
+	return inputLine{LineID: line.ID, LineVersion: codex.LineVersion, Body: line.Bytes}, err
+}
+
+func (f *fixture) childOf(t *testing.T, box, agent string) (k child) {
+	t.Helper()
+	k.Box = box
+	check(t, f.db.DB.QueryRow("SELECT job,instance,start_id,process FROM box_starts WHERE box=? AND agent=?", box, agent).
+		Scan(&k.Job, &k.Instance, &k.ID, &k.Process))
+	return k
+}
+
+func (f *fixture) folderOf(t *testing.T, box, agent string) (dir string) {
+	t.Helper()
+	check(t, f.db.DB.QueryRow("SELECT a.folder FROM agent_starts a JOIN box_starts USING(box,job) WHERE box=? AND agent=?", box, agent).Scan(&dir))
+	return dir
+}
+
+// A Resume that Codex refuses after the handshake leaves what there is to resume, with
+// the turn that was cut off. One that it takes replaces that.
+func TestCodexResumeRefused(t *testing.T) {
+	withCodex(t)
+	f := liveFleet(t, 1)
+	id := f.ids[0]
+	r := f.opened(t, id)
+	dir := f.codexAgent(t, id, "x", map[string]string{"thread": thread1, "says": codexTurn(thread1, "one", "inProgress")})
+	reads := func(want driver) {
+		t.Helper()
+		if got, err := f.loadDriver(t.Context(), id, "x"); err != nil || got.Job != want.Job || got.Session != thread1 ||
+			got.Disposition != want.Disposition || got.ResumeJob != want.ResumeJob || got.ResumeTurn != want.ResumeTurn {
+			t.Errorf("reads %+v (%v), want %+v", got, err, want)
+		}
+	}
+	until(t, "a turn", func() bool { d, err := f.loadDriver(t.Context(), id, "x"); return err == nil && d.Turn == "one" })
+	first := f.childOf(t, id, "x").Job
+	stop := func(key string) {
+		t.Helper()
+		check(t, f.m.StopAgent(t.Context(), AgentStop{Device: "dev_phone", Key: key, Box: id, Agent: "x", Run: f.driverOf(t, id, "x").Run}))
+		f.ended(t, id, "x")
+	}
+	stop("one")
+	reads(driver{startKey: startKey{Job: first}, Disposition: "ended", ResumeJob: first, ResumeTurn: "one"})
+	resumes := func(after string) string {
+		t.Helper()
+		i := startIntent{Source: "device", Key: "after " + after, Kind: "agent", Agent: "x", Harness: "codex", Operation: "resume",
+			RequestedSession: thread1, ExpectedJob: after, OriginJob: first, OriginTurn: "one"}
+		s, err := r.startCodex(t.Context(), i, messaging{}, startIn{})
+		check(t, err)
+		f.m.Wake(id)
+		return s.Job
+	}
+
+	check(t, os.Remove(dir+"/says"))
+	check(t, os.WriteFile(dir+"/fails-thread", nil, 0600))
+	second := resumes(first)
+	f.ended(t, id, "x")
+	reads(driver{startKey: startKey{Job: second}, Disposition: "ended", ResumeJob: first, ResumeTurn: "one"})
+	check(t, os.Remove(dir+"/fails-thread"))
+	third := resumes(second)
+	until(t, "the thread", func() bool { return f.driverOf(t, id, "x").State == "live" })
+	reads(driver{startKey: startKey{Job: third}, Disposition: "live"})
+}
+
+// Nothing asks a Codex agent for its models in Claude Code's words, or sends it any line
+// but Codex's.
+func TestCodexSentNoClaude(t *testing.T) {
+	withCodex(t)
+	f := liveFleet(t, 1)
+	id := f.ids[0]
+	dir := f.codexAgent(t, id, "x", map[string]string{"thread": thread1, "says": codexTurn(thread1, "one", "inProgress")})
+	until(t, "a turn", func() bool { return f.driverOf(t, id, "x").State == "live" })
+	k := f.childOf(t, id, "x")
+	if _, err := f.m.AgentModels(t.Context(), id, "x"); !errors.Is(err, ErrNoModels) {
+		t.Error("its models:", err)
+	}
+	if _, err := f.m.ConfigureAgent(t.Context(), AgentChoice{Device: "dev_phone", Key: "k", Box: id, Agent: "x", Run: k.Job, Model: "opus"}); !errors.Is(err, ErrNoModels) {
+		t.Error("another model:", err)
+	}
+	if _, err := f.opened(t, id).ask(k, ofHub("models"), ""); !errors.Is(err, errStale) {
+		t.Error("a question to it:", err)
+	}
+	if sent := codexSent(t, dir); sent != upTo["thread"] || count(t, f.db, "box_inputs") != 2 {
+		t.Error("was sent", sent)
+	}
+}
+
+// A Codex agent's first message is saved with its start and stays held: a restart
+// neither sends nor loses it. When the agent ends, its sender gets it back.
+func TestCodexHoldsMessage(t *testing.T) {
+	noneLost(t)
+	withCodex(t)
+	f := liveFleet(t, 1)
+	id := f.ids[0]
+	f.agent(t, id, "a", idles)
+	f.ready(t, id, "a")
+	i := codexIntent(t, "x", map[string]string{"thread": thread1})
+	first := StartMessage{RID: randomRID(), Text: "Why is a <b> \"red\"?\n\nLook \u2028 here"}
+	i.Source, i.Message = agentSource+"a", first.digest()
+	by := &asked{AgentRequest{Box: id, Agent: "a", Run: f.childOf(t, id, "a").Job}, heading("the agent that started you", "a", ""), ""}
+	_, err := f.opened(t, id).startCodex(t.Context(), i, messaging{}, startIn{first: first, asked: by})
+	check(t, err)
+	f.m.Wake(id)
+	f.ready(t, id, "x")
+	holds := func() {
+		t.Helper()
+		f.m.Wake(id)
+		f.quiet(id, "x")
+		var state, version string
+		var body []byte
+		check(t, f.db.DB.QueryRow("SELECT state,line_version,body FROM box_requests WHERE job=? AND kind='message'", f.childOf(t, id, "x").Job).
+			Scan(&state, &version, &body))
+		var text string
+		check(t, json.Unmarshal(body, &text))
+		if state != "held" || version != textVersion || text != by.heading+quote(first.Text) || heldText(body) != text {
+			t.Errorf("%s as %s: %q", state, version, body)
+		}
+		if sent := codexSent(t, i.Requested.Folder); sent != upTo["thread"] {
+			t.Error("was sent", sent)
+		}
+		if heads, err := f.holdHeads(t.Context(), box{ID: id, Instance: f.childOf(t, id, "x").Instance}); err != nil || len(heads) != 0 {
+			t.Errorf("%+v is to go (%v)", heads, err)
+		}
+	}
+	holds()
+	f.hub(t)
+	f.hear()
+	f.opened(t, id)
+	holds()
+	f.stopAgent(t, id, "x")
+	f.ended(t, id, "x")
+	var state string
+	var body []byte
+	check(t, f.db.DB.QueryRow("SELECT state FROM box_requests WHERE request_key=?", "send/"+first.RID).Scan(&state))
+	check(t, f.db.DB.QueryRow("SELECT body FROM box_requests WHERE request_key GLOB 'notice/undelivered/*'").Scan(&body))
+	if said := heldText(body); state != "discarded" || !strings.HasSuffix(said, "\n\n"+quote(first.Text)) {
+		t.Errorf("%s, and its sender hears %q", state, said)
+	}
+}
+
+// A Codex agent that refuses a step, ends in it or is stopped there has failed, and is
+// sent no more. Its box stays open.
+func TestCodexStartFails(t *testing.T) {
+	grace := stopGrace
+	stopGrace = time.Second
+	t.Cleanup(func() { stopGrace = grace })
+	withCodex(t)
+	f := liveFleet(t, 1)
+	id := f.ids[0]
+	r := f.opened(t, id)
+	for _, step := range []string{"handshake", "thread"} {
+		for _, how := range []string{"fails-", "exits-", "later-"} {
+			f.codexAgent(t, id, how+step, map[string]string{"thread": thread1, how + step: ""})
+		}
+		until(t, "the step", func() bool { return codexSent(t, f.folderOf(t, id, "later-"+step)) == upTo[step] })
+		f.quiet(id, "later-"+step) // it isn't sent the next one before it answers
+		f.stopAgent(t, id, "later-"+step)
+		for how, said := range map[string]string{"fails-": "bye", "exits-": "bye", "later-": ""} { // the last one takes a signal
+			d := f.ended(t, id, how+step)
+			if d.State != "failed" || d.UserStopped != (how == "later-") || d.Error != said || d.Resume {
+				t.Errorf("%s%s: %+v", how, step, d)
+			}
+			var saved int64
+			check(t, f.db.DB.QueryRow("SELECT count(*) FROM box_requests WHERE job=? AND kind IN ('handshake','thread')", d.Run).Scan(&saved))
+			if sent := codexSent(t, f.folderOf(t, id, how+step)); sent != upTo[step] || saved != startSteps[step].after+1 {
+				t.Errorf("%s%s was sent %s, and %d steps are saved", how, step, sent, saved)
+			}
+		}
+	}
+	if f.opened(t, id) != r {
+		t.Error("the box was opened again")
+	}
+}
+
+// A step goes once, in its order and in its own form. An answer that names no thread leaves
+// the agent waiting, and is no error, which would close its box.
+func TestCodexSteps(t *testing.T) {
+	p := newCodexPeer(t, "create", "")
+	for _, step := range []string{"handshake", "thread"} {
+		other := map[string]string{"handshake": "thread", "thread": "handshake"}[step]
+		for name, bad := range map[string]struct {
+			request
+			line string
+		}{
+			"the other step":        {stepOf(p.k, other), other},
+			"the other step's line": {stepOf(p.k, step), other},
+			"the other step's key":  {request{Source: "hub", Key: other + ":" + p.k.Job, Kind: step}, step},
+			"one of the user's":     {request{Source: "device", Key: step + ":" + p.k.Job, Kind: step}, step},
+		} {
+			_, send, err := p.saveLine(t.Context(), p.k, bad.request, nil, func() (inputLine, error) { return stepLine(bad.line) })
+			if err == nil && send {
+				t.Fatalf("%s: writes %s", step, name)
+			}
+		}
+		w := p.saveStep(t, p.k, step)
+		if _, send, err := p.saveLine(t.Context(), p.k, w.request, nil, func() (inputLine, error) { return stepLine(step) }); send || err != nil {
+			t.Error("a second time:", send, err)
+		}
+		check(t, p.settleInput(t.Context(), w, client.Written))
+		p.status(t, p.k, "waiting/open")
+		p.writes(t, p.k, `{"id":"initialize:`+w.LineID+`","result":{}}`+"\n")
+		p.status(t, p.k, "waiting/open")
+	}
+	p.reads(t, p.k, "", "", "")
+
+	// The answer to its last step counts only for the run that it was resumed from.
+	p = newCodexPeer(t, "attach", thread1)
+	for _, step := range []string{"handshake", "thread"} {
+		check(t, p.settleInput(t.Context(), p.saveStep(t, p.k, step), client.Written))
+	}
+	p.exec(t, "UPDATE box_drivers SET resume_job=job")
+	p.writes(t, p.k, strings.Replace(threadReply(thread1), firstLine, secondLine, 1))
+	p.reads(t, p.k, thread1, "", "resume_conflict")
+	p.status(t, p.k, "waiting/open")
+}
+
+// Once the save of a step has begun it is saved and written, though the hub ends.
+func TestCodexStepCut(t *testing.T) {
+	p := newOutputPeer(t)
+	admit(p.r)
+	p.exec(t, "UPDATE box_processes SET last_input_id=1")
+	line, err := stepLine("thread")
+	check(t, err)
+	done := attempt(func() error {
+		_, err := p.r.issueInput(t.Context(), input{child: p.k, request: stepOf(p.k, "thread")}, nil, func(ctx context.Context, db records) (input, bool, error) {
+			p.r.stop()
+			return db.saveLine(ctx, p.k, stepOf(p.k, "thread"), nil, func() (inputLine, error) { return line, nil })
+		})
+		return err
+	})
+	c := startPeer(t, p.l, p.b.Instance)
+	inputFrame(t, c, "write", p.k, 2, line.Body)
+	check(t, wire.Write(c, wire.Reply{Outcome: string(client.Written)}))
+	check(t, receive(t, done))
+	if got := p.outcome(t); got != "written" {
+		t.Error("saved as", got)
+	}
+}
