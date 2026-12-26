@@ -618,6 +618,7 @@ func (v *openView) take(ctx context.Context, s *viewState) {
 		case evLive:
 			if s.stale && s.session == "" {
 				v.look(ctx, s) // a Codex thread gets its ID as it starts, and what follows goes to its View
+				s.stale = true // if the run is over, that's to be seen after its frames too
 			}
 			switch {
 			case e.run == s.dead:
