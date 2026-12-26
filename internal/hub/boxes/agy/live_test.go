@@ -257,6 +257,42 @@ func TestCompareAtFinish(t *testing.T) {
 	}
 }
 
+func TestUnknownFormatKeepsLiveText(t *testing.T) {
+	s, db := database(t, "schema", "overlap")
+	execSQL(t, db, "UPDATE steps SET step_format=1 WHERE idx=1")
+	r, now := reader(s)
+	r.Live(chunk("step-1", "after-end", false))
+	u := refresh(t, r)
+	if len(u.Entries) != 5 || u.Entries[1].Events[0].Notice.Code != "unknown-format" ||
+		u.Entries[2].Events[0].Text.Text != "after-end" || u.Entries[2].Events[1].Notice.Code != "live-text" || r.NextRead().IsZero() {
+		t.Fatal("expected live text below unreadable row and a retry", u)
+	}
+	execSQL(t, db, "UPDATE steps SET step_format=0 WHERE idx=1")
+	*now = r.NextRead()
+	next := refresh(t, r)
+	if !next.Whole || len(next.Entries) != 4 || next.Entries[1].Events[0].Text.Text != "before-endafter-end" || r.Held() != 0 || !r.NextRead().IsZero() {
+		t.Fatal("live copy survived recovery", next)
+	}
+}
+
+func TestKilledReplyOneChunkBehind(t *testing.T) {
+	s, _ := database(t, "schema", "early")
+	r, now := reader(s)
+	r.Live(chunk("step-1", "before-end", false))
+	r.Live(chunk("step-1", "after-end", false))
+	if u := refresh(t, r); len(u.Entries) != 2 || !u.Entries[1].Writing {
+		t.Fatal("unexpected fallback while writing", u)
+	}
+	r.Ended()
+	*now = r.NextRead()
+	u := refresh(t, r)
+	if u.Whole || len(u.Entries) != 2 || u.Entries[0].Writing || u.Entries[0].Events[0].Text.Text != "before-end" ||
+		u.Entries[0].Events[1].Notice.Code != "cut" || u.Entries[1].Events[0].Text.Text != "before-endafter-end" ||
+		u.Entries[1].Events[1].Notice.Code != "live-text" || r.NextRead().IsZero() {
+		t.Fatal("expected saved prefix and complete live text after exit", u)
+	}
+}
+
 func TestRecoverMismatch(t *testing.T) {
 	s, db := database(t, "schema", "steps")
 	r, now := reader(s)

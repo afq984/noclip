@@ -119,7 +119,7 @@ func (r *Reader) page(ctx context.Context, lo, hi int64) (page, error) {
 }
 
 func (r *Reader) track(s step) {
-	if !s.active && !(s.finished && r.samples[s.ID] != nil) {
+	if !s.active && r.samples[s.ID] == nil {
 		delete(r.watch, s.ID)
 		return
 	}

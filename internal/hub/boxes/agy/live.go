@@ -146,11 +146,11 @@ func (m *sample) matches(s step) bool {
 		strings.HasPrefix(text, "\n\n") && strings.HasPrefix(answer, text[2:]))
 }
 
-// Any read of a finished step can settle its comparison, even after
-// the step has left the newest page and its polling timer has expired.
+// Only defer comparison while the step is being written. An unreadable
+// row or a killed writer can leave live text missing from the file.
 func (r *Reader) compare(s step) {
 	m := r.samples[s.ID]
-	if m == nil || !s.finished {
+	if m == nil || s.active {
 		return
 	}
 	if !m.matches(s) {

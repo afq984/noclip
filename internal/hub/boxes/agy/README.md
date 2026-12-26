@@ -65,8 +65,9 @@ steps get another look every half second for up to two minutes without
 new frames. Each read has a five-second deadline. Transactions copy at
 most 64 steps, stopping after 4 MiB. A row over 8 MiB gets a notice.
 
-Compare stdout with finished steps until the first successful check.
-Retry a failed read quietly. After repeated failures or a mismatch,
+Compare stdout with steps until the first successful check. Defer comparison
+only while a step is being written. Retry a failed read quietly.
+After repeated failures, an unreadable row or a mismatch,
 show live text below its row with a notice. A later match removes both
 by refreshing the page. A tool update or exit revisits an unfinished
 command even after polling stops. `Held` lets
