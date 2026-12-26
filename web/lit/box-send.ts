@@ -527,7 +527,13 @@ export class BoxSends {
       payload: {
         text: m.text,
         ...(m.files ? { blocks: m.files.map((f) => ({ blob: f.blob })) } : {}),
-        ...(m.comments ? { comments: m.comments.map(toWire) } : {}),
+        ...(m.comments
+          ? {
+              comments: m.comments.map((c) =>
+                toWire(c, !!model.boxSupport?.comments?.selection),
+              ),
+            }
+          : {}),
       },
     });
     if (generation !== this.generation) return;

@@ -1,9 +1,13 @@
 import type { ReactiveController, ReactiveControllerHost } from "lit";
+import type { CommentSelection } from "../shared/protocol.ts";
+import { wordsIn, wordsInText } from "./selected-text.ts";
 
-// The line at the left that joins the lines of each comment to its card, and the one comment that
-// stands out. A card says which lines it's on, `data-first` and `data-last`; rows are those of
-// line-picking.ts. The lines are drawn into an empty `.range-layer` beside the rows and cards.
-// Nothing here knows the file view: Changes is to use it too.
+// The line at the left that joins the lines of each comment to its card, the underline of its
+// selected words, and the one comment that stands out. A card says which lines it's on,
+// `data-first` and `data-last`, and its selected words, `data-selection`; rows are those of line-picking.ts. The
+// lines are drawn into an empty `.range-layer` beside the rows and cards, the underlines as the
+// browser's highlights, which leave the text as it is (style.css). Nothing here knows the file
+// view: Changes is to use it too.
 
 /** How far apart lines stand that run beside each other, in code and in prose. */
 const step = { code: 5, prose: 4.5 };
@@ -37,6 +41,11 @@ export class RangeLines implements ReactiveController {
   private watched: Element | undefined;
   private standing: Row[] = [];
   private frame = 0;
+  /** The words of the waiting comments, and of the one that stands out, drawn over them. */
+  private words =
+    "highlights" in CSS
+      ? { waiting: new Highlight(), stands: new Highlight() }
+      : undefined;
 
   constructor(
     private host: ReactiveControllerHost & HTMLElement,
@@ -46,12 +55,19 @@ export class RangeLines implements ReactiveController {
     host.addController(this);
   }
   hostConnected() {
+    if (this.words) {
+      this.words.stands.priority = 1;
+      CSS.highlights.set("comment-words", this.words.waiting);
+      CSS.highlights.set("comment-words-stands", this.words.stands);
+    }
     for (const type of ["pointerover", "pointerout", "focusin", "focusout"])
       this.host.addEventListener(type, this.moved);
   }
   hostDisconnected() {
     for (const type of ["pointerover", "pointerout", "focusin", "focusout"])
       this.host.removeEventListener(type, this.moved);
+    CSS.highlights?.delete("comment-words");
+    CSS.highlights?.delete("comment-words-stands");
     cancelAnimationFrame(this.frame);
     this.frame = 0;
     this.observer.disconnect();
@@ -95,8 +111,15 @@ export class RangeLines implements ReactiveController {
     }
     for (const row of this.standing) row.removeAttribute("data-stands");
     this.standing = [];
+    this.words?.waiting.clear();
+    this.words?.stands.clear();
     if (!layer || !container) return;
-    const cards = [...container.querySelectorAll<HTMLElement>("[data-first]")];
+    // A comment whose lines are gone stands above the rows and cards, not among them.
+    const cards = [
+      ...(
+        container.closest(".viewer-stage") ?? container
+      ).querySelectorAll<HTMLElement>(".comment"),
+    ];
     const rows = cards.length
       ? [...container.querySelectorAll<Row>("[data-from]")]
       : [];
@@ -108,12 +131,28 @@ export class RangeLines implements ReactiveController {
     // In the order of their cards: the later a card comes, the further left its line, so that
     // lines never cross.
     for (const card of cards) {
+      const selection = card.dataset.selection
+        ? (JSON.parse(card.dataset.selection) as CommentSelection)
+        : undefined;
       const first = Number(card.dataset.first),
         last = Number(card.dataset.last);
-      const on = rowsOf(rows, first, last);
+      // One whose lines are gone has its words in the old ones above it, and no line.
+      const old = card.closest(".comment-lost")?.querySelector("pre");
+      const on = card.dataset.first ? rowsOf(rows, first, last) : [];
+      const words = !selection
+        ? []
+        : old
+          ? wordsInText(old, selection.text)
+          : wordsIn(on, selection);
+      for (const range of words) {
+        this.words?.waiting.add(range);
+        if (card === stands) this.words?.stands.add(range);
+      }
       if (card === stands) {
         this.standing = on;
-        for (const row of on) row.setAttribute("data-stands", "");
+        // With words of their own marked, the lines get no ground.
+        for (const row of on)
+          row.setAttribute("data-stands", words.length ? "words" : "");
       }
       if (!on.length) continue;
       const box = card.getBoundingClientRect();

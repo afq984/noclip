@@ -38,6 +38,8 @@ export class LinePicking implements ReactiveController {
   /** Where a range began. */
   private anchor: Range | undefined;
   private painted: Element[] = [];
+  /** Text was selected as the finger came down: that tap ends it, and marks nothing. */
+  private selecting = false;
   /** Ends a drag that's under way. */
   private drop: (() => void) | undefined;
 
@@ -99,6 +101,7 @@ export class LinePicking implements ReactiveController {
 
   /** At a desk: a press on a number, and a drag along them. */
   private down = (event: PointerEvent) => {
+    this.selecting = !!getSelection()?.toString();
     if (byTap() || event.button) return;
     const gutter = (event.target as Element).closest("[data-gutter]");
     const row = gutter && rowOf(gutter);
@@ -142,7 +145,7 @@ export class LinePicking implements ReactiveController {
     const target = event.target as Element;
     if (target.closest("a, button, input, textarea, [data-comment]")) return;
     const row = rowOf(target);
-    if (!row || getSelection()?.toString()) return;
+    if (!row || this.selecting || getSelection()?.toString()) return;
     const at = rangeOf(row);
     if (this.marked && at.from >= this.marked.from && at.to <= this.marked.to)
       return void this.unmark();

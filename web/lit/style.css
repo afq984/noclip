@@ -4824,8 +4824,8 @@ hub-sent-files:has(.file, .thumb + .thumb) {
 }
 /* The lines of the comment that stands out, and those of the open field, which have their line
    to it in place of the bar. */
-.file-line[data-stands],
-.file-line[data-stands] .file-line-number {
+.file-line[data-stands=""],
+.file-line[data-stands=""] .file-line-number {
   background: var(--bg-subtle);
 }
 .file-line[data-stands] .file-line-number {
@@ -4921,26 +4921,29 @@ tr:is([data-marked], .md-part--selected) > :first-child::before {
   background: var(--bg-subtle);
 }
 /* Code in the words is a step darker than the ground. */
-.prose :is([data-marked], [data-stands], .md-part--selected) :not(pre) > code {
+.prose
+  :is([data-marked], [data-stands=""], .md-part--selected)
+  :not(pre)
+  > code {
   background: var(--bg-active);
 }
 /* The parts of the comment that stands out, and those of the open field, which have their line
    to it in place of the bar. */
-.md-part[data-stands]::before {
+.md-part[data-stands=""]::before {
   content: "";
   position: absolute;
   z-index: -1;
   inset: 0 calc(-1 * var(--space-2)) 0 calc(-1 * var(--space-3));
   background: var(--bg-subtle);
 }
-.prose li > .md-part[data-stands]::before {
+.prose li > .md-part[data-stands=""]::before {
   inset-inline-start: calc(-1 * var(--space-5) - var(--space-3));
 }
-tr[data-stands] {
+tr[data-stands=""] {
   background: var(--bg-subtle);
 }
 /* As far left as a paragraph's, under the line. */
-tr[data-stands] > :first-child::before {
+tr[data-stands=""] > :first-child::before {
   content: "";
   position: absolute;
   inset: 0 100% 0 calc(-1 * var(--space-3));
@@ -5091,6 +5094,46 @@ tr > * > .md-plus {
   border-width: 0 0 3px 3px;
   border-bottom-left-radius: 6px;
 }
+/* The selected words of a comment: dashed as its frame while it waits, and blue while it's
+   written or stands out, when only they get the ground. */
+::highlight(comment-words) {
+  text-decoration: underline dashed var(--text-muted);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+}
+::highlight(comment-words-stands) {
+  background-color: var(--bg-subtle);
+  text-decoration: underline solid var(--accent);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+}
+/* Code in the words has that ground already: under the selection it's a step darker. */
+code::highlight(comment-words-stands) {
+  background-color: var(--bg-active);
+}
+/* At a desk, at the end of a selection. */
+.select-comment {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 32px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  box-shadow: var(--shadow-1);
+  color: var(--text);
+  font: var(--text-sm) / 1 var(--font-sans);
+  cursor: pointer;
+}
+.comment-bar > .comment-words {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
 /* What a comment is on, above its words. */
 .comment small {
   display: block;
@@ -5217,7 +5260,10 @@ tr > * > .md-plus {
 }
 .comment-row small {
   display: block;
+  overflow: hidden;
   color: var(--text-muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 @media (hover: hover) {
   .comment-row:hover small {

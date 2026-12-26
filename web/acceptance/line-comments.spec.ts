@@ -883,7 +883,7 @@ test.describe("phone", () => {
   }) => {
     await open(page);
     await file(page);
-    await expect(bar(page)).toHaveText("Tap a line to comment");
+    await expect(bar(page)).toHaveText("Tap a line or select text to comment");
     await row(page, 3).tap();
     await expect(bar(page)).toContainText("Line 3");
     await expect(writing(page)).toHaveCount(0);
@@ -1297,7 +1297,9 @@ test.describe("Markdown", () => {
       page,
     }) => {
       await openNotes(page);
-      await expect(bar(page)).toHaveText("Tap a paragraph to comment");
+      await expect(bar(page)).toHaveText(
+        "Tap a paragraph or select text to comment",
+      );
       for (const [line, what] of [
         [1, "Heading"],
         [3, "Paragraph"],
@@ -1315,7 +1317,9 @@ test.describe("Markdown", () => {
         a.addEventListener("click", (event) => event.preventDefault()),
       );
       await site.tap();
-      await expect(bar(page)).toHaveText("Tap a paragraph to comment");
+      await expect(bar(page)).toHaveText(
+        "Tap a paragraph or select text to comment",
+      );
       await part(page, 3).tap();
       await part(page, 7).tap();
       await expect(bar(page)).toContainText("3 parts");
@@ -1685,5 +1689,528 @@ test.describe("ranges on a phone", () => {
     await expect(writing(page)).toHaveValue("one\ntwo\nthree\nfour\nfive!");
     await expect(writing(page)).not.toBeFocused();
     await joins(page, 8, 8, "below");
+  });
+});
+
+// A comment on selected text.
+const words = [
+  "package serve",
+  "",
+  "path = c.path + c.path",
+  'if path == "" {',
+  "\treturn errEmpty",
+  "}",
+  ...Array.from({ length: 20 }, (_, i) => `after ${i}`),
+];
+/** The point just after the left edge of the `n`th character of a row's text. */
+const charAt = (at: ReturnType<typeof row>, n: number) =>
+  at.evaluate((el, n) => {
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let left = n;
+    for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+      const data = node as Text;
+      // Not the markup's own spaces and line breaks.
+      if (!data.data.trim()) continue;
+      if (left < data.length) {
+        const range = document.createRange();
+        range.setStart(data, left);
+        range.setEnd(data, left + 1);
+        const box = range.getBoundingClientRect();
+        return { x: box.left + 1, y: box.top + box.height / 2 };
+      }
+      left -= data.length;
+    }
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const box = [...range.getClientRects()].at(-1)!;
+    return { x: box.right + 2, y: box.top + box.height / 2 };
+  }, n);
+const code_ = (page: Page, line: number) =>
+  row(page, line).locator(".file-line-text");
+async function drag(
+  page: Page,
+  from: readonly [ReturnType<typeof row>, number],
+  to: readonly [ReturnType<typeof row>, number],
+) {
+  const a = await charAt(...from),
+    b = await charAt(...to);
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  await page.mouse.move(b.x, b.y, { steps: 5 });
+  await page.mouse.up();
+}
+const underlined = (page: Page, name = "comment-words") =>
+  page.evaluate(
+    (name) => [...(CSS.highlights.get(name) ?? [])].map((r) => r.toString()),
+    name,
+  );
+const selectedNow = (page: Page) =>
+  page.evaluate(() => getSelection()!.toString());
+const button = (page: Page) => view(page).locator(".select-comment");
+/** Once what a press leaves has been looked at. */
+const settled = (page: Page) =>
+  page.evaluate(() => new Promise((next) => setTimeout(next, 50)));
+const sentComments = async (page: Page) =>
+  ((await sent(page)) as { comments: unknown[] }[])[0]!.comments;
+
+test.describe("selected text at a desk", () => {
+  test.use({ viewport: { width: 1106, height: 723 } });
+
+  async function openWords(page: Page) {
+    await open(page);
+    await give(page, words);
+    await file(page);
+  }
+  async function write(page: Page, text: string) {
+    await writing(page).fill(text);
+    await writing(page).press("Enter");
+    await expect(writing(page)).toHaveCount(0);
+  }
+  /** A comment on the second "c.path" of line 3. */
+  async function second(page: Page, text: string) {
+    await drag(page, [code_(page, 3), 16], [code_(page, 3), 22]);
+    await button(page).click();
+    await write(page, text);
+  }
+
+  test("selected words take a comment, which keeps them, underlines them and sends them", async ({
+    page,
+  }) => {
+    await openWords(page);
+    await record(page);
+    await drag(page, [code_(page, 3), 16], [code_(page, 3), 22]);
+    // Selecting does what it did: nothing is cleared.
+    expect(await selectedNow(page)).toBe("c.path");
+    const at = (await button(page).boundingBox())!;
+    const line = (await row(page, 3).boundingBox())!;
+    expect(at.y).toBeGreaterThanOrEqual(line.y + line.height + 5);
+    expect(at.height).toBeCloseTo(32, 0);
+    await button(page).click();
+    await expect(writing(page)).toBeFocused();
+    await expect(button(page)).toHaveCount(0);
+    await expect(view(page).locator(".comment--writing small")).toHaveText(
+      "Line 3 “c.path”",
+    );
+    // The words stay marked while one writes, and only they.
+    expect(await underlined(page, "comment-words-stands")).toEqual(["c.path"]);
+    await expect(marked(page)).toHaveCount(0);
+    await expect(row(page, 3)).toHaveAttribute("data-stands", "words");
+    await expect(row(page, 3)).toHaveCSS(
+      "background-color",
+      "rgba(0, 0, 0, 0)",
+    );
+    await write(page, "Trim it first.");
+    await page.mouse.move(0, 0);
+    expect(await underlined(page)).toEqual(["c.path"]);
+    expect(await underlined(page, "comment-words-stands")).toEqual([]);
+    await expect(onWhat(page)).toHaveText("Line 3 “c.path”");
+    await close(page);
+    await chip(page).click();
+    await expect(sheet(page).locator(".comment-row small")).toHaveText(
+      "serve.go:3 · “c.path”",
+    );
+    await page.keyboard.press("Escape");
+    await send(page).click();
+    await expect.poll(() => sent(page)).toHaveLength(1);
+    expect(await sentComments(page)).toMatchObject([
+      {
+        line: 3,
+        lines: ["path = c.path + c.path"],
+        selection: { from: 16, to: 22, text: "c.path", nth: 2, of: 2 },
+        text: "Trim it first.",
+      },
+    ]);
+    await expect(said(page).locator(".comment-row small")).toHaveText(
+      "serve.go:3 · “c.path”",
+    );
+  });
+
+  test("a double-click selects a word; all of a line is a comment on the line", async ({
+    page,
+  }) => {
+    await openWords(page);
+    const word = await charAt(code_(page, 5), 3);
+    await page.mouse.dblclick(word.x, word.y);
+    await button(page).click();
+    await write(page, "a word");
+    await expect(onWhat(page)).toHaveText("Line 5 “return”");
+    await page.mouse.click(word.x, word.y, { clickCount: 3 });
+    await button(page).click();
+    await write(page, "the line");
+    await expect(onWhat(page)).toHaveText(["Line 5 “return”", "Line 5"]);
+    // Several whole lines, too.
+    await drag(page, [code_(page, 3), 0], [code_(page, 4), 15]);
+    await button(page).click();
+    await expect(view(page).locator(".comment--writing small")).toHaveText(
+      "Lines 3–4",
+    );
+  });
+
+  test("a selection over several lines, past a comment, is the file's text alone", async ({
+    page,
+  }) => {
+    await openWords(page);
+    await record(page);
+    await number(page, 3).click();
+    await write(page, "in between");
+    await drag(page, [code_(page, 3), 7], [code_(page, 4), 7]);
+    await button(page).click();
+    await write(page, "both");
+    await expect(onWhat(page).last()).toHaveText(
+      "Lines 3–4 “c.path + c.path if path”",
+    );
+    await close(page);
+    await send(page).click();
+    await expect.poll(() => sent(page)).toHaveLength(1);
+    expect((await sentComments(page))[1]).toMatchObject({
+      line: 3,
+      endLine: 4,
+      selection: { from: 7, to: 7, text: "c.path + c.path\nif path" },
+    });
+    // A selection that reaches only a line's start ends on the line before.
+    await file(page);
+    await drag(page, [code_(page, 7), 0], [code_(page, 8), 0]);
+    await button(page).click();
+    await expect(view(page).locator(".comment--writing small")).toHaveText(
+      "Line 7",
+    );
+  });
+
+  test("a click elsewhere or Escape lets a selection go, and the file stays", async ({
+    page,
+  }) => {
+    await openWords(page);
+    await drag(page, [code_(page, 3), 7], [code_(page, 3), 13]);
+    await expect(button(page)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(button(page)).toHaveCount(0);
+    expect(await selectedNow(page)).toBe("");
+    await expect(view(page)).toBeVisible();
+    await drag(page, [code_(page, 3), 7], [code_(page, 3), 13]);
+    await expect(button(page)).toBeVisible();
+    // It's gone as soon as the mouse is down again, so that it's never in a drag's way.
+    const elsewhere = await charAt(code_(page, 7), 2);
+    await page.mouse.move(elsewhere.x, elsewhere.y);
+    await page.mouse.down();
+    await expect(button(page)).toHaveCount(0);
+    await page.mouse.up();
+    await expect(button(page)).toHaveCount(0);
+    // Spaces at its ends don't count.
+    await drag(page, [code_(page, 3), 6], [code_(page, 3), 14]);
+    await button(page).click();
+    await expect(view(page).locator(".comment--writing small")).toHaveText(
+      "Line 3 “c.path”",
+    );
+  });
+
+  test("selected upwards, the button stands above the start, never under the pointer", async ({
+    page,
+  }) => {
+    await open(page);
+    await give(page, [...words, ...code, ...code]);
+    await file(page);
+    await drag(page, [code_(page, 15), 5], [code_(page, 14), 3]);
+    const at = (await button(page).boundingBox())!;
+    const top = (await row(page, 14).boundingBox())!.y;
+    expect(at.y + at.height).toBeLessThanOrEqual(top);
+    // It goes with its words.
+    await view(page)
+      .locator(".viewer-stage")
+      .evaluate((el) => el.scrollTo(0, 40));
+    await expect
+      .poll(async () => (await button(page).boundingBox())!.y)
+      .toBeCloseTo(at.y - 40, 0);
+  });
+
+  test("Shift+click with it open makes it a comment on lines", async ({
+    page,
+  }) => {
+    await openWords(page);
+    await drag(page, [code_(page, 3), 7], [code_(page, 3), 13]);
+    await button(page).click();
+    await writing(page).fill("more");
+    await number(page, 3).click({ modifiers: ["Shift"] });
+    await expect(view(page).locator(".comment--writing small")).toHaveText(
+      "Line 3",
+    );
+    expect(await underlined(page, "comment-words-stands")).toEqual([]);
+    await expect(marked(page)).toHaveCount(1);
+  });
+
+  test("in a changed file the words follow their line, or stand in the old one above", async ({
+    page,
+  }) => {
+    await openWords(page);
+    await second(page, "kept");
+    await close(page);
+    await give(page, ["new first line", ...words]);
+    await file(page);
+    await expect(onWhat(page)).toHaveText("Line 4 “c.path”");
+    expect(await underlined(page)).toEqual(["c.path"]);
+    await close(page);
+    await give(
+      page,
+      words.map((w) => (w.startsWith("path =") ? "path = other" : w)),
+    );
+    await file(page);
+    await expect(view(page).locator(".comment-lost")).toBeVisible();
+    // The old line has the text twice: which one isn't known from it.
+    expect(await underlined(page)).toEqual([]);
+    await drag(page, [code_(page, 5), 1], [code_(page, 5), 7]);
+    await button(page).click();
+    await write(page, "once");
+    await close(page);
+    await give(page, ["gone"]);
+    await file(page);
+    expect(await underlined(page)).toEqual(["return"]);
+  });
+
+  test("a hub that takes no selected text is offered none, and gets the words in the comment", async ({
+    page,
+  }) => {
+    await openWords(page);
+    await second(page, "Trim it first.");
+    await close(page);
+    await page.evaluate(() =>
+      window.__mockHub!.offerComments({ bytes: 16384, count: 30 }),
+    );
+    await reconnect(page);
+    await record(page);
+    await file(page);
+    await drag(page, [code_(page, 3), 7], [code_(page, 3), 13]);
+    expect(await selectedNow(page)).toBe("c.path");
+    await settled(page);
+    await expect(button(page)).toHaveCount(0);
+    await close(page);
+    await send(page).click();
+    await expect.poll(() => sent(page)).toHaveLength(1);
+    const [comment] = await sentComments(page);
+    expect(comment).toMatchObject({ text: 'On "c.path": Trim it first.' });
+    expect(comment).not.toHaveProperty("selection");
+  });
+
+  test("of a long selection the start and the end are kept, and it's underlined whole", async ({
+    page,
+  }) => {
+    const long = `${"a".repeat(350)}${"b".repeat(350)}`;
+    await open(page);
+    // Narrow lines around it, so that it's the one to drag along.
+    await page.setViewportSize({ width: 880, height: 723 });
+    await give(page, [long, ...code]);
+    await file(page);
+    await record(page);
+    await drag(page, [code_(page, 1), 1], [code_(page, 1), 699]);
+    await button(page).click();
+    await write(page, "shorter");
+    expect((await underlined(page)).join("").length).toBe(698);
+    await close(page);
+    await send(page).click();
+    await expect.poll(() => sent(page)).toHaveLength(1);
+    const [comment] = (await sentComments(page)) as {
+      selection: { text: string; from: number; to: number };
+    }[];
+    expect(comment!.selection).toEqual({
+      from: 1,
+      to: 699,
+      text: `${"a".repeat(300)}…${"b".repeat(199)}`,
+    });
+  });
+
+  test("what's selected in a comment's own field offers no other comment", async ({
+    page,
+  }) => {
+    await openWords(page);
+    await number(page, 3).click();
+    await writing(page).fill("some words here");
+    const box = (await writing(page).boundingBox())!;
+    await page.mouse.dblclick(box.x + 10, box.y + box.height / 2);
+    expect(await selectedNow(page)).not.toBe("");
+    await settled(page);
+    await expect(button(page)).toHaveCount(0);
+  });
+});
+
+test.describe("selected text in prose", () => {
+  test.use({ viewport: { width: 1106, height: 723 } });
+
+  test("words across parts are kept as they're read, without markup, numbers or Copy", async ({
+    page,
+  }) => {
+    await open(page);
+    await give(
+      page,
+      [
+        "A message **can** be [sent](https://example.com) here.",
+        "",
+        "- then a point",
+        "",
+        "```go",
+        "func main() {}",
+        "```",
+      ],
+      notes,
+    );
+    await page.evaluate(
+      (event) =>
+        window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [event]),
+      {
+        ...link,
+        id: "902:0" as const,
+        text: "The [notes](notes.md).",
+        links: [{ target: "notes.md", path: notes }],
+      },
+    );
+    await record(page);
+    await transcript(page).getByRole("link", { name: "notes" }).click();
+    const part = (line: number) => view(page).locator(`[data-from="${line}"]`);
+    await drag(page, [part(1).locator("p"), 10], [part(3), 4]);
+    await button(page).click();
+    await expect(view(page).locator(".comment--writing small")).toHaveText(
+      "“can be sent here. then”",
+    );
+    expect(await underlined(page, "comment-words-stands")).toEqual([
+      "can be sent here.",
+      "then",
+    ]);
+    await writing(page).fill("reword");
+    await writing(page).press("Enter");
+    await drag(page, [part(3), 7], [part(5).locator("pre"), 4]);
+    await button(page).click();
+    await writing(page).fill("to code");
+    await writing(page).press("Enter");
+    await close(page);
+    await send(page).click();
+    await expect.poll(() => sent(page)).toHaveLength(1);
+    expect(await sentComments(page)).toMatchObject([
+      {
+        line: 1,
+        endLine: 3,
+        selection: {
+          from: 10,
+          to: 4,
+          text: "can be sent here.\nthen",
+          shown: true,
+        },
+      },
+      {
+        line: 3,
+        endLine: 7,
+        selection: { text: "point\nfunc", from: 7, to: 4, shown: true },
+      },
+    ]);
+  });
+
+  test("which of the same words it is counts in what's read", async ({
+    page,
+  }) => {
+    await open(page);
+    await give(page, ["**so** and *so* and [so](https://example.com)."], notes);
+    await page.evaluate(
+      (event) =>
+        window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [event]),
+      {
+        ...link,
+        id: "902:0" as const,
+        text: "The [notes](notes.md).",
+        links: [{ target: "notes.md", path: notes }],
+      },
+    );
+    await record(page);
+    await transcript(page).getByRole("link", { name: "notes" }).click();
+    const part = view(page).locator('[data-from="1"] p');
+    await drag(page, [part, 7], [part, 9]);
+    await button(page).click();
+    await writing(page).fill("the second");
+    await writing(page).press("Enter");
+    await close(page);
+    await send(page).click();
+    await expect.poll(() => sent(page)).toHaveLength(1);
+    expect(await sentComments(page)).toMatchObject([
+      { selection: { from: 7, to: 9, text: "so", nth: 2, of: 3 } },
+    ]);
+  });
+
+  test("words that read otherwise on the same lines get no underline", async ({
+    page,
+  }) => {
+    const open_ = () =>
+      transcript(page).getByRole("link", { name: "notes" }).click();
+    await open(page);
+    const text = "see [the docs][d] now and then";
+    await give(page, [text, "", "[d]: https://example.com"], notes);
+    await page.evaluate(
+      (event) =>
+        window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [event]),
+      {
+        ...link,
+        id: "902:0" as const,
+        text: "The [notes](notes.md).",
+        links: [{ target: "notes.md", path: notes }],
+      },
+    );
+    await open_();
+    const part = view(page).locator('[data-from="1"] p');
+    await drag(page, [part, 13], [part, 16]);
+    await button(page).click();
+    await writing(page).fill("when");
+    await writing(page).press("Enter");
+    expect(await underlined(page)).toEqual(["now"]);
+    await close(page);
+    // Without the link's address the same line reads as it's written.
+    await give(page, [text], notes);
+    await open_();
+    await expect(added(page)).toHaveText("when");
+    expect(await underlined(page)).toEqual([]);
+    await expect(view(page).locator(".range-line")).toHaveCount(1);
+  });
+});
+
+test.describe("selected text on a phone", () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  /** As the system's handles do, which a test can't drag. */
+  const select = (page: Page, line: number, from: number, to: number) =>
+    code_(page, line).evaluate(
+      (el, [from, to]) => {
+        const text = document
+          .createTreeWalker(el, NodeFilter.SHOW_TEXT)
+          .nextNode()!;
+        const range = document.createRange();
+        range.setStart(text, from!);
+        range.setEnd(text, to!);
+        getSelection()!.removeAllRanges();
+        getSelection()!.addRange(range);
+      },
+      [from, to],
+    );
+
+  test("the bar shows the selected words, and its Comment takes them", async ({
+    page,
+  }) => {
+    await open(page);
+    await give(page, words);
+    await file(page);
+    await expect(bar(page)).toHaveText("Tap a line or select text to comment");
+    await row(page, 4).tap();
+    await expect(marked(page)).toHaveCount(1);
+    await select(page, 3, 7, 13);
+    // A selection takes the marks off.
+    await expect(marked(page)).toHaveCount(0);
+    await expect(bar(page)).toContainText("“c.path”");
+    await expect(button(page)).toHaveCount(0);
+    // The tap that ends a selection marks nothing.
+    await row(page, 7).tap();
+    await expect(bar(page)).not.toContainText("“c.path”");
+    await expect(marked(page)).toHaveCount(0);
+    await select(page, 3, 7, 13);
+    // The tap on Comment may clear the selection before its click.
+    const comment = bar(page).getByRole("button", { name: "Comment" });
+    await comment.dispatchEvent("pointerdown");
+    await page.evaluate(() => getSelection()!.removeAllRanges());
+    await page.waitForTimeout(50);
+    await comment.dispatchEvent("click");
+    await expect(view(page).locator(".comment--writing small")).toHaveText(
+      "Line 3 “c.path”",
+    );
   });
 });

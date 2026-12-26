@@ -152,6 +152,14 @@ text starts.
   stands out (being written, else under the mouse or with the keyboard's focus) has a 3 px blue
   line, and its lines the subtle grey ground and dark numbers; the open field's lines have no bar.
   The "+" lies left of the lines.
+- **Selected text:** text selected in a file, or in its Markdown, can have a comment. At a desk a
+  32 px **Comment** stands 6 px below the end of the selection once the button is let go, above its
+  start when selected upwards or where there's no room below; a click elsewhere or Escape undoes it.
+  On a phone nothing floats over the system's menu: the bar shows the words in quotes, cut to one
+  line, with **Comment**. A comment's words are underlined, dashed 1.5 px while it waits and solid
+  blue 2 px while it stands out, when only they have the grey ground; no underline where the text
+  there isn't those words any more. The card and the list add them in quotes to the lines, in
+  Markdown they stand alone. Selecting all the text of lines makes an ordinary comment on them.
 - **Thinking:** a step row with an italic first line and the duration, or "(hidden)".
 - **Working row:** "◐ Working · 1m 12s · ‹activity›" (ellipsis) with a quiet **■ Stop** at its right
   end, 44 px tall, only while the agent works and the hub is reachable. Stop sends Esc (loose aim),

@@ -971,6 +971,22 @@ test("more files than a message takes are refused, as by the hub", async () => {
   assert.equal(await start("one", blocks.slice(1)), "ok");
 });
 
+test("selected text in a comment is checked as by the hub", async () => {
+  const { request, result, agent } = await setup("host");
+  const made = await request({ t: "agent.start", box: "host", harness: "claude", folder: "d/noclip", key: "k" });
+  assert.ok(made.t === "ok" && made.agent);
+  const comment = { path: "/w/f", line: 1, lines: ["ab"], seenAt: 1, text: "why" };
+  const send = (name: string, selection: object) => result({ ...prompt(agent(made.agent!), name),
+    payload: { text: "", comments: [{ ...comment, selection }] } } as Without<BoxSend>);
+  for (const [name, bad] of Object.entries({
+    empty: { from: 0, to: 1, text: "" }, long: { from: 0, to: 1, text: "x".repeat(501) },
+    control: { from: 0, to: 1, text: "a\r" }, before: { from: -1, to: 1, text: "a" },
+    backwards: { from: 1, to: 1, text: "a" }, half: { from: 0, to: 1, text: "a", nth: 1 },
+    past: { from: 0, to: 1, text: "a", nth: 3, of: 2 }, one: { from: 0, to: 1, text: "a", nth: 1, of: 1 },
+  })) assert.equal(await send(name, bad), "bad_request", name);
+  assert.equal(await send("good", { from: 0, to: 1, text: "a", nth: 1, of: 2 }), "delivered");
+});
+
 test("a refused folder says what's wrong with it, as the hub resolved it", async () => {
   const { hub, request } = await setup("host");
   const start = { t: "agent.start", box: "host", harness: "claude" } as const;
