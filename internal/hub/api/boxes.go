@@ -124,11 +124,9 @@ func (x *connection) createBox(id string, req map[string]json.RawMessage) {
 	q := boxes.CreateRequest{Device: x.device, Key: get[string](req, "key"), Label: get[string](req, "label")}
 	err := json.Unmarshal([]byte(cmp.Or(string(req["harnesses"]), "[]")), &q.Harnesses)
 	wire, _ := json.Marshal(q.Label)
-	offered := func(name string) bool {
-		return slices.ContainsFunc(boxes.Harnesses(), func(h boxes.Harness) bool { return h.Kind == name })
-	}
+	known := boxes.Harnesses()
 	if err != nil || !boxKey.MatchString(q.Key) || q.Label == "" || len(wire)-2 > 64 || strings.ContainsFunc(q.Label, unicode.IsControl) ||
-		slices.ContainsFunc(q.Harnesses, func(name string) bool { return !offered(name) }) {
+		slices.ContainsFunc(q.Harnesses, func(name string) bool { return boxHarnessNamed(known, name) == nil }) {
 		x.err(id, "bad_request")
 		return
 	}
@@ -555,6 +553,34 @@ func boxError(code, msg string, detail map[string]string) map[string]any {
 		out["detail"] = detail
 	}
 	return out
+}
+
+func boxHarnessNamed(known []boxes.Harness, kind string) *boxes.Harness {
+	for i := range known {
+		if known[i].Kind == kind {
+			return &known[i]
+		}
+	}
+	return nil
+}
+
+// CheckNewBoxHarnesses applies welcome's agent list before copying any
+// logins. Run it in Setup.Ready so an old key still finds its box.
+func CheckNewBoxHarnesses(names []string) error {
+	return checkNewBoxHarnesses(boxes.Harnesses(), names)
+}
+
+func checkNewBoxHarnesses(known []boxes.Harness, names []string) error {
+	for _, name := range names {
+		h := boxHarnessNamed(known, name)
+		if h == nil {
+			return NotSetUp("unknown box harness")
+		}
+		if !h.Agents || !slices.Contains(h.Places, "box") {
+			return NotSetUp("the hub can't start " + h.Name + " in a box")
+		}
+	}
+	return nil
 }
 
 // welcomeBoxes adds what an app is told about boxes. Box records that

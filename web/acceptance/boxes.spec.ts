@@ -1582,20 +1582,17 @@ test("New box makes a box, closes its sheet and starts the box", async ({
     "A box is a separate place on the hub's computer where agents work.",
   );
   await expect(dialog).toContainText(
-    "Your logins for these are copied in. A box can't be deleted yet.",
+    "Your Claude Code login is copied in. Your agents on Host may get logged out.",
   );
-  // Ticked: the harnesses whose agents the hub can start.
-  await expect(dialog.getByLabel("Claude Code")).toBeChecked();
-  await expect(dialog.getByLabel("Codex")).not.toBeChecked();
+  await expect(dialog).toContainText("A box can't be deleted yet.");
+  await expect(dialog).not.toContainText("Codex");
+  await expect(dialog.getByRole("checkbox")).toHaveCount(0);
   const create = dialog.getByRole("button", { name: "Create box" });
   await expect(create).toBeDisabled();
   await dialog.getByLabel("Name").fill("x".repeat(65));
   await expect(dialog).toContainText("That name is too long.");
   await expect(create).toBeDisabled();
   await dialog.getByLabel("Name").fill("api");
-  await dialog.getByLabel("Claude Code").uncheck();
-  await expect(create).toBeDisabled();
-  await dialog.getByLabel("Claude Code").check();
   await create.click();
   await expect(dialog).toHaveCount(0);
   await expect(groups).toHaveCount(1);
@@ -1745,6 +1742,73 @@ for (const size of sizes)
     );
     await expect(field).toHaveValue("");
   });
+
+test("New agent explains the selected box and keeps Host distinct", async ({
+  page,
+}) => {
+  await page.goto("/?mock=1&scenario=box-host");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await page.evaluate(() =>
+    window.__mockHub!.upsert(
+      [],
+      [
+        {
+          box: "b-work",
+          label: "work",
+          harnesses: ["claude"],
+          phase: "running",
+        },
+      ],
+    ),
+  );
+  await page.getByRole("button", { name: "New agent" }).click();
+  const screen = page.getByTestId("new-agent");
+  const note = screen.getByText("its own files");
+  const host = screen.getByRole("button", { name: /Home/ });
+  const before = await host.boundingBox();
+  await expect(note).toBeHidden();
+  await screen.getByRole("button", { name: /Box work/ }).click();
+  await expect(note).toBeVisible();
+  await expect(note).toHaveText(
+    "Box work. It has its own files and can reach the public internet. When it starts, it blocks Host’s current addresses and local networks.",
+  );
+  await expect(screen.getByText("without asking")).toBeHidden();
+  await host.click();
+  await expect(note).toBeHidden();
+  await expect(screen.getByText("without asking")).toBeVisible();
+  expect(await host.boundingBox()).toEqual(before);
+});
+
+test("New agent starts a stopped box without sending the draft", async ({
+  page,
+}) => {
+  await page.goto("/new?mock=1&scenario=box-stopped");
+  const screen = page.getByTestId("new-agent");
+  const field = screen.getByRole("textbox", { name: "Message" });
+  const start = screen.getByRole("button", { name: "Start", exact: true });
+  const power = screen.getByRole("button", { name: "Start box" });
+  await field.fill("Read the project notes");
+  await expect(power).toBeHidden();
+  await screen.getByRole("button", { name: /Box stopped/ }).click();
+  await expect(start).toBeDisabled();
+  await expect(screen.getByText("Box stopped is stopped.")).toBeVisible();
+  await page.evaluate(() => window.__mockHub!.failNextBox("setup"));
+  await power.click();
+  await expect(screen.getByRole("alert")).toContainText("Couldn't start");
+  await page.evaluate(() => window.__mockHub!.holdBoxRequests(true));
+  await page.waitForTimeout(650);
+  await power.click();
+  await expect(power).toBeDisabled();
+  await page.evaluate(() => window.__mockHub!.holdBoxRequests(false));
+  await expect(power).toHaveCount(0);
+  await expect(screen.getByText("its own files")).toBeVisible();
+  await expect(field).toHaveValue("Read the project notes");
+  await expect(start).toBeEnabled();
+  await start.click();
+  await expect(page.getByTestId("transcript")).toContainText(
+    "Read the project notes",
+  );
+});
 
 test("the host is marked Host, with no actions of a box", async ({ page }) => {
   await page.goto("/?mock=1&scenario=box-host");

@@ -21,6 +21,7 @@ func TestServeCreatesTheFirstBox(t *testing.T) {
 	s := newServe(t)
 	const secret = "login-secret-marker"
 	putTestFile(t, s.root+"/home"+loginA, secret)
+	putTestFile(t, s.root+"/home"+loginB, secret)
 	other, err := boxes.LockRuntime(s.root + "/run")
 	createCheck(t, err)
 	s.up()
@@ -43,11 +44,11 @@ func TestServeCreatesTheFirstBox(t *testing.T) {
 		}
 	}
 	asked := 0
-	create := func(p *phone, key string) map[string]json.RawMessage {
+	create := func(p *phone, key string, names ...string) map[string]json.RawMessage {
 		t.Helper()
 		asked++ // a connection takes each request id once
 		id := "c" + strconv.Itoa(asked)
-		p.send(t, map[string]any{"t": "box.create", "id": id, "key": key, "label": "work", "harnesses": []string{"claude", "codex"}})
+		p.send(t, map[string]any{"t": "box.create", "id": id, "key": key, "label": "work", "harnesses": names})
 		for {
 			if m := next(p); value[string](m, "re") == id {
 				return m
@@ -55,15 +56,26 @@ func TestServeCreatesTheFirstBox(t *testing.T) {
 		}
 	}
 
-	r := create(mobile, "k1")
+	r := create(mobile, "k1", "claude")
 	if value[string](r, "code") != "box_failed" || !strings.Contains(value[string](r, "msg"), "serving one hub") {
 		t.Fatal(mustJSON(r))
 	}
 	other.Close()
-	r = create(mobile, "k1")
-	id := value[string](r, "box")
-	if value[string](r, "t") != "ok" || id == "" || !slices.Equal(value[[]string](r, "noLogin"), []string{loginB[1:]}) {
+	// A stale app can still ask for a harness the hub can't start. Nothing
+	// is saved or copied, and the same key can make a supported box.
+	r = create(mobile, "k1", "claude", "codex")
+	if value[string](r, "code") != "box_failed" || !strings.Contains(value[string](r, "msg"), "Codex") {
 		t.Fatal(mustJSON(r))
+	}
+	r = create(mobile, "k1", "claude")
+	id := value[string](r, "box")
+	if value[string](r, "t") != "ok" || id == "" || r["noLogin"] != nil {
+		t.Fatal(mustJSON(r))
+	}
+	home := s.root + "/data/noclip/boxes/" + id + "/home"
+	wantTestFile(t, home+loginA, secret)
+	if _, err := os.Stat(home + loginB); !os.IsNotExist(err) {
+		t.Fatal("unexpected Codex login", err)
 	}
 	s.locked(true)
 	for len(seen) < 2 {
@@ -72,7 +84,7 @@ func TestServeCreatesTheFirstBox(t *testing.T) {
 	if !slices.Equal(seen, []string{"creating ", "stopped "}) {
 		t.Fatalf("the other device saw %q", seen)
 	}
-	if again := create(mobile, "k1"); value[string](again, "box") != id || again["noLogin"] != nil {
+	if again := create(mobile, "k1", "claude"); value[string](again, "box") != id || again["noLogin"] != nil {
 		t.Fatal(mustJSON(again))
 	}
 	out := s.stop()
@@ -145,13 +157,15 @@ func TestServeCreateLeavesNoDeadBox(t *testing.T) {
 		{"data folder writable by the group", dataBreak, dataFix, "/data/noclip", ""},
 		{"a login that is a link", func(s *serveEnv) {
 			putTestFile(t, s.root+"/home/dotfiles/auth.json", "x")
-			createCheck(t, os.MkdirAll(s.root+"/home/.codex", 0700))
-			createCheck(t, os.Symlink("../dotfiles/auth.json", s.root+"/home"+loginB))
-		}, func(s *serveEnv) { createCheck(t, os.Remove(s.root+"/home"+loginB)) }, loginB[1:], loginB[1:]},
+			createCheck(t, os.Remove(s.root+"/home"+loginA))
+			createCheck(t, os.Symlink("../dotfiles/auth.json", s.root+"/home"+loginA))
+		}, func(s *serveEnv) {
+			createCheck(t, os.Remove(s.root+"/home"+loginA))
+			putTestFile(t, s.root+"/home"+loginA, "secret-login")
+		}, loginA[1:], loginA[1:]},
 		{"a login that can't be read", func(s *serveEnv) {
-			putTestFile(t, s.root+"/home"+loginB, "x")
-			createCheck(t, os.Chmod(s.root+"/home"+loginB, 0))
-		}, func(s *serveEnv) { createCheck(t, os.Chmod(s.root+"/home"+loginB, 0600)) }, loginB[1:], loginB[1:]},
+			createCheck(t, os.Chmod(s.root+"/home"+loginA, 0))
+		}, func(s *serveEnv) { createCheck(t, os.Chmod(s.root+"/home"+loginA, 0600)) }, loginA[1:], loginA[1:]},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newServe(t)
@@ -165,7 +179,7 @@ func TestServeCreateLeavesNoDeadBox(t *testing.T) {
 				asked++
 				id := "c" + strconv.Itoa(asked)
 				// A harness named twice is one.
-				p.send(t, map[string]any{"t": "box.create", "id": id, "key": key, "label": "work", "harnesses": []string{"codex", "claude", "codex"}})
+				p.send(t, map[string]any{"t": "box.create", "id": id, "key": key, "label": "work", "harnesses": []string{"claude", "claude"}})
 				for {
 					select {
 					case m := <-p.messages:

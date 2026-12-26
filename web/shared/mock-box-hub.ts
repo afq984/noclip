@@ -511,8 +511,10 @@ export class MockBoxes {
     let box = this.boxes.find((b) => b.box === old?.box);
     let failure: BoxFailure | undefined;
     // Before the box's row exists there is no box to name.
-    if (!box && this.take("setup")) return fail("box_failed", { reason: "setup" });
     if (!box) {
+      const unsupported = this.harnesses!.find((h) => harnesses.includes(h.kind) && (!h.agents || !h.places?.includes("box")));
+      if (unsupported) return { t: "err", code: "box_failed", msg: `the hub can't start ${unsupported.name} in a box`, detail: { reason: "setup" } };
+      if (this.take("setup")) return fail("box_failed", { reason: "setup" });
       box = { box: `b-mock${++this.n}`, label: q.label, harnesses, phase: "creating" };
       this.keys.set(key, { sig, box: box.box });
       this.boxes.push(box);
@@ -523,7 +525,7 @@ export class MockBoxes {
     } else if (box.reason === "pending_install" && !this.take("pending_install")) this.set(box, "stopped");
     if (box.reason === "incomplete" || box.reason === "pending_install")
       return fail("box_failed", { box: box.box, reason: box.reason,
-        ...(failure === "partial_login" ? { file: ".codex/auth.json" } : {}) });
+        ...(failure === "partial_login" ? { file: ".claude/.credentials.json" } : {}) });
     return ok({ box: box.box, ...(failure === "no_login" ? { noLogin: [".claude/.credentials.json"] } : {}) });
   }
   private power(id: string, on: boolean): BoxReply {

@@ -2057,16 +2057,52 @@ test("a Create is saved until its answer, and a later run sends it with the same
   assert.equal(second.boxSent().length, 1);
 });
 
-test("a saved Create that fails in a later run keeps its name and ticks", async (t) => {
+test("a new box takes only the selected harnesses that can start agents in boxes", async (t) => {
   const hub = new MockHub(fixtures);
-  hub.boxes.failNext("setup");
+  hub.boxes.harnesses = [
+    { kind: "one", name: "One", agents: true, places: ["box"] },
+    { kind: "two", name: "Two", agents: false, places: ["box"] },
+    { kind: "three", name: "Three", agents: true, places: ["host", "box"] },
+    { kind: "four", name: "Four", agents: true, places: ["host"] },
+    { kind: "five", name: "Five", agents: true },
+  ];
+  const { model, boxSent } = await creator(t, hub);
+  const form = model.boxCreate;
+  assert.deepEqual(form.picked(model), ["one", "three"]);
+  form.type("api");
+  form.pick(model, "one", false);
+  form.pick(model, "three", false);
+  await form.press(model);
+  assert.deepEqual(boxSent(), []);
+  form.pick(model, "three", true);
+  await form.press(model);
+  await settle();
+  assert.deepEqual(hub.boxes.boxes[0]!.harnesses, ["three"]);
+});
+
+test("a failed Create keeps its name and a new press uses only current offers", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.harnesses![1] = {
+    kind: "codex",
+    name: "Codex",
+    agents: true,
+    places: ["host"],
+  };
   const saved = { key: "k1", label: "api", harnesses: ["codex"] };
-  const { model } = await creator(t, hub, new Map([["boxCreate", saved]]));
+  const { model, boxSent } = await creator(
+    t,
+    hub,
+    new Map([["boxCreate", saved]]),
+  );
   await settle();
   assert.equal(model.boxCreate.waiting, undefined);
   assert.match(model.boxCreate.failure, /^Couldn't start/);
   assert.equal(model.boxCreate.label, "api");
-  assert.deepEqual(model.boxCreate.picked(model), ["codex"]);
+  assert.deepEqual(model.boxCreate.picked(model), ["claude"]);
+  await model.boxCreate.press(model);
+  await settle();
+  assert.deepEqual(hub.boxes.boxes[0]!.harnesses, ["claude"]);
+  assert.notEqual(boxSent()[1]!.key, saved.key);
 });
 
 test("a phone paired again doesn't send the Create its old device saved", async (t) => {

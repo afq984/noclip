@@ -15,8 +15,8 @@ import {
   type Place,
   newAgent,
 } from "./agent-start.ts";
-import { startFilesHint, startTakesFiles } from "./box-files.ts";
-import { boxName, boxNote } from "./boxes.ts";
+import { hostFilesOnly, startFilesHint, startTakesFiles } from "./box-files.ts";
+import { boxName, boxNote, boxOffer } from "./boxes.ts";
 import { dropOverlay, startAttach, startTray } from "./chat-controls.ts";
 import { asksPicker } from "./composer-line.ts";
 import "./folder-sheet.ts";
@@ -188,11 +188,18 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     const start = m.agentStart;
     const place = start.place(m);
     const box = m.boxes.find((b) => b.box === place?.box);
+    const selected = box?.kind === "host" ? undefined : box;
     const pick = start.pick(m);
     const harnesses = start.choices(m);
     // Said where "Choose where it should run." stands. What any box and harness would have said
     // there is in it unseen, so that nothing moves as the words come and go.
     const refused = notThere(m, box, pick?.harness, pick?.label);
+    const stopped =
+      !refused &&
+      selected &&
+      boxOffer(selected, !!m.boxSupport?.off)?.press === "start"
+        ? selected
+        : undefined;
     const room = new Set(
       harnesses.flatMap(({ harness, label }) =>
         m.boxes.map((b) => notThere(m, b, harness, label)),
@@ -258,6 +265,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
                   </p>`
                 : nothing
             }
+            ${stopped && m.boxAsks.failure(stopped) ? html`<p class="box-notice" role="alert">${m.boxAsks.failure(stopped)}</p>` : nothing}
             ${tooLong(text.trim()) ? html`<p class="box-notice">That message is too long.</p>` : nothing}
             ${
               start.unsure
@@ -299,15 +307,47 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
       <div class="dock">
         <div class="dock-inner">
           <div class="start-notes">
-            <p class="host-note">
+            <p class="host-note" aria-live="polite">
               ${
-                // Both are there whatever is ticked, so that no place moves under the tap.
+                // Reserve room for the notes so a tap doesn't move the places.
                 m.boxes.some((b) => b.kind === "host")
                   ? html`<span ?data-unsaid=${box?.kind !== "host" || !!refused}
                       >${icon("host")}<span
                         ><b>Host.</b> It can do anything you can, without
                         asking.</span
                       ></span
+                    >`
+                  : nothing
+              }
+              ${
+                m.boxes.some((b) => b.kind !== "host")
+                  ? html`<span
+                      ?data-unsaid=${!!refused || !selected || !!stopped || !!why}
+                      >${icon("box")}<span
+                        ><b>Box <bdi>${selected?.label}</bdi>.</b> It has its
+                        own files and can reach the public internet. When it
+                        starts, it blocks Host’s current addresses and local
+                        networks.</span
+                      ></span
+                    >`
+                  : nothing
+              }
+              ${
+                stopped
+                  ? html`<span
+                      >${icon("box")}<span
+                        >Box <bdi>${stopped.label}</bdi> is stopped.</span
+                      >
+                      <button
+                        type="button"
+                        class="btn"
+                        data-once
+                        ?disabled=${held || !m.online || !!m.boxAsks.pending(stopped)}
+                        @mousedown=${(event: Event) => event.preventDefault()}
+                        @click=${() => void m.boxAsks.send(m, stopped, "start")}
+                      >
+                        Start box
+                      </button></span
                     >`
                   : nothing
               }
@@ -326,7 +366,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
               // Its room is there as long as the files are: no place moves as the words change.
               why || tray !== nothing
                 ? html`<p
-                    class=${`start-why ${box && box.kind !== "host" ? "start-why--box" : ""}`}
+                    class=${`start-why ${selected && !stopped ? "start-why--box" : ""}`}
                     role="status"
                     data-testid="start-why"
                   >
@@ -422,7 +462,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
               limits ? "Drop to attach" : "Can't send files",
               limits
                 ? `Images up to ${limits.imageBytes >> 20} MB, text files up to ${limits.textBytes >> 20} MB`
-                : "Files only work on Host for now.",
+                : hostFilesOnly,
             )
           : nothing
       }

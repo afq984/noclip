@@ -18,6 +18,23 @@ import (
 	"github.com/coder/websocket"
 )
 
+func TestNewBoxHarnesses(t *testing.T) {
+	known := []boxes.Harness{
+		{Kind: "both", Agents: true, Places: []string{"host", "box"}},
+		{Kind: "codex", Name: "Codex", Agents: true, Places: []string{"host"}},
+		{Kind: "off", Name: "Off", Places: []string{"box"}},
+	}
+	if err := checkNewBoxHarnesses(known, []string{"both"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range known[1:] {
+		err := checkNewBoxHarnesses(known, []string{"both", h.Kind})
+		if err == nil || !strings.Contains(err.Error(), h.Name) {
+			t.Errorf("want refusal naming %s, got %v", h.Name, err)
+		}
+	}
+}
+
 func TestBoxChangesReachTheApp(t *testing.T) {
 	f := newAPI(t)
 	f.s.Boxes = &Boxes{}

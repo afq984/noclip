@@ -113,6 +113,49 @@ const lie = async (page: Page) => [
   (await field(page).boundingBox())!.y,
 ];
 
+test("New box leaves out a harness offered only on Host", async ({ page }) => {
+  await page.goto("/?mock=1&scenario=box-host");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await offer(page, [claude, codex]);
+  await page.getByRole("button", { name: "New box" }).click();
+  const sheet = page.getByRole("dialog", { name: "New box" });
+  await expect(sheet).toContainText("Your Claude Code login is copied in.");
+  await expect(sheet).not.toContainText("Codex");
+  await expect(sheet.getByRole("checkbox")).toHaveCount(0);
+});
+
+test("the harness refusal comes before Start box, files and the box description", async ({
+  page,
+}) => {
+  const work = { ...web("claude"), label: "work" };
+  await newAgent(page, [
+    host("claude", "codex"),
+    { ...work, phase: "stopped" },
+  ]);
+  await screen(page)
+    .locator('[data-testid="attach"] + input[type=file]')
+    .setInputFiles({
+      name: "notes.md",
+      mimeType: "text/markdown",
+      buffer: Buffer.from("# Notes"),
+    });
+  await harness(page).selectOption("Codex");
+  await place(page, "Box work").click();
+  const power = screen(page).getByRole("button", { name: "Start box" });
+  await expect(refusal(page)).toHaveText(
+    "noclip can't run Codex in boxes yet. Pick Host or Claude Code.",
+  );
+  await expect(power).toBeHidden();
+  await expect(screen(page).getByTestId("start-why")).toHaveText("");
+  await boxes(page, [work]);
+  await expect(screen(page).getByText("its own files")).toBeHidden();
+  await expect(refusal(page)).toBeVisible();
+  await boxes(page, [{ ...work, phase: "stopped" }]);
+  await harness(page).selectOption("Claude Code");
+  await expect(power).toBeVisible();
+  await expect(refusal(page)).toBeHidden();
+});
+
 for (const size of [
   { name: "phone", width: 360, height: 700 },
   { name: "desk", width: 1280, height: 800 },
@@ -204,7 +247,7 @@ for (const size of [
       await boxes(page, both);
       await expect(refusal(page)).toHaveText("No agent can be started now.");
       // The words about Host would lie over them.
-      await expect(screen(page).locator(".host-note b")).toBeHidden();
+      await expect(screen(page).locator(".host-note b:visible")).toHaveCount(0);
       await expect(start(page)).toBeDisabled();
       await expect(harness(page)).toHaveCount(0);
       await expect(model(page)).toHaveCount(0);
