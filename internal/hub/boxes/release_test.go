@@ -527,8 +527,8 @@ func TestReleaseFault(t *testing.T) {
 	p.tryResume(t, "", true)
 }
 
-// A failed sync leaves a full-length file. While the journal has room,
-// a retry must finish saving the bytes before it lets the box forget them.
+// A failed file sync loses the data but leaves the length intact. The
+// next sync succeeds even if the hub didn't get the bytes from the box again.
 func TestReleaseRetriesSync(t *testing.T) {
 	for _, fail := range []string{"file", "folder"} {
 		t.Run(fail, func(t *testing.T) {
@@ -556,10 +556,16 @@ func TestReleaseRetriesSync(t *testing.T) {
 				}
 				if !failed {
 					failed = true
+					if fail == "file" {
+						if err := os.WriteFile(path, []byte{0}, 0600); err != nil {
+							t.Error(err)
+						}
+					}
 					return errors.New("sync failed")
 				}
 				err := sync(f)
-				synced.Store(err == nil)
+				data, readErr := os.ReadFile(path)
+				synced.Store(err == nil && readErr == nil && string(data) == "x")
 				return err
 			}
 			first := attempt(func() error { return p.r.release(t.Context(), p.k, pass, true) })
@@ -570,15 +576,61 @@ func TestReleaseRetriesSync(t *testing.T) {
 			p.state(t, "0/0/00/00/kept")
 			data, err := os.ReadFile(path)
 			check(t, err)
-			if string(data) != "x" {
-				t.Fatalf("output after failed sync: %q", data)
+			want := "x"
+			if fail == "file" {
+				want = ""
+			}
+			if string(data) != want {
+				t.Errorf("output after failed sync: %q, want %q", data, want)
 			}
 			forget := p.releaseRequest(t, pass, true)
 			if !synced.Load() {
-				t.Errorf("asked to forget output without a successful %s sync", fail)
+				t.Errorf("asked to forget output without a successful %s sync with the original bytes", fail)
 			}
 			p.forgotten(t, forget, wire.Reply{})
 		})
+	}
+}
+
+// Making room confirms each part. The first must be on disk, including
+// its name, before the next read, and survive a failed append.
+func TestKeepConfirmsSyncedOutput(t *testing.T) {
+	p := newOutputPeer(t)
+	sync := syncKept
+	t.Cleanup(func() { syncKept = sync })
+	var folder atomic.Bool
+	var parts int
+	syncKept = func(f *os.File) error {
+		if f.Name() == p.db.LostDir() {
+			err := sync(f)
+			folder.Store(err == nil)
+			return err
+		}
+		parts++
+		if parts == 2 {
+			return errors.New("sync failed")
+		}
+		return sync(f)
+	}
+	save := attempt(func() error {
+		_, err := p.r.keep(t.Context(), p.k, "stdout", 0, 2, true)
+		return err
+	})
+	p.c = startPeer(t, p.l, p.b.Instance)
+	p.reply(t, "stdout", 0, 0, "a", false)
+	var q wire.Request
+	check(t, wire.Read(p.c, &q))
+	if q.Op != "read" || q.Offset != 1 || q.Consumed != 1 || !folder.Load() {
+		t.Errorf("second read %+v, folder synced: %v", q, folder.Load())
+	}
+	check(t, wire.Write(p.c, wire.Reply{Data: []byte("b"), First: 1}))
+	if err := receive(t, save); err == nil || parts != 2 {
+		t.Fatalf("saving two parts: %v, %d syncs", err, parts)
+	}
+	data, err := os.ReadFile(piecePath(p.r.local.keptPrefix(p.k, "stdout"), 0))
+	check(t, err)
+	if string(data) != "a" {
+		t.Fatalf("output after failed append: %q, want a", data)
 	}
 }
 
