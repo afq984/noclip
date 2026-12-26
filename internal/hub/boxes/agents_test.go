@@ -104,6 +104,9 @@ func TestAgentsStatus(t *testing.T) {
 		if a.Status != status || a.CompletionSeq != completions || (a.Turn != "") != turn || (a.Since != 0) != timed || a.AsOf != a.Since {
 			t.Fatalf("got %s, want %s after %d, turn %v, timed %v", asJSON(a), status, completions, turn, timed)
 		}
+		if said := completions > 0; (a.Session != "") != said || said && a.Conv.Key != "claude/"+a.Session {
+			t.Fatalf("after %d turns its session is told as %q", completions, a.Session)
+		}
 		if strings.Contains(a.Turn, secondLine) {
 			t.Fatal("the harness's ID as the turn: ", a.Turn)
 		}

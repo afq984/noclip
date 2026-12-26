@@ -148,12 +148,11 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 			AND l.process=p.process AND l.kind='loss' AND (l.code IN ('unused','cut') OR EXISTS (SELECT 1 FROM box_stream_ranges f
 				WHERE f.box=l.box AND f.instance=l.instance AND f.process=l.process AND f.stream=l.stream AND f.kind='fault'))),
 		`+userStopped+`,
-		CASE WHEN d.box='`+launch.HostID+`' AND d.harness='claude' THEN d.completions>0
+		d.completions>0
 			OR EXISTS (SELECT 1 FROM box_starts o WHERE o.box=d.box AND o.agent=d.agent AND o.operation='attach')
 			OR EXISTS (SELECT 1 FROM box_inputs i JOIN box_requests q USING(box,source,request_key)
 				JOIN box_starts o USING(box,instance,process)
-				WHERE i.box=d.box AND o.agent=d.agent AND q.kind='message' AND i.outcome<>'notWritten')
-			ELSE 0 END,coalesce(s.operation,''),
+				WHERE i.box=d.box AND o.agent=d.agent AND q.kind='message' AND i.outcome<>'notWritten'),coalesce(s.operation,''),
 		coalesce((SELECT at FROM run_starts WHERE box=d.box AND job=d.job),0)
 		FROM box_drivers d JOIN `+starts+` s USING(box,job)
 		LEFT JOIN box_processes p USING(box,instance,process)

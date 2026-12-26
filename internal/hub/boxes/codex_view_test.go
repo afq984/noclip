@@ -94,6 +94,9 @@ func TestCodexConversation(t *testing.T) {
 	}
 	next := page()
 	next("empty")
+	if got, err := readAgent(t.Context(), f.db, id, a.Agent); err != nil || got.Session != "" {
+		t.Error("before anything was said the app is told of", got.Session, err)
+	}
 	message := f.message(t, "dev_phone", id, a.Agent, "Look.")
 	next("|All do…")
 	var q struct {
@@ -112,8 +115,8 @@ func TestCodexConversation(t *testing.T) {
 		t.Errorf("the user's message is %+v", ev)
 	}
 	page()("|> Look.|All done.")
-	if got, err := readAgent(t.Context(), f.db, id, a.Agent); err != nil || !got.Transcript || got.Conv.Key != "codex/"+thread1 {
-		t.Error("the app is told", got.Transcript, got.Conv, err)
+	if got, err := readAgent(t.Context(), f.db, id, a.Agent); err != nil || !got.Transcript || got.Conv.Key != "codex/"+thread1 || got.Session != thread1 {
+		t.Error("the app is told", got.Transcript, got.Conv, got.Session, err)
 	}
 
 	// All that Codex says of a turn that failed is its end, and the file has why.

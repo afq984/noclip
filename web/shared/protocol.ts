@@ -539,9 +539,9 @@ export interface Agent extends ChatAgent {
   /** The box holding this agent; absent outside boxes. */
   box?: BoxRef;
   /**
-   * A host agent's session, once it has a conversation: with `cwd`, what its
-   * harness's `terminal` needs. Two writers lose messages, so
-   * the app offers the command only once `driver` says the agent has ended.
+   * A box agent's session, once something was said in it: before that there may be nothing to
+   * resume. A host agent's is what its harness's `terminal` needs, in `cwd`. Two writers lose
+   * messages, so the app offers the command only once `driver` says the agent has ended.
    */
   session?: string;
   /** The agent in the same box that started this one. */
