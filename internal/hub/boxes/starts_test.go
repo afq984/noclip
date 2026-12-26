@@ -9,7 +9,7 @@ import (
 )
 
 func agentIntent(key, agent, session string) startIntent {
-	return startIntent{Source: "device", Key: key, Kind: "agent", Agent: agent, Harness: "agy", RequestedSession: session}
+	return startIntent{Source: "device", Key: key, Kind: "agent", Agent: agent, Harness: "future", RequestedSession: session}
 }
 
 func helperIntent(key string) startIntent {
@@ -440,7 +440,7 @@ func TestDriverHarnessFromStart(t *testing.T) {
 	b := f.live(t, "i")
 	// Make the stored harness distinguishable from the argument to save.
 	f.exec(t, `CREATE TRIGGER distinguish AFTER INSERT ON box_starts BEGIN
-		UPDATE box_starts SET harness=CASE NEW.request_key WHEN 'first' THEN 'other' ELSE 'agy' END
+		UPDATE box_starts SET harness=CASE NEW.request_key WHEN 'first' THEN 'other' ELSE 'future' END
 		WHERE box=NEW.box AND job=NEW.job; END`)
 	s := f.save(t, b, agentIntent("first", "one", "s"), 1)
 	s.Harness = "other"
@@ -451,7 +451,7 @@ func TestDriverHarnessFromStart(t *testing.T) {
 	i := agentIntent("next", "two", "s")
 	i.Harness = "other"
 	next := f.save(t, b, i, 2)
-	next.Harness = "agy"
+	next.Harness = "future"
 	f.saved(t, b, next, "pending", 0)
 	f.wantDriver(t, next, "starting", "s", 0)
 	// The foreign key alone cannot prevent a corrupt reservation from

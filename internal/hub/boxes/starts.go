@@ -101,7 +101,7 @@ type start struct {
 // runs says whether the hub can run agents of a harness. In SQL that is inRuns.
 func runs(harness string) bool { _, ok := codecs[harness]; return ok }
 
-const inRuns = `IN ('claude','codex')`
+const inRuns = `IN ('claude','codex','agy')`
 
 // starts is box_starts with all that is saved of a start. A part of it is in
 // agent_starts for a harness other than Claude Code, so read these columns here.

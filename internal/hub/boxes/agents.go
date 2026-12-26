@@ -91,6 +91,8 @@ func boxDrivers(ctx context.Context, db *store.Store, box string) ([]boxDriver, 
 // names it later changes that.
 const turnOpened = `coalesce(CASE d.harness WHEN 'codex' THEN (SELECT min(t.end_offset) FROM box_events t WHERE t.box=p.box
 		AND t.instance=p.instance AND t.process=p.process AND t.kind IN ('turn','receipt') AND t.turn=d.turn AND t.decision='applied')
+	WHEN 'agy' THEN (SELECT i.input_id FROM box_requests r JOIN box_inputs i USING(box,source,request_key)
+		WHERE r.box=d.box AND r.job=d.job AND r.line_id=d.turn AND i.instance=p.instance AND i.process=p.process)
 	ELSE (SELECT max(t.end_offset) FROM box_events t WHERE t.box=p.box AND t.instance=p.instance
 		AND t.process=p.process AND t.kind='turn' AND t.turn=d.turn AND t.decision='applied') END,0)`
 

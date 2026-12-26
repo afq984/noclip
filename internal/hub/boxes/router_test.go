@@ -528,7 +528,7 @@ func TestRouterCorruptRecord(t *testing.T) {
 		{"box_drivers", "disposition='unknown'", "disposition='live'", "box=? AND agent='bob'"},
 		{"box_drivers", "agent='renamed'", "agent='alice'", "box=? AND job='job-alice'"},
 		{"box_drivers", "job='" + helper.Job + "'", "job='job-bob'", "box=? AND agent='bob'"},
-		{"box_drivers", "harness='other'", "harness='agy'", "box=? AND agent='alice'"},
+		{"box_drivers", "harness='other'", "harness='future'", "box=? AND agent='alice'"},
 		{"box_processes", "exit_code=0", "exit_code=NULL", "box=? AND process=8"},
 		{"box_processes", "exit_unknown=1", "exit_unknown=0", "box=? AND process=7"},
 		{"box_processes", "forget_state='pending'", "forget_state='kept'", "box=? AND process=8"},

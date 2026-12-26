@@ -273,7 +273,17 @@ func (x *liveLoop) deliver(ctx context.Context, all []*liveAgent) error {
 	}
 	heads, err := db.holdHeads(ctx, box{ID: x.local.id, Instance: x.client.Instance()})
 	if len(heads) > 0 {
-		x.lookElsewhere(ctx, all)
+		// An older hub can still withdraw holds left by a newer one.
+		hidden := map[string]bool{}
+		for _, a := range all {
+			if !codecs[a.harness].offered {
+				hidden[a.Run] = true
+			}
+		}
+		heads = slices.DeleteFunc(heads, func(w input) bool { return hidden[w.Job] })
+		if len(heads) > 0 {
+			x.lookElsewhere(ctx, all)
+		}
 	}
 	for _, w := range heads {
 		if x.others.of[w.Job].holds() {

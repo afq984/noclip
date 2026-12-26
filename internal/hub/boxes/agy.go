@@ -144,3 +144,31 @@ func matchAgy(ctx context.Context, c *sql.Conn, k child, e event) (string, error
 	}
 	return "", nil
 }
+
+// undoOpening runs in the same transaction as takeBack. An applied result
+// or evidence already linked to a step contradicts the relay. Keep both
+// records and suspend that agent instead of making the prompt eligible again.
+func undoOpening(ctx context.Context, c *sql.Conn, w input) (bool, error) {
+	if w.LineVersion != agy.LineVersion {
+		return true, nil
+	}
+	var matches bool
+	var offset int64
+	err := c.QueryRowContext(ctx, `SELECT d.turn IS ?5 AND NOT EXISTS
+		(SELECT 1 FROM box_events e WHERE e.box=d.box AND e.matched_hub_id=?6 AND e.kind='result' AND e.decision='applied')
+		AND NOT EXISTS (SELECT 1 FROM agy_prompts a WHERE a.box=d.box AND a.hub_id=?6 AND a.line IS NOT NULL),p.stdout_consumed
+		FROM box_starts s JOIN box_drivers d USING(box,job,agent,harness) JOIN box_processes p USING(box,instance,process)
+		WHERE s.box=?1 AND s.instance=?2 AND s.process=?3 AND s.job=?4 AND d.disposition='live' AND s.harness='agy'`,
+		w.Box, w.Instance, w.Process, w.Job, w.LineID, w.HubID).Scan(&matches, &offset)
+	if err != nil {
+		return false, err
+	}
+	if !matches {
+		return false, saveRange(ctx, c, w.child, "fault", streamRange{Stream: "stdout", Start: offset, End: &offset, Code: "write_conflict"})
+	}
+	if err := changeOne(ctx, c, "UPDATE box_drivers SET turn=NULL WHERE box=? AND job=? AND turn=?", w.Box, w.Job, w.LineID); err != nil {
+		return false, err
+	}
+	_, err = c.ExecContext(ctx, "DELETE FROM agy_prompts WHERE box=? AND hub_id=?", w.Box, w.HubID)
+	return true, err
+}

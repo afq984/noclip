@@ -1,0 +1,235 @@
+package boxes
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"testing"
+
+	"github.com/afq984/noclip/internal/box/client"
+	"github.com/afq984/noclip/internal/hub/boxes/agy"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
+)
+
+const acpCaps = `{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"resume":{}},"_meta":{"antigravity":{"systemPrompt":{"append":true}}}}}`
+
+func acpReply(method, id, result string) string {
+	return fmt.Sprintf(`{"jsonrpc":"2.0","id":"%s:%s","result":%s}`+"\n", method, id, result)
+}
+
+// Share the Codex fixture's insistence on exact replay of every read.
+func newAgyPeer(t *testing.T) *codexPeer {
+	t.Helper()
+	f := newFixture(t)
+	b := f.live(t, "i")
+	i := startIntent{Source: "device", Key: "new", Kind: "agent", Agent: "x", Harness: "agy", Operation: "create"}
+	s := f.plan(t, b, i, 1)
+	s.Starter, s.StockVersion, s.Resolved = "owner", 2, startChoices{Folder: "/work", Mode: "default", Model: "default"}
+	check(t, f.saveStart(t.Context(), s, s.Pending))
+	check(t, f.settleStart(t.Context(), s.startKey, "started", 1))
+	return &codexPeer{fixture: f, b: b, k: child{s.startKey, 1}, l: localRecords{db: f.db, id: b.ID, runtime: paths.RuntimeDir}}
+}
+
+func saveAgyStep(t *testing.T, f *fixture, k child, kind string) input {
+	t.Helper()
+	q := stepOf(k, kind)
+	id := claude.LineID(k.Box, q.Source, q.Key)
+	w, send, err := f.saveLine(t.Context(), k, q, nil, func() (inputLine, error) {
+		if kind == "handshake" {
+			return agyLine(agy.InitializeLine(id))
+		}
+		return agyLine(agy.SessionLine(id, agy.Start{Folder: "/work", Instructions: "stock"}, agy.Capabilities{Append: true}))
+	})
+	check(t, err)
+	if !send {
+		t.Fatal("no step", kind)
+	}
+	return w
+}
+
+func TestAgySteps(t *testing.T) {
+	for _, before := range []bool{true, false} {
+		p := newAgyPeer(t)
+		for _, kind := range []string{"handshake", "session"} {
+			w := saveAgyStep(t, p.fixture, p.k, kind)
+			reply := acpReply("initialize", w.LineID, acpCaps)
+			if kind == "session" {
+				reply = acpReply("session/new", w.LineID, `{"sessionId":"`+thread1+`"}`)
+			}
+			if before {
+				p.writes(t, p.k, reply)
+			} else {
+				check(t, p.settleInput(t.Context(), w, client.Written))
+			}
+			p.status(t, p.k, "waiting/open")
+			p.reopen(t)
+			p.l.db = p.db
+			if before {
+				check(t, p.settleInput(t.Context(), w, client.Written))
+			} else {
+				p.writes(t, p.k, reply)
+			}
+		}
+		p.reads(t, p.k, thread1, "", "")
+		p.status(t, p.k, "ready/open")
+	}
+	for _, bad := range []string{"no_append", "wrong-id", "wrong-method", "duplicate"} {
+		t.Run(bad, func(t *testing.T) {
+			p := newAgyPeer(t)
+			w := saveAgyStep(t, p.fixture, p.k, "handshake")
+			check(t, p.settleInput(t.Context(), w, client.Written))
+			want := "unmatched_reply"
+			switch bad {
+			case "no_append":
+				p.writes(t, p.k, acpReply("initialize", w.LineID, `{"protocolVersion":1}`))
+				want = bad
+			case "wrong-id":
+				p.writes(t, p.k, acpReply("initialize", firstLine, acpCaps))
+			case "wrong-method":
+				p.writes(t, p.k, acpReply("initialize", w.LineID, acpCaps))
+				w = saveAgyStep(t, p.fixture, p.k, "session")
+				p.writes(t, p.k, acpReply("session/resume", w.LineID, `{"sessionId":"`+thread1+`"}`))
+			case "duplicate":
+				reply := acpReply("initialize", w.LineID, acpCaps)
+				p.writes(t, p.k, reply+reply)
+				want = "duplicate_reply"
+			}
+			p.status(t, p.k, "failed/closing")
+			p.reads(t, p.k, "", "", want)
+		})
+	}
+}
+
+// Produce the reservation a later hub leaves at Write. There is deliberately
+// no prompt dispatcher in the hidden installation.
+func reserveAgy(t *testing.T, f *fixture, k child, session string) input {
+	t.Helper()
+	q := message("from-later-hub")
+	line, err := agyLine(agy.PromptLine(claude.LineID(k.Box, q.Source, q.Key), session, "hello"))
+	check(t, err)
+	w := input{child: k, request: q, inputLine: line, State: "dispatched", LineBytes: len(line.Body), digest: promptDigest(blocks())}
+	ctx := t.Context()
+	check(t, f.db.Tx(ctx, func(c *sql.Conn) error {
+		if err := insertRequest(ctx, c, &w); err != nil {
+			return err
+		}
+		if err := c.QueryRowContext(ctx, `UPDATE box_processes SET last_input_id=last_input_id+1
+			WHERE box=? AND instance=? AND process=? RETURNING last_input_id`, k.Box, k.Instance, k.Process).Scan(&w.InputID); err != nil {
+			return err
+		}
+		if err := changeOne(ctx, c, "INSERT INTO box_inputs(box,instance,process,input_id,source,request_key) VALUES(?,?,?,?,?,?)", k.Box, k.Instance, k.Process, w.InputID, w.Source, w.Key); err != nil {
+			return err
+		}
+		if err := changeOne(ctx, c, "INSERT INTO agy_prompts(box,hub_id) VALUES(?,?)", k.Box, w.HubID); err != nil {
+			return err
+		}
+		return changeOne(ctx, c, "UPDATE box_drivers SET turn=? WHERE box=? AND job=? AND turn IS NULL", w.LineID, k.Box, k.Job)
+	}))
+	w.Outcome = "pending"
+	return w
+}
+
+func openAgy(t *testing.T) (*codexPeer, input) {
+	t.Helper()
+	p := newAgyPeer(t)
+	check(t, p.claim(t, p.k.startKey, thread1))
+	p.exec(t, "UPDATE box_processes SET startup='ready'")
+	return p, reserveAgy(t, p.fixture, p.k, thread1)
+}
+
+func TestAgyResult(t *testing.T) {
+	for reason, status := range map[string]string{"end_turn": "completed", "cancelled": "interrupted", "refusal": "failed", "max_tokens": "failed", "max_turn_requests": "failed", "rpc": "failed"} {
+		t.Run(reason, func(t *testing.T) {
+			p, w := openAgy(t)
+			line := acpReply("session/prompt", w.LineID, `{"stopReason":"`+reason+`"}`)
+			if reason == "rpc" {
+				line = `{"jsonrpc":"2.0","id":"session/prompt:` + w.LineID + `","error":{"code":-1,"message":"no"}}` + "\n"
+			}
+			// A server request reusing the ID is no reply. A late chunk doesn't reopen the turn.
+			p.writes(t, p.k, `{"jsonrpc":"2.0","method":"unknown","id":"session/prompt:`+w.LineID+`"}`+"\n")
+			p.reads(t, p.k, thread1, w.LineID, "")
+			p.writes(t, p.k, line, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"`+thread1+`","update":{"sessionUpdate":"agent_message_chunk"}}}`+"\n")
+			check(t, p.settleInput(t.Context(), w, client.Written))
+			p.reads(t, p.k, thread1, "", "")
+			var b []byte
+			check(t, p.db.DB.QueryRow("SELECT payload FROM box_events WHERE kind='result' AND decision='applied' AND matched_hub_id=?", w.HubID).Scan(&b))
+			var result struct{ Status, StopReason string }
+			check(t, json.Unmarshal(b, &result))
+			if result.Status != status || reason != "rpc" && result.StopReason != reason {
+				t.Fatal(result)
+			}
+			turns, err := ReadTurns(t.Context(), p.db, w.Box, w.Job, 1)
+			check(t, err)
+			if turns.Last != map[string]string{"completed": "done", "interrupted": "interrupted", "failed": "failed"}[status] {
+				t.Fatal(turns)
+			}
+		})
+	}
+	for _, how := range []string{"wrong", "unknown", "damaged", "gap", "retired"} {
+		t.Run(how, func(t *testing.T) {
+			p, w := openAgy(t)
+			want := map[string]string{"wrong": "unmatched_reply", "unknown": "stop_reason", "damaged": "malformed", "gap": "gap"}[how]
+			switch how {
+			case "wrong":
+				p.writes(t, p.k, acpReply("session/prompt", firstLine, `{"stopReason":"end_turn"}`))
+			case "unknown":
+				p.writes(t, p.k, acpReply("session/prompt", w.LineID, `{"stopReason":"new"}`))
+			case "damaged":
+				p.writes(t, p.k, "{\n")
+			case "gap":
+				check(t, p.observe(t.Context(), p.k, p.point(t, p.k), prefix{}, prefix{}, decoder{}, streamRange{Stream: "stdout", Code: "gap"}))
+			case "retired":
+				check(t, p.ended(t.Context(), p.b, "stopped", false))
+				d, err := p.loadDriver(t.Context(), w.Box, "x")
+				if err != nil || d.ResumeTurn != w.LineID || d.ResumeJob != w.Job {
+					t.Fatal(d, err)
+				}
+				return
+			}
+			p.reads(t, p.k, thread1, w.LineID, want)
+			p.writes(t, p.k, acpReply("session/prompt", w.LineID, `{"stopReason":"end_turn"}`))
+			p.reads(t, p.k, thread1, w.LineID, want)
+		})
+	}
+}
+
+func TestAgySettlement(t *testing.T) {
+	for _, how := range []string{"unwritten", "unknown", "contradiction", "linked"} {
+		t.Run(how, func(t *testing.T) {
+			p, w := openAgy(t)
+			want, turn, fault, outcome := "dispatched", w.LineID, "", client.NotWritten
+			switch how {
+			case "unwritten":
+				p.exec(t, "CREATE TRIGGER fail BEFORE UPDATE OF state ON box_requests BEGIN SELECT RAISE(ABORT,'cut'); END")
+				refused(t, "torn takeback", p.settleInput(t.Context(), w, outcome))
+				p.reads(t, p.k, thread1, w.LineID, "")
+				p.exec(t, "DROP TRIGGER fail")
+				want, turn = "held", ""
+			case "unknown":
+				outcome = client.Unknown
+			case "contradiction":
+				p.writes(t, p.k, acpReply("session/prompt", w.LineID, `{"stopReason":"end_turn"}`))
+				turn, fault = "", "write_conflict"
+			case "linked":
+				p.exec(t, "UPDATE agy_prompts SET session='s',message='step-1',trajectory='a',turn='t',idx=0,key='k',line=?", w.LineID)
+				fault = "write_conflict"
+			}
+			check(t, p.settleInput(t.Context(), w, outcome))
+			p.reopen(t)
+			p.reads(t, p.k, thread1, turn, fault)
+			got, err := loadInput(t.Context(), p.db.DB, p.k, w.request)
+			check(t, err)
+			if got.State != want {
+				t.Fatal(got)
+			}
+			if want == "held" {
+				if count(t, p.db, "agy_prompts") != 0 {
+					t.Fatal("old evidence")
+				}
+				if _, send, err := p.promote(t.Context(), got, &gate{}); send || err != nil {
+					t.Fatal(send, err)
+				}
+			}
+		})
+	}
+}

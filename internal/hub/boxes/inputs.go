@@ -610,8 +610,12 @@ func (r records) finishInput(ctx context.Context, w input, outcome client.Outcom
 				return err
 			}
 		}
-		if outcome == client.NotWritten && w.Kind == "message" && w.LineID != "" {
-			return takeBack(ctx, c, w, stopped)
+		if outcome == client.NotWritten && saved.Kind == "message" && saved.LineID != "" {
+			if undo, err := undoOpening(ctx, c, saved); err != nil {
+				return err
+			} else if undo {
+				return takeBack(ctx, c, saved, stopped)
+			}
 		}
 		if err := changeOne(ctx, c, `UPDATE box_requests SET body=NULL,claimed=CASE WHEN ? THEN 0 ELSE claimed END
 			WHERE box=? AND source=? AND request_key=? AND job=? AND state='dispatched'`,

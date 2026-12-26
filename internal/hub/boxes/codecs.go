@@ -78,6 +78,7 @@ var codecs map[string]codec
 
 func init() {
 	codecs = map[string]codec{
+		"agy": agyCodec(),
 		"claude": {
 			line: claude.LineVersion, decode: claude.DecodeRead, suspends: claude.Suspends, stderr: claude.Stderr,
 			payload: claude.PayloadVersion, turnEnd: claudeTurnEnd, offered: true, view: &unbound, noAsk: claude.ModeNoAsk,
