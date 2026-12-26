@@ -314,3 +314,38 @@ func TestUnknownEvents(t *testing.T) {
 		t.Fatal(v)
 	}
 }
+
+func TestMatchOnEarlierPage(t *testing.T) {
+	s, db := database(t, "schema", "steps")
+	r, now := reader(s)
+	r.Live(chunk("step-1", "after-end", false))
+	u := refresh(t, r)
+	if len(u.Entries) != 27 {
+		t.Fatal("missing initial fallback")
+	}
+	appendRows(t, db, 26, 100)
+	*now = now.Add(lookFor + time.Second)
+	u = refresh(t, r)
+	if !u.Whole || len(u.Entries) != 64 || !r.NextRead().IsZero() {
+		t.Fatal("unexpected newest page", len(u.Entries))
+	}
+	fixture(t, db, "overlap")
+	older, top, err := r.Before(t.Context(), u.Gen, u.Entries[0].ID)
+	if err != nil || !top || len(older) != 37 || older[1].Events[0].Text.Text != "before-endafter-end" || r.Held() != 0 {
+		t.Fatal("stale earlier fallback", err, len(older), r.Held())
+	}
+}
+
+func TestGapAfterEmptyPage(t *testing.T) {
+	s, db := database(t, "schema")
+	r, now := reader(s)
+	r.Live(chunk("", "first", false))
+	refresh(t, r)
+	fixture(t, db, "steps")
+	appendRows(t, db, 26, 100)
+	*now = now.Add(time.Second)
+	u := refresh(t, r)
+	if !u.Whole || len(u.Entries) != 64 || u.Entries[0].ID != 38*spacing {
+		t.Fatal("gap after empty file", u.Whole, len(u.Entries))
+	}
+}

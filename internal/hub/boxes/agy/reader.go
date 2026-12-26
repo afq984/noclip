@@ -49,7 +49,21 @@ func NewReader(s Source) *Reader {
 // for a read, but cannot finish or discard any entry.
 func (r *Reader) NextRead() time.Time { return r.next }
 func (r *Reader) Result()             { r.wake(r.now()) }
-func (r *Reader) Ended()              { r.source.Running = false; r.wake(r.now()) }
+func (r *Reader) Ended() {
+	r.source.Running = false
+	r.recheckCalls("")
+	r.wake(r.now())
+}
+
+// Exit gives all unfinished calls one last look. A live update names one.
+func (r *Reader) recheckCalls(call string) {
+	for id, w := range r.watch {
+		if w.call != "" && (call == "" || w.call == call) {
+			w.until = r.now().Add(lookFor)
+			r.watch[id] = w
+		}
+	}
+}
 
 func (r *Reader) wake(at time.Time) {
 	if at.Before(r.earliest) {
@@ -184,7 +198,7 @@ func (r *Reader) Refresh(ctx context.Context) (conv.Update, error) {
 		}
 		// One missed read is common while the file is being created.
 		// Keep the page intact. Only repeated failures need live text.
-		if first || len(r.samples) == 0 && len(r.waiting) == 0 {
+		if first || r.removed || len(r.samples) == 0 && len(r.waiting) == 0 {
 			if r.gen == "" {
 				u.State = conv.Unread
 				if errors.Is(err, ErrNotReady) && !r.next.IsZero() {
@@ -199,10 +213,23 @@ func (r *Reader) Refresh(ctx context.Context) (conv.Update, error) {
 	} else {
 		r.retryUntil = time.Time{}
 	}
-	reset := r.compare(rows, p.last, err != nil)
-	if r.gen == "" || r.trajectory != p.trajectory || p.last < r.last || r.last != 0 && p.first > r.last+spacing {
-		reset = true
+	for _, ev := range r.waiting {
+		r.place(p.last, ev)
 	}
+	r.waiting = nil
+	for id, m := range r.samples {
+		s, ok := rows[id]
+		switch {
+		case err != nil:
+			r.showLive(id, m)
+		case ok:
+			r.compare(s)
+		case id > p.last && !r.now().Before(r.watch[id].until):
+			r.showLive(id, m)
+		}
+	}
+	gap := !p.top && p.first > r.last+spacing
+	reset := gap || r.removed || r.gen == "" || r.trajectory != p.trajectory || p.last < r.last
 	maps.Copy(rows, r.extras)
 	for id, s := range rows {
 		if old, ok := r.tail[id]; ok && (old.key != s.key || len(old.Events) > len(s.Events)) {
@@ -214,6 +241,7 @@ func (r *Reader) Refresh(ctx context.Context) (conv.Update, error) {
 		rand.Read(b[:])
 		r.gen = fmt.Sprintf("%x", b)
 		r.tail = nil
+		r.removed = false
 		u.Whole, u.Gen = true, r.gen
 	}
 	u.FromStart = p.top
@@ -242,9 +270,9 @@ func (r *Reader) revisit(ctx context.Context, trajectory string, rows map[int64]
 		if _, ok := rows[id]; ok {
 			continue
 		}
-		if !r.now().Before(w.until) && (r.source.Running || w.call == "") {
+		if !r.now().Before(w.until) {
 			// Stop polling, but a late tool update still names this step.
-			if w.call == "" {
+			if w.call == "" || !r.source.Running {
 				delete(r.watch, id)
 			}
 			continue
@@ -284,6 +312,13 @@ func (r *Reader) Before(ctx context.Context, gen string, id int64) ([]conv.Entry
 	if p.trajectory != r.trajectory {
 		return nil, false, ErrReplaced
 	}
+	for _, s := range p.rows {
+		r.compare(s)
+		r.track(s)
+	}
+	if r.removed {
+		r.wake(r.now())
+	}
 	var out []conv.Entry
 	for n, extra := range r.extras {
 		if n < id && (p.top || n > p.first) {
@@ -292,7 +327,6 @@ func (r *Reader) Before(ctx context.Context, gen string, id int64) ([]conv.Entry
 	}
 	slices.SortFunc(p.rows, func(a, b step) int { return int(a.ID - b.ID) })
 	for _, s := range p.rows {
-		r.track(s)
 		if len(s.Events) > 0 {
 			out = append(out, s.shown(r.trajectory, r.Links))
 		}
@@ -312,6 +346,12 @@ func (r *Reader) Entry(ctx context.Context, gen string, id int64) (conv.Entry, e
 	s, err := r.single(ctx, r.trajectory, id)
 	if errors.Is(err, ErrNotReady) || err == nil && len(s.Events) == 0 {
 		err = ErrReplaced
+	}
+	if err == nil {
+		r.compare(s)
+		if r.removed {
+			r.wake(r.now())
+		}
 	}
 	return s.Entry, err
 }

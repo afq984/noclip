@@ -16,13 +16,13 @@ import (
 type sample struct{ thought, answer strings.Builder }
 
 type stream struct {
-	checked bool
-	samples map[int64]*sample
-	extras  map[int64]step
-	choices bool
-	unknown map[string]bool
-	waiting []t.Event
-	held    int
+	checked, removed bool
+	samples          map[int64]*sample
+	extras           map[int64]step
+	choices          bool
+	unknown          map[string]bool
+	waiting          []t.Event
+	held             int
 }
 
 func newStream() stream {
@@ -55,12 +55,7 @@ func (r *Reader) Live(l adapter.Live) {
 	case l.Type == "tool_call" || l.Type == "tool_call_update":
 		// The tool's ID is in metadata, not the message ID space.
 		r.choices = p.Update.Name == "ask_question" && p.Update.Status != "completed" && p.Update.Status != "failed"
-		for id, w := range r.watch {
-			if w.call != "" && w.call == p.Update.ToolCallID {
-				w.until = r.now().Add(lookFor)
-				r.watch[id] = w
-			}
-		}
+		r.recheckCalls(p.Update.ToolCallID)
 	case l.Type == "agent_message_chunk" || l.Type == "agent_thought_chunk":
 		n, keyed := stepNumber(p.Update.MessageID)
 		id := (n + 1) * spacing
@@ -151,37 +146,34 @@ func (m *sample) matches(s step) bool {
 		strings.HasPrefix(text, "\n\n") && strings.HasPrefix(answer, text[2:]))
 }
 
-func (r *Reader) compare(rows map[int64]step, last int64, failed bool) (removed bool) {
-	for _, ev := range r.waiting {
-		r.place(last, ev)
+// Any read of a finished step can settle its comparison, even after
+// the step has left the newest page and its polling timer has expired.
+func (r *Reader) compare(s step) {
+	m := r.samples[s.ID]
+	if m == nil || !s.finished {
+		return
 	}
-	r.waiting = nil
-	for id, m := range r.samples {
-		s, ok := rows[id]
-		if !failed {
-			if ok && !s.finished || !ok && r.now().Before(r.watch[id].until) {
-				continue
-			}
-			if ok && m.matches(s) {
-				r.checked = true
-				r.held -= m.answer.Len() + m.thought.Len()
-				delete(r.samples, id)
-				if _, shown := r.extras[id+1]; shown {
-					delete(r.extras, id+1)
-					removed = true // conv.Update needs a whole page to remove an entry
-				}
-				continue
-			}
-		}
-		var events []t.Event
-		if m.thought.Len() > 0 {
-			events = append(events, words(true, m.thought.String()))
-		}
-		if m.answer.Len() > 0 {
-			events = append(events, words(false, m.answer.String()))
-		}
-		events = append(events, notice("live-text", "The conversation file could not be verified. Showing live text."))
-		r.extras[id+1] = r.frame(id+1, events...)
+	if !m.matches(s) {
+		r.showLive(s.ID, m)
+		return
 	}
-	return removed
+	r.checked = true
+	r.held -= m.answer.Len() + m.thought.Len()
+	delete(r.samples, s.ID)
+	if _, ok := r.extras[s.ID+1]; ok {
+		delete(r.extras, s.ID+1)
+		r.removed = true // conv.Update needs a whole page to remove an entry
+	}
+}
+
+func (r *Reader) showLive(id int64, m *sample) {
+	var events []t.Event
+	if m.thought.Len() > 0 {
+		events = append(events, words(true, m.thought.String()))
+	}
+	if m.answer.Len() > 0 {
+		events = append(events, words(false, m.answer.String()))
+	}
+	events = append(events, notice("live-text", "The conversation file could not be verified. Showing live text."))
+	r.extras[id+1] = r.frame(id+1, events...)
 }
