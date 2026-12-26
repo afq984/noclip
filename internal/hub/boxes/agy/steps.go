@@ -127,10 +127,10 @@ func (r record) decode(running bool) step {
 			return bad("damaged-row")
 		}
 		if thought := reply.text(3); thought != "" {
-			add(t.Event{Kind: "thinking", Thinking: &t.Thinking{Clip: t.Clip{Text: thought}}})
+			add(words(true, thought))
 		}
 		if text := reply.text(1); text != "" {
-			add(t.Event{Kind: "text", Text: &t.Text{Clip: t.Clip{Text: text}}})
+			add(words(false, text))
 		}
 		// Field 8 repeats the answer. Field 7 plans the call shown at its own step.
 		if r.status == 6 || r.status == 7 || r.status == 8 && !running {

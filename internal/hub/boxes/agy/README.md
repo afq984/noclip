@@ -24,7 +24,7 @@ prompt. No safe delay was established. Never resend an uncertain input.
 Keep draining stdout through EOF. Live frames retain their original JSON and byte
 offset. Decode `params` of `session/update` into `SessionUpdate`.
 
-- Append text by session, `Live.Type` and `messageId`. Keep `agent_thought_chunk`
+- Use `messageId` to reread the step. Keep `agent_thought_chunk`
   separate from `agent_message_chunk` even on the same step. Show a chunk without
   an ID on its own. No update belongs to a turn by arrival time.
 - Join `tool_call` and `tool_call_update` by `toolCallId`. A daemon may finish and
@@ -46,6 +46,34 @@ offset. Decode `params` of `session/update` into `SessionUpdate`.
   Broken JSON, invalid envelopes, malformed replies or request IDs and truncated
   lines yield suspending faults. Oversized lines and invalid
   decoder state stop the reader at the last usable checkpoint.
+
+## Conversation reader
+
+Make a `NewReader` for one session and process. Set `Source.Running` even
+between prompts. Drive the reader on one goroutine, away from writes and
+Stop. Call `Refresh` initially, then at `NextRead` when nonzero. Recheck
+the timer after `Live`, `Result`, `Ended` and earlier pages. Give it the
+committed live frames in order, the prompt result separately and `Ended`
+after draining the process. `Refresh` returns changes for `conv.Pages.Take`.
+Use `Before` and `Entry` for earlier pages and text fetches in that generation.
+
+The SQLite step supplies the text and status. A keyed chunk wakes the
+reader even after a result. Reads are at least 100 ms apart. Unfinished
+steps get another look every half second for up to two minutes without
+new frames. Each read has a five-second deadline. Transactions copy at
+most 64 steps, stopping after 4 MiB. A row over 8 MiB gets a notice.
+
+Compare the first available text with stdout once per reader. On a
+mismatch or unreadable file, show live text with a notice. `Held` lets
+the hub count this and standalone updates against its live memory limit.
+A new reader after restart starts from SQLite. Persisting supplements
+and reattaching to the output stream are hub work.
+
+Pass a prompt line and evidence from its own stdout to `Source.Resolve`
+on first output and recheck it at the result. Supply confirmed links
+in `Reader.Links` by user step, removing a link on an ambiguous result.
+Resolution searches metadata across the session in short transactions.
+Keep that search outside page reads. The hub maps line IDs to senders.
 
 ## Recordings
 

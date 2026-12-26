@@ -51,34 +51,37 @@ func (r *Reader) Live(l adapter.Live) {
 		// The tool's ID is in metadata, not the message ID space.
 		r.anchor, r.call = 0, p.Update.ToolCallID
 	case l.Type == "agent_message_chunk" || l.Type == "agent_thought_chunk":
+		n, keyed := stepNumber(p.Update.MessageID)
+		id := (n + 1) * spacing
+		if keyed {
+			r.anchor, r.call = id, ""
+			r.watch[id] = r.now().Add(lookFor)
+			if r.checked && !r.fallback {
+				break
+			}
+		}
 		var c struct{ Text string }
 		if json.Unmarshal(p.Update.Content, &c) != nil || c.Text == "" {
 			return
 		}
 		thought := l.Type == "agent_thought_chunk"
-		n, ok := stepNumber(p.Update.MessageID)
-		if !ok {
+		if !keyed {
 			r.extra(words(thought, c.Text))
 			break
 		}
-		id := (n + 1) * spacing
-		r.anchor, r.call = id, ""
-		r.watch[id] = r.now().Add(lookFor)
-		if !r.checked || r.fallback {
-			if r.samples == nil {
-				r.samples = map[int64]*sample{}
-			}
-			if r.samples[id] == nil {
-				r.samples[id] = &sample{}
-			}
-			s := r.samples[id]
-			if thought {
-				s.thought.WriteString(c.Text)
-			} else {
-				s.answer.WriteString(c.Text)
-			}
-			r.held += len(c.Text)
+		if r.samples == nil {
+			r.samples = map[int64]*sample{}
 		}
+		if r.samples[id] == nil {
+			r.samples[id] = &sample{}
+		}
+		s := r.samples[id]
+		if thought {
+			s.thought.WriteString(c.Text)
+		} else {
+			s.answer.WriteString(c.Text)
+		}
+		r.held += len(c.Text)
 	default:
 		return
 	}

@@ -188,31 +188,8 @@ func (r *Reader) Refresh(ctx context.Context) (conv.Update, error) {
 	if r.last != 0 && err == nil && len(p.rows) > 0 && p.rows[0].ID > r.last+spacing {
 		reset = true
 	}
-	// A daemon or late frame can change an entry above the newest page.
-	for id, until := range r.watch {
-		if _, ok := rows[id]; ok {
-			continue
-		}
-		if !r.now().Before(until) {
-			if r.samples[id] != nil {
-				r.fallback = true
-			}
-			delete(r.watch, id)
-			continue
-		}
-		if id > last || err != nil {
-			r.wake(r.now().Add(recheck))
-			continue
-		}
-		s, e := r.single(ctx, p.trajectory, id)
-		if errors.Is(e, ErrNotReady) {
-			r.wake(r.now().Add(recheck))
-			continue
-		}
-		if e != nil {
-			return u, e
-		}
-		rows[id] = s
+	if e := r.revisit(ctx, p.trajectory, rows, last, err != nil); e != nil {
+		return u, e
 	}
 	r.compare(rows, last)
 	if r.fallback {
@@ -248,6 +225,36 @@ func (r *Reader) Refresh(ctx context.Context) (conv.Update, error) {
 	}
 	r.trajectory, r.tail, r.last = p.trajectory, rows, last
 	return u, nil
+}
+
+// A daemon or late frame can change an entry above the newest page.
+func (r *Reader) revisit(ctx context.Context, trajectory string, rows map[int64]step, last int64, unavailable bool) error {
+	for id, until := range r.watch {
+		if _, ok := rows[id]; ok {
+			continue
+		}
+		if !r.now().Before(until) {
+			if r.samples[id] != nil {
+				r.fallback = true
+			}
+			delete(r.watch, id)
+			continue
+		}
+		if id > last || unavailable {
+			r.wake(r.now().Add(recheck))
+			continue
+		}
+		s, e := r.single(ctx, trajectory, id)
+		if errors.Is(e, ErrNotReady) {
+			r.wake(r.now().Add(recheck))
+			continue
+		}
+		if e != nil {
+			return e
+		}
+		rows[id] = s
+	}
+	return nil
 }
 
 // Before and Entry reread just the requested range, including for
