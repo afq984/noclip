@@ -324,6 +324,27 @@ for (const size of [
         .toEqual([{ harness: "codex", model: "gpt-a", effort: "high" }]);
     });
 
+    test("a long name with nowhere to break stays clear of Start", async ({
+      page,
+    }) => {
+      const name = "a_model_named_by_its_id_with_no_place_in_it_to_break";
+      await newAgent(page);
+      await offer(page, [claude, namesModels]);
+      await boxes(page, [listed({ codex: [{ value: "long", name }] })]);
+      await harness(page).selectOption("Codex");
+      await model(page).click();
+      await row(page, name).click();
+      await close(page);
+      await expect(model(page)).toHaveText(name);
+      // Where its words are drawn, which may be outside the button.
+      const right = await model(page).evaluate((button) => {
+        const words = document.createRange();
+        words.selectNodeContents(button);
+        return words.getBoundingClientRect().right;
+      });
+      expect(right).toBeLessThanOrEqual((await start(page).boundingBox())!.x);
+    });
+
     test("without a list of its own there's nothing to pick", async ({
       page,
     }) => {

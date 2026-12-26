@@ -942,6 +942,8 @@ hub-new-agent {
 }
 .new-composer .model-button > span {
   white-space: normal;
+  /* A name with nowhere to break does so anywhere, rather than lie over Start. */
+  overflow-wrap: anywhere;
 }
 .new-composer button[type="submit"] {
   margin-inline-start: auto;
