@@ -25,7 +25,7 @@ import { icon } from "./icons.ts";
 import { modelButton, usualModel } from "./model-picker.ts";
 import { startRefused } from "./start-refused.ts";
 import type { HubStore } from "./model.ts";
-import { atDesk, enterToSend } from "./enter.ts";
+import { atDesk, cameByItself, enterToSend } from "./enter.ts";
 
 /** An empty conversation that says where its agent starts (app-start-agent-ux.md §1–3). */
 @customElement("hub-new-agent")
@@ -45,6 +45,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
   protected createRenderRoot() {
     return this;
   }
+  private startButton: HTMLButtonElement | undefined;
   private ticked = "";
   private refused: unknown;
   /** How much of the list lay from the top of the screenful to its end, before a render. */
@@ -78,6 +79,21 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
       });
     this.refused = refused;
     const ticked = JSON.stringify(this.model.agentStart.place(this.model));
+    // A keyboard press loses focus when Start box is disabled. Return it only
+    // once the button goes away, and only if the user hasn't moved on.
+    const button = this.startButton;
+    if (button && (!button.isConnected || !button.disabled)) {
+      this.startButton = undefined;
+      if (
+        !button.isConnected &&
+        ticked === this.ticked &&
+        document.activeElement === document.body
+      ) {
+        const field = this.querySelector("textarea")!;
+        field.focus();
+        cameByItself(field);
+      }
+    }
     if (ticked !== this.ticked) this.reveal();
     this.ticked = ticked;
   }
@@ -351,7 +367,12 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
                         data-once
                         ?disabled=${held || !m.online || !!m.boxAsks.pending(stopped)}
                         @mousedown=${(event: Event) => event.preventDefault()}
-                        @click=${() => void m.boxAsks.send(m, stopped, "start")}
+                        @click=${(event: MouseEvent) => {
+                          if (!event.detail && atDesk())
+                            this.startButton =
+                              event.currentTarget as HTMLButtonElement;
+                          void m.boxAsks.send(m, stopped, "start");
+                        }}
                       >
                         Start box
                       </button></span

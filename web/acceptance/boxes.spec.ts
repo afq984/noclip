@@ -1849,6 +1849,32 @@ test("New agent starts a stopped box without sending the draft", async ({
   );
 });
 
+for (const touch of [false, true])
+  test(`Start box returns to the message only at a keyboard (touch ${touch})`, async ({
+    newPage,
+  }) => {
+    const page = await newPage({
+      hasTouch: touch,
+      viewport: touch ? sizes[0]! : sizes[1]!,
+    });
+    await page.goto("/new?mock=1&scenario=box-stopped");
+    const screen = page.getByTestId("new-agent");
+    const field = screen.getByRole("textbox", { name: "Message" });
+    await field.fill("Keep my draft");
+    await screen.getByRole("button", { name: /Box stopped/ }).click();
+    const power = screen.getByRole("button", { name: "Start box" });
+    await power.focus();
+    if (touch) await power.tap();
+    else await power.press("Enter");
+    await expect(power).toHaveCount(0);
+    if (touch) await expect(field).not.toBeFocused();
+    else {
+      await expect(field).toBeFocused();
+      await page.keyboard.press("Enter");
+    }
+    await expect(field).toHaveValue("Keep my draft");
+  });
+
 test("the host is marked Host, with no actions of a box", async ({ page }) => {
   await page.goto("/?mock=1&scenario=box-host");
   await expect(page.getByTestId("app-ready")).toBeVisible();
