@@ -17,16 +17,18 @@ export const changePath = (file: FileDiff) => file.moveTo ?? file.path;
 export const lineOf = (row: ChangeRow) =>
   row.mark === "-" ? row.old! : row.new!;
 
-/** What a comment holds of the rows of `range`, and where `change.revision` has them. */
+/** What a comment holds of the rows of `range`, and where `change.revision` has them. The rows
+ * before `end` follow each other in the file: past a hunk's last, lines are counted, not quoted. */
 export function quoteRows(
   rows: readonly ChangeRow[],
   { from, to }: Range,
   change: { id: string; revision: number },
+  end = rows.length,
 ) {
   const range = rows.slice(from, to + 1);
   const first = range[0]!,
     last = range[range.length - 1]!;
-  const lines = range.slice(0, quoted.lines);
+  const lines = range.slice(0, Math.min(quoted.lines, end - from));
   const more = range.length - lines.length;
   return {
     line: lineOf(first),
@@ -43,6 +45,20 @@ export function quoteRows(
     },
   };
 }
+
+/** Whether `rows` from `from` on are the lines a comment quotes: a diff may have one path twice,
+ * with the same numbers. */
+export const quotesRows = (
+  rows: readonly ChangeRow[],
+  { from }: Range,
+  c: LineComment,
+) =>
+  c.lines.every((text, i) => {
+    const row = rows[from + i];
+    return (
+      !!row && row.mark === c.change?.marks[i] && cutLine(row.text) === text
+    );
+  });
 
 /** The rows that a comment is on, if `rows` are of the revision it was made on. */
 export function rowsOfComment(

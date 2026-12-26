@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { changeHunks } from "./change-rows.ts";
-import { quoteRows, rowsOfComment } from "./change-comments.ts";
+import { quoteRows, quotesRows, rowsOfComment } from "./change-comments.ts";
 import { commentName, commentPlace, removedRange } from "./comments.ts";
 
 // Old lines 36–39 and new ones 36–38: two removed, one added.
@@ -69,4 +69,35 @@ test("only the first ten lines of a long range are quoted, with their marks", ()
   assert.equal(comment.change.marks, "++++++++++");
   assert.equal(comment.more, 2);
   assert.equal(comment.endLine, 12);
+});
+
+test("a range over two hunks quotes the lines of the first, and counts the rest", () => {
+  const two = changeHunks({
+    path: "a",
+    op: "modify",
+    added: 2,
+    removed: 0,
+    hunks: [
+      { old: [1, 1], new: [1, 2], lines: [" a", "+b"] },
+      { old: [40, 1], new: [41, 2], lines: [" y", "+z"] },
+    ],
+  }).flatMap((hunk) => hunk.rows);
+  const comment = {
+    path: "a",
+    text: "",
+    seenAt: 0,
+    ...quoteRows(two, { from: 1, to: 3 }, change, 2),
+  };
+  assert.deepEqual(comment.lines, ["b"]);
+  assert.equal(comment.more, 2);
+  assert.equal(comment.change.marks, "+");
+  assert.equal(comment.endLine, 42);
+  assert.deepEqual(rowsOfComment(two, comment), { from: 1, to: 3 });
+});
+
+test("the same numbers with other words aren't the lines a comment quotes", () => {
+  const comment = on(3, 4);
+  assert.ok(quotesRows(rows, { from: 3, to: 4 }, comment));
+  const other = rows.map((row) => ({ ...row, text: `${row.text}!` }));
+  assert.ok(!quotesRows(other, { from: 3, to: 4 }, comment));
 });

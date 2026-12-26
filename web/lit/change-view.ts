@@ -18,6 +18,7 @@ import {
   changePath,
   lineOf,
   quoteRows,
+  quotesRows,
   rowsOfComment,
   sentID,
 } from "./change-comments.ts";
@@ -182,6 +183,10 @@ const body = (
 const sameChange = (a: ChangePlace, b: ChangePlace | undefined) =>
   a.box === b?.box && a.change === b.change;
 
+/** An answer asked for one place holds for another object that names the same revision. */
+const sameRevision = (a: ChangePlace, b: ChangePlace | undefined) =>
+  sameChange(a, b) && a.revision === b?.revision;
+
 /** A presented change, where a file would be: all its files on one page. */
 @customElement("hub-change-view")
 export class HubChangeView extends SignalWatcher(LitElement) {
@@ -262,12 +267,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
     const before = changed.get("place");
     this.scrollTarget = this.place?.comment;
     // The revision on screen, asked for again: only where to look has changed.
-    if (
-      this.content &&
-      this.place &&
-      sameChange(this.place, before) &&
-      this.place.revision === before?.revision
-    ) {
+    if (this.content && this.place && sameRevision(this.place, before)) {
       // A comment's card may be in a folded file.
       if (this.place.comment) this.folded = new Set();
       return;
@@ -405,7 +405,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
       const response = await fetch(url);
       if (!response.ok) return;
       const sent = (await response.json()) as SentChangeComment[];
-      if (this.place === place) this.sent = sent;
+      if (sameRevision(place, this.place)) this.sent = sent;
     } catch {
       // The connection failed.
     }
@@ -423,7 +423,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
       },
       true,
     );
-    if (reply?.t === "change.content" && this.place === place)
+    if (reply?.t === "change.content" && sameRevision(place, this.place))
       await this.loadSent(place, reply.comments);
   }
 
@@ -449,26 +449,36 @@ export class HubChangeView extends SignalWatcher(LitElement) {
   }
 
   private placeOf(c: Comment): Placed | undefined {
-    const section = sections(this.content!).find((s) => s.path === c.path);
-    const at = section && rowsOfComment(section.rows, c);
-    return at
-      ? {
-          c,
-          at: { from: section.first + at.from, to: section.first + at.to },
-        }
-      : undefined;
+    // Of two files of one path, the one that has the quoted lines there.
+    const found = sections(this.content!).flatMap((section) => {
+      const at = section.path === c.path && rowsOfComment(section.rows, c);
+      return at ? [{ section, at }] : [];
+    });
+    const best =
+      found.find((f) => quotesRows(f.section.rows, f.at, c)) ?? found[0];
+    if (!best) return;
+    const { section, at } = best;
+    return {
+      c,
+      at: { from: section.first + at.from, to: section.first + at.to },
+    };
   }
 
   /** What a comment holds of the rows `from` to `to`, which are of one file. */
   private quote({ from, to }: Range) {
-    const { path, rows, first } = this.sectionOf(from)!,
+    const { path, hunks, rows, first } = this.sectionOf(from)!,
       { change: id, revision } = this.place!;
+    // Where the hunk that the range begins in ends.
+    let end = 0;
+    for (const hunk of hunks)
+      if ((end += hunk.rows.length) > from - first) break;
     return {
       path,
       ...quoteRows(
         rows,
         { from: from - first, to: to - first },
         { id, revision },
+        end,
       ),
     };
   }

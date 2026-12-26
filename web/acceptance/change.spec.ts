@@ -1000,3 +1000,88 @@ test("a long title is cut, never the revision or the place; no counts where noth
   // One row: the title gives way before anything moves to the next.
   expect((await named.boundingBox())!.height).toBeLessThan(24);
 });
+
+test("a diff with one path twice takes comments on either", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1106, height: 723 });
+  await page.goto(agent);
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  // As git shows a file that became a link: deleted, and added anew.
+  await page.evaluate(() => {
+    const { change } = window.__mockHub!.presentChange("host", {
+      title: "Link it",
+      files: [
+        {
+          path: "conf",
+          op: "delete",
+          added: 0,
+          removed: 2,
+          hunks: [{ old: [1, 2], new: [0, 0], lines: ["-a", "-b"] }],
+        },
+        {
+          path: "conf",
+          op: "add",
+          added: 1,
+          removed: 0,
+          hunks: [{ old: [0, 0], new: [1, 1], lines: ["+/etc/conf"] }],
+        },
+      ],
+    });
+    document.querySelector("hub-transcript")!.model.openChange({
+      box: "host",
+      change,
+      revision: 1,
+      title: "Link it",
+    });
+  });
+  const second = view(page).getByRole("region", { name: "conf" }).nth(1);
+  await second.getByRole("button", { name: "Comment on line 1" }).click();
+  await second.getByRole("textbox").fill("To where?");
+  await add(page);
+  await expect(second.locator(".comment")).toContainText("To where?");
+  await expect(card(page)).toHaveCount(1);
+});
+
+test("sent comments come also where their change is asked for again as they load", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1106, height: 723 });
+  await open(page);
+  await gutter(page, "orders/handler.go", "line 33").click();
+  await field(page, "line 33").fill("Sent.");
+  await add(page);
+  await page.getByTestId("composer-input").click();
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(view(page).locator(".comment--sent")).toHaveCount(1);
+  await page.getByRole("button", { name: "Close change" }).click();
+  await expect(view(page)).toHaveCount(0);
+
+  // The answer with the sent comments is held back.
+  await page.evaluate(() => {
+    const real = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await real(...args);
+      if ((await response.clone().text()).startsWith("["))
+        await new Promise((release) => Object.assign(window, { release }));
+      return response;
+    };
+  });
+  const again = () =>
+    page.evaluate(() =>
+      document.querySelector("hub-transcript")!.model.openChange({
+        box: "host",
+        change: "c1",
+        revision: 1,
+        title: "",
+      }),
+    );
+  await again();
+  await expect(file(page, "orders/handler.go")).toBeVisible();
+  await page.waitForFunction(() => "release" in window);
+  await again();
+  await page.evaluate(() =>
+    (window as unknown as { release(): void }).release(),
+  );
+  await expect(view(page).locator(".comment--sent")).toHaveCount(1);
+});
