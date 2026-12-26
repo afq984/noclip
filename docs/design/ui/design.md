@@ -96,8 +96,9 @@ Settings; below it *Needs you*, then the machine groups. All ten fixture rows fi
   "Revision 2" while all are of one. Once sent they stay at their lines on that revision, with no
   frame and a grey line at the side, "Sent 14:20".
 - A host agent's ⋯ has **Changes**: a sheet with its presented changes, the newest first, each with
-  its title, latest revision, time and size, and **Delete…**, which asks first. Its last line says
-  how much of the agent's room is used.
+  its title, latest revision, time, size and how many comments on it aren't sent, and **Delete…**,
+  which asks first and says that those go too. Its last line says how much of the agent's room is
+  used.
 - Transcript, Ask card and composer share one centred `--measure-conversation` (736 px) column, so
   reading and answering line up.
 - Settings is a 560 px dialog. The health word sits in the list header, and strips span the

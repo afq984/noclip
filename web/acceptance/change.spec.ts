@@ -818,3 +818,49 @@ test.describe("comments on words of a change, on a phone", () => {
     await expect(card(page).locator("small")).toContainText("“the”");
   });
 });
+
+test("a deleted change takes the comments on it that weren't sent, also from an open field", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1106, height: 723 });
+  await page.goto(agent);
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  await page.evaluate((files) => {
+    const m = document.querySelector("hub-transcript")!.model;
+    const own = m.agent!.box!.agent;
+    const hub = window.__mockHub!;
+    const { change, title } = hub.presentChange("host", {
+      agent: own,
+      title: "Idempotency key for POST /orders",
+      files,
+    });
+    hub.presentChange("host", { agent: own, change, files });
+    m.openChange({ box: "host", change, revision: 2, title });
+  }, changed);
+  await gutter(page, "orders/handler.go", "line 33").click();
+  await field(page, "line 33").fill("One.");
+  await add(page);
+  // Still in its field as the change goes.
+  await gutter(page, "orders/handler.go", "line 91").click();
+  await field(page, "line 91").fill("Two.");
+
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  const list = page.getByRole("dialog", { name: "Changes" });
+  await expect(list.locator(".change-meta")).toContainText(
+    "2 comments not sent",
+  );
+  await list.getByRole("button", { name: /^Delete Idempotency/ }).click();
+  await expect(list).toContainText("Deletes both revisions from noclip.");
+  await expect(list).toContainText(
+    "2 comments you haven't sent are deleted too.",
+  );
+  await list.getByRole("button", { name: "Delete change" }).click();
+  await expect(view(page)).toHaveCount(0);
+  await expect(list).toContainText("No changes presented.");
+  await page.keyboard.press("Escape");
+  await expect(chip(page)).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  await expect(chip(page)).toHaveCount(0);
+});

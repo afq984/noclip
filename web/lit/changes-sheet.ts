@@ -1,8 +1,10 @@
 import { html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+import { boxMachine } from "../shared/box-address.ts";
 import { attachmentName } from "../shared/chat.ts";
 import type { ChangeSummary, HubMessage } from "../shared/protocol.ts";
 import { fileSize } from "./attachments.ts";
+import { commentCount, commentsOf, dropComment } from "./comments.ts";
 import type { HubStore } from "./model.ts";
 import { dayOrTime } from "./presentation.ts";
 import { SheetElement } from "./sheet.ts";
@@ -47,6 +49,16 @@ export class HubChangesSheet extends SheetElement {
     else if (reply) this.failed = "The changes couldn't be listed.";
   }
 
+  /** Whose comments on the changes wait for a message. */
+  private get owner() {
+    return { m: boxMachine(this.box), term: this.agent };
+  }
+  private waiting(change: string) {
+    return commentsOf(this.model, this.owner).filter(
+      (c) => c.change?.id === change,
+    );
+  }
+
   private show(change: ChangeSummary) {
     const [latest] = change.revisions;
     this.close();
@@ -74,6 +86,9 @@ export class HubChangesSheet extends SheetElement {
       (reply?.t === "err" && reply.code === "not_found")
     ) {
       this.asked = undefined;
+      // Those not sent go with it. Before it closes: its open field would keep its own.
+      for (const c of this.waiting(change))
+        dropComment(this.model, this.owner, c.id);
       this.model.deletedChanges = new Set(this.model.deletedChanges).add(
         `${this.box}/${change}`,
       );
@@ -85,7 +100,8 @@ export class HubChangesSheet extends SheetElement {
   }
 
   private confirm(change: ChangeSummary) {
-    const n = change.revisions.length;
+    const n = change.revisions.length,
+      unsent = this.waiting(change.change).length;
     return html`<h2>Delete this change?</h2>
       <p class="change-asked">
         <bdi>${attachmentName(change.revisions[0]!.title)}</bdi>
@@ -93,10 +109,18 @@ export class HubChangesSheet extends SheetElement {
       <p>
         ${
           n > 1
-            ? `Deletes all ${n} revisions from noclip. Files on the computer stay as they are, and comments you sent stay in the conversation.`
+            ? `Deletes ${n === 2 ? "both" : `all ${n}`} revisions from noclip. Files on the computer stay as they are, and comments you sent stay in the conversation.`
             : "Deletes it from noclip. Files on the computer stay as they are, and comments you sent stay in the conversation."
         }
       </p>
+      ${
+        unsent
+          ? html`<p>
+              ${commentCount(unsent)} you haven't sent
+              ${unsent > 1 ? "are" : "is"} deleted too.
+            </p>`
+          : nothing
+      }
       ${this.failed ? html`<p role="alert">${this.failed}</p>` : nothing}
       ${this.model.online ? nothing : html`<p>Needs a live connection</p>`}
       <button
@@ -142,6 +166,7 @@ export class HubChangesSheet extends SheetElement {
                   ${listed.changes.map((change) => {
                     const [latest] = change.revisions;
                     const r = latest!;
+                    const unsent = this.waiting(change.change).length;
                     return html`<li>
                       <button
                         type="button"
@@ -153,7 +178,7 @@ export class HubChangesSheet extends SheetElement {
                         >
                         <span class="change-meta"
                           >Revision ${r.revision} · ${dayOrTime(r.at)} ·
-                          ${fileSize(change.bytes)}</span
+                          ${fileSize(change.bytes)}${unsent ? ` · ${commentCount(unsent)} not sent` : ""}</span
                         >
                       </button>
                       <button
