@@ -204,6 +204,29 @@ func TestDeleteSafety(t *testing.T) {
 	}
 }
 
+func TestDeleteMissingData(t *testing.T) {
+	f, b, names := deletionFixture(t)
+	disk := t.TempDir() + "/disk"
+	check(t, os.Rename(b.DataHome, disk))
+	check(t, os.Symlink(disk+"-offline", b.DataHome))
+	m := lockRoot(t, b.RuntimeDir)
+	check(t, m.Attach(f.db))
+	updates := make(chan hub.Box, 8)
+	m.OnChange(func(v hub.Box) { updates <- v })
+	s := deletionSetup(b)
+	check(t, m.Delete(b.ID, s, false))
+	<-updates
+	v := <-updates
+	if v.Reason != "delete_files" || v.Deletion == nil || !strings.Contains(v.Deletion.Why, "data folder") ||
+		!slices.Equal(v.Deletion.Left, []string{names[dataDir]}) {
+		t.Fatalf("missing data folder: %s %+v", v.Reason, v.Deletion)
+	}
+	check(t, m.Delete(b.ID, s, true))
+	waitDeleted(t, f, b.ID)
+	_, err := os.Stat(disk + "/noclip/boxes/" + b.ID + "/home/login")
+	check(t, err)
+}
+
 func TestDeleteTwice(t *testing.T) {
 	f, b, _ := deletionFixture(t)
 	m := lockRoot(t, b.RuntimeDir)

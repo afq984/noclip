@@ -131,10 +131,18 @@ func TestEraseMissingParents(t *testing.T) {
 		}
 		check(t, f.erase(t.Context(), b, settingsFile))
 	}
-	b.DataHome = t.TempDir()
-	for _, step := range []int{journalDir, runtimeDir, dataDir} {
+	for _, step := range []int{journalDir, runtimeDir} {
 		check(t, f.erase(t.Context(), b, step))
 	}
+	b.DataHome = t.TempDir() + "/data"
+	for _, dir := range []string{b.DataHome, b.DataHome + "/noclip", b.DataHome + "/noclip/boxes"} {
+		if err := f.erase(t.Context(), b, dataDir); err == nil || !strings.Contains(err.Error(), "data folder") {
+			t.Fatalf("missing %s: %v", dir, err)
+		}
+		check(t, os.Mkdir(dir, 0700))
+	}
+	// With boxes reachable, a missing box can be the result of an earlier attempt.
+	check(t, f.erase(t.Context(), b, dataDir))
 }
 
 func TestEraseOnlyBox(t *testing.T) {

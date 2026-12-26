@@ -38,8 +38,13 @@ func pin(parent int, name string) (int, error) {
 	return unix.Openat2(parent, name, &unix.OpenHow{Flags: unix.O_DIRECTORY | unix.O_PATH | unix.O_CLOEXEC, Resolve: resolve})
 }
 
-func unlessMissing(err error) error {
+func eraseParentError(step int, err error) error {
 	if errors.Is(err, unix.ENOENT) {
+		// A missing ancestor can mean the disk with the home and logins
+		// is offline. Check for a missing box only after opening noclip/boxes.
+		if step == dataDir {
+			return errors.New("The data folder isn't there. Check that it's available and try again.")
+		}
 		return nil
 	}
 	return err
@@ -55,13 +60,13 @@ func (r records) erase(ctx context.Context, b box, step int) error {
 	}
 	fd, err := pin(unix.AT_FDCWD, root)
 	if err != nil {
-		return unlessMissing(err)
+		return eraseParentError(step, err)
 	}
 	defer unix.Close(fd)
 	if step != savedOutput && step != journalDir {
 		dir, err := pin(fd, "noclip")
 		if err != nil {
-			return unlessMissing(err)
+			return eraseParentError(step, err)
 		}
 		defer unix.Close(dir)
 		var st unix.Stat_t
@@ -90,7 +95,7 @@ func (r records) erase(ctx context.Context, b box, step int) error {
 	}
 	dir, err := privateEntry(fd, parent, privateDir)
 	if err != nil {
-		return unlessMissing(err)
+		return eraseParentError(step, err)
 	}
 	defer unix.Close(dir)
 	parentDir, err := openFolder(dir)
