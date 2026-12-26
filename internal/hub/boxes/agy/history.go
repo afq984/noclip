@@ -1,0 +1,154 @@
+package agy
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"net/url"
+	"os"
+	"path/filepath"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+const (
+	readFor    = 5 * time.Second
+	maxRow     = 8 << 20
+	batchBytes = 4 << 20
+	endStep    = 1 << 40 // leave space between steps within a browser's exact integers
+)
+
+// Source names one host conversation. Running includes a live process
+// between prompts, even while it has nothing to say.
+type Source struct {
+	Home, Session string
+	Running       bool
+}
+
+type record struct {
+	idx, kind, status, format int64
+	metadata, detail, body    []byte
+	large                     bool
+}
+
+type batch struct {
+	trajectory string
+	rows       []record // newest first
+	top        bool
+}
+
+var (
+	ErrNotReady = errors.New("agy: conversation not created yet")
+	ErrReplaced = errors.New("agy: conversation changed")
+)
+
+func (s Source) path() string {
+	return filepath.Join(s.Home, ".gemini/antigravity-cli/conversations", s.Session+".db")
+}
+
+func (s Source) open() (*sql.DB, error) {
+	if !directory(s.Home) || !uuid.MatchString(s.Session) {
+		return nil, ErrInput
+	}
+	// Never open the database ourselves. Even closing an unrelated
+	// descriptor can release SQLite's locks in this process.
+	path := s.path()
+	info, err := os.Stat(path)
+	if os.IsNotExist(err) && s.Running {
+		return nil, ErrNotReady
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, ErrInput
+	}
+	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(50)"}
+	if !s.Running {
+		// A plain read-only open in WAL mode can leave two side files.
+		// A killed writer's WAL, on the other hand, can hold the last reply.
+		if _, err := os.Stat(path + "-wal"); os.IsNotExist(err) {
+			u.RawQuery += "&immutable=1"
+		}
+	}
+	db, err := sql.Open("sqlite", u.String())
+	if err == nil {
+		db.SetMaxIdleConns(0)
+	}
+	return db, err
+}
+
+// The column references check the schema, including on an empty table.
+// Guard the blobs in SQLite, before any can reach the driver.
+const stepsSQL = `
+SELECT idx,
+       CASE WHEN typeof(step_type)='integer' THEN step_type ELSE -1 END,
+       CASE WHEN typeof(status)='integer' THEN status ELSE -1 END,
+       CASE WHEN typeof(step_format)='integer' THEN step_format ELSE -1 END, n > ?1,
+       CASE WHEN n <= ?1 THEN metadata END,
+       CASE WHEN n <= ?1 THEN error_details END,
+       CASE WHEN n <= ?1 THEN step_payload END
+FROM (SELECT idx, step_type, status, step_format, metadata, error_details, step_payload,
+             coalesce(octet_length(metadata),0) + coalesce(octet_length(error_details),0) +
+             coalesce(octet_length(step_payload),0) AS n
+      FROM steps WHERE idx >= ?2 AND idx < ?3)
+ORDER BY idx DESC LIMIT 64`
+
+// copy reads [lo, hi). Only copied bytes escape this transaction. In
+// particular even a slow decoder can't pin agy's WAL during shutdown.
+func (s Source) copy(ctx context.Context, lo, hi int64) (batch, error) {
+	var b batch
+	if err := ctx.Err(); err != nil {
+		return b, err
+	}
+	db, err := s.open()
+	if err != nil {
+		return b, err
+	}
+	defer db.Close()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return b, err
+	}
+	defer tx.Rollback()
+	if s.Running {
+		var ready bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='steps')`).Scan(&ready); err != nil {
+			return b, err
+		}
+		if !ready {
+			return b, ErrNotReady
+		}
+	}
+	err = tx.QueryRowContext(ctx, `SELECT CASE WHEN cascade_id=? AND length(trajectory_id)=36
+		THEN trajectory_id ELSE '' END FROM trajectory_meta`, s.Session).Scan(&b.trajectory)
+	if errors.Is(err, sql.ErrNoRows) && s.Running {
+		return b, ErrNotReady
+	}
+	if err != nil {
+		return b, err
+	}
+	if !uuid.MatchString(b.trajectory) {
+		return b, ErrReplaced
+	}
+	rows, err := tx.QueryContext(ctx, stepsSQL, maxRow, lo, hi)
+	if err != nil {
+		return b, err
+	}
+	defer rows.Close()
+	size := 0
+	for rows.Next() {
+		var r record
+		if err := rows.Scan(&r.idx, &r.kind, &r.status, &r.format, &r.large, &r.metadata, &r.detail, &r.body); err != nil {
+			return b, err
+		}
+		b.rows = append(b.rows, r)
+		size += len(r.metadata) + len(r.detail) + len(r.body)
+		if size >= batchBytes {
+			break
+		}
+	}
+	b.top = len(b.rows) < 64 && size < batchBytes || len(b.rows) > 0 && b.rows[len(b.rows)-1].idx == 0
+	return b, rows.Err()
+}

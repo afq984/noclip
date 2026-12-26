@@ -4,6 +4,7 @@ go_library(
     name = "agy",
     srcs = [
         "decode.go",
+        "history.go",
         "lines.go",
     ],
     importpath = "github.com/afq984/noclip/internal/hub/boxes/agy",
@@ -12,6 +13,7 @@ go_library(
         "//internal/box/client",
         "//internal/box/harness",
         "//internal/hub/boxes/adapter",
+        "@org_modernc_sqlite//:sqlite",
     ],
 )
 
@@ -19,6 +21,7 @@ go_test(
     name = "agy_test",
     srcs = [
         "decode_test.go",
+        "history_test.go",
         "lines_test.go",
         "traces_test.go",
     ],

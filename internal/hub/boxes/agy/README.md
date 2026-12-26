@@ -60,3 +60,9 @@ and most usage data omitted. Replay needs no executable, login or network.
 - `move`, `late` and `daemon` start after session opening. They show overlapping
   prompts, a late cancel and a background completion. They record experiments,
   including writes the hub must avoid.
+
+The SQL fixtures are reduced 1.6.4 snapshots from the same isolated setup.
+Each test creates a fresh database with SQLite. The schema keeps the two
+tables the reader uses. The steps keep the observed field numbers and
+values for display, with replacement IDs. Omitted fields include model
+context, settings, timestamps, paths, usage and stack traces.
