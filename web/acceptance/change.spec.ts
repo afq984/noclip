@@ -710,7 +710,7 @@ test.describe("comments on a change's lines", () => {
     const list = page.getByRole("dialog", { name: "Comments" });
     // Away from the change, the place names it: else it would read as a file's.
     await expect(list.locator(".comment-row small")).toHaveText(
-      "keys.go:50 · Idempotency key for POST /orders, revision 1",
+      "keys.go:50 · Idempotency key for POST /orders · revision 1",
     );
     await list
       .getByRole("button", { name: /Why fifty/ })
@@ -825,7 +825,7 @@ test.describe("comments on words of a change", () => {
     await expect.poll(() => underlined(page)).toHaveLength(1);
     const [words] = await underlined(page);
     const named = [
-      "handler.go, removed line 32:13 · Idempotency key for POST /orders, revision 1",
+      "handler.go, removed line 32:13 · Idempotency key for POST /orders · revision 1",
       `“${words}”`,
     ];
     await chip(page).click();
@@ -993,7 +993,7 @@ test("a long title is cut, never the revision or the place; no counts where noth
   await page.getByRole("button", { name: "Send" }).click();
   // The message names it by the title the conversation has.
   const named = log.locator(".comment-row small");
-  await expect(named).toHaveText(`keys.go:50 · ${title}, revision 1`);
+  await expect(named).toHaveText(`keys.go:50 · ${title} · revision 1`);
   expect(await cut(named.locator("bdi"))).toBe(true);
   for (const part of await named.locator("span").all())
     await expect(part).toBeInViewport({ ratio: 1 });

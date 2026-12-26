@@ -94,7 +94,7 @@ Settings; below it *Needs you*, then the machine groups. All ten fixture rows fi
   read leaves it as it is, with "Revision 2 is here" and **Show** in the head.
 - Its lines and selected words take comments as a file's do, removed ones too, which count in the old file: "Removed
   line 37", "Line 36 to removed line 38", with selected text its column, "Removed line 32:21". Away
-  from the change, in the list and in the message, the place names it too, "keys.go:50 · ‹title›,
+  from the change, in the list and in the message, the place names it too, "keys.go:50 · ‹title› ·
   revision 1", with any words on a line of their own; a message that has no title to go by says
   "revision 1 of a change". A range stays in its file. The comments are of the
   revision they were made on, and wait in the same chip as those on files, whose line says

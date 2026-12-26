@@ -82,7 +82,7 @@ function row(
                 >${
                   title
                     ? html`<bdi>${attachmentName(title)}</bdi
-                        ><span>, revision ${at.revision}</span>`
+                        ><span> · revision ${at.revision}</span>`
                     : `revision ${at.revision} of a change`
                 }</span
               ></small
