@@ -608,6 +608,9 @@ stopped. The last thing seen is in the transcript just above, and on the list's 
 **Resume** starts the harness on the same session and clears the card; it doesn't settle that
 turn, which stays unknown. Nothing is replayed and no outcome is inferred.
 
+Pasting or dropping a file into a box conversation leaves the message intact and says
+"Files only work on Host for now."
+
 An agent noclip has lost track of has a card of its own in that place, never both: "**noclip lost
 track of this agent.** It may still be working. What it does now may not show here, and it gets no
 more messages. The conversation is kept: stop the agent, then resume it." **Stop agent…** opens the

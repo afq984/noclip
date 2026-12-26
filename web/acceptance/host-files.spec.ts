@@ -216,7 +216,7 @@ test("agents in boxes and hubs without attach have no paperclip", async ({
   const file = { name: "a.txt", type: "text/plain" };
   await give(page, "dragenter", conversation, [file]);
   await expect(page.locator(".drop-box")).toHaveText(
-    /Can't send files\s*Agents in boxes can't take files yet/,
+    /Can't send files\s*Files only work on Host for now\./,
   );
   await give(page, "drop", conversation, [file]);
   await expect(chips(page)).toHaveCount(0);
@@ -229,6 +229,10 @@ test("agents in boxes and hubs without attach have no paperclip", async ({
   await reconnect(page);
   await expect(paperclip(page)).toHaveCount(0);
   expect(await give(page, "paste", composer, [file])).toBe(false);
+  await give(page, "dragenter", conversation, [file]);
+  await expect(page.locator(".drop-box")).toContainText(
+    "This hub doesn't take files",
+  );
   await give(page, "drop", conversation, [file]);
   await expect(chips(page)).toHaveCount(0);
 });

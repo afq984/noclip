@@ -1351,7 +1351,9 @@ export class HubApp extends SignalWatcher(LitElement) {
         : limits
           ? `Images up to ${limits.imageBytes >> 20} MB, text files up to ${limits.textBytes >> 20} MB`
           : a?.box
-            ? "Agents in boxes can't take files yet"
+            ? boxOf(m, a)?.kind === "host"
+              ? "This hub doesn't take files"
+              : hostFilesOnly
             : "Turn on chat in ⋯ to send files",
     );
   }
