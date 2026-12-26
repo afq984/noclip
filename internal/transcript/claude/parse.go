@@ -251,7 +251,8 @@ var dropped = func() map[string]bool {
 	return m
 }()
 
-func Parse(v *t.Value, ctx t.Context) []t.Event {
+func Parse(v *t.Value, ctx t.Context) (got []t.Event) {
+	defer t.Guard(&got, v, ctx.Off)
 	if v.Get("isMeta").Bool() && v.Get("promptSource").String() != "system" {
 		return nil
 	}

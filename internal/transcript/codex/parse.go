@@ -18,7 +18,8 @@ var hookRunID = regexp.MustCompile(`(?:^|[[:space:]])hook_run_id[[:space:]]*=`)
 
 var refused = regexp.MustCompile(`(?i)rejected by user|aborted by user`)
 
-func Parse(v *t.Value, ctx t.Context) []t.Event {
+func Parse(v *t.Value, ctx t.Context) (got []t.Event) {
+	defer t.Guard(&got, v, ctx.Off)
 	p := v.Get("payload")
 	var out []t.Event
 	switch typ := v.Get("type").String(); typ {

@@ -37,7 +37,8 @@ Terms: a **row** is one JSONL line, a **stream** is one log file served as one t
 - **D6. Unknown is shown and counted, never spoken.** An unknown row type becomes an `unknown{type}`
   event: ux.md §7.1 says "Unsupported record (type x)", shown, never hidden. It is counted for the
   drift test, and is never drawn as anyone's words (`reduce.ts:37-59`). Known bookkeeping is dropped
-  silently.
+  silently. A row that panics its parser is `unknown{unreadable-row}`, so the rest of the conversation
+  is still read and the hub stays up.
 - **D7. Versioned output.** The stream header and the cursor carry the parser version `pv`. A
   change resets the client cache (§3.3).
 - **D8. Standard library only.** `encoding/json`, `hash/crc32`, `crypto/sha256`, `bufio`, `os`,
