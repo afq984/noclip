@@ -130,7 +130,8 @@ type EventBody =
       exit?: number;
       diff?: Diff;
       /** The call presented a change: a card stands below its step. */
-      presented?: ChangeRevision & { change: string };
+      /** `deleted`: the user deleted the change. */
+      presented?: ChangeRevision & { change: string; deleted?: true };
       created?: boolean;
       images?: ImageStub[];
       answers?: { question: string; answer: string }[];
@@ -1220,8 +1221,9 @@ export type BoxSend = {
     }
 );
 export type HubMessage =
-  /** `more`: how many older changes didn't fit. */
-  | { t: "change.listed"; re: string; changes: ChangeSummary[]; more?: number }
+  /** `more`: how many older changes didn't fit. `used` and `limit`: the bytes of the agent's
+   * room for changes. */
+  | { t: "change.listed"; re: string; changes: ChangeSummary[]; more?: number; used: number; limit: number }
   /** Both are addresses to GET: `content` serves a ChangeContent, `comments` SentChangeComment[]. */
   | { t: "change.content"; re: string; content: string; comments: string }
   | AskDetail

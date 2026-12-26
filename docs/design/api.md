@@ -1623,15 +1623,18 @@ shows a card, the app opens the change beside it, and comments on its lines go w
 - A change has an ID, unique in its box (`c1`, `c2`, …), and revisions from 1. A revision never changes. The diff is the
   agent's text: shown as text, never as HTML.
 - A tool result has `presented: {change, revision, title, at, files, added, removed}` where that call presented it. The
-  card stands below the step. With redirected output, or a call in the background, there is none.
+  card stands below the step. With redirected output, or a call in the background, there is none. With `deleted: true`
+  the change is gone, and only its title is shown.
 - `change.list {box, agent}` gets `change.listed`: the changes that this agent presented and those presented in its
-  conversation, the newest first, as many as fit one message, with `more` for the rest.
+  conversation, the newest first, as many as fit one message, with `more` for the rest; each with the `bytes` of its
+  diffs, and `used` and `limit` for the agent's room: 100 MiB of the revisions it presented.
 - `change.open {box, change, revision}` gets `change.content` with two addresses on the hub, good as long as a file's.
   `content` serves `{title, at, files}`, `files` as a tool step's `diff` has them, at most 500 files and 20,000 lines.
   `comments` serves the comments sent on any revision of the change, without those of messages that were cancelled or
   refused; they grow with each send.
-- `change.delete {box, change}` removes a change with all its revisions and gets `ok`. Its cards then lead to
-  `not_found`; sent comments stay in the conversation. The ID isn't used again.
+- `change.delete {box, change}` removes a change with all its revisions and gets `ok`. Its cards then say that it's
+  deleted, and `change.open` of it is `not_found`; sent comments stay in the conversation, and a comment on it that is
+  sent later is taken as it is. The ID isn't used again.
 - Errors: `not_found` for a change or revision that isn't there, `not_supported` where there are no changes.
 - A comment of `box.send` on a change has `change: {id, revision, marks, old?, endOld?}`, and its `path` is the diff's,
   so relative; no tab or newline, as for a file's. `marks` is one of space, `+` and `-` for each of `lines`, which are
