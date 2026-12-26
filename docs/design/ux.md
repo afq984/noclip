@@ -1111,7 +1111,7 @@ The coordinator parses Claude Code and Codex into one record model; the client n
 | Tool step | one folded row (§7.2) |
 | Thinking | folded "Thinking · 12s" with a greyed first line; redacted: "Thinking (hidden)"; setting Hidden drops it |
 | Subagent (Claude `Task`/`Agent`) | card "Agent · Explore — Find the auth flow · 14 steps · 2m" (§7.3) |
-| What a subagent reports, or a background command tells | one folded row: "Subagent reported" (finished, if it said nothing; failed; stopped) or "Background task", with the first line in grey. Opened: all of it as Markdown, Show conversation, and Show original where the harness's note at its start was left out. Never inside "4 steps" |
+| What a subagent reports, or a background command tells | one folded row: "Subagent reported" (finished, if it said nothing; failed; stopped) with the first line in grey, or a command's line alone. Opened: all of it as Markdown, Show conversation, and Show original: the harness's note at its start is left out, and Markdown can hide something. Never inside "4 steps" |
 | Todo / plan (TodoWrite, Codex `update_plan`) | checklist ○ pending, → in progress, ✓ done; only the latest open, older ones fold to "Plan updated" |
 | Compaction | centred "Context compacted · 14:02"; summary folds behind it |
 | Interrupt | "Interrupted by you" / "Interrupted" |

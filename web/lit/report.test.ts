@@ -24,6 +24,12 @@ test("only the harness's note goes from a report", () => {
     "Done.",
   );
 });
+test("a note the subagent wrote itself stays", () => {
+  assert.equal(
+    ownReport(`${escaped}\n${note}\n${mark}\n${note}\nDone.`),
+    `${mark}\n${note}\nDone.`,
+  );
+});
 test("what may be the subagent's own words stays", () => {
   for (const text of [
     "Done.",

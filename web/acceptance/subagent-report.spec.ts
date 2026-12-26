@@ -71,19 +71,19 @@ test("a report is one row, and opens as text with its Markdown drawn", async ({
   expect(await row.locator("pre").textContent()).toContain(
     `${wrapper}\n${report}`,
   );
-  await row.getByRole("button", { name: "Show as text" }).click();
+  await row.getByRole("button", { name: "Hide original" }).click();
   await expect(row.locator("strong")).toHaveText("The plan is ready.");
 });
 
-test("a report that was left as it came has nothing more to show", async ({
+test("what drawing it as Markdown leaves out is in the original", async ({
   page,
 }) => {
-  await add(page, [task(1, {})]);
+  const text = "See [the parser](/home/u/p/parse.go:42).";
+  await add(page, [task(1, { text })]);
   await rows(page).locator("summary").click();
-  await expect(rows(page).locator("strong")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Show original" })).toHaveCount(
-    0,
-  );
+  await expect(rows(page)).not.toContainText("parse.go");
+  await rows(page).getByRole("button", { name: "Show original" }).click();
+  expect(await rows(page).locator("pre").textContent()).toContain(text);
 });
 
 test("the row says what became of it, and one without words doesn't open", async ({
@@ -95,11 +95,11 @@ test("the row says what became of it, and one without words doesn't open", async
     task(3, { text: "" }),
     task(4, { agentId: undefined, text: 'Command "ls" completed' }),
   ]);
-  await expect(rows(page)).toHaveText([
+  await expect(rows(page).locator(".step")).toHaveText([
     /Subagent failed\s*No room left\./,
     /Subagent stopped\s*Half of it\./,
     /^\s*Subagent finished\s*$/,
-    /Background task\s*Command "ls" completed/,
+    /^\s*Command "ls" completed\s*$/,
   ]);
   await expect(rows(page).nth(2).locator("summary")).toHaveCount(0);
 });

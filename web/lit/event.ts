@@ -219,39 +219,37 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
     return html`<div class="prose">${draw(text)}</div>
       ${more && (!full || (full.loaded ?? 0) < (full.total ?? 0)) ? html`<button class="btn btn-quiet more" ?disabled=${!this.model.online} @click=${() => this.model.fetchMore(more.h)}>Show more · ${lineCount(more.lines)} · ${Math.ceil(more.bytes / 1024)} KB</button>` : nothing}`;
   }
-  /** What a subagent said at its end: one row, and all of it under that. */
+  /** What a subagent said at its end: one row, and all of it under that. Drawn as Markdown a text
+   * can lose something, as a line that reads like a link's address: the original has it. */
   private report(e: Extract<TranscriptEvent, { kind: "task" }>) {
-    const row = html`${stepIcon(e.agentId ? "task" : "exec")}<span class="tool"
-        >${reportHeading(e)}</span
-      >`;
+    const icon = stepIcon(e.agentId ? "task" : "exec"),
+      heading = html`<span class="tool">${reportHeading(e)}</span>`;
     if (!e.text && !e.more)
       return html`<div class="steps" data-testid="subagent">
-        <div class="step step--said">${row}</div>
+        <div class="step step--said">${icon}${heading}</div>
       </div>`;
-    const own = ownReport(e.text);
     return html`<details
       class="steps"
       data-testid="subagent"
       ?open=${this.opened}
     >
       <summary class="step step--said">
-        ${row}<span class="target">${firstLine(own)}</span
+        ${icon}${
+          // A command's line says by itself what it is.
+          e.agentId ? heading : nothing
+        }<span class="target">${firstLine(ownReport(e.text))}</span
         ><span class="chev" aria-hidden="true"></span>
       </summary>
       <div class="report">
         ${this.original ? this.clip(e) : this.prose(e, (text) => markdown(ownReport(text)))}
         ${this.conversation(e.agentId)}
-        ${
-          own === e.text
-            ? nothing
-            : html`<button
-                type="button"
-                class="btn btn-quiet"
-                @click=${() => (this.original = !this.original)}
-              >
-                ${this.original ? "Show as text" : "Show original"}
-              </button>`
-        }
+        <button
+          type="button"
+          class="btn btn-quiet"
+          @click=${() => (this.original = !this.original)}
+        >
+          ${this.original ? "Hide original" : "Show original"}
+        </button>
       </div>
     </details>`;
   }
