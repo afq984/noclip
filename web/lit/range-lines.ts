@@ -36,18 +36,26 @@ function rowsOf(rows: readonly Row[], first: number, last: number) {
   return rows.slice(low, end);
 }
 
+/** The two highlights of the selected words, which the file view and a change's share: a name
+ * is registered once. The one that stands out is drawn over the others, where they share words. */
+let highlights: Record<"waiting" | "stands", Highlight> | undefined;
+function shared() {
+  if (!highlights && "highlights" in CSS) {
+    highlights = { waiting: new Highlight(), stands: new Highlight() };
+    highlights.stands.priority = 1;
+    CSS.highlights.set("comment-words", highlights.waiting);
+    CSS.highlights.set("comment-words-stands", highlights.stands);
+  }
+  return highlights;
+}
+
 export class RangeLines implements ReactiveController {
   private observer = new ResizeObserver(() => this.draw());
   private watched: Element | undefined;
   private standing: Row[] = [];
   private frame = 0;
-  /** The words of the comments that wait, and of the one that stands out: drawn over the others,
-   * where they share words. */
-  private words =
-    "highlights" in CSS
-      ? { waiting: new Highlight(), stands: new Highlight() }
-      : undefined;
-
+  /** What this view has put in the highlights. */
+  private words: [Highlight, Range][] = [];
   constructor(
     private host: ReactiveControllerHost & HTMLElement,
     /** The ID of the comment whose field is open. */
@@ -56,19 +64,13 @@ export class RangeLines implements ReactiveController {
     host.addController(this);
   }
   hostConnected() {
-    if (this.words) {
-      this.words.stands.priority = 1;
-      CSS.highlights.set("comment-words", this.words.waiting);
-      CSS.highlights.set("comment-words-stands", this.words.stands);
-    }
     for (const type of ["pointerover", "pointerout", "focusin", "focusout"])
       this.host.addEventListener(type, this.moved);
   }
   hostDisconnected() {
     for (const type of ["pointerover", "pointerout", "focusin", "focusout"])
       this.host.removeEventListener(type, this.moved);
-    CSS.highlights?.delete("comment-words");
-    CSS.highlights?.delete("comment-words-stands");
+    this.unmarkWords();
     cancelAnimationFrame(this.frame);
     this.frame = 0;
     this.observer.disconnect();
@@ -76,6 +78,11 @@ export class RangeLines implements ReactiveController {
   }
   hostUpdated() {
     this.draw();
+  }
+
+  private unmarkWords() {
+    for (const [highlight, range] of this.words) highlight.delete(range);
+    this.words = [];
   }
 
   /** The pointer or the focus came to a card, or left one. */
@@ -112,8 +119,7 @@ export class RangeLines implements ReactiveController {
     }
     for (const row of this.standing) row.removeAttribute("data-stands");
     this.standing = [];
-    this.words?.waiting.clear();
-    this.words?.stands.clear();
+    this.unmarkWords();
     if (!layer || !container) return;
     // A comment whose lines are gone stands above the rows and cards, not among them.
     const cards = [
@@ -147,7 +153,10 @@ export class RangeLines implements ReactiveController {
           : wordsIn(on, selection);
       for (const range of words) {
         // Not both: the dashes would show at the edges of the solid line.
-        this.words?.[card === stands ? "stands" : "waiting"].add(range);
+        const highlight = shared()?.[card === stands ? "stands" : "waiting"];
+        if (!highlight) continue;
+        highlight.add(range);
+        this.words.push([highlight, range]);
       }
       if (card === stands) {
         this.standing = on;
