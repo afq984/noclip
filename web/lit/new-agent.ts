@@ -200,6 +200,8 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     );
     room.delete(refused);
     room.delete("");
+    // Where nothing can be started, there's no model to speak of. The pick stays.
+    const startable = !box || picks(m, box).length > 0;
     const uses = start.uses(m);
     const named = start.offered(m)?.find((c) => c.value === uses.model)?.name;
     const text = start.text ?? m.draft;
@@ -385,11 +387,11 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
                 : nothing
             }
             ${
-              pick && !start.takesModels(m)
+              pick && startable && !start.takesModels(m)
                 ? html`<span class="model-set"
                     >Model as set in ${pick.label}</span
                   >`
-                : pick
+                : pick && startable
                   ? modelButton(
                       {
                         model: named ?? uses.model ?? usualModel,

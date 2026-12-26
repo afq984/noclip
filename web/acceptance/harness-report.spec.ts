@@ -181,11 +181,17 @@ for (const size of [
       await expect(start(page)).toBeDisabled();
       await boxes(page, [host("claude", "codex"), web()]);
       await expect(refusal(page)).toHaveText("");
+      await expect(asSet(page)).toBeVisible();
+      const before = await lie(page);
       await place(page, "Box web").click();
       await expect(refusal(page)).toHaveText(
         "No agent can be started here. Pick another place.",
       );
       await expect(start(page)).toBeDisabled();
+      // No model where nothing starts, and leaving it out moves nothing.
+      await expect(asSet(page)).toHaveCount(0);
+      await expect(model(page)).toHaveCount(0);
+      expect(await lie(page)).toEqual(before);
     });
 
     test("with nothing to start, it says so", async ({ page }) => {
@@ -300,6 +306,11 @@ for (const size of [
       await expect(waiting).toHaveCount(2);
       await expect(waiting.first()).toContainText(
         "Waiting · goes in after this turn, or when you press Stop",
+      );
+      // Where it takes two lines, both end under the message.
+      await expect(waiting.first().locator(".msg-meta")).toHaveCSS(
+        "text-align",
+        "right",
       );
       await expect(waiting.last()).toContainText("Waiting");
       await expect(waiting.last()).not.toContainText("after this turn");
