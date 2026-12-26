@@ -3,7 +3,10 @@ load("//internal/depcheck:sources.bzl", "dependency_sources")
 
 go_library(
     name = "noclip-msg_lib",
-    srcs = ["main.go"],
+    srcs = [
+        "main.go",
+        "present.go",
+    ],
     importpath = "github.com/afq984/noclip/cmd/noclip-msg",
     visibility = ["//visibility:private"],
     deps = ["//internal/msgwire"],
@@ -27,6 +30,7 @@ go_test(
     srcs = [
         "imports_test.go",
         "main_test.go",
+        "present_test.go",
     ],
     data = [":msg_sources"],  # keep
     embed = [":noclip-msg_lib"],

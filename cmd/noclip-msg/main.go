@@ -54,7 +54,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 		fmt.Fprintf(stderr, "noclip-msg: "+format+"\n", a...)
 		return code
 	}
-	q, err := parse(args)
+	q, files, err := parse(args)
 	if err != nil {
 		return fail(misused, "%v\n%s", err, usage)
 	}
@@ -64,11 +64,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 		return fail(misused, "messages between agents aren't available here (%s and %s aren't set). Nothing was sent.",
 			msgwire.SocketEnv, msgwire.TokenEnv)
 	}
-	if q.Op == "start" || q.Op == "send" {
-		if q.Text, err = text(stdin); err != nil {
-			return fail(misused, "%v. Nothing was sent.", err)
-		}
+	switch q.Op {
+	case "start", "send":
+		q.Text, err = text(stdin)
 		q.Key = rand.Text()
+	case "present":
+		q.Diff, err = diff(files, stdin)
+		q.Key = rand.Text()
+	}
+	if err != nil {
+		return fail(misused, "%v. Nothing was sent.", err)
 	}
 	var line bytes.Buffer
 	enc := json.NewEncoder(&line)
@@ -113,6 +118,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 }
 
 func mayBeSaved(op string) string {
+	if op == "present" {
+		return "The change may have been presented: present it again, and the answer says so if it was."
+	}
 	if op == "rename" {
 		return "The name may have changed: running the command again does no harm."
 	}
@@ -122,13 +130,22 @@ func mayBeSaved(op string) string {
 	return "The message may have been saved. If it matters, send it again and say that it may come twice."
 }
 
-// parse reads the arguments into a request.
-func parse(args []string) (msgwire.Request, error) {
-	var q msgwire.Request
+// parse reads the arguments into a request. files are the two that present
+// compares, if it isn't to read a diff.
+func parse(args []string) (q msgwire.Request, files []string, err error) {
 	if len(args) == 0 {
-		return q, errors.New("no command")
+		return q, nil, errors.New("no command")
 	}
 	q.Op, args = args[0], args[1:]
+	if q.Op == "present" {
+		files, err = parsePresent(&q, args)
+		return q, files, err
+	}
+	q, err = parseMessage(q, args)
+	return q, nil, err
+}
+
+func parseMessage(q msgwire.Request, args []string) (msgwire.Request, error) {
 	switch q.Op {
 	case "start":
 		f := flag.NewFlagSet("start", flag.ContinueOnError)
@@ -240,6 +257,8 @@ func exchange(socket string, line []byte, until time.Time) (a msgwire.Answer, se
 func report(w io.Writer, q msgwire.Request, a msgwire.Answer) {
 	name := a.Name
 	switch q.Op {
+	case "present":
+		reportPresented(w, a)
 	case "start":
 		if name == "" {
 			name = q.Name
