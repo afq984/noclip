@@ -259,6 +259,7 @@ func TestHistoryMatchesRollouts(t *testing.T) {
 				}
 				for _, entry := range u.Entries {
 					for _, e := range entry.Events {
+						e.UID = "" // the terminal reader names none
 						got = append(got, wire(e))
 					}
 				}

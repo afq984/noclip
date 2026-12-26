@@ -3,7 +3,11 @@
 // writes. A harness's package makes the lines and reads them, and keeps nothing.
 package adapter
 
-import "encoding/json"
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+)
 
 const (
 	MaxLine  = 32 << 20 // a stdout line, newline included
@@ -80,4 +84,11 @@ type Said struct {
 type Line struct {
 	ID    string
 	Bytes []byte
+}
+
+// UID names what a harness, or noclip, gave the ID id, a prompt's line for example, on
+// the screen. An event's uid has its number after it.
+func UID(id string) string {
+	sum := sha256.Sum256([]byte(id))
+	return fmt.Sprintf("%x", sum[:8])
 }

@@ -1,0 +1,545 @@
+package codex
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
+	"github.com/afq984/noclip/internal/transcript"
+	"github.com/afq984/noclip/internal/transcript/conv"
+)
+
+const (
+	// spread is between the IDs of two rows that begin one byte apart, for what isn't in
+	// the file and has its place between them.
+	spread = 16
+	// room is how many bytes can be filed before a live message's row while it has its ID.
+	room = 1 << 26
+	// readFor bounds a read, as only one conversation is parsed at a time.
+	readFor = 5 * time.Second
+	// keepRows is about how many bytes of rows a View keeps. Older ones are read again.
+	keepRows = 4 << 20
+	// joinPages is how many pages a read goes back to find the last row it had.
+	joinPages = 8
+)
+
+// View is one thread's conversation: the last rows of its file, and the messages that
+// Codex has said and not filed. A message keeps its entry when it's filed, and a call when
+// the finished command takes its place. Within one gen no ID stands for two things. The
+// methods are as claude.View's.
+type View struct {
+	home, thread string
+	reading      sync.Mutex // held through a Refresh, and taken before mu
+
+	mu        sync.Mutex
+	file      History // of the last read
+	gen       string
+	fromStart bool             // the first of items is the conversation's first
+	items     []*item          // those shown, by their IDs
+	writing   map[string]*item // Codex's unfinished messages by its IDs, also those without text yet
+	used      int64            // the last ID given to a live message
+	shifts    []shift          // in order
+	above     map[int64]int64  // the offsets of rows that aren't kept any more and have a call's ID
+	count     int64            // of the changes
+	left      int64            // the last change of the rows that aren't kept any more
+	moves     []move           // when something was withdrawn, the last at the end
+	keep      int              // about how many bytes of rows
+	unsure    int64            // where the file ended when its last prompt was held back
+}
+
+// shift says that from the row at off on, the ID of a row is (offset+1)*spread + by. A live
+// message's ID is above those of all rows that can still come before its own, and the rows
+// after that go on from there.
+type shift struct{ off, by int64 }
+
+// ErrGone means that a reader's entry isn't in the conversation any more. What the View says
+// next replaces all the reader has.
+var ErrGone = errors.New("codex: the conversation was numbered anew")
+
+type item struct {
+	conv.Entry
+	off     int64  // of its row, or -1
+	key     string // Codex's ID of the message or the call
+	kind    string // of a live message, as "agentMessage"
+	text    []byte // of a live message
+	parts   int    // of a summary, which it has begun
+	late    bool   // the beginning was missed
+	over    bool   // its turn has ended, so a later read finds its row
+	size    int    // about how many bytes a filed one's events take
+	changed int64
+}
+
+// move says that at one count a reader could no longer go on with the entries from one ID on.
+type move struct{ count, from int64 }
+
+func newGen() string {
+	b := make([]byte, 8)
+	rand.Read(b)
+	return fmt.Sprintf("%x", b)
+}
+
+func NewView(home, thread string) *View {
+	return &View{home: home, thread: thread, keep: keepRows, gen: newGen(), shifts: []shift{{}}, writing: map[string]*item{}, above: map[int64]int64{}}
+}
+
+// Live takes a frame, and reports whether it added a message. Of what Codex does, the file
+// tells: it has a call before app-server says that it began. Only what Codex writes comes
+// from here, until it's filed.
+func (v *View) Live(_ any, l adapter.Live) bool {
+	switch l.Type {
+	case "item/started", "item/completed", "item/agentMessage/delta", "item/reasoning/summaryTextDelta", "turn/completed":
+	default:
+		return false
+	}
+	var f struct {
+		Params struct {
+			ItemID, Delta string
+			SummaryIndex  int
+			Item          struct {
+				ID, Type, Text string
+				Summary        []string
+			}
+		}
+	}
+	if json.Unmarshal(l.Frame, &f) != nil {
+		return false
+	}
+	p := f.Params
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if l.Type == "turn/completed" {
+		v.giveUp()
+		return false
+	}
+	key, kind := cmp.Or(p.ItemID, p.Item.ID), cmp.Or(p.Item.Type, "agentMessage")
+	if l.Type == "item/reasoning/summaryTextDelta" {
+		kind = "reasoning"
+	}
+	if key == "" || kind != "agentMessage" && kind != "reasoning" {
+		return false
+	}
+	m := v.writing[key]
+	if m == nil {
+		if slices.ContainsFunc(v.items, func(m *item) bool { return m.key == key }) {
+			return false // filed, or finished before
+		}
+		m = &item{off: -1, key: key, kind: kind, Entry: conv.Entry{Writing: true}, late: l.Type != "item/started"}
+		v.writing[key] = m
+	}
+	switch l.Type {
+	case "item/started":
+		return false
+	case "item/completed":
+		m.text, m.late, m.Writing = []byte(p.Item.Text), false, false
+		if kind == "reasoning" {
+			m.text = []byte(strings.Join(p.Item.Summary, "\n"))
+		}
+		delete(v.writing, key)
+		if len(m.text) == 0 {
+			v.withdraw(m)
+			return false
+		}
+	default:
+		if p.SummaryIndex > m.parts {
+			m.text, m.parts = append(m.text, '\n'), p.SummaryIndex
+		}
+		m.text = append(m.text, p.Delta...)
+	}
+	if len(m.text) == 0 {
+		return false
+	}
+	v.count++
+	m.changed, m.Events = v.count, nil // made as someone reads it
+	if m.ID != 0 {
+		return false
+	}
+	m.ID = v.fresh()
+	v.items = append(v.items, m)
+	return true
+}
+
+// Ended says that the process has exited and all its output was given to Live.
+func (v *View) Ended(any) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.giveUp()
+}
+
+// giveUp ends the turn. What Codex left unfinished goes, as its file won't have it.
+func (v *View) giveUp() {
+	for _, m := range v.writing {
+		v.withdraw(m)
+	}
+	clear(v.writing)
+	for _, m := range v.items {
+		m.over = true
+	}
+}
+
+func (v *View) withdraw(m *item) {
+	if i := slices.Index(v.items, m); i >= 0 {
+		v.items = slices.Delete(v.items, i, i+1)
+		v.count++
+		v.moved(m.ID)
+	}
+}
+
+// moved says that this change withdraws the ID from.
+func (v *View) moved(from int64) {
+	v.moves = append(slices.DeleteFunc(v.moves, func(m move) bool { return m.from >= from }), move{v.count, from})
+}
+
+// fresh is an ID for a live message after all that are shown.
+func (v *View) fresh() int64 {
+	id := v.id(v.file.end)
+	if n := len(v.items); n > 0 {
+		id = max(id, v.items[n-1].ID/spread*spread)
+	}
+	v.used = max(id+room*spread, v.used+spread)
+	return v.used
+}
+
+// id is that of the row at off.
+func (v *View) id(off int64) int64 {
+	i := len(v.shifts) - 1
+	for v.shifts[i].off > off {
+		i--
+	}
+	return (off+1)*spread + v.shifts[i].by
+}
+
+// off is where the row with this ID begins.
+func (v *View) off(id int64) (int64, bool) {
+	if off, ok := v.above[id]; ok {
+		return off, true
+	}
+	i := len(v.shifts) - 1
+	for i > 0 && (v.shifts[i].off+1)*spread+v.shifts[i].by > id {
+		i--
+	}
+	id -= v.shifts[i].by
+	return id/spread - 1, id > 0 && id%spread == 0
+}
+
+// Refresh reads the end of the file again. It reports whether to look again though nothing
+// new happens: a live message waits for its row, or a prompt for the row that names it.
+// After an error everything stands.
+func (v *View) Refresh(ctx context.Context) (waiting, unfinished bool, err error) {
+	v.reading.Lock()
+	defer v.reading.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, readFor)
+	defer cancel()
+	v.mu.Lock()
+	was, over := v.file, map[*item]bool{}
+	for _, m := range v.items {
+		over[m] = m.off < 0 && m.over
+	}
+	v.mu.Unlock()
+	again := was.gen != ""
+	if again {
+		r, err := was.open(ctx)
+		if err == nil {
+			r.Close()
+		} else if again = false; !errors.Is(err, ErrReplaced) {
+			return false, false, err
+		}
+	}
+	h, u, err := ReadHistory(ctx, v.home, v.thread)
+	if err != nil {
+		return false, false, err
+	}
+	rows, fromStart := u.Entries, u.FromStart
+	for range joinPages {
+		if !again || fromStart || len(rows) == 0 || rows[0].ID <= was.end {
+			break
+		}
+		more, top, err := h.Before(ctx, rows[0].ID)
+		if err != nil {
+			return false, false, err
+		}
+		rows, fromStart = append(more, rows...), top
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if !again && was.gen != "" { // another file
+		v.gen, v.items, v.moves, v.above, v.used = newGen(), nil, nil, map[int64]int64{}, 0
+		v.shifts = []shift{{}}
+		v.count++
+		v.moved(0)
+	}
+	if n := len(rows); n > 0 && rows[n-1].Writing && v.unsure != h.end {
+		rows, v.unsure, unfinished = rows[:n-1], h.end, true
+	}
+	v.file = h
+	v.merge(rows, fromStart, was.end, over)
+	return slices.ContainsFunc(v.items, func(m *item) bool { return m.off < 0 && !m.Writing }), unfinished, nil
+}
+
+// merge puts the last rows of the file, which had ended at end before, in place of those it
+// had from the first of them on, and of the live messages that they hold. Those in over
+// have no place any more either way.
+func (v *View) merge(rows []conv.Entry, fromStart bool, end int64, over map[*item]bool) {
+	was, now, from := v.items, v.count+1, int64(math.MaxInt64)
+	first, calls := int64(math.MaxInt64), map[string]bool{}
+	if len(rows) > 0 {
+		first = rows[0].ID - 1
+	}
+	for _, e := range rows {
+		calls[callOf(e)] = true
+	}
+	delete(calls, "")
+	filed, named, kept := map[int64]*item{}, map[string]*item{}, map[*item]bool{}
+	var next []*item
+	for _, m := range was {
+		switch {
+		case m.off >= 0 && m.off < first && (first <= end || fromStart || len(rows) == 0) && !calls[m.key]:
+			next, kept[m] = append(next, m), true
+			continue
+		case m.off >= first:
+			filed[m.off] = m
+		}
+		if m.key != "" {
+			named[m.key] = m
+		}
+	}
+	last := func() int64 {
+		if len(next) == 0 {
+			return 0
+		}
+		return next[len(next)-1].ID
+	}
+	if len(next) == 0 {
+		v.fromStart = fromStart
+	}
+	for _, e := range rows {
+		off, key := e.ID-1, keyOf(e)
+		m := filed[off]
+		if m == nil && key != "" {
+			m = named[key]
+		}
+		if m == nil || kept[m] || m.ID <= last() {
+			m = &item{Entry: conv.Entry{ID: v.id(off)}}
+		} else if by := m.ID - v.id(off); m.off < 0 && by > 0 {
+			v.shifts = append(v.shifts, shift{off, v.shifts[len(v.shifts)-1].by + by})
+		}
+		if len(e.Events) < len(m.Events) {
+			from = min(from, m.ID)
+		}
+		if m.off != off || !reflect.DeepEqual(m.Events, e.Events) {
+			b, _ := json.Marshal(e.Events)
+			*m = item{Entry: conv.Entry{ID: m.ID, Events: e.Events}, off: off, key: key, size: len(b), changed: now}
+		}
+		next, kept[m] = append(next, m), true
+	}
+	for _, m := range was {
+		if m.off >= 0 || kept[m] || over[m] {
+			continue
+		}
+		if kept[m] = true; m.ID <= last() {
+			from = min(from, m.ID)
+			m.ID, m.changed = v.fresh(), now
+		}
+		next = append(next, m)
+	}
+	for _, m := range was {
+		if !kept[m] {
+			from = min(from, m.ID)
+		}
+	}
+	changed := from < math.MaxInt64 || slices.ContainsFunc(next, func(m *item) bool { return m.changed == now })
+	if v.items = next; changed {
+		v.count = now
+	}
+	if from < math.MaxInt64 {
+		v.moved(from)
+	}
+	v.trim()
+}
+
+// trim lets go of the oldest rows that are too many.
+func (v *View) trim() {
+	size, n := 0, len(v.items)
+	for ; n > 0 && (size < v.keep || n == len(v.items)); n-- {
+		size += v.items[n-1].size
+	}
+	for _, m := range v.items[:n] {
+		if m.off < 0 {
+			break // a live message has nowhere else to be
+		}
+		if v.left = max(v.left, m.changed); m.ID != v.id(m.off) {
+			v.above[m.ID] = m.off
+		}
+		v.items, v.fromStart = v.items[1:], false
+	}
+}
+
+// keyOf is Codex's ID of what a row holds, as its first event has it.
+func keyOf(e conv.Entry) string {
+	if len(e.Events) == 0 {
+		return ""
+	}
+	return e.Events[0].UID
+}
+
+// callOf is that of a row with a call.
+func callOf(e conv.Entry) string {
+	if len(e.Events) > 0 && e.Events[0].Call != nil {
+		return e.Events[0].UID
+	}
+	return ""
+}
+
+// Held is about how many bytes the live messages take.
+func (v *View) Held() (n int) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	for _, m := range v.items {
+		if m.off < 0 {
+			n += 512 + 2*len(m.text)
+		}
+	}
+	return n
+}
+
+// copied is a reader's own copy.
+func (m *item) copied() conv.Entry {
+	if m.off < 0 && m.Events == nil {
+		clip := transcript.Clip{Text: string(m.text)}
+		e := transcript.Event{UID: m.key, Kind: "text", Text: &transcript.Text{Clip: clip}}
+		if m.kind == "reasoning" {
+			e = transcript.Event{UID: m.key, Kind: "thinking", Thinking: &transcript.Thinking{Clip: clip}}
+		}
+		if m.late {
+			e = transcript.Event{UID: m.key, Kind: "notice", Notice: &transcript.Notice{Code: "joined-late",
+				Clip: transcript.Clip{Text: "Reconnected partway through this message. The rest shows when it's finished."}}}
+		}
+		m.Events = []transcript.Event{e}
+	}
+	return shown(conv.Entry{ID: m.ID, Events: m.Events, Writing: m.Writing})
+}
+
+// shown is a copy of an entry as readers get it, with its events' lasting names.
+func shown(e conv.Entry) conv.Entry {
+	name := keyOf(e)
+	e.Events = transcript.Copy(e.Events)
+	for i := range e.Events {
+		if t := e.Events[i].Text; t != nil {
+			t.Row = 0 // the hub reads no pictures by a place in Codex's file yet
+		}
+		e.Events[i].ID, e.Events[i].UID = transcript.EventID{Off: e.ID, N: i}, ""
+		if name != "" {
+			e.Events[i].UID = fmt.Sprintf("%s:%d", adapter.UID(name), i)
+		}
+	}
+	return e
+}
+
+func (v *View) Since(count int64) (conv.Update, int64) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	u := conv.Update{Gen: v.gen, Whole: count == 0 || count < v.left, FromStart: v.fromStart}
+	if i := slices.IndexFunc(v.moves, func(m move) bool { return m.count > count }); i >= 0 && !u.Whole {
+		u.Whole, u.Same = true, v.moves[i].from
+	}
+	if len(v.items) == 0 {
+		u.State = conv.Empty
+	}
+	for _, m := range v.items {
+		if m.changed > count {
+			u.Same = min(u.Same, m.ID)
+		}
+		if u.Whole || m.changed > count {
+			u.Entries = append(u.Entries, m.copied())
+		}
+	}
+	return u, v.count
+}
+
+func (v *View) Before(gen string, id int64) (out []conv.Entry, fromStart, ok bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	for _, m := range v.items {
+		if m.ID < id {
+			out = append(out, m.copied())
+		}
+	}
+	return out, v.fromStart, gen == v.gen
+}
+
+func (v *View) Entry(gen string, id int64) (conv.Entry, bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	i := slices.IndexFunc(v.items, func(m *item) bool { return m.ID == id })
+	if i < 0 || gen != v.gen {
+		return conv.Entry{}, false
+	}
+	return v.items[i].copied(), true
+}
+
+// row is where the row with this ID begins, or for ID 0 the first that is kept.
+func (v *View) row(gen string, id int64) (History, int64, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if gen != v.gen {
+		return History{}, 0, ErrGone
+	}
+	for _, m := range v.items {
+		if m.off >= 0 && (id == 0 || m.ID == id) {
+			return v.file, m.off, nil
+		}
+	}
+	if id == 0 { // with live messages alone
+		return v.file, v.file.end, nil
+	}
+	off, ok := v.off(id)
+	if !ok {
+		return History{}, 0, ErrGone
+	}
+	return v.file, off, nil
+}
+
+// Older reads what comes before the entry id and isn't kept.
+func (v *View) Older(ctx context.Context, gen string, id int64) ([]conv.Entry, bool, error) {
+	h, off, err := v.row(gen, id)
+	if err != nil || off == 0 {
+		return nil, err == nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, readFor)
+	defer cancel()
+	entries, fromStart, err := h.Before(ctx, off+1)
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if gen != v.gen {
+		return nil, false, ErrGone
+	}
+	for i, e := range entries {
+		e.ID = v.id(e.ID - 1)
+		entries[i] = shown(e)
+	}
+	return entries, fromStart, err
+}
+
+// OlderEntry reads one entry that isn't kept.
+func (v *View) OlderEntry(ctx context.Context, gen string, id int64) (conv.Entry, error) {
+	h, off, err := v.row(gen, id)
+	if err != nil {
+		return conv.Entry{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, readFor)
+	defer cancel()
+	e, err := h.Entry(ctx, off+1)
+	if e.ID = id; err != nil {
+		return conv.Entry{}, err
+	}
+	return shown(e), nil
+}

@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -56,7 +57,9 @@ func (h History) open(ctx context.Context) (*jsonl.Reader, error) {
 // ReadHistory gives conv.Pages.Take the last entries. As for Before and
 // Entry, these are whole rows. Pages applies the wire budget after the hub
 // has marked messages and attachments. A missing rollout can mean that a
-// new thread has not had its first turn yet.
+// new thread has not had its first turn yet. The UID of an entry's first event is
+// Codex's ID of the message or the call, or for a prompt of noclip's its line's. A last
+// prompt is still Writing until the row that names it is filed.
 func ReadHistory(ctx context.Context, home, thread string) (History, conv.Update, error) {
 	if !directory(home) || !uuid.MatchString(thread) {
 		return History{}, conv.Update{}, ErrInput
@@ -202,37 +205,49 @@ func entry(ctx context.Context, r *jsonl.Reader, row jsonl.Row) (conv.Entry, err
 		}
 	}
 	e.Events = rows.Parse(v, transcript.Context{Off: e.ID})
-	for _, ev := range e.Events {
+	name := cmp.Or(p.Get("item", "id").String(), p.Get("id").String())
+	for i := range e.Events {
+		ev := &e.Events[i]
 		if ev.Text != nil {
 			ev.Text.Row = e.ID
 		}
+		if ev.Call != nil {
+			name = cmp.Or(ev.Call.CallID, name)
+		}
 		if ev.User != nil && turn != "" {
-			if err := linkPrompt(r, row.Next, turn, ev.User); err != nil {
+			if e.Writing, err = linkPrompt(r, row.Next, turn, ev.User); err != nil {
 				return e, err
 			}
+			if len(ev.User.Sends) > 0 {
+				name = ev.User.Sends[0]
+			}
 		}
+	}
+	if len(e.Events) > 0 {
+		e.Events[0].UID = name
 	}
 	return e, nil
 }
 
 // In 0.177.3 the prompt and its completion have unrelated item IDs.
 // Only take a send ID from the immediately following completion in this
-// turn, never by searching the history for the same words.
-func linkPrompt(r *jsonl.Reader, off int64, turn string, u *transcript.UserMsg) error {
+// turn, never by searching the history for the same words. It says whether that
+// is still to be filed.
+func linkPrompt(r *jsonl.Reader, off int64, turn string, u *transcript.UserMsg) (more bool, err error) {
 	row, ok, err := r.Next(off)
 	if err != nil || !ok {
-		return err
+		return !ok && err == nil, err
 	}
 	if len(u.Images) != 0 || row.TooLarge || dense(row.Data) {
-		return nil
+		return false, nil
 	}
 	v, err := transcript.Decode(row.Data)
 	if err != nil || v.Get("type").String() != "event_msg" {
-		return nil
+		return false, nil
 	}
 	p := v.Get("payload")
 	if p.Get("type").String() != "item_completed" || p.Get("turn_id").String() != turn {
-		return nil
+		return false, nil
 	}
 	item := p.Get("item")
 	client := item.Get("client_id").String()
@@ -241,7 +256,7 @@ func linkPrompt(r *jsonl.Reader, off int64, turn string, u *transcript.UserMsg) 
 		len(content) == 1 && content[0].Get("type").String() == "text" && content[0].Get("text").String() == u.Text {
 		u.Sends = []string{client}
 	}
-	return nil
+	return false, nil
 }
 
 // The same exec_command occurs as a function call, a structured pair

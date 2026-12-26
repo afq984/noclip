@@ -3,13 +3,13 @@ package claude
 import (
 	"cmp"
 	"crypto/rand"
-	"crypto/sha256"
 	"fmt"
 	"math"
 	"reflect"
 	"slices"
 	"strconv"
 
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
@@ -48,12 +48,8 @@ type numbering struct {
 // covers, so both numbers rise.
 type move struct{ count, from int64 }
 
-// UID names what Claude Code gave the ID id, a prompt's line for example, on the
-// screen. An event's uid has its number after it.
-func UID(id string) string {
-	sum := sha256.Sum256([]byte(id))
-	return fmt.Sprintf("%x", sum[:8])
-}
+// UID is adapter.UID.
+func UID(id string) string { return adapter.UID(id) }
 
 // Since is what a reader lacks who last got count, and the count now. Its State
 // says only whether anything is there.
