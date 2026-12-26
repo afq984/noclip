@@ -778,7 +778,8 @@ noclip's notice of an agent that this one started (api.md §2.9, `from.event`) i
 bubble and no box: "helper finished", "helper was interrupted", "helper hit an error",
 "helper stopped", "helper stopped in the middle of its work", "helper didn't start", "Can't tell
 whether helper started".
-What that agent said folds under the row, closed at first. Its name opens it, while it's in the
+The row goes on with the first line of what that agent said, and all of it folds under the row,
+closed at first: drawn like a subagent's report (§7.1). Its name opens it, while it's in the
 list. Words that don't fit beside the name go under it, so that the name is cut only when it's
 longer than a line. Rows that follow each other stand together.
 

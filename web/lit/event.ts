@@ -243,17 +243,25 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
         ><span class="chev" aria-hidden="true"></span>
       </summary>
       <div class="report">
-        ${this.original ? this.clip(e) : this.prose(e, (text) => markdown(ownReport(text)))}
-        ${this.conversation(e.agentId)}
-        <button
-          type="button"
-          class="btn btn-quiet"
-          @click=${() => (this.original = !this.original)}
-        >
-          ${this.original ? "Hide original" : "Show original"}
-        </button>
+        ${this.reported(e)} ${this.conversation(e.agentId)}
+        ${this.originalButton()}
       </div>
     </details>`;
+  }
+  /** What another agent said, as Markdown or as it's recorded. */
+  private reported(e: Clip) {
+    return this.original
+      ? this.clip(e)
+      : this.prose(e, (text) => markdown(ownReport(text)));
+  }
+  private originalButton() {
+    return html`<button
+      type="button"
+      class="btn btn-quiet"
+      @click=${() => (this.original = !this.original)}
+    >
+      ${this.original ? "Hide original" : "Show original"}
+    </button>`;
   }
   /** Whether the card has this plan now, so that it isn't there twice. */
   private onCard(callId: string) {
@@ -461,10 +469,11 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
     const [before, after] = Object.hasOwn(noticeWords, event!)
       ? noticeWords[event!]
       : ["Notice about", ""];
-    const said = !!(e.text || e.more);
+    const said = !!(e.text || e.more),
+      first = said ? firstLine(e.text) : "";
     return html`<div class="agent-notice" data-testid="agent-notice">
       <div class="agent-notice-line">
-        ${before ? html`<span>${before}</span>` : nothing}
+        ${stepIcon("task")}${before ? html`<span>${before}</span>` : nothing}
         ${
           listed
             ? html`<button
@@ -485,13 +494,14 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
                 type="button"
                 class="agent-notice-fold"
                 aria-expanded=${this.expanded ? "true" : "false"}
-                aria-label=${`${[before, who, after].filter(Boolean).join(" ")}: what it said`}
+                aria-label=${`${[before, who, after].filter(Boolean).join(" ")}: ${first || "what it said"}`}
                 @click=${() => {
                   this.expanded = !this.expanded;
                   this.model.unfold("tool", e.uid, this.expanded);
                 }}
               >
                 <span>${after}</span
+                ><span class="agent-notice-first">${first}</span
                 ><span class="chev" aria-hidden="true"></span>
               </button>`
             : html`<span>${after}</span>`
@@ -499,8 +509,8 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
       </div>
       ${
         said && this.expanded
-          ? html`<div class="agent-notice-said">
-              ${e.more ? this.clip(e) : html`<div class="msg-quote">${e.text}</div>`}
+          ? html`<div class="report">
+              ${this.reported(e)} ${this.originalButton()}
             </div>`
           : nothing
       }

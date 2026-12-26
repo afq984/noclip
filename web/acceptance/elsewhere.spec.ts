@@ -481,7 +481,7 @@ test("a message that wasn't delivered is a quiet row in the sender's", async ({
         id: "900000000:0",
         kind: "user",
         source: "system",
-        text: "please look at the parser",
+        text: "One more thing.\n\nplease look at the parser",
         from: { agent: "a-9", name: "helper", event: "undelivered" },
       },
     ]);
@@ -489,6 +489,8 @@ test("a message that wasn't delivered is a quiet row in the sender's", async ({
   const notice = page.getByTestId("agent-notice");
   await expect(notice).toContainText(/Message to\s+helper\s+not delivered/);
   await expect(notice).not.toContainText("parser");
-  await notice.getByRole("button", { name: /what it said/ }).click();
+  await notice
+    .getByRole("button", { name: /not delivered: One more thing/ })
+    .click();
   await expect(notice).toContainText("please look at the parser");
 });

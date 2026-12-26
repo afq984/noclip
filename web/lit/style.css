@@ -3722,10 +3722,15 @@ summary {
   align-items: center;
   column-gap: var(--space-1);
   min-height: var(--target);
-  padding: 0 var(--space-3);
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
+  /* What goes under the first line stands under its words, not under the icon. */
+  --icon: calc(14px + var(--space-2));
+  padding-left: var(--icon);
+  font-size: var(--text-md);
+  line-height: var(--leading-ui);
   color: var(--text-muted);
+}
+.agent-notice-line > .step-icon {
+  margin: 0 var(--space-1) 0 calc(-1 * var(--icon));
 }
 .agent-notice-line button {
   min-height: var(--target);
@@ -3762,16 +3767,28 @@ summary {
 /* The rest of the row opens what the agent said. */
 .agent-notice-fold {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1 12rem;
+  min-width: 0;
   align-items: center;
   gap: var(--space-2);
   text-align: left;
 }
+.agent-notice-fold .chev {
+  margin-left: auto;
+}
 .agent-notice-fold[aria-expanded="true"] .chev {
   transform: rotate(90deg);
 }
-.agent-notice-said {
-  padding: 0 var(--space-3) var(--space-2);
+/* What happened stays whole; what was said gives way. */
+.agent-notice-first {
+  flex-shrink: 1000;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-notice .report {
+  margin-inline: 0;
 }
 /* A coordinator's helpers report one after another: the rows stand together. */
 hub-event:has([data-kind="agent-notice"])
