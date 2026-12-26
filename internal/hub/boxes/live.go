@@ -399,10 +399,11 @@ func (x *liveLoop) refuseOwed(ctx context.Context, a *liveAgent) error {
 	k := a.child
 	x.beside.Go(func() {
 		err := x.refusePermission(ctx, k, p)
-		if ctx.Err() != nil {
+		// The agent ended meanwhile, or the records changed: the next pass looks again.
+		if ctx.Err() != nil || errors.Is(err, errStale) || errors.Is(err, sql.ErrNoRows) {
 			return
 		}
-		if err != nil { // the records changed under it; the next pass looks again
+		if err != nil {
 			log.Printf("box %s: agent %s: permission not refused: %v", k.Box, a.Agent, err)
 			return
 		}

@@ -17,8 +17,8 @@ const (
 	tail           = 4096
 )
 
-// TurnEnd is in each frame that ends a turn. Text within a frame has its quotes escaped,
-// so it's never taken for this.
+// TurnEnd is in each frame that ends a turn, a subagent's too. Text within a frame has its
+// quotes escaped, so it's never taken for this.
 const TurnEnd = `"method":"turn/completed"`
 
 // Bytes stay small in JSON, whatever is in them.

@@ -16,7 +16,7 @@ type codec struct {
 	suspends func(adapter.Observation) (code string, stop bool)
 	stderr   func(state []byte) []byte // the end of what the process printed
 	payload  int                       // the version of an observation's payload
-	turnEnd  string                    // what is in each frame that ends a turn, and in no other
+	turnEnd  string                    // what is in each frame that ends a turn, maybe a subagent's, and in no other
 	// Whether the user and other agents can start, resume and write to its agents. Those of
 	// another are left by a later version of the hub, and only read, listed and ended.
 	offered bool

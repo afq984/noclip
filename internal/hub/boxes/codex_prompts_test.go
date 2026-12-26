@@ -2,6 +2,7 @@ package boxes
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
@@ -9,7 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
+	"github.com/afq984/noclip/internal/transcript"
 )
 
 // A Codex agent gets its messages one at a time, each between two turns and with its text
@@ -312,5 +316,35 @@ func TestHeldText(t *testing.T) {
 	}
 	if line, err = codex.InitializeLine(firstLine); err != nil || heldText(line.Bytes) != "" {
 		t.Errorf("%q reads %q (%v)", line.Bytes, heldText(line.Bytes), err)
+	}
+}
+
+// What the user attaches to a message for a Codex agent is named under the words, as for a
+// Claude Code agent. It has no list of commands.
+func TestCodexFiles(t *testing.T) {
+	offersCodex(t)
+	f := newPlayers(t)
+	f.m.TakeFiles(Attachments{f.db.BlobDir(), t.TempDir(), blob.DefaultLimits()})
+	turn := func(n string) string { return codexTurn(thread1, n, "inProgress") + codexTurn(thread1, n, "completed") }
+	dir := codexIntent(t, "x", map[string]string{"thread": thread1, "says-prompt": turn("one"), "says-prompt2": turn("two"), "says-prompt3": turn("three")}).Requested.Folder
+	a, err := f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "dev_phone", Key: "k", Box: launch.HostID, Harness: "codex", Folder: dir, Name: "helper",
+		Message: StartMessage{RID: randomRID(), Text: "first", Blocks: string(blocksOf(f.upload(t, "dev_phone", "a.png", "x")))}})
+	check(t, err)
+	f.ready(t, launch.HostID, a.Agent)
+	comments, _ := json.Marshal([]transcript.Comment{{Path: "/f", Line: 1, Lines: []string{"x"}, SeenAt: 1, Text: "why?"}})
+	for _, s := range []Send{{Text: "look", Blocks: blocksOf(f.upload(t, "dev_phone", "b.png", "y"))}, {Text: "see", Comments: comments}} {
+		s.Device, s.RID, s.Box, s.Agent, s.Kind, s.Run = "dev_phone", randomRID(), launch.HostID, a.Agent, "text", a.Run
+		_, err := f.m.Send(t.Context(), s, 1<<10, 8)
+		check(t, err)
+	}
+	var heard []string
+	until(t, "three prompts", func() bool { heard = codexHeard(t, dir); return len(heard) == 3 })
+	for i, want := range [][]string{{"first\n", "/a.png"}, {"look\n", "/b.png"}, {"see\n", "why?"}} {
+		if !strings.HasPrefix(heard[i], want[0]) || !strings.Contains(heard[i], want[1]) {
+			t.Errorf("heard %q, want %q", heard[i], want)
+		}
+	}
+	if list, err := f.m.AgentCommands(t.Context(), launch.HostID, a.Agent); err != nil || list == nil || len(list) != 0 {
+		t.Error("it has the commands", list, err)
 	}
 }

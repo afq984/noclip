@@ -341,6 +341,20 @@ func TestCodexStartRefused(t *testing.T) {
 			"a conversation": func(q *AgentStart) { q.Session = thread1 },
 		})
 	})
+	t.Run("a Resume in a box", func(t *testing.T) {
+		offersCodex(t)
+		f := liveFleet(t, 1)
+		id := f.ids[0]
+		f.codexAgent(t, id, "x", map[string]string{"thread": thread1, "says-thread": codexTurn(thread1, "one", "inProgress")})
+		f.ready(t, id, "x")
+		run := f.driverOf(t, id, "x").Run
+		f.stopAgent(t, id, "x")
+		f.ended(t, id, "x")
+		q := AgentResume{Device: "device", Key: "one", Box: id, Agent: "x", Run: run}
+		if _, err := f.m.ResumeAgent(t.Context(), f.s, q); !errors.Is(err, ErrNotOffered) {
+			t.Error(err)
+		}
+	})
 }
 
 func codexRefused(t *testing.T, has []string, starts map[string]func(*AgentStart)) {
