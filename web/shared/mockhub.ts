@@ -2,6 +2,7 @@ import { chatFixture } from "./mock-chat.ts";
 import { boxFixtures, simulateBoxes } from "./mock-boxes.ts";
 import { boxPreview } from "./preview.ts";
 import { MockFiles } from "./mock-files.ts";
+import { MockChanges, type Presented } from "./mock-changes.ts";
 import { MockLong, type LongControl } from "./mock-long.ts";
 import { MockBoxes, type BoxFailure } from "./mock-box-hub.ts";
 import { boxMachine, isBoxRid, isBoxTarget } from "./box-address.ts";
@@ -255,6 +256,7 @@ export class MockHub {
   readonly fixtures: Fixtures;
   readonly boxes: MockBoxes;
   readonly attach = new MockFiles();
+  readonly changes = new MockChanges();
   /**
    * The hub process restarts: a new epoch and an empty delta journal. Sends and
    * their versions, boxes, agents and keys stay. Every client is disconnected.
@@ -273,6 +275,10 @@ export class MockHub {
       c.life++;
       c.setOnline(false);
     }
+  }
+  /** An agent of `box` presents a change. */
+  presentChange(box: string, presented: Presented) {
+    return this.changes.present(box, presented, this.clock);
   }
   /** Called after a send is delivered or an agent is resumed (no send). The
    * mock's delivered outcome is simulated: only a harness acknowledgement
@@ -1146,7 +1152,8 @@ export class MockHub {
           ...[...this.sends.values()].filter((r) => r.device === c.device && isBoxTarget(r.request.m))
             .map((r) => r.state.version)), ...(this.boxes.off ? { off: this.boxes.off } : {}),
           ...(this.attach.limits && this.boxes.boxes.some((b) => b.kind === "host") ? { attach: this.attach.limits } : {}),
-          ...(this.comments && this.boxes.boxes.some((b) => b.kind === "host") ? { comments: this.comments } : {}) } } : {}),
+          ...(this.comments && this.boxes.boxes.some((b) => b.kind === "host") ? { comments: this.comments } : {}),
+          ...(this.changes.offered && this.boxes.boxes.some((b) => b.kind === "host") ? { changes: true } : {}) } } : {}),
       });
       return;
     }
@@ -1228,6 +1235,14 @@ export class MockHub {
           approvalDefaults: this.approvalDefaults,
         });
         this.emit(c, { t: "ok", re: q.id });
+        break;
+      }
+      case "change.open": {
+        if (!this.changes.offered) { err("not_supported"); break; }
+        void this.changes.open(q.box, q.change, q.revision).then((at) => {
+          if (at) this.emit(c, { t: "change.content", re: q.id, ...at });
+          else err("not_found");
+        });
         break;
       }
       case "ask.fetch": {
@@ -2476,6 +2491,10 @@ export interface MockControl {
   offerComments(limits: CommentLimits | false): void;
   /** The hub no longer has what was uploaded. */
   loseBlobs(): void;
+  /** An agent of `box` presents a change. */
+  presentChange(box: string, presented: Presented): ReturnType<MockChanges["present"]>;
+  /** Whether the next welcome says that the hub does changes. */
+  offerChanges(offered: boolean): void;
   /** Changes a box agent as the hub would on seeing something. */
   boxScene(term: string, change: Partial<Agent>): void;
   /** What the file of a subagent of this computer's has; without events there is none. */
@@ -2667,6 +2686,8 @@ export async function createMockTransport(): Promise<Transport> {
     offerAttach: (limits) => hub.attach.offer(limits),
     offerComments: (limits) => (hub.comments = limits || null),
     loseBlobs: () => hub.attach.lose(),
+    presentChange: (box, presented) => hub.presentChange(box, presented),
+    offerChanges: (offered) => (hub.changes.offered = offered),
     setSubagent: (key, events, subagent, cleared) => hub.setSubagent(key, events, subagent, cleared),
     clear: (term) => hub.clear(term),
     terminalSaid: (said) => (hub.boxes.said = said),
