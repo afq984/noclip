@@ -7,6 +7,7 @@ go_library(
         "history.go",
         "lines.go",
         "links.go",
+        "reader.go",
         "steps.go",
     ],
     importpath = "github.com/afq984/noclip/internal/hub/boxes/agy",
@@ -28,10 +29,14 @@ go_test(
         "history_test.go",
         "lines_test.go",
         "links_test.go",
+        "reader_test.go",
         "steps_test.go",
         "traces_test.go",
     ],
     data = glob(["testdata/**"]),
     embed = [":agy"],
-    deps = ["//internal/hub/boxes/adapter"],
+    deps = [
+        "//internal/hub/boxes/adapter",
+        "//internal/transcript/conv",
+    ],
 )
