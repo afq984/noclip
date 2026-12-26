@@ -138,6 +138,11 @@ func Parse(v *t.Value, ctx t.Context) (got []t.Event) {
 			if p.Get("reason").String() == "interrupted" {
 				out = []t.Event{{Kind: "notice", Notice: &t.Notice{Code: "interrupted", Clip: t.Clip{Text: "Interrupted"}}}}
 			}
+		case "task_complete":
+			// Of a turn that failed. Codex writes no message then.
+			if e := p.Get("error"); e != nil && e.IsObject {
+				out = []t.Event{{Kind: "notice", Notice: &t.Notice{Code: "failed", Clip: t.Clip{Text: t.StripANSI(e.Get("message").String())}}}}
+			}
 		case "item_completed":
 			item := p.Get("item")
 			switch typ := item.Get("type").String(); typ {

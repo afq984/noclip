@@ -150,6 +150,8 @@ type EventBody =
         | "hook-prompt"
         /** A view of a box's live messages began partway through one. */
         | "joined-late"
+        /** An error ended the turn here. The text is the harness's reason, or empty. */
+        | "failed"
         /** The user's Interrupt ended the turn here. */
         | "interrupted";
       target?: string;

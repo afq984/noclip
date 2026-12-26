@@ -81,6 +81,8 @@ export const isNotice = (e: TranscriptEvent) =>
 
 /** The call by which an agent turns to planning. It takes nothing and tells nothing. */
 const planning = "EnterPlanMode";
+/** A harness's own words, with its line ends. */
+const asWritten = (text: string) => html`<p class="as-written">${text}</p>`;
 type Result = Extract<TranscriptEvent, { kind: "result" }>;
 const wentWrong = (r: Result) => r.status === "error" || r.status === "denied";
 /** How much a result says: its lines, or that it's a picture, which has none. */
@@ -247,6 +249,19 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
         ${this.originalButton()}
       </div>
     </details>`;
+  }
+  /** Why a turn failed, for a harness that writes no message then: its own words, as text. */
+  private failed(e: Clip) {
+    return html`<section class="start-failed" data-testid="turn-failed">
+      <p class="start-failed-head">Stopped by an error</p>
+      ${
+        e.text || e.more
+          ? this.prose(e, asWritten)
+          : html`<p>
+              ${this.model.agent?.harnessName ?? "The agent"} gave no reason.
+            </p>`
+      }
+    </section>`;
   }
   /** What another agent said, as Markdown or as it's recorded. */
   private reported(e: Clip) {
@@ -729,6 +744,10 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
         break;
       case "notice": {
         if (e.code === "channel") return nothing;
+        if (e.code === "failed") {
+          body = this.failed(e);
+          break;
+        }
         // Said as what it is to the reader; the code is the harness's word.
         const heading =
           e.code === "command-output"

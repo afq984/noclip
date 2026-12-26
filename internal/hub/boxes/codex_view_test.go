@@ -80,6 +80,8 @@ func TestCodexConversation(t *testing.T) {
 						got += "> " + ev.User.Text
 					} else if ev.Text != nil {
 						got += ev.Text.Text
+					} else if ev.Notice != nil {
+						got += ev.Notice.Code + ": " + ev.Notice.Text
 					}
 					if e.Writing {
 						got += "…"
@@ -114,12 +116,19 @@ func TestCodexConversation(t *testing.T) {
 		t.Error("the app is told", got.Transcript, got.Conv, err)
 	}
 
+	// All that Codex says of a turn that failed is its end, and the file has why.
+	files(`"event_msg","payload":{"type":"task_complete","turn_id":"two","error":{"message":"Not allowed."}}`)
+	next("|> Look.|All done.")
+	check(t, os.WriteFile(dir+"/ends-prompt2", []byte(codexTurn(thread1, "two", "failed")), 0600))
+	f.message(t, "dev_phone", id, a.Agent, "More.")
+	next("|> Look.|All done.|failed: Not allowed.")
+
 	f.stopAgent(t, id, a.Agent)
 	f.ended(t, id, a.Agent)
 	files(said("user", "input_text", "msg_2", "And now?"), said("assistant", "output_text", "m2", "From a terminal."))
-	next("|> Look.|All done.|> And now?|From a terminal.")
+	next("|> Look.|All done.|failed: Not allowed.|> And now?|From a terminal.")
 	files(said("assistant", "output_text", "m3", "Again.")) // the end is read, and nothing tells of this one
-	next("|> Look.|All done.|> And now?|From a terminal.|Again.")
+	next("|> Look.|All done.|failed: Not allowed.|> And now?|From a terminal.|Again.")
 
 	// A conversation that was there isn't shown as empty once its file is gone.
 	check(t, os.Remove(path))

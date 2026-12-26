@@ -147,6 +147,9 @@ func TestInterruptedTurn(tst *testing.T) {
 	for _, tc := range []struct{ row, want string }{
 		{`{"type":"event_msg","payload":{"type":"turn_aborted","reason":"interrupted"}}`, "interrupted"},
 		{`{"type":"event_msg","payload":{"type":"turn_aborted","reason":"replaced"}}`, ""},
+		{`{"type":"event_msg","payload":{"type":"task_complete","error":{"message":"No."}}}`, "failed"},
+		{`{"type":"event_msg","payload":{"type":"task_complete","error":null}}`, ""},
+		{`{"type":"event_msg","payload":{"type":"task_complete"}}`, ""},
 		{`{"type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"<turn_aborted>context</turn_aborted>"}]}}`, ""},
 		{`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<turn_aborted>context</turn_aborted>"}]}}`, "prompt"},
 	} {

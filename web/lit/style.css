@@ -3751,6 +3751,10 @@ summary {
   overflow-wrap: anywhere;
   user-select: text;
 }
+.as-written {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 /* noclip's notice of an agent this one started: one quiet row, no bubble and no box. */
 .agent-notice-line {
   display: flex;

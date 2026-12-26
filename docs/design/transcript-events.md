@@ -173,8 +173,8 @@ type Hunk struct {
 ```
 
 Notice codes are `command-output`, `summary`, `background`, `task-notification`,
-`non-human-origin`, `row-too-large`, `row-overflow` and `interrupted`. The client renders an origin notice
-as a collapsed **System** step. Its target is `task notification` for `task-notification` and
+`non-human-origin`, `row-too-large`, `row-overflow`, `failed` and `interrupted`. The client renders an
+origin notice as a collapsed **System** step. Its target is `task notification` for `task-notification` and
 the origin kind for `non-human-origin`. The step body holds the notice text.
 
 ### 1.3 Client rules
@@ -217,8 +217,8 @@ the origin kind for `non-human-origin`. The step body holds the notice text.
   - `message.usage` (Later).
 - **Codex:**
   - `session_meta`, `turn_context`, `world_state`, `token_usage_record`;
-  - every `event_msg` except `item_completed` and interrupted `turn_aborted`. Completed
-    `UserMessage`, `AgentMessage` and `Reasoning` items double-book `response_item`.
+  - every `event_msg` except `item_completed`, interrupted `turn_aborted` and a failed `task_complete`.
+    Completed `UserMessage`, `AgentMessage` and `Reasoning` items double-book `response_item`.
     Other unmapped items stay visible as unknowns.
   - `developer` messages, `<environment_context>` user messages and encrypted reasoning;
   - row `metadata`, `internal_chat_message_metadata_passthrough`,
@@ -320,6 +320,7 @@ So each item maps to a self-contained call and result, and `exec` itself is plum
 | `response_item/custom_tool_call_output` (exec) | `result{status:"ok", text:"", more:{bytes, lines, h}}`. The output stays behind a handle. |
 | `response_item/function_call`, `custom_tool_call` (other names) | `call` as collie: JSON-string `arguments`, raw-string `input` (`codex.ts:156-202`) |
 | `response_item/function_call_output`, `custom_tool_call_output` (other) | `result`: unwrap `{"output","metadata"}` and take `Exit` from `metadata.exit_code` (`codex.ts:136-154, 264-306`) |
+| `event_msg/task_complete` with an `error` | `notice{failed}` with its message: the turn failed. Codex writes no message then (measured, 0.180.0) |
 | `event_msg/turn_aborted` with `reason:"interrupted"` | `notice{interrupted}`. In 0.177.3 the adjacent developer message is context. |
 | `event_msg/item_completed`, `CommandExecution` | N=0 `call{callId: item.id, name:"exec_command", tool, title, command}`; N=1 `result{callId: item.id, status, exit: exit_code, text: aggregated_output}` |
 | `event_msg/item_completed`, `FileChange` | N=0 `call{callId: item.id, name:"apply_patch", tool:"edit", path, diff}`; N=1 `result{status, text: stderr}` |

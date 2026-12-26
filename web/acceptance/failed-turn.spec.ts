@@ -1,0 +1,51 @@
+import { test, expect } from "../shared/browser-test.ts";
+import type { TranscriptEvent } from "../shared/protocol.ts";
+
+// A turn that failed has no message of the agent's: a row at its end says why.
+
+test("a failed turn says why between its steps", async ({ page }) => {
+  await page.goto("/a/local/builder?mock=1&scenario=chat");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await expect(page.locator("[data-event-id]").first()).toBeVisible();
+  await page.evaluate(() => {
+    const call = (n: number): TranscriptEvent => ({
+      id: `${900000 + n}:0`,
+      kind: "call",
+      tool: "exec",
+      callId: `c${n}`,
+      name: "Bash",
+      title: `step ${n}`,
+    });
+    const failed = (n: number, text: string): TranscriptEvent => ({
+      id: `${900000 + n}:0`,
+      kind: "notice",
+      code: "failed",
+      text,
+    });
+    window.__mockHub!.appendChatEvents([
+      ...[1, 2, 3].map(call),
+      failed(4, "The model <b>*Big 1.0*</b> is not allowed.\nAsk for it."),
+      ...[5, 6, 7].map(call),
+      failed(8, ""),
+    ]);
+  });
+  const row = page.locator('[data-event-id="900004:0"]');
+  // The reason is text, whatever is in it, with its line ends, and there's nothing to open.
+  await expect(row.locator(".start-failed-head")).toHaveText(
+    "Stopped by an error",
+  );
+  const why = row.locator(".as-written");
+  await expect(why).toBeVisible();
+  expect(await why.innerText()).toBe(
+    "The model <b>*Big 1.0*</b> is not allowed.\nAsk for it.",
+  );
+  await expect(row.locator("details")).toHaveCount(0);
+  await expect(page.locator('details [data-event-id="900004:0"]')).toHaveCount(
+    0,
+  );
+  // The steps on each side fold by themselves.
+  await expect(page.locator(".folded-steps")).toHaveCount(2);
+  await expect(page.locator('[data-event-id="900008:0"]')).toContainText(
+    "gave no reason.",
+  );
+});
