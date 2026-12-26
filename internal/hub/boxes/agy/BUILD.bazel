@@ -2,7 +2,10 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "agy",
-    srcs = ["lines.go"],
+    srcs = [
+        "decode.go",
+        "lines.go",
+    ],
     importpath = "github.com/afq984/noclip/internal/hub/boxes/agy",
     visibility = ["//:__subpackages__"],
     deps = [
@@ -14,6 +17,12 @@ go_library(
 
 go_test(
     name = "agy_test",
-    srcs = ["lines_test.go"],
+    srcs = [
+        "decode_test.go",
+        "lines_test.go",
+        "traces_test.go",
+    ],
+    data = glob(["testdata/**"]),
     embed = [":agy"],
+    deps = ["//internal/hub/boxes/adapter"],
 )

@@ -1,0 +1,172 @@
+package agy
+
+import (
+	"bytes"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
+)
+
+func decode(t *testing.T, in adapter.Input) adapter.Output {
+	t.Helper()
+	out, err := DecodeRead(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func replay(t *testing.T, s string, b []byte) adapter.Output {
+	t.Helper()
+	whole := decode(t, adapter.Input{Session: s, Stdout: b, StdoutEOF: true})
+	var cp adapter.Checkpoint
+	var pieces adapter.Output
+	for i := range b {
+		part := decode(t, adapter.Input{Checkpoint: cp, Session: s, Stdout: b[cp.Stdout : i+1], StdoutEOF: i == len(b)-1})
+		cp.Stdout += part.Stdout
+		cp.Version, cp.State = part.Version, part.State
+		pieces.Observations = append(pieces.Observations, part.Observations...)
+		pieces.Live = append(pieces.Live, part.Live...)
+		pieces.Faults = append(pieces.Faults, part.Faults...)
+	}
+	pieces.Stdout, pieces.Version, pieces.State = cp.Stdout, cp.Version, cp.State
+	if !reflect.DeepEqual(pieces, whole) || whole.Stdout != int64(len(b)) || len(whole.Faults) != 0 {
+		t.Fatalf("split read differs or stalled at %d", cp.Stdout)
+	}
+	for _, l := range whole.Live {
+		if !bytes.HasSuffix(b[:l.End], l.Frame) {
+			t.Fatal("wrong frame offset", l.End)
+		}
+	}
+	return whole
+}
+
+func rpc(method string, n int, body string) string {
+	return `{"jsonrpc":"2.0","id":"` + method + ":" + id(n) + `",` + body + "}\n"
+}
+
+func TestReplies(t *testing.T) {
+	failure := `"error":{"code":-32000,"message":"failed"}`
+	raw := rpc("session/new", 1, failure) + rpc("session/prompt", 2, failure) + rpc("future", 3, `"result":[42]`) + rpc("future", 4, failure)
+	out := replay(t, session, []byte(raw))
+	if len(out.Observations) != 4 || len(out.Live) != 0 {
+		t.Fatal(out)
+	}
+	for i, o := range out.Observations {
+		if o.Correlation != id(i+1) {
+			t.Fatal(o)
+		}
+		if i == 1 {
+			if o.Kind != "result" || o.Turn != id(2) || !strings.Contains(string(o.Payload), `"status":"failed"`) {
+				t.Fatal(o)
+			}
+		} else if o.Kind != "control" || o.Turn != "" {
+			t.Fatal(o)
+		}
+		if i != 2 && !strings.Contains(string(o.Payload), `"code":-32000`) {
+			t.Fatal(o)
+		}
+	}
+}
+
+func TestRequestDirection(t *testing.T) {
+	for _, q := range []string{"1", `"1"`, "9007199254740993", `"session/prompt:` + id(3) + `"`} {
+		raw := `{"jsonrpc":"2.0","method":"future","id":` + q + `,"params":[]}` + "\n"
+		out := replay(t, "", []byte(raw))
+		if len(out.Observations) != 1 || len(out.Live) != 1 || !out.Live[0].Unrecognized {
+			t.Fatal(out)
+		}
+		o := out.Observations[0]
+		if o.Kind != "permission" || o.Question != q || o.Turn != "" || o.Correlation != "" {
+			t.Fatal(o)
+		}
+		if _, err := RefuseLine(id(2), o.Question); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func update(s, u string) string {
+	return `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + s + `","update":` + u + "}}\n"
+}
+
+func TestSessionScope(t *testing.T) {
+	other := id(2)
+	raw := rpc("session/resume", 1, `"result":{"sessionId":"`+other+`"}`) +
+		update(other, `{"sessionUpdate":"tool_call","toolCallId":"foreign"}`) +
+		`{"jsonrpc":"2.0","method":"session/request_permission","id":0,"params":{"sessionId":"` + other + `"}}` + "\n" +
+		update(session, `{"sessionUpdate":"tool_call_update","toolCallId":"own"}`)
+	out := replay(t, session, []byte(raw))
+	if len(out.Observations) != 2 || out.Observations[0].Kind != "fault" || out.Observations[1].Question != "0" ||
+		len(out.Live) != 1 || !bytes.Contains(out.Live[0].Frame, []byte("own")) {
+		t.Fatal(out)
+	}
+}
+
+func TestUnknown(t *testing.T) {
+	raw := update(session, `{"sessionUpdate":"future","status":{"unknown":true}}`) +
+		update(session, `{"sessionUpdate":"agent_message_chunk","content":{"type":"image"}}`) +
+		`{"jsonrpc":"2.0","method":"future/notice","params":[1]}` + "\n"
+	out := replay(t, session, []byte(raw))
+	if len(out.Observations) != 0 || len(out.Live) != 3 {
+		t.Fatalf("lost unknown notification: %d live, %d observations", len(out.Live), len(out.Observations))
+	}
+	for i, typ := range []string{"future", "agent_message_chunk", "future/notice"} {
+		if v := out.Live[i]; v.Type != typ || !v.Unrecognized {
+			t.Fatal(v)
+		}
+	}
+}
+
+func TestFaults(t *testing.T) {
+	good := rpc("session/prompt", 9, `"result":{"stopReason":"end_turn"}`)
+	for _, bad := range []string{
+		"bad\n", "\xff\n", `{"jsonrpc":"2.0","method":"future","id":null}` + "\n",
+		rpc("initialize", 1, `"result":{"protocolVersion":2}`),
+		rpc("session/new", 2, `"result":{}`),
+		rpc("session/prompt", 3, `"result":null`),
+		strings.Replace(good, `"result"`, `"method":null,"result"`, 1),
+		strings.Replace(good, `"result"`, `"method":"","result"`, 1),
+		rpc("session/prompt", 5, `"result":{"stopReason":"cancelled"},"error":null`),
+		rpc("session/prompt", 6, `"error":{}`),
+		strings.Replace(good, id(9), "bad", 1),
+		update(session, `{"sessionUpdate":"agent_message_chunk","content":{"type":"text"}}`),
+		update(session, `{"sessionUpdate":"tool_call_update"}`),
+	} {
+		out := replay(t, session, []byte(bad+good+strings.TrimSuffix(good, "\n")))
+		if len(out.Observations) != 3 || out.Observations[1].Turn != id(9) {
+			t.Fatal(bad, out)
+		}
+		for i, code := range map[int]string{0: "malformed", 2: "truncated"} {
+			if got, ok := Suspends(out.Observations[i]); !ok || got != code {
+				t.Fatal(bad, out.Observations[i])
+			}
+		}
+	}
+}
+
+func TestLimits(t *testing.T) {
+	for _, c := range []adapter.Checkpoint{{Version: 2, State: []byte("{}")}, {Version: 1, State: []byte("null")}, {Version: 1, State: []byte(`{"Session":"invalid"}`)}, {Version: 1, State: make([]byte, adapter.MaxState+1)}} {
+		out := decode(t, adapter.Input{Checkpoint: c, Stdout: []byte("bad\n")})
+		if out.Stdout != 0 || len(out.Faults) != 1 || out.Faults[0].Code != "state" {
+			t.Fatal("bad checkpoint accepted")
+		}
+	}
+	out := decode(t, adapter.Input{Checkpoint: adapter.Checkpoint{Stdout: 33}, Stdout: make([]byte, adapter.MaxLine), Stderr: bytes.Repeat([]byte("a"), 5000)})
+	if out.Stdout != 0 || out.Stderr != 5000 || len(out.Faults) != 1 || out.Faults[0].Code != "oversized" || out.Faults[0].Offset != 33 || len(Stderr(out.State)) != 4096 || len(out.State) > adapter.MaxState {
+		t.Fatal(out.Faults)
+	}
+}
+
+func TestUnknownStopReason(t *testing.T) {
+	out := replay(t, session, []byte(rpc("session/prompt", 4, `"result":{"stopReason":"future"}`)))
+	if len(out.Observations) != 1 {
+		t.Fatal(out)
+	}
+	o := out.Observations[0]
+	if code, ok := Suspends(o); !ok || code != "stop_reason" || o.Correlation != id(4) || !bytes.Contains(o.Payload, []byte(`"stopReason":"future"`)) {
+		t.Fatal(o)
+	}
+}

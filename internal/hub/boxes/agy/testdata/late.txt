@@ -1,0 +1,11 @@
+> {"id":"session/prompt:00000000-0000-4000-8000-000000000005","jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"t70","type":"text"}],"sessionId":"10000000-0000-4000-8000-000000000001"}}
+< {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"10000000-0000-4000-8000-000000000001","update":{"content":{"text":"ready","type":"text"},"messageId":"step-281","sessionUpdate":"agent_message_chunk"}}}
+< {"id":"session/prompt:00000000-0000-4000-8000-000000000005","jsonrpc":"2.0","result":{"stopReason":"end_turn"}}
+> {"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"10000000-0000-4000-8000-000000000001"}}
+> {"id":"session/prompt:00000000-0000-4000-8000-000000000006","jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"late-test","type":"text"}],"sessionId":"10000000-0000-4000-8000-000000000001"}}
+< {"id":"session/prompt:00000000-0000-4000-8000-000000000006","jsonrpc":"2.0","result":{"stopReason":"cancelled"}}
+> {"id":"session/prompt:00000000-0000-4000-8000-000000000007","jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"t71","type":"text"}],"sessionId":"10000000-0000-4000-8000-000000000001"}}
+< {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"10000000-0000-4000-8000-000000000001","update":{"content":{"text":"late-test","type":"text"},"sessionUpdate":"user_message_chunk"}}}
+< {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"10000000-0000-4000-8000-000000000001","update":{"content":{"text":"ready","type":"text"},"messageId":"step-284","sessionUpdate":"agent_message_chunk"}}}
+< {"id":"session/prompt:00000000-0000-4000-8000-000000000007","jsonrpc":"2.0","result":{"stopReason":"end_turn"}}
+> {"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"10000000-0000-4000-8000-000000000001"}}
