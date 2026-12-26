@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	t "github.com/afq984/noclip/internal/transcript"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -39,8 +40,10 @@ func Parse(v *t.Value, ctx t.Context) (got []t.Event) {
 			}
 			content := p.Get("content").List()
 			kinds := p.Get("internal_chat_message_metadata_passthrough", "content_item_kinds").List()
+			theirs := func(kind *t.Value) bool { return !ownKinds[kind.String()] }
+			all := len(kinds) > 0 && !slices.ContainsFunc(kinds, theirs)
 			for i, b := range content {
-				own := role == "user" && len(kinds) == len(content) && ownKinds[kinds[i].String()]
+				own := role == "user" && (all || len(kinds) == len(content) && !theirs(kinds[i]))
 				if b.Get("type").String() == blockType && !own {
 					pieces = append(pieces, b.Get("text").String())
 				}
@@ -67,8 +70,9 @@ func Parse(v *t.Value, ctx t.Context) (got []t.Event) {
 			} else if role == "assistant" && text != "" {
 				out = []t.Event{{Kind: "text", Text: &t.Text{Clip: t.Clip{Text: text}}}}
 			}
-		case "additional_tools":
-			// Tool definitions are harness context, not conversation speech.
+		case "additional_tools", "configuration_update":
+			// Tool definitions, and the effort once it has changed, are harness context, not
+			// conversation speech.
 		case "agent_message":
 			// These are inter-agent words, never operator prompts. Encrypted
 			// blocks are transport context and must not enter displayed text.

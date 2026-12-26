@@ -189,6 +189,7 @@ func TestInterruptedTurn(tst *testing.T) {
 		{`{"type":"event_msg","payload":{"type":"task_complete","error":{"message":"No."}}}`, "failed"},
 		{`{"type":"event_msg","payload":{"type":"task_complete","error":null}}`, ""},
 		{`{"type":"event_msg","payload":{"type":"task_complete"}}`, ""},
+		{`{"type":"response_item","payload":{"type":"configuration_update","reasoning":{"effort":"low"}}}`, ""},
 		{`{"type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"<turn_aborted>context</turn_aborted>"}]}}`, ""},
 		{`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<turn_aborted>context</turn_aborted>"}]}}`, "prompt"},
 	} {
@@ -228,7 +229,8 @@ func TestWhatCodexSaysAsTheUser(tst *testing.T) {
 		{`["shell.user_command"]`, `["<user_shell_command>ls</user_shell_command>"]`, "user: <user_shell_command>ls</user_shell_command>"},
 		{`["unknown"]`, `["Who knows"]`, "user: Who knows"},
 		{`[]`, `["# AGENTS.md instructions for /work"]`, "user: # AGENTS.md instructions for /work"},
-		{`["generic.turn_aborted"]`, `["Of one kind,","two pieces"]`, "user: Of one kind,\ntwo pieces"},
+		{`["generic.turn_aborted"]`, `["Of one kind,","two pieces"]`, ""},
+		{`["images.wrapper","user.text"]`, `["Of two kinds,","three","pieces"]`, "user: Of two kinds,\nthree\npieces"},
 		{subagentKind, `["<subagent_notification>\n{\"agent_path\":\"x\",\"status\":{\"completed\":\"All good.\"}}\n</subagent_notification>"]`, "task-notification: All good."},
 		{subagentKind, `["<subagent_notification>{\"status\":{\"completed\":null}}</subagent_notification>"]`, "task-notification: completed"},
 		{subagentKind, `["<subagent_notification>{\"status\":\"shutdown\"}</subagent_notification>"]`, "task-notification: shutdown"},

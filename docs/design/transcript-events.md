@@ -230,7 +230,8 @@ the origin kind for `non-human-origin`. The step body holds the notice text.
     `images.resize_notice` is among them by its name; it was never seen. A
     `multi_agent.subagent_notification` is the same notice as Claude Code's `task-notification`;
   - row `metadata`, `internal_chat_message_metadata_passthrough`,
-    `inter_agent_communication_metadata` and `response_item/additional_tools` (tool definitions).
+    `inter_agent_communication_metadata`, `response_item/additional_tools` (tool definitions) and
+    `response_item/configuration_update` (the effort, once it has changed).
 
 ## 2. Mapping
 
