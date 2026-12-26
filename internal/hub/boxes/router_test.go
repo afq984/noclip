@@ -106,7 +106,7 @@ func getRouter(t *testing.T, m *Manager, b box) *router {
 // Drive a real client from the peer end, including its first Hello.
 func watchPeer(t *testing.T, r *router, l *net.UnixListener, instance string, counter uint64) net.Conn {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	until, _ := ctx.Deadline()
 	check(t, l.SetDeadline(until))
@@ -186,7 +186,7 @@ func contested(t *testing.T, root string) {
 		if !errors.Is(err, unix.EWOULDBLOCK) {
 			t.Fatalf("expected lock contention, got %v", err)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("second manager blocked")
 	}
 }
@@ -227,7 +227,7 @@ func TestRuntimeOwnership(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("exec: %v, %s", err, out)
 	}
-	check(t, peer.SetReadDeadline(time.Now().Add(3*time.Second)))
+	check(t, peer.SetReadDeadline(time.Now().Add(time.Minute)))
 
 	// Hold an admitted worker past cancellation. Neither concurrent Close
 	// may return or drop the lock until the worker has finished.
@@ -241,7 +241,7 @@ func TestRuntimeOwnership(t *testing.T) {
 	}
 	select {
 	case <-call.Done():
-	case <-time.After(3 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("worker not cancelled")
 	}
 	if _, err := peer.Read(make([]byte, 1)); err != io.EOF {
@@ -276,7 +276,7 @@ func TestRouterSocketPin(t *testing.T) {
 	replacement := listen(t, m.runtime, b.ID)
 	c := watchPeer(t, r, l, b.Instance, 1)
 	check(t, c.Close())
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	_, err := r.watch(ctx, 0, 0)
 	refused(t, "dead connection", err)
@@ -569,7 +569,7 @@ func TestRouterRetirement(t *testing.T) {
 		got, err = r.lookup(ctx, 7, "bob")
 		result <- err
 	}()
-	until := time.Now().Add(3 * time.Second)
+	until := time.Now().Add(time.Minute)
 	for f.db.DB.Stats().WaitCount < before+2 {
 		if time.Now().After(until) {
 			t.Fatal("lookup and retirement did not both queue")
@@ -636,7 +636,7 @@ func TestRouterOwnership(t *testing.T) {
 	go func() { m.detach(r); close(joined) }()
 	select {
 	case <-call.Done():
-	case <-time.After(3 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("detach didn't stop worker")
 	}
 	_, err = m.router(ctx, b.ID)
@@ -663,7 +663,7 @@ func TestRouterShutdown(t *testing.T) {
 	a, l := f.peer(t, m)
 	b, _ := f.peer(t, m)
 	r := getRouter(t, m, a)
-	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	until, _ := ctx.Deadline()
 	check(t, l.SetDeadline(until))

@@ -304,6 +304,21 @@ test("a long Markdown file's text is drawn in blocks, and a letter typed writes 
   await part(boundary).evaluate((el) => el.scrollIntoView({ block: "center" }));
   expect(await gap(boundary)).toBeCloseTo(await gap(boundary - 2), 0);
 
+  // The + stands beside its part and inside the block, which in some browsers paints nothing
+  // outside itself, and the text still doesn't scroll sideways.
+  expect(
+    await part(boundary).evaluate(
+      (el) =>
+        el.querySelector("[data-gutter]")!.getBoundingClientRect().left -
+        el.closest(".line-block")!.getBoundingClientRect().left,
+    ),
+  ).toBeGreaterThanOrEqual(0);
+  const sideways = () =>
+    view(page)
+      .locator(".viewer-stage")
+      .evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(await sideways()).toBe(0);
+
   await part(boundary).locator("[data-gutter]").click();
   await expect(field).toBeFocused();
   await writes(page, "hub-file-view .prose", ".md-part");
@@ -317,6 +332,40 @@ test.describe("on a phone", () => {
     viewport: { width: 390, height: 844 },
     hasTouch: true,
     isMobile: true,
+  });
+
+  test("a long Markdown file's blocks have room for a picked part's bar", async ({
+    page,
+  }) => {
+    await far(page, "notes.md", 20_091, (i) => (i % 2 ? "" : `para ${i + 1}`));
+    await view(page).getByRole("button", { name: "Close file" }).click();
+    await page.evaluate(() =>
+      window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [
+        {
+          id: "901:0",
+          kind: "text",
+          text: "The [whole](notes.md).",
+          links: [{ target: "notes.md", path: "/home/wh/website/notes.md" }],
+          ts: "2026-11-07T12:00:00Z",
+        },
+      ]),
+    );
+    await transcript(page).getByRole("link", { name: "whole" }).click();
+    const part = view(page).locator('[data-from="1"]');
+    await expect(part).toBeInViewport();
+    // The bar stands 12 px left of its part.
+    expect(
+      await part.evaluate(
+        (el) =>
+          el.getBoundingClientRect().left -
+          el.closest(".line-block")!.getBoundingClientRect().left,
+      ),
+    ).toBeGreaterThanOrEqual(12);
+    expect(
+      await view(page)
+        .locator(".viewer-stage")
+        .evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBe(0);
   });
 
   test("a link far down a long file of wrapped lines stays at its line", async ({

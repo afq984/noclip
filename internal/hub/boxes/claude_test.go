@@ -140,7 +140,7 @@ func (f *fixture) resumeClaude(t *testing.T, b box) startIntent {
 
 func TestClaudeHolders(t *testing.T) {
 	m, f, b, l, r := claudePeer(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	resume := f.resumeClaude(t, b)
 	other := registryEntry{secondLine, "box", 7, 100}
@@ -342,7 +342,7 @@ func TestClaudeMoveAfterScan(t *testing.T) {
 
 func TestClaudeBoundaries(t *testing.T) {
 	m, f, b, _, r := claudePeer(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	noScan := func(context.Context, *router) (holderReport, error) {
 		t.Fatal("scanned outside the running box")

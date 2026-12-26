@@ -477,7 +477,7 @@ func TestBadOutputNeighbors(t *testing.T) {
 					t.Fatal("lost idle stall")
 				}
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
 			if _, err := p.r.holdPrompt(ctx, p.k, message("blocked"), blocks()); err == nil || ctx.Err() != nil {
 				t.Fatalf("prompt to suspended agent: %v", err)

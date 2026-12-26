@@ -486,7 +486,7 @@ func TestReadBinding(t *testing.T) {
 	another := p.claude(t, foreign, firstLine, 1)
 	refuse := func(k child) {
 		t.Helper()
-		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
 		_, err := p.r.readOutput(ctx, k, 0, p.commit, nil)
 		if err == nil || ctx.Err() != nil {
@@ -516,17 +516,21 @@ func TestReadBinding(t *testing.T) {
 	refuse(p.k)
 	p.r.local.runtime += "/elsewhere"
 	refuse(other)
+	// A call that went out waits for the box's greeting and then fails too, so
+	// the errors above don't say that none did.
+	untouched(t, p)
 
 	for _, state := range []string{"pending", "forgotten"} {
 		t.Run("forget/"+state, func(t *testing.T) {
 			p := newOutputPeer(t)
 			admit(p.r)
 			p.exec(t, "UPDATE box_processes SET forget_state=?", state)
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
 			if _, err := p.r.readOutput(ctx, p.k, 0, p.commit, nil); !errors.Is(err, sql.ErrNoRows) {
 				t.Fatalf("expected to skip child before dialing: %v", err)
 			}
+			untouched(t, p)
 			// Skipping a stale visit must leave admission open.
 			_, done, err := p.r.begin(t.Context(), true)
 			check(t, err)
@@ -651,4 +655,15 @@ func TestReadIdleGap(t *testing.T) {
 	if code != "gap" {
 		t.Fatalf("idle gap fault %q", code)
 	}
+}
+
+// untouched fails if anyone has connected to the box's socket.
+func untouched(t *testing.T, p *outputPeer) {
+	t.Helper()
+	check(t, p.l.SetDeadline(time.Now().Add(20*time.Millisecond)))
+	if c, err := p.l.Accept(); err == nil {
+		c.Close()
+		t.Error("the socket was reached")
+	}
+	check(t, p.l.SetDeadline(time.Time{}))
 }

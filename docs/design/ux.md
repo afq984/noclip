@@ -877,11 +877,13 @@ With noclip open in two tabs, neither loses the other's: a write changes only th
 changed, and text and comments written in one show in the other. A file added in one is added to
 what is stored, and the other tab shows it after a reload. What one tab takes back or sends leaves
 the other at once: a file removed or sent, and a message to a box's agent that was cancelled, edited
-or sent again, which the other tab then doesn't send. A `/clear` takes the draft and its files to
-the new conversation, and with them what a tab writes that hasn't heard of it yet, at the end. Where
-both edit the same field, the later edit wins. Known limit: three lists of what waits are still one
-record each, so a second tab's write can lose what another holds in them: messages held for a
-terminal's agent, held chat messages, and answers held offline (5 min).
+or sent again, which the other tab then doesn't send. The exception is a tab that never heard of it,
+as one that was asleep can: it may attach a sent file again, or send a second copy with **Send
+again**. A `/clear` takes the draft and its files to the new conversation, and with them what a tab
+writes that hasn't heard of it yet, at the end. Where both edit the same field, the later edit wins.
+Known limit: three lists of what waits are still one record each, so a second tab's write can lose
+what another holds in them: messages held for a terminal's agent, held chat messages, and answers
+held offline (5 min).
 
 ### 5.4 Held while offline
 

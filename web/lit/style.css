@@ -1283,10 +1283,13 @@ hub-new-agent {
 .prose > .md-heading:first-child {
   margin-top: 0;
 }
-/* A long file's text is in blocks (line-blocks.ts), whose parts stand as they would without. The
-   **+** and the bar of a picked part reach out of them on the left. */
+/* A long file's text is in blocks (line-blocks.ts), whose parts stand as they would without. A
+   block paints nothing outside itself, and not every browser lets it reach past its edge (Safari
+   has no `overflow-clip-margin`): it's as wide as what a part draws beside itself, the bar of a
+   picked one and the **+**. */
 .prose > .line-block {
-  overflow-clip-margin: var(--space-6);
+  margin-inline: calc(-1 * var(--space-4));
+  padding-inline: var(--space-4);
 }
 .prose > .line-block > * + * {
   margin-top: var(--space-3);
@@ -5288,6 +5291,10 @@ tr > * > .md-plus {
   }
   /* Room for it at every width of the window. */
   .viewer--file .viewer-stage:has(> .prose[data-parts]) {
+    padding-inline: var(--space-5);
+  }
+  .viewer--file .prose[data-parts] > .line-block {
+    margin-inline: calc(-1 * var(--space-5));
     padding-inline: var(--space-5);
   }
 }

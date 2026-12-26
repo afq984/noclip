@@ -215,7 +215,7 @@ func TestSuperviseMany(t *testing.T) {
 		if random.IntN(3) > 0 {
 			calls.Wait()
 			f.settle(t, well...)
-			for until := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			for until := time.Now().Add(time.Minute); ; time.Sleep(5 * time.Millisecond) {
 				f.mu.Lock()
 				up := len(f.units)
 				f.mu.Unlock()

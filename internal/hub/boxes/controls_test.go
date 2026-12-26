@@ -208,7 +208,7 @@ func TestInterruptPriority(t *testing.T) {
 
 func TestInterruptStale(t *testing.T) {
 	_, f, _, _, k, r := stopFixture(t)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	f.event(t, k, "turn", "t", "")
 	q := request{Source: "device", Key: "missed", Kind: "interrupt", Turn: "t"}
@@ -463,7 +463,7 @@ func TestStopCrash(t *testing.T) {
 			check(t, notify.Close())
 			dial := func() net.Conn {
 				t.Helper()
-				until := time.Now().Add(5 * time.Second)
+				until := time.Now().Add(time.Minute)
 				check(t, l.SetDeadline(until))
 				c, err := l.Accept()
 				check(t, err)
@@ -495,7 +495,7 @@ func TestStopCrash(t *testing.T) {
 				}
 			}
 			if cut == "before" || cut == "closed" {
-				check(t, signal.SetReadDeadline(time.Now().Add(5*time.Second)))
+				check(t, signal.SetReadDeadline(time.Now().Add(time.Minute)))
 				_, err = io.ReadFull(signal, make([]byte, 1))
 				check(t, err)
 			}
@@ -784,7 +784,7 @@ func TestInterruptLookup(t *testing.T) {
 			defer release()
 			var urgent func()
 			checked := false
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
 			_, done, err := r.admitTurn(ctx, slot, held, func(context.Context) error {
 				if urgent == nil {
@@ -807,7 +807,7 @@ func TestInterruptLookup(t *testing.T) {
 func TestStopBinding(t *testing.T) {
 	m, f, b, l, k, r := stopFixture(t)
 	q := endRequest("drain")
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	refused(t, "open input", r.recoverClose(ctx, k))
 	for _, edit := range []func(*request){

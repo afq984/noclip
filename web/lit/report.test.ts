@@ -52,6 +52,16 @@ test("the first line shows without marks", () => {
   assert.equal(firstLine("---\n```go\nfunc main()"), "func main()");
   assert.equal(firstLine(""), "");
 });
+test("a paragraph on one line gives its start only", () => {
+  const start = "word ".repeat(31) + "word";
+  assert.equal(firstLine(`${start} ${"word ".repeat(500)}`), `${start}…`);
+  assert.equal(
+    firstLine("a" + "\u{1f600}".repeat(500)),
+    `a${"\u{1f600}".repeat(159)}…`,
+  );
+  const fits = "a".repeat(160);
+  assert.equal(firstLine(fits), fits);
+});
 test("what became of it", () => {
   const said = (status: string, text = "x") =>
     reportHeading({ agentId: "a123456", status, text });

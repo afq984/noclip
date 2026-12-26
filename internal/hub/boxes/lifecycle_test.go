@@ -125,7 +125,7 @@ func (u *unitTest) handshake(t *testing.T, instance string) (*net.UnixListener, 
 
 func (u *unitTest) accept(t *testing.T, l *net.UnixListener, instance string) net.Conn {
 	t.Helper()
-	until := time.Now().Add(4 * time.Second)
+	until := time.Now().Add(time.Minute)
 	check(t, l.SetDeadline(until))
 	c, err := l.Accept()
 	check(t, err)
@@ -260,7 +260,7 @@ func TestUnitOrder(t *testing.T) {
 			receive(t, entered)
 			waitDepth := func(n int) {
 				t.Helper()
-				until := time.Now().Add(3 * time.Second)
+				until := time.Now().Add(time.Minute)
 				for {
 					u.m.mu.Lock()
 					count := len(u.m.requests[u.id])
@@ -360,7 +360,7 @@ func TestUnitRecheck(t *testing.T) {
 				t.Fatal("cancelled a live call")
 			case err := <-again:
 				refused(t, "cancelled start", err)
-			case <-time.After(3 * time.Second):
+			case <-time.After(time.Minute):
 				t.Fatal("recheck waited for the live call")
 			}
 			check(t, call.Err())

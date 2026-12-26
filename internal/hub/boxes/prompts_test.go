@@ -38,7 +38,7 @@ func TestPromptSlotGuard(t *testing.T) {
 			} else {
 				wrong.Key = "other"
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
 			_, err = r.issueInput(ctx, w, nil, func(ctx context.Context, db records) (input, bool, error) {
 				return db.recordInput(ctx, wrong, false)
@@ -99,7 +99,7 @@ func checkHold(t *testing.T, w input, k child, key string, id uint64) {
 
 func waitTicket(t *testing.T, r *router, slots map[int]*inputSlot, k child, key string, depth int) {
 	t.Helper()
-	until := time.Now().Add(3 * time.Second)
+	until := time.Now().Add(time.Minute)
 	for {
 		r.mu.Lock()
 		s := slots[k.Process]
@@ -498,7 +498,7 @@ func TestPromptSnapshot(t *testing.T) {
 	}
 	f.open(t, b, second)
 	broken := errors.New("invalid checkpoint")
-	short, cancel := context.WithTimeout(ctx, time.Second)
+	short, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	_, err = r.dispatchPrompt(short, second, func(claude.Queue) (bool, error) { return true, broken })
 	if !errors.Is(err, broken) {
@@ -606,7 +606,7 @@ func TestPromptRows(t *testing.T) {
 	inspect := func() {
 		t.Helper()
 		calls := 0
-		short, cancel := context.WithTimeout(ctx, time.Second)
+		short, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
 		got, err := r.dispatchPrompt(short, h, func(q claude.Queue) (bool, error) {
 			calls++

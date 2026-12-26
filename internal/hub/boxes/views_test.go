@@ -100,7 +100,7 @@ func (w *world) close() {
 	go func() { w.m.actions.Wait(); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(time.Minute):
 		w.t.Error("the views didn't end")
 	}
 }

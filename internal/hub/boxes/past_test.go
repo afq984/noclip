@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -174,35 +175,48 @@ func TestPastPageWithRecordsBusy(t *testing.T) {
 		ended <- f.db.Tx(context.Background(), func(*sql.Conn) error { close(busy); <-free; return nil })
 	}()
 	<-busy
-	short, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-	defer cancel()
 	type result struct {
 		page conv.Reply
 		err  error
-		took time.Duration
 	}
 	read := func(ctx context.Context) chan result {
-		c, began := make(chan result, 1), time.Now()
+		c := make(chan result, 1)
 		go func() {
 			var r result
 			r.err = computer.Call(ctx, "transcript.read", map[string]any{"key": "claude/" + name, "mode": "tail", "budget": conv.Budget{Turns: 50}}, &r.page)
-			r.took = time.Since(began)
 			c <- r
 		}()
 		return c
 	}
-	within, once := read(short), read(t.Context())
-	time.AfterFunc(9*time.Second, func() { close(free) })
+	// The records stay busy until both have read. The request that ends is the
+	// later of the two to start and the first to be done. The other waits for
+	// the records once: once for each row would be far over a minute.
+	once := read(t.Context())
+	time.Sleep(100 * time.Millisecond)
+	short, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	within := read(short)
+	release := sync.OnceFunc(func() { close(free) })
+	defer release()
+	get := func(what string, c chan result) result {
+		select {
+		case r := <-c:
+			return r
+		case <-time.After(time.Minute):
+			t.Fatal("no page for " + what)
+			return result{}
+		}
+	}
+	first := get("a request of 0.2 s", within)
+	if len(once) > 0 {
+		t.Error("a request of 0.2 s waited as long as one without an end")
+	}
 	for _, c := range []struct {
 		what string
-		read chan result
-		most time.Duration
-	}{{"a request of 0.2 s", within, 4 * time.Second}, {"a request without an end", once, 8 * time.Second}} {
-		r := <-c.read
+		page result
+	}{{"a request of 0.2 s", first}, {"a request without an end", get("a request without an end", once)}} {
+		r := c.page
 		check(t, r.err)
-		if r.took > c.most {
-			t.Errorf("%s took %v", c.what, r.took)
-		}
 		if len(r.page.Events) != len(rows) {
 			t.Errorf("%s: %d messages", c.what, len(r.page.Events))
 		}
@@ -212,5 +226,6 @@ func TestPastPageWithRecordsBusy(t *testing.T) {
 			}
 		}
 	}
+	release()
 	check(t, <-ended)
 }

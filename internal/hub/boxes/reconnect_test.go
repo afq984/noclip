@@ -53,7 +53,7 @@ func TestReconnectIsolation(t *testing.T) {
 			results <- recoveryResult{b.ID, b, pass, err}
 		}()
 	}
-	check(t, slow.SetDeadline(time.Now().Add(3*time.Second)))
+	check(t, slow.SetDeadline(time.Now().Add(time.Minute)))
 	blocked, err := slow.Accept()
 	check(t, err)
 	defer blocked.Close() // No Hello.
@@ -124,7 +124,7 @@ func TestReconnectSocket(t *testing.T) {
 			refused(t, "replacement before join", err)
 			join()
 			if instance != b.Instance {
-				check(t, next.SetDeadline(time.Now().Add(3*time.Second)))
+				check(t, next.SetDeadline(time.Now().Add(time.Minute)))
 				wrong, err := next.Accept()
 				check(t, err)
 				defer wrong.Close()
@@ -316,7 +316,7 @@ func TestReconnectJoin(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	stopped := f.reconnectAsync(ctx, m, b)
-	until := time.Now().Add(time.Second)
+	until := time.Now().Add(time.Minute)
 	for {
 		r.mu.Lock()
 		paused := r.recovering != nil

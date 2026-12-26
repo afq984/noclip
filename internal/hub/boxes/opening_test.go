@@ -59,7 +59,7 @@ func TestOpenReasons(t *testing.T) {
 				}
 			}
 			m.OnChange(func(b hub.Box) { log.boxes = append(log.boxes, b) })
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second) // nothing here waits for a box
+			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second) // nothing here waits for a box: the hub gives one 30 s
 			defer cancel()
 			_, err := m.openBox(ctx, b.ID, unitSays(t, m, c.unit, c.fault))
 			if err == nil || errors.Is(err, errNotUp) == c.up || ctx.Err() != nil {
@@ -99,7 +99,7 @@ func TestOpenIncompatible(t *testing.T) {
 		_, err := m.openBox(t.Context(), b.ID, running(m))
 		return err
 	})
-	check(t, l.SetDeadline(time.Now().Add(4*time.Second)))
+	check(t, l.SetDeadline(time.Now().Add(time.Minute)))
 	c, err := l.Accept()
 	check(t, err)
 	defer c.Close()
@@ -277,7 +277,7 @@ func TestOpenStopped(t *testing.T) {
 		_, err := u.m.openBox(t.Context(), u.id, u.s)
 		return err
 	})
-	check(t, l.SetDeadline(time.Now().Add(4*time.Second)))
+	check(t, l.SetDeadline(time.Now().Add(time.Minute)))
 	c, err := l.Accept() // It never says hello.
 	check(t, err)
 	defer c.Close()

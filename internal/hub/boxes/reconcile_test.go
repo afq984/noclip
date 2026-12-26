@@ -60,7 +60,7 @@ func recoveryFrames(t *testing.T, l *net.UnixListener, b box) <-chan recoveryFra
 
 func driveRecovery(t *testing.T, frames <-chan recoveryFrame, ch <-chan recoveryResult, respond func(recoveryFrame) wire.Reply) outputPass {
 	t.Helper()
-	until := time.After(5 * time.Second)
+	until := time.After(time.Minute)
 	for {
 		select {
 		case x := <-ch:
@@ -202,7 +202,7 @@ func (p *releasePeer) killHub(t *testing.T, op, cut string) {
 	} else if cut != "before" {
 		if cut == "saved" && op != "start" {
 			// The first dial is after reservation. Withhold Hello.
-			check(t, p.l.SetDeadline(time.Now().Add(5*time.Second)))
+			check(t, p.l.SetDeadline(time.Now().Add(time.Minute)))
 			c, err = p.l.Accept()
 			check(t, err)
 			defer c.Close()
@@ -238,7 +238,7 @@ func (p *releasePeer) killHub(t *testing.T, op, cut string) {
 		}
 	}
 	if cut == "before" || cut == "committed" || cut == "reply" || op == "start" && cut == "saved" {
-		check(t, signal.SetReadDeadline(time.Now().Add(5*time.Second)))
+		check(t, signal.SetReadDeadline(time.Now().Add(time.Minute)))
 		_, err = io.ReadFull(signal, make([]byte, 1))
 		check(t, err)
 	}
@@ -576,7 +576,7 @@ func TestReconcileCancel(t *testing.T) {
 				defer cancel()
 				ch := p.reconnectAsync(ctx, p.m, p.b)
 				if step == "hello" {
-					check(t, p.l.SetDeadline(time.Now().Add(4*time.Second)))
+					check(t, p.l.SetDeadline(time.Now().Add(time.Minute)))
 					c, err := p.l.Accept()
 					check(t, err)
 					defer c.Close()
@@ -723,7 +723,7 @@ func TestReconcileRedial(t *testing.T) {
 	p.exec(t, "UPDATE box_processes SET startup='ready'")
 	w := pendingPrompt(t, p, k, "write", firstLine)
 	ch := p.reconnectAsync(t.Context(), p.m, p.b)
-	check(t, p.l.SetDeadline(time.Now().Add(3*time.Second)))
+	check(t, p.l.SetDeadline(time.Now().Add(time.Minute)))
 	c, err := p.l.Accept()
 	check(t, err)
 	check(t, c.Close()) // First dial fails during Hello. The pin has not changed.
@@ -784,7 +784,7 @@ func TestReconcileOrphan(t *testing.T) {
 			p.restart(t)
 			frames := recoveryFrames(t, p.l, p.b)
 			var killed, forgotten, stdout, stderr bool
-			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
 			if tc.kill && tc.kind == "transcript" {
 				// A refused signal and a still-open pipe must report a

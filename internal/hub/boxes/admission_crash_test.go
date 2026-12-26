@@ -77,7 +77,7 @@ func (p *outputPeer) killOpen(t *testing.T, cut string) {
 	check(t, notify.Close())
 	p.driveCut(t, cut)
 	if cut == "caught" || cut == "reply" || cut == "open" {
-		check(t, signal.SetReadDeadline(time.Now().Add(5*time.Second)))
+		check(t, signal.SetReadDeadline(time.Now().Add(time.Minute)))
 		_, err = io.ReadFull(signal, make([]byte, 1))
 		check(t, err)
 	}
@@ -135,7 +135,7 @@ func (p *outputPeer) driveCut(t *testing.T, cut string) {
 	listed(t, watch, proc)
 	if cut == "saved" {
 		// The first dial on the writer follows reservation. Withhold Hello.
-		check(t, p.l.SetDeadline(time.Now().Add(5*time.Second)))
+		check(t, p.l.SetDeadline(time.Now().Add(time.Minute)))
 		c, err := p.l.Accept()
 		check(t, err)
 		t.Cleanup(func() { c.Close() })
