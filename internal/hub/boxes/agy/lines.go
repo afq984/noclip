@@ -101,6 +101,19 @@ func PromptLine(id, session, text string) (adapter.Line, error) {
 	return request(id, "session/prompt", object{"sessionId": session, "prompt": []object{{"type": "text", "text": text}}})
 }
 
+// PromptText recovers the original message from a saved PromptLine.
+func PromptText(line []byte) string {
+	var msg struct {
+		Method string
+		Params struct{ Prompt []struct{ Type, Text string } }
+	}
+	if json.Unmarshal(line, &msg) != nil || msg.Method != "session/prompt" ||
+		len(msg.Params.Prompt) != 1 || msg.Params.Prompt[0].Type != "text" {
+		return ""
+	}
+	return msg.Params.Prompt[0].Text
+}
+
 // InterruptLine is a session-wide notification. It has no acknowledgement.
 func InterruptLine(id, session string) (adapter.Line, error) {
 	if !uuid.MatchString(session) {

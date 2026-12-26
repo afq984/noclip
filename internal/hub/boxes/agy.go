@@ -15,7 +15,7 @@ import (
 
 func agyCodec() codec {
 	return codec{
-		line: agy.LineVersion, decode: agy.DecodeRead, suspends: agy.Suspends, stderr: agy.Stderr,
+		line: agy.LineVersion, text: agy.PromptText, decode: agy.DecodeRead, suspends: agy.Suspends, stderr: agy.Stderr,
 		payload: agy.PayloadVersion, assigns: true, first: "handshake", last: "session",
 		launch: (*router).startAgy, step: (*router).agyStep, match: matchAgy,
 		earlyRefusal: true, offsetRefusal: true,

@@ -49,6 +49,24 @@ type inputLine struct {
 	CancelQueued        bool
 }
 
+// A prompt the relay didn't write returns to its hold in wire format.
+// Use its saved version even when the harness is no longer offered.
+func (l inputLine) heldText() string {
+	if l.LineVersion == textVersion {
+		var text string
+		if json.Unmarshal(l.Body, &text) == nil {
+			return text
+		}
+		return ""
+	}
+	for _, c := range codecs {
+		if c.line == l.LineVersion {
+			return c.text(l.Body)
+		}
+	}
+	return ""
+}
+
 type input struct {
 	child
 	request

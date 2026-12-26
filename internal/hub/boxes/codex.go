@@ -137,7 +137,7 @@ func encodeHeld(ctx context.Context, c *sql.Conn, w *input) error {
 	if err := c.QueryRowContext(ctx, "SELECT session FROM box_starts WHERE box=? AND job=?", w.Box, w.Job).Scan(&thread); err != nil {
 		return err
 	}
-	line, err := codexLine(codex.PromptLine(w.LineID, thread, heldText(w.Body)))
+	line, err := codexLine(codex.PromptLine(w.LineID, thread, w.heldText()))
 	if err != nil {
 		return err
 	}
@@ -169,13 +169,4 @@ func heldLine(harness, id, text string) (inputLine, error) {
 	}
 	body, err := json.Marshal(text)
 	return inputLine{LineID: id, LineVersion: textVersion, Body: append(body, '\n')}, err
-}
-
-// heldText is the text of a saved message, whichever its harness. One that Codex's box
-// didn't take is held as the line that it was sent.
-func heldText(body []byte) (text string) {
-	if json.Unmarshal(body, &text) == nil {
-		return text
-	}
-	return cmp.Or(codex.PromptText(body), claude.LineText(body))
 }

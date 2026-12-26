@@ -104,10 +104,14 @@ func TestAgySteps(t *testing.T) {
 // no prompt dispatcher in the hidden installation.
 func reserveAgy(t *testing.T, f *fixture, k child, session string) input {
 	t.Helper()
-	q := message("from-later-hub-" + k.Job)
-	line, err := agyLine(agy.PromptLine(claude.LineID(k.Box, q.Source, q.Key), session, "hello"))
+	return reserveAgyText(t, f, k, session, message("from-later-hub-"+k.Job), "hello")
+}
+
+func reserveAgyText(t *testing.T, f *fixture, k child, session string, q request, text string) input {
+	t.Helper()
+	line, err := agyLine(agy.PromptLine(claude.LineID(k.Box, q.Source, q.Key), session, text))
 	check(t, err)
-	w := input{child: k, request: q, inputLine: line, State: "dispatched", LineBytes: len(line.Body), digest: promptDigest(blocks())}
+	w := input{child: k, request: q, inputLine: line, State: "dispatched", LineBytes: len(line.Body), digest: promptDigest([]promptBlock{{Kind: "text", Data: []byte(text)}})}
 	ctx := t.Context()
 	check(t, f.db.Tx(ctx, func(c *sql.Conn) error {
 		if err := insertRequest(ctx, c, &w); err != nil {
@@ -223,6 +227,9 @@ func TestAgySettlement(t *testing.T) {
 				t.Fatal(got)
 			}
 			if want == "held" {
+				if got.heldText() != "hello" {
+					t.Fatal("lost the returned prompt")
+				}
 				if count(t, p.db, "agy_prompts") != 0 {
 					t.Fatal("old evidence")
 				}
@@ -262,4 +269,25 @@ func TestAgyRefusalSettlement(t *testing.T) {
 		t.Fatal("retried an uncertain refusal", ok, err)
 	}
 	p.status(t, k, "failed/closing")
+}
+
+// Stop can arrive before the hidden hub has settled an agent's message.
+// Its sender still hears which words failed to reach the recipient.
+func TestAgyUndelivered(t *testing.T) {
+	p := newAgyPeer(t)
+	ctx := t.Context()
+	check(t, p.claim(t, p.k.startKey, thread1))
+	sender := p.claude(t, p.b, "sender", 2)
+	p.exec(t, "UPDATE box_processes SET startup='ready'")
+	const text = "What about <this>?\nTwo lines."
+	q := request{Source: agentSource + "sender", Key: "agent-message", Kind: "message"}
+	w := reserveAgyText(t, p.fixture, p.k, thread1, q, heading("another agent", "sender", "")+quote(text))
+	check(t, p.finishInput(ctx, w, client.NotWritten, false, true))
+	got, err := p.inputs(ctx, " WHERE r.box=? AND r.job=? AND r.state='held'", sender.Box, sender.Job)
+	if err != nil || len(got) != 1 {
+		t.Fatal(got, err)
+	}
+	if said, ok := underNotice(got[0].heldText(), "x"); !ok || said != text {
+		t.Fatal(got[0].heldText())
+	}
 }

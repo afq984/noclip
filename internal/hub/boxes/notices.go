@@ -93,20 +93,20 @@ func undelivered(ctx context.Context, c *sql.Conn, box string, hubID uint64, why
 	var k startKey
 	k.Box = box
 	n := notice{box: box, event: "undelivered", at: fmt.Sprint(hubID)}
-	var body []byte
-	err := c.QueryRowContext(ctx, `SELECT s.job,substr(r.source,length(?3)+1),r.body,s.agent,`+ShownName+`
+	var line inputLine
+	err := c.QueryRowContext(ctx, `SELECT s.job,substr(r.source,length(?3)+1),r.body,r.line_version,s.agent,`+ShownName+`
 		FROM box_requests r JOIN `+starts+` s USING(box,job) JOIN box_drivers d ON d.box=s.box AND d.agent=s.agent
 		LEFT JOIN box_processes p ON p.box=s.box AND p.instance=s.instance AND p.process=s.process
 		WHERE r.box=?1 AND r.hub_id=?2 AND r.kind='message' AND substr(r.source,1,length(?3))=?3
 		AND NOT (s.operation<>'resume' AND s.starter=substr(r.source,length(?3)+1) AND coalesce(p.startup,'')<>'ready')`,
-		box, hubID, agentSource).Scan(&k.Job, &n.to, &body, &n.agent, &n.name)
+		box, hubID, agentSource).Scan(&k.Job, &n.to, &line.Body, &line.LineVersion, &n.agent, &n.name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	} else if err != nil {
 		return err
 	}
 	return tell(ctx, c, k, func() error {
-		said, ok := underHeading(heldText(body), n.to)
+		said, ok := underHeading(line.heldText(), n.to)
 		if !ok {
 			return errStale
 		}

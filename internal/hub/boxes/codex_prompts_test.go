@@ -95,9 +95,9 @@ func TestCodexPrompts(t *testing.T) {
 	}
 	f.stopAgent(t, id, "x")
 	f.ended(t, id, "x")
-	var body []byte
-	check(t, f.db.DB.QueryRow("SELECT body FROM box_requests WHERE request_key GLOB 'notice/undelivered/*'").Scan(&body))
-	if said := heldText(body); !strings.HasSuffix(said, "\n\n"+quote("Last.")) {
+	var saved inputLine
+	check(t, f.db.DB.QueryRow("SELECT body,line_version FROM box_requests WHERE request_key GLOB 'notice/undelivered/*'").Scan(&saved.Body, &saved.LineVersion))
+	if said := saved.heldText(); !strings.HasSuffix(said, "\n\n"+quote("Last.")) {
 		t.Errorf("its sender hears %q", said)
 	}
 	if n := len(codexHeard(t, dir)); n != 4 {
@@ -305,17 +305,17 @@ func TestHeldText(t *testing.T) {
 	for _, harness := range []string{"claude", "codex"} {
 		line, err := s.lineFor(harness)
 		check(t, err)
-		if got := heldText(line.Body); got != text {
+		if got := line.heldText(); got != text {
 			t.Errorf("%s: %q reads %q", harness, line.Body, got)
 		}
 	}
-	line, err := codex.PromptLine(firstLine, thread1, text)
+	line, err := codexLine(codex.PromptLine(firstLine, thread1, text))
 	check(t, err)
-	if got := heldText(line.Bytes); got != text {
-		t.Errorf("%q reads %q", line.Bytes, got)
+	if got := line.heldText(); got != text {
+		t.Errorf("%q reads %q", line.Body, got)
 	}
-	if line, err = codex.InitializeLine(firstLine); err != nil || heldText(line.Bytes) != "" {
-		t.Errorf("%q reads %q (%v)", line.Bytes, heldText(line.Bytes), err)
+	if line, err = codexLine(codex.InitializeLine(firstLine)); err != nil || line.heldText() != "" {
+		t.Errorf("%q reads %q (%v)", line.Body, line.heldText(), err)
 	}
 }
 

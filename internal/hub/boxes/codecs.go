@@ -13,7 +13,8 @@ import (
 
 // codec is how the hub reads what the agents of a harness write.
 type codec struct {
-	line     string // the version of the lines that they are sent
+	line     string              // the version of the lines that they are sent
+	text     func([]byte) string // text of a prompt the relay didn't write
 	decode   func(adapter.Input) (adapter.Output, error)
 	suspends func(adapter.Observation) (code string, stop bool)
 	stderr   func(state []byte) []byte // the end of what the process printed
@@ -80,7 +81,7 @@ func init() {
 	codecs = map[string]codec{
 		"agy": agyCodec(),
 		"claude": {
-			line: claude.LineVersion, decode: claude.DecodeRead, suspends: claude.Suspends, stderr: claude.Stderr,
+			line: claude.LineVersion, text: claude.LineText, decode: claude.DecodeRead, suspends: claude.Suspends, stderr: claude.Stderr,
 			payload: claude.PayloadVersion, turnEnd: claudeTurnEnd, offered: true, view: &unbound, noAsk: claude.ModeNoAsk,
 			first: "initialize", last: "initialize", step: func(r *router, ctx context.Context, k child, _ string) (input, error) {
 				return r.initialize(ctx, k)
@@ -105,7 +106,7 @@ func init() {
 			},
 		},
 		"codex": {
-			line: codex.LineVersion, decode: codex.DecodeRead, suspends: codex.Suspends, stderr: codex.Stderr,
+			line: codex.LineVersion, text: codex.PromptText, decode: codex.DecodeRead, suspends: codex.Suspends, stderr: codex.Stderr,
 			payload: codex.PayloadVersion, turnEnd: codex.TurnEnd, offered: true, view: &threadView, noAsk: "default",
 			first: "handshake", last: "thread", step: (*router).codexStep, assigns: true, receipt: codexReceipt,
 			launch: func(r *router, ctx context.Context, i startIntent, _ registryScan, msg messaging, in startIn) (start, error) {
