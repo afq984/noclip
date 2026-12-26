@@ -4,10 +4,7 @@ import { html } from "lit";
 import { Signal } from "signal-polyfill";
 import type { Agent, AgentCommand, BoxRef } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
-
-/** The names that every harness of ours takes, for while the hub has listed none of an agent's
- * own. */
-const usual = /^(clear|new|reset|compact|model|effort)$/;
+import { reportOf } from "./harness.ts";
 /** Left out of the menu, as none does anything for an agent without a terminal. Typed, each still
  * goes. */
 const useless = new Set([
@@ -22,6 +19,13 @@ const useless = new Set([
 const none: AgentCommand[] = [];
 
 const namesOf = (c: AgentCommand) => [c.name, ...(c.aliases ?? [])];
+/** Names alone, as the hub reports a harness's while an agent has listed none. */
+export const named = (names: readonly string[] | undefined): AgentCommand[] =>
+  names?.map((name) => ({ name })) ?? none;
+
+/** A message that would be a command, as "/compact", and no path, as "/home/wh". */
+export const slashWord = (text: string) =>
+  /^\/[A-Za-z][\w:-]*(\s|$)/.test(text);
 
 /** The command that a message begins with, if the agent takes one of that name. */
 export function commandOf(
@@ -30,10 +34,6 @@ export function commandOf(
 ): AgentCommand | undefined {
   const rest = /^\/(?=\S)([^]*)/.exec(text)?.[1];
   if (rest === undefined) return;
-  if (!list.length) {
-    const name = /^\S+/.exec(rest)![0];
-    return usual.test(name) ? { name } : undefined;
-  }
   // A name can have a space, so each is looked for whole. Of two that are there, the longer one
   // is meant.
   let found: AgentCommand | undefined,
@@ -206,6 +206,14 @@ export class Commands {
 
   of(a: Agent | undefined) {
     return (a?.box && this.lists.get()[id(a.box)]) || none;
+  }
+  /** What a message to the agent is taken as a command by: what it has listed, and until it has,
+   * the names that the hub reports for its harness. */
+  taken(model: HubStore, a: Agent | undefined) {
+    const listed = this.of(a);
+    return listed.length || !a?.box
+      ? listed
+      : named(reportOf(model, a.kind)?.commands);
   }
   /** Asks for the agent's list each time "/" is typed first, and shows the last one meanwhile.
    * Called as the app has drawn. */

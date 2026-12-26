@@ -1,0 +1,348 @@
+import type { Page } from "@playwright/test";
+import type { HubFileView } from "../lit/file-view.ts";
+import { expect, test } from "../shared/browser-test.ts";
+import type { Box, BoxHarness } from "../shared/protocol.ts";
+
+// The app offers of each harness what the hub reports noclip can do with it, and never
+// another harness than the one picked (decisions.md 372–375).
+const claude: BoxHarness = {
+  kind: "claude",
+  name: "Claude Code",
+  agents: true,
+  modes: ["bypassPermissions"],
+  places: ["host", "box"],
+  models: true,
+  midTurn: true,
+  commands: ["clear", "compact"],
+  terminal: ["claude", "--resume"],
+};
+const codex: BoxHarness = {
+  kind: "codex",
+  name: "Codex",
+  agents: true,
+  modes: ["bypassPermissions"],
+  places: ["host"],
+  terminal: ["codex", "resume"],
+};
+const models = [
+  { value: "default", name: "Default (recommended)", efforts: [] },
+  { value: "large", name: "Large 2.0", efforts: [] },
+];
+const host = (...harnesses: string[]): Box => ({
+  box: "host",
+  label: "Host",
+  kind: "host",
+  harnesses,
+  phase: "running",
+  models,
+});
+const web = (...harnesses: string[]): Box => ({
+  box: "b-web",
+  label: "web",
+  harnesses,
+  phase: "running",
+  models,
+});
+const both = [host("claude", "codex"), web("claude", "codex")];
+
+/** Changes what the hub reports of the harnesses, and waits until the app has it. */
+async function offer(page: Page, harnesses: BoxHarness[]) {
+  await page.evaluate(
+    (list) => window.__mockHub!.offerHarnesses(list),
+    harnesses,
+  );
+  await page.waitForFunction((want) => {
+    const store = document.querySelector<HubFileView>("hub-file-view")!.model;
+    return store.online && JSON.stringify(store.boxSupport?.harnesses) === want;
+  }, JSON.stringify(harnesses));
+}
+const boxes = (page: Page, list: Box[]) =>
+  page.evaluate((list) => window.__mockHub!.upsert([], list), list);
+
+const screen = (page: Page) => page.getByTestId("new-agent");
+const field = (page: Page) =>
+  screen(page).getByRole("textbox", { name: "Message" });
+const start = (page: Page) =>
+  screen(page).getByRole("button", { name: "Start", exact: true });
+const harness = (page: Page) =>
+  screen(page).getByRole("combobox", { name: "Harness" });
+const model = (page: Page) => screen(page).getByTestId("model-button");
+const asSet = (page: Page) => screen(page).locator(".model-set");
+const refusal = (page: Page) => screen(page).getByTestId("start-refusal");
+const place = (page: Page, name: string) =>
+  screen(page).locator(".place", { hasText: name }).first();
+const picker = (page: Page) => page.getByRole("dialog", { name: "Model" });
+
+type Started = { harness: string; model?: string; effort?: string };
+/** Keeps what each agent.start named. */
+const record = (page: Page) =>
+  page.evaluate(() => {
+    const store = document.querySelector<HubFileView>("hub-file-view")!.model;
+    const ask = store.askRequest.bind(store);
+    const starts: Started[] = [];
+    Object.assign(window, { starts });
+    store.askRequest = (message) => {
+      if (message.t === "agent.start")
+        starts.push({
+          harness: message.harness,
+          ...(message.model ? { model: message.model } : {}),
+          ...(message.effort ? { effort: message.effort } : {}),
+        });
+      return ask(message);
+    };
+  });
+const starts = (page: Page) =>
+  page.evaluate(() => (window as unknown as { starts: Started[] }).starts);
+
+/** New agent, with Claude Code and Codex reported and both boxes holding them. */
+async function newAgent(page: Page, list = both) {
+  await page.goto("/?mock=1&scenario=box-host");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await offer(page, [claude, codex]);
+  await boxes(page, list);
+  await record(page);
+  // The places are those there are when the screen opens.
+  await page.getByRole("button", { name: "New agent" }).click();
+  await place(page, "Host ·").click();
+  await expect(harness(page)).toBeVisible();
+}
+/** Where the rows and the message lie: a tap must not move them. */
+const lie = async (page: Page) => [
+  await place(page, "Host ·").boundingBox(),
+  await place(page, "Box web").boundingBox(),
+  (await field(page).boundingBox())!.y,
+];
+
+for (const size of [
+  { name: "phone", width: 360, height: 700 },
+  { name: "desk", width: 1280, height: 800 },
+])
+  test.describe(`New agent on a ${size.name}`, () => {
+    test.use({ viewport: { width: size.width, height: size.height } });
+
+    test("Codex has no model to pick, and Claude Code's pick stays", async ({
+      page,
+    }) => {
+      await newAgent(page);
+      await model(page).click();
+      await picker(page).getByRole("button", { name: "Large 2.0" }).click();
+      await picker(page).getByRole("button", { name: "Close dialog" }).click();
+      await harness(page).selectOption("Codex");
+      await expect(asSet(page)).toHaveText("Model as set in Codex");
+      await expect(model(page)).toHaveCount(0);
+      await harness(page).selectOption("Claude Code");
+      await expect(model(page)).toContainText("Large 2.0");
+      await expect(asSet(page)).toHaveCount(0);
+      await harness(page).selectOption("Codex");
+      await field(page).fill("/model");
+      await start(page).click();
+      await expect.poll(() => starts(page)).toEqual([{ harness: "codex" }]);
+      await expect(picker(page)).toHaveCount(0);
+    });
+
+    test("a box that can't start Codex keeps it picked and starts nothing", async ({
+      page,
+    }) => {
+      await newAgent(page);
+      await harness(page).selectOption("Codex");
+      await field(page).fill("Fix the login bug");
+      await expect(start(page)).toBeEnabled();
+      await expect(refusal(page)).toHaveText("");
+      const before = await lie(page);
+      await place(page, "Box web").click();
+      await expect(refusal(page)).toHaveText(
+        "noclip can't run Codex in boxes yet. Pick Host or Claude Code.",
+      );
+      await expect(start(page)).toBeDisabled();
+      await expect(harness(page)).toHaveValue("Codex");
+      await field(page).press("Control+Enter");
+      expect(await lie(page)).toEqual(before);
+      await harness(page).selectOption("Claude Code");
+      await expect(refusal(page)).toHaveText("");
+      await expect(start(page)).toBeEnabled();
+      await harness(page).selectOption("Codex");
+      await place(page, "Host ·").click();
+      await expect(refusal(page)).toHaveText("");
+      expect(await lie(page)).toEqual(before);
+      expect(await starts(page)).toEqual([]);
+    });
+
+    test("a place without the picked harness says what would work", async ({
+      page,
+    }) => {
+      await newAgent(page);
+      await harness(page).selectOption("Codex");
+      await field(page).fill("Fix the login bug");
+      await boxes(page, [host("claude"), web("claude", "codex")]);
+      await expect(refusal(page)).toHaveText(
+        "Host doesn't have Codex. Pick Claude Code.",
+      );
+      await expect(harness(page)).toHaveValue("Codex");
+      await expect(start(page)).toBeDisabled();
+      await boxes(page, [host("claude", "codex"), web()]);
+      await expect(refusal(page)).toHaveText("");
+      await place(page, "Box web").click();
+      await expect(refusal(page)).toHaveText(
+        "No agent can be started here. Pick another place.",
+      );
+      await expect(start(page)).toBeDisabled();
+    });
+
+    test("with nothing to start, it says so", async ({ page }) => {
+      await newAgent(page);
+      await field(page).fill("Fix the login bug");
+      await offer(page, [
+        { ...claude, agents: false },
+        { ...codex, agents: false },
+      ]);
+      await boxes(page, both);
+      await expect(refusal(page)).toHaveText("No agent can be started now.");
+      // The words about Host would lie over them.
+      await expect(screen(page).locator(".host-note b")).toBeHidden();
+      await expect(start(page)).toBeDisabled();
+      await expect(harness(page)).toHaveCount(0);
+      await expect(model(page)).toHaveCount(0);
+      await expect(asSet(page)).toHaveCount(0);
+    });
+
+    test("a command of Claude Code is a message for Codex, files and all", async ({
+      page,
+    }) => {
+      await newAgent(page);
+      await screen(page)
+        .locator('[data-testid="attach"] + input[type=file]')
+        .setInputFiles({
+          name: "notes.md",
+          mimeType: "text/markdown",
+          buffer: Buffer.from("# Notes\n"),
+        });
+      await field(page).fill("/compact");
+      const why = screen(page).getByTestId("start-why");
+      await expect(why).not.toHaveText("");
+      await expect(start(page)).toBeDisabled();
+      await harness(page).selectOption("Codex");
+      await expect(why).toHaveText("");
+      await expect(start(page)).toBeEnabled();
+    });
+  });
+
+/** The one agent of a box, working, as Codex runs it. */
+async function codexAgent(page: Page) {
+  await page.goto(
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-working",
+  );
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  await offer(page, [claude, { ...codex, places: ["host", "box"] }]);
+  await page.evaluate(() =>
+    window.__mockHub!.boxScene("a-scenario", {
+      kind: "codex",
+      harnessName: "Codex",
+    }),
+  );
+}
+
+for (const size of [
+  { name: "phone", width: 390, height: 844 },
+  { name: "desk", width: 1440, height: 900 },
+])
+  test.describe(`a Codex conversation on a ${size.name}`, () => {
+    test.use({ viewport: { width: size.width, height: size.height } });
+
+    test("messages go in after the turn, and only the first says how to hurry", async ({
+      page,
+    }) => {
+      await codexAgent(page);
+      const input = page.getByTestId("composer-input");
+      const send = page.getByTestId("composer-send");
+      const hint = page.locator("#composer-hint");
+      await input.fill("Then the README.");
+      await expect(hint).toHaveText("goes in after this turn");
+      await send.click();
+      await input.fill("And the changelog.");
+      await send.click();
+      const waiting = page.getByTestId("pending-message");
+      await expect(waiting).toHaveCount(2);
+      await expect(waiting.first()).toContainText(
+        "Waiting · goes in after this turn, or when you press Stop",
+      );
+      await expect(waiting.last()).toContainText("Waiting");
+      await expect(waiting.last()).not.toContainText("after this turn");
+    });
+
+    test("no word after a slash is a command", async ({ page }) => {
+      await codexAgent(page);
+      const input = page.getByTestId("composer-input");
+      const hint = page.locator("#composer-hint");
+      await input.fill("/compact");
+      await expect(hint).toHaveText(
+        "noclip can't run Codex's commands yet. This goes as a message.",
+      );
+      await expect(page.getByTestId("composer-send")).toBeEnabled();
+      // noclip's name is written small.
+      expect(
+        await hint.evaluate(
+          (p) => getComputedStyle(p, "::first-letter").textTransform,
+        ),
+      ).toBe("none");
+      await expect(page.getByRole("listbox")).toHaveCount(0);
+      await input.fill("/home/me/notes.md is out of date");
+      await expect(hint).toHaveText("goes in after this turn");
+    });
+  });
+
+/** A host agent of this harness, at rest. */
+async function hostAgent(page: Page, list: BoxHarness[], session?: string) {
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  await offer(page, list);
+  await page.evaluate(
+    (session) =>
+      window.__mockHub!.boxScene("a-2-idle", {
+        kind: "codex",
+        harnessName: "Codex",
+        cwd: "~/s",
+        session,
+      }),
+    session ?? "",
+  );
+  await page.getByRole("button", { name: "More", exact: true }).click();
+}
+
+test("Continue in a terminal writes the command the hub reports", async ({
+  page,
+}) => {
+  await hostAgent(page, [claude, codex], "0199c2f4-5e1a");
+  await page.getByRole("button", { name: "Continue in a terminal…" }).click();
+  const sheet = page.getByRole("dialog", { name: "Continue in a terminal" });
+  await sheet.getByRole("button", { name: "Stop agent" }).click();
+  await expect(sheet.locator("code")).toHaveText(
+    "cd ~/s && codex resume 0199c2f4-5e1a",
+  );
+});
+
+test("a harness without a command for a terminal has no item for it", async ({
+  page,
+}) => {
+  const { terminal, ...without } = codex;
+  await hostAgent(page, [claude, without], "0199c2f4-5e1a");
+  await expect(page.getByRole("button", { name: "Stop agent…" })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Continue in a terminal…" }),
+  ).toHaveCount(0);
+});
+
+for (const [when, session, words] of [
+  [
+    "something was said",
+    "0199c2f4-5e1a",
+    "Ends the agent. The conversation stays, and you can resume it.",
+  ],
+  ["nothing was said", undefined, "Ends the agent. The conversation stays."],
+] as const)
+  test(`the Stop question where ${when}`, async ({ page }) => {
+    await hostAgent(page, [claude, codex], session);
+    await page.getByRole("button", { name: "Stop agent…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Stop agent" });
+    await expect(dialog).toContainText(words);
+    if (!session) await expect(dialog).not.toContainText("resume");
+  });

@@ -898,7 +898,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       : boxHold(m, a);
     // A host agent's draft can have files, and can be only those.
     // Not for a command of the harness's: it goes alone, and they wait.
-    const commands = m.commands.of(a);
+    const commands = m.commands.taken(m, a);
     const goes = a.box && !goesAlone(m.draft, commands);
     const files = goes ? m.boxFiles.of(m.draftKey) : [];
     const comments = goes ? commentsOf(m, a) : [];
@@ -972,7 +972,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       this.composerFocused &&
       this.commandsOff !== m.draftKey &&
       open !== "answer"
-        ? menuRows(commands, m.draft)
+        ? menuRows(m.commands.of(a), m.draft)
         : [];
     // At a desk alone: on a phone Enter is a new line, and no row is the one it would pick.
     const marked =
@@ -1258,7 +1258,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                       </p>`
                     : line
                       ? html`<p
-                          class=${`composer-hint ${line.whole ? "composer-hint--whole" : ""} ${line.text === commandHint(m.draft, commands) ? "composer-hint--command" : ""}`}
+                          class=${`composer-hint ${line.whole ? "composer-hint--whole" : ""} ${line.text === commandHint(m.draft, commands) || line.text.startsWith("noclip ") ? "composer-hint--as-is" : ""}`}
                           id="composer-hint"
                         >
                           ${hintWords(line.text)}

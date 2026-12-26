@@ -2144,7 +2144,7 @@ export class HubStore extends HubState {
     }
     // A host agent's message takes the draft's files and the agent's comments, and can be only
     // those. A command of the harness's takes neither.
-    const commands = this.commands.of(a);
+    const commands = this.commands.taken(this, a);
     const whole =
       a?.box &&
       !preserveDraft &&

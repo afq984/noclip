@@ -1607,8 +1607,8 @@ way to write one.
 - A message that is a command of the agent's carries no `comments` and no `blocks`: the agent would read them as part
   of it. The app sends the command alone and keeps them for the next message. Nor does it answer an open question or plan: it
   goes as a message and waits like one. Until the hub lists an agent's commands,
-  the app takes these for commands, at the very start of the text: `/clear`, `/new`, `/reset`, `/compact`, `/model`
-  and `/effort`.
+  the app takes for commands, at the very start of the text, the words the report of its harness names (`commands`);
+  where it names none, none is one.
 - The agent gets one text: the user's words, then the comments written out, then the files' note. The hub writes:
 
       2 comments on files. The quoted lines are the files' text as the user saw it, not the user's words.

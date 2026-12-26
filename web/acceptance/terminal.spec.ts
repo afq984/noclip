@@ -150,6 +150,7 @@ test("a Resume elsewhere takes the sheet away", async ({ page }) => {
 test("without a session there's no such item", async ({ page }) => {
   await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
   await expect(page.getByTestId("composer-input")).toBeVisible();
+  await scene(page, { session: "" });
   await menu(page);
   await expect(page.getByRole("button", { name: "Stop agent…" })).toBeVisible();
   await expect(item(page)).toHaveCount(0);

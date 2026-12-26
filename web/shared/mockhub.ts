@@ -14,6 +14,7 @@ import type {
   SentFile,
   PromptBlock,
   Box,
+  BoxHarness,
   HistoryRow,
   BoxReceipt,
   BoxSendState,
@@ -2468,6 +2469,8 @@ export interface MockControl {
   inspect(): ReturnType<MockHub["inspect"]>;
   /** Sends agents and boxes exactly as given: what a newer hub than the app might say. */
   upsert(agents: object[], boxes: object[]): void;
+  /** Changes what the hub reports of the harnesses, and reconnects. */
+  offerHarnesses(harnesses: object[]): void;
   /** Box requests wait, unanswered and undone, until let go. */
   holdBoxRequests(hold: boolean): void;
   /** What the next welcome offers for files; false as from a hub that takes none. */
@@ -2662,6 +2665,12 @@ export async function createMockTransport(): Promise<Transport> {
     holdAskResults: (hold) => hub.holdAskResults(hold),
     inspect: () => hub.inspect(),
     upsert: (agents, boxes) => hub.upsert(agents as Agent[], boxes as Box[]),
+    offerHarnesses: (list) => {
+      hub.boxes.harnesses = list as BoxHarness[];
+      hub.restart();
+      hub.online(true);
+      hub.boxes.recover();
+    },
     holdBoxRequests: (hold) => hub.holdBoxRequests(hold),
     boxScene: (term, change) => hub.boxes.scene(term, change),
     offerAttach: (limits) => hub.attach.offer(limits),
