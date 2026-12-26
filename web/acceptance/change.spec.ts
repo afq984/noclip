@@ -338,7 +338,7 @@ test("the conversation's ⋯ lists the agent's changes, the newest first, and op
     .getByRole("button", { name: /^Idempotency key.*Revision 2/ })
     .click();
   await expect(list).toBeHidden();
-  await expect(summary(page)).toHaveText(/^\s*Revision\s+2 ·\s+1 file\s+·/);
+  await expect(summary(page)).toHaveText(/^\s*Revision\s+2\s+·\s+1 file\s+·/);
 });
 
 test("a change is deleted only once confirmed, and closes where it is open", async ({
@@ -364,4 +364,58 @@ test("a change is deleted only once confirmed, and closes where it is open", asy
   await expect(list).toContainText("No changes presented.");
   await expect(view(page)).toBeHidden();
   await expect(list.locator(".change-room")).toHaveCount(0);
+});
+
+test("a later revision is told, not put in place of the one being read, and each can be chosen", async ({
+  page,
+}) => {
+  await page.goto(agent);
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  const { own, change } = await page.evaluate((files) => {
+    const m = document.querySelector("hub-transcript")!.model;
+    const own = m.agent!.box!.agent;
+    const { change, title } = window.__mockHub!.presentChange("host", {
+      agent: own,
+      title: "Idempotency key for POST /orders",
+      files,
+    });
+    m.openChange({ box: "host", change, revision: 1, title });
+    return { own, change };
+  }, changed);
+  await expect(file(page, "run.sh")).toBeVisible();
+  const revision = view(page).locator(".change-revision");
+  await expect(revision).toHaveCount(0);
+
+  await page.evaluate(
+    ({ own, change, files }) => {
+      window.__mockHub!.presentChange("host", { agent: own, change, files });
+    },
+    { own, change, files: changed.slice(0, 1) },
+  );
+  await expect(view(page)).toContainText("Revision 2 is here");
+  await expect(file(page, "run.sh")).toBeVisible();
+  await view(page).getByRole("button", { name: "Show" }).click();
+  await expect(summary(page)).toHaveText(/^\s*Revision 2\s+·\s+1 file\s+·/);
+  await expect(file(page, "run.sh")).toHaveCount(0);
+  await expect(view(page)).not.toContainText("is here");
+  await expect(revision).toBeFocused();
+
+  await revision.click();
+  const list = view(page).getByRole("list", { name: "Revisions" });
+  await expect(list.getByRole("button")).toHaveText([
+    "Revision 2",
+    "Revision 1",
+  ]);
+  await expect(list.locator("[aria-current=true]")).toHaveText("Revision 2");
+  await page.keyboard.press("Escape");
+  await expect(list).toHaveCount(0);
+  await expect(view(page)).toBeVisible();
+  await revision.click();
+  await list.getByRole("button", { name: "Revision 1" }).click();
+  await expect(file(page, "run.sh")).toBeVisible();
+  // Chosen, so it isn't news.
+  await expect(view(page)).not.toContainText("is here");
+  await expect(revision).toHaveText("Revision 1");
+  await view(page).getByRole("button", { name: "Close change" }).click();
+  await expect(view(page)).toHaveCount(0);
 });

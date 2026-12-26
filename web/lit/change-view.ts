@@ -75,6 +75,9 @@ const body = (file: FileDiff) => {
   </div>`;
 };
 
+const sameChange = (a: ChangePlace, b: ChangePlace | undefined) =>
+  a.box === b?.box && a.change === b.change;
+
 /** A presented change, where a file would be: all its files on one page. */
 @customElement("hub-change-view")
 export class HubChangeView extends SignalWatcher(LitElement) {
@@ -84,8 +87,10 @@ export class HubChangeView extends SignalWatcher(LitElement) {
   /** Why there's nothing to show, and whether asking again may help. */
   @state() private accessor refused:
     { words: string; again: boolean } | undefined;
-  /** The list of files is open, to jump from. */
-  @state() private accessor listing = false;
+  /** The list of files is open, to jump from, or that of the revisions. */
+  @state() private accessor listing: "" | "files" | "revisions" = "";
+  /** The newest revision there was as this change was opened: a later one is news. */
+  private opened = 0;
   @state() private accessor folded: ReadonlySet<FileDiff> = new Set();
   /** There was no hub to ask; it's asked when there is. */
   private waiting = false;
@@ -99,7 +104,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
     new PaneEscape(
       this,
       () => !!this.place,
-      () => (this.listing ? (this.listing = false) : this.close()),
+      () => (this.listing ? (this.listing = "") : this.close()),
     );
   }
   protected createRenderRoot() {
@@ -117,8 +122,11 @@ export class HubChangeView extends SignalWatcher(LitElement) {
   protected willUpdate(changed: PropertyValues<this>) {
     if (!changed.has("place")) return;
     this.content = this.refused = undefined;
-    this.waiting = this.listing = false;
+    this.waiting = false;
+    this.listing = "";
     this.folded = new Set();
+    if (this.place && !sameChange(this.place, changed.get("place")))
+      this.opened = this.latest();
     if (this.place) void this.load(this.place);
   }
 
@@ -129,8 +137,15 @@ export class HubChangeView extends SignalWatcher(LitElement) {
       if (this.place) {
         if (!before && at instanceof HTMLElement) this.from = at;
         // What was being typed in the message field beside it goes on there.
-        if (!(this.width.matches && at instanceof HTMLTextAreaElement))
-          this.querySelector<HTMLButtonElement>(".viewer-close")?.focus();
+        if (!(this.width.matches && at instanceof HTMLTextAreaElement)) {
+          // Another revision of the same change: the focus stays by what chose it.
+          const chosen = sameChange(this.place, before)
+            ? this.querySelector<HTMLButtonElement>(".change-revision")
+            : null;
+          (
+            chosen ?? this.querySelector<HTMLButtonElement>(".viewer-close")
+          )?.focus();
+        }
       } else if (
         before &&
         (!at || at === document.body) &&
@@ -200,6 +215,28 @@ export class HubChangeView extends SignalWatcher(LitElement) {
     this.dispatchEvent(new Event("close"));
   }
 
+  /** The newest revision of this change that the app knows of: also one whose call has just
+   * come into the conversation. */
+  private latest() {
+    const place = this.place!;
+    return (this.model.page?.events ?? []).reduce(
+      (n, e) =>
+        e.kind === "result" && e.presented?.change === place.change
+          ? Math.max(n, e.presented.revision)
+          : n,
+      Math.max(place.revision, place.latest ?? 0),
+    );
+  }
+
+  private choose(revision: number) {
+    this.listing = "";
+    const place = this.place!;
+    if (revision === place.revision) return;
+    // Who chooses among them knows of them all.
+    this.opened = this.latest();
+    this.model.openChange({ ...place, revision, latest: this.opened });
+  }
+
   private head(file: FileDiff) {
     return [...this.querySelectorAll<HTMLElement>(".change-file")][
       this.content!.files.indexOf(file)
@@ -223,7 +260,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
   }
 
   private async jump(file: FileDiff) {
-    this.listing = false;
+    this.listing = "";
     if (this.folded.has(file)) await this.fold(file);
     else await this.updateComplete;
     const section = this.head(file);
@@ -239,8 +276,8 @@ export class HubChangeView extends SignalWatcher(LitElement) {
         ? html`<button
             type="button"
             class="change-count"
-            aria-expanded=${this.listing}
-            @click=${() => (this.listing = !this.listing)}
+            aria-expanded=${this.listing === "files"}
+            @click=${() => (this.listing = this.listing === "files" ? "" : "files")}
           >
             ${files(all.length)}<span class="chev" aria-hidden="true"></span>
           </button>`
@@ -311,6 +348,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
     // Drawn again when the connection comes back.
     void this.model.online;
     const title = attachmentName(content?.title ?? place.title);
+    const latest = this.latest();
     return html`<section
       class="viewer viewer--file viewer--change side-pane"
       role="dialog"
@@ -331,14 +369,41 @@ export class HubChangeView extends SignalWatcher(LitElement) {
         <span class="viewer-details" title=${title}>
           <b>${title}</b>
           <small
-            >Revision
-            ${place.revision}${content ? html` · ${this.summary(content)}` : nothing}</small
+            >${
+              latest > 1
+                ? html`<button
+                    type="button"
+                    class="change-count change-revision"
+                    aria-expanded=${this.listing === "revisions"}
+                    @click=${() => (this.listing = this.listing === "revisions" ? "" : "revisions")}
+                  >
+                    Revision ${place.revision}<span
+                      class="chev"
+                      aria-hidden="true"
+                    ></span>
+                  </button>`
+                : `Revision ${place.revision}`
+            }${content ? html` · ${this.summary(content)}` : nothing}</small
           >
         </span>
+        ${
+          latest > this.opened && latest > place.revision
+            ? html`<p class="change-newer" role="status">
+                Revision ${latest} is here
+                <button
+                  type="button"
+                  class="btn btn-quiet"
+                  @click=${() => this.choose(latest)}
+                >
+                  Show
+                </button>
+              </p>`
+            : nothing
+        }
       </header>
       <div class="viewer-stage">${this.stage()}</div>
       ${
-        this.listing && content
+        this.listing === "files" && content
           ? html`<ul class="change-list" aria-label="Files">
               ${content.files.map(
                 (file) =>
@@ -348,6 +413,24 @@ export class HubChangeView extends SignalWatcher(LitElement) {
                       <span class="change-counts"
                         >${counts(file.added, file.removed)}</span
                       >
+                    </button>
+                  </li>`,
+              )}
+            </ul>`
+          : nothing
+      }
+      ${
+        this.listing === "revisions"
+          ? html`<ul class="change-list" aria-label="Revisions">
+              ${Array.from({ length: latest }, (_, i) => latest - i).map(
+                (n) =>
+                  html`<li>
+                    <button
+                      type="button"
+                      aria-current=${n === place.revision ? "true" : "false"}
+                      @click=${() => this.choose(n)}
+                    >
+                      Revision ${n}
                     </button>
                   </li>`,
               )}

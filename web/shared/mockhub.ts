@@ -276,9 +276,21 @@ export class MockHub {
       c.setOnline(false);
     }
   }
-  /** An agent of `box` presents a change. */
+  /** An agent of `box` presents a change. Named by `agent`, the call that did so comes into its
+   * conversation too. */
   presentChange(box: string, presented: Presented) {
-    return this.changes.present(box, presented, this.clock);
+    const change = this.changes.present(box, presented, this.clock);
+    const a = this.agents.find((a) => a.m === boxMachine(box) && a.box?.agent === presented.agent);
+    const page = a?.conv && this.pages.get(`${a.m}/${a.conv.key}`);
+    if (page) {
+      const off = Math.max(0, ...page.events.map((e) => Number(e.id.split(":")[0]))) + 1000;
+      const callId = `present-${off}`;
+      this.pushEvents(a.m, page.key, [
+        { id: `${off}:0`, kind: "call", callId, name: "Bash", tool: "exec", title: "noclip-msg present" },
+        { id: `${off}:1`, kind: "result", callId, status: "ok", lines: 1, text: "Presented.", presented: change },
+      ]);
+    }
+    return change;
   }
   /** Called after a send is delivered or an agent is resumed (no send). The
    * mock's delivered outcome is simulated: only a harness acknowledgement

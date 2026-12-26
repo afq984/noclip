@@ -84,6 +84,8 @@ Settings; below it *Needs you*, then the machine groups. All ten fixture rows fi
   top while one is in the file, and folds it. Old and new lines are in one column at every width,
   with both numbers at a desk and one on a phone, where the `@@` lines are left out too. Lines wrap,
   the rest two characters further in. Neither numbers nor the `+` and `−` are part of a selection.
+  Where there are more, the head's revision lists them all. One presented while an earlier one is
+  read leaves it as it is, with "Revision 2 is here" and **Show** in the head.
 - A host agent's ⋯ has **Changes**: a sheet with its presented changes, the newest first, each with
   its title, latest revision, time and size, and **Delete…**, which asks first. Its last line says
   how much of the agent's room is used.

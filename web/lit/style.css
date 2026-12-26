@@ -5071,6 +5071,23 @@ hub-sent-files:has(.file, .thumb + .thumb) {
 .viewer--change .viewer-details small {
   overflow: visible;
 }
+/* A later revision, told under the head while an earlier one is being read. */
+.viewer--change .viewer-bar {
+  flex-wrap: wrap;
+}
+.change-newer {
+  display: flex;
+  flex-basis: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0 var(--space-2);
+  font-size: var(--text-sm);
+}
+.change-list [aria-current="true"] {
+  font-weight: var(--weight-strong);
+}
 .change-count {
   display: inline-flex;
   align-items: center;
