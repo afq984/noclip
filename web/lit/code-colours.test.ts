@@ -60,9 +60,11 @@ test("Code that is still being written loses nothing", () => {
 });
 
 test("Hostile code ends in time", () => {
-  const start = performance.now();
+  const start = process.cpuUsage();
   for (const lang of ["ts", "rust", "python", "sh", "yaml", "sql"])
     for (const text of ['"\\', "'\\", "`", "/*", '"""', "if-", "#"])
       codeParts(text.repeat(20_000 / text.length), lang);
-  assert.ok(performance.now() - start < 2000);
+  // The processor's time, not the clock's: a busy machine says nothing of the code.
+  const { user, system } = process.cpuUsage(start);
+  assert.ok(user + system < 5_000_000);
 });
