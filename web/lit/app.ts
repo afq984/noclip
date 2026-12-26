@@ -115,6 +115,7 @@ import { atDesk, cameByItself, enterToSend } from "./enter.ts";
 import { lostOutcome, lostTrack } from "./driver-word.ts";
 import "./quote-button.ts";
 import "./change-view.ts";
+import "./changes-sheet.ts";
 import { lostTrackCard } from "./lost-track.ts";
 
 /** Why the hub wouldn't go on with a conversation, above the field at full width. */
@@ -152,6 +153,9 @@ export class HubApp extends SignalWatcher(LitElement) {
   @state() accessor healthOpen = false;
   @state() accessor promptsOpen = false;
   @state() accessor boxSheet = "";
+  /** Whose changes are listed in a sheet. */
+  @state() private accessor changesOf:
+    { box: string; agent: string } | undefined;
   /** The agent Rename was pressed for. */
   @state() accessor renaming: { m: string; term: string } | undefined;
   /** The box and agent "Stop agent…" was pressed for. */
@@ -507,6 +511,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.feedbackPlaceholder = false;
     this.promptsOpen = false;
     this.boxSheet = "";
+    this.changesOf = undefined;
     this.renaming = undefined;
     this.agentStop = undefined;
     this.terminalFor = undefined;
@@ -2162,7 +2167,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                 >
                   Resync
                 </button>`
-            : html`${chatSwitch(m)}
+            : html`${chatSwitch(m)}${this.changesRow()}
                 <section class="sheet-prompts">
                   <h2>Jump to prompt</h2>
                   ${
@@ -2241,6 +2246,29 @@ export class HubApp extends SignalWatcher(LitElement) {
                 ${this.sheetEnd()}`
         }
       </section>
+    </div>`;
+  }
+  /** A host agent's presented changes, listed in a sheet of their own. */
+  private changesRow() {
+    const m = this.hub,
+      a = m.agent;
+    if (!a?.box || !m.boxSupport?.changes || boxOf(m, a)?.kind !== "host")
+      return nothing;
+    return html`<div class="sheet-changes">
+      <button
+        type="button"
+        class="btn btn-quiet"
+        @click=${() => {
+          this.promptsOpen = false;
+          // The sheet gives the focus back to where it was as it opened.
+          this.querySelector<HTMLElement>(
+            '.conv-header [aria-label="More"]',
+          )?.focus();
+          this.changesOf = { box: a.box!.box, agent: a.box!.agent };
+        }}
+      >
+        Changes
+      </button>
     </div>`;
   }
   /** The whole name of an agent that noclip started, which the header may cut, and Rename. */
@@ -2440,7 +2468,7 @@ export class HubApp extends SignalWatcher(LitElement) {
           }
         </div>
       </main>
-      ${this.renaming ? html`<hub-rename-sheet .model=${m} .m=${this.renaming.m} .term=${this.renaming.term} @close=${() => (this.renaming = undefined)}></hub-rename-sheet>` : nothing}${this.agentStop ? html`<hub-agent-stop-sheet .model=${m} .box=${this.agentStop.box} .agent=${this.agentStop.agent} .resume=${!!this.agentStop.resume} @close=${() => (this.agentStop = undefined)}></hub-agent-stop-sheet>` : nothing}${this.terminalFor ? html`<hub-terminal-sheet .model=${m} .box=${this.terminalFor.box} .agent=${this.terminalFor.agent} @close=${() => (this.terminalFor = undefined)}></hub-terminal-sheet>` : nothing}${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.newBox ? html`<hub-new-box .model=${m} @close=${() => (this.newBox = false)}></hub-new-box>` : nothing}${this.sheets()}${this.modelPicker()}${this.commentsSheet()}<hub-chat-viewer
+      ${this.renaming ? html`<hub-rename-sheet .model=${m} .m=${this.renaming.m} .term=${this.renaming.term} @close=${() => (this.renaming = undefined)}></hub-rename-sheet>` : nothing}${this.agentStop ? html`<hub-agent-stop-sheet .model=${m} .box=${this.agentStop.box} .agent=${this.agentStop.agent} .resume=${!!this.agentStop.resume} @close=${() => (this.agentStop = undefined)}></hub-agent-stop-sheet>` : nothing}${this.changesOf ? html`<hub-changes-sheet .model=${m} .box=${this.changesOf.box} .agent=${this.changesOf.agent} @close=${() => (this.changesOf = undefined)}></hub-changes-sheet>` : nothing}${this.terminalFor ? html`<hub-terminal-sheet .model=${m} .box=${this.terminalFor.box} .agent=${this.terminalFor.agent} @close=${() => (this.terminalFor = undefined)}></hub-terminal-sheet>` : nothing}${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.newBox ? html`<hub-new-box .model=${m} @close=${() => (this.newBox = false)}></hub-new-box>` : nothing}${this.sheets()}${this.modelPicker()}${this.commentsSheet()}<hub-chat-viewer
         .selection=${this.media}
         .model=${m}
         @close=${() => (this.media = undefined)}

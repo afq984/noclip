@@ -1237,6 +1237,17 @@ export class MockHub {
         this.emit(c, { t: "ok", re: q.id });
         break;
       }
+      case "change.list": {
+        if (!this.changes.offered) { err("not_supported"); break; }
+        this.emit(c, { t: "change.listed", re: q.id, ...this.changes.list(q.box, q.agent) });
+        break;
+      }
+      case "change.delete": {
+        if (!this.changes.offered) { err("not_supported"); break; }
+        if (this.changes.delete(q.box, q.change)) this.emit(c, { t: "ok", re: q.id });
+        else err("not_found");
+        break;
+      }
       case "change.open": {
         if (!this.changes.offered) { err("not_supported"); break; }
         void this.changes.open(q.box, q.change, q.revision).then((at) => {

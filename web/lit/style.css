@@ -3404,6 +3404,52 @@ hub-screen {
 .sheet p {
   margin-block: var(--space-4);
 }
+.sheet-changes {
+  margin-bottom: var(--space-4);
+}
+/* The changes an agent presented: each opens, and Delete… stands at its end. */
+.change-rows {
+  margin: var(--space-4) 0;
+  padding: 0;
+  list-style: none;
+}
+.change-rows li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.change-rows li + li {
+  border-top: 1px solid var(--border-subtle);
+}
+.change-row {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--target);
+  padding: var(--space-3) 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.change-row:hover {
+  background: var(--bg-hover);
+}
+.change-row span {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.change-meta,
+.change-room {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+}
+.change-asked {
+  overflow-wrap: anywhere;
+  font-weight: var(--weight-strong);
+}
 /* The whole name of the agent whose ⋯ this is, and Rename at its end. Its first line is the ×'s. */
 .sheet-name {
   display: flex;
@@ -3448,7 +3494,8 @@ hub-screen {
 }
 /* Its words stand where the sheet's other text does, and the fill under them reaches further. */
 .sheet-end > .btn,
-.sheet-app > .btn {
+.sheet-app > .btn,
+.sheet-changes > .btn {
   justify-content: flex-start;
   width: calc(100% + 2 * var(--space-2) + 2px);
   margin-inline: calc(-1 * var(--space-2) - 1px);

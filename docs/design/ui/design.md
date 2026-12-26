@@ -84,6 +84,9 @@ Settings; below it *Needs you*, then the machine groups. All ten fixture rows fi
   top while one is in the file, and folds it. Old and new lines are in one column at every width,
   with both numbers at a desk and one on a phone, where the `@@` lines are left out too. Lines wrap,
   the rest two characters further in. Neither numbers nor the `+` and `−` are part of a selection.
+- A host agent's ⋯ has **Changes**: a sheet with its presented changes, the newest first, each with
+  its title, latest revision, time and size, and **Delete…**, which asks first. Its last line says
+  how much of the agent's room is used.
 - Transcript, Ask card and composer share one centred `--measure-conversation` (736 px) column, so
   reading and answering line up.
 - Settings is a 560 px dialog. The health word sits in the list header, and strips span the
@@ -316,5 +319,6 @@ The mockups use [tokens.css](mockups/tokens.css). The Lit app uses
 | Working row and Stop | [transcript.ts](../../../web/lit/transcript.ts) |
 | Message text, tool steps, diffs | [event.ts](../../../web/lit/event.ts) and [transcript.ts](../../../web/lit/transcript.ts) |
 | A presented change | [change-view.ts](../../../web/lit/change-view.ts) |
+| The list of changes | [changes-sheet.ts](../../../web/lit/changes-sheet.ts) |
 | Ask card and options | [ask.ts](../../../web/lit/ask.ts) |
 | Screen, footer, and Keys | [screen.ts](../../../web/lit/screen.ts) |

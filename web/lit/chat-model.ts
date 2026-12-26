@@ -347,6 +347,7 @@ export class ChatModel {
           m.t === "file.content" ||
           m.t === "file.ticket" ||
           m.t === "change.content" ||
+          m.t === "change.listed" ||
           m.t === "elsewhere.words"
         )
           return true;
@@ -403,7 +404,14 @@ export class ChatModel {
       | (ChatRequest & { id: string })
       | Extract<
           ClientMessage,
-          { t: "elsewhere.fetch" | "elsewhere.dismiss" | "change.open" }
+          {
+            t:
+              | "elsewhere.fetch"
+              | "elsewhere.dismiss"
+              | "change.open"
+              | "change.list"
+              | "change.delete";
+          }
         >,
     /** A file is large, and a slow link may take long to bring it: its reply is waited for as
      * long as the connection lives. */

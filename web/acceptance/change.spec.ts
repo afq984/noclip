@@ -295,3 +295,73 @@ test.describe("on a phone", () => {
     await expect(page.getByTestId("composer-input")).toBeVisible();
   });
 });
+
+test("the conversation's ⋯ lists the agent's changes, the newest first, and opens one", async ({
+  page,
+}) => {
+  await page.goto(agent);
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  await page.evaluate((files) => {
+    const m = document.querySelector("hub-transcript")!.model;
+    const own = m.agent!.box!.agent;
+    const hub = window.__mockHub!;
+    const { change } = hub.presentChange("host", {
+      agent: own,
+      title: "Idempotency key for POST /orders",
+      files,
+    });
+    hub.presentChange("host", { agent: own, change, files: files.slice(0, 1) });
+    hub.presentChange("host", { agent: own, title: "Newer", files });
+    hub.presentChange("host", { agent: "another", title: "Theirs", files });
+  }, changed);
+  const more = page.getByRole("button", { name: "More", exact: true });
+  await more.click();
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  const list = page.getByRole("dialog", { name: "Changes" });
+  await expect(list.locator(".change-row > span:first-child")).toHaveText([
+    "Newer",
+    "Idempotency key for POST /orders",
+  ]);
+  await expect(list.locator(".change-meta").last()).toHaveText(
+    /^Revision 2 ·\s+[\w: ]+·\s+\d+ (B|KB)$/,
+  );
+  await expect(list.locator(".change-room")).toHaveText(
+    /^\s*\d+ (B|KB) of 100 MB used\s*$/,
+  );
+  await page.keyboard.press("Escape");
+  await expect(list).toBeHidden();
+  await expect(more).toBeFocused();
+
+  await more.click();
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  await list
+    .getByRole("button", { name: /^Idempotency key.*Revision 2/ })
+    .click();
+  await expect(list).toBeHidden();
+  await expect(summary(page)).toHaveText(/^\s*Revision\s+2 ·\s+1 file\s+·/);
+});
+
+test("a change is deleted only once confirmed, and closes where it is open", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1106, height: 723 });
+  await open(page);
+  await expect(view(page)).toBeVisible();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  const list = page.getByRole("dialog", { name: "Changes" });
+  const remove = list.getByRole("button", {
+    name: "Delete Idempotency key for POST /orders…",
+  });
+  await remove.click();
+  await expect(list).toContainText("Delete this change?");
+  await expect(list).toContainText(
+    "Deletes it from noclip. Files on the computer stay as they are",
+  );
+  await list.getByRole("button", { name: "Cancel" }).click();
+  await remove.click();
+  await list.getByRole("button", { name: "Delete change" }).click();
+  await expect(list).toContainText("No changes presented.");
+  await expect(view(page)).toBeHidden();
+  await expect(list.locator(".change-room")).toHaveCount(0);
+});
