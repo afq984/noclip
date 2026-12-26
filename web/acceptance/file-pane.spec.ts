@@ -279,6 +279,12 @@ test.describe("at a desk", () => {
     await expect(back(page)).toHaveAccessibleName(
       `Back to Agents, ${waiting} other agents need you`,
     );
+    // The number stays clear of the button's edge, where the focus is drawn.
+    const button = (await back(page).boundingBox())!,
+      number = (await back(page).locator(".back-count").boundingBox())!;
+    expect(
+      button.x + button.width - number.x - number.width,
+    ).toBeGreaterThanOrEqual(4);
     await back(page).click();
     await expect(view(page)).toHaveCount(0);
     await expect(page).toHaveURL(/a-2-idle/);
