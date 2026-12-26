@@ -149,6 +149,17 @@ func TestAgyHost(t *testing.T) {
 	if _, err := f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "device", Key: "no", Box: id, Harness: "agy"}); !errors.Is(err, ErrNotOffered) {
 		t.Fatal(err)
 	}
+	allow := func() error { return nil }
+	child := AgentRequest{Box: id, Agent: a.Agent, Run: k.Job, Harness: "agy", Key: "child", Text: "no"}
+	if _, err := f.m.SaveAgentRequest(t.Context(), f.s, child, allow); !errors.Is(err, ErrNotOffered) {
+		t.Fatal(err)
+	}
+	f.agent(t, id, "caller", idles)
+	f.ready(t, id, "caller")
+	msg := AgentRequest{Box: id, Agent: "caller", Run: f.childOf(t, id, "caller").Job, To: a.Agent, Key: "msg", Text: "no"}
+	if _, err := f.m.SaveAgentRequest(t.Context(), f.s, msg, allow); !errors.Is(err, ErrNotRunning) {
+		t.Fatal(err)
+	}
 	for _, kind := range []string{"text", "interrupt"} {
 		s := Send{Device: "device", RID: randomRID(), Box: id, Agent: a.Agent, Run: k.Job, Kind: kind}
 		if kind == "text" {

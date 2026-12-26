@@ -291,3 +291,29 @@ func TestAgyUndelivered(t *testing.T) {
 		t.Fatal(got[0].heldText())
 	}
 }
+
+func TestAgyReplacement(t *testing.T) {
+	ctx := t.Context()
+	p, w := openAgy(t)
+	p.holdFor(t, p.k, "x", "queued after the uncertain write")
+	check(t, p.ended(ctx, p.b, "replacement", true))
+	p.reopen(t)
+	b := p.want(t, p.b.ID, "starting", 1, 1, "")
+	check(t, p.running(ctx, b, "next", 1))
+	b = p.want(t, b.ID, "running", 1, 1, "next")
+	// Even if the new relay reuses the old process number, neither
+	// message can follow it there or be put back by a late query.
+	p.claude(t, b, "another", 1)
+	refused(t, "old query", p.settleInput(ctx, w, client.NotWritten))
+	got, err := loadInput(ctx, p.db.DB, w.child, w.request)
+	if err != nil || got.Outcome != client.Unknown || got.Body != nil {
+		t.Fatal(got, err)
+	}
+	d, err := p.loadDriver(ctx, b.ID, "x")
+	if err != nil || d.Disposition != "ended" || d.Session != thread1 || d.ResumeJob != w.Job || d.ResumeTurn != w.LineID {
+		t.Fatal(d, err)
+	}
+	if heads, err := p.holdHeads(ctx, b); err != nil || len(heads) != 0 {
+		t.Fatal(heads, err)
+	}
+}
