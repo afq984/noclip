@@ -15,6 +15,9 @@ its record, which is made once and names Claude Code alone. A start has no mode,
 a conversation from History yet. Codex keeps no file of a thread that never had a turn, and refuses to resume it
 (**measured**, 0.180.0), so such an agent has no Resume.
 
+An agent starts one of the other harness with `noclip-msg start --harness` ([agent-messages.md](agent-messages.md)). Its
+start-up text names that only where both can be started.
+
 ## What is saved
 
 - **The start's details** (folder, model, operation and so on) are in `agent_starts`, as `box_starts` has columns for

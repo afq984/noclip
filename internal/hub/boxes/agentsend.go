@@ -5,6 +5,7 @@ package boxes
 // held messages, under the asking agent's own keys.
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -19,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/agentwire"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
 // AgentRequest is a start or a send. Box, Agent and Run say who asks, from a
@@ -28,6 +30,7 @@ type AgentRequest struct {
 	Key                 string // the command's, its own for each request
 	To                  string // send: the receiver's ID; "" for a start
 	Name, Folder, Model string // start
+	Harness             string // start: the new agent's, or "" for that of the one that asks
 	Text                string // as the agent wrote it
 }
 
@@ -72,8 +75,11 @@ func (q AgentRequest) record() (rid, sum string) {
 		}
 		return h.Sum(nil)
 	}
-	return fmt.Sprintf("b%x", hash("noclip-msg/1", q.Box, q.Agent, q.Key)),
-		string(hash("noclip-msg/1", q.To, q.Name, q.Folder, q.Model, q.Text))
+	asked := []string{"noclip-msg/1", q.To, q.Name, q.Folder, q.Model, q.Text}
+	if q.Harness != "" { // the others keep the digest that is saved with them
+		asked = append(asked, q.Harness)
+	}
+	return fmt.Sprintf("b%x", hash("noclip-msg/1", q.Box, q.Agent, q.Key)), string(hash(asked...))
 }
 
 // SaveAgentRequest saves a start or a send once for each agent and key, and
@@ -219,15 +225,16 @@ func (m *Manager) saveAgentSend(ctx context.Context, q AgentRequest, rid, sum st
 	})
 }
 
-// A new agent gets its starter's folder and mode, and the model that was
+// A new agent gets its starter's harness, folder and mode, and the model that was
 // chosen for its starter, by the user or by the agent that started that one,
-// unless the starter names another. In a box it can't have another folder
-// (docs/decisions.md).
+// unless the starter names another. In a box it can't have another folder. An agent of
+// another harness gets that one's own model, and its own mode if its starter's is one that
+// asks for nothing, as every mode on the host is (docs/decisions.md).
 func (m *Manager) saveAgentStart(ctx context.Context, s Setup, q AgentRequest, rid, sum string) (string, error) {
-	var folder, mode, name string
-	err := m.store.DB.QueryRowContext(ctx, `SELECT s.folder,s.mode,`+ShownName+` FROM `+starts+` s
+	var harness, folder, mode, name string
+	err := m.store.DB.QueryRowContext(ctx, `SELECT s.harness,s.folder,s.mode,`+ShownName+` FROM `+starts+` s
 		JOIN box_drivers d USING(box,agent) WHERE s.box=? AND s.job=? AND s.agent=?`,
-		q.Box, q.Run, q.Agent).Scan(&folder, &mode, &name)
+		q.Box, q.Run, q.Agent).Scan(&harness, &folder, &mode, &name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrCallerGone
 	} else if err != nil {
@@ -243,14 +250,21 @@ func (m *Manager) saveAgentStart(ctx context.Context, s Setup, q AgentRequest, r
 	if q.Name != "" && !agentwire.ValidName(q.Name) {
 		return "", ErrNotOffered
 	}
+	other := q.Harness != "" && q.Harness != harness
+	if other && harness == "claude" && mode != claude.ModeNoAsk {
+		return "", ErrNotOffered
+	}
+	if other || harness != "claude" {
+		mode = ""
+	}
 	model := q.Model
-	if model == "" {
+	if model == "" && !other {
 		if model, err = chosen(ctx, m.store, q.Box, q.Agent, "model"); err != nil {
 			return "", err
 		}
 	}
 	source := agentSource + q.Agent
-	got, err := m.StartAgent(ctx, s, AgentStart{Device: source, Key: q.Key, Box: q.Box, Harness: "claude",
+	got, err := m.StartAgent(ctx, s, AgentStart{Device: source, Key: q.Key, Box: q.Box, Harness: cmp.Or(q.Harness, harness),
 		Folder: folder, Mode: mode, Model: model, Name: q.Name,
 		Message: StartMessage{RID: rid, Text: q.Text},
 		asked:   &asked{q, heading("the agent that started you", q.Agent, name), sum}})

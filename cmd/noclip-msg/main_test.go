@@ -91,6 +91,8 @@ func TestRequests(t *testing.T) {
 		{[]string{"start", "--name", "ui", "--folder", "/d/ui", "--model", "default"},
 			msgwire.Request{Op: "start", Name: "ui", Folder: "/d/ui", Model: "default", Text: "<a> & b\nc"},
 			"Started ui (a-2). You'll get its last message when its turn ends.\n"},
+		{[]string{"start", "--harness", "codex", "--name", "ui"}, msgwire.Request{Op: "start", Name: "ui", Harness: "codex", Text: "<a> & b\nc"},
+			"Started ui (a-2). You'll get its last message when its turn ends.\n"},
 		{[]string{"send", "starter"}, msgwire.Request{Op: "send", To: "starter", Text: "<a> & b\nc"},
 			"Saved for ui. It goes in as soon as it can.\n"},
 		{[]string{"rename", "--name", "ui"}, msgwire.Request{Op: "rename", Name: "ui"}, "You're now called ui.\n"},

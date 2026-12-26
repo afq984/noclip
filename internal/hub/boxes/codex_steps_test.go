@@ -61,7 +61,8 @@ func withCodex(t *testing.T) {
 	check(t, os.WriteFile(command, []byte(fakeCodex), 0700))
 	original := harness.Table
 	t.Cleanup(func() { harness.Table = original })
-	harness.Table = []harness.Entry{{Name: harness.Codex, Command: command}}
+	harness.Table = append(slices.DeleteFunc(slices.Clone(original), func(e harness.Entry) bool { return e.Name == harness.Codex }),
+		harness.Entry{Name: harness.Codex, Command: command})
 }
 
 // offersCodex is a hub that offers Codex agents. It comes before the fleet too.
