@@ -735,7 +735,7 @@ func TestRealAgyY9Installer(t *testing.T) {
 	f.screen(t, "first", agyReplyText)
 	f.integration(t, "install", "--agy")
 	status := f.integration(t, "status", "--agy")
-	if !strings.Contains(status, f.hooksPath+": current") || !strings.Contains(status, "agy: 1.5.23") {
+	if !strings.Contains(status, f.hooksPath+": current") || !strings.Contains(status, "agy: 1.6.4") {
 		t.Fatal(status)
 	}
 	data, err := os.ReadFile(f.hooksPath)
