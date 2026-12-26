@@ -73,7 +73,8 @@ type convs struct {
 	record func(context.Context, viewKey) (viewRecord, error)
 	read   readFile
 	turn   readTurn
-	mark   func(viewKey, []conv.Entry, map[string]promptRecord) // says which messages aren't the user's
+	mark   func(viewKey, []conv.Entry, map[string]promptRecord)  // says which messages aren't the user's
+	asked  func(context.Context, viewKey) ([]codex.Asked, error) // what a Codex agent asked
 	// name completes the steps of a session that don't say which subagent they started.
 	name func(box, session string, entries []conv.Entry)
 
@@ -260,7 +261,7 @@ func (r *Reader) mark(entries []conv.Entry) {
 	if r.v.c.mark != nil {
 		r.v.c.mark(r.v.viewKey, entries, r.known)
 	}
-	if _, codex := r.view.(codexView); r.v.c.name != nil && !codex {
+	if _, codex := r.view.(*codexView); r.v.c.name != nil && !codex {
 		r.v.c.name(r.v.box, r.of, entries)
 	}
 }
@@ -447,6 +448,7 @@ func (c *convs) box(id string, open bool) {
 
 // viewState is what a view's goroutine alone uses.
 type viewState struct {
+	asked   func(context.Context) ([]codex.Asked, error)
 	open    bool
 	stale   bool // read the record again
 	session string
@@ -524,6 +526,7 @@ type readDone struct {
 
 func (v *openView) run(ctx context.Context, open bool) {
 	s := &viewState{open: open, stale: true, want: true, opening: true}
+	s.asked = func(ctx context.Context) ([]codex.Asked, error) { return v.c.asked(ctx, v.viewKey) }
 	done := make(chan readDone, 1)
 	defer func() {
 		if s.reading {
@@ -591,7 +594,7 @@ func (v *openView) target(s *viewState) view {
 func (s *viewState) startOver() {
 	s.next, s.want, s.again = claude.NewView(), true, true
 	if s.harness == "codex" {
-		s.next = codexView{codex.NewView(s.user, s.session)}
+		s.next = &codexView{codex.NewView(s.user, s.session), s.asked}
 	}
 }
 

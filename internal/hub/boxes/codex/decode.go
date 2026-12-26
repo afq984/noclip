@@ -2,6 +2,7 @@ package codex
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"strings"
 	"unicode/utf8"
@@ -28,6 +29,8 @@ type state struct {
 	// turn's end doesn't have it.
 	Said      []byte `json:",omitempty"`
 	SaidBytes int    `json:",omitempty"`
+	// Item is the last thing of the thread that its file has, by its ID there.
+	Item string `json:",omitempty"`
 }
 
 func Stderr(saved []byte) []byte {
@@ -95,7 +98,7 @@ func DecodeRead(in adapter.Input) (adapter.Output, error) {
 	return out, nil
 }
 
-func payload(v object) json.RawMessage {
+func payload(v any) json.RawMessage {
 	b, _ := json.Marshal(v)
 	return b
 }
@@ -144,7 +147,7 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 	switch {
 	case f.ID != nil:
 		o.Kind, o.Question, o.Turn = "permission", serverID(f.ID), p.TurnID
-		o.Payload = payload(object{"method": clip(f.Method)})
+		o.Payload = payload(ask(f.Method, f.Params, foreign, s.Item))
 		live.Unrecognized = f.Method != "item/commandExecution/requestApproval"
 	case f.Method == "serverRequest/resolved":
 		o.Kind, o.Question, o.Turn = "withdrawn", serverID(p.RequestID), p.TurnID
@@ -177,8 +180,8 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 		if p.ThreadID != s.Thread {
 			return true
 		}
-		if f.Method == "item/completed" {
-			s.hear(f.Params)
+		if f.Method == "item/started" || f.Method == "item/completed" {
+			s.hear(f.Params, f.Method == "item/completed")
 		}
 	default:
 		live.Unrecognized = true
@@ -198,10 +201,20 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 	return true
 }
 
-// hear keeps a finished item if it is a message of the agent's.
-func (s *state) hear(params json.RawMessage) {
-	var p struct{ Item struct{ Type, Text string } }
-	if json.Unmarshal(params, &p) != nil || p.Item.Type != "agentMessage" || strings.TrimSpace(p.Item.Text) == "" {
+// hear keeps a finished item if it is a message of the agent's, and each one's ID as soon
+// as the file has it: a message or a thought is filed at its end, all else before it begins.
+func (s *state) hear(params json.RawMessage, finished bool) {
+	var p struct {
+		Item struct{ ID, ClientID, Type, Text string }
+	}
+	if json.Unmarshal(params, &p) != nil {
+		return
+	}
+	id, said := cmp.Or(p.Item.ClientID, p.Item.ID), p.Item.Type == "agentMessage"
+	if (finished || !said && p.Item.Type != "reasoning") && len(id) <= maxID {
+		s.Item = strings.Clone(id)
+	}
+	if !finished || !said || strings.TrimSpace(p.Item.Text) == "" {
 		return
 	}
 	s.Said, s.SaidBytes = []byte(head(p.Item.Text, msgwire.MaxText)), len(p.Item.Text)

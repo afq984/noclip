@@ -46,9 +46,9 @@ Codex says a turn's last message before `turn/completed`, which doesn't have it.
 has no message.
 
 An Interrupt sends `turn/interrupt`, which names the turn and so ends no other. Stop sends it too if a turn is open, and
-closes the input. Codex exits by itself at the end of its input (**measured**), often without `turn/completed`: its own
-record of the thread then has the turn as interrupted, and noclip's has it without a result. The answer to the interrupt
-decides nothing: only `turn/completed` ends the turn.
+closes the input. Codex then exits by itself before it says `turn/completed`, or even answers the interrupt (**measured**
+12 times of 12, 0.177.3): its own record of the thread has the turn as interrupted, and noclip's has it without a result.
+The answer to an interrupt decides nothing: only `turn/completed` ends the turn.
 
 noclip adds nothing to a turn yet. A message goes out once no turn is open and Codex has answered the prompt before it,
 as that one may still begin a turn. A prompt that Codex refuses doesn't hold up the next. What Claude Code makes of a
@@ -80,8 +80,17 @@ noclip can't pass a request of Codex's on yet, so it refuses each at once with t
 That goes for every method, in a turn or in none, for a subagent, and before the agent is ready. A request that Codex
 has settled itself (`serverRequest/resolved`) gets nothing. The records say what is still owed, so the next hub goes on.
 
+The user sees each one in the conversation, with what was asked, as a notice `refused`
+([transcript-events.md](transcript-events.md)). Codex's file doesn't have most of them, so the decoder saves the words with
+the request, up to 16 KiB, and where it stands: at the call that asked, or else after the last thing that the file had by
+then. `withAsked` puts it into that row's entry. A question takes the place of its call, whose words are the same. A
+request from before anything of the conversation, which none of the known ones is, isn't shown.
+
 On the host Codex is started with `approvalPolicy` `never` and `sandbox` `danger-full-access`: it has the access that
-Claude Code has there, and doesn't ask first. In a box it keeps what its configuration says.
+Claude Code has there, and doesn't ask first. It then asks for hardly anything (**measured**, 0.180.0): it declines an MCP
+server's question itself, and a command that the model marks `require_escalated`, of which it tells the model that it
+can't ask. Its own questions reach noclip only with the feature `default_mode_request_user_input`. In a box it keeps what
+its configuration says.
 
 ## Going back
 

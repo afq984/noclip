@@ -281,6 +281,22 @@ type Notice struct {
 	Code   string `json:"code"`
 	Target string `json:"target,omitempty"`
 	Clip
+	Asked *Asked `json:"asked,omitempty"` // of the code "refused"
+}
+
+// Asked says what the agent asked of the user or of noclip, which couldn't pass it on. The
+// words are the notice's text: the questions with their options, or the command, or why.
+type Asked struct {
+	// What is "question", "server" (a question from the MCP server From), "command",
+	// "files", "access", or "other", whose text is only the request's name.
+	What     string `json:"what"`
+	From     string `json:"from,omitempty"`
+	Subagent bool   `json:"subagent,omitempty"` // a subagent asked it
+	Several  bool   `json:"several,omitempty"`  // questions
+	Secret   bool   `json:"secret,omitempty"`   // the answer to one is
+	// Of a command.
+	Folder string `json:"folder,omitempty"`
+	Reason string `json:"reason,omitempty"`
 }
 type Boundary struct {
 	Type string `json:"type"`

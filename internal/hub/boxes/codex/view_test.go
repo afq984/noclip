@@ -21,6 +21,7 @@ type page struct {
 	entries []conv.Entry // the reader's
 	count   int64
 	whole   bool // the last update replaced something
+	asked   []Asked
 	same    int64
 }
 
@@ -43,7 +44,7 @@ func (p *page) file(rows ...string) {
 
 func (p *page) read() (waiting, unfinished bool) {
 	p.t.Helper()
-	waiting, unfinished, err := p.v.Refresh(p.t.Context())
+	waiting, unfinished, err := p.v.Refresh(p.t.Context(), p.asked)
 	if err != nil {
 		p.t.Fatal(err)
 	}

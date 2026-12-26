@@ -55,6 +55,7 @@ type View struct {
 	moves     []move           // when something was withdrawn, the last at the end
 	keep      int              // about how many bytes of rows
 	unsure    int64            // where the file ended when its last prompt was held back
+	asked     []Asked          // by Codex, of noclip
 }
 
 // shift says that from the row at off on, the ID of a row is (offset+1)*spread + by. A live
@@ -233,8 +234,8 @@ func (v *View) off(id int64) (int64, bool) {
 
 // Refresh reads the end of the file again. It reports whether to look again though nothing
 // new happens: a live message waits for its row, or a prompt for the row that names it.
-// After an error everything stands.
-func (v *View) Refresh(ctx context.Context) (waiting, unfinished bool, err error) {
+// After an error everything stands. asked is all that Codex asked in this conversation.
+func (v *View) Refresh(ctx context.Context, asked []Asked) (waiting, unfinished bool, err error) {
 	v.reading.Lock()
 	defer v.reading.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, readFor)
@@ -280,8 +281,8 @@ func (v *View) Refresh(ctx context.Context) (waiting, unfinished bool, err error
 	if n := len(rows); n > 0 && rows[n-1].Writing && v.unsure != h.end {
 		rows, v.unsure, unfinished = rows[:n-1], h.end, true
 	}
-	v.file = h
-	v.merge(rows, fromStart, was.end, over)
+	v.file, v.asked = h, asked
+	v.merge(withAsked(rows, asked), fromStart, was.end, over)
 	return slices.ContainsFunc(v.items, func(m *item) bool { return m.off < 0 && !m.Writing }), unfinished, nil
 }
 
@@ -522,6 +523,7 @@ func (v *View) Older(ctx context.Context, gen string, id int64) ([]conv.Entry, b
 	if gen != v.gen {
 		return nil, false, ErrGone
 	}
+	entries = withAsked(entries, v.asked)
 	for i, e := range entries {
 		e.ID = v.id(e.ID - 1)
 		entries[i] = shown(e)
@@ -538,8 +540,12 @@ func (v *View) OlderEntry(ctx context.Context, gen string, id int64) (conv.Entry
 	ctx, cancel := context.WithTimeout(ctx, readFor)
 	defer cancel()
 	e, err := h.Entry(ctx, off+1)
-	if e.ID = id; err != nil {
+	if err != nil {
 		return conv.Entry{}, err
 	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	e = withAsked([]conv.Entry{e}, v.asked)[0]
+	e.ID = id
 	return shown(e), nil
 }

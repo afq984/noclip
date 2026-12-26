@@ -58,12 +58,23 @@ func TestTrimPlan(t *testing.T) {
 	}
 }
 
+// A question that couldn't be passed on is there in full, and a command is cut.
+func TestTrimAsked(t *testing.T) {
+	for what, whole := range map[string]bool{"question": true, "server": true, "command": false} {
+		events := []Event{{Kind: "notice", Notice: &Notice{Code: "refused", Clip: Clip{Text: strings.Repeat("word ", 1000)}, Asked: &Asked{What: what}}}}
+		if Trim(events, "key", "0123456789abcdef"); (events[0].Notice.More == nil) != whole {
+			t.Errorf("a %s has %d bytes", what, len(events[0].Notice.Text))
+		}
+	}
+}
+
 // Cutting a copy leaves the original whole, for every kind of event.
 
 // Copy names each field that it copies. A new field that can be shared is found
 // here: copy it if anything that cuts a preview changes it, or list it.
 func TestCopy(t *testing.T) {
 	shared := []string{"Boundary", "Call.Channel", "Call.Diff.Files.Hunks", "Call.Diff.Files.More", "Call.Plan", "Call.Questions", "Call.Range",
+		"Notice.Asked",
 		"Result.Answers", "Result.Channel", "Result.Diff.Files.Hunks", "Result.Diff.Files.More", "Result.Exit", "Result.Images.At",
 		"Text.Links.Seen",
 		"Unknown", "User.Comments", "User.From", "User.Images", "User.Parts", "User.Sends"}

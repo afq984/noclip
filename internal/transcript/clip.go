@@ -172,7 +172,7 @@ func TrimWith(events []Event, handle func(EventID, string) string) {
 		if e.Notice != nil {
 			if e.Notice.Code == "summary" {
 				clipChars(&e.Notice.Clip, 280, h("summary"))
-			} else {
+			} else if a := e.Notice.Asked; a == nil || a.What == "command" { // a question is there in full
 				clipBytes(&e.Notice.Clip, 1<<10, 1<<10, h("text"))
 			}
 		}

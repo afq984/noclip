@@ -7,6 +7,7 @@ import { customElement, property, state } from "lit/decorators.js";
 import { SignalWatcher } from "@lit-labs/signals";
 import type { HubStore } from "./model.ts";
 import type {
+  Asked,
   Clip,
   Diff,
   NoticeEvent,
@@ -20,6 +21,7 @@ import { openHostFile } from "./host-file.ts";
 import "./pictures.ts";
 import { stepIcon } from "./icons.ts";
 import { placeKey } from "./grouping.ts";
+import { boxHold } from "./boxes.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { lineCount, shownPath } from "./presentation.ts";
 import { openSubagent, startedBy, subagentOf } from "./subagent.ts";
@@ -262,6 +264,58 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
             </p>`
       }
     </section>`;
+  }
+  /** What the agent asked and noclip couldn't pass on: all of it, as text, and what became of it.
+   * There's nothing to open, and the agent isn't waiting. */
+  private refused(e: Clip, a: Asked) {
+    const question = a.what === "question" || a.what === "server";
+    const asked = a.subagent ? "A subagent asked" : "Asked";
+    const head = {
+      question: a.subagent ? "Question from a subagent" : "Question",
+      server: `Question from the MCP server ${a.from}`,
+      command: `${asked} to run a command`,
+      files: `${asked} to change files`,
+      access: `${asked} for more access`,
+      other: `${asked} noclip for something it can’t do`,
+    }[a.what];
+    const became = question
+      ? `Not answered: noclip couldn’t pass ${a.several ? "them" : "it"} on.`
+      : a.what === "other"
+        ? "Refused."
+        : "Refused: noclip couldn’t ask you.";
+    return html`<div class="plan-row" data-testid="refused-row">
+      <div class="step step--said">
+        ${stepIcon("question")}<span class="tool">${head}</span>
+      </div>
+      <div class="refused">
+        ${
+          a.what === "command"
+            ? this.clip(e)
+            : a.what === "other"
+              ? html`<p class="muted">${e.text}</p>`
+              : e.text
+                ? asWritten(e.text)
+                : nothing
+        }
+        ${a.folder ? html`<p class="muted">In ${a.folder}</p>` : nothing}
+        ${a.reason ? asWritten(a.reason) : nothing}
+        <p class="muted">
+          ${became}${a.what === "question" && this.answerable(a) ? " You can answer in a message." : nothing}
+        </p>
+      </div>
+    </div>`;
+  }
+  /** Whether the user can still answer in a message. A secret doesn't belong in one, and a
+   * subagent doesn't get it. */
+  private answerable(a: Asked) {
+    const agent = this.model.agent;
+    if (a.secret || a.subagent || !agent || boxHold(this.model, agent))
+      return false;
+    const events = this.model.page?.events ?? [];
+    const at = events.findIndex((e) => e.id === this.event.id);
+    return !events
+      .slice(at + 1)
+      .some((e) => e.kind === "user" && e.source === "prompt");
   }
   /** What another agent said, as Markdown or as it's recorded. */
   private reported(e: Clip) {
@@ -746,6 +800,10 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
         if (e.code === "channel") return nothing;
         if (e.code === "failed") {
           body = this.failed(e);
+          break;
+        }
+        if (e.asked) {
+          body = this.refused(e, e.asked);
           break;
         }
         // Said as what it is to the reader; the code is the harness's word.

@@ -76,12 +76,17 @@ func TestCodexConversation(t *testing.T) {
 				got = string(u.State)
 				for _, e := range all {
 					got += "|"
-					if ev := e.Events[0]; ev.User != nil {
-						got += "> " + ev.User.Text
-					} else if ev.Text != nil {
-						got += ev.Text.Text
-					} else if ev.Notice != nil {
-						got += ev.Notice.Code + ": " + ev.Notice.Text
+					for _, ev := range e.Events {
+						switch {
+						case ev.User != nil:
+							got += "> " + ev.User.Text
+						case ev.Text != nil:
+							got += ev.Text.Text
+						case ev.Call != nil:
+							got += "$" + ev.Call.Name + " "
+						case ev.Notice != nil:
+							got += ev.Notice.Code + ": " + ev.Notice.Text
+						}
 					}
 					if e.Writing {
 						got += "…"
@@ -119,19 +124,31 @@ func TestCodexConversation(t *testing.T) {
 		t.Error("the app is told", got.Transcript, got.Conv, got.Session, err)
 	}
 
-	// All that Codex says of a turn that failed is its end, and the file has why.
-	files(`"event_msg","payload":{"type":"task_complete","turn_id":"two","error":{"message":"Not allowed."}}`)
+	// What it asks of noclip is refused, and stands at the call that asked. All that Codex says of a
+	// turn that failed is its end, and the file has why.
+	files(`"response_item","payload":{"type":"function_call","id":"f1","name":"ask","arguments":"{}","call_id":"call_1"}`,
+		`"event_msg","payload":{"type":"task_complete","turn_id":"two","error":{"message":"Not allowed."}}`)
+	for file, text := range map[string]string{"until-prompt2": "", "ends-prompt2": codexTurn(thread1, "two", "failed"),
+		"says-prompt2": item("started", `"item":{"type":"mcpToolCall","id":"call_1"}`) +
+			`{"method":"mcpServer/elicitation/request","id":0,"params":{"threadId":"` + thread1 + `","turnId":"two","serverName":"srv","message":"Which one?"}}` + "\n"} {
+		check(t, os.WriteFile(filepath.Join(dir, file), []byte(text), 0600))
+	}
 	next("|> Look.|All done.")
-	check(t, os.WriteFile(dir+"/ends-prompt2", []byte(codexTurn(thread1, "two", "failed")), 0600))
 	f.message(t, "dev_phone", id, a.Agent, "More.")
-	next("|> Look.|All done.|failed: Not allowed.")
+	until(t, "the refusal", func() (saved bool) {
+		check(t, f.db.DB.QueryRow("SELECT count(*)=1 FROM box_requests WHERE kind='refuse'").Scan(&saved))
+		return saved
+	})
+	check(t, os.WriteFile(dir+"/go-prompt2", nil, 0600))
+	const shown = "|> Look.|All done.|$ask refused: Which one?|failed: Not allowed."
+	next(shown)
 
 	f.stopAgent(t, id, a.Agent)
 	f.ended(t, id, a.Agent)
 	files(said("user", "input_text", "msg_2", "And now?"), said("assistant", "output_text", "m2", "From a terminal."))
-	next("|> Look.|All done.|failed: Not allowed.|> And now?|From a terminal.")
+	next(shown + "|> And now?|From a terminal.")
 	files(said("assistant", "output_text", "m3", "Again.")) // the end is read, and nothing tells of this one
-	next("|> Look.|All done.|failed: Not allowed.|> And now?|From a terminal.|Again.")
+	next(shown + "|> And now?|From a terminal.|Again.")
 
 	// A conversation that was there isn't shown as empty once its file is gone.
 	check(t, os.Remove(path))

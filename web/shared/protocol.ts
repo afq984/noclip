@@ -86,6 +86,17 @@ export interface ToolCall {
   proposal?: Proposal;
   quiet?: boolean;
 }
+/** What an agent asked: `server` is a question from the MCP server `from`, and of `other` the text is
+ * only the request's name. `secret`: the answer to one of its questions is. */
+export interface Asked {
+  what: "question" | "server" | "command" | "files" | "access" | "other";
+  from?: string;
+  subagent?: boolean;
+  several?: boolean;
+  secret?: boolean;
+  folder?: string;
+  reason?: string;
+}
 /** What a notice of noclip's says happened to an agent: its turn ended, was interrupted or
  * ended with an error; it stopped between turns, or in the middle of its work; it didn't start,
  * or nobody can tell whether it did. `undelivered`: a message to it from the agent whose
@@ -152,9 +163,13 @@ type EventBody =
         | "joined-late"
         /** An error ended the turn here. The text is the harness's reason, or empty. */
         | "failed"
+        /** `asked` is what the agent asked of the user or of noclip, which couldn't pass it on. The
+         * text is the questions with their options, or the command, or why it asked. */
+        | "refused"
         /** The user's Interrupt ended the turn here. */
         | "interrupted";
       target?: string;
+      asked?: Asked;
     } & Clip)
   | { kind: "boundary"; type: "compaction" | "rewound" }
   | { kind: "unknown"; type: string };
