@@ -1,6 +1,7 @@
 import { LitElement, html, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { guard } from "lit/directives/guard.js";
+import { repeat } from "lit/directives/repeat.js";
 import { SignalWatcher } from "@lit-labs/signals";
 import { ref } from "lit/directives/ref.js";
 import { ifDefined } from "lit/directives/if-defined.js";
@@ -32,6 +33,7 @@ import {
   type Comment,
 } from "./comments.ts";
 import { atDesk } from "./enter.ts";
+import { RangeLines } from "./range-lines.ts";
 import { byTap, LinePicking, type Range } from "./line-picking.ts";
 import { choosePicture, pictureFileName, type Opened } from "./host-file.ts";
 import { icon } from "./icons.ts";
@@ -157,6 +159,11 @@ export class HubFileView extends SignalWatcher(LitElement) {
     extend: (range) => this.extend(range),
     writing: () => this.writingAt(),
   });
+
+  constructor() {
+    super();
+    new RangeLines(this, () => this.writing?.c.id);
+  }
 
   protected createRenderRoot() {
     return this;
@@ -656,7 +663,15 @@ export class HubFileView extends SignalWatcher(LitElement) {
           else
             this.type(this.writing.c.text, { ...c, text: this.writing.c.text });
       });
-    return comments.map((c) => ({ c, at: placeOf(lines, c) }));
+    // In the order their cards stand: by where their lines end, and of two that end at the same
+    // line the shorter one first.
+    return comments
+      .map((c) => ({ c, at: placeOf(lines, c) }))
+      .sort(
+        (a, b) =>
+          (a.at?.to ?? 0) - (b.at?.to ?? 0) ||
+          (b.at?.from ?? 0) - (a.at?.from ?? 0),
+      );
   }
 
   /** What the lines `range` of the text on screen are called. */
@@ -668,10 +683,10 @@ export class HubFileView extends SignalWatcher(LitElement) {
       : lineNames(range);
   }
 
-  private card(c: Comment, names: Names) {
+  private card(c: Comment, names: Names, at?: Range) {
     const writing = c.id === this.writing?.c.id;
     const focus = c.id === this.focusOn;
-    return commentCard(c, names, writing, focus, {
+    return commentCard(c, names, at, writing, focus, {
       type: (text) => this.type(text),
       done: () => this.finish(),
       remove: () => this.discard(c.id),
@@ -861,11 +876,14 @@ export class HubFileView extends SignalWatcher(LitElement) {
                     >${line}</span
                   >
                 </div>
-                ${placed
-                  .filter(({ at }) => at?.to === number)
-                  .map(({ c, at }) => this.card(c, this.names(at!)))}`;
+                ${repeat(
+                  placed.filter(({ at }) => at?.to === number),
+                  ({ c }) => c.id,
+                  ({ c, at }) => this.card(c, this.names(at!), at),
+                )}`;
             }),
         )}
+        <div class="range-layer" aria-hidden="true"></div>
       </div>`;
   }
 
@@ -981,7 +999,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
           // Lines before the first part, as a rule's, stand at the top.
           const part = partAt(parts, at.to);
           const cards = under.get(part) ?? [];
-          under.set(part, [...cards, this.card(c, this.names(at))]);
+          under.set(part, [...cards, this.card(c, this.names(at), at)]);
         }
         const pickable = (node: object): Pickable | undefined => {
           const p = byNode.get(node);
@@ -1020,6 +1038,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
             lostComment(c, this.card(c, { on: "the old lines" })),
           )}
         ${content}
+        <div class="range-layer" aria-hidden="true"></div>
       </div>`;
   }
 

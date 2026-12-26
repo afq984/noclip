@@ -1,4 +1,5 @@
 import { html, nothing } from "lit";
+import { ifDefined } from "lit/directives/if-defined.js";
 import { ref } from "lit/directives/ref.js";
 import { commentCount, type Comment } from "./comments.ts";
 import { enterToSend } from "./enter.ts";
@@ -12,20 +13,21 @@ import type { Range } from "./line-picking.ts";
 export const lineRange = ({ from, to }: Range) =>
   to > from ? `Lines ${from}–${to}` : `Line ${from}`;
 
-/** What a comment is on: `on` as it's read out, `above` as it stands over the added words, which
- * it does only where there's more than one. */
-export type Names = { on: string; above?: string };
+/** What a comment is on: `on` as it's read out, `above` as it stands over its words. */
+export type Names = { on: string; above?: string | undefined };
 
 export const lineNames = (range: Range): Names => ({
   on: lineRange(range).toLowerCase(),
-  ...(range.to > range.from ? { above: lineRange(range) } : {}),
+  above: lineRange(range),
 });
 
 /** In prose, which shows no line numbers, a comment is on `kinds`: a paragraph, a list item. */
-export const partNames = (kinds: readonly string[]): Names =>
-  kinds.length > 1
-    ? { on: `${kinds.length} parts`, above: `On ${kinds.length} parts` }
-    : { on: kinds[0]?.toLowerCase() ?? "this part" };
+export const partNames = (kinds: readonly string[]): Names => {
+  if (kinds.length < 2)
+    return { on: kinds[0]?.toLowerCase() ?? "this part", above: kinds[0] };
+  const parts = `${kinds.length} parts`;
+  return { on: parts, above: parts };
+};
 
 export type CardActions = {
   type(text: string): void;
@@ -40,30 +42,42 @@ const fit = (field: HTMLTextAreaElement) => {
   field.style.height = `${field.scrollHeight + 2}px`;
 };
 
-/** `names` is what it's on now. With `focus`, a field that comes up takes the cursor. */
+/** `names` is what it's on now, and `at` its lines where the text has them, which a line is
+ * drawn from (range-lines.ts). With `focus`, a field that comes up takes the cursor. */
 export function commentCard(
   c: Comment,
   { on, above }: Names,
+  at: Range | undefined,
   editing: boolean,
   focus: boolean,
   actions: CardActions,
 ) {
+  const label = above ? html`<small>${above}</small>` : nothing;
   if (!editing)
-    return html`<div class="comment" data-comment id=${`comment-${c.id}`}>
+    return html`<div
+      class="comment"
+      data-comment
+      data-first=${ifDefined(at?.from)}
+      data-last=${ifDefined(at?.to)}
+      id=${`comment-${c.id}`}
+    >
       <button
         type="button"
         class="comment-added"
         aria-label=${`Edit the comment on ${on}: ${c.text}`}
         @click=${actions.edit}
       >
-        ${above ? html`<small>${above}</small>` : nothing}<span>${c.text}</span>
+        ${label}<span>${c.text}</span>
       </button>
     </div>`;
   return html`<div
     class="comment comment--writing"
     data-comment
+    data-first=${ifDefined(at?.from)}
+    data-last=${ifDefined(at?.to)}
     id=${`comment-${c.id}`}
   >
+    ${label}
     <textarea
       rows="1"
       placeholder="Comment…"

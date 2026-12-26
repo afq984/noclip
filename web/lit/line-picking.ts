@@ -2,7 +2,7 @@ import type { ReactiveController, ReactiveControllerHost } from "lit";
 
 // Picking lines of a file or of a change, by pointer, finger and keyboard. A row says which
 // lines it is, `data-from` and `data-to`; what starts a comment on it says `data-gutter`, a line's
-// number. Rows that are picked get `data-marked`.
+// number. Rows that are picked get `data-marked`, which is "writing" while a field is open.
 
 /** Lines `from` to `to`, the first of a file being 1. */
 export type Range = { from: number; to: number };
@@ -83,7 +83,8 @@ export class LinePicking implements ReactiveController {
     this.host.requestUpdate();
   }
   private paint() {
-    const range = this.picks.writing() ?? this.marked;
+    const writing = this.picks.writing();
+    const range = writing ?? this.marked;
     for (const row of this.painted) row.removeAttribute("data-marked");
     this.painted = range
       ? [...this.host.querySelectorAll("[data-from]")].filter((row) => {
@@ -91,7 +92,9 @@ export class LinePicking implements ReactiveController {
           return from <= range.to && to >= range.from;
         })
       : [];
-    for (const row of this.painted) row.setAttribute("data-marked", "");
+    // The line that joins an open field's lines to it takes the place of the bar beside them.
+    for (const row of this.painted)
+      row.setAttribute("data-marked", writing ? "writing" : "");
   }
 
   /** At a desk: a press on a number, and a drag along them. */

@@ -134,7 +134,7 @@ text starts.
   At a desk a blue 20 px "+" covers the end of the number under the mouse. The comment stands under its
   lines from where the code starts, up to 560 px wide, in the text's font: with a solid frame and a
   small shadow while it is written, with a dashed one a step darker than a waiting message's until it is
-  sent. Several lines are named small and grey above its words. On a phone long lines wrap two
+  sent. Each says what it's on, small and grey above its words. On a phone long lines wrap two
   characters further in, tabs are 2 wide, and the bar below the text has 52 px of its own.
   Away from the file, in the list and in the message, a comment is its place, small and grey, above its
   words, with a thin line between two. The list shows two lines of each, the message all.
@@ -143,6 +143,15 @@ text starts.
   the words, 4 px clear of them and centred on their first line; over a list it covers the dot. A
   table's rows start where the text does. The comment starts where the part's words do. In a table it
   is as wide as what shows of the table, 360 to 560 px, and stays there when the table scrolls.
+- **What a comment covers:** a 1.5 px grey line runs from 3 px below the top of its first line down
+  into the left edge of its box, at the height of what it's on, for as long as there is the comment.
+  Lines that run beside each other stand 5 px apart left of the code, in a gap of 20 px between
+  numbers and code that's there wherever one can comment; in Markdown 4.5 px apart left of the text's
+  column. The later a box comes, the further left its line, so that none cross; of two that end at
+  the same line the shorter one's box comes first. A fourth shares the outermost. The one that
+  stands out (being written, else under the mouse or with the keyboard's focus) has a 3 px blue
+  line, and its lines the subtle grey ground and dark numbers; the open field's lines have no bar.
+  The "+" lies left of the lines.
 - **Thinking:** a step row with an italic first line and the duration, or "(hidden)".
 - **Working row:** "◐ Working · 1m 12s · ‹activity›" (ellipsis) with a quiet **■ Stop** at its right
   end, 44 px tall, only while the agent works and the hub is reachable. Stop sends Esc (loose aim),

@@ -24,7 +24,9 @@ const number = (page: Page, line: number) =>
   row(page, line).locator(".file-line-number");
 const writing = (page: Page) =>
   view(page).getByRole("textbox", { name: /^Comment on/ });
-const added = (page: Page) => view(page).locator(".comment-added");
+/** The words of the comments that wait, and what each says it's on. */
+const added = (page: Page) => view(page).locator(".comment-added span");
+const onWhat = (page: Page) => view(page).locator(".comment-added small");
 const marked = (page: Page) => view(page).locator(".file-line[data-marked]");
 const bar = (page: Page) => page.getByTestId("comment-bar");
 const close = (page: Page) =>
@@ -330,7 +332,7 @@ test.describe("desk", () => {
     );
     await expect(writing(page)).toHaveValue("These.");
     await writing(page).press("Enter");
-    await expect(added(page).locator("small")).toHaveText("Lines 6–12");
+    await expect(onWhat(page)).toHaveText("Lines 6–12");
   });
 
   test("Escape keeps what's written and closes the field, then the file; an empty one keeps nothing", async ({
@@ -643,17 +645,19 @@ test.describe("desk", () => {
     changed[10] = "other";
     await give(page, changed);
     await file(page);
-    await expect(row(page, 5).locator("+ .comment")).toHaveText("moves");
+    await expect(row(page, 5).locator("+ .comment span")).toHaveText("moves");
     const lost = view(page).locator(".comment-lost");
     await expect(lost).toHaveCount(2);
     await expect(lost.first()).toContainText(
       "The file has changed. Your comment was on these lines:",
     );
     await expect(lost.locator("pre")).toHaveText(["line 9", "}"]);
-    await expect(lost.locator(".comment-added")).toHaveText([
+    await expect(lost.locator(".comment-added span")).toHaveText([
       "rewritten",
       "twice",
     ]);
+    // A line goes to the one card that has its lines, none to a lost one.
+    await expect(view(page).locator(".range-line")).toHaveCount(1);
     // The list and the message say where the card stands; a lost one keeps what it had.
     await close(page);
     await chip(page).click();
@@ -1086,7 +1090,8 @@ test.describe("Markdown", () => {
       await writing(page).fill("say which");
       await writing(page).press("Enter");
       // Prose shows no line numbers, so nothing there names any.
-      await expect(under(page, 3)).toHaveText("say which");
+      await expect(under(page, 3).locator("span")).toHaveText("say which");
+      await expect(under(page, 3).locator("small")).toHaveText("Paragraph");
       await close(page);
       await chip(page).click();
       await expect(sheet(page)).toContainText("notes.md:3–4");
@@ -1133,7 +1138,7 @@ test.describe("Markdown", () => {
       await expect(view(page).locator("[data-marked]")).toHaveCount(3);
       await writing(page).fill("these");
       await writing(page).press("Enter");
-      await expect(under(page, 7).locator("small")).toHaveText("On 3 parts");
+      await expect(under(page, 7).locator("small")).toHaveText("3 parts");
       // Before what's nested under the last one.
       const top = async (at: ReturnType<typeof part>) =>
         (await at.boundingBox())!.y;
@@ -1145,11 +1150,11 @@ test.describe("Markdown", () => {
     }) => {
       await openNotes(page);
       await comment(page, 8, "nested");
-      await expect(under(page, 8)).toHaveText("nested");
+      await expect(under(page, 8).locator("span")).toHaveText("nested");
       await comment(page, 12, "row");
-      await expect(under(page, 12)).toHaveText("row");
+      await expect(under(page, 12).locator("span")).toHaveText("row");
       await comment(page, 15, "code");
-      await expect(under(page, 15)).toHaveText("code");
+      await expect(under(page, 15).locator("span")).toHaveText("code");
       await expect(added(page)).toHaveText(["nested", "row", "code"]);
       await close(page);
       await chip(page).click();
@@ -1172,12 +1177,12 @@ test.describe("Markdown", () => {
         notes,
       );
       await transcript(page).getByRole("link", { name: "notes" }).click();
-      await expect(under(page, 5)).toHaveText("moves");
+      await expect(under(page, 5).locator("span")).toHaveText("moves");
       await expect(view(page).locator(".comment-lost")).toContainText(
         "Read [the site](https://example.com) too.",
       );
       await expect(
-        view(page).locator(".comment-lost .comment-added"),
+        view(page).locator(".comment-lost .comment-added span"),
       ).toHaveText("gone");
       // The list says where the paragraph is now.
       await close(page);
@@ -1198,7 +1203,7 @@ test.describe("Markdown", () => {
       };
       const selected = view(page).locator(".md-part--selected");
       await open(["New.", "", "More.", "", ...prose]);
-      await expect(under(page, 11)).toHaveText("on the second");
+      await expect(under(page, 11).locator("span")).toHaveText("on the second");
       await expect(selected).toHaveCount(0);
       await close(page);
       await open(prose.filter((line) => line !== "- second point"));
@@ -1240,7 +1245,7 @@ test.describe("Markdown", () => {
       await close(page);
       await chip(page).click();
       await sheet(page).getByText("down here").click();
-      await expect(under(page, 20_091)).toHaveText("down here");
+      await expect(under(page, 20_091).locator("span")).toHaveText("down here");
       await expect(added(page)).toBeInViewport();
     });
   });
@@ -1317,8 +1322,322 @@ test.describe("Markdown", () => {
       await bar(page).getByRole("button", { name: "Comment" }).tap();
       await writing(page).fill("all of it");
       await view(page).getByRole("button", { name: "Add comment" }).tap();
-      await expect(under(page, 7)).toContainText("On 3 parts");
+      await expect(under(page, 7)).toContainText("3 parts");
       await expect(bar(page)).toContainText("1 comment");
     });
+  });
+});
+
+// What a comment is on: a line at the left joins its lines to its card (range-lines.ts).
+const ranged = (page: Page) => view(page).locator(".range-line");
+const rangeLine = (page: Page, on: string) =>
+  view(page).locator(`.range-line[data-on="${on}"]`);
+const boxOf = async (at: ReturnType<typeof row>) => (await at.boundingBox())!;
+/** Where the line on lines `on` begins and ends, against its first line and its card. */
+async function joins(page: Page, first: number, last: number, text: string) {
+  const line = await boxOf(rangeLine(page, `${first}-${last}`));
+  const top = await boxOf(row(page, first));
+  const card = view(page).locator(".comment", { hasText: text });
+  const box = await boxOf(card);
+  const label = await boxOf(card.locator("small"));
+  expect(Math.abs(line.y - (top.y + 3))).toBeLessThan(1.5);
+  expect(
+    Math.abs(line.y + line.height - (label.y + label.height / 2)),
+  ).toBeLessThan(2.5);
+  expect(Math.abs(line.x + line.width - box.x)).toBeLessThan(1.5);
+}
+const codeAt = async (page: Page, line = 1) =>
+  (await boxOf(row(page, line).locator(".file-line-text"))).x;
+/** How far left of the code each line runs. */
+async function lefts(page: Page, on: string[]) {
+  const code = await codeAt(page);
+  return Promise.all(
+    on.map(async (lines) =>
+      Math.round(code - (await boxOf(rangeLine(page, lines))).x),
+    ),
+  );
+}
+const thickness = (page: Page, on: string) =>
+  rangeLine(page, on).evaluate((el) => getComputedStyle(el).borderLeftWidth);
+const stands = (page: Page) => view(page).locator("[data-stands]");
+
+test.describe("ranges at a desk", () => {
+  test.use({ viewport: { width: 1106, height: 723 } });
+
+  /** A comment on lines `from` to `to`, by their numbers. */
+  async function add(page: Page, from: number, to: number, text: string) {
+    await number(page, from).click();
+    if (to !== from) await number(page, to).click({ modifiers: ["Shift"] });
+    await writing(page).fill(text);
+    await writing(page).press("Enter");
+    await expect(writing(page)).toHaveCount(0);
+  }
+
+  test("a line joins a comment's lines to its card for as long as there is the comment", async ({
+    page,
+  }) => {
+    await open(page);
+    await file(page);
+    const before = await codeAt(page);
+    await add(page, 3, 3, "one line");
+    await add(page, 5, 8, "four lines");
+    // The room for the lines was there before the first comment.
+    expect(await codeAt(page)).toBe(before);
+    await expect(onWhat(page)).toHaveText(["Line 3", "Lines 5–8"]);
+    await expect(ranged(page)).toHaveCount(2);
+    await joins(page, 3, 3, "one line");
+    await joins(page, 5, 8, "four lines");
+    expect(await lefts(page, ["3-3", "5-8"])).toEqual([6, 6]);
+    // The **+** of a line lies beside them.
+    await number(page, 6).hover();
+    const plusEnds = await number(page, 6).evaluate((el) => {
+      const after = getComputedStyle(el, "::after");
+      return (
+        el.getBoundingClientRect().right -
+        parseFloat(after.right) +
+        parseFloat(getComputedStyle(el).borderRightWidth)
+      );
+    });
+    expect(before - plusEnds).toBeGreaterThanOrEqual(16);
+    // It says what it's on while it's written too.
+    await added(page).filter({ hasText: "four" }).click();
+    await expect(view(page).locator(".comment--writing small")).toHaveText(
+      "Lines 5–8",
+    );
+    await view(page).getByRole("button", { name: "Delete" }).click();
+    await expect(ranged(page)).toHaveCount(1);
+  });
+
+  test("lines that overlap run side by side, the later card's further left", async ({
+    page,
+  }) => {
+    await open(page);
+    await file(page);
+    await add(page, 4, 17, "all of it");
+    await add(page, 9, 13, "the middle");
+    await add(page, 10, 11, "inside");
+    await add(page, 20, 22, "apart");
+    // Of two that end at the same line, the shorter one's card comes first.
+    await add(page, 25, 27, "longer");
+    await add(page, 26, 27, "shorter");
+    await expect(added(page)).toHaveText([
+      "inside",
+      "the middle",
+      "all of it",
+      "apart",
+      "shorter",
+      "longer",
+    ]);
+    expect(
+      await lefts(page, ["10-11", "9-13", "4-17", "20-22", "26-27", "25-27"]),
+    ).toEqual([6, 11, 16, 6, 6, 11]);
+    for (const [first, last, text] of [
+      [4, 17, "all of it"],
+      [9, 13, "the middle"],
+      [10, 11, "inside"],
+    ] as const)
+      await joins(page, first, last, text);
+    // A fourth beside each other shares the outermost.
+    await add(page, 3, 18, "a fourth");
+    expect(await lefts(page, ["4-17", "3-18"])).toEqual([16, 16]);
+  });
+
+  test("one comment stands out: the one being written, else under the pointer or with the focus", async ({
+    page,
+  }) => {
+    await open(page);
+    await file(page);
+    await add(page, 3, 4, "first");
+    await number(page, 8).click();
+    await number(page, 10).click({ modifiers: ["Shift"] });
+    await writing(page).fill("second");
+    expect(await thickness(page, "8-10")).toBe("3px");
+    expect(await thickness(page, "3-4")).not.toBe("3px");
+    await expect(stands(page)).toHaveCount(3);
+    // The line takes the place of the bar beside marked lines.
+    await expect(number(page, 8)).toHaveCSS("box-shadow", "none");
+    await added(page).filter({ hasText: "first" }).hover();
+    expect(await thickness(page, "8-10")).toBe("3px");
+    await writing(page).press("Enter");
+    await page.mouse.move(0, 0);
+    await expect(stands(page)).toHaveCount(0);
+    await added(page).filter({ hasText: "first" }).hover();
+    await expect(stands(page)).toHaveCount(2);
+    expect(await thickness(page, "3-4")).toBe("3px");
+    expect(await thickness(page, "8-10")).not.toBe("3px");
+    await expect(row(page, 3)).not.toHaveCSS(
+      "background-color",
+      "rgba(0, 0, 0, 0)",
+    );
+    await page.mouse.move(0, 0);
+    await expect(stands(page)).toHaveCount(0);
+    // By keyboard.
+    await view(page).getByRole("button", { name: "Close file" }).focus();
+    await page.keyboard.press("Tab");
+    for (let i = 0; i < 6; i++) {
+      if (await added(page).first().evaluate(isFocused)) break;
+      await page.keyboard.press("Tab");
+    }
+    await expect(stands(page)).toHaveCount(2);
+    expect(await thickness(page, "3-4")).toBe("3px");
+  });
+
+  test("a line stays beside its numbers when the code scrolls", async ({
+    page,
+  }) => {
+    await open(page);
+    await give(page, ["x".repeat(400), ...code, ...code]);
+    await file(page);
+    await add(page, 3, 5, "stays");
+    const before = await boxOf(ranged(page));
+    await view(page)
+      .locator(".viewer-stage")
+      .evaluate((el) => el.scrollTo(600, 20));
+    const after = await boxOf(ranged(page));
+    expect(after.x).toBeCloseTo(before.x, 0);
+    expect(after.y).toBeCloseTo(before.y - 20, 0);
+  });
+
+  test("lines follow a row that grows without the view drawing it", async ({
+    page,
+  }) => {
+    await open(page);
+    await file(page);
+    await add(page, 5, 7, "below");
+    await page.mouse.move(0, 0);
+    // As a font that comes late, or anything else that the view isn't told of. By the frame
+    // after it, the line is where the rows are.
+    await row(page, 20).evaluate(async (el) => {
+      el.style.minHeight = "80px";
+      for (let frame = 0; frame < 2; frame++)
+        await new Promise((next) => requestAnimationFrame(next));
+    });
+    const line = await boxOf(ranged(page));
+    expect(Math.abs(line.y - (await boxOf(row(page, 5))).y - 3)).toBeLessThan(
+      1.5,
+    );
+  });
+
+  test("lines follow a text that wraps anew", async ({ page }) => {
+    // Both widths are narrow ones: nothing but the text changes between them.
+    await page.setViewportSize({ width: 880, height: 723 });
+    await open(page);
+    await give(page, ["a long line of words ".repeat(12), ...code]);
+    await file(page);
+    await add(page, 5, 7, "below the long one");
+    const before = (await boxOf(row(page, 5))).y;
+    await page.setViewportSize({ width: 390, height: 723 });
+    expect((await boxOf(row(page, 5))).y).toBeGreaterThan(before);
+    await expect
+      .poll(async () =>
+        Math.abs(
+          (await boxOf(ranged(page))).y - (await boxOf(row(page, 5))).y - 3,
+        ),
+      )
+      .toBeLessThan(1.5);
+    await joins(page, 5, 7, "below the long one");
+  });
+
+  test("lines follow when a field above them takes its height", async ({
+    page,
+  }) => {
+    await open(page);
+    await file(page);
+    await number(page, 3).click();
+    await writing(page).fill("one");
+    for (const word of ["two", "three", "four", "five"]) {
+      await writing(page).press("Shift+Enter");
+      await writing(page).pressSequentially(word);
+    }
+    await writing(page).press("Enter");
+    await add(page, 8, 10, "below");
+    // The field opens with one row, and then takes its five.
+    await added(page).filter({ hasText: "five" }).click();
+    await joins(page, 8, 10, "below");
+  });
+});
+
+const isFocused = (element: Element) =>
+  element.parentElement!.contains(document.activeElement);
+
+test.describe("ranges in prose", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("a line runs left of the column, also to a card under a nested item", async ({
+    page,
+  }) => {
+    await open(page);
+    await give(page, prose, notes);
+    await page.evaluate(
+      (event) =>
+        window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [event]),
+      {
+        ...link,
+        id: "902:0" as const,
+        text: "The [notes](notes.md).",
+        links: [{ target: "notes.md", path: notes }],
+      },
+    );
+    await transcript(page).getByRole("link", { name: "notes" }).click();
+    const part = (line: number) => view(page).locator(`[data-from="${line}"]`);
+    const column = (await boxOf(part(3).locator("p"))).x;
+    for (const [line, text] of [
+      [3, "say which"],
+      [8, "nested"],
+    ] as const) {
+      await part(line).hover();
+      await part(line).locator("[data-gutter]").click();
+      await writing(page).fill(text);
+      await writing(page).press("Enter");
+    }
+    await page.mouse.move(0, 0);
+    await expect(onWhat(page)).toHaveText(["Paragraph", "List item"]);
+    for (const [on, line, text] of [
+      ["3-4", 3, "say which"],
+      ["8-8", 8, "nested"],
+    ] as const) {
+      const drawn = await boxOf(rangeLine(page, on));
+      const card = await boxOf(
+        view(page).locator(".comment", { hasText: text }),
+      );
+      expect(Math.abs(column - drawn.x - 5.25)).toBeLessThan(1);
+      expect(Math.abs(drawn.x + drawn.width - card.x)).toBeLessThan(1.5);
+      expect(Math.abs(drawn.y - (await boxOf(part(line))).y - 3)).toBeLessThan(
+        1.5,
+      );
+    }
+    await added(page).filter({ hasText: "nested" }).hover();
+    await expect(stands(page)).toHaveCount(1);
+  });
+});
+
+test.describe("ranges on a phone", () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  async function add(page: Page, line: number, text: string) {
+    await row(page, line).tap();
+    await bar(page).getByRole("button", { name: "Comment" }).tap();
+    await writing(page).fill(text);
+    await view(page).getByRole("button", { name: "Add comment" }).tap();
+    await expect(writing(page)).toHaveCount(0);
+  }
+
+  test("a comment that's opened stands out, and lines are right after a reload", async ({
+    page,
+  }) => {
+    await open(page);
+    await file(page);
+    await add(page, 3, "one\ntwo\nthree\nfour\nfive");
+    await add(page, 8, "below");
+    await added(page).filter({ hasText: "five" }).tap();
+    expect(await thickness(page, "3-3")).toBe("3px");
+    expect(await thickness(page, "8-8")).not.toBe("3px");
+    await expect(stands(page)).toHaveCount(1);
+    // The field comes back with one row and takes its five, with nothing tapped or focused.
+    await writing(page).fill("one\ntwo\nthree\nfour\nfive!");
+    await reloadWithFile(page);
+    await expect(writing(page)).toHaveValue("one\ntwo\nthree\nfour\nfive!");
+    await expect(writing(page)).not.toBeFocused();
+    await joins(page, 8, 8, "below");
   });
 });

@@ -4816,8 +4816,23 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   box-shadow: inset 3px 0 var(--accent);
   color: var(--text);
 }
+/* Where one can comment, room between the numbers and the code for the comments' lines: always,
+   so that nothing moves when a comment comes. */
 .file-line-number[data-gutter] {
+  padding-right: 20px;
   cursor: pointer;
+}
+/* The lines of the comment that stands out, and those of the open field, which have their line
+   to it in place of the bar. */
+.file-line[data-stands],
+.file-line[data-stands] .file-line-number {
+  background: var(--bg-subtle);
+}
+.file-line[data-stands] .file-line-number {
+  color: var(--text);
+}
+.file-line[data-marked="writing"] .file-line-number {
+  box-shadow: none;
 }
 /* While lines are picked for a comment, the line a link named isn't marked beside them. */
 .file-lines:has([data-marked]) .file-line--selected:not([data-marked]),
@@ -4833,12 +4848,12 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   color: var(--text-muted);
 }
 @media (pointer: fine) {
-  /* Over the end of the number. */
+  /* Over the end of the number, off the comments' lines. */
   .file-line:hover .file-line-number[data-gutter]::after {
     content: "+";
     position: absolute;
     top: 50%;
-    right: 0;
+    right: var(--space-4);
     width: 20px;
     height: 20px;
     translate: 0 -50%;
@@ -4869,9 +4884,7 @@ hub-sent-files:has(.file, .thumb + .thumb) {
 /* ---------- comments on lines ---------- */
 /* Under its lines, from where the code starts, and in sight when the code scrolls sideways. */
 .comment {
-  --comment-inset: calc(
-    var(--gutter-width, 0px) + var(--space-4) + var(--space-3)
-  );
+  --comment-inset: calc(var(--gutter-width, 0px) + var(--space-4) + 20px);
   position: sticky;
   left: var(--comment-inset);
   width: min(560px, 100cqi - var(--comment-inset) - var(--space-4));
@@ -4910,6 +4923,25 @@ tr:is([data-marked], .md-part--selected) > :first-child::before {
 /* Code in the words is a step darker than the ground. */
 .prose :is([data-marked], .md-part--selected) :not(pre) > code {
   background: var(--bg-active);
+}
+/* The parts of the comment that stands out, and those of the open field, which have their line
+   to it in place of the bar. */
+.md-part[data-stands]::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 calc(-1 * var(--space-2)) 0 calc(-1 * var(--space-3));
+  background: var(--bg-subtle);
+}
+.prose li > .md-part[data-stands]::before {
+  inset-inline-start: calc(-1 * var(--space-5) - var(--space-3));
+}
+tr[data-stands] {
+  background: var(--bg-subtle);
+}
+.md-part[data-marked="writing"]::before,
+tr[data-marked="writing"] > :first-child::before {
+  border-left-color: transparent;
 }
 /* While parts are picked for a comment, what a link named isn't marked beside them. */
 .prose:has([data-marked]) .md-part--selected:not([data-marked])::before {
@@ -5023,6 +5055,43 @@ tr > * > .md-plus {
 .prose .comment-lost {
   padding-inline: 0;
 }
+/* The lines that join comments to what they're on (range-lines.ts), drawn over the text. */
+.prose {
+  position: relative;
+}
+.range-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+/* With the numbers, in sight when the code scrolls sideways. */
+.file-lines > .range-layer {
+  position: sticky;
+  width: 0;
+  height: 0;
+}
+.range-line {
+  position: absolute;
+  border: 0 solid var(--text-muted);
+  border-width: 0 0 1.5px 1.5px;
+  border-bottom-left-radius: 4px;
+}
+.range-line--stands {
+  z-index: 1;
+  border-color: var(--accent);
+  border-width: 0 0 3px 3px;
+}
+/* What a comment is on, above its words. */
+.comment small {
+  display: block;
+  overflow: hidden;
+  color: var(--text-muted);
+  font: var(--text-sm) / var(--leading-ui) var(--font-sans);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .comment-added {
   display: block;
   width: 100%;
@@ -5043,11 +5112,6 @@ tr > * > .md-plus {
 /* The words' own line breaks, and none of the markup's. */
 .comment-added span {
   white-space: pre-wrap;
-}
-.comment-added small {
-  display: block;
-  font-size: var(--text-sm);
-  color: var(--text-muted);
 }
 .comment--writing {
   padding: var(--space-3);
