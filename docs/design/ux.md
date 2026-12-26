@@ -547,16 +547,18 @@ itself. A Resume of it that fails still says so. One stopped before it was ready
 too, with "Stopped before it was ready." where a failed start says why.
 
 **New box.** "+ New box" follows the last box, or ends the list where there are none; a hub without
-`welcome.boxes` has no row. Its sheet asks for a name and the harnesses, those whose agents the hub
-can start ticked (a tick copies that login into the box); with only one, it just names it. Above
+`welcome.boxes` has no row. Its sheet asks for a name and offers only harnesses the hub can start
+in a box, all ticked at first. With just one, the sheet names it in the login warning. Above
 **Create box** it says, for the first box, "A box is a separate place on the hub's computer where
-agents work.", and always "Your logins for these are copied in. A box can't be deleted yet." With
-boxes off it says only that, with the hub's reason. The app saves the Create and its key before
-sending it. Until the hub answers, the sheet is locked, and the app asks again with that key: after
+agents work." It names every login in the request, even on a retry of an older request. For Claude
+Code alone it says "Your Claude Code login is copied in. Your agents on Host may get logged out."
+It adds "A box can't be deleted yet." With boxes off it says only that, with the hub's reason.
+The app saves the Create and its key before sending it. Until the hub answers, the sheet is locked,
+and the app asks again with that key after
 a reconnect, after a reload, or 2 s after a silence, so no second box is made. The sheet closes when
 the box shows up in the list. On `ok` the app sends one `box.start`, unless the Create was saved by
 an earlier run. A `setup` failure keeps what was typed and reads as a Start's does, "Couldn't start:
-…"; `noLogin` adds "No Codex login to copy." under the box.
+…"; `noLogin` adds "No Claude Code login to copy." under the box.
 
 **Boxes off.** With recorded boxes, one quiet line after the last group reads "Boxes are off:" and
 the hub's reason, and a box recorded as running reads "Not checked": "Boxes are off, so noclip

@@ -124,6 +124,34 @@ test("New box leaves out a harness offered only on Host", async ({ page }) => {
   await expect(sheet.getByRole("checkbox")).toHaveCount(0);
 });
 
+test("a saved Create names every login even after the hub changes its offers", async ({
+  page,
+}) => {
+  await page.goto("/?mock=1&scenario=box-host");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await offer(page, [claude, codex]);
+  await page.evaluate(() => {
+    window.__mockHub!.holdBoxRequests(true);
+    const { model } = document.querySelector<HubFileView>("hub-file-view")!;
+    model.boxCreate.restore({
+      key: "before",
+      label: "work",
+      harnesses: ["claude", "codex"],
+    });
+    void model.boxCreate.send(model);
+  });
+  await page.getByRole("button", { name: "New box" }).click();
+  const sheet = page.getByRole("dialog", { name: "New box" });
+  await expect(sheet.getByLabel("Name")).toBeDisabled();
+  await expect(sheet).toContainText(
+    "Your Claude Code and Codex logins are copied in. Your agents on Host may get logged out.",
+  );
+  await page.evaluate(() => window.__mockHub!.holdBoxRequests(false));
+  await expect(sheet.getByRole("alert")).toContainText("Codex");
+  await expect(sheet).toContainText("Your Claude Code login is copied in.");
+  await expect(sheet.getByLabel("Name")).toBeEnabled();
+});
+
 test("the harness refusal comes before Start box, files and the box description", async ({
   page,
 }) => {

@@ -32,7 +32,11 @@ export class HubNewBox extends SheetElement {
     const fixed = waiting || create.saving;
     const listed = create.offered(m);
     const picked = create.picked(m);
-    const logins = listed.filter((h) => picked.includes(h.kind));
+    // A retry can name harnesses the hub no longer offers for a new box.
+    const logins = picked.map(
+      (kind) =>
+        m.boxSupport?.harnesses.find((h) => h.kind === kind)?.name ?? kind,
+    );
     const label = create.label;
     const long = encodedBytes(label.trim()) - 2 > boxLimits.label;
     return this.sheet(
@@ -74,7 +78,7 @@ export class HubNewBox extends SheetElement {
           }
           ${m.boxes.some((b) => !b.kind) ? nothing : html`<p>A box is a separate place on the hub's computer where agents work.</p>`}
           ${!listed.length ? html`<p>The hub can't start any agents in a box.</p>` : nothing}
-          ${logins.length ? html`<p>${boxWarnings.create(logins.map((h) => h.name))}</p>` : nothing}
+          ${logins.length ? html`<p>${boxWarnings.create(logins)}</p>` : nothing}
           <p>A box can't be deleted yet.</p>
           ${create.failure ? html`<p role="alert">${create.failure}</p>` : nothing}
           ${m.online ? nothing : html`<p>Needs a live connection</p>`}
