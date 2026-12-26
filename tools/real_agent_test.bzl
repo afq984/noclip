@@ -2,7 +2,7 @@
 
 load("@rules_go//go:def.bzl", "go_test")
 
-def real_agent_test(name, channel = False, test_pattern = "^TestRealAgent(GhostSuggestion|Permission|QuestionOption|QuestionTyped|QuestionLong|Stop|QueuedSend|LongTurn)$$", manual = False, codex = False, cli_probes = False, mixed_channel = False, exact_asks = False, owner_chat = False, agy = False):
+def real_agent_test(name, channel = False, test_pattern = "^TestRealAgent(GhostSuggestion|Permission|QuestionOption|QuestionTyped|QuestionLong|Stop|QueuedSend|LongTurn)$$", manual = False, codex = False, cli_probes = False, mixed_channel = False, exact_asks = False, owner_chat = False, agy = False, stdio = False):
     data = [":noclip", "@herdr_linux_amd64//file"]
     env = {
         "NOCLIP_BIN": "$(rootpath :noclip)",
@@ -30,9 +30,11 @@ def real_agent_test(name, channel = False, test_pattern = "^TestRealAgent(GhostS
         data.append("//cmd/coord")
         env["NOCLIP_COORD_BIN"] = "$(rootpath //cmd/coord:coord)"
     go_test(
+        embedsrcs = ["testdata/codex-stdio.txt"] if stdio else [],
         name = name,
         srcs = ["integration_test.go", "real_agent_test.go", "real_agent_scenarios_test.go"] +
                (["real_agent_codex_test.go", "real_agent_responses_test.go"] if codex else []) +
+               (["real_agent_stdio_test.go"] if stdio else []) +
                (["real_agent_channel_test.go"] if channel or cli_probes else []) +
                (["real_agent_mixed_channel_test.go"] if mixed_channel else []) +
                (["real_agent_exact_asks_test.go"] if exact_asks else []) +
