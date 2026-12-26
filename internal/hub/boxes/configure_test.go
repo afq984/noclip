@@ -235,16 +235,16 @@ func TestOffered(t *testing.T) {
 			f.exec(t, "INSERT INTO run_starts(box,job,at) VALUES(?,?,?)", x[0], x[1], []int{2, 1, 3}[i])
 		}
 	}
-	is("one", "[{new new  []}]")
-	is("two", "[{newest newest  []}]")
-	is("three", "[{newest newest  []}]")
+	is("one", "[{new new  [] }]")
+	is("two", "[{newest newest  [] }]")
+	is("three", "[{newest newest  [] }]")
 	f.exec(t, "UPDATE agent_models SET list='[]' WHERE job IN ('new','newest')") // which offers nothing
-	is("one", "[{old old  []}]")
-	is("two", "[{undated undated  []}]")
-	is("three", "[{old old  []}]")
+	is("one", "[{old old  [] }]")
+	is("two", "[{undated undated  [] }]")
+	is("three", "[{old old  [] }]")
 	f.exec(t, "UPDATE agent_models SET list='[{' WHERE job='old'")
 	is("one", "[]")
-	is("two", "[{undated undated  []}]")
+	is("two", "[{undated undated  [] }]")
 }
 
 // What a command that the user sends changes is a choice like the app's, in the

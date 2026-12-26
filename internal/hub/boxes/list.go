@@ -82,7 +82,9 @@ func (r records) view(ctx context.Context, id string, last *found) (hub.Box, err
 			if v.ModelsOf == nil {
 				v.ModelsOf = make(map[string][]hub.ModelChoice)
 			}
-			v.ModelsOf[h.Kind] = list
+			if v.ModelsOf[h.Kind] = list; h.Kind == "claude" {
+				v.Models = list
+			}
 		}
 	}
 	if b.Phase == "running" {

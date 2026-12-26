@@ -15,7 +15,7 @@ import (
 // What Codex answers, on one line as it sends it.
 const codexModels = `{"data":[` +
 	`{"id":"vast-3","model":"vast-3","displayName":"Vast 3.0","description":"For hard work","hidden":false,"isDefault":true,` +
-	`"supportedReasoningEfforts":[{"reasoningEffort":"low","description":"Fast"},{"reasoningEffort":"high","description":"Slow"}]},` +
+	`"supportedReasoningEfforts":[{"reasoningEffort":"low","description":"Fast"},{"reasoningEffort":"high","description":"Slow"}],"defaultReasoningEffort":"low"},` +
 	`{"id":"old","model":"old","displayName":"Old","hidden":true,"supportedReasoningEfforts":[]},` +
 	`{"id":"swift-3","model":"swift-3","displayName":"","description":"","hidden":false,"supportedReasoningEfforts":[]}],"nextCursor":null}`
 
@@ -29,6 +29,9 @@ func TestCodexModels(t *testing.T) {
 	lists := func(harness string) string {
 		v, err := records{f.db}.view(t.Context(), launch.HostID, nil)
 		check(t, err)
+		if v.Models != nil {
+			t.Error("an app from before takes Codex's for Claude Code's:", v.Models)
+		}
 		return fmt.Sprint(v.ModelsOf[harness])
 	}
 	told := make(chan hub.Box, 100)
@@ -42,8 +45,8 @@ func TestCodexModels(t *testing.T) {
 	})
 	start := func(key, model, effort string) (agent, folder string, err error) {
 		files := map[string]string{"thread": thread1, "models": codexModels, "later-models": ""}
-		if key == "y" {
-			files["thread"] = thread2
+		if own := map[string]string{"y": thread2, "z": thread1[:len(thread1)-1] + "3"}[key]; own != "" {
+			files["thread"] = own
 		}
 		folder = codexIntent(t, key, files).Requested.Folder
 		made, err := f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "dev_phone", Key: key, Box: launch.HostID, Harness: "codex", Folder: folder, Model: model, Effort: effort})
@@ -67,7 +70,7 @@ func TestCodexModels(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("the app wasn't told of the models")
 	}
-	if got, want := lists("codex"), "[{vast-3 Vast 3.0 For hard work [low high]} {swift-3 swift-3  []}]"; got != want {
+	if got, want := lists("codex"), "[{vast-3 Vast 3.0 For hard work [low high] low} {swift-3 swift-3  [] }]"; got != want {
 		t.Errorf("offers %s, want %s", got, want)
 	}
 	if p := codexAsked(t, folder, 2); p.Model != "" || p.Config.Effort != "" {
@@ -87,6 +90,17 @@ func TestCodexModels(t *testing.T) {
 	f.ready(t, launch.HostID, y)
 	if p := codexAsked(t, folder, 2); p.Model != "vast-3" || p.Config.Effort != "high" {
 		t.Errorf("asked for %q %v", p.Model, p.Config)
+	}
+	// Without an effort the model has its own default, not the one that config.toml has for another.
+	z, folder, err := start("z", "vast-3", "")
+	check(t, err)
+	f.ready(t, launch.HostID, z)
+	if p := codexAsked(t, folder, 2); p.Model != "vast-3" || p.Config.Effort != "low" {
+		t.Errorf("without an effort it was asked for %q %v", p.Model, p.Config)
+	}
+	again, err := f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "dev_phone", Key: "z", Box: launch.HostID, Harness: "codex", Folder: folder, Model: "vast-3"})
+	if err != nil || again.Agent != z {
+		t.Errorf("asked again it's %s, not %s (%v)", again.Agent, z, err)
 	}
 	if a, err := readAgent(t.Context(), f.db, launch.HostID, y); err != nil || a.Model != "" || a.Effort != "" {
 		t.Errorf("the app would offer another model for %+v (%v)", a, err)

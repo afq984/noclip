@@ -20,7 +20,10 @@ start-up text names that only where both can be started.
 
 **Model and effort.** Every process is asked `model/list` in the same write as its thread, and its answer is saved in
 `harness_models` for the next agent: a start waits for nothing more. It names what the user picked, or nothing, and then
-`config.toml` holds. A Resume names nothing: a thread keeps the model and the effort that it used last, also in a terminal.
+`config.toml` holds. A model picked without an effort goes with the default that the list has for it, named too, since
+Codex would take the effort in `config.toml`, which was set for another model and can turn this one's reasoning off
+(measured with 0.177.3). An agent that starts another of its harness passes on the model and the effort that were
+picked for it. A Resume names nothing: a thread keeps the model and the effort that it used last, also in a terminal.
 **Measured** (0.180.0): `model/list` needs no login and answers in about 1 ms, and `thread/start` doesn't check either
 name. The list has no entry for `config.toml`'s model, and doesn't say which ones an account may use.
 

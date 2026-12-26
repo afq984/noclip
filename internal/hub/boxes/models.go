@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/afq984/noclip/internal/hub"
@@ -31,7 +32,7 @@ type AgentModels struct {
 func Choices(list []claude.Model) []hub.ModelChoice {
 	var out []hub.ModelChoice
 	for _, m := range list {
-		out = append(out, hub.ModelChoice{Value: m.Value, Name: m.Name, Description: m.Description, Efforts: m.Efforts})
+		out = append(out, hub.ModelChoice{Value: m.Value, Name: m.Name, Description: m.Description, Efforts: m.Efforts, DefaultEffort: m.Usual})
 	}
 	return out
 }
@@ -184,6 +185,18 @@ func (r records) offered(ctx context.Context, box, harness string) (list []claud
 		return nil, nil
 	}
 	return list, nil
+}
+
+// usualEffort is the effort that goes with a model where none is picked, or "" if the harness
+// lists none for it. Codex would take the one in config.toml, which is for the model there: with
+// another it can turn that model's reasoning off (measured with 0.177.3).
+func (r records) usualEffort(ctx context.Context, box, harness, model string) (string, error) {
+	list, err := r.offered(ctx, box, harness)
+	i := slices.IndexFunc(list, func(m claude.Model) bool { return m.Value == model })
+	if err != nil || i < 0 {
+		return "", err
+	}
+	return list[i].Usual, nil
 }
 
 // saveOffered saves the models that an agent's harness offers, for the next agent.

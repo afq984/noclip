@@ -227,7 +227,7 @@ func (m *Manager) saveAgentSend(ctx context.Context, q AgentRequest, rid, sum st
 
 // A new agent gets its starter's harness, folder and mode, and the model that was
 // chosen for its starter, by the user or by the agent that started that one,
-// unless the starter names another. In a box it can't have another folder. An agent of
+// unless the starter names another. For Codex the effort chosen with it goes along. In a box it can't have another folder. An agent of
 // another harness gets that one's own model, and its own mode if its starter's is one that
 // asks for nothing, as every mode on the host is (docs/decisions.md).
 func (m *Manager) saveAgentStart(ctx context.Context, s Setup, q AgentRequest, rid, sum string) (string, error) {
@@ -257,15 +257,21 @@ func (m *Manager) saveAgentStart(ctx context.Context, s Setup, q AgentRequest, r
 	if other || harness != "claude" {
 		mode = ""
 	}
-	model := q.Model
+	model, effort := q.Model, ""
 	if model == "" && !other {
 		if model, err = chosen(ctx, m.store, q.Box, q.Agent, "model"); err != nil {
 			return "", err
 		}
+		// One of Claude Code's has the effort of the user's settings.
+		if model != "" && harness != "claude" {
+			if effort, err = chosen(ctx, m.store, q.Box, q.Agent, "effort"); err != nil {
+				return "", err
+			}
+		}
 	}
 	source := agentSource + q.Agent
 	got, err := m.StartAgent(ctx, s, AgentStart{Device: source, Key: q.Key, Box: q.Box, Harness: cmp.Or(q.Harness, harness),
-		Folder: folder, Mode: mode, Model: model, Name: q.Name,
+		Folder: folder, Mode: mode, Model: model, Effort: effort, Name: q.Name,
 		Message: StartMessage{RID: rid, Text: q.Text},
 		asked:   &asked{q, heading("the agent that started you", q.Agent, name), sum}})
 	return got.Agent, err

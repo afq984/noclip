@@ -401,8 +401,8 @@ func TestModels(t *testing.T) {
 	}
 	long := strings.Repeat("長", 200)
 	for said, want := range map[string]string{
-		`"result":{"data":[{"model":"a","displayName":"A 1","description":"Good","supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":""}]},
-			{"model":"b","hidden":true},{"model":""},{"model":"c\n"},{"model":"d","displayName":"` + long + `","description":"` + long + `"}]}`: `models {"models":[{"value":"a","name":"A 1","description":"Good","efforts":["low"]},{"value":"d","name":"` +
+		`"result":{"data":[{"model":"a","displayName":"A 1","description":"Good","supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":""}],"defaultReasoningEffort":"low"},
+			{"model":"b","hidden":true},{"model":""},{"model":"c\n"},{"model":"default"},{"model":"d","defaultReasoningEffort":"high","displayName":"` + long + `","description":"` + long + `"}]}`: `models {"models":[{"value":"a","name":"A 1","description":"Good","efforts":["low"],"usual":"low"},{"value":"d","name":"` +
 			long[:63] + `","description":"` + long[:255] + `"}]}`,
 		`"result":{"data":[]}`:                   `control {"subtype":"success"}`,
 		`"result":{"data":{}}`:                   `control {"subtype":"success"}`,

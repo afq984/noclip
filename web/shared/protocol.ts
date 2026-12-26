@@ -336,7 +336,7 @@ export interface Box {
    * it last. One that never has isn't in it: then a start of it names no model and no effort.
    */
   modelsOf?: Record<string, ModelChoice[]>;
-  /** An older hub's `modelsOf`, of the one harness that it takes models for. */
+  /** Claude Code's of these, for an app from before `modelsOf`. A hub from before it has only this. */
   models?: ModelChoice[];
 }
 /**
@@ -517,6 +517,8 @@ export interface ModelChoice {
   description?: string;
   /** Its levels of effort, the lowest first. Absent for a model without any. */
   efforts?: string[];
+  /** The level that a start goes with where it names this model and none. Absent: the harness settles that. */
+  defaultEffort?: string;
 }
 /** A command that an agent's harness takes, in its words: a message that begins "/name" runs it. */
 export interface AgentCommand {

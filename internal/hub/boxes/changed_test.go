@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -271,7 +272,12 @@ func TestModelsChanged(t *testing.T) {
 	m, f := manager(t)
 	var told []string
 	names := map[string]string{}
-	m.OnChange(func(b hub.Box) { told = append(told, fmt.Sprint(names[b.Box], b.ModelsOf["claude"])) })
+	m.OnChange(func(b hub.Box) {
+		told = append(told, fmt.Sprint(names[b.Box], b.Models)) // which an app from before ModelsOf reads
+		if !reflect.DeepEqual(b.Models, b.ModelsOf["claude"]) {
+			t.Error("one app has", b.Models, "and another", b.ModelsOf["claude"])
+		}
+	})
 	id := map[string]string{}
 	for _, name := range []string{"a", "b", "c", "d"} {
 		b, _, err := f.create(t.Context(), CreateRequest{"device", name, name, []string{"claude"}}, paths)
@@ -295,10 +301,10 @@ func TestModelsChanged(t *testing.T) {
 	is("a", "a[]")
 	list("d", "", 9)
 	list("a", "big", 1)
-	is("a", "a[{big big  []}]", "b[{big big  []}]", "c[{big big  []}]", "d[{big big  []}]")
-	is("a", "a[{big big  []}]")
+	is("a", "a[{big big  [] }]", "b[{big big  [] }]", "c[{big big  [] }]", "d[{big big  [] }]")
+	is("a", "a[{big big  [] }]")
 	list("b", "small", 2)
-	is("b", "b[{small small  []}]", "c[{small small  []}]", "d[{small small  []}]")
+	is("b", "b[{small small  [] }]", "c[{small small  [] }]", "d[{small small  [] }]")
 	list("a", "older", 1)
-	is("a", "a[{older older  []}]")
+	is("a", "a[{older older  [] }]")
 }

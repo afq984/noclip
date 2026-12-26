@@ -361,6 +361,8 @@ type Box struct {
 	// ModelsOf is what a new agent of a harness can be started with here, as the
 	// harness said it last. One that never has isn't in it.
 	ModelsOf map[string][]ModelChoice `json:"modelsOf,omitempty"`
+	// Models are Claude Code's of these, for an app from before ModelsOf.
+	Models []ModelChoice `json:"models,omitempty"`
 }
 
 // ModelChoice is a model that a harness offers, in its words. Value is what to ask
@@ -370,6 +372,9 @@ type ModelChoice struct {
 	Name        string   `json:"name"`
 	Description string   `json:"description,omitempty"`
 	Efforts     []string `json:"efforts,omitempty"`
+	// DefaultEffort is the one that goes with the model where none is picked. Without it the
+	// harness settles that.
+	DefaultEffort string `json:"defaultEffort,omitempty"`
 }
 
 type Machine struct {

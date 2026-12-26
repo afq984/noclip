@@ -62,7 +62,13 @@ func TestCodexBetweenAgents(t *testing.T) {
 		all := codexHeard(t, dir)
 		return strings.HasSuffix(all[len(all)-1], "ended its turn: "+c.Agent+`, named "helper". `+said+"ok")
 	})
-	started(start(x, launch.HostID, "", folder(thread2)), "codex")
+	// What was chosen for it, the effort too, is for one of its own harness.
+	f.exec(t, "INSERT INTO agent_choices(box,agent,kind,request,value,took) VALUES(?1,?2,'model',1,'vast-3',1),(?1,?2,'effort',1,'high',1)", launch.HostID, x.Agent)
+	own := folder(thread2)
+	started(start(x, launch.HostID, "", own), "codex")
+	if p := codexAsked(t, own, 2); p.Model != "vast-3" || p.Config.Effort != "high" {
+		t.Errorf("one of its own was asked for %q %v", p.Model, p.Config)
+	}
 
 	in := f.owner(t, f.made, "in a box")
 	for what, a := range map[string]msgwire.Answer{"in a box": start(in, f.made, "codex", ""), "an unknown one": start(f.boss, launch.HostID, "agy", ""),

@@ -3,6 +3,7 @@ package codex
 import (
 	"cmp"
 	"encoding/json"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -15,6 +16,7 @@ type model struct {
 	Name        string   `json:"name"`
 	Description string   `json:"description,omitempty"`
 	Efforts     []string `json:"efforts,omitempty"`
+	Usual       string   `json:"usual,omitempty"` // its default effort
 }
 
 const maxListed = 50 // of the most room that an entry can take, some 32 KiB
@@ -35,13 +37,15 @@ func models(result json.RawMessage) (list []model) {
 			Model, DisplayName, Description string
 			Hidden                          bool
 			SupportedReasoningEfforts       []struct{ ReasoningEffort string }
+			DefaultReasoningEffort          string
 		}
 	}
 	if json.Unmarshal(result, &said) != nil {
 		return nil
 	}
 	for _, d := range said.Data {
-		if d.Hidden || !word(d.Model) || len(list) == maxListed {
+		// "default" is how the hub says that no model was picked.
+		if d.Hidden || !word(d.Model) || d.Model == "default" || len(list) == maxListed {
 			continue
 		}
 		m := model{Value: d.Model, Name: head(cmp.Or(d.DisplayName, d.Model), 64), Description: head(d.Description, 256)}
@@ -49,6 +53,9 @@ func models(result json.RawMessage) (list []model) {
 			if word(e.ReasoningEffort) && len(m.Efforts) < 16 {
 				m.Efforts = append(m.Efforts, e.ReasoningEffort)
 			}
+		}
+		if slices.Contains(m.Efforts, d.DefaultReasoningEffort) {
+			m.Usual = d.DefaultReasoningEffort
 		}
 		list = append(list, m)
 	}

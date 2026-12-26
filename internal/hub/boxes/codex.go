@@ -85,7 +85,13 @@ func (r *router) codexStep(ctx context.Context, k child, kind string) (input, er
 				if s, err = scanStart(db.db.DB.QueryRowContext(ctx, selectStart+" WHERE box=? AND job=?", k.Box, k.Job)); err != nil {
 					return inputLine{}, err
 				}
-				if line, err = codex.ThreadLine(id, s.codex()); err != nil {
+				with := s.codex()
+				if with.Model != "" && with.Effort == "" {
+					if with.Effort, err = db.usualEffort(ctx, k.Box, s.Harness, with.Model); err != nil {
+						return inputLine{}, err
+					}
+				}
+				if line, err = codex.ThreadLine(id, with); err != nil {
 					return inputLine{}, err
 				}
 				// In the same write, as no step waits for the answer: that is there for the next start.
