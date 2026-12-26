@@ -1132,6 +1132,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
     let targetBlock: number | undefined;
     const parts: Part[] = [];
     const blocks: MdBlock[] = parseMarkdown(lines.slice(from, to).join("\n"), {
+      file: true,
       maxTableCells: MAX_MARKDOWN_TABLE_CELLS,
       ...(refs ? { refs } : {}),
       onHeading: (line, block) => {
