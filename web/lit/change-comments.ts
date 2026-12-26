@@ -1,10 +1,14 @@
 import type { FileDiff, LineComment } from "../shared/protocol.ts";
 import type { ChangeRow } from "./change-rows.ts";
-import { cutLine, quoted } from "./comments.ts";
+import { cutLine, hashLines, quoted } from "./comments.ts";
 import type { Range } from "./line-picking.ts";
 
 // Where a comment on a presented change's lines stands among the rows of a file's diff, the
 // first being 0 (api.md, "Presented changes"). A revision never changes, so it stays there.
+
+/** What a sent comment is known by on screen: it has no ID on the wire. */
+export const sentID = (c: LineComment) =>
+  `sent-${hashLines([c.path, `${c.line} ${c.endLine}`, c.text])}`;
 
 /** The path a comment on `file` names: a moved file's new one. */
 export const changePath = (file: FileDiff) => file.moveTo ?? file.path;

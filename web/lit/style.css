@@ -5200,6 +5200,17 @@ button.change-past[aria-current="true"] {
 .change-body {
   --gutter-width: calc(2 * (var(--digits) + 2 * var(--space-2)) + 2ch + 20px);
 }
+/* Sent: no frame, a grey line at its side. */
+.comment--sent {
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--border-strong);
+}
+.comment--sent p {
+  margin: 0;
+  font: var(--text-md) / var(--leading-ui) var(--font-sans);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
 .change-body .comment {
   --comment-inset: var(--gutter-width);
   position: static;

@@ -3,6 +3,7 @@ import { customElement, property, state } from "lit/decorators.js";
 import { SignalWatcher } from "@lit-labs/signals";
 import { attachmentName, type FilePlace } from "../shared/chat.ts";
 import type { LineComment } from "../shared/protocol.ts";
+import { sentID } from "./change-comments.ts";
 import {
   commentCount,
   commentName,
@@ -86,7 +87,7 @@ function showChange(
         revision,
         // A sent comment doesn't have it: the view has it once it has read the change.
         title: c.title ?? "Change",
-        ...(c.id ? { comment: c.id } : {}),
+        comment: c.id ?? sentID(c),
       },
     }),
   );

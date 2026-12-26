@@ -4,7 +4,7 @@
  * lose is kept in the tab's storage.
  */
 import type {
-  ChangeContent, ChangeRevision, ChangeSummary, FileDiff, SentChangeComment,
+  ChangeContent, ChangeRevision, ChangeSummary, FileDiff, LineComment, SentChangeComment,
 } from "./protocol.ts";
 
 /** What an agent presents: with `change`, a new revision of it, whose title may be left out.
@@ -62,6 +62,12 @@ export class MockChanges {
     // The later presented first, also where the mock's clock stood still between them.
     changes.reverse().sort((a, b) => b.revisions[0]!.at - a.revisions[0]!.at);
     return { changes, used, limit: room };
+  }
+  /** Keeps the comments of a message that are on changes, with them. */
+  sent(box: string, agent: string, comments: readonly LineComment[], at: number) {
+    for (const comment of comments)
+      if (comment.change) this.of(box, comment.change.id)?.comments.push({ at, agent, comment });
+    this.save();
   }
   /** Whether there was such a change to delete. */
   delete(box: string, change: string) {

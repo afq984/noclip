@@ -1194,7 +1194,10 @@ export class MockHub {
       const wait = !this.sends.has(`${c.device}/${q.rid}`)
         && this.boxes.notNow(this.agents.find((a) => agentID(a) === agentID(send)), send, full);
       if (wait) { this.emit(c, { t: "err", re, code: wait, msg: wait, retry: true }); return; }
+      const first = !this.sends.has(`${c.device}/${q.rid}`);
       this.accept(c, send);
+      const comments = (q.payload as { comments?: LineComment[] }).comments;
+      if (first && comments) this.changes.sent(box, agent, comments, this.clock);
       return;
     }
     if (q.t === "elsewhere.fetch" || q.t === "elsewhere.dismiss") {

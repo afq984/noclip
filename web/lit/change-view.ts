@@ -8,12 +8,17 @@ import { SignalWatcher } from "@lit-labs/signals";
 import { uuid4 } from "../shared/uuid.ts";
 import { attachmentName } from "../shared/chat.ts";
 import { boxMachine } from "../shared/box-address.ts";
-import type { ChangeContent, FileDiff } from "../shared/protocol.ts";
+import type {
+  ChangeContent,
+  FileDiff,
+  SentChangeComment,
+} from "../shared/protocol.ts";
 import {
   changePath,
   lineOf,
   quoteRows,
   rowsOfComment,
+  sentID,
 } from "./change-comments.ts";
 import { latestRevision } from "./change-card.ts";
 import {
@@ -22,7 +27,12 @@ import {
   type ChangeHunk,
   type ChangeRow,
 } from "./change-rows.ts";
-import { commentBar, commentCard, lineRange } from "./comment-card.ts";
+import {
+  commentBar,
+  commentCard,
+  lineRange,
+  sentCard,
+} from "./comment-card.ts";
 import { CommentField } from "./comment-field.ts";
 import {
   commentsOf,
@@ -30,6 +40,7 @@ import {
   removedRange,
   type Comment,
 } from "./comments.ts";
+import { dayOrTime } from "./presentation.ts";
 import { deskWidth } from "./file-view.ts";
 import { icon } from "./icons.ts";
 import { byTap, LinePicking, type Range } from "./line-picking.ts";
@@ -82,6 +93,8 @@ function sections(content: ChangeContent) {
 
 /** A comment, and the numbers of the rows it's on. */
 type Placed = { c: Comment; at: Range };
+/** A card below a row: of a comment that waits, or of one that's gone, sent at `sent`. */
+type Card = Placed & { sent?: number };
 
 /** A line, its wrapped rest two characters further in than it begins. Set on the element: the
  * page's policy allows no style attribute. With a `number` one can comment on it: the cell that
@@ -167,6 +180,10 @@ export class HubChangeView extends SignalWatcher(LitElement) {
   /** The newest revision there was as this change was opened: a later one is news. */
   private opened = 0;
   @state() private accessor folded: ReadonlySet<FileDiff> = new Set();
+  /** The comments that messages have taken to this change, of any revision. */
+  @state() private accessor sent: SentChangeComment[] = [];
+  /** How the messages with comments on it stood as those were asked for. */
+  private messages = "";
   /** There was no hub to ask; it's asked when there is. */
   private waiting = false;
   /** What had the focus as it opened. */
@@ -230,6 +247,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
     this.field.leave();
     this.picking.unmark();
     this.content = this.refused = undefined;
+    this.sent = [];
     this.waiting = false;
     this.listing = "";
     this.folded = new Set();
@@ -262,10 +280,19 @@ export class HubChangeView extends SignalWatcher(LitElement) {
         this.from.focus();
     }
     if (this.scrollTarget && this.content) {
-      this.querySelector(
+      const card = this.querySelector(
         `#comment-${CSS.escape(this.scrollTarget)}`,
-      )?.scrollIntoView({ block: "center" });
-      this.scrollTarget = undefined;
+      );
+      card?.scrollIntoView({ block: "center" });
+      // A sent one's card comes a little after the change.
+      if (card) this.scrollTarget = undefined;
+    }
+    if (this.content) {
+      const now = this.messagesNow();
+      if (now !== this.messages) {
+        this.messages = now;
+        void this.askSent();
+      }
     }
     if (this.waiting && this.place && this.model.online) {
       this.waiting = false;
@@ -312,7 +339,11 @@ export class HubChangeView extends SignalWatcher(LitElement) {
       // The connection failed.
     }
     if (this.place !== place) return;
-    if (content) this.content = content;
+    if (content) {
+      this.content = content;
+      this.messages = this.messagesNow();
+      void this.loadSent(place, reply.comments);
+    }
     // The address has run out, or the hub is busy: asked again, it says how things are.
     else if (
       (status === 403 && !tries) ||
@@ -327,6 +358,44 @@ export class HubChangeView extends SignalWatcher(LitElement) {
 
   private close() {
     this.dispatchEvent(new Event("close"));
+  }
+
+  /** The messages with comments on this change that the hub hasn't answered for good: as that
+   * changes, the sent comments may have. */
+  private messagesNow() {
+    const change = this.place?.change;
+    return this.model.boxSends.all
+      .filter((m) => m.comments?.some((c) => c.change?.id === change))
+      .map((m) => `${m.rid} ${!!m.state}`)
+      .join();
+  }
+
+  /** Without them the change is read all the same. */
+  private async loadSent(place: ChangePlace, url: string) {
+    try {
+      const response = await fetch(url);
+      if (!response.ok) return;
+      const sent = (await response.json()) as SentChangeComment[];
+      if (this.place === place) this.sent = sent;
+    } catch {
+      // The connection failed.
+    }
+  }
+
+  private async askSent() {
+    const place = this.place!;
+    const reply = await this.model.chat.request(
+      {
+        t: "change.open",
+        id: this.model.id(),
+        box: place.box,
+        change: place.change,
+        revision: place.revision,
+      },
+      true,
+    );
+    if (reply?.t === "change.content" && this.place === place)
+      await this.loadSent(place, reply.comments);
   }
 
   /** Whose comments the change takes: a host agent's, on screen beside it. */
@@ -420,10 +489,24 @@ export class HubChangeView extends SignalWatcher(LitElement) {
       .sort((a, b) => a.at.to - b.at.to || b.at.from - a.at.from);
   }
 
-  private card({ c, at }: Placed) {
+  /** The sent comments on this revision, each with its rows. */
+  private gone(): Card[] {
+    const { change, revision } = this.place!;
+    return this.sent.flatMap(({ at: sent, comment }) => {
+      if (comment.change?.id !== change || comment.change.revision !== revision)
+        return [];
+      const c = { ...comment, id: sentID(comment), hash: 0, of: 0 };
+      const placed = this.placeOf(c);
+      return placed ? [{ ...placed, sent }] : [];
+    });
+  }
+
+  private card({ c, at, sent }: Card) {
     const removed = removedRange(c);
     const name =
       removed ?? lineRange({ from: c.line, to: c.endLine ?? c.line });
+    if (sent !== undefined)
+      return sentCard(c.id, c.text, name, dayOrTime(sent), at);
     return commentCard(
       c,
       { on: name.toLowerCase(), above: name, numbers: true },
@@ -573,7 +656,10 @@ export class HubChangeView extends SignalWatcher(LitElement) {
       return html`<div class="file-center">
         <span class="spinner" role="status" aria-label="Loading change"></span>
       </div>`;
-    const placed = this.placed(),
+    // The sent ones stand above those that wait on the same lines.
+    const placed = [...this.gone(), ...this.placed()].sort(
+        (a, b) => a.at.to - b.at.to,
+      ),
       commentable = !!this.owner,
       writing = this.field.writing?.c.id;
     const files = repeat(
@@ -630,6 +716,8 @@ export class HubChangeView extends SignalWatcher(LitElement) {
   protected render() {
     const place = this.place;
     if (!place) return nothing;
+    // Drawn again as a message with comments goes, which updated() looks at.
+    void this.messagesNow();
     const content = this.content;
     // Drawn again when the connection comes back.
     void this.model.online;

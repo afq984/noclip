@@ -64,6 +64,26 @@ function selected(c: Comment, at: Range | undefined, numbers?: true) {
   return numbers ? `${plural ? "Lines" : "Line"} ${place} ${words}` : alone;
 }
 
+/** A comment that has gone with a message, where its lines are: it isn't changed any more. */
+export function sentCard(
+  id: string,
+  text: string,
+  on: string,
+  sent: string,
+  at: Range,
+) {
+  return html`<div
+    class="comment comment--sent"
+    data-comment
+    data-first=${at.from}
+    data-last=${at.to}
+    id=${`comment-${id}`}
+  >
+    <small>${on} · Sent ${sent}</small>
+    <p>${text}</p>
+  </div>`;
+}
+
 /** `names` is what it's on now, and `at` its lines where the text has them, which a line is
  * drawn from (range-lines.ts). With `focus`, a field that comes up takes the cursor. */
 export function commentCard(

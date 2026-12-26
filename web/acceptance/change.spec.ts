@@ -628,8 +628,27 @@ test.describe("comments on a change's lines", () => {
     for (const comment of comments)
       for (const key of ["id", "title", "hash", "of", "open"])
         expect(comment).not.toHaveProperty(key);
-    await expect(card(page)).toHaveCount(0);
     await expect(chip(page)).toHaveCount(0);
+
+    // Sent, they stay where they were, and aren't changed any more.
+    const sentCards = view(page).locator(".comment--sent");
+    await expect(sentCards).toHaveCount(2);
+    await expect(card(page)).toHaveCount(2);
+    await expect(sentCards.first().locator("small")).toHaveText(
+      /^Removed line 32 · Sent [\w: ]+$/,
+    );
+    await expect(sentCards.getByRole("button")).toHaveCount(0);
+    await page.reload();
+    await expect(sentCards).toHaveCount(2);
+    // A later revision has none of them.
+    await page.evaluate((files) => {
+      window.__mockHub!.presentChange("host", { change: "c1", files });
+      const m = document.querySelector("hub-transcript")!.model;
+      m.openChange({ box: "host", change: "c1", revision: 2, title: "" });
+    }, changed);
+    await expect(summary(page)).toHaveText(/^\s*Revision\s+2\s+·/);
+    await expect(file(page, handler)).toBeVisible();
+    await expect(card(page)).toHaveCount(0);
   });
 
   test("a range stays in its file, and Escape closes the field before the change", async ({

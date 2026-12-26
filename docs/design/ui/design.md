@@ -93,7 +93,8 @@ Settings; below it *Needs you*, then the machine groups. All ten fixture rows fi
 - Its lines take comments as a file's do, removed ones too, which count in the old file: "Removed
   line 37", "Line 36 to removed line 38". A range stays in its file. The comments are of the
   revision they were made on, and wait in the same chip as those on files, whose line says
-  "Revision 2" while all are of one.
+  "Revision 2" while all are of one. Once sent they stay at their lines on that revision, with no
+  frame and a grey line at the side, "Sent 14:20".
 - A host agent's ⋯ has **Changes**: a sheet with its presented changes, the newest first, each with
   its title, latest revision, time and size, and **Delete…**, which asks first. Its last line says
   how much of the agent's room is used.
