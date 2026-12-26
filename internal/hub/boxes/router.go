@@ -53,8 +53,10 @@ type Manager struct {
 	convs     *convs
 	busy      atomic.Int32      // boxes whose agents are writing
 	found     map[string]*found // under telling
-	looks     looks             // for the files that agents' texts name
-	latest    string            // under telling, the latest list of models when modelsChanged last looked
+	transfers fileSlots
+	probes    fileSlots
+	looks     looks  // for the files that agents' texts name
+	latest    string // under telling, the latest list of models when modelsChanged last looked
 }
 
 // Open the trusted root itself, then stay on its mount. Never open a

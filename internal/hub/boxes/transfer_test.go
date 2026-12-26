@@ -1,0 +1,133 @@
+package boxes
+
+import (
+	"context"
+	"net"
+	"testing"
+	"time"
+
+	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/box/wire"
+)
+
+func filePeer(t *testing.T, ctx context.Context, m *Manager, b box, l *net.UnixListener, path string) (*fileSession, net.Conn) {
+	t.Helper()
+	result := make(chan *fileSession, 1)
+	go func() { session, _ := m.filesFrom(ctx, b.ID, path); result <- session }()
+	until := time.Now().Add(3 * time.Second)
+	check(t, l.SetDeadline(until))
+	peer, err := l.Accept()
+	check(t, err)
+	t.Cleanup(func() { peer.Close() })
+	check(t, peer.SetDeadline(until))
+	h := wire.Hello{Version: 1, Instance: b.Instance}
+	check(t, wire.Write(peer, h))
+	var got wire.Hello
+	check(t, wire.Read(peer, &got))
+	s := <-result
+	if s == nil || got != h || s.instance != b.Instance {
+		t.Fatal(s, got)
+	}
+	t.Cleanup(s.close)
+	return s, peer
+}
+
+func TestFileSlotsAndShutdown(t *testing.T) {
+	m, f := manager(t)
+	a, l := f.peer(t, m)
+	b, other := f.peer(t, m)
+	r := getRouter(t, m, a)
+	for _, id := range []string{"", "../", launch.HostID, "unlisted", a.ID, b.ID} {
+		if s, code := m.filesFrom(t.Context(), id, "/x"); s != nil || code != "box_offline" {
+			t.Fatal(id, s, code)
+		}
+	}
+	admit(r)
+	admit(getRouter(t, m, b))
+	hang := func(ctx context.Context, path string) <-chan string {
+		s, p := filePeer(t, ctx, m, a, l, path)
+		done := make(chan string, 1)
+		go func() { _, code := s.read(ctx, "/x", 0, 1); done <- code }()
+		var q wire.Request
+		check(t, wire.Read(p, &q))
+		if q.Op != "file" {
+			t.Fatal(q)
+		}
+		return done
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	first := hang(ctx, "/x")
+	second := hang(t.Context(), "/y")
+	probe1 := hang(t.Context(), "")
+	probe2 := hang(t.Context(), "")
+	for _, path := range []string{"/z", ""} {
+		wait, stop := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		if s, code := m.filesFrom(wait, a.ID, path); s != nil || code != "timeout" {
+			t.Fatal(s, code)
+		}
+		stop()
+	}
+	// The other box and the first box's watcher both make progress.
+	watchPeer(t, r, l, a.Instance, 7)
+	for _, path := range []string{"/x", ""} {
+		s, p := filePeer(t, t.Context(), m, b, other, path)
+		for _, name := range []string{"/x", "/y"} {
+			check(t, wire.Write(p, wire.FileReply{Chunk: &wire.FileChunk{Size: 1, Data: []byte("x"), EOF: true}}))
+			c, code := s.read(t.Context(), name, 0, 1)
+			if code != "" || string(c.Data) != "x" {
+				t.Fatal(c, code)
+			}
+			var q wire.Request
+			check(t, wire.Read(p, &q))
+			if q.Path != name {
+				t.Fatal(q)
+			}
+		}
+		s.close()
+	}
+	cancel()
+	if code := <-first; code == "" {
+		t.Fatal("canceled read succeeded")
+	}
+	third := hang(t.Context(), "/x")
+	done := make(chan struct{})
+	go func() { m.detach(r); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("stop waited for a stalled file")
+	}
+	for _, ch := range []<-chan string{second, third, probe1, probe2} {
+		if code := <-ch; code == "" {
+			t.Fatal("read after stop")
+		}
+	}
+}
+
+func TestFileSlotLimits(t *testing.T) {
+	var p fileSlots
+	take := func(id, path string) func() {
+		release, code := p.take(t.Context(), id, path)
+		if code != "" {
+			t.Fatal(code)
+		}
+		return release
+	}
+	release := take("a", "/x")
+	wait := func(id, path string) {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+		defer cancel()
+		if _, code := p.take(ctx, id, path); code != "timeout" {
+			t.Fatal(id, path, code)
+		}
+	}
+	wait("a", "/x")
+	take("a", "/y")
+	wait("a", "/z")
+	take("b", "/x")
+	take("c", "/x")
+	wait("d", "/x")
+	release()
+	take("d", "/x")
+}
