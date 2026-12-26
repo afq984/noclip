@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const Version = "claude12"
+const Version = "claude13"
 
 // PlanSaid goes before the user's words about a plan that they send back from the
 // app. Claude Code hands them to the model as the tool's error, which doesn't say
@@ -184,7 +184,11 @@ func userText(raw, source string, exact bool) []t.Event {
 			report = unescaped(inner(s, "summary"))
 		}
 		if call != "" || aid != "" {
-			return []t.Event{{Kind: "task", Task: &t.TaskUpdate{CallID: call, AgentID: aid, Status: strings.ToLower(inner(s, "status")), Clip: t.Clip{Text: report}}}}
+			var desc string
+			if aid != "" {
+				desc = subagentDesc(unescaped(inner(s, "summary")))
+			}
+			return []t.Event{{Kind: "task", Task: &t.TaskUpdate{CallID: call, AgentID: aid, Status: strings.ToLower(inner(s, "status")), Desc: desc, Clip: t.Clip{Text: report}}}}
 		}
 		s = unescaped(inner(s, "summary"))
 		if s == "" {
@@ -448,6 +452,22 @@ func userBlocks(row *t.Value, blocks []*t.Value, source string, ctx t.Context) [
 	}
 	flush()
 	return out
+}
+
+// What Claude Code's summary of a subagent says after its description.
+// The description has its quotes as they are, so what follows is matched whole
+// where it ends the summary.
+var subagentDid = regexp.MustCompile(`" (?:finished$|is waiting on its own background work$|was stopped\b|failed: |is working again: )`)
+
+// subagentDesc is the description in `Agent "…" finished`, or "" where the
+// summary isn't worded so.
+func subagentDesc(summary string) string {
+	rest, ok := strings.CutPrefix(summary, `Agent "`)
+	at := subagentDid.FindStringIndex(rest)
+	if !ok || at == nil {
+		return ""
+	}
+	return t.OneLine(rest[:at[0]])
 }
 
 func originNotice(kind string, content *t.Value) t.Event {

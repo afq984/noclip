@@ -272,6 +272,9 @@ type TaskUpdate struct {
 	CallID  string `json:"callId,omitempty"`
 	AgentID string `json:"agentId,omitempty"`
 	Status  string `json:"status"`
+	// Desc is what the subagent AgentID was started to do, as the report's own
+	// summary names it. The call can be one that only wrote to it again.
+	Desc string `json:"desc,omitempty"`
 	Clip
 }
 type Notice struct {

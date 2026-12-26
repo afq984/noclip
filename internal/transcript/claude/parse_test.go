@@ -254,6 +254,26 @@ func TestNotificationEscapes(tst *testing.T) {
 	}
 }
 
+func TestSubagentDescription(tst *testing.T) {
+	for summary, want := range map[string]string{
+		`Agent "Check the links" finished`:                                    "Check the links",
+		`Agent "Say "hi"" is waiting on its own background work`:              `Say "hi"`,
+		`Agent "Docs" failed: the model "x" finished`:                         "Docs",
+		`Agent "Say "x" finished" finished`:                                   `Say "x" finished`,
+		`Agent "a &lt; b &amp;&amp; c" finished`:                              "a < b && c",
+		`Agent "Docs" was stopped by Claude`:                                  "Docs",
+		`Agent "Docs" is working again: another agent (a1) sent it a message`: "Docs",
+		`Background command "Agent" completed (exit code 0)`:                  "",
+		`Agent "Docs" did something new`:                                      "",
+	} {
+		for _, result := range []string{"", "<result>report</result>"} {
+			note := "<task-notification><task-id>a0123456789abcdef</task-id><summary>" + summary + "</summary>" + result + "</task-notification>"
+			if got := userText(note, "prompt", false)[0].Task; got.Desc != want {
+				tst.Errorf("%s: %q, want %q", summary, got.Desc, want)
+			}
+		}
+	}
+}
 func TestClassifierFields(tst *testing.T) {
 	for _, tc := range []struct{ name, input, kind string }{{"Bash", `{"command":"echo hi"}`, "exec"}, {"Edit", `{"file_path":"f","old_string":"a","new_string":"b","replace_all":true}`, "edit"}, {"MultiEdit", `{"file_path":"f"}`, "edit"}, {"Read", `{"file_path":"f","offset":1,"limit":2}`, "read"}, {"Grep", `{"pattern":"needle","path":"src"}`, "search"}, {"WebSearch", `{"query":"q"}`, "search"}, {"WebFetch", `{"url":"https://example.test"}`, "fetch"}, {"move", `{"from":"a","to":"b"}`, "move"}, {"delete", `{"path":"a"}`, "delete"}, {"Agent", `{"model":"sonnet","description":"desc","prompt":"whole prompt"}`, "task"}, {"TodoWrite", `{"todos":[{"content":"work","status":"completed"}]}`, "plan"}, {"anything", `{"question":"pick","options":["a","b"]}`, "question"}, {"unknown", `{"value":"first"}`, "other"}} {
 		v, e := t.Decode([]byte(tc.input))
