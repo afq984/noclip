@@ -52,6 +52,28 @@ export type Starting = {
  * itself for this long after the press, reloads included, and after that only when asked. */
 const persist = 120_000;
 
+/** What's saved of the starts that have no answer, one for each tab that waits: a change to one,
+ * known by its key, leaves the others. One alone is saved bare. */
+export type Saved = Starting | Starting[] | undefined;
+const all = (saved: Saved) => [saved ?? []].flat();
+
+// Which of them is this tab's, so that a reload takes its own back.
+const tab = "hub-lit-start";
+function ownStart() {
+  try {
+    return globalThis.sessionStorage?.getItem(tab);
+  } catch {
+    return null;
+  }
+}
+function owns(key: string) {
+  try {
+    globalThis.sessionStorage?.setItem(tab, key);
+  } catch {
+    // A reload then takes the newest.
+  }
+}
+
 /** The route of the screen an agent is started from, and the key of its draft. */
 export const newAgent = "/new";
 /** A box send's text limit (api.md §2.9). */
@@ -198,6 +220,9 @@ export function notThere(
   return `${boxName(box)} doesn't have ${name}.${pick(elsewhere && "another place", here)}`;
 }
 
+const sameUses = (a: Uses | undefined, b: Uses) =>
+  a?.model === b.model && a?.effort === b.effort;
+
 /** What of `uses` a list has: a model that isn't listed is the usual one, and the usual one's
  * levels aren't known. */
 function listed(list: ModelChoice[] | undefined, uses: Uses = {}): Uses {
@@ -235,6 +260,7 @@ export class AgentStart {
   /** While a press is being saved: nothing says it's under way, the field takes no typing,
    * and a second press does nothing. */
   private keeping = new Signal.State(false);
+  private pressing: string | undefined;
   private arrived = false;
   /** Set once it's too late to send the start unasked. */
   private late = new Signal.State(false);
@@ -278,7 +304,31 @@ export class AgentStart {
     this.late.set(true);
     if (record.over) return;
     this.record.set({ ...record, over: true });
-    void model.storage.set("agentStart", this.record.get());
+    this.mark(model, record.key, { over: true });
+  }
+  /** Changes what's saved of the starts, as it is now: another tab may have written since. */
+  private save(
+    model: HubStore,
+    change: (saved: Starting[]) => Starting[],
+    limit?: number,
+  ) {
+    return model.storage.update<Saved>(
+      "agentStart",
+      (saved) => {
+        const kept = change(all(saved));
+        return kept.length > 1 ? kept : kept[0];
+      },
+      limit,
+    );
+  }
+  /** One that another tab has had answered stays gone. */
+  private mark(model: HubStore, key: string, changes: Partial<Starting>) {
+    void this.save(model, (saved) =>
+      saved.map((s) => (s.key === key ? { ...s, ...changes } : s)),
+    );
+  }
+  private drop(model: HubStore, key: string) {
+    void this.save(model, (saved) => saved.filter((s) => s.key !== key));
   }
   /** Checks now and when the two minutes are up. Called again when the app is shown: a phone
    * that slept has a timer that's behind. */
@@ -308,9 +358,10 @@ export class AgentStart {
   }
   /** "Give up": the text stays a draft. The agent may have started all the same. */
   giveUp(model: HubStore) {
+    const record = this.record.get();
     this.stop();
     this.record.set(undefined);
-    void model.storage.set("agentStart", undefined);
+    if (record) this.drop(model, record.key);
   }
   /** A start that may not have happened, its text back in the field. */
   get unsure() {
@@ -422,18 +473,25 @@ export class AgentStart {
     const name =
       reportOf(model, harness)?.name ??
       (before.harness === harness ? before.harnessName : undefined);
-    this.chosen.set({
-      ...before,
+    const changed = {
       ...choice,
       ...(harness && name ? { harnessName: name } : {}),
-    });
+    };
+    this.chosen.set({ ...before, ...changed });
     // A place whose list hasn't the picked model has the usual one.
-    if (choice.place && this.takesModels(model))
-      this.chosen.set({
-        ...this.chosen.get(),
-        uses: listed(this.offered(model), this.chosen.get().uses),
-      });
-    void model.storage.set("agentChoice", this.chosen.get());
+    if (choice.place && this.takesModels(model)) {
+      const picked = this.chosen.get().uses;
+      const uses = listed(this.offered(model), picked);
+      if (!sameUses(picked, uses)) {
+        changed.uses = uses;
+        this.chosen.set({ ...this.chosen.get(), uses });
+      }
+    }
+    // Only what was chosen here: another tab's choices since stay.
+    void model.storage.update("agentChoice", (saved?: Choice) => ({
+      ...saved,
+      ...changed,
+    }));
   }
   /** Whether Start can be pressed with what's typed. */
   ready(model: HubStore, text: string) {
@@ -491,7 +549,9 @@ export class AgentStart {
     // said it's doing, and however the answer is lost, the same key is asked again.
     const mine = this.sent;
     this.keeping.set(true);
-    await model.storage.set("agentStart", record, pressLimit);
+    this.pressing = record.key;
+    owns(record.key);
+    await this.save(model, (saved) => [...saved, record], pressLimit);
     this.keeping.set(false);
     // The pairing ended, the phone is a new device, or the app is going.
     if (mine !== this.sent) return;
@@ -500,12 +560,15 @@ export class AgentStart {
     await this.send(model);
   }
   /** What an earlier run saved. A start goes at the next welcome. */
-  restore(
-    model: HubStore,
-    saved: Starting | undefined,
-    choice: Choice | undefined,
-  ) {
-    this.record.set(saved);
+  restore(model: HubStore, saved: Saved, choice: Choice | undefined) {
+    const starts = all(saved);
+    const own = ownStart();
+    // Else the newest: its tab may be gone.
+    const record =
+      starts.find((s) => s.key === own) ??
+      starts.sort((a, b) => (b.pressed ?? 0) - (a.pressed ?? 0))[0];
+    if (record) owns(record.key);
+    this.record.set(record);
     this.watch(model);
     this.chosen.set(choice ?? {});
   }
@@ -547,13 +610,21 @@ export class AgentStart {
         text: record.message.text,
         uses,
       });
-      // The next new agent has the usual one again. A start that could name none has used none.
-      this.chosen.set({
-        ...this.chosen.get(),
-        ...(reportOf(model, record.harness)?.models ? { uses: {} } : {}),
-        last: { ...uses, box: record.box, agent: reply.agent },
+      // The next new agent has the usual one again, unless another pick has been made since, as
+      // another tab may have. A start that could name none has used none.
+      const models = !!reportOf(model, record.harness)?.models;
+      const last = { ...uses, box: record.box, agent: reply.agent };
+      const spent = (choice: Choice = {}): Choice => ({
+        ...choice,
+        ...(models &&
+        choice.harness === record.harness &&
+        sameUses(choice.uses, uses)
+          ? { uses: {} }
+          : {}),
+        last,
       });
-      void model.storage.set("agentChoice", this.chosen.get());
+      this.chosen.set(spent(this.chosen.get()));
+      void model.storage.update("agentChoice", spent);
       this.record.set(undefined);
       // The message is the hub's now, and is kept like any other until the agent starts on it.
       // A field that holds something else by now keeps it.
@@ -579,7 +650,7 @@ export class AgentStart {
         this.refused.set({ ...reply, asked });
       }
     }
-    void model.storage.set("agentStart", undefined);
+    this.drop(model, record.key);
     this.listed(model);
   }
   /** The list changed: the screen becomes the conversation once its agent is in it. */
@@ -600,22 +671,23 @@ export class AgentStart {
   /** The phone is a new device: a start the old one saved is never asked again. */
   elsewhere(model: HubStore) {
     // A press still being saved was never sent: it's dropped, and its text stays a draft.
-    if (this.saving) {
-      this.stop();
-      void model.storage.set("agentStart", this.record.get());
-      return;
-    }
+    const unsent = this.saving ? this.pressing : undefined;
     const record = this.asking;
-    if (!record) return;
-    this.stop();
-    this.record.set({ ...record, unsure: true });
-    void model.storage.set("agentStart", this.record.get());
+    if (unsent || record) this.stop();
+    if (record) this.record.set({ ...record, unsure: true });
+    // None of the old device's is sent again, whichever tab pressed it.
+    void this.save(model, (saved) =>
+      saved
+        .filter((s) => s.key !== unsent)
+        .map((s) => ({ ...s, unsure: true })),
+    );
   }
   /** The user emptied the field: nothing is left to warn about. */
   forget(model: HubStore) {
-    if (!this.unsure) return;
+    const record = this.record.get();
+    if (!record?.unsure) return;
     this.record.set(undefined);
-    void model.storage.set("agentStart", undefined);
+    this.drop(model, record.key);
   }
   /** The app is going: the saved start is the next run's to send. */
   stop() {

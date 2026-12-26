@@ -2446,6 +2446,98 @@ test("a phone paired again doesn't send the start its old device saved", async (
   assert.equal(storage.get("agentStart"), undefined);
 });
 
+/** Keeps the reply to a model's start until it's let through. */
+function holdReply(model: HubStore) {
+  let release!: () => void;
+  const gate = new Promise<void>((done) => (release = done));
+  const ask = model.askRequest.bind(model);
+  model.askRequest = async (message) => {
+    const reply = await ask(message);
+    if (message.t === "agent.start") await gate;
+    return reply;
+  };
+  return release;
+}
+/** Each tab has its own of these; a test swaps them as it goes from one tab to another. */
+function tabs(t: { after: (fn: () => void) => void }) {
+  const before = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  t.after(() => {
+    if (before) Object.defineProperty(globalThis, "sessionStorage", before);
+    else Reflect.deleteProperty(globalThis, "sessionStorage");
+  });
+  const kept = new Map<string, Map<string, string>>();
+  return (name: string) => {
+    const own = kept.get(name) ?? new Map<string, string>();
+    kept.set(name, own);
+    Object.defineProperty(globalThis, "sessionStorage", {
+      configurable: true,
+      value: {
+        getItem: (key: string) => own.get(key) ?? null,
+        setItem: (key: string, value: string) => own.set(key, value),
+      },
+    });
+  };
+}
+const keys = (storage: Map<string, unknown>) =>
+  [storage.get("agentStart") ?? []]
+    .flat()
+    .map((s) => (s as { key: string }).key);
+
+test("each tab's start stays saved until its own reply, and a reload takes its own back", async (t) => {
+  const tab = tabs(t);
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host");
+  tab("a");
+  const a = await starter(t, hub);
+  tab("b");
+  const b = await starter(t, hub, a.storage);
+  const letA = holdReply(a.model),
+    letB = holdReply(b.model);
+  tab("a");
+  const first = a.start("For A");
+  await settle();
+  tab("b");
+  const second = b.start("For B");
+  await settle();
+  const [keyA, keyB] = keys(a.storage);
+  assert.ok(keyA && keyB && keyA !== keyB);
+  // The newest isn't the reloaded tab's.
+  tab("a");
+  const again = await creator(t, hub, new Map(a.storage));
+  assert.deepEqual(
+    again.sent.filter((m) => m.t === "agent.start").map((m) => m.key),
+    [keyA],
+  );
+  letA();
+  await first;
+  await settle();
+  assert.deepEqual(keys(a.storage), [keyB]);
+  letB();
+  await second;
+  await settle();
+  assert.deepEqual(keys(a.storage), []);
+});
+
+test("a late reply leaves the choice another tab has made since", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host");
+  const a = await starter(t, hub);
+  const b = await starter(t, hub, a.storage);
+  const release = holdReply(a.model);
+  const pressed = a.start("For A");
+  await settle();
+  b.model.agentStart.choose(b.model, { harness: "codex" });
+  release();
+  await pressed;
+  await settle();
+  const choice = a.storage.get("agentChoice") as {
+    harness?: string;
+    last?: unknown;
+  };
+  assert.equal(choice.harness, "codex");
+  assert.ok(choice.last);
+});
+
 test("a box conversation that can't be opened says why on its page, not in the banner", async (t) => {
   const { model } = await setup(t);
   const to = { m: "box:b-1", key: "claude/s" };

@@ -340,11 +340,11 @@ export class LocalData {
   }
   /** Stores what `change` makes of what is stored, in one transaction, so that another tab's
    * write comes before it or after it. Else as `set`. */
-  update<T>(key: string, change: (stored: T | undefined) => T) {
+  update<T>(key: string, change: (stored: T | undefined) => T, limit?: number) {
     return this.write((store) => {
       const read = store.get(key);
       read.onsuccess = () => store.put(change(read.result), key);
-    });
+    }, limit);
   }
   private write(
     work: (store: IDBObjectStore) => void,

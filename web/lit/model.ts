@@ -12,7 +12,7 @@ import { PushEntry } from "./push-entry.ts";
 import { ChatModel } from "./chat-model.ts";
 import { BoxAsks } from "./box-asks.ts";
 import { TaskLists } from "./tasks.ts";
-import { AgentStart, type Choice, type Starting } from "./agent-start.ts";
+import { AgentStart, type Choice, type Saved } from "./agent-start.ts";
 import { failureSeen, firstList, resultsSeen } from "./boxes.ts";
 import { BoxResumes, type Resume } from "./box-resume.ts";
 import { AgentStops } from "./agent-stop.ts";
@@ -808,7 +808,7 @@ export class HubStore extends HubState {
       this.storage.get<BoxSupport>("boxSupport"),
       this.storage.get<string>("device"),
       this.storage.get<Creating>("boxCreate"),
-      this.storage.get<Starting>("agentStart"),
+      this.storage.get<Saved>("agentStart"),
       this.storage.get<Choice>("agentChoice"),
       this.storage.get<SavedBoxSends>("boxSends"),
       this.storage.get<Resume[]>("agentResume"),

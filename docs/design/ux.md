@@ -693,6 +693,9 @@ with the message inside (api.md §2.9), saved on the device first with its key, 
 that key until the hub answers, so no second agent is made. The screen then becomes the agent's
 conversation, and Back leads to the list. A phone that was paired again is a new device and doesn't
 send what the old one saved: the text stays in the field, as one that may not have started.
+Each tab's
+start is saved under its own key: a reply removes only that one, changes a draft only if it's still
+the words it sent, and leaves the choices another tab has made since.
 
 **Files with the first message** (host agents). "New agent" takes pictures and text files as a
 conversation does: the paperclip, paste and drop, with the same chips, also while no place is ticked
