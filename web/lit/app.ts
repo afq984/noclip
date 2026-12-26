@@ -454,18 +454,23 @@ export class HubApp extends SignalWatcher(LitElement) {
       !!this.querySelector("[data-testid=chat-option]:checked");
     return answer ? "An answer to a question in Chat isn't" : "";
   }
-  private reload = async () => {
+  /** Reloads, after asking where something would be lost; answers with why it didn't. */
+  private async reloadAsked() {
     if (this.connection.reloading) return;
-    this.reloadFailed = "";
     const held = this.heldInChat();
     if (held && !confirm(`${held} kept over a reload. Reload anyway?`)) return;
-    const said = await this.connection.reload();
+    return this.connection.reload();
+  }
+  private reload = async () => {
+    this.reloadFailed = "";
+    const said = await this.reloadAsked();
     if (!said) return;
-    // In the sheet or on the update screen, the page's own line for errors isn't seen.
-    if (this.promptsOpen || this.connection.phase === "update")
-      this.reloadFailed = said;
+    // On the update screen, the page's own line for errors isn't there.
+    if (this.connection.phase === "update") this.reloadFailed = said;
     else this.hub.error = said;
   };
+  /** Settings says why beside its own button. */
+  private reloadInSettings = () => this.reloadAsked();
   private rowClicked = (event: Event) => {
     const row = (event.target as Element).closest<HTMLElement>(
       // A row of the list, or an agent's name in a notice.
@@ -1457,7 +1462,6 @@ export class HubApp extends SignalWatcher(LitElement) {
           aria-label="More"
           @click=${() => {
             this.managerFailed = "";
-            this.reloadFailed = "";
             this.promptsOpen = true;
           }}
         >
@@ -2280,6 +2284,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     const m = this.hub,
       terminal = forTerminal(m, m.agent),
       stop = stoppableAgent(m, m.agent) && !m.agentStops.of(m.agent!)?.waiting;
+    if (!terminal && !stop) return nothing;
     return html`<div class="sheet-end">
       ${
         terminal
@@ -2310,18 +2315,6 @@ export class HubApp extends SignalWatcher(LitElement) {
             </button>`
           : nothing
       }
-      <div class="sheet-app">
-        <button
-          type="button"
-          class="btn btn-quiet"
-          data-once
-          aria-busy=${this.connection.reloading}
-          @click=${() => void this.reload()}
-        >
-          ${this.connection.reloading ? html`<span class="spinner"></span>Reloading…` : "Reload noclip"}
-        </button>
-        ${this.reloadFailed ? html`<p role="alert">${this.reloadFailed}</p>` : nothing}
-      </div>
     </div>`;
   }
   protected render() {
@@ -2440,6 +2433,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                         .showHealth=${() => {
                           this.healthOpen = true;
                         }}
+                        .reload=${this.reloadInSettings}
                       ></hub-settings>`,
                     )
                   : m.route === "/history"

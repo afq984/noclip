@@ -425,6 +425,10 @@ and appear read-only as "Set on the hub".
 └──────────────────────────────────────┘
 ```
 
+**Reload noclip** comes first in the row of actions at the end, with why it didn't reload under that
+row: an installed app has no browser menu. It asks first where the Chat view holds something that a
+reload would take. The icon beside "Agents" reloads too.
+
 Where push is impossible the switch becomes a sentence: "Add to Home Screen to get notifications"
 (iOS Safari) or "Blocked in the system settings for this app". **Unpair** confirms ("Unpair? This
 deletes drafts, held messages and the cache on this device.") then tells the hub when there is a
@@ -674,7 +678,9 @@ boxes that take an agent, and a field for a folder from its home; the hub can't 
 Picking a listed place moves no row. A refusal of the picked harness goes before any other note.
 Otherwise the line above the message says "Host. It can do anything you can, without asking." for Host
 or "Box work. It has its own files and can use the internet." for a box named work that takes agents.
-For a stopped box it says "Box work is stopped." with **Start box** beside it. A keyboard press
+For a stopped box it says "Box work is stopped." with **Start box** beside it. Where the list offers
+Start for another reason, the line says which: "Box work didn't start.", "Box work stopped by itself."
+or "Box work isn't installed yet.", each with **Start box**. A keyboard press
 returns the cursor to the message when the button disappears. A tap leaves the phone keyboard alone.
 Other boxes that can't take agents show the same status as the place row, as in "Box work. Starting…".
 
