@@ -216,7 +216,9 @@ func (n *Manager) needsUser(a hub.Agent) bool {
 	if a.Status == "blocked" || a.ChatQuestion != nil {
 		return true
 	}
-	if a.Outcome != "unknown" {
+	// A turn that the user's own Stop cut off doesn't wait for them
+	// (driver-word.ts, lostOutcome).
+	if a.Outcome != "unknown" || a.Driver != nil && a.Driver.UserStopped {
 		return false
 	}
 	if a.Box != nil {

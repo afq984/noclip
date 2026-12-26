@@ -160,7 +160,9 @@ func TestBoxAgentStartedByAnAgentOrUnseenIsSilent(t *testing.T) {
 	mine := boxAgent("a-4", "blocked", "q1")
 	lost := boxAgent("a-5", "idle")
 	lost.Outcome = "unknown"
-	if badge := r.n.attentionBadge([]hub.Agent{child, mine, lost, boxAgent("a-6", "idle")}); badge != 3 {
+	stopped := boxAgent("a-7", "unknown")
+	stopped.Outcome, stopped.Driver = "unknown", &hub.Driver{State: "stopped", Run: "run", UserStopped: true}
+	if badge := r.n.attentionBadge([]hub.Agent{child, mine, lost, stopped, boxAgent("a-6", "idle")}); badge != 3 {
 		t.Fatal("badge", badge)
 	}
 }
