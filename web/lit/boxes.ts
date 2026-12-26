@@ -9,7 +9,7 @@ import {
 import type { Agent, Box, BoxReason } from "../shared/protocol.ts";
 import type { BoxPress } from "./box-asks.ts";
 import type { HubStore } from "./model.ts";
-import { lostOutcome, stoppedUnready } from "./driver-word.ts";
+import { lostOutcome, lostTrack, stoppedUnready } from "./driver-word.ts";
 
 export function boxOf(model: HubStore, a: Agent | undefined) {
   return a?.box ? model.boxes.find((box) => box.box === a.box?.box) : undefined;
@@ -377,8 +377,5 @@ export function boxHold(model: HubStore, a: Agent) {
     initializing: "",
     live: "",
   }[a.driver.state];
-  return (
-    ended ||
-    (a.driver.reason ? "Can't send: noclip can't follow this agent" : "")
-  );
+  return ended || (lostTrack(a) ? "Can't send: stop the agent first" : "");
 }

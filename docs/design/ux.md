@@ -256,7 +256,8 @@ switches are instant from the in-memory frame or cache, then refresh.
 
 **Desktop.** From 900 px: a 256 px agent list and the conversation. Screen replaces
 Transcript in that pane; prose, Ask and composer share a centred 736 px column. Below 900 px,
-show one pane with a 52 px header and an icon Screen toggle. History and
+show one pane with a 52 px header and an icon Screen toggle. A file is a whole screen on a phone; at
+a desk it opens beside its conversation, for which the list makes way under 1400 px. History and
 Settings are reached from the Agents header; no bottom tabs. Each is a whole screen on a phone. At a
 desk it stands beside the list, in the conversation's place, and its button in the list is marked.
 One takes the other's place, so they never stack. Its own button, the marked one, Escape and the
@@ -595,6 +596,7 @@ can't check it." A hub with no boxes says nothing of them in the list.
 | Running, recovering | Recovering | as of the last contact (§2.2), in the conversation too | disabled: "Can't send yet: box data · Recovering" |
 | Running, needs a restart | Needs a restart | as of the last contact, under **Stop…**. The box keeps running, and stopping it can lose turns in progress: its sheet says so | disabled, as above |
 | Outcome unknown | — | ◌ "Outcome unknown", in *Needs you*; only in its box's group, in grey, while the box is stopping, stopped or starting | disabled until Resume |
+| Lost track: noclip follows the agent no further, though it may still run (`driver.reason` of a live or initializing one) | — | "Lost track", in *Needs you* where the hub gives it an unknown outcome; line 2 "Stop it, then Resume", or "then try again" if it never became ready | disabled: "Can't send: stop the agent first" |
 
 **Conversation.** Header line 2: status · Box ‹label› · harness · folder, with the box's state in
 brackets while it can't take work. An agent whose driver ended without a turn result reads
@@ -604,6 +606,12 @@ re-sent." The work may have finished before its report was lost, so the card doe
 stopped. The last thing seen is in the transcript just above, and on the list's second line.
 **Resume** starts the harness on the same session and clears the card; it doesn't settle that
 turn, which stays unknown. Nothing is replayed and no outcome is inferred.
+
+An agent noclip has lost track of has a card of its own in that place, never both: "**noclip lost
+track of this agent.** It may still be working. What it does now may not show here, and it gets no
+more messages. The conversation is kept: stop the agent, then resume it." **Stop agent…** opens the
+sheet that ⋯ opens. Its open question leaves the page, as nothing can answer it. While it's being
+stopped neither card shows.
 
 ```
 ┌──────────────────────────────────────┐

@@ -48,7 +48,7 @@ var errReleaseWaiting = errors.New("waiting for exit, input settlement or confir
 
 // A fault can precede the last consumed byte. An open pipe can grow
 // beyond every observed end, even after the child has exited.
-func recordLoss(ctx context.Context, c *sql.Conn, k child, stream string, saved int64, got streamProgress, watch wire.Stream, discard, cut bool) (bool, error) {
+func recordLoss(ctx context.Context, c *sql.Conn, k child, stream string, saved int64, got streamProgress, watch wire.Stream, discard, cut bool, kept string) (bool, error) {
 	if got.End < saved || got.EOF && got.End != saved {
 		return false, errStale
 	}
@@ -79,8 +79,9 @@ func recordLoss(ctx context.Context, c *sql.Conn, k child, stream string, saved 
 	} else if watch.EOF && !watch.Gap && watch.End >= saved {
 		span.End = &watch.End
 	}
+	span.Reason = kept[:min(len(kept), 4096)]
 	// The fault's own line was logged when it was found (observations.go).
-	log.Printf("box %s: process %d: gave up %s from byte %d, %s", k.Box, k.Process, stream, span.Start, amount(span, watch))
+	log.Printf("box %s: process %d: gave up %s from byte %d, %s %s", k.Box, k.Process, stream, span.Start, amount(span, watch), span.Reason)
 	return true, saveRange(ctx, c, k, "loss", span)
 }
 
@@ -94,7 +95,7 @@ func amount(loss streamRange, watch wire.Stream) string {
 
 // With complete output, end the driver in the same commit that records
 // the two confirmations. Loss defers that step until Forget succeeds.
-func prepareRelease(ctx context.Context, c *sql.Conn, k child, args []any, pass outputPass, discard, known bool) error {
+func (l localRecords) prepareRelease(ctx context.Context, c *sql.Conn, k child, args []any, pass outputPass, discard, known bool) error {
 	got, ok := pass.seen[k]
 	if !ok || pass.owner == nil {
 		return errStale
@@ -106,11 +107,11 @@ func prepareRelease(ctx context.Context, c *sql.Conn, k child, args []any, pass 
 		return err
 	}
 	watch := pass.status[k]
-	lostOut, err := recordLoss(ctx, c, k, "stdout", out, got.Stdout, watch.Stdout, discard, pass.cut)
+	lostOut, err := recordLoss(ctx, c, k, "stdout", out, got.Stdout, watch.Stdout, discard, pass.cut, l.keptNote(k, "stdout", out, watch.Stdout.End))
 	if err != nil {
 		return err
 	}
-	lostErr, err := recordLoss(ctx, c, k, "stderr", diag, got.Stderr, watch.Stderr, discard, pass.cut)
+	lostErr, err := recordLoss(ctx, c, k, "stderr", diag, got.Stderr, watch.Stderr, discard, pass.cut, l.keptNote(k, "stderr", diag, watch.Stderr.End))
 	if err != nil {
 		return err
 	}
@@ -144,11 +145,20 @@ func (r *router) release(ctx context.Context, k child, pass outputPass, discard 
 	defer unlock()
 	var forgetting bool
 	defer func() {
-		if err != nil && (forgetting || err != errReleaseWaiting && err != errStale && !errors.Is(err, sql.ErrNoRows)) {
+		if err != nil && (forgetting || err != errReleaseWaiting && err != errStale && !errors.Is(err, sql.ErrNoRows)) &&
+			!r.again(ctx, k, "release", err) {
 			r.pause()
+		}
+		if err == nil {
+			r.failing.Delete(agentFailure{k, "release"})
 		}
 	}()
 	args := []any{k.Box, k.Instance, k.Process, k.Job, k.ID, r.local.runtime}
+	if discard {
+		if err := r.keepUnread(ctx, k, pass); err != nil {
+			return err
+		}
+	}
 	var state string
 	err = r.local.db.Tx(ctx, func(c *sql.Conn) error {
 		var known, unknown, pending bool
@@ -161,7 +171,7 @@ func (r *router) release(ctx context.Context, k child, pass outputPass, discard 
 			return errReleaseWaiting
 		}
 		if state == "kept" {
-			return prepareRelease(ctx, c, k, args, pass, discard, known)
+			return r.local.prepareRelease(ctx, c, k, args, pass, discard, known)
 		}
 		return nil
 	})

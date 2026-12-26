@@ -112,6 +112,18 @@ function answerVisible(text: string, columns: number): boolean {
 }
 
 /** A single server may have many transports/devices. All mutations serialize on the JS turn. */
+/** Whether the hub would refuse what a comment says of selected text. */
+function badSelection(c: LineComment) {
+  const s = c.selection!;
+  return !s.text || [...s.text].length > 500 || /(?![\n\t])\p{Cc}/u.test(s.text) || s.from < 0 || s.to < 1
+    || !(c.endLine || s.shown || s.from < s.to)
+    || (s.nth !== undefined || s.of !== undefined) && !(s.nth! >= 1 && s.nth! <= s.of! && s.of! >= 2)
+    || !!s.source && !(s.shown && inLines(c, s.source.from) && (!s.source.to || inLines(c, s.source.to)
+      && (s.source.to[0] - s.source.from[0] || s.source.to[1] - s.source.from[1]) > 0));
+}
+const inLines = (c: LineComment, [line, character]: [number, number]) =>
+  line >= 0 && character >= 0 && line <= (c.endLine ?? c.line) - c.line;
+
 export class MockHub {
   epoch = "e_fixture";
   private restarts = 0;
@@ -124,7 +136,7 @@ export class MockHub {
   private chatVersion = 0;
   private files = new Map<string, { file: FileContents; content?: string; download?: string; downloadTTL?: number }>();
   /** What welcome offers of comments on lines. Null is a hub that takes none. */
-  comments: CommentLimits | null = { bytes: 16384, count: 30 };
+  comments: CommentLimits | null = { bytes: 16384, count: 30, selection: true };
   // With `content`, the text goes by that address where the app asks for that. A test serves it.
   setFile(path: string, file: FileContents, download?: string, downloadTTL = 600_000, content?: string) {
     this.files.set(path, { file, ...(download ? { download, downloadTTL } : {}), ...(content ? { content } : {}) });
@@ -1145,7 +1157,10 @@ export class MockHub {
     if (q.t === "send" && ("box" in q || "agent" in q)) { err("bad_request"); return; }
     if (q.t === "box.send") {
       if (!this.boxes.harnesses || "m" in q || "term" in q || !isBoxRid(q.rid)
-        || (q.kind === "text" || q.kind === "interrupt") && !q.aim.run) { err("bad_request"); return; }
+        || (q.kind === "text" || q.kind === "interrupt") && !q.aim.run
+        // As the hub checks selected text (internal/hub/boxes/comments.go).
+        || q.kind === "text" && "comments" in q.payload
+          && (q.payload.comments as LineComment[]).some((c) => c.selection && badSelection(c))) { err("bad_request"); return; }
       // Nothing is saved, and the same message can be posted again, as the hub answers.
       if (this.boxes.off) { this.emit(c, { t: "err", re, code: "box_unavailable", msg: "box_unavailable", retry: true }); return; }
       // Queued and reported like any send, under the box address.
@@ -1942,7 +1957,7 @@ export class MockHub {
         return;
       }
       const size = (text: string) => new TextEncoder().encode(text).length;
-      const bytes = comments.reduce((n, c) => n + size(c.path + c.lines.join("") + c.text), size((q.payload as { text: string }).text));
+      const bytes = comments.reduce((n, c) => n + size(c.path + c.lines.join("") + c.text + (c.selection?.text ?? "")), size((q.payload as { text: string }).text));
       if (comments.length > this.comments.count || bytes > this.comments.bytes) {
         this.finish(r, "refused", "too_large");
         return;

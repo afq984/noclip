@@ -6,6 +6,7 @@ import {
   unfinishedWork,
   waitingNote,
 } from "./agent-stop.ts";
+import { lostTrack } from "./driver-word.ts";
 import { closeFirst } from "./elsewhere.ts";
 import type { HubStore } from "./model.ts";
 import { SheetElement } from "./sheet.ts";
@@ -60,12 +61,20 @@ export class HubAgentStopSheet extends SheetElement {
                 </p>
                 ${working ? html`<p>Its unfinished work ends.</p>` : nothing}`
             : html`<p>
-                Ends the agent${working ? " and its unfinished work" : ""}. The
-                conversation stays${ready ? ", and you can resume it" : ""}.
+                Ends the
+                agent${
+                  // What one that noclip has lost track of is at, nobody can tell.
+                  lostTrack(a) && ready
+                    ? " and whatever it’s still doing"
+                    : working
+                      ? " and its unfinished work"
+                      : ""
+                }.
+                The conversation stays${ready ? ", and you can resume it" : ""}.
               </p>`
         }
         ${
-          working && !this.resume && a.turn && !a.driver!.reason
+          working && !this.resume && a.turn && !lostTrack(a)
             ? html`<p class="muted">
                 To end only the current turn, close this and press Stop.
               </p>`

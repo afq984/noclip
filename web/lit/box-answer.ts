@@ -9,6 +9,7 @@ import type {
   BoxSendState,
   HubMessage,
 } from "../shared/protocol.ts";
+import { lostTrack } from "./driver-word.ts";
 import type { HubStore } from "./model.ts";
 
 export type AnswerPayload =
@@ -174,9 +175,13 @@ export class BoxAnswers {
   current(a: Agent | undefined): BoxQuestion | undefined {
     this.tick.get();
     if (!asksByQuestions(a)) return;
+    // One that noclip has lost track of takes no answer. One already on its way stays until
+    // the hub says what became of it.
     return (
       this.pending(a)?.question ??
-      a.questions?.find((q) => !this.done.has(q.id))
+      (lostTrack(a)
+        ? undefined
+        : a.questions?.find((q) => !this.done.has(q.id)))
     );
   }
 

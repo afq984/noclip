@@ -484,10 +484,11 @@ test("without the hub, the file waits and opens when it's back", async ({
   await expect(view(page).locator("#L120")).toBeVisible();
 });
 
-test.describe("desk", () => {
-  test.use({ viewport: { width: 1106, height: 723 } });
+// From 1400 px the list stays beside the conversation and the file (file-pane.spec.ts).
+test.describe("wide desk", () => {
+  test.use({ viewport: { width: 1400, height: 800 } });
 
-  test("the file stands where the conversation is, and another agent closes it", async ({
+  test("the list stays beside an open file, and another agent closes it", async ({
     page,
   }) => {
     await named(page);
@@ -497,10 +498,8 @@ test.describe("desk", () => {
     const side = (await list.boundingBox())!,
       file = (await view(page).boundingBox())!;
     expect(file.x).toBeGreaterThanOrEqual(side.x + side.width - 1);
-    expect(file.x + file.width).toBeCloseTo(1106, 0);
+    expect(file.x + file.width).toBeCloseTo(1400, 0);
     await expect(view(page)).toHaveAttribute("aria-modal", "false");
-    // The list beside it is in reach, and the conversation under it is not.
-    await expect(page.getByTestId("conversation")).toHaveAttribute("inert", "");
 
     await list.locator('[data-agent="box:host/a-6-working"]').click();
     await expect(view(page)).toHaveCount(0);
@@ -526,6 +525,7 @@ test.describe("desk", () => {
   });
 
   test("typing goes on where it was", async ({ page }) => {
+    await page.setViewportSize({ width: 1106, height: 723 });
     await named(page);
     await field(page).fill("half a thought");
     await field(page).evaluate((e: HTMLTextAreaElement) =>

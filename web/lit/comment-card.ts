@@ -1,6 +1,12 @@
 import { html, nothing } from "lit";
+import { ifDefined } from "lit/directives/if-defined.js";
 import { ref } from "lit/directives/ref.js";
-import { commentCount, type Comment } from "./comments.ts";
+import {
+  commentCount,
+  commentName,
+  inQuotes,
+  type Comment,
+} from "./comments.ts";
 import { enterToSend } from "./enter.ts";
 import { icon } from "./icons.ts";
 import type { Range } from "./line-picking.ts";
@@ -12,20 +18,27 @@ import type { Range } from "./line-picking.ts";
 export const lineRange = ({ from, to }: Range) =>
   to > from ? `Lines ${from}–${to}` : `Line ${from}`;
 
-/** What a comment is on: `on` as it's read out, `above` as it stands over the added words, which
- * it does only where there's more than one. */
-export type Names = { on: string; above?: string };
+/** What a comment is on: `on` as it's read out, `above` as it stands over its words. Selected
+ * text is named by itself, behind the lines where those have `numbers` to be known by. */
+export type Names = {
+  on: string;
+  above?: string | undefined;
+  numbers?: true;
+};
 
 export const lineNames = (range: Range): Names => ({
   on: lineRange(range).toLowerCase(),
-  ...(range.to > range.from ? { above: lineRange(range) } : {}),
+  above: lineRange(range),
+  numbers: true,
 });
 
 /** In prose, which shows no line numbers, a comment is on `kinds`: a paragraph, a list item. */
-export const partNames = (kinds: readonly string[]): Names =>
-  kinds.length > 1
-    ? { on: `${kinds.length} parts`, above: `On ${kinds.length} parts` }
-    : { on: kinds[0]?.toLowerCase() ?? "this part" };
+export const partNames = (kinds: readonly string[]): Names => {
+  if (kinds.length < 2)
+    return { on: kinds[0]?.toLowerCase() ?? "this part", above: kinds[0] };
+  const parts = `${kinds.length} parts`;
+  return { on: parts, above: parts };
+};
 
 export type CardActions = {
   type(text: string): void;
@@ -40,30 +53,56 @@ const fit = (field: HTMLTextAreaElement) => {
   field.style.height = `${field.scrollHeight + 2}px`;
 };
 
-/** `names` is what it's on now. With `focus`, a field that comes up takes the cursor. */
+/** What a comment on selected text says above its words: by the lines the text has now, where
+ * the view shows numbers. */
+function selected(c: Comment, at: Range | undefined, numbers?: true) {
+  const { endLine, ...rest } = c;
+  const now = at
+    ? { ...rest, line: at.from, ...(at.to > at.from ? { endLine: at.to } : {}) }
+    : c;
+  const { place, plural, words, alone } = commentName(now);
+  return numbers ? `${plural ? "Lines" : "Line"} ${place} ${words}` : alone;
+}
+
+/** `names` is what it's on now, and `at` its lines where the text has them, which a line is
+ * drawn from (range-lines.ts). With `focus`, a field that comes up takes the cursor. */
 export function commentCard(
   c: Comment,
-  { on, above }: Names,
+  { on, above, numbers }: Names,
+  at: Range | undefined,
   editing: boolean,
   focus: boolean,
   actions: CardActions,
 ) {
+  const said = c.selection ? selected(c, at, numbers) : above;
+  const label = said ? html`<small>${said}</small>` : nothing;
   if (!editing)
-    return html`<div class="comment" data-comment id=${`comment-${c.id}`}>
+    return html`<div
+      class="comment"
+      data-comment
+      data-selection=${ifDefined(c.selection && JSON.stringify(c.selection))}
+      data-first=${ifDefined(at?.from)}
+      data-last=${ifDefined(at?.to)}
+      id=${`comment-${c.id}`}
+    >
       <button
         type="button"
         class="comment-added"
         aria-label=${`Edit the comment on ${on}: ${c.text}`}
         @click=${actions.edit}
       >
-        ${above ? html`<small>${above}</small>` : nothing}<span>${c.text}</span>
+        ${label}<span>${c.text}</span>
       </button>
     </div>`;
   return html`<div
     class="comment comment--writing"
     data-comment
+    data-selection=${ifDefined(c.selection && JSON.stringify(c.selection))}
+    data-first=${ifDefined(at?.from)}
+    data-last=${ifDefined(at?.to)}
     id=${`comment-${c.id}`}
   >
+    ${label}
     <textarea
       rows="1"
       placeholder="Comment…"
@@ -115,35 +154,67 @@ export function lostComment(c: Comment, card: unknown) {
   </section>`;
 }
 
-/** Below a file on a phone, where comments can be written: what a tap has marked, or how many
- * comments wait. */
+/** Below a file on a phone, where comments can be written: the selected words, else what a tap
+ * has marked, or how many comments wait. `selectable` says that words can be selected for one. */
 export function commentBar(
   marked: string | undefined,
   waiting: number,
   what: "line" | "paragraph",
-  actions: { comment(): void; unmark(): void; write(): void },
+  actions: {
+    comment(): void;
+    unmark(): void;
+    write(): void;
+    /** A press on **Comment** for selected words begins, before the tap can clear them. */
+    press(): void;
+    commentSelected(): void;
+  },
+  { words, selectable }: { words: string | undefined; selectable: boolean },
 ) {
   return html`<div class="comment-bar" data-testid="comment-bar">
     ${
-      marked
-        ? html`<span role="status">${marked}</span>
-            <button type="button" class="text-button" @click=${actions.comment}>
-              Comment
-            </button>
+      words
+        ? html`<span class="comment-words" role="status"
+              >${inQuotes(words)}</span
+            >
             <button
               type="button"
-              class="icon-btn"
-              aria-label="Unmark"
-              @click=${actions.unmark}
+              class="text-button"
+              @pointerdown=${actions.press}
+              @mousedown=${(e: Event) => e.preventDefault()}
+              @click=${actions.commentSelected}
             >
-              ${icon("close")}
+              Comment
             </button>`
-        : waiting
-          ? html`<span>${commentCount(waiting)}</span>
-              <button type="button" class="text-button" @click=${actions.write}>
-                Write message
+        : marked
+          ? html`<span role="status">${marked}</span>
+              <button
+                type="button"
+                class="text-button"
+                @click=${actions.comment}
+              >
+                Comment
+              </button>
+              <button
+                type="button"
+                class="icon-btn"
+                aria-label="Unmark"
+                @click=${actions.unmark}
+              >
+                ${icon("close")}
               </button>`
-          : html`<span class="muted">Tap a ${what} to comment</span>`
+          : waiting
+            ? html`<span>${commentCount(waiting)}</span>
+                <button
+                  type="button"
+                  class="text-button"
+                  @click=${actions.write}
+                >
+                  Write message
+                </button>`
+            : html`<span class="muted"
+                >Tap a ${what}${selectable ? " or select text" : ""} to
+                comment</span
+              >`
     }
   </div>`;
 }

@@ -9,8 +9,7 @@ import {
 import { filterBar } from "./chat-view.ts";
 import type { MediaSelection } from "./viewer.ts";
 import "./viewer.ts";
-import type { FileSelection } from "./file-view.ts";
-import "./file-view.ts";
+import { deskWidth, type FileSelection } from "./file-view.ts";
 import type {
   Agent,
   AgentRef,
@@ -113,11 +112,12 @@ import { isBoxTarget } from "../shared/box-address.ts";
 import "./age.ts";
 import "./keyboard.ts";
 import { atDesk, cameByItself, enterToSend } from "./enter.ts";
-import { lostOutcome } from "./driver-word.ts";
+import { lostOutcome, lostTrack } from "./driver-word.ts";
+import { lostTrackCard } from "./lost-track.ts";
 
 /** Why the hub wouldn't go on with a conversation, above the field at full width. */
-const needWords = (n: number) =>
-  `${n} ${n === 1 ? "agent needs" : "agents need"} you`;
+const needWords = (n: number, other = "") =>
+  `${n} ${other}${n === 1 ? "agent needs" : "agents need"} you`;
 const refusalNote = (text: string) =>
   html`<p class="continue-note" id="composer-refusal" role="alert">${text}</p>`;
 
@@ -172,6 +172,43 @@ export class HubApp extends SignalWatcher(LitElement) {
   @state() private accessor commentsFor:
     { a: Agent; chip: HTMLElement } | undefined;
   private fileShown: FileSelection | undefined;
+  private width = deskWidth();
+  private widthChanged = () => this.requestUpdate();
+  /** At a desk a file stands beside the conversation it was opened from, which stays usable. */
+  private get beside() {
+    const { file, route } = this.hub;
+    return (
+      !!file &&
+      this.width.matches &&
+      (route.startsWith("/a/") || route.startsWith("/c/"))
+    );
+  }
+  private wasBeside = false;
+  /** What opened the file, and where it stood as the conversation was about to change width. */
+  private held: { at: HTMLElement; top: number } | undefined;
+  /** Where what opened the file stands in the transcript, while it's on screen. At the end of a
+   * conversation there's nothing to hold: it stays at its end. */
+  private openerPlace() {
+    const at = this.fileShown?.trigger,
+      transcript = this.querySelector<HubTranscript>("hub-transcript"),
+      log = transcript?.querySelector("[data-testid=transcript]");
+    if (!at || !log?.contains(at) || transcript!.following) return;
+    const { top, bottom } = at.getBoundingClientRect(),
+      seen = log.getBoundingClientRect();
+    return top >= seen.top && bottom <= seen.bottom ? { at, top } : undefined;
+  }
+  /** The text wraps anew beside a file, and without it: the link that was pressed stays under
+   * the pointer, where the transcript alone would hold its top row. */
+  private holdOpener() {
+    const held = this.held;
+    this.held = undefined;
+    const transcript = this.querySelector<HubTranscript>("hub-transcript"),
+      log = transcript?.querySelector("[data-testid=transcript]");
+    if (held?.at.isConnected && log)
+      transcript!.scrollAt(
+        log.scrollTop + held.at.getBoundingClientRect().top - held.top,
+      );
+  }
   /** What the file view is to show. One object for one file, or the view would read it again. */
   private fileSelection() {
     const link = this.hub.file;
@@ -229,6 +266,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     window.addEventListener("keydown", this.keyboard);
     window.addEventListener("dragover", this.strayFiles);
     window.addEventListener("drop", this.strayFiles);
+    this.width.addEventListener("change", this.widthChanged);
     this.addEventListener("paste", this.paste);
     this.addEventListener("open-chat-switch", this.openChatSwitch);
     this.addEventListener("box-sheet", this.openBoxSheet);
@@ -249,6 +287,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     window.removeEventListener("keydown", this.keyboard);
     window.removeEventListener("dragover", this.strayFiles);
     window.removeEventListener("drop", this.strayFiles);
+    this.width.removeEventListener("change", this.widthChanged);
     this.removeEventListener("paste", this.paste);
     this.removeEventListener("open-chat-switch", this.openChatSwitch);
     this.removeEventListener("box-sheet", this.openBoxSheet);
@@ -278,11 +317,13 @@ export class HubApp extends SignalWatcher(LitElement) {
     if (this.media) return;
     // Wherever the focus is: a press on a sheet's text takes it out of the sheet.
     if (e.key === "Escape" && (this.healthOpen || this.promptsOpen)) {
+      // Taken: what stands beside the sheet lets this one go (file-view.ts).
+      e.preventDefault();
       this.healthOpen = false;
       this.promptsOpen = false;
       return;
     }
-    if (this.hub.file) return;
+    if (this.hub.file && !this.beside) return;
     // What lies on top closes first: a sheet, then the words of a search.
     if (
       e.key === "Escape" &&
@@ -503,7 +544,8 @@ export class HubApp extends SignalWatcher(LitElement) {
     window.addEventListener("popstate", () => (this.leaving = false), {
       once: true,
     });
-    history.back();
+    // A file beside the page has an entry of its own on top, and leaves with it.
+    history.go(this.hub.file ? -2 : -1);
   }
   private leaving = false;
   /** Settings or History: beside the list at a desk, in the conversation's place, and a whole
@@ -571,6 +613,10 @@ export class HubApp extends SignalWatcher(LitElement) {
     return `${this.hub.draftKey}\n${this.hub.draft}`;
   }
   protected willUpdate() {
+    if (this.beside !== this.wasBeside) {
+      this.wasBeside = this.beside;
+      this.held = this.openerPlace();
+    }
     if (this.commandAt.name && this.commandAt.field !== this.fieldNow)
       this.commandAt = { field: "", name: "" };
     // However the "/" went: sent, deleted or taken by another tab.
@@ -967,28 +1013,39 @@ export class HubApp extends SignalWatcher(LitElement) {
             : nothing
         }
         ${
-          lostOutcome(a)
-            ? html`<div
-                class=${`outcome-card ${turnWaitsForBox(m, a) ? "outcome-card--quiet" : ""}`}
-                data-testid="outcome-unknown"
-              >
-                <p>
-                  <b>Outcome unknown.</b> No result reported. Nothing was
-                  re-sent.
-                </p>
-                ${
-                  // Not sent for a box's agent yet (api.md §2.9, agent.resume).
-                  isBoxTarget(a.m)
-                    ? nothing
-                    : html`<button
-                        class="btn btn-primary"
-                        @click=${() => m.resumeAgent(a)}
-                      >
-                        Resume
-                      </button>`
-                }
-              </div>`
-            : nothing
+          // While it's being stopped neither is said: the outcome of one set aside only goes
+          // once the hub lists the stop.
+          m.agentStops.underWay(a)
+            ? nothing
+            : lostTrack(a)
+              ? lostTrackCard(
+                  a,
+                  stoppableAgent(m, a)
+                    ? () => (this.agentStop = a.box)
+                    : undefined,
+                )
+              : lostOutcome(a)
+                ? html`<div
+                    class=${`outcome-card ${turnWaitsForBox(m, a) ? "outcome-card--quiet" : ""}`}
+                    data-testid="outcome-unknown"
+                  >
+                    <p>
+                      <b>Outcome unknown.</b> No result reported. Nothing was
+                      re-sent.
+                    </p>
+                    ${
+                      // Not sent for a box's agent yet (api.md §2.9, agent.resume).
+                      isBoxTarget(a.m)
+                        ? nothing
+                        : html`<button
+                            class="btn btn-primary"
+                            @click=${() => m.resumeAgent(a)}
+                          >
+                            Resume
+                          </button>`
+                    }
+                  </div>`
+                : nothing
         }
         ${
           this.dock === "keys"
@@ -1291,6 +1348,26 @@ export class HubApp extends SignalWatcher(LitElement) {
             : "Turn on chat in ⋯ to send files",
     );
   }
+  /** The head's **‹**. Where the list has made way for a file it closes that, and says how many
+   * other agents wait: the question of the one on screen is in sight. A subagent's page shows
+   * none, so there its agent counts too. */
+  private backButton() {
+    const m = this.hub,
+      sub = subagentOf(m),
+      beside = this.beside,
+      shown = m.agent && identity(m.agent),
+      needs = beside
+        ? m.agents.filter((a) => identity(a) !== shown && needsYou(m, a)).length
+        : 0;
+    return html`<button
+      data-testid="back-agents"
+      class="icon-btn back"
+      aria-label=${beside ? `Back to Agents${needs ? `, ${needWords(needs, shown ? "other " : "")}` : ""}` : sub ? "Close subagent" : "Back to Agents"}
+      @click=${() => (beside ? m.closeFile() : sub ? this.leavePage() : this.navigate("/"))}
+    >
+      ${icon("back")}${needs ? html`<span class="back-count">${needs}</span>` : nothing}
+    </button>`;
+  }
   private conversation() {
     const m = this.hub,
       a = m.agent,
@@ -1314,17 +1391,10 @@ export class HubApp extends SignalWatcher(LitElement) {
         this.fileShown = event.detail;
         this.hub.openFile(event.detail.link);
       }}
-      .inert=${!!m.file}
+      .inert=${!!m.file && !this.beside}
     >
       <header class="conv-header">
-        <button
-          data-testid="back-agents"
-          class="icon-btn back"
-          aria-label=${sub ? "Close subagent" : "Back to Agents"}
-          @click=${() => (sub ? this.leavePage() : this.navigate("/"))}
-        >
-          ${icon("back")}
-        </button>
+        ${this.backButton()}
         <div class="conv-title">
           <span class="name"
             ><bdi
@@ -1634,6 +1704,7 @@ export class HubApp extends SignalWatcher(LitElement) {
   private stopSince = 0;
   protected updated() {
     this.hub.commands.look(this.hub, this.hub.agent);
+    this.holdOpener();
     // Only as what it shows changes, so that scrolling through it is left alone.
     const menu = this.querySelector("#command-menu");
     const shown = menu
@@ -1979,6 +2050,8 @@ export class HubApp extends SignalWatcher(LitElement) {
       this.querySelector<HTMLTextAreaElement>("[data-testid=composer-input]");
     const a = this.hub.agent;
     if (a && identity(a) === identity(to)) {
+      // Beside the file the field is there already, and the file stays.
+      if (this.beside) return field()?.focus({ preventScroll: true });
       // At once, within the tap, or a phone wouldn't bring up its keyboard.
       const conversation = this.querySelector<HTMLElement>(
         "[data-testid=conversation]",
@@ -2032,6 +2105,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         @click=${(e: Event) => e.stopPropagation()}
         @keydown=${(e: KeyboardEvent) => {
           if (e.key === "Escape") {
+            e.preventDefault();
             this.healthOpen = false;
             this.promptsOpen = false;
           }
@@ -2264,9 +2338,10 @@ export class HubApp extends SignalWatcher(LitElement) {
         </button>
         ${this.reloadFailed ? html`<p role="alert">${this.reloadFailed}</p>` : nothing}
       </main>`;
+    const beside = this.beside;
     document.title = `noclip · ${m.agent?.name ?? (m.route === "/history" ? "History" : m.route === "/settings" ? "Settings" : starting ? "New agent" : "Agents")}`;
     return html`<main
-        class=${`app-shell ${conversation ? "in-conversation" : ""}`}
+        class=${`app-shell ${conversation ? "in-conversation" : ""} ${beside ? "with-pane" : ""}`}
       >
         ${
           boxPreview

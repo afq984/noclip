@@ -668,6 +668,11 @@ func TestWelcomeAttach(t *testing.T) {
 		if want, _ := json.Marshal(takes); takes == nil && got != nil || takes != nil && string(got) != string(want) {
 			t.Errorf("attach %s", got)
 		}
+		// With files come comments on lines, and on selected words.
+		said := get[map[string]json.RawMessage](welcome, "boxes")["comments"]
+		if want := `{"bytes":16384,"count":30,"selection":true}`; takes == nil && said != nil || takes != nil && string(said) != want {
+			t.Errorf("comments %s", said)
+		}
 	}
 }
 

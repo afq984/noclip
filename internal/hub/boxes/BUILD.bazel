@@ -10,6 +10,7 @@ go_library(
         "agentstart.go",
         "agentstop.go",
         "answers.go",
+        "aside.go",
         "changed.go",
         "claude.go",
         "codecs.go",
@@ -27,6 +28,7 @@ go_library(
         "inputs.go",
         "interrupts.go",
         "issuer.go",
+        "kept.go",
         "links.go",
         "list.go",
         "live.go",
@@ -88,6 +90,8 @@ go_library(
         "//internal/transcript/conv",
         "//internal/transcript/jsonl",
         "@org_golang_x_sys//unix",
+        "@org_modernc_sqlite//:sqlite",
+        "@org_modernc_sqlite//lib",
     ],
 )
 
@@ -105,6 +109,7 @@ go_test(
         "agentstart_test.go",
         "agentstop_test.go",
         "answers_test.go",
+        "aside_test.go",
         "bad_output_test.go",
         "bothways_test.go",
         "changed_test.go",

@@ -71,14 +71,15 @@ export function boxStatus(box: Box): Shown {
   return phase;
 }
 
-const suspended = "noclip can't follow this agent any further and sends it nothing. Work it already had may still run. Stop it. If it had become ready, you can then Resume it.";
-const drivers: Record<NonNullable<Driver["reason"]>, string> = {
+/** The reasons of a driver that has a line of its own. */
+type Told = Exclude<
+  NonNullable<Driver["reason"]>,
+  "stalled" | "session_moved" | "output_unusable"
+>;
+const drivers: Record<Told, string> = {
   start_failed: "The agent didn't start.",
   init_failed: "The agent started but didn't become ready.",
   start_unconfirmed: "Can't tell whether the agent started. Its name and session stay reserved; stopping the box ends it.",
-  stalled: suspended,
-  session_moved: suspended,
-  output_unusable: suspended,
   exit_unknown: "Can't learn whether the agent exited. Stopping the box ends it.",
   output_lost: "Part of its output may be missing.",
 };
@@ -93,6 +94,9 @@ export function driverNote(driver: Driver): string {
     if (driver.reason === "output_lost") return drivers.output_lost;
   }
   if (driver.loss) return "Some of this agent’s output can’t be read. To go on, stop its box, start it, then Resume.";
-  if (driver.reason) return drivers[driver.reason];
-  return driver.state === "stopping" ? "If it doesn't exit, stop its box." : "";
+  if (driver.state === "stopping") return "If it doesn't exit, stop its box.";
+  // One that noclip has lost track of (lit/driver-word.ts): what to do, on its row.
+  if (driver.reason === "stalled" || driver.reason === "session_moved" || driver.reason === "output_unusable")
+    return `Stop it, then ${driver.state === "live" ? "Resume" : "try again"}`;
+  return driver.reason ? drivers[driver.reason] : "";
 }

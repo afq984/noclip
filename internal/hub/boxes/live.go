@@ -227,7 +227,18 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 	}
 	for _, a := range all {
 		if err == nil {
-			err = x.tend(ctx, a, before[a.child], *pass)
+			// One agent's failure isn't the others'.
+			what := "tend"
+			e := x.tend(ctx, a, before[a.child], *pass)
+			if _, release := errors.AsType[releaseFailed](e); release {
+				what = "release"
+			}
+			switch {
+			case e == nil:
+				x.failing.Delete(agentFailure{a.child, what})
+			case !x.setAside(ctx, a.child, what, e):
+				err = e
+			}
 		}
 		if a.changed {
 			x.m.convs.changed(a.AgentRun)
@@ -235,6 +246,9 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 				x.m.agents.Changed(a.AgentRun)
 			}
 		}
+	}
+	if err == nil {
+		err = x.finishReleases(ctx)
 	}
 	if err == nil {
 		err = x.deliver(ctx, all) // once for each agent, and only now that its closed input is known
@@ -351,7 +365,10 @@ func (x *liveLoop) tend(ctx context.Context, a *liveAgent, was wire.Process, pas
 				x.m.agents.Ended(a.AgentRun)
 			}
 		}
-		return err
+		if err != nil {
+			return releaseFailed{err}
+		}
+		return nil
 	}
 	return nil
 }

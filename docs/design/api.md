@@ -1164,7 +1164,7 @@ longer lists `unconfirmed`), never an internal error.
 | starting | Reserved, with no answer yet about its process; a lost query is asked again. | `agent_starting` | `agent_starting` | `agent_state`: stop the box |
 | initializing | A process, not yet ready. Silence stays here. | held | `turn_changed` | `ok` |
 | live | Ready. | held or written | the open turn | `ok` |
-| live or initializing · stalled, session_moved, output_unusable | The hub follows it no further and writes nothing. The turn stays unresolved and written work may still run. | `agent_suspended` | `agent_suspended` | `ok` |
+| live or initializing · stalled, session_moved, output_unusable | The hub follows it no further and writes nothing. The turn stays unresolved and written work may still run. With `stalled` and `output_unusable` the record has `outcome: "unknown"`, so that the app has it wait for the user. | `agent_suspended` | `agent_suspended` | `ok` |
 | stopping (with `loss`) | A close is saved, or cleanup is due. The process may still run. | `agent_gone` | `agent_gone` | `agent_state` |
 | stopped | Ended. | `agent_gone` | `agent_gone` | `agent_state` |
 | failed · start_failed, init_failed | The latest attempt never became ready. | `agent_gone` | `agent_gone` | `agent_state` |
@@ -1576,8 +1576,17 @@ way to write one.
   points (the app cuts a longer one and ends it "…"), `more` how many lines of the range `lines` leaves out, `seenAt`
   in Unix ms when the file was read, `text` the comment, never empty. `text` has the control characters a `box.send` text may have, `lines` a tab besides none, `path` none; else
   `bad_request`.
+- A comment on selected text has also `selection: {from, to, text, nth?, of?, shown?}`, where
+  `welcome.boxes.comments.selection` is true. A hub without it takes the comment and ignores `selection` without a word,
+  so the app looks when it sends. `from` is the first character's place in the first line (`line`), from 0 in code points,
+  and `to` the place after the last one in the last line (`endLine`, or `line`). `text` is the selected text, at most 500
+  code points (the app cuts a longer one in the middle), with newlines and tabs but no other control character. `nth` and
+  `of`, both or neither, say which of the places in `lines` that have `text` it is. With `shown`, `text`, `from` and `to`
+  are of what Markdown shows, without its markup, and `nth` and `of` count the places there. Checked, else `bad_request`: `from` at least 0, `to` at least 1, `from`
+  below `to` where there's no `endLine` and no `shown`, `nth` from 1 to `of`, `of` at least 2. None of it is held against
+  `lines`, which are cut.
 - Limits: at most `count` comments, and at most `bytes` of UTF-8 counted as the payload's `text` plus every comment's
-  `path`, `lines` and `text`; past either, `too_large`. They're 30 and 16384: comments are never cut or previewed, so
+  `path`, `lines`, `text` and `selection.text`; past either, `too_large`. They're 30 and 16384: comments are never cut or previewed, so
   they must fit a client message and a page of the conversation. What the hub writes around them isn't counted, so the app can
   count the same. A box refuses `comments` `not_supported`, and `agent.start` takes none.
 - A message that is a command of the agent's carries no `comments` and no `blocks`: the agent would read them as part
@@ -1596,8 +1605,11 @@ way to write one.
       ~~~
       Comment: Answer 400 when the path is empty.
 
+  With `selection`, between the quote and `Comment:`, the selected text under its own line, counting from 1 with the
+  last character included: `Selected in line 42, characters 5-10 (2nd of 3 there):`, or `Selected, from line 42,
+  character 5, to line 44, character 12:`, or with `shown` `Selected, as shown without the markup:`.
   "line 7" for one line; `(12 more lines)` under the quote where `more` is; the fence is longer than any run of `~`
-  that begins a quoted line, after up to 3 spaces too; the time is in the hub's zone, which is the agent's.
+  in the quoted lines or the selected text; the time is in the hub's zone, which is the agent's.
 - In a conversation the event's `text` is the user's words alone, and it has `comments: [...]`, the same records as
   sent. As with files: where the hub can't tell that it wrote the message, it keeps the whole text.
 - A repeat of a `rid` with other comments is `rid_conflict`: they're part of what's compared. A message the app takes

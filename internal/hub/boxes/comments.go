@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -22,7 +23,8 @@ import (
 
 // What a message takes of comments, as welcome.boxes.comments says. They're
 // never cut, so they fit a client message and a page of the conversation.
-// CommentBytes counts the message's text and each comment's path, lines and text.
+// CommentBytes counts the message's text and each comment's path, lines, text and
+// selected text.
 const (
 	CommentBytes = 16 << 10
 	CommentCount = 30
@@ -37,7 +39,18 @@ func badComment(c transcript.Comment) bool {
 	return !filepath.IsAbs(c.Path) || !clean(c.Path) || strings.ContainsAny(c.Path, "\n\t") ||
 		c.Line < 1 || c.EndLine != 0 && c.EndLine <= c.Line || c.More < 0 || c.SeenAt < 0 ||
 		len(c.Lines) < 1 || len(c.Lines) > quotedLines || slices.ContainsFunc(c.Lines, badLine) ||
-		c.Text == "" || !clean(c.Text)
+		c.Text == "" || !clean(c.Text) || c.Selection != nil && badSelection(c)
+}
+
+// badSelection checks what c.Selection says by itself: it isn't held against the
+// lines, which can be cut.
+func badSelection(c transcript.Comment) bool {
+	s := c.Selection
+	// In one line of the file, the first character comes before the last.
+	ordered := c.EndLine != 0 || s.Shown || s.From < s.To
+	return s.Text == "" || utf8.RuneCountInString(s.Text) > quotedRunes || !clean(s.Text) ||
+		s.From < 0 || s.To < 1 || !ordered ||
+		(s.Nth != 0 || s.Of != 0) && (s.Nth < 1 || s.Nth > s.Of || s.Of < 2)
 }
 
 func commentsFit(words string, comments []transcript.Comment) bool {
@@ -49,6 +62,9 @@ func commentsFit(words string, comments []transcript.Comment) bool {
 		n += len(c.Path) + len(c.Text)
 		for _, line := range c.Lines {
 			n += len(line)
+		}
+		if c.Selection != nil {
+			n += len(c.Selection.Text)
 		}
 	}
 	return len(comments) <= CommentCount && n <= CommentBytes
@@ -71,7 +87,11 @@ func withComments(words string, comments []transcript.Comment) string {
 			at = fmt.Sprintf("lines %d-%d", c.Line, c.EndLine)
 		}
 		// The time is in the hub's zone, which is the host agent's.
-		fence := fence(c.Lines)
+		quoted := c.Lines
+		if c.Selection != nil {
+			quoted = append(slices.Clone(quoted), c.Selection.Text)
+		}
+		fence := fence(quoted)
 		fmt.Fprintf(&b, "\n\n%d. %s, %s (seen at %s):\n%s\n%s\n%s\n", i+1, printable(c.Path), at,
 			time.UnixMilli(c.SeenAt).Format("15:04"), fence, strings.Join(c.Lines, "\n"), fence)
 		if c.More > 0 {
@@ -81,9 +101,48 @@ func withComments(words string, comments []transcript.Comment) string {
 			}
 			fmt.Fprintf(&b, "(%d more line%s)\n", c.More, plural)
 		}
+		if s := c.Selection; s != nil {
+			fmt.Fprintf(&b, "%s:\n%s\n%s\n%s\n", selected(c), fence, s.Text, fence)
+		}
 		b.WriteString("Comment: " + c.Text)
 	}
 	return b.String()
+}
+
+// selected says where c's selected text is, counting characters from 1 with the
+// last one included, as people do. What Markdown shows has no places to give.
+func selected(c transcript.Comment) string {
+	s := c.Selection
+	var at string
+	switch {
+	case s.Shown:
+		at = "Selected, as shown without the markup"
+	case c.EndLine != 0:
+		at = fmt.Sprintf("Selected, from line %d, character %d, to line %d, character %d", c.Line, s.From+1, c.EndLine, s.To)
+	case s.To == s.From+1:
+		at = fmt.Sprintf("Selected in line %d, character %d", c.Line, s.To)
+	default:
+		at = fmt.Sprintf("Selected in line %d, characters %d-%d", c.Line, s.From+1, s.To)
+	}
+	if s.Of != 0 {
+		at += fmt.Sprintf(" (%s of %d there)", ordinal(s.Nth), s.Of)
+	}
+	return at
+}
+
+func ordinal(n int) string {
+	suffix := "th"
+	if n%100 < 11 || n%100 > 13 {
+		switch n % 10 {
+		case 1:
+			suffix = "st"
+		case 2:
+			suffix = "nd"
+		case 3:
+			suffix = "rd"
+		}
+	}
+	return strconv.Itoa(n) + suffix
 }
 
 // fence is a run of tildes that nothing in the lines can end: longer than any in

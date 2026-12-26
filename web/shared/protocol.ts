@@ -404,10 +404,29 @@ export interface LineComment {
   more?: number;
   seenAt: number;
   text: string;
+  /** The words commented on, where not the whole lines. Offer it only with `CommentLimits.selection`. */
+  selection?: CommentSelection;
+}
+/** Selected text in a comment's lines. `from` is the first character's place in the first line,
+ * counted from 0 in code points, `to` the place after the last one in the last line. */
+export interface CommentSelection {
+  from: number;
+  to: number;
+  /** At most 500 code points; a longer one is cut in the middle. */
+  text: string;
+  /** Which of the `of` places in the quoted lines that have `text`, where more than one does. */
+  nth?: number;
+  of?: number;
+  /** Markdown: `text` is what one reads, without the markup, and `from`, `to`, `nth` and `of`
+   * count in that. */
+  shown?: boolean;
+  /** With `shown`, where the text stands in the source, as far as that's certain: the line, counted
+   * from 0 at the comment's `line`, and the character in it in code points, `to` not included. */
+  source?: { from: [number, number]; to?: [number, number] };
 }
 /** What a message can take of comments. `bytes` counts its text and every comment's path, lines
- * and text. */
-export interface CommentLimits { bytes: number; count: number }
+ * text and selected text. `selection` says that the hub takes selected text. */
+export interface CommentLimits { bytes: number; count: number; selection?: boolean }
 /** The hub's process for a box agent's session. */
 export interface Driver {
   /**

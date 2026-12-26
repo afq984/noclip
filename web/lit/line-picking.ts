@@ -2,7 +2,7 @@ import type { ReactiveController, ReactiveControllerHost } from "lit";
 
 // Picking lines of a file or of a change, by pointer, finger and keyboard. A row says which
 // lines it is, `data-from` and `data-to`; what starts a comment on it says `data-gutter`, a line's
-// number. Rows that are picked get `data-marked`.
+// number. Rows that are picked get `data-marked`, which is "writing" while a field is open.
 
 /** Lines `from` to `to`, the first of a file being 1. */
 export type Range = { from: number; to: number };
@@ -38,6 +38,8 @@ export class LinePicking implements ReactiveController {
   /** Where a range began. */
   private anchor: Range | undefined;
   private painted: Element[] = [];
+  /** Text was selected as the finger came down: that tap ends it, and marks nothing. */
+  private selecting = false;
   /** Ends a drag that's under way. */
   private drop: (() => void) | undefined;
 
@@ -83,7 +85,8 @@ export class LinePicking implements ReactiveController {
     this.host.requestUpdate();
   }
   private paint() {
-    const range = this.picks.writing() ?? this.marked;
+    const writing = this.picks.writing();
+    const range = writing ?? this.marked;
     for (const row of this.painted) row.removeAttribute("data-marked");
     this.painted = range
       ? [...this.host.querySelectorAll("[data-from]")].filter((row) => {
@@ -91,11 +94,14 @@ export class LinePicking implements ReactiveController {
           return from <= range.to && to >= range.from;
         })
       : [];
-    for (const row of this.painted) row.setAttribute("data-marked", "");
+    // The line that joins an open field's lines to it takes the place of the bar beside them.
+    for (const row of this.painted)
+      row.setAttribute("data-marked", writing ? "writing" : "");
   }
 
   /** At a desk: a press on a number, and a drag along them. */
   private down = (event: PointerEvent) => {
+    this.selecting = !!getSelection()?.toString();
     if (byTap() || event.button) return;
     const gutter = (event.target as Element).closest("[data-gutter]");
     const row = gutter && rowOf(gutter);
@@ -139,7 +145,7 @@ export class LinePicking implements ReactiveController {
     const target = event.target as Element;
     if (target.closest("a, button, input, textarea, [data-comment]")) return;
     const row = rowOf(target);
-    if (!row || getSelection()?.toString()) return;
+    if (!row || this.selecting || getSelection()?.toString()) return;
     const at = rangeOf(row);
     if (this.marked && at.from >= this.marked.from && at.to <= this.marked.to)
       return void this.unmark();

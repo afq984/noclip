@@ -70,6 +70,9 @@ func TestAgents(t *testing.T) {
 			check(t, errors.Join(bad, err))
 			c.live = map[string]string{"initializing": "pending", "starting": "pending", "live": "live", "stopping": "live",
 				"unconfirmed": "stale", "stopped": "exited", "failed": "exited"}[c.state]
+			if c.reason == "output_unusable" || c.reason == "stalled" { // followed no further
+				c.outcome = "unknown"
+			}
 			want := hub.Agent{M: "box:" + b.ID, Term: "a", StartedBy: "original", Box: &hub.BoxRef{Box: b.ID, Agent: "a"},
 				Kind: "claude", HarnessName: "Claude Code", Status: cmp.Or(c.status, "unknown"), Transcript: true, Cwd: "/work", Outcome: c.outcome,
 				Conv:   &hub.Conv{Key: "claude/" + start.Session, Liveness: c.live},
