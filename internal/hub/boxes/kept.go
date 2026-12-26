@@ -212,15 +212,27 @@ func (r *router) keep(ctx context.Context, k child, stream string, saved, end in
 		return added, err
 	}
 	var f *os.File
+	// With confirm a part must be on disk before the box drops it. Else a file is
+	// synced once, before it's closed, and nothing is given up until all are.
+	done := func() error {
+		if confirm {
+			return f.Close()
+		}
+		return errors.Join(f.Sync(), f.Close())
+	}
 	defer func() {
 		if f != nil {
-			err = errors.Join(err, f.Close())
+			err = errors.Join(err, done())
 		}
 		if err == nil {
 			err = syncDir(dir)
 		}
 	}()
 	for at < end {
+		// Of what is left only the end is kept, once the first piece is full.
+		if len(pieces) != 0 && pieces[0].size >= keptPiece {
+			at = max(at, end-keptLast*keptPiece)
+		}
 		consumed := saved
 		if confirm {
 			consumed = at
@@ -247,7 +259,7 @@ func (r *router) keep(ctx context.Context, k child, stream string, saved, end in
 		}
 		if !fits || f == nil {
 			if f != nil {
-				if err := f.Close(); err != nil {
+				if err := done(); err != nil {
 					return added, err
 				}
 			}
@@ -258,8 +270,10 @@ func (r *router) keep(ctx context.Context, k child, stream string, saved, end in
 		if _, err := f.Write(o.Data); err != nil {
 			return added, err
 		}
-		if err := f.Sync(); err != nil {
-			return added, err
+		if confirm {
+			if err := f.Sync(); err != nil {
+				return added, err
+			}
 		}
 		pieces[len(pieces)-1].size += size
 		total, at, added = total+size, at+size, added+size

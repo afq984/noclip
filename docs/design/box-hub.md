@@ -556,7 +556,7 @@ inputs**. A settled unknown write remains unknown.
   the bytes that aren't in them.
 - **Others never wait for it.** At the 4 GiB, or when saving fails while the journal is full, bytes are dropped, and
   the log and the record say which. While the journal has room, an agent whose output can't be written isn't
-  released, the log says so once, and each later pass tries again; but not one that already lost some that way.
+  released, the log says so once, and each later pass tries again; but not one that lost some that way since the box was last opened.
 - **A stream that is followed no further doesn't fill the journal.** When the journal is full, what it holds of such a
   stream is saved the same way, and the box drops it.
 - An unknown exit keeps its reservation until retirement even if the box accepts
