@@ -3,9 +3,10 @@ import { takesAgents } from "./agent-start.ts";
 import { messagesWait } from "./agent-stop.ts";
 import { filesHint } from "./box-files.ts";
 import { boxOf, boxOffer, talksTo } from "./boxes.ts";
-import { commandHint, commandOf, goesAlone } from "./commands.ts";
+import { commandHint, commandOf, goesAlone, slashWord } from "./commands.ts";
 import { commentCount, commentsHint, commentsOf } from "./comments.ts";
 import { heldHint } from "./catch-up.ts";
+import { goesInMidTurn } from "./harness.ts";
 import { clears } from "./clear.ts";
 import type { HubStore } from "./model.ts";
 
@@ -46,7 +47,7 @@ type Mode = "answer" | "message" | "wait" | undefined;
 
 /** What a command leaves waiting, said before Send. */
 function staysHint(model: HubStore, a: Agent) {
-  if (!a.box || !goesAlone(model.draft, model.commands.of(a))) return;
+  if (!a.box || !goesAlone(model.draft, model.commands.taken(model, a))) return;
   if (asksPicker(model.draft) && takesModel(a)) return;
   const files = model.boxFiles.of(model.draftKey).length,
     comments = commentsOf(model, a).length;
@@ -99,6 +100,19 @@ export function sendHint(
     stays ??
     (a.box ? commentsHint(model, a, asked) : undefined);
   if (said) return { hint: said, whole: true };
+  // A command of the harness's that noclip can't run goes as any message, which is said.
+  if (
+    !behind &&
+    !mode &&
+    model.sendLabel !== "Hold" &&
+    a.box &&
+    !model.commands.taken(model, a).length &&
+    slashWord(model.draft)
+  )
+    return {
+      hint: `noclip can't run ${a.harnessName ?? "the agent"}'s commands yet. This goes as a message.`,
+      whole: true,
+    };
   return {
     hint: behind ? heldHint(a) : howItGoes(model, a, mode, planOpen, written),
   };
@@ -128,7 +142,8 @@ function howItGoes(
       ? "Goes in once the plan is answered"
       : "Goes in once the question is answered";
   }
-  const list = model.commands.of(a);
+  const list = model.commands.taken(model, a);
+  const command = commandOf(model.draft, list);
   const follows = commandHint(model.draft, list);
   if (follows) return follows;
   if (model.sendLabel === "Type") return "types straight into the terminal";
@@ -138,13 +153,15 @@ function howItGoes(
       ? "sends after you answer the prompt"
       : "sends when the turn ends";
   // A box agent takes a message at the earliest point its harness allows without interrupting;
-  // noclip holds it until then.
+  // noclip holds it until then. For some that's the end of the turn.
   if (a.ask) return "goes in once the question is answered";
   return a.driver?.state === "starting" || a.driver?.state === "initializing"
     ? "goes in when the agent is ready"
-    : clears(model.draft) && !commandOf(model.draft, list)?.own
+    : clears(model.draft) && command && !command.own
       ? "clears after this turn"
-      : "goes in at a safe point, without interrupting";
+      : goesInMidTurn(model, a)
+        ? "goes in at a safe point, without interrupting"
+        : "goes in after this turn";
 }
 
 /**

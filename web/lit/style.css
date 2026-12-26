@@ -916,6 +916,17 @@ hub-new-agent {
   font: inherit;
   font-size: var(--text-sm);
 }
+/* Where a start names no model: what holds, where the button would be, in its size. It takes
+   what's left of the row, on two lines if that's little: Start stays beside it, and the two
+   are no higher than it. */
+.new-composer .model-set {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-xs);
+}
 .new-composer button[type="submit"] {
   margin-inline-start: auto;
 }
@@ -2695,8 +2706,9 @@ hub-ask > .ask[data-collapsed="false"] {
 .composer-hint--danger {
   color: var(--danger);
 }
-/* A sentence, but not what may follow a command: that's as the command has it. */
-.composer-hint:not(.composer-hint--command)::first-letter {
+/* A sentence, but not what may follow a command, which is as the command has it, nor one that
+   begins with noclip's name, which is written small. */
+.composer-hint:not(.composer-hint--as-is)::first-letter {
   text-transform: uppercase;
 }
 .composer-hint b {
@@ -3885,6 +3897,9 @@ hub-event:has([data-kind="agent-notice"])
 }
 .pending-message .msg-meta {
   margin-top: 0;
+  /* Under the message's end, also on two lines, and with no word left alone on the second. */
+  text-align: right;
+  text-wrap: balance;
 }
 .pending-message .text-button {
   font-size: var(--text-sm);

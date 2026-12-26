@@ -4,6 +4,7 @@ import { live } from "lit/directives/live.js";
 import { SignalWatcher } from "@lit-labs/signals";
 import { startsItself } from "../shared/box-status.ts";
 import {
+  notThere,
   picks,
   recentPlaces,
   samePlace,
@@ -125,7 +126,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     return (
       !start.waiting &&
       !start.saving &&
-      !!start.pick(this.model) &&
+      start.takesModels(this.model) &&
       asksPicker(text)
     );
   }
@@ -188,17 +189,27 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     const place = start.place(m);
     const box = m.boxes.find((b) => b.box === place?.box);
     const pick = start.pick(m);
-    const harnesses = picks(
-      m,
-      box ?? m.boxes.find((b) => picks(m, b).length > 0),
+    const harnesses = start.choices(m);
+    // Said where "Choose where it should run." stands. What any box and harness would have said
+    // there is in it unseen, so that nothing moves as the words come and go.
+    const refused = notThere(m, box, pick?.harness, pick?.label);
+    const room = new Set(
+      harnesses.flatMap(({ harness, label }) =>
+        m.boxes.map((b) => notThere(m, b, harness, label)),
+      ),
     );
+    room.delete(refused);
+    room.delete("");
+    // Where nothing can be started, there's no model to speak of. The pick stays.
+    const startable = !box || picks(m, box).length > 0;
     const uses = start.uses(m);
     const named = start.offered(m)?.find((c) => c.value === uses.model)?.name;
     const text = start.text ?? m.draft;
     const stalled = start.stalled(m);
     const targets = takingBoxes(m).map((b) => b.box);
     const held = start.waiting || start.saving;
-    const why = startFilesHint(m, text);
+    // What keeps the agent from starting at all goes before what's wrong with its files.
+    const why = refused ? undefined : startFilesHint(m, text);
     const tray = startTray(m, held);
     const limits = startTakesFiles(m) ? m.boxSupport?.attach : undefined;
     return html`<section class="new-agent conv-pane" data-testid="new-agent">
@@ -292,7 +303,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
               ${
                 // Both are there whatever is ticked, so that no place moves under the tap.
                 m.boxes.some((b) => b.kind === "host")
-                  ? html`<span ?data-unsaid=${box?.kind !== "host"}
+                  ? html`<span ?data-unsaid=${box?.kind !== "host" || !!refused}
                       >${icon("host")}<span
                         ><b>Host.</b> It can do anything you can, without
                         asking.</span
@@ -300,7 +311,16 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
                     >`
                   : nothing
               }
-              <span ?data-unsaid=${!!place}>Choose where it should run.</span>
+              <span ?data-unsaid=${!!place || !!refused}
+                >Choose where it should run.</span
+              >
+              ${[...room].map((words) => html`<span data-unsaid>${words}</span>`)}
+              <span
+                ?data-unsaid=${!refused}
+                role="status"
+                data-testid="start-refusal"
+                >${refused}</span
+              >
             </p>
             ${
               // Its room is there as long as the files are: no place moves as the words change.
@@ -367,17 +387,21 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
                 : nothing
             }
             ${
-              pick
-                ? modelButton(
-                    {
-                      model: named ?? uses.model ?? usualModel,
-                      ...(uses.effort ? { effort: uses.effort } : {}),
-                    },
-                    () => (this.choosing = true),
-                    named || uses.model ? undefined : usualModel,
-                    start.waiting,
-                  )
-                : nothing
+              pick && startable && !start.takesModels(m)
+                ? html`<span class="model-set"
+                    >Model as set in ${pick.label}</span
+                  >`
+                : pick && startable
+                  ? modelButton(
+                      {
+                        model: named ?? uses.model ?? usualModel,
+                        ...(uses.effort ? { effort: uses.effort } : {}),
+                      },
+                      () => (this.choosing = true),
+                      named || uses.model ? undefined : usualModel,
+                      start.waiting,
+                    )
+                  : nothing
             }
             <button
               type="submit"

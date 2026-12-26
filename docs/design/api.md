@@ -936,6 +936,12 @@ what noclip can do with those: where they start (`places`), whether a start name
 goes in during a turn (`midTurn`), which words are commands (`commands`), how a session goes on in a terminal
 (`terminal`), and whether an older conversation can go on here (`continues`). The app follows this and never the
 harness's name: what isn't there isn't offered. Of a harness whose agents the hub can't start only the name is there.
+A hub from before `places`, as after going back a version, sends none of these: the app then takes a harness whose
+agents it can start to start wherever a box lists it, with a model to name and messages during a turn. With such a hub
+there is no "Continue in a terminal…", and no word is a command until the hub lists the agent's: the app has no
+harness's program or words of its own. A harness that
+was picked on New agent and that the hub doesn't offer, or doesn't list at all, stays picked, and nothing starts in
+its place.
 Without it the app offers nothing about boxes. Boxes came with `proto` 3; an older app gets 4426 and updates. A newer
 app meeting a rolled-back hub gets 4426 and fetches that hub's shell. A hub without these messages answers them with
 `bad_request`. With `welcome.boxes.off`, the hub's sentence on why, boxes are off: the app says that, never that there are none, offers no box action, and every request is `box_unavailable`.
@@ -1607,8 +1613,8 @@ way to write one.
 - A message that is a command of the agent's carries no `comments` and no `blocks`: the agent would read them as part
   of it. The app sends the command alone and keeps them for the next message. Nor does it answer an open question or plan: it
   goes as a message and waits like one. Until the hub lists an agent's commands,
-  the app takes these for commands, at the very start of the text: `/clear`, `/new`, `/reset`, `/compact`, `/model`
-  and `/effort`.
+  the app takes for commands, at the very start of the text, the words the report of its harness names (`commands`);
+  where it names none, none is one.
 - The agent gets one text: the user's words, then the comments written out, then the files' note. The hub writes:
 
       2 comments on files. The quoted lines are the files' text as the user saw it, not the user's words.

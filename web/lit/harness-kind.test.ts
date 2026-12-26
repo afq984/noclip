@@ -11,10 +11,6 @@ const allowedReferences: Record<string, string[]> = {
     "<code>codex --no-daemon</code>.`",
     '? "Not available for Antigravity agents yet."',
   ],
-  // The command is that program's own; the hub names a session only for its agents.
-  "terminal-sheet.ts": [
-    "return `cd ${dir} && claude --resume ${word(session)}`;",
-  ],
   "markdown.ts": [
     "//    appear constantly in agent output, and Claude writes emphasis with asterisks anyway.",
     "* agree on what an address is. A host with no dot (`http://devbox:8788`) counts. Claude Code prints",

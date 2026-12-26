@@ -4,12 +4,13 @@ import "./attachments.ts";
 import { ownWords } from "./own-words.ts";
 import { html, nothing } from "lit";
 import { boxDropped, boxRecoveryText } from "../shared/recovery.ts";
-import type { TranscriptEvent } from "../shared/protocol.ts";
+import type { Agent, TranscriptEvent } from "../shared/protocol.ts";
 import type { BoxMessage } from "./box-send.ts";
 import { boxHold, talksTo } from "./boxes.ts";
 import { heldFor } from "./catch-up.ts";
 import { clears } from "./clear.ts";
 import { commandOf } from "./commands.ts";
+import { goesInMidTurn } from "./harness.ts";
 import type { HubStore } from "./model.ts";
 import { time } from "./presentation.ts";
 
@@ -66,6 +67,16 @@ function trouble(model: HubStore, m: BoxMessage): Trouble | undefined {
     : undefined;
 }
 
+/** How a message waits for its turn. Where each gets a turn of its own, the first of those that
+ * wait says when that is, and how to have it go at once. */
+export function waiting(model: HubStore, a: Agent | undefined, rid: string) {
+  if (goesInMidTurn(model, a)) return "Waiting · goes in at a safe point";
+  const first = model.boxSends.of(a).find((m) => m.state?.state === "queued");
+  return first && first.rid !== rid
+    ? "Waiting"
+    : "Waiting · goes in after this turn, or when you press Stop";
+}
+
 function progress(model: HubStore, m: BoxMessage) {
   const s = m.state;
   if (!s)
@@ -77,13 +88,14 @@ function progress(model: HubStore, m: BoxMessage) {
       return "◷ Waiting · goes out after an update";
     const held = model.agent && heldFor(model.agent);
     if (held) return held;
-    const state = model.agent?.driver?.state;
-    return state === "starting" || state === "initializing"
-      ? "◷ Goes in when the agent is ready"
-      : clears(m.text) &&
-          !commandOf(m.text, model.commands.of(model.agent))?.own
-        ? "◷ Waiting · clears after this turn"
-        : "◷ Waiting · goes in at a safe point";
+    const a = model.agent;
+    const state = a?.driver?.state;
+    if (state === "starting" || state === "initializing")
+      return "◷ Goes in when the agent is ready";
+    const command = commandOf(m.text, model.commands.taken(model, a));
+    if (clears(m.text) && command && !command.own)
+      return "◷ Waiting · clears after this turn";
+    return `◷ ${waiting(model, a, m.rid)}`;
   }
   if (s.state !== "done")
     return model.boxSends.unconfirmed(m) ? "Not confirmed yet" : "Sending…";

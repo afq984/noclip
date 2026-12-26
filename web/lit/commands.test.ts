@@ -7,6 +7,8 @@ import {
   goesAlone,
   isCommand,
   menuRows,
+  named,
+  slashWord,
   usable,
 } from "./commands.ts";
 
@@ -49,11 +51,20 @@ test("only the harness's own commands go without the draft's files and comments"
   // Each is a command, so none answers a question.
   assert.equal(isCommand("/ship it", list), true);
   assert.equal(isCommand("/unknown", list), false);
-  // Without a list, the names every harness of ours takes.
-  assert.equal(goesAlone("/effort high", []), true);
-  assert.equal(goesAlone("/ship it", []), false);
+  // Names alone, as the hub reports a harness's while an agent has listed none. With none
+  // reported, nothing is a command.
+  assert.equal(goesAlone("/effort high", named(["effort"])), true);
+  assert.equal(goesAlone("/ship it", named(["effort"])), false);
+  assert.equal(goesAlone("/effort high", named(undefined)), false);
   // The user's own "clear" stands in the place of the harness's.
   assert.equal(commandOf("/clear", [{ name: "clear", own: true }])?.own, true);
+});
+
+test("a word after a slash reads as a command, and a path doesn't", () => {
+  for (const text of ["/compact", "/srv:greet me", "/pr-review\nthis"])
+    assert.equal(slashWord(text), true, text);
+  for (const text of ["/home/wh", "/", "/ now", "a /compact", "/tmp/x", "/2"])
+    assert.equal(slashWord(text), false, text);
 });
 
 test("what may follow is said while only the name is there", () => {
