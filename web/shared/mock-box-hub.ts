@@ -214,7 +214,7 @@ export class MockBoxes {
       models: true, midTurn: true, commands: ["clear", "new", "reset", "compact", "model", "effort"],
       terminal: ["claude", "--resume"], continues: true,
     },
-    { kind: "codex", name: "Codex", agents: false },
+    { kind: "codex", name: "Codex", agents: true, places: ["host"], terminal: ["codex", "resume"] },
   ];
   private host: BoxHost;
   private keys = new Map<string, { sig: string; box: string; agent?: string; run?: string }>();

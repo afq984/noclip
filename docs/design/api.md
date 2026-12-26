@@ -1206,10 +1206,10 @@ the session-move bar (`starts.go:225–241`); the two scan outcomes (`claude.go:
 machine IDs (`internal/hub/adapters.go:26–38`), so no terminal can have that address, and it keys routes, watches,
 presence and cached pages apart from terminals. Input doesn't use it: `box.send` names `box` and `agent`.
 
-`transcript` is true for a box agent whose conversation the hub reads itself, for now a Claude Code one. A client
+`transcript` is true for a box agent whose conversation the hub reads itself. A client
 opens it with `conv.open` of `m` and `conv.key`, once it has a `conv`; where `transcript` is false it opens none.
 
-A later version of the hub can leave an agent of a harness that this one can't start, for now a Codex one. It is
+A later version of the hub can leave an agent of a harness that this one can't start. It is
 listed with its state, and `agent.stop` ends it. Its `transcript` is false and its `driver` never has `resume`. A
 message, an Interrupt and a Resume are refused `not_supported`. A message that waited for it still waits, for the
 next version, and can be cancelled ([adapter-codex.md](adapter-codex.md)).

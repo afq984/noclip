@@ -17,7 +17,7 @@ import (
 // message has the name that the app knows it by, and once the agent is stopped the page
 // shows what is said in a terminal.
 func TestCodexConversation(t *testing.T) {
-	offersCodex(t)
+	withCodex(t)
 	f := hostFleet(t)
 	f.paired(t, "dev_phone")
 	f.hear()

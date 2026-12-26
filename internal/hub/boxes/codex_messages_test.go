@@ -12,7 +12,7 @@ import (
 // Agents of both harnesses on the host start each other and hear how that went. One that
 // doesn't say which harness starts one of its own.
 func TestCodexBetweenAgents(t *testing.T) {
-	offersCodex(t)
+	withCodex(t)
 	f := newPlayers(t)
 	begins, ends := codexTurn(thread1, "one", "inProgress"), codexTurn(thread1, "one", "completed")
 	folder := func(thread string) string {
@@ -90,10 +90,13 @@ func TestStockTextHarness(t *testing.T) {
 	says := func(box string) bool {
 		return strings.Contains(stockText(&start{startKey: startKey{Box: box}, startIntent: startIntent{Harness: "claude"}, Starter: "owner", StockVersion: 2}), more)
 	}
-	if says(launch.HostID) {
-		t.Error("a hub that doesn't offer Codex names it")
-	}
-	offersCodex(t)
+	t.Run("not offered", func(t *testing.T) {
+		leavesCodex(t)
+		if says(launch.HostID) {
+			t.Error("a hub that doesn't offer Codex names it")
+		}
+	})
+	withCodex(t)
 	if !says(launch.HostID) || says("b-1") {
 		t.Error("it is named in the wrong places")
 	}

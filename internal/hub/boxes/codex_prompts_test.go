@@ -21,7 +21,7 @@ import (
 // a turn sends none twice or early, and one that Codex refuses doesn't hold up the next.
 func TestCodexPrompts(t *testing.T) {
 	noneLost(t)
-	offersCodex(t)
+	withCodex(t)
 	f := liveFleet(t, 1)
 	f.paired(t, "device")
 	id := f.ids[0]
@@ -322,7 +322,7 @@ func TestHeldText(t *testing.T) {
 // What the user attaches to a message for a Codex agent is named under the words, as for a
 // Claude Code agent. It has no list of commands.
 func TestCodexFiles(t *testing.T) {
-	offersCodex(t)
+	withCodex(t)
 	f := newPlayers(t)
 	f.m.TakeFiles(Attachments{f.db.BlobDir(), t.TempDir(), blob.DefaultLimits()})
 	turn := func(n string) string { return codexTurn(thread1, n, "inProgress") + codexTurn(thread1, n, "completed") }

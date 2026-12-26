@@ -65,14 +65,15 @@ func withCodex(t *testing.T) {
 		harness.Entry{Name: harness.Codex, Command: command})
 }
 
-// offersCodex is a hub that offers Codex agents. It comes before the fleet too.
-func offersCodex(t *testing.T) {
+// leavesCodex is a hub that offers no Codex agents, as those of a later harness look to
+// this one. It comes before the fleet too.
+func leavesCodex(t *testing.T) {
 	t.Helper()
 	withCodex(t)
 	was := codecs["codex"]
 	t.Cleanup(func() { codecs["codex"] = was })
 	now := was
-	now.offered = true
+	now.offered = false
 	codecs["codex"] = now
 }
 
@@ -259,7 +260,7 @@ func TestCodexStarts(t *testing.T) {
 // what the setup names and with the user's whole access. A thread without a turn is none to
 // Codex, so it isn't offered to go on with.
 func TestCodexOnHost(t *testing.T) {
-	offersCodex(t)
+	withCodex(t)
 	f := hostFleet(t)
 	f.paired(t, "dev_phone")
 	f.s.Host.Env, f.s.Host.RunKey = []string{"SSH_AUTH_SOCK=/run/agent"}, []byte("key")
@@ -328,11 +329,11 @@ func TestCodexOnHost(t *testing.T) {
 // itself is set up: with no mode, model or conversation chosen here.
 func TestCodexStartRefused(t *testing.T) {
 	t.Run("not offered", func(t *testing.T) {
-		withCodex(t)
+		leavesCodex(t)
 		codexRefused(t, []string{"claude"}, map[string]func(*AgentStart){"a hub that doesn't offer it": func(*AgentStart) {}})
 	})
 	t.Run("offered", func(t *testing.T) {
-		offersCodex(t)
+		withCodex(t)
 		codexRefused(t, []string{"claude", "codex"}, map[string]func(*AgentStart){
 			"a box":          func(q *AgentStart) { q.Box = "" },
 			"a mode":         func(q *AgentStart) { q.Mode = ClaudeModes[0] },
@@ -342,7 +343,7 @@ func TestCodexStartRefused(t *testing.T) {
 		})
 	})
 	t.Run("a Resume in a box", func(t *testing.T) {
-		offersCodex(t)
+		withCodex(t)
 		f := liveFleet(t, 1)
 		id := f.ids[0]
 		f.codexAgent(t, id, "x", map[string]string{"thread": thread1, "says-thread": codexTurn(thread1, "one", "inProgress")})

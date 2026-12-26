@@ -1,6 +1,7 @@
 import { Signal } from "signal-polyfill";
 import { boxReason } from "../shared/box-status.ts";
 import { couldnt } from "./box-asks.ts";
+import { reports } from "./harness.ts";
 import type { HubStore } from "./model.ts";
 import { pressLimit } from "./storage.ts";
 
@@ -43,14 +44,14 @@ export class BoxCreate {
   get label() {
     return this.waiting?.label ?? this.form.get().label;
   }
-  /** The ticked harnesses. Until the user says, those whose agents the hub can start: a tick
-   * copies that login into the box. */
+  /** The ticked harnesses. Until the user says, those whose agents the hub can start in a box: a
+   * tick copies that login into it. */
   picked(model: HubStore) {
     return (
       this.waiting?.harnesses ??
       this.form.get().picked ??
-      (model.boxSupport?.harnesses ?? [])
-        .filter((h) => h.agents)
+      reports(model)
+        .filter((h) => h.agents && h.places?.includes("box"))
         .map((h) => h.kind)
     );
   }

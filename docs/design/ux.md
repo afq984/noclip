@@ -548,7 +548,7 @@ too, with "Stopped before it was ready." where a failed start says why.
 
 **New box.** "+ New box" follows the last box, or ends the list where there are none; a hub without
 `welcome.boxes` has no row. Its sheet asks for a name and the harnesses, those whose agents the hub
-can start ticked (a tick copies that login into the box); with only one, it just names it. Above
+can start in a box ticked (a tick copies that login into it); with only one, it just names it. Above
 **Create box** it says, for the first box, "A box is a separate place on the hub's computer where
 agents work.", and always "Your logins for these are copied in. A box can't be deleted yet." With
 boxes off it says only that, with the hub's reason. The app saves the Create and its key before

@@ -135,7 +135,7 @@ func TestCodexStopped(t *testing.T) {
 // An Interrupt ends the turn that it names, and the message that waited for its end goes
 // out. One for another turn is refused.
 func TestCodexInterrupted(t *testing.T) {
-	offersCodex(t)
+	withCodex(t)
 	f := liveFleet(t, 1)
 	f.paired(t, "device")
 	id := f.ids[0]
@@ -186,11 +186,11 @@ func TestCodexInterrupted(t *testing.T) {
 	}
 }
 
-// This hub doesn't start Codex agents. To one that a later hub left it sends nothing and
+// To an agent of a harness that only a later hub offers this one sends nothing and
 // offers nothing: a message, an Interrupt and a Resume are refused, from the app and from
 // other agents. A message on hold can be taken back.
 func TestCodexNotOffered(t *testing.T) {
-	withCodex(t)
+	leavesCodex(t)
 	f := liveFleet(t, 1)
 	f.paired(t, "device")
 	id := f.ids[0]

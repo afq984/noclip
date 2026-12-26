@@ -7,8 +7,8 @@ How the hub follows a Codex agent in a box or on the host. One agent is one `cod
 box as Claude Code is, and what [box-hub.md](box-hub.md) says of processes, output, inputs and records holds for it.
 The codec is `internal/hub/boxes/codex`, and the hub's side is `internal/hub/boxes/codex.go`.
 
-**This version starts none.** It follows, lists, stops and recovers those that a later version left, so that one can go
-back to it. `offered` in `codecs.go` says which harnesses' agents can be started, resumed and written to.
+`offered` in `codecs.go` says which harnesses' agents can be started, resumed and written to. Those of another harness
+that a later version left are followed, listed, stopped and recovered, so that one can go back to this one.
 
 **Where they run.** For now only the host can start them (`startsIn`). What the host has comes from the code, not from
 its record, which is made once and names Claude Code alone. A start has no mode, model or effort, and none can take over

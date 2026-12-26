@@ -44,5 +44,5 @@ func hostHarnesses() []string {
 // codecs has the harnesses that the hub can run agents of, which inRuns names too.
 var codecs = map[string]codec{
 	"claude": {claude.LineVersion, claude.DecodeRead, claude.Suspends, claude.Stderr, claude.PayloadVersion, claudeTurnEnd, true},
-	"codex":  {codex.LineVersion, codex.DecodeRead, codex.Suspends, codex.Stderr, codex.PayloadVersion, codex.TurnEnd, false},
+	"codex":  {codex.LineVersion, codex.DecodeRead, codex.Suspends, codex.Stderr, codex.PayloadVersion, codex.TurnEnd, true},
 }
