@@ -23,6 +23,7 @@ import (
 var (
 	keptPiece int64 = 16 << 20 // the size of one file
 	keptTotal int64 = 4 << 30  // of all of them; the hub deletes none but a long stream's middle
+	syncKept        = (*os.File).Sync
 )
 
 const keptLast = 2 // the pieces kept beside a stream's first
@@ -195,6 +196,9 @@ func (r *router) setUnreadAside(ctx context.Context, known []child, pass outputP
 // saved is how much the hub has used, where they begin. With confirm it lets the
 // box drop each part once it's on disk. It returns how many bytes it added.
 func (r *router) keep(ctx context.Context, k child, stream string, saved, end int64, confirm bool) (added int64, err error) {
+	if saved >= end {
+		return 0, nil
+	}
 	prefix := r.local.keptPrefix(k, stream)
 	pieces, total, err := kept(prefix)
 	if err != nil {
@@ -202,12 +206,18 @@ func (r *router) keep(ctx context.Context, k child, stream string, saved, end in
 	}
 	at := saved
 	if n := len(pieces); n != 0 {
-		at = max(at, pieces[n-1].at+pieces[n-1].size)
-	}
-	if at >= end {
-		return 0, nil
+		// A failed sync can leave the last piece at its full length.
+		// Earlier pieces were synced before the next one was opened.
+		last := pieces[n-1]
+		if err := syncPath(piecePath(prefix, last.at)); err != nil {
+			return 0, err
+		}
+		at = max(at, last.at+last.size)
 	}
 	dir := filepath.Dir(prefix)
+	if at >= end {
+		return 0, syncPath(dir)
+	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return added, err
 	}
@@ -218,14 +228,14 @@ func (r *router) keep(ctx context.Context, k child, stream string, saved, end in
 		if confirm {
 			return f.Close()
 		}
-		return errors.Join(f.Sync(), f.Close())
+		return errors.Join(syncKept(f), f.Close())
 	}
 	defer func() {
 		if f != nil {
 			err = errors.Join(err, done())
 		}
 		if err == nil {
-			err = syncDir(dir)
+			err = syncPath(dir)
 		}
 	}()
 	for at < end {
@@ -271,7 +281,7 @@ func (r *router) keep(ctx context.Context, k child, stream string, saved, end in
 			return added, err
 		}
 		if confirm {
-			if err := f.Sync(); err != nil {
+			if err := syncKept(f); err != nil {
 				return added, err
 			}
 		}
@@ -293,10 +303,10 @@ func (r *router) keep(ctx context.Context, k child, stream string, saved, end in
 	return added, nil
 }
 
-func syncDir(dir string) error {
-	f, err := os.Open(dir)
+func syncPath(path string) error {
+	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
-	return errors.Join(f.Sync(), f.Close())
+	return errors.Join(syncKept(f), f.Close())
 }

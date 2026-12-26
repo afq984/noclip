@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -524,6 +525,61 @@ func TestReleaseFault(t *testing.T) {
 	p.tryResume(t, "", false)
 	p.forgotten(t, ch, wire.Reply{})
 	p.tryResume(t, "", true)
+}
+
+// A failed sync leaves a full-length file. While the journal has room,
+// a retry must finish saving the bytes before it lets the box forget them.
+func TestReleaseRetriesSync(t *testing.T) {
+	for _, fail := range []string{"file", "folder"} {
+		t.Run(fail, func(t *testing.T) {
+			p := readyPeer(t)
+			proc := drainedProcess()
+			proc.Stdout = wire.Stream{End: 1}
+			read := p.visit(t, outputPass{}, proc)
+			p.reply(t, "stdout", 0, 0, "x", false)
+			p.reply(t, "stderr", 0, 0, "", true)
+			p.reply(t, "stdout", 1, 0, "", false)
+			pass := finishPass(t, read, false)
+
+			path := piecePath(p.r.local.keptPrefix(p.k, "stdout"), 0)
+			target := path
+			if fail == "folder" {
+				target = p.db.LostDir()
+			}
+			sync := syncKept
+			t.Cleanup(func() { syncKept = sync })
+			var failed bool
+			var synced atomic.Bool
+			syncKept = func(f *os.File) error {
+				if f.Name() != target {
+					return sync(f)
+				}
+				if !failed {
+					failed = true
+					return errors.New("sync failed")
+				}
+				err := sync(f)
+				synced.Store(err == nil)
+				return err
+			}
+			first := attempt(func() error { return p.r.release(t.Context(), p.k, pass, true) })
+			p.reply(t, "stdout", 0, 0, "x", false)
+			if err := receive(t, first); !errors.Is(err, errReleaseWaiting) || !failed {
+				t.Fatalf("release on failed sync: %v", err)
+			}
+			p.state(t, "0/0/00/00/kept")
+			data, err := os.ReadFile(path)
+			check(t, err)
+			if string(data) != "x" {
+				t.Fatalf("output after failed sync: %q", data)
+			}
+			forget := p.releaseRequest(t, pass, true)
+			if !synced.Load() {
+				t.Errorf("asked to forget output without a successful %s sync", fail)
+			}
+			p.forgotten(t, forget, wire.Reply{})
+		})
+	}
 }
 
 func TestReleaseGap(t *testing.T) {
