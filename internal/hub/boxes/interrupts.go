@@ -264,11 +264,7 @@ func (r records) admitAtOnce(ctx context.Context, s boxSend, a *reply, open, slo
 			case !slot:
 				return nil
 			default:
-				if harness == "codex" {
-					w.inputLine, err = codexInterrupt(w, session, w.Turn)
-				} else {
-					w.inputLine, err = interruptLine(k, w.request, false)
-				}
+				w.inputLine, err = codecs[harness].interrupt(w, session, w.Turn)
 				if err != nil {
 					return err
 				}

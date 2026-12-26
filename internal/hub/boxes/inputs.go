@@ -372,12 +372,11 @@ func allocate(ctx context.Context, c *sql.Conn, w *input, send *bool, hold bool,
 		if w.HubID == 0 || g == nil {
 			return errStale
 		}
-		var ok bool
-		if harness == "claude" {
-			ok, err = g.mayDispatch(ctx, c, *w, turn)
-		} else if ok, err = betweenTurns(ctx, c, *w, turn); ok {
-			err = encodeHeld(ctx, c, w)
+		codec := codecs[harness]
+		if !codec.offered || codec.dispatch == nil {
+			return nil
 		}
+		ok, err := codec.dispatch(ctx, c, g, w, turn)
 		if err != nil || !ok {
 			return err
 		}

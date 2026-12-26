@@ -13,7 +13,6 @@ import (
 	"fmt"
 
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
-	"github.com/afq984/noclip/internal/hub/boxes/codex"
 )
 
 // maxRefusals bounds how often a refusal that the box didn't write is sent again.
@@ -78,13 +77,11 @@ func (r *router) refusePermission(ctx context.Context, k child, p permission) er
 
 func refusal(k child, p permission) (input, error) {
 	q := request{Source: "hub", Key: fmt.Sprintf("refuse:%s:%s:%d", k.Job, p.request, p.tries), Kind: "refuse"}
-	var line inputLine
-	var err error
-	if id := claude.LineID(k.Box, q.Source, q.Key); p.harness == "codex" {
-		line, err = codexLine(codex.RefuseLine(id, p.request, p.method))
-	} else {
-		line, err = claudeLine(claude.RefuseLine(id, p.request, p.reason))
+	refuse := codecs[p.harness].refuse
+	if refuse == nil {
+		return input{}, errStale
 	}
+	line, err := refuse(claude.LineID(k.Box, q.Source, q.Key), p)
 	sum := sha256.Sum256(line.Body)
 	return input{child: k, request: q, inputLine: line, LineBytes: len(line.Body), digest: sum[:]}, err
 }

@@ -161,7 +161,7 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &a.CompletionSeq, &home, &saved, &background, &plans, &r.unread, &stopped, &told, &operation, &begun); err != nil {
 		return hub.Agent{}, err
 	}
-	a.Kind, a.HarnessName = harness, cmp.Or(harnessNames[harness], harness)
+	a.Kind, a.HarnessName = harness, cmp.Or(report(harness).Name, harness)
 	if by != "" {
 		a.Renamed = hub.Renamed{By: by, Was: started}
 	}
@@ -242,9 +242,6 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 // liveness is conv.liveness for each driver state (api.md §2.9).
 var liveness = map[string]string{"starting": "pending", "initializing": "pending", "live": "live", "stopping": "live",
 	"stopped": "exited", "failed": "exited", "unconfirmed": "stale"}
-
-// harnessNames are welcome.boxes' names.
-var harnessNames = map[string]string{"claude": "Claude Code", "codex": "Codex"}
 
 // run is what the records hold of an agent's latest attempt.
 type run struct {

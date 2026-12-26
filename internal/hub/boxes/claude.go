@@ -138,7 +138,7 @@ func (r *router) enabled(ctx context.Context, harness string) (home, state strin
 		return "", "", err
 	}
 	if !slices.Contains(settings.Harnesses, harness) {
-		return "", "", errors.New(harnessNames[harness] + " is disabled in this box")
+		return "", "", errors.New(report(harness).Name + " is disabled in this box")
 	}
 	return b.Home, settings.State, nil
 }
@@ -241,11 +241,19 @@ func (s *start) begunBy() {
 
 // otherHarness says how an agent starts one of another harness, where it can.
 func otherHarness(s *start) string {
-	other := map[string]string{"claude": "codex", "codex": "claude"}[s.Harness]
-	if !startsIn(s.Box, other) || !startsIn(s.Box, s.Harness) {
+	if !startsIn(s.Box, s.Harness) {
 		return ""
 	}
-	return " like you, or with `--harness " + other + "` a " + harnessNames[other] + " agent"
+	suffix := ""
+	for _, h := range Harnesses() {
+		if h.Kind != s.Harness && h.allows(s.Box) {
+			if suffix == "" {
+				suffix = " like you"
+			}
+			suffix += ", or with `--harness " + h.Kind + "` a " + h.Name + " agent"
+		}
+	}
+	return suffix
 }
 
 // stockText tells an agent that it runs in noclip. Every start words it anew, for the
