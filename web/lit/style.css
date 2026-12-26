@@ -1011,6 +1011,16 @@ hub-new-agent {
 .outcome-card p {
   flex: 1;
 }
+/* Its words are long: where they haven't room beside the button, it goes below them. */
+.lost-track {
+  flex-wrap: wrap;
+}
+.lost-track p {
+  flex-basis: 20em;
+}
+.lost-track .btn {
+  margin-left: auto;
+}
 /* A plan, or anything else that waits, on the card: its words, to read. */
 .ask-plan,
 .ask-read-body {

@@ -76,7 +76,7 @@ export function recoveryText(s: SendState): string {
     input_busy: "a field is active at the terminal. Check Screen and Keys.",
     status_unknown: "the agent’s status is unknown. Check the screen.",
     agent_starting: "the agent is still starting.",
-    agent_suspended: "noclip can’t follow this agent any further. Stop it.",
+    agent_suspended: "noclip lost track of this agent. Stop it first.",
     no_session: "the session is not known yet.",
     machine_unreachable: "the hub cannot reach this machine.",
     queue_full: "the agent’s queue is full. Wait for a turn to finish.",

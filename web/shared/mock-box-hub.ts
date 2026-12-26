@@ -97,7 +97,10 @@ export const boxScenarios = {
   // As the real hub lists a box's agent: with no `since` and no `asOf`.
   "agent-undated": { box: running, undated: true, agent: { ...driver("live"), status: "working", turn: "t-scenario" } },
   "agent-suspended": { box: running,
-    agent: { turn: "t-scenario", ...driver("live", { reason: "output_unusable" }) } },
+    agent: { turn: "t-scenario", outcome: "unknown", ...driver("live", { reason: "output_unusable" }) } },
+  // Lost before it was ready.
+  "agent-suspended-starting": { box: running,
+    agent: { outcome: "unknown", ...driver("initializing", { reason: "output_unusable" }) } },
   "agent-failed": { box: running, agent: driver("failed", { reason: "init_failed",
     error: "Error: no API key found\n    at Session.start" }) },
   "agent-background": { box: running, agent: { ...driver("live"), status: "idle", background: { agents: 1, commands: 1 } } },
@@ -109,7 +112,7 @@ export const boxScenarios = {
   "agent-ended-for-good": { box: running, agent: driver("stopped") },
   "agent-outcome-unknown": { box: running, agent: { ...driver("stopped", { resume: true }), outcome: "unknown" } },
   "agent-session-moved": { box: running, agent: driver("live", { reason: "session_moved" }) },
-  "agent-stalled": { box: running, agent: driver("live", { reason: "stalled" }) },
+  "agent-stalled": { box: running, agent: { outcome: "unknown", ...driver("live", { reason: "stalled" }) } },
   "agent-loss": { box: running, agent: driver("stopping", { loss: { id: "l-scenario", stdout: { from: "4096", to: "8192", damaged: true },
     stderr: { from: "0", to: null, damaged: false } } }) },
 } satisfies Record<string, Scene>;
@@ -766,12 +769,26 @@ export class MockBoxes {
       if (state !== "live" && state !== "initializing") return refused();
       this.keys.set(key!, { sig, box: id });
       if (a.driver?.reason === "session_moved") this.moved.add(a.term);
+      // One set aside is listed as stopping with no outcome, and ends with what wasn't read
+      // of it given up.
+      const aside = a.driver?.reason;
+      if (aside) delete a.outcome;
       a.driver = { state: "stopping", run: a.driver?.run ?? `j-${a.term}` };
       this.host.changed(a);
       if (this.take("stop_unconfirmed")) {
         a.driver = { ...a.driver, state: "unconfirmed", reason: "exit_unknown" };
         this.host.changed(a);
-      } else this.end(a, true);
+      } else {
+        const ready = this.ready.has(a.term);
+        this.end(a, true);
+        if (aside) {
+          const { run } = a.driver!;
+          a.driver = ready
+            ? { ...a.driver!, reason: aside === "session_moved" ? aside : "output_lost" }
+            : { state: "failed", run, reason: "init_failed", userStopped: true };
+          this.host.changed(a);
+        }
+      }
       return ok();
     }
     if (q.run !== undefined && q.run !== a.driver?.run) return fail("agent_state", { reason: "run_changed" });

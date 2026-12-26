@@ -2328,7 +2328,15 @@ test("a box agent's word comes from its driver where that says more than its sta
     shown("unconfirmed", { reason: "exit_unknown" })!.line!,
     /^Can't learn whether the agent exited/,
   );
-  assert.equal(shown("live", { reason: "stalled" })!.word, "Not followed");
+  assert.equal(shown("live", { reason: "stalled" })!.word, "Lost track");
+  assert.equal(
+    shown("live", { reason: "stalled" })!.line,
+    "Stop it, then Resume",
+  );
+  assert.equal(
+    shown("initializing", { reason: "output_unusable" })!.line,
+    "Stop it, then try again",
+  );
   assert.equal(shown("live"), undefined);
 });
 
