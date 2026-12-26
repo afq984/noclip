@@ -687,6 +687,15 @@ test.describe("comments on a change's lines", () => {
       .click();
     await expect(card(page)).toBeInViewport();
     await expect(summary(page)).toHaveText(/^\s*Revision\s+1\s+·/);
+    // Also with its file folded, the change still open.
+    await head(page, "orders/keys.go").click();
+    await expect(card(page)).toHaveCount(0);
+    await chip(page).click();
+    await list
+      .getByRole("button", { name: /Why fifty/ })
+      .first()
+      .click();
+    await expect(card(page)).toBeInViewport();
   });
 
   test("a hub that offers no comments has a change without them", async ({

@@ -256,8 +256,11 @@ export class HubChangeView extends SignalWatcher(LitElement) {
       this.place &&
       sameChange(this.place, before) &&
       this.place.revision === before?.revision
-    )
+    ) {
+      // A comment's card may be in a folded file.
+      if (this.place.comment) this.folded = new Set();
       return;
+    }
     this.field.leave();
     this.picking.unmark();
     this.selecting.forget();
