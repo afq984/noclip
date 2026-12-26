@@ -542,6 +542,11 @@ inputs**. A settled unknown write remains unknown.
 - Faulted output needs no user once the process is gone and both streams have ended: release it as discarded, and log
   the fault (api.md says what of its line). Output still open 10 s after the process is gone is read as far as it can
   be, and released so. What a command left behind writes later isn't the agent's; it gets a broken pipe.
+- **Nothing is given up unsaved.** Before such a release, what the box holds past each saved position is written to a
+  file in the hub's state folder, `lost-output/<box>-<instance>-<process>-<stream>`, and synced; the loss record's
+  reason names it. A file holds at most 256 MiB, as much as a box's journal. If it can't be written, the agent isn't
+  released, the log says so once, and each later pass tries again. Bytes the box says it no longer has can't be saved.
+  The hub never deletes these files.
 - An unknown exit keeps its reservation until retirement even if the box accepts
   forget. End the driver only after forget completes, when there was a loss.
 

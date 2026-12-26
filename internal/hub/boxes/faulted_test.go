@@ -108,6 +108,41 @@ func TestFaultedAgentEnds(t *testing.T) {
 	}
 }
 
+// keptOutput is what the file that an agent's record of lost stdout names holds.
+func keptOutput(t *testing.T, f *fleet, agent string) string {
+	t.Helper()
+	var reason string
+	check(t, f.db.DB.QueryRow(`SELECT r.reason FROM box_stream_ranges r JOIN box_starts s USING(box,instance,process)
+		WHERE r.box=? AND s.agent=? AND r.stream='stdout' AND r.kind='loss'`, f.ids[0], agent).Scan(&reason))
+	path, ok := strings.CutPrefix(reason, "kept in ")
+	if !ok {
+		t.Fatal(agent, ": the record says ", reason)
+	}
+	b, err := os.ReadFile(path)
+	check(t, err)
+	return string(b)
+}
+
+// An agent whose unread output can't be saved isn't released until it can be.
+func TestFaultedAgentNotReleasedUnsaved(t *testing.T) {
+	f, _ := endFaulted(t, time.Second, []faultedAgent{{"crash", `head -c 34000000 /dev/zero | tr '\0' x; echo; echo boom; exit 1`, "output_lost"}},
+		func(f *fleet, _ map[string]string) {
+			check(t, os.WriteFile(f.db.LostDir(), nil, 0600)) // no folder can be made there
+		}, func(f *fleet, _ map[string]string) {
+			until(t, "the exit", func() bool { return strings.HasSuffix(f.run(t, f.ids[0], "crash"), " 1 kept live") })
+			until(t, "the refusal", func() bool {
+				return strings.Contains(log.Writer().(*logged).String(), "not released, as its unread stdout can't be saved")
+			})
+			if got := f.run(t, f.ids[0], "crash"); !strings.HasSuffix(got, " 1 kept live") {
+				t.Fatal("released with its output unsaved:", got)
+			}
+			check(t, os.Remove(f.db.LostDir()))
+		})
+	if got := keptOutput(t, f, "crash"); !strings.HasSuffix(got, "x\nboom\n") {
+		t.Fatalf("saved %d bytes", len(got))
+	}
+}
+
 // A message an ended agent was written never reads as not sent, though its
 // receipt may be among what wasn't read. A Stop ends one that hangs on half a
 // line too.
@@ -145,4 +180,12 @@ func TestFaultedAgentStillOpen(t *testing.T) {
 		t.Fatal(state, outcome)
 	}
 	wantLogged(t, said, "(oversized)")
+	// What wasn't read is saved, and its record says where: all that follows a
+	// line too long, and a half line that something holds open.
+	if got := keptOutput(t, f, "sent"); len(got) < 34000000 || !strings.HasSuffix(got, `"command_uuid":"x"}`+"\n") {
+		t.Fatalf("saved %d bytes of sent", len(got))
+	}
+	if got := keptOutput(t, f, "held"); got != `{"type":"assist` {
+		t.Fatalf("saved %q of held", got)
+	}
 }

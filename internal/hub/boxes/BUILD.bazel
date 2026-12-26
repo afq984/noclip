@@ -25,6 +25,7 @@ go_library(
         "inputs.go",
         "interrupts.go",
         "issuer.go",
+        "kept.go",
         "links.go",
         "list.go",
         "live.go",
