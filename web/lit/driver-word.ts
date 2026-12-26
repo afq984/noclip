@@ -9,6 +9,13 @@ export const lostOutcome = (a: Pick<Agent, "outcome" | "driver">) =>
  * `userStopped` is about that turn's run instead, and a failure since is one. */
 export const stoppedUnready = (a: Pick<Agent, "outcome" | "driver">) =>
   a.driver?.state === "failed" && !!a.driver.userStopped && !a.outcome;
+/** noclip has lost track of it: it may still run, but noclip follows it no further and writes it
+ * nothing but what stops it. Such an agent's `outcome` says only that it waits for the user. */
+export const lostTrack = ({ driver: d }: Pick<Agent, "driver">) =>
+  (d?.state === "starting" ||
+    d?.state === "initializing" ||
+    d?.state === "live") &&
+  !!(d.reason || d.loss);
 /** What a box or host agent's driver says beyond its status (api.md §2.9): the word, and the
  * driver's own line under it, if it has one. A stopped or failed agent's status is "unknown". */
 export function driverShown(
@@ -35,9 +42,7 @@ export function driverShown(
     case "starting":
     case "initializing":
     case "live":
-      // With a reason or a loss the hub follows the agent no further.
-      if (d.reason || d.loss)
-        return { word: "Not followed", line: driverNote(d) };
+      if (lostTrack(a)) return { word: "Lost track", line: driverNote(d) };
       return d.state === "live" ? undefined : { word: "Starting…" };
   }
 }

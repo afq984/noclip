@@ -121,6 +121,12 @@ saves what it wrote, and then does what the pass showed:
   asks once and doesn't wait, since an agent that doesn't read could keep it closed for all.
 - After any failed call, a paused router or a journal that stays full, the loop ends, and
   the box is opened again.
+- **One agent's error is its own.** An error in reading or tending one agent that isn't the box's (a lost or silent
+  connection, a call given up, records that changed under the reader) opens the box again the first time, which settles
+  what it left. If that agent fails again the box stays open, the agent is logged once and tried again each pass. After
+  5 s of that it gets an `unfollowed` fault on stdout: nothing more of its
+  output is read, its page shows `output_unusable`, and it takes only what stops it. Like any faulted output, it is
+  released once it has ended, with what was unread saved.
 - Opening a box with a full journal waits until its agents pause, to tell whether a line is
   stuck there. If they don't pause for 5 seconds, the box opens all the same, and the log says
   so. Its loop then finds a stuck line once they do.
@@ -542,6 +548,17 @@ inputs**. A settled unknown write remains unknown.
 - Faulted output needs no user once the process is gone and both streams have ended: release it as discarded, and log
   the fault (api.md says what of its line). Output still open 10 s after the process is gone is read as far as it can
   be, and released so. What a command left behind writes later isn't the agent's; it gets a broken pipe.
+- **Output is saved before it's given up.** Before such a release, what the box holds past each saved position is
+  written to files in the hub's state folder and synced:
+  `lost-output/<box>-<instance>-<process>-<stream>-<offset>`, each a piece of at most 16 MiB named by where it begins
+  in the stream. Of each stream the first piece and the last two are kept, and the middle is dropped. All the files
+  together take at most 4 GiB; the hub deletes none but those middles. The loss record's reason names the files and
+  the bytes that aren't in them.
+- **Others never wait for it.** At the 4 GiB, or when saving fails while the journal is full, bytes are dropped, and
+  the log and the record say which. While the journal has room, an agent whose output can't be written isn't
+  released, the log says so once, and each later pass tries again; but not one that lost some that way since the box was last opened.
+- **A stream that is followed no further doesn't fill the journal.** When the journal is full, what it holds of such a
+  stream is saved the same way, and the box drops it.
 - An unknown exit keeps its reservation until retirement even if the box accepts
   forget. End the driver only after forget completes, when there was a loss.
 

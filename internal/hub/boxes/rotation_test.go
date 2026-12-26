@@ -469,7 +469,21 @@ func TestRotationFull(t *testing.T) {
 			return p.r.release(ctx, k, prev, true)
 		})
 	})
-	inputFrame(t, p.c, "forget", k, 0, nil)
+	for { // what is given up is saved first
+		var q wire.Request
+		check(t, wire.Read(p.c, &q))
+		if q.Op != "read" || q.Process != k.Process {
+			if q.Op != "forget" || q.Process != k.Process {
+				t.Fatalf("got %s of process %d", q.Op, q.Process)
+			}
+			break
+		}
+		s := part
+		if q.Stream == "stderr" {
+			s = empty
+		}
+		check(t, wire.Write(p.c, s.Read(q.Offset, q.Consumed)))
+	}
 	var recorded bool
 	check(t, p.db.DB.QueryRow(`SELECT count(*)=2 FROM box_stream_ranges JOIN box_processes USING(box,instance,process)
 		WHERE kind='loss' AND start_offset=0 AND end_offset IS NULL AND forget_state='pending' AND process=?`, k.Process).Scan(&recorded))

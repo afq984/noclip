@@ -112,7 +112,8 @@ import { isBoxTarget } from "../shared/box-address.ts";
 import "./age.ts";
 import "./keyboard.ts";
 import { atDesk, cameByItself, enterToSend } from "./enter.ts";
-import { lostOutcome } from "./driver-word.ts";
+import { lostOutcome, lostTrack } from "./driver-word.ts";
+import { lostTrackCard } from "./lost-track.ts";
 
 /** Why the hub wouldn't go on with a conversation, above the field at full width. */
 const needWords = (n: number, other = "") =>
@@ -1012,28 +1013,39 @@ export class HubApp extends SignalWatcher(LitElement) {
             : nothing
         }
         ${
-          lostOutcome(a)
-            ? html`<div
-                class=${`outcome-card ${turnWaitsForBox(m, a) ? "outcome-card--quiet" : ""}`}
-                data-testid="outcome-unknown"
-              >
-                <p>
-                  <b>Outcome unknown.</b> No result reported. Nothing was
-                  re-sent.
-                </p>
-                ${
-                  // Not sent for a box's agent yet (api.md §2.9, agent.resume).
-                  isBoxTarget(a.m)
-                    ? nothing
-                    : html`<button
-                        class="btn btn-primary"
-                        @click=${() => m.resumeAgent(a)}
-                      >
-                        Resume
-                      </button>`
-                }
-              </div>`
-            : nothing
+          // While it's being stopped neither is said: the outcome of one set aside only goes
+          // once the hub lists the stop.
+          m.agentStops.underWay(a)
+            ? nothing
+            : lostTrack(a)
+              ? lostTrackCard(
+                  a,
+                  stoppableAgent(m, a)
+                    ? () => (this.agentStop = a.box)
+                    : undefined,
+                )
+              : lostOutcome(a)
+                ? html`<div
+                    class=${`outcome-card ${turnWaitsForBox(m, a) ? "outcome-card--quiet" : ""}`}
+                    data-testid="outcome-unknown"
+                  >
+                    <p>
+                      <b>Outcome unknown.</b> No result reported. Nothing was
+                      re-sent.
+                    </p>
+                    ${
+                      // Not sent for a box's agent yet (api.md §2.9, agent.resume).
+                      isBoxTarget(a.m)
+                        ? nothing
+                        : html`<button
+                            class="btn btn-primary"
+                            @click=${() => m.resumeAgent(a)}
+                          >
+                            Resume
+                          </button>`
+                    }
+                  </div>`
+                : nothing
         }
         ${
           this.dock === "keys"

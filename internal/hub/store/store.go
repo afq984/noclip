@@ -315,3 +315,6 @@ func (s *Store) ChatCheckpoint() {
 }
 
 func (s *Store) BlobDir() string { return filepath.Join(s.dir, "blobs") }
+
+// LostDir is where agents' output that the hub can't use is kept.
+func (s *Store) LostDir() string { return filepath.Join(s.dir, "lost-output") }

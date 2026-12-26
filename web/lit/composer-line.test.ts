@@ -151,7 +151,7 @@ test("an unknown outcome asks for a Resume only where there is one", () => {
   );
   assert.equal(
     unknown({ state: "live", reason: "stalled" }),
-    "Can't send: noclip can't follow this agent",
+    "Can't send: stop the agent first",
   );
   assert.equal(
     unknown({ state: "stopped" }),

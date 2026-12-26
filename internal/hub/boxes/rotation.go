@@ -52,12 +52,13 @@ type outputPass struct {
 	More    bool
 	Stalled []child
 	cut     bool // for a release: its output was still coming
+	held    int  // ended agents left out of an opening, their release failing
 }
 
 // unsure says that the agent's stdout ends within a line, or isn't read on.
 // With a full journal that may be stuck.
 func (p readProgress) unsure() bool {
-	return !p.Capped && (p.Partial || p.Stdout.Stalled || p.Stderr.Stalled)
+	return !p.Capped && !p.Failed && (p.Partial || p.Stdout.Stalled || p.Stderr.Stalled)
 }
 
 func (s streamProgress) current(w wire.Stream) bool {
@@ -71,6 +72,15 @@ func (r *router) released(ctx context.Context, k child) bool {
 	return k.Box == r.local.id && k.Instance == r.client.Instance() &&
 		r.local.db.DB.QueryRowContext(ctx, `SELECT p.forget_state<>'kept'`+agentBinding,
 			k.Box, k.Instance, k.Process, k.Job, k.ID, r.local.runtime).Scan(&released) == nil && released
+}
+
+// failedVisit is what a pass saw of an agent whose visit failed: nothing to wait
+// for now, and to be visited again. Admission holds it to what is saved.
+func (r *router) failedVisit(ctx context.Context, k child) readProgress {
+	p := readProgress{Failed: true, Stdout: streamProgress{Stalled: true}, Stderr: streamProgress{Stalled: true}}
+	r.local.db.DB.QueryRowContext(ctx, `SELECT stdout_consumed,stderr_consumed FROM box_processes
+		WHERE box=? AND instance=? AND process=?`, k.Box, k.Instance, k.Process).Scan(&p.savedOut, &p.savedErr)
+	return p
 }
 
 // Visit each known child once. At a full journal, any read could
@@ -117,7 +127,7 @@ func (r *router) readBox(ctx context.Context, known []child, prev outputPass, co
 		full = full || p.Stdout.Full || p.Stderr.Full
 		old, seen := prev.seen[k]
 		var unchanged int64
-		if prev.owner == r && seen && old.Stdout.current(p.Stdout) {
+		if prev.owner == r && seen && !old.Failed && old.Stdout.current(p.Stdout) {
 			if !old.More && old.Stderr.current(p.Stderr) {
 				pass.seen[k] = old
 				if p.Stdout.Full && old.unsure() {
@@ -135,12 +145,21 @@ func (r *router) readBox(ctx context.Context, known []child, prev outputPass, co
 			continue
 		}
 		if err != nil {
+			if r.setAside(ctx, k, "read", err) {
+				pass.seen[k] = r.failedVisit(ctx, k)
+				continue
+			}
 			return outputPass{}, err
 		}
+		r.failing.Delete(agentFailure{k, "read"})
 		visited = true
 		pass.seen[k] = got
 		pass.More = pass.More || got.More
 		full = full || got.Stdout.Full || got.Stderr.Full
+	}
+	if full && r.setUnreadAside(ctx, known, pass) {
+		pass.More = true
+		pass.Stalled = nil
 	}
 	if visited && full {
 		pass.More = true

@@ -1,6 +1,7 @@
 package boxes
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -98,8 +99,27 @@ func (p *releasePeer) releaseRequest(t *testing.T, pass outputPass, discard bool
 	if p.c == nil {
 		p.c = startPeer(t, p.l, p.b.Instance)
 	}
-	inputFrame(t, p.c, "forget", p.k, 0, nil)
-	return ch
+	for {
+		var q wire.Request
+		check(t, wire.Read(p.c, &q))
+		if q.Op == "read" && q.Process == p.k.Process { // what is given up is saved first
+			check(t, wire.Write(p.c, unread(pass.status[p.k], q)))
+			continue
+		}
+		if q.Op != "forget" || q.Process != p.k.Process {
+			t.Fatalf("got %s of process %d, want it forgotten", q.Op, q.Process)
+		}
+		return ch
+	}
+}
+
+// unread answers a read with the rest of what the process's stream held.
+func unread(p wire.Process, q wire.Request) wire.Reply {
+	s := p.Stdout
+	if q.Stream == "stderr" {
+		s = p.Stderr
+	}
+	return wire.Reply{Data: bytes.Repeat([]byte{'x'}, int(s.End-q.Offset)), First: q.Offset}
 }
 
 func (p *releasePeer) forgotten(t *testing.T, ch <-chan error, reply wire.Reply) {

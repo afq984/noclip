@@ -228,7 +228,7 @@ test("an agent noclip can't follow takes nothing", async ({ page }) => {
   await field(page).fill("Hello?");
   await expect(button(page)).toBeDisabled();
   await expect(page.locator("#composer-hint")).toHaveText(
-    "Can't send: noclip can't follow this agent",
+    "Can't send: stop the agent first",
   );
 });
 

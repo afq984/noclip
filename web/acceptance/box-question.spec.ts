@@ -357,15 +357,14 @@ test.describe("what can only be read", () => {
   test("where there's no Stop, it isn't asked for", async ({ page }) => {
     await open(page, "box-agent-waiting");
     await old(page);
+    // One that isn't ready yet takes no Interrupt.
     await page.evaluate(() =>
       window.__mockHub!.boxScene("a-scenario", {
-        driver: { state: "live", run: "j-scenario", reason: "stalled" },
+        driver: { state: "initializing", run: "j-scenario" },
       }),
     );
     await expect(card(page)).toContainText("Can’t be answered here yet.");
     await expect(card(page)).not.toContainText("Press Stop");
-    // The hold is still said.
-    await expect(hint(page)).toContainText("noclip can't follow this agent");
   });
 
   test("it goes when the question does", async ({ page }) => {
