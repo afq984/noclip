@@ -271,7 +271,7 @@ func TestModelsChanged(t *testing.T) {
 	m, f := manager(t)
 	var told []string
 	names := map[string]string{}
-	m.OnChange(func(b hub.Box) { told = append(told, fmt.Sprint(names[b.Box], b.Models)) })
+	m.OnChange(func(b hub.Box) { told = append(told, fmt.Sprint(names[b.Box], b.ModelsOf["claude"])) })
 	id := map[string]string{}
 	for _, name := range []string{"a", "b", "c", "d"} {
 		b, _, err := f.create(t.Context(), CreateRequest{"device", name, name, []string{"claude"}}, paths)

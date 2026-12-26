@@ -166,19 +166,35 @@ func readModels(ctx context.Context, db *store.Store, box, job string) (AgentMod
 	return a, err
 }
 
-// offered is what Claude Code listed last, for a new agent in a box: to the box's
-// agent that started latest, or if none was told, to the latest of all. A damaged
+// offered is what a harness listed last, for a new agent in a box. Of Claude Code that is
+// to the box's agent that started latest, or if none was told, to the latest of all. A damaged
 // list offers nothing, and the log says so: the box works without one.
-func (r records) offered(ctx context.Context, box string) (list []claude.Model, err error) {
-	said, err := r.latestModels(ctx, box)
+func (r records) offered(ctx context.Context, box, harness string) (list []claude.Model, err error) {
+	var said string
+	if harness == "claude" {
+		said, err = r.latestModels(ctx, box)
+	} else {
+		err = r.db.DB.QueryRowContext(ctx, "SELECT coalesce(max(list),'') FROM harness_models WHERE box=? AND harness=?", box, harness).Scan(&said)
+	}
 	if err != nil || said == "" {
 		return nil, err
 	}
 	if err := json.Unmarshal([]byte(said), &list); err != nil {
-		log.Printf("box %s offers no models, the list saved last can't be read: %v", box, err)
+		log.Printf("box %s offers no models of %s, the list saved last can't be read: %v", box, harness, err)
 		return nil, nil
 	}
 	return list, nil
+}
+
+// saveOffered saves the models that an agent's harness offers, for the next agent.
+func saveOffered(ctx context.Context, c *sql.Conn, k child, payload []byte) error {
+	var said struct{ Models json.RawMessage }
+	json.Unmarshal(payload, &said) // what is damaged is as if it weren't said
+	if len(said.Models) == 0 {
+		return nil
+	}
+	return changeOne(ctx, c, `INSERT INTO harness_models(box,harness,list) SELECT box,harness,?3 FROM box_starts WHERE box=?1 AND job=?2
+		ON CONFLICT DO UPDATE SET list=excluded.list`, k.Box, k.Job, string(said.Models))
 }
 
 // latestModels is that list as saved, or "", and for the box "" the latest of all.

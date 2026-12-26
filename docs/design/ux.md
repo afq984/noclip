@@ -671,7 +671,9 @@ agent will start. At a desk its × leads back to the screen it was opened over. 
 the folders of the agents the user started, newest first, then the home of each place with none, and
 the first time none is ticked. Beside **Start** are the choice of harness, once there are two, the
 last picked first, and the model button. A harness whose report has no `models` has no button there but
-"Model as set in" and its name. What's picked stays picked: where the place can't start it, Start is
+"Model as set in" and its name. One whose report has `asSet` shows the same until the place has its list;
+then there is the button, which says those words until another model is picked, and they are the list's
+first row, naming nothing. Each harness keeps its own pick. What's picked stays picked: where the place can't start it, Start is
 off and the line above the message says why and what would work instead, so that no other harness
 starts in its place. **Another folder…** opens a sheet with the host and the
 boxes that take an agent, and a field for a folder from its home; the hub can't list folders yet.

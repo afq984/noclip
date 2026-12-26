@@ -2538,6 +2538,38 @@ test("a late reply leaves the choice another tab has made since", async (t) => {
   assert.ok(choice.last);
 });
 
+test("another tab's pick for another harness stays, also past a late reply", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host");
+  const a = await starter(t, hub);
+  const b = await starter(t, hub, a.storage);
+  const picks = () =>
+    (a.storage.get("agentChoice") as { picks?: Record<string, unknown> }).picks;
+  // The other tab, which has seen none of this one's, picks for its own harness.
+  a.model.agentStart.choose(a.model, {
+    picks: { claude: { model: "large" } },
+  });
+  b.model.agentStart.choose(b.model, {
+    picks: { codex: { model: "swift" } },
+  });
+  assert.deepEqual(picks(), {
+    claude: { model: "large" },
+    codex: { model: "swift" },
+  });
+  const release = holdReply(a.model);
+  const pressed = a.start("For A");
+  await settle();
+  b.model.agentStart.choose(b.model, {
+    harness: "codex",
+    picks: { codex: { model: "vast" } },
+  });
+  assert.deepEqual(picks()?.codex, { model: "vast" });
+  release();
+  await pressed;
+  await settle();
+  assert.deepEqual(picks()?.codex, { model: "vast" });
+});
+
 test("nothing changes what a start is asked with while it's saved or waits", async (t) => {
   const hub = new MockHub(fixtures);
   hub.boxes.load("host");

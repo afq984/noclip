@@ -159,7 +159,7 @@ func TestStartChoices(t *testing.T) {
 	until(t, "the list", func() bool {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		return len(c.last[launch.HostID].Models) == 4
+		return len(c.last[launch.HostID].ModelsOf["claude"]) == 4
 	})
 	c.mu.Lock() // whoever is told of the box is slow, and the agent answers all the same
 	_, err := c.m.AgentModels(t.Context(), launch.HostID, c.agent)
@@ -222,7 +222,7 @@ func TestOffered(t *testing.T) {
 	f := newFixture(t)
 	is := func(box, want string) {
 		t.Helper()
-		list, err := records{f.db}.offered(t.Context(), box)
+		list, err := records{f.db}.offered(t.Context(), box, "claude")
 		check(t, err)
 		if got := fmt.Sprint(Choices(list)); got != want {
 			t.Errorf("%s offers %s, want %s", box, got, want)

@@ -22,8 +22,9 @@ import { dropOverlay, startAttach, startTray } from "./chat-controls.ts";
 import { asksPicker } from "./composer-line.ts";
 import "./folder-sheet.ts";
 import { icon } from "./icons.ts";
-import { modelButton, usualModel } from "./model-picker.ts";
+import { modelButton, unnamedModel } from "./model-picker.ts";
 import { startRefused } from "./start-refused.ts";
+import { reportOf } from "./harness.ts";
 import type { HubStore } from "./model.ts";
 import { atDesk, cameByItself, enterToSend } from "./enter.ts";
 
@@ -167,7 +168,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     return (
       !!start.pick(m) &&
       (!box || picks(m, box).length > 0) &&
-      start.takesModels(m)
+      start.hasModelPicker(m)
     );
   }
   private placeNote(box: Box) {
@@ -256,6 +257,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     // Where nothing can be started, there's no model to speak of. The pick stays.
     const startable = !box || picks(m, box).length > 0;
     const uses = start.uses(m);
+    const unnamed = unnamedModel(reportOf(m, pick?.harness), pick?.label ?? "");
     const named = start.offered(m)?.find((c) => c.value === uses.model)?.name;
     const text = start.text ?? m.draft;
     const stalled = start.stalled(m);
@@ -488,18 +490,18 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
                 : nothing
             }
             ${
-              pick && startable && !start.takesModels(m)
+              pick && startable && !start.hasModelPicker(m)
                 ? html`<span class="model-set"
                     >Model as set in ${pick.label}</span
                   >`
                 : pick && startable
                   ? modelButton(
                       {
-                        model: named ?? uses.model ?? usualModel,
+                        model: named ?? uses.model ?? unnamed,
                         ...(uses.effort ? { effort: uses.effort } : {}),
                       },
                       () => (this.choosing = true),
-                      named || uses.model ? undefined : usualModel,
+                      named || uses.model ? undefined : unnamed,
                       held,
                     )
                   : nothing

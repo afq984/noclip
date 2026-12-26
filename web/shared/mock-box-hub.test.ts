@@ -465,11 +465,11 @@ test("a start names a model and an effort that the box lists", async () => {
   const { hub, result, box } = await setup("running");
   const start = { t: "agent.start", box: "b-scenario", harness: "claude" } as const;
   // Nothing is listed until an agent has run.
-  assert.equal(box("b-scenario").models, undefined);
+  assert.equal(box("b-scenario").modelsOf, undefined);
   for (const [i, choice] of [{ model: "default" }, { effort: "low" }].entries())
     assert.equal(await result({ ...start, key: `n${i}`, ...choice }), "not_supported");
   assert.equal(await result({ ...start, key: "s1" }), "ok");
-  assert.deepEqual(box("b-scenario").models!.map((m) => m.value), ["default", "large", "medium", "small"]);
+  assert.deepEqual(box("b-scenario").modelsOf!.claude!.map((m) => m.value), ["default", "large", "medium", "small"]);
   for (const [i, choice] of [{ model: "huge" }, { effort: "max" }, { model: "small", effort: "low" }].entries())
     assert.equal(await result({ ...start, key: `o${i}`, ...choice }), "not_supported");
   const made = async (key: string, choice: { model?: string; effort?: string }) => {

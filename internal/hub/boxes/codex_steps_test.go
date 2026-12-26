@@ -37,6 +37,7 @@ while read -r line; do
 	*'"method":"thread/'*) step=thread; answer="\"result\":{\"thread\":{\"id\":\"$(cat thread)\"}}";;
 	*'"method":"turn/start"'*) n=$((n+1)); step=prompt${n#1}; answer="\"result\":{\"turn\":{\"id\":\"$(echo one two three four | cut -d' ' -f$n)\",\"status\":\"inProgress\"}}";;
 	*'"method":"turn/interrupt"'*) step=interrupt; answer='"result":{}';;
+	*'"method":"model/list"'*) [ -e models ] || continue; step=models; answer="\"result\":$(cat models)";;
 	*) continue;;
 	esac
 	waits later
@@ -105,8 +106,8 @@ func (f *fleet) codexAgent(t *testing.T, id, name string, files map[string]strin
 	return i.Requested.Folder
 }
 
-// codexSent are the methods that an agent was sent, in order, and for a refusal the
-// request that it answers.
+// codexSent are the methods that an agent was sent, in order, without the question for
+// its models, and for a refusal the request that it answers.
 func codexSent(t *testing.T, dir string) string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(dir, "in"))
@@ -123,6 +124,9 @@ func codexSent(t *testing.T, dir string) string {
 		check(t, json.Unmarshal([]byte(line), &said))
 		if said.Error.Code == -32601 {
 			said.Method = "refuses:" + string(said.ID)
+		}
+		if said.Method == "model/list" { // with each thread, see TestCodexModels
+			continue
 		}
 		all = append(all, said.Method)
 	}
@@ -142,7 +146,12 @@ func codexHeard(t *testing.T, dir string) (all []string) {
 	return all
 }
 
-type threadParams struct{ Cwd, Model, ThreadID, DeveloperInstructions, ApprovalPolicy, Sandbox string }
+type threadParams struct {
+	Cwd, Model, ThreadID, DeveloperInstructions, ApprovalPolicy, Sandbox string
+	Config                                                               struct {
+		Effort string `json:"model_reasoning_effort"`
+	}
+}
 
 // codexAsked is what an agent's nth line, which starts or resumes its thread, asks for.
 func codexAsked(t *testing.T, dir string, n int) (p threadParams) {
@@ -150,7 +159,8 @@ func codexAsked(t *testing.T, dir string, n int) (p threadParams) {
 	data, err := os.ReadFile(filepath.Join(dir, "in"))
 	check(t, err)
 	said := struct{ Params any }{&p}
-	check(t, json.Unmarshal([]byte(strings.Split(string(data), "\n")[n]), &said))
+	lines := slices.DeleteFunc(strings.Split(string(data), "\n"), func(line string) bool { return strings.Contains(line, `"model/list"`) })
+	check(t, json.Unmarshal([]byte(lines[n]), &said))
 	return p
 }
 
@@ -169,7 +179,7 @@ func TestCodexStarts(t *testing.T) {
 	r := f.opened(t, id)
 	i := codexIntent(t, "x", map[string]string{"thread": thread1})
 	dir := i.Requested.Folder
-	i.Requested.Model = "Big 1.0"
+	i.Requested.Model, i.Requested.Effort = "Big 1.0", "high"
 	i.Requested.Folder = filepath.Join(t.TempDir(), "link")
 	check(t, os.Symlink(dir, i.Requested.Folder))
 	msg := messaging{key: []byte("key")}
@@ -177,7 +187,6 @@ func TestCodexStarts(t *testing.T) {
 
 	for name, change := range map[string]func(*startIntent){
 		"a mode":          func(i *startIntent) { i.Requested.Mode = "auto" },
-		"an effort":       func(i *startIntent) { i.Requested.Effort = "high" },
 		"another harness": func(i *startIntent) { i.Harness = "claude" },
 		"no thread":       func(i *startIntent) { i.Operation, i.RequestedSession = "attach", "last" },
 	} {
@@ -209,7 +218,7 @@ func TestCodexStarts(t *testing.T) {
 		t.Errorf("%+v was sent %s", d, codexSent(t, dir))
 	}
 	first := codexAsked(t, dir, 2)
-	if first.Cwd != dir || first.ApprovalPolicy != "" || first.Sandbox != "" || first.Model != "Big 1.0" || first.ThreadID != "" ||
+	if first.Cwd != dir || first.ApprovalPolicy != "" || first.Sandbox != "" || first.Model != "Big 1.0" || first.Config.Effort != "high" || first.ThreadID != "" ||
 		!strings.HasPrefix(first.DeveloperInstructions, "Started by owner in noclip.") || !strings.Contains(first.DeveloperInstructions, "noclip-msg send ID") {
 		t.Errorf("asks for %+v", first)
 	}
@@ -233,7 +242,7 @@ func TestCodexStarts(t *testing.T) {
 	check(t, err)
 	f.m.Wake(id)
 	f.ready(t, id, "x")
-	first.ThreadID = thread1
+	first.ThreadID, first.Model, first.Config.Effort = thread1, "", "" // the thread has them
 	if got := codexAsked(t, dir, 5); got != first || codexSent(t, dir) != upTo["thread"]+" initialize initialized thread/resume" {
 		t.Errorf("asks for %+v, was sent %s", got, codexSent(t, dir))
 	}
@@ -487,6 +496,8 @@ func stepLine(step string) (inputLine, error) {
 	line, err := codex.InitializeLine(firstLine)
 	if step == "thread" {
 		line, err = codex.ThreadLine(secondLine, codex.Start{Folder: "/work"})
+		list, _ := codex.ModelsLine(firstLine)
+		line.Bytes = append(line.Bytes, list.Bytes...)
 	}
 	return inputLine{LineID: line.ID, LineVersion: codex.LineVersion, Body: line.Bytes}, err
 }
