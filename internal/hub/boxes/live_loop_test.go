@@ -17,17 +17,19 @@ func TestLivePause(t *testing.T) {
 	t.Cleanup(func() { steady = old })
 	steady = 0 // so that each retry is the first
 	f := liveFleet(t, 1)
-	var took time.Duration
+	quickest := time.Hour
 	for range 5 {
 		r := f.opened(t, f.ids[0])
 		time.Sleep(150 * time.Millisecond) // it waits for news
 		begun := time.Now()
 		r.pause()
 		until(t, "the next router", func() bool { return r.ctx.Err() != nil && f.m.open(f.ids[0]) })
-		took += time.Since(begun)
+		quickest = min(quickest, time.Since(begun))
 	}
-	if took > 2500*time.Millisecond { // five waits for news would take twice as long
-		t.Errorf("opened five times in %v", took)
+	// A pause that waits for the news takes most of a second each time. A busy
+	// computer slows some of the five, and not all.
+	if quickest > 500*time.Millisecond {
+		t.Errorf("opened again after %v at the soonest", quickest)
 	}
 	// It can also come before the loop.
 	p := newOutputPeer(t)

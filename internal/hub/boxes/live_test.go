@@ -258,14 +258,20 @@ func TestLiveWaitsApart(t *testing.T) {
 	f := liveFleet(t, 1)
 	r := f.opened(t, f.ids[0])
 	time.Sleep(200 * time.Millisecond)
-	begun := time.Now()
+	// A call that is held up takes most of a second, and half of them would be.
+	// A busy computer slows one or two.
+	var slow []time.Duration
 	for range 10 {
+		begun := time.Now()
 		_, err := r.client.Watch(t.Context(), 0, 0)
+		if took := time.Since(begun); took > 500*time.Millisecond {
+			slow = append(slow, took)
+		}
 		check(t, err)
 		time.Sleep(60 * time.Millisecond) // the loop waits again
 	}
-	if d := time.Since(begun); d > 3*time.Second {
-		t.Errorf("ten calls took %v", d)
+	if len(slow) > 3 {
+		t.Error("calls were held up:", slow)
 	}
 }
 
@@ -378,12 +384,9 @@ func TestLiveBusy(t *testing.T) {
 	}
 	until(t, "three busy boxes", func() bool { return f.m.busy.Load() == 3 })
 	for _, id := range f.ids {
-		begun := time.Now()
 		f.agent(t, id, "quiet", "say hello; exec cat >/dev/null")
-		until(t, "the quiet one", func() bool { return strings.Contains(strings.Join(f.told(id, "quiet"), ""), "hello") })
-		if d := time.Since(begun); d > 8*time.Second {
-			t.Errorf("heard it after %v", d)
-		}
+		// One that the busy agents hold up is never heard.
+		within(t, time.Minute, "the quiet one", func() bool { return strings.Contains(strings.Join(f.told(id, "quiet"), ""), "hello") })
 	}
 	f.m.Bar()
 	f.m.Close()

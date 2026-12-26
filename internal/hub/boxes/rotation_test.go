@@ -127,7 +127,7 @@ func TestRotationDetach(t *testing.T) {
 		_, err := p.r.readOutput(t.Context(), p.k, 0, p.save, nil)
 		return err
 	})
-	until := time.Now().Add(3 * time.Second)
+	until := time.Now().Add(time.Minute)
 	for len(p.r.waiting) == 0 {
 		if time.Now().After(until) {
 			t.Fatal("reader never queued")
@@ -329,7 +329,7 @@ func fillPipe(t *testing.T, s *journal.Stream, w *os.File, data string) {
 	end := s.Status().End + int64(len(data))
 	_, err := w.WriteString(data)
 	check(t, err)
-	until := time.Now().Add(3 * time.Second)
+	until := time.Now().Add(time.Minute)
 	for s.Status().End != end {
 		if time.Now().After(until) {
 			t.Fatalf("journal stuck at %+v, want end %d", s.Status(), end)

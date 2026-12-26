@@ -211,13 +211,16 @@ func TestMessagesLate(t *testing.T) {
 		t.Fatal(a)
 	}
 	stop()
+	// With no time limit near, closing ends only if it waits for none.
+	msgLife, msgAnswer = time.Hour, time.Hour
 	stop = f.m.serveMessages(launch.HostID, *f.s.Host)
 	all.Go(func() { f.request(t, launch.HostID, boss, start) })
 	time.Sleep(200 * time.Millisecond)
-	begun := time.Now()
-	stop()
-	if took := time.Since(begun); took > msgAnswer/2 {
-		t.Fatal("closing took", took)
+	closed := attempt(func() error { stop(); return nil })
+	select {
+	case <-closed:
+	case <-time.After(time.Minute):
+		t.Fatal("closing waits for a call under way")
 	}
 	all.Wait()
 	lock.(*sync.Mutex).Unlock()

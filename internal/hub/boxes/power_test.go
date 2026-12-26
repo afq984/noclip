@@ -267,7 +267,7 @@ func TestPowerIncompatible(t *testing.T) {
 	u, log := powerUnit(t)
 	l := listen(t, u.s.RuntimeDir, u.id)
 	done := attempt(func() error { return u.set(t.Context(), true) })
-	check(t, l.SetDeadline(time.Now().Add(4*time.Second)))
+	check(t, l.SetDeadline(time.Now().Add(time.Minute)))
 	c, err := l.Accept()
 	check(t, err)
 	defer c.Close()

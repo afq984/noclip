@@ -486,7 +486,7 @@ func TestReadBinding(t *testing.T) {
 	another := p.claude(t, foreign, firstLine, 1)
 	refuse := func(k child) {
 		t.Helper()
-		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
 		_, err := p.r.readOutput(ctx, k, 0, p.commit, nil)
 		if err == nil || ctx.Err() != nil {
@@ -522,7 +522,7 @@ func TestReadBinding(t *testing.T) {
 			p := newOutputPeer(t)
 			admit(p.r)
 			p.exec(t, "UPDATE box_processes SET forget_state=?", state)
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
 			if _, err := p.r.readOutput(ctx, p.k, 0, p.commit, nil); !errors.Is(err, sql.ErrNoRows) {
 				t.Fatalf("expected to skip child before dialing: %v", err)

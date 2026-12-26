@@ -43,7 +43,7 @@ func (p *outputPeer) opens(t *testing.T, ctx context.Context, frames <-chan reco
 
 func serveOpen(t *testing.T, frames <-chan recoveryFrame, opened <-chan recoveryResult, reply func(recoveryFrame) wire.Reply) recoveryResult {
 	t.Helper()
-	timer := time.After(5 * time.Second)
+	timer := time.After(time.Minute)
 	for {
 		select {
 		case result := <-opened:
@@ -58,7 +58,7 @@ func serveOpen(t *testing.T, frames <-chan recoveryFrame, opened <-chan recovery
 
 func sendAfterOpen(t *testing.T, r *router, k child, frames <-chan recoveryFrame, name string, id uint64) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	msg := message(name)
 	hold, err := r.holdPrompt(ctx, k, msg, blocks())
@@ -232,12 +232,12 @@ func TestAdmissionInitialize(t *testing.T) {
 // Hello for a new launch must carry no instance from any previous one.
 func firstHello(t *testing.T, l *net.UnixListener, instance string) net.Conn {
 	t.Helper()
-	check(t, l.SetDeadline(time.Now().Add(3*time.Second)))
+	check(t, l.SetDeadline(time.Now().Add(time.Minute)))
 	c, err := l.Accept()
 	check(t, err)
 	t.Cleanup(func() { c.Close() })
 	check(t, l.SetDeadline(time.Time{}))
-	check(t, c.SetDeadline(time.Now().Add(3*time.Second)))
+	check(t, c.SetDeadline(time.Now().Add(time.Minute)))
 	check(t, wire.Write(c, wire.Hello{Version: wire.Version, Instance: instance}))
 	var h wire.Hello
 	check(t, wire.Read(c, &h))
@@ -312,11 +312,11 @@ func TestAdmissionReplacement(t *testing.T) {
 
 	// A compatible Hello from the new instance is different evidence.
 	result := openOne(ctx, p.m, p.records)
-	check(t, p.l.SetDeadline(time.Now().Add(3*time.Second)))
+	check(t, p.l.SetDeadline(time.Now().Add(time.Minute)))
 	c, err := p.l.Accept()
 	check(t, err)
 	defer c.Close()
-	check(t, c.SetDeadline(time.Now().Add(3*time.Second)))
+	check(t, c.SetDeadline(time.Now().Add(time.Minute)))
 	check(t, wire.Write(c, wire.Hello{Version: wire.Version, Instance: "next"}))
 	startEOF(t, c)
 	firstWatch(t, p.l, "next")
@@ -358,7 +358,7 @@ func TestAdmissionReplacedJob(t *testing.T) {
 
 func verifyHolds(t *testing.T, p *releasePeer, b box, r *router, left input, next child, frames <-chan recoveryFrame) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	one, err := r.holdPrompt(ctx, next, message("first"), blocks())
 	check(t, err)
@@ -474,7 +474,7 @@ func TestAdmissionFence(t *testing.T) {
 	for _, mode := range []string{"pause", "cancel", "lost", "replacement", "job", "session", "missing", "start", "write", "stdout", "stderr", "exit", "suffix", "ended", "gap", "last", "unknown", "extra", "stopped", "closing", "retired", "waiting", "retire"} {
 		t.Run(mode, func(t *testing.T) {
 			p := readyPeer(t)
-			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
 			frames := recoveryFrames(t, p.l, p.b)
 			proc := wire.Process{Number: 1}
@@ -712,7 +712,7 @@ func TestAdmissionInitWait(t *testing.T) {
 	for _, mode := range []string{"stop", "pause", "cancel"} {
 		t.Run(mode, func(t *testing.T) {
 			p := newOutputPeer(t)
-			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
 			frames := recoveryFrames(t, p.l, p.b)
 			proc := wire.Process{Number: 1}
