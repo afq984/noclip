@@ -32,9 +32,17 @@ const confined = unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_
 func pin(parent int, name string) (int, error) {
 	resolve := uint64(confined)
 	if parent == unix.AT_FDCWD {
-		resolve = unix.RESOLVE_NO_SYMLINKS
+		// Follow ordinary links only while pinning the hub's configured root.
+		resolve = unix.RESOLVE_NO_MAGICLINKS
 	}
 	return unix.Openat2(parent, name, &unix.OpenHow{Flags: unix.O_DIRECTORY | unix.O_PATH | unix.O_CLOEXEC, Resolve: resolve})
+}
+
+func unlessMissing(err error) error {
+	if errors.Is(err, unix.ENOENT) {
+		return nil
+	}
+	return err
 }
 
 func (r records) erase(ctx context.Context, b box, step int) error {
@@ -42,18 +50,18 @@ func (r records) erase(ctx context.Context, b box, step int) error {
 		return errStale
 	}
 	root := []string{b.ConfigHome, b.StateDir, b.StateDir, b.RuntimeDir, b.DataHome}[step]
-	if !validPath(root) || (step == runtimeDir && root == b.DataHome) || (step == journalDir && root == b.DataHome+"/noclip") {
+	if !validPath(root) || !validPath(b.DataHome) {
 		return errStale
 	}
 	fd, err := pin(unix.AT_FDCWD, root)
 	if err != nil {
-		return err
+		return unlessMissing(err)
 	}
 	defer unix.Close(fd)
 	if step != savedOutput && step != journalDir {
 		dir, err := pin(fd, "noclip")
 		if err != nil {
-			return err
+			return unlessMissing(err)
 		}
 		defer unix.Close(dir)
 		var st unix.Stat_t
@@ -62,16 +70,27 @@ func (r records) erase(ctx context.Context, b box, step int) error {
 		}
 		fd = dir
 	}
+	if step == journalDir || step == runtimeDir {
+		// Even through a root alias, never walk a home as a disposable
+		// journal or runtime tree. Only dataDir verifies the home first.
+		var here, data unix.Stat_t
+		if err := unix.Fstat(fd, &here); err != nil {
+			return err
+		}
+		if err := unix.Lstat(b.DataHome+"/noclip", &data); err != nil && err != unix.ENOENT {
+			return err
+		}
+		if here.Dev == data.Dev && here.Ino == data.Ino {
+			return errStale
+		}
+	}
 	parent := "boxes"
 	if step == savedOutput {
 		parent = "lost-output"
 	}
 	dir, err := privateEntry(fd, parent, privateDir)
 	if err != nil {
-		if (step == savedOutput || step == runtimeDir) && errors.Is(err, unix.ENOENT) {
-			return nil
-		}
-		return err
+		return unlessMissing(err)
 	}
 	defer unix.Close(dir)
 	regular := func(name string) error {

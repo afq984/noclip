@@ -636,6 +636,10 @@ func TestDeleteServeRestart(t *testing.T) {
 			createCheck(t, err)
 			createCheck(t, os.Remove(e.file(id)))
 			e.close()
+			// Neither directory may tip off startup. Only the deleting row
+			// tells it to turn boxes on and finish removing the home.
+			createCheck(t, os.Remove(filepath.Dir(e.file(id))))
+			createCheck(t, os.Remove(e.root+"/state/boxes"))
 
 			s := serveAt(t, e.root)
 			s.unit(id, "dead")

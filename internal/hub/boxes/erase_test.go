@@ -67,6 +67,53 @@ func eraseFixture(t *testing.T) (*fixture, box, string) {
 	return f, b, home
 }
 
+func TestEraseLinkedRoots(t *testing.T) {
+	f, b, names := deletionFixture(t)
+	b.Phase = "deleting"
+	for _, root := range []*string{&b.ConfigHome, &b.StateDir, &b.DataHome} {
+		link := t.TempDir() + "/link"
+		check(t, os.Symlink(*root, link))
+		*root = link
+	}
+	for i, path := range names {
+		check(t, f.erase(t.Context(), b, i))
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("left %s: %v", path, err)
+		}
+	}
+}
+
+func TestEraseRootAliases(t *testing.T) {
+	f, b, home := eraseFixture(t)
+	check(t, os.WriteFile(home+"/keep", nil, 0600))
+	b.StateDir = t.TempDir() + "/state"
+	b.RuntimeDir = t.TempDir() + "/run"
+	check(t, os.Symlink(b.DataHome+"/noclip", b.StateDir))
+	check(t, os.Symlink(b.DataHome, b.RuntimeDir))
+	for _, step := range []int{journalDir, runtimeDir} {
+		if f.erase(t.Context(), b, step) == nil {
+			t.Fatal("accepted alias of the home tree", step)
+		}
+		_, err := os.Stat(home + "/keep")
+		check(t, err)
+	}
+}
+
+func TestEraseMissingParents(t *testing.T) {
+	f, b, _ := eraseFixture(t)
+	b.ConfigHome = t.TempDir() + "/missing"
+	for _, dir := range []string{"", b.ConfigHome, b.ConfigHome + "/noclip"} {
+		if dir != "" {
+			check(t, os.Mkdir(dir, 0700))
+		}
+		check(t, f.erase(t.Context(), b, settingsFile))
+	}
+	b.DataHome = t.TempDir()
+	for _, step := range []int{journalDir, runtimeDir, dataDir} {
+		check(t, f.erase(t.Context(), b, step))
+	}
+}
+
 func TestEraseOnlyBox(t *testing.T) {
 	f, b, home := eraseFixture(t)
 	outside := t.TempDir()
@@ -133,8 +180,19 @@ func TestEraseRefuses(t *testing.T) {
 				keep = filepath.Dir(home) + "/keep"
 			}
 			check(t, os.WriteFile(keep, nil, 0600))
+			if test == "swapped" {
+				check(t, os.Chmod(home, 0555))
+			}
 			if err := f.erase(t.Context(), b, dataDir); err == nil {
 				t.Fatal("accepted unsafe home")
+			}
+			if test == "swapped" {
+				st, err := os.Stat(home)
+				check(t, err)
+				check(t, os.Chmod(home, 0700))
+				if st.Mode().Perm() != 0555 {
+					t.Fatal("changed permissions before verifying the home")
+				}
 			}
 			_, err := os.Stat(keep)
 			check(t, err)
