@@ -85,7 +85,7 @@ metrics_exporter = "none"
 	bin := os.Getenv("NOCLIP_CODEX_BIN")
 	version := exec.Command(bin, "--version")
 	version.Env = cliEnv
-	if out, err := version.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "codex-cli 0.167.0" {
+	if out, err := version.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "codex-cli 0.177.3" {
 		t.Fatalf("CLI pin: %q %v", out, err)
 	}
 	t.Cleanup(func() {

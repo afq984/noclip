@@ -18,7 +18,7 @@ Related design documents:
 |---|---|---|
 | herdr TUI | `0.9.5` (protocol `22`) | Local PTY pane manager, status events, ANSI screen reads, text/key injection; isolated in `internal/herdrsock`. |
 | Claude Code | `2.1.330` (transcripts also checked on `2.1.316`; dialog notes from `2.1.299`) | TUI agent running inside herdr panes; PID session files, JSONL transcripts, interactive dialogs, ghost suggestions. |
-| Codex CLI | `0.167.0` (rollouts also checked on `0.162.1`, `0.163.0` fixtures) | TUI agent running inside herdr panes; embedded or shared app-server daemon mode, JSONL rollouts, Code Mode items, paste bursts, `/plan` questions. |
+| Codex CLI | `0.177.3` (rollouts also checked on `0.162.1`, `0.163.0` fixtures) | TUI agent running inside herdr panes; embedded or shared app-server daemon mode, JSONL rollouts, Code Mode items, paste bursts, `/plan` questions. |
 | Tailscale Serve | `1.104.5` | HTTPS termination and identity headers in front of the hub's private Unix socket ([build.md](../build.md#deploy-behind-tailscale-serve), [api.md §3.4](api.md#34-what-tailscale-serve-gives-and-what-we-still-own)). |
 | Chromium / Playwright | `158.0.8127.18` / `1.65.0` (rev `1254`) | Browser acceptance, real-hub E2E, service-worker push and scroll verification. |
 
@@ -406,7 +406,7 @@ pinned Claude Code and Codex CLIs end to end ([build.md](../build.md#real-claude
 ### Pinned binaries and isolation
 
 - **Pins (`MODULE.bazel`):** herdr `0.9.5` (`http_file`), Claude Code `2.1.330` (`@anthropic-ai/claude-code-linux-x64`,
-  167.3 MiB archive / 363.5 MiB binary), and Codex `0.167.0` (`codex-package-x86_64-unknown-linux-musl.tar.gz`,
+  167.3 MiB archive / 363.5 MiB binary), and Codex `0.177.3` (`codex-package-x86_64-unknown-linux-musl.tar.gz`,
   including sibling `codex-code-mode-host`, `codex-exec-server`, `codex-package.json`, `rg`, and
   `bwrap`). The harness uses the pinned binaries and stub credentials.
 - **Namespace sandbox (`realAgentNamespace` in `cmd/noclip/real_agent_test.go`):** the test re-execs
