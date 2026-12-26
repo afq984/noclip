@@ -5535,7 +5535,8 @@ button.change-past[aria-current="true"] {
     font-size: 0;
     line-height: 0;
   }
-  .change-line ~ .change-hunk {
+  .change-line ~ .change-hunk,
+  .line-block ~ .line-block > .change-hunk:first-child {
     margin-block: var(--space-1);
     border-top: 1px solid var(--border);
   }

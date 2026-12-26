@@ -611,7 +611,7 @@ test.describe("comments on a change's lines", () => {
     await expect(card(page)).toHaveCount(2);
     // Each card is below the last of its lines.
     await expect(
-      file(page, handler).locator(".change-body > *:not(.change-note)"),
+      file(page, handler).locator(".line-block > *:not(.change-note)"),
     ).toHaveText([
       /@@/,
       /31/,

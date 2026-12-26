@@ -45,6 +45,7 @@ import {
 import { dayOrTime } from "./presentation.ts";
 import { deskWidth } from "./file-view.ts";
 import { icon } from "./icons.ts";
+import { blockLines, wrappedRows } from "./line-blocks.ts";
 import { byTap, LinePicking, type Range } from "./line-picking.ts";
 import { RangeLines } from "./range-lines.ts";
 import { SelectingForComment, type Selected } from "./select-comment.ts";
@@ -82,6 +83,8 @@ type Section = {
   path: string;
   hunks: ChangeHunk[];
   rows: ChangeRow[];
+  /** The head of the hunk that begins with each row, and nothing for the rows inside one. */
+  heads: (string | undefined)[];
   first: number;
   digits: number;
 };
@@ -94,8 +97,11 @@ function sections(content: ChangeContent) {
     found = content.files.map((file) => {
       const hunks = changeHunks(file),
         rows = hunks.flatMap((hunk) => hunk.rows),
+        heads = hunks.flatMap((hunk) =>
+          hunk.rows.map((_, i) => (i ? undefined : hunk.head)),
+        ),
         path = changePath(file);
-      const section = { file, path, hunks, rows, first, digits: 0 };
+      const section = { file, path, hunks, rows, heads, first, digits: 0 };
       first += rows.length;
       for (const { old = 0, new: next = 0 } of rows)
         highest = Math.max(highest, old, next);
@@ -152,15 +158,41 @@ function row(line: ChangeRow, number: number | undefined, first: boolean) {
     ${end ? html`<p class="change-note">No newline at end of file</p>` : nothing}`;
 }
 
-/** A file's lines, each comment's card below the last of its own. */
-const body = (
-  { file, hunks, first, digits }: Section,
+/** What a part of the diff with these cards is drawn from. Not the words in the open field, the
+ * comment `writing`: it has them already. */
+const drawnFrom = (cards: readonly Card[], writing: string | undefined) =>
+  cards
+    .map(
+      ({ c, at }) =>
+        `${c.id} ${at.from} ${at.to} ${!!c.selection} ${c.id === writing ? "open" : c.text}`,
+    )
+    .join("\n");
+
+/** How many rows a block of a diff stands in, guessed until it's been drawn: long lines wrap. */
+function guessedRows({ rows, digits }: Section, from: number, to: number) {
+  // A character is about 7.8 px wide. At a desk the change has about half of the window, and two
+  // columns of numbers; a phone has one, and both have the + or − beside the text.
+  const desk = deskWidth().matches;
+  const fit =
+    Math.floor((window.innerWidth / (desk ? 2 : 1) - 36) / 7.8) -
+    (desk ? 2 : 1) * digits -
+    4;
+  const texts = rows.slice(from, to).map((line) => line.text);
+  return wrappedRows(texts, fit, desk ? 4 : 2);
+}
+
+/** A file's lines, each comment's card below the last of its own. The lines stand in blocks
+ * (line-blocks.ts). */
+function body(
+  section: Section,
   commentable: boolean,
   /** The row that Tab goes to is this file's first. */
   stop: boolean,
-  cards: (number: number) => unknown,
-) => {
-  let number = first;
+  cards: readonly Card[],
+  card: (card: Card) => unknown,
+  writing: string | undefined,
+) {
+  const { file, rows, heads, first, digits } = section;
   return html`<div
     class="change-body"
     ${ref((element) => {
@@ -169,16 +201,40 @@ const body = (
     })}
   >
     ${changeNotes(file).map((note) => html`<p class="change-note">${note}</p>`)}
-    ${hunks.map(
-      (hunk) =>
-        html`<div class="change-hunk">${hunk.head}</div>
-          ${hunk.rows.map((r) => {
-            const at = number++;
-            return html`${row(r, commentable ? at : undefined, stop && at === first)}${cards(at)}`;
-          })}`,
-    )}
+    ${Array.from({ length: Math.ceil(rows.length / blockLines) }, (_, i) => {
+      const from = i * blockLines,
+        to = Math.min(rows.length, from + blockLines);
+      const own = cards.filter(
+        ({ at }) => at.to >= first + from && at.to < first + to,
+      );
+      const tabbed = stop && !from;
+      // What this block is drawn from, and no more, so that the rest stay as they are.
+      return guard(
+        [rows, from, commentable, tabbed, drawnFrom(own, writing)],
+        () =>
+          html`<div
+            class="line-block"
+            data-start=${first + from}
+            data-stop=${first + to - 1}
+            ?data-cards=${own.length > 0}
+            ${ref((element) => {
+              if (element instanceof HTMLElement)
+                element.style.setProperty(
+                  "--block-height",
+                  `calc(${guessedRows(section, from, to)} * var(--leading-sm))`,
+                );
+            })}
+          >
+            ${rows.slice(from, to).map((r, j) => {
+              const at = first + from + j,
+                head = heads[from + j];
+              return html`${head ? html`<div class="change-hunk">${head}</div>` : nothing}${row(r, commentable ? at : undefined, tabbed && !j)}${own.filter((p) => p.at.to === at).map(card)}`;
+            })}
+          </div>`,
+      );
+    })}
   </div>`;
-};
+}
 
 const sameChange = (a: ChangePlace, b: ChangePlace | undefined) =>
   a.box === b?.box && a.change === b.change;
@@ -741,13 +797,6 @@ export class HubChangeView extends SignalWatcher(LitElement) {
         const own = placed.filter(
           ({ at }) => at.from >= first && at.from < first + rows.length,
         );
-        // Not the words in the open field: it has them already.
-        const drawn = own
-          .map(
-            ({ c, at }) =>
-              `${c.id} ${at.from} ${at.to} ${!!c.selection} ${c.id === writing ? "open" : c.text}`,
-          )
-          .join("\n");
         return html`<section class="change-file" aria-label=${named(file)}>
           <h2 class="change-head">
             <button
@@ -763,12 +812,22 @@ export class HubChangeView extends SignalWatcher(LitElement) {
           </h2>
           ${
             open
-              ? guard([file, commentable, drawn, section === stop], () =>
-                  body(section, commentable, section === stop, (number) =>
-                    own
-                      .filter(({ at }) => at.to === number)
-                      .map((p) => this.card(p)),
-                  ),
+              ? guard(
+                  [
+                    file,
+                    commentable,
+                    drawnFrom(own, writing),
+                    section === stop,
+                  ],
+                  () =>
+                    body(
+                      section,
+                      commentable,
+                      section === stop,
+                      own,
+                      (p) => this.card(p),
+                      writing,
+                    ),
                 )
               : nothing
           }

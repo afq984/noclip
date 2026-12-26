@@ -40,9 +40,9 @@ import { SelectingForComment, type Selected } from "./select-comment.ts";
 import { byTap, LinePicking, type Range } from "./line-picking.ts";
 import {
   blockLines,
-  columns,
   proseBlocks,
   widestLines,
+  wrappedRows,
 } from "./line-blocks.ts";
 import { choosePicture, pictureFileName, type Opened } from "./host-file.ts";
 import { icon } from "./icons.ts";
@@ -89,14 +89,9 @@ const desk = () => deskWidth().matches;
 function guessedRows(lines: readonly string[], top: number, bottom: number) {
   if (desk()) return bottom - top + 1;
   // A character is about 7.8 px wide, and the number stands beside the text.
-  const fit = Math.max(
-    20,
-    Math.floor((window.innerWidth - 40) / 7.8) - String(lines.length).length,
-  );
-  let n = 0;
-  for (let i = top - 1; i < bottom; i++)
-    n += Math.max(1, Math.ceil(columns(lines[i]!, 2) / fit));
-  return n;
+  const fit =
+    Math.floor((window.innerWidth - 40) / 7.8) - String(lines.length).length;
+  return wrappedRows(lines.slice(top - 1, bottom), fit, 2);
 }
 const indented = (space: string) =>
   space

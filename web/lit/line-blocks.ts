@@ -6,6 +6,18 @@
 /** How many lines a block has. */
 export const blockLines = 200;
 
+/** How many rows the lines stand in where those longer than `fit` columns wrap. */
+export function wrappedRows(
+  lines: readonly string[],
+  fit: number,
+  tab: number,
+) {
+  let n = 0;
+  for (const line of lines)
+    n += Math.max(1, Math.ceil(columns(line, tab) / Math.max(20, fit)));
+  return n;
+}
+
 /** The blocks under `element`, found without going into them. */
 function blocks(element: Element, found: HTMLElement[] = []) {
   for (const child of element.children)
