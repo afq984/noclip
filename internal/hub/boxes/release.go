@@ -148,7 +148,8 @@ func (r *router) release(ctx context.Context, k child, pass outputPass, discard 
 	defer unlock()
 	var forgetting bool
 	defer func() {
-		if err != nil && (forgetting || err != errReleaseWaiting && err != errStale && !errors.Is(err, sql.ErrNoRows)) {
+		if err != nil && (forgetting || err != errReleaseWaiting && err != errStale && !errors.Is(err, sql.ErrNoRows)) &&
+			!r.again(ctx, k, err) {
 			r.pause()
 		}
 	}()

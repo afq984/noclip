@@ -121,6 +121,12 @@ saves what it wrote, and then does what the pass showed:
   asks once and doesn't wait, since an agent that doesn't read could keep it closed for all.
 - After any failed call, a paused router or a journal that stays full, the loop ends, and
   the box is opened again.
+- **One agent's error is its own.** An error in reading or tending one agent that isn't the box's (a lost or silent
+  connection, a call given up, records that changed under the reader) opens the box again the first time, which settles
+  what it left. If that agent fails again the box stays open, the agent is logged once and tried again each pass. After
+  5 s of that it gets an `unfollowed` fault on stdout: nothing more of its
+  output is read, its page shows `output_unusable`, and it takes only what stops it. Like any faulted output, it is
+  released once it has ended, with what was unread saved.
 - Opening a box with a full journal waits until its agents pause, to tell whether a line is
   stuck there. If they don't pause for 5 seconds, the box opens all the same, and the log says
   so. Its loop then finds a stuck line once they do.

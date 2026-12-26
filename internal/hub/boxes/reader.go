@@ -27,6 +27,7 @@ type readProgress struct {
 	savedOut, savedErr int64 // committed offsets, excluding any read-ahead
 	More, Partial      bool
 	Capped             bool
+	Failed             bool // the visit ended in an error of the agent's own
 }
 
 // Serialize visits through the last confirmation. A waiter must load
@@ -147,7 +148,9 @@ func (r *router) readOutput(ctx context.Context, k child, unchanged int64, commi
 	}
 	x := outputReader{k: k, in: in, commit: commit, publish: publish}
 	if err := x.drain(ctx, r, unchanged); err != nil {
-		r.pause()
+		if !r.again(ctx, k, err) {
+			r.pause()
+		}
 		return readProgress{}, err
 	}
 	x.savedOut, x.savedErr = x.in.Checkpoint.Stdout, x.in.Checkpoint.Stderr
@@ -189,6 +192,16 @@ func (x *outputReader) drain(ctx context.Context, r *router, unchanged int64) er
 	x.Stdout.End, x.Stderr.End = max(c.Stdout, unchanged), c.Stderr
 	if err := x.checkCap(ctx, r.local); err != nil {
 		return err
+	}
+	var aside bool
+	if err := r.local.db.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM box_stream_ranges
+		WHERE box=? AND instance=? AND process=? AND kind='fault' AND code=?)`,
+		x.k.Box, x.k.Instance, x.k.Process, unfollowed).Scan(&aside); err != nil {
+		return err
+	}
+	if aside {
+		x.Stdout.Stalled, x.Stderr.Stalled = true, true
+		return nil
 	}
 	for round := 1; ; round++ {
 		var faults []streamRange

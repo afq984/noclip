@@ -217,7 +217,10 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 	}
 	for _, a := range all {
 		if err == nil {
-			err = x.tend(ctx, a, before[a.child], *pass)
+			// One agent's failure isn't the others'.
+			if e := x.tend(ctx, a, before[a.child], *pass); e != nil && !x.setAside(ctx, a.child, "tend", e) {
+				err = e
+			}
 		}
 		if a.changed {
 			x.m.convs.changed(a.AgentRun)

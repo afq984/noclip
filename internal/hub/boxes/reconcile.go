@@ -168,7 +168,7 @@ func (r *router) reconcile(ctx context.Context, b box) (outputPass, error) {
 				if p.Exit != nil || p.ExitUnknown {
 					if err := r.release(ctx, k, pass, false); err == nil {
 						released = true
-					} else if err != errReleaseWaiting {
+					} else if err != errReleaseWaiting && !r.setAside(ctx, k, "tend", err) {
 						return outputPass{}, err
 					}
 				}
