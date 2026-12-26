@@ -15,6 +15,7 @@ import {
 import type { FileSelection } from "./file-view.ts";
 import { icon } from "./icons.ts";
 import type { HubStore } from "./model.ts";
+import type { ChangePlace } from "./state.ts";
 import { SheetElement } from "./sheet.ts";
 
 // Comments on lines where they're seen apart from their file: the chip above the message field,
@@ -26,6 +27,16 @@ export function commentChip(
   open: (trigger: HTMLElement) => void,
 ) {
   const files = [...new Set(comments.map((c) => c.path))];
+  // All on one revision of one change, that says more than a file's name.
+  const [first] = comments;
+  const revision = comments.every(
+    (c) =>
+      c.change &&
+      c.change.id === first!.change?.id &&
+      c.change.revision === first!.change.revision,
+  )
+    ? first!.change!.revision
+    : undefined;
   return html`<button
     type="button"
     class="att att--comments"
@@ -37,9 +48,11 @@ export function commentChip(
       ><b>${commentCount(comments.length)}</b
       ><small
         >${
-          files.length === 1
-            ? attachmentName(files[0]!.slice(files[0]!.lastIndexOf("/") + 1))
-            : `${files.length} files`
+          revision
+            ? `Revision ${revision}`
+            : files.length === 1
+              ? attachmentName(files[0]!.slice(files[0]!.lastIndexOf("/") + 1))
+              : `${files.length} files`
         }</small
       ></span
     >
@@ -55,6 +68,28 @@ function row(c: LineComment, open: (event: Event) => void) {
     >
     <span>${c.text}</span>
   </button>`;
+}
+
+/** Asks the screen to show a change's revision at a comment on it. Only a host's agents present
+ * changes. */
+function showChange(
+  from: Element,
+  c: LineComment & { title?: string; id?: string },
+) {
+  const { id: change, revision } = c.change!;
+  from.dispatchEvent(
+    new CustomEvent<ChangePlace>("chat-change", {
+      bubbles: true,
+      detail: {
+        box: "host",
+        change,
+        revision,
+        // A sent comment doesn't have it: the view has it once it has read the change.
+        title: c.title ?? "Change",
+        ...(c.id ? { comment: c.id } : {}),
+      },
+    }),
+  );
 }
 
 /** Asks the screen to show a comment's file at its lines, as a link to it would. */
@@ -92,9 +127,10 @@ export class HubSentComments extends LitElement {
     const shown = this.all ? this.comments : this.comments.slice(0, 3);
     const rest = this.comments.length - shown.length;
     return html`${shown.map((c) =>
-      row(c, (event) =>
-        show(this, place(this.machine, c), event.currentTarget as HTMLElement),
-      ),
+      row(c, (event) => {
+        if (c.change) return showChange(this, c);
+        show(this, place(this.machine, c), event.currentTarget as HTMLElement);
+      }),
     )}${
       rest
         ? html`<button
@@ -135,7 +171,13 @@ export class HubCommentsSheet extends SheetElement {
             (c) =>
               html`<li>
                 ${row(c, () => {
-                  show(this, { ...place(this.m, c), comment: c.id }, this.chip);
+                  if (c.change) showChange(this, c);
+                  else
+                    show(
+                      this,
+                      { ...place(this.m, c), comment: c.id },
+                      this.chip,
+                    );
                   this.close();
                 })}
                 <button
@@ -173,6 +215,9 @@ export class HubCommentsSheet extends SheetElement {
 }
 
 declare global {
+  interface HTMLElementEventMap {
+    "chat-change": CustomEvent<ChangePlace>;
+  }
   interface HTMLElementTagNameMap {
     "hub-sent-comments": HubSentComments;
     "hub-comments-sheet": HubCommentsSheet;

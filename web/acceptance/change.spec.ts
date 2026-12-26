@@ -529,3 +529,189 @@ test("a card stands below the step that presented, outside the folded steps, and
   ]);
   await expect(page.locator("button.change-past, .change-card")).toHaveCount(0);
 });
+
+/** Keeps the payload of each `box.send`. */
+const record = (page: Page) =>
+  page.evaluate(() => {
+    const store = document.querySelector("hub-transcript")!.model;
+    const ask = store.askRequest.bind(store);
+    const sent: unknown[] = [];
+    Object.assign(window, { sent });
+    store.askRequest = (message) => {
+      if (message.t === "box.send") sent.push(message.payload);
+      return ask(message);
+    };
+  });
+const sent = (page: Page) =>
+  page.evaluate(() => (window as unknown as { sent: unknown[] }).sent);
+const chip = (page: Page) => page.getByTestId("comment-chip");
+const card = (page: Page) => view(page).locator(".comment");
+const field = (page: Page, on: string) =>
+  view(page).getByRole("textbox", { name: `Comment on ${on}` });
+const gutter = (page: Page, name: string, line: string) =>
+  file(page, name).getByRole("button", {
+    name: `Comment on ${line}`,
+    exact: true,
+  });
+const add = (page: Page) =>
+  view(page).getByRole("button", { name: "Add comment" }).click();
+
+test.describe("comments on a change's lines", () => {
+  test.use({ viewport: { width: 1106, height: 723 } });
+  const handler = "orders/handler.go";
+
+  test("go on added and removed lines, wait with those on files, and are sent", async ({
+    page,
+  }) => {
+    await open(page);
+    await record(page);
+    await gutter(page, handler, "removed line 32").click();
+    await field(page, "removed line 32").fill("Keep Insert.");
+    await add(page);
+    await expect(card(page).locator("small")).toHaveText("Removed line 32");
+    await expect(chip(page)).toHaveText(/1 comment\s*Revision 1/);
+
+    // A drag over removed and added lines: their numbers are of two files.
+    const from = await gutter(page, handler, "removed line 32").boundingBox();
+    const to = await gutter(page, handler, "line 33").boundingBox();
+    await page.mouse.move(from!.x + 4, from!.y + 4);
+    await page.mouse.down();
+    await page.mouse.move(to!.x + 4, to!.y + 4);
+    await page.mouse.up();
+    await field(page, "removed line 32 to line 33").fill("Both of these.");
+    await add(page);
+    await expect(card(page)).toHaveCount(2);
+    // Each card is below the last of its lines.
+    await expect(
+      file(page, handler).locator(".change-body > *:not(.change-note)"),
+    ).toHaveText([
+      /@@/,
+      /31/,
+      /32/,
+      /Keep Insert/,
+      /32/,
+      /33/,
+      /Both of/,
+      /}/,
+      /@@/,
+      /the end/,
+    ]);
+    await expect(view(page).locator(".range-line")).toHaveCount(2);
+
+    // They're the change's and its revision's, after a reload too.
+    await page.reload();
+    await expect(card(page)).toHaveCount(2);
+    await record(page);
+    await page.getByTestId("composer-input").fill("Two things:");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect.poll(() => sent(page)).toHaveLength(1);
+    expect(await sent(page)).toEqual([
+      {
+        text: "Two things:",
+        comments: [
+          expect.objectContaining({
+            path: handler,
+            line: 32,
+            lines: ["\torder := s.store.Insert(in)"],
+            text: "Keep Insert.",
+            change: { id: "c1", revision: 1, marks: "-", old: true },
+          }),
+          expect.objectContaining({
+            line: 32,
+            endLine: 33,
+            change: { id: "c1", revision: 1, marks: "-++", old: true },
+          }),
+        ],
+      },
+    ]);
+    const [{ comments }] = (await sent(page)) as [{ comments: object[] }];
+    for (const comment of comments)
+      for (const key of ["id", "title", "hash", "of", "open"])
+        expect(comment).not.toHaveProperty(key);
+    await expect(card(page)).toHaveCount(0);
+    await expect(chip(page)).toHaveCount(0);
+  });
+
+  test("a range stays in its file, and Escape closes the field before the change", async ({
+    page,
+  }) => {
+    await open(page);
+    const from = await gutter(page, handler, "line 33").boundingBox();
+    const to = await gutter(page, "orders/keys.go", "line 2").boundingBox();
+    await page.mouse.move(from!.x + 4, from!.y + 4);
+    await page.mouse.down();
+    await page.mouse.move(to!.x + 4, to!.y + 4);
+    await page.mouse.up();
+    await field(page, "line 33").fill("Only this.");
+    await page.keyboard.press("Escape");
+    await expect(view(page).getByRole("textbox")).toHaveCount(0);
+    await expect(card(page)).toContainText("Only this.");
+    await page.keyboard.press("Escape");
+    await expect(view(page)).toHaveCount(0);
+  });
+
+  test("from the chip's list, a comment's change opens at it", async ({
+    page,
+  }) => {
+    await open(page);
+    await gutter(page, "orders/keys.go", "line 50").click();
+    await field(page, "line 50").fill("Why fifty?");
+    await add(page);
+    await page.getByRole("button", { name: "Close change" }).click();
+    await expect(view(page)).toHaveCount(0);
+    await chip(page).click();
+    const list = page.getByRole("dialog", { name: "Comments" });
+    await expect(list.locator(".comment-row small")).toHaveText("keys.go:50");
+    await list
+      .getByRole("button", { name: /Why fifty/ })
+      .first()
+      .click();
+    await expect(card(page)).toBeInViewport();
+    await expect(summary(page)).toHaveText(/^\s*Revision\s+1\s+·/);
+  });
+
+  test("a hub that offers no comments has a change without them", async ({
+    page,
+  }) => {
+    await page.goto(agent);
+    await expect(page.getByTestId("composer-input")).toBeVisible();
+    await page.evaluate(() => {
+      window.__mockHub!.offerComments(false);
+      window.__mockHub!.online(false);
+      window.__mockHub!.online(true);
+    });
+    await open(page, 1, false);
+    await expect(file(page, handler)).toBeVisible();
+    await expect(view(page).locator("[data-gutter]")).toHaveCount(0);
+  });
+});
+
+test.describe("comments on a change's lines, on a phone", () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  test("a tap marks a line, and the bar asks for the comment", async ({
+    page,
+  }) => {
+    await open(page);
+    const bar = view(page).getByTestId("comment-bar");
+    await expect(bar).toContainText("Tap a line to comment");
+    const line = (text: string) =>
+      view(page)
+        .locator(".change-line", { hasText: text })
+        .locator(".file-line-text");
+    await line("order := s.store").tap();
+    await expect(bar).toContainText("Removed line 32");
+    await line("return").first().tap();
+    await expect(bar).toContainText("Removed line 32 to line 33");
+    // Another file's line starts anew.
+    await line("key 2").first().tap();
+    await expect(bar).toContainText("Line 2");
+    await bar.getByRole("button", { name: "Comment" }).click();
+    await field(page, "line 2").fill("A constant.");
+    await add(page);
+    await expect(bar).toContainText("1 comment");
+    await bar.getByRole("button", { name: "Write message" }).click();
+    await expect(view(page)).toHaveCount(0);
+    await expect(page.getByTestId("composer-input")).toBeFocused();
+  });
+});

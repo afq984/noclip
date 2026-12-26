@@ -125,7 +125,7 @@ export class RangeLines implements ReactiveController {
       ? [...container.querySelectorAll<Row>("[data-from]")]
       : [];
     const stands = this.standsOut(cards);
-    const code = container.classList.contains("file-lines");
+    const code = container.matches(".file-lines, .change-files");
     const origin = layer.getBoundingClientRect();
     const drawn: { end: number; lane: number }[] = [];
     let used = 0;

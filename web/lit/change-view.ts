@@ -1,15 +1,39 @@
 import { LitElement, html, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { guard } from "lit/directives/guard.js";
+import { ifDefined } from "lit/directives/if-defined.js";
 import { ref } from "lit/directives/ref.js";
 import { repeat } from "lit/directives/repeat.js";
 import { SignalWatcher } from "@lit-labs/signals";
+import { uuid4 } from "../shared/uuid.ts";
 import { attachmentName } from "../shared/chat.ts";
+import { boxMachine } from "../shared/box-address.ts";
 import type { ChangeContent, FileDiff } from "../shared/protocol.ts";
+import {
+  changePath,
+  lineOf,
+  quoteRows,
+  rowsOfComment,
+} from "./change-comments.ts";
 import { latestRevision } from "./change-card.ts";
-import { changeHunks, changeNotes, type ChangeRow } from "./change-rows.ts";
+import {
+  changeHunks,
+  changeNotes,
+  type ChangeHunk,
+  type ChangeRow,
+} from "./change-rows.ts";
+import { commentBar, commentCard, lineRange } from "./comment-card.ts";
+import { CommentField } from "./comment-field.ts";
+import {
+  commentsOf,
+  commentsOwner,
+  removedRange,
+  type Comment,
+} from "./comments.ts";
 import { deskWidth } from "./file-view.ts";
 import { icon } from "./icons.ts";
+import { byTap, LinePicking, type Range } from "./line-picking.ts";
+import { RangeLines } from "./range-lines.ts";
 import type { HubStore } from "./model.ts";
 import { keepTab, PaneEscape } from "./side-pane.ts";
 import type { ChangePlace } from "./state.ts";
@@ -30,16 +54,60 @@ const what = { add: "New", delete: "Deleted", copy: "Copy" } as Record<
 const counts = (added: number, removed: number) =>
   html`<span class="add">+${added}</span> <span class="del">−${removed}</span>`;
 
+/** A file of the change, and its rows: `first` is the number its first row has among all the
+ * rows of the change, the first of those being 1. */
+type Section = {
+  file: FileDiff;
+  path: string;
+  hunks: ChangeHunk[];
+  rows: ChangeRow[];
+  first: number;
+};
+const numbered = new WeakMap<ChangeContent, Section[]>();
+function sections(content: ChangeContent) {
+  let found = numbered.get(content);
+  if (!found) {
+    let first = 1;
+    found = content.files.map((file) => {
+      const hunks = changeHunks(file),
+        rows = hunks.flatMap((hunk) => hunk.rows);
+      const section = { file, path: changePath(file), hunks, rows, first };
+      first += rows.length;
+      return section;
+    });
+    numbered.set(content, found);
+  }
+  return found;
+}
+
+/** A comment, and the numbers of the rows it's on. */
+type Placed = { c: Comment; at: Range };
+
 /** A line, its wrapped rest two characters further in than it begins. Set on the element: the
- * page's policy allows no style attribute. */
-function row({ mark, old, new: next, text, end }: ChangeRow) {
+ * page's policy allows no style attribute. With a `number` one can comment on it: the cell that
+ * has its line number is the stop for the keyboard. */
+function row(line: ChangeRow, number: number | undefined) {
+  const { mark, old, new: next, text, end } = line;
   const space = /^[ \t]*/.exec(text)![0];
+  const cell = (side: "old" | "new", value: number | undefined) => {
+    const stop = number !== undefined && (side === "old") === (mark === "-");
+    return html`<span
+      class=${`change-${side}`}
+      ?data-gutter=${number !== undefined}
+      role=${ifDefined(stop ? "button" : undefined)}
+      tabindex=${ifDefined(stop ? (number === 1 ? 0 : -1) : undefined)}
+      aria-label=${ifDefined(stop ? `Comment on ${mark === "-" ? "removed " : ""}line ${lineOf(line)}` : undefined)}
+      >${value}</span
+    >`;
+  };
   return html`<div
       class=${mark === "+" ? "change-line change-line--add" : mark === "-" ? "change-line change-line--del" : "change-line"}
+      data-from=${ifDefined(number)}
     >
-      <span class="change-old">${old}</span
-      ><span class="change-new">${next}</span
-      ><span class="change-sign">${mark === "-" ? "−" : mark}</span
+      ${cell("old", old)}${cell("new", next)}<span
+        class="change-sign"
+        ?data-gutter=${number !== undefined}
+        >${mark === "-" ? "−" : mark}</span
       ><span
         class="file-line-text"
         ${ref((element) => {
@@ -55,11 +123,14 @@ function row({ mark, old, new: next, text, end }: ChangeRow) {
     ${end ? html`<p class="change-note">No newline at end of file</p>` : nothing}`;
 }
 
-const body = (file: FileDiff) => {
-  const hunks = changeHunks(file);
-  const widest = hunks
-    .flatMap((hunk) => hunk.rows)
-    .reduce((n, r) => Math.max(n, r.old ?? 0, r.new ?? 0), 0);
+/** A file's lines, each comment's card below the last of its own. */
+const body = (
+  { file, hunks, rows, first }: Section,
+  commentable: boolean,
+  cards: (number: number) => unknown,
+) => {
+  const widest = rows.reduce((n, r) => Math.max(n, r.old ?? 0, r.new ?? 0), 0);
+  let number = first;
   return html`<div
     class="change-body"
     ${ref((element) => {
@@ -71,7 +142,10 @@ const body = (file: FileDiff) => {
     ${hunks.map(
       (hunk) =>
         html`<div class="change-hunk">${hunk.head}</div>
-          ${hunk.rows.map(row)}`,
+          ${hunk.rows.map((r) => {
+            const at = number++;
+            return html`${row(r, commentable ? at : undefined)}${cards(at)}`;
+          })}`,
     )}
   </div>`;
 };
@@ -99,14 +173,35 @@ export class HubChangeView extends SignalWatcher(LitElement) {
   private from: HTMLElement | undefined;
   private width = deskWidth();
   private widthChanged = () => this.requestUpdate();
+  /** The comment that's still to be brought into view. */
+  private scrollTarget: string | undefined;
+  private field = new CommentField(
+    this,
+    () => this.model,
+    () => this.owner,
+  );
+  private picking = new LinePicking(this, {
+    pick: (range) => this.pick(range),
+    extend: (range) => this.extend(range),
+    writing: () => this.writingAt(),
+    together: (a, b) => this.sectionOf(a.from) === this.sectionOf(b.from),
+  });
 
   constructor() {
     super();
+    new RangeLines(this, () => this.field.writing?.c.id);
     new PaneEscape(
       this,
       () => !!this.place,
-      () => (this.listing ? (this.listing = "") : this.close()),
+      () => this.escape(),
     );
+  }
+
+  /** The list closes first, then an open comment, then marks come off, then the change. */
+  private escape() {
+    if (this.listing) this.listing = "";
+    else if (this.field.writing) this.field.finish();
+    else if (!this.picking.unmark()) this.close();
   }
   protected createRenderRoot() {
     return this;
@@ -122,11 +217,23 @@ export class HubChangeView extends SignalWatcher(LitElement) {
 
   protected willUpdate(changed: PropertyValues<this>) {
     if (!changed.has("place")) return;
+    const before = changed.get("place");
+    this.scrollTarget = this.place?.comment;
+    // The revision on screen, asked for again: only where to look has changed.
+    if (
+      this.content &&
+      this.place &&
+      sameChange(this.place, before) &&
+      this.place.revision === before?.revision
+    )
+      return;
+    this.field.leave();
+    this.picking.unmark();
     this.content = this.refused = undefined;
     this.waiting = false;
     this.listing = "";
     this.folded = new Set();
-    if (this.place && !sameChange(this.place, changed.get("place")))
+    if (this.place && !sameChange(this.place, before))
       this.opened = this.latest();
     if (this.place) void this.load(this.place);
   }
@@ -153,6 +260,12 @@ export class HubChangeView extends SignalWatcher(LitElement) {
         this.from?.isConnected
       )
         this.from.focus();
+    }
+    if (this.scrollTarget && this.content) {
+      this.querySelector(
+        `#comment-${CSS.escape(this.scrollTarget)}`,
+      )?.scrollIntoView({ block: "center" });
+      this.scrollTarget = undefined;
     }
     if (this.waiting && this.place && this.model.online) {
       this.waiting = false;
@@ -214,6 +327,156 @@ export class HubChangeView extends SignalWatcher(LitElement) {
 
   private close() {
     this.dispatchEvent(new Event("close"));
+  }
+
+  /** Whose comments the change takes: a host agent's, on screen beside it. */
+  private get owner() {
+    const place = this.place;
+    return place && this.model.boxSupport?.changes
+      ? commentsOwner(this.model, boxMachine(place.box))
+      : undefined;
+  }
+
+  private sectionOf(number: number) {
+    return (
+      this.content &&
+      sections(this.content).findLast((section) => section.first <= number)
+    );
+  }
+
+  /** The rows that the open field's comment is on. */
+  private writingAt() {
+    const c = this.field.writing?.c;
+    return c && this.content ? this.placeOf(c)?.at : undefined;
+  }
+
+  private placeOf(c: Comment): Placed | undefined {
+    const section = sections(this.content!).find((s) => s.path === c.path);
+    const at = section && rowsOfComment(section.rows, c);
+    return at
+      ? {
+          c,
+          at: { from: section.first + at.from, to: section.first + at.to },
+        }
+      : undefined;
+  }
+
+  /** What a comment holds of the rows `from` to `to`, which are of one file. */
+  private quote({ from, to }: Range) {
+    const { path, rows, first } = this.sectionOf(from)!,
+      { change: id, revision } = this.place!;
+    return {
+      path,
+      ...quoteRows(
+        rows,
+        { from: from - first, to: to - first },
+        { id, revision },
+      ),
+    };
+  }
+
+  /** A comment's field comes up below the lines. Nothing is kept before its first letter. */
+  private pick(range: Range) {
+    if (!this.owner || !this.content) return;
+    this.field.open({
+      id: uuid4(),
+      ...this.quote(range),
+      title: this.content.title,
+      hash: 0,
+      of: 0,
+      seenAt: Date.now(),
+      text: "",
+    });
+  }
+
+  /** Shift+click with a field open: the nearer end of its lines goes there. */
+  private extend(to: Range) {
+    const at = this.writingAt(),
+      open = this.field.writing?.c;
+    if (!at || !open || this.sectionOf(at.from) !== this.sectionOf(to.from))
+      return false;
+    const first =
+      to.from < at.from ||
+      (to.to <= at.to && to.from - at.from <= at.to - to.to);
+    const range = first
+      ? { from: to.from, to: at.to }
+      : { from: at.from, to: to.to };
+    const { endLine, more, ...c } = open;
+    this.field.type(c.text, { ...c, ...this.quote(range) });
+    return true;
+  }
+
+  /** The comments on this revision, the open one as it stands in its field, each with its rows:
+   * in the order their cards stand. */
+  private placed(): Placed[] {
+    const place = this.place!;
+    return this.field
+      .all(
+        (c) =>
+          c.change?.id === place.change && c.change.revision === place.revision,
+        () => this.place === place,
+      )
+      .flatMap((c) => this.placeOf(c) ?? [])
+      .sort((a, b) => a.at.to - b.at.to || b.at.from - a.at.from);
+  }
+
+  private card({ c, at }: Placed) {
+    const removed = removedRange(c);
+    const name =
+      removed ?? lineRange({ from: c.line, to: c.endLine ?? c.line });
+    return commentCard(
+      c,
+      { on: name.toLowerCase(), above: name, numbers: true },
+      at,
+      c.id === this.field.writing?.c.id,
+      c.id === this.field.focusOn,
+      {
+        type: (text) => this.field.type(text),
+        done: () => this.field.finish(),
+        remove: () => this.field.discard(c.id),
+        edit: () => this.field.open(c),
+      },
+    );
+  }
+
+  /** Back to the conversation, the cursor in its message field. */
+  private write() {
+    const owner = this.owner;
+    this.field.finish();
+    // The field gets the focus, not what opened the change.
+    if (!this.width.matches) this.from = undefined;
+    if (owner)
+      this.dispatchEvent(
+        new CustomEvent("write-message", {
+          detail: { m: owner.m, term: owner.term },
+        }),
+      );
+  }
+
+  private bar() {
+    const owner = this.owner;
+    if (!byTap() || !owner || !this.content) return nothing;
+    const marked = this.picking.marked;
+    let name: string | undefined;
+    if (marked) {
+      const q = this.quote(marked);
+      name =
+        removedRange({ ...q, text: "", seenAt: 0 }) ??
+        lineRange({ from: q.line, to: q.endLine ?? q.line });
+    }
+    return commentBar(
+      name,
+      commentsOf(this.model, owner).length,
+      "line",
+      {
+        comment: () => this.picking.comment(),
+        unmark: () => this.picking.unmark(),
+        write: () => this.write(),
+        press: () => {},
+        commentSelected: () => {},
+      },
+      { words: undefined, selectable: false },
+    );
   }
 
   /** The newest revision of this change that the app knows of: also one whose call has just
@@ -310,11 +573,25 @@ export class HubChangeView extends SignalWatcher(LitElement) {
       return html`<div class="file-center">
         <span class="spinner" role="status" aria-label="Loading change"></span>
       </div>`;
-    return repeat(
-      this.content.files,
-      (file) => file,
-      (file) => {
-        const open = !this.folded.has(file);
+    const placed = this.placed(),
+      commentable = !!this.owner,
+      writing = this.field.writing?.c.id;
+    const files = repeat(
+      sections(this.content),
+      (section) => section.file,
+      (section) => {
+        const { file, first, rows } = section,
+          open = !this.folded.has(file);
+        const own = placed.filter(
+          ({ at }) => at.from >= first && at.from < first + rows.length,
+        );
+        // Not the words in the open field: it has them already.
+        const drawn = own
+          .map(
+            ({ c, at }) =>
+              `${c.id} ${at.from} ${at.to} ${c.id === writing ? "open" : c.text}`,
+          )
+          .join("\n");
         return html`<section class="change-file" aria-label=${named(file)}>
           <h2 class="change-head">
             <button
@@ -330,10 +607,24 @@ export class HubChangeView extends SignalWatcher(LitElement) {
               >
             </button>
           </h2>
-          ${open ? guard([file], () => body(file)) : nothing}
+          ${
+            open
+              ? guard([file, commentable, drawn], () =>
+                  body(section, commentable, (number) =>
+                    own
+                      .filter(({ at }) => at.to === number)
+                      .map((p) => this.card(p)),
+                  ),
+                )
+              : nothing
+          }
         </section>`;
       },
     );
+    return html`<div class="change-files">
+      ${files}
+      <div class="range-layer" aria-hidden="true"></div>
+    </div>`;
   }
 
   protected render() {
@@ -397,6 +688,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
         }
       </header>
       <div class="viewer-stage">${this.stage()}</div>
+      ${this.bar()}
       ${
         this.listing === "files" && content
           ? html`<ul class="change-list" aria-label="Files">

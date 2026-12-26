@@ -5155,6 +5155,58 @@ button.change-past[aria-current="true"] {
 .change-card .chev {
   flex: none;
 }
+/* Comments on a change's lines. Where one can comment, there's room between the + and − and the
+   code for the lines that join comments to theirs: always, so that nothing moves when one comes. */
+.change-files {
+  position: relative;
+  min-width: 0;
+  padding-bottom: var(--space-2);
+}
+.change-line[data-from] {
+  --sign: calc(2ch + 20px);
+}
+.change-line [data-gutter] {
+  position: relative;
+  cursor: pointer;
+}
+.change-line[data-marked],
+.change-line[data-stands=""] {
+  background-image: linear-gradient(var(--bg-hover) 0 0);
+}
+.change-line:is([data-marked], [data-stands]) :is(.change-old, .change-new) {
+  color: var(--text);
+  font-weight: var(--weight-strong);
+}
+.change-line[data-marked=""] {
+  box-shadow: inset 3px 0 var(--accent);
+}
+@media (pointer: fine) {
+  /* Over the + or −, off the comments' lines. */
+  .change-line:hover .change-sign[data-gutter]::after {
+    content: "+";
+    position: absolute;
+    top: 50%;
+    left: -2px;
+    width: 18px;
+    height: 18px;
+    translate: 0 -50%;
+    border-radius: var(--radius-sm);
+    background: var(--accent);
+    color: var(--on-accent);
+    text-align: center;
+    line-height: 18px;
+  }
+}
+.change-body {
+  --gutter-width: calc(2 * (var(--digits) + 2 * var(--space-2)) + 2ch + 20px);
+}
+.change-body .comment {
+  --comment-inset: var(--gutter-width);
+  position: static;
+  width: auto;
+  max-width: 560px;
+  margin-right: var(--space-4);
+}
 /* A later revision, told under the head while an earlier one is being read. */
 .viewer--change .viewer-bar {
   flex-wrap: wrap;
@@ -5245,7 +5297,10 @@ button.change-past[aria-current="true"] {
   --number: calc(var(--digits) + 2 * var(--space-2));
   --tab: 4;
   display: grid;
-  grid-template-columns: var(--number) var(--number) 2ch minmax(0, 1fr);
+  grid-template-columns: var(--number) var(--number) var(--sign, 2ch) minmax(
+      0,
+      1fr
+    );
   font-family: var(--font-mono);
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
@@ -5332,7 +5387,10 @@ button.change-past[aria-current="true"] {
 @media (max-width: 899px) {
   .change-line {
     --tab: 2;
-    grid-template-columns: var(--number) 2ch minmax(0, 1fr);
+    grid-template-columns: var(--number) var(--sign, 2ch) minmax(0, 1fr);
+  }
+  .change-body {
+    --gutter-width: calc(var(--digits) + 2 * var(--space-2) + 2ch + 20px);
   }
   .change-line:not(.change-line--del) .change-old,
   .change-line--del .change-new {

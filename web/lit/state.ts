@@ -37,6 +37,8 @@ export type ChangePlace = {
   title: string;
   /** The newest revision known where this one was chosen. */
   latest?: number;
+  /** A comment to bring into view. */
+  comment?: string;
 };
 
 /** The change that a history entry has over its screen, if it has one. */

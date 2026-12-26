@@ -1,0 +1,72 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { changeHunks } from "./change-rows.ts";
+import { quoteRows, rowsOfComment } from "./change-comments.ts";
+import { commentName, commentPlace, removedRange } from "./comments.ts";
+
+// Old lines 36–39 and new ones 36–38: two removed, one added.
+const rows = changeHunks({
+  path: "orders/handler.go",
+  op: "modify",
+  added: 1,
+  removed: 2,
+  hunks: [
+    {
+      old: [36, 4],
+      new: [36, 3],
+      lines: [" a", "-b", "-c", "+d", " e"],
+    },
+  ],
+}).flatMap((hunk) => hunk.rows);
+const change = { id: "c1", revision: 2 };
+const on = (from: number, to: number) => {
+  const comment = {
+    path: "orders/handler.go",
+    text: "",
+    seenAt: 0,
+    ...quoteRows(rows, { from, to }, change),
+  };
+  assert.deepEqual(rowsOfComment(rows, comment), { from, to });
+  return comment;
+};
+
+test("a comment on a diff's lines counts removed ones in the old file, and says so", () => {
+  for (const [from, to, line, endLine, marks, name] of [
+    [0, 0, 36, undefined, " ", undefined],
+    [1, 1, 37, undefined, "-", "Removed line 37"],
+    [1, 2, 37, 38, "--", "Removed lines 37–38"],
+    [1, 3, 37, 37, "--+", "Removed line 37 to line 37"],
+    [0, 2, 36, 38, " --", "Line 36 to removed line 38"],
+    [3, 4, 37, 38, "+ ", undefined],
+  ] as const) {
+    const comment = on(from, to);
+    assert.equal(comment.line, line);
+    assert.equal(comment.endLine, endLine);
+    assert.equal(comment.change.marks, marks);
+    assert.equal(removedRange(comment), name);
+  }
+  assert.equal(commentPlace(on(1, 1)), "handler.go, removed line 37");
+  assert.equal(commentPlace(on(3, 4)), "handler.go:37–38");
+  assert.equal(commentName(on(0, 0)).place, "36");
+});
+
+test("only the first ten lines of a long range are quoted, with their marks", () => {
+  const long = changeHunks({
+    path: "a",
+    op: "add",
+    added: 12,
+    removed: 0,
+    hunks: [
+      {
+        old: [0, 0],
+        new: [1, 12],
+        lines: Array.from({ length: 12 }, (_, i) => `+${i}`),
+      },
+    ],
+  }).flatMap((hunk) => hunk.rows);
+  const comment = quoteRows(long, { from: 0, to: 11 }, change);
+  assert.equal(comment.lines.length, 10);
+  assert.equal(comment.change.marks, "++++++++++");
+  assert.equal(comment.more, 2);
+  assert.equal(comment.endLine, 12);
+});

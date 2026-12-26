@@ -30,6 +30,8 @@ type Picks = {
   extend(range: Range): boolean;
   /** The lines of the open field, which stay marked. */
   writing(): Range | undefined;
+  /** Whether lines of both can be in one range: not where they're of two files. */
+  together?(a: Range, b: Range): boolean;
 };
 
 export class LinePicking implements ReactiveController {
@@ -63,6 +65,10 @@ export class LinePicking implements ReactiveController {
   }
   hostUpdated() {
     this.paint();
+  }
+
+  private together(a: Range, b: Range) {
+    return this.picks.together?.(a, b) ?? true;
   }
 
   private mark(range: Range | undefined) {
@@ -110,12 +116,19 @@ export class LinePicking implements ReactiveController {
     event.preventDefault();
     const at = rangeOf(row);
     if (event.shiftKey && this.picks.extend(at)) return;
-    const start = event.shiftKey && this.anchor ? this.anchor : at;
+    const start =
+      event.shiftKey && this.anchor && this.together(this.anchor, at)
+        ? this.anchor
+        : at;
     this.anchor = start;
     this.mark(union(start, at));
     const move = (move: PointerEvent) => {
       const over = rowOf(document.elementFromPoint(move.clientX, move.clientY));
-      if (over && this.host.contains(over))
+      if (
+        over &&
+        this.host.contains(over) &&
+        this.together(start, rangeOf(over))
+      )
         this.mark(union(start, rangeOf(over)));
     };
     const up = () => {
@@ -149,6 +162,7 @@ export class LinePicking implements ReactiveController {
     const at = rangeOf(row);
     if (this.marked && at.from >= this.marked.from && at.to <= this.marked.to)
       return void this.unmark();
+    if (this.anchor && !this.together(this.anchor, at)) this.anchor = undefined;
     this.anchor ??= at;
     this.mark(union(this.anchor, at));
   };
@@ -177,7 +191,8 @@ export class LinePicking implements ReactiveController {
     next.focus();
     if (event.shiftKey) {
       this.anchor ??= at;
-      this.mark(union(this.anchor, rangeOf(rowOf(next)!)));
+      const to = rangeOf(rowOf(next)!);
+      if (this.together(this.anchor, to)) this.mark(union(this.anchor, to));
     } else this.unmark();
   };
 }

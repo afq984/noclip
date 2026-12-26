@@ -1,0 +1,57 @@
+import type { FileDiff, LineComment } from "../shared/protocol.ts";
+import type { ChangeRow } from "./change-rows.ts";
+import { cutLine, quoted } from "./comments.ts";
+import type { Range } from "./line-picking.ts";
+
+// Where a comment on a presented change's lines stands among the rows of a file's diff, the
+// first being 0 (api.md, "Presented changes"). A revision never changes, so it stays there.
+
+/** The path a comment on `file` names: a moved file's new one. */
+export const changePath = (file: FileDiff) => file.moveTo ?? file.path;
+
+/** A row's line number: a removed line's is in the old file. */
+export const lineOf = (row: ChangeRow) =>
+  row.mark === "-" ? row.old! : row.new!;
+
+/** What a comment holds of the rows of `range`, and where `change.revision` has them. */
+export function quoteRows(
+  rows: readonly ChangeRow[],
+  { from, to }: Range,
+  change: { id: string; revision: number },
+) {
+  const range = rows.slice(from, to + 1);
+  const first = range[0]!,
+    last = range[range.length - 1]!;
+  const lines = range.slice(0, quoted.lines);
+  const more = range.length - lines.length;
+  return {
+    line: lineOf(first),
+    ...(range.length > 1 ? { endLine: lineOf(last) } : {}),
+    lines: lines.map((row) => cutLine(row.text)),
+    ...(more > 0 ? { more } : {}),
+    change: {
+      ...change,
+      marks: lines.map((row) => row.mark).join(""),
+      ...(first.mark === "-" ? { old: true as const } : {}),
+      ...(range.length > 1 && last.mark === "-"
+        ? { endOld: true as const }
+        : {}),
+    },
+  };
+}
+
+/** The rows that a comment is on, if `rows` are of the revision it was made on. */
+export function rowsOfComment(
+  rows: readonly ChangeRow[],
+  c: LineComment,
+): Range | undefined {
+  const at = (line: number, old: true | undefined) =>
+    rows.findIndex((row) =>
+      old
+        ? row.mark === "-" && row.old === line
+        : row.mark !== "-" && row.new === line,
+    );
+  const from = at(c.line, c.change?.old);
+  const to = c.endLine === undefined ? from : at(c.endLine, c.change?.endOld);
+  return from < 0 || to < 0 ? undefined : { from, to };
+}

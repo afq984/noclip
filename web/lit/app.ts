@@ -116,6 +116,7 @@ import { lostOutcome, lostTrack } from "./driver-word.ts";
 import "./quote-button.ts";
 import "./change-view.ts";
 import "./changes-sheet.ts";
+import type { ChangePlace } from "./state.ts";
 import { lostTrackCard } from "./lost-track.ts";
 
 /** Why the hub wouldn't go on with a conversation, above the field at full width. */
@@ -2090,6 +2091,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         this.fileShown = event.detail;
         this.hub.openFile(event.detail.link);
       }}
+      @chat-change=${(event: CustomEvent<ChangePlace>) => this.hub.openChange(event.detail)}
       @close=${() => (this.commentsFor = undefined)}
     ></hub-comments-sheet>`;
   }
@@ -2484,6 +2486,8 @@ export class HubApp extends SignalWatcher(LitElement) {
         .model=${m}
         .place=${m.change}
         @close=${() => m.closeOver()}
+        @write-message=${(event: CustomEvent<{ m: string; term: string }>) =>
+          void this.write(event.detail)}
       ></hub-change-view>`;
   }
 }

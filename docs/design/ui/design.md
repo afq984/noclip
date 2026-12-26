@@ -90,6 +90,10 @@ Settings; below it *Needs you*, then the machine groups. All ten fixture rows fi
   the rest two characters further in. Neither numbers nor the `+` and `−` are part of a selection.
   Where there are more, the head's revision lists them all. One presented while an earlier one is
   read leaves it as it is, with "Revision 2 is here" and **Show** in the head.
+- Its lines take comments as a file's do, removed ones too, which count in the old file: "Removed
+  line 37", "Line 36 to removed line 38". A range stays in its file. The comments are of the
+  revision they were made on, and wait in the same chip as those on files, whose line says
+  "Revision 2" while all are of one.
 - A host agent's ⋯ has **Changes**: a sheet with its presented changes, the newest first, each with
   its title, latest revision, time and size, and **Delete…**, which asks first. Its last line says
   how much of the agent's room is used.
@@ -326,6 +330,7 @@ The mockups use [tokens.css](mockups/tokens.css). The Lit app uses
 | Message text, tool steps, diffs | [event.ts](../../../web/lit/event.ts) and [transcript.ts](../../../web/lit/transcript.ts) |
 | A presented change | [change-view.ts](../../../web/lit/change-view.ts) |
 | Its card in the conversation | [change-card.ts](../../../web/lit/change-card.ts) |
+| Comments on its lines | [change-comments.ts](../../../web/lit/change-comments.ts) |
 | The list of changes | [changes-sheet.ts](../../../web/lit/changes-sheet.ts) |
 | Ask card and options | [ask.ts](../../../web/lit/ask.ts) |
 | Screen, footer, and Keys | [screen.ts](../../../web/lit/screen.ts) |
