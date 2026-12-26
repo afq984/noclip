@@ -184,6 +184,7 @@ export class HubEvent extends SignalWatcher(LitElement) {
     const line = e.line && e.line > 1 ? e.line : undefined;
     // From the result on: before it, the change may be the step's own.
     const since = this.result?.ts ? Date.parse(this.result.ts) : undefined;
+    const picture = this.stepPicture(e);
     return html`<button
         type="button"
         class="btn btn-quiet"
@@ -202,7 +203,7 @@ export class HubEvent extends SignalWatcher(LitElement) {
           )}
       >
         Open file</button
-      >${this.stepPicture(e) ? html`<hub-picture .model=${this.model} .machine=${machine} .link=${{ path, target: path }} .since=${since} step></hub-picture>` : nothing}`;
+      >${picture ? html`<hub-picture .model=${this.model} .machine=${machine} .link=${{ path, target: path, width: picture.width, height: picture.height }} .since=${since} step></hub-picture>` : nothing}`;
   }
   private stepPicture(e: Extract<TranscriptEvent, { kind: "call" }>) {
     return (
@@ -210,7 +211,7 @@ export class HubEvent extends SignalWatcher(LitElement) {
       inBox(this.fileMachine) &&
       e.tool === "read" &&
       e.path?.startsWith("/") &&
-      this.result?.images?.length
+      this.result?.images?.[0]
     );
   }
   private clip(clip: Clip) {
@@ -662,6 +663,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
             ${ownWords(e.text)}${
               e.comments?.length
                 ? html`<hub-sent-comments
+                    .model=${this.model}
                     .comments=${e.comments}
                     .machine=${this.model.machine ?? ""}
                   ></hub-sent-comments>`

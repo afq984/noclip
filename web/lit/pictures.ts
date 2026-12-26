@@ -10,6 +10,7 @@ import type { ImageStub, TextLink } from "../shared/protocol.ts";
 import { fileSize } from "./attachments.ts";
 import {
   choosePicture,
+  fileDelay,
   openAgentFile,
   pictureFileName,
   type Opened,
@@ -142,6 +143,7 @@ export class HubPicture extends SignalWatcher(LitElement) {
     return `${this.machine}\n${this.link.path}\n${this.since ?? ""}`;
   }
   protected willUpdate(changed: PropertyValues<this>) {
+    if (fileDelay(this.model, this.machine) && this.asked) this.again();
     // Back online, what gave no picture is worth another try.
     if (!this.model.online) this.away = true;
     else if (this.away) {
@@ -157,7 +159,13 @@ export class HubPicture extends SignalWatcher(LitElement) {
     if (this.asked && this.asked !== this.identity) this.again();
   }
   protected updated() {
-    if (this.near && !this.answer && !this.asking && this.model.online)
+    if (
+      this.near &&
+      !this.answer &&
+      !this.asking &&
+      this.model.online &&
+      !fileDelay(this.model, this.machine)
+    )
       void this.ask();
     // Nothing to load: the turn is over.
     if (this.answer && !this.querySelector("img")) this.done?.();
@@ -254,6 +262,20 @@ export class HubPicture extends SignalWatcher(LitElement) {
     void this.model.online;
     const words = this.words || this.name;
     const answer = this.answer;
+    const delay = fileDelay(this.model, this.machine);
+    if (delay || answer?.file.error === "box_offline")
+      return this.frame(
+        html`<span class="picture-said"
+          ><bdi>${this.name}</bdi> ·
+          ${delay?.frame ?? (answer?.file.error === "box_offline" && answer.file.reason ? "Boxes are off: " + answer.file.reason : "Box isn't ready yet")}</span
+        >`,
+      );
+    if (answer?.file.error === "box_old")
+      return this.frame(
+        html`<button type="button" class="btn btn-quiet" @click=${this.tap}>
+          ${this.name}
+        </button>`,
+      );
     if (!answer) return this.frame(nothing);
     const choice = choosePicture(
       answer,

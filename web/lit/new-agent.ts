@@ -3,7 +3,7 @@ import { customElement, property, state } from "lit/decorators.js";
 import { live } from "lit/directives/live.js";
 import { SignalWatcher } from "@lit-labs/signals";
 import type { Box } from "../shared/protocol.ts";
-import { boxReason, startsItself } from "../shared/box-status.ts";
+import { startsItself } from "../shared/box-status.ts";
 import {
   notThere,
   picks,
@@ -17,7 +17,7 @@ import {
   newAgent,
 } from "./agent-start.ts";
 import { hostFilesOnly, startFilesHint, startTakesFiles } from "./box-files.ts";
-import { boxName, boxNote, boxOffer } from "./boxes.ts";
+import { boxName, boxNote, boxOffer, stoppedNote } from "./boxes.ts";
 import { dropOverlay, startAttach, startTray } from "./chat-controls.ts";
 import { asksPicker } from "./composer-line.ts";
 import "./folder-sheet.ts";
@@ -26,19 +26,6 @@ import { modelButton, usualModel } from "./model-picker.ts";
 import { startRefused } from "./start-refused.ts";
 import type { HubStore } from "./model.ts";
 import { atDesk, cameByItself, enterToSend } from "./enter.ts";
-
-function stoppedNote(box: Box) {
-  switch (boxReason(box)) {
-    case "start_failed":
-      return "didn't start.";
-    case "exited":
-      return "stopped by itself.";
-    case "pending_install":
-      return "isn't installed yet.";
-    default:
-      return "is stopped.";
-  }
-}
 
 /** An empty conversation that says where its agent starts (app-start-agent-ux.md §1–3). */
 @customElement("hub-new-agent")

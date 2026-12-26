@@ -131,9 +131,15 @@ export function toWire(
     : { ...c, text: `On "${selection.text}": ${text}` };
 }
 
-/** Whether this agent takes comments with a message: a host's, of a hub that takes them. */
-export const takesComments = (model: HubStore, a: Agent | undefined) =>
-  !!a?.box && !!model.boxSupport?.comments && boxOf(model, a)?.kind === "host";
+/** Older hubs only take comments on Host. */
+export function takesComments(model: HubStore, a: Agent | undefined) {
+  const box = boxOf(model, a);
+  return (
+    !!box &&
+    !!model.boxSupport?.comments &&
+    (box.kind === "host" || !!model.boxSupport.filesOut)
+  );
+}
 
 const keyOf = (agent: string) => `comments:${agent}`;
 

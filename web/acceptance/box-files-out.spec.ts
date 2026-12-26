@@ -112,13 +112,19 @@ async function picture(page: Page, step: boolean) {
           ],
         },
       ];
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 600;
+    canvas.height = 400;
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = "#426ba0";
+    context.fillRect(0, 0, 600, 400);
+    return canvas.toDataURL().split(",")[1]!;
+  });
   await page.route("**/v1/file?*", (route) =>
     route.fulfill({
       contentType: "image/png",
-      body: Buffer.from(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
-        "base64",
-      ),
+      body: Buffer.from(png, "base64"),
     }),
   );
   await page.evaluate(
@@ -156,6 +162,11 @@ for (const step of [false, true])
       "/v1/file?t=shot&v=signed",
     );
     expect(await opens(page)).toEqual([{ m, path: shot }]);
+    const frame = (await page.locator(".picture-frame").boundingBox())!;
+    expect(frame.width / frame.height).toBeCloseTo(1.5, 1);
+    await page
+      .locator(".picture-frame img")
+      .evaluate((img) => (img as HTMLImageElement).decode());
     await page.locator(".picture-open").click();
     await expect(view(page)).toContainText("Box agent-working");
     await expect
@@ -168,3 +179,187 @@ for (const step of [false, true])
       )
       .toContainEqual({ m, v: "signed" });
   });
+
+const state = (page: Page, phase: "stopped" | "running" | "starting") =>
+  page.evaluate(
+    (phase) => window.__mockHub!.patchBox("b-scenario", { phase }),
+    phase,
+  );
+const download = (page: Page) =>
+  view(page).locator('[aria-label="Download file"]');
+
+test("box files out on a phone wait for Start box and keep the open file after Stop", async ({
+  page,
+}) => {
+  await open(page);
+  await notes(page);
+  await state(page, "stopped");
+  await link(page).click();
+  await expect(view(page)).toContainText("Box agent-working is stopped.");
+  expect(await opens(page)).toEqual([]);
+  await view(page)
+    .getByRole("button", { name: "Start box", exact: true })
+    .click();
+  await expect(view(page).locator("#L2")).toContainText("second line");
+  await expect(download(page)).toHaveAttribute("href", "/v1/file?t=notes");
+  await state(page, "stopped");
+  await expect(view(page)).toContainText(
+    "Box agent-working is stopped. Start it to download this file.",
+  );
+  await expect(download(page)).not.toHaveAttribute("href");
+  await expect(view(page).locator("#L2")).toContainText("second line");
+  expect(await opens(page)).toEqual([{ m, path }]);
+});
+
+test("box files out keep a picture's frame while stopped and load after a start", async ({
+  page,
+}) => {
+  await open(page);
+  await state(page, "stopped");
+  await picture(page, false);
+  const frame = page.locator(".picture-frame");
+  await expect(frame).toContainText("shot.png · Box agent-working is stopped");
+  await expect(frame.getByRole("button")).toHaveCount(0);
+  const height = (await frame.boundingBox())!.height;
+  await state(page, "starting");
+  await expect(frame).toContainText("isn't ready yet");
+  expect(await opens(page)).toEqual([]);
+  await state(page, "running");
+  await expect(frame.locator("img")).toBeVisible();
+  expect((await frame.boundingBox())!.height).toBe(height);
+  expect(await opens(page)).toEqual([{ m, path: shot }]);
+});
+
+test("box files out explain an older program in the viewer, with no stop button", async ({
+  page,
+}) => {
+  await open(page);
+  await page.evaluate(
+    ({ shot, m }) =>
+      window.__mockHub!.setFile(
+        shot,
+        { error: "box_old" },
+        undefined,
+        undefined,
+        undefined,
+        m,
+      ),
+    { shot, m },
+  );
+  await page.evaluate(
+    ({ shot, m }) =>
+      window.__mockHub!.appendEvents(m, "claude/a-scenario", [
+        {
+          id: "900:0",
+          kind: "text",
+          text: "![shot](shot.png)",
+          boxLinks: [{ path: shot, target: "shot.png" }],
+        },
+      ]),
+    { shot, m },
+  );
+  await page
+    .locator(".picture-frame")
+    .getByRole("button", { name: "shot.png" })
+    .click();
+  await expect(view(page)).toContainText(
+    "Box agent-working was started before noclip could open its files. Stop it and start it again once its agents are done.",
+  );
+  await expect(
+    view(page).getByRole("button", { name: /Start box|Stop|Retry|Try again/ }),
+  ).toHaveCount(0);
+});
+
+test("box files out use the same file errors and offer another read", async ({
+  page,
+}) => {
+  await open(page);
+  await notes(page);
+  for (const [error, words] of [
+    [
+      "timeout",
+      "noclip can't read this file: the file could not be read in time",
+    ],
+    [
+      "box_reply",
+      "noclip can't read this file: Box agent-working gave no usable answer",
+    ],
+    ["changed", "The file changed while it was being read."],
+    ["special", "noclip can't read this file: not a regular file"],
+  ] as const) {
+    await page.evaluate(
+      ({ m, path, error }) =>
+        window.__mockHub!.setFile(
+          path,
+          { error },
+          undefined,
+          undefined,
+          undefined,
+          m,
+        ),
+      { m, path, error },
+    );
+    if (error === "timeout") await link(page).click();
+    else await view(page).getByRole("button", { name: "Try again" }).click();
+    await expect(view(page)).toContainText(words);
+  }
+});
+
+test("box files out keep line and selection comments over reload and reopen from a message", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1150, height: 800 });
+  await open(page);
+  await notes(page);
+  await link(page).click();
+  const second = view(page).locator("#L2");
+  const writing = view(page).getByRole("textbox", { name: /^Comment on/ });
+  await second.locator(".file-line-number").click();
+  await writing.fill("A line");
+  await writing.press("Enter");
+  const rect = await second.locator(".file-line-text").evaluate((el) => {
+    const range = document.createRange();
+    const first = document
+      .createTreeWalker(el, NodeFilter.SHOW_TEXT)
+      .nextNode()!;
+    range.setStart(first, 0);
+    range.setEnd(first, 6);
+    const { left, right, top, height } = range.getBoundingClientRect();
+    return { left, right, y: top + height / 2 };
+  });
+  await page.mouse.move(rect.left + 1, rect.y);
+  await page.mouse.down();
+  await page.mouse.move(rect.right, rect.y, { steps: 5 });
+  await page.mouse.up();
+  await view(page).locator(".select-comment").click();
+  await writing.fill("A word");
+  await writing.press("Enter");
+  await state(page, "stopped");
+  await expect(view(page).locator(".comment-added")).toHaveCount(2);
+  await view(page).getByRole("button", { name: "Close file" }).click();
+  const chip = page.getByTestId("comment-chip");
+  await expect(chip).toContainText("Box agent-working");
+  await page.reload();
+  await expect(chip).toContainText("2 comments");
+  await notes(page);
+  await page.evaluate(() =>
+    window.__mockHub!.boxScene("a-scenario", { status: "idle" }),
+  );
+  await chip.click();
+  const row = page.locator(".comment-row", { hasText: "A word" });
+  await expect(row).toContainText("Box agent-working");
+  await row.click();
+  await expect(view(page)).toContainText("second line in box");
+  await view(page).getByRole("button", { name: "Close file" }).click();
+  await page.getByTestId("composer-send").click();
+  const sent = page.locator("hub-event hub-sent-comments");
+  await expect(sent).toContainText("A line");
+  await expect(sent).toContainText("A word");
+  await expect(sent).toContainText("Box agent-working");
+  await sent.locator(".comment-row").first().click();
+  await expect(view(page)).toContainText("second line in box");
+  expect(await opens(page)).toEqual([
+    { m, path },
+    { m, path },
+  ]);
+});

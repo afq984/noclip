@@ -28,7 +28,7 @@ export type BoxMessage = {
   text: string;
   /** A host agent's: the pictures and files sent with it, which the hub has. */
   files?: SentFile[];
-  /** A host agent's: the comments on lines sent with it. */
+  /** The comments on lines sent with this message. */
   comments?: Comment[];
   createdAt: number;
   /** Posted at least once, so the hub may have it. */

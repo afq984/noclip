@@ -1,6 +1,10 @@
 /** Files named in an agent’s conversation. */
 import type { FileContents, FilePlace } from "../shared/chat.ts";
 import { boxMachine, isBoxTarget } from "../shared/box-address.ts";
+import { boxStatus } from "../shared/box-status.ts";
+import type { Box } from "../shared/protocol.ts";
+import { boxName, boxOffer, boxNote, stoppedNote } from "./boxes.ts";
+import type { HubStore } from "./model.ts";
 import { atDesk } from "./enter.ts";
 import type { FileSelection } from "./file-view.ts";
 
@@ -58,6 +62,37 @@ export function choosePicture(
 
 export const inBox = (machine: string) =>
   isBoxTarget(machine) && machine !== boxMachine("host");
+
+/** What stands in a picture and a viewer until the box can answer. */
+export function fileDelay(
+  model: HubStore,
+  machine: string,
+):
+  | {
+      frame: string;
+      words: string;
+      start?: Box;
+      heading?: string;
+    }
+  | undefined {
+  if (!inBox(machine)) return;
+  const box = model.boxes.find((b) => boxMachine(b.box) === machine);
+  const name = box ? boxName(box) : "Box";
+  const frame = name + " isn't ready yet";
+  if (model.boxSupport?.off)
+    return { frame, words: "Boxes are off: " + model.boxSupport.off };
+  const status = box && boxStatus(box).status;
+  if (status === "running") return;
+  if (box && boxOffer(box)?.press === "start")
+    return {
+      frame: name + " is stopped",
+      words: name + " " + stoppedNote(box),
+      start: box,
+    };
+  if (!box || status === "starting" || status === "recovering")
+    return { frame, words: frame + ". The file opens when it is." };
+  return { frame, heading: name + ".", words: boxNote(box) };
+}
 
 export function openAgentFile(
   from: Element,

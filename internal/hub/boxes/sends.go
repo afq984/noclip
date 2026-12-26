@@ -455,7 +455,7 @@ func (r records) admit(ctx context.Context, s boxSend, open bool, limits sendLim
 			reason = "held_too_long"
 		case len(s.Text) > limits.Text:
 			reason = "too_large"
-		case reason == "" && (len(s.Blocks) > 0 || len(s.Comments) > 0) && !takes:
+		case reason == "" && !takes && (len(s.Blocks) > 0 || s.Box == launch.HostID && len(s.Comments) > 0):
 			reason = "not_supported"
 		case reason == "" && !fits:
 			reason = "too_large"

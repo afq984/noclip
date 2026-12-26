@@ -216,12 +216,12 @@ test("agents in boxes and hubs without attach have no paperclip", async ({
   const file = { name: "a.txt", type: "text/plain" };
   await give(page, "dragenter", conversation, [file]);
   await expect(page.locator(".drop-box")).toHaveText(
-    /Can't send files\s*Files only work on Host for now\./,
+    /Can't send files\s*Files can only be attached on Host for now\./,
   );
   await give(page, "drop", conversation, [file]);
   await expect(chips(page)).toHaveCount(0);
   await expect(
-    page.getByText("Files only work on Host for now."),
+    page.getByText("Files can only be attached on Host for now."),
   ).toBeVisible();
 
   await ready(page);
@@ -247,7 +247,7 @@ test("a file pasted in a box gets an answer even while Stop is showing", async (
   const file = { name: "notes.txt", type: "text/plain" };
   await field(page).fill("Keep this draft");
   expect(await give(page, "paste", composer, [file], "a\tb")).toBe(false);
-  const notice = page.getByText("Files only work on Host for now.");
+  const notice = page.getByText("Files can only be attached on Host for now.");
   await expect(notice).toBeHidden();
   expect(await give(page, "paste", composer, [file], "file:///notes.txt")).toBe(
     true,

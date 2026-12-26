@@ -1594,8 +1594,8 @@ file, `messageBytes` a message, `storeBytes` in all, and `perMessage` files. Wit
 - A `url` of a blob is good for 12 to 24 hours and stays the same within each 12, and what it serves never changes
   (`Cache-Control: private, immutable`), so the app need not fetch a picture twice.
 
-**Comments on lines** (proposed; the host only). The user writes comments on the lines of a host file and they go with
-the next message. `welcome.boxes.comments: {bytes, count}` says that host agents take them; without it the app offers no
+**Comments on lines.** The user writes comments on a file and they go with the next message.
+`welcome.boxes.comments: {bytes, count}` allows comments on Host, and with `filesOut` also in boxes. Without it the app offers no
 way to write one.
 
 - `box.send` takes `payload.comments` beside `payload.text` and `blocks`; the text may then be empty. Each is
@@ -1622,7 +1622,7 @@ way to write one.
 - Limits: at most `count` comments, and at most `bytes` of UTF-8 counted as the payload's `text` plus every comment's
   `path`, `lines`, `text` and `selection.text`; past either, `too_large`. They're 30 and 16384: comments are never cut or previewed, so
   they must fit a client message and a page of the conversation. What the hub writes around them isn't counted, so the app can
-  count the same. A box refuses `comments` `not_supported`, and `agent.start` takes none.
+  count the same. `agent.start` takes no comments. Only Host takes attachments.
 - A message that is a command of the agent's carries no `comments` and no `blocks`: the agent would read them as part
   of it. The app sends the command alone and keeps them for the next message. Nor does it answer an open question or plan: it
   goes as a message and waits like one. Until the hub lists an agent's commands,

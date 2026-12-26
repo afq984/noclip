@@ -615,7 +615,7 @@ stopped. The last thing seen is in the transcript just above, and on the list's 
 turn, which stays unknown. Nothing is replayed and no outcome is inferred.
 
 Pasting or dropping a file into a box conversation leaves the message intact and says
-"Files only work on Host for now."
+"Files can only be attached on Host for now."
 
 An agent noclip has lost track of has a card of its own in that place, never both: "**noclip lost
 track of this agent.** It may still be working. What it does now may not show here, and it gets no
@@ -697,7 +697,8 @@ send what the old one saved: the text stays in the field, as one that may not ha
 **Files with the first message** (host agents). "New agent" takes pictures and text files as a
 conversation does: the paperclip, paste and drop, with the same chips, also while no place is ticked
 if there is a host that takes them. With a box ticked there is no paperclip, and what is pasted or
-dropped isn't attached. Start is off until the files can go, and a line above it says why, the first
+dropped isn't attached. If the draft already has files, the app says "Files can only be attached on
+Host. Remove them or pick Host." Start is off until the files can go, and a line above it says why, the first
 of these: a box is ticked; a file failed or can't be sent; more files than a message takes;
 offline; files but no words ("Add a few words: they give the agent its name."); the message is a
 command of the harness's own ("Files can't go with a command. Remove them."); an upload still runs. The line stands between the note on Host and the chips. Its room is there as long

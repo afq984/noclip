@@ -506,6 +506,7 @@ func TestSharedBoxExamples(t *testing.T) {
 			if told, ok := want.(map[string]any); ok {
 				told["harnesses"] = shared.Harnesses
 				told["filesOut"] = true
+				told["comments"] = map[string]any{"bytes": float64(boxes.CommentBytes), "count": float64(boxes.CommentCount), "selection": true}
 			}
 			same(t, "welcome.boxes", welcome["boxes"], want)
 			same(t, "boxes", snapshot["boxes"], e.Boxes)

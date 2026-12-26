@@ -11,6 +11,19 @@ import type { BoxPress } from "./box-asks.ts";
 import type { HubStore } from "./model.ts";
 import { lostOutcome, lostTrack, stoppedUnready } from "./driver-word.ts";
 
+export function stoppedNote(box: Box) {
+  switch (boxReason(box)) {
+    case "start_failed":
+      return "didn't start.";
+    case "exited":
+      return "stopped by itself.";
+    case "pending_install":
+      return "isn't installed yet.";
+    default:
+      return "is stopped.";
+  }
+}
+
 export function boxOf(model: HubStore, a: Agent | undefined) {
   return a?.box ? model.boxes.find((box) => box.box === a.box?.box) : undefined;
 }

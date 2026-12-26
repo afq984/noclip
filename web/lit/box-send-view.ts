@@ -120,6 +120,7 @@ export function boxPending(
     ${ownWords(m.text)}${
       m.comments
         ? html`<hub-sent-comments
+            .model=${model}
             .comments=${m.comments}
             .machine=${boxMachine(m.box)}
           ></hub-sent-comments>`

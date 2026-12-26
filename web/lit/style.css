@@ -4986,6 +4986,10 @@ hub-sent-files:has(.file, .thumb + .thumb) {
 .viewer--file .viewer-bar {
   border-bottom: 1px solid var(--border-subtle);
 }
+.viewer--file[data-box-wait] [download] {
+  opacity: 0.5;
+  cursor: default;
+}
 .viewer--file .viewer-details small {
   color: var(--text-muted);
   white-space: nowrap;

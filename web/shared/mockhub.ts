@@ -1153,7 +1153,7 @@ export class MockHub {
           ...[...this.sends.values()].filter((r) => r.device === c.device && isBoxTarget(r.request.m))
             .map((r) => r.state.version)), ...(this.boxes.off ? { off: this.boxes.off } : {}),
           ...(this.attach.limits && this.boxes.boxes.some((b) => b.kind === "host") ? { attach: this.attach.limits } : {}),
-          ...(this.comments && this.boxes.boxes.some((b) => b.kind === "host") ? { comments: this.comments } : {}) } } : {}),
+          ...(this.comments ? { comments: this.comments } : {}) } } : {}),
       });
       return;
     }
@@ -1965,7 +1965,7 @@ export class MockHub {
     }
     const comments = q.kind === "text" && "comments" in q.payload ? (q.payload.comments as LineComment[]) : undefined;
     if (comments) {
-      if (!(this.comments && this.boxes.boxes.some((b) => b.box === a.box?.box && b.kind === "host"))) {
+      if (!this.comments) {
         this.finish(r, "refused", "not_supported");
         return;
       }
@@ -2491,6 +2491,7 @@ export interface MockControl {
   /** The hub no longer has what was uploaded. */
   loseBlobs(): void;
   /** Changes a box agent as the hub would on seeing something. */
+  patchBox(id: string, patch: Partial<Box>): void;
   boxScene(term: string, change: Partial<Agent>): void;
   /** What the file of a subagent of this computer's has; without events there is none. */
   setSubagent(key: string, events?: TranscriptEvent[], subagent?: SubagentInfo, cleared?: Cleared): void;
@@ -2683,6 +2684,10 @@ export async function createMockTransport(): Promise<Transport> {
       hub.boxes.recover();
     },
     holdBoxRequests: (hold) => hub.holdBoxRequests(hold),
+    patchBox: (id, patch) => {
+      const box = hub.boxes.boxes.find((b) => b.box === id)!;
+      hub.upsert([], [Object.assign(box, patch)]);
+    },
     boxScene: (term, change) => hub.boxes.scene(term, change),
     offerAttach: (limits) => hub.attach.offer(limits),
     offerComments: (limits) => (hub.comments = limits || null),

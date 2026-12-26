@@ -45,6 +45,7 @@ import {
   widestLines,
 } from "./line-blocks.ts";
 import {
+  fileDelay,
   inBox,
   choosePicture,
   pictureFileName,
@@ -415,6 +416,15 @@ export class HubFileView extends SignalWatcher(LitElement) {
     this.pick(selected, selected.selection);
   }
 
+  private get delay() {
+    return this.selection && fileDelay(this.model, this.selection.link.machine);
+  }
+
+  private get availableTicket() {
+    return this.delay ? undefined : this.ticket;
+  }
+
+  private generation = 0;
   protected willUpdate(changed: PropertyValues<this>) {
     if (changed.has("selection")) {
       // Another file, or none: what was in the field stays. Outside this update, which
@@ -437,8 +447,17 @@ export class HubFileView extends SignalWatcher(LitElement) {
       this.clearTicket();
       if (this.selection) {
         this.over = this.model.route;
-        void this.open(this.selection);
+        if (!this.delay) void this.open(this.selection);
       }
+    }
+    // Leave an open file and its comments in place. An unfinished read waits for
+    // the next start, including when an answer was already on the way.
+    if (this.delay && !this.waiting && (!this.answered || this.fetching)) {
+      this.generation++;
+      this.stopFetching();
+      this.stopAwaiting();
+      this.result = undefined;
+      this.waiting = true;
     }
   }
 
@@ -478,7 +497,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
       this.failed = false;
       this.waiting = true;
     }
-    if (this.waiting && this.selection && this.model.online) {
+    if (this.waiting && this.selection && this.model.online && !this.delay) {
       this.waiting = false;
       void this.open(this.selection);
     }
@@ -509,11 +528,17 @@ export class HubFileView extends SignalWatcher(LitElement) {
     const started = performance.now();
     this.failed = false;
     this.awaitAnswer();
+    const generation = this.generation;
     const response = await this.model.chat.request(
       { t: "file.open", id: this.model.id(), m: machine, path, fetch: true },
       true,
     );
-    if (!this.isConnected || this.selection !== selection) return;
+    if (
+      !this.isConnected ||
+      this.selection !== selection ||
+      generation !== this.generation
+    )
+      return;
     // Asked again, the first answer with the file is the one.
     if (this.answered) return;
     this.stopAwaiting();
@@ -768,7 +793,8 @@ export class HubFileView extends SignalWatcher(LitElement) {
   // A backgrounded tab can miss its renewal timer. Never navigate to the
   // expired URL, and let the user click the real link once renewal finishes.
   private checkDownload = (event: MouseEvent) => {
-    if (this.ticket && this.ticket.expires > Date.now()) return;
+    if (this.availableTicket && this.availableTicket.expires > Date.now())
+      return;
     event.preventDefault();
     this.checkTicket();
   };
@@ -968,6 +994,28 @@ export class HubFileView extends SignalWatcher(LitElement) {
           noclip isn't connected. The file opens when it's back.
         </p>`,
       );
+    const delay = this.delay;
+    if (delay && !this.answered) {
+      const box = delay.start;
+      const m = this.model;
+      return this.center(
+        html`<p role="status">
+            ${delay.heading ? html`<b>${delay.heading}</b> ` : nothing}${delay.words}
+          </p>
+          ${
+            box
+              ? html`<button
+                  type="button"
+                  class="btn"
+                  ?disabled=${!online || !!m.boxAsks.pending(box)}
+                  @click=${() => void m.boxAsks.send(m, box, "start")}
+                >
+                  Start box
+                </button>`
+              : nothing
+          }`,
+      );
+    }
     if (!this.result)
       return this.slow
         ? this.retry("No answer yet. The file shows here when it comes.")
@@ -996,6 +1044,37 @@ export class HubFileView extends SignalWatcher(LitElement) {
     }
     if (file.error) {
       const machine = placeName(this.model, link.machine);
+      switch (file.error) {
+        case "box_offline":
+          return this.center(
+            html`<p role="status">
+              ${file.reason ? "Boxes are off: " + file.reason : machine + " isn't ready yet. The file opens when it is."}
+            </p>`,
+          );
+        case "box_old":
+          return this.center(
+            html`<p role="status">
+              ${machine} was started before noclip could open its files. Stop it
+              and start it again once its agents are done.
+            </p>`,
+          );
+        case "timeout":
+          return this.retry(
+            "noclip can't read this file: the file could not be read in time",
+          );
+        case "box_reply":
+          return this.retry(
+            `noclip can't read this file: ${machine} gave no usable answer`,
+          );
+        case "changed":
+          return this.retry("The file changed while it was being read.");
+        case "special":
+          return this.center(
+            html`<p role="status">
+              noclip can't read this file: not a regular file
+            </p>`,
+          );
+      }
       const reason =
         file.error === "gone"
           ? `There's no file here now: ${attachmentName(shownPath(link.path))}`
@@ -1028,9 +1107,9 @@ export class HubFileView extends SignalWatcher(LitElement) {
             download
               ? html`<a
                   class="btn"
-                  href=${ifDefined(this.ticket?.url)}
+                  href=${ifDefined(this.availableTicket?.url)}
                   download=${inBox(link.machine) ? placeName(this.model, link.machine) + " - " + name : name}
-                  aria-disabled=${!this.ticket}
+                  aria-disabled=${!this.availableTicket}
                   @click=${this.checkDownload}
                   >Download</a
                 >`
@@ -1407,6 +1486,15 @@ export class HubFileView extends SignalWatcher(LitElement) {
         ? link.seen
         : undefined;
     const stage = this.stage(link, name);
+    const delay = this.delay;
+    const blocked =
+      download && delay && this.answered
+        ? this.note(
+            delay.start
+              ? delay.frame + ". Start it to download this file."
+              : delay.words,
+          )
+        : nothing;
     const selectable = this.selectable;
     // Only where one can comment: a text that shows its lines, by tap.
     const marked = this.picking.marked;
@@ -1428,6 +1516,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
         : nothing;
     return html`<section
       class="viewer viewer--file side-pane"
+      ?data-box-wait=${!!delay}
       role="dialog"
       aria-modal=${desk() ? "false" : "true"}
       aria-label="File viewer"
@@ -1471,17 +1560,17 @@ export class HubFileView extends SignalWatcher(LitElement) {
             : download
               ? html`<a
                   class="icon-btn"
-                  href=${ifDefined(this.ticket?.url)}
+                  href=${ifDefined(this.availableTicket?.url)}
                   download=${inBox(link.machine) ? placeName(this.model, link.machine) + " - " + name : name}
                   aria-label="Download file"
-                  aria-disabled=${!this.ticket}
+                  aria-disabled=${!this.availableTicket}
                   @click=${this.checkDownload}
                   >${icon("download")}</a
                 >`
               : nothing
         }
       </header>
-      <div class="viewer-stage">${stage}</div>
+      <div class="viewer-stage">${blocked}${stage}</div>
       ${bar}
       ${
         this.selected && !byTap()

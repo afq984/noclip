@@ -116,7 +116,7 @@ type EventBody =
       /** The pictures and files sent with a host agent's message, in the order attached. Such a
        * message has no `images`: those are pictures pasted in a terminal. */
       files?: SentFile[];
-      /** The comments sent with a host agent's message; `text` is then the user's words alone. */
+      /** The comments sent with an agent's message; `text` is then the user's words alone. */
       comments?: LineComment[];
     } & Clip)
   /** `links`: of a finished text of a host agent, the paths in it that open as files. */
@@ -1228,7 +1228,7 @@ export type HubMessage =
         filesOut?: true;
         /** Host agents take files with a message, up to these. Absent: offer no way to add one. */
         attach?: AttachLimits;
-        /** Host agents take comments on lines with a message. Absent: offer no way to write one. */
+        /** Host agents take comments on lines, and so do boxes with filesOut. Absent: offer no way to write one. */
         comments?: CommentLimits;
       };
     }

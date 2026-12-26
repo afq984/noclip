@@ -2142,7 +2142,7 @@ export class HubStore extends HubState {
       this.picking.set(`${a.m}/${a.term}`);
       return void (await this.clearSent(this.draftKey, text));
     }
-    // A host agent's message takes the draft's files and the agent's comments, and can be only
+    // A message takes the agent's comments and, on Host, the draft's files. It can be only
     // those. A command of the harness's takes neither.
     const commands = this.commands.taken(this, a);
     const whole =

@@ -1,7 +1,7 @@
 package boxes
 
-// The comments the user writes on the lines of a host file, sent with a message
-// to a host agent. The agent gets them written out under the user's words;
+// The comments the user writes on the lines of a file, sent with a message
+// to an agent. The agent gets them written out under the user's words and
 // send_comments keeps them as sent, so that the conversation shows them as
 // comments.
 

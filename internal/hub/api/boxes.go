@@ -600,6 +600,8 @@ func (s *Server) welcomeBoxes(ctx context.Context, device string, welcome map[st
 	}
 	if s.Boxes.Attach != nil {
 		told["attach"] = s.Boxes.Attach
+	}
+	if s.Boxes.Attach != nil || s.Boxes.FileOut != nil {
 		told["comments"] = map[string]any{"bytes": boxes.CommentBytes, "count": boxes.CommentCount, "selection": true}
 	}
 	welcome["boxes"] = told
