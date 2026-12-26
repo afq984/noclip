@@ -13,10 +13,13 @@ type codec struct {
 	suspends func(adapter.Observation) (code string, stop bool)
 	stderr   func(state []byte) []byte // the end of what the process printed
 	payload  int                       // the version of an observation's payload
+	// Whether the user and other agents can start, resume and write to its agents. Those of
+	// another are left by a later version of the hub, and only read, listed and ended.
+	offered bool
 }
 
 // codecs has the harnesses that the hub can run agents of, which inRuns names too.
 var codecs = map[string]codec{
-	"claude": {claude.LineVersion, claude.DecodeRead, claude.Suspends, claude.Stderr, claude.PayloadVersion},
-	"codex":  {codex.LineVersion, codex.DecodeRead, codex.Suspends, codex.Stderr, codex.PayloadVersion},
+	"claude": {claude.LineVersion, claude.DecodeRead, claude.Suspends, claude.Stderr, claude.PayloadVersion, true},
+	"codex":  {codex.LineVersion, codex.DecodeRead, codex.Suspends, codex.Stderr, codex.PayloadVersion, false},
 }

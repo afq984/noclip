@@ -159,7 +159,7 @@ func target(ctx context.Context, c *sql.Conn, s boxSend, open bool) (k child, re
 		err = sendError("agent_starting")
 	case faulted:
 		reason = "agent_suspended"
-	case harness != "claude":
+	case !codecs[harness].offered:
 		reason = "not_supported"
 	}
 	return k, reason, err

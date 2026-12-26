@@ -255,7 +255,7 @@ func TestLiveCodex(t *testing.T) {
 		t.Error("a restart of the hub ended its turn")
 	}
 	f.stopAgent(t, id, "x")
-	if d := f.ended(t, id, "x"); !d.UserStopped || !d.Resume || d.State != "stopped" || f.run(t, id, "x") != "ready closed 0 forgotten ended" {
+	if d := f.ended(t, id, "x"); !d.UserStopped || d.Resume || d.State != "stopped" || f.run(t, id, "x") != "ready closed 0 forgotten ended" {
 		t.Errorf("reads %+v, %s", d, f.run(t, id, "x"))
 	}
 	f.stopAgent(t, id, "y")
@@ -322,7 +322,10 @@ func TestCodexFillsJournal(t *testing.T) {
 		t.Errorf("reads %+v", d)
 	}
 	f.stopAgent(t, id, "x")
-	if d := f.ended(t, id, "x"); d.Reason != "output_lost" || !d.Resume {
+	if d := f.ended(t, id, "x"); d.Reason != "output_lost" {
 		t.Errorf("once stopped it reads %+v", d)
+	}
+	if d, err := f.loadDriver(t.Context(), id, "x"); err != nil || d.ResumeJob != d.Job {
+		t.Errorf("left %+v (%v)", d, err)
 	}
 }

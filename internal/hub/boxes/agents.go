@@ -171,7 +171,7 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 	if starter != "owner" { // else the user started it
 		a.StartedBy = starter
 	}
-	a.Driver = &hub.Driver{Run: job, StartedAt: begun, Resume: resume && r.disposition == "ended", UserStopped: stopped}
+	a.Driver = &hub.Driver{Run: job, StartedAt: begun, Resume: resume && r.disposition == "ended" && codecs[harness].offered, UserStopped: stopped}
 	a.Driver.State, a.Driver.Reason = r.driver()
 	// What became of its turn can't be told of an agent that is followed no
 	// further: the app has it wait for the user, who can Stop it.

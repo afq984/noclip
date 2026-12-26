@@ -1244,7 +1244,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       ${sub ? subagentEmpty(m, sub) : nothing}
       ${page && !page.fromStart ? this.renderEarlier() : nothing}
       ${clearedAbove(m, page)}
-      ${unstarted ? nothing : waiting ? (own && agent.transcript !== false ? nothing : html`<p class="skeleton" role="status">${agent.transcript !== false ? "No conversation yet." : agent.box ? "noclip can’t show this agent’s conversation yet." : "Transcript unavailable for this agent. Use Screen to see its output."}</p>`) : !page && (!own || cannot || m.refusal) ? html`<div class="skeleton">${cannot ?? m.refusal ?? "Loading conversation…"}</div>` : nothing}
+      ${unstarted ? nothing : waiting ? (own && agent.transcript !== false ? nothing : html`<p class="skeleton" role="status">${agent.transcript !== false ? "No conversation yet." : agent.box ? `This version of noclip can't show conversations with ${agent.harnessName}. This one is kept, and shows again after an update.` : "Transcript unavailable for this agent. Use Screen to see its output."}</p>`) : !page && (!own || cannot || m.refusal) ? html`<div class="skeleton">${cannot ?? m.refusal ?? "Loading conversation…"}</div>` : nothing}
       ${
         this.turnList.length
           ? html`

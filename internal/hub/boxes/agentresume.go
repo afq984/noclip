@@ -64,6 +64,8 @@ func (m *Manager) ResumeAgent(ctx context.Context, all Setup, q AgentResume) (st
 		return "", ErrNotOpen
 	case a.Driver.Run != q.Run:
 		return "", AgentState("run_changed")
+	case !codecs[a.Kind].offered:
+		return "", ErrNotOffered
 	case !a.Driver.Resume:
 		return "", AgentState(a.Driver.State)
 	}

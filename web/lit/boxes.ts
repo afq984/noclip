@@ -335,6 +335,9 @@ export function stopWarning(box: Box, agents: Agent[]) {
   const whose = unfinished < count ? `${what} running, ${unfinished}` : what;
   return `${whose} with unfinished work. It may be lost; files stay.`;
 }
+/** Whether noclip shows an agent's conversation and writes to it. It can't to a box's or host
+ * agent that a later version left, whose harness this one can't start. */
+export const talksTo = (a: Agent) => !a.box || a.transcript !== false;
 /**
  * Why the composer can't send to a box agent, or "" when it can. The first that applies: its box
  * is gone; boxes are off (never the host); it ended on a stopped host, which Resume starts; its
@@ -370,12 +373,18 @@ export function boxHold(model: HubStore, a: Agent) {
   // A starting or initializing agent takes a message too: it waits for the agent.
   const ended = {
     stopping: "Can't send: the agent is stopping",
-    stopped: "Can't send: the agent is stopped",
+    stopped: talksTo(a)
+      ? "Can't send: the agent is stopped"
+      : `Can't resume ${a.harnessName} with this version of noclip`,
     failed: "Can't send: the agent didn't start",
     unconfirmed: "Can't send: noclip can't tell what became of this agent",
     starting: "",
     initializing: "",
     live: "",
   }[a.driver.state];
-  return ended || (lostTrack(a) ? "Can't send: stop the agent first" : "");
+  if (ended) return ended;
+  if (lostTrack(a)) return "Can't send: stop the agent first";
+  return talksTo(a)
+    ? ""
+    : `Can't send to ${a.harnessName} with this version of noclip`;
 }

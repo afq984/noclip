@@ -1,7 +1,8 @@
 import type { Agent } from "../shared/protocol.ts";
 import { takesAgents } from "./agent-start.ts";
+import { messagesWait } from "./agent-stop.ts";
 import { filesHint } from "./box-files.ts";
-import { boxOf, boxOffer } from "./boxes.ts";
+import { boxOf, boxOffer, talksTo } from "./boxes.ts";
 import { commandHint, commandOf, goesAlone } from "./commands.ts";
 import { commentCount, commentsHint, commentsOf } from "./comments.ts";
 import { heldHint } from "./catch-up.ts";
@@ -69,7 +70,13 @@ export function sendHint(
     behind,
   }: { held: string; mode: Mode; planOpen: boolean; behind: boolean },
 ): { hint: string; whole?: boolean } {
-  if (held) return { hint: held };
+  if (held)
+    return {
+      hint:
+        !talksTo(a) && messagesWait(model, a)
+          ? `${held}. What's waiting goes out after an update.`
+          : held,
+    };
   if (!model.key)
     return {
       hint:

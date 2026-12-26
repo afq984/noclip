@@ -7,7 +7,8 @@
 ## Interfaces
 
 noclip drives Claude Code through its stream-json interface, Codex through its app-server, and Antigravity through ACP.
-How the hub drives Claude Code in a box is in [The Claude Code adapter](adapter-claude.md).
+How the hub drives Claude Code in a box is in [The Claude Code adapter](adapter-claude.md), and how it follows a Codex
+agent in [Codex agents](adapter-codex.md).
 
 Claude Code's Agent SDK drives the same binary over the same interface, but in Python or TypeScript, which would add a
 runtime to every box.

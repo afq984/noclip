@@ -92,6 +92,9 @@ export const boxScenarios = {
   "agent-resume-failed": { box: running,
     agent: { ...driver("failed", { reason: "start_failed", resume: true }), outcome: "unknown" } },
   "agent-working": { box: running, agent: { ...driver("live"), status: "working", turn: "t-scenario" } },
+  // Left by a later version of the hub: this one can't start its harness.
+  "agent-later": { box: running, agent: { ...driver("live"), status: "working", turn: "t-scenario", kind: "codex",
+    harnessName: "Codex", transcript: false } },
   // Its model and effort can be changed.
   "agent-models": { box: running, agent: { ...driver("live"), status: "idle", model: "Large 2.0", effort: "medium" } },
   // As the real hub lists a box's agent: with no `since` and no `asOf`.
@@ -426,7 +429,7 @@ export class MockBoxes {
   /** A run ends. An open turn gets no result. `byUser`: a Stop of the agent or its box ended it. */
   private end(a: Agent, byUser = false) {
     // Only an attempt that became ready leaves Resume a target; how the run ended says nothing.
-    const resumable = this.ready.has(a.term) || !!a.driver?.resume;
+    const resumable = (this.ready.has(a.term) || !!a.driver?.resume) && a.transcript !== false;
     this.moved.delete(a.term);
     if (a.turn || a.status === "working" || a.status === "blocked") a.outcome = "unknown";
     delete a.turn;
@@ -450,6 +453,7 @@ export class MockBoxes {
     if (box?.phase !== "running" || box.router) return "box_unavailable";
     if (state === "starting") return "agent_starting";
     if (a.driver?.reason) return "agent_suspended";
+    if (a.transcript === false) return "not_supported";
     if (q.kind === "interrupt" && (!a.turn || (q.aim as { turn?: string }).turn !== a.turn)) return "turn_changed";
     return;
   }

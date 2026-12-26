@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Agent, Box, Driver } from "../shared/protocol.ts";
 import { boxHold } from "./boxes.ts";
-import { composerLine, turnToStop } from "./composer-line.ts";
+import { composerLine, sendHint, turnToStop } from "./composer-line.ts";
 import type { HubStore } from "./model.ts";
 
 // The pairs that can meet on the composer's line.
@@ -133,6 +133,47 @@ test("a hold while a turn is open leaves no Stop", () => {
   // A host's agent isn't held by boxes being off.
   const hosted = { ...agent(host, { state: "live" }), turn: "t1" };
   assert.equal(turn(host, hosted, { off: "no user units" }), "t1");
+});
+
+test("an agent of a harness that this version can't start is only ended", () => {
+  const left = (driver: Omit<Driver, "run">) =>
+    ({
+      ...agent(host, driver),
+      harnessName: "Other",
+      transcript: false,
+      turn: "t1",
+    }) as Agent;
+  const said = (a: Agent, sent: object[] = []) => {
+    const m = {
+      ...model(host),
+      draft: "",
+      boxSends: { of: () => sent },
+    } as unknown as HubStore;
+    const held = boxHold(m, a);
+    assert.equal(turnToStop(m, a, held), undefined);
+    return sendHint({ ...m, key: "k" } as HubStore, a, {
+      held,
+      mode: undefined,
+      planOpen: false,
+      behind: false,
+    }).hint;
+  };
+  const no = "Can't send to Other with this version of noclip";
+  for (const state of ["starting", "initializing", "live"] as const)
+    assert.equal(said(left({ state })), no);
+  assert.equal(
+    said(left({ state: "live" }), [{ state: { state: "queued" } }]),
+    `${no}. What's waiting goes out after an update.`,
+  );
+  assert.equal(said(left({ state: "live" }), [{ rejected: "too_large" }]), no);
+  assert.equal(
+    said(left({ state: "live", reason: "output_unusable" })),
+    "Can't send: stop the agent first",
+  );
+  assert.equal(
+    said(left({ state: "stopped" })),
+    "Can't resume Other with this version of noclip",
+  );
 });
 
 test("an unknown outcome asks for a Resume only where there is one", () => {

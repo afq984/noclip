@@ -6,6 +6,7 @@ import {
   unfinishedWork,
   waitingNote,
 } from "./agent-stop.ts";
+import { talksTo } from "./boxes.ts";
 import { lostTrack } from "./driver-word.ts";
 import { closeFirst } from "./elsewhere.ts";
 import type { HubStore } from "./model.ts";
@@ -47,6 +48,7 @@ export class HubAgentStopSheet extends SheetElement {
     // Only a ready agent is sure to be resumable.
     const ready = a.driver!.state === "live";
     const working = unfinishedWork(a);
+    const talks = talksTo(a);
     const act = this.resume ? "Stop and resume" : "Stop";
     const warning = closeFirst(a);
     return this.sheet(
@@ -70,11 +72,12 @@ export class HubAgentStopSheet extends SheetElement {
                       ? " and its unfinished work"
                       : ""
                 }.
-                The conversation stays${ready ? ", and you can resume it" : ""}.
+                The conversation
+                stays${ready ? `, and you can resume it${talks ? "" : " after an update"}` : ""}.
               </p>`
         }
         ${
-          working && !this.resume && a.turn && !lostTrack(a)
+          working && !this.resume && a.turn && !lostTrack(a) && talks
             ? html`<p class="muted">
                 To end only the current turn, close this and press Stop.
               </p>`

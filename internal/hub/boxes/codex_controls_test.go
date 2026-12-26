@@ -1,6 +1,8 @@
 package boxes
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -113,18 +115,64 @@ func TestCodexStopped(t *testing.T) {
 				return err == nil && (d.Turn != "") == (a.sent != "")
 			})
 			f.stopAgent(t, id, name)
-			if d := f.ended(t, id, name); !d.UserStopped || !d.Resume || d.State != "stopped" || d.Reason != "" {
+			if d := f.ended(t, id, name); !d.UserStopped || d.Resume || d.State != "stopped" || d.Reason != "" {
 				t.Errorf("reads %+v", d)
 			}
 			if got := codexSent(t, dir); got != upTo["thread"]+a.sent {
 				t.Error("was sent", got)
 			}
-			if d, err := f.loadDriver(t.Context(), id, name); err != nil || d.ResumeTurn != a.turn {
+			if d, err := f.loadDriver(t.Context(), id, name); err != nil || d.ResumeJob != d.Job || d.ResumeTurn != a.turn {
 				t.Errorf("left %+v (%v), want its turn %q", d, err, a.turn)
 			}
 			if got, err := ReadTurns(t.Context(), f.db, id, f.childOf(t, id, name).Job, 1); err != nil || got != a.want {
 				t.Errorf("its turns %+v (%v), want %+v", got, err, a.want)
 			}
 		})
+	}
+}
+
+// This hub doesn't start Codex agents. To one that a later hub left it sends nothing and
+// offers nothing: a message, an Interrupt and a Resume are refused, from the app and from
+// other agents. A message on hold can be taken back.
+func TestCodexNotOffered(t *testing.T) {
+	withCodex(t)
+	f := liveFleet(t, 1)
+	f.paired(t, "device")
+	id := f.ids[0]
+	dir := f.codexAgent(t, id, "x", map[string]string{"thread": thread1, "says-thread": codexTurn(thread1, "one", "inProgress")})
+	f.agent(t, id, "a", idles)
+	f.ready(t, id, "a")
+	f.ready(t, id, "x")
+	k := f.childOf(t, id, "x")
+	rid := f.holdFor(t, k, "x", "Hi.")
+	a, err := readAgent(t.Context(), f.db, id, "x")
+	check(t, err)
+	if a.Transcript || a.Status != "working" || a.HarnessName != "Codex" || a.Driver.Resume {
+		t.Errorf("reads %+v, %+v", a, a.Driver)
+	}
+	for _, s := range []Send{{Text: "Hello."}, {Kind: "interrupt", Turn: a.Turn}} {
+		s.Device, s.RID, s.Box, s.Agent, s.Run = "device", randomRID(), id, "x", k.Job
+		s.Kind = cmp.Or(s.Kind, "text")
+		if got, err := f.m.Send(t.Context(), s, 1000, 10); err != nil || got.State != "done" || got.Outcome != "refused" || got.Reason != "not_supported" {
+			t.Errorf("%s: %+v (%v)", s.Kind, got, err)
+		}
+	}
+	if _, err := f.m.SaveAgentRequest(t.Context(), f.s, AgentRequest{Box: id, Agent: "a", Run: f.childOf(t, id, "a").Job, Key: "one", To: "x", Text: "Hello."}, func() error { return nil }); !errors.Is(err, ErrNotRunning) {
+		t.Error("another agent's message:", err)
+	}
+	if got := f.appSays(t, "device")[rid]; got.State != "queued" {
+		t.Errorf("the held message reads %+v", got)
+	}
+	if got, err := f.m.Cancel(t.Context(), "device", rid); err != nil || got.Outcome != "cancelled" {
+		t.Errorf("taken back it reads %+v (%v)", got, err)
+	}
+	f.stopAgent(t, id, "x")
+	f.ended(t, id, "x")
+	q := AgentResume{Device: "device", Key: "one", Box: id, Agent: "x", Run: k.Job}
+	if _, err := f.m.ResumeAgent(t.Context(), f.s, q); !errors.Is(err, ErrNotOffered) {
+		t.Error("a Resume:", err)
+	}
+	if got := codexSent(t, dir); got != upTo["thread"]+" turn/interrupt" { // the Stop's
+		t.Error("was sent", got)
 	}
 }

@@ -1,0 +1,52 @@
+# Codex agents
+
+> **Draft, not approved.** The owner decided the access that Codex has on the host (26 December 2026). The rest is the
+> team's design. **Measured** marks what was run with the installed Codex 0.177.3 against a stand-in for its provider.
+
+How the hub follows a Codex agent in a box or on the host. One agent is one `codex app-server --stdio`, a child of the
+box as Claude Code is, and what [box-hub.md](box-hub.md) says of processes, output, inputs and records holds for it.
+The codec is `internal/hub/boxes/codex`, and the hub's side is `internal/hub/boxes/codex.go`.
+
+**This version starts none.** It follows, lists, stops and recovers those that a later version left, so that one can go
+back to it. `offered` in `codecs.go` says which harnesses' agents can be started, resumed and written to.
+
+## What is saved
+
+- **The start's details** (folder, model, operation and so on) are in `agent_starts`, as `box_starts` has columns for
+  Claude Code's alone. Everything reads both through one view of them, `starts`.
+- **The start is two steps**, each a request of the hub's that is saved before it is written, and written once:
+  - `handshake` (key `handshake:<job>`): `initialize`.
+  - `thread` (key `thread:<job>`), once Codex has answered the first: `initialized` and `thread/start` or
+    `thread/resume`, in one write.
+
+  The agent is ready once `thread` is written and answered with success, and the thread's ID is saved. That ID is the
+  session: Codex chooses it. A step whose write may not have been made ends the start; it is never written again.
+- **A message on hold is its text**, a JSON string with the line version `noclip-text/1`. It becomes a `turn/start`
+  as it goes out, as only then is the thread known. One that the box didn't take is held again as that line.
+- **Codex is sent only lines of version `noclip-codex-line/1`.** This is checked where a write is reserved.
+
+## Turns
+
+A turn is open from the answer to the prompt, which names it, or from `turn/started`, whichever comes first, until its
+`turn/completed`. The answer is saved as a receipt: `started`, or `refused` with Codex's reason. The end of Codex's
+output is no result: a turn that is open then has none.
+
+Stop sends `turn/interrupt` if a turn is open, and closes the input. Codex exits by itself at the end of its input
+(**measured**, sometimes without `turn/completed`). The answer to the interrupt decides nothing: only `turn/completed`
+ends the turn.
+
+## What Codex asks
+
+noclip can't pass a request of Codex's on yet, so it refuses each at once with the error -32601, and the turn goes on
+(**measured** for a command's approval).
+That goes for every method, in a turn or in none, for a subagent, and before the agent is ready. A request that Codex
+has settled itself (`serverRequest/resolved`) gets nothing. The records say what is still owed, so the next hub goes on.
+
+On the host Codex is started with `approvalPolicy` `never` and `sandbox` `danger-full-access`: it has the access that
+Claude Code has there, and doesn't ask first. In a box it keeps what its configuration says.
+
+## Going back
+
+A hub that doesn't know Codex agents, one without `agent_starts`, can't open a box that has a live one, and the Claude
+Code agents in that box are out of reach until the newer hub is back. Going back that far needs every Codex agent
+stopped first.
