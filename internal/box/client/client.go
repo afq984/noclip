@@ -102,7 +102,9 @@ func (e *VersionError) Error() string {
 // ReplyError is an error the box returned. Its message is box data.
 type ReplyError struct{ Op, Message string }
 
-func (e *ReplyError) Error() string { return "box " + e.Op + ": " + e.Message }
+func (e *ReplyError) Error() string {
+	return fmt.Sprintf("box %s: %.300q", e.Op, e.Message)
+}
 
 func refused(op string, r wire.Reply) error {
 	if r.Error != "" {
@@ -125,7 +127,7 @@ type GapError struct {
 }
 
 func (e *GapError) Error() string {
-	return fmt.Sprintf("box output gap at %d, first held %d %s", e.Offset, e.First, e.Reason)
+	return fmt.Sprintf("box output gap at %d, first held %d %.300q", e.Offset, e.First, e.Reason)
 }
 
 var (
@@ -218,8 +220,8 @@ func (b *Box) dial(ctx context.Context) (net.Conn, error) {
 		if h.Version != wire.Version {
 			return &VersionError{h.Version}
 		}
-		if h.Instance == "" {
-			return fmt.Errorf("%w: no instance", ErrProtocol)
+		if !h.ValidInstance() {
+			return fmt.Errorf("%w: invalid instance name (want 26 characters from A-Z and 2-7)", ErrProtocol)
 		}
 		b.mu.Lock()
 		want := b.instance

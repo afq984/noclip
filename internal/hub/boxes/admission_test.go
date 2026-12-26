@@ -263,16 +263,16 @@ func TestAdmissionFirst(t *testing.T) {
 	check(t, f.starting(t.Context(), b))
 	l := listen(t, m.runtime, b.ID)
 	ch := openOne(t.Context(), m, f.records)
-	wrong := firstHello(t, l, "unexpected")
+	wrong := firstHello(t, l, testInstance("unexpected"))
 	listed(t, wrong, wire.Process{Number: 1})
 	refused(t, "new instance with an unbound child", receive(t, ch).err)
 	f.want(t, b.ID, "starting", 1, 1, "")
 	barred(t, getRouter(t, m, b))
 	ch = openOne(t.Context(), m, f.records)
-	firstWatch(t, l, "first")
+	firstWatch(t, l, testInstance("first"))
 	x := receive(t, ch)
 	check(t, x.err)
-	b = f.want(t, b.ID, "running", 1, 1, "first")
+	b = f.want(t, b.ID, "running", 1, 1, testInstance("first"))
 	if x.b != b || x.pass.owner != getRouter(t, m, b) {
 		t.Fatal("first open lost instance")
 	}
@@ -317,12 +317,12 @@ func TestAdmissionReplacement(t *testing.T) {
 	check(t, err)
 	defer c.Close()
 	check(t, c.SetDeadline(time.Now().Add(time.Minute)))
-	check(t, wire.Write(c, wire.Hello{Version: wire.Version, Instance: "next"}))
+	check(t, wire.Write(c, wire.Hello{Version: wire.Version, Instance: testInstance("next")}))
 	startEOF(t, c)
-	firstWatch(t, p.l, "next")
+	firstWatch(t, p.l, testInstance("next"))
 	x := receive(t, result)
 	check(t, x.err)
-	if x.b.Instance != "next" || x.b.retired != 1 || x.pass.owner == p.r {
+	if x.b.Instance != testInstance("next") || x.b.retired != 1 || x.pass.owner == p.r {
 		t.Fatal("reused old client")
 	}
 	p.saved(t, b, lost, "unknown", 0)
@@ -338,7 +338,7 @@ func TestAdmissionReplacement(t *testing.T) {
 	check(t, p.settleStart(ctx, s.startKey, "notStarted", 0))
 	s = p.fixture.save(t, x.b, resumeIntent(p.origin, "again", ""), 2)
 	check(t, p.settleStart(ctx, s.startKey, "started", 1))
-	p.exec(t, "UPDATE box_processes SET startup='ready' WHERE instance='next'")
+	p.exec(t, "UPDATE box_processes SET startup='ready' WHERE instance=?", x.b.Instance)
 	next := child{s.startKey, 1}
 	verifyHolds(t, p, x.b, x.pass.owner, left, next, recoveryFrames(t, p.l, x.b))
 }

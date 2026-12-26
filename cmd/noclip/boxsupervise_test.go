@@ -91,6 +91,8 @@ func TestServeSupervisesBoxes(t *testing.T) {
 	s.noUnitChanges()
 }
 
+const emptyBoxInstance = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
 // emptyBox listens as a box that has no process, and answers when asked says so.
 func (s *serveEnv) emptyBox(id string, answers func() bool) {
 	s.t.Helper()
@@ -112,7 +114,7 @@ func (s *serveEnv) emptyBox(id string, answers func() bool) {
 			go func() {
 				defer c.Close()
 				var hello wire.Hello
-				err := errors.Join(wire.Write(c, wire.Hello{Version: wire.Version, Instance: "one"}), wire.Read(c, &hello))
+				err := errors.Join(wire.Write(c, wire.Hello{Version: wire.Version, Instance: emptyBoxInstance}), wire.Read(c, &hello))
 				for err == nil {
 					var q wire.Request
 					if err = wire.Read(c, &q); err == nil {
@@ -143,10 +145,10 @@ func TestServeMessages(t *testing.T) {
 	createCheck(t, err)
 	for _, q := range []string{
 		`UPDATE boxes SET phase='running',launch_revision=1 WHERE id='host'`,
-		`INSERT INTO box_instances(box,instance,revision,protocol,first_seen_at,last_start_id) VALUES('host','one',1,1,1,3)`,
+		`INSERT INTO box_instances(box,instance,revision,protocol,first_seen_at,last_start_id) VALUES('host','` + emptyBoxInstance + `',1,1,1,3)`,
 		`INSERT INTO box_starts(box,instance,start_id,job,kind,source,request_key,agent,harness,revision,starter,outcome,
 			session,operation,folder,mode,model,stock_version,snapshot_policy,accept_incomplete_scan)
-			SELECT 'host','one',value,'j-'||value,'agent','device','k'||value,'a-'||value,'claude',1,iif(value=2,'a-1','owner'),'unknown',
+			SELECT 'host','` + emptyBoxInstance + `',value,'j-'||value,'agent','device','k'||value,'a-'||value,'claude',1,iif(value=2,'a-1','owner'),'unknown',
 			's-'||value,'create','/','auto','default',1,'default',0 FROM json_each('[1,2,3]')`,
 		`INSERT INTO box_drivers(box,agent,job,harness,name,disposition) VALUES('host','a-1','j-1','claude','boss','unknown'),
 			('host','a-2','j-2','claude','helper','unknown'),('host','a-3','j-3','claude','other','unknown')`,

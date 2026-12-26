@@ -96,7 +96,7 @@ func TestReconnectIsolation(t *testing.T) {
 }
 
 func TestReconnectSocket(t *testing.T) {
-	for _, instance := range []string{"same", "another"} {
+	for _, instance := range []string{testInstance("same"), testInstance("another")} {
 		t.Run(instance, func(t *testing.T) {
 			m, f := manager(t)
 			b, l := f.peer(t, m)

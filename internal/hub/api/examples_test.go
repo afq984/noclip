@@ -3,6 +3,7 @@ package api
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -61,12 +62,13 @@ func record(t *testing.T, f *apiFixture, h *boxHub, b recordedBox) {
 	exec(`INSERT INTO box_settings VALUES(?,1,'program',?,'[]',?,'[]')`, b.Box, saved, h.setup.Settings.State)
 	launched := b.Phase == "starting" || b.Phase == "running" || b.Phase == "stopping"
 	exec(`UPDATE boxes SET desired_revision=1,launch_revision=CASE WHEN ? THEN 1 END,phase=? WHERE id=?`, launched, b.Phase, b.Box)
+	instance := rand.Text()
 	if b.Phase == "running" {
-		exec(`INSERT INTO box_instances(box,instance,revision,protocol,first_seen_at) VALUES(?,'i',1,1,1)`, b.Box)
+		exec(`INSERT INTO box_instances(box,instance,revision,protocol,first_seen_at) VALUES(?,?,1,1,1)`, b.Box, instance)
 	}
 	if b.Reason == "exited" {
 		exec(`INSERT INTO box_instances(box,instance,revision,protocol,first_seen_at,retired_at,retired_reason)
-			VALUES(?,'i',1,1,1,2,'exited')`, b.Box)
+			VALUES(?,?,1,1,1,2,'exited')`, b.Box, instance)
 	}
 	if !b.PendingInstall {
 		want := h.setup.Settings
@@ -77,7 +79,7 @@ func record(t *testing.T, f *apiFixture, h *boxHub, b recordedBox) {
 	}
 	switch b.Phase {
 	case "running":
-		h.serve(b.Box, wire.Version, "i")
+		h.serve(b.Box, wire.Version, instance)
 	case "starting", "stopping":
 		h.units[b.Box] = &standIn{}
 	}
@@ -223,7 +225,7 @@ func (h *boxHub) unit(ctx context.Context, id, op string) (string, error) {
 			h.fail = ""
 			version++
 		}
-		h.serve(id, version, fmt.Sprint("run-", h.starts))
+		h.serve(id, version, rand.Text())
 	case "stop":
 		if u := h.units[id]; h.fail == "stop_unconfirmed" && u != nil {
 			h.fail = ""
@@ -364,7 +366,7 @@ func (h *boxHub) power(ctx context.Context, id string, on bool) error {
 			h.end(id) // the old run is gone by now
 		}
 	} else if on && u != nil && u.listener == nil && !u.stray && h.fail != "start_unconfirmed" {
-		h.serve(id, wire.Version, "late") // the box comes up after all
+		h.serve(id, wire.Version, rand.Text()) // the box comes up after all
 	}
 	wait := h.fail == "start_unconfirmed"
 	h.mu.Unlock()
