@@ -21,14 +21,14 @@ Read the screenshots of what you changed: a step that passes says nothing about 
 
 - Builds `//cmd/noclip`, `//web/lit:dist` and the pinned Claude Code and Chromium.
 - Runs the hub and the host agents on the test account, in a new folder and units made for the run,
-  against a stand-in for Claude's API and Codex's (`standin.mjs`). No login, no real key, nothing
-  leaves the computer.
+  against a stand-in for Claude's API and Codex's (`standin.mjs`). No login and no real key.
+  Settings and a proxy point both at the stand-in; the network itself isn't cut off.
 - Makes a 190 MiB conversation as a terminal would have left it (`conversation.mjs`; `--mib N` for
   another size), and a 3 MiB one.
 - In the browser, at a desk's size: pairs, goes on with the long conversation ("Continue here"),
   sends, loads earlier messages, reloads, goes back to the first message of the short one while the
   agent writes, starts a new agent, has a Codex agent and a Claude Code agent start each other (with
-  the `codex` that's installed here, or not at all), has one run subagents and a command in the
+  the `codex` that's installed here; without one the run says `skip`), has one run subagents and a command in the
   background and opens the subagents' conversations (running, ended and interrupted), uses the app's
   own Reload (also without the hub, and into a newer build), and looks at the long conversation at a
   phone's width.

@@ -350,7 +350,7 @@ export interface BoxHarness {
   /** Whether an app from before `places` can start its agents, which it offers as it does Claude Code's. This one goes by `places`. */
   agents: boolean;
   /**
-   * The modes it can be started in, the default first; present when `places` is. The
+   * The modes it can be started in, the default first. Absent: a start names none. The
    * app sends only listed ones. They are ones that don't ask for permission.
    */
   modes?: string[];
