@@ -31,11 +31,19 @@ export interface Diff {
 export interface FileDiff {
   path: string;
   moveTo?: string;
-  op: "modify" | "add" | "delete" | "move" | "write";
+  /** "copy", as "move", has `moveTo`. */
+  op: "modify" | "add" | "delete" | "move" | "copy" | "write";
   added: number;
   removed: number;
   hunks?: { old: [number, number]; new: [number, number]; lines: string[] }[];
   more?: More;
+  /** These five are of a presented change's files (api.md, "Presented changes"). */
+  binary?: true;
+  /** As git writes them, such as "100755". Both where the mode changed. */
+  oldMode?: string;
+  newMode?: string;
+  oldNoNewline?: true;
+  newNoNewline?: true;
 }
 export interface Question {
   header?: string;
@@ -121,6 +129,8 @@ type EventBody =
       lines: number;
       exit?: number;
       diff?: Diff;
+      /** The call presented a change: a card stands below its step. */
+      presented?: ChangeRevision & { change: string };
       created?: boolean;
       images?: ImageStub[];
       answers?: { question: string; answer: string }[];
@@ -406,6 +416,48 @@ export interface LineComment {
   text: string;
   /** The words commented on, where not the whole lines. Offer it only with `CommentLimits.selection`. */
   selection?: CommentSelection;
+  /** A comment on a presented change, not on a file: `path` is the diff's. Only where
+   * `welcome.boxes.changes` is true. */
+  change?: CommentOnChange;
+}
+export interface CommentOnChange {
+  id: string;
+  revision: number;
+  /** One of " ", "+" and "-" for each of `lines`, which are without it. */
+  marks: string;
+  /** `line` counts in the old file: it's a removed line. */
+  old?: true;
+  /** The same of `endLine`, which is then given even if it isn't past `line`. */
+  endOld?: true;
+}
+export interface ChangeRevision {
+  revision: number;
+  title: string;
+  /** Unix ms. */
+  at: number;
+  files: number;
+  added: number;
+  removed: number;
+}
+/** A change as `change.list` has it. */
+export interface ChangeSummary {
+  change: string;
+  /** Of all its revisions' diffs. */
+  bytes: number;
+  /** The newest first. */
+  revisions: ChangeRevision[];
+}
+/** What `change.content`'s `content` serves: a revision, which never changes. */
+export interface ChangeContent {
+  title: string;
+  at: number;
+  files: FileDiff[];
+}
+/** What `change.content`'s `comments` serves: the sent comments on a change, the oldest first. */
+export interface SentChangeComment {
+  at: number;
+  agent: string;
+  comment: LineComment;
 }
 /** Selected text in a comment's lines. `from` is the first character's place in the first line,
  * counted from 0 in code points, `to` the place after the last one in the last line. */
@@ -976,6 +1028,10 @@ export type ClientMessage =
    * time. `not_found` if `said` isn't the current one, `internal` if the words can't be read.
    */
   | { t: "elsewhere.fetch" | "elsewhere.dismiss"; id: string; box: string; agent: string; said: string }
+  /** Presented changes: api.md §2.9. */
+  | { t: "change.list"; id: string; box: string; agent: string }
+  | { t: "change.open"; id: string; box: string; change: string; revision: number }
+  | { t: "change.delete"; id: string; box: string; change: string }
   | { t: "approvals.set"; id: string; m: string; term: string; hold: boolean | null }
   | { t: "approvals.default.set"; id: string; kind: string; hold: boolean }
   | ChatRequest
@@ -1164,6 +1220,10 @@ export type BoxSend = {
     }
 );
 export type HubMessage =
+  /** `more`: how many older changes didn't fit. */
+  | { t: "change.listed"; re: string; changes: ChangeSummary[]; more?: number }
+  /** Both are addresses to GET: `content` serves a ChangeContent, `comments` SentChangeComment[]. */
+  | { t: "change.content"; re: string; content: string; comments: string }
   | AskDetail
   | ElsewhereWords
   | ChatReply
@@ -1189,6 +1249,8 @@ export type HubMessage =
         attach?: AttachLimits;
         /** Host agents take comments on lines with a message. Absent: offer no way to write one. */
         comments?: CommentLimits;
+        /** Host agents present changes, and take comments on them. */
+        changes?: boolean;
       };
     }
   | { t: "pong"; re?: string; now: number }
