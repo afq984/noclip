@@ -102,8 +102,8 @@ type Comment struct {
 
 // Selection is the text the user selected in a comment's lines. From is the
 // place of its first character in the first line, counted from 0 in code points,
-// and To the place after its last one in the last line. With Shown, Text and the
-// places are of what Markdown shows, not of the file's markup.
+// and To the place after its last one in the last line. With Shown, Text, the
+// places and Nth and Of are of what Markdown shows, not of the file's markup.
 type Selection struct {
 	From  int    `json:"from"`
 	To    int    `json:"to"`

@@ -1582,7 +1582,7 @@ way to write one.
   and `to` the place after the last one in the last line (`endLine`, or `line`). `text` is the selected text, at most 500
   code points (the app cuts a longer one in the middle), with newlines and tabs but no other control character. `nth` and
   `of`, both or neither, say which of the places in `lines` that have `text` it is. With `shown`, `text`, `from` and `to`
-  are of what Markdown shows, without its markup. Checked, else `bad_request`: `from` at least 0, `to` at least 1, `from`
+  are of what Markdown shows, without its markup, and `nth` and `of` count the places there. Checked, else `bad_request`: `from` at least 0, `to` at least 1, `from`
   below `to` where there's no `endLine` and no `shown`, `nth` from 1 to `of`, `of` at least 2. None of it is held against
   `lines`, which are cut.
 - Limits: at most `count` comments, and at most `bytes` of UTF-8 counted as the payload's `text` plus every comment's

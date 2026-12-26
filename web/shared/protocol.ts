@@ -417,7 +417,8 @@ export interface CommentSelection {
   /** Which of the `of` places in the quoted lines that have `text`, where more than one does. */
   nth?: number;
   of?: number;
-  /** Markdown: `text` is what one reads, without the markup, and `from` and `to` count in that. */
+  /** Markdown: `text` is what one reads, without the markup, and `from`, `to`, `nth` and `of`
+   * count in that. */
   shown?: boolean;
 }
 /** What a message can take of comments. `bytes` counts its text and every comment's path, lines
