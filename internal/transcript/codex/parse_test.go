@@ -214,3 +214,30 @@ func TestInterruptedTurn(tst *testing.T) {
 		}
 	}
 }
+
+// Codex says some things to the model under the user's name. They aren't the user's.
+func TestWhatCodexSaysAsTheUser(tst *testing.T) {
+	for _, tc := range []struct {
+		kinds, text string
+		shown       bool
+	}{
+		{`["agents_md.instructions","environments.environment_context"]`, "# AGENTS.md instructions for /work", false},
+		{`["generic.turn_aborted"]`, "<turn_aborted>The user interrupted the previous turn on purpose.</turn_aborted>", false},
+		{`["skills.selected_skill_instructions"]`, "<skill><name>tidy</name></skill>", false},
+		{`["user.text"]`, "<turn_aborted>is what I typed</turn_aborted>", true},
+		{`["environments.environment_context","user.text"]`, "Both", true},
+		{`["shell.user_command"]`, "<user_shell_command>ls</user_shell_command>", true},
+		{`["unknown"]`, "Who knows", true},
+		{`[]`, "# AGENTS.md instructions for /work", true},
+	} {
+		v, err := t.Decode([]byte(`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"` + tc.text +
+			`"}],"internal_chat_message_metadata_passthrough":{"content_item_kinds":` + tc.kinds + `}}}`))
+		if err != nil {
+			tst.Fatal(err)
+		}
+		events := Parse(v, t.Context{})
+		if shown := len(events) == 1 && events[0].User != nil && events[0].User.Text == tc.text; shown != tc.shown || !shown && len(events) > 0 {
+			tst.Errorf("%s: shown %v: %v", tc.kinds, shown, events)
+		}
+	}
+}

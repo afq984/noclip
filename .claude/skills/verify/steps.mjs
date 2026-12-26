@@ -213,6 +213,18 @@ export const steps = [
     await until("the Claude Code agent doesn't hear its Codex agent's last message", inOrder("Ask it", "Bash", "Done: the step ran", "wolf\nfinished", "Say wolf."), 60_000);
     const asked = codex.filter(({ said }) => said.endsWith("> Say wolf.")).length;
     if (asked !== 1) throw Error(`the Codex agent was asked ${asked} times`);
+    // What Codex tells the model under the user's name isn't on the page.
+    // As a model would, it answers only when the page is there. A page that comes later shows such an answer once it's whole.
+    await startAgent(page, url, "Interrupt me. @slow 60\n@wait 2", "Codex");
+    await until("no answer to interrupt", inOrder("Interrupt me.", "word0"), 30_000);
+    // Just after Send, a press in the same place doesn't count as Stop.
+    await new Promise((done) => setTimeout(done, 1500));
+    await page.getByTestId("composer-stop").last().click();
+    await until("the turn isn't interrupted", inOrder("Interrupt me.", "Interrupted"), 20_000);
+    await send(page, "Say shrew.");
+    await page.reload();
+    await until("no turn after the Interrupt", inOrder("Interrupt me.", "Interrupted", "Say shrew.", "Done: Say shrew."));
+    if (/turn_aborted|AGENTS\.md|for every project/.test(await words())) throw Error(`what Codex tells the model is on the page: ${await words()}`);
   }]] : []),
   ["subagents and a command are listed until they end, and a subagent's conversation opens", async ({ page, url, out }) => {
     // One subagent in the background and one the agent waits for. The times are one after the

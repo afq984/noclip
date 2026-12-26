@@ -94,6 +94,7 @@ chmod 700 "$home/.local/bin/claude"
 mkdir -p "$home/.codex/app-server-daemon"
 echo '{"updater":{"autoUpdateEnabled":false}}' >"$home/.codex/app-server-daemon/settings.json"
 printf '%s\n' {HTTP,HTTPS,ALL}_PROXY=http://127.0.0.1:$api NO_PROXY=127.0.0.1,localhost >"$home/.codex/.env"
+echo "Instructions for every project." >"$home/.codex/AGENTS.md"
 cat >"$home/.codex/config.toml" <<TOML
 model = "stand-in"
 model_provider = "stand-in"

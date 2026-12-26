@@ -42,7 +42,7 @@ func Parse(v *t.Value, ctx t.Context) (got []t.Event) {
 				}
 			}
 			text := strings.Join(pieces, "\n")
-			if role == "user" && !strings.HasPrefix(strings.TrimSpace(text), "<environment_context>") {
+			if role == "user" && !strings.HasPrefix(strings.TrimSpace(text), "<environment_context>") && !codexsOwn(p) {
 				u := &t.UserMsg{Source: "prompt", Clip: t.Clip{Text: text}}
 				for _, b := range p.Get("content").List() {
 					if b.Get("type").String() == "input_image" {
@@ -172,6 +172,27 @@ func Parse(v *t.Value, ctx t.Context) (got []t.Event) {
 	}
 	return t.Stamp(out, v, ctx.Off)
 }
+
+// ownKinds are the kinds of what Codex tells the model under the user's name.
+var ownKinds = map[string]bool{
+	"agents_md.instructions":             true,
+	"environments.environment_context":   true,
+	"generic.turn_aborted":               true, // after an Interrupt, which has a row of its own
+	"skills.selected_skill_instructions": true, // after the message that names the skill
+}
+
+// codexsOwn says whether all of a message is of these kinds. One with any other
+// kind, or with none, may have the user's words.
+func codexsOwn(p *t.Value) bool {
+	kinds := p.Get("internal_chat_message_metadata_passthrough", "content_item_kinds").List()
+	for _, kind := range kinds {
+		if !ownKinds[kind.String()] {
+			return false
+		}
+	}
+	return len(kinds) > 0
+}
+
 func userNotice(p *t.Value, text string) *t.Notice {
 	asHook := false
 	for _, entry := range p.Get("internal_chat_message_metadata_passthrough", "content_item_metadata").List() {
