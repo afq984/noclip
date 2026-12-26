@@ -1,7 +1,7 @@
 import "./comment-list.ts";
 import "./attachments.ts";
 import { ownWords } from "./own-words.ts";
-import { firstLine, ownReport, reportHeading } from "./report.ts";
+import { errorMessage, firstLine, ownReport, reportHeading } from "./report.ts";
 import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { SignalWatcher } from "@lit-labs/signals";
@@ -113,7 +113,7 @@ export class HubEvent extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor callName = "";
   @property() accessor commandPrefix = "";
   @state() accessor expanded = false;
-  /** A report as it was recorded, with what the harness wrote before it. */
+  /** A report or an error as it was recorded, with what the harness wrote around it. */
   @state() private accessor original = false;
   protected createRenderRoot() {
     return this;
@@ -254,15 +254,23 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
   }
   /** Why a turn failed, for a harness that writes no message then: its own words, as text. */
   private failed(e: Clip) {
-    return html`<section class="start-failed" data-testid="turn-failed">
+    const message = errorMessage(e.text);
+    return html`<section
+      class="start-failed turn-failed"
+      data-testid="turn-failed"
+    >
       <p class="start-failed-head">Stopped by an error</p>
       ${
         e.text || e.more
-          ? this.prose(e, asWritten)
+          ? this.prose(
+              message && !this.original ? { text: message } : e,
+              asWritten,
+            )
           : html`<p>
               ${this.model.agent?.harnessName ?? "The agent"} gave no reason.
             </p>`
       }
+      ${message ? this.originalButton() : nothing}
     </section>`;
   }
   /** What the agent asked and noclip couldn't pass on: all of it, as text, and what became of it.

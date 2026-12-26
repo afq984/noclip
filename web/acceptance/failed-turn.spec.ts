@@ -27,6 +27,7 @@ test("a failed turn says why between its steps", async ({ page }) => {
       failed(4, "The model <b>*Big 1.0*</b> is not allowed.\nAsk for it."),
       ...[5, 6, 7].map(call),
       failed(8, ""),
+      failed(9, '{"error":{"message":"Not <b>allowed</b>."}}'),
     ]);
   });
   const row = page.locator('[data-event-id="900004:0"]');
@@ -48,4 +49,12 @@ test("a failed turn says why between its steps", async ({ page }) => {
   await expect(page.locator('[data-event-id="900008:0"]')).toContainText(
     "gave no reason.",
   );
+  // Of an error in JSON the message is shown first, and all of it is a tap away.
+  const json = page.locator('[data-event-id="900009:0"]');
+  await expect(json.locator(".as-written")).toHaveText("Not <b>allowed</b>.");
+  await json.getByRole("button", { name: "Show original" }).click();
+  await expect(json.locator(".as-written")).toHaveText(
+    '{"error":{"message":"Not <b>allowed</b>."}}',
+  );
+  await expect(row.getByRole("button")).toHaveCount(0);
 });

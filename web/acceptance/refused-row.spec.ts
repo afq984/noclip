@@ -103,6 +103,21 @@ test("a request that noclip refused says what was asked and what became of it", 
     "Refused.",
   ]);
   await expect(page.getByTestId("refused-row").locator("a")).toHaveCount(0);
+  // A long name is there in full on a small phone too, the icon on its first line.
+  await page.setViewportSize({ width: 360, height: 640 });
+  const from = "a_calendar_of_a_whole_company_and_its_guests";
+  await add(900009, [["When?", { what: "server", from }]]);
+  const head = page.locator('[data-event-id="900009:0"] .step');
+  await expect(head).toContainText(from);
+  const [row, name, icon] = await Promise.all(
+    [head, head.locator(".tool"), head.locator(".step-icon")].map((l) =>
+      l.boundingBox(),
+    ),
+  );
+  expect(name!.x + name!.width).toBeLessThanOrEqual(row!.x + row!.width);
+  expect(name!.height).toBeGreaterThan(30);
+  expect(name!.y + name!.height).toBeLessThanOrEqual(row!.y + row!.height);
+  expect(icon!.y).toBeLessThan(name!.y + 10);
   await expect(page.locator("details [data-testid=refused-row]")).toHaveCount(
     0,
   );

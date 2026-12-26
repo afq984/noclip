@@ -1481,6 +1481,19 @@ hub-new-agent {
   padding: 0 var(--space-2) var(--space-2) calc(2 * var(--space-2) + 14px);
   overflow-wrap: anywhere;
 }
+/* An MCP server's name can be long, and the head can't be opened. */
+.step:has(+ .refused) {
+  align-items: flex-start;
+}
+.step:has(+ .refused) > .step-icon {
+  height: var(--step-h);
+}
+.step:has(+ .refused) .tool {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-bottom: calc((var(--step-h) - var(--leading-ui)) / 2);
+  overflow-wrap: anywhere;
+}
 .question-options {
   display: grid;
   gap: var(--space-1);
@@ -3764,6 +3777,14 @@ summary {
 .start-failed-head {
   color: var(--danger);
   font-weight: 600;
+}
+/* A failed turn's row is one of the conversation's, whose text its head belongs to. */
+.turn-failed {
+  gap: var(--space-1);
+}
+.turn-failed .start-failed-head {
+  font-size: var(--text-md);
+  line-height: var(--leading-ui);
 }
 .start-failed pre {
   max-width: 100%;

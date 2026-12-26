@@ -42,6 +42,19 @@ export function firstLine(report: string) {
   );
 }
 
+/** The message in an error that is a JSON object, as a service's answer passed on whole, or "". */
+export function errorMessage(text: string): string {
+  if (!text.trimStart().startsWith("{")) return "";
+  try {
+    const { error, message } = JSON.parse(text);
+    for (const said of [error?.message, message])
+      if (typeof said === "string" && said.trim()) return said;
+  } catch {
+    // Not JSON, or cut off.
+  }
+  return "";
+}
+
 const ends: Record<string, string> = {
   completed: "reported",
   failed: "failed",
