@@ -47,7 +47,7 @@ func TestInvalidFrame(t *testing.T) {
 }
 
 func TestFrameLimits(t *testing.T) {
-	for _, v := range []any{new(Request), new(Hello), new(Reply)} {
+	for _, v := range []any{new(Request), new(Hello), new(Reply), new(FileReply)} {
 		max := uint32(1 << 20)
 		if _, ok := v.(*Request); ok {
 			max = 20 << 20

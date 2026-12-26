@@ -6,6 +6,7 @@
 package wire
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -55,6 +56,10 @@ type Request struct {
 	Stream   string `json:"stream,omitempty"` // stdout or stderr
 	Offset   int64  `json:"offset,omitempty"`
 	Consumed int64  `json:"consumed,omitempty"`
+
+	// file reads Count bytes at Offset. Zero asks only for metadata.
+	Path  string `json:"path,omitempty"`
+	Count int    `json:"count,omitempty"`
 
 	// Group signalling uses pidfd_send_signal(2) on Linux 6.9 or newer.
 	// It reaches surviving members after the leader exits, until forget.
@@ -126,7 +131,20 @@ func Read(r io.Reader, v any) error {
 	} else if err != nil {
 		return err
 	}
-	return json.Unmarshal(b, v)
+	if err := json.Unmarshal(b, v); err != nil {
+		return err
+	}
+	// Only the box and its hub speak file. Require the exact wire encoding,
+	// including zero fields, to catch duplicates, omitted fields, invalid
+	// Unicode and non-string encodings of bytes.
+	_, reply := v.(*FileReply)
+	if q, ok := v.(*Request); reply || ok && q.Op == "file" {
+		want, err := json.Marshal(v)
+		if err != nil || !bytes.Equal(b, want) {
+			return errors.New("invalid file frame")
+		}
+	}
+	return nil
 }
 
 func Write(w io.Writer, v any) error {
