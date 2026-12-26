@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 )
 
 // LineVersion names this package's encoding of input lines. Records keep it
@@ -45,10 +47,7 @@ var canonicalUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 func validUUID(s string) bool { return canonicalUUID.MatchString(s) }
 
 // Line is one input: its exact bytes, ending in a newline, and its CLI line ID.
-type Line struct {
-	ID    string
-	Bytes []byte
-}
+type Line = adapter.Line
 
 // Block is one part of a prompt: text, or an image with its media type.
 type Block struct {
