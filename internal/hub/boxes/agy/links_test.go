@@ -1,0 +1,57 @@
+package agy
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"testing"
+)
+
+func TestResolve(t *testing.T) {
+	s, db := database(t, "schema", "steps")
+	line := id(1)
+	want := sha256.Sum256([]byte(line))
+	resolve := func(message, call string, idx int64) Link {
+		t.Helper()
+		l, err := s.Resolve(t.Context(), line, message, call)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if idx < 0 {
+			if l != (Link{}) {
+				t.Fatalf("spurious link: %+v", l)
+			}
+			return l
+		}
+		if l.Idx != idx || l.Line != line || l.Turn == "" || l.Key == "" {
+			t.Fatal(l)
+		}
+		u := readStep(t, s, idx).decode(true)
+		e := u.shown(l.Trajectory, map[int64]Link{idx: l}).Events[0]
+		if e.User.From != nil || len(e.User.Sends) != 1 || e.User.Sends[0] != line || e.UID != fmt.Sprintf("%x:0", want[:8]) {
+			t.Fatal(e)
+		}
+		return l
+	}
+	resolve("step-1", "", 0)
+	resolve("step-5", "", 2)
+	resolve("", "20000000-0000-4000-8000-000000000001", 2)
+	resolve("", "wrong", -1)
+	for _, message := range []string{"step-18", "step-0", "step-7", "step-01", "1", "step--1", "step-1099511627776", ""} {
+		resolve(message, "", -1)
+	}
+	// A different user's identical words between prompt and reply. The
+	// reply is on the far side of a whole page of unrelated steps.
+	execSQL(t, db, "UPDATE steps SET idx=100 WHERE idx=1")
+	execSQL(t, db, `WITH RECURSIVE n(i) AS (SELECT 26 UNION ALL SELECT i+1 FROM n WHERE i<99)
+		INSERT INTO steps (idx) SELECT i FROM n`)
+	l := resolve("step-100", "", 0)
+	execSQL(t, db, "DELETE FROM steps WHERE idx=0; UPDATE steps SET idx=0 WHERE idx=2")
+	e := readStep(t, s, 0).decode(true).shown(l.Trajectory, map[int64]Link{0: l}).Events[0]
+	if e.User.From == nil || len(e.User.Sends) != 0 {
+		t.Fatal("link survived replacement")
+	}
+	execSQL(t, db, "DELETE FROM steps")
+	fixture(t, db, "overlap")
+	resolve("step-1", "", -1)
+	resolve("step-3", "", -1)
+}

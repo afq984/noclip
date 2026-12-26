@@ -92,12 +92,17 @@ SELECT idx,
 FROM (SELECT idx, step_type, status, step_format, metadata, error_details, step_payload,
              coalesce(octet_length(metadata),0) + coalesce(octet_length(error_details),0) +
              coalesce(octet_length(step_payload),0) AS n
-      FROM steps WHERE idx >= ?2 AND idx < ?3)
-ORDER BY idx DESC LIMIT 64`
+      FROM steps WHERE idx >= ?2 AND idx < ?3`
+
+const newest = `) ORDER BY idx DESC LIMIT 64`
 
 // copy reads [lo, hi). Only copied bytes escape this transaction. In
 // particular even a slow decoder can't pin agy's WAL during shutdown.
 func (s Source) copy(ctx context.Context, lo, hi int64) (batch, error) {
+	return s.selectRows(ctx, stepsSQL+newest, maxRow, lo, hi)
+}
+
+func (s Source) selectRows(ctx context.Context, query string, args ...any) (batch, error) {
 	var b batch
 	if err := ctx.Err(); err != nil {
 		return b, err
@@ -132,7 +137,7 @@ func (s Source) copy(ctx context.Context, lo, hi int64) (batch, error) {
 	if !uuid.MatchString(b.trajectory) {
 		return b, ErrReplaced
 	}
-	rows, err := tx.QueryContext(ctx, stepsSQL, maxRow, lo, hi)
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return b, err
 	}
