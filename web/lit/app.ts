@@ -1707,6 +1707,9 @@ export class HubApp extends SignalWatcher(LitElement) {
   private stopSince = 0;
   protected updated() {
     this.hub.commands.look(this.hub, this.hub.agent);
+    // On the root itself, for the sizes counted there: a `:has` on the root would cost every
+    // letter typed beside a long file a pass over all of it.
+    document.documentElement.classList.toggle("with-pane", this.beside);
     this.holdOpener();
     // Only as what it shows changes, so that scrolling through it is left alone.
     const menu = this.querySelector("#command-menu");

@@ -34,3 +34,23 @@ test("an agent of a harness this version can't start says what it can't do, and 
     "This one is kept",
   );
 });
+
+test("what waits for such an agent says when it goes out", async ({ page }) => {
+  await page.goto(
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-working",
+  );
+  await page.getByTestId("composer-input").fill("/clear");
+  await page.getByTestId("composer-send").click();
+  const waits = page.getByTestId("pending-message");
+  await expect(waits).toContainText("Waiting · clears after this turn");
+  await page.evaluate(() =>
+    window.__mockHub!.boxScene("a-scenario", {
+      harnessName: "Codex",
+      transcript: false,
+    }),
+  );
+  await expect(waits).toContainText("Waiting · goes out after an update");
+  await expect(page.locator("#composer-hint")).toHaveText(
+    "Can't send to Codex with this version of noclip. What's waiting goes out after an update.",
+  );
+});

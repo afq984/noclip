@@ -38,6 +38,12 @@ import { atDesk } from "./enter.ts";
 import { RangeLines } from "./range-lines.ts";
 import { selectionIn } from "./selected-text.ts";
 import { byTap, LinePicking, type Range } from "./line-picking.ts";
+import {
+  blockLines,
+  columns,
+  proseBlocks,
+  widestLines,
+} from "./line-blocks.ts";
 import { choosePicture, pictureFileName, type Opened } from "./host-file.ts";
 import { icon } from "./icons.ts";
 import { markdownBlocks, type Pickable } from "./markdown-view.ts";
@@ -82,6 +88,20 @@ export const deskWidth = () => matchMedia("(min-width: 900px)");
 const desk = () => deskWidth().matches;
 /** How far a line is indented, a tab counting two, for where its wrapped rest goes. Set on the
  * element: the page's policy allows no style attribute. */
+/** How many rows the lines `top` to `bottom` stand in, guessed until they've been drawn: a
+ * narrow screen wraps them. */
+function guessedRows(lines: readonly string[], top: number, bottom: number) {
+  if (desk()) return bottom - top + 1;
+  // A character is about 7.8 px wide, and the number stands beside the text.
+  const fit = Math.max(
+    20,
+    Math.floor((window.innerWidth - 40) / 7.8) - String(lines.length).length,
+  );
+  let n = 0;
+  for (let i = top - 1; i < bottom; i++)
+    n += Math.max(1, Math.ceil(columns(lines[i]!, 2) / fit));
+  return n;
+}
 const indented = (space: string) =>
   space
     ? ref((element) => {
@@ -95,6 +115,19 @@ const indented = (space: string) =>
 /** A part of a Markdown file that a comment can go on: what stands for it in the parsed text, and
  * its lines of the file. */
 type Part = { node: object; from: number; to: number; kind: MdPart };
+/** The parts that stand for `value` or for anything in it. */
+function partsIn(
+  value: unknown,
+  byNode: ReadonlyMap<object, Part>,
+  found: Part[] = [],
+) {
+  if (value && typeof value === "object") {
+    const part = byNode.get(value);
+    if (part) found.push(part);
+    for (const inner of Object.values(value)) partsIn(inner, byNode, found);
+  }
+  return found;
+}
 /** The first words of a part, to tell its **+** from the others. */
 const firstWords = (node: object) => {
   const n = node as Partial<MdItem> & { text?: string };
@@ -1048,37 +1081,76 @@ export class HubFileView extends SignalWatcher(LitElement) {
           }
         })}
       >
-        ${guard(
-          [lines, from, start, end, commentable, this.drawn(placed)],
-          () =>
-            lines.slice(from, to).map((line, i) => {
-              const number = from + i + 1;
-              return html`<div
-                  id=${`L${number}`}
-                  class=${number >= start && number <= end ? "file-line file-line--selected" : "file-line"}
-                  data-from=${ifDefined(commentable ? number : undefined)}
+        ${guard([lines, from], () => {
+          const widest = widestLines(lines.slice(from, to));
+          return html`<div class="file-widest" data-text=${widest}></div>`;
+        })}
+        ${Array.from(
+          { length: Math.ceil((to - from) / blockLines) },
+          (_, i) => {
+            const top = from + i * blockLines + 1,
+              bottom = Math.min(to, top + blockLines - 1);
+            const cards = placed.filter(
+              ({ at }) => at && at.to >= top && at.to <= bottom,
+            );
+            // What this block is drawn from, and no more, so that the rest stay as they are.
+            const named = start <= bottom && end >= top;
+            const stop = first >= top && first <= bottom ? first : 0;
+            return guard(
+              [
+                lines,
+                top,
+                bottom,
+                named && `${start}-${end}`,
+                commentable,
+                stop,
+                this.drawn(cards),
+              ],
+              () =>
+                html`<div
+                  class="line-block"
+                  data-start=${top}
+                  data-stop=${bottom}
+                  ?data-cards=${cards.length > 0}
+                  ${ref((element) => {
+                    if (element instanceof HTMLElement)
+                      element.style.setProperty(
+                        "--block-height",
+                        `calc(${guessedRows(lines, top, bottom)} * var(--leading-sm))`,
+                      );
+                  })}
                 >
-                  <span
-                    class="file-line-number"
-                    ?data-gutter=${commentable}
-                    role=${ifDefined(commentable ? "button" : undefined)}
-                    tabindex=${ifDefined(commentable ? (number === first ? 0 : -1) : undefined)}
-                    aria-label=${ifDefined(commentable ? `Comment on line ${number}` : undefined)}
-                    aria-hidden=${ifDefined(commentable ? undefined : "true")}
-                    >${number}</span
-                  >
-                  <span
-                    class="file-line-text"
-                    ${indented(/^[ \t]*/.exec(line)![0])}
-                    >${line}</span
-                  >
-                </div>
-                ${repeat(
-                  placed.filter(({ at }) => at?.to === number),
-                  ({ c }) => c.id,
-                  ({ c, at }) => this.card(c, this.names(at!), at),
-                )}`;
-            }),
+                  ${lines.slice(top - 1, bottom).map((line, i) => {
+                    const number = top + i;
+                    return html`<div
+                        id=${`L${number}`}
+                        class=${number >= start && number <= end ? "file-line file-line--selected" : "file-line"}
+                        data-from=${ifDefined(commentable ? number : undefined)}
+                      >
+                        <span
+                          class="file-line-number"
+                          ?data-gutter=${commentable}
+                          role=${ifDefined(commentable ? "button" : undefined)}
+                          tabindex=${ifDefined(commentable ? (number === first ? 0 : -1) : undefined)}
+                          aria-label=${ifDefined(commentable ? `Comment on line ${number}` : undefined)}
+                          aria-hidden=${ifDefined(commentable ? undefined : "true")}
+                          >${number}</span
+                        >
+                        <span
+                          class="file-line-text"
+                          ${indented(/^[ \t]*/.exec(line)![0])}
+                          >${line}</span
+                        >
+                      </div>
+                      ${repeat(
+                        cards.filter(({ at }) => at!.to === number),
+                        ({ c }) => c.id,
+                        ({ c, at }) => this.card(c, this.names(at!), at),
+                      )}`;
+                  })}
+                </div>`,
+            );
+          },
         )}
         <div class="range-layer" aria-hidden="true"></div>
       </div>`;
@@ -1105,7 +1177,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
   private drawn(placed: readonly { c: Comment; at: Range | undefined }[]) {
     const open = this.writing?.c.id;
     return [
-      open,
+      placed.some(({ c }) => c.id === open) ? open : "",
       ...placed.map(
         ({ c, at }) =>
           `${c.id} ${at?.from} ${at?.to} ${!!c.selection} ${c.id === open ? "" : c.text}`,
@@ -1142,15 +1214,28 @@ export class HubFileView extends SignalWatcher(LitElement) {
         parts.push({ node, from: from + first, to: from + last, kind }),
     });
     const anchors = headingAnchors(blocks);
+    const byNode = new Map(parts.map((p) => [p.node, p]));
+    // A long text is drawn in blocks, each with the lines it's of (line-blocks.ts).
+    let start = 0;
+    const chunks = proseBlocks(blocks).map((end) => {
+      const own = partsIn(blocks.slice(start, end), byNode);
+      const chunk = {
+        start,
+        end,
+        from: Math.min(...own.map((p) => p.from)),
+        to: Math.max(...own.map((p) => p.to)),
+      };
+      start = end;
+      return chunk;
+    });
     const anchor = !heading
       ? undefined
       : targetBlock !== undefined
         ? (anchors[targetBlock] ?? undefined)
         : [heading, headingSlug(heading)].find((a) => anchors.includes(a));
-    const byNode = new Map(parts.map((p) => [p.node, p]));
     return {
       ...{ lines, heading, around, from, to },
-      ...{ blocks, anchors, anchor, parts, byNode },
+      ...{ blocks, anchors, anchor, parts, byNode, chunks },
     };
   }
 
@@ -1169,7 +1254,8 @@ export class HubFileView extends SignalWatcher(LitElement) {
       this.prose.around !== this.around
     )
       this.prose = this.parse(lines, heading, this.around);
-    const { from, to, blocks, anchors, anchor, parts, byNode } = this.prose;
+    const { from, to, blocks, anchors, anchor, parts, byNode, chunks } =
+      this.prose;
     const total = lines.length;
     this.parts = parts;
     this.showsLines = true;
@@ -1188,38 +1274,71 @@ export class HubFileView extends SignalWatcher(LitElement) {
     const clippedTable = blocks.some(
       (block) => block.kind === "table" && block.clipped,
     );
-    const content = guard(
-      [this.prose, commentable, named?.from, named?.to, this.drawn(placed)],
-      () => {
-        const under = new Map<Part | undefined, unknown[]>();
-        for (const { c, at } of placed) {
-          if (!at) continue;
-          // Lines before the first part, as a rule's, stand at the top.
-          const part = partAt(parts, at.to);
-          const cards = under.get(part) ?? [];
-          under.set(part, [...cards, this.card(c, this.names(at), at)]);
-        }
-        const pickable = (node: object): Pickable | undefined => {
-          const p = byNode.get(node);
-          if (!p || (!commentable && !named)) return;
-          return {
-            from: p.from,
-            to: p.to,
-            label: `Comment on ${p.kind.toLowerCase()}: ${firstWords(node)}`,
-            tabbed: p === tabbed,
-            selected: !!named && overlaps(p, named),
-            after: under.get(p) ?? [],
-          };
+    // What draws the blocks `start` to `end` of the text, and the cards under their parts.
+    const draw = (
+      cardsOf: typeof placed,
+      start: number,
+      end: number,
+      first: boolean,
+    ) => {
+      const under = new Map<Part | undefined, unknown[]>();
+      for (const { c, at } of cardsOf) {
+        // Lines before the first part, as a rule's, stand at the top.
+        const part = partAt(parts, at!.to);
+        const cards = under.get(part) ?? [];
+        under.set(part, [...cards, this.card(c, this.names(at!), at)]);
+      }
+      const pickable = (node: object): Pickable | undefined => {
+        const p = byNode.get(node);
+        if (!p || (!commentable && !named)) return;
+        return {
+          from: p.from,
+          to: p.to,
+          label: `Comment on ${p.kind.toLowerCase()}: ${firstWords(node)}`,
+          tabbed: p === tabbed,
+          selected: !!named && overlaps(p, named),
+          after: under.get(p) ?? [],
         };
-        return [
-          under.get(undefined) ?? nothing,
-          markdownBlocks(blocks, {
-            anchors,
-            ...(commentable || named ? { part: pickable } : {}),
-          }),
-        ];
-      },
-    );
+      };
+      return [
+        first ? (under.get(undefined) ?? nothing) : nothing,
+        markdownBlocks(blocks.slice(start, end), {
+          anchors: anchors.slice(start, end),
+          ...(commentable || named ? { part: pickable } : {}),
+        }),
+      ];
+    };
+    const found = placed.filter(({ at }) => at);
+    const key = [this.prose, commentable, named?.from, named?.to];
+    const content = chunks.length
+      ? chunks.map((chunk, i) => {
+          const own = found.filter(({ at }) => {
+            const part = partAt(parts, at!.to);
+            return part ? part.from >= chunk.from && part.from <= chunk.to : !i;
+          });
+          return guard(
+            [...key, this.drawn(own)],
+            () =>
+              html`<div
+                class="line-block"
+                data-start=${chunk.from}
+                data-stop=${chunk.to}
+                ?data-cards=${own.length > 0}
+                ${ref((element) => {
+                  if (element instanceof HTMLElement)
+                    element.style.setProperty(
+                      "--block-height",
+                      `calc(${chunk.to - chunk.from + 1} * var(--leading-sm))`,
+                    );
+                })}
+              >
+                ${draw(own, chunk.start, chunk.end, !i)}
+              </div>`,
+          );
+        })
+      : guard([...key, this.drawn(placed)], () =>
+          draw(found, 0, blocks.length, true),
+        );
     return html`${
         heading && !anchor
           ? this.note(
@@ -1229,7 +1348,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
       }
       ${total > maxPreviewLines ? this.lineLimitNote(from, to, total) : nothing}
       ${clippedTable ? this.note(`Table preview limited to ${count(MAX_MARKDOWN_TABLE_CELLS)} cells. Download for the rest.`) : nothing}
-      <div class="prose">
+      <div class="prose" ?data-parts=${commentable || !!named}>
         ${placed
           .filter(({ at }) => !at)
           .map(({ c }) =>

@@ -1,6 +1,8 @@
 package boxes
 
 import (
+	"slices"
+
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
@@ -21,9 +23,13 @@ type codec struct {
 }
 
 // startsIn says whether an agent of a harness can be started or resumed in a box, if the box
-// has the harness. For now a box runs Claude Code's alone.
+// has the harness. The app is told the same.
 func startsIn(box, harness string) bool {
-	return codecs[harness].offered && (harness == "claude" || box == launch.HostID)
+	place := "box"
+	if box == launch.HostID {
+		place = "host"
+	}
+	return slices.ContainsFunc(Harnesses(), func(h Harness) bool { return h.Kind == harness && slices.Contains(h.Places, place) })
 }
 
 // hostHarnesses are what the host has. Its record, made once, names Claude Code alone.

@@ -1,4 +1,5 @@
 import type { ReactiveController, ReactiveControllerHost } from "lit";
+import { rowsBetween } from "./line-blocks.ts";
 
 // Picking lines of a file or of a change, by pointer, finger and keyboard. A row says which
 // lines it is, `data-from` and `data-to`; what starts a comment on it says `data-gutter`, a line's
@@ -37,7 +38,7 @@ export class LinePicking implements ReactiveController {
   marked: Range | undefined;
   /** Where a range began. */
   private anchor: Range | undefined;
-  private painted: Element[] = [];
+  private painted = new Set<Element>();
   /** Text was selected as the finger came down: that tap ends it, and marks nothing. */
   private selecting = false;
   /** Ends a drag that's under way. */
@@ -84,19 +85,21 @@ export class LinePicking implements ReactiveController {
     this.picks.pick(range);
     this.host.requestUpdate();
   }
+  /** Only what has changed is written: every letter of a comment draws the view again. */
   private paint() {
     const writing = this.picks.writing();
     const range = writing ?? this.marked;
-    for (const row of this.painted) row.removeAttribute("data-marked");
-    this.painted = range
-      ? [...this.host.querySelectorAll("[data-from]")].filter((row) => {
-          const { from, to } = rangeOf(row as HTMLElement);
-          return from <= range.to && to >= range.from;
-        })
-      : [];
-    // The line that joins an open field's lines to it takes the place of the bar beside them.
+    const marked = new Set<Element>(
+      range ? rowsBetween(this.host, range.from, range.to) : [],
+    );
     for (const row of this.painted)
-      row.setAttribute("data-marked", writing ? "writing" : "");
+      if (!marked.has(row)) row.removeAttribute("data-marked");
+    // The line that joins an open field's lines to it takes the place of the bar beside them.
+    const as = writing ? "writing" : "";
+    for (const row of marked)
+      if (row.getAttribute("data-marked") !== as)
+        row.setAttribute("data-marked", as);
+    this.painted = marked;
   }
 
   /** At a desk: a press on a number, and a drag along them. */
