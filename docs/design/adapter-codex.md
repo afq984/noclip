@@ -28,7 +28,8 @@ start-up text names that only where both can be started.
     `thread/resume`, in one write.
 
   The agent is ready once `thread` is written and answered with success, and the thread's ID is saved. That ID is the
-  session: Codex chooses it. A step whose write may not have been made ends the start; it is never written again.
+  session: Codex chooses it. A step whose write may not have been made ends the start; it is never written again. Why
+  Codex refused a step stands with the last lines that it printed, as why the agent didn't start.
 - **A message on hold is its text**, a notice of noclip's too: a JSON string with the line version `noclip-text/1`. It
   becomes a `turn/start` as it goes out, as only then is the thread known. One that the box didn't take is held again as
   that line.
@@ -72,6 +73,15 @@ hub reads the file itself, on the host. `codex.View` joins the two, and `ReadHis
   message's own, and the hub waits for that one before it shows the message.
 - **A file that's missing** is only normal before the first turn. After that the page says that it can't be read. A read
   has 5 s.
+
+## In a terminal
+
+`codex resume <session>` goes on with an agent's thread once the agent has ended, and the agent can be resumed after
+that. Codex itself lets only one program write to a thread (**measured**, 0.180.0, there and back):
+
+- While the agent runs, the terminal shows the conversation as open in another app, and takes no message.
+- The terminal's Codex leaves its work to a daemon, which keeps the thread for about a minute after the user has left.
+  Until then a Resume fails, with Codex's words "thread … already has an active writer".
 
 ## What Codex asks
 

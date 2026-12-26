@@ -33,6 +33,8 @@ type state struct {
 	Item string `json:",omitempty"`
 }
 
+// Stderr is the end of what the process printed for people, and why it refused a step of
+// its start.
 func Stderr(saved []byte) []byte {
 	var s state
 	json.Unmarshal(saved, &s)
@@ -90,12 +92,17 @@ func DecodeRead(in adapter.Input) (adapter.Output, error) {
 	}
 	out.Stderr = int64(len(in.Stderr))
 	if out.Stdout+out.Stderr != 0 {
-		s.Tail = append(s.Tail, in.Stderr[max(0, len(in.Stderr)-tail):]...)
-		s.Tail = s.Tail[max(0, len(s.Tail)-tail):]
+		s.printed(in.Stderr)
 		out.Version = StateVersion
 		out.State, _ = json.Marshal(s)
 	}
 	return out, nil
+}
+
+// printed keeps the end of what the process says of itself, for the user if it doesn't start.
+func (s *state) printed(b []byte) {
+	s.Tail = append(s.Tail, b[max(0, len(b)-tail):]...)
+	s.Tail = s.Tail[max(0, len(s.Tail)-tail):]
 }
 
 func payload(v any) json.RawMessage {
@@ -254,8 +261,10 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 		}
 	}
 	switch method {
-	case "thread/start", "thread/resume":
-		if f.Result != nil {
+	case "initialize", "thread/start", "thread/resume":
+		if f.Error != nil { // the agent doesn't start: this is why
+			s.printed([]byte(f.Error.Message + "\n"))
+		} else if method != "initialize" {
 			thread := result.Thread.ID
 			if !uuid.MatchString(thread) {
 				return false

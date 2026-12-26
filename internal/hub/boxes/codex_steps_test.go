@@ -589,7 +589,8 @@ func TestCodexStartFails(t *testing.T) {
 		until(t, "the step", func() bool { return codexSent(t, f.folderOf(t, id, "later-"+step)) == upTo[step] })
 		f.quiet(id, "later-"+step) // it isn't sent the next one before it answers
 		f.stopAgent(t, id, "later-"+step)
-		for how, said := range map[string]string{"fails-": "bye", "exits-": "bye", "later-": ""} { // the last one takes a signal
+		// The first one says why, and the last one takes a signal.
+		for how, said := range map[string]string{"fails-": "no " + step + "\nbye", "exits-": "bye", "later-": ""} {
 			d := f.ended(t, id, how+step)
 			if d.State != "failed" || d.UserStopped != (how == "later-") || d.Error != said || d.Resume {
 				t.Errorf("%s%s: %+v", how, step, d)
