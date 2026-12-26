@@ -3,6 +3,8 @@ package boxes
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -39,11 +41,11 @@ func TestCodexModels(t *testing.T) {
 		}
 	})
 	start := func(key, model, effort string) (agent, folder string, err error) {
-		thread := thread1
+		files := map[string]string{"thread": thread1, "models": codexModels, "later-models": ""}
 		if key == "y" {
-			thread = thread2
+			files["thread"] = thread2
 		}
-		folder = codexIntent(t, key, map[string]string{"thread": thread, "models": codexModels}).Requested.Folder
+		folder = codexIntent(t, key, files).Requested.Folder
 		made, err := f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "dev_phone", Key: key, Box: launch.HostID, Harness: "codex", Folder: folder, Model: model, Effort: effort})
 		return made.Agent, folder, err
 	}
@@ -52,7 +54,11 @@ func TestCodexModels(t *testing.T) {
 	}
 	x, folder, err := start("x", "", "")
 	check(t, err)
-	f.ready(t, launch.HostID, x)
+	f.ready(t, launch.HostID, x) // which waits for no list
+	if got := lists("codex"); got != "[]" {
+		t.Error("has a list already:", got)
+	}
+	check(t, os.WriteFile(filepath.Join(folder, "go-models"), nil, 0600))
 	select {
 	case b := <-told:
 		if b.Box != launch.HostID {
