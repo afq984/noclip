@@ -4921,7 +4921,7 @@ tr:is([data-marked], .md-part--selected) > :first-child::before {
   background: var(--bg-subtle);
 }
 /* Code in the words is a step darker than the ground. */
-.prose :is([data-marked], .md-part--selected) :not(pre) > code {
+.prose :is([data-marked], [data-stands], .md-part--selected) :not(pre) > code {
   background: var(--bg-active);
 }
 /* The parts of the comment that stands out, and those of the open field, which have their line
@@ -4937,6 +4937,13 @@ tr:is([data-marked], .md-part--selected) > :first-child::before {
   inset-inline-start: calc(-1 * var(--space-5) - var(--space-3));
 }
 tr[data-stands] {
+  background: var(--bg-subtle);
+}
+/* As far left as a paragraph's, under the line. */
+tr[data-stands] > :first-child::before {
+  content: "";
+  position: absolute;
+  inset: 0 100% 0 calc(-1 * var(--space-3));
   background: var(--bg-subtle);
 }
 .md-part[data-marked="writing"]::before,
@@ -5082,6 +5089,7 @@ tr > * > .md-plus {
   z-index: 1;
   border-color: var(--accent);
   border-width: 0 0 3px 3px;
+  border-bottom-left-radius: 6px;
 }
 /* What a comment is on, above its words. */
 .comment small {

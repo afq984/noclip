@@ -1609,6 +1609,52 @@ test.describe("ranges in prose", () => {
     await added(page).filter({ hasText: "nested" }).hover();
     await expect(stands(page)).toHaveCount(1);
   });
+
+  test("a comment's ground is the same under the pointer as while it's written", async ({
+    page,
+  }) => {
+    await open(page);
+    await give(
+      page,
+      prose.map((line) => line.replace("| a |", "| `a` |")),
+      notes,
+    );
+    await page.evaluate(
+      (event) =>
+        window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [event]),
+      {
+        ...link,
+        id: "902:0" as const,
+        text: "The [notes](notes.md).",
+        links: [{ target: "notes.md", path: notes }],
+      },
+    );
+    await transcript(page).getByRole("link", { name: "notes" }).click();
+    const tableRow = view(page).locator('tr[data-from="12"]');
+    // Its own ground, what lies left of it under the line, and that of code in its words.
+    const ground = () =>
+      tableRow.evaluate((row) => {
+        const left = getComputedStyle(row.firstElementChild!, "::before");
+        return {
+          row: getComputedStyle(row).backgroundColor,
+          left: left.content === "none" ? "none" : left.backgroundColor,
+          reach: left.left,
+          code: getComputedStyle(row.querySelector("code")!).backgroundColor,
+        };
+      });
+    const plain = await ground();
+    await tableRow.hover();
+    await tableRow.locator("[data-gutter]").click();
+    await writing(page).fill("a row");
+    const written = await ground();
+    expect(written.left).toBe(written.row);
+    expect(written.code).not.toBe(written.row);
+    await writing(page).press("Enter");
+    await page.mouse.move(0, 0);
+    await expect.poll(ground).toEqual(plain);
+    await added(page).hover();
+    await expect.poll(ground).toEqual(written);
+  });
 });
 
 test.describe("ranges on a phone", () => {
