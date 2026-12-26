@@ -32,14 +32,22 @@ const noteAt = (notes: string[], text: string) =>
     (note) => text.startsWith(note) && /^(\n|$)/.test(text.slice(note.length)),
   );
 
-/** Its first line without the Markdown's marks, for the folded row. */
+// More than the widest row shows; a screen reader would read a whole paragraph out.
+const MAX_ROW_CHARS = 160;
+/** Its first line without the Markdown's marks, for the folded row, and no more than fits there. */
 export function firstLine(report: string) {
   const line = report
     .split("\n")
     .find((l) => /[\p{L}\p{N}]/u.test(l) && !/^\s*(```|~~~)/.test(l));
-  return spansText(
+  const text = spansText(
     parseInline((line ?? "").trim().replace(/^(#{1,6}|[-*+>]|\d+[.)])\s+/, "")),
   );
+  const chars = Array.from(text);
+  if (chars.length <= MAX_ROW_CHARS) return text;
+  const cut = chars.slice(0, MAX_ROW_CHARS).join("");
+  // At a word's end, unless the last one is very long.
+  const end = cut.lastIndexOf(" ");
+  return `${end > cut.length / 2 ? cut.slice(0, end) : cut}…`;
 }
 
 const ends: Record<string, string> = {
