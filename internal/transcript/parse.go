@@ -3,6 +3,7 @@ package transcript
 import (
 	"log"
 	"runtime/debug"
+	"sync/atomic"
 	"time"
 )
 
@@ -25,13 +26,20 @@ func Stamp(events []Event, v *Value, off int64) []Event {
 	return events
 }
 
+// When Guard last logged, as Unix nanoseconds.
+var guardLogged atomic.Int64
+
 // Guard is deferred by a Parser. A row that panics it becomes one row saying so,
 // where the panic would end the hub: a box writes its own session files.
 func Guard(events *[]Event, v *Value, off int64) {
 	if recover() == nil {
 		return
 	}
-	// The stack and not the panic's value: nothing of a conversation is logged.
-	log.Printf("transcript: a row could not be read\n%s", debug.Stack())
+	// Once a minute: a session file is read again each time it grows, and a box
+	// could fill the log with such rows. The stack and not the panic's value:
+	// nothing of a conversation is logged.
+	if last, now := guardLogged.Load(), time.Now().UnixNano(); now-last >= int64(time.Minute) && guardLogged.CompareAndSwap(last, now) {
+		log.Printf("transcript: a row could not be read\n%s", debug.Stack())
+	}
 	*events = Stamp([]Event{{Kind: "unknown", Unknown: &Unknown{Type: "unreadable-row"}}}, v, off)
 }
