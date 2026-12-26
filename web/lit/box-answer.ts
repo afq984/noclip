@@ -225,6 +225,10 @@ export class BoxAnswers {
       this.list.get().map((x) => (x.rid === rid ? { ...x, ...changes } : x)),
     );
   }
+  forget(model: HubStore, id: string) {
+    for (const a of this.list.get()) if (a.box === id) this.drop(a.rid);
+    void this.save(model);
+  }
   private drop(rid: string) {
     this.clear(rid);
     this.list.set(this.list.get().filter((x) => x.rid !== rid));

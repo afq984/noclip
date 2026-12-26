@@ -152,6 +152,7 @@ export function picks(model: HubStore, box: Box | undefined) {
       (h) =>
         h.agents &&
         !!box &&
+        box.phase !== "deleting" &&
         box.harnesses.includes(h.kind) &&
         h.places?.includes(boxKind(box)),
     )
@@ -330,7 +331,8 @@ export class AgentStart {
     const wanted = starting
       ? { box: starting.box, folder: starting.folder ?? "" }
       : this.chosen.get().place;
-    return wanted && model.boxes.some((b) => b.box === wanted.box)
+    return wanted &&
+      model.boxes.some((b) => b.box === wanted.box && b.phase !== "deleting")
       ? wanted
       : undefined;
   }

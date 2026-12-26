@@ -198,6 +198,7 @@ const reasonWords: Partial<Record<BoxReason, string>> = {
 };
 // Orange is for a box that waits for the user; the rest are as quiet as "unreachable".
 const waiting = new Set([
+  "Not deleted",
   "Not installed",
   "Failed",
   "Needs a restart",
@@ -211,6 +212,7 @@ const unchecked = (box: Box, off: boolean) =>
   off && box.kind !== "host" && box.phase === "running";
 /** The word a box's heading shows, or "" while it runs normally. */
 export function boxNote(box: Box, off = false) {
+  if (box.deletion) return "Not deleted";
   if (unchecked(box, off)) return "Not checked";
   // Nothing for the user to fix, whatever stopped it.
   if (startsItself(box)) return words.stopped;
@@ -243,6 +245,14 @@ export type BoxOffer = {
   press: BoxPress;
   button: "" | "Start" | "Stop…" | "Check again";
 };
+export const canDelete = (m: HubStore, b: Box) =>
+  m.boxSupport?.delete &&
+  !m.boxSupport.off &&
+  b.kind !== "host" &&
+  b.reason !== "closed" &&
+  b.phase !== "deleting" &&
+  (b.phase !== "creating" || b.reason === "incomplete");
+
 export function boxOffer(box: Box, off = false): BoxOffer | undefined {
   const offer = offered(box, off);
   if (box.kind !== "host") return offer;
@@ -303,9 +313,9 @@ export function boxSheetWhy(box: Box) {
   return sheetWhys[reason] ?? boxStatus(box).why;
 }
 /** What Stop would end. */
-export function stopWarning(box: Box, agents: Agent[]) {
+export function stopWarning(box: Box, agents: Agent[], deleting = false) {
   // Nothing can be running in a box that's just starting.
-  if (box.phase === "starting" && !box.reason && !box.router)
+  if (!deleting && box.phase === "starting" && !box.reason && !box.router)
     return "Files stay.";
   const host = box.kind === "host";
   // Out of touch, the list shows what was last seen, not what runs.
@@ -325,6 +335,18 @@ export function stopWarning(box: Box, agents: Agent[]) {
       ["working", "blocked", "unknown"].includes(a.status) ||
       a.background?.agents,
   ).length;
+  if (deleting) {
+    if (
+      box.phase === "creating" ||
+      (box.phase === "stopped" &&
+        !["unit_active", "check_failed"].includes(reason ?? ""))
+    )
+      return "";
+    if (!known)
+      return "Can't tell what's running in it. Everything in it will be stopped.";
+    if (!count) return "";
+    return `${count === 1 ? "1 agent is" : count + " agents are"} running${unfinished ? ", " + unfinished + " with unfinished work" : ""}. ${count === 1 ? "It" : "They"} will be stopped.`;
+  }
   if (!known)
     return `${host ? "Ends every host agent." : "Can't tell what's running."} ${boxWarnings.stop}`;
   if (!count) return "No agents running. Files stay.";

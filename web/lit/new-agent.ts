@@ -138,7 +138,9 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     for (const own of [place, typed])
       if (own && !this.rows.some((p) => samePlace(p, own)))
         this.rows = [own, ...this.rows];
-    return this.rows.filter((p) => m.boxes.some((b) => b.box === p.box));
+    return this.rows.filter((p) =>
+      m.boxes.some((b) => b.box === p.box && b.phase !== "deleting"),
+    );
   }
   private submit() {
     const { agentStart, draft } = this.model;

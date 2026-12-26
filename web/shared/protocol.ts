@@ -285,6 +285,7 @@ export interface Machine {
 export type AgentRef = { m: string; term: string };
 /** Why a box isn't plainly in its phase. The hub's word, never the box's (api.md §2.9). */
 export type BoxReason =
+  | "delete_stop" | "delete_files" | "delete_records"
   | "incomplete"
   | "pending_install"
   | "start_failed"
@@ -303,6 +304,7 @@ export type BoxReason =
   /** The box answered in a protocol the hub doesn't speak, before it was ever ready. */
   | "incompatible";
 export interface Box {
+  deletion?: { why: string; left: string[] };
   /**
    * The box's permanent ID, as the launcher accepts it (lowercase letters,
    * digits and hyphens). Not a machine: a box runs on the hub's host.
@@ -906,8 +908,6 @@ export type SendState = {
   | { state: "done"; outcome: Outcome; reason?: Reason }
   | { state: "none" }
 );
-/** After the first trial: what a message to a deleted box answers. It joins BoxSendState when deletion is built. */
-export type ForgottenSend = { t: "box.send.state"; re?: string; rid: string; version: number; at: number; state: "forgotten" };
 export interface Rules {
   needsYou: boolean;
   finished: boolean;
@@ -1089,8 +1089,7 @@ export type ClientMessage =
   | { t: "agent.rename"; id: string; box: BoxRef; name: string }
   /** After the first trial. */
   | { t: "agent.discard"; id: string; box: BoxRef; loss: string }
-  /** After the first trial. */
-  | { t: "box.delete"; id: string; box: string }
+  | { t: "box.delete"; id: string; box: string; leave?: boolean }
   | { t: "auth"; proto: 3; device: string; sig: string; shell: string }
   | {
       t: "resume";
@@ -1222,6 +1221,7 @@ export type HubMessage =
         harnesses: BoxHarness[];
         /** The highest version of this device's box messages; 0 with none. */
         sendVersion: number;
+        delete?: boolean;
         /** Boxes are off on this hub, and why. Say so, not that there are none. */
         off?: string;
         /** Host agents take files with a message, up to these. Absent: offer no way to add one. */
@@ -1299,6 +1299,7 @@ export type HubMessage =
       machines?: Machine[];
       /** Each changed box, whole. A new box goes last. */
       boxUpsert?: Box[];
+      boxRemove?: string[];
       approvalDefaults?: ApprovalDefault[];
       /** New lines of box agents that didn't otherwise change. */
       lines?: { m: string; term: string; line2: NonNullable<Agent["line2"]> | null }[];

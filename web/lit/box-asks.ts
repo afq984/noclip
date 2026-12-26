@@ -15,20 +15,45 @@ type Asked = { was: Box; press: BoxPress };
  * over a reload (api.md §2.9). */
 export class BoxAsks {
   private asked = new Signal.State(new Map<string, Asked>());
-  /** `setup` failures: the one refusal that no state of the box says. */
+  /** Setup failures and unconfirmed deletions. */
   private failed = new Signal.State(
-    new Map<string, { was: Box; text: string }>(),
+    new Map<string, { was?: Box; text: string }>(),
   );
   /** Closed boxes a Stop worked on. They stay `closed`, so no state of theirs says it. */
   private stops = new Signal.State(new Set<string>());
 
+  readonly deleting = new Set<string>();
+  async remove(model: HubStore, box: Box, leave = false) {
+    const id = box.box;
+    if (!model.online || this.deleting.has(id)) return;
+    this.deleting.add(id);
+    this.put(this.failed, id, undefined);
+    model.catchUps.cancelBox(id);
+    const reply = await model.askRequest({
+      t: "box.delete",
+      id: model.id(),
+      box: id,
+      ...(leave ? { leave } : {}),
+    });
+    const now = model.boxes.find((b) => b.box === id);
+    if (now?.deletion) this.deleting.delete(id);
+    if (reply?.t !== "ok" && now && now.phase !== "deleting") {
+      this.deleting.delete(id);
+      this.put(this.failed, id, {
+        text: `Box ${now.label} wasn't deleted. Try again from ⋯.`,
+      });
+    }
+  }
   pending(box: Box) {
     const asked = this.asked.get().get(box.box);
     return asked?.was === box ? asked.press : undefined;
   }
   failure(box: Box) {
     const failed = this.failed.get().get(box.box);
-    return failed?.was === box ? failed.text : "";
+    return failed &&
+      (failed.was === box || (!failed.was && box.phase !== "deleting"))
+      ? failed.text
+      : "";
   }
   /** A closed box this app has stopped. */
   stopped(box: Box) {

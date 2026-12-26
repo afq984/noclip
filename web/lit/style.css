@@ -722,6 +722,13 @@ hub-agents .pane-header .reload {
   min-height: var(--target);
   color: var(--text-muted);
 }
+.btn.delete-box:not(:disabled) {
+  color: var(--danger);
+}
+.box-notice details {
+  overflow-wrap: anywhere;
+  margin-block: var(--space-2);
+}
 .box-sheet-title + .box-sheet-act {
   margin-top: var(--space-4);
 }

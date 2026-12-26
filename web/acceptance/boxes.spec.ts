@@ -2228,3 +2228,179 @@ test("a box agent's working row says nothing of output the hub lists none for", 
     /^Working · (\d+[hms] ?)+$/,
   );
 });
+
+for (const size of sizes)
+  test.describe(size.name, () => {
+    test.use({ viewport: { width: size.width, height: size.height } });
+    test("Delete box asks first, follows the box, and only leaves files by request", async ({
+      page,
+    }) => {
+      await page.goto("/?mock=1&scenario=box-agent-working");
+      const group = page.getByTestId("box-group");
+      const more = group.getByRole("button", {
+        name: "Box agent-working actions",
+      });
+      const dialog = page.getByRole("dialog");
+      const action = dialog.getByRole("button", { name: "Delete box…" });
+      const confirm = dialog.getByRole("button", {
+        name: "Delete box",
+        exact: true,
+      });
+      await expect(group.getByTestId("agent-row")).toBeVisible();
+      await more.click();
+      await expect(action).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await page.evaluate(() => {
+        const m = document.querySelector("hub-agents")!.model;
+        m.boxSupport = { ...m.boxSupport!, delete: true };
+        const box = m.boxes[0]!;
+        const ask = m.askRequest.bind(m);
+        const receive = (msg: object) =>
+          (m as unknown as { receive(m: object): void }).receive(msg);
+        m.askRequest = async (q) => {
+          if (q.t !== "box.delete") return ask(q);
+          if (q.box !== box.box) throw Error("wrong box");
+          receive(
+            q.leave
+              ? { t: "agents.delta", v: 103, boxRemove: [box.box] }
+              : {
+                  t: "agents.delta",
+                  v: 102,
+                  remove: m.agents,
+                  boxUpsert: [
+                    {
+                      ...box,
+                      phase: "deleting",
+                      reason: "delete_files",
+                      deletion: { why: "Home changed", left: ["/trial/home"] },
+                    },
+                  ],
+                },
+          );
+          return { t: "ok", re: q.id };
+        };
+      });
+      await more.click();
+      await action.click();
+      await expect(dialog).toHaveAccessibleName("Delete box agent-working?");
+      await expect(
+        dialog.getByRole("button", { name: "Cancel" }),
+      ).toBeFocused();
+      await expect(dialog).toContainText(
+        "1 agent is running, 1 with unfinished work.",
+      );
+      await expect(dialog).toContainText("logins copied into it");
+      await expect(dialog).toContainText("Nothing on Host is deleted.");
+      await page.keyboard.press("Enter");
+      await expect(dialog).toHaveCount(0);
+      await more.click();
+      await action.click();
+      await page.evaluate(() => {
+        const m = document.querySelector("hub-agents")!.model;
+        m.online = false;
+        m.boxes = m.boxes.map((b) => ({ ...b, phase: "stopped" }));
+      });
+      await expect(dialog).toContainText("Needs a live connection");
+      await expect(confirm).toBeDisabled();
+      await expect(dialog).not.toContainText("unfinished work");
+      await page.evaluate(() => {
+        document.querySelector("hub-agents")!.model.online = true;
+      });
+      await confirm.click();
+      await expect(dialog).toHaveCount(0);
+      await expect(group.getByTestId("agent-row")).toHaveCount(0);
+      await expect(more).toHaveCount(0);
+      await expect(group).toContainText("Not deleted");
+      await group.getByRole("button", { name: "Try again" }).click();
+      await expect(dialog).toHaveCount(0);
+      await group.getByText("Details", { exact: true }).click();
+      await expect(group.getByText("/trial/home")).toBeVisible();
+      await group.getByRole("button", { name: /leave these folders/ }).click();
+      await expect(group).toHaveCount(0);
+    });
+  });
+
+test("Delete box in another tab replaces the open conversation without navigating", async ({
+  page,
+}) => {
+  const path = "/a/box:b-scenario/a-scenario";
+  await page.goto(path + "?mock=1&scenario=box-agent-working");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await page.getByRole("button", { name: "More" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.evaluate(() => {
+    const m = document.querySelector("hub-agents")!.model;
+    m.boxSupport = { ...m.boxSupport!, delete: true };
+    const receive = (msg: object) =>
+      (m as unknown as { receive(m: object): void }).receive(msg);
+    receive({
+      t: "agents.delta",
+      v: 101,
+      remove: m.agents,
+      boxUpsert: [{ ...m.boxes[0], phase: "deleting" }],
+    });
+    receive({ t: "agents.delta", v: 102, boxRemove: ["b-scenario"] });
+  });
+  await expect(page.getByText("Box agent-working was deleted.")).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(new URL(page.url()).pathname).toEqual(path);
+  await expect(page.getByTestId("conversation")).toHaveCount(0);
+  await page.getByRole("button", { name: "Back to Agents" }).click();
+  await expect(page.getByTestId("agents-list")).toBeVisible();
+  expect(new URL(page.url()).pathname).toEqual("/");
+});
+
+test.describe("Delete box at a desk", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+  test("a failed setup offers only deletion and same-name boxes are distinguished", async ({
+    page,
+  }) => {
+    await page.goto(
+      "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-working",
+    );
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+    await page.evaluate(() => {
+      const m = document.querySelector("hub-agents")!.model;
+      const b = m.boxes[0]!;
+      m.boxSupport = { ...m.boxSupport!, delete: true };
+      m.boxes = [
+        b,
+        { ...b, box: "b-other", phase: "creating", reason: "incomplete" },
+      ];
+      m.askRequest = async (q) => {
+        if (q.t !== "box.delete" || q.box !== b.box)
+          throw Error("unexpected request");
+        (m as unknown as { receive(m: object): void }).receive({
+          t: "agents.delta",
+          v: 101,
+          remove: m.agents,
+          boxUpsert: [{ ...b, phase: "deleting" }],
+        });
+        return { t: "ok", re: q.id };
+      };
+    });
+    const group = page.getByTestId("box-group");
+    const dialog = page.getByRole("dialog");
+    await group
+      .nth(1)
+      .getByRole("button", { name: /actions/ })
+      .click();
+    await expect(dialog.locator(".box-sheet-act")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Delete box…" }).click();
+    await expect(dialog).toContainText("It has no agents.");
+    await page.keyboard.press("Escape");
+    await group
+      .first()
+      .getByRole("button", { name: /actions/ })
+      .click();
+    await dialog.getByRole("button", { name: "Delete box…" }).click();
+    await expect(dialog).toContainText("Its agents:");
+    await dialog
+      .getByRole("button", { name: "Delete box", exact: true })
+      .click();
+    await expect(group.first().locator(".note--box")).toHaveText("Deleting…");
+    await expect(page.getByTestId("conversation")).toHaveCount(0);
+    expect(new URL(page.url()).pathname).toEqual("/");
+    await expect(group.nth(1)).toContainText("Setup failed");
+  });
+});

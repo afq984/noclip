@@ -232,6 +232,14 @@ export class BoxSends {
       this.all.map((m) => (m.rid === rid ? { ...m, ...changes } : m)),
     );
   }
+  forget(model: HubStore, id: string, name: string) {
+    const all = this.all.filter((m) => m.box === id);
+    const n = all.filter((m) => !m.state && !m.first && !m.rejected).length;
+    if (n)
+      model.error = `${name} was deleted, so ${n === 1 ? "1 message wasn't" : n + " messages weren't"} sent.`;
+    for (const m of all) this.drop(m.rid);
+    if (all.length) void this.save(model);
+  }
   private drop(rid: string) {
     this.removed.add(rid);
     this.list.set(this.all.filter((m) => m.rid !== rid));
@@ -472,7 +480,7 @@ export class BoxSends {
    * Called whenever the list of agents or boxes changes, too. */
   pump(model: HubStore) {
     clearTimeout(this.timer);
-    if (!model.online || model.push.pending) return;
+    if (!model.online || model.push.pending || model.waitingForBoxes) return;
     const agents = new Set<string>();
     let next = Infinity;
     for (const m of this.all) {

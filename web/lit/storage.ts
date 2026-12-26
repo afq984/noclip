@@ -332,6 +332,12 @@ export class LocalData {
         }),
     );
   }
+  removePages(machine: string) {
+    const prefix = "page:" + machine;
+    return this.write((store) =>
+      store.delete(IDBKeyRange.bound(prefix + "/", prefix + "0", false, true)),
+    );
+  }
   /** False if the database is there and didn't take the write. It never throws. It waits for
    * the write however long that takes, unless the caller gives a `limit` in milliseconds: then
    * it answers false after that, and the write may still be taken later. */

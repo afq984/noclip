@@ -35,6 +35,9 @@ const notes = {
   settings_changed: "The hub's settings changed since this box started. Stop it, then start it.",
 };
 const reasons: Record<Exclude<BoxReason, keyof typeof notes | "unit_active" | "incompatible">, Shown> = {
+  delete_stop: { status: "deleting", why: "noclip can't tell if this box has stopped. Nothing is deleted yet." },
+  delete_files: { status: "deleting", why: "Some of it couldn't be deleted. It can't be started again." },
+  delete_records: { status: "deleting", why: "Its files are deleted, but noclip still has its records." },
   incomplete: { status: "incomplete", why: "Setup didn't finish, so this box can't start." },
   pending_install: { status: "pending", why: "Created, but not installed yet. Start tries again." },
   start_failed: { status: "failed", why: "The last start failed." },

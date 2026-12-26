@@ -27,6 +27,7 @@ import {
   boxOffer,
   boxWaits,
   boxWhy,
+  canDelete,
   inStoppedFold,
   listOrder,
   shownStatus,
@@ -340,7 +341,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
     else
       this.displayedNeeds = this.displayedNeeds
         .map((a) => m.agents.find((b) => b.m === a.m && b.term === a.term) ?? a)
-        .filter((a) => !isQuiet(a));
+        .filter((a) => !isQuiet(a) && (!a.box || m.agents.includes(a)));
     const managed = m.agents.filter((a) => !a.box && isQuiet(a));
     const working = managed.filter((a) => a.status === "working").length;
     return html`<section
@@ -481,7 +482,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
                 </h2>
                 ${
                   // The room is kept where a box offers nothing, so the words stay in one column.
-                  offer && !host
+                  (offer || (!stopping && canDelete(m, box))) && !host
                     ? html`<button
                         class="icon-btn box-more"
                         aria-label=${`Box ${box.label} actions`}
@@ -495,9 +496,30 @@ export class HubAgents extends SignalWatcher(LitElement) {
                 }
               </div>
               <div ?hidden=${!!m.folded[`box:${box.box}`]}>
+                ${
+                  box.deletion
+                    ? html`<div class="box-notice">
+                        <p>${boxStatus(box).why}</p>
+                        <button
+                          class="btn"
+                          data-once
+                          ?disabled=${!m.online || !m.boxSupport?.delete}
+                          @click=${() => void m.boxAsks.remove(m, box)}
+                        >
+                          Try again
+                        </button>
+                        <details>
+                          <summary>Details</summary>
+                          <p>${box.deletion.why}</p>
+                          ${box.deletion.left.map((path) => html`<p>${path}</p>`)}
+                          ${box.reason === "delete_files" ? html`<button class="btn delete-box" data-once ?disabled=${!m.online || !m.boxSupport?.delete} @click=${() => void m.boxAsks.remove(m, box, true)}>Remove it from noclip and leave these folders</button>` : nothing}
+                        </details>
+                      </div>`
+                    : nothing
+                }
                 ${why ? html`<p class="box-notice">${why}</p>` : nothing}
                 ${failure ? html`<p class="box-notice" role="status">${failure}</p>` : nothing}
-                ${logins.length ? html`<p class="box-notice">No ${logins.join(" or ")} login to copy.</p>` : nothing}
+                ${logins.length && box.phase !== "deleting" ? html`<p class="box-notice">No ${logins.join(" or ")} login to copy.</p>` : nothing}
                 ${
                   pending === "start"
                     ? html`<p class="box-act box-wait" role="status">
