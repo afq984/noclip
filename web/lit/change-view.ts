@@ -6,6 +6,7 @@ import { repeat } from "lit/directives/repeat.js";
 import { SignalWatcher } from "@lit-labs/signals";
 import { attachmentName } from "../shared/chat.ts";
 import type { ChangeContent, FileDiff } from "../shared/protocol.ts";
+import { latestRevision } from "./change-card.ts";
 import { changeHunks, changeNotes, type ChangeRow } from "./change-rows.ts";
 import { deskWidth } from "./file-view.ts";
 import { icon } from "./icons.ts";
@@ -218,14 +219,8 @@ export class HubChangeView extends SignalWatcher(LitElement) {
   /** The newest revision of this change that the app knows of: also one whose call has just
    * come into the conversation. */
   private latest() {
-    const place = this.place!;
-    return (this.model.page?.events ?? []).reduce(
-      (n, e) =>
-        e.kind === "result" && e.presented?.change === place.change
-          ? Math.max(n, e.presented.revision)
-          : n,
-      Math.max(place.revision, place.latest ?? 0),
-    );
+    const { change, revision, latest } = this.place!;
+    return latestRevision(this.model, change, Math.max(revision, latest ?? 0));
   }
 
   private choose(revision: number) {

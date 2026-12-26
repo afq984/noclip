@@ -78,6 +78,10 @@ Settings; below it *Needs you*, then the machine groups. All ten fixture rows fi
   A cursor that's in the field stays there as a file opens. Escape closes the file after whatever
   is in front of it: a menu, a sheet, a picture, an open
   comment. The conversation's text wraps anew; the link that was pressed stays where it is.
+- A step that presented a change has a card below it: the title, then the number of files and the
+  counts. It ends its group of steps, so the card is never folded away, and stands 8 px from the
+  rows around it. While its change is open the frame is blue. Once a later revision has a card, the
+  earlier one is a grey line, which still opens; a deleted change's cards are grey lines that don't.
 - A change an agent presented (api.md, "Presented changes") stands where a file does, over the
   screen on a phone. Its head has the title, the revision, the number of files, which lists them to
   jump to one, and the counts. All files are on one page, each under a grey head that stays at the
@@ -321,6 +325,7 @@ The mockups use [tokens.css](mockups/tokens.css). The Lit app uses
 | Working row and Stop | [transcript.ts](../../../web/lit/transcript.ts) |
 | Message text, tool steps, diffs | [event.ts](../../../web/lit/event.ts) and [transcript.ts](../../../web/lit/transcript.ts) |
 | A presented change | [change-view.ts](../../../web/lit/change-view.ts) |
+| Its card in the conversation | [change-card.ts](../../../web/lit/change-card.ts) |
 | The list of changes | [changes-sheet.ts](../../../web/lit/changes-sheet.ts) |
 | Ask card and options | [ask.ts](../../../web/lit/ask.ts) |
 | Screen, footer, and Keys | [screen.ts](../../../web/lit/screen.ts) |

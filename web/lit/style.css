@@ -5071,6 +5071,90 @@ hub-sent-files:has(.file, .thumb + .thumb) {
 .viewer--change .viewer-details small {
   overflow: visible;
 }
+/* A presented change in the conversation: a card of its own below the step, nearer to the rows
+   of the agent's work than to words. */
+hub-change-card {
+  display: block;
+  min-width: 0;
+}
+:is(.col, .virtual-turn)
+  > :is(.steps, hub-event:has(> article > :is(.steps, .plan-row)))
+  + hub-change-card,
+:is(.col, .virtual-turn) > hub-change-card + :is(.steps, hub-change-card) {
+  margin-top: calc(var(--space-2) - var(--conv-gap));
+}
+.change-card,
+.change-past {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: var(--target);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+.change-card {
+  padding: var(--space-3) var(--space-4);
+  cursor: pointer;
+}
+.change-card[aria-current="true"] {
+  border-color: var(--accent);
+}
+button:is(.change-card, .change-past):hover {
+  background: var(--bg-hover);
+}
+/* An earlier revision, or a deleted change: a grey line. */
+.change-past {
+  min-height: 0;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-1) 0;
+  border: 0;
+  background: none;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+button.change-past {
+  min-height: var(--target);
+  cursor: pointer;
+}
+button.change-past[aria-current="true"] {
+  color: var(--accent-text);
+}
+.change-icon {
+  display: grid;
+  flex: none;
+  color: var(--text-muted);
+}
+.change-icon svg {
+  width: 20px;
+  height: 20px;
+}
+.change-card-words {
+  flex: 1;
+  min-width: 0;
+}
+.change-card-title,
+.change-card-meta {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.change-card-title {
+  font-weight: var(--weight-strong);
+}
+.change-card-meta {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+}
+.change-card .chev {
+  flex: none;
+}
 /* A later revision, told under the head while an earlier one is being read. */
 .viewer--change .viewer-bar {
   flex-wrap: wrap;

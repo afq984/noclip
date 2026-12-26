@@ -74,6 +74,9 @@ export class HubChangesSheet extends SheetElement {
       (reply?.t === "err" && reply.code === "not_found")
     ) {
       this.asked = undefined;
+      this.model.deletedChanges = new Set(this.model.deletedChanges).add(
+        `${this.box}/${change}`,
+      );
       const open = this.model.change;
       if (open?.box === this.box && open.change === change)
         this.model.closeOver();

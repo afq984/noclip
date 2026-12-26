@@ -195,6 +195,14 @@ export class HubState {
   set change(value: ChangePlace | undefined) {
     this._change.set(value);
   }
+  private _deletedChanges = new Signal.State<ReadonlySet<string>>(new Set());
+  /** The changes deleted here, as `box/change`: their cards say so before the hub does. */
+  get deletedChanges() {
+    return this._deletedChanges.get();
+  }
+  set deletedChanges(value: ReadonlySet<string>) {
+    this._deletedChanges.set(value);
+  }
   /** A file or a change is over the screen, or beside the conversation. */
   get over() {
     return !!(this.file || this.change);

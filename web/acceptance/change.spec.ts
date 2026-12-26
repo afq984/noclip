@@ -419,3 +419,113 @@ test("a later revision is told, not put in place of the one being read, and each
   await view(page).getByRole("button", { name: "Close change" }).click();
   await expect(view(page)).toHaveCount(0);
 });
+
+/** The steps of a turn, some of which present. Returns the change's ID. */
+function steps(page: Page, files: FileDiff[]) {
+  return page.evaluate((files) => {
+    const m = document.querySelector("hub-transcript")!.model;
+    const hub = window.__mockHub!;
+    const own = m.agent!.box!.agent;
+    const key = m.agent!.conv!.key;
+    let off = 1;
+    const run = (title: string) => {
+      off += 1;
+      hub.appendEvents("box:host", key, [
+        {
+          id: `${off}:0`,
+          kind: "call",
+          callId: `c${off}`,
+          name: "Bash",
+          tool: "exec",
+          title,
+        },
+        {
+          id: `${off}:1`,
+          kind: "result",
+          callId: `c${off}`,
+          status: "ok",
+          lines: 1,
+          text: title,
+        },
+      ]);
+    };
+    run("first");
+    run("second");
+    const { change } = hub.presentChange("host", {
+      agent: own,
+      title: "Idempotency key for POST /orders",
+      files,
+    });
+    off = 100_000;
+    run("after");
+    hub.appendEvents("box:host", key, [
+      { id: "200000:0", kind: "text", text: "An order can now be sent twice." },
+    ]);
+    return change;
+  }, files);
+}
+
+test("a card stands below the step that presented, outside the folded steps, and opens the change", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1106, height: 723 });
+  await page.goto(agent);
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  const change = await steps(page, changed);
+  const card = page.locator(".change-card");
+  await expect(card).toHaveText(
+    /Idempotency key for POST \/orders\s*5 files ·\s*\+63\s*−2/,
+  );
+  const group = page.getByRole("log").locator(".folded-steps");
+  await expect(group.locator("summary")).toContainText("3 steps");
+  await expect(group).not.toHaveAttribute("open");
+  // The step that came after starts a group of its own, below the card, 8 px from each.
+  const after = page.getByRole("log").locator(".steps", { hasText: "after" });
+  const box = async (locator: typeof card) => (await locator.boundingBox())!;
+  const [above, at, below] = [
+    await box(group),
+    await box(card),
+    await box(after),
+  ];
+  expect(at.y - (above.y + above.height)).toBeCloseTo(8, 0);
+  expect(below.y - (at.y + at.height)).toBeCloseTo(8, 0);
+
+  await expect(card).toHaveAttribute("aria-current", "false");
+  await card.click();
+  await expect(file(page, "run.sh")).toBeVisible();
+  await expect(card).toHaveAttribute("aria-current", "true");
+  await page.keyboard.press("Escape");
+  await expect(view(page)).toHaveCount(0);
+  await expect(card).toBeFocused();
+
+  // A later revision has a card of its own, and the first one is a line that still opens.
+  await page.evaluate(
+    ({ change, files }) => {
+      const own =
+        document.querySelector("hub-transcript")!.model.agent!.box!.agent;
+      window.__mockHub!.presentChange("host", { agent: own, change, files });
+    },
+    { change, files: changed.slice(0, 1) },
+  );
+  await expect(card).toHaveText(/Revision 2 · 1 file ·\s*\+2\s*−1/);
+  const earlier = page.locator("button.change-past");
+  await expect(earlier).toHaveText(
+    /Idempotency key for POST \/orders,\s*Revision 1 ·\s*5 files/,
+  );
+  await earlier.click();
+  await expect(file(page, "run.sh")).toBeVisible();
+  await expect(view(page)).not.toContainText("is here");
+  await expect(earlier).toHaveAttribute("aria-current", "true");
+
+  // Deleted, both are lines that don't open.
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  const list = page.getByRole("dialog", { name: "Changes" });
+  await list.getByRole("button", { name: /^Delete Idempotency/ }).click();
+  await list.getByRole("button", { name: "Delete change" }).click();
+  await expect(page.locator("p.change-past")).toHaveText([
+    "Idempotency key for POST /orders · Deleted",
+    "Idempotency key for POST /orders · Deleted",
+  ]);
+  await expect(page.locator("button.change-past, .change-card")).toHaveCount(0);
+});
