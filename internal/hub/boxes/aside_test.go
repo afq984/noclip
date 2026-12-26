@@ -92,3 +92,28 @@ func TestOneAgentsReleaseIsItsOwn(t *testing.T) {
 		return a.Driver.State == "stopped"
 	})
 }
+
+// An agent whose output isn't followed and writes on doesn't fill the journal
+// that all the box's agents share: what it writes is saved beside, and the
+// others go on.
+func TestUnfollowedOutputLeavesRoom(t *testing.T) {
+	f := newFleet(t, 1)
+	f.flags = []string{"--journal-bytes", "1048576"} // soon full
+	f.hear()
+	id := f.ids[0]
+	check(t, f.m.SetRunning(t.Context(), id, f.s, true))
+	healthy := f.agent(t, id, "healthy", `wait go; say 2; while needed; do sleep .05; done`)
+	// After a stray line, more records than are kept for a suspended agent, and then text.
+	flood := f.agent(t, id, "flood", `wait go; echo stray; n=0
+		while [ $n -lt 2000 ]; do echo '{"type":"result","subtype":"success"}'; n=$((n+1)); done
+		head -c 6000000 /dev/zero | tr '\0' x | fold -w 1000; : >"$dir/done"; while needed; do sleep .05; done`)
+	for _, name := range []string{"healthy", "flood"} {
+		until(t, name+" to be ready", func() bool { return f.run(t, id, name) == "ready open - kept live" })
+	}
+	check(t, os.WriteFile(flood+"/go", nil, 0600))
+	until(t, "all of the flood to be taken", func() bool { _, err := os.Stat(flood + "/done"); return err == nil })
+	check(t, os.WriteFile(healthy+"/go", nil, 0600))
+	until(t, "the healthy one, beside it", func() bool {
+		return strings.Contains(strings.Join(f.told(id, "healthy"), " "), `"n":"2`)
+	})
+}

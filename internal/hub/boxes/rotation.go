@@ -156,6 +156,10 @@ func (r *router) readBox(ctx context.Context, known []child, prev outputPass, co
 		pass.More = pass.More || got.More
 		full = full || got.Stdout.Full || got.Stderr.Full
 	}
+	if full && r.setUnreadAside(ctx, known, pass) {
+		pass.More = true
+		pass.Stalled = nil
+	}
 	if visited && full {
 		pass.More = true
 		pass.Stalled = nil

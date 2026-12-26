@@ -64,6 +64,44 @@ func (r *router) keepUnread(ctx context.Context, k child, pass outputPass) error
 	return nil
 }
 
+// setUnreadAside makes room in a full journal, which all the box's agents share:
+// what is in it of a stream that is followed no further is saved, and the box
+// drops it. It says whether that made any room.
+func (r *router) setUnreadAside(ctx context.Context, known []child, pass outputPass) (made bool) {
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	for _, k := range known {
+		got, p := pass.seen[k], pass.status[k]
+		if got.Failed || !got.Stdout.Stalled && !got.Stderr.Stalled {
+			continue
+		}
+		var out, diag int64
+		err := r.local.db.DB.QueryRowContext(ctx, `SELECT p.stdout_consumed,p.stderr_consumed`+agentBinding+`
+			AND p.forget_state='kept'`, k.Box, k.Instance, k.Process, k.Job, k.ID, r.local.runtime).Scan(&out, &diag)
+		for _, s := range []struct {
+			name       string
+			stalled    bool
+			saved, end int64
+		}{
+			{"stdout", got.Stdout.Stalled, out, p.Stdout.End},
+			{"stderr", got.Stderr.Stalled, diag, p.Stderr.End},
+		} {
+			if err != nil || !s.stalled {
+				continue
+			}
+			var added int64
+			added, err = r.keep(ctx, k, s.name, s.saved, s.end, true)
+			made = made || added > 0
+		}
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			if _, logged := r.unkept.LoadOrStore(k, true); !logged {
+				log.Printf("box %s: process %d: its unread output stays in the journal: %v", k.Box, k.Process, err)
+			}
+		}
+	}
+	return made
+}
+
 // keep adds to a stream's file what the box has from there up to end; saved is
 // how much of the stream the hub has used, where the file begins. With confirm
 // it lets the box drop each piece once it's on disk. It returns how many bytes

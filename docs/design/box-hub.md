@@ -553,6 +553,9 @@ inputs**. A settled unknown write remains unknown.
   reason names it. A file holds at most 256 MiB, as much as a box's journal. If it can't be written, the agent isn't
   released, the log says so once, and each later pass tries again. Bytes the box says it no longer has can't be saved.
   The hub never deletes these files.
+- **A stream that is followed no further doesn't fill the journal.** When the journal is full, what it holds of such a
+  stream is saved to the same file, and the box drops it, so that the box's other agents go on. That goes on until the
+  file is full.
 - An unknown exit keeps its reservation until retirement even if the box accepts
   forget. End the driver only after forget completes, when there was a loss.
 
