@@ -22,6 +22,7 @@ go_test(
     name = "transport_test",
     srcs = [
         "call_cancel_test.go",
+        "export_test.go",
         "incompatible_test.go",
         "selection_test.go",
         "startup_test.go",

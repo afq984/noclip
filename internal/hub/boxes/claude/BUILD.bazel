@@ -52,6 +52,7 @@ go_library(
 
 go_test(
     name = "claude_test",
+    timeout = "long",  # On a busy machine it takes some five minutes.
     srcs = [
         "activity_test.go",
         "asked_test.go",

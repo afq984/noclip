@@ -460,9 +460,13 @@ func TestSlowStreamDoesNotBlockCalls(t *testing.T) {
 		t.Fatal(e)
 	}
 	slow := open(t, c, "file.tail", map[string]any{"path": path})
-	// Leave the tail unread beyond its bounded queue, then ensure an unrelated
-	// request still receives a reply over the same pipe.
-	time.Sleep(250 * time.Millisecond)
+	// Leave the tail unread until it is beyond its bounded queue, then ensure an
+	// unrelated request still receives a reply over the same pipe.
+	select {
+	case <-slow.Done():
+	case <-time.After(20 * time.Second):
+		t.Fatal("the unread stream is still open, and may hold up the pipe")
+	}
 	call(t, c, "hello", map[string]any{})
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
