@@ -19,7 +19,6 @@ import (
 
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/box/launch"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/transcript"
 )
@@ -190,10 +189,7 @@ func (s boxSend) request() request {
 }
 
 // The line is made before its transaction, which holds the store's only connection.
-func (s boxSend) line() (inputLine, error) {
-	q := s.request()
-	return claudeLine(claude.PromptLine(claude.LineID(s.Box, q.Source, q.Key), []claude.Block{{Text: s.Text}}))
-}
+func (s boxSend) line() (inputLine, error) { return s.lineFor("claude") }
 
 // A revoked device saves no message.
 func paired(ctx context.Context, c *sql.Conn, device string) error {

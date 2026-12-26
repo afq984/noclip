@@ -65,6 +65,15 @@ type Output struct {
 	// Moved is the session that Claude Code went on with after a /clear. The frame
 	// that says so is the last one read: the next ones are that session's.
 	Moved string
+	// Said has the last message of each turn that ended, by the End of its result, for
+	// a harness whose results don't have it. It isn't saved.
+	Said map[int64]Said
+}
+
+// Said is the start of a message, of so many bytes in all.
+type Said struct {
+	Text  string
+	Bytes int
 }
 
 // Line is one input: its exact bytes, ending in a newline, and its line ID.

@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
+	"github.com/afq984/noclip/internal/msgwire"
 )
 
 const (
@@ -15,9 +16,14 @@ const (
 	tail           = 4096
 )
 
+// Bytes stay small in JSON, whatever is in them.
 type state struct {
 	Thread string
 	Tail   []byte
+	// Said is the start of the open turn's last message, of SaidBytes in all. The
+	// turn's end doesn't have it.
+	Said      []byte `json:",omitempty"`
+	SaidBytes int    `json:",omitempty"`
 }
 
 func Stderr(saved []byte) []byte {
@@ -90,9 +96,9 @@ func payload(v object) json.RawMessage {
 	return b
 }
 
-func clip(s string) string {
-	return strings.ToValidUTF8(s[:min(len(s), 4096)], "")
-}
+func clip(s string) string { return head(s, 4096) }
+
+func head(s string, most int) string { return strings.ToValidUTF8(s[:min(len(s), most)], "") }
 
 type turn struct {
 	ID, Status string
@@ -154,11 +160,21 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 			}
 			o.Kind = "result"
 			o.Payload = payload(object{"status": p.Turn.Status, "error": clip(p.Turn.Error.Message)})
+			if s.SaidBytes > 0 {
+				if out.Said == nil {
+					out.Said = make(map[int64]adapter.Said)
+				}
+				out.Said[end] = adapter.Said{Text: string(s.Said), Bytes: s.SaidBytes}
+			}
 		}
+		s.Said, s.SaidBytes = nil, 0
 	case f.Method == "item/started", f.Method == "item/completed", f.Method == "item/agentMessage/delta",
 		f.Method == "item/commandExecution/outputDelta", f.Method == "error":
 		if p.ThreadID != s.Thread {
 			return true
+		}
+		if f.Method == "item/completed" {
+			s.hear(f.Params)
 		}
 	default:
 		live.Unrecognized = true
@@ -176,6 +192,15 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 		out.Observations = append(out.Observations, o)
 	}
 	return true
+}
+
+// hear keeps a finished item if it is a message of the agent's.
+func (s *state) hear(params json.RawMessage) {
+	var p struct{ Item struct{ Type, Text string } }
+	if json.Unmarshal(params, &p) != nil || p.Item.Type != "agentMessage" || strings.TrimSpace(p.Item.Text) == "" {
+		return
+	}
+	s.Said, s.SaidBytes = []byte(head(p.Item.Text, msgwire.MaxText)), len(p.Item.Text)
 }
 
 func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool {

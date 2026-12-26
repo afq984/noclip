@@ -128,12 +128,16 @@ const textVersion = "noclip-text/1"
 // is the line it is sent. For another it is the text: its line names the thread, which
 // the agent may not have yet.
 func (s boxSend) lineFor(harness string) (inputLine, error) {
-	if harness == "claude" {
-		return s.line()
-	}
 	q := s.request()
-	text, err := json.Marshal(s.Text)
-	return inputLine{LineID: claude.LineID(s.Box, q.Source, q.Key), LineVersion: textVersion, Body: append(text, '\n')}, err
+	return heldLine(harness, claude.LineID(s.Box, q.Source, q.Key), s.Text)
+}
+
+func heldLine(harness, id, text string) (inputLine, error) {
+	if harness == "claude" {
+		return claudeLine(claude.PromptLine(id, []claude.Block{{Text: text}}))
+	}
+	body, err := json.Marshal(text)
+	return inputLine{LineID: id, LineVersion: textVersion, Body: append(body, '\n')}, err
 }
 
 // heldText is the text of a saved message, whichever its harness. One that Codex's box

@@ -21,8 +21,9 @@ back to it. `offered` in `codecs.go` says which harnesses' agents can be started
 
   The agent is ready once `thread` is written and answered with success, and the thread's ID is saved. That ID is the
   session: Codex chooses it. A step whose write may not have been made ends the start; it is never written again.
-- **A message on hold is its text**, a JSON string with the line version `noclip-text/1`. It becomes a `turn/start`
-  as it goes out, as only then is the thread known. One that the box didn't take is held again as that line.
+- **A message on hold is its text**, a notice of noclip's too: a JSON string with the line version `noclip-text/1`. It
+  becomes a `turn/start` as it goes out, as only then is the thread known. One that the box didn't take is held again as
+  that line.
 - **Codex is sent only lines of version `noclip-codex-line/1`.** This is checked where a write is reserved.
 
 ## Turns
@@ -30,6 +31,11 @@ back to it. `offered` in `codecs.go` says which harnesses' agents can be started
 A turn is open from the answer to the prompt, which names it, or from `turn/started`, whichever comes first, until its
 `turn/completed`. The answer is saved as a receipt: `started`, or `refused` with Codex's reason. The end of Codex's
 output is no result: a turn that is open then has none.
+
+Codex says a turn's last message before `turn/completed`, which doesn't have it. The decoder keeps the start of it, up to
+16 KiB, in its state until the turn ends, for the notice to the agent's starter
+([agent-messages.md](agent-messages.md)). A hub that doesn't know of this drops it from the state, and then the notice
+has no message.
 
 Stop sends `turn/interrupt` if a turn is open, and closes the input. Codex exits by itself at the end of its input
 (**measured**, sometimes without `turn/completed`). The answer to the interrupt decides nothing: only `turn/completed`

@@ -1,6 +1,7 @@
 package boxes
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -172,8 +173,14 @@ func TestCodexFaultBlocksNoClaude(t *testing.T) {
 	}
 }
 
-// The agent that started a Codex agent hears how each turn ended, and what it
-// printed if it didn't start.
+// codexSays is a message that Codex has finished.
+func codexSays(thread, turn, text string) string {
+	b, _ := json.Marshal(text)
+	return `{"method":"item/completed","params":{"threadId":"` + thread + `","turnId":"` + turn + `","item":{"type":"agentMessage","id":"m","text":` + string(b) + `}}}` + "\n"
+}
+
+// The agent that started a Codex agent hears how each turn ended, with its last
+// message, and what it printed if it didn't start.
 func TestCodexNotices(t *testing.T) {
 	noneLost(t)
 	p := newCodexPeer(t, "create", "")
@@ -182,17 +189,23 @@ func TestCodexNotices(t *testing.T) {
 		t.Helper()
 		var body []byte
 		check(t, p.db.DB.QueryRow("SELECT body FROM box_requests WHERE kind='message' ORDER BY hub_id DESC LIMIT 1").Scan(&body))
-		if got := claude.LineText(body); !strings.Contains(got, want) {
+		if got := claude.LineText(body); !strings.HasSuffix(got, " An agent you started "+want) {
 			t.Errorf("the starter hears %q, want %q", got, want)
 		}
 	}
+	const last = " is every line that starts with >:\n\n> "
 	p.writes(t, p.k, threadReply(thread1), codexTurn(thread1, "one", "inProgress")+codexTurn(thread1, "one", "completed"))
 	heard("ended its turn: x, named \"helper\".")
-	p.writes(t, p.k, codexTurn(thread1, "two", "inProgress")+codexTurn(thread1, "two", "interrupted"))
+	p.writes(t, p.k, codexTurn(thread1, "said", "inProgress"), codexSays(thread1, "said", "I'll look.")+codexSays(thread1, "said", "Two\nfaults."),
+		codexTurn(thread1, "said", "completed"))
+	heard("ended its turn: x, named \"helper\". Its last message" + last + "Two\n> faults.")
+	p.writes(t, p.k, codexTurn(thread1, "long", "inProgress")+codexSays(thread1, "long", strings.Repeat("é", 20000))+codexTurn(thread1, "long", "completed"))
+	heard("ended its turn: x, named \"helper\". Its last message, the first 16384 of its 40000 bytes," + last + strings.Repeat("é", 8192))
+	p.writes(t, p.k, codexTurn(thread1, "two", "inProgress")+codexSays(thread1, "two", "I'll look.")+codexTurn(thread1, "two", "interrupted"))
 	heard("was interrupted: x, named \"helper\".")
 	failed := strings.Replace(codexTurn(thread1, "three", "failed"), `"status"`, `"error":{"message":"no credit"},"status"`, 1)
-	p.writes(t, p.k, codexTurn(thread1, "three", "inProgress")+failed)
-	heard("ended its turn with an error: x, named \"helper\". The error is every line that starts with >:\n\n> no credit")
+	p.writes(t, p.k, codexTurn(thread1, "three", "inProgress")+codexSays(thread1, "three", "I'll look.")+failed)
+	heard("ended its turn with an error: x, named \"helper\". The error" + last + "no credit")
 
 	in, err := p.l.outputStart(t.Context(), p.k)
 	check(t, err)
@@ -202,11 +215,33 @@ func TestCodexNotices(t *testing.T) {
 	check(t, p.l.commitOutput(t.Context(), p.k, in, d))
 	p.exec(t, "UPDATE box_processes SET startup='failed' WHERE process=1")
 	p.exit(t, start{startKey: p.k.startKey}, 1)
-	heard("didn't start: x, named \"helper\". What it printed is every line that starts with >:\n\n> not logged in")
+	heard("didn't start: x, named \"helper\". What it printed" + last + "not logged in")
 	a, err := readAgent(t.Context(), p.db, p.b.ID, "x")
 	check(t, err)
 	if a.Driver.State != "failed" || a.Driver.Error != "not logged in" {
 		t.Errorf("reads %+v", a.Driver)
+	}
+}
+
+// A Codex agent hears of the agents that it started too. That is held for it as text, as
+// every message for it is.
+func TestCodexStarterHears(t *testing.T) {
+	noneLost(t)
+	p := newCodexPeer(t, "attach", thread1)
+	k := p.claude(t, p.b, "a", 2)
+	p.exec(t, "UPDATE box_starts SET starter='x"+thread1+"',session='"+thread2+"' WHERE agent='a'")
+	p.exec(t, "UPDATE box_drivers SET session='"+thread2+"' WHERE agent='a'")
+	p.exec(t, "UPDATE box_processes SET startup='ready'")
+	turn := strings.NewReplacer("SID", thread2)
+	p.writes(t, k, turn.Replace(goesOn+"\n"+says("Two <faults>.")+"\n"))
+	held, err := p.inputs(t.Context(), " WHERE r.box=? AND r.job=? AND r.kind='message'", p.b.ID, p.k.Job)
+	check(t, err)
+	const want = "[noclip] Not from the user. An agent you started ended its turn: a. Its last message is every line that starts with >:\n\n> Two <faults>."
+	if len(held) != 1 || held[0].State != "held" || held[0].LineVersion != textVersion || heldText(held[0].Body) != want {
+		t.Fatalf("holds %+v, want %q", held, want)
+	}
+	if text := heldText(p.encodes(t, p.k).Body); text != want {
+		t.Errorf("Codex is sent %q", text)
 	}
 }
 
