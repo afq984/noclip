@@ -931,7 +931,9 @@ Create, start and stop a box; start an agent, prompt it, Interrupt, Stop and Res
 Types: `web/shared/protocol.ts`. One status per box: `web/shared/box-status.ts`. The mock: `web/shared/mock-box-hub.ts`. What the hub records and recovers:
 [Boxes in the hub](box-hub.md).
 
-**Versions.** `welcome.boxes` lists the harnesses a box can be given, and whether the hub can start their agents.
+**Versions.** `welcome.boxes` lists the harnesses known to the hub. New box offers only those with `agents: true`.
+For a new key the hub refuses any other listed harness (`box_failed`, `setup`) before reading login files or saving a box.
+An existing key still finds its box with its original choices.
 Without it the app offers nothing about boxes. Boxes came with `proto` 3; an older app gets 4426 and updates. A newer
 app meeting a rolled-back hub gets 4426 and fetches that hub's shell. A hub without these messages answers them with
 `bad_request`. With `welcome.boxes.off`, the hub's sentence on why, boxes are off: the app says that, never that there are none, offers no box action, and every request is `box_unavailable`.

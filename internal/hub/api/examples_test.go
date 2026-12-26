@@ -245,6 +245,7 @@ func newBoxHub(t *testing.T, f *apiFixture) *boxHub {
 	h := &boxHub{t: t, f: f, run: run, units: map[string]*standIn{}}
 	h.setup = boxes.Setup{Home: run, ConfigHome: run, DataHome: run, RuntimeDir: run,
 		Settings: launch.Settings{Program: "program", State: run + "/state", Picks: []string{}, Protect: []string{}}}
+	h.setup.Ready = CheckNewBoxHarnesses
 	h.setup.Prepare = func(context.Context, string, []string, boxes.SaveFolder) ([]string, error) {
 		if h.take("incomplete") {
 			return nil, errors.New("sql: database is locked")

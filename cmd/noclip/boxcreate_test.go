@@ -249,6 +249,24 @@ func TestCreateBox(t *testing.T) {
 	e.done(t, d.ID)
 }
 
+// A box created when both logins were offered still answers its original key.
+func TestCreateBoxOldKey(t *testing.T) {
+	e := createEnv(t)
+	old := e.done(t, "")
+	e.restart(t)
+	s, err := e.h.boxSetup()
+	createCheck(t, err)
+	again, err := e.m.Create(t.Context(), e.q, s)
+	if err != nil || again.ID != old.ID {
+		t.Fatal(again, err)
+	}
+	wantTestFile(t, e.home(old.ID)+loginB, marker+loginB)
+	e.q.Key = "new"
+	if made, err := e.m.Create(t.Context(), e.q, s); err == nil || made.ID != "" {
+		t.Fatal(made, err)
+	}
+}
+
 func TestCreateBoxPartial(t *testing.T) {
 	e := createEnv(t)
 	createCheck(t, os.Chmod(e.root+"/home"+loginB, 0000))

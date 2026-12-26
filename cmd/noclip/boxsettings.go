@@ -394,9 +394,11 @@ func (h hubServing) boxSetup() (boxes.Setup, error) {
 		}
 		return openHome(id, save)
 	}
-	// What would stop any new box: a folder that can't be used, or a login file
-	// that can't be copied.
+	// Check a new box before saving it or reading any login file.
 	s.Ready = func(names []string) error {
+		if err := api.CheckNewBoxHarnesses(names); err != nil {
+			return err
+		}
 		for _, p := range [][2]string{{state, "boxes"}, {s.RuntimeDir, "noclip/boxes"}, {s.ConfigHome, "noclip/boxes"}, {s.DataHome, "noclip/boxes"}} {
 			dir, err := openPrivate(p[0], strings.Split(p[1], "/")...)
 			if err != nil {

@@ -124,11 +124,8 @@ func (x *connection) createBox(id string, req map[string]json.RawMessage) {
 	q := boxes.CreateRequest{Device: x.device, Key: get[string](req, "key"), Label: get[string](req, "label")}
 	err := json.Unmarshal([]byte(cmp.Or(string(req["harnesses"]), "[]")), &q.Harnesses)
 	wire, _ := json.Marshal(q.Label)
-	offered := func(name string) bool {
-		return slices.ContainsFunc(boxHarnesses, func(h map[string]any) bool { return h["kind"] == name })
-	}
 	if err != nil || !boxKey.MatchString(q.Key) || q.Label == "" || len(wire)-2 > 64 || strings.ContainsFunc(q.Label, unicode.IsControl) ||
-		slices.ContainsFunc(q.Harnesses, func(name string) bool { return !offered(name) }) {
+		slices.ContainsFunc(q.Harnesses, func(name string) bool { return boxHarnessNamed(name) == nil }) {
 		x.err(id, "bad_request")
 		return
 	}
@@ -557,9 +554,42 @@ func boxError(code, msg string, detail map[string]string) map[string]any {
 	return out
 }
 
-// The hub can start Claude Code in a box. It can't start Codex yet.
-var boxHarnesses = []map[string]any{{"kind": "claude", "name": "Claude Code", "agents": true, "modes": boxes.ClaudeModes},
-	{"kind": "codex", "name": "Codex", "agents": false}}
+type boxHarness struct {
+	Kind   string   `json:"kind"`
+	Name   string   `json:"name"`
+	Agents bool     `json:"agents"`
+	Modes  []string `json:"modes,omitempty"`
+}
+
+// Keep known harnesses here even when only existing boxes can have them.
+var boxHarnesses = []boxHarness{
+	{Kind: "claude", Name: "Claude Code", Agents: true, Modes: boxes.ClaudeModes},
+	{Kind: "codex", Name: "Codex"},
+}
+
+func boxHarnessNamed(kind string) *boxHarness {
+	for i := range boxHarnesses {
+		if boxHarnesses[i].Kind == kind {
+			return &boxHarnesses[i]
+		}
+	}
+	return nil
+}
+
+// CheckNewBoxHarnesses applies welcome's agent list before copying any
+// logins. Run it in Setup.Ready so an old key still finds its box.
+func CheckNewBoxHarnesses(names []string) error {
+	for _, name := range names {
+		h := boxHarnessNamed(name)
+		if h == nil {
+			return NotSetUp("unknown box harness")
+		}
+		if !h.Agents {
+			return NotSetUp("the hub can't start " + h.Name + " in a box")
+		}
+	}
+	return nil
+}
 
 // welcomeBoxes adds what an app is told about boxes. Box records that
 // can't be read turn boxes off for it, and nothing else.
