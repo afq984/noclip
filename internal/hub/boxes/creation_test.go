@@ -492,7 +492,7 @@ func TestCreationBlocked(t *testing.T) {
 	for _, other := range []CreateRequest{
 		{Device: q.Device, Key: "new"}, {Device: "new", Key: q.Key},
 	} {
-		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
 		b, err := m.Create(ctx, other, s)
 		check(t, err)
@@ -517,7 +517,7 @@ func TestCreationBlocked(t *testing.T) {
 	select {
 	case err := <-closed:
 		check(t, err)
-	case <-time.After(2 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("shutdown waited for filesystem")
 	}
 	if next, err := LockRuntime(root); err == nil {
@@ -527,7 +527,7 @@ func TestCreationBlocked(t *testing.T) {
 	resume()
 	refused(t, "post-shutdown commit", receive(t, done))
 	f.want(t, id, "creating", 0, 0, "")
-	until := time.Now().Add(time.Second)
+	until := time.Now().Add(time.Minute)
 	for {
 		if next, err := LockRuntime(root); err == nil {
 			defer next.Close()

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -103,7 +104,13 @@ func TestListFilesOfAPage(t *testing.T) {
 	check(t, os.MkdirAll(filepath.Dir(path), 0700))
 	check(t, os.WriteFile(path, []byte(rows.String()), 0600))
 	m := &Manager{ctx: t.Context(), store: newFixture(t).db}
+	var looked atomic.Int32
+	var during atomic.Pointer[context.CancelFunc] // what a look does, if anything
 	m.looks.stat = func(string) (os.FileInfo, error) {
+		looked.Add(1)
+		if do := during.Load(); do != nil {
+			(*do)()
+		}
 		time.Sleep(30 * time.Millisecond)
 		return nil, os.ErrNotExist
 	}
@@ -118,13 +125,18 @@ func TestListFilesOfAPage(t *testing.T) {
 		}
 		return time.Since(began)
 	}
-	if took := read(t.Context()); took < checkTime || took > 3*checkTime {
-		t.Error("a page took", took)
+	// The looks are counted: the time says as much of the computer. One time for
+	// the page is some 16 of them, and one for each row would be all 200.
+	if took, n := read(t.Context()), looked.Load(); took < checkTime || n > 100 {
+		t.Errorf("a page took %v for %d looks", took, n)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if took := read(ctx); took > checkTime {
-		t.Error("a page whose request ended took", took)
+	looked.Store(0)
+	during.Store(&cancel) // the request ends during the first look
+	read(ctx)
+	if n := looked.Load(); n != 1 {
+		t.Error("a page whose request ended looked", n, "times")
 	}
 }
 
@@ -161,24 +173,36 @@ func TestLooksThatHang(t *testing.T) {
 		t.Fatal("a file is one, a folder isn't", found)
 	}
 	read("/dead/0") // waits its time out
+	// A reading that waits for a late look takes checkTime, each time. A busy
+	// computer slows some readings, and not all eight.
+	quickest := time.Hour
 	for range 8 {
-		if _, took := read("/dead/0"); took > checkTime/2 {
-			t.Error("waited for a look that is late", took)
-		}
+		_, took := read("/dead/0")
+		quickest = min(quickest, took)
+	}
+	if quickest > checkTime/2 {
+		t.Error("waited for a look that is late", quickest)
 	}
 	if found, _ := read(good); places() != 1 || found != 1 {
 		t.Error("one dead path: places", places(), "found", found)
 	}
 	dead := []string{"/dead/1", "/dead/2", "/dead/3", "/dead/4", "/dead/5"}
-	for range checksAtOnce - 1 { // each reading takes one more place
-		if _, took := read(dead...); took > 2*checkTime {
-			t.Error("one reading took", took)
+	// One time for a reading is one more look that hangs, and so one more place.
+	for i := range checksAtOnce - 1 {
+		read(dead...)
+		if n := places(); n > i+2 {
+			t.Error("one reading took more than one place:", n)
 		}
 	}
+	quickest = time.Hour
 	for range 8 {
-		if found, took := read(append(dead, good)...); found != 0 || took > checkTime/2 {
-			t.Error("with all places hanging: found", found, "in", took)
+		found, took := read(append(dead, good)...)
+		if quickest = min(quickest, took); found != 0 {
+			t.Error("with all places hanging: found", found)
 		}
+	}
+	if quickest > checkTime/2 {
+		t.Error("with all places hanging, a reading waited", quickest)
 	}
 	if places() != checksAtOnce {
 		t.Error("places", places())

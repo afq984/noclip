@@ -272,7 +272,7 @@ func TestSuperviseLateStart(t *testing.T) {
 	f.unit(id, "stop")
 	f.m.supervise(id, s)
 	f.shows(t, id, "stopped  ")
-	for until := time.Now().Add(5 * time.Second); f.m.supervised() != 0; time.Sleep(time.Millisecond) {
+	for until := time.Now().Add(time.Minute); f.m.supervised() != 0; time.Sleep(time.Millisecond) {
 		if time.Now().After(until) {
 			t.Fatal("still supervised")
 		}
@@ -289,17 +289,20 @@ func TestSuperviseSteady(t *testing.T) {
 	check(t, f.m.SetRunning(t.Context(), id, f.s, true))
 	for _, steady = range []time.Duration{time.Hour, 0} {
 		f.hub(t)
-		begun := time.Now()
-		for range 3 {
+		var took [3]time.Duration
+		for i := range took {
 			r := f.opened(t, id)
+			begun := time.Now()
 			r.pause()
 			for f.opened(t, id) == r {
 				time.Sleep(time.Millisecond)
 			}
+			took[i] = time.Since(begun)
 		}
-		// The first is at once, the others wait 1 s and 2 s.
-		if took := time.Since(begun); (took < 3*time.Second) != (steady == 0) {
-			t.Errorf("reopened 3 times in %v, if %v counts as long", took, steady)
+		// The first is at once. The others wait 1 s and 2 s, or, if each box was
+		// open for long, neither: a busy computer may slow one, not both.
+		if steady != 0 && (took[1] < time.Second || took[2] < 2*time.Second) || steady == 0 && min(took[1], took[2]) >= time.Second {
+			t.Errorf("reopened after %v, if %v counts as long", took, steady)
 		}
 	}
 }

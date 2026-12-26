@@ -421,6 +421,62 @@ func TestNameAfterClear(t *testing.T) {
 	named(helper, "helper")
 }
 
+// A hub that ends after the move is saved, with the /clear's turn still open, leaves the
+// next one to wait for that result too: what the user and another agent had waiting then
+// reaches the new session, each message once.
+func TestClearRestartAfterMove(t *testing.T) {
+	f := newPlayers(t)
+	who := f.up(t, launch.HostID, f.start(t, "helper", "hello").Agent)
+	f.turns(t, who, 1)
+	f.turns(t, f.boss, 1) // the notice of that
+	first := f.session(t, who.Agent)
+	f.play(t, "clear", "wait asked", resets, "new session", opens, "wait cleared", cleared)
+	waiting := func(when string) {
+		t.Helper()
+		for range 3 { // the loop looks a few times
+			f.m.Wake(launch.HostID)
+			time.Sleep(100 * time.Millisecond)
+		}
+		var n int
+		check(t, f.db.DB.QueryRow("SELECT count(*) FROM box_requests WHERE state='held' AND job=(SELECT job FROM box_drivers WHERE agent=?)", who.Agent).Scan(&n))
+		if n != 2 {
+			t.Fatalf("%s %d messages wait, want 2", when, n)
+		}
+	}
+	f.message(t, "dev_phone", launch.HostID, who.Agent, "/clear")
+	f.heard(t, who, "/clear")
+	f.message(t, "dev_phone", launch.HostID, who.Agent, "the user's")
+	f.send(t, who, "the boss's")
+	waiting("before the move")
+	f.goOn(t, "asked")
+	var second string
+	until(t, "another session", func() bool { second = f.session(t, who.Agent); return second != first })
+	waiting("after the move")
+	f.hub(t)
+	f.opened(t, launch.HostID)
+	waiting("after the restart")
+	f.goOn(t, "cleared")
+	f.heard(t, who, "the user's")
+	f.heard(t, who, "the boss's")
+	f.turns(t, who, 3) // one of each message
+	for range 3 {
+		f.m.Wake(launch.HostID)
+		time.Sleep(100 * time.Millisecond)
+	}
+	for _, text := range []string{"the user's", "the boss's"} {
+		for _, c := range []struct {
+			session string
+			want    int
+		}{{first, 0}, {second, 1}} {
+			b, err := os.ReadFile(filepath.Join(f.said, "heard-"+c.session))
+			check(t, err)
+			if n := strings.Count(string(b), text); n != c.want {
+				t.Errorf("session %s heard %q %d times, want %d", c.session, text, n, c.want)
+			}
+		}
+	}
+}
+
 // Claude Code can end after it has reported a /clear and before it has said which
 // session it goes on with. A Resume then goes on with the old one.
 func TestClearCutOff(t *testing.T) {

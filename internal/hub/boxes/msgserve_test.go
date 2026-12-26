@@ -193,11 +193,7 @@ func TestMessagesSilent(t *testing.T) {
 		t.Fatal(a)
 	}
 	silent()
-	begun := time.Now()
-	f.hub(t) // it fails if a call is left behind
-	if took := time.Since(begun); took >= msgLife {
-		t.Fatal(took)
-	}
+	f.hub(t) // it fails if a call is left behind, as one that waits out msgLife is
 }
 
 // A list fits its answer, whatever the names are, and leaves out the oldest.

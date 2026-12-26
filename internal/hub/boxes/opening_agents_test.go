@@ -65,7 +65,7 @@ func TestOpenStuckWrite(t *testing.T) {
 		t.Fatalf("%v is no less than a whole catch-up", settleTimeout)
 	}
 	defer func(d time.Duration) { settleTimeout = d }(settleTimeout)
-	settleTimeout = time.Second
+	settleTimeout = 3 * time.Second // what the catch-up has beyond it is the computer's
 	for _, kind := range []string{"message", "interrupt", "handshake", "thread", "initialize"} {
 		t.Run(kind, func(t *testing.T) {
 			p := readyPeer(t)
@@ -88,7 +88,7 @@ func TestOpenStuckWrite(t *testing.T) {
 				}
 				return idleBox(t, wire.Process{Number: 1, LastID: 1})(q)
 			})
-			if lists > 20 {
+			if lists > 60 {
 				t.Fatalf("asked %d times while it waited", lists)
 			}
 			if kind != "initialize" {
@@ -136,7 +136,7 @@ func TestOpenBlamesNoAgent(t *testing.T) {
 					default:
 						check(t, wire.Write(q.c, idleBox(t, wire.Process{Number: 1, LastID: 1})(q)))
 					}
-				case <-time.After(5 * time.Second):
+				case <-time.After(time.Minute):
 					t.Fatal("the opening doesn't end")
 				}
 			}

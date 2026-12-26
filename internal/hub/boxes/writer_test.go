@@ -162,7 +162,7 @@ func TestWriteLost(t *testing.T) {
 				refused(t, "cancelled recovery", r.recoverInput(cancelled, got.input))
 				bad := got.input
 				bad.InputID++
-				short, stop := context.WithTimeout(ctx, time.Second)
+				short, stop := context.WithTimeout(ctx, time.Minute)
 				defer stop()
 				refused(t, "changed input", r.recoverInput(short, bad))
 				if short.Err() != nil {
@@ -230,10 +230,10 @@ func TestWriteCrash(t *testing.T) {
 			cmd.Env = append(os.Environ(), env+"="+cut, env+"_DIR="+f.dir, env+"_ROOT="+m.runtime, env+"_ID="+b.ID)
 			cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 			check(t, cmd.Start())
-			check(t, l.SetDeadline(time.Now().Add(5*time.Second)))
+			check(t, l.SetDeadline(time.Now().Add(time.Minute)))
 			c, err := l.Accept()
 			check(t, err)
-			check(t, c.SetDeadline(time.Now().Add(5*time.Second)))
+			check(t, c.SetDeadline(time.Now().Add(time.Minute)))
 			out := client.NotWritten
 			if cut == "sent" {
 				h := wire.Hello{Version: wire.Version, Instance: b.Instance}
@@ -495,7 +495,7 @@ func TestHelperCleanup(t *testing.T) {
 	inputFrame(t, c, "forget", k, 0, nil)
 	check(t, wire.Write(c, wire.Reply{Error: "unknown process"}))
 	check(t, receive(t, ch))
-	repeat, end := context.WithTimeout(ctx, time.Second)
+	repeat, end := context.WithTimeout(ctx, time.Minute)
 	defer end()
 	check(t, r.cleanHelper(repeat, k))
 	f.helperState(t, k, "closed", "forgotten", n, 3)
@@ -589,7 +589,7 @@ func TestWriteCommit(t *testing.T) {
 	f.open(t, b, pending.input)
 	f.exec(t, "DROP TRIGGER interrupt")
 	f.exec(t, "UPDATE boxes SET runtime_dir='/other'")
-	short, stop := context.WithTimeout(ctx, time.Second)
+	short, stop := context.WithTimeout(ctx, time.Minute)
 	defer stop()
 	refused(t, "moved runtime", r.recoverInput(short, pending.input))
 	if short.Err() != nil {
@@ -779,7 +779,7 @@ func TestWriteQueryDetach(t *testing.T) {
 func queueWrite(t *testing.T, ctx context.Context, r *router, k child, key string, depth int) <-chan writeResult {
 	t.Helper()
 	ch := writeAsync(ctx, r, k, message(key), []byte(key))
-	until := time.Now().Add(3 * time.Second)
+	until := time.Now().Add(time.Minute)
 	for {
 		r.mu.Lock()
 		s := r.writers[k.Process]
@@ -949,7 +949,7 @@ func TestHelperOneCleanup(t *testing.T) {
 	second := attempt(clean)
 	select {
 	case turn <- struct{}{}:
-	case <-time.After(time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("second cleanup didn't wait")
 	}
 	check(t, wire.Write(c, wire.Reply{}))

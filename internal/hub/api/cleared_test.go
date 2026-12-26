@@ -46,6 +46,18 @@ func nextCleared(t *testing.T, c *websocket.Conn) (p clearedFrame) {
 	return p
 }
 
+// replyTo waits for the answer to the request id. A conversation opened before may
+// send news of itself first, as a file's does once it's found to be unwatched.
+func replyTo(t *testing.T, c *websocket.Conn, id string) []byte {
+	t.Helper()
+	for {
+		m := read(t, c)
+		if string(m["re"]) == `"`+id+`"` {
+			return raw(m)
+		}
+	}
+}
+
 func (p clearedFrame) is(t *testing.T, typ, key, texts string, cleared clearedPage) {
 	t.Helper()
 	if at := cmp.Or(p.Cleared, &clearedPage{}); p.T != typ || p.Key != key || p.texts() != texts || *at != cleared {
@@ -101,12 +113,15 @@ func TestCleared(t *testing.T) {
 		{"local", "Task 2", 2, clearedPage{1000, "claude/" + sessionID(1)}},
 	} {
 		key := "claude/" + sessionID(want.n)
-		send(t, c, map[string]any{"t": "conv.open", "id": string(rune('a' + i)), "m": want.m, "key": key})
-		nextCleared(t, c).is(t, "conv.page", key, want.texts, want.cleared)
+		id := string(rune('a' + i))
+		send(t, c, map[string]any{"t": "conv.open", "id": id, "m": want.m, "key": key})
+		var page clearedFrame
+		check(t, json.Unmarshal(replyTo(t, c, id), &page))
+		page.is(t, "conv.page", key, want.texts, want.cleared)
 	}
 	send(t, c, map[string]any{"t": "conv.open", "id": "long", "m": "box:host", "key": "claude/" + sessionID(5)})
 	c.SetReadLimit(1 << 20)
-	page := raw(read(t, c)) // as many texts as go in with it
+	page := replyTo(t, c, "long") // as many texts as go in with it
 	if n := len(page); n > 64<<10 || n < 64<<10-100 || !strings.Contains(string(page), `"cleared":{"at":1794016800000,`) {
 		t.Errorf("a page of %d bytes", n)
 	}

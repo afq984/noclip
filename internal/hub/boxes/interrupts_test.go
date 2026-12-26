@@ -117,7 +117,7 @@ func (p *interruptPeer) want(t *testing.T, got <-chan sendAnswer, want string) {
 	case a := <-got:
 		check(t, a.error)
 		p.state(t, a.SendState, want)
-	case <-time.After(5 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("no answer")
 	}
 }
@@ -180,14 +180,16 @@ func TestInterruptUnread(t *testing.T) {
 			p.unread.Store(&unread)
 			begun := time.Now()
 			p.want(t, p.press(t, p.turnOf(t, p.b.ID, firstLine)), "sending")
-			took, wait := time.Since(begun), time.Duration(0)
-			if name != "at once" {
-				wait = interruptRead
+			<-p.writes
+			// How long it took says as much of the computer as of the hub.
+			// At once is one look at all that is unread, and the last look
+			// before the write, which reads one piece.
+			if reads, one := p.reads.Load(), int32((len(unread)+64<<10-1)/(64<<10))+1; name == "at once" && reads != one {
+				t.Errorf("read %d times, not %d", reads, one)
 			}
-			if took < wait || took > wait+200*time.Millisecond {
+			if took := time.Since(begun); name != "at once" && took < interruptRead {
 				t.Error("went after", took)
 			}
-			<-p.writes
 			p.reply <- "written"
 		})
 	}

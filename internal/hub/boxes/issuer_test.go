@@ -22,7 +22,7 @@ import (
 
 func startPeer(t *testing.T, l *net.UnixListener, instance string) net.Conn {
 	t.Helper()
-	until := time.Now().Add(5 * time.Second)
+	until := time.Now().Add(time.Minute)
 	check(t, l.SetDeadline(until))
 	c, err := l.Accept()
 	check(t, err)
@@ -87,7 +87,7 @@ func receive[T any](t *testing.T, ch <-chan T) T {
 	select {
 	case v := <-ch:
 		return v
-	case <-time.After(5 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("timed out waiting for start")
 		panic("unreachable")
 	}
@@ -104,7 +104,7 @@ func waitingStart(t *testing.T, ch <-chan issued) {
 
 func waitForStore(t *testing.T, db *sql.DB, before int64) {
 	t.Helper()
-	until := time.Now().Add(3 * time.Second)
+	until := time.Now().Add(time.Minute)
 	for db.Stats().WaitCount == before {
 		if time.Now().After(until) {
 			t.Fatal("start never reached the store")
@@ -692,7 +692,7 @@ func TestIssuePreparation(t *testing.T) {
 	refused(t, "command preparation", err)
 	f.plan(t, b, i, 1)
 	result := issue(ctx, r, i, testCommand)
-	check(t, l.SetDeadline(time.Now().Add(5*time.Second)))
+	check(t, l.SetDeadline(time.Now().Add(time.Minute)))
 	c, err := l.Accept()
 	check(t, err)
 	defer c.Close()

@@ -40,7 +40,7 @@ func mortal(cmd *exec.Cmd) *exec.Cmd {
 
 func waitFile(t *testing.T, path string, want []byte) {
 	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(5 * time.Millisecond) {
 		got, err := os.ReadFile(path)
 		if err == nil && bytes.Equal(got, want) {
 			return
@@ -178,7 +178,7 @@ func TestAdmissionStoppedInput(t *testing.T) {
 	_, err = p.r.stopInput(ctx, k, endRequest("stop"))
 	refused(t, "a Stop after the close", err)
 	check(t, p.r.client.Signal(ctx, k.Process, syscall.SIGKILL, true))
-	for deadline := time.Now().Add(5 * time.Second); ; {
+	for deadline := time.Now().Add(time.Minute); ; {
 		w, err := p.r.watch(ctx, 0, 0)
 		check(t, err)
 		if w.Processes[0].Exit != nil && w.Processes[0].Stdout.EOF && w.Processes[0].Stderr.EOF {

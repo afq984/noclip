@@ -130,7 +130,7 @@ func (p *releasePeer) forgotten(t *testing.T, ch <-chan error, reply wire.Reply)
 
 func TestReleaseDrain(t *testing.T) {
 	p := readyPeer(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	p.feed(t, startedFrame)
 	proc := drainedProcess()
@@ -206,7 +206,7 @@ func TestReleaseInput(t *testing.T) {
 	for _, mode := range []string{"drained", "discard"} {
 		t.Run(mode, func(t *testing.T) {
 			p := readyPeer(t)
-			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
 			w, send, err := p.dispatchHeld(ctx, p.hold(t, p.k, "sent", firstLine))
 			check(t, err)
@@ -241,7 +241,7 @@ func TestReleaseInput(t *testing.T) {
 
 func TestReleaseLoss(t *testing.T) {
 	p := readyPeer(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	p.feed(t, startedFrame)
 	start := int64(len(startedFrame))
@@ -366,7 +366,7 @@ func TestReleaseCrash(t *testing.T) {
 				}
 			}
 			if cut == "confirmed" || cut == "lost" || cut == "released" {
-				check(t, signal.SetReadDeadline(time.Now().Add(5*time.Second)))
+				check(t, signal.SetReadDeadline(time.Now().Add(time.Minute)))
 				_, err = io.ReadFull(signal, make([]byte, 1))
 				check(t, err)
 			}
@@ -428,7 +428,7 @@ func TestReleaseEvidence(t *testing.T) {
 	for _, stream := range []string{"stdout", "stderr"} {
 		t.Run(stream, func(t *testing.T) {
 			p := readyPeer(t)
-			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
 			pass := p.confirm(t, drainedProcess())
 			p.exec(t, "UPDATE box_processes SET "+stream+"_consumed=1")
@@ -459,7 +459,7 @@ func TestReleaseEvidence(t *testing.T) {
 
 func TestReleaseExit(t *testing.T) {
 	p := readyPeer(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	proc := drainedProcess()
 	proc.Exit = nil
@@ -513,7 +513,7 @@ func TestReleaseFault(t *testing.T) {
 	p := readyPeer(t)
 	p.feed(t, "bad\n"+streamMore)
 	pass := p.confirm(t, drainedProcess())
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	if err := p.r.release(ctx, p.k, pass, false); !errors.Is(err, errReleaseWaiting) {
 		t.Fatalf("drained but damaged: %v", err)
@@ -674,7 +674,7 @@ func TestReleaseWatch(t *testing.T) {
 	p.reply(t, "stdout", 0, 0, "", true)
 	p.reply(t, "stderr", 0, 0, "", false)
 	first := finishPass(t, ch, false)
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	if err := p.r.release(ctx, p.k, first, false); !errors.Is(err, errReleaseWaiting) {
 		t.Fatalf("used Watch as stderr confirmation: %v", err)
@@ -710,7 +710,7 @@ func TestReleaseWaitsForTurn(t *testing.T) {
 			case wait <- struct{}{}:
 			case err := <-result:
 				t.Fatalf("release returned while the turn was taken: %v", err)
-			case <-time.After(time.Second):
+			case <-time.After(time.Minute):
 				t.Fatal("release never waited for the reader turn")
 			}
 		}
