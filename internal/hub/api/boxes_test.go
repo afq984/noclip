@@ -326,7 +326,7 @@ func TestUnreadableBoxMessages(t *testing.T) {
 	}
 }
 
-// The welcome stays within 1 KiB however long the reason is. The reason is cut
+// The welcome stays within 2 KiB however long the reason is. The reason is cut
 // after a whole path when one fits, and says there is more.
 func TestLongOffReasonIsCut(t *testing.T) {
 	paths := func(dir string, n int) string {
@@ -362,7 +362,7 @@ func TestLongOffReasonIsCut(t *testing.T) {
 			}
 			off := welcome.Boxes.Off
 			t.Logf("%d bytes: %s", len(data), off)
-			if len(data) > 1024 || !utf8.ValidString(off) {
+			if len(data) > 2048 || !utf8.ValidString(off) {
 				t.Fatalf("welcome of %d bytes: %q", len(data), off)
 			}
 			if name == "short" {
@@ -372,7 +372,7 @@ func TestLongOffReasonIsCut(t *testing.T) {
 				return
 			}
 			// No more was cut than the limit needs, give or take one path or escaped rune.
-			if len(data) < 960 || !strings.HasSuffix(off, " and more") {
+			if len(data) < 1984 || !strings.HasSuffix(off, " and more") {
 				t.Fatalf("welcome of %d bytes: %q", len(data), off)
 			}
 			if kept, whole := strings.CutSuffix(off, ", and more"); whole && !strings.HasPrefix(why, kept+", ") {

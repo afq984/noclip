@@ -72,7 +72,7 @@ test("every box status has a scenario, a reason where it needs one, and fits its
   const seen = new Set<BoxStatus>();
   for (const name of Object.keys(boxScenarios) as (keyof typeof boxScenarios)[]) {
     const { snapshot, welcome } = await setup(name);
-    assert.ok(welcome.t === "welcome" && welcome.boxes && bytes(welcome) <= 1024);
+    assert.ok(welcome.t === "welcome" && welcome.boxes && bytes(welcome) <= 2048);
     const [box] = snapshot.boxes!;
     const { status, why } = boxStatus(box!);
     seen.add(status);
