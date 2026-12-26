@@ -233,3 +233,33 @@ func TestAgySettlement(t *testing.T) {
 		})
 	}
 }
+
+func TestAgyRefusalSettlement(t *testing.T) {
+	p := newAgyPeer(t)
+	k, ctx := p.k, t.Context()
+	w := saveAgyStep(t, p.fixture, k, "handshake")
+	check(t, p.settleInput(ctx, w, client.Written))
+	req := `{"jsonrpc":"2.0","id":7,"method":"unsupported","params":{"sessionId":"foreign"}}` + "\n"
+	p.writes(t, k, req+req)
+	for i, outcome := range []client.Outcome{client.NotWritten, client.Written, client.Unknown} {
+		ask, ok, err := p.owedRefusal(ctx, k)
+		if !ok || err != nil || ask.tries != []int{0, 1, 0}[i] || ask.method != "unsupported" {
+			t.Fatal(ask, ok, err)
+		}
+		line, err := refusal(k, ask)
+		check(t, err)
+		w, send, err := p.recordInput(ctx, line, false)
+		if !send || err != nil || w.InputID != uint64(i+2) {
+			t.Fatal(w, err)
+		}
+		p.reopen(t)
+		if next, ok, err := p.owedRefusal(ctx, k); err != nil || ok && next.key == ask.key {
+			t.Fatal("retried a pending refusal", ok, err)
+		}
+		check(t, p.settleInput(ctx, w, outcome))
+	}
+	if _, ok, err := p.owedRefusal(ctx, k); err != nil || ok {
+		t.Fatal("retried an uncertain refusal", ok, err)
+	}
+	p.status(t, k, "failed/closing")
+}

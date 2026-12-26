@@ -198,9 +198,7 @@ func TestAgyNeighbours(t *testing.T) {
 	a, dir := f.agyAgent(t, "one", thread1, "wait-session", "die")
 	b, other := f.agyAgent(t, "two", thread2)
 	f.ready(t, id, b.Agent)
-	if codexSent(t, dir) != "initialize session/new" {
-		t.Error(codexSent(t, dir))
-	}
+	until(t, "first session request", func() bool { return codexSent(t, dir) == "initialize session/new" })
 	check(t, os.WriteFile(dir+"/go-session", nil, 0600))
 	f.ready(t, id, a.Agent)
 	w := sendAgy(t, f, f.childOf(t, id, a.Agent), thread1)
@@ -221,5 +219,48 @@ func TestAgyNeighbours(t *testing.T) {
 		if d := f.ended(t, id, bad.Agent); d.State != "failed" {
 			t.Error(d)
 		}
+	}
+}
+
+func TestAgyResume(t *testing.T) {
+	const id = launch.HostID
+	ctx, f := t.Context(), agyFleet(t)
+	a, dir := f.agyAgent(t, "original", thread1, "die")
+	f.ready(t, id, a.Agent)
+	dup, _ := f.agyAgent(t, "collision", thread1)
+	if d := f.ended(t, id, dup.Agent); d.State != "failed" {
+		t.Fatal(d)
+	}
+	w := sendAgy(t, f, f.childOf(t, id, a.Agent), thread1)
+	f.ended(t, id, a.Agent)
+	run := a.Run
+	for _, failure := range []string{"limited", "fails-session", "wrong", ""} {
+		session := thread1
+		if failure == "wrong" {
+			session = thread2
+		} else if failure != "" {
+			check(t, os.WriteFile(dir+"/"+failure, nil, 0600))
+		}
+		check(t, os.WriteFile(dir+"/session", []byte(session), 0600))
+		next, err := f.m.ResumeAgent(ctx, f.s, AgentResume{Device: "device", Key: "resume-" + failure, Box: id, Agent: a.Agent, Run: run})
+		check(t, err)
+		if failure == "" {
+			f.ready(t, id, a.Agent)
+		} else {
+			f.ended(t, id, a.Agent)
+			if failure != "wrong" {
+				check(t, os.Remove(dir+"/"+failure))
+			}
+		}
+		d, err := f.loadDriver(ctx, id, a.Agent)
+		check(t, err)
+		if d.Session != thread1 || d.Job != next || failure != "" && (d.ResumeJob != a.Run || d.ResumeTurn != w.LineID) ||
+			failure == "" && (d.ResumeJob != "" || d.ResumeTurn != "") {
+			t.Fatal(failure, d)
+		}
+		run = next
+	}
+	if got := codexSent(t, dir); got != "initialize session/new session/prompt initialize initialize session/resume initialize session/resume initialize session/resume" {
+		t.Fatal(got)
 	}
 }
