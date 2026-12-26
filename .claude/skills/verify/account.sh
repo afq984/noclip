@@ -89,6 +89,29 @@ exec $stage/claude "\$@"
 WRAPPER
 chmod 700 "$home/.local/bin/claude"
 
+# Codex, the one that's installed, likewise. Leaving its terminal program starts a daemon, which
+# would update itself.
+mkdir -p "$home/.codex/app-server-daemon"
+echo '{"updater":{"autoUpdateEnabled":false}}' >"$home/.codex/app-server-daemon/settings.json"
+printf '%s\n' {HTTP,HTTPS,ALL}_PROXY=http://127.0.0.1:$api NO_PROXY=127.0.0.1,localhost >"$home/.codex/.env"
+cat >"$home/.codex/config.toml" <<TOML
+model = "stand-in"
+model_provider = "stand-in"
+check_for_update_on_startup = false
+[model_providers.stand-in]
+name = "Stand-in"
+wire_api = "responses"
+base_url = "http://127.0.0.1:$api/v1"
+[analytics]
+enabled = false
+[feedback]
+enabled = false
+[otel]
+exporter = "none"
+trace_exporter = "none"
+metrics_exporter = "none"
+TOML
+
 project=$home/.claude/projects/$(printf %s "$home/work" | tr -c 'a-zA-Z0-9' -)
 mkdir -p "$project"
 # Each says the number of its last question.
