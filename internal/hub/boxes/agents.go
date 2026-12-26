@@ -149,7 +149,7 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 				WHERE i.box=d.box AND o.agent=d.agent AND q.kind='message' AND i.outcome<>'notWritten')
 			ELSE 0 END,coalesce(s.operation,''),
 		coalesce((SELECT at FROM run_starts WHERE box=d.box AND job=d.job),0)
-		FROM box_drivers d JOIN box_starts s USING(box,job)
+		FROM box_drivers d JOIN `+starts+` s USING(box,job)
 		LEFT JOIN box_processes p USING(box,instance,process)
 		WHERE d.box=? AND d.agent=?`, box, agent).Scan(&job, &harness, &r.disposition, &a.Name,
 		&started, &by, &starter, &session, &a.Cwd, &r.outcome, &r.startup,

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/afq984/noclip/internal/hub/store/storetest"
 )
 
 func TestEndSightingsSeeksLiveTerminalIndex(t *testing.T) {
@@ -69,7 +71,7 @@ func TestMigrationGoldenPermissionsAndLock(t *testing.T) {
 		// Exclude only objects owned by the extension tables. Even
 		// a box-prefixed index or trigger on a base table must fail here.
 		rows, e := db.Query(`SELECT type||':'||name||':'||COALESCE(sql,'') FROM sqlite_master
-			WHERE tbl_name NOT IN ` + boxTables + ` AND tbl_name NOT IN ('notify_questions','notify_turns','elsewhere_said','run_starts','send_files','agent_models','agent_choices','agent_moves','agent_clears','agent_names','agent_commands','send_comments','send_comments_said') ORDER BY type,name`)
+			WHERE tbl_name NOT IN ` + boxTables + ` AND tbl_name NOT IN ('notify_questions','notify_turns','elsewhere_said','run_starts','send_files','agent_models','agent_choices','agent_moves','agent_clears','agent_names','agent_commands','send_comments','send_comments_said','agent_starts') ORDER BY type,name`)
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -132,6 +134,47 @@ func TestExtensionRowsSurviveTheLastGoodHub(t *testing.T) {
 	if err := s.DB.QueryRow(`SELECT (SELECT group_concat(machine||' '||agent||' '||episode) FROM notify_questions) || '; ' ||
 		(SELECT count(*) FROM notifications)`).Scan(&got); err != nil || got != "box:host a-1 q-1; 2" {
 		t.Fatal(got, err)
+	}
+}
+
+// What is saved of a Codex agent's start stays with its row in box_starts while the
+// last good hub has the store, and goes with it.
+func TestAgentStartsWithTheLastGoodHub(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	s, err := OpenWithBoxes(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storetest.PopulateBoxes(t, s.DB)
+	rows := `INSERT INTO box_starts(box,instance,start_id,job,kind,source,request_key,agent,harness,revision,outcome)
+			VALUES('b','i',8,'codex','agent','device','codex','x','codex',1,'notStarted'),
+				('b','i',9,'again','agent','device','again','y','codex',1,'notStarted');
+		INSERT INTO agent_starts(box,job,operation,folder,mode,model,starter,stock_version)
+			VALUES('b','codex','create','/work','default','default','owner',2),('b','again','create','/work','default','default','owner',2);`
+	if _, err := s.DB.Exec(rows); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec("INSERT INTO agent_starts SELECT 'b','none',operation,NULL,NULL,NULL,folder,mode,model,starter,stock_version,NULL,NULL,NULL FROM agent_starts WHERE job='codex'"); err == nil {
+		t.Error("details without a start")
+	}
+	s.Close()
+	if s, err = openBase(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.migrateBoxes(true); err != nil {
+		t.Error("the last good hub refuses the box tables:", err)
+	}
+	if _, err := s.DB.Exec("DELETE FROM box_starts WHERE job='again'"); err != nil {
+		t.Error(err)
+	}
+	s.Close()
+	if s, err = Open(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var left string
+	if err := s.DB.QueryRow("SELECT group_concat(job) FROM agent_starts").Scan(&left); err != nil || left != "codex" {
+		t.Error(left, err)
 	}
 }
 

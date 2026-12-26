@@ -41,7 +41,7 @@ func (i startIntent) valid() bool {
 	if i.Operation != "resume" && (i.ExpectedJob != "" || i.OriginJob != "" || i.OriginTurn != "") {
 		return false
 	}
-	if i.Message != "" && (i.Operation != "create" || i.Harness != "claude") {
+	if i.Message != "" && (i.Operation != "create" || !runs(i.Harness)) {
 		return false
 	}
 	// Not only the app's API starts agents, so the name is checked here too.
@@ -51,7 +51,10 @@ func (i startIntent) valid() bool {
 	if i.Kind == "agent" && !addressable(i.Agent) {
 		return false
 	}
-	if i.Kind == "agent" && i.Harness == "claude" {
+	if i.Kind == "agent" && runs(i.Harness) {
+		if i.AcceptIncompleteScan && i.Harness != "claude" { // whose sessions no other harness's scan is for
+			return false
+		}
 		switch i.Operation {
 		case "create":
 			return i.RequestedSession == ""
@@ -95,6 +98,23 @@ type start struct {
 	Process                          int
 }
 
+// runs says whether the hub can run agents of a harness. In SQL that is inRuns.
+func runs(harness string) bool { return harness == "claude" || harness == "codex" }
+
+const inRuns = `IN ('claude','codex')`
+
+// starts is box_starts with all that is saved of a start. A part of it is in
+// agent_starts for a harness other than Claude Code, so read these columns here.
+const starts = `(SELECT s.box,s.job,s.instance,s.start_id,s.kind,s.source,s.request_key,s.agent,s.harness,s.revision,
+	s.session,s.task_ref,s.message,s.requested_name,s.outcome,s.process,s.snapshot_policy,s.accept_incomplete_scan,
+	coalesce(s.operation,a.operation) AS operation,coalesce(s.requested_folder,a.requested_folder) AS requested_folder,
+	coalesce(s.requested_mode,a.requested_mode) AS requested_mode,coalesce(s.requested_model,a.requested_model) AS requested_model,
+	coalesce(s.folder,a.folder) AS folder,coalesce(s.mode,a.mode) AS mode,coalesce(s.model,a.model) AS model,
+	coalesce(s.starter,a.starter) AS starter,coalesce(s.stock_version,a.stock_version) AS stock_version,
+	coalesce(s.expected_job,a.expected_job) AS expected_job,coalesce(s.origin_job,a.origin_job) AS origin_job,
+	coalesce(s.origin_turn,a.origin_turn) AS origin_turn
+	FROM box_starts s LEFT JOIN agent_starts a USING(box,job))`
+
 const selectStart = `SELECT box,job,instance,start_id,source,request_key,kind,coalesce(agent,''),harness,
 	coalesce(session,''),coalesce(task_ref,''),revision,outcome,coalesce(process,0),
 	coalesce(operation,''),coalesce(requested_folder,''),coalesce(requested_mode,''),coalesce(requested_model,''),
@@ -102,8 +122,8 @@ const selectStart = `SELECT box,job,instance,start_id,source,request_key,kind,co
 	coalesce(stock_version,0),coalesce(snapshot_policy,''),coalesce(accept_incomplete_scan,0),
 	coalesce(expected_job,''),coalesce(origin_job,''),coalesce(origin_turn,''),coalesce(message,''),coalesce(requested_name,''),
 	coalesce((SELECT value FROM agent_choices c WHERE operation<>'resume'
-		AND (c.box,c.agent,c.kind,c.request)=(box_starts.box,box_starts.agent,'effort',0)),''),
-	coalesce((SELECT before FROM agent_moves m WHERE (m.box,m.job)=(box_starts.box,box_starts.job) ORDER BY n LIMIT 1),session,'') FROM box_starts`
+		AND (c.box,c.agent,c.kind,c.request)=(o.box,o.agent,'effort',0)),''),
+	coalesce((SELECT before FROM agent_moves m WHERE (m.box,m.job)=(o.box,o.job) ORDER BY n LIMIT 1),session,'') FROM ` + starts + ` o`
 
 func scanStart(row *sql.Row) (start, error) {
 	var s start
@@ -236,6 +256,10 @@ func (r records) saveStart(ctx context.Context, s start, p client.Pending) error
 			AND last_start_id=?3-1 AND revision=?4`, s.Box, s.Instance, s.ID, s.Revision); err != nil {
 			return err
 		}
+		row := s
+		if s.Operation != "" && s.Harness != "claude" {
+			row = s.withoutDetails()
+		}
 		if err := changeOne(ctx, c, `INSERT INTO box_starts
 			(box,instance,start_id,job,kind,source,request_key,agent,harness,revision,session,task_ref,
 			 operation,requested_folder,requested_mode,requested_model,folder,mode,model,
@@ -244,10 +268,15 @@ func (r records) saveStart(ctx context.Context, s start, p client.Pending) error
 			 nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),
 			 nullif(?,''),nullif(?,0),nullif(?,''),?,nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''))`,
 			s.Box, s.Instance, s.ID, s.Job, s.Kind, s.Source, s.Key, s.Agent, s.Harness, s.Revision, s.Session, s.TaskRef,
-			s.Operation, s.Requested.Folder, s.Requested.Mode, s.Requested.Model, s.Resolved.Folder, s.Resolved.Mode, s.Resolved.Model,
-			s.Starter, s.StockVersion, s.SnapshotPolicy, sql.NullBool{Bool: s.AcceptIncompleteScan, Valid: s.Operation != ""},
-			s.ExpectedJob, s.OriginJob, s.OriginTurn, s.Message, s.Name); err != nil {
+			row.Operation, row.Requested.Folder, row.Requested.Mode, row.Requested.Model, row.Resolved.Folder, row.Resolved.Mode, row.Resolved.Model,
+			row.Starter, row.StockVersion, row.SnapshotPolicy, sql.NullBool{Bool: row.AcceptIncompleteScan, Valid: row.Operation != ""},
+			row.ExpectedJob, row.OriginJob, row.OriginTurn, s.Message, s.Name); err != nil {
 			return err
+		}
+		if row.Operation != s.Operation {
+			if err := saveDetails(ctx, c, s); err != nil {
+				return err
+			}
 		}
 		if s.Kind == "agent" {
 			if err := reserveDriver(ctx, c, s); err != nil {
@@ -291,6 +320,23 @@ func (r records) saveStart(ctx context.Context, s start, p client.Pending) error
 		return errors.Join(errStartCommit, err)
 	}
 	return err
+}
+
+// withoutDetails is the start as box_starts takes it for a harness other than
+// Claude Code. saveDetails saves the rest.
+func (s start) withoutDetails() start {
+	s.Operation, s.Requested, s.Resolved, s.AcceptIncompleteScan = "", startChoices{}, startChoices{}, false
+	s.Starter, s.StockVersion, s.SnapshotPolicy = "", 0, ""
+	s.ExpectedJob, s.OriginJob, s.OriginTurn = "", "", ""
+	return s
+}
+
+func saveDetails(ctx context.Context, c *sql.Conn, s start) error {
+	return changeOne(ctx, c, `INSERT INTO agent_starts(box,job,operation,requested_folder,requested_mode,requested_model,
+			folder,mode,model,starter,stock_version,expected_job,origin_job,origin_turn)
+		VALUES(?,?,?,nullif(?,''),nullif(?,''),nullif(?,''),?,?,?,?,?,nullif(?,''),nullif(?,''),nullif(?,''))`,
+		s.Box, s.Job, s.Operation, s.Requested.Folder, s.Requested.Mode, s.Requested.Model,
+		s.Resolved.Folder, s.Resolved.Mode, s.Resolved.Model, s.Starter, s.StockVersion, s.ExpectedJob, s.OriginJob, s.OriginTurn)
 }
 
 // saveFirst saves a new start's message as admission saves a held one. A rid
@@ -348,7 +394,7 @@ func reserveDriver(ctx context.Context, c *sql.Conn, s start) error {
 		return errAgentSpent
 	}
 	return changeOne(ctx, c, `INSERT INTO box_drivers(box,agent,job,harness,name,session,disposition)
-		SELECT box,agent,job,harness,coalesce(requested_name,''),session,'starting' FROM box_starts
+		SELECT box,agent,job,harness,coalesce(requested_name,''),session,'starting' FROM `+starts+`
 		WHERE box=? AND job=? AND operation IS NOT 'resume'`,
 		s.Box, s.Job)
 }
@@ -357,13 +403,13 @@ func reserveDriver(ctx context.Context, c *sql.Conn, s start) error {
 // Compare both against the saved request. A NULL origin turn means idle.
 func replaceDriver(ctx context.Context, c *sql.Conn, k startKey) error {
 	return changeOne(ctx, c, `UPDATE box_drivers AS d SET job=n.job,turn=NULL,disposition='starting'
-		FROM box_starts AS n
+		FROM `+starts+` AS n
 		JOIN box_starts AS prev USING(box,agent,harness,session)
-		JOIN box_starts AS origin USING(box,agent,harness,session)
+		JOIN `+starts+` AS origin USING(box,agent,harness,session)
 		WHERE n.box=? AND n.job=? AND n.operation='resume'
 		AND prev.job=n.expected_job AND origin.job=n.origin_job AND origin.outcome='started'
 		AND (origin.starter,origin.stock_version,origin.snapshot_policy,origin.folder,origin.mode,origin.model)
-		  = (n.starter,n.stock_version,n.snapshot_policy,n.folder,n.mode,n.model)
+		  IS (n.starter,n.stock_version,n.snapshot_policy,n.folder,n.mode,n.model)
 		AND d.box=n.box AND d.agent=n.agent AND d.harness=n.harness AND d.session=n.session
 		AND d.disposition='ended' AND d.job=n.expected_job
 		AND d.resume_job=n.origin_job AND d.resume_turn IS n.origin_turn`, k.Box, k.Job)
@@ -391,14 +437,14 @@ func (r records) settleStart(ctx context.Context, k startKey, outcome string, pr
 		err := c.QueryRowContext(ctx, `UPDATE box_starts SET outcome=?5,process=nullif(?6,0)
 			WHERE box=?1 AND instance=?2 AND start_id=?3 AND job=?4 AND outcome='pending'
 			AND EXISTS (SELECT 1 FROM box_instances WHERE box=?1 AND instance=?2 AND retired_at IS NULL)
-			RETURNING coalesce(agent,''),harness,coalesce(operation,'')`, k.Box, k.Instance, k.ID, k.Job, outcome, process).Scan(&agent, &harness, &operation)
+			RETURNING coalesce(agent,''),harness,coalesce((SELECT operation FROM `+starts+` WHERE box=?1 AND job=?4),'')`, k.Box, k.Instance, k.ID, k.Job, outcome, process).Scan(&agent, &harness, &operation)
 		if err != nil {
 			return err
 		}
 		if process != 0 {
 			if err := changeOne(ctx, c, `INSERT INTO box_processes(box,instance,process,startup)
 				VALUES(?,?,?,CASE WHEN ? THEN 'waiting' END)`,
-				k.Box, k.Instance, process, agent != "" && harness == "claude"); err != nil {
+				k.Box, k.Instance, process, agent != "" && runs(harness)); err != nil {
 				return err
 			}
 		}
@@ -469,7 +515,7 @@ func endDriver(ctx context.Context, c *sql.Conn, k startKey) error {
 	}
 	return changeOne(ctx, c, finishDriver+` AND s.start_id=?3 AND s.job=?4 AND (i.retired_at IS NOT NULL OR
 		(p.exit_code IS NOT NULL AND p.forget_state<>'kept'
-		AND (s.harness<>'claude' OR d.session=s.session)
+		AND (s.harness NOT `+inRuns+` OR d.session IS s.session)
 		AND NOT EXISTS (SELECT 1 FROM box_inputs w WHERE w.box=p.box AND w.instance=p.instance
 			AND w.process=p.process AND w.outcome='pending')
 		AND (p.stdout_eof OR p.stdout_gap) AND (p.stderr_eof OR p.stderr_gap)

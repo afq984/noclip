@@ -463,7 +463,7 @@ func checkStartup(ctx context.Context, c *sql.Conn, k child) error {
 		return markClosing(ctx, c, k)
 	}
 	if err := changeOne(ctx, c, `UPDATE box_drivers AS d SET resume_job=NULL,resume_turn=NULL
-		FROM box_starts AS s WHERE s.box=? AND s.job=? AND d.box=s.box AND d.job=s.job AND d.disposition='live'
+		FROM `+starts+` AS s WHERE s.box=? AND s.job=? AND d.box=s.box AND d.job=s.job AND d.disposition='live'
 		AND d.agent=s.agent AND d.harness=s.harness AND d.session=s.session
 		AND d.resume_job IS s.origin_job AND d.resume_turn IS s.origin_turn`, k.Box, k.Job); err != nil {
 		return err

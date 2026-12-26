@@ -105,6 +105,7 @@ go_test(
         "bothways_test.go",
         "changed_test.go",
         "claude_test.go",
+        "codex_starts_test.go",
         "commands_test.go",
         "comments_test.go",
         "configure_test.go",

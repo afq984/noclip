@@ -53,7 +53,7 @@ func (m *Manager) listFiles(k viewKey, entries []conv.Entry) {
 	ctx, cancel := context.WithTimeout(m.ctx, 5*time.Second)
 	defer cancel()
 	var folder, home string
-	if err := m.store.DB.QueryRowContext(ctx, `SELECT s.folder,b.home FROM box_drivers d JOIN box_starts s USING(box,job)
+	if err := m.store.DB.QueryRowContext(ctx, `SELECT s.folder,b.home FROM box_drivers d JOIN `+starts+` s USING(box,job)
 		JOIN boxes b ON b.id=d.box WHERE d.box=? AND d.agent=?`, k.box, k.agent).Scan(&folder, &home); err != nil {
 		log.Printf("box %s: agent %s: the files it names: %v", k.box, k.agent, err)
 		return

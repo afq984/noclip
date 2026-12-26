@@ -9,11 +9,11 @@ import (
 )
 
 func agentIntent(key, agent, session string) startIntent {
-	return startIntent{Source: "device", Key: key, Kind: "agent", Agent: agent, Harness: "codex", RequestedSession: session}
+	return startIntent{Source: "device", Key: key, Kind: "agent", Agent: agent, Harness: "agy", RequestedSession: session}
 }
 
 func helperIntent(key string) startIntent {
-	return startIntent{Source: "device", Key: key, Kind: "login", Harness: "codex"}
+	return startIntent{Source: "device", Key: key, Kind: "login", Harness: "agy"}
 }
 
 func TestClaudeStartChoices(t *testing.T) {
@@ -274,7 +274,7 @@ func TestStartAllocation(t *testing.T) {
 	for _, edit := range []func(*startIntent){
 		func(i *startIntent) { i.Agent = "other" },
 		func(i *startIntent) { i.RequestedSession = "other" },
-		func(i *startIntent) { i.Harness = "agy" },
+		func(i *startIntent) { i.Harness = "other" },
 		func(i *startIntent) { i.TaskRef = "other" },
 		func(i *startIntent) { *i = helperIntent(i.Key) },
 	} {
@@ -440,18 +440,18 @@ func TestDriverHarnessFromStart(t *testing.T) {
 	b := f.live(t, "i")
 	// Make the stored harness distinguishable from the argument to save.
 	f.exec(t, `CREATE TRIGGER distinguish AFTER INSERT ON box_starts BEGIN
-		UPDATE box_starts SET harness=CASE NEW.request_key WHEN 'first' THEN 'agy' ELSE 'codex' END
+		UPDATE box_starts SET harness=CASE NEW.request_key WHEN 'first' THEN 'other' ELSE 'agy' END
 		WHERE box=NEW.box AND job=NEW.job; END`)
 	s := f.save(t, b, agentIntent("first", "one", "s"), 1)
-	s.Harness = "agy"
+	s.Harness = "other"
 	f.saved(t, b, s, "pending", 0)
 	f.wantDriver(t, s, "starting", "s", 0)
 	check(t, f.settleStart(ctx, s.startKey, "notStarted", 0))
 	f.wantDriver(t, s, "ended", "s", 0)
 	i := agentIntent("next", "two", "s")
-	i.Harness = "agy"
+	i.Harness = "other"
 	next := f.save(t, b, i, 2)
-	next.Harness = "codex"
+	next.Harness = "agy"
 	f.saved(t, b, next, "pending", 0)
 	f.wantDriver(t, next, "starting", "s", 0)
 	// The foreign key alone cannot prevent a corrupt reservation from
@@ -479,7 +479,7 @@ func TestDriverReservation(t *testing.T) {
 		f.wantDriver(t, s, "live", "s", 1)
 	}
 	i := agentIntent("different", "two", "s")
-	i.Harness = "agy"
+	i.Harness = "other"
 	h := f.save(t, b, i, 2)
 	check(t, f.settleStart(ctx, h.startKey, "notStarted", 0))
 	f.wantDriver(t, h, "ended", "s", 0)

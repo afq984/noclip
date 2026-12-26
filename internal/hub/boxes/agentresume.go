@@ -77,7 +77,7 @@ func (m *Manager) ResumeAgent(ctx context.Context, all Setup, q AgentResume) (st
 			JOIN box_starts o USING(box,instance,process)
 			WHERE i.box=d.box AND o.agent=d.agent AND r.kind='message' AND i.outcome<>'notWritten'),
 		coalesce(p.startup,'')='ready',p.adapter_state
-		FROM box_drivers d JOIN box_starts s USING(box,job) LEFT JOIN box_processes p USING(box,instance,process)
+		FROM box_drivers d JOIN `+starts+` s USING(box,job) LEFT JOIN box_processes p USING(box,instance,process)
 		WHERE d.box=? AND d.agent=?`, q.Box, q.Agent).
 		Scan(&intent.Harness, &intent.RequestedSession, &intent.OriginJob, &intent.OriginTurn, &folder,
 			&sent, &ready, &decoded); err != nil {

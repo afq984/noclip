@@ -68,7 +68,7 @@ func tell(ctx context.Context, c *sql.Conn, k startKey, save func() error) error
 // aboutRun begins a notice about a run's agent. It isn't ok for the user's agents.
 func aboutRun(ctx context.Context, c *sql.Conn, box, job string) (n notice, ok bool, err error) {
 	n = notice{box: box, at: job}
-	err = c.QueryRowContext(ctx, `SELECT s.agent,s.starter,`+ShownName+` FROM box_starts s JOIN box_drivers d USING(box,agent)
+	err = c.QueryRowContext(ctx, `SELECT s.agent,s.starter,`+ShownName+` FROM `+starts+` s JOIN box_drivers d USING(box,agent)
 		WHERE s.box=? AND s.job=? AND s.starter<>'owner'`, box, job).Scan(&n.agent, &n.to, &n.name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return n, false, nil
@@ -94,7 +94,7 @@ func undelivered(ctx context.Context, c *sql.Conn, box string, hubID uint64, why
 	n := notice{box: box, event: "undelivered", at: fmt.Sprint(hubID)}
 	var body []byte
 	err := c.QueryRowContext(ctx, `SELECT s.job,substr(r.source,length(?3)+1),r.body,s.agent,`+ShownName+`
-		FROM box_requests r JOIN box_starts s USING(box,job) JOIN box_drivers d ON d.box=s.box AND d.agent=s.agent
+		FROM box_requests r JOIN `+starts+` s USING(box,job) JOIN box_drivers d ON d.box=s.box AND d.agent=s.agent
 		LEFT JOIN box_processes p ON p.box=s.box AND p.instance=s.instance AND p.process=s.process
 		WHERE r.box=?1 AND r.hub_id=?2 AND r.kind='message' AND substr(r.source,1,length(?3))=?3
 		AND NOT (s.operation<>'resume' AND s.starter=substr(r.source,length(?3)+1) AND coalesce(p.startup,'')<>'ready')`,
@@ -296,7 +296,7 @@ func runEnded(ctx context.Context, c *sql.Conn, k startKey) error {
 	var state []byte
 	if err := c.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM box_requests WHERE box=?1 AND source=?3 AND request_key=?4),
 		p.startup='ready',s.operation='resume',p.adapter_state,d.turn IS NOT NULL
-		FROM box_drivers d JOIN box_starts s USING(box,job) JOIN box_processes p USING(box,instance,process)
+		FROM box_drivers d JOIN `+starts+` s USING(box,job) JOIN box_processes p USING(box,instance,process)
 		WHERE d.box=?1 AND d.job=?2`, k.Box, k.Job, noclipSource+n.agent, noticeKey+cutOff+"/"+k.Job).
 		Scan(&told, &ready, &resumed, &state, &working); err != nil || told {
 		return err

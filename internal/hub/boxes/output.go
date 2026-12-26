@@ -141,7 +141,7 @@ func (b *decodedBatch) prepare(ctx context.Context, c *sql.Conn, k child, curren
 		coalesce(s.starter,'owner')<>'owner',
 		CASE WHEN EXISTS (SELECT 1 FROM box_drivers o WHERE o.box=s.box AND o.harness=s.harness AND o.session=?8 AND o.agent<>s.agent)
 			THEN ?8 ELSE '' END
-		FROM box_starts s JOIN box_instances i USING(box,instance) JOIN boxes b ON b.id=s.box
+		FROM `+starts+` s JOIN box_instances i USING(box,instance) JOIN boxes b ON b.id=s.box
 		JOIN box_processes p USING(box,instance,process) LEFT JOIN box_drivers d USING(box,job,agent,harness)
 		WHERE s.box=?1 AND s.instance=?2 AND s.process=?3 AND s.job=?4 AND s.start_id=?5 AND b.runtime_dir=?6
 		AND b.phase='running' AND i.revision=b.launch_revision AND s.revision=i.revision

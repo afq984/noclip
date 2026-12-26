@@ -164,7 +164,7 @@ func (m *Manager) saveAgentSend(ctx context.Context, q AgentRequest, rid, sum st
 	}
 	relation := "another agent"
 	var mine, theirs bool
-	const startedBy = `SELECT EXISTS (SELECT 1 FROM box_starts WHERE box=? AND agent=? AND starter=? AND operation<>'resume')`
+	const startedBy = `SELECT EXISTS (SELECT 1 FROM ` + starts + ` WHERE box=? AND agent=? AND starter=? AND operation<>'resume')`
 	if err := db.db.DB.QueryRowContext(ctx, startedBy, q.Box, q.Agent, q.To).Scan(&mine); err != nil {
 		return err
 	}
@@ -221,7 +221,7 @@ func (m *Manager) saveAgentSend(ctx context.Context, q AgentRequest, rid, sum st
 // (docs/decisions.md).
 func (m *Manager) saveAgentStart(ctx context.Context, s Setup, q AgentRequest, rid, sum string) (string, error) {
 	var folder, mode, name string
-	err := m.store.DB.QueryRowContext(ctx, `SELECT s.folder,s.mode,`+ShownName+` FROM box_starts s
+	err := m.store.DB.QueryRowContext(ctx, `SELECT s.folder,s.mode,`+ShownName+` FROM `+starts+` s
 		JOIN box_drivers d USING(box,agent) WHERE s.box=? AND s.job=? AND s.agent=?`,
 		q.Box, q.Run, q.Agent).Scan(&folder, &mode, &name)
 	if errors.Is(err, sql.ErrNoRows) {

@@ -156,7 +156,7 @@ func (x *msgServer) answer(q msgwire.Request, late <-chan time.Time) msgwire.Ans
 	me, err := asker{}, sql.ErrNoRows
 	if run, ok := TokenRun(x.s.RunKey, q.Token); ok {
 		me.run = run
-		err = x.m.store.DB.QueryRowContext(x.ctx, `SELECT d.agent,s.starter FROM box_drivers d JOIN box_starts s USING(box,job)
+		err = x.m.store.DB.QueryRowContext(x.ctx, `SELECT d.agent,s.starter FROM box_drivers d JOIN `+starts+` s USING(box,job)
 			WHERE d.box=? AND d.job=? AND d.disposition<>'ended'`, x.box, run).Scan(&me.agent, &me.starter)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
@@ -181,7 +181,7 @@ func (x *msgServer) rename(me asker, q msgwire.Request) msgwire.Answer {
 	agent := cmp.Or(q.To, me.agent)
 	if agent != me.agent {
 		var starter string
-		err := x.m.store.DB.QueryRowContext(x.ctx, `SELECT s.starter FROM box_drivers d JOIN box_starts s USING(box,job)
+		err := x.m.store.DB.QueryRowContext(x.ctx, `SELECT s.starter FROM box_drivers d JOIN `+starts+` s USING(box,job)
 			WHERE d.box=? AND d.agent=?`, x.box, agent).Scan(&starter)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return x.fault(me, err)

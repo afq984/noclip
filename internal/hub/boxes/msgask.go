@@ -121,7 +121,7 @@ func (x *msgServer) fault(me asker, err error) msgwire.Answer {
 // within the pair's bound. It returns what it counted under.
 func (x *msgServer) mayWrite(ctx context.Context, me asker, r AgentRequest) (string, error) {
 	var name, starter string
-	err := x.m.store.DB.QueryRowContext(ctx, `SELECT `+ShownName+`,s.starter FROM box_drivers d JOIN box_starts s USING(box,job)
+	err := x.m.store.DB.QueryRowContext(ctx, `SELECT `+ShownName+`,s.starter FROM box_drivers d JOIN `+starts+` s USING(box,job)
 		WHERE d.box=? AND d.agent=?`, x.box, r.To).Scan(&name, &starter)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", err
@@ -141,8 +141,8 @@ func (x *msgServer) mayWrite(ctx context.Context, me asker, r AgentRequest) (str
 func (x *msgServer) mayStart(ctx context.Context, me asker, r AgentRequest) (string, error) {
 	var first string
 	if err := x.m.store.DB.QueryRowContext(ctx, `WITH RECURSIVE up(agent,starter,n) AS (
-		SELECT d.agent,s.starter,0 FROM box_drivers d JOIN box_starts s USING(box,job) WHERE d.box=?1 AND d.agent=?2
-		UNION SELECT d.agent,s.starter,n+1 FROM up JOIN box_drivers d ON d.box=?1 AND d.agent=up.starter JOIN box_starts s USING(box,job))
+		SELECT d.agent,s.starter,0 FROM box_drivers d JOIN `+starts+` s USING(box,job) WHERE d.box=?1 AND d.agent=?2
+		UNION SELECT d.agent,s.starter,n+1 FROM up JOIN box_drivers d ON d.box=?1 AND d.agent=up.starter JOIN `+starts+` s USING(box,job))
 		SELECT agent FROM up ORDER BY n DESC LIMIT 1`, x.box, me.agent).Scan(&first); err != nil {
 		return "", err
 	}
