@@ -166,7 +166,10 @@ func TestBoxAgentStartedByAnAgentOrUnseenIsSilent(t *testing.T) {
 	behind.Elsewhere = &hub.BoxElsewhere{State: "written"}
 	open := boxAgent("a-9", "idle")
 	open.Elsewhere = &hub.BoxElsewhere{State: "open"}
-	if badge := r.n.attentionBadge([]hub.Agent{child, mine, lost, stopped, behind, open, boxAgent("a-6", "idle")}); badge != 4 {
+	// Stopped mid-turn, resumed, and lost before it was ready.
+	gone10 := boxAgent("a-10", "unknown")
+	gone10.Outcome, gone10.Driver = "unknown", &hub.Driver{State: "initializing", Run: "next", Reason: "unfollowed", UserStopped: true}
+	if badge := r.n.attentionBadge([]hub.Agent{child, mine, lost, stopped, behind, open, gone10, boxAgent("a-6", "idle")}); badge != 5 {
 		t.Fatal("badge", badge)
 	}
 }

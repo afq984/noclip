@@ -222,8 +222,8 @@ func (n *Manager) needsUser(a hub.Agent) bool {
 		return true
 	}
 	// A turn that the user's own Stop cut off doesn't wait for them
-	// (driver-word.ts, lostOutcome).
-	if a.Outcome != "unknown" || a.Driver != nil && a.Driver.UserStopped {
+	// (driver-word.ts, lostOutcome), unless noclip has lost track of a later run.
+	if a.Outcome != "unknown" || a.Driver != nil && a.Driver.UserStopped && !lostTrack(*a.Driver) {
 		return false
 	}
 	if a.Box != nil {
@@ -232,6 +232,16 @@ func (n *Manager) needsUser(a hub.Agent) bool {
 		}
 	}
 	return true
+}
+
+// lostTrack says that noclip follows a run no further, which may still go on
+// (driver-word.ts, lostTrack).
+func lostTrack(d hub.Driver) bool {
+	switch d.State {
+	case "starting", "initializing", "live":
+		return d.Reason != ""
+	}
+	return false
 }
 
 // turnWaitsForBox says that the app shows the box as stopping, stopped or
