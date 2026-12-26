@@ -117,7 +117,7 @@ func TestViewAsked(t *testing.T) {
 		`{"type":"event_msg","payload":{"type":"task_complete","turn_id":"t","error":{"message":"No."}}}`+"\n") // it has no name
 	p.asked = append(p.asked, ask("call_2", "server"), ask("call_2", "server"), ask("", "other"), ask("gone", "other"), Asked{Item: "m2", Method: "saved before"})
 	p.read()
-	p.is("Let me ask. | !refused | $call_2!refused!refused |  | =declined | Never mind. | !failed")
+	p.is("Let me ask. | !refused | $call_2!refused!refused | =declined | Never mind. | !failed")
 	if p.entries[1].Events[0].UID != uid || p.entries[2].Events[1].UID == "" {
 		t.Error("its lasting name changed or is missing")
 	}
@@ -132,7 +132,7 @@ func TestViewAsked(t *testing.T) {
 	}
 	u, _ := p.v.Since(0)
 	rows, _, err := p.v.Older(t.Context(), u.Gen, p.entries[0].ID)
-	if err != nil || says(rows) != "Let me ask. | !refused | $call_2!refused!refused |  | =declined | Never mind." {
+	if err != nil || says(rows) != "Let me ask. | !refused | $call_2!refused!refused | =declined | Never mind." {
 		t.Fatal("the earlier page is", says(rows), err)
 	}
 	if e, err := p.v.OlderEntry(t.Context(), u.Gen, rows[1].ID); err != nil || wire(t, e) != wire(t, rows[1]) {
