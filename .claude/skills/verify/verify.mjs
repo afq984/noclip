@@ -25,8 +25,10 @@ const seconds = () => ((Date.now() - started) / 1000).toFixed(1);
 
 // Before the long part: a step that can't be loaded ends the run here.
 const own = [];
+let withBoxes = false;
 for (const file of args.step) {
-  const { default: step, minutes } = await import(pathToFileURL(path.resolve(file)));
+  const { default: step, minutes, boxes } = await import(pathToFileURL(path.resolve(file)));
+  withBoxes ||= Boolean(boxes);
   own.push([path.basename(file), step, minutes]);
 }
 console.log(`building (${root})`);
@@ -68,6 +70,7 @@ copy(output("@claude_code_newer_linux_amd64//:claude"), "claude", 0o755);
 copy(path.join(bin, "web/lit/dist"), "web");
 execFileSync("chmod", ["-R", "u+w,a+rX", stage]);
 copy(path.join(root, "internal/box/launch/noclip-host.service"), "noclip-host.service");
+copy(path.join(root, "internal/box/launch/noclip-box@.service"), "noclip-box@.service");
 for (const name of ["account.sh", "conversation.mjs"]) copy(path.join(here, name), name);
 
 const freePort = () => new Promise((done) => {
@@ -110,7 +113,7 @@ function limited(step, minutes = 2) {
 try {
   console.log(`${seconds()}s using ${account}; making a ${args.mib} MiB conversation there`);
   remote = spawn("ssh", ["-o", "BatchMode=yes", "-o", "ServerAliveInterval=10", account,
-    `bash ${stage}/account.sh ${stage} ${port} ${api.address().port} ${Number(args.mib)} ${sessions.big} ${sessions.small} ${front.port}`]);
+    `bash ${stage}/account.sh ${stage} ${port} ${api.address().port} ${Number(args.mib)} ${sessions.big} ${sessions.small} ${front.port}${withBoxes ? " boxes" : ""}`]);
   const log = fs.createWriteStream(path.join(out, "account.log"));
   remote.stderr.pipe(log);
   const ready = await new Promise((done, fail) => {

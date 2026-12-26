@@ -66,7 +66,12 @@ each one's last question), `out` (the folder for your own screenshots), and:
 - `send(page, "words")` sends a message and waits for the answer, `Done: words`.
 - `until("what went wrong", async () => …)` waits for something to be so.
 
-A step has two minutes, or as many as it exports: `export const minutes = 5`.
+A step has two minutes, or as many as it exports: `export const minutes = 5`. One that needs real
+boxes exports `boxes = true`: the hub then listens on a socket, and boxes are units of the run, with
+no agent started in them (none could reach the stand-in).
+
+`--step .claude/skills/verify/box-delete.mjs` creates boxes with real systemd and deletes them from
+the app, once with the hub killed in the middle. Run it after changing how a box is deleted.
 
 A message with `@do [["Bash",{"command":"…"}]]` makes the agent run that tool (Codex's is
 `["exec_command",{"cmd":"…"}]`); `@slow 20` keeps it working for 20 s; a line `@wait 8` holds its
