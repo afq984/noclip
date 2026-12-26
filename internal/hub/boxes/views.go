@@ -534,7 +534,7 @@ func (v *openView) run(ctx context.Context, open bool) {
 		}
 	}()
 	for {
-		v.take(s)
+		v.take(ctx, s)
 		if s.stale {
 			v.look(ctx, s)
 		}
@@ -608,7 +608,7 @@ func (s *viewState) moved(run string) {
 }
 
 // take handles what was queued.
-func (v *openView) take(s *viewState) {
+func (v *openView) take(ctx context.Context, s *viewState) {
 	v.mu.Lock()
 	queue := v.queue
 	v.queue, v.queued = nil, 0
@@ -616,6 +616,9 @@ func (v *openView) take(s *viewState) {
 	for _, e := range queue {
 		switch e.kind {
 		case evLive:
+			if s.stale && s.session == "" {
+				v.look(ctx, s) // a Codex thread gets its ID as it starts, and what follows goes to its View
+			}
 			switch {
 			case e.run == s.dead:
 			case e.live.Type == claude.NowIn: // the record has the new session already

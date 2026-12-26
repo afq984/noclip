@@ -1,6 +1,7 @@
 package boxes
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/codex"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
@@ -165,4 +168,32 @@ func TestCodexConversation(t *testing.T) {
 		return len(f.m.convs.views) == 0
 	})
 	page()("unread")
+}
+
+// The first message can begin before the view was told that the thread has an ID by now.
+func TestViewsCodexBegins(t *testing.T) {
+	w := newWorld(t)
+	w.m.convs.asked = func(context.Context, viewKey) ([]codex.Asked, error) { return nil, nil }
+	a := w.agent("b", "x")
+	k := viewKey{"b", "x"}
+	is := func(session string) {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.recs[k] = viewRecord{session: session, run: a.Run, harness: "codex", user: t.TempDir()}
+	}
+	is("")
+	w.m.convs.box("b", true)
+	e := w.open(a)
+	settle()
+	is(thread1)
+	live := func(typ, params string) viewEvent {
+		return viewEvent{kind: evLive, run: a.Run, live: claude.Live{Type: typ, Frame: []byte(`{"method":"` + typ + `","params":` + params + `}`)}}
+	}
+	v := w.m.convs.views[k]
+	v.mu.Lock()
+	v.queue = append(v.queue, viewEvent{kind: evChanged}, live("item/started", `{"item":{"type":"agentMessage","id":"m1","text":""}}`),
+		live("item/agentMessage/delta", `{"itemId":"m1","delta":"All do"}`))
+	v.mu.Unlock()
+	v.poke()
+	w.sees(e, "text:All do")
 }
