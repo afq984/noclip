@@ -908,8 +908,11 @@ hub-new-agent {
   flex-basis: 100%;
 }
 .new-composer .pick {
-  min-width: 0;
-  max-width: 100%;
+  /* As wide as the name picked, where the browser can, so the model has the rest of the row. A
+     finger still finds it, and no name is long enough to push Start to a second row. */
+  field-sizing: content;
+  min-width: var(--target);
+  max-width: min(100%, 10rem);
   border: 0;
   background: transparent;
   color: var(--text-muted);
@@ -928,10 +931,12 @@ hub-new-agent {
   line-height: var(--leading-xs);
 }
 /* The button takes what's left of the row as those words do, and what it says runs on as words,
-   onto two lines if that's little: a long name then pushes Start nowhere. */
+   onto two lines if that's little: a long name then pushes Start nowhere. The two are as high as
+   the button, its border included, so nothing of them is cut away at it. */
 .composer.new-composer .model-button {
   display: block;
   flex: 1 1 0;
+  overflow: visible;
   text-align: left;
   line-height: var(--leading-xs);
 }

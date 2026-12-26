@@ -273,6 +273,12 @@ for (const size of [
       await expect(model(page)).toHaveText("Model as set in Codex");
       await expect(asSet(page)).toHaveCount(0);
       expect(await lie(page)).toEqual(before);
+      // The choice is as wide as its word, and wide enough for a finger.
+      const { width } = (await harness(page).boundingBox())!;
+      expect(width).toBeGreaterThanOrEqual(44);
+      expect(width).toBeLessThan(100);
+      // Nothing of the button's two lines is cut away at it.
+      await expect(model(page)).toHaveCSS("overflow", "visible");
       await place(page, "Box web").click();
       await expect(refusal(page)).not.toHaveText("");
       expect(await lie(page)).toEqual(before);
