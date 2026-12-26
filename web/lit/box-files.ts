@@ -77,6 +77,23 @@ export function dropped(data: DataTransfer): Added[] {
   );
 }
 
+export const hostFilesOnly = "Files only work on Host for now.";
+
+export function pastesFiles(data: DataTransfer) {
+  const files = [...data.files];
+  if (!files.length) return false;
+  // Copied cells come with a picture of themselves, and copied files with their paths.
+  const text = data.getData("text/plain").trim();
+  const paths = text
+    .split(/\r?\n/)
+    .every((line) =>
+      files.some(
+        (f) => line.endsWith(f.name) || line.endsWith(encodeURI(f.name)),
+      ),
+    );
+  return !text || paths;
+}
+
 const endings: Record<string, string> = {
   "image/png": "png",
   "image/jpeg": "jpg",
@@ -93,7 +110,8 @@ export function filesHint(
 ) {
   const key = m.draftKey;
   const files = a.box ? m.boxFiles.of(key) : [];
-  const notice = a.box ? m.boxFiles.notice(key) : "";
+  // A box's refusal has its own line even while the send hint is hidden.
+  const notice = takesFiles(m, a) ? m.boxFiles.notice(key) : "";
   if (notice) return notice;
   // A command goes without them, whatever they're at.
   if (!files.length || goesAlone(m.draft, m.commands.of(a))) return;
@@ -371,23 +389,11 @@ export class BoxFiles {
   }
   /** A paste into the message field. False where the clipboard's text is what was meant. */
   paste(model: HubStore, key: string, data: DataTransfer) {
-    const files = [...data.files];
-    const added = dropped(data);
-    if (!added.length) return false;
-    // Copied cells come with a picture of themselves, and copied files with their paths.
-    const text = data.getData("text/plain").trim();
-    const paths = text
-      .split(/\r?\n/)
-      .every((line) =>
-        files.some(
-          (f) => line.endsWith(f.name) || line.endsWith(encodeURI(f.name)),
-        ),
-      );
-    if (text && !paths) return false;
+    if (!pastesFiles(data)) return false;
     this.add(
       model,
       key,
-      added.map((one) => this.named(one)),
+      dropped(data).map((one) => this.named(one)),
     );
     return true;
   }

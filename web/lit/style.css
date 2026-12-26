@@ -737,7 +737,7 @@ hub-new-agent {
     display: none;
   }
 }
-/* Under the places on New agent: what holds for Host, and why the files can't go yet. */
+/* Under the places on New agent: what the selected place can reach, and why the files can't go yet. */
 .start-notes {
   display: grid;
   grid-auto-rows: minmax(var(--leading-sm), auto);
@@ -752,7 +752,7 @@ hub-new-agent {
   line-height: var(--leading-sm);
   color: var(--text-muted);
 }
-/* With a box ticked the note on Host is unsaid, and its line is free for the longer words. */
+/* A refusal of files takes the place of the box description. */
 .start-why--box {
   grid-area: 1 / 1;
   align-self: end;
@@ -776,7 +776,9 @@ hub-new-agent {
 .places-list {
   width: 100%;
   max-width: var(--measure-conversation);
-  margin: auto auto var(--space-3);
+  /* Leave a place to tap below a sticky refusal when the keyboard is up. */
+  margin: auto auto
+    clamp(0px, var(--app-height, 100dvh) - 25rem, var(--space-3));
 }
 .places-h {
   padding: var(--space-2) var(--space-3);
@@ -882,12 +884,18 @@ hub-new-agent {
   margin: 0 0 var(--space-2);
   overflow-wrap: anywhere;
 }
-/* One line for both sentences, as high as the taller: saying either moves nothing. */
+/* The notes share a row as high as the tallest. */
 .host-note > span {
   display: flex;
   grid-area: 1 / 1;
   align-items: center;
   gap: var(--space-2);
+}
+.host-note > span > span {
+  overflow-wrap: anywhere;
+}
+.host-note :is(svg, button) {
+  flex: none;
 }
 .host-note > [data-unsaid] {
   visibility: hidden;
@@ -924,9 +932,10 @@ hub-new-agent {
 }
 .new-box-form {
   display: grid;
+  margin-top: var(--space-3);
   gap: var(--space-3);
 }
-.new-box-form > p {
+.sheet .new-box-form > p {
   margin-block: 0;
 }
 .new-box-form input:not([type="checkbox"]) {

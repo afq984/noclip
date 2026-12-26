@@ -43,16 +43,18 @@ export class BoxCreate {
   get label() {
     return this.waiting?.label ?? this.form.get().label;
   }
-  /** The ticked harnesses. Until the user says, those whose agents the hub can start: a tick
-   * copies that login into the box. */
+  offered(model: HubStore) {
+    return (model.boxSupport?.harnesses ?? []).filter((h) => h.agents);
+  }
+  /** A saved request keeps its choices for a retry. A fresh press only takes
+   * harnesses still offered, even after a change of hub. */
   picked(model: HubStore) {
-    return (
-      this.waiting?.harnesses ??
-      this.form.get().picked ??
-      (model.boxSupport?.harnesses ?? [])
-        .filter((h) => h.agents)
-        .map((h) => h.kind)
-    );
+    if (this.waiting) return this.waiting.harnesses;
+    const offered = this.offered(model);
+    const picked = this.form.get().picked;
+    return offered
+      .filter((h) => offered.length === 1 || !picked || picked.includes(h.kind))
+      .map((h) => h.kind);
   }
   type(label: string) {
     this.form.set({ ...this.form.get(), label });

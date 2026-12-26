@@ -25,8 +25,8 @@ const phases: Record<Box["phase"], Shown> = {
 };
 /** What the app says before it asks the hub to create or stop a box. */
 export const boxWarnings = {
-  // The team's choice while deletion isn't built (council session 031).
-  create: "Your logins for these are copied in. A box can't be deleted yet.",
+  create: (names: string[]) =>
+    `Your ${new Intl.ListFormat("en").format(names)} ${names.length === 1 ? "login is" : "logins are"} copied in. Your agents on Host may get logged out.`,
   stop: "Unfinished work may be lost; files stay.",
 };
 /** What a check found. The box's status doesn't change with it. */

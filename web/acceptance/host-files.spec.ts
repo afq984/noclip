@@ -220,7 +220,9 @@ test("agents in boxes and hubs without attach have no paperclip", async ({
   );
   await give(page, "drop", conversation, [file]);
   await expect(chips(page)).toHaveCount(0);
-  expect(await give(page, "paste", composer, [file])).toBe(false);
+  await expect(
+    page.getByText("Files only work on Host for now."),
+  ).toBeVisible();
 
   await ready(page);
   await page.evaluate(() => window.__mockHub!.offerAttach(false));
@@ -228,6 +230,26 @@ test("agents in boxes and hubs without attach have no paperclip", async ({
   await expect(paperclip(page)).toHaveCount(0);
   expect(await give(page, "paste", composer, [file])).toBe(false);
   await give(page, "drop", conversation, [file]);
+  await expect(chips(page)).toHaveCount(0);
+});
+
+test("a file pasted in a box gets an answer even while Stop is showing", async ({
+  page,
+}) => {
+  await open(
+    page,
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-working",
+  );
+  const file = { name: "notes.txt", type: "text/plain" };
+  await field(page).fill("Keep this draft");
+  expect(await give(page, "paste", composer, [file], "a\tb")).toBe(false);
+  const notice = page.getByText("Files only work on Host for now.");
+  await expect(notice).toBeHidden();
+  expect(await give(page, "paste", composer, [file], "file:///notes.txt")).toBe(
+    true,
+  );
+  await expect(notice).toBeVisible();
+  await expect(field(page)).toHaveValue("Keep this draft");
   await expect(chips(page)).toHaveCount(0);
 });
 

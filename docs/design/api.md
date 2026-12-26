@@ -934,7 +934,7 @@ Types: `web/shared/protocol.ts`. One status per box: `web/shared/box-status.ts`.
 **Versions.** `welcome.boxes` lists the harnesses known to the hub. New box offers only those with `agents: true`.
 For a new key the hub refuses any other listed harness (`box_failed`, `setup`) before reading login files or saving a box.
 An existing key still finds its box with its original choices.
-Without it the app offers nothing about boxes. Boxes came with `proto` 3; an older app gets 4426 and updates. A newer
+Without `welcome.boxes` the app offers nothing about boxes. Boxes came with `proto` 3; an older app gets 4426 and updates. A newer
 app meeting a rolled-back hub gets 4426 and fetches that hub's shell. A hub without these messages answers them with
 `bad_request`. With `welcome.boxes.off`, the hub's sentence on why, boxes are off: the app says that, never that there are none, offers no box action, and every request is `box_unavailable`.
 
@@ -1038,9 +1038,18 @@ counts as the user's Stop. `start_failed`, `check_failed`, `unit_active` and `se
 the last attempt. A hub restart forgets them, and the next start or stop finds what is wrong again. `check_failed` never
 replaces `incomplete` or `pending_install`.
 
-**Warnings** (`boxWarnings` in `box-status.ts`). Before creating: the logins for the chosen harnesses are copied in,
-and a box can't be deleted yet (the team's choice while deletion waits, council session 031). Before stopping: unfinished work
-may be lost; files stay. Where no agent can have unfinished work, only that files stay.
+**Warnings** (`boxWarnings` in `box-status.ts`). New box names the logins copied in and warns that this may log out
+agents on Host. It also says a box can't be deleted yet (the team's choice while deletion waits, council session 031).
+Before stopping a box the app warns that unfinished work may be lost and files stay. Where no agent can have
+unfinished work, it says only that files stay.
+
+**New agent.** The box description follows [Security promises](../decisions.md#security-promises).
+The box has its own files (`ownFolderList` and `ownFolders` in `internal/box/launch/launch.go` bind its own
+home and journals). Agents in that box share them. It can reach the public internet (`internal/box/netrules/netrules.go`,
+`Ruleset`). At box startup `internal/box/launch/network.go` takes the host interface prefixes from `HostPrefixes` and
+loads the rules blocking those addresses and directly connected networks before running the box. This is a snapshot.
+It doesn't cover public addresses added later or public networks reached through a router. Port 53 DNS uses the host's
+resolver, so private names may be visible.
 
 **Requests.** Every one can also get `not_found` or `bad_request`. `detail.reason` of `box_unavailable` is the status
 `boxStatus` shows for the box, and of `agent_state` the driver's state.
