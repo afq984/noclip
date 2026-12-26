@@ -118,11 +118,18 @@ export function followed(
   };
 }
 
-/** A comment as `box.send` takes it. */
-export const toWire = ({ id, hash, of, open, ...c }: Comment): LineComment => ({
-  ...c,
-  text: boxText(c.text),
-});
+/** A comment as `box.send` takes it. A hub that takes no selected text would drop it without a
+ * word: there the words go at the head of the comment. */
+export function toWire(
+  { id, hash, of, open, selection, ...c }: Comment,
+  takesSelection: boolean,
+): LineComment {
+  const text = boxText(c.text);
+  if (!selection) return { ...c, text };
+  return takesSelection
+    ? { ...c, text, selection }
+    : { ...c, text: `On "${selection.text}": ${text}` };
+}
 
 /** Whether this agent takes comments with a message: a host's, of a hub that takes them. */
 export const takesComments = (model: HubStore, a: Agent | undefined) =>
@@ -215,7 +222,13 @@ export function tooManyComments(
   if (!limits || !comments.length) return false;
   if (comments.length > limits.count) return true;
   let total = bytes(text);
-  for (const c of comments) total += bytes(c.path + c.lines.join("") + c.text);
+  for (const c of comments) {
+    total += bytes(c.path + c.lines.join("") + c.text);
+    if (c.selection)
+      total += limits.selection
+        ? bytes(c.selection.text)
+        : bytes(`On "${c.selection.text}": `);
+  }
   return total > limits.bytes;
 }
 
@@ -237,6 +250,9 @@ export function commentsHint(
 
 /** "1 comment", "3 comments". */
 export const commentCount = (n: number) => `${n} comment${n === 1 ? "" : "s"}`;
+
+/** Selected words as a comment's place names them, on one line. */
+export const inQuotes = (text: string) => `“${text.replace(/\s+/g, " ")}”`;
 
 /** `serve.go:42`, `serve.go:42–43`. */
 export const commentPlace = (c: LineComment) =>

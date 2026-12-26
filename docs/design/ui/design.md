@@ -71,6 +71,13 @@ Settings; below it *Needs you*, then the machine groups. All ten fixture rows fi
 - Two columns: list (256 px) and conversation.
 - The header has a **Transcript | Screen** segmented control. Screen replaces the transcript in the
   conversation pane at every width, as on the phone (`desktop.html`); there is no third column.
+- A file opens beside the conversation it was opened from, whose message field stays in use. Under
+  1400 px the list makes way: the conversation is 400 px and the file the rest, and the
+  conversation's header has **‹**, which does what the file's × does, with the number of other
+  agents that need the user in amber (the one on screen has its question in sight). From 1400 px all three stand side by side, the conversation 400 to 440 px.
+  A cursor that's in the field stays there as a file opens. Escape closes the file after whatever
+  is in front of it: a menu, a sheet, a picture, an open
+  comment. The conversation's text wraps anew; the link that was pressed stays where it is.
 - Transcript, Ask card and composer share one centred `--measure-conversation` (736 px) column, so
   reading and answering line up.
 - Settings is a 560 px dialog. The health word sits in the list header, and strips span the
@@ -134,7 +141,7 @@ text starts.
   At a desk a blue 20 px "+" covers the end of the number under the mouse. The comment stands under its
   lines from where the code starts, up to 560 px wide, in the text's font: with a solid frame and a
   small shadow while it is written, with a dashed one a step darker than a waiting message's until it is
-  sent. Several lines are named small and grey above its words. On a phone long lines wrap two
+  sent. Each says what it's on, small and grey above its words. On a phone long lines wrap two
   characters further in, tabs are 2 wide, and the bar below the text has 52 px of its own.
   Away from the file, in the list and in the message, a comment is its place, small and grey, above its
   words, with a thin line between two. The list shows two lines of each, the message all.
@@ -143,6 +150,24 @@ text starts.
   the words, 4 px clear of them and centred on their first line; over a list it covers the dot. A
   table's rows start where the text does. The comment starts where the part's words do. In a table it
   is as wide as what shows of the table, 360 to 560 px, and stays there when the table scrolls.
+- **What a comment covers:** a 1.5 px grey line runs from 3 px below the top of its first line down
+  into the left edge of its box, at the height of what it's on, for as long as there is the comment.
+  Lines that run beside each other stand 5 px apart left of the code, in a gap of 20 px between
+  numbers and code that's there wherever one can comment; in Markdown 4.5 px apart left of the text's
+  column. The later a box comes, the further left its line, so that none cross; of two that end at
+  the same line the shorter one's box comes first. A fourth shares the outermost. The one that
+  stands out (being written, else under the mouse or with the keyboard's focus) has a 3 px blue
+  line, and its lines the subtle grey ground and dark numbers; the open field's lines have no bar.
+  The "+" lies left of the lines.
+- **Selected text:** text selected in a file, or in its Markdown, can have a comment. At a desk a 32
+  px **Comment** with a speech bubble, grey under the mouse, stands 6 px below the end of the
+  selection once the button is let go, above its start when selected upwards or where there's no room
+  below; a click elsewhere or Escape undoes it. On a phone nothing floats over the system's menu: the
+  bar shows the words in quotes, cut to one line, with **Comment**. A comment's words are underlined,
+  dashed 1.5 px while it waits and solid blue 2 px while it stands out, when only they have the grey
+  ground; no underline where the text there isn't those words any more. The card and the list add
+  them in quotes to the lines, in Markdown they stand alone. Selecting all the text of lines makes an
+  ordinary comment on them.
 - **Thinking:** a step row with an italic first line and the duration, or "(hidden)".
 - **Working row:** "◐ Working · 1m 12s · ‹activity›" (ellipsis) with a quiet **■ Stop** at its right
   end, 44 px tall, only while the agent works and the hub is reachable. Stop sends Esc (loose aim),

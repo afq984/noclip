@@ -256,7 +256,8 @@ switches are instant from the in-memory frame or cache, then refresh.
 
 **Desktop.** From 900 px: a 256 px agent list and the conversation. Screen replaces
 Transcript in that pane; prose, Ask and composer share a centred 736 px column. Below 900 px,
-show one pane with a 52 px header and an icon Screen toggle. History and
+show one pane with a 52 px header and an icon Screen toggle. A file is a whole screen on a phone; at
+a desk it opens beside its conversation, for which the list makes way under 1400 px. History and
 Settings are reached from the Agents header; no bottom tabs. Each is a whole screen on a phone. At a
 desk it stands beside the list, in the conversation's place, and its button in the list is marked.
 One takes the other's place, so they never stack. Its own button, the marked one, Escape and the
