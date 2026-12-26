@@ -255,9 +255,10 @@ func TestLiveCodex(t *testing.T) {
 		t.Error("a restart of the hub ended its turn")
 	}
 	f.stopAgent(t, id, "x")
-	if d := f.ended(t, id, "x"); !d.UserStopped || d.Resume || d.State != "stopped" || f.run(t, id, "x") != "ready closed 0 forgotten ended" {
-		t.Errorf("reads %+v, %s", d, f.run(t, id, "x"))
+	if d := f.ended(t, id, "x"); !d.UserStopped || d.Resume || d.State != "stopped" {
+		t.Errorf("reads %+v", d)
 	}
+	until(t, "its release", func() bool { return f.run(t, id, "x") == "ready closed 0 forgotten ended" })
 	f.stopAgent(t, id, "y")
 	f.ended(t, id, "y")
 	for dir, more := range map[string]string{x: " refuses:0 turn/interrupt", y: ""} {
