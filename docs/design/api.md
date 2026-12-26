@@ -927,7 +927,7 @@ to catch a big library added by accident.
 
 ### 2.9 Boxes
 
-Create, start and stop a box; start an agent, prompt it, Interrupt, Stop and Resume. Discarding unreadable output and deleting a box are types only, for after the first trial.
+Create, start, stop and delete a box. Start an agent, prompt it, Interrupt, Stop and Resume. Discarding unreadable output waits until after the first trial.
 Types: `web/shared/protocol.ts`. One status per box: `web/shared/box-status.ts`. The mock: `web/shared/mock-box-hub.ts`. What the hub records and recovers:
 [Boxes in the hub](box-hub.md).
 
@@ -1050,7 +1050,7 @@ the last attempt. A hub restart forgets them, and the next start or stop finds w
 replaces `incomplete` or `pending_install`.
 
 **Warnings** (`boxWarnings` in `box-status.ts`). New box names the logins copied in and warns that this may log out
-agents on Host. It also says a box can't be deleted yet (the team's choice while deletion waits, council session 031).
+agents on Host. It says a box can't be deleted yet unless the hub offers deletion.
 Before stopping a box the app warns that unfinished work may be lost and files stay. Where no agent can have
 unfinished work, it says only that files stay.
 
@@ -1829,10 +1829,16 @@ from protocol 3 any snapshot can come in pages, terminal agents and machines inc
 - Status and question changes go out at once, as §2.8 has for an Ask; other changes are coalesced to one delta a second
   per agent.
 
+**Deletion.** Where `welcome.boxes.delete` is true, the app asks before sending `box.delete{box}` over a live
+connection. Host cannot be deleted. `ok` means the hub recorded `deleting`. Its agents disappear immediately.
+The hub removes settings, proves unit exit, removes output, journals, runtime and home, then deletes the records
+in one transaction. It resumes after restart. A failure keeps the phase and reports `deletion{why,left}`
+with the reason and paths that may remain. Retry with the same request. Only after `delete_files` can the user
+choose `leave:true` to leave those folders after a fresh stop check. The other reasons are `delete_stop` and
+`delete_records`. Success sends `boxRemove:[id]` in the agents delta. A later send is refused with `not_found`.
+This leaves system logs, old database copies (`hub.db.pre-N`), snoozed summaries and already delivered copies.
+
 **Not here, and how each is added:**
-- **Deletion** (after the trial; `not_supported` until then): `box.delete{box}` after the app asks, the `deleting` phase,
-  `boxRemove` in the delta, and the paths of any folder the hub leaves in place. A send to a deleted box answers
-  `box.send.state` `forgotten`, with no outcome, whatever the app had saved, and its `rid` is never used again.
 - **Discarding output** (after the trial): each of `loss.stdout` and `loss.stderr` is the span of bytes given up, from
   `from` to `to` as decimal strings, `to` null when the end is unknown, and whether the stream is damaged. `loss.id` binds
   those exact spans, so a changed span needs a new consent, even for an equal count. A repeat of a recorded discard gets

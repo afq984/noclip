@@ -1,13 +1,13 @@
 package boxes
 
 import (
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/afq984/noclip/internal/hub"
 	"golang.org/x/sys/unix"
 )
 
@@ -20,17 +20,29 @@ func TestEraseBindMount(t *testing.T) {
 		}
 		return
 	}
-	f, b, home := eraseFixture(t)
+	f, b, names := deletionFixture(t)
+	home := names[dataDir] + "/home"
 	outside := t.TempDir()
 	check(t, os.WriteFile(outside+"/keep", nil, 0600))
 	check(t, os.Chmod(outside, 0755))
 	check(t, os.Mkdir(home+"/mounted", 0700))
 	check(t, unix.Mount(outside, home+"/mounted", "", unix.MS_BIND, ""))
 	defer unix.Unmount(home+"/mounted", unix.MNT_DETACH)
-	if err := f.erase(t.Context(), b, dataDir); !errors.Is(err, unix.EXDEV) {
-		t.Fatalf("crossed mount: %v", err)
+	m := lockRoot(t, b.RuntimeDir)
+	check(t, m.Attach(f.db))
+	updates := make(chan hub.Box, 8)
+	m.OnChange(func(v hub.Box) { updates <- v })
+	s := deletionSetup(b)
+	check(t, m.Delete(b.ID, s, false))
+	<-updates
+	if v := <-updates; v.Reason != "delete_files" || v.Deletion == nil || !strings.Contains(v.Deletion.Why, "mount") {
+		t.Fatalf("mount not reported: %+v", v)
 	}
-	_, err := os.Stat(outside + "/keep")
+	check(t, m.Delete(b.ID, s, true))
+	waitDeleted(t, f, b.ID)
+	_, err := os.Stat(home + "/mounted/keep")
+	check(t, err)
+	_, err = os.Stat(outside + "/keep")
 	check(t, err)
 	st, err := os.Stat(outside)
 	check(t, err)
@@ -42,7 +54,7 @@ func TestEraseBindMount(t *testing.T) {
 func eraseFixture(t *testing.T) (*fixture, box, string) {
 	t.Helper()
 	f := newFixture(t)
-	p := roots{t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir(), f.dir}
+	p := roots{t.TempDir(), t.TempDir(), t.TempDir(), runtimeRoot(t), f.dir}
 	b, _, err := f.create(t.Context(), CreateRequest{Device: "device", Key: "make", Label: "work"}, p)
 	check(t, err)
 	check(t, f.deleting(t.Context(), b))

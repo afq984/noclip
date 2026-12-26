@@ -267,7 +267,7 @@ func boxUnit(ctx context.Context, id, op, root string) (string, error) {
 		return "", errors.New("invalid box ID")
 	}
 	name := launch.UnitName(id)
-	if op == "start" || op == "stop" {
+	if op == "start" || op == "stop" || op == "reset-failed" {
 		return setupCommand(ctx, "systemctl", "--user", op, name)
 	}
 	out, err := exec.CommandContext(ctx, "systemctl", "--user", "show", "--all", "-p", "Id,LoadState,ActiveState,SubState,Job,ControlGroup,InvocationID", name).Output()

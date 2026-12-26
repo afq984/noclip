@@ -25,6 +25,7 @@ import (
 // hubBoxes turns boxes on at startup, or when the user creates the first box.
 type hubBoxes struct {
 	db         *store.Store
+	drain      func()
 	off        error              // why startup keeps boxes off
 	hostAgents bool               // the user turned the host on
 	files      *boxes.Attachments // what messages to host agents may carry
@@ -105,6 +106,7 @@ func (h *hubBoxes) setups(serving hubServing) (boxes.Setup, error) {
 	err := h.off
 	if err == nil {
 		setup, err = serving.boxSetup()
+		setup.Drain = h.drain
 		setup.RunKey, setup.Shown = h.runKey, h.shown
 	}
 	if !h.hostAgents {
@@ -446,7 +448,9 @@ func tellBox(db *store.Store, registry *state.Registry) (box func(hub.Box), agen
 		turn.Lock()
 		defer turn.Unlock()
 		registry.Box(b)
-		read(b.Box)
+		if b.Phase != "deleting" && b.Phase != "removed" {
+			read(b.Box)
+		}
 	}
 	return box, func(id string) {
 		turn.Lock()

@@ -200,7 +200,7 @@ func TestInvalidSettingsAndTransitions(t *testing.T) {
 			t.Fatalf("accepted %#v", s)
 		}
 	}
-	if f.stopping(ctx, b) == nil || f.running(ctx, b, "unexpected", 1) == nil || f.ended(ctx, b, "exit", false) == nil || f.remove(ctx, b) == nil {
+	if f.stopping(ctx, b) == nil || f.running(ctx, b, "unexpected", 1) == nil || f.ended(ctx, b, "exit", false) == nil || f.remove(ctx, b, false) == nil {
 		t.Fatal("invalid transition from stopped")
 	}
 	check(t, f.starting(ctx, b))
@@ -403,7 +403,7 @@ func TestInterruptedDeletion(t *testing.T) {
 	if len(all) != 2 || !(all[0] == deleting && all[1] == b || all[0] == b && all[1] == deleting) {
 		t.Fatalf("recovery list: %+v", all)
 	}
-	if f.remove(ctx, deleting) == nil || f.configure(ctx, deleting, settings("bad")) == nil || f.rename(ctx, deleting, "bad") == nil {
+	if f.remove(ctx, deleting, false) == nil || f.configure(ctx, deleting, settings("bad")) == nil || f.rename(ctx, deleting, "bad") == nil {
 		t.Fatal("allowed deletion before exit or edited deleting box")
 	}
 	if _, err := f.settings(ctx, a.ID, 1); !errors.Is(err, sql.ErrNoRows) {
@@ -417,16 +417,16 @@ func TestInterruptedDeletion(t *testing.T) {
 	}
 	f.want(t, a.ID, "deleting", 1, 0, "")
 	f.history(t, a, "deleted")
-	if f.remove(ctx, deleting) == nil {
+	if f.remove(ctx, deleting, false) == nil {
 		t.Fatal("accepted stale cleanup")
 	}
 	f.exec(t, `CREATE TRIGGER interrupt BEFORE DELETE ON box_events BEGIN SELECT RAISE(ABORT,'interrupted'); END`)
-	if err := f.remove(ctx, ready); err == nil || !strings.Contains(err.Error(), "interrupted") {
+	if err := f.remove(ctx, ready, false); err == nil || !strings.Contains(err.Error(), "interrupted") {
 		t.Fatalf("interrupted deletion: %v", err)
 	}
 	f.exec(t, "DROP TRIGGER interrupt")
 	f.history(t, a, "deleted")
-	check(t, f.remove(ctx, ready))
+	check(t, f.remove(ctx, ready, false))
 	f.reopen(t)
 	if _, err := f.load(ctx, a.ID); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("box survived: %v", err)
@@ -448,15 +448,15 @@ func TestDeleteDuringLaunch(t *testing.T) {
 	check(t, f.starting(ctx, b))
 	check(t, f.deleting(ctx, f.want(t, b.ID, "starting", 1, 1, "")))
 	b = f.want(t, b.ID, "deleting", 1, 1, "")
-	if f.remove(ctx, b) == nil {
+	if f.remove(ctx, b, false) == nil {
 		t.Fatal("deleted unconfirmed launch")
 	}
 	check(t, f.ended(ctx, b, "stopped before handshake", false))
-	check(t, f.remove(ctx, f.want(t, b.ID, "deleting", 1, 0, "")))
+	check(t, f.remove(ctx, f.want(t, b.ID, "deleting", 1, 0, ""), false))
 	c, _, err := f.create(ctx, CreateRequest{Device: "device", Key: rand.Text(), Label: "incomplete"}, paths)
 	check(t, err)
 	check(t, f.deleting(ctx, c))
-	check(t, f.remove(ctx, f.want(t, c.ID, "deleting", 0, 0, "")))
+	check(t, f.remove(ctx, f.want(t, c.ID, "deleting", 0, 0, ""), false))
 }
 
 func TestRepeatedLaunch(t *testing.T) {

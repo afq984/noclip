@@ -411,8 +411,9 @@ func (r records) deleting(ctx context.Context, b box) error {
 }
 
 // Remove the whole tree of records only after host cleanup.
-func (r records) remove(ctx context.Context, b box) error {
-	if b.Phase != "deleting" || b.Launch != 0 || b.Instance != "" {
+// A launch still on record needs the caller's fresh unit stop proof.
+func (r records) remove(ctx context.Context, b box, stopped bool) error {
+	if !disposable.MatchString(b.ID) || b.Phase != "deleting" || !stopped && (b.Launch != 0 || b.Instance != "") {
 		return errStale
 	}
 	return r.db.Tx(ctx, func(c *sql.Conn) error {
@@ -429,8 +430,19 @@ func (r records) remove(ctx context.Context, b box) error {
 			ANALYZE agent_expected_job; ANALYZE agent_origin_job`); err != nil {
 			return err
 		}
-		return c.QueryRowContext(ctx, `DELETE FROM boxes WHERE id=? AND phase='deleting' AND launch_revision IS NULL
-			AND NOT EXISTS (SELECT 1 FROM box_instances WHERE box=? AND retired_at IS NULL) RETURNING id`,
-			b.ID, b.ID).Scan(&b.ID)
+		for _, table := range []string{"box_sends", "run_starts", "agent_models", "agent_choices", "agent_moves", "agent_clears",
+			"agent_names", "agent_commands", "send_comments", "send_files", "elsewhere_said"} {
+			if _, err := c.ExecContext(ctx, "DELETE FROM "+table+" WHERE box=?", b.ID); err != nil {
+				return err
+			}
+		}
+		for _, table := range []string{"notify_questions", "notify_turns", "notifications"} {
+			if _, err := c.ExecContext(ctx, "DELETE FROM "+table+" WHERE machine=?", "box:"+b.ID); err != nil {
+				return err
+			}
+		}
+		return c.QueryRowContext(ctx, `DELETE FROM boxes WHERE id=? AND phase='deleting' AND launch_revision IS nullif(?,0)
+			AND coalesce((SELECT instance FROM box_instances WHERE box=? AND retired_at IS NULL),'')=? RETURNING id`,
+			b.ID, b.Launch, b.ID, b.Instance).Scan(&b.ID)
 	})
 }

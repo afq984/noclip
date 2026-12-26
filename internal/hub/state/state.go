@@ -31,6 +31,7 @@ type Delta struct {
 	Remove           []Removed             `json:"remove"`
 	Machines         []hub.Machine         `json:"machines,omitempty"`
 	ApprovalDefaults []hub.ApprovalDefault `json:"approvalDefaults,omitempty"`
+	BoxRemove        []string              `json:"boxRemove,omitempty"`
 	BoxUpsert        []hub.Box             `json:"boxUpsert,omitempty"` // published alone
 	Lines            []Line                `json:"lines,omitempty"`     // published alone
 	size             int                   // encoded
@@ -278,6 +279,13 @@ func (r *Registry) Box(b hub.Box) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	i := r.boxAt(b.Box)
+	if b.Phase == "removed" {
+		if i >= 0 {
+			r.boxes = slices.Delete(r.boxes, i, i+1)
+			r.publish(Delta{BoxRemove: []string{b.Box}})
+		}
+		return
+	}
 	if i < 0 {
 		i, _ = slices.BinarySearchFunc(r.boxes, b, func(x, y hub.Box) int {
 			return cmp.Or(cmp.Compare(x.Created, y.Created), strings.Compare(x.Box, y.Box))
@@ -288,6 +296,10 @@ func (r *Registry) Box(b hub.Box) {
 	}
 	r.boxes[i] = b
 	d := Delta{BoxUpsert: []hub.Box{b}}
+	if b.Phase == "deleting" {
+		r.boxAgents(b.Box, nil, d)
+		return
+	}
 	for k, a := range r.agents {
 		// Only a reading of the agents themselves shows that one is watched again.
 		if a.M != "box:"+b.Box || !unseen(a, b) {
@@ -317,10 +329,15 @@ func (r *Registry) BoxAgents(box string, agents []hub.Agent) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	i := r.boxAt(box)
-	if i < 0 {
+	if i < 0 || r.boxes[i].Phase == "deleting" {
 		return
 	}
-	m, d, listed := "box:"+box, Delta{}, map[string]bool{}
+	r.boxAgents(box, agents, Delta{})
+}
+
+func (r *Registry) boxAgents(box string, agents []hub.Agent, d Delta) {
+	i := r.boxAt(box)
+	m, listed := "box:"+box, map[string]bool{}
 	for _, a := range agents {
 		a.Stale = a.Stale || unseen(a, r.boxes[i]) // a.Stale: its records couldn't be read
 		listed[a.Term] = true
@@ -348,7 +365,7 @@ func (r *Registry) BoxAgents(box string, agents []hub.Agent) {
 			d.Remove = append(d.Remove, Removed{M: m, Term: a.Term})
 		}
 	}
-	if len(d.Upsert)+len(d.Remove) > 0 {
+	if len(d.Upsert)+len(d.Remove)+len(d.BoxUpsert) > 0 {
 		r.publish(d)
 	}
 }

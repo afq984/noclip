@@ -222,6 +222,16 @@ func saveSend(ctx context.Context, c *sql.Conn, s boxSend, k child, reason strin
 // recordSend writes the record of a message, whose request hubID is, or which is
 // refused for good.
 func recordSend(ctx context.Context, c *sql.Conn, s boxSend, hubID uint64, reason string) (out sendRecord, err error) {
+	// A delayed refusal must not put back a send after its box is gone.
+	if disposable.MatchString(s.Box) {
+		var present bool
+		if err := c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM boxes WHERE id=? AND phase<>'deleting')", s.Box).Scan(&present); err != nil {
+			return out, err
+		}
+		if !present {
+			return out, sendError("not_found")
+		}
+	}
 	out.HubID, out.Reason, out.At = hubID, reason, time.Now().UnixMilli()
 	if out.Version, err = store.Version(ctx, c); err != nil {
 		return out, err

@@ -147,6 +147,7 @@ type Setup struct {
 	Publish                                func(id string, s launch.Settings, first bool) error
 	Republish                              func(id string, s launch.Settings, save SaveFolder) error
 	Unit                                   func(ctx context.Context, id, op string) (string, error)
+	Drain                                  func()                       // wait for a notification tick that could still have seen the box
 	RunKey                                 []byte                       // the secret behind each run's message token
 	Shown                                  func(box string) []hub.Agent // its agents as the app has them, read again now
 }

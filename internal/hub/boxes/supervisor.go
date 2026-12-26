@@ -5,6 +5,7 @@ package boxes
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log"
 	"regexp"
@@ -18,6 +19,9 @@ func (m *Manager) Supervise(ctx context.Context, s Setup) error {
 	var ids string // read whole: supervisors need the store's one connection
 	err := m.store.DB.QueryRowContext(ctx, `SELECT coalesce(group_concat(id,' '),'') FROM boxes
 		WHERE phase IN ('starting','running','stopping')`).Scan(&ids)
+	if err == nil && !s.NoBoxes && !s.Unboxed {
+		err = m.ResumeDeletes(ctx, s)
+	}
 	for _, id := range strings.Fields(ids) {
 		if own, ok := s.For(id); ok {
 			m.supervise(id, own)
@@ -60,7 +64,7 @@ func (m *Manager) keep(id string, s Setup, wake chan struct{}) {
 	var said string
 	for {
 		p, err := m.openBox(m.ctx, id, s)
-		if errors.Is(err, errNotUp) && m.leave(id, wake) {
+		if (errors.Is(err, errNotUp) || errors.Is(err, sql.ErrNoRows)) && m.leave(id, wake) {
 			return
 		}
 		if err == nil {
@@ -109,4 +113,16 @@ func (m *Manager) leave(id string, wake chan struct{}) bool {
 		delete(m.wakes, id)
 	}
 	return m.wakes[id] == nil
+}
+
+// ResumeDeletes also runs on a headless restart, without opening other boxes.
+func (m *Manager) ResumeDeletes(ctx context.Context, s Setup) error {
+	var ids string
+	err := m.store.DB.QueryRowContext(ctx, "SELECT coalesce(group_concat(id,' '),'') FROM boxes WHERE phase='deleting'").Scan(&ids)
+	for _, id := range strings.Fields(ids) {
+		if bad := m.Delete(id, s, false); bad != nil {
+			log.Printf("resuming deletion of %s: %v", id, bad)
+		}
+	}
+	return err
 }

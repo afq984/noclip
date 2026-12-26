@@ -585,6 +585,9 @@ func run() error {
 	if host.hostAgents {
 		host.files = &boxes.Attachments{Blobs: db.BlobDir(), Copies: copies, Limits: cfg.Channel.Attach.OrDefault()}
 	}
+	if !used && off == nil { // Only records may remain. A store without boxes has no such table.
+		db.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM boxes WHERE phase='deleting')").Scan(&used)
+	}
 	if used && off == nil || host.hostAgents {
 		if _, e := host.on(); e != nil {
 			fmt.Fprintln(os.Stderr, "noclip: boxes can't start:", e)
@@ -633,6 +636,16 @@ func run() error {
 		}
 		web.handler.Boxes = showBoxes(ctx, db, registry, shown, host.hostAgents)
 		web.handler.Boxes.Create, web.handler.Boxes.Power = host.create(serving), host.power(serving)
+		host.drain = web.handler.Notify.Drain
+		if off == nil {
+			web.handler.Boxes.Delete = func(id string, leave bool) error {
+				m, s, err := host.ready(serving, id)
+				if err != nil {
+					return err
+				}
+				return m.Delete(id, s, leave)
+			}
+		}
 		web.handler.Boxes.Start, web.handler.Boxes.Stop = host.start(serving), host.stop(serving)
 		web.handler.Boxes.Resume = host.resume(serving)
 		web.handler.Boxes.Models, web.handler.Boxes.Configure = host.models, host.configure
@@ -651,6 +664,11 @@ func run() error {
 		}
 		unstoppable = unstoppable || web.handler.Boxes.Off != "" // box records that can't be listed turn boxes off too
 		host.supervise(ctx, serving)                             // once the app's list is filled
+	}
+	if *headless && host.manager != nil && off == nil {
+		if s, err := host.setups(serving); err == nil {
+			host.manager.ResumeDeletes(ctx, s)
+		}
 	}
 	if used && unstoppable { // beside the start: a user manager that hangs mustn't delay it
 		logCtx, stopLog := context.WithCancel(ctx)

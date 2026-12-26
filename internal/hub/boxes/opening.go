@@ -147,9 +147,9 @@ func (r records) finding(ctx context.Context, p outputPass, err error) *found {
 	}
 	r.db.DB.QueryRowContext(context.WithoutCancel(ctx), `SELECT agent FROM box_starts WHERE box=? AND job=?`, e.Box, e.Job).Scan(&e.Agent)
 	if p.blocked {
-		return &found{"stalled", e.Agent}
+		return &found{Reason: "stalled", Agent: e.Agent}
 	} else if late || errors.Is(err, errStale) || errors.Is(err, sql.ErrNoRows) {
-		return &found{"recovery_failed", e.Agent}
+		return &found{Reason: "recovery_failed", Agent: e.Agent}
 	}
 	return &found{Reason: "check_failed"} // e still names the agent in the log
 }

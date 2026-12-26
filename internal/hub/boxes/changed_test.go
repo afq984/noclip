@@ -202,7 +202,7 @@ func TestChangedStartRunning(t *testing.T) {
 	u.m.OnChange(func(b hub.Box) { last = b })
 	for reason, want := range map[string]string{"stalled": "stalled", "recovery_failed": "recovery_failed", "check_failed": "", "incompatible": ""} {
 		u.m.drop(u.id)
-		u.m.changed(u.id, &found{reason, firstLine})
+		u.m.changed(u.id, &found{Reason: reason, Agent: firstLine})
 		u.up(t, "one", 1)
 		agent := firstLine
 		if want == "" {

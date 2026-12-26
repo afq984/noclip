@@ -594,7 +594,7 @@ func TestAdmissionFence(t *testing.T) {
 			refused(t, mode, err)
 			now := p.finding(context.WithoutCancel(ctx), pass, err)
 			if want := agent[mode]; want != "" {
-				if (*now != found{"recovery_failed", firstLine}) {
+				if (*now != found{Reason: "recovery_failed", Agent: firstLine}) {
 					t.Fatalf("told %+v", now)
 				}
 				wantReason(t, err, firstLine, want)

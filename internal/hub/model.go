@@ -344,6 +344,12 @@ type QuestionChoice struct {
 	Description string `json:"description,omitempty"`
 }
 
+// Deletion names what may remain after a failed box.delete.
+type Deletion struct {
+	Why  string   `json:"why"`
+	Left []string `json:"left"`
+}
+
 // Box is a box as the app is told it (docs/design/api.md §2.9).
 type Box struct {
 	Box       string   `json:"box"`
@@ -357,7 +363,8 @@ type Box struct {
 	Kind      string   `json:"kind,omitempty"`  // "host" for the host, absent on boxes
 	// Models is what a new Claude Code agent can be started with here, as Claude
 	// Code said it last. Empty if it never has.
-	Models []ModelChoice `json:"models,omitempty"`
+	Models   []ModelChoice `json:"models,omitempty"`
+	Deletion *Deletion     `json:"deletion,omitempty"`
 }
 
 // ModelChoice is a model that a harness offers, in its words. Value is what to ask

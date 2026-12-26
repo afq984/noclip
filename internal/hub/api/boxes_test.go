@@ -748,3 +748,42 @@ func TestRenameAgentAnswers(t *testing.T) {
 		}
 	}
 }
+
+func TestBoxDelete(t *testing.T) {
+	f := newAPI(t)
+	b := hub.Box{Box: "b-" + strings.Repeat("a", 26), Label: "work", Phase: "running"}
+	f.s.State.Box(b)
+	f.s.State.Box(hub.Box{Box: "host", Phase: "running"})
+	a := hub.Agent{M: "box:" + b.Box, Term: "one", Box: &hub.BoxRef{Box: b.Box, Agent: "one"}}
+	f.s.State.BoxAgents(b.Box, []hub.Agent{a})
+	f.s.Boxes = &Boxes{Delete: func(id string, leave bool) error {
+		if id != b.Box || leave {
+			t.Error(id, leave)
+		}
+		return nil
+	}}
+	c, w := connectWelcome(t, f)
+	if !get[bool](get[map[string]json.RawMessage](w, "boxes"), "delete") {
+		t.Fatal(w)
+	}
+	for i, id := range []string{"host", "no-box", b.Box} {
+		send(t, c, map[string]any{"t": "box.delete", "id": fmt.Sprint(i), "box": id})
+		if r := read(t, c); (get[string](r, "t") == "ok") != (id == b.Box) {
+			t.Fatal(r)
+		}
+	}
+	send(t, c, map[string]any{"t": "resume", "id": "r"})
+	read(t, c)
+	b.Phase = "deleting"
+	f.s.State.Box(b)
+	f.s.State.BoxAgents(b.Box, []hub.Agent{a})
+	_, listed, _ := f.s.State.Get(a.M, a.Term)
+	if d := read(t, c); len(get[[]hub.AgentRef](d, "remove")) != 1 || listed {
+		t.Fatal(d)
+	}
+	b.Phase = "removed"
+	f.s.State.Box(b)
+	if d := read(t, c); string(d["boxRemove"]) != "[\""+b.Box+"\"]" {
+		t.Fatal(d)
+	}
+}

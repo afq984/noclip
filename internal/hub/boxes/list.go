@@ -70,6 +70,12 @@ func (r records) view(ctx context.Context, id string, last *found) (hub.Box, err
 		closed.Kind = kind(id)
 		return closed, nil
 	}
+	if b.Phase == "deleting" {
+		if last != nil && last.Deletion != nil {
+			v.Reason, v.Deletion = last.Reason, last.Deletion
+		}
+		return v, nil
+	}
 	if slices.Contains(v.Harnesses, "claude") {
 		offers, err := r.offered(ctx, id)
 		if err != nil {
