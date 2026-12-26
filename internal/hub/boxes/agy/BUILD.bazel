@@ -1,0 +1,19 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "agy",
+    srcs = ["lines.go"],
+    importpath = "github.com/afq984/noclip/internal/hub/boxes/agy",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//internal/box/client",
+        "//internal/box/harness",
+        "//internal/hub/boxes/adapter",
+    ],
+)
+
+go_test(
+    name = "agy_test",
+    srcs = ["lines_test.go"],
+    embed = [":agy"],
+)
