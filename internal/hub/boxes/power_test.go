@@ -335,7 +335,7 @@ func TestPowerKilledStopping(t *testing.T) {
 	check(t, m.Attach(f.db))
 	log := &told{}
 	m.OnChange(func(b hub.Box) { log.boxes = append(log.boxes, b) })
-	f.want(t, id, "stopping", 1, 1, "one")
+	f.want(t, id, "stopping", 1, 1, testInstance("one"))
 	active := "up"
 	s := Setup{Home: root, RuntimeDir: root, ConfigHome: root, DataHome: root,
 		Settings: launch.Settings{Program: "v1", State: f.dir, Protect: []string{root + "/admin"}, Picks: []string{}}}

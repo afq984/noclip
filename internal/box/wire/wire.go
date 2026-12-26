@@ -22,6 +22,20 @@ type Hello struct {
 	Instance string `json:"instance,omitempty"`
 }
 
+// ValidInstance reports whether the box sent a name in the form of rand.Text().
+// Only the client's first Hello may omit the instance.
+func (h Hello) ValidInstance() bool {
+	if len(h.Instance) != 26 {
+		return false
+	}
+	for _, c := range h.Instance {
+		if !(c >= 'A' && c <= 'Z' || c >= '2' && c <= '7') {
+			return false
+		}
+	}
+	return true
+}
+
 // Process numbers, request IDs and byte offsets are local to one instance.
 // close ends stdin only and can be repeated. forget discards an exited child's
 // record and output, closing the pipes even for descendants (SIGPIPE).

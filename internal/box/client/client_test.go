@@ -3,6 +3,7 @@ package client
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -1575,9 +1576,46 @@ func TestHandshake(t *testing.T) {
 	}
 }
 
+func TestHandshakeInstance(t *testing.T) {
+	ctx := testContext(t)
+	const valid = "ABCDEFGHIJKLMNOPQRST234567"
+	for _, instance := range []string{"", "../..", valid[:25], valid + "A", "a" + valid[1:],
+		valid[:25] + "1", valid[:25] + "8", valid[:25] + "\n", valid[:24] + "é", "../.." + valid[5:]} {
+		path, got := fake(t, wire.Hello{Version: wire.Version, Instance: instance}, func(wire.Request) wire.Reply {
+			return wire.Reply{}
+		})
+		for _, want := range []string{"", valid} {
+			b := open(t, path, want)
+			_, err := b.Watch(ctx, 0, 0)
+			if !errors.Is(err, ErrProtocol) || !strings.Contains(err.Error(), "invalid instance") ||
+				b.Instance() != want || got.Load() != 0 {
+				t.Errorf("hello %q, want %q: instance %q, requests %d, error %v", instance, want, b.Instance(), got.Load(), err)
+			}
+		}
+	}
+	for _, instance := range []string{valid, rand.Text()} {
+		path, _ := fake(t, wire.Hello{Version: wire.Version, Instance: instance}, func(wire.Request) wire.Reply {
+			return wire.Reply{}
+		})
+		b := open(t, path, "")
+		if _, err := b.Watch(ctx, 0, 0); err != nil || b.Instance() != instance {
+			t.Errorf("hello %q: instance %q, error %v", instance, b.Instance(), err)
+		}
+	}
+}
+
+func TestBoxDiagnosticsStayOnOneLine(t *testing.T) {
+	const message = "failed\nsecond line\r\x1b"
+	for _, err := range []error{&ReplyError{Op: "list", Message: message}, &GapError{Reason: message}} {
+		if text := err.Error(); strings.ContainsAny(text, "\n\r\x1b") || !strings.Contains(text, "failed") {
+			t.Errorf("diagnostic %q", text)
+		}
+	}
+}
+
 func TestRejectsNonAdvancingPages(t *testing.T) {
 	ctx := testContext(t)
-	hello := wire.Hello{Version: wire.Version, Instance: "fake"}
+	hello := wire.Hello{Version: wire.Version, Instance: rand.Text()}
 	for _, page := range []wire.Reply{
 		{Processes: []wire.Process{{Number: 1}}, More: true}, // the same page again
 		{Processes: []wire.Process{{Number: 2}, {Number: 2}}},
@@ -1585,7 +1623,7 @@ func TestRejectsNonAdvancingPages(t *testing.T) {
 		{More: true},
 	} {
 		path, got := fake(t, hello, func(wire.Request) wire.Reply { return page })
-		if _, err := open(t, path, "").Watch(ctx, 0, 0); !errors.Is(err, ErrProtocol) || got.Load() > 2 {
+		if _, err := open(t, path, "").Watch(ctx, 0, 0); !errors.Is(err, ErrProtocol) || got.Load() == 0 || got.Load() > 2 {
 			t.Fatal(page, err, got.Load())
 		}
 	}

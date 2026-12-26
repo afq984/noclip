@@ -291,22 +291,22 @@ func (f *fixture) withWork(t *testing.T, b box) {
 	for _, q := range []string{
 		`UPDATE box_instances SET last_start_id=4 WHERE box=?`,
 		`INSERT INTO box_starts(box,instance,start_id,job,kind,source,request_key,harness,revision,outcome,process)
-			VALUES(?1,'same',1,'work','agent','user','a','test',1,'started',1),
-			      (?1,'same',2,'done','agent','user','b','test',1,'started',2),
-			      (?1,'same',3,'idle','agent','user','c','test',1,'started',3),
-			      (?1,'same',4,'helper','login','user','d','test',1,'pending',NULL)`,
+			VALUES(?1,'` + b.Instance + `',1,'work','agent','user','a','test',1,'started',1),
+			      (?1,'` + b.Instance + `',2,'done','agent','user','b','test',1,'started',2),
+			      (?1,'` + b.Instance + `',3,'idle','agent','user','c','test',1,'started',3),
+			      (?1,'` + b.Instance + `',4,'helper','login','user','d','test',1,'pending',NULL)`,
 		`INSERT INTO box_drivers(box,agent,job,harness,session,turn,disposition) VALUES(?1,'a','work','test','active','turn','live'),
 			(?1,'b','done','test','finished','turn','ended'),(?1,'c','idle','test','idle',NULL,'live'),
 			(?1,'d','helper','test',NULL,NULL,'starting')`,
 		`INSERT INTO box_processes(box,instance,process,last_input_id,stdout_consumed,stderr_consumed,exit_code)
-			VALUES(?1,'same',1,2,42,8,NULL),(?1,'same',2,0,18,0,0),(?1,'same',3,0,0,0,NULL)`,
+			VALUES(?1,'` + b.Instance + `',1,2,42,8,NULL),(?1,'` + b.Instance + `',2,0,18,0,0),(?1,'` + b.Instance + `',3,0,0,0,NULL)`,
 		`INSERT INTO box_requests(box,hub_id,source,request_key,job,kind,state,body_sha)
 			VALUES(?1,1,'user','first','work','message','dispatched',zeroblob(32)),
 			      (?1,2,'user','second','work','message','dispatched',zeroblob(32))`,
-		`INSERT INTO box_inputs VALUES(?1,'same',1,1,'user','first','written'),(?1,'same',1,2,'user','second','pending')`,
+		`INSERT INTO box_inputs VALUES(?1,'` + b.Instance + `',1,1,'user','first','written'),(?1,'` + b.Instance + `',1,2,'user','second','pending')`,
 		`INSERT INTO box_events(box,instance,process,stream,end_offset,ordinal,kind,version,payload,decision)
-			VALUES(?1,'same',1,'stdout',42,0,'question',1,x'42','applied'),
-			      (?1,'same',2,'stdout',18,0,'result',1,x'66756c6c','applied')`,
+			VALUES(?1,'` + b.Instance + `',1,'stdout',42,0,'question',1,x'42','applied'),
+			      (?1,'` + b.Instance + `',2,'stdout',18,0,'result',1,x'66756c6c','applied')`,
 	} {
 		f.exec(t, q, b.ID)
 	}
@@ -316,14 +316,14 @@ func (f *fixture) history(t *testing.T, b box, reason string) {
 	t.Helper()
 	var got, exits string
 	err := f.db.DB.QueryRow(`SELECT
-		(SELECT coalesce(retired_reason,'-') || '/' || last_start_id FROM box_instances WHERE box=?1 AND instance='same') || '/' ||
+		(SELECT coalesce(retired_reason,'-') || '/' || last_start_id FROM box_instances WHERE box=?1 AND instance='`+b.Instance+`') || '/' ||
 		(SELECT group_concat(outcome,',' ORDER BY start_id) FROM box_starts WHERE box=?1) || '/' ||
 		(SELECT group_concat(outcome,',' ORDER BY input_id) FROM box_inputs WHERE box=?1) || '/' ||
 		(SELECT group_concat(disposition,',' ORDER BY agent) FROM box_drivers WHERE box=?1) || '/' ||
 		(SELECT stdout_consumed || ',' || stderr_consumed FROM box_processes WHERE box=?1 AND process=1) || '/' ||
 		(SELECT group_concat(kind||':'||hex(payload),',' ORDER BY process) FROM box_events WHERE box=?1),
 		(SELECT group_concat(coalesce(exit_code,'-') || ':' || exit_unknown, ',' ORDER BY process)
-		 FROM box_processes WHERE box=?1 AND instance='same')`, b.ID).Scan(&got, &exits)
+		 FROM box_processes WHERE box=?1 AND instance='`+b.Instance+`')`, b.ID).Scan(&got, &exits)
 	check(t, err)
 	want := "-/4/started,started,started,pending/written,pending/live,ended,live,starting/42,8/question:42,result:66756C6C"
 	wantExits := "-:0,0:0,-:0"

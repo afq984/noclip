@@ -3,11 +3,28 @@ package boxes
 import (
 	"database/sql"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestKeptPrefix(t *testing.T) {
+	l := localRecords{db: newFixture(t).db}
+	var k child
+	k.Box, k.Instance, k.Process = "host", "ABCDEFGHIJKLMNOPQRST234567", 7
+	dir := l.db.LostDir()
+	if got := l.keptPrefix(k, "stdout"); got != filepath.Join(dir, "host-"+k.Instance+"-7-stdout-") {
+		t.Fatalf("changed prefix %q", got)
+	}
+	// A record saved before the handshake check must still name a single file.
+	for _, k.Instance = range []string{"../..", "../../..", "bad/../../../other"} {
+		if path := piecePath(l.keptPrefix(k, "stdout"), 0); filepath.Dir(path) != dir {
+			t.Errorf("piece %q outside %q", path, dir)
+		}
+	}
+}
 
 // One agent whose output can't be saved is set aside and says so, while the box
 // stays open and the others are read, over a restart of the box's reading too.

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,7 +32,9 @@ var errKeptFull = errors.New("the saved output of agents takes all it may")
 
 // keptPrefix begins the paths of one stream's files.
 func (l localRecords) keptPrefix(k child, stream string) string {
-	return filepath.Join(l.db.LostDir(), fmt.Sprintf("%s-%s-%d-%s-", k.Box, k.Instance, k.Process, stream))
+	// Keep even a name from an old record in a single path component.
+	name := fmt.Sprintf("%s-%s-%d-%s-", k.Box, k.Instance, k.Process, stream)
+	return filepath.Join(l.db.LostDir(), url.PathEscape(name))
 }
 
 type piece struct{ at, size int64 }

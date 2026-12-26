@@ -131,7 +131,7 @@ func (u *unitTest) accept(t *testing.T, l *net.UnixListener, instance string) ne
 	check(t, err)
 	t.Cleanup(func() { c.Close() })
 	check(t, c.SetDeadline(until))
-	h := wire.Hello{Version: wire.Version, Instance: instance}
+	h := wire.Hello{Version: wire.Version, Instance: testInstance(instance)}
 	check(t, wire.Write(c, h))
 	var hello wire.Hello
 	check(t, wire.Read(c, &hello))
@@ -159,7 +159,7 @@ func (u *unitTest) up(t *testing.T, instance string, rev int64) box {
 	check(t, wire.Write(c, wire.Reply{Counter: 1}))
 	check(t, receive(t, done))
 	check(t, l.Close())
-	return u.want(t, u.id, "running", rev, rev, instance)
+	return u.want(t, u.id, "running", rev, rev, testInstance(instance))
 }
 
 func TestUnitRace(t *testing.T) {
@@ -199,7 +199,7 @@ func TestUnitRace(t *testing.T) {
 			u.up(t, "next", 1)
 			// The old attempt's list reply cannot settle the same revision.
 			refused(t, "old watch still open", wire.Write(c, wire.Reply{Counter: 9}))
-			u.want(t, u.id, "running", 1, 1, "next")
+			u.want(t, u.id, "running", 1, 1, testInstance("next"))
 		})
 	}
 }
@@ -306,7 +306,7 @@ func TestUnitOrder(t *testing.T) {
 				check(t, wire.Write(c, wire.Reply{Counter: 1}))
 				check(t, receive(t, next))
 				check(t, l.Close())
-				u.want(t, u.id, "running", 1, 1, "later")
+				u.want(t, u.id, "running", 1, 1, testInstance("later"))
 				if u.starts != 2 || u.stops != 1 {
 					t.Fatal(u.starts, u.stops)
 				}
@@ -330,7 +330,7 @@ func TestUnitRecheck(t *testing.T) {
 			l, c, first := u.handshake(t, "live")
 			check(t, wire.Write(c, wire.Reply{Counter: 1}))
 			check(t, receive(t, first))
-			b := u.want(t, u.id, "running", 1, 1, "live")
+			b := u.want(t, u.id, "running", 1, 1, testInstance("live"))
 			r := getRouter(t, u.m, b)
 			admit(r)
 			call, finish, err := r.begin(t.Context(), true)
@@ -401,7 +401,7 @@ func TestUnitProtection(t *testing.T) {
 	check(t, err)
 	u.s.Settings.Protect = []string{u.s.Home + "/new.sock"}
 	check(t, u.set(ctx, true)) // a stale list leaves a running box in use
-	u.want(t, u.id, "running", 1, 1, "live")
+	u.want(t, u.id, "running", 1, 1, testInstance("live"))
 	if u.installs != 2 || u.starts != 1 {
 		t.Fatal("changed an active unit")
 	}
@@ -462,7 +462,7 @@ func TestUnitBind(t *testing.T) {
 				wantList(t, c)
 				check(t, wire.Write(c, snap))
 				check(t, receive(t, done))
-				u.want(t, u.id, "running", 2, 1, "first")
+				u.want(t, u.id, "running", 2, 1, testInstance("first"))
 				check(t, u.set(t.Context(), false))
 				u.up(t, "next", 2)
 				got, err := launch.ReadSettings(u.s.ConfigHome, u.id)
@@ -507,7 +507,7 @@ func TestUnitInterrupted(t *testing.T) {
 					u.state("", nil)
 				}
 				if cut == "retired" {
-					check(t, u.ended(ctx, u.want(t, u.id, "stopping", 1, 1, "before"), "exit", false))
+					check(t, u.ended(ctx, u.want(t, u.id, "stopping", 1, 1, testInstance("before")), "exit", false))
 				}
 			}
 			u.restart(t)
@@ -588,7 +588,7 @@ func TestUnitUncertain(t *testing.T) {
 				owner := getRouter(t, u.m, b)
 				u.state("up", errors.New("pending job or descendants"))
 				refused(t, "unproved stop", u.set(ctx, false))
-				u.want(t, u.id, "stopping", 1, 1, "same")
+				u.want(t, u.id, "stopping", 1, 1, testInstance("same"))
 				u.history(t, b, "")
 				if owner.ctx.Err() == nil {
 					t.Fatal("router survived stop")
@@ -695,7 +695,7 @@ func TestUnitStopBeforeStart(t *testing.T) {
 	if owner.ctx.Err() == nil {
 		t.Fatal("stop issued before detach")
 	}
-	row := u.want(t, u.id, "stopping", 1, 1, "before")
+	row := u.want(t, u.id, "stopping", 1, 1, testInstance("before"))
 	if _, err := u.m.router(ctx, u.id); err == nil {
 		t.Fatal("recreated router during stop")
 	}
@@ -747,12 +747,12 @@ func TestUnitCommit(t *testing.T) {
 				}
 			case "full": // the unit is stopped, and the reply doesn't claim the record says so
 				powerFailed(t, err, "box_failed", "check_failed")
-				u.want(t, u.id, "running", 1, 1, "same")
+				u.want(t, u.id, "running", 1, 1, testInstance("same"))
 				if u.stops != 1 || u.active != "" {
 					t.Fatal("still running", u.stops, u.active)
 				}
 			case "stopped":
-				u.want(t, u.id, "stopping", 1, 1, "same")
+				u.want(t, u.id, "stopping", 1, 1, testInstance("same"))
 				u.history(t, b, "")
 			}
 			u.exec(t, "DROP TRIGGER fail")

@@ -60,11 +60,17 @@ func listen(t *testing.T, root, id string) *net.UnixListener {
 	return l.(*net.UnixListener)
 }
 
+// testInstance gives a fake box a repeatable name for each launch.
+func testInstance(label string) string {
+	label = strings.ToUpper(strings.ReplaceAll(label, " ", ""))
+	return label + strings.Repeat("2", 26-len(label))
+}
+
 func (f *fixture) peer(t *testing.T, m *Manager) (box, *net.UnixListener) {
 	t.Helper()
-	b := f.live(t, "same")
+	b := f.live(t, testInstance("same"))
 	f.install(t, m, b.ID)
-	return f.want(t, b.ID, "running", 1, 1, "same"), listen(t, m.runtime, b.ID)
+	return f.want(t, b.ID, "running", 1, 1, b.Instance), listen(t, m.runtime, b.ID)
 }
 
 // install puts the box under the manager's folder, with its settings where the
@@ -264,7 +270,7 @@ func TestRuntimeOwnership(t *testing.T) {
 	_, err = r.watch(t.Context(), 0, 0)
 	refused(t, "watch after close", err)
 	check(t, lockRoot(t, root).Attach(g.db))
-	f.want(t, b.ID, "running", 1, 1, "same") // the store is borrowed
+	f.want(t, b.ID, "running", 1, 1, b.Instance) // the store is borrowed
 }
 
 func TestRouterSocketPin(t *testing.T) {
@@ -426,6 +432,31 @@ func (f *fixture) pair(t *testing.T, b box) [2]agent {
 	return pair
 }
 
+func TestInvalidInstanceIsLocal(t *testing.T) {
+	m, f := manager(t)
+	bad, l := f.peer(t, m)
+	good, other := f.peer(t, m)
+	r := getRouter(t, m, bad)
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.watch(t.Context(), 0, 0)
+		done <- err
+	}()
+	until := time.Now().Add(time.Minute)
+	check(t, l.SetDeadline(until))
+	c, err := l.Accept()
+	check(t, err)
+	defer c.Close()
+	check(t, c.SetDeadline(until))
+	check(t, wire.Write(c, wire.Hello{Version: wire.Version, Instance: "../.."}))
+	startEOF(t, c)
+	if err := receive(t, done); !errors.Is(err, client.ErrProtocol) {
+		t.Fatalf("invalid instance: %v", err)
+	}
+	watchPeer(t, getRouter(t, m, good), other, good.Instance, 1)
+	watchPeer(t, r, l, bad.Instance, 2)
+}
+
 func TestRouterIsolation(t *testing.T) {
 	m, f := manager(t)
 	ctx := t.Context()
@@ -448,7 +479,7 @@ func TestRouterIsolation(t *testing.T) {
 		check(t, f.settleInput(ctx, w, client.Written))
 		r := getRouter(t, m, b)
 		noRoute(t, r, 7, "bob")
-		peers[i] = watchPeer(t, r, listener, "same", uint64(i+1))
+		peers[i] = watchPeer(t, r, listener, b.Instance, uint64(i+1))
 		noRoute(t, r, 7, "bob")
 		admit(r)
 		refs[i] = lookup(t, r, 7, "bob")
@@ -678,7 +709,7 @@ func TestRouterShutdown(t *testing.T) {
 		return c, result
 	}
 	c, result := connect()
-	check(t, wire.Write(c, wire.Hello{Version: wire.Version, Instance: "wrong"}))
+	check(t, wire.Write(c, wire.Hello{Version: wire.Version, Instance: testInstance("wrong")}))
 	var mismatch *client.InstanceError
 	if err := <-result; !errors.As(err, &mismatch) || mismatch.Want != a.Instance {
 		t.Fatalf("lost recorded instance: %v", err)

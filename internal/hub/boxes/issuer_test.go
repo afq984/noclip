@@ -696,7 +696,7 @@ func TestIssuePreparation(t *testing.T) {
 	c, err := l.Accept()
 	check(t, err)
 	defer c.Close()
-	check(t, wire.Write(c, wire.Hello{Version: wire.Version, Instance: "replacement"}))
+	check(t, wire.Write(c, wire.Hello{Version: wire.Version, Instance: testInstance("replacement")}))
 	got = receive(t, result)
 	if e, ok := errors.AsType[*client.InstanceError](got.err); !ok || e.Want != b.Instance || got.start != (start{}) {
 		t.Fatalf("wrong handshake failure %+v", got)
@@ -709,8 +709,8 @@ func TestIssuePreparation(t *testing.T) {
 	}
 	f.exec(t, "UPDATE boxes SET runtime_dir=? WHERE id=?", m.runtime, b.ID)
 	check(t, f.ended(ctx, b, "replaced", true))
-	check(t, f.running(ctx, f.want(t, b.ID, "starting", 1, 1, ""), "replacement", 1))
-	next := f.want(t, b.ID, "running", 1, 1, "replacement")
+	check(t, f.running(ctx, f.want(t, b.ID, "starting", 1, 1, ""), testInstance("replacement"), 1))
+	next := f.want(t, b.ID, "running", 1, 1, testInstance("replacement"))
 	s := f.save(t, next, i, 1)
 	if err := r.recoverStart(ctx); !errors.Is(err, errStale) {
 		t.Fatalf("recovered wrong instance: %v", err)

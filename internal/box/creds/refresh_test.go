@@ -443,6 +443,14 @@ func (c *scriptedConn) Read(data []byte) (int, error)  { return c.replies.Read(d
 func (c *scriptedConn) Write(data []byte) (int, error) { return c.requests.Write(data) }
 func (c *scriptedConn) SetDeadline(time.Time) error    { return nil }
 
+func TestRefreshRejectsInvalidInstance(t *testing.T) {
+	c := new(scriptedConn)
+	must(t, wire.Write(&c.replies, wire.Hello{Version: wire.Version, Instance: "../.."}))
+	if _, err := Refresh(t.Context(), t.TempDir(), c, nil, nil); err == nil || c.requests.Len() != 0 {
+		t.Fatalf("invalid hello: %v, wrote %d bytes", err, c.requests.Len())
+	}
+}
+
 const process = 400
 
 var operations = []string{"start", "write", "close", "list", "forget"}
@@ -450,7 +458,7 @@ var operations = []string{"start", "write", "close", "list", "forget"}
 func script(t *testing.T, copies int, fail string) *scriptedConn {
 	t.Helper()
 	c := new(scriptedConn)
-	must(t, wire.Write(&c.replies, wire.Hello{Version: wire.Version, Instance: "test"}))
+	must(t, wire.Write(&c.replies, wire.Hello{Version: wire.Version, Instance: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}))
 	exit := 0
 	if fail == "exit" {
 		exit = 1
@@ -693,7 +701,7 @@ func stallingConn(t *testing.T) net.Conn {
 	client, peer := net.Pipe()
 	t.Cleanup(func() { client.Close(); peer.Close() })
 	go func() {
-		if wire.Write(peer, wire.Hello{Version: wire.Version, Instance: "stall"}) != nil {
+		if wire.Write(peer, wire.Hello{Version: wire.Version, Instance: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}) != nil {
 			return
 		}
 		var h wire.Hello

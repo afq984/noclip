@@ -50,7 +50,7 @@ func Refresh(ctx context.Context, hostHome string, conn net.Conn, enabled []Harn
 	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
 	defer stop()
 	var h wire.Hello
-	if wire.Read(conn, &h) != nil || h.Version != wire.Version || h.Instance == "" || wire.Write(conn, h) != nil {
+	if wire.Read(conn, &h) != nil || h.Version != wire.Version || !h.ValidInstance() || wire.Write(conn, h) != nil {
 		return nil, errors.New("box handshake failed")
 	}
 	return copyLogins(hostHome, selected, func(path string, src *os.File) error {
