@@ -315,8 +315,8 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
               start.draftKept &&
               (m.draft.trim() || m.boxFiles.of(newAgent).length)
                 ? html`<p class="box-notice" role="status">
-                    Your draft was kept. The failed agent's message wasn't added
-                    to it.
+                    Your draft was kept. The failed agent's message is still in
+                    its conversation.
                   </p>`
                 : nothing
             }

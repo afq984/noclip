@@ -139,6 +139,8 @@ test("Start again leaves a form that holds something else as it is", async ({
   await expect(harness(page)).toHaveValue("Codex");
   await expect(chips(page)).toHaveCount(1);
 
+  await expect(kept(page)).toContainText("still in its conversation");
+
   // With nothing of its own left, the form takes the failed one, once.
   await field(page).fill("");
   await screen(page).getByRole("button", { name: "Remove mine.md" }).click();
@@ -150,6 +152,24 @@ test("Start again leaves a form that holds something else as it is", async ({
     await expect(field(page)).toHaveValue("deploy");
     await expect(kept(page)).toHaveCount(0);
   }
+});
+
+test("Start again speaks of no message where this device has none", async ({
+  page,
+}) => {
+  await newAgent(page);
+  const route = await failed(page, "deploy");
+  await page.evaluate(() =>
+    document
+      .querySelector<HubFileView>("hub-file-view")!
+      .model.boxSends.reset(),
+  );
+  await go(page, "/new");
+  await field(page).fill("mine");
+  await go(page, route);
+  await again(page).press("Enter");
+  await expect(field(page)).toHaveValue("mine");
+  await expect(kept(page)).toHaveCount(0);
 });
 
 test("Start again changes nothing while another start waits", async ({
@@ -173,6 +193,7 @@ test("Start again changes nothing while another start waits", async ({
   await again(page).press("Enter");
   await expect(harness(page)).toHaveValue("Codex");
   await expect(field(page)).toHaveValue("For Codex");
+  await expect(kept(page)).toBeVisible();
 });
 
 test("/model starts nothing and opens nothing where nothing can be started", async ({

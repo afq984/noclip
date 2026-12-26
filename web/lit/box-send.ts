@@ -74,9 +74,9 @@ const cancelled = (s: BoxSendState) =>
 /** The messages to boxes' agents: a list and a cursor of their own, apart from the terminals'. */
 export class BoxSends {
   private list = new Signal.State<BoxMessage[]>([]);
+  private early: BoxSendState | undefined;
   /** What this tab has added to the list, changed or taken from it: all that it writes into
    * the store, which other tabs write too. */
-  private early: BoxSendState | undefined;
   private added = new Set<string>();
   private changed = new Set<string>();
   private removed = new Set<string>();

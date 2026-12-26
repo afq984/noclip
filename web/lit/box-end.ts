@@ -19,15 +19,17 @@ function startAgain(model: HubStore, a: Agent) {
   // Its × leads back to this conversation.
   history.replaceState({ ...history.state, over: true }, "", location.href);
   const start = model.agentStart;
+  // It says where the failed one's message is, if this device has one.
+  const said = !!(text || files.length);
   // A start on its way keeps the form as it was asked.
-  if (start.waiting || start.saving) return;
+  if (start.waiting || start.saving) return start.keepDraft(said);
   // What the form holds already gets no other agent's words, files or choices. Its own are
   // those an earlier "Start again…" of this one put there.
   const theirs = new Set(files.map((f) => f.blob));
   const other =
     (!!model.draft.trim() && model.draft !== text) ||
     model.boxFiles.of(newAgent).some((f) => !f.blob || !theirs.has(f.blob));
-  start.keepDraft(other);
+  start.keepDraft(other && said);
   if (other) return;
   start.choose(model, {
     place: { box: a.box!.box, folder: homeRelative(a.cwd ?? "") },

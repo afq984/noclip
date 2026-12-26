@@ -789,8 +789,9 @@ harness's name, as the hub gives it) and under it the harness's own last words, 
 plain text; without any, "Claude Code didn't start and gave no reason." Then "Start again…", which
 opens New agent with the same place, harness and model and the message this device sent. Where the
 form there holds other words or files, or a start is under way, nothing in it changes, and a line
-says "Your draft was kept. The failed agent's message wasn't added to it."
-The message stays as it was sent, without its own card and "Send again". While a message of the user's own stands in a
+says "Your draft was kept. The failed agent's message is still in its conversation", where this
+device has that message. The message stays as it was sent, without its own card and "Send again".
+While a message of the user's own stands in a
 conversation whose page hasn't come, neither "Loading conversation…" nor "No conversation yet." is
 said, so that it doesn't move (tasks/first-day-ux-3.md, points 1 and 2). A stopped agent's lost output
 and its switch to another conversation are said there too, in grey, like "Interrupted".
