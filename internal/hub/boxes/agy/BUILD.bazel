@@ -31,6 +31,7 @@ go_test(
         "lines_test.go",
         "links_test.go",
         "live_test.go",
+        "order_test.go",
         "reader_test.go",
         "steps_test.go",
         "traces_test.go",
