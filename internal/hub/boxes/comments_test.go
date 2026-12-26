@@ -1,9 +1,11 @@
 package boxes
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -275,9 +277,61 @@ func TestCommentWithoutSelection(t *testing.T) {
 }
 
 func sameComment(a, b transcript.Comment) bool {
-	if (a.Selection == nil) != (b.Selection == nil) || a.Selection != nil && *a.Selection != *b.Selection {
+	if (a.Selection == nil) != (b.Selection == nil) || a.Selection != nil && !reflect.DeepEqual(a.Selection, b.Selection) {
 		return false
 	}
 	return a.Path == b.Path && a.Line == b.Line && a.EndLine == b.EndLine && slices.Equal(a.Lines, b.Lines) &&
 		a.More == b.More && a.SeenAt == b.SeenAt && a.Text == b.Text
+}
+
+// Text selected in rendered Markdown is named by the source's lines and
+// characters, as far as they're certain.
+func TestSelectionSource(t *testing.T) {
+	c := transcript.Comment{Path: "/a.md", Line: 29, EndLine: 30, Lines: []string{"x", "y"}, Text: "t"}
+	at := func(source *transcript.Source, nth, of int) transcript.Comment {
+		c.Selection = &transcript.Selection{To: 1, Text: "w", Shown: true, Nth: nth, Of: of, Source: source}
+		return c
+	}
+	const shown = ", as shown without the markup"
+	for want, got := range map[string]transcript.Comment{
+		"Selected in line 29, characters 11-15" + shown + " (2nd of 3 there)":   at(&transcript.Source{From: []int{0, 10}, To: []int{0, 15}}, 2, 3),
+		"Selected in line 30, character 11" + shown:                             at(&transcript.Source{From: []int{1, 10}, To: []int{1, 11}}, 0, 0),
+		"Selected, from line 29, character 11, to line 30, character 4" + shown: at(&transcript.Source{From: []int{0, 10}, To: []int{1, 4}}, 0, 0),
+		"Selected, from line 29, character 11" + shown:                          at(&transcript.Source{From: []int{0, 10}}, 0, 0),
+		"Selected" + shown: at(nil, 0, 0),
+	} {
+		if badComment(got) || selected(got) != want {
+			t.Errorf("%q, refused %v, want %q", selected(got), badComment(got), want)
+		}
+	}
+	for name, source := range map[string]string{
+		"nothing": `{}`, "one number": `{"from":[0]}`, "three": `{"from":[0,1,2]}`, "negative line": `{"from":[-1,0]}`,
+		"negative character": `{"from":[0,-1]}`, "past the lines": `{"from":[2,0]}`, "to past them": `{"from":[0,0],"to":[2,0]}`,
+		"to before": `{"from":[1,0],"to":[0,5]}`, "to at from": `{"from":[0,3],"to":[0,3]}`, "empty to": `{"from":[0,3],"to":[]}`,
+	} {
+		var s transcript.Source
+		check(t, json.Unmarshal([]byte(source), &s))
+		if !badComment(at(&s, 0, 0)) {
+			t.Error(name, "is taken")
+		}
+	}
+	unshown := at(&transcript.Source{From: []int{0, 0}}, 0, 0)
+	unshown.Selection.Shown = false
+	if !badComment(unshown) {
+		t.Error("source of what isn't shown is taken")
+	}
+}
+
+// A message that a hub without selection sources saved is the same message when
+// it's posted with one.
+func TestSelectionSourceSameMessage(t *testing.T) {
+	with := []transcript.Comment{{Path: "/a.md", Line: 1, Lines: []string{"x"}, Text: "t",
+		Selection: &transcript.Selection{To: 1, Text: "x", Shown: true, Source: &transcript.Source{From: []int{0, 0}}}}}
+	without := withoutSource(with)
+	if with[0].Selection.Source == nil || without[0].Selection.Source != nil {
+		t.Fatal("changed what was posted, or kept it")
+	}
+	if !bytes.Equal(boxSend{Comments: with}.digest(), boxSend{Comments: without}.digest()) {
+		t.Error("two messages")
+	}
 }

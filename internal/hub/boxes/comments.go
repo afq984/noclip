@@ -50,7 +50,15 @@ func badSelection(c transcript.Comment) bool {
 	ordered := c.EndLine != 0 || s.Shown || s.From < s.To
 	return s.Text == "" || utf8.RuneCountInString(s.Text) > quotedRunes || !clean(s.Text) ||
 		s.From < 0 || s.To < 1 || !ordered ||
-		(s.Nth != 0 || s.Of != 0) && (s.Nth < 1 || s.Nth > s.Of || s.Of < 2)
+		(s.Nth != 0 || s.Of != 0) && (s.Nth < 1 || s.Nth > s.Of || s.Of < 2) ||
+		s.Source != nil && (!s.Shown || badSource(*s.Source, max(c.EndLine-c.Line, 0)))
+}
+
+// badSource checks a selection's places in the source of a comment whose last
+// line is last lines after its first.
+func badSource(s transcript.Source, last int) bool {
+	bad := func(at []int) bool { return len(at) != 2 || at[0] < 0 || at[0] > last || at[1] < 0 }
+	return bad(s.From) || s.To != nil && (bad(s.To) || slices.Compare(s.To, s.From) <= 0)
 }
 
 func commentsFit(words string, comments []transcript.Comment) bool {
@@ -68,6 +76,21 @@ func commentsFit(words string, comments []transcript.Comment) bool {
 		}
 	}
 	return len(comments) <= CommentCount && n <= CommentBytes
+}
+
+// withoutSource is comments as a message's digest has them. A hub that didn't
+// know a selection's source saved the message without it, and the app that sends
+// it again to a newer one has the same message.
+func withoutSource(comments []transcript.Comment) []transcript.Comment {
+	out := slices.Clone(comments)
+	for i, c := range out {
+		if c.Selection != nil && c.Selection.Source != nil {
+			s := *c.Selection
+			s.Source = nil
+			out[i].Selection = &s
+		}
+	}
+	return out
 }
 
 // withComments is the user's words and, under them, their comments written out.
@@ -109,14 +132,32 @@ func withComments(words string, comments []transcript.Comment) string {
 	return b.String()
 }
 
+// shownAt says where text selected in what Markdown shows is in the source of a
+// comment that begins at line, as far as that is known.
+func shownAt(line int, s *transcript.Source) string {
+	const shown = ", as shown without the markup"
+	switch {
+	case s == nil:
+		return "Selected" + shown
+	case s.To == nil:
+		return fmt.Sprintf("Selected, from line %d, character %d", line+s.From[0], s.From[1]+1) + shown
+	case s.To[0] != s.From[0]:
+		return fmt.Sprintf("Selected, from line %d, character %d, to line %d, character %d",
+			line+s.From[0], s.From[1]+1, line+s.To[0], s.To[1]) + shown
+	case s.To[1] == s.From[1]+1:
+		return fmt.Sprintf("Selected in line %d, character %d", line+s.From[0], s.To[1]) + shown
+	}
+	return fmt.Sprintf("Selected in line %d, characters %d-%d", line+s.From[0], s.From[1]+1, s.To[1]) + shown
+}
+
 // selected says where c's selected text is, counting characters from 1 with the
-// last one included, as people do. What Markdown shows has no places to give.
+// last one included, as people do.
 func selected(c transcript.Comment) string {
 	s := c.Selection
 	var at string
 	switch {
 	case s.Shown:
-		at = "Selected, as shown without the markup"
+		at = shownAt(c.Line, s.Source)
 	case c.EndLine != 0:
 		at = fmt.Sprintf("Selected, from line %d, character %d, to line %d, character %d", c.Line, s.From+1, c.EndLine, s.To)
 	case s.To == s.From+1:

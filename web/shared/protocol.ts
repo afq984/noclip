@@ -420,7 +420,13 @@ export interface CommentSelection {
   /** Markdown: `text` is what one reads, without the markup, and `from`, `to`, `nth` and `of`
    * count in that. */
   shown?: boolean;
+  /** Only with `shown`: where the selection is in the file's markup, as far as that's certain. */
+  source?: SourcePlaces;
 }
+/** Places in a comment's source lines, each `[line, character]`: the line counted from 0 at the
+ * comment's `line`, the character from 0 in code points. `from` is the first character's place,
+ * `to` the place after the last one's; without `to` only the first is certain. */
+export interface SourcePlaces { from: [number, number]; to?: [number, number] }
 /** What a message can take of comments. `bytes` counts its text and every comment's path, lines
  * text and selected text. `selection` says that the hub takes selected text. */
 export interface CommentLimits { bytes: number; count: number; selection?: boolean }
