@@ -21,19 +21,21 @@ type codec struct {
 	turnEnd  string                    // what is in each frame that ends a turn, maybe a subagent's, and in no other
 	// Whether the user and other agents can start, resume and write to its agents. Those of
 	// another are left by a later version of the hub, and only read, listed and ended.
-	offered      bool
-	first, last  string // startup steps, the same for a single step
-	step         func(*router, context.Context, child, string) (input, error)
-	earlyRefusal bool                             // requests may precede even the handshake reply
-	assigns      bool                             // the harness assigns the session
-	receipt      func(adapter.Observation) []byte // the harness can open a turn at a receipt
-	view         *viewHooks
-	launch       func(*router, context.Context, startIntent, registryScan, messaging, startIn) (start, error)
-	noAsk        string // the resolved mode that can start another harness
-	dispatch     func(context.Context, *sql.Conn, *gate, *input, string) (bool, error)
-	interrupt    func(input, string, string) (inputLine, error)
-	stop         func(input, claude.Checkpoint, string, string) (inputLine, bool, error)
-	refuse       func(string, permission) (inputLine, error)
+	offered       bool
+	first, last   string // startup steps, the same for a single step
+	step          func(*router, context.Context, child, string) (input, error)
+	match         func(context.Context, *sql.Conn, child, event) (string, error) // require a reply to a saved input
+	offsetRefusal bool                                                           // a server request ID can be reused
+	earlyRefusal  bool                                                           // requests may precede even the handshake reply
+	assigns       bool                                                           // the harness assigns the session
+	receipt       func(adapter.Observation) []byte                               // the harness can open a turn at a receipt
+	view          *viewHooks
+	launch        func(*router, context.Context, startIntent, registryScan, messaging, startIn) (start, error)
+	noAsk         string // the resolved mode that can start another harness
+	dispatch      func(context.Context, *sql.Conn, *gate, *input, string) (bool, error)
+	interrupt     func(input, string, string) (inputLine, error)
+	stop          func(input, claude.Checkpoint, string, string) (inputLine, bool, error)
+	refuse        func(string, permission) (inputLine, error)
 }
 
 // startsIn says whether an agent of a harness can be started or resumed in a box, if the box

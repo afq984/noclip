@@ -210,6 +210,7 @@ func (b *decodedBatch) prepare(ctx context.Context, c *sql.Conn, k child, curren
 		}
 	case safe:
 		initial, before := driver.turn, driver.turn
+		seen := map[string]bool{}
 		for i, e := range out.Events {
 			if end != 0 && e.End >= end {
 				break
@@ -217,7 +218,19 @@ func (b *decodedBatch) prepare(ctx context.Context, c *sql.Conn, k child, curren
 			if i == 0 || out.Events[i-1].End != e.End { // save the turn before this frame
 				before = driver.turn
 			}
-			if conflict := driver.apply(e); conflict != "" {
+			var conflict string
+			if codec.match != nil && (e.Kind == "control_ok" || e.Kind == "control_error" || e.Kind == "result") {
+				if seen[e.Correlation] {
+					conflict = "duplicate_reply"
+				} else if conflict, err = codec.match(ctx, c, k, e); err != nil {
+					return err
+				}
+				seen[e.Correlation] = true
+			}
+			if conflict == "" {
+				conflict = driver.apply(e)
+			}
+			if conflict != "" {
 				driver.turn = before
 				end, code = e.End, conflict
 				break

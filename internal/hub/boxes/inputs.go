@@ -217,11 +217,12 @@ var startSteps = map[string]struct {
 	"initialize": {"init:", 0, 1},
 	"handshake":  {"handshake:", 0, 1},
 	"thread":     {"thread:", 1, 2},
+	"session":    {"session:", 1, 1},
 }
 
 const (
-	isStartStep  = `IN ('initialize','handshake','thread')`
-	finalStepKey = `r.request_key IN ('init:'||s.job,'thread:'||s.job)`
+	isStartStep  = `IN ('initialize','handshake','thread','session')`
+	finalStepKey = `r.request_key IN ('init:'||s.job,'thread:'||s.job,'session:'||s.job)`
 )
 
 // A nil encoder selects a local Drain or Stop without an interrupt.

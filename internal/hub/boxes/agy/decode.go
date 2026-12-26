@@ -268,6 +268,10 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 	if method == "session/prompt" && o.Kind != "fault" {
 		o.Kind, o.Turn = "result", o.Correlation
 	}
+	if o.Kind == "control" {
+		// A matching UUID alone does not identify which step was answered.
+		p["method"] = clip(method)
+	}
 	o.Payload = payload(p)
 	out.Observations = append(out.Observations, o)
 	return true

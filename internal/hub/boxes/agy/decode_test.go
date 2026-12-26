@@ -56,6 +56,12 @@ func TestReplies(t *testing.T) {
 		t.Fatal(out)
 	}
 	for i, o := range out.Observations {
+		if o.Kind == "control" {
+			var got struct{ Method string }
+			if json.Unmarshal(o.Payload, &got) != nil || got.Method != []string{"session/new", "", "future", "future"}[i] {
+				t.Fatal("wrong control method", string(o.Payload))
+			}
+		}
 		if o.Correlation != id(i+1) {
 			t.Fatal(o)
 		}
