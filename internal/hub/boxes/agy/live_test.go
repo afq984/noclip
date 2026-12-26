@@ -89,3 +89,51 @@ func TestUnkeyed(t *testing.T) {
 		t.Fatal(older, top, err)
 	}
 }
+
+// Choices are sometimes followed by the reply to an answer before a
+// reader next runs. They belong at the tool that printed them.
+func TestChoicesBeforeReply(t *testing.T) {
+	s, _ := database(t, "schema", "question", "answered")
+	r, _ := reader(s)
+	r.Live(adapter.Live{Type: "tool_call_update", Frame: []byte(`{"params":{"update":{"toolCallId":"20000000-0000-4000-8000-000000000001"}}}`)})
+	r.Live(chunk("", "choices", false))
+	if r.Held() < len("choices") {
+		t.Error("unaccounted frame")
+	}
+	r.Live(chunk("step-3", "after-answer", false))
+	u := refresh(t, r)
+	if len(u.Entries) != 4 || u.Entries[2].Events[0].Text.Text != "choices" || u.Entries[3].Events[0].Text.Text != "after-answer" {
+		t.Fatal(u)
+	}
+}
+
+func TestMissingRow(t *testing.T) {
+	s, db := database(t, "schema", "steps")
+	execSQL(t, db, "DELETE FROM steps WHERE idx=1")
+	r, now := reader(s)
+	r.Live(chunk("step-1", "start-A", false))
+	u := refresh(t, r)
+	if len(u.Entries) != 25 || r.NextRead().IsZero() {
+		t.Fatal("not waiting for step 1")
+	}
+	fixture(t, db, "steps")
+	*now = r.NextRead()
+	next := refresh(t, r)
+	if len(next.Entries) != 1 || next.Entries[0].Events[1].Text.Text != "start-A end-A" {
+		t.Fatal(next)
+	}
+}
+
+func TestChangedTrajectory(t *testing.T) {
+	s, db := database(t, "schema", "steps")
+	r, now := reader(s)
+	r.Live(chunk("step-1", "foreign", false))
+	r.Live(chunk("", "old", false))
+	u := refresh(t, r)
+	execSQL(t, db, "UPDATE trajectory_meta SET trajectory_id=?", id(9))
+	*now = now.Add(time.Second)
+	next := refresh(t, r)
+	if !next.Whole || u.Gen == next.Gen || len(next.Entries) != 26 || next.Entries[1].Events[1].Text.Text != "start-A end-A" {
+		t.Fatal("stale frames survived replacement")
+	}
+}

@@ -15,13 +15,18 @@ import (
 // middle of a message, and the row can already include later deltas.
 type sample struct{ thought, answer strings.Builder }
 
+type standalone struct {
+	call  string
+	event t.Event
+}
+
 type stream struct {
 	checked, fallback bool
 	samples           map[int64]*sample
 	extras            map[int64]step
 	anchor            int64
 	call              string
-	waiting           []t.Event
+	waiting           []standalone
 	held              int
 }
 
@@ -88,8 +93,15 @@ func words(thought bool, text string) t.Event {
 }
 
 func (r *Reader) extra(ev t.Event) {
+	r.held += 256
+	if ev.Thinking != nil {
+		r.held += len(ev.Thinking.Text)
+	}
+	if ev.Text != nil {
+		r.held += len(ev.Text.Text)
+	}
 	if r.anchor == 0 {
-		r.waiting = append(r.waiting, ev)
+		r.waiting = append(r.waiting, standalone{r.call, ev})
 		return
 	}
 	r.place(r.anchor, ev)
@@ -101,17 +113,13 @@ func (r *Reader) place(after int64, ev t.Event) {
 	}
 	id := after + 1
 	for r.extras[id].ID != 0 {
+		if (id+1)%spacing == 0 {
+			s := r.extras[id]
+			s.Events = append(s.Events, ev)
+			r.extras[id] = s
+			return
+		}
 		id++
-	}
-	if id%spacing == 0 {
-		return
-	}
-	r.held += 256
-	if ev.Thinking != nil {
-		r.held += len(ev.Thinking.Text)
-	}
-	if ev.Text != nil {
-		r.held += len(ev.Text.Text)
 	}
 	r.extras[id] = step{Entry: conv.Entry{ID: id, Events: []t.Event{ev}}, key: fmt.Sprintf("frame-%s-%d", r.source.Session, id)}
 }
@@ -134,14 +142,14 @@ func (m *sample) matches(s step) bool {
 }
 
 func (r *Reader) compare(rows map[int64]step, last int64) {
-	for _, ev := range r.waiting {
+	for _, pending := range r.waiting {
 		after := last
 		for id, row := range rows {
-			if len(row.Events) != 0 && row.Events[0].Call != nil && row.Events[0].Call.CallID == r.call {
+			if len(row.Events) != 0 && row.Events[0].Call != nil && row.Events[0].Call.CallID == pending.call {
 				after = id
 			}
 		}
-		r.place(after, ev)
+		r.place(after, pending.event)
 	}
 	r.waiting = nil
 	if r.checked || r.fallback {

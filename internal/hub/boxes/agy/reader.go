@@ -120,6 +120,9 @@ func (r *Reader) single(ctx context.Context, trajectory string, id int64) (step,
 	if err != nil {
 		return step{}, err
 	}
+	if trajectory == p.trajectory && len(p.rows) == 0 {
+		return step{}, ErrNotReady
+	}
 	if trajectory != p.trajectory || len(p.rows) != 1 {
 		return step{}, ErrReplaced
 	}
@@ -154,7 +157,7 @@ func (r *Reader) Refresh(ctx context.Context) (conv.Update, error) {
 		}
 		if r.now().Before(r.retryUntil) {
 			r.wake(r.now().Add(recheck))
-			if errors.Is(err, ErrNotReady) {
+			if errors.Is(err, ErrNotReady) && len(r.samples) == 0 && r.gen == "" {
 				u.State = conv.Reading
 				return u, nil
 			}
@@ -168,6 +171,10 @@ func (r *Reader) Refresh(ctx context.Context) (conv.Update, error) {
 		}
 	} else {
 		r.retryUntil = time.Time{}
+	}
+	if r.trajectory != "" && p.trajectory != r.trajectory {
+		r.stream = stream{}
+		clear(r.watch)
 	}
 	rows := map[int64]step{}
 	var last int64
@@ -198,6 +205,10 @@ func (r *Reader) Refresh(ctx context.Context) (conv.Update, error) {
 			continue
 		}
 		s, e := r.single(ctx, p.trajectory, id)
+		if errors.Is(e, ErrNotReady) {
+			r.wake(r.now().Add(recheck))
+			continue
+		}
 		if e != nil {
 			return u, e
 		}
@@ -286,7 +297,7 @@ func (r *Reader) Entry(ctx context.Context, gen string, id int64) (conv.Entry, e
 		return s.shown(r.trajectory, r.Links), nil
 	}
 	s, err := r.single(ctx, r.trajectory, id)
-	if err == nil && len(s.Events) == 0 {
+	if errors.Is(err, ErrNotReady) || err == nil && len(s.Events) == 0 {
 		err = ErrReplaced
 	}
 	return s.Entry, err
