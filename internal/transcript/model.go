@@ -96,6 +96,21 @@ type Comment struct {
 	More    int      `json:"more,omitempty"` // lines of the range that Lines leaves out
 	SeenAt  int64    `json:"seenAt"`         // Unix ms
 	Text    string   `json:"text"`
+	// Selection is the words that are commented on, where not the whole lines.
+	Selection *Selection `json:"selection,omitempty"`
+}
+
+// Selection is the text the user selected in a comment's lines. From is the
+// place of its first character in the first line, counted from 0 in code points,
+// and To the place after its last one in the last line. With Shown, Text and the
+// places are of what Markdown shows, not of the file's markup.
+type Selection struct {
+	From  int    `json:"from"`
+	To    int    `json:"to"`
+	Text  string `json:"text"`          // long ones are cut in the middle, by the app
+	Nth   int    `json:"nth,omitempty"` // which of the Of places in the lines that have Text
+	Of    int    `json:"of,omitempty"`
+	Shown bool   `json:"shown,omitempty"`
 }
 
 // From names the agent that wrote the whole of a message. It is empty where

@@ -573,7 +573,7 @@ func (s *Server) welcomeBoxes(ctx context.Context, device string, welcome map[st
 	told := map[string]any{"harnesses": boxHarnesses, "sendVersion": version}
 	if s.Boxes.Attach != nil {
 		told["attach"] = s.Boxes.Attach
-		told["comments"] = map[string]int{"bytes": boxes.CommentBytes, "count": boxes.CommentCount}
+		told["comments"] = map[string]any{"bytes": boxes.CommentBytes, "count": boxes.CommentCount, "selection": true}
 	}
 	welcome["boxes"] = told
 	if why != "" {
