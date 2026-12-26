@@ -337,6 +337,9 @@ func (v *View) merge(rows []conv.Entry, fromStart bool, end int64, over map[*ite
 			from = min(from, m.ID)
 		}
 		if m.off != off || !reflect.DeepEqual(m.Events, e.Events) {
+			if m.off < 0 {
+				delete(v.writing, m.key) // a later frame of it says nothing new
+			}
 			b, _ := json.Marshal(e.Events)
 			*m = item{Entry: conv.Entry{ID: m.ID, Events: e.Events}, off: off, key: key, size: len(b), changed: now}
 		}

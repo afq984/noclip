@@ -94,6 +94,9 @@ func (p *page) next() {
 	if got, want := wire(p.t, held), wire(p.t, all.Entries); got != want {
 		p.t.Fatalf("a reader has\n%s\nof\n%s", got, want)
 	}
+	if slices.ContainsFunc(all.Entries, func(e conv.Entry) bool { return len(e.Events) == 0 }) {
+		p.t.Fatal("an entry has nothing")
+	}
 	if !slices.IsSortedFunc(all.Entries, func(a, b conv.Entry) int { return int(a.ID - b.ID) }) {
 		p.t.Fatal("the entries aren't in order")
 	}
@@ -203,8 +206,11 @@ func TestView(t *testing.T) {
 		t.Error("the command moved")
 	}
 	p.delta("m2", "ne.")
-	p.item("completed", "m2", "Done.")
 	p.file(filedMessage("m2", "Done."))
+	p.read()
+	p.is("> Again | Hello. | $print=hello | Quick. | Done.")
+	p.item("completed", "m2", "Done.") // its row was there first
+	p.is("> Again | Hello. | $print=hello | Quick. | Done.")
 	p.live("turn/completed", `{"turn":{"status":"completed"}}`)
 	p.read()
 	still("the turn's end")
@@ -329,8 +335,15 @@ func TestViewReaders(t *testing.T) {
 				p.delta(open, "x")
 			case k == 4 && open != "":
 				text := strings.Repeat("y", r.IntN(9000))
+				early := r.IntN(2) == 0 // the file is read before app-server has said so
+				if early {
+					row(filedMessage(open, text+open))
+					p.read()
+				}
 				p.item("completed", open, text+open)
-				row(filedMessage(open, text+open))
+				if !early {
+					row(filedMessage(open, text+open))
+				}
 				open = ""
 			case k == 5:
 				n++
