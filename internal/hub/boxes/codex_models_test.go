@@ -24,7 +24,6 @@ const codexModels = `{"data":[` +
 func TestCodexModels(t *testing.T) {
 	withCodex(t)
 	f := hostFleet(t)
-	check(t, f.m.SetRunning(t.Context(), launch.HostID, f.s, true))
 	f.paired(t, "dev_phone")
 	lists := func(harness string) string {
 		v, err := records{f.db}.view(t.Context(), launch.HostID, nil)
@@ -43,6 +42,7 @@ func TestCodexModels(t *testing.T) {
 			}
 		}
 	})
+	check(t, f.m.SetRunning(t.Context(), launch.HostID, f.s, true))
 	start := func(key, model, effort string) (agent, folder string, err error) {
 		files := map[string]string{"thread": thread1, "models": codexModels, "later-models": ""}
 		if own := map[string]string{"y": thread2, "z": thread1[:len(thread1)-1] + "3"}[key]; own != "" {
