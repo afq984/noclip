@@ -2,6 +2,7 @@ package agy
 
 import (
 	"bytes"
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -120,6 +121,30 @@ func TestUnknown(t *testing.T) {
 	}
 }
 
+func TestOddUpdates(t *testing.T) {
+	for _, tc := range []struct{ kind, body string }{
+		{"agent_message_chunk", `{"sessionUpdate":"agent_message_chunk","content":{"type":"text"}}`},
+		{"agent_thought_chunk", `{"sessionUpdate":"agent_thought_chunk","messageId":5,"content":{"type":"text","text":"x"}}`},
+		{"tool_call", `{"sessionUpdate":"tool_call","status":"pending"}`},
+		{"tool_call_update", `{"sessionUpdate":"tool_call_update"}`},
+		{"session/update", `{"content":"no kind"}`},
+		{"session/update", `42`},
+	} {
+		raw := update(session, tc.body)
+		out := replay(t, session, []byte(raw))
+		if len(out.Observations) != 0 || len(out.Live) != 1 || !out.Live[0].Unrecognized ||
+			out.Live[0].Type != tc.kind || string(out.Live[0].Frame) != raw {
+			t.Errorf("did not preserve %s as unrecognized", tc.body)
+		}
+	}
+	for _, other := range []string{"not-a-uuid", "", id(2)} {
+		out := replay(t, session, []byte(update(other, `{}`)))
+		if len(out.Observations) != 0 || len(out.Live) != 0 {
+			t.Errorf("displayed or suspended on a different session %q", other)
+		}
+	}
+}
+
 func TestFaults(t *testing.T) {
 	good := rpc("session/prompt", 9, `"result":{"stopReason":"end_turn"}`)
 	for _, bad := range []string{
@@ -132,8 +157,6 @@ func TestFaults(t *testing.T) {
 		rpc("session/prompt", 5, `"result":{"stopReason":"cancelled"},"error":null`),
 		rpc("session/prompt", 6, `"error":{}`),
 		strings.Replace(good, id(9), "bad", 1),
-		update(session, `{"sessionUpdate":"agent_message_chunk","content":{"type":"text"}}`),
-		update(session, `{"sessionUpdate":"tool_call_update"}`),
 	} {
 		out := replay(t, session, []byte(bad+good+strings.TrimSuffix(good, "\n")))
 		if len(out.Observations) != 3 || out.Observations[1].Turn != id(9) {
@@ -157,6 +180,21 @@ func TestLimits(t *testing.T) {
 	out := decode(t, adapter.Input{Checkpoint: adapter.Checkpoint{Stdout: 33}, Stdout: make([]byte, adapter.MaxLine), Stderr: bytes.Repeat([]byte("a"), 5000)})
 	if out.Stdout != 0 || out.Stderr != 5000 || len(out.Faults) != 1 || out.Faults[0].Code != "oversized" || out.Faults[0].Offset != 33 || len(Stderr(out.State)) != 4096 || len(out.State) > adapter.MaxState {
 		t.Fatal(out.Faults)
+	}
+}
+
+func TestLimitedOrRefusedPrompt(t *testing.T) {
+	for _, reason := range []string{"max_tokens", "max_turn_requests", "refusal"} {
+		out := replay(t, session, []byte(rpc("session/prompt", 4, `"result":{"stopReason":"`+reason+`"}`)))
+		if len(out.Observations) != 1 {
+			t.Fatal(out)
+		}
+		o := out.Observations[0]
+		var p struct{ Status, StopReason string }
+		if o.Kind != "result" || o.Correlation != id(4) || o.Turn != id(4) ||
+			json.Unmarshal(o.Payload, &p) != nil || p.StopReason != reason || p.Status != "failed" {
+			t.Errorf("%s: got %s %s", reason, o.Kind, o.Payload)
+		}
 	}
 }
 

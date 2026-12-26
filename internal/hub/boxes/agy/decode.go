@@ -137,26 +137,24 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 		out.Observations = append(out.Observations, o)
 		live.Unrecognized = method != "session/request_permission"
 	} else if method == "session/update" {
-		u := p.Update
-		if !uuid.MatchString(p.SessionID) || u.SessionUpdate == "" {
-			return false
+		// A display update can neither open a session nor end a turn.
+		if p.SessionID == "" {
+			return true
 		}
-		live.Type = clip(u.SessionUpdate)
+		u := p.Update
+		if u.SessionUpdate != "" {
+			live.Type = clip(u.SessionUpdate)
+		}
 		switch u.SessionUpdate {
 		case "agent_message_chunk", "agent_thought_chunk":
 			var content struct {
 				Type string
 				Text *string
 			}
-			if err != nil || json.Unmarshal(u.Content, &content) != nil || content.Type == "" || content.Type == "text" && content.Text == nil {
-				return false
-			}
-			live.Unrecognized = content.Type != "text"
+			live.Unrecognized = err != nil || json.Unmarshal(u.Content, &content) != nil ||
+				content.Type != "text" || content.Text == nil
 		case "tool_call", "tool_call_update":
-			if err != nil || u.ToolCallID == "" {
-				return false
-			}
-			live.Unrecognized = false
+			live.Unrecognized = err != nil || u.ToolCallID == ""
 		}
 	}
 	// Refuse foreign requests too, without displaying another session as ours.
@@ -224,6 +222,8 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 				p["status"] = "completed"
 			case "cancelled":
 				p["status"] = "interrupted"
+			case "max_tokens", "max_turn_requests", "refusal":
+				p["status"] = "failed"
 			default:
 				o.Kind = "fault"
 				p = object{"code": "stop_reason"}
