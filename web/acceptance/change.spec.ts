@@ -1,0 +1,297 @@
+import { test, expect } from "../shared/browser-test.ts";
+import type { Page } from "@playwright/test";
+import type { FileDiff } from "../shared/protocol.ts";
+
+/* A change an agent presented, where a file would be (api.md, "Presented changes"). */
+
+const agent = "/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed";
+const long = `\thttp.Error(w, "an order needs an Idempotency-Key header, one for each order it places", 400)`;
+const changed: FileDiff[] = [
+  {
+    path: "orders/handler.go",
+    op: "modify",
+    added: 2,
+    removed: 1,
+    hunks: [
+      {
+        old: [31, 3],
+        new: [31, 4],
+        lines: [
+          " func (s *Server) CreateOrder() {",
+          "-\torder := s.store.Insert(in)",
+          `+${long}`,
+          "+\treturn",
+          " }",
+        ],
+      },
+      { old: [90, 1], new: [91, 1], lines: [" // the end"] },
+    ],
+  },
+  {
+    path: "orders/keys.go",
+    op: "add",
+    added: 60,
+    removed: 0,
+    hunks: [
+      {
+        old: [0, 0],
+        new: [1, 60],
+        lines: Array.from({ length: 60 }, (_, i) => `+key ${i + 1}`),
+      },
+    ],
+  },
+  { path: "old.txt", moveTo: "new.txt", op: "move", added: 0, removed: 0 },
+  { path: "logo.png", op: "add", added: 0, removed: 0, binary: true },
+  {
+    path: "run.sh",
+    op: "modify",
+    added: 1,
+    removed: 1,
+    oldMode: "100644",
+    newMode: "100755",
+    oldNoNewline: true,
+    hunks: [{ old: [1, 1], new: [1, 1], lines: ["-exit 1", "+exit 0"] }],
+  },
+];
+
+const view = (page: Page) =>
+  page.getByRole("dialog", { name: "Change viewer" });
+const file = (page: Page, name: string) =>
+  view(page).getByRole("region", { name, exact: true });
+const head = (page: Page, name: string) =>
+  file(page, name).locator(".change-head button");
+const summary = (page: Page) => view(page).locator(".viewer-details small");
+const lines = (page: Page, name: string) =>
+  file(page, name)
+    .locator(".change-line")
+    .evaluateAll((rows) =>
+      rows.map((row) =>
+        [...row.children].map((cell) =>
+          (cell as HTMLElement).checkVisibility() ? cell.textContent : null,
+        ),
+      ),
+    );
+
+/** Has the agent present a change, and opens a revision of it. */
+async function open(page: Page, revision = 1, goto = true) {
+  if (goto) {
+    await page.goto(agent);
+    await expect(page.getByTestId("composer-input")).toBeVisible();
+  }
+  await page.evaluate(
+    ({ files, revision }) => {
+      const { change } = window.__mockHub!.presentChange("host", {
+        title: "Idempotency key for POST /orders",
+        files,
+      });
+      document.querySelector("hub-transcript")!.model.openChange({
+        box: "host",
+        change,
+        revision,
+        title: "Idempotency key",
+      });
+    },
+    { files: changed, revision },
+  );
+  await expect(view(page)).toBeVisible();
+}
+
+test.describe("at a desk", () => {
+  test.use({ viewport: { width: 1106, height: 723 } });
+
+  test("it stands beside the conversation, with every file and its lines", async ({
+    page,
+  }) => {
+    await open(page);
+    await expect(view(page).locator(".viewer-details b")).toHaveText(
+      "Idempotency key for POST /orders",
+    );
+    await expect(summary(page)).toHaveText(
+      /Revision\s+1\s+·\s+5 files\s+·\s+\+63 −2/,
+    );
+    // The list makes way, and the conversation stays usable.
+    await expect(page.locator(".desktop-agents")).toBeHidden();
+    await expect(page.getByTestId("conversation")).not.toHaveAttribute("inert");
+    await page.getByTestId("composer-input").fill("Two things:");
+    const box = (await view(page).boundingBox())!;
+    expect([box.x, box.width]).toEqual([400, 706]);
+
+    expect(await lines(page, "orders/handler.go")).toEqual([
+      ["31", "31", " ", "func (s *Server) CreateOrder() {"],
+      ["32", "", "−", "\torder := s.store.Insert(in)"],
+      ["", "32", "+", long],
+      ["", "33", "+", "\treturn"],
+      ["33", "34", " ", "}"],
+      ["90", "91", " ", "// the end"],
+    ]);
+    await expect(
+      file(page, "orders/handler.go").locator(".change-hunk"),
+    ).toHaveText(["@@ −31,3 +31,4 @@", "@@ −90,1 +91,1 @@"]);
+    await expect(head(page, "orders/keys.go")).toContainText("New");
+    await expect(head(page, "old.txt → new.txt")).toBeVisible();
+    await expect(file(page, "old.txt → new.txt")).toContainText(
+      "No lines changed.",
+    );
+    await expect(file(page, "logo.png")).toContainText(
+      "Binary file, not shown.",
+    );
+    await expect(file(page, "run.sh").locator(".change-note")).toHaveText([
+      "Mode 100644 → 100755",
+      "No newline at end of file",
+    ]);
+
+    // A line wraps, its rest further in than it begins: nothing scrolls sideways.
+    const stage = view(page).locator(".viewer-stage");
+    expect(await stage.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(
+      0,
+    );
+    const wrapped = file(page, "orders/handler.go")
+      .locator(".file-line-text")
+      .nth(2);
+    const starts = await wrapped.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return [...range.getClientRects()].map((r) => r.left);
+    });
+    expect(starts.length).toBeGreaterThan(1);
+    expect(starts.at(-1)!).toBeGreaterThan(starts[0]!);
+    // A tab is as wide as four characters.
+    const [plain, tabbed] = await file(page, "orders/handler.go")
+      .locator(".file-line-text")
+      .evaluateAll((texts) =>
+        texts.slice(0, 2).map((el) => {
+          const range = document.createRange();
+          const node = [...el.childNodes].find(
+            (n) => n.nodeType === 3 && n.textContent,
+          )!;
+          const at = node.textContent!.search(/\S/);
+          range.setStart(node, at);
+          range.setEnd(node, at + 1);
+          const { left, width } = range.getBoundingClientRect();
+          return (left - el.getBoundingClientRect().left) / width;
+        }),
+      );
+    expect(tabbed! - plain!).toBeCloseTo(4, 0);
+
+    // Neither a number nor a mark is part of what's selected.
+    const copied = await file(page, "orders/handler.go").evaluate((el) => {
+      const rows = el.querySelectorAll(".change-line");
+      const range = document.createRange();
+      range.setStartBefore(rows[1]!);
+      range.setEndAfter(rows[3]!);
+      getSelection()!.removeAllRanges();
+      getSelection()!.addRange(range);
+      return getSelection()!.toString();
+    });
+    expect(
+      copied
+        .split("\n")
+        .map((l) => l.trim())
+        .filter(Boolean),
+    ).toEqual(["order := s.store.Insert(in)", long.trim(), "return"]);
+  });
+
+  test("Escape and its × close it, and the list is back", async ({ page }) => {
+    await open(page);
+    await expect(
+      view(page).getByRole("button", { name: "Close change" }),
+    ).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(view(page)).toHaveCount(0);
+    await expect(page.locator(".desktop-agents")).toBeVisible();
+    await open(page, 1, false);
+    await view(page).getByRole("button", { name: "Close change" }).click();
+    await expect(view(page)).toHaveCount(0);
+  });
+
+  test("a file folds, and the list of files jumps to one", async ({ page }) => {
+    await open(page);
+    const stage = view(page).locator(".viewer-stage");
+    const top = async (name: string) =>
+      (await head(page, name).boundingBox())!.y -
+      (await stage.boundingBox())!.y;
+    // In the middle of a long file its head stays at the top.
+    await file(page, "orders/keys.go")
+      .getByText("key 40")
+      .scrollIntoViewIfNeeded();
+    expect(await top("orders/keys.go")).toBeCloseTo(1, 0);
+    await head(page, "orders/keys.go").click();
+    await expect(head(page, "orders/keys.go")).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    await expect(
+      file(page, "orders/keys.go").locator(".change-line"),
+    ).toHaveCount(0);
+    await expect(head(page, "orders/keys.go")).toBeInViewport();
+
+    const count = view(page).getByRole("button", { name: "5 files" });
+    await count.click();
+    const listed = view(page).getByRole("list", { name: "Files" });
+    await expect(listed.getByRole("button")).toHaveCount(5);
+    // Escape closes the list first.
+    await page.keyboard.press("Escape");
+    await expect(listed).toHaveCount(0);
+    await expect(view(page)).toBeVisible();
+    await count.click();
+    await listed.getByRole("button", { name: /orders\/keys\.go/ }).click();
+    // Unfolded again, at the top, the keyboard on its head.
+    await expect(listed).toHaveCount(0);
+    await expect(head(page, "orders/keys.go")).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    await expect(head(page, "orders/keys.go")).toBeFocused();
+    expect(await top("orders/keys.go")).toBeCloseTo(1, 0);
+  });
+
+  test("it says so where the change isn't there, and waits for the hub", async ({
+    page,
+  }) => {
+    await open(page, 7);
+    await expect(view(page)).toContainText("This change isn't here anymore.");
+    await expect(summary(page)).toHaveText("Revision 7");
+    await view(page).getByRole("button", { name: "Close change" }).click();
+    await expect(view(page)).toHaveCount(0);
+
+    await open(page, 1, false);
+    await expect(file(page, "run.sh")).toBeVisible();
+    await page.reload();
+    // Still open after a reload, as a file is.
+    await expect(file(page, "run.sh")).toBeVisible();
+  });
+});
+
+test.describe("on a phone", () => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  });
+
+  test("it fills the screen, with one column of numbers, and Back closes it", async ({
+    page,
+  }) => {
+    await open(page);
+    expect(await view(page).boundingBox()).toMatchObject({ x: 0, width: 390 });
+    await expect(page.getByTestId("conversation")).toHaveAttribute("inert");
+    // The new number, or a removed line's old one.
+    expect(
+      (await lines(page, "orders/handler.go")).map((l) => l.slice(0, 2)),
+    ).toEqual([
+      [null, "31"],
+      ["32", null],
+      [null, "32"],
+      [null, "33"],
+      [null, "34"],
+      [null, "91"],
+    ]);
+    const stage = view(page).locator(".viewer-stage");
+    expect(await stage.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(
+      0,
+    );
+    await page.goBack();
+    await expect(view(page)).toHaveCount(0);
+    await expect(page.getByTestId("composer-input")).toBeVisible();
+  });
+});

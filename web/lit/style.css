@@ -5014,6 +5014,193 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   }
 }
 
+/* ---------- a presented change ---------- */
+/* Where a file would be: all the change's files on one page, each head staying at the top while
+   one is in its file. */
+.viewer--change .viewer-stage {
+  grid-area: 2 / 1;
+  padding: 0 0 var(--space-4);
+}
+.viewer--change .viewer-details small {
+  overflow: visible;
+}
+.change-count {
+  display: inline-flex;
+  align-items: center;
+  /* Room for a finger, which takes none in the line. */
+  margin: calc(-1 * var(--space-2)) 0;
+  padding: var(--space-2) 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.change-count .chev {
+  rotate: 90deg;
+}
+.change-count[aria-expanded="true"] .chev {
+  rotate: 270deg;
+}
+.change-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0;
+  background: var(--bg-subtle);
+  border-block: 1px solid var(--border-subtle);
+  font: inherit;
+}
+.change-head button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--target);
+  padding: var(--space-1) var(--space-3);
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  text-align: left;
+}
+.change-head button[aria-expanded="true"] .chev {
+  rotate: 90deg;
+}
+.change-head .path,
+.change-list .path {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.change-op {
+  color: var(--text-muted);
+}
+.change-counts {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.change-note,
+.change-hunk {
+  margin: 0;
+  padding: var(--space-1) var(--space-3);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+.change-hunk {
+  font-family: var(--font-mono);
+  user-select: none;
+}
+.change-line {
+  --number: calc(var(--digits) + 2 * var(--space-2));
+  --tab: 4;
+  display: grid;
+  grid-template-columns: var(--number) var(--number) 2ch minmax(0, 1fr);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+.change-old,
+.change-new {
+  padding: 0 var(--space-2);
+  color: var(--text-muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.change-sign {
+  user-select: none;
+}
+.change-line--add {
+  background: var(--diff-add-bg);
+}
+.change-line--add .change-sign {
+  color: var(--diff-add-sign);
+}
+.change-line--del {
+  background: var(--diff-del-bg);
+}
+.change-line--del .change-sign {
+  color: var(--diff-del-sign);
+}
+/* Long lines wrap, two characters further in than their line. Where it begins with tabs, to the
+   next tab stop: they're counted from where the wrapped rest begins. */
+.change-line .file-line-text {
+  --hang: round(
+    up,
+    calc((var(--indent, 0) + var(--tabs, 0) * var(--tab) + 2) * 1ch),
+    calc(var(--stop, 1) * 1ch)
+  );
+  min-width: 0;
+  padding-left: var(--hang);
+  text-indent: calc(-1 * var(--hang));
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: var(--tab);
+}
+/* The files, to jump from: over the top of the change. */
+.change-list {
+  grid-area: 2 / 1;
+  align-self: start;
+  z-index: 2;
+  max-height: 100%;
+  overflow: auto;
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  list-style: none;
+  background: var(--bg-card);
+  border-bottom: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-1);
+}
+.change-list button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--target);
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  text-align: left;
+}
+@media (pointer: fine) {
+  .change-head button {
+    min-height: 36px;
+  }
+  .change-list button {
+    min-height: var(--row-fine);
+  }
+  .change-list button:hover {
+    background: var(--bg-hover);
+  }
+}
+/* A phone has one column of numbers, the new one or a removed line's old one, and no @@ line. */
+@media (max-width: 899px) {
+  .change-line {
+    --tab: 2;
+    grid-template-columns: var(--number) 2ch minmax(0, 1fr);
+  }
+  .change-line:not(.change-line--del) .change-old,
+  .change-line--del .change-new {
+    display: none;
+  }
+  .change-hunk {
+    padding: 0;
+    font-size: 0;
+    line-height: 0;
+  }
+  .change-line ~ .change-hunk {
+    margin-block: var(--space-1);
+    border-top: 1px solid var(--border);
+  }
+}
+
 /* ---------- comments on lines ---------- */
 /* Under its lines, from where the code starts, and in sight when the code scrolls sideways. */
 .comment {

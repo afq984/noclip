@@ -78,6 +78,12 @@ Settings; below it *Needs you*, then the machine groups. All ten fixture rows fi
   A cursor that's in the field stays there as a file opens. Escape closes the file after whatever
   is in front of it: a menu, a sheet, a picture, an open
   comment. The conversation's text wraps anew; the link that was pressed stays where it is.
+- A change an agent presented (api.md, "Presented changes") stands where a file does, over the
+  screen on a phone. Its head has the title, the revision, the number of files, which lists them to
+  jump to one, and the counts. All files are on one page, each under a grey head that stays at the
+  top while one is in the file, and folds it. Old and new lines are in one column at every width,
+  with both numbers at a desk and one on a phone, where the `@@` lines are left out too. Lines wrap,
+  the rest two characters further in. Neither numbers nor the `+` and `−` are part of a selection.
 - Transcript, Ask card and composer share one centred `--measure-conversation` (736 px) column, so
   reading and answering line up.
 - Settings is a 560 px dialog. The health word sits in the list header, and strips span the
@@ -309,5 +315,6 @@ The mockups use [tokens.css](mockups/tokens.css). The Lit app uses
 | Conversation header, dock, composer, keypad | [app.ts](../../../web/lit/app.ts) |
 | Working row and Stop | [transcript.ts](../../../web/lit/transcript.ts) |
 | Message text, tool steps, diffs | [event.ts](../../../web/lit/event.ts) and [transcript.ts](../../../web/lit/transcript.ts) |
+| A presented change | [change-view.ts](../../../web/lit/change-view.ts) |
 | Ask card and options | [ask.ts](../../../web/lit/ask.ts) |
 | Screen, footer, and Keys | [screen.ts](../../../web/lit/screen.ts) |
