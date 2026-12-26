@@ -417,10 +417,15 @@ for (const total of [5, 52]) {
     ).toBe(true);
 
     if (total > 50) {
+      // Without scrolling to it: at the top the page loads by itself, and the button goes.
+      const press = () =>
+        log
+          .getByRole("button", { name: "Load earlier messages" })
+          .evaluate((button: HTMLElement) => button.click());
       await expect(log.locator('[data-chat-msg="msg_undated1"]')).toHaveCount(
         0,
       );
-      await log.getByRole("button", { name: "Load earlier messages" }).click();
+      await press();
       await expect(
         log.getByText("Earlier transcript event", { exact: true }),
       ).toBeAttached();
@@ -430,7 +435,7 @@ for (const total of [5, 52]) {
       expect(earlier?.limit).toBe(50);
       expect(earlier?.window?.fromStart).toBe(false);
       expect(earlier?.window?.since).toBeUndefined();
-      await log.getByRole("button", { name: "Load earlier messages" }).click();
+      await press();
       await expect(
         log.getByText("First transcript event", { exact: true }),
       ).toBeAttached();
