@@ -207,8 +207,9 @@ const CHAT_INLINE_RE = "(`+)()|" + INLINE_TAIL;
 // remaining text is simply left as text.
 const MAX_INLINE_DEPTH = 6;
 
-/** Link reference definitions of one document: normalised label to the address it names. */
-export type RefDefs = ReadonlyMap<string, string>;
+/** Link reference definitions of one document: normalised label to the address it names, and
+ * whether a link has used it. */
+export type RefDefs = ReadonlyMap<string, { address: string; used: boolean }>;
 
 /**
  * How many more `![alt](src)` of one document may become image spans. Shared by every inline parse
@@ -227,6 +228,7 @@ interface DocContext {
   defs: RefDefs;
   images?: ImageBudget;
   chat: boolean;
+  file: boolean;
   remainingTableCells?: number;
 }
 
@@ -351,10 +353,14 @@ export function parseInline(
       const key = refKey(
         m[9] === undefined || m[9].trim() === "" ? label : m[9],
       );
-      const rawHref = defs?.get(key);
-      if (rawHref !== undefined && !inLink) pushLink(label, rawHref);
-      else if (rawHref !== undefined) push({ kind: "text", text: label });
-      else {
+      const def = defs?.get(key);
+      if (def) {
+        // Brackets alone may be prose, as in "2 [FAIL] lines": only a web address makes them a link.
+        if (m[8] !== undefined || externalHref(def.address) !== null)
+          def.used = true;
+        if (inLink) push({ kind: "text", text: label });
+        else pushLink(label, def.address);
+      } else {
         // No such definition: it is a bracket in prose. Take the `[` as text and rescan after it, so
         // `[**a**]` keeps its bold and a link further along the line still links.
         push({ kind: "text", text: "[" });
@@ -427,7 +433,7 @@ export function collectRefDefs(
   lines: readonly string[],
   chat = false,
 ): RefDefs {
-  const defs = new Map<string, string>();
+  const defs = new Map<string, { address: string; used: boolean }>();
   let fence: string | undefined;
   for (const line of lines) {
     if (fence !== undefined) {
@@ -441,9 +447,18 @@ export function collectRefDefs(
     }
     if (defs.size >= MAX_REF_DEFS) continue;
     const def = readRefDef(line);
-    if (def !== null && !defs.has(def[0])) defs.set(def[0], def[1]);
+    if (def !== null && !defs.has(def[0]))
+      defs.set(def[0], { address: def[1], used: false });
   }
   return defs;
+}
+
+/** Whether `line` is a definition that isn't drawn. In a file that is every one. Elsewhere it's the
+ * one its links use: a second for the same label is text, unless it says the same. */
+function hidesLine(line: string, { defs, file }: DocContext): boolean {
+  const def = readRefDef(line);
+  const known = def && defs.get(def[0]);
+  return !!known && (file || known.address === def[1]);
 }
 
 const HEADING = /^(#{1,6})\s+(.*)$/;
@@ -605,14 +620,18 @@ const startsTable = (line: string, next: string | undefined) =>
   TABLE_DELIM.test(next) &&
   splitRow(next).length === splitRow(line).length;
 
-const endsParagraph = (line: string, next: string | undefined, chat: boolean) =>
+const endsParagraph = (
+  line: string,
+  next: string | undefined,
+  doc: DocContext,
+) =>
   line.trim() === "" ||
   HEADING.test(line) ||
-  readFence(line, chat) !== undefined ||
+  readFence(line, doc.chat) !== undefined ||
   RULE.test(line) ||
   QUOTE.test(line) ||
   LIST_ITEM.test(line) ||
-  readRefDef(line) !== null ||
+  hidesLine(line, doc) ||
   startsTable(line, next);
 
 /** Where the blocks indented by `indent` from line `from` on end: they belong to the item before.
@@ -621,9 +640,10 @@ function itemEnd(
   lines: readonly string[],
   from: number,
   indent: number,
-  chat: boolean,
+  doc: DocContext,
   first?: string,
 ): number {
+  const { chat } = doc;
   let end = from;
   let i = from;
   // An unindented line may go on with the paragraph before it, but with nothing else.
@@ -636,7 +656,7 @@ function itemEnd(
       continue;
     }
     const inside = indentOf(line) >= indent;
-    if (!inside && !(text && !endsParagraph(line, lines[i + 1], chat))) break;
+    if (!inside && !(text && !endsParagraph(line, lines[i + 1], doc))) break;
     const fence = inside ? readFence(line, chat) : undefined;
     i++;
     if (fence) {
@@ -702,6 +722,8 @@ export function markdownWindowStart(lines: readonly string[], start: number) {
  * `images` asks for `![alt](src)` as image spans, the first {@link MAX_DOCUMENT_IMAGES} of the
  * document in reading order; without it every image is its alt text, as the transcript wants.
  * `breaks` keeps single source line breaks in prose. By default prose reflows.
+ * `file` is for a Markdown file, whose link definitions never show: authors keep notes in them. In
+ * what an agent writes, one that no link uses is text, such as "[FAIL]: TestFoo".
  */
 export function parseMarkdown(
   source: string,
@@ -709,6 +731,7 @@ export function parseMarkdown(
     images?: boolean;
     breaks?: boolean;
     chat?: boolean;
+    file?: boolean;
     maxTableCells?: number;
     refs?: RefDefs;
     onHeading?: (line: number, block: number) => void;
@@ -717,23 +740,37 @@ export function parseMarkdown(
 ): MdBlock[] {
   const lines = source.split("\n");
   const chat = opts.chat === true;
+  const file = opts.file === true;
+  const parse = (
+    defs: RefDefs,
+    onHeading = opts.onHeading,
+    onPart = opts.onPart,
+  ) =>
+    parseBlocks(
+      lines,
+      {
+        defs,
+        chat,
+        file,
+        ...(opts.images ? { images: { left: MAX_DOCUMENT_IMAGES } } : {}),
+        ...(opts.maxTableCells !== undefined
+          ? { remainingTableCells: opts.maxTableCells }
+          : {}),
+      },
+      opts.breaks ? "\n" : " ",
+      0,
+      onHeading,
+      onPart,
+    );
   const defs = opts.refs ?? collectRefDefs(lines, chat);
-  const doc: DocContext = {
-    defs,
-    chat,
-    ...(opts.images ? { images: { left: MAX_DOCUMENT_IMAGES } } : {}),
-    ...(opts.maxTableCells !== undefined
-      ? { remainingTableCells: opts.maxTableCells }
-      : {}),
-  };
-  return parseBlocks(
-    lines,
-    doc,
-    opts.breaks ? "\n" : " ",
-    0,
-    opts.onHeading,
-    opts.onPart,
-  );
+  if (file || !defs.size) return parse(defs);
+  // What a link uses is known once all is read; then it's read again without the rest.
+  const quiet = () => {};
+  const blocks = parse(defs, quiet, quiet);
+  const used = new Map([...defs].filter(([, def]) => def.used));
+  return used.size < defs.size || opts.onHeading || opts.onPart
+    ? parse(used)
+    : blocks;
 }
 
 function parseBlocks(
@@ -776,10 +813,8 @@ function parseBlocks(
       continue;
     }
 
-    // A definition names an address for the links that use it and draws nothing itself. One that no
-    // link can use reads as text.
-    const def = readRefDef(line);
-    if (def !== null && doc.defs.has(def[0])) {
+    // A definition names an address for the links that use it and draws nothing itself.
+    if (hidesLine(line, doc)) {
       i++;
       continue;
     }
@@ -841,7 +876,7 @@ function parseBlocks(
           const body = [task ? words.slice(task[0].length) : words];
           while (
             i < lines.length &&
-            !endsParagraph(lines[i]!, lines[i + 1], chat)
+            !endsParagraph(lines[i]!, lines[i + 1], doc)
           )
             body.push(lines[i++]!.trim());
           md.spans = parseBounded(
@@ -851,7 +886,7 @@ function parseBlocks(
           );
           if (md.spans.length) onPart?.(md, start + 1, i, "List item");
         }
-        const end = nests ? itemEnd(lines, i, indent, chat, first) : i;
+        const end = nests ? itemEnd(lines, i, indent, doc, first) : i;
         if (end > i) {
           const inner = lines.slice(i, end);
           if (first !== undefined) inner[0] = first;
@@ -934,7 +969,7 @@ function parseBlocks(
     // Paragraph: consecutive lines until a blank or the start of another block.
     const start = i;
     const para = [lines[i++]!.trim()];
-    while (i < lines.length && !endsParagraph(lines[i]!, lines[i + 1], chat)) {
+    while (i < lines.length && !endsParagraph(lines[i]!, lines[i + 1], doc)) {
       para.push(lines[i]!.trim());
       i++;
     }

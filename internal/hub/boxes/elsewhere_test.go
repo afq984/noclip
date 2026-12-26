@@ -26,8 +26,8 @@ import (
 )
 
 func (f *fleet) tellElsewhere(a AgentRun, now *hub.BoxElsewhere) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
+	f.wentMu.Lock()
+	defer f.wentMu.Unlock()
 	if f.went == nil {
 		f.went = make(map[string]string)
 	}
@@ -50,8 +50,8 @@ func (f *fleet) elsewhere(t *testing.T, agent, want string) {
 		}
 	}()
 	until(t, "another program: "+want, func() bool {
-		f.mu.Lock()
-		defer f.mu.Unlock()
+		f.wentMu.Lock()
+		defer f.wentMu.Unlock()
 		got = f.went[agent]
 		return got == want
 	})

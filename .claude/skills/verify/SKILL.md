@@ -62,7 +62,7 @@ each one's last question), `out` (the folder for your own screenshots), and:
 - `until("what went wrong", async () => …)` waits for something to be so.
 
 A message with `@do [["Bash",{"command":"…"}]]` makes the agent run that tool; `@slow 20` keeps it
-working for 20 s. A step that's worth keeping goes into `steps.mjs`.
+working for 20 s; a line `@wait 8` holds its answer back 8 s and leaves the words. A step that's worth keeping goes into `steps.mjs`.
 
 ## The test account
 
