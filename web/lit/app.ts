@@ -1383,9 +1383,10 @@ export class HubApp extends SignalWatcher(LitElement) {
     </button>`;
   }
   private conversation() {
-    if (this.hub.deletedBox)
+    const deleted = this.hub.deletedBox;
+    if (deleted)
       return html`<section class="conversation conv-pane empty">
-        <p>${this.hub.deletedBox} was deleted.</p>
+        <p>${deleted}</p>
         <button class="btn" @click=${() => this.navigate("/")}>
           Back to Agents
         </button>

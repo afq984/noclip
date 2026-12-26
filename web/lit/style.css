@@ -729,6 +729,10 @@ hub-agents .pane-header .reload {
   overflow-wrap: anywhere;
   margin-block: var(--space-2);
 }
+.box-notice .delete-box {
+  max-width: 100%;
+  white-space: normal;
+}
 .box-sheet-title + .box-sheet-act {
   margin-top: var(--space-4);
 }

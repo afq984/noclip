@@ -43,7 +43,7 @@ export class BoxAsks {
         text:
           reply?.t === "err"
             ? `Box ${now.label} wasn't deleted. Try again from ⋯.`
-            : `The hub hasn't confirmed whether Box ${now.label} was deleted.`,
+            : "No answer from the hub. If this box is still here once you're connected, delete it again from ⋯.",
       });
     }
   }

@@ -786,20 +786,39 @@ test("deletion in another tab drops only this box, including offline work", asyn
   });
   await settle();
   assert.equal(model.route, "/a/box:b-scenario/a-scenario");
-  assert.equal(model.deletedBox, "Box agent-working");
+  const deleting =
+    "Box agent-working is being deleted. Its conversations are gone.";
+  assert.equal(model.deletedBox, deleting);
   assert.equal(model.boxSends.unsent, 0);
   assert.equal(saved().messages.length, 0);
   assert.match(
     model.error!,
-    /Box agent-working was deleted, so 2 messages weren't sent/,
+    /Box agent-working is being deleted, so 2 messages weren't sent/,
   );
   assert.deepEqual(model.drafts, {
     "box:b-scenario2/a": "neighbor",
     "box:host/a": "host",
   });
   assert.equal(model.pages.has(key), false);
+  receive({
+    t: "agents.delta",
+    v: 101,
+    boxUpsert: [
+      {
+        ...b,
+        phase: "deleting",
+        reason: "delete_files",
+        deletion: { why: "Home changed", left: ["/trial/home"] },
+      },
+    ],
+  });
+  assert.equal(model.deletedBox, deleting);
+  receive({ t: "agents.delta", v: 102, boxRemove: [b.box] });
+  assert.match(
+    model.error,
+    /Box agent-working was deleted, so 2 messages weren't sent/,
+  );
   model.error = "";
-  receive({ t: "agents.delta", v: 101, boxRemove: [b.box] });
   receive({
     t: "conv.page",
     ...page,
@@ -811,7 +830,7 @@ test("deletion in another tab drops only this box, including offline work", asyn
     model.boxes.some((x) => x.box === b.box),
     false,
   );
-  assert.equal(model.deletedBox, "Box agent-working");
+  assert.equal(model.deletedBox, "Box agent-working was deleted.");
   assert.equal(model.error, "");
   assert.equal(posted().length, 0);
 });
@@ -831,7 +850,7 @@ test("a missed deletion is learned from the next snapshot and a lost reply never
   ]);
   assert.equal(
     model.boxAsks.failure({ ...b }),
-    "The hub hasn't confirmed whether Box agent-working was deleted.",
+    "No answer from the hub. If this box is still here once you're connected, delete it again from ⋯.",
   );
   assert.equal(requests.length, 1);
   assert.equal(requests[0]!.t, "box.delete");
@@ -844,10 +863,10 @@ test("a missed deletion is learned from the next snapshot and a lost reply never
     boxes: [],
   });
   await settle();
-  assert.equal(model.deletedBox, "Box agent-working");
+  assert.equal(model.deletedBox, "Box agent-working was deleted.");
   assert.deepEqual(model.drafts, {});
   model.route = "/a/box:b-old/old";
-  assert.equal(model.deletedBox, "This box");
+  assert.equal(model.deletedBox, "This box was deleted.");
   model.route = "/a/box:host/old";
   assert.equal(model.deletedBox, undefined);
   assert.equal(requests.length, 1);

@@ -905,10 +905,13 @@ export class HubStore extends HubState {
   get deletedBox() {
     const m = this.route.split("/")[2];
     if (!m?.startsWith("box:b-")) return;
-    if (this.deleted.has(m)) return this.deleted.get(m);
     const b = this.boxes.find((b) => boxMachine(b.box) === m);
-    if (b?.phase === "deleting") return "Box " + b.label;
-    if (this.ready && this.boxSupport?.delete && !b) return "This box";
+    if (b?.phase === "deleting")
+      return `Box ${b.label} is being deleted. Its conversations are gone.`;
+    const name = this.deleted.get(m);
+    if (name) return `${name} was deleted.`;
+    if (this.ready && this.boxSupport?.delete && !b)
+      return "This box was deleted.";
   }
   private boxesListed(next: Box[], removed?: string[]) {
     const before = this.boxes;
