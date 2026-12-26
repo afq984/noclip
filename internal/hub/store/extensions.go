@@ -41,7 +41,7 @@ func (s *Store) migrateExtensions() error {
 			if _, err := c.ExecContext(ctx, string(b)); err != nil {
 				return err
 			}
-			if _, err := c.ExecContext(ctx, "INSERT INTO meta(k,v) VALUES(?,'1')", x.marker); err != nil {
+			if err := c.QueryRowContext(ctx, "INSERT INTO meta(k,v) VALUES(?,'1') RETURNING 1", x.marker).Scan(&done); err != nil {
 				return err
 			}
 		}

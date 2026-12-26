@@ -331,7 +331,8 @@ func TestBoxDeletionIndexes(t *testing.T) {
 		t.Fatalf("analysis_limit after box removal = %d, want 5000", limit)
 	}
 	for table, indexes := range map[string][]string{
-		"box_starts":   {"box_expected_job", "box_origin_job", "box_resume_job", "box_request_job"},
+		"box_starts": {"box_expected_job", "box_origin_job", "box_resume_job", "box_request_job",
+			"agent_expected_job", "agent_origin_job"},
 		"box_requests": {"box_event_match"},
 	} {
 		rows, err := f.db.DB.Query("EXPLAIN QUERY PLAN DELETE FROM " + table + " WHERE box='b'")

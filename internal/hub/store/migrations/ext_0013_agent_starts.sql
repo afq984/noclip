@@ -26,5 +26,9 @@ CREATE TABLE agent_starts (
   ELSE
     expected_job IS NULL AND origin_job IS NULL AND origin_turn IS NULL
   END IS TRUE),
+  FOREIGN KEY (box, expected_job) REFERENCES box_starts(box, job),
+  FOREIGN KEY (box, origin_job) REFERENCES box_starts(box, job),
   FOREIGN KEY (box, job) REFERENCES box_starts(box, job) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
+CREATE INDEX agent_expected_job ON agent_starts(box, expected_job) WHERE expected_job IS NOT NULL;
+CREATE INDEX agent_origin_job ON agent_starts(box, origin_job) WHERE origin_job IS NOT NULL;

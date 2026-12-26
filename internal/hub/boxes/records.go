@@ -407,7 +407,8 @@ func (r records) remove(ctx context.Context, b box) error {
 		defer c.ExecContext(context.Background(), "PRAGMA analysis_limit="+limit)
 		if _, err := c.ExecContext(ctx, `PRAGMA analysis_limit=1000;
 			ANALYZE box_expected_job; ANALYZE box_origin_job; ANALYZE box_resume_job;
-			ANALYZE box_request_job; ANALYZE box_event_match`); err != nil {
+			ANALYZE box_request_job; ANALYZE box_event_match;
+			ANALYZE agent_expected_job; ANALYZE agent_origin_job`); err != nil {
 			return err
 		}
 		return c.QueryRowContext(ctx, `DELETE FROM boxes WHERE id=? AND phase='deleting' AND launch_revision IS NULL

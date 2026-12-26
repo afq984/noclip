@@ -1,8 +1,11 @@
 package boxes
 
 import (
+	"database/sql"
 	"strings"
 	"testing"
+
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
 // codexStart saves a start of a Codex agent, with a thread it names or none yet.
@@ -43,12 +46,64 @@ func TestCodexStart(t *testing.T) {
 		t.Errorf("%+v %v", a, err)
 	}
 
+	first := s.startIntent
+	if first.Message = "digest"; first.valid() {
+		t.Error("takes a first message, whose line only Claude Code could read")
+	}
 	next := f.plan(t, b, startIntent{Source: "device", Key: "k", Kind: "agent", Agent: "y", Harness: "codex", Operation: "create"}, 2)
 	next.Starter, next.StockVersion, next.Resolved = "owner", 2, s.Resolved
 	f.exec(t, "CREATE TRIGGER interrupt BEFORE INSERT ON agent_starts BEGIN SELECT RAISE(IGNORE); END")
 	refused(t, "a start without its details", f.saveStart(ctx, next, next.Pending))
 	f.exec(t, "DROP TRIGGER interrupt")
 	f.plan(t, b, next.startIntent, 2) // nothing of it was saved
+}
+
+// The thread that Codex gives a new agent is saved for its start and its claim at once.
+// The agent is released with it, and can be resumed.
+func TestCodexThreadLearned(t *testing.T) {
+	f, ctx := newFixture(t), t.Context()
+	b := f.live(t, "i")
+	s := f.codexStart(t, b, "create", "", 1)
+	check(t, f.settleStart(ctx, s.startKey, "started", 7))
+	check(t, f.claim(t, s.startKey, "thread"))
+	f.reopen(t)
+	check(t, f.claim(t, s.startKey, "thread"))
+	refused(t, "another thread", f.claim(t, s.startKey, "other"))
+	s.Session = "thread"
+	f.saved(t, b, s, "started", 7)
+	a, err := readAgent(ctx, f.db, b.ID, s.Agent)
+	if err != nil || a.Conv == nil || a.Conv.Key != "codex/thread" {
+		t.Errorf("%+v %v", a, err)
+	}
+	f.exec(t, "UPDATE box_processes SET startup='ready'")
+	f.exit(t, s, 7)
+	s.OriginJob = s.Job
+	f.wantDriver(t, s, "ended", "thread", 7)
+	s.OriginJob = ""
+	f.save(t, b, resumeIntent(s, "resume", ""), 2)
+}
+
+// The user's Codex agent gets its name from the first message after a move, and one that
+// another agent started keeps its own.
+func TestCodexNamedAfterMove(t *testing.T) {
+	f, ctx := newFixture(t), t.Context()
+	b := f.live(t, "i")
+	for i, starter := range []string{"owner", "a"} {
+		thread := "thread" + starter
+		s := f.codexStart(t, b, "attach", thread, uint64(i+1))
+		check(t, f.settleStart(ctx, s.startKey, "started", i+1))
+		f.exec(t, "UPDATE agent_starts SET starter=? WHERE job=?", starter, s.Job)
+		f.exec(t, "INSERT INTO agent_moves(box,job,n,before,session,at) VALUES(?,?,1,'old',?,1)", b.ID, s.Job, thread)
+		line, err := claude.PromptLine(firstLine, []claude.Block{{Text: "tidy up"}})
+		check(t, err)
+		w := input{child: child{s.startKey, i + 1}, request: message("send/" + s.Agent), inputLine: inputLine{Body: line.Bytes}}
+		check(t, f.db.Tx(ctx, func(c *sql.Conn) error { return clearOrName(ctx, c, w) }))
+		a, err := readAgent(ctx, f.db, b.ID, s.Agent)
+		check(t, err)
+		if want := map[string]string{"owner": "tidy up", "a": "helper"}[starter]; a.Name != want {
+			t.Errorf("started by %s: called %q, want %q", starter, a.Name, want)
+		}
+	}
 }
 
 // A Resume of a Codex agent replaces the run it was asked for, with what the first

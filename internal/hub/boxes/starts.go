@@ -41,7 +41,7 @@ func (i startIntent) valid() bool {
 	if i.Operation != "resume" && (i.ExpectedJob != "" || i.OriginJob != "" || i.OriginTurn != "") {
 		return false
 	}
-	if i.Message != "" && (i.Operation != "create" || !runs(i.Harness)) {
+	if i.Message != "" && (i.Operation != "create" || i.Harness != "claude") { // the only one whose lines are known here
 		return false
 	}
 	// Not only the app's API starts agents, so the name is checked here too.
@@ -485,10 +485,15 @@ func (r records) loadDriver(ctx context.Context, boxID, agent string) (driver, e
 }
 
 // Learn a new session in the same transaction as the observation that
-// identifies it. Replays may confirm the binding but cannot redirect it.
+// identifies it. Replays may confirm the binding but cannot redirect it. The start of
+// an agent that the hub runs learns it too: its claim ends only if both agree.
 func claimSession(ctx context.Context, c *sql.Conn, k startKey, session string) error {
 	if session == "" {
 		return errStale
+	}
+	if _, err := c.ExecContext(ctx, `UPDATE box_starts SET session=? WHERE box=? AND job=? AND session IS NULL AND harness `+inRuns,
+		session, k.Box, k.Job); err != nil {
+		return err
 	}
 	return changeOne(ctx, c, `UPDATE box_drivers SET session=?5 WHERE box=?1 AND job=?4
 		AND disposition='live' AND (session IS NULL OR session=?5) AND EXISTS

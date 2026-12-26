@@ -79,6 +79,6 @@ func clearOrName(ctx context.Context, c *sql.Conn, w input) error {
 		return err
 	}
 	_, err = c.ExecContext(ctx, `UPDATE box_drivers SET name=?3 WHERE box=?1 AND job=?2
-		AND EXISTS (SELECT 1 FROM box_starts WHERE box=?1 AND job=?2 AND starter='owner')`, w.Box, w.Job, name)
+		AND EXISTS (SELECT 1 FROM `+starts+` WHERE box=?1 AND job=?2 AND starter='owner')`, w.Box, w.Job, name)
 	return err
 }

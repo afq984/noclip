@@ -178,6 +178,54 @@ func TestAgentStartsWithTheLastGoodHub(t *testing.T) {
 	}
 }
 
+// A run that a Resume names stays while the Resume's details do.
+func TestAgentStartsKeepTheirRuns(t *testing.T) {
+	s, err := OpenWithBoxes(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	storetest.PopulateBoxes(t, s.DB)
+	if _, err := s.DB.Exec(`INSERT INTO box_starts(box,instance,start_id,job,kind,source,request_key,agent,harness,revision,outcome)
+			VALUES('b','i',8,'c1','agent','device','1','x','codex',1,'notStarted'),('b','i',9,'c2','agent','device','2','x','codex',1,'notStarted'),
+				('b','i',10,'c3','agent','device','3','x','codex',1,'notStarted');
+		INSERT INTO agent_starts(box,job,operation,folder,mode,model,starter,stock_version,expected_job,origin_job)
+			VALUES('b','c3','resume','/work','default','default','owner',2,'c2','c1')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, job := range []string{"c1", "c2"} {
+		if _, err := s.DB.Exec("DELETE FROM box_starts WHERE job=?", job); err == nil {
+			t.Errorf("deleted %s, which a Resume names", job)
+		}
+	}
+	if _, err := s.DB.Exec("DELETE FROM box_starts WHERE job IN ('c1','c2','c3')"); err != nil {
+		t.Error(err)
+	}
+}
+
+// An addition whose marker isn't saved isn't made: the next opening would make it again.
+func TestExtensionNeedsItsMarker(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	exec := func(open func(string) (*Store, error), query string) {
+		t.Helper()
+		s, err := open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		if _, err := s.DB.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(openBase, "CREATE TRIGGER skip BEFORE INSERT ON meta WHEN new.k='agent_starts' BEGIN SELECT RAISE(IGNORE); END")
+	if s, err := Open(dir); err == nil {
+		s.Close()
+		t.Error("opened without the marker")
+	}
+	exec(openBase, "DROP TRIGGER skip")
+	exec(Open, "SELECT 1 FROM agent_starts")
+}
+
 // An extension reaches a store the last good hub made, and that hub, which knows
 // only the base, opens it again afterwards.
 func TestExtensionsKeepTheBaseVersion(t *testing.T) {
