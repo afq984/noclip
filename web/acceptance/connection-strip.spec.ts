@@ -54,8 +54,9 @@ test("back from Screen the reader's row is where it was, strip and all", async (
   await open(page);
   const log = page.getByTestId("transcript");
   await expect(log).toContainText("work done");
+  // So far that the first row, which grows below, isn't the one that's held.
   await log.evaluate(
-    (el) => (el.scrollTop = (el.scrollHeight - el.clientHeight) / 3),
+    (el) => (el.scrollTop = (el.scrollHeight - el.clientHeight) * 0.6),
   );
   const line = await log.evaluateHandle((el) => {
     const { top, height } = el.getBoundingClientRect();

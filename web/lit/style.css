@@ -1527,6 +1527,25 @@ hub-new-agent {
   font: inherit;
   color: var(--text-muted);
 }
+/* A subagent's report: its first line in the row, in the text's font, and all of it below. */
+.step--said .target {
+  font: inherit;
+  color: var(--text-muted);
+}
+div.step--said:hover {
+  background: transparent;
+  color: var(--text-muted);
+}
+.report {
+  margin: var(--space-1) var(--space-2) var(--space-2);
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--border);
+}
+/* Their words stand where the report's do. */
+.report > .btn-quiet {
+  padding-inline: 0;
+  margin-right: var(--space-4);
+}
 .step--thinking .target {
   font: inherit;
   font-style: italic;
