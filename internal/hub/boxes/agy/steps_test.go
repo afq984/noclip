@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 )
 
 func readStep(t *testing.T, s Source, idx int64) record {
@@ -120,5 +121,32 @@ func TestDamagedStep(t *testing.T) {
 		if unpack(b) != nil {
 			t.Fatal("malformed message", b[:min(len(b), 8)])
 		}
+	}
+}
+
+func TestRowTimeAndOptionalCopies(t *testing.T) {
+	s, _ := database(t, "schema", "steps")
+	r := readStep(t, s, 1)
+	// metadata.1 is a protobuf Timestamp. Use an unrelated short row key.
+	r.metadata = []byte{10, 5, 8, 123, 16, 200, 1, 154, 2, 1, 'k'}
+	r.detail = []byte{18, 1, '!'}
+	got := r.decode(true)
+	if len(got.Events) != 3 || got.Events[1].Text.Text != "start-A end-A" || got.Events[2].Notice.Text != "!" {
+		t.Fatal(got)
+	}
+	for _, e := range got.Events {
+		if !e.TS.Equal(time.Unix(123, 200)) {
+			t.Fatal(e.TS)
+		}
+	}
+}
+
+func TestStartingTool(t *testing.T) {
+	s, _ := database(t, "schema", "background")
+	r := readStep(t, s, 2)
+	r.status, r.body[4] = 1, 1
+	got := r.decode(true)
+	if !got.active || len(got.Events) != 1 || got.Events[0].Call == nil {
+		t.Fatal(got)
 	}
 }

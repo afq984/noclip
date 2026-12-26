@@ -98,18 +98,18 @@ func TestUnkeyed(t *testing.T) {
 }
 
 // Choices are sometimes followed by the reply to an answer before a
-// reader next runs. They belong at the tool that printed them.
+// reader next runs. The question already contains the choices.
 func TestChoicesBeforeReply(t *testing.T) {
 	s, _ := database(t, "schema", "question", "answered")
 	r, _ := reader(s)
-	r.Live(adapter.Live{Type: "tool_call_update", Frame: []byte(`{"params":{"update":{"toolCallId":"20000000-0000-4000-8000-000000000001"}}}`)})
+	r.Live(adapter.Live{Type: "tool_call_update", Frame: []byte(`{"params":{"update":{"toolCallId":"20000000-0000-4000-8000-000000000001","name":"ask_question","status":"pending"}}}`)})
 	r.Live(chunk("", "choices", false))
-	if r.Held() < len("choices") {
-		t.Error("unaccounted frame")
+	if r.Held() != 0 {
+		t.Error("kept a second copy of the choices")
 	}
 	r.Live(chunk("step-3", "after-answer", false))
 	u := refresh(t, r)
-	if len(u.Entries) != 4 || u.Entries[2].Events[0].Text.Text != "choices" || u.Entries[3].Events[0].Text.Text != "after-answer" {
+	if len(u.Entries) != 3 || len(u.Entries[1].Events[0].Call.Questions) != 1 || u.Entries[2].Events[0].Text.Text != "after-answer" {
 		t.Fatal(u)
 	}
 }
@@ -147,10 +147,12 @@ func TestChangedTrajectory(t *testing.T) {
 
 func TestWholePageStartsWithNewestBatch(t *testing.T) {
 	s, db := database(t, "schema", "steps")
+	execSQL(t, db, "DELETE FROM steps WHERE idx>3")
 	r, now := reader(s)
 	r.Live(chunk("step-3", "before-command", false))
 	r.Live(chunk("", "standalone", false))
 	refresh(t, r)
+	fixture(t, db, "steps")
 	appendRows(t, db, 26, 300)
 	r.Live(chunk("step-3", "late", false))
 	*now = r.NextRead()
@@ -290,5 +292,25 @@ func TestPersistentReadFailure(t *testing.T) {
 	u := refresh(t, r)
 	if !u.Whole || !reflect.DeepEqual(first.Entries, u.Entries) || r.Held() != 0 || !r.NextRead().IsZero() {
 		t.Fatal("persistent failure survived recovery", u)
+	}
+}
+
+func TestUnknownEvents(t *testing.T) {
+	s, _ := database(t, "schema", "steps")
+	r, now := reader(s)
+	unknown := func(kind string) { r.Live(adapter.Live{Type: kind, Unrecognized: true, Frame: []byte("{}")}) }
+	for range 5000 {
+		unknown("future")
+	}
+	u := refresh(t, r)
+	if len(u.Entries) != 27 || u.Entries[26].Events[0].Notice.Text != "future" {
+		t.Fatal(len(u.Entries))
+	}
+	unknown("future")
+	unknown("another")
+	*now = r.NextRead()
+	v := refresh(t, r)
+	if len(v.Entries) != 1 || v.Entries[0].Events[0].Notice.Text != "another" {
+		t.Fatal(v)
 	}
 }

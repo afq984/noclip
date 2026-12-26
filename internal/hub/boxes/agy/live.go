@@ -15,19 +15,18 @@ import (
 // middle of a message, and the row can already include later deltas.
 type sample struct{ thought, answer strings.Builder }
 
-type standalone struct {
-	call  string
-	event t.Event
-}
-
 type stream struct {
 	checked bool
 	samples map[int64]*sample
 	extras  map[int64]step
-	anchor  int64
-	call    string
-	waiting []standalone
+	choices bool
+	unknown map[string]bool
+	waiting []t.Event
 	held    int
+}
+
+func newStream() stream {
+	return stream{samples: map[int64]*sample{}, extras: map[int64]step{}, unknown: map[string]bool{}}
 }
 
 // Held counts live data for the hub's view limit.
@@ -44,12 +43,18 @@ func (r *Reader) Live(l adapter.Live) {
 	if p.SessionID != "" && p.SessionID != r.source.Session {
 		return
 	}
+	choices := r.choices
+	r.choices = false
 	switch {
 	case l.Unrecognized:
+		if r.unknown[l.Type] {
+			return
+		}
+		r.unknown[l.Type] = true
 		r.extra(notice("unknown-event", t.OneLine(t.Head(l.Type, 256))))
 	case l.Type == "tool_call" || l.Type == "tool_call_update":
 		// The tool's ID is in metadata, not the message ID space.
-		r.anchor, r.call = 0, p.Update.ToolCallID
+		r.choices = p.Update.Name == "ask_question" && p.Update.Status != "completed" && p.Update.Status != "failed"
 		for id, w := range r.watch {
 			if w.call != "" && w.call == p.Update.ToolCallID {
 				w.until = r.now().Add(lookFor)
@@ -59,8 +64,10 @@ func (r *Reader) Live(l adapter.Live) {
 	case l.Type == "agent_message_chunk" || l.Type == "agent_thought_chunk":
 		n, keyed := stepNumber(p.Update.MessageID)
 		id := (n + 1) * spacing
+		if choices && p.Update.MessageID == "" && l.Type == "agent_message_chunk" {
+			return // the question itself already shows the options
+		}
 		if keyed {
-			r.anchor, r.call = id, ""
 			r.watch[id] = watch{until: r.now().Add(lookFor)}
 			if r.checked && len(r.samples) == 0 && r.retryUntil.IsZero() {
 				break
@@ -74,9 +81,6 @@ func (r *Reader) Live(l adapter.Live) {
 		if !keyed {
 			r.extra(words(thought, c.Text))
 			break
-		}
-		if r.samples == nil {
-			r.samples = map[int64]*sample{}
 		}
 		if r.samples[id] == nil {
 			r.samples[id] = &sample{}
@@ -109,17 +113,10 @@ func (r *Reader) extra(ev t.Event) {
 	if ev.Text != nil {
 		r.held += len(ev.Text.Text)
 	}
-	if r.anchor == 0 {
-		r.waiting = append(r.waiting, standalone{r.call, ev})
-		return
-	}
-	r.place(r.anchor, ev)
+	r.waiting = append(r.waiting, ev)
 }
 
 func (r *Reader) place(after int64, ev t.Event) {
-	if r.extras == nil {
-		r.extras = map[int64]step{}
-	}
 	id := after + 2 // reserve the first slot for differing live text
 	for r.extras[id].ID != 0 {
 		if (id+1)%spacing == 0 {
@@ -155,14 +152,8 @@ func (m *sample) matches(s step) bool {
 }
 
 func (r *Reader) compare(rows map[int64]step, last int64, failed bool) (removed bool) {
-	for _, pending := range r.waiting {
-		after := last
-		for id, row := range rows {
-			if len(row.Events) != 0 && row.Events[0].Call != nil && row.Events[0].Call.CallID == pending.call {
-				after = id
-			}
-		}
-		r.place(after, pending.event)
+	for _, ev := range r.waiting {
+		r.place(last, ev)
 	}
 	r.waiting = nil
 	for id, m := range r.samples {
@@ -190,9 +181,6 @@ func (r *Reader) compare(rows map[int64]step, last int64, failed bool) (removed 
 			events = append(events, words(false, m.answer.String()))
 		}
 		events = append(events, notice("live-text", "The conversation file could not be verified. Showing live text."))
-		if r.extras == nil {
-			r.extras = map[int64]step{}
-		}
 		r.extras[id+1] = r.frame(id+1, events...)
 	}
 	return removed

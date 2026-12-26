@@ -64,7 +64,7 @@ func (s Source) Resolve(ctx context.Context, line, message, call string) (Link, 
 	}
 	user := users.rows[0]
 	u := user.decode(s.Running)
-	if user.idx >= r.idx || u.turn != output.turn || u.Events[0].User == nil {
+	if user.idx >= r.idx || u.turn != output.turn || u.key == "" || u.Events[0].User == nil {
 		return Link{}, nil
 	}
 	return Link{user.idx, b.trajectory, u.turn, u.key, line}, nil
@@ -102,7 +102,7 @@ func (s step) shown(trajectory string, links map[int64]Link) conv.Entry {
 	if u := e.Events[0].User; u != nil {
 		idx := e.ID/spacing - 1
 		l := links[idx]
-		if l.Idx == idx && l.Trajectory == trajectory && l.Key == s.key && l.Turn == s.turn && s.turn != "" && uuid.MatchString(l.Line) {
+		if l.Idx == idx && l.Trajectory == trajectory && s.key != "" && l.Key == s.key && l.Turn == s.turn && s.turn != "" && uuid.MatchString(l.Line) {
 			u.From, u.Sends, name = nil, []string{l.Line}, l.Line
 		} else {
 			u.From = &transcript.From{}

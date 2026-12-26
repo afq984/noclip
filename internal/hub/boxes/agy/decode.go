@@ -128,8 +128,8 @@ func detail(p object, key string, raw json.RawMessage, limit int) {
 type SessionUpdate struct {
 	SessionID string
 	Update    struct {
-		SessionUpdate, MessageID, ToolCallID, Status string
-		Content                                      json.RawMessage
+		SessionUpdate, MessageID, ToolCallID, Status, Name string
+		Content                                            json.RawMessage
 	}
 }
 

@@ -1,10 +1,10 @@
 package agy
 
 import (
-	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"time"
 	"unicode/utf8"
 
 	t "github.com/afq984/noclip/internal/transcript"
@@ -101,20 +101,28 @@ func (r record) decode(running bool) step {
 	}
 	m, p := unpack(r.metadata), unpack(r.body)
 	s.turn, s.key = m.text(12), m.text(35)
-	if len(s.key) != 32 || s.turn != "" && !uuid.MatchString(s.turn) ||
-		p[1].number != uint64(r.kind) || p[4].number != uint64(r.status) ||
-		!bytes.Equal(p.at(5), r.metadata) || !bytes.Equal(p.at(31), r.detail) {
+	if m == nil || s.turn != "" && !uuid.MatchString(s.turn) ||
+		p[1].number != uint64(r.kind) || p[4].number != uint64(r.status) {
 		return bad("damaged-row")
 	}
 	switch r.status {
-	case 2, 8, 9:
+	case 1, 2, 8, 9:
 		s.active = running
 	case 3, 6, 7:
 		s.finished = true
 	default:
 		return bad("unknown-status")
 	}
-	add := func(e t.Event) { s.Events = append(s.Events, e) }
+	// metadata.1 is a protobuf Timestamp. Keep the year within JSON bounds.
+	var ts time.Time
+	stamp := unpack(m.at(1))
+	if sec, ns := stamp[1].number, stamp[2].number; sec > 0 && sec <= 253402300799 && ns < 1e9 {
+		ts = time.Unix(int64(sec), int64(ns)).UTC()
+	}
+	add := func(e t.Event) {
+		e.TS = ts
+		s.Events = append(s.Events, e)
+	}
 	switch r.kind {
 	case 14:
 		text := p.text(19, 2)

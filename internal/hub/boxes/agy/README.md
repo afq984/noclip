@@ -26,13 +26,15 @@ offset. Decode `params` of `session/update` into `SessionUpdate`.
 
 - Use `messageId` to reread the step. Keep `agent_thought_chunk`
   separate from `agent_message_chunk` even on the same step. Show a chunk without
-  an ID on its own. No update belongs to a turn by arrival time.
+  an ID on its own at the end, except for the printed options just after
+  `ask_question`. The question itself shows them. No update belongs to
+  a turn by arrival time.
 - Join `tool_call` and `tool_call_update` by `toolCallId`. A daemon may finish and
   cause more text after the prompt result, with no second result.
 - Usage, command lists, config options and user echoes stay live as known
   updates. Skip them in the conversation. Other updates, non-text chunks,
   malformed display updates and unfamiliar notifications stay live with
-  `Unrecognized` set. They settle nothing.
+  `Unrecognized` set. Show one notice per kind. They settle nothing.
 - Every server request yields a permission observation for immediate refusal.
   Preserve the JSON type of `Question` when calling `RefuseLine`. The observation
   keeps the method and params within 16 KiB. Oversized params become a text

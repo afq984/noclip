@@ -42,7 +42,7 @@ type watch struct {
 }
 
 func NewReader(s Source) *Reader {
-	return &Reader{source: s, now: time.Now, timeout: readFor, watch: map[int64]watch{}}
+	return &Reader{source: s, stream: newStream(), now: time.Now, timeout: readFor, watch: map[int64]watch{}}
 }
 
 // NextRead returns zero if nothing needs another look. A result asks
@@ -160,7 +160,7 @@ func (r *Reader) Refresh(ctx context.Context) (conv.Update, error) {
 	rows := map[int64]step{}
 	if err == nil {
 		if r.trajectory != "" && p.trajectory != r.trajectory {
-			r.stream = stream{}
+			r.stream = newStream()
 			clear(r.watch)
 		}
 		for _, s := range p.rows {
