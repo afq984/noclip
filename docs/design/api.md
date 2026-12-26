@@ -1830,7 +1830,8 @@ from protocol 3 any snapshot can come in pages, terminal agents and machines inc
   per agent.
 
 **Deletion.** Where `welcome.boxes.delete` is true, the app asks before sending `box.delete{box}` over a live
-connection. Host cannot be deleted. `ok` means the hub recorded `deleting`. Its agents disappear immediately.
+connection. Host cannot be deleted. `ok` means the hub recorded `deleting` or finished deleting the box
+while this request waited. Its agents disappear as soon as deletion starts.
 The hub removes settings, proves unit exit, removes output, journals, runtime and home, then deletes the records
 in one transaction. It resumes after restart. A failure keeps the phase and reports `deletion{why,left}`
 with the reason and paths that may remain. Retry with the same request. Only after `delete_files` can the user

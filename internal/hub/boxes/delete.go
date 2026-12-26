@@ -2,6 +2,7 @@ package boxes
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log"
 	"syscall"
@@ -17,6 +18,10 @@ func (m *Manager) Delete(id string, s Setup, leave bool) error {
 		return errStale
 	}
 	r, done, err := m.acquire(m.ctx, s, CreateRequest{}, id, nil)
+	if errors.Is(err, sql.ErrNoRows) {
+		// A previous Delete finished while this request waited its turn.
+		return nil
+	}
 	if err != nil {
 		return err
 	}

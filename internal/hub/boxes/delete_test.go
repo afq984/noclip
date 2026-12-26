@@ -204,6 +204,29 @@ func TestDeleteSafety(t *testing.T) {
 	}
 }
 
+func TestDeleteTwice(t *testing.T) {
+	f, b, _ := deletionFixture(t)
+	m := lockRoot(t, b.RuntimeDir)
+	check(t, m.Attach(f.db))
+	s := deletionSetup(b)
+	// Hold the first request before the transaction until the second
+	// is waiting for its turn on the same box.
+	wait, release := context.WithCancel(t.Context())
+	defer release()
+	s.Drain = func() { <-wait.Done() }
+	check(t, m.Delete(b.ID, s, false))
+	second := make(chan error, 1)
+	go func() { second <- m.Delete(b.ID, s, false) }()
+	until(t, "second delete", func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return len(m.requests[b.ID]) == 2
+	})
+	release()
+	check(t, <-second)
+	waitDeleted(t, f, b.ID)
+}
+
 func TestDeleteAgainstStart(t *testing.T) {
 	f, b, _ := deletionFixture(t)
 	m := lockRoot(t, b.RuntimeDir)
