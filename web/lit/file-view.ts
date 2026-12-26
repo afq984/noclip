@@ -13,7 +13,6 @@ import {
 import type { CommentSelection } from "../shared/protocol.ts";
 import { uuid4 } from "../shared/uuid.ts";
 import { fileSize } from "./attachments.ts";
-import { boxText } from "./box-send.ts";
 import {
   commentBar,
   commentCard,
@@ -26,7 +25,6 @@ import {
 import {
   commentsOf,
   commentsOwner,
-  dropComment,
   followed,
   keepComment,
   lastLine,
@@ -34,8 +32,8 @@ import {
   quote,
   type Comment,
 } from "./comments.ts";
-import { atDesk } from "./enter.ts";
 import { RangeLines } from "./range-lines.ts";
+import { CommentField } from "./comment-field.ts";
 import { keepTab, PaneEscape } from "./side-pane.ts";
 import { selectionIn } from "./selected-text.ts";
 import { byTap, LinePicking, type Range } from "./line-picking.ts";
@@ -156,11 +154,11 @@ export class HubFileView extends SignalWatcher(LitElement) {
   private parts: Part[] | undefined;
   /** The last Markdown parsed: every letter of a comment draws the view again. */
   private prose: ReturnType<HubFileView["parse"]> | undefined;
-  /** The comment whose field is open, as it stands there, and whose it is. */
-  @state() private accessor writing:
-    { c: Comment; owner: { m: string; term: string } } | undefined;
-  /** The field to give the cursor to when it comes up. */
-  private focusOn = "";
+  private field = new CommentField(
+    this,
+    () => this.model,
+    () => this.owner,
+  );
   /** The text that's on screen: its lines, decoded once, and when it came. */
   private shown: { from: unknown; lines: string[]; at: number } | undefined;
   /** The text selected in the file, which a comment can go on. */
@@ -175,12 +173,13 @@ export class HubFileView extends SignalWatcher(LitElement) {
     pick: (range) => this.pick(range),
     extend: (range) => this.extend(range),
     // Of selected words only the words are marked (range-lines.ts).
-    writing: () => (this.writing?.c.selection ? undefined : this.writingAt()),
+    writing: () =>
+      this.field.writing?.c.selection ? undefined : this.writingAt(),
   });
 
   constructor() {
     super();
-    new RangeLines(this, () => this.writing?.c.id);
+    new RangeLines(this, () => this.field.writing?.c.id);
     new PaneEscape(
       this,
       () => !!this.selection,
@@ -224,7 +223,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
 
   /** An open comment closes first, then a selection or marks come off, then the file. */
   private escape() {
-    if (this.writing) this.finish();
+    if (this.field.writing) this.field.finish();
     else if (this.selected) this.unselect();
     else if (!this.picking.unmark()) this.close();
   }
@@ -357,11 +356,8 @@ export class HubFileView extends SignalWatcher(LitElement) {
 
   protected willUpdate(changed: PropertyValues<this>) {
     if (changed.has("selection")) {
-      // Another file, or none: what was in the field stays. Outside this update, which
-      // watches what that writes.
-      const left = this.writing;
-      if (left) queueMicrotask(() => this.keep(left));
-      this.writing = undefined;
+      // Another file, or none.
+      this.field.leave();
       this.picking.unmark();
       this.selected = this.pressed = undefined;
       this.shown = undefined;
@@ -404,15 +400,6 @@ export class HubFileView extends SignalWatcher(LitElement) {
           before?.trigger?.focus();
       }
     }
-    // Sent, or deleted from the chip's list, while its field was open beside them: the field
-    // goes, or it would keep the comment again.
-    const writing = this.writing;
-    if (
-      writing &&
-      boxText(writing.c.text).trim() &&
-      !commentsOf(this.model, writing.owner).some((c) => c.id === writing.c.id)
-    )
-      this.writing = undefined;
     // With the connection gone, what failed is asked again when it's back.
     if (this.failed && !this.model.online) {
       this.failed = false;
@@ -697,7 +684,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
 
   /** Where the open comment's lines are in the text on screen. */
   private writingAt(): Range | undefined {
-    const c = this.writing?.c;
+    const c = this.field.writing?.c;
     if (!c || !this.shown) return;
     return placeOf(this.shown.lines, c) ?? { from: c.line, to: lastLine(c) };
   }
@@ -707,7 +694,6 @@ export class HubFileView extends SignalWatcher(LitElement) {
     const owner = this.owner,
       path = this.selection?.link.path;
     if (!owner || !path || !this.shown) return;
-    this.finish();
     const c: Comment = {
       id: uuid4(),
       path,
@@ -716,14 +702,14 @@ export class HubFileView extends SignalWatcher(LitElement) {
       seenAt: this.shown.at,
       text: "",
     };
-    this.writing = { c, owner: { m: owner.m, term: owner.term } };
-    this.focusOn = c.id;
+    this.field.open(c);
   }
 
   /** Shift+click with a field open: the nearer end of its lines goes there. */
   private extend(to: Range) {
     const at = this.writingAt();
-    if (!at || !this.writing || !this.shown) return false;
+    const open = this.field.writing?.c;
+    if (!at || !open || !this.shown) return false;
     const first =
       to.from < at.from ||
       (to.to <= at.to && to.from - at.from <= at.to - to.to);
@@ -731,53 +717,18 @@ export class HubFileView extends SignalWatcher(LitElement) {
       ? { from: to.from, to: at.to }
       : { from: at.from, to: to.to };
     // A comment on selected words becomes one on lines.
-    const { endLine, more, selection, ...c } = this.writing.c;
-    this.type(c.text, {
+    const { endLine, more, selection, ...c } = open;
+    this.field.type(c.text, {
       ...c,
       ...quote(this.shown.lines, range.from, range.to),
     });
     return true;
   }
 
-  /** What's in the field is kept as it's typed, the field still open. */
-  private type(text: string, c = this.writing?.c) {
-    if (!this.writing || !c) return;
-    this.writing = { ...this.writing, c: { ...c, text } };
-    keepComment(this.model, this.writing.owner, {
-      ...this.writing.c,
-      open: true,
-    });
-  }
-
-  /** Closes the open field, keeping what's in it. */
-  private finish() {
-    const writing = this.writing;
-    if (!writing) return;
-    this.writing = undefined;
-    this.keep(writing);
-  }
-  private keep({ c: { open, ...c }, owner }: NonNullable<typeof this.writing>) {
-    keepComment(this.model, owner, c);
-  }
-
-  private discard(id: string) {
-    const owner = this.writing?.owner;
-    if (owner) dropComment(this.model, owner, id);
-    this.writing = undefined;
-  }
-
-  private edit(c: Comment) {
-    const owner = this.owner;
-    if (!owner) return;
-    this.finish();
-    this.writing = { c, owner: { m: owner.m, term: owner.term } };
-    this.focusOn = c.id;
-  }
-
   /** Back to the conversation, the cursor in its message field. */
   private write() {
     const owner = this.owner;
-    this.finish();
+    this.field.finish();
     // The field gets the focus, not what opened the file.
     if (this.selection && !desk()) delete this.selection.trigger;
     if (owner)
@@ -790,24 +741,10 @@ export class HubFileView extends SignalWatcher(LitElement) {
 
   /** The file's comments, the open one as it stands in its field. */
   private comments(path: string) {
-    const owner = this.owner;
-    if (!owner) return [];
-    const open = this.writing?.c;
-    const all = commentsOf(this.model, owner).filter((c) => c.path === path);
-    // One that was being written when the app went comes up open again.
-    const left = !open && all.find((c) => c.open);
-    if (left) {
-      // On a phone without the cursor, so that no keyboard comes up.
-      if (atDesk()) this.focusOn = left.id;
-      queueMicrotask(() => {
-        if (!this.writing && this.selection?.link.path === path)
-          this.writing = { c: left, owner: { m: owner.m, term: owner.term } };
-      });
-    }
-    if (!open || open.path !== path) return all;
-    return all.some((c) => c.id === open.id)
-      ? all.map((c) => (c.id === open.id ? open : c))
-      : [...all, open];
+    return this.field.all(
+      (c) => c.path === path,
+      () => this.selection?.link.path === path,
+    );
   }
 
   /** The file's comments, each with where it stands in this text of it. One whose lines have
@@ -821,9 +758,12 @@ export class HubFileView extends SignalWatcher(LitElement) {
       // Outside this draw, which watches what that writes.
       queueMicrotask(() => {
         for (const c of moved)
-          if (c.id !== this.writing?.c.id) keepComment(this.model, owner, c);
-          else
-            this.type(this.writing.c.text, { ...c, text: this.writing.c.text });
+          if (c.id !== this.field.writing?.c.id)
+            keepComment(this.model, owner, c);
+          else {
+            const { text } = this.field.writing.c;
+            this.field.type(text, { ...c, text });
+          }
       });
     // In the order their cards stand: by where their lines end, and of two that end at the same
     // line the shorter one first.
@@ -846,13 +786,13 @@ export class HubFileView extends SignalWatcher(LitElement) {
   }
 
   private card(c: Comment, names: Names, at?: Range) {
-    const writing = c.id === this.writing?.c.id;
-    const focus = c.id === this.focusOn;
+    const writing = c.id === this.field.writing?.c.id;
+    const focus = c.id === this.field.focusOn;
     return commentCard(c, names, at, writing, focus, {
-      type: (text) => this.type(text),
-      done: () => this.finish(),
-      remove: () => this.discard(c.id),
-      edit: () => this.edit(c),
+      type: (text) => this.field.type(text),
+      done: () => this.field.finish(),
+      remove: () => this.field.discard(c.id),
+      edit: () => this.field.open(c),
     });
   }
 
@@ -1068,7 +1008,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
   /** What the cards in a text are drawn from. Not the words in the open field: it has them
    * already. */
   private drawn(placed: readonly { c: Comment; at: Range | undefined }[]) {
-    const open = this.writing?.c.id;
+    const open = this.field.writing?.c.id;
     return [
       open,
       ...placed.map(
