@@ -328,9 +328,8 @@ export const steps = [
     await until("no service worker is in charge", () => page.evaluate(() => !!navigator.serviceWorker.controller));
     const newer = page.locator('meta[name="build"]');
     const pressReload = async (after) => {
-      await page.getByRole("button", { name: "More", exact: true }).click();
       const loaded = page.waitForEvent("load", { timeout: 40_000 });
-      await page.getByRole("dialog").getByRole("button", { name: "Reload noclip" }).click();
+      await page.getByRole("button", { name: "Reload noclip" }).click(); // beside "Agents"
       await loaded.catch(() => { throw Error(`${after}: Reload didn't reload`); });
       await composer(page).waitFor();
       await until(`${after}: the draft is gone`, async () => (await composer(page).inputValue()) === words);
@@ -357,6 +356,13 @@ export const steps = [
     reach(true);
     await pressReload("with a newer build");
     if (!(await newer.count())) throw Error("the newer build didn't come at one press");
+    // The other one, in Settings, where the phone has it too.
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    const again = page.waitForEvent("load", { timeout: 40_000 });
+    await page.locator("hub-settings").getByRole("button", { name: "Reload noclip" }).click();
+    await again.catch(() => { throw Error("Reload in Settings didn't reload"); });
+    await page.goto(address);
+    await composer(page).waitFor();
     await composer(page).fill("");
   }],
   ["phone width, in the long conversation", async ({ page, url, sessions }) => {
