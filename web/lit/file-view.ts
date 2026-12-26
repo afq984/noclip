@@ -244,9 +244,13 @@ export class HubFileView extends SignalWatcher(LitElement) {
     return selectionIn(container, range, !!this.parts);
   }
 
-  /** On a phone the system selects, and the app only learns of it. */
+  /** On a phone the system selects, and the app only learns of it. At a desk it learns so of
+   * what changes a selection while its button is up, as Shift and the arrows do. */
   private selectionChanged = () => {
-    if (!byTap()) return;
+    if (!byTap()) {
+      if (this.selected) this.selected = this.readSelection();
+      return;
+    }
     const selected = this.readSelection();
     // The tap on **Comment** may clear the selection before it arrives.
     if (!selected && this.pressed) return;

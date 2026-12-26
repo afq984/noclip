@@ -1903,6 +1903,27 @@ test.describe("selected text at a desk", () => {
     );
   });
 
+  test("the button goes by the selection as it is when the keyboard changes it", async ({
+    page,
+  }) => {
+    await openWords(page);
+    await drag(page, [code_(page, 3), 7], [code_(page, 3), 11]);
+    await expect(button(page)).toBeVisible();
+    await page.keyboard.press("Shift+ArrowRight");
+    await page.keyboard.press("Shift+ArrowRight");
+    expect(await selectedNow(page)).toBe("c.path");
+    await button(page).click();
+    await expect(view(page).locator(".comment--writing small")).toHaveText(
+      "Line 3 “c.path”",
+    );
+    await page.keyboard.press("Escape");
+    await drag(page, [code_(page, 3), 7], [code_(page, 3), 13]);
+    await expect(button(page)).toBeVisible();
+    // Whatever takes the selection away takes the button with it.
+    await page.evaluate(() => getSelection()!.removeAllRanges());
+    await expect(button(page)).toHaveCount(0);
+  });
+
   test("selected upwards, the button stands above the start, never under the pointer", async ({
     page,
   }) => {
