@@ -1309,13 +1309,19 @@ export class HubFileView extends SignalWatcher(LitElement) {
       ];
     };
     const found = placed.filter(({ at }) => at);
+    // The part each card stands under, looked up once: a long text has thousands of parts.
+    const under = found.map((card) => ({
+      card,
+      part: partAt(parts, card.at!.to),
+    }));
     const key = [this.prose, commentable, named?.from, named?.to];
     const content = chunks.length
       ? chunks.map((chunk, i) => {
-          const own = found.filter(({ at }) => {
-            const part = partAt(parts, at!.to);
-            return part ? part.from >= chunk.from && part.from <= chunk.to : !i;
-          });
+          const own = under
+            .filter(({ part }) =>
+              part ? part.from >= chunk.from && part.from <= chunk.to : !i,
+            )
+            .map(({ card }) => card);
           return guard(
             [...key, this.drawn(own)],
             () =>
