@@ -113,6 +113,7 @@ import "./age.ts";
 import "./keyboard.ts";
 import { atDesk, cameByItself, enterToSend } from "./enter.ts";
 import { lostOutcome, lostTrack } from "./driver-word.ts";
+import "./quote-button.ts";
 import { lostTrackCard } from "./lost-track.ts";
 
 /** Why the hub wouldn't go on with a conversation, above the field at full width. */
@@ -1006,7 +1007,7 @@ export class HubApp extends SignalWatcher(LitElement) {
           }}
         ></hub-ask>
         ${
-          a.driver?.userStopped && a.outcome === "unknown"
+          a.driver?.userStopped && a.outcome === "unknown" && !lostTrack(a)
             ? html`<p class="ask-receipt stopped-midway" role="status">
                 Stopped while it was working.
               </p>`
@@ -1183,6 +1184,7 @@ export class HubApp extends SignalWatcher(LitElement) {
               });
             }}
           ></textarea>
+          <hub-quote .draft=${m.draftKey}></hub-quote>
           ${
             line?.show === "resume" ||
             line?.show === "start-box" ||
@@ -1561,6 +1563,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             }}
             @keydown=${(e: KeyboardEvent) => enterToSend(e, () => {})}
           ></textarea>
+          <hub-quote .draft=${m.draftKey}></hub-quote>
           <div class="composer-hint composer-hint--whole composer-resume">
             <p id="composer-hint" role="status">
               ${refusal?.code === "scan_incomplete" ? "" : refusal ? "Continue here to send" : (tap?.trouble?.text ?? "Continue here to send")}

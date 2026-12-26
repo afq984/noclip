@@ -496,6 +496,11 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     this.anchor = undefined;
     this.places = [];
     if (!log || this.following) return;
+    // Gone to the very top, past rows that aren't drawn yet: the reader is at the top, not at
+    // the row that shows under the room left for them.
+    const above = this.querySelector("[data-turn]")?.previousElementSibling;
+    if (!log.scrollTop && above instanceof HTMLElement && above.offsetHeight)
+      return;
     const { top, bottom } = log.getBoundingClientRect();
     for (const element of this.querySelectorAll<HTMLElement>(
       "[data-event-id]",
@@ -719,22 +724,31 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     if (!this.turnList.length) return;
     const log = this.log;
     const edge = log?.getBoundingClientRect();
+    const drawn = [...this.querySelectorAll<HTMLElement>("[data-turn]")];
     const visible = edge
-      ? [...this.querySelectorAll<HTMLElement>("[data-turn]")].filter(
-          (turn) => {
-            const rect = turn.getBoundingClientRect();
-            return rect.bottom > edge.top && rect.top < edge.bottom;
-          },
-        )
+      ? drawn.filter((turn) => {
+          const rect = turn.getBoundingClientRect();
+          return rect.bottom > edge.top && rect.top < edge.bottom;
+        })
       : [];
-    const first = visible.length
+    let first = visible.length
       ? this.turnList.findIndex((turn) => turn.id === visible[0]!.dataset.turn)
       : indexAt(this.positions, top);
-    const last = visible.length
+    let last = visible.length
       ? this.turnList.findIndex(
           (turn) => turn.id === visible.at(-1)!.dataset.turn,
         )
       : indexAt(this.positions, top + (log?.clientHeight ?? 844));
+    // A jump can show the room left for rows that aren't drawn, beside ones that are: what
+    // belongs there is found by its height.
+    if (edge && visible.length) {
+      const above = visible[0]!.getBoundingClientRect().top - edge.top,
+        below = edge.bottom - visible.at(-1)!.getBoundingClientRect().bottom;
+      if (above > 0 && visible[0] === drawn[0])
+        first = indexAt(this.positions, this.positions[first]! - above);
+      if (below > 0 && visible.at(-1) === drawn.at(-1))
+        last = indexAt(this.positions, this.positions[last + 1]! + below);
+    }
     const start = Math.max(0, first - 4);
     const end = Math.min(this.turnList.length, last + 6);
     if (start !== this.start || end !== this.end) {
