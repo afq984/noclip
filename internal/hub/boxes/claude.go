@@ -239,6 +239,15 @@ func (s *start) begunBy() {
 	}
 }
 
+// otherHarness says how an agent starts one of another harness, where it can.
+func otherHarness(s *start) string {
+	other := map[string]string{"claude": "codex", "codex": "claude"}[s.Harness]
+	if !startsIn(s.Box, other) || !startsIn(s.Box, s.Harness) {
+		return ""
+	}
+	return " like you, or with `--harness " + other + "` a " + harnessNames[other] + " agent"
+}
+
 // stockText tells an agent that it runs in noclip. Every start words it anew, for the
 // version the agent began with.
 func stockText(s *start) string {
@@ -246,7 +255,7 @@ func stockText(s *start) string {
 	if s.StockVersion == 1 {
 		stock += "When available, use noclip-msg send to message another agent in this box."
 	} else {
-		stock += "`noclip-msg start --name NAME` starts an agent, and `noclip-msg send ID` writes to one you started, " +
+		stock += "`noclip-msg start --name NAME` starts an agent" + otherHarness(s) + ", and `noclip-msg send ID` writes to one you started, " +
 			"or to your `starter`; both read the text on stdin. `noclip-msg list` shows yours. " +
 			"`noclip-msg rename --name NAME` renames you, or with an ID after the name one you started. " +
 			"End your turn instead of waiting or polling. noclip wakes you when an agent you started ends its turn."

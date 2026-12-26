@@ -30,8 +30,13 @@ export class HubNewBox extends SheetElement {
     // Its choices are fixed from the press until the hub answers: they go with its key.
     const waiting = !!create.waiting;
     const fixed = waiting || create.saving;
-    const listed = m.boxSupport?.harnesses ?? [];
+    const listed = create.offered(m);
     const picked = create.picked(m);
+    // A retry can name harnesses the hub no longer offers for a new box.
+    const logins = picked.map(
+      (kind) =>
+        m.boxSupport?.harnesses.find((h) => h.kind === kind)?.name ?? kind,
+    );
     const label = create.label;
     const long = encodedBytes(label.trim()) - 2 > boxLimits.label;
     return this.sheet(
@@ -55,8 +60,8 @@ export class HubNewBox extends SheetElement {
           ${long ? html`<p>That name is too long.</p>` : nothing}
           ${
             // With only one there's nothing to choose.
-            listed.length === 1 && listed[0]!.agents
-              ? html`<p>${listed[0]!.name}</p>`
+            listed.length < 2
+              ? nothing
               : html`<fieldset class="box-harnesses" ?disabled=${fixed}>
                   <legend class="sr-only">Harnesses</legend>
                   ${listed.map(
@@ -72,7 +77,9 @@ export class HubNewBox extends SheetElement {
                 </fieldset>`
           }
           ${m.boxes.some((b) => !b.kind) ? nothing : html`<p>A box is a separate place on the hub's computer where agents work.</p>`}
-          <p>${boxWarnings.create}</p>
+          ${!listed.length ? html`<p>The hub can't start any agents in a box.</p>` : nothing}
+          ${logins.length ? html`<p>${boxWarnings.create(logins)}</p>` : nothing}
+          <p>A box can't be deleted yet.</p>
           ${create.failure ? html`<p role="alert">${create.failure}</p>` : nothing}
           ${m.online ? nothing : html`<p>Needs a live connection</p>`}
           <button

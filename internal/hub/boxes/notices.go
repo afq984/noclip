@@ -42,6 +42,7 @@ type notice struct {
 	event, at            string
 	what                 string // in noclip's words
 	saidIs, said         string // what the agent or its program said, and what that is
+	size                 int    // all of that in bytes, if said is only its start
 
 	bound *loopBound // limits it, if nobody asked for the turn that it tells of
 	left  int        // earlier turns whose ends that bound left out
@@ -126,10 +127,9 @@ func (n notice) text() string {
 	if n.said == "" {
 		return line
 	}
-	said := n.said
-	if len(said) > msgwire.MaxText {
-		said = transcript.Head(said, msgwire.MaxText)
-		n.saidIs += fmt.Sprintf(", the first %d of its %d bytes,", len(said), len(n.said))
+	said := transcript.Head(n.said, msgwire.MaxText)
+	if size := max(n.size, len(n.said)); len(said) < size {
+		n.saidIs += fmt.Sprintf(", the first %d of its %d bytes,", len(said), size)
 	}
 	return line + " " + n.saidIs + " is every line that starts with >:\n\n" + quote(said)
 }
@@ -140,11 +140,12 @@ func (n notice) text() string {
 func (n notice) save(ctx context.Context, c *sql.Conn) error {
 	w := input{State: "held", request: request{Source: noclipSource + n.agent, Key: noticeKey + n.event + "/" + n.at, Kind: "message"}}
 	w.Box = n.box
+	var harness string
 	var told bool
-	err := c.QueryRowContext(ctx, `SELECT d.job,EXISTS (SELECT 1 FROM box_requests WHERE box=?1 AND source=?3 AND request_key=?4)
+	err := c.QueryRowContext(ctx, `SELECT d.job,s.harness,EXISTS (SELECT 1 FROM box_requests WHERE box=?1 AND source=?3 AND request_key=?4)
 		FROM box_drivers d JOIN box_starts s USING(box,job) JOIN box_instances i USING(box,instance)
-		WHERE d.box=?1 AND d.agent=?2 AND d.disposition IN ('starting','live') AND s.harness='claude' AND i.retired_at IS NULL`,
-		n.box, n.to, w.Source, w.Key).Scan(&w.Job, &told)
+		WHERE d.box=?1 AND d.agent=?2 AND d.disposition IN ('starting','live') AND i.retired_at IS NULL`,
+		n.box, n.to, w.Source, w.Key).Scan(&w.Job, &harness, &told)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && told {
 		return nil
 	} else if err != nil {
@@ -166,7 +167,7 @@ func (n notice) save(ctx context.Context, c *sql.Conn) error {
 		return err
 	}
 	text := n.text()
-	if w.inputLine, err = claudeLine(claude.PromptLine(claude.LineID(w.Box, w.Source, w.Key), []claude.Block{{Text: text}})); err != nil {
+	if w.inputLine, err = heldLine(harness, claude.LineID(w.Box, w.Source, w.Key), text); err != nil {
 		return err
 	}
 	w.LineBytes, w.digest = len(w.Body), promptDigest([]promptBlock{{Kind: "text", Data: []byte(text)}})
@@ -273,7 +274,9 @@ func (b *decodedBatch) turnEnded(ctx context.Context, c *sql.Conn, k child, e ev
 	case p.Error == true || p.Status == "failed":
 		n.event, n.what, n.saidIs = "error", "ended its turn with an error", "The error"
 		n.said = cmp.Or(n.said, strings.Join(said.Errors, "\n"), why)
-	case n.said == "" && p.Status == "": // the end of a Codex turn doesn't have its last message
+	case b.said[e.End].Bytes > 0:
+		n.said, n.size = b.said[e.End].Text, b.said[e.End].Bytes
+	case n.said == "" && p.Status == "": // of a Codex turn an older hub may have read the message, and not kept it
 		n.what += " without a message"
 	}
 	if p.Commands == 1 {

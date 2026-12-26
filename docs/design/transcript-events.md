@@ -156,7 +156,7 @@ type TaskUpdate struct {
 }
 type Notice struct { Code, Target string; Clip } // Target is optional
 type Boundary struct { Type string }     // "compaction" | "rewound" (Codex: earlier turns not served)
-type Unknown struct { Type string }      // e.g. "claude:foo", "codex:response_item/bar", "codex:item/McpToolCall"
+type Unknown struct { Type string }      // e.g. "claude:foo", "codex:response_item/bar", "codex:item/baz"
 
 type Diff struct { Files []FileDiff }
 type FileDiff struct {
@@ -173,8 +173,9 @@ type Hunk struct {
 ```
 
 Notice codes are `command-output`, `summary`, `background`, `task-notification`,
-`non-human-origin`, `row-too-large`, `row-overflow` and `interrupted`. The client renders an origin notice
-as a collapsed **System** step. Its target is `task notification` for `task-notification` and
+`non-human-origin`, `row-too-large`, `row-overflow`, `failed`, `refused` and `interrupted`. Of `refused`, `asked` says
+what the agent asked and noclip couldn't pass on; the text is its words, which are only cut for a command. The client renders an
+origin notice as a collapsed **System** step. Its target is `task notification` for `task-notification` and
 the origin kind for `non-human-origin`. The step body holds the notice text.
 
 ### 1.3 Client rules
@@ -217,8 +218,9 @@ the origin kind for `non-human-origin`. The step body holds the notice text.
   - `message.usage` (Later).
 - **Codex:**
   - `session_meta`, `turn_context`, `world_state`, `token_usage_record`;
-  - every `event_msg` except `item_completed`; `UserMessage`, `AgentMessage` and `Reasoning`
-    completed items double-book `response_item`; other unmapped items stay visible as unknowns;
+  - every `event_msg` except `item_completed`, interrupted `turn_aborted` and a failed `task_complete`.
+    Completed `UserMessage`, `AgentMessage` and `Reasoning` items double-book `response_item`.
+    Other unmapped items stay visible as unknowns.
   - `developer` messages, `<environment_context>` user messages and encrypted reasoning;
   - row `metadata`, `internal_chat_message_metadata_passthrough`,
     `inter_agent_communication_metadata` and `response_item/additional_tools` (tool definitions).
@@ -319,10 +321,14 @@ So each item maps to a self-contained call and result, and `exec` itself is plum
 | `response_item/custom_tool_call_output` (exec) | `result{status:"ok", text:"", more:{bytes, lines, h}}`. The output stays behind a handle. |
 | `response_item/function_call`, `custom_tool_call` (other names) | `call` as collie: JSON-string `arguments`, raw-string `input` (`codex.ts:156-202`) |
 | `response_item/function_call_output`, `custom_tool_call_output` (other) | `result`: unwrap `{"output","metadata"}` and take `Exit` from `metadata.exit_code` (`codex.ts:136-154, 264-306`) |
+| `event_msg/task_complete` with an `error` | `notice{failed}` with its message: the turn failed. Codex writes no message then (measured, 0.180.0) |
+| `event_msg/turn_aborted` with `reason:"interrupted"` | `notice{interrupted}`. In 0.177.3 the adjacent developer message is context. |
 | `event_msg/item_completed`, `CommandExecution` | N=0 `call{callId: item.id, name:"exec_command", tool, title, command}`; N=1 `result{callId: item.id, status, exit: exit_code, text: aggregated_output}` |
 | `event_msg/item_completed`, `FileChange` | N=0 `call{callId: item.id, name:"apply_patch", tool:"edit", path, diff}`; N=1 `result{status, text: stderr}` |
 | `event_msg/item_completed`, `UserMessage`, `AgentMessage`, `Reasoning` | none (double-booked) |
-| `event_msg/item_completed`, `Extension`, kind `web.search` | N=0 web search/fetch `call`; N=1 `result` containing readable titles, URLs and snippets |
+| `compacted` | `boundary{compaction}` |
+| `event_msg/item_completed`, `McpToolCall`, `ImageView`, `ContextCompaction`; `response_item/web_search_call` | none: rows of their own say the same (measured, 0.180.0) |
+| `event_msg/item_completed`, `WebSearch`, or `Extension` of kind `web.search` | N=0 web search/fetch `call`; N=1 `result` containing readable titles, URLs and snippets |
 | `event_msg/item_completed`, `SubAgentActivity`, kind `started` | `call{tool:"task", name:"subagent", callId:"codex-agent:"+agent_thread_id, agent:{type:model, desc:agent_path}}` |
 | `event_msg/item_completed`, `SubAgentActivity`, kind `interacted` or `completed` | `task{callId:"codex-agent:"+agent_thread_id, agentId:agent_thread_id, status:kind}`; no report text is present |
 | `inter_agent_communication_metadata` | none: `trigger_turn` is transport bookkeeping |
@@ -330,9 +336,9 @@ So each item maps to a self-contained call and result, and `exec` itself is plum
 | other known rows (§1.4) | none |
 | any other `type` or `response_item` type | `unknown{"codex:"+type[+"/"+payload.type]}` |
 
-**Additional mappings.** `Extension/web.search` carries completed web activity: `search` uses `action.query`, then
-`action.queries`, then the item query; `openPage` uses `action.url` and becomes `fetch`;
-`findInPage` uses `action.pattern` and URL (or `where:"web"` when absent). Titles are capped at
+**Additional mappings.** `Extension/web.search` and `WebSearch` carry completed web activity: `search` uses `action.query`, then
+`action.queries`, then the item query; `openPage` (`open_page`) uses `action.url` and becomes `fetch`;
+`findInPage` (`find_in_page`) uses `action.pattern` and URL (or `where:"web"` when absent). Titles are capped at
 200 characters. Its result is marked `ok` because the item completed, without inferring HTTP
 status; previews/fetch use normal result clipping. References and thumbnails are omitted.
 Unknown extension kinds/actions and subagent activity kinds remain unknown events.
@@ -764,8 +770,8 @@ new name becomes a mapping row only after the test has seen it in real data.
 - **Unverified rows**, each added once the drift test sees it:
   - Claude: `[Request interrupted by user]` (giving an `interrupt` kind), `<bash-input>`/`<bash-stdout>`,
     `system/api_error`, `isApiErrorMessage` (giving an `error` kind), and `toolUseResult.interrupted`;
-  - Codex: `turn_aborted`, `event_msg/error`, `local_shell_call`, `web_search_call`,
-    `parsed_cmd` `search`/`list_files`, `McpToolCall` items, and injected prefixes other than
+  - Codex: other `turn_aborted` reasons, `event_msg/error`, `local_shell_call`,
+    `parsed_cmd` `search`/`list_files`, and injected prefixes other than
     `<environment_context>`.
 - **Multiple roots.** `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, readable from `/proc/<pid>/environ`.
 - **Not planned yet:** the message queue, spill files (`tool-results/*.txt`), and Codex subagent

@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func codexAsks(id, thread, turn string) string {
@@ -131,11 +132,65 @@ func TestCodexStopped(t *testing.T) {
 	}
 }
 
-// This hub doesn't start Codex agents. To one that a later hub left it sends nothing and
+// An Interrupt ends the turn that it names, and the message that waited for its end goes
+// out. One for another turn is refused.
+func TestCodexInterrupted(t *testing.T) {
+	withCodex(t)
+	f := liveFleet(t, 1)
+	f.paired(t, "device")
+	id := f.ids[0]
+	dir := f.codexAgent(t, id, "x", map[string]string{"thread": thread1, "says-prompt": codexTurn(thread1, "one", "inProgress"),
+		"says-interrupt": codexTurn(thread1, "one", "interrupted"),
+		"says-prompt2":   codexTurn(thread1, "two", "inProgress"), "until-prompt2": "", "ends-prompt2": codexTurn(thread1, "two", "completed")})
+	f.ready(t, id, "x")
+	k := f.childOf(t, id, "x")
+	sends := func(s Send) SendState {
+		t.Helper()
+		s.Device, s.RID, s.Box, s.Agent, s.Run = "device", randomRID(), id, "x", k.Job
+		got, err := f.m.Send(t.Context(), s, 1000, 10)
+		check(t, err)
+		return got
+	}
+	inTurn := func(last string) string {
+		t.Helper()
+		until(t, "a turn", func() bool { return codexSent(t, dir) == upTo["thread"]+last && f.turnOf(t, id, "x") != "" })
+		return f.turnOf(t, id, "x")
+	}
+	sends(Send{Kind: "text", Text: "First."})
+	one := inTurn(" turn/start")
+	sends(Send{Kind: "text", Text: "Next."})
+	if got := sends(Send{Kind: "interrupt", Turn: one + "0"}); got.Outcome != "refused" || got.Reason != "turn_changed" {
+		t.Errorf("another turn's: %+v", got)
+	}
+	pressed := sends(Send{Kind: "interrupt", Turn: one})
+	two := inTurn(" turn/start turn/interrupt turn/start")
+	if got := f.appSays(t, "device")[pressed.RID]; got.Outcome != "delivered" {
+		t.Errorf("reads %+v", got)
+	}
+	if got, err := ReadTurns(t.Context(), f.db, id, k.Job, 1); err != nil || got != (Turns{User: true, OpenUser: true, Last: "interrupted"}) {
+		t.Errorf("its turns %+v (%v)", got, err)
+	}
+
+	r := f.opened(t, id)
+	read, err := r.readTurn(t.Context(), k.Process)
+	check(t, err)
+	check(t, os.WriteFile(dir+"/go-prompt2", nil, 0600))
+	until(t, "the end of the turn to be seen before it is read", func() bool {
+		ended, _, err := r.unread(t.Context(), k, time.Now().Add(time.Minute))
+		check(t, err)
+		return ended
+	})
+	read()
+	if got := sends(Send{Kind: "interrupt", Turn: two}); got.Outcome != "refused" || got.Reason != "turn_changed" {
+		t.Errorf("after the turn: %+v", got)
+	}
+}
+
+// To an agent of a harness that only a later hub offers this one sends nothing and
 // offers nothing: a message, an Interrupt and a Resume are refused, from the app and from
 // other agents. A message on hold can be taken back.
 func TestCodexNotOffered(t *testing.T) {
-	withCodex(t)
+	leavesCodex(t)
 	f := liveFleet(t, 1)
 	f.paired(t, "device")
 	id := f.ids[0]

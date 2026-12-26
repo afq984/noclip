@@ -9,6 +9,11 @@ export class HubSettings extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor model!: HubStore;
   @property({ attribute: false }) accessor connection!: Connection;
   @property({ attribute: false }) accessor showHealth = () => {};
+  /** Reloads the app; answers with why it didn't. */
+  @property({ attribute: false }) accessor reload = async (): Promise<
+    string | undefined
+  > => undefined;
+  @state() private accessor reloadFailed = "";
   protected createRenderRoot() {
     return this;
   }
@@ -209,7 +214,21 @@ export class HubSettings extends SignalWatcher(LitElement) {
         )}
       </div>
       <div class="set-acts">
-        ${
+        <button
+          type="button"
+          data-once
+          aria-busy=${this.connection.reloading}
+          @click=${async () => {
+            if (this.connection.reloading) return;
+            this.reloadFailed = "";
+            const said = await this.reload();
+            // Settings left meanwhile, also if opened again: the app's line for errors says it.
+            if (this.isConnected) this.reloadFailed = said ?? "";
+            else if (said) this.model.error = said;
+          }}
+        >
+          ${this.connection.reloading ? html`<span class="spinner"></span>Reloading…` : "Reload noclip"}</button
+        >${
           !this.connection.mock
             ? html`<button
                 @click=${() => {
@@ -235,6 +254,7 @@ export class HubSettings extends SignalWatcher(LitElement) {
           Connection details
         </button>
       </div>
+      ${this.reloadFailed ? html`<p role="alert">${this.reloadFailed}</p>` : nothing}
       <p class="license-note">
         Markdown parser © 2026 Altan Sarisin ·
         <a href="/COLLIE-LICENSE">MIT license</a><br />

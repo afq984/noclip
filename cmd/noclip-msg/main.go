@@ -24,7 +24,7 @@ import (
 )
 
 const usage = `usage, with the message on standard input:
-  noclip-msg start --name NAME [--folder DIR] [--model MODEL] <<'EOF'
+  noclip-msg start --name NAME [--harness claude|codex] [--folder DIR] [--model MODEL] <<'EOF'
   noclip-msg send AGENT-ID|starter <<'EOF'
   noclip-msg rename --name NAME [AGENT-ID]
   noclip-msg list
@@ -134,6 +134,7 @@ func parse(args []string) (msgwire.Request, error) {
 		f := flag.NewFlagSet("start", flag.ContinueOnError)
 		f.SetOutput(io.Discard)
 		f.StringVar(&q.Name, "name", "", "")
+		f.StringVar(&q.Harness, "harness", "", "")
 		f.StringVar(&q.Folder, "folder", "", "")
 		f.StringVar(&q.Model, "model", "", "")
 		if err := f.Parse(args); err != nil {

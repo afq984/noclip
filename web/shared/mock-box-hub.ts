@@ -209,8 +209,12 @@ export class MockBoxes {
   boxes: Box[];
   /** Undefined is a hub without box support. */
   harnesses: BoxHarness[] | undefined = [
-    { kind: "claude", name: "Claude Code", agents: true, modes: ["bypassPermissions"] },
-    { kind: "codex", name: "Codex", agents: false },
+    {
+      kind: "claude", name: "Claude Code", agents: true, modes: ["bypassPermissions"], places: ["host", "box"],
+      models: true, midTurn: true, commands: ["clear", "new", "reset", "compact", "model", "effort"],
+      terminal: ["claude", "--resume"], continues: true,
+    },
+    { kind: "codex", name: "Codex", agents: true, places: ["host"], terminal: ["codex", "resume"] },
   ];
   private host: BoxHost;
   private keys = new Map<string, { sig: string; box: string; agent?: string; run?: string }>();
@@ -277,7 +281,7 @@ export class MockBoxes {
       ];
       for (const [term, change] of all) {
         this.ready.add(term);
-        this.host.add({ ...this.agent("host", term, "claude"), ...change });
+        this.host.add({ ...this.agent("host", term, "claude"), session: term, ...change });
       }
       return;
     }
@@ -288,7 +292,7 @@ export class MockBoxes {
       this.host.boxChanged(box);
       for (const term of ["a-scenario", "a-second"]) {
         this.ready.add(term);
-        this.host.add({ ...this.agent(box.box, term, "claude"), driver: { state: "stopped", run: `j-${term}`, resume: true } });
+        this.host.add({ ...this.agent(box.box, term, "claude"), session: term, driver: { state: "stopped", run: `j-${term}`, resume: true } });
       }
       return;
     }
@@ -324,7 +328,7 @@ export class MockBoxes {
     const driver = scene.agent.driver;
     if (driver?.state === "live" || driver?.state === "stopping" || driver?.reason === "exit_unknown")
       this.ready.add("a-scenario");
-    const listed: Agent = { ...this.agent(box.box, "a-scenario", "claude"), ...scene.agent };
+    const listed: Agent = { ...this.agent(box.box, "a-scenario", "claude"), session: "a-scenario", ...scene.agent };
     if (listed.questions) listed.questions = listed.questions.map((q) => ({ ...q, since: this.host.now() }));
     if (scene.undated) {
       delete listed.since;
@@ -484,7 +488,11 @@ export class MockBoxes {
       case "agent.start": return this.start(device, r);
       case "agent.commands": {
         const a = this.host.agents().find((a) => a.box?.box === r.box.box && a.box.agent === r.box.agent);
-        return a ? ok({ commands: this.ready.has(a.term) || a.driver?.state === "live" ? this.commands : [] }) : fail("not_found");
+        if (!a) return fail("not_found");
+        const report = this.harnesses?.find((h) => h.kind === a.kind);
+        // A harness that reports no commands has none to list.
+        const takes = (!report || report.commands) && (this.ready.has(a.term) || a.driver?.state === "live");
+        return ok({ commands: takes ? this.commands : [] });
       }
       case "agent.models":
       case "agent.configure": return this.models(device, r);
@@ -503,8 +511,10 @@ export class MockBoxes {
     let box = this.boxes.find((b) => b.box === old?.box);
     let failure: BoxFailure | undefined;
     // Before the box's row exists there is no box to name.
-    if (!box && this.take("setup")) return fail("box_failed", { reason: "setup" });
     if (!box) {
+      const unsupported = this.harnesses!.find((h) => harnesses.includes(h.kind) && (!h.agents || !h.places?.includes("box")));
+      if (unsupported) return { t: "err", code: "box_failed", msg: `the hub can't start ${unsupported.name} in a box`, detail: { reason: "setup" } };
+      if (this.take("setup")) return fail("box_failed", { reason: "setup" });
       box = { box: `b-mock${++this.n}`, label: q.label, harnesses, phase: "creating" };
       this.keys.set(key, { sig, box: box.box });
       this.boxes.push(box);
@@ -515,7 +525,7 @@ export class MockBoxes {
     } else if (box.reason === "pending_install" && !this.take("pending_install")) this.set(box, "stopped");
     if (box.reason === "incomplete" || box.reason === "pending_install")
       return fail("box_failed", { box: box.box, reason: box.reason,
-        ...(failure === "partial_login" ? { file: ".codex/auth.json" } : {}) });
+        ...(failure === "partial_login" ? { file: ".claude/.credentials.json" } : {}) });
     return ok({ box: box.box, ...(failure === "no_login" ? { noLogin: [".claude/.credentials.json"] } : {}) });
   }
   private power(id: string, on: boolean): BoxReply {
@@ -663,6 +673,8 @@ export class MockBoxes {
     const { run } = a.driver;
     this.keys.set(key, { sig, box: q.box, agent: term, run });
     if (q.message) this.firsts.add(q.message.rid);
+    // The hub names a session once something was said in it: a start's message is.
+    if (q.message) a.session ??= term;
     if (q.model || q.effort) this.chosen.set(term, { value: q.model ?? "default", effort: q.effort ?? "medium" });
     this.host.add(a);
     this.launch(a);
@@ -686,9 +698,12 @@ export class MockBoxes {
       a.driver = { state: "live", run };
       a.status = "idle";
       delete a.outcome;
-      this.uses(a);
-      const box = this.boxes.find((b) => b.box === a.box!.box)!;
-      this.host.boxChanged(Object.assign(box, { models }));
+      // A harness whose starts name no model says nothing of the one it uses.
+      if (this.harnesses?.find((h) => h.kind === a.kind)?.models) {
+        this.uses(a);
+        const box = this.boxes.find((b) => b.box === a.box!.box)!;
+        this.host.boxChanged(Object.assign(box, { models }));
+      }
     }
     this.host.changed(a);
   }

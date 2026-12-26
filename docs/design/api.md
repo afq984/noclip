@@ -892,7 +892,7 @@ Uncompressed JSON; deflate typically divides these by 3 to 5.
 
 | Message | Budget | Rate |
 |---|---|---|
-| `welcome` | ≤ 1 KiB | per connect |
+| `welcome` | ≤ 2 KiB | per connect |
 | `agents.snapshot` | ≤ 250 B per agent + ≤ 3 KiB per Ask; cap 128 KiB | connect, epoch change |
 | `agents.delta` | ≤ 400 B, or ≤ 3.5 KiB with an Ask | ≤ 1/s per agent, except status and Ask |
 | `conv.page`, `conv.events` | ≤ 64 KiB | on request / coalesced over 250 ms |
@@ -931,8 +931,21 @@ Create, start and stop a box; start an agent, prompt it, Interrupt, Stop and Res
 Types: `web/shared/protocol.ts`. One status per box: `web/shared/box-status.ts`. The mock: `web/shared/mock-box-hub.ts`. What the hub records and recovers:
 [Boxes in the hub](box-hub.md).
 
-**Versions.** `welcome.boxes` lists the harnesses a box can be given, and whether the hub can start their agents.
-Without it the app offers nothing about boxes. Boxes came with `proto` 3; an older app gets 4426 and updates. A newer
+**Versions.** `welcome.boxes` lists the harnesses known to the hub, whether the hub can start their agents, and
+what noclip can do with those: where they start (`places`), whether a start names a model (`models`), whether a message
+goes in during a turn (`midTurn`), which words are commands (`commands`), how a session goes on in a terminal
+(`terminal`), and whether an older conversation can go on here (`continues`). The app follows this and never the
+harness's name: what isn't there isn't offered. Of a harness whose agents the hub can't start only the name is there.
+A hub from before `places`, as after going back a version, sends none of these: the app then takes a harness whose
+agents it can start to start wherever a box lists it, with a model to name and messages during a turn. With such a hub
+there is no "Continue in a terminal…", and no word is a command until the hub lists the agent's: the app has no
+harness's program or words of its own. A harness that
+was picked on New agent and that the hub doesn't offer, or doesn't list at all, stays picked, and nothing starts in
+its place.
+New box offers only harnesses with `agents: true` and `box` in `places`.
+For a new key the hub refuses any other listed harness (`box_failed`, `setup`) before reading login files or saving a box.
+An existing key still finds its box with its original choices.
+Without `welcome.boxes` the app offers nothing about boxes. Boxes came with `proto` 3; an older app gets 4426 and updates. A newer
 app meeting a rolled-back hub gets 4426 and fetches that hub's shell. A hub without these messages answers them with
 `bad_request`. With `welcome.boxes.off`, the hub's sentence on why, boxes are off: the app says that, never that there are none, offers no box action, and every request is `box_unavailable`.
 
@@ -1036,9 +1049,19 @@ counts as the user's Stop. `start_failed`, `check_failed`, `unit_active` and `se
 the last attempt. A hub restart forgets them, and the next start or stop finds what is wrong again. `check_failed` never
 replaces `incomplete` or `pending_install`.
 
-**Warnings** (`boxWarnings` in `box-status.ts`). Before creating: the logins for the chosen harnesses are copied in,
-and a box can't be deleted yet (the team's choice while deletion waits, council session 031). Before stopping: unfinished work
-may be lost; files stay. Where no agent can have unfinished work, only that files stay.
+**Warnings** (`boxWarnings` in `box-status.ts`). New box names the logins copied in and warns that this may log out
+agents on Host. It also says a box can't be deleted yet (the team's choice while deletion waits, council session 031).
+Before stopping a box the app warns that unfinished work may be lost and files stay. Where no agent can have
+unfinished work, it says only that files stay.
+
+**New agent.** While the selected box takes agents, New agent names it by its label and says
+“It has its own files and can use the internet.” The description follows [Security promises](../decisions.md#security-promises).
+The box has its own files (`ownFolderList` and `ownFolders` in `internal/box/launch/launch.go` bind its own
+home and journals). Agents in that box share them. The network rules allow public internet traffic (`internal/box/netrules/netrules.go`,
+`Ruleset`). At box startup `internal/box/launch/network.go` takes the host interface prefixes from `HostPrefixes` and
+loads the rules blocking those addresses and directly connected networks before running the box. This is a snapshot.
+It doesn't cover public addresses added later or public networks reached through a router. Port 53 DNS uses the host's
+resolver, so private names may be visible.
 
 **Requests.** Every one can also get `not_found` or `bad_request`. `detail.reason` of `box_unavailable` is the status
 `boxStatus` shows for the box, and of `agent_state` the driver's state.
@@ -1196,10 +1219,10 @@ the session-move bar (`starts.go:225–241`); the two scan outcomes (`claude.go:
 machine IDs (`internal/hub/adapters.go:26–38`), so no terminal can have that address, and it keys routes, watches,
 presence and cached pages apart from terminals. Input doesn't use it: `box.send` names `box` and `agent`.
 
-`transcript` is true for a box agent whose conversation the hub reads itself, for now a Claude Code one. A client
+`transcript` is true for a box agent whose conversation the hub reads itself. A client
 opens it with `conv.open` of `m` and `conv.key`, once it has a `conv`; where `transcript` is false it opens none.
 
-A later version of the hub can leave an agent of a harness that this one can't start, for now a Codex one. It is
+A later version of the hub can leave an agent of a harness that this one can't start. It is
 listed with its state, and `agent.stop` ends it. Its `transcript` is false and its `driver` never has `resume`. A
 message, an Interrupt and a Resume are refused `not_supported`. A message that waited for it still waits, for the
 next version, and can be cancelled ([adapter-codex.md](adapter-codex.md)).
@@ -1389,7 +1412,7 @@ diagnostic, attribution or capability a box supplies routes a request, names a t
 | `m`, `term`, `box`, `kind`, `harnessName` | Its own box record and the harness chosen at `agent.start`. |
 | `name` | The one given since its start ("Names", below), else the one given at `agent.start`, else empty: the app then shows the folder's last part. Only a label: nothing finds an agent by it. After a `/clear` an agent that the user started gets a new one in place of the start's, made of the first words they write next, as the app makes the first; comments and files are none. One given since holds. |
 | `renamed` | `{by: "user"\|"agent", was}`, only where `name` was given since the start: who gave it, and the name without it, which may be `""`. |
-| `session` | A Claude Code host agent's session ID, once a message has been written to it or it went on with a conversation: with `cwd`, what `claude --resume` takes. |
+| `session` | The agent's session ID, once a message has been written to it or it went on with a conversation. For a host agent, what its harness's `terminal` command takes, in `cwd`. |
 | `startedBy` | The saved start's starter: the ID of the agent in the same box that started this one. Left out when the user did, as for every agent so far. |
 | `conv.key`, `cwd` | The saved start: the session and folder noclip chose. Only after a `/clear` is the session the one that Claude Code went on in, and `conv.key` changes while the agent runs. `cwd` is sent with the box's or host's home written `~` (`~` itself, or `~/…`); what is saved is the full path. |
 | `turn` | A handle the hub mints from the job and the position where it committed the turn's opening, never the harness's UUID. Not listed while the driver is `initializing`. The Interrupt checks it again after waiting to write. |
@@ -1603,8 +1626,8 @@ way to write one.
 - A message that is a command of the agent's carries no `comments` and no `blocks`: the agent would read them as part
   of it. The app sends the command alone and keeps them for the next message. Nor does it answer an open question or plan: it
   goes as a message and waits like one. Until the hub lists an agent's commands,
-  the app takes these for commands, at the very start of the text: `/clear`, `/new`, `/reset`, `/compact`, `/model`
-  and `/effort`.
+  the app takes for commands, at the very start of the text, the words the report of its harness names (`commands`);
+  where it names none, none is one.
 - The agent gets one text: the user's words, then the comments written out, then the files' note. The hub writes:
 
       2 comments on files. The quoted lines are the files' text as the user saw it, not the user's words.

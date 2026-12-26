@@ -124,11 +124,9 @@ func (x *connection) createBox(id string, req map[string]json.RawMessage) {
 	q := boxes.CreateRequest{Device: x.device, Key: get[string](req, "key"), Label: get[string](req, "label")}
 	err := json.Unmarshal([]byte(cmp.Or(string(req["harnesses"]), "[]")), &q.Harnesses)
 	wire, _ := json.Marshal(q.Label)
-	offered := func(name string) bool {
-		return slices.ContainsFunc(boxHarnesses, func(h map[string]any) bool { return h["kind"] == name })
-	}
+	known := boxes.Harnesses()
 	if err != nil || !boxKey.MatchString(q.Key) || q.Label == "" || len(wire)-2 > 64 || strings.ContainsFunc(q.Label, unicode.IsControl) ||
-		slices.ContainsFunc(q.Harnesses, func(name string) bool { return !offered(name) }) {
+		slices.ContainsFunc(q.Harnesses, func(name string) bool { return boxHarnessNamed(known, name) == nil }) {
 		x.err(id, "bad_request")
 		return
 	}
@@ -557,9 +555,33 @@ func boxError(code, msg string, detail map[string]string) map[string]any {
 	return out
 }
 
-// The hub can start Claude Code in a box. It can't start Codex yet.
-var boxHarnesses = []map[string]any{{"kind": "claude", "name": "Claude Code", "agents": true, "modes": boxes.ClaudeModes},
-	{"kind": "codex", "name": "Codex", "agents": false}}
+func boxHarnessNamed(known []boxes.Harness, kind string) *boxes.Harness {
+	for i := range known {
+		if known[i].Kind == kind {
+			return &known[i]
+		}
+	}
+	return nil
+}
+
+// CheckNewBoxHarnesses applies welcome's agent list before copying any
+// logins. Run it in Setup.Ready so an old key still finds its box.
+func CheckNewBoxHarnesses(names []string) error {
+	return checkNewBoxHarnesses(boxes.Harnesses(), names)
+}
+
+func checkNewBoxHarnesses(known []boxes.Harness, names []string) error {
+	for _, name := range names {
+		h := boxHarnessNamed(known, name)
+		if h == nil {
+			return NotSetUp("unknown box harness")
+		}
+		if !h.Agents || !slices.Contains(h.Places, "box") {
+			return NotSetUp("the hub can't start " + h.Name + " in a box")
+		}
+	}
+	return nil
+}
 
 // welcomeBoxes adds what an app is told about boxes. Box records that
 // can't be read turn boxes off for it, and nothing else.
@@ -570,7 +592,7 @@ func (s *Server) welcomeBoxes(ctx context.Context, device string, welcome map[st
 		log.Printf("box messages can't be read: %v", err)
 		why = cmp.Or(why, "the hub can't read its box messages; its log says why")
 	}
-	told := map[string]any{"harnesses": boxHarnesses, "sendVersion": version}
+	told := map[string]any{"harnesses": boxes.Harnesses(), "sendVersion": version}
 	if s.Boxes.Attach != nil {
 		told["attach"] = s.Boxes.Attach
 		told["comments"] = map[string]any{"bytes": boxes.CommentBytes, "count": boxes.CommentCount, "selection": true}
@@ -580,7 +602,7 @@ func (s *Server) welcomeBoxes(ctx context.Context, device string, welcome map[st
 		told["off"] = fitOff(why, func(off string) bool {
 			told["off"] = off
 			data, _ := json.Marshal(welcome)
-			return len(data) <= 1<<10 // api.md §2.8
+			return len(data) <= 2<<10 // api.md §2.8
 		})
 	}
 }
@@ -597,7 +619,7 @@ func fitOff(why string, fits func(string) bool) string {
 		}
 	}
 	r := []rune(why)
-	for r = r[:min(len(r), 1<<10)]; len(r) > 0 && !fits(string(r)+"… and more"); {
+	for r = r[:min(len(r), 2<<10)]; len(r) > 0 && !fits(string(r)+"… and more"); {
 		r = r[:len(r)-1]
 	}
 	return string(r) + "… and more"

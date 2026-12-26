@@ -2,8 +2,10 @@ import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { live } from "lit/directives/live.js";
 import { SignalWatcher } from "@lit-labs/signals";
-import { startsItself } from "../shared/box-status.ts";
+import type { Box } from "../shared/protocol.ts";
+import { boxReason, startsItself } from "../shared/box-status.ts";
 import {
+  notThere,
   picks,
   recentPlaces,
   samePlace,
@@ -14,8 +16,8 @@ import {
   type Place,
   newAgent,
 } from "./agent-start.ts";
-import { startFilesHint, startTakesFiles } from "./box-files.ts";
-import { boxName, boxNote } from "./boxes.ts";
+import { hostFilesOnly, startFilesHint, startTakesFiles } from "./box-files.ts";
+import { boxName, boxNote, boxOffer } from "./boxes.ts";
 import { dropOverlay, startAttach, startTray } from "./chat-controls.ts";
 import { asksPicker } from "./composer-line.ts";
 import "./folder-sheet.ts";
@@ -23,7 +25,20 @@ import { icon } from "./icons.ts";
 import { modelButton, usualModel } from "./model-picker.ts";
 import { startRefused } from "./start-refused.ts";
 import type { HubStore } from "./model.ts";
-import { atDesk, enterToSend } from "./enter.ts";
+import { atDesk, cameByItself, enterToSend } from "./enter.ts";
+
+function stoppedNote(box: Box) {
+  switch (boxReason(box)) {
+    case "start_failed":
+      return "didn't start.";
+    case "exited":
+      return "stopped by itself.";
+    case "pending_install":
+      return "isn't installed yet.";
+    default:
+      return "is stopped.";
+  }
+}
 
 /** An empty conversation that says where its agent starts (app-start-agent-ux.md §1–3). */
 @customElement("hub-new-agent")
@@ -43,6 +58,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
   protected createRenderRoot() {
     return this;
   }
+  private startButton: HTMLButtonElement | undefined;
   private ticked = "";
   private refused: unknown;
   /** How much of the list lay from the top of the screenful to its end, before a render. */
@@ -76,6 +92,21 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
       });
     this.refused = refused;
     const ticked = JSON.stringify(this.model.agentStart.place(this.model));
+    // A keyboard press loses focus when Start box is disabled. Return it only
+    // once the button goes away, and only if the user hasn't moved on.
+    const button = this.startButton;
+    if (button && (!button.isConnected || !button.disabled)) {
+      this.startButton = undefined;
+      if (
+        !button.isConnected &&
+        ticked === this.ticked &&
+        document.activeElement === document.body
+      ) {
+        const field = this.querySelector("textarea")!;
+        field.focus();
+        cameByItself(field);
+      }
+    }
     if (ticked !== this.ticked) this.reveal();
     this.ticked = ticked;
   }
@@ -125,9 +156,14 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     return (
       !start.waiting &&
       !start.saving &&
-      !!start.pick(this.model) &&
+      start.takesModels(this.model) &&
       asksPicker(text)
     );
+  }
+  private placeNote(box: Box) {
+    return takesAgents(this.model, box)
+      ? ""
+      : boxNote(box, !!this.model.boxSupport?.off);
   }
   private placeRow(place: Place) {
     const m = this.model;
@@ -139,7 +175,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
       place.folder.split("/").filter(Boolean).at(-1) ??
       (host ? "Home" : box.label);
     // Why it takes no agent now, as its heading says it.
-    const note = takesAgents(m, box) ? "" : boxNote(box, !!m.boxSupport?.off);
+    const note = this.placeNote(box);
     return html`<button
       type="button"
       class="place"
@@ -187,18 +223,36 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     const start = m.agentStart;
     const place = start.place(m);
     const box = m.boxes.find((b) => b.box === place?.box);
+    const selected = box?.kind === "host" ? undefined : box;
     const pick = start.pick(m);
-    const harnesses = picks(
-      m,
-      box ?? m.boxes.find((b) => picks(m, b).length > 0),
+    const harnesses = start.choices(m);
+    // Said where "Choose where it should run." stands. What any box and harness would have said
+    // there is in it unseen, so that nothing moves as the words come and go.
+    const refused = notThere(m, box, pick?.harness, pick?.label);
+    const stopped =
+      !refused &&
+      selected &&
+      boxOffer(selected, !!m.boxSupport?.off)?.press === "start"
+        ? selected
+        : undefined;
+    const note = selected && this.placeNote(selected);
+    const room = new Set(
+      harnesses.flatMap(({ harness, label }) =>
+        m.boxes.map((b) => notThere(m, b, harness, label)),
+      ),
     );
+    room.delete(refused);
+    room.delete("");
+    // Where nothing can be started, there's no model to speak of. The pick stays.
+    const startable = !box || picks(m, box).length > 0;
     const uses = start.uses(m);
     const named = start.offered(m)?.find((c) => c.value === uses.model)?.name;
     const text = start.text ?? m.draft;
     const stalled = start.stalled(m);
     const targets = takingBoxes(m).map((b) => b.box);
     const held = start.waiting || start.saving;
-    const why = startFilesHint(m, text);
+    // What keeps the agent from starting at all goes before what's wrong with its files.
+    const why = refused ? undefined : startFilesHint(m, text);
     const tray = startTray(m, held);
     const limits = startTakesFiles(m) ? m.boxSupport?.attach : undefined;
     return html`<section class="new-agent conv-pane" data-testid="new-agent">
@@ -247,6 +301,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
                   </p>`
                 : nothing
             }
+            ${stopped && m.boxAsks.failure(stopped) ? html`<p class="box-notice" role="alert">${m.boxAsks.failure(stopped)}</p>` : nothing}
             ${tooLong(text.trim()) ? html`<p class="box-notice">That message is too long.</p>` : nothing}
             ${
               start.unsure
@@ -288,11 +343,11 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
       <div class="dock">
         <div class="dock-inner">
           <div class="start-notes">
-            <p class="host-note">
+            <p class="host-note" aria-live="polite">
               ${
-                // Both are there whatever is ticked, so that no place moves under the tap.
+                // Reserve room for the notes so a tap doesn't move the places.
                 m.boxes.some((b) => b.kind === "host")
-                  ? html`<span ?data-unsaid=${box?.kind !== "host"}
+                  ? html`<span ?data-unsaid=${box?.kind !== "host" || !!refused}
                       >${icon("host")}<span
                         ><b>Host.</b> It can do anything you can, without
                         asking.</span
@@ -300,13 +355,60 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
                     >`
                   : nothing
               }
-              <span ?data-unsaid=${!!place}>Choose where it should run.</span>
+              ${
+                m.boxes.some((b) => b.kind !== "host")
+                  ? html`<span
+                      class="box-note"
+                      ?data-unsaid=${!!refused || !selected || !!stopped || !!why}
+                      >${icon("box")}<span
+                        ><b>Box <bdi>${selected?.label}</bdi>.</b>
+                        ${note || "It has its own files and can use the internet."}</span
+                      ></span
+                    >`
+                  : nothing
+              }
+              ${
+                stopped
+                  ? html`<span
+                      >${icon("box")}<span
+                        >Box
+                        <bdi>${stopped.label}</bdi>
+                        ${stoppedNote(stopped)}</span
+                      >
+                      <button
+                        type="button"
+                        class="btn"
+                        data-once
+                        ?disabled=${held || !m.online || !!m.boxAsks.pending(stopped)}
+                        @mousedown=${(event: Event) => event.preventDefault()}
+                        @click=${(event: MouseEvent) => {
+                          if (!event.detail && atDesk())
+                            this.startButton =
+                              event.currentTarget as HTMLButtonElement;
+                          void m.boxAsks.send(m, stopped, "start");
+                        }}
+                      >
+                        Start box
+                      </button></span
+                    >`
+                  : nothing
+              }
+              <span ?data-unsaid=${!!place || !!refused}
+                >Choose where it should run.</span
+              >
+              ${[...room].map((words) => html`<span data-unsaid>${words}</span>`)}
+              <span
+                ?data-unsaid=${!refused}
+                role="status"
+                data-testid="start-refusal"
+                >${refused}</span
+              >
             </p>
             ${
               // Its room is there as long as the files are: no place moves as the words change.
               why || tray !== nothing
                 ? html`<p
-                    class=${`start-why ${box && box.kind !== "host" ? "start-why--box" : ""}`}
+                    class=${`start-why ${selected && !stopped ? "start-why--box" : ""}`}
                     role="status"
                     data-testid="start-why"
                   >
@@ -367,17 +469,21 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
                 : nothing
             }
             ${
-              pick
-                ? modelButton(
-                    {
-                      model: named ?? uses.model ?? usualModel,
-                      ...(uses.effort ? { effort: uses.effort } : {}),
-                    },
-                    () => (this.choosing = true),
-                    named || uses.model ? undefined : usualModel,
-                    start.waiting,
-                  )
-                : nothing
+              pick && startable && !start.takesModels(m)
+                ? html`<span class="model-set"
+                    >Model as set in ${pick.label}</span
+                  >`
+                : pick && startable
+                  ? modelButton(
+                      {
+                        model: named ?? uses.model ?? usualModel,
+                        ...(uses.effort ? { effort: uses.effort } : {}),
+                      },
+                      () => (this.choosing = true),
+                      named || uses.model ? undefined : usualModel,
+                      start.waiting,
+                    )
+                  : nothing
             }
             <button
               type="submit"
@@ -398,7 +504,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
               limits ? "Drop to attach" : "Can't send files",
               limits
                 ? `Images up to ${limits.imageBytes >> 20} MB, text files up to ${limits.textBytes >> 20} MB`
-                : "Files only work on Host for now.",
+                : hostFilesOnly,
             )
           : nothing
       }

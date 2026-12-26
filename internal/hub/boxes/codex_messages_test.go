@@ -1,0 +1,103 @@
+package boxes
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/msgwire"
+)
+
+// Agents of both harnesses on the host start each other and hear how that went. One that
+// doesn't say which harness starts one of its own.
+func TestCodexBetweenAgents(t *testing.T) {
+	withCodex(t)
+	f := newPlayers(t)
+	begins, ends := codexTurn(thread1, "one", "inProgress"), codexTurn(thread1, "one", "completed")
+	folder := func(thread string) string {
+		return codexIntent(t, thread, map[string]string{"thread": thread,
+			"says-prompt": strings.ReplaceAll(begins+codexSays(thread1, "one", "Done.")+ends, thread1, thread)}).Requested.Folder
+	}
+	start := func(who StartedAgent, box, harness, folder string) msgwire.Answer {
+		t.Helper()
+		f.keys++
+		return f.request(t, box, who, msgwire.Request{Op: "start", Key: fmt.Sprint("k", f.keys), Name: "helper", Harness: harness, Folder: folder, Text: "Look."})
+	}
+	started := func(a msgwire.Answer, harness string) StartedAgent {
+		t.Helper()
+		if !a.OK {
+			t.Fatal(a)
+		}
+		f.ready(t, launch.HostID, a.Agent)
+		got, err := readAgent(t.Context(), f.db, launch.HostID, a.Agent)
+		check(t, err)
+		if got.Kind != harness {
+			t.Errorf("started one of %s, want %s", got.Kind, harness)
+		}
+		return StartedAgent{Agent: a.Agent, Run: got.Driver.Run}
+	}
+
+	dir := folder(thread1)
+	// The user's choice of a model for the boss is for agents of the same harness.
+	f.exec(t, "INSERT INTO agent_choices(box,agent,kind,request,value,took) VALUES(?,?,'model',1,'opusplan',1)", launch.HostID, f.boss.Agent)
+	x := started(start(f.boss, launch.HostID, "codex", dir), "codex")
+	var model string
+	check(t, f.db.DB.QueryRow("SELECT model FROM "+starts+" WHERE agent=?", x.Agent).Scan(&model))
+	if model != "default" {
+		t.Errorf("has the boss's model %q", model)
+	}
+	const said = "Its last message is every line that starts with >:\n\n> "
+	f.heard(t, f.boss, "An agent you started ended its turn: "+x.Agent+`, named "helper". `+said+"Done.")
+	if got := codexHeard(t, dir); len(got) != 1 || !strings.HasSuffix(got[0], "\n\n> Look.") {
+		t.Errorf("heard %q", got)
+	}
+	if text := codexAsked(t, dir, 2).DeveloperInstructions; !strings.HasPrefix(text, "Started by "+f.boss.Agent+" in noclip.") ||
+		!strings.Contains(text, "starts an agent like you, or with `--harness claude` a Claude Code agent, and") {
+		t.Errorf("is told %q", text)
+	}
+
+	c := started(start(x, launch.HostID, "claude", dir), "claude")
+	until(t, "what its own agent said", func() bool {
+		all := codexHeard(t, dir)
+		return strings.HasSuffix(all[len(all)-1], "ended its turn: "+c.Agent+`, named "helper". `+said+"ok")
+	})
+	started(start(x, launch.HostID, "", folder(thread2)), "codex")
+
+	in := f.owner(t, f.made, "in a box")
+	for what, a := range map[string]msgwire.Answer{"in a box": start(in, f.made, "codex", ""), "an unknown one": start(f.boss, launch.HostID, "agy", ""),
+		"none": start(x, launch.HostID, "Codex", dir)} {
+		if a.Error != "bad_request" || !strings.Contains(a.Message, "harness") {
+			t.Errorf("%s: %+v", what, a)
+		}
+	}
+	q := msgwire.Request{Op: "start", Key: "same", Name: "n", Folder: dir, Text: "Look."}
+	f.request(t, launch.HostID, f.boss, q)
+	q.Harness = "codex"
+	if a := f.request(t, launch.HostID, f.boss, q); a.Error != "bad_request" {
+		t.Errorf("a repeat for another harness: %+v", a)
+	}
+	// Whether an agent of the other harness is as strict can't be told.
+	f.exec(t, "UPDATE box_starts SET mode='stricter' WHERE agent=?", f.boss.Agent)
+	if a := start(f.boss, launch.HostID, "codex", dir); a.Error != "bad_request" {
+		t.Errorf("from a stricter mode: %+v", a)
+	}
+}
+
+// An agent is told of the other harness only where it can start both.
+func TestStockTextHarness(t *testing.T) {
+	const more = " like you, or with `--harness codex` a Codex agent"
+	says := func(box string) bool {
+		return strings.Contains(stockText(&start{startKey: startKey{Box: box}, startIntent: startIntent{Harness: "claude"}, Starter: "owner", StockVersion: 2}), more)
+	}
+	t.Run("not offered", func(t *testing.T) {
+		leavesCodex(t)
+		if says(launch.HostID) {
+			t.Error("a hub that doesn't offer Codex names it")
+		}
+	})
+	withCodex(t)
+	if !says(launch.HostID) || says("b-1") {
+		t.Error("it is named in the wrong places")
+	}
+}

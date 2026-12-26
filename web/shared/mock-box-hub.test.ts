@@ -72,7 +72,7 @@ test("every box status has a scenario, a reason where it needs one, and fits its
   const seen = new Set<BoxStatus>();
   for (const name of Object.keys(boxScenarios) as (keyof typeof boxScenarios)[]) {
     const { snapshot, welcome } = await setup(name);
-    assert.ok(welcome.t === "welcome" && welcome.boxes && bytes(welcome) <= 1024);
+    assert.ok(welcome.t === "welcome" && welcome.boxes && bytes(welcome) <= 2048);
     const [box] = snapshot.boxes!;
     const { status, why } = boxStatus(box!);
     seen.add(status);
@@ -196,7 +196,7 @@ test("catching up sends a snapshot once the owed deltas are bigger", async () =>
 
 test("create returns the same box for the same key and never recopies logins", async () => {
   const { hub, request, result, box, messages } = await setup();
-  const create = { t: "box.create", key: "k1", label: "api", harnesses: ["codex", "claude"] } as const;
+  const create = { t: "box.create", key: "k1", label: "api", harnesses: ["claude"] } as const;
   const make = (change = {}) => request({ ...create, harnesses: [...create.harnesses], ...change });
   hub.boxes.failNext("no_login");
   const first = await make();
@@ -206,7 +206,7 @@ test("create returns the same box for the same key and never recopies logins", a
     ["preparing", "stopped"]);
   const again = await make();
   assert.deepEqual(again, { t: "ok", re: (again as { re: string }).re, box: first.box });
-  assert.equal(await result({ ...create, harnesses: ["claude"] }), "rid_conflict");
+  assert.equal(await result({ ...create, harnesses: [] }), "rid_conflict");
   assert.equal(await result({ ...create, key: "k 2", harnesses: [] }), "bad_request");
   assert.equal(await result({ ...create, label: "", harnesses: [] }), "bad_request");
 
@@ -284,17 +284,17 @@ test("each way a start, stop or creation can be refused names its reason", async
   assert.equal(await result(stop), "ok");
   assert.equal(box("b-scenario").reason, undefined);
 
-  const create = { t: "box.create", key: "k1", label: "api", harnesses: ["codex"] } as const;
+  const create = { t: "box.create", key: "k1", label: "api", harnesses: ["claude"] } as const;
   hub.boxes.failNext("setup");
-  const none = await request({ ...create, harnesses: ["codex"] });
+  const none = await request({ ...create, harnesses: ["claude"] });
   assert.ok(none.t === "err" && none.detail?.reason === "setup" && !none.detail.box);
   hub.boxes.failNext("partial_login");
-  const partial = await request({ ...create, harnesses: ["codex"] });
+  const partial = await request({ ...create, harnesses: ["claude"] });
   assert.ok(partial.t === "err" && partial.detail?.reason === "incomplete");
-  assert.equal(partial.detail.file, ".codex/auth.json");
+  assert.equal(partial.detail.file, ".claude/.credentials.json");
   // Publishing can fail again; the box stays pending.
   hub.boxes.failNext("pending_install");
-  const pending = { ...create, key: "k2", harnesses: ["codex"] };
+  const pending = { ...create, key: "k2", harnesses: ["claude"] };
   assert.equal(await result(pending), "box_failed");
   hub.boxes.failNext("pending_install");
   assert.equal(await result(pending), "box_failed");

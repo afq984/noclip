@@ -1,7 +1,9 @@
 {
   "harnesses": [
-    { "kind": "claude", "name": "Claude Code", "agents": true, "modes": ["bypassPermissions"] },
-    { "kind": "codex", "name": "Codex", "agents": false }
+    { "kind": "claude", "name": "Claude Code", "agents": true, "modes": ["bypassPermissions"], "places": ["host", "box"],
+      "models": true, "midTurn": true, "commands": ["clear", "new", "reset", "compact", "model", "effort"],
+      "terminal": ["claude", "--resume"], "continues": true },
+    { "kind": "codex", "name": "Codex", "agents": true, "places": ["host"], "terminal": ["codex", "resume"] }
   ],
   "examples": [
     {
@@ -67,10 +69,21 @@
       ]
     },
     {
-      "name": "a box is created, and every device sees it at once",
+      "name": "a new box refuses a harness whose agents the hub cannot start",
       "welcome": { "sendVersion": 0 },
       "send": [
         { "t": "box.create", "id": "1", "key": "k1", "label": "work", "harnesses": ["claude", "codex"] }
+      ],
+      "replies": [
+        { "re": "1", "code": "box_failed", "reason": "setup" }
+      ],
+      "upserts": []
+    },
+    {
+      "name": "a box is created, and every device sees it at once",
+      "welcome": { "sendVersion": 0 },
+      "send": [
+        { "t": "box.create", "id": "1", "key": "k1", "label": "work", "harnesses": ["claude"] }
       ],
       "replies": [
         { "re": "1", "t": "ok", "box": "#1" }
@@ -81,10 +94,10 @@
       "name": "a key names one box of one device",
       "welcome": { "sendVersion": 0 },
       "send": [
-        { "t": "box.create", "id": "1", "key": "k1", "label": "work", "harnesses": ["claude", "codex"] },
-        { "t": "box.create", "id": "2", "key": "k1", "label": "work", "harnesses": ["claude", "codex"] },
-        { "t": "box.create", "id": "3", "key": "k1", "label": "other", "harnesses": ["claude", "codex"] },
-        { "t": "box.create", "id": "4", "key": "k1", "label": "work", "harnesses": ["claude", "codex"], "device": "tablet" }
+        { "t": "box.create", "id": "1", "key": "k1", "label": "work", "harnesses": ["claude"] },
+        { "t": "box.create", "id": "2", "key": "k1", "label": "work", "harnesses": ["claude"] },
+        { "t": "box.create", "id": "3", "key": "k1", "label": "other", "harnesses": ["claude"] },
+        { "t": "box.create", "id": "4", "key": "k1", "label": "work", "harnesses": ["claude"], "device": "tablet" }
       ],
       "replies": [
         { "re": "1", "t": "ok", "box": "#1" },
@@ -97,12 +110,12 @@
     {
       "name": "a creation that fails part way stays, through a restart",
       "welcome": { "sendVersion": 0 },
-      "restarted": [{ "box": "#1", "label": "work", "harnesses": ["claude", "codex"], "phase": "creating", "reason": "incomplete" }],
+      "restarted": [{ "box": "#1", "label": "work", "harnesses": ["claude"], "phase": "creating", "reason": "incomplete" }],
       "send": [
         { "fail": "incomplete" },
-        { "t": "box.create", "id": "1", "key": "k1", "label": "work", "harnesses": ["claude", "codex"] },
+        { "t": "box.create", "id": "1", "key": "k1", "label": "work", "harnesses": ["claude"] },
         { "restart": true },
-        { "t": "box.create", "id": "2", "key": "k1", "label": "work", "harnesses": ["claude", "codex"] }
+        { "t": "box.create", "id": "2", "key": "k1", "label": "work", "harnesses": ["claude"] }
       ],
       "replies": [
         { "re": "1", "code": "box_failed", "reason": "incomplete", "box": "#1" },
@@ -113,12 +126,12 @@
     {
       "name": "a box that wasn't installed is installed by the same key, after a restart",
       "welcome": { "sendVersion": 0 },
-      "restarted": [{ "box": "#1", "label": "work", "harnesses": ["claude", "codex"], "phase": "stopped", "reason": "pending_install" }],
+      "restarted": [{ "box": "#1", "label": "work", "harnesses": ["claude"], "phase": "stopped", "reason": "pending_install" }],
       "send": [
         { "fail": "pending_install" },
-        { "t": "box.create", "id": "1", "key": "k1", "label": "work", "harnesses": ["claude", "codex"] },
+        { "t": "box.create", "id": "1", "key": "k1", "label": "work", "harnesses": ["claude"] },
         { "restart": true },
-        { "t": "box.create", "id": "2", "key": "k1", "label": "work", "harnesses": ["claude", "codex"] }
+        { "t": "box.create", "id": "2", "key": "k1", "label": "work", "harnesses": ["claude"] }
       ],
       "replies": [
         { "re": "1", "code": "box_failed", "reason": "pending_install", "box": "#1" },
@@ -131,8 +144,8 @@
       "welcome": { "sendVersion": 0 },
       "send": [
         { "fail": "setup" },
-        { "t": "box.create", "id": "1", "key": "k1", "label": "work", "harnesses": ["claude", "codex"] },
-        { "t": "box.create", "id": "2", "key": "k1", "label": "work", "harnesses": ["claude", "codex"] }
+        { "t": "box.create", "id": "1", "key": "k1", "label": "work", "harnesses": ["claude"] },
+        { "t": "box.create", "id": "2", "key": "k1", "label": "work", "harnesses": ["claude"] }
       ],
       "replies": [
         { "re": "1", "code": "box_failed", "reason": "setup" },

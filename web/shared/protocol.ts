@@ -86,6 +86,17 @@ export interface ToolCall {
   proposal?: Proposal;
   quiet?: boolean;
 }
+/** What an agent asked: `server` is a question from the MCP server `from`, and of `other` the text is
+ * only the request's name. `secret`: the answer to one of its questions is. */
+export interface Asked {
+  what: "question" | "server" | "command" | "files" | "access" | "other";
+  from?: string;
+  subagent?: boolean;
+  several?: boolean;
+  secret?: boolean;
+  folder?: string;
+  reason?: string;
+}
 /** What a notice of noclip's says happened to an agent: its turn ended, was interrupted or
  * ended with an error; it stopped between turns, or in the middle of its work; it didn't start,
  * or nobody can tell whether it did. `undelivered`: a message to it from the agent whose
@@ -150,9 +161,15 @@ type EventBody =
         | "hook-prompt"
         /** A view of a box's live messages began partway through one. */
         | "joined-late"
+        /** An error ended the turn here. The text is the harness's reason, or empty. */
+        | "failed"
+        /** `asked` is what the agent asked of the user or of noclip, which couldn't pass it on. The
+         * text is the questions with their options, or the command, or why it asked. */
+        | "refused"
         /** The user's Interrupt ended the turn here. */
         | "interrupted";
       target?: string;
+      asked?: Asked;
     } & Clip)
   | { kind: "boundary"; type: "compaction" | "rewound" }
   | { kind: "unknown"; type: string };
@@ -320,16 +337,33 @@ export interface Box {
    */
   models?: ModelChoice[];
 }
-/** A harness a box can be given. `agents` says whether the hub can start its agents. */
+/**
+ * A harness a box can be given, and what noclip can do with its agents. The app offers what is
+ * said here and never goes by the harness's name: what isn't said isn't offered. The entry of an
+ * agent is the one with its `kind`.
+ */
 export interface BoxHarness {
   kind: string;
   name: string;
+  /** Whether the hub can start its agents. */
   agents: boolean;
   /**
    * The modes it can be started in, the default first; present when `agents` is. The
    * app sends only listed ones. They are ones that don't ask for permission.
    */
   modes?: string[];
+  /** Where its agents can be started, among what has it in `Box.harnesses`. */
+  places?: ("host" | "box")[];
+  /** A start can name a model and an effort, of the box's `models`. */
+  models?: true;
+  /** A message sent while a turn runs goes in between two of its steps. Otherwise it waits until the turn has ended. */
+  midTurn?: true;
+  /** What an agent takes as commands before `agent.commands` has any of it. Absent: nothing is one. */
+  commands?: string[];
+  /** The program and its arguments that go on with an agent's `session` in a terminal, before the session's ID. */
+  terminal?: string[];
+  /** A conversation of the host's that noclip didn't start can go on here, where its row says so. */
+  continues?: true;
 }
 /**
  * A box agent's identity: the box's ID and the agent's ID within it, for the
@@ -520,9 +554,9 @@ export interface Agent extends ChatAgent {
   /** The box holding this agent; absent outside boxes. */
   box?: BoxRef;
   /**
-   * A Claude Code host agent's session, once it has a conversation: with `cwd`,
-   * what `claude --resume` needs in a terminal. Two writers lose messages, so
-   * the app offers the command only once `driver` says the agent has ended.
+   * A box agent's session, once something was said in it: before that there may be nothing to
+   * resume. A host agent's is what its harness's `terminal` needs, in `cwd`. Two writers lose
+   * messages, so the app offers the command only once `driver` says the agent has ended.
    */
   session?: string;
   /** The agent in the same box that started this one. */

@@ -1,0 +1,72 @@
+package boxes
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/codex"
+	"github.com/afq984/noclip/internal/transcript/conv"
+)
+
+// codexView is a Codex agent's conversation on the host, whose files the hub reads itself.
+type codexView struct {
+	*codex.View
+	asked func(context.Context) ([]codex.Asked, error)
+}
+
+func (v *codexView) Refresh(ctx context.Context, _ rangeReader) (waiting, unfinished bool, err error) {
+	asked, err := v.asked(ctx) // first, so that the file has what asked
+	if err == nil {
+		waiting, unfinished, err = v.View.Refresh(ctx, asked)
+	}
+	return waiting, unfinished, viewError(err)
+}
+
+// askedOf is all that a Codex agent asked and noclip refused, in the order asked.
+func (m *Manager) askedOf(ctx context.Context, k viewKey) (all []codex.Asked, err error) {
+	rows, err := m.store.DB.QueryContext(ctx, `SELECT e.payload FROM box_starts s JOIN box_events e USING(box,instance,process)
+		WHERE s.box=? AND s.agent=? AND s.harness='codex' AND e.stream='stdout' AND e.kind='permission' AND e.decision<>'refused'
+		AND EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.source='hub'
+			AND r.request_key>'refuse:'||s.job||':' AND r.request_key<'refuse:'||s.job||':~') -- most agents ask nothing
+		ORDER BY s.process,e.end_offset,e.ordinal`, k.box, k.agent)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var payload []byte
+		var a codex.Asked
+		if err := rows.Scan(&payload); err != nil {
+			return nil, err
+		}
+		json.Unmarshal(payload, &a) // a damaged one asked nothing
+		all = append(all, a)
+	}
+	return all, rows.Err()
+}
+
+func (v *codexView) Older(ctx context.Context, gen string, id int64, _ rangeReader) ([]conv.Entry, bool, error) {
+	out, fromStart, err := v.View.Older(ctx, gen, id)
+	return out, fromStart, viewError(err)
+}
+
+func (v *codexView) OlderEntry(ctx context.Context, gen string, id int64, _ rangeReader) (conv.Entry, error) {
+	e, err := v.View.OlderEntry(ctx, gen, id)
+	return e, viewError(err)
+}
+
+// viewError has the errors that readers know, those of a Claude Code conversation.
+func viewError(err error) error {
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return claude.ErrNoFile
+	case errors.Is(err, codex.ErrGone):
+		return claude.ErrReplaced
+	case errors.Is(err, codex.ErrReplaced):
+		return claude.ErrOtherFile
+	}
+	return err
+}

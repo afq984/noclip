@@ -189,12 +189,6 @@ func (s boxSend) request() request {
 	return q
 }
 
-// The line is made before its transaction, which holds the store's only connection.
-func (s boxSend) line() (inputLine, error) {
-	q := s.request()
-	return claudeLine(claude.PromptLine(claude.LineID(s.Box, q.Source, q.Key), []claude.Block{{Text: s.Text}}))
-}
-
 // A revoked device saves no message.
 func paired(ctx context.Context, c *sql.Conn, device string) error {
 	var id string
@@ -215,7 +209,7 @@ func saveSend(ctx context.Context, c *sql.Conn, s boxSend, k child, reason strin
 		if err := insertRequest(ctx, c, &w); err != nil {
 			return out, err
 		}
-		if model := namedModel(s.Text); model != "" {
+		if model := namedModel(s.Text); model != "" && line.LineVersion == claude.LineVersion {
 			if err := choose(ctx, c, w, "model", model); err != nil {
 				return out, err
 			}
@@ -399,9 +393,14 @@ func (r records) admit(ctx context.Context, s boxSend, open bool, limits sendLim
 	if len(s.Comments) > 0 && fits {
 		noted.Text = withComments(s.Text, s.Comments)
 	}
+	harness, err := r.harnessOf(ctx, s.Box, s.Agent)
+	if err != nil {
+		return out, err
+	}
+	// The line is made before the transaction, which holds the store's only connection.
 	var line inputLine
 	if len(s.Text) <= limits.Text && len(s.Blocks) == 0 && fits {
-		if line, err = noted.line(); err != nil {
+		if line, err = noted.lineFor(harness); err != nil {
 			return out, err
 		}
 	}
@@ -468,7 +467,7 @@ func (r records) admit(ctx context.Context, s boxSend, open bool, limits sendLim
 			}
 			if reason == "" {
 				noted.Text = limits.Files.note(noted.Text, files)
-				if line, err = noted.line(); err != nil {
+				if line, err = noted.lineFor(harness); err != nil {
 					return err
 				}
 			}

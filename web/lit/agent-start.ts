@@ -1,6 +1,8 @@
 import { boxReason, startsItself } from "../shared/box-status.ts";
 import { startTakesFiles, tooManyFiles } from "./box-files.ts";
-import { isCommand } from "./commands.ts";
+import { boxName } from "./boxes.ts";
+import { isCommand, named } from "./commands.ts";
+import { reportOf, reports } from "./harness.ts";
 import { Signal } from "signal-polyfill";
 import { boxMachine, boxRid } from "../shared/box-address.ts";
 import { encodedBytes } from "../shared/box-budget.ts";
@@ -19,6 +21,8 @@ export type Choice = {
   place?: Place;
   typed?: Place;
   harness?: string;
+  /** What it was called when picked: a hub met later may not list it. */
+  harnessName?: string;
   /** Picked for the next start, which then has the usual one again. */
   uses?: Uses;
   /** What the last start named, for "Start again…" of its agent. */
@@ -139,11 +143,60 @@ export const takesAgents = (model: HubStore, box: Box | undefined) =>
   ((box.phase === "running" && !box.router && boxReason(box) !== "closed") ||
     startsItself(box));
 
+const boxKind = (box: Box) => (box.kind === "host" ? "host" : "box");
+
 /** Each harness that can be started in a box. */
 export function picks(model: HubStore, box: Box | undefined) {
-  return (model.boxSupport?.harnesses ?? [])
-    .filter((h) => h.agents && box?.harnesses.includes(h.kind))
+  return reports(model)
+    .filter(
+      (h) =>
+        h.agents &&
+        !!box &&
+        box.harnesses.includes(h.kind) &&
+        h.places?.includes(boxKind(box)),
+    )
     .map((h) => ({ harness: h.kind, label: h.name }));
+}
+
+const runs = (model: HubStore, box: Box, harness: string) =>
+  picks(model, box).some((p) => p.harness === harness);
+
+/** Why Start can't start this harness in this box, and what would work instead: the first of
+ * these that's true, or "" where none is. It names only what would work. Without a ticked box,
+ * only what's true of every box is said. `label` names a harness the hub doesn't list. */
+export function notThere(
+  model: HubStore,
+  box: Box | undefined,
+  harness: string | undefined,
+  label = harness,
+) {
+  if (!model.ready || !model.online || !model.boxSupport) return "";
+  const off = model.boxSupport.off;
+  // With boxes off, only the host starts anything.
+  const boxes = model.boxes.filter((b) => !off || b.kind === "host");
+  if (!boxes.some((b) => picks(model, b).length > 0))
+    return `No agent can be started now.${off ? ` Boxes are off: ${off}` : ""}`;
+  if (!box || !harness || runs(model, box, harness)) return "";
+  const report = reportOf(model, harness);
+  const name = report?.name ?? label;
+  const here = picks(model, box)[0]?.label;
+  const elsewhere = boxes.some((b) => runs(model, b, harness));
+  const pick = (...ways: (string | false | undefined)[]) => {
+    const named = ways.filter(Boolean);
+    return named.length ? ` Pick ${named.join(" or ")}.` : "";
+  };
+  if (!report?.agents || !report.places?.length)
+    return `noclip can't run ${name} now.${pick(here)}`;
+  if (!here) return "No agent can be started here. Pick another place.";
+  const kind = boxKind(box);
+  if (!report.places.includes(kind)) {
+    const other = kind === "host" ? "a box" : "Host";
+    const works = boxes.some(
+      (b) => boxKind(b) !== kind && runs(model, b, harness),
+    );
+    return `noclip can't run ${name} ${kind === "host" ? "on Host" : "in boxes"} yet.${pick(works && other, here)}`;
+  }
+  return `${boxName(box)} doesn't have ${name}.${pick(elsewhere && "another place", here)}`;
 }
 
 /** What of `uses` a list has: a model that isn't listed is the usual one, and the usual one's
@@ -281,23 +334,56 @@ export class AgentStart {
       ? wanted
       : undefined;
   }
-  /** The box that's asked what it offers. Before a place is ticked, the first one's. */
+  /** The harness the user picked last, or that of the start under way. */
+  private get wanted() {
+    return this.asking?.harness ?? this.chosen.get().harness;
+  }
+  /** The box that's asked what it offers. Before a place is ticked, the first one that can start
+   * the picked harness, or any. */
   private offering(model: HubStore) {
     const place = this.place(model);
+    const wanted = this.wanted;
     return (
       model.boxes.find((b) => b.box === place?.box) ??
+      model.boxes.find((b) => wanted && runs(model, b, wanted)) ??
       model.boxes.find((b) => picks(model, b)[0])
     );
   }
-  /** The harness to start: the last picked, if the box still offers it. */
-  pick(model: HubStore) {
-    const all = picks(model, this.offering(model));
-    return all.find((p) => p.harness === this.chosen.get().harness) ?? all[0];
+  /** The harnesses to choose between: those that can be started in some box, and the picked one
+   * whatever the hub now says of it, so that no other ever takes its place unasked. */
+  choices(model: HubStore) {
+    const some = new Set(
+      model.boxes.flatMap((b) => picks(model, b).map((p) => p.harness)),
+    );
+    const wanted = this.wanted;
+    const listed = reports(model);
+    const all = listed
+      .filter((h) => some.has(h.kind) || (some.size && h.kind === wanted))
+      .map((h) => ({ harness: h.kind, label: h.name }));
+    // An older hub may not list it at all.
+    if (some.size && wanted && !listed.some((h) => h.kind === wanted))
+      all.push({
+        harness: wanted,
+        label: this.chosen.get().harnessName ?? wanted,
+      });
+    return all;
   }
-  /** The models a start can name there, or undefined while none are known. The hub's list is
-   * the box's: only one harness starts agents. */
+  /** The harness to start: the one picked, also where the ticked place can't start it, so that
+   * no other ever starts unasked. With none picked, the place's first. */
+  pick(model: HubStore) {
+    const all = this.choices(model);
+    const wanted =
+      this.wanted ?? picks(model, this.offering(model))[0]?.harness;
+    return all.find((p) => p.harness === wanted) ?? all[0];
+  }
+  /** Whether a start of the picked harness can name a model and effort. */
+  takesModels(model: HubStore) {
+    return !!reportOf(model, this.pick(model)?.harness)?.models;
+  }
+  /** The models a start can name there, or undefined while none are known or where the picked
+   * harness takes none. The hub's list is the box's. */
   offered(model: HubStore) {
-    return this.offering(model)?.models;
+    return this.takesModels(model) ? this.offering(model)?.models : undefined;
   }
   /** The model and effort the next start names, or those of the one under way. */
   uses(model: HubStore): Uses {
@@ -314,9 +400,11 @@ export class AgentStart {
       listed(this.offered(model), this.chosen.get().uses)
     );
   }
-  /** Keeps a pick for the next start. Nothing is asked of anyone. */
+  /** Keeps a pick for the next start. Nothing is asked of anyone. Where the picked harness takes
+   * no model, what was picked for one that does stays. */
   use(model: HubStore, uses: Uses) {
-    this.choose(model, { uses: listed(this.offered(model), uses) });
+    if (this.takesModels(model))
+      this.choose(model, { uses: listed(this.offered(model), uses) });
   }
   /** What the start that made an agent named, if this device still knows: empty for none. */
   usedBy(box: string, agent: string): Uses | undefined {
@@ -330,9 +418,18 @@ export class AgentStart {
   }
   choose(model: HubStore, choice: Choice) {
     this.refused.set(undefined);
-    this.chosen.set({ ...this.chosen.get(), ...choice });
+    const before = this.chosen.get();
+    const { harness } = choice;
+    const name =
+      reportOf(model, harness)?.name ??
+      (before.harness === harness ? before.harnessName : undefined);
+    this.chosen.set({
+      ...before,
+      ...choice,
+      ...(harness && name ? { harnessName: name } : {}),
+    });
     // A place whose list hasn't the picked model has the usual one.
-    if (choice.place)
+    if (choice.place && this.takesModels(model))
       this.chosen.set({
         ...this.chosen.get(),
         uses: listed(this.offered(model), this.chosen.get().uses),
@@ -342,6 +439,9 @@ export class AgentStart {
   /** Whether Start can be pressed with what's typed. */
   ready(model: HubStore, text: string) {
     const place = this.place(model);
+    const box = takingBoxes(model).find((b) => b.box === place?.box);
+    const pick = this.pick(model);
+    const commands = named(reportOf(model, pick?.harness)?.commands);
     // Undefined while one is still being uploaded, or can't be.
     const files = model.boxFiles.ready(newAgent);
     return (
@@ -349,10 +449,12 @@ export class AgentStart {
       !tooManyFiles(model, files) &&
       // Files go to the host, and not with a command: none is left behind.
       (!files.length ||
-        (startTakesFiles(model) && !isCommand(text.trim(), []))) &&
+        (startTakesFiles(model) && !isCommand(text.trim(), commands))) &&
       model.online &&
       !this.waiting &&
-      takingBoxes(model).some((b) => b.box === place?.box) &&
+      !!box &&
+      !!pick &&
+      runs(model, box, pick.harness) &&
       !!boxText(text).trim() &&
       !tooLong(boxText(text).trim())
     );
@@ -381,7 +483,11 @@ export class AgentStart {
       message: { rid: boxRid(), text, ...(files.length ? { files } : {}) },
       pressed: Date.now(),
     };
-    this.choose(model, { place, harness: pick.harness, uses });
+    this.choose(model, {
+      place,
+      harness: pick.harness,
+      ...(this.takesModels(model) ? { uses } : {}),
+    });
     // Saved before it shows as under way or is sent: a reload then loses nothing the app has
     // said it's doing, and however the answer is lost, the same key is asked again.
     const mine = this.sent;
@@ -442,10 +548,10 @@ export class AgentStart {
         text: record.message.text,
         uses,
       });
-      // The next new agent has the usual one again.
+      // The next new agent has the usual one again. A start that could name none has used none.
       this.chosen.set({
         ...this.chosen.get(),
-        uses: {},
+        ...(reportOf(model, record.harness)?.models ? { uses: {} } : {}),
         last: { ...uses, box: record.box, agent: reply.agent },
       });
       void model.storage.set("agentChoice", this.chosen.get());

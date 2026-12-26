@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
@@ -22,6 +23,7 @@ type decodedBatch struct {
 	unasked *loopBound // of those that nobody asked for
 	moved   string     // the session that the run goes on in, from the batch's last frame
 	named   string     // the session of a run that had none yet
+	said    map[int64]adapter.Said
 
 	used, runStart int64
 	digest         []byte
@@ -35,7 +37,7 @@ func (l localRecords) commitOutput(ctx context.Context, k child, in claude.Input
 	}
 	start := in.Checkpoint
 	old := checkpoint{start.Stdout, start.Stderr, decoder{start.Version, start.State}}
-	b := decodedBatch{in: in, runtime: l.runtime, unasked: l.bound, moved: d.Moved}
+	b := decodedBatch{in: in, runtime: l.runtime, unasked: l.bound, moved: d.Moved, said: d.Said}
 	for _, f := range d.Faults {
 		b.faults = append(b.faults, streamRange{Stream: f.Stream, Start: f.Offset, Code: f.Code})
 	}

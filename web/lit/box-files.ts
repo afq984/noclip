@@ -3,7 +3,8 @@ import type { Agent, SentFile } from "../shared/protocol.ts";
 import { uuid4 } from "../shared/uuid.ts";
 import { newAgent } from "./agent-start.ts";
 import { boxOf } from "./boxes.ts";
-import { goesAlone, isCommand } from "./commands.ts";
+import { goesAlone, isCommand, named } from "./commands.ts";
+import { reportOf } from "./harness.ts";
 import { asksPicker } from "./composer-line.ts";
 import type { HubStore } from "./model.ts";
 import { UploadError, uploadFile, type Uploaded } from "./upload.ts";
@@ -77,6 +78,23 @@ export function dropped(data: DataTransfer): Added[] {
   );
 }
 
+export const hostFilesOnly = "Files only work on Host for now.";
+
+export function pastesFiles(data: DataTransfer) {
+  const files = [...data.files];
+  if (!files.length) return false;
+  // Copied cells come with a picture of themselves, and copied files with their paths.
+  const text = data.getData("text/plain").trim();
+  const paths = text
+    .split(/\r?\n/)
+    .every((line) =>
+      files.some(
+        (f) => line.endsWith(f.name) || line.endsWith(encodeURI(f.name)),
+      ),
+    );
+  return !text || paths;
+}
+
 const endings: Record<string, string> = {
   "image/png": "png",
   "image/jpeg": "jpg",
@@ -93,10 +111,11 @@ export function filesHint(
 ) {
   const key = m.draftKey;
   const files = a.box ? m.boxFiles.of(key) : [];
-  const notice = a.box ? m.boxFiles.notice(key) : "";
+  // A box's refusal has its own line even while the send hint is hidden.
+  const notice = takesFiles(m, a) ? m.boxFiles.notice(key) : "";
   if (notice) return notice;
   // A command goes without them, whatever they're at.
-  if (!files.length || goesAlone(m.draft, m.commands.of(a))) return;
+  if (!files.length || goesAlone(m.draft, m.commands.taken(m, a))) return;
   if (!takesFiles(m, a)) return "Remove the files: they can't be sent now";
   const trouble = troubleHint(m, files);
   if (trouble) return trouble;
@@ -154,7 +173,11 @@ export function startFilesHint(m: HubStore, text: string) {
   if (!m.online) return offlineHint;
   if (!text.trim()) return "Add a few words: they give the agent its name.";
   // `/model` alone opens the picker, and sends nothing.
-  if (isCommand(text.trim(), []) && !asksPicker(text.trim()))
+  const harness = reportOf(m, m.agentStart.pick(m)?.harness);
+  if (
+    isCommand(text.trim(), named(harness?.commands)) &&
+    !(harness?.models && asksPicker(text.trim()))
+  )
     return "Files can't go with a command. Remove them.";
   const uploads = files.filter((f) => f.state !== "ready").length;
   if (uploads)
@@ -371,23 +394,11 @@ export class BoxFiles {
   }
   /** A paste into the message field. False where the clipboard's text is what was meant. */
   paste(model: HubStore, key: string, data: DataTransfer) {
-    const files = [...data.files];
-    const added = dropped(data);
-    if (!added.length) return false;
-    // Copied cells come with a picture of themselves, and copied files with their paths.
-    const text = data.getData("text/plain").trim();
-    const paths = text
-      .split(/\r?\n/)
-      .every((line) =>
-        files.some(
-          (f) => line.endsWith(f.name) || line.endsWith(encodeURI(f.name)),
-        ),
-      );
-    if (text && !paths) return false;
+    if (!pastesFiles(data)) return false;
     this.add(
       model,
       key,
-      added.map((one) => this.named(one)),
+      dropped(data).map((one) => this.named(one)),
     );
     return true;
   }

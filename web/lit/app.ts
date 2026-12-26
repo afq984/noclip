@@ -37,6 +37,8 @@ import "./agent-stop-sheet.ts";
 import "./rename-sheet.ts";
 import {
   dropped,
+  hostFilesOnly,
+  pastesFiles,
   startTakesFiles,
   takesFiles,
   tooManyFiles,
@@ -452,18 +454,23 @@ export class HubApp extends SignalWatcher(LitElement) {
       !!this.querySelector("[data-testid=chat-option]:checked");
     return answer ? "An answer to a question in Chat isn't" : "";
   }
-  private reload = async () => {
+  /** Reloads, after asking where something would be lost; answers with why it didn't. */
+  private async reloadAsked() {
     if (this.connection.reloading) return;
-    this.reloadFailed = "";
     const held = this.heldInChat();
     if (held && !confirm(`${held} kept over a reload. Reload anyway?`)) return;
-    const said = await this.connection.reload();
+    return this.connection.reload();
+  }
+  private reload = async () => {
+    this.reloadFailed = "";
+    const said = await this.reloadAsked();
     if (!said) return;
-    // In the sheet or on the update screen, the page's own line for errors isn't seen.
-    if (this.promptsOpen || this.connection.phase === "update")
-      this.reloadFailed = said;
+    // On the update screen, the page's own line for errors isn't there.
+    if (this.connection.phase === "update") this.reloadFailed = said;
     else this.hub.error = said;
   };
+  /** Settings says why beside its own button. */
+  private reloadInSettings = () => this.reloadAsked();
   private rowClicked = (event: Event) => {
     const row = (event.target as Element).closest<HTMLElement>(
       // A row of the list, or an agent's name in a notice.
@@ -716,15 +723,12 @@ export class HubApp extends SignalWatcher(LitElement) {
       // A start under way has its files.
       if (m.agentStart.waiting || m.agentStart.saving) return;
       if (startTakesFiles(m)) m.boxFiles.add(m, newAgent, dropped(data));
-      else this.refuseFiles();
+      else if (m.boxSupport?.attach) m.boxFiles.say(newAgent, hostFilesOnly);
     } else if (takesFiles(m, m.agent))
       m.boxFiles.add(m, m.draftKey, dropped(data));
     else if (!m.agent?.box) m.chat.add([...data.files]);
-  }
-  /** A box is ticked: what was pasted or dropped isn't attached, and that's said. */
-  private refuseFiles() {
-    if (this.hub.boxSupport?.attach)
-      this.hub.boxFiles.say(newAgent, "Files only work on Host for now.");
+    else if (boxOf(m, m.agent)?.kind !== "host")
+      m.boxFiles.say(m.draftKey, hostFilesOnly);
   }
   /** A file let go beside the conversation does nothing: the browser would open it in place of
    * the app. */
@@ -758,20 +762,22 @@ export class HubApp extends SignalWatcher(LitElement) {
       if (m.agentStart.waiting || m.agentStart.saving) return;
       if (startTakesFiles(m)) {
         if (m.boxFiles.paste(m, newAgent, data)) event.preventDefault();
-      } else if (m.boxSupport?.attach && !data.getData("text/plain").trim()) {
+      } else if (m.boxSupport?.attach && pastesFiles(data)) {
         event.preventDefault();
-        this.refuseFiles();
+        m.boxFiles.say(newAgent, hostFilesOnly);
       }
       return;
     }
     if (!event.target.matches("[data-testid=composer-input]")) return;
     if (!m.chat.route) {
-      if (
-        takesFiles(m, m.agent) &&
-        event.clipboardData &&
-        m.boxFiles.paste(m, m.draftKey, event.clipboardData)
-      )
+      const data = event.clipboardData;
+      if (!data || !m.agent?.box) return;
+      if (takesFiles(m, m.agent)) {
+        if (m.boxFiles.paste(m, m.draftKey, data)) event.preventDefault();
+      } else if (boxOf(m, m.agent)?.kind !== "host" && pastesFiles(data)) {
         event.preventDefault();
+        m.boxFiles.say(m.draftKey, hostFilesOnly);
+      }
       return;
     }
     const images = [...(event.clipboardData?.files ?? [])].filter((file) =>
@@ -896,9 +902,12 @@ export class HubApp extends SignalWatcher(LitElement) {
     const held = m.agentStops.underWay(a)
       ? "Can't send: the agent is stopping"
       : boxHold(m, a);
+    // A file refusal stays visible even when Stop takes the place of the hint.
+    const fileNotice =
+      a.box && boxOf(m, a)?.kind !== "host" && m.boxFiles.notice(m.draftKey);
     // A host agent's draft can have files, and can be only those.
     // Not for a command of the harness's: it goes alone, and they wait.
-    const commands = m.commands.of(a);
+    const commands = m.commands.taken(m, a);
     const goes = a.box && !goesAlone(m.draft, commands);
     const files = goes ? m.boxFiles.of(m.draftKey) : [];
     const comments = goes ? commentsOf(m, a) : [];
@@ -972,7 +981,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       this.composerFocused &&
       this.commandsOff !== m.draftKey &&
       open !== "answer"
-        ? menuRows(commands, m.draft)
+        ? menuRows(m.commands.of(a), m.draft)
         : [];
     // At a desk alone: on a phone Enter is a new line, and no row is the one it would pick.
     const marked =
@@ -1085,6 +1094,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                 </div>`
             : nothing
         }
+        ${fileNotice ? html`<p class="start-why" role="status">${fileNotice}</p>` : nothing}
         ${attachmentTray(m, (chip) => (this.commentsFor = { a, chip }))}
         ${line?.show === "resume" && line.above ? refusalNote(line.above) : nothing}
         <span class="sr-only" aria-live="polite"
@@ -1258,7 +1268,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                       </p>`
                     : line
                       ? html`<p
-                          class=${`composer-hint ${line.whole ? "composer-hint--whole" : ""} ${line.text === commandHint(m.draft, commands) ? "composer-hint--command" : ""}`}
+                          class=${`composer-hint ${line.whole ? "composer-hint--whole" : ""} ${line.text === commandHint(m.draft, commands) || line.text.startsWith("noclip ") ? "composer-hint--as-is" : ""}`}
                           id="composer-hint"
                         >
                           ${hintWords(line.text)}
@@ -1346,7 +1356,9 @@ export class HubApp extends SignalWatcher(LitElement) {
         : limits
           ? `Images up to ${limits.imageBytes >> 20} MB, text files up to ${limits.textBytes >> 20} MB`
           : a?.box
-            ? "Agents in boxes can't take files yet"
+            ? boxOf(m, a)?.kind === "host"
+              ? "This hub doesn't take files"
+              : hostFilesOnly
             : "Turn on chat in ⋯ to send files",
     );
   }
@@ -1450,7 +1462,6 @@ export class HubApp extends SignalWatcher(LitElement) {
           aria-label="More"
           @click=${() => {
             this.managerFailed = "";
-            this.reloadFailed = "";
             this.promptsOpen = true;
           }}
         >
@@ -2273,6 +2284,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     const m = this.hub,
       terminal = forTerminal(m, m.agent),
       stop = stoppableAgent(m, m.agent) && !m.agentStops.of(m.agent!)?.waiting;
+    if (!terminal && !stop) return nothing;
     return html`<div class="sheet-end">
       ${
         terminal
@@ -2303,18 +2315,6 @@ export class HubApp extends SignalWatcher(LitElement) {
             </button>`
           : nothing
       }
-      <div class="sheet-app">
-        <button
-          type="button"
-          class="btn btn-quiet"
-          data-once
-          aria-busy=${this.connection.reloading}
-          @click=${() => void this.reload()}
-        >
-          ${this.connection.reloading ? html`<span class="spinner"></span>Reloading…` : "Reload noclip"}
-        </button>
-        ${this.reloadFailed ? html`<p role="alert">${this.reloadFailed}</p>` : nothing}
-      </div>
     </div>`;
   }
   protected render() {
@@ -2433,6 +2433,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                         .showHealth=${() => {
                           this.healthOpen = true;
                         }}
+                        .reload=${this.reloadInSettings}
                       ></hub-settings>`,
                     )
                   : m.route === "/history"

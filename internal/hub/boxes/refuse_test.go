@@ -3,7 +3,10 @@ package boxes
 import (
 	"bytes"
 	"crypto/rand"
+	"database/sql"
+	"errors"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -83,6 +86,31 @@ func TestRefusePermission(t *testing.T) {
 	}
 	if questions != 0 || saved != 3 {
 		t.Error(questions, "questions,", saved, "refusals saved")
+	}
+}
+
+// An agent that ends before its request is refused is owed nothing any more, and the log
+// says nothing of it.
+func TestRefuseTooLate(t *testing.T) {
+	f := liveFleet(t, 1)
+	id := f.ids[0]
+	f.agent(t, id, "a", ask(requestID(1), "Bash", "")+"exit 0")
+	f.ended(t, id, "a")
+	var said logged
+	log.SetOutput(&said)
+	defer log.SetOutput(os.Stderr)
+	a := &liveAgent{child: f.childOf(t, id, "a"), AgentRun: AgentRun{Agent: "a"}}
+	x := &liveLoop{router: f.opened(t, id), m: f.m}
+	f.exec(t, "DELETE FROM box_requests WHERE kind='refuse'") // if it was in time
+	p, owed, err := (records{f.db}).owedRefusal(t.Context(), a.child)
+	check(t, err)
+	if err := x.refusePermission(t.Context(), a.child, p); !owed || !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal(owed, err)
+	}
+	check(t, x.refuseOwed(t.Context(), a))
+	x.beside.Wait()
+	if got := said.String(); strings.Contains(got, "not refused") {
+		t.Errorf("the log says %q", got)
 	}
 }
 

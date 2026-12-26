@@ -13,8 +13,20 @@ const chips = (page: Page) => page.getByTestId("file-chip");
 const attach = (page: Page) =>
   page.locator('[data-testid="attach"] + input[type=file]');
 const header = (page: Page) => page.locator("hub-agents button.reload");
-const sheetRow = (page: Page) =>
-  page.getByRole("dialog").getByRole("button", { name: "Reload noclip" });
+const inSettings = (page: Page) =>
+  page.locator("hub-settings").getByRole("button", { name: "Reload noclip" });
+/** Settings, by its button in the list, which a phone shows in the conversation's place. */
+async function settings(page: Page) {
+  if (page.viewportSize()!.width < 900)
+    await page.getByTestId("back-agents").click();
+  await page
+    .locator("hub-agents")
+    .getByRole("button", { name: "Settings" })
+    .click();
+  await expect(inSettings(page)).toBeVisible();
+}
+const leaveSettings = (page: Page) =>
+  page.getByRole("button", { name: "Close settings" }).first().click();
 const unreached = "Can't reach the hub, so noclip wasn't reloaded.";
 const notes = (name = "notes.md", text = "# Notes\n") => ({
   name,
@@ -40,9 +52,16 @@ async function reloadBy(page: Page, press: () => Promise<void>) {
   await expect(page.getByTestId("app-ready")).toBeVisible();
   expect(await marked(page)).toBe(false);
 }
-async function fromSheet(page: Page) {
-  await page.getByRole("button", { name: "More" }).click();
-  await reloadBy(page, () => sheetRow(page).click());
+/** Reloads in Settings, and goes back to the conversation they were opened from. */
+async function fromSettings(page: Page) {
+  const agent = decodeURIComponent(new URL(page.url()).pathname.slice(3));
+  await settings(page);
+  await reloadBy(page, () => inSettings(page).click());
+  await expect(inSettings(page)).toBeVisible();
+  await leaveSettings(page);
+  // A phone's way there led through the list.
+  if (page.viewportSize()!.width < 900)
+    await page.locator(`[data-agent="${agent}"]`).first().click();
 }
 
 for (const [device, viewport] of [
@@ -52,16 +71,33 @@ for (const [device, viewport] of [
   test.describe(`on ${device}`, () => {
     test.use({ viewport });
 
-    test("the conversation's sheet reloads and leaves it open with its draft", async ({
+    test("Settings reloads, and the conversation behind keeps its draft", async ({
       page,
     }) => {
       await open(page);
       await field(page).fill("Half a thought");
-      const url = page.url();
-      await fromSheet(page);
-      expect(page.url()).toBe(url);
+      const { pathname } = new URL(page.url());
+      await fromSettings(page);
       await expect(field(page)).toHaveValue("Half a thought");
-      await expect(page.getByRole("dialog")).toHaveCount(0);
+      expect(new URL(page.url()).pathname).toBe(pathname);
+    });
+
+    test("the conversation's ⋯ sheet has no Reload, nor a line for none", async ({
+      page,
+    }) => {
+      await open(page);
+      await page.getByRole("button", { name: "More" }).click();
+      const sheet = page.getByRole("dialog");
+      await expect(sheet).toContainText("Jump to prompt");
+      await expect(sheet.getByRole("button", { name: /Reload/ })).toHaveCount(
+        0,
+      );
+      // Stop agent… is under the line. Where nothing is, there's no line either.
+      await expect(sheet.locator(".sheet-end > *")).not.toHaveCount(0);
+      await open(page, "/a/local/claude?mock=1");
+      await page.getByRole("button", { name: "More" }).click();
+      await expect(sheet).toContainText("Jump to prompt");
+      await expect(sheet.locator(".sheet-end")).toHaveCount(0);
     });
 
     test("the list's header reloads, and what was written for a new agent stays", async ({
@@ -92,7 +128,7 @@ test("a file that isn't uploaded yet is kept, and uploads afterwards", async ({
   await page.evaluate(() => window.__mockHub!.online(false));
   await attach(page).setInputFiles(notes());
   await expect(chips(page)).toContainText("Uploads when you reconnect");
-  await fromSheet(page);
+  await fromSettings(page);
   await expect(chips(page)).toContainText("notes.md8 B");
   await expect(page.getByTestId("composer-send")).toBeEnabled();
 });
@@ -115,7 +151,7 @@ test("a file the device couldn't save is said to need attaching again", async ({
   await page.evaluate(() => window.__mockHub!.online(false));
   await attach(page).setInputFiles(notes());
   await expect(chips(page)).toContainText("Uploads when you reconnect");
-  await fromSheet(page);
+  await fromSettings(page);
   await expect(chips(page)).toContainText("Not uploaded · attach it again");
 });
 
@@ -129,7 +165,7 @@ test("a message waiting to be sent is sent after the reload", async ({
   await expect(page.getByTestId("pending-message")).toContainText(
     "Sent when there's a connection",
   );
-  await fromSheet(page);
+  await fromSettings(page);
   await expect(
     page.locator('[data-testid="transcript"] hub-event .msg-user').last(),
   ).toContainText("Sent when there's a connection");
@@ -144,7 +180,7 @@ test("an answer typed on a question's card is still on it", async ({
   );
   const card = page.getByTestId("ask-card");
   await card.locator("textarea").fill("Neither, use mine");
-  await fromSheet(page);
+  await fromSettings(page);
   await expect(card.locator("textarea")).toHaveValue("Neither, use mine");
 });
 
@@ -188,7 +224,7 @@ const long = "/a/local/claude?mock=1&scenario=long";
 test("the reader's place in a conversation is kept", async ({ page }) => {
   await open(page, long);
   const at = await scrolledUp(page);
-  await fromSheet(page);
+  await fromSettings(page);
   await expectPlace(page, at);
 });
 
@@ -208,13 +244,16 @@ test("with no hub and no offline copy it stays, and says so", async ({
   await field(page).fill("Still here");
   await mark(page);
   await page.context().setOffline(true);
-  await page.getByRole("button", { name: "More" }).click();
-  await sheetRow(page).click();
-  await expect(page.getByRole("dialog").getByRole("alert")).toHaveText(
+  await page.evaluate(() => window.__mockHub!.online(false));
+  // Settings opens with the connection down, and says why beside its button.
+  await settings(page);
+  await inSettings(page).click();
+  await expect(page.locator("hub-settings").getByRole("alert")).toHaveText(
     unreached,
   );
-  await page.getByRole("button", { name: "Close dialog" }).click();
-  await page.getByTestId("back-agents").click();
+  await expect(page.locator(".app-error")).toHaveCount(0);
+  await expect(inSettings(page)).toBeEnabled();
+  await leaveSettings(page);
   await header(page).click();
   await expect(page.locator(".app-error")).toContainText(unreached);
   expect(await marked(page)).toBe(true);
@@ -224,24 +263,58 @@ test("with no hub and no offline copy it stays, and says so", async ({
 test("a hub that doesn't answer is given up after ten seconds", async ({
   page,
 }) => {
-  await open(page, "/?mock=1");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page, "/settings?mock=1");
   await mark(page);
   let asked = 0;
   await page.route(
     (url) => url.pathname === "/" && !url.search,
     () => void asked++,
   );
-  await header(page).click();
+  const button = page.locator("hub-settings .set-acts button").first();
+  await button.click();
+  // The two Reloads are busy as one.
+  await expect(button).toHaveText("Reloading…");
+  await expect(button).toHaveAttribute("aria-busy", "true");
   await expect(header(page)).toHaveAccessibleName("Reloading…");
   await expect(header(page)).toHaveAttribute("aria-busy", "true");
   // A second press while it waits does nothing.
+  await button.click();
   await header(page).click();
-  await expect(page.locator(".app-error")).toContainText(unreached, {
-    timeout: 15_000,
-  });
+  await expect(page.locator("hub-settings").getByRole("alert")).toHaveText(
+    unreached,
+    { timeout: 15_000 },
+  );
   expect(asked).toBe(1);
+  await expect(button).toHaveText("Reload noclip");
   await expect(header(page)).toHaveAccessibleName("Reload noclip");
   expect(await marked(page)).toBe(true);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
+test("Settings left and opened again while it waits still says why", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page, "/settings?mock=1");
+  let answer!: () => void;
+  const hung = new Promise<void>((done) => (answer = done));
+  await page.route(
+    (url) => url.pathname === "/" && !url.search,
+    async (route) => {
+      await hung;
+      await route.abort();
+    },
+  );
+  await inSettings(page).click();
+  await leaveSettings(page);
+  await page
+    .locator("hub-agents")
+    .getByRole("button", { name: "Settings" })
+    .click();
+  await expect(page.locator("hub-settings .set-acts")).toBeVisible();
+  answer();
+  await expect(page.locator(".app-error")).toContainText(unreached);
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
@@ -257,8 +330,8 @@ test("files attached in Chat are asked about first", async ({ page }) => {
     asked.push(dialog.message());
     void dialog.dismiss();
   });
-  await page.getByRole("button", { name: "More" }).click();
-  await sheetRow(page).click();
+  await settings(page);
+  await inSettings(page).click();
   await expect
     .poll(() => asked)
     .toEqual([
@@ -266,7 +339,7 @@ test("files attached in Chat are asked about first", async ({ page }) => {
     ]);
   expect(await marked(page)).toBe(true);
   page.once("dialog", (dialog) => void dialog.accept());
-  await reloadBy(page, () => sheetRow(page).click());
+  await reloadBy(page, () => inSettings(page).click());
 });
 
 /** Where the list's Reload stands, and which icons the word on the connection lies over. */
@@ -399,8 +472,9 @@ test("a hovered button's fill stays clear of the words beside it", async ({
   expect(fill.x - words.x - words.width).toBeGreaterThanOrEqual(3);
   await page.getByRole("button", { name: "More" }).click();
   // In the sheet the words line up with the others, and the fill reaches further.
-  const row = (await sheetRow(page).boundingBox())!;
-  const text = await sheetRow(page).evaluate((el) => {
+  const stop = page.getByRole("button", { name: "Stop agent…" });
+  const row = (await stop.boundingBox())!;
+  const text = await stop.evaluate((el) => {
     const range = document.createRange();
     range.selectNodeContents(el);
     return range.getBoundingClientRect().x;

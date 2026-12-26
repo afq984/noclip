@@ -420,7 +420,13 @@ for (const total of [5, 52]) {
       await expect(log.locator('[data-chat-msg="msg_undated1"]')).toHaveCount(
         0,
       );
-      await log.getByRole("button", { name: "Load earlier messages" }).click();
+      // Pressed where the button is: scrolling up to it, as click() does, reads by itself and
+      // may take it away.
+      const press = () =>
+        log
+          .getByRole("button", { name: "Load earlier messages" })
+          .dispatchEvent("click");
+      await press();
       await expect(
         log.getByText("Earlier transcript event", { exact: true }),
       ).toBeAttached();
@@ -430,7 +436,7 @@ for (const total of [5, 52]) {
       expect(earlier?.limit).toBe(50);
       expect(earlier?.window?.fromStart).toBe(false);
       expect(earlier?.window?.since).toBeUndefined();
-      await log.getByRole("button", { name: "Load earlier messages" }).click();
+      await press();
       await expect(
         log.getByText("First transcript event", { exact: true }),
       ).toBeAttached();
@@ -1995,9 +2001,10 @@ for (const openContext of [false, true]) {
       await expect(
         transcript.getByText("An ordinary event in the gap"),
       ).toHaveCount(0);
+      // Not click(): scrolling up to the button reads by itself and may take it away.
       await transcript
         .getByRole("button", { name: "Load earlier messages" })
-        .click();
+        .dispatchEvent("click");
     }
     await expect(page.getByTestId("filter-all")).toHaveAttribute(
       "aria-pressed",

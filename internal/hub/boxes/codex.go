@@ -31,8 +31,8 @@ const (
 	lastStep    = `CASE s.harness WHEN 'claude' THEN 'initialize' ELSE 'thread' END`
 )
 
-// startCodex starts a Codex agent. The live loop then takes it through its steps.
-// Only tests call it: noclip doesn't offer Codex agents yet.
+// startCodex starts a Codex agent, as startClaude does. The live loop then takes it
+// through its steps. No other program can have its thread open: Codex sees to that.
 func (r *router) startCodex(ctx context.Context, i startIntent, msg messaging, in startIn) (start, error) {
 	if i.Kind != "agent" || i.Harness != "codex" || i.Requested.Mode != "" && i.Requested.Mode != "default" || i.Requested.Effort != "" {
 		return start{}, codex.ErrInput
@@ -95,6 +95,11 @@ func codexLine(line adapter.Line, err error) (inputLine, error) {
 	return inputLine{LineID: line.ID, LineVersion: codex.LineVersion, Body: line.Bytes}, err
 }
 
+// codexInterrupt is the line of a Stop or an Interrupt w that ends this turn.
+func codexInterrupt(w input, thread, turn string) (inputLine, error) {
+	return codexLine(codex.InterruptLine(claude.LineID(w.Box, w.Source, w.Key), thread, turn))
+}
+
 // codexReceipt is what the answer to a prompt says of it, in the words that the records
 // have for Claude Code's.
 func codexReceipt(o adapter.Observation) json.RawMessage {
@@ -121,6 +126,49 @@ func endedTurns(ctx context.Context, c *sql.Conn, k child, events []event) (map[
 	return ended, nil
 }
 
+// betweenTurns says whether w can be a Codex agent's next prompt now: noclip adds nothing
+// to a turn, and a prompt that Codex hasn't answered may still begin one. As each waits
+// for the one before, only the last one is looked at.
+func betweenTurns(ctx context.Context, c *sql.Conn, w input, turn string) (ok bool, err error) {
+	if turn != "" {
+		return false, nil
+	}
+	err = c.QueryRowContext(ctx, `SELECT ?4=(SELECT min(hub_id) FROM box_requests INDEXED BY box_request_held WHERE box=?1 AND job=?5 AND state='held')
+		AND NOT EXISTS (SELECT 1 FROM devices WHERE id=?6 AND revoked_at IS NOT NULL)
+		AND NOT EXISTS (SELECT 1 FROM box_inputs WHERE box=?1 AND instance=?2 AND process=?3 AND outcome='pending')
+		AND coalesce((SELECT EXISTS (SELECT 1 FROM box_events e INDEXED BY box_event_match
+				WHERE e.box=r.box AND e.matched_hub_id=r.hub_id AND e.kind='receipt' AND e.decision='applied')
+			FROM box_inputs i JOIN box_requests r USING(box,source,request_key)
+			WHERE i.box=?1 AND i.instance=?2 AND i.process=?3 AND r.kind='message' ORDER BY i.input_id DESC LIMIT 1),1)`,
+		w.Box, w.Instance, w.Process, w.HubID, w.Job, w.Source).Scan(&ok)
+	return ok, err
+}
+
+// encodeHeld makes a message on hold the line that Codex is sent. One that the box didn't
+// take is that already.
+func encodeHeld(ctx context.Context, c *sql.Conn, w *input) error {
+	if w.LineVersion != textVersion {
+		return nil
+	}
+	var thread string
+	if err := c.QueryRowContext(ctx, "SELECT session FROM box_starts WHERE box=? AND job=?", w.Box, w.Job).Scan(&thread); err != nil {
+		return err
+	}
+	line, err := codexLine(codex.PromptLine(w.LineID, thread, heldText(w.Body)))
+	if err != nil {
+		return err
+	}
+	w.inputLine, w.LineBytes = line, len(line.Body)
+	return changeOne(ctx, c, "UPDATE box_requests SET body=?,line_version=?,line_bytes=? WHERE box=? AND hub_id=? AND state='held'",
+		w.Body, w.LineVersion, w.LineBytes, w.Box, w.HubID)
+}
+
+// harnessOf is an agent's, or "" if there is no such agent.
+func (r records) harnessOf(ctx context.Context, box, agent string) (harness string, err error) {
+	err = r.db.DB.QueryRowContext(ctx, "SELECT coalesce(max(harness),'') FROM box_drivers WHERE box=? AND agent=?", box, agent).Scan(&harness)
+	return harness, err
+}
+
 // textVersion marks the body of a held message that is its text, as a JSON string.
 const textVersion = "noclip-text/1"
 
@@ -128,12 +176,16 @@ const textVersion = "noclip-text/1"
 // is the line it is sent. For another it is the text: its line names the thread, which
 // the agent may not have yet.
 func (s boxSend) lineFor(harness string) (inputLine, error) {
-	if harness == "claude" {
-		return s.line()
-	}
 	q := s.request()
-	text, err := json.Marshal(s.Text)
-	return inputLine{LineID: claude.LineID(s.Box, q.Source, q.Key), LineVersion: textVersion, Body: append(text, '\n')}, err
+	return heldLine(harness, claude.LineID(s.Box, q.Source, q.Key), s.Text)
+}
+
+func heldLine(harness, id, text string) (inputLine, error) {
+	if harness == "claude" {
+		return claudeLine(claude.PromptLine(id, []claude.Block{{Text: text}}))
+	}
+	body, err := json.Marshal(text)
+	return inputLine{LineID: id, LineVersion: textVersion, Body: append(body, '\n')}, err
 }
 
 // heldText is the text of a saved message, whichever its harness. One that Codex's box

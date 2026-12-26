@@ -1,5 +1,5 @@
-// End to end: the hub and web app built from this checkout, the pinned Claude Code, a stand-in for
-// Claude's API, and a real browser, against a long made-up conversation. See SKILL.md.
+// End to end: the hub and web app built from this checkout, the pinned Claude Code, the installed
+// Codex, a stand-in for their APIs, and a real browser, against a long made-up conversation. See SKILL.md.
 // Usage: node .claude/skills/verify/verify.mjs [--mib N] [--step FILE]... [--out DIR]
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -25,7 +25,10 @@ const seconds = () => ((Date.now() - started) / 1000).toFixed(1);
 
 // Before the long part: a step that can't be loaded ends the run here.
 const own = [];
-for (const file of args.step) own.push([path.basename(file), (await import(pathToFileURL(path.resolve(file)))).default]);
+for (const file of args.step) {
+  const { default: step, minutes } = await import(pathToFileURL(path.resolve(file)));
+  own.push([path.basename(file), step, minutes]);
+}
 console.log(`building (${root})`);
 function bazel(...a) {
   try {
@@ -96,7 +99,8 @@ const front = await relay(port);
 const sessions = { big: randomUUID(), small: randomUUID() };
 let remote, browser, failed = 0, stuck = false, saidNo = false;
 /** A step on a page that froze would never end. */
-function limited(step, ms = 120_000) {
+function limited(step, minutes = 2) {
+  const ms = minutes * 60_000;
   let timer;
   const late = new Promise((_, fail) => {
     timer = setTimeout(() => { stuck = true; fail(Error(`not done after ${ms / 1000}s`)); }, ms);
@@ -133,22 +137,23 @@ try {
     // As at a desk: scroll bars take their room.
     ignoreDefaultArgs: ["--hide-scrollbars"], proxy: { server: `http://127.0.0.1:${api.address().port}`, bypass: "127.0.0.1" } });
   const desk = { width: 1106, height: 723 };
-  const page = await browser.newPage({ viewport: desk, deviceScaleFactor: 1.5, serviceWorkers: "allow" });
+  // A step opens another tab with `page.context().newPage()`.
+  const page = await (await browser.newContext({ viewport: desk, deviceScaleFactor: 1.5, serviceWorkers: "allow" })).newPage();
   page.setDefaultTimeout(15_000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(String(error)));
   const url = `http://127.0.0.1:${front.port}`;
   /** What every step gets. `questions` is the number of each made-up conversation's last one. */
-  const context = { page, url, sessions, out, questions: { big: ready.big, small: ready.small }, send, until, continueHere, reach: front.reach, asked: api.asked };
-  const all = [...steps.map(([name, step]) => [name, (given) => step({ ...given, code: ready.pair.code, stage })]), ...own];
-  for (const [name, step] of all) {
+  const context = { page, url, sessions, out, questions: { big: ready.big, small: ready.small }, send, until, continueHere, reach: front.reach, asked: api.asked, codex: api.codex, stage, account };
+  const all = [...steps.map(([name, step]) => [name, (given) => step({ ...given, code: ready.pair.code })]), ...own];
+  for (const [name, step, minutes] of all) {
     const from = Date.now();
     const shot = path.join(out, `${name.replace(/\W+/g, "-")}.png`);
     try {
       errors.length = 0;
       front.reach(true);
       // Every step begins at a desk's size, whatever the last one left.
-      await limited(page.setViewportSize(desk).then(() => step(context)));
+      await limited(page.setViewportSize(desk).then(() => step(context)), minutes);
       if (errors.length) throw Error(`page error: ${errors[0]}`);
       console.log(`ok    ${name} (${((Date.now() - from) / 1000).toFixed(1)}s)`);
     } catch (error) {

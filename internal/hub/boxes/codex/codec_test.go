@@ -102,7 +102,7 @@ func TestStdio(t *testing.T) {
 			t.Fatalf("got %s, want %s", got, c.want)
 		}
 		for _, v := range out.Live {
-			if v.Unrecognized || !bytes.HasSuffix(c.raw[:v.End], v.Frame) {
+			if v.Unrecognized || !bytes.HasSuffix(c.raw[:v.End], v.Frame) || bytes.Contains(v.Frame, []byte(TurnEnd)) != (v.Type == "turn/completed") {
 				t.Fatal(v)
 			}
 			switch v.Type {
@@ -352,5 +352,44 @@ func TestForeignNotifications(t *testing.T) {
 	}
 	if len(out.Live) != 2 || out.Live[0].Type != "future" || out.Live[1].Type != "global" {
 		t.Errorf("got %d live frames", len(out.Live))
+	}
+}
+
+// A turn's result gives its last message, though Codex says that before it, and however
+// the reads were cut. No turn gets another's.
+func TestLastMessage(t *testing.T) {
+	item := func(in, kind, text string) string {
+		b, _ := json.Marshal(object{"method": "item/completed", "params": object{"threadId": in, "turnId": "t", "item": object{"type": kind, "text": text}}})
+		return string(b) + "\n"
+	}
+	turn := func(method string) string {
+		return `{"method":"turn/` + method + `","params":{"threadId":"` + thread + `","turn":{"id":"t","status":"completed"}}}` + "\n"
+	}
+	long, worst := strings.Repeat("世", 10000), strings.Repeat("\x01", 20000)
+	for name, c := range map[string]struct {
+		input, want string
+		bytes       int
+	}{
+		"last":    {item(thread, "agentMessage", "first") + item(thread, "agentMessage", "last"), "last", 4},
+		"other":   {item(thread, "agentMessage", "it") + item(thread, "reasoning", "no") + item(id(2), "agentMessage", "no") + item(thread, "agentMessage", " \n"), "it", 2},
+		"none":    {item(thread, "commandExecution", "no"), "", 0},
+		"earlier": {item(thread, "agentMessage", "before it") + turn("started"), "", 0},
+		"ended":   {item(thread, "agentMessage", "before it") + turn("completed"), "", 0},
+		"long":    {item(thread, "agentMessage", long), long[:16383], 30000},
+		"worst":   {item(thread, "agentMessage", worst), worst[:16384], 20000},
+	} {
+		at := adapter.Checkpoint{Version: 1, State: []byte(`{"Thread":"` + thread + `","Tail":null}`)} // as saved before there was Said
+		var said adapter.Said
+		for line := range strings.Lines(turn("started") + c.input + turn("completed")) {
+			out := decode(t, adapter.Input{Checkpoint: at, Stdout: []byte(line)})
+			if len(out.State) > adapter.MaxState {
+				t.Error(name, "makes too long a state", len(out.State))
+			}
+			at.Stdout, at.State = at.Stdout+out.Stdout, out.State
+			said = out.Said[at.Stdout]
+		}
+		if said.Text != c.want || said.Bytes != c.bytes {
+			t.Errorf("%s: said %.40v", name, said)
+		}
 	}
 }

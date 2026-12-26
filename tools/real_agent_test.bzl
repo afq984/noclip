@@ -59,5 +59,5 @@ def real_agent_test(name, channel = False, test_pattern = "^TestRealAgent(GhostS
             "//internal/transcript",
             "//internal/transcript/claude",
             "@com_github_coder_websocket//:websocket",
-        ] + (["//internal/agentwire"] if channel else []) + (["@org_modernc_sqlite//:sqlite"] if channel or cli_probes or agy else []) + (["//internal/screen", "//internal/screen/profile", "//internal/transcript/codex"] if codex else []),
+        ] + (["//internal/hub/boxes/codex"] if stdio else []) + (["//internal/agentwire"] if channel else []) + (["@org_modernc_sqlite//:sqlite"] if channel or cli_probes or agy else []) + (["//internal/screen", "//internal/screen/profile", "//internal/transcript/codex"] if codex else []),
     )

@@ -36,9 +36,10 @@ export async function send(page, text) {
 }
 
 /** Starts a new agent in the run's "work" folder with `words` as its first message. */
-async function startAgent(page, url, words) {
+async function startAgent(page, url, words, harness = "Claude Code") {
   await page.goto(`${url}/new`);
   await page.locator(".places-list").getByText("work", { exact: true }).first().click();
+  await page.getByTestId("new-agent").getByRole("combobox", { name: "Harness" }).selectOption(harness);
   await page.getByLabel("Message").first().fill(words);
   await page.getByRole("button", { name: /start/i }).last().click();
   await page.waitForURL(/\/a\//, { timeout: 30_000 });
@@ -143,6 +144,9 @@ async function toFirst(page) {
   return numbers;
 }
 
+/** Whether the hub finds a Codex to start. */
+const codexHere = ["/usr/local/bin", "/usr/bin", "/bin"].some((folder) => fs.existsSync(`${folder}/codex`));
+
 export const steps = [
   ["pair", async ({ page, url, code }) => {
     await page.goto(url);
@@ -196,6 +200,20 @@ export const steps = [
     await startAgent(page, url, 'Run it @do [["Bash",{"command":"echo lynx > lynx.txt","description":"write"}]]');
     await until("the agent didn't finish its command", () => transcript(page).getByText("Done: the step ran").count(), 30_000);
   }],
+  ...(codexHere ? [["a Codex agent and a Claude Code agent start each other, and hear the last message", async ({ page, url, codex }) => {
+    const words = () => transcript(page).innerText();
+    const inOrder = (...parts) => async () => { const all = await words(); let at = 0; return parts.every((part) => (at = all.indexOf(part, at) + 1)); };
+    const start = (name, harness) => `echo 'Say ${name}.' | noclip-msg start --name ${name} --harness ${harness}`;
+    await startAgent(page, url, `Ask it @do ${JSON.stringify([["exec_command", { cmd: start("mole", "claude"), yield_time_ms: 20_000 }]])}`, "Codex");
+    await until("the Codex agent doesn't hear its Claude Code agent's last message", inOrder("Ask it", "exec_command", "Done: the step ran", "mole\nfinished", "Say mole."), 60_000);
+    await page.reload();
+    await until("after a reload the Codex agent's conversation isn't as it was", inOrder("Ask it", "exec_command", "Done: the step ran", "mole\nfinished", "Say mole."));
+    await send(page, "Say otter.");
+    await startAgent(page, url, `Ask it @do ${JSON.stringify([["Bash", { command: start("wolf", "codex"), description: "ask" }]])}`);
+    await until("the Claude Code agent doesn't hear its Codex agent's last message", inOrder("Ask it", "Bash", "Done: the step ran", "wolf\nfinished", "Say wolf."), 60_000);
+    const asked = codex.filter(({ said }) => said.endsWith("> Say wolf.")).length;
+    if (asked !== 1) throw Error(`the Codex agent was asked ${asked} times`);
+  }]] : []),
   ["subagents and a command are listed until they end, and a subagent's conversation opens", async ({ page, url, out }) => {
     // One subagent in the background and one the agent waits for. The times are one after the
     // other: the first ends, then the second, then the command.

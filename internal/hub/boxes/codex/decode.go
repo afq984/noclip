@@ -2,11 +2,13 @@ package codex
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
+	"github.com/afq984/noclip/internal/msgwire"
 )
 
 const (
@@ -15,11 +17,24 @@ const (
 	tail           = 4096
 )
 
+// TurnEnd is in each frame that ends a turn, a subagent's too. Text within a frame has its
+// quotes escaped, so it's never taken for this.
+const TurnEnd = `"method":"turn/completed"`
+
+// Bytes stay small in JSON, whatever is in them.
 type state struct {
 	Thread string
 	Tail   []byte
+	// Said is the start of the open turn's last message, of SaidBytes in all. The
+	// turn's end doesn't have it.
+	Said      []byte `json:",omitempty"`
+	SaidBytes int    `json:",omitempty"`
+	// Item is the last thing of the thread that its file has, by its ID there.
+	Item string `json:",omitempty"`
 }
 
+// Stderr is the end of what the process printed for people, and why it refused a step of
+// its start.
 func Stderr(saved []byte) []byte {
 	var s state
 	json.Unmarshal(saved, &s)
@@ -77,22 +92,27 @@ func DecodeRead(in adapter.Input) (adapter.Output, error) {
 	}
 	out.Stderr = int64(len(in.Stderr))
 	if out.Stdout+out.Stderr != 0 {
-		s.Tail = append(s.Tail, in.Stderr[max(0, len(in.Stderr)-tail):]...)
-		s.Tail = s.Tail[max(0, len(s.Tail)-tail):]
+		s.printed(in.Stderr)
 		out.Version = StateVersion
 		out.State, _ = json.Marshal(s)
 	}
 	return out, nil
 }
 
-func payload(v object) json.RawMessage {
+// printed keeps the end of what the process says of itself, for the user if it doesn't start.
+func (s *state) printed(b []byte) {
+	s.Tail = append(s.Tail, b[max(0, len(b)-tail):]...)
+	s.Tail = s.Tail[max(0, len(s.Tail)-tail):]
+}
+
+func payload(v any) json.RawMessage {
 	b, _ := json.Marshal(v)
 	return b
 }
 
-func clip(s string) string {
-	return strings.ToValidUTF8(s[:min(len(s), 4096)], "")
-}
+func clip(s string) string { return head(s, 4096) }
+
+func head(s string, most int) string { return strings.ToValidUTF8(s[:min(len(s), most)], "") }
 
 type turn struct {
 	ID, Status string
@@ -134,7 +154,7 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 	switch {
 	case f.ID != nil:
 		o.Kind, o.Question, o.Turn = "permission", serverID(f.ID), p.TurnID
-		o.Payload = payload(object{"method": clip(f.Method)})
+		o.Payload = payload(ask(f.Method, f.Params, foreign, s.Item))
 		live.Unrecognized = f.Method != "item/commandExecution/requestApproval"
 	case f.Method == "serverRequest/resolved":
 		o.Kind, o.Question, o.Turn = "withdrawn", serverID(p.RequestID), p.TurnID
@@ -154,11 +174,21 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 			}
 			o.Kind = "result"
 			o.Payload = payload(object{"status": p.Turn.Status, "error": clip(p.Turn.Error.Message)})
+			if s.SaidBytes > 0 {
+				if out.Said == nil {
+					out.Said = make(map[int64]adapter.Said)
+				}
+				out.Said[end] = adapter.Said{Text: string(s.Said), Bytes: s.SaidBytes}
+			}
 		}
+		s.Said, s.SaidBytes = nil, 0
 	case f.Method == "item/started", f.Method == "item/completed", f.Method == "item/agentMessage/delta",
 		f.Method == "item/commandExecution/outputDelta", f.Method == "error":
 		if p.ThreadID != s.Thread {
 			return true
+		}
+		if f.Method == "item/started" || f.Method == "item/completed" {
+			s.hear(f.Params, f.Method == "item/completed")
 		}
 	default:
 		live.Unrecognized = true
@@ -176,6 +206,25 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 		out.Observations = append(out.Observations, o)
 	}
 	return true
+}
+
+// hear keeps a finished item if it is a message of the agent's, and each one's ID as soon
+// as the file has it: a message or a thought is filed at its end, all else before it begins.
+func (s *state) hear(params json.RawMessage, finished bool) {
+	var p struct {
+		Item struct{ ID, ClientID, Type, Text string }
+	}
+	if json.Unmarshal(params, &p) != nil {
+		return
+	}
+	id, said := cmp.Or(p.Item.ClientID, p.Item.ID), p.Item.Type == "agentMessage"
+	if (finished || !said && p.Item.Type != "reasoning") && len(id) <= maxID {
+		s.Item = strings.Clone(id)
+	}
+	if !finished || !said || strings.TrimSpace(p.Item.Text) == "" {
+		return
+	}
+	s.Said, s.SaidBytes = []byte(head(p.Item.Text, msgwire.MaxText)), len(p.Item.Text)
 }
 
 func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool {
@@ -212,8 +261,10 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 		}
 	}
 	switch method {
-	case "thread/start", "thread/resume":
-		if f.Result != nil {
+	case "initialize", "thread/start", "thread/resume":
+		if f.Error != nil { // the agent doesn't start: this is why
+			s.printed([]byte(f.Error.Message + "\n"))
+		} else if method != "initialize" {
 			thread := result.Thread.ID
 			if !uuid.MatchString(thread) {
 				return false

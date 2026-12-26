@@ -737,7 +737,7 @@ hub-new-agent {
     display: none;
   }
 }
-/* Under the places on New agent: what holds for Host, and why the files can't go yet. */
+/* Under the places on New agent: what the selected place can reach, and why the files can't go yet. */
 .start-notes {
   display: grid;
   grid-auto-rows: minmax(var(--leading-sm), auto);
@@ -752,7 +752,7 @@ hub-new-agent {
   line-height: var(--leading-sm);
   color: var(--text-muted);
 }
-/* With a box ticked the note on Host is unsaid, and its line is free for the longer words. */
+/* A refusal of files takes the place of the box description. */
 .start-why--box {
   grid-area: 1 / 1;
   align-self: end;
@@ -776,7 +776,9 @@ hub-new-agent {
 .places-list {
   width: 100%;
   max-width: var(--measure-conversation);
-  margin: auto auto var(--space-3);
+  /* Leave a place to tap below a sticky refusal when the keyboard is up. */
+  margin: auto auto
+    clamp(0px, var(--app-height, 100dvh) - 25rem, var(--space-3));
 }
 .places-h {
   padding: var(--space-2) var(--space-3);
@@ -882,12 +884,22 @@ hub-new-agent {
   margin: 0 0 var(--space-2);
   overflow-wrap: anywhere;
 }
-/* One line for both sentences, as high as the taller: saying either moves nothing. */
+/* The notes share a row as high as the tallest. */
 .host-note > span {
   display: flex;
   grid-area: 1 / 1;
   align-items: center;
   gap: var(--space-2);
+}
+/* Reserve two lines or the height of Start box, whichever needs more room. */
+.host-note > .box-note {
+  min-height: max(var(--target), 2 * var(--leading-sm));
+}
+.host-note > span > span {
+  overflow-wrap: anywhere;
+}
+.host-note :is(svg, button) {
+  flex: none;
 }
 .host-note > [data-unsaid] {
   visibility: hidden;
@@ -916,6 +928,17 @@ hub-new-agent {
   font: inherit;
   font-size: var(--text-sm);
 }
+/* Where a start names no model: what holds, where the button would be, in its size. It takes
+   what's left of the row, on two lines if that's little: Start stays beside it, and the two
+   are no higher than it. */
+.new-composer .model-set {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-xs);
+}
 .new-composer button[type="submit"] {
   margin-inline-start: auto;
 }
@@ -924,9 +947,10 @@ hub-new-agent {
 }
 .new-box-form {
   display: grid;
+  margin-top: var(--space-3);
   gap: var(--space-3);
 }
-.new-box-form > p {
+.sheet .new-box-form > p {
   margin-block: 0;
 }
 .new-box-form input:not([type="checkbox"]) {
@@ -1477,6 +1501,26 @@ hub-new-agent {
   padding: 0 var(--space-2) var(--space-2) calc(2 * var(--space-2) + 14px);
   overflow-wrap: anywhere;
 }
+/* What the agent asked and noclip couldn't pass on, all of it in sight under its head. */
+.refused {
+  display: grid;
+  gap: var(--space-1);
+  padding: 0 var(--space-2) var(--space-2) calc(2 * var(--space-2) + 14px);
+  overflow-wrap: anywhere;
+}
+/* An MCP server's name can be long, and the head can't be opened. */
+.step:has(+ .refused) {
+  align-items: flex-start;
+}
+.step:has(+ .refused) > .step-icon {
+  height: var(--step-h);
+}
+.step:has(+ .refused) .tool {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-bottom: calc((var(--step-h) - var(--leading-ui)) / 2);
+  overflow-wrap: anywhere;
+}
 .question-options {
   display: grid;
   gap: var(--space-1);
@@ -1559,7 +1603,7 @@ div.step--said:hover {
   border-left: 2px solid var(--border);
 }
 /* Their words stand where the report's do. */
-.report > .btn-quiet {
+:is(.report, .turn-failed) > .btn-quiet {
   padding-inline: 0;
   margin-right: var(--space-4);
 }
@@ -2678,8 +2722,9 @@ hub-ask > .ask[data-collapsed="false"] {
 .composer-hint--danger {
   color: var(--danger);
 }
-/* A sentence, but not what may follow a command: that's as the command has it. */
-.composer-hint:not(.composer-hint--command)::first-letter {
+/* A sentence, but not what may follow a command, which is as the command has it, nor one that
+   begins with noclip's name, which is written small. */
+.composer-hint:not(.composer-hint--as-is)::first-letter {
   text-transform: uppercase;
 }
 .composer-hint b {
@@ -3239,6 +3284,9 @@ hub-agents {
   gap: var(--space-2);
   margin-top: var(--space-3);
 }
+.set-acts .spinner {
+  margin-right: var(--space-2);
+}
 .set-acts > .text-button:only-child {
   margin-left: calc(-1 * var(--space-3));
 }
@@ -3476,15 +3524,8 @@ hub-screen {
   border-top: 1px solid var(--border-subtle);
   background: var(--bg-card);
 }
-/* About the app, apart from what's about the agent. */
-.sheet-app:not(:first-child) {
-  margin-top: var(--space-2);
-  padding-top: var(--space-2);
-  border-top: 1px solid var(--border-subtle);
-}
 /* Its words stand where the sheet's other text does, and the fill under them reaches further. */
-.sheet-end > .btn,
-.sheet-app > .btn {
+.sheet-end > .btn {
   justify-content: flex-start;
   width: calc(100% + 2 * var(--space-2) + 2px);
   margin-inline: calc(-1 * var(--space-2) - 1px);
@@ -3761,12 +3802,24 @@ summary {
   color: var(--danger);
   font-weight: 600;
 }
+/* A failed turn's row is one of the conversation's, whose text its head belongs to. */
+.turn-failed {
+  gap: var(--space-1);
+}
+.turn-failed .start-failed-head {
+  font-size: var(--text-md);
+  line-height: var(--leading-ui);
+}
 .start-failed pre {
   max-width: 100%;
   font-family: var(--font-mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;
+}
+.as-written {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 /* noclip's notice of an agent this one started: one quiet row, no bubble and no box. */
 .agent-notice-line {
@@ -3856,6 +3909,9 @@ hub-event:has([data-kind="agent-notice"])
 }
 .pending-message .msg-meta {
   margin-top: 0;
+  /* Under the message's end, also on two lines, and with no word left alone on the second. */
+  text-align: right;
+  text-wrap: balance;
 }
 .pending-message .text-button {
   font-size: var(--text-sm);

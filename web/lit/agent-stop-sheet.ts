@@ -73,7 +73,12 @@ export class HubAgentStopSheet extends SheetElement {
                       : ""
                 }.
                 The conversation
-                stays${ready ? `, and you can resume it${talks ? "" : " after an update"}` : ""}.
+                stays${
+                  // With nothing said there's no session to go on with.
+                  ready && a.session
+                    ? `, and you can resume it${talks ? "" : " after an update"}`
+                    : ""
+                }.
               </p>`
         }
         ${

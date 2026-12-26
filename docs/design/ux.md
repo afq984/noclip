@@ -326,9 +326,10 @@ first, it opens that agent the same way. A refusal stands above the field, in pl
 (`session_held`), a check that ran in part ("Continue anyway") or not at all, or the folder. With host
 agents off: "To continue it here, turn on host agents in hub.toml."
 
-**Continue in a terminal…** (tasks/switch-ux.md). In ⋯ of a Claude Code host agent with a session, above
-"Stop agent…", whether it runs or not. The sheet gives `cd FOLDER && claude --resume ID` with Copy only
-once the agent has ended: two writers in one session lose messages. While it runs it has **Stop agent**,
+**Continue in a terminal…** (tasks/switch-ux.md). In ⋯ of a host agent with a session, where the hub
+reports how its harness goes on in a terminal (`terminal`), above "Stop agent…", whether it runs or not.
+The sheet gives `cd FOLDER &&`, that command and the session's ID (for Claude Code `claude --resume ID`),
+with Copy only once the agent has ended: two writers in one session lose messages. While it runs it has **Stop agent**,
 with no second question, and the command appears in the same sheet. Where the end isn't known, no
 command. Offline, the command of an ended agent stays, under "noclip isn't connected, so the agent may
 be running again. With both open, messages get lost.": with noclip down, the terminal is the way on. A
@@ -423,6 +424,10 @@ and appear read-only as "Set on the hub".
 │ noclip 0.1.0 · Connection details       │
 └──────────────────────────────────────┘
 ```
+
+**Reload noclip** comes first in the row of actions at the end, with why it didn't reload under that
+row: an installed app has no browser menu. It asks first where the Chat view holds something that a
+reload would take. The icon beside "Agents" reloads too.
 
 Where push is impossible the switch becomes a sentence: "Add to Home Screen to get notifications"
 (iOS Safari) or "Blocked in the system settings for this app". **Unpair** confirms ("Unpair? This
@@ -535,7 +540,7 @@ the ⋯ sheet, below a line, in reach however many prompts are listed. The list 
 The question is "Stop ‹name›?", then "Ends the agent and its unfinished work. The conversation stays,
 and you can resume it.", with "To end only the current turn, close this and press Stop." where a turn
 is open. An idle agent's reads "Ends the agent. The conversation stays, and you can resume it.", and
-one that was never ready can't be resumed, so isn't told it can. Until it has ended, header and list
+one that was never ready, or in which nothing was said yet, isn't told it can be resumed. Until it has ended, header and list
 say "Stopping…" and the turn's Stop and Send are off. A refusal is said by the composer: it says
 that nothing was stopped and why, until the user types, sends or leaves, the agent or its box
 changes, or 30 s have passed. Back closes whatever lies over the screen it leaves.
@@ -546,16 +551,18 @@ itself. A Resume of it that fails still says so. One stopped before it was ready
 too, with "Stopped before it was ready." where a failed start says why.
 
 **New box.** "+ New box" follows the last box, or ends the list where there are none; a hub without
-`welcome.boxes` has no row. Its sheet asks for a name and the harnesses, those whose agents the hub
-can start ticked (a tick copies that login into the box); with only one, it just names it. Above
+`welcome.boxes` has no row. Its sheet asks for a name and offers only harnesses the hub can start
+in a box, all ticked at first. With just one, the sheet names it in the login warning. Above
 **Create box** it says, for the first box, "A box is a separate place on the hub's computer where
-agents work.", and always "Your logins for these are copied in. A box can't be deleted yet." With
-boxes off it says only that, with the hub's reason. The app saves the Create and its key before
-sending it. Until the hub answers, the sheet is locked, and the app asks again with that key: after
+agents work." It names every login in the request, even on a retry of an older request. For Claude
+Code alone it says "Your Claude Code login is copied in. Your agents on Host may get logged out."
+It adds "A box can't be deleted yet." With boxes off it says only that, with the hub's reason.
+The app saves the Create and its key before sending it. Until the hub answers, the sheet is locked,
+and the app asks again with that key after
 a reconnect, after a reload, or 2 s after a silence, so no second box is made. The sheet closes when
 the box shows up in the list. On `ok` the app sends one `box.start`, unless the Create was saved by
 an earlier run. A `setup` failure keeps what was typed and reads as a Start's does, "Couldn't start:
-…"; `noLogin` adds "No Codex login to copy." under the box.
+…"; `noLogin` adds "No Claude Code login to copy." under the box.
 
 **Boxes off.** With recorded boxes, one quiet line after the last group reads "Boxes are off:" and
 the hub's reason, and a box recorded as running reads "Not checked": "Boxes are off, so noclip
@@ -606,6 +613,9 @@ re-sent." The work may have finished before its report was lost, so the card doe
 stopped. The last thing seen is in the transcript just above, and on the list's second line.
 **Resume** starts the harness on the same session and clears the card; it doesn't settle that
 turn, which stays unknown. Nothing is replayed and no outcome is inferred.
+
+Pasting or dropping a file into a box conversation leaves the message intact and says
+"Files only work on Host for now."
 
 An agent noclip has lost track of has a card of its own in that place, never both: "**noclip lost
 track of this agent.** It may still be working. What it does now may not show here, and it gets no
@@ -659,11 +669,20 @@ agents, and box tools come later.
 **+** in the list's header, or Alt+A, opens "New agent": an empty conversation that says where its
 agent will start. At a desk its × leads back to the screen it was opened over. It's there where the hub can start an agent in the host or in a box. The places are
 the folders of the agents the user started, newest first, then the home of each place with none, and
-the first time none is ticked. One quiet choice beside **Start** holds the harness and model, the
-last picked if the box still offers it. **Another folder…** opens a sheet with the host and the
+the first time none is ticked. Beside **Start** are the choice of harness, once there are two, the
+last picked first, and the model button. A harness whose report has no `models` has no button there but
+"Model as set in" and its name. What's picked stays picked: where the place can't start it, Start is
+off and the line above the message says why and what would work instead, so that no other harness
+starts in its place. **Another folder…** opens a sheet with the host and the
 boxes that take an agent, and a field for a folder from its home; the hub can't list folders yet.
-Picking a listed place moves no row. With the host ticked, the line above the message says "Host.
-It can do anything you can, without asking."
+Picking a listed place moves no row. A refusal of the picked harness goes before any other note.
+Otherwise the line above the message says "Host. It can do anything you can, without asking." for Host
+or "Box work. It has its own files and can use the internet." for a box named work that takes agents.
+For a stopped box it says "Box work is stopped." with **Start box** beside it. Where the list offers
+Start for another reason, the line says which: "Box work didn't start.", "Box work stopped by itself."
+or "Box work isn't installed yet.", each with **Start box**. A keyboard press
+returns the cursor to the message when the button disappears. A tap leaves the phone keyboard alone.
+Other boxes that can't take agents show the same status as the place row, as in "Box work. Starting…".
 
 The host is listed with the boxes, under a computer and the word "Host" where a box has its cube and
 name: its heading, which has no actions, the agent's header, its rows in Needs you and the places.
@@ -715,7 +734,7 @@ An unknown session disables Send with “Can't send yet: waiting for the agent's
 | connected, agent idle, done or error | Send | delivered now |
 | connected, agent working (terminal agents) | Queue | the hub queues it until the turn ends |
 | a dialog is open (terminal agents) | Queue | queued behind the dialog until the turn ends; hint "Sends after you answer the prompt" |
-| connected, box agent busy or asking | Queue | goes in at the earliest point the harness allows without interrupting the turn, else noclip holds it (decisions, Messages; owner, review comment C52). The hint says "Goes in at a safe point, without interrupting" (with a question open, see below), and the pending message shows which happened: "Waiting · goes in at a safe point" (noclip holds it) or "Taken by the agent" |
+| connected, box agent busy or asking | Queue | goes in at the earliest point the harness allows without interrupting the turn, else noclip holds it (decisions, Messages; owner, review comment C52). The hint says "Goes in at a safe point, without interrupting" (with a question open, see below), and the pending message shows which happened: "Waiting · goes in at a safe point" (noclip holds it) or "Taken by the agent". Where the harness takes messages only between turns (no `midTurn`), the hint says "Goes in after this turn", and the first message that waits "Waiting · goes in after this turn, or when you press Stop", the others "Waiting" |
 | key pad open, no dialog | Type | raw input aimed at the stable screen |
 | status unknown | Type | raw input into the terminal, aimed at the stable screen (§2.3) |
 | offline | Hold | kept in this device's outbox (§5.4) |
@@ -793,7 +812,10 @@ typed first, then those that contain it. A space, or no match, closes it, as do 
 the field. With "/" alone, the user's own come first under "Your commands". Those that do nothing
 without a terminal (`/fast`, `/focus`, `/color`, `/agents`, `/heapdump` and two of the harness's
 internal ones) are left out, though typed they still go. It stays closed where what is typed would
-answer an open question or plan, and where the hub lists nothing.
+answer an open question or plan, and where the hub lists nothing. Where the hub neither lists nor
+reports any command of the harness's, none is one: what begins with "/" and a word goes as any
+message, and the line beside Send says "noclip can't run Codex's commands yet. This goes as a
+message." (with the harness's name).
 
 "Your commands" are all that aren't the harness's: also a plugin's ("plugin:name") and an MCP
 server's ("server:prompt (MCP)", which a message begins with in full, spaces and all). Where one

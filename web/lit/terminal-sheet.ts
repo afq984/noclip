@@ -11,13 +11,17 @@ import {
 import { boxOf } from "./boxes.ts";
 import "./copy-button.ts";
 import { closeFirst } from "./elsewhere.ts";
+import { reportOf } from "./harness.ts";
 import type { HubStore } from "./model.ts";
 import { SheetElement } from "./sheet.ts";
 
-/** Whether the agent's conversation can go on in a terminal: the hub names the session of a host
- * agent only where the command below takes it up (api.md §2.9). A box's files are in the box. */
+/** Whether the agent's conversation can go on in a terminal: the hub names the session of one
+ * that has a conversation, and reports the command that takes a session of its harness up
+ * (api.md §2.9). A box's files are in the box. */
 export const forTerminal = (model: HubStore, a: Agent | undefined) =>
-  !!a?.session && boxOf(model, a)?.kind === "host";
+  !!a?.session &&
+  boxOf(model, a)?.kind === "host" &&
+  !!reportOf(model, a.kind)?.terminal;
 
 // Quotes and backslashes stand outside the single quotes, where bash, zsh and fish read a
 // backslash before them alike.
@@ -26,8 +30,13 @@ const word = (text: string) =>
     ? text
     : `'${text.replace(/['\\]/g, "'\\$&'")}'`;
 
-/** What goes on with the session in a terminal, from the folder the agent ran in. */
-export function terminalCommand(cwd: string, session: string) {
+/** What goes on with the session in a terminal, from the folder the agent ran in: `program`, the
+ * harness's own command, takes the session's ID. */
+export function terminalCommand(
+  cwd: string,
+  program: readonly string[],
+  session: string,
+) {
   const folder = shownFolder(cwd);
   // The `~` stays outside the quotes, or the shell takes it for a name.
   const dir =
@@ -36,7 +45,7 @@ export function terminalCommand(cwd: string, session: string) {
       : folder.startsWith("~/")
         ? `~/${word(folder.slice(2))}`
         : word(folder);
-  return `cd ${dir} && claude --resume ${word(session)}`;
+  return `cd ${dir} && ${[...program, session].map(word).join(" ")}`;
 }
 
 /** "Continue in a terminal": the command once the agent has ended, and until then the Stop. Two
@@ -66,7 +75,11 @@ export class HubTerminalSheet extends SheetElement {
     // Pasted into a terminal, a control character in a folder's name could run something else.
     if (/\p{Cc}/u.test(a.cwd ?? ""))
       return html`<p>noclip can’t write a command for this folder’s name.</p>`;
-    const command = terminalCommand(a.cwd ?? "", a.session!);
+    const command = terminalCommand(
+      a.cwd ?? "",
+      reportOf(this.model, a.kind)!.terminal!,
+      a.session!,
+    );
     // Offline the command stays: with noclip itself down, a terminal is the way on. Another
     // device may have resumed the agent since the list last came.
     return html`${

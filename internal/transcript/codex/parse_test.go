@@ -58,6 +58,44 @@ func TestActivityUnknownsStayVisible(tst *testing.T) {
 		}
 	}
 }
+
+// What a row says again that has rows of its own isn't shown twice, or as unknown. The rows
+// are Codex 0.180.0's.
+func TestActivityOnce(tst *testing.T) {
+	item := func(rest string) string {
+		return `{"type":"event_msg","payload":{"type":"item_completed","item":{` + rest + `}}}`
+	}
+	for row, want := range map[string]string{
+		item(`"type":"McpToolCall","id":"call_1","server":"srv","tool":"ask"`):                                                  "",
+		item(`"type":"ImageView","id":"call_2","path":"file:///w/dot.png"`):                                                     "",
+		`{"type":"response_item","payload":{"type":"web_search_call","id":"ws1","action":{"type":"search","query":"weather"}}}`: "",
+		item(`"type":"WebSearch","id":"ws1","query":"weather","action":{"type":"search","query":"weather"}`):                    "search ws1 weather",
+		item(`"type":"WebSearch","id":"ws2","query":"","action":{"type":"open_page","url":"https://example.com/a"}`):            "fetch ws2 https://example.com/a",
+		item(`"type":"WebSearch","id":"ws3","query":"","action":{"type":"find_in_page","url":"https://a.b","pattern":"word"}`):  "search ws3 word",
+		item(`"type":"ContextCompaction","id":"c1"`):                                                                            "",
+		`{"type":"compacted","payload":{"message":"A summary."}}`:                                                               "compaction",
+	} {
+		v, err := t.Decode([]byte(row))
+		if err != nil {
+			tst.Fatal(err)
+		}
+		got := ""
+		for i, e := range Parse(v, t.Context{}) {
+			switch {
+			case i == 0 && e.Call != nil:
+				got = e.Call.Tool + " " + e.Call.CallID + " " + e.Call.Title
+			case i == 0 && e.Boundary != nil:
+				got = e.Boundary.Type
+			case i != 1 || e.Result == nil:
+				tst.Error(row, "has", e)
+			}
+		}
+		if got != want {
+			tst.Errorf("%s is %q, want %q", row, got, want)
+		}
+	}
+}
+
 func TestSubagentPairingWithoutHistory(tst *testing.T) {
 	started, _ := t.Decode([]byte(`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"SubAgentActivity","id":"item-1","kind":"started","agent_thread_id":"child"}}}`))
 	completed, _ := t.Decode([]byte(`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"SubAgentActivity","id":"item-2","kind":"completed","agent_thread_id":"child"}}}`))
@@ -139,6 +177,40 @@ func TestUsesDaemonReadsPaneHomeAndBothPIDFiles(tst *testing.T) {
 		}
 		if err := os.Remove(path); err != nil {
 			tst.Fatal(err)
+		}
+	}
+}
+
+func TestInterruptedTurn(tst *testing.T) {
+	for _, tc := range []struct{ row, want string }{
+		{`{"type":"event_msg","payload":{"type":"turn_aborted","reason":"interrupted"}}`, "interrupted"},
+		{`{"type":"event_msg","payload":{"type":"turn_aborted","reason":"replaced"}}`, ""},
+		{`{"type":"event_msg","payload":{"type":"task_complete","error":{"message":"No."}}}`, "failed"},
+		{`{"type":"event_msg","payload":{"type":"task_complete","error":null}}`, ""},
+		{`{"type":"event_msg","payload":{"type":"task_complete"}}`, ""},
+		{`{"type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"<turn_aborted>context</turn_aborted>"}]}}`, ""},
+		{`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<turn_aborted>context</turn_aborted>"}]}}`, "prompt"},
+	} {
+		v, err := t.Decode([]byte(tc.row))
+		if err != nil {
+			tst.Fatal(err)
+		}
+		events := Parse(v, t.Context{Off: 42})
+		got := ""
+		if len(events) == 1 && events[0].ID.Off == 42 {
+			switch e := events[0]; {
+			case e.Notice != nil:
+				got = e.Notice.Code
+			case e.User != nil:
+				got = e.User.Source
+			default:
+				tst.Fatal(tc.row, events)
+			}
+		} else if len(events) != 0 {
+			tst.Fatal(tc.row, events)
+		}
+		if got != tc.want {
+			tst.Errorf("%s: got %q, want %q", tc.row, got, tc.want)
 		}
 	}
 }

@@ -1,6 +1,7 @@
 package boxes
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,13 +17,16 @@ import (
 	"github.com/afq984/noclip/internal/box/harness"
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/box/wire"
+	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
+	"github.com/afq984/noclip/internal/msgwire"
 )
 
 // fakeCodex answers the steps of its start, each prompt and an Interrupt, and keeps what it is sent in
 // the file in of its folder. There it also finds its thread, what it ends with, and for
 // each step what it says after its answer, and whether it exits, or fails, or waits for a
-// go before the answer (later) or after it (then).
+// go before the answer (later), after it (then) or after what it says (until), before what
+// ends it. The step of its second prompt is prompt2, and so on.
 const fakeCodex = `#!/bin/sh
 printf '%s\n' "$*" >args; env >env
 waits() { while [ -e $1-$step ] && [ ! -e go-$step ]; do [ -d "/proc/$PPID" ] && [ -d "$PWD" ] || exit 9; sleep .02; done; }
@@ -31,7 +35,7 @@ while read -r line; do
 	case $line in
 	*'"method":"initialize"'*) step=handshake; answer='"result":{}';;
 	*'"method":"thread/'*) step=thread; answer="\"result\":{\"thread\":{\"id\":\"$(cat thread)\"}}";;
-	*'"method":"turn/start"'*) step=prompt; answer='"result":{"turn":{"id":"one","status":"inProgress"}}';;
+	*'"method":"turn/start"'*) n=$((n+1)); step=prompt${n#1}; answer="\"result\":{\"turn\":{\"id\":\"$(echo one two three four | cut -d' ' -f$n)\",\"status\":\"inProgress\"}}";;
 	*'"method":"turn/interrupt"'*) step=interrupt; answer='"result":{}';;
 	*) continue;;
 	esac
@@ -42,7 +46,8 @@ while read -r line; do
 	printf '{"id":"%s",%s}\n' "$id" "$answer"
 	waits then
 	[ ! -e says-$step ] || cat says-$step
-	[ $step != prompt ] || rm -f says-$step
+	waits until
+	[ ! -e ends-$step ] || cat ends-$step
 done
 [ ! -e ends ] || cat ends
 echo bye >&2
@@ -56,7 +61,20 @@ func withCodex(t *testing.T) {
 	check(t, os.WriteFile(command, []byte(fakeCodex), 0700))
 	original := harness.Table
 	t.Cleanup(func() { harness.Table = original })
-	harness.Table = []harness.Entry{{Name: harness.Codex, Command: command}}
+	harness.Table = append(slices.DeleteFunc(slices.Clone(original), func(e harness.Entry) bool { return e.Name == harness.Codex }),
+		harness.Entry{Name: harness.Codex, Command: command})
+}
+
+// leavesCodex is a hub that offers no Codex agents, as those of a later harness look to
+// this one. It comes before the fleet too.
+func leavesCodex(t *testing.T) {
+	t.Helper()
+	withCodex(t)
+	was := codecs["codex"]
+	t.Cleanup(func() { codecs["codex"] = was })
+	now := was
+	now.offered = false
+	codecs["codex"] = now
 }
 
 // codexIntent is a new agent with its own folder, which has these files.
@@ -109,6 +127,19 @@ func codexSent(t *testing.T, dir string) string {
 		all = append(all, said.Method)
 	}
 	return strings.Join(all, " ")
+}
+
+// codexHeard are the texts of the prompts that an agent was sent, in order.
+func codexHeard(t *testing.T, dir string) (all []string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, "in"))
+	check(t, err)
+	for line := range strings.Lines(string(data)) {
+		if text := codex.PromptText([]byte(line)); text != "" {
+			all = append(all, text)
+		}
+	}
+	return all
 }
 
 type threadParams struct{ Cwd, Model, ThreadID, DeveloperInstructions, ApprovalPolicy, Sandbox string }
@@ -225,29 +256,132 @@ func TestCodexStarts(t *testing.T) {
 	}
 }
 
-// On the host Codex runs everything without asking, also when it goes on with a thread.
+// A Codex agent is started and resumed on the host as Claude Code's are, in its folder, with
+// what the setup names and with the user's whole access. A thread without a turn is none to
+// Codex, so it isn't offered to go on with.
 func TestCodexOnHost(t *testing.T) {
 	withCodex(t)
 	f := hostFleet(t)
+	f.paired(t, "dev_phone")
+	f.s.Host.Env, f.s.Host.RunKey = []string{"SSH_AUTH_SOCK=/run/agent"}, []byte("key")
 	f.hear()
-	check(t, f.m.SetRunning(t.Context(), launch.HostID, f.s, true))
-	r := f.opened(t, launch.HostID)
-	f.exec(t, `UPDATE box_settings SET harnesses='["claude","codex"]' WHERE box=?`, launch.HostID)
-	i := codexIntent(t, "x", map[string]string{"thread": thread1})
-	s, err := r.startCodex(t.Context(), i, messaging{}, startIn{})
+	const id = launch.HostID
+	dir := codexIntent(t, "x", map[string]string{"thread": thread1, "says-prompt": codexTurn(thread1, "one", "inProgress")}).Requested.Folder
+	link := dir + "/link"
+	check(t, os.Symlink(".", link))
+	asks := AgentStart{Device: "dev_phone", Key: "one", Box: id, Harness: "codex", Folder: link, Name: "helper",
+		Message: StartMessage{RID: testRID(1), Text: "Look."}}
+	a, err := f.m.StartAgent(t.Context(), f.s, asks)
 	check(t, err)
-	f.m.Wake(launch.HostID)
-	f.ready(t, launch.HostID, "x")
-	f.stopAgent(t, launch.HostID, "x")
-	f.ended(t, launch.HostID, "x")
-	_, err = r.startCodex(t.Context(), resumeIntent(start{startKey: s.startKey, startIntent: i, Session: thread1}, "more", ""), messaging{}, startIn{})
+	if again, err := f.m.StartAgent(t.Context(), f.s, asks); err != nil || again != a {
+		t.Errorf("once more: %+v (%v), want %+v", again, err, a)
+	}
+	f.ready(t, id, a.Agent)
+	until(t, "a turn", func() bool { return f.appSays(t, "dev_phone")[testRID(1)].Outcome == "delivered" })
+	if got := codexHeard(t, dir); !slices.Equal(got, []string{"Look."}) {
+		t.Errorf("heard %q", got)
+	}
+	env, err := os.ReadFile(dir + "/env")
 	check(t, err)
-	f.m.Wake(launch.HostID)
-	f.ready(t, launch.HostID, "x")
-	for _, n := range []int{2, 5} {
-		if got := codexAsked(t, i.Requested.Folder, n); got.ApprovalPolicy != "never" || got.Sandbox != "danger-full-access" {
+	if all := strings.Split(string(env), "\n"); !slices.Contains(all, "SSH_AUTH_SOCK=/run/agent") ||
+		!slices.ContainsFunc(all, func(v string) bool { return strings.HasPrefix(v, msgwire.TokenEnv+"=") }) {
+		t.Errorf("runs with %q", all)
+	}
+
+	stop := func(agent, run string) hub.Driver {
+		t.Helper()
+		check(t, f.m.StopAgent(t.Context(), AgentStop{Device: "dev_phone", Key: "stop/" + run, Box: id, Agent: agent, Run: run}))
+		return f.ended(t, id, agent)
+	}
+	resume := func(a StartedAgent, key string) (string, error) {
+		t.Helper()
+		stop(a.Agent, a.Run)
+		return f.m.ResumeAgent(t.Context(), f.s, AgentResume{Device: "dev_phone", Key: key, Box: id, Agent: a.Agent, Run: a.Run})
+	}
+	run, err := resume(a, "again")
+	if err != nil || run == a.Run {
+		t.Fatal(run, err)
+	}
+	f.ready(t, id, a.Agent)
+	if sent := codexSent(t, dir); sent != upTo["thread"]+" turn/start turn/interrupt initialize initialized thread/resume" {
+		t.Error("was sent", sent)
+	}
+	for _, n := range []int{2, 7} {
+		if got := codexAsked(t, dir, n); got.ApprovalPolicy != "never" || got.Sandbox != "danger-full-access" || got.Cwd != dir {
 			t.Errorf("line %d asks for %+v", n, got)
 		}
+	}
+	if !stop(a.Agent, run).Resume {
+		t.Error("once resumed, it isn't again")
+	}
+
+	check(t, os.WriteFile(dir+"/thread", []byte(thread2), 0600))
+	asks.Key, asks.Message = "two", StartMessage{}
+	b, err := f.m.StartAgent(t.Context(), f.s, asks)
+	check(t, err)
+	f.ready(t, id, b.Agent)
+	if _, err := resume(b, "idle"); !errors.Is(err, AgentState("stopped")) {
+		t.Error("a thread without a turn:", err)
+	}
+}
+
+// Only the host starts Codex agents, only while the hub offers them, and only as Codex
+// itself is set up: with no mode, model or conversation chosen here.
+func TestCodexStartRefused(t *testing.T) {
+	t.Run("not offered", func(t *testing.T) {
+		leavesCodex(t)
+		codexRefused(t, []string{"claude"}, map[string]func(*AgentStart){"a hub that doesn't offer it": func(*AgentStart) {}})
+	})
+	t.Run("offered", func(t *testing.T) {
+		withCodex(t)
+		codexRefused(t, []string{"claude", "codex"}, map[string]func(*AgentStart){
+			"a box":          func(q *AgentStart) { q.Box = "" },
+			"a mode":         func(q *AgentStart) { q.Mode = ClaudeModes[0] },
+			"a model":        func(q *AgentStart) { q.Model = "default" },
+			"an effort":      func(q *AgentStart) { q.Effort = "low" },
+			"a conversation": func(q *AgentStart) { q.Session = thread1 },
+		})
+	})
+	t.Run("a Resume in a box", func(t *testing.T) {
+		withCodex(t)
+		f := liveFleet(t, 1)
+		id := f.ids[0]
+		f.codexAgent(t, id, "x", map[string]string{"thread": thread1, "says-thread": codexTurn(thread1, "one", "inProgress")})
+		f.ready(t, id, "x")
+		run := f.driverOf(t, id, "x").Run
+		f.stopAgent(t, id, "x")
+		f.ended(t, id, "x")
+		q := AgentResume{Device: "device", Key: "one", Box: id, Agent: "x", Run: run}
+		if _, err := f.m.ResumeAgent(t.Context(), f.s, q); !errors.Is(err, ErrNotOffered) {
+			t.Error(err)
+		}
+	})
+}
+
+func codexRefused(t *testing.T, has []string, starts map[string]func(*AgentStart)) {
+	t.Helper()
+	f := hostFleet(t)
+	f.paired(t, "dev_phone")
+	f.exec(t, `UPDATE box_settings SET harnesses='["claude","codex"]' WHERE box=?`, f.ids[0])
+	check(t, f.m.SetRunning(t.Context(), f.ids[0], f.s, true))
+	check(t, f.m.SetRunning(t.Context(), launch.HostID, f.s, true))
+	// What Claude Code offers is nothing to Codex.
+	f.exec(t, `INSERT INTO agent_models(box,agent,job,list,model,effort,since,due,message)
+		VALUES(?,'a','a','[{"value":"default","name":"Default","efforts":["low"]}]','','',0,0,0)`, f.ids[0])
+	v, err := (records{f.db}).view(t.Context(), launch.HostID, nil)
+	if err != nil || !slices.Equal(v.Harnesses, has) {
+		t.Errorf("the host has %q (%v), want %q", v.Harnesses, err, has)
+	}
+	for what, change := range starts {
+		q := AgentStart{Device: "dev_phone", Key: what, Box: launch.HostID, Harness: "codex", Folder: f.s.Home}
+		change(&q)
+		q.Box = cmp.Or(q.Box, f.ids[0])
+		if _, err := f.m.StartAgent(t.Context(), f.s, q); !errors.Is(err, ErrNotOffered) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	if n := count(t, f.db, "box_starts"); n != 0 {
+		t.Error(n, "starts")
 	}
 }
 
@@ -439,59 +573,6 @@ func TestCodexSentNoClaude(t *testing.T) {
 	}
 }
 
-// A Codex agent's first message is saved with its start and stays held: a restart
-// neither sends nor loses it. When the agent ends, its sender gets it back.
-func TestCodexHoldsMessage(t *testing.T) {
-	noneLost(t)
-	withCodex(t)
-	f := liveFleet(t, 1)
-	id := f.ids[0]
-	f.agent(t, id, "a", idles)
-	f.ready(t, id, "a")
-	i := codexIntent(t, "x", map[string]string{"thread": thread1})
-	first := StartMessage{RID: randomRID(), Text: "Why is a <b> \"red\"?\n\nLook \u2028 here"}
-	i.Source, i.Message = agentSource+"a", first.digest()
-	by := &asked{AgentRequest{Box: id, Agent: "a", Run: f.childOf(t, id, "a").Job}, heading("the agent that started you", "a", ""), ""}
-	_, err := f.opened(t, id).startCodex(t.Context(), i, messaging{}, startIn{first: first, asked: by})
-	check(t, err)
-	f.m.Wake(id)
-	f.ready(t, id, "x")
-	holds := func() {
-		t.Helper()
-		f.m.Wake(id)
-		f.quiet(id, "x")
-		var state, version string
-		var body []byte
-		check(t, f.db.DB.QueryRow("SELECT state,line_version,body FROM box_requests WHERE job=? AND kind='message'", f.childOf(t, id, "x").Job).
-			Scan(&state, &version, &body))
-		var text string
-		check(t, json.Unmarshal(body, &text))
-		if state != "held" || version != textVersion || text != by.heading+quote(first.Text) || heldText(body) != text {
-			t.Errorf("%s as %s: %q", state, version, body)
-		}
-		if sent := codexSent(t, i.Requested.Folder); sent != upTo["thread"] {
-			t.Error("was sent", sent)
-		}
-		if heads, err := f.holdHeads(t.Context(), box{ID: id, Instance: f.childOf(t, id, "x").Instance}); err != nil || len(heads) != 0 {
-			t.Errorf("%+v is to go (%v)", heads, err)
-		}
-	}
-	holds()
-	f.hub(t)
-	f.hear()
-	f.opened(t, id)
-	holds()
-	f.stopAgent(t, id, "x")
-	f.ended(t, id, "x")
-	var state string
-	var body []byte
-	check(t, f.db.DB.QueryRow("SELECT state FROM box_requests WHERE request_key=?", "send/"+first.RID).Scan(&state))
-	check(t, f.db.DB.QueryRow("SELECT body FROM box_requests WHERE request_key GLOB 'notice/undelivered/*'").Scan(&body))
-	if said := heldText(body); state != "discarded" || !strings.HasSuffix(said, "\n\n"+quote(first.Text)) {
-		t.Errorf("%s, and its sender hears %q", state, said)
-	}
-}
-
 // A Codex agent that refuses a step, ends in it or is stopped there has failed, and is
 // sent no more. Its box stays open.
 func TestCodexStartFails(t *testing.T) {
@@ -509,7 +590,8 @@ func TestCodexStartFails(t *testing.T) {
 		until(t, "the step", func() bool { return codexSent(t, f.folderOf(t, id, "later-"+step)) == upTo[step] })
 		f.quiet(id, "later-"+step) // it isn't sent the next one before it answers
 		f.stopAgent(t, id, "later-"+step)
-		for how, said := range map[string]string{"fails-": "bye", "exits-": "bye", "later-": ""} { // the last one takes a signal
+		// The first one says why, and the last one takes a signal.
+		for how, said := range map[string]string{"fails-": "no " + step + "\nbye", "exits-": "bye", "later-": ""} {
 			d := f.ended(t, id, how+step)
 			if d.State != "failed" || d.UserStopped != (how == "later-") || d.Error != said || d.Resume {
 				t.Errorf("%s%s: %+v", how, step, d)

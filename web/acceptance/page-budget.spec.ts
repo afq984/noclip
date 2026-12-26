@@ -10,9 +10,10 @@ test("a mid-turn first page renders and load earlier reaches the start", async (
   await expect(page.getByTestId("event").first()).toBeAttached();
   const earlier = page.getByRole("button", { name: "Load earlier messages" });
   const count = () => transcript.getAttribute("data-event-count").then(Number);
-  // A press reads on through pages of steps alone, so it may bring several.
+  // A press reads on through pages of steps alone, so it may bring several. Pressed where the
+  // button is: scrolling up to it, as click() does, reads by itself and may take it away.
   for (let have = 2; have < claude.events.length; have = await count()) {
-    await earlier.click();
+    await earlier.dispatchEvent("click");
     await expect.poll(count).toBeGreaterThan(have);
     await page.waitForTimeout(100);
   }

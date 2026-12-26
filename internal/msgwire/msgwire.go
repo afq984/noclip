@@ -32,15 +32,17 @@ const BadToken = "token"
 
 // Request is one line to the hub.
 type Request struct {
-	V      int    `json:"v"`
-	Op     string `json:"op"` // start, send, rename or list
-	Token  string `json:"token"`
-	Key    string `json:"key,omitempty"`
-	To     string `json:"to,omitempty"` // send: an agent's ID, or "starter"; rename: an ID, or "" for itself
-	Name   string `json:"name,omitempty"`
-	Folder string `json:"folder,omitempty"`
-	Model  string `json:"model,omitempty"`
-	Text   string `json:"text,omitempty"`
+	V     int    `json:"v"`
+	Op    string `json:"op"` // start, send, rename or list
+	Token string `json:"token"`
+	Key   string `json:"key,omitempty"`
+	To    string `json:"to,omitempty"` // send: an agent's ID, or "starter"; rename: an ID, or "" for itself
+	Name  string `json:"name,omitempty"`
+	// Harness is the new agent's, or "" for the caller's own.
+	Harness string `json:"harness,omitempty"`
+	Folder  string `json:"folder,omitempty"`
+	Model   string `json:"model,omitempty"`
+	Text    string `json:"text,omitempty"`
 }
 
 // Answer is the hub's one line back.

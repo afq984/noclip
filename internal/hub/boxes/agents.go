@@ -109,6 +109,10 @@ const userStopped = `EXISTS (SELECT 1 FROM box_starts us LEFT JOIN box_processes
 	ELSE coalesce(up.exit_unknown,0) AND EXISTS (SELECT 1 FROM box_instances u
 		WHERE u.box=us.box AND u.instance=us.instance AND u.retired_reason='stopped') END)`
 
+// keptThread says that Codex has the thread of driver d with start s: it keeps none that
+// never had a turn (measured). Claude Code's case is settled as it is resumed.
+const keptThread = `(d.harness<>'codex' OR d.completions>0 OR d.resume_turn IS NOT NULL OR s.operation='resume')`
+
 // turnHandle names a turn to the app: the hub's own handle, not the harness's ID.
 func turnHandle(job string, opened int64) string { return fmt.Sprintf("t-%s-%d", job, opened) }
 
@@ -127,7 +131,7 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 	if err := db.DB.QueryRowContext(ctx, `SELECT d.job,d.harness,d.disposition,`+ShownName+`,
 		d.name,coalesce((SELECT by FROM agent_names n WHERE n.box=d.box AND n.agent=d.agent),''),coalesce(s.starter,''),coalesce(s.session,''),
 		coalesce(s.folder,''),s.outcome,coalesce(p.startup,''),coalesce(p.input_state,'open'),p.exit_code IS NOT NULL,
-		coalesce(p.exit_unknown,0),coalesce(p.bad_move,0),d.resume_job IS NOT NULL,d.resume_turn IS NOT NULL,
+		coalesce(p.exit_unknown,0),coalesce(p.bad_move,0),d.resume_job IS NOT NULL AND `+keptThread+`,d.resume_turn IS NOT NULL,
 		coalesce((SELECT f.code FROM box_stream_ranges f WHERE f.box=p.box AND f.instance=p.instance
 			AND f.process=p.process AND f.kind='fault' ORDER BY f.code IN ('reset','session_change') DESC LIMIT 1),''),
 		CASE d.disposition WHEN 'live' THEN coalesce(d.turn,'') ELSE '' END,
@@ -144,12 +148,11 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 			AND l.process=p.process AND l.kind='loss' AND (l.code IN ('unused','cut') OR EXISTS (SELECT 1 FROM box_stream_ranges f
 				WHERE f.box=l.box AND f.instance=l.instance AND f.process=l.process AND f.stream=l.stream AND f.kind='fault'))),
 		`+userStopped+`,
-		CASE WHEN d.box='`+launch.HostID+`' AND d.harness='claude' THEN d.completions>0
+		d.completions>0
 			OR EXISTS (SELECT 1 FROM box_starts o WHERE o.box=d.box AND o.agent=d.agent AND o.operation='attach')
 			OR EXISTS (SELECT 1 FROM box_inputs i JOIN box_requests q USING(box,source,request_key)
 				JOIN box_starts o USING(box,instance,process)
-				WHERE i.box=d.box AND o.agent=d.agent AND q.kind='message' AND i.outcome<>'notWritten')
-			ELSE 0 END,coalesce(s.operation,''),
+				WHERE i.box=d.box AND o.agent=d.agent AND q.kind='message' AND i.outcome<>'notWritten'),coalesce(s.operation,''),
 		coalesce((SELECT at FROM run_starts WHERE box=d.box AND job=d.job),0)
 		FROM box_drivers d JOIN `+starts+` s USING(box,job)
 		LEFT JOIN box_processes p USING(box,instance,process)
@@ -162,8 +165,8 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 	if by != "" {
 		a.Renamed = hub.Renamed{By: by, Was: started}
 	}
-	a.Transcript = harness == "claude" // the hub reads no other box agent's conversation (viewRecord)
-	homes := []string{home}            // the box's own
+	a.Transcript = codecs[harness].offered // else the app shows nothing of it
+	homes := []string{home}                // the box's own
 	if box == launch.HostID {
 		homes = homesOf(home) // a host agent's folder has its links followed
 	}
@@ -171,7 +174,7 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 	if starter != "owner" { // else the user started it
 		a.StartedBy = starter
 	}
-	a.Driver = &hub.Driver{Run: job, StartedAt: begun, Resume: resume && r.disposition == "ended" && codecs[harness].offered, UserStopped: stopped}
+	a.Driver = &hub.Driver{Run: job, StartedAt: begun, Resume: resume && r.disposition == "ended" && startsIn(box, harness), UserStopped: stopped}
 	a.Driver.State, a.Driver.Reason = r.driver()
 	// What became of its turn can't be told of an agent that is followed no
 	// further: the app has it wait for the user, who can Stop it.

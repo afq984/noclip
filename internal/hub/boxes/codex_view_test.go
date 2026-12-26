@@ -1,0 +1,168 @@
+package boxes
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/transcript/conv"
+)
+
+// A Codex agent's conversation is what its file has, and what it is writing. The user's
+// message has the name that the app knows it by, and once the agent is stopped the page
+// shows what is said in a terminal.
+func TestCodexConversation(t *testing.T) {
+	withCodex(t)
+	f := hostFleet(t)
+	f.paired(t, "dev_phone")
+	f.hear()
+	const id = launch.HostID
+	path := filepath.Join(f.s.Home, ".codex/sessions/2026/12/26/rollout-2026-12-26T00-00-00-"+thread1+".jsonl")
+	check(t, os.MkdirAll(filepath.Dir(path), 0700))
+	files := func(rows ...string) {
+		t.Helper()
+		file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+		check(t, err)
+		defer file.Close()
+		for _, row := range rows {
+			_, err = file.WriteString(`{"timestamp":"2026-12-26T00:00:00Z","type":` + row + "}\n")
+			check(t, err)
+		}
+	}
+	said := func(role, kind, id, text string) string {
+		return fmt.Sprintf(`"response_item","payload":{"type":"message","id":%q,"role":%q,"content":[{"type":%q,"text":%q}],"internal_chat_message_metadata_passthrough":{"turn_id":"one"}}`,
+			id, role, kind, text)
+	}
+	item := func(what, rest string) string {
+		return fmt.Sprintf(`{"method":"item/%s","params":{"threadId":%q,"turnId":"one",%s}}`+"\n", what, thread1, rest)
+	}
+	dir := codexIntent(t, "x", map[string]string{"thread": thread1, "until-prompt": "",
+		"says-prompt": codexTurn(thread1, "one", "inProgress") + item("started", `"item":{"type":"agentMessage","id":"m1","text":""}`) +
+			item("agentMessage/delta", `"itemId":"m1","delta":"All do"`),
+		"ends-prompt": item("completed", `"item":{"type":"agentMessage","id":"m1","text":"All done."}`) + codexTurn(thread1, "one", "completed")}).Requested.Folder
+	a, err := f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "dev_phone", Key: "one", Box: id, Harness: "codex", Folder: dir, Name: "helper"})
+	check(t, err)
+	f.ready(t, id, a.Agent)
+
+	page := func() (next func(want string) []conv.Entry) {
+		r, err := f.m.Converse(id, a.Agent)
+		check(t, err)
+		t.Cleanup(r.Close)
+		var all []conv.Entry
+		return func(want string) []conv.Entry {
+			t.Helper()
+			var got string
+			defer func() {
+				if t.Failed() {
+					t.Logf("it is %q", got)
+				}
+			}()
+			until(t, "the page to be "+want, func() bool {
+				u := r.Next()
+				if u.Whole {
+					all = nil
+				}
+				for _, e := range u.Entries {
+					for len(all) > 0 && all[len(all)-1].ID >= e.ID {
+						all = all[:len(all)-1]
+					}
+					all = append(all, e)
+				}
+				got = string(u.State)
+				for _, e := range all {
+					got += "|"
+					for _, ev := range e.Events {
+						switch {
+						case ev.User != nil:
+							got += "> " + ev.User.Text
+						case ev.Text != nil:
+							got += ev.Text.Text
+						case ev.Call != nil:
+							got += "$" + ev.Call.Name + " "
+						case ev.Notice != nil:
+							got += ev.Notice.Code + ": " + ev.Notice.Text
+						}
+					}
+					if e.Writing {
+						got += "…"
+					}
+				}
+				return got == want
+			})
+			return all
+		}
+	}
+	next := page()
+	next("empty")
+	if got, err := readAgent(t.Context(), f.db, id, a.Agent); err != nil || got.Session != "" {
+		t.Error("before anything was said the app is told of", got.Session, err)
+	}
+	message := f.message(t, "dev_phone", id, a.Agent, "Look.")
+	next("|All do…")
+	var q struct {
+		Params struct{ ClientUserMessageID string }
+	}
+	in, err := os.ReadFile(dir + "/in")
+	check(t, err)
+	lines := strings.Split(strings.TrimSpace(string(in)), "\n")
+	check(t, json.Unmarshal([]byte(lines[len(lines)-1]), &q))
+	files(said("user", "input_text", "msg_1", "Look."),
+		`"event_msg","payload":{"type":"item_completed","turn_id":"one","item":{"type":"UserMessage","id":"u1","client_id":"`+q.Params.ClientUserMessageID+`","content":[{"type":"text","text":"Look."}]}}`,
+		said("assistant", "output_text", "m1", "All done."))
+	check(t, os.WriteFile(dir+"/go-prompt", nil, 0600))
+	all := next("|> Look.|All done.")
+	if ev := all[0].Events[0]; ev.UID != f.appSays(t, "dev_phone")[f.rid(t, id, message)].PromptUID || ev.User.From != nil {
+		t.Errorf("the user's message is %+v", ev)
+	}
+	page()("|> Look.|All done.")
+	if got, err := readAgent(t.Context(), f.db, id, a.Agent); err != nil || !got.Transcript || got.Conv.Key != "codex/"+thread1 || got.Session != thread1 {
+		t.Error("the app is told", got.Transcript, got.Conv, got.Session, err)
+	}
+
+	// What it asks of noclip is refused, and stands at the call that asked. All that Codex says of a
+	// turn that failed is its end, and the file has why.
+	files(`"response_item","payload":{"type":"function_call","id":"f1","name":"ask","arguments":"{}","call_id":"call_1"}`,
+		`"event_msg","payload":{"type":"task_complete","turn_id":"two","error":{"message":"Not allowed."}}`)
+	for file, text := range map[string]string{"until-prompt2": "", "ends-prompt2": codexTurn(thread1, "two", "failed"),
+		"says-prompt2": item("started", `"item":{"type":"mcpToolCall","id":"call_1"}`) +
+			`{"method":"mcpServer/elicitation/request","id":0,"params":{"threadId":"` + thread1 + `","turnId":"two","serverName":"srv","message":"Which one?"}}` + "\n"} {
+		check(t, os.WriteFile(filepath.Join(dir, file), []byte(text), 0600))
+	}
+	next("|> Look.|All done.")
+	f.message(t, "dev_phone", id, a.Agent, "More.")
+	until(t, "the refusal", func() (saved bool) {
+		check(t, f.db.DB.QueryRow("SELECT count(*)=1 FROM box_requests WHERE kind='refuse'").Scan(&saved))
+		return saved
+	})
+	check(t, os.WriteFile(dir+"/go-prompt2", nil, 0600))
+	const shown = "|> Look.|All done.|$ask refused: Which one?|failed: Not allowed."
+	next(shown)
+
+	f.stopAgent(t, id, a.Agent)
+	f.ended(t, id, a.Agent)
+	files(said("user", "input_text", "msg_2", "And now?"), said("assistant", "output_text", "m2", "From a terminal."))
+	next(shown + "|> And now?|From a terminal.")
+	files(said("assistant", "output_text", "m3", "Again.")) // the end is read, and nothing tells of this one
+	next(shown + "|> And now?|From a terminal.|Again.")
+
+	// A conversation that was there isn't shown as empty once its file is gone.
+	check(t, os.Remove(path))
+	until(t, "the view to go", func() bool {
+		f.m.convs.mu.Lock()
+		defer f.m.convs.mu.Unlock()
+		for _, v := range f.m.convs.views {
+			v.mu.Lock()
+			clear(v.readers)
+			v.idle = time.Now().Add(-linger)
+			v.mu.Unlock()
+			v.poke()
+		}
+		return len(f.m.convs.views) == 0
+	})
+	page()("unread")
+}

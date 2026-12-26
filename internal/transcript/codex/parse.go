@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-const Version = "codex5"
+const Version = "codex6"
 
 var hookWrapper = regexp.MustCompile(`(?s)^<hook_prompt(?:[[:space:]]+([^>]*))?>(.*)</hook_prompt>$`)
 var hookRunID = regexp.MustCompile(`(?:^|[[:space:]])hook_run_id[[:space:]]*=`)
@@ -129,11 +129,22 @@ func Parse(v *t.Value, ctx t.Context) (got []t.Event) {
 				}
 			}
 			out = []t.Event{{Kind: "result", Result: r}}
+		case "web_search_call": // the item WebSearch says the same
 		default:
 			out = []t.Event{{Kind: "unknown", Unknown: &t.Unknown{Type: "codex:response_item/" + sub}}}
 		}
 	case "event_msg":
-		if p.Get("type").String() == "item_completed" {
+		switch p.Get("type").String() {
+		case "turn_aborted":
+			if p.Get("reason").String() == "interrupted" {
+				out = []t.Event{{Kind: "notice", Notice: &t.Notice{Code: "interrupted", Clip: t.Clip{Text: "Interrupted"}}}}
+			}
+		case "task_complete":
+			// Of a turn that failed. Codex writes no message then.
+			if e := p.Get("error"); e != nil && e.IsObject {
+				out = []t.Event{{Kind: "notice", Notice: &t.Notice{Code: "failed", Clip: t.Clip{Text: t.StripANSI(e.Get("message").String())}}}}
+			}
+		case "item_completed":
 			item := p.Get("item")
 			switch typ := item.Get("type").String(); typ {
 			case "CommandExecution":
@@ -144,11 +155,17 @@ func Parse(v *t.Value, ctx t.Context) (got []t.Event) {
 				out = subagent(item)
 			case "Extension":
 				out = extension(item)
+			case "WebSearch":
+				out = webSearch(item)
 			case "UserMessage", "AgentMessage", "Reasoning", "HookPrompt":
+			case "McpToolCall", "ImageView": // the call and its output have rows of their own
+			case "ContextCompaction": // "compacted" says so
 			default:
 				out = []t.Event{{Kind: "unknown", Unknown: &t.Unknown{Type: "codex:item/" + typ}}}
 			}
 		}
+	case "compacted":
+		out = []t.Event{{Kind: "boundary", Boundary: &t.Boundary{Type: "compaction"}}}
 	case "turn_context", "world_state", "token_usage_record", "metadata", "internal_chat_message_metadata_passthrough", "inter_agent_communication_metadata":
 	default:
 		out = []t.Event{{Kind: "unknown", Unknown: &t.Unknown{Type: "codex:" + typ}}}
@@ -324,8 +341,13 @@ func extension(v *t.Value) []t.Event {
 	if kind != "web.search" {
 		return []t.Event{{Kind: "unknown", Unknown: &t.Unknown{Type: "codex:extension/" + kind}}}
 	}
+	return webSearch(v)
+}
+
+// webSearch is one that the model's own service or an extension made.
+func webSearch(v *t.Value) []t.Event {
 	action := v.Get("action")
-	c := &t.ToolCall{CallID: v.Get("id").String(), Name: kind, Tool: "search", Where: "web"}
+	c := &t.ToolCall{CallID: v.Get("id").String(), Name: "web.search", Tool: "search", Where: "web"}
 	switch action.Get("type").String() {
 	case "search":
 		c.Query = action.Get("query").String()
@@ -340,12 +362,12 @@ func extension(v *t.Value) []t.Event {
 			c.Query = v.Get("query").String()
 		}
 		c.Title = t.OneLine(c.Query)
-	case "openPage":
+	case "openPage", "open_page":
 		c.Tool = "fetch"
 		c.Where = ""
 		c.URL = action.Get("url").String()
 		c.Title = t.OneLine(c.URL)
-	case "findInPage":
+	case "findInPage", "find_in_page":
 		c.Query = action.Get("pattern").String()
 		c.Where = action.Get("url").String()
 		if c.Where == "" {

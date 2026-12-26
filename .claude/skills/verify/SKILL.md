@@ -21,15 +21,17 @@ Read the screenshots of what you changed: a step that passes says nothing about 
 
 - Builds `//cmd/noclip`, `//web/lit:dist` and the pinned Claude Code and Chromium.
 - Runs the hub and the host agents on the test account, in a new folder and units made for the run,
-  against a stand-in for Claude's API (`standin.mjs`). No login, no real key, nothing leaves the
-  computer.
+  against a stand-in for Claude's API and Codex's (`standin.mjs`). No login, no real key, nothing
+  leaves the computer.
 - Makes a 190 MiB conversation as a terminal would have left it (`conversation.mjs`; `--mib N` for
   another size), and a 3 MiB one.
 - In the browser, at a desk's size: pairs, goes on with the long conversation ("Continue here"),
   sends, loads earlier messages, reloads, goes back to the first message of the short one while the
-  agent writes, starts a new agent, has one run subagents and a command in the background and opens
-  the subagents' conversations (running, ended and interrupted), uses the app's own Reload (also
-  without the hub, and into a newer build), and looks at the long conversation at a phone's width.
+  agent writes, starts a new agent, has a Codex agent and a Claude Code agent start each other (with
+  the `codex` that's installed here, or not at all), has one run subagents and a command in the
+  background and opens the subagents' conversations (running, ended and interrupted), uses the app's
+  own Reload (also without the hub, and into a newer build), and looks at the long conversation at a
+  phone's width.
 
 ## Check your own change
 
@@ -54,6 +56,9 @@ A step gets `page` (Playwright's, at a desk's size), `url` (the hub), `sessions.
 each one's last question), `out` (the folder for your own screenshots), and:
 
 - `asked`: the model and the effort of each request that the agents made of the stand-in, in order.
+  `codex`: the same of Codex, with what was `said`, and `cut` on one that broke off.
+- `stage`, what the hub runs from (`noclip` and `web`), and `account`, to replace the hub as an
+  update does.
 - `reach(false)` takes the hub out of the browser's reach, `reach(true)` brings it back.
 - `continueHere(page, url, sessions.small)` goes on with a made-up conversation, or, once a step
   has, goes back to its agent. Its History page is `${url}/c/local/claude/<session>`; its agent's
@@ -61,8 +66,11 @@ each one's last question), `out` (the folder for your own screenshots), and:
 - `send(page, "words")` sends a message and waits for the answer, `Done: words`.
 - `until("what went wrong", async () => …)` waits for something to be so.
 
-A message with `@do [["Bash",{"command":"…"}]]` makes the agent run that tool; `@slow 20` keeps it
-working for 20 s; a line `@wait 8` holds its answer back 8 s and leaves the words. A step that's worth keeping goes into `steps.mjs`.
+A step has two minutes, or as many as it exports: `export const minutes = 5`.
+
+A message with `@do [["Bash",{"command":"…"}]]` makes the agent run that tool (Codex's is
+`["exec_command",{"cmd":"…"}]`); `@slow 20` keeps it working for 20 s; a line `@wait 8` holds its
+answer back 8 s and leaves the words. A step that's worth keeping goes into `steps.mjs`.
 
 ## The test account
 

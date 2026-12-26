@@ -240,7 +240,11 @@ export function commentsHint(
   asked: "question" | "plan" | undefined,
 ) {
   const comments = commentsOf(model, a);
-  if (!comments.length || goesAlone(model.draft, model.commands.of(a))) return;
+  if (
+    !comments.length ||
+    goesAlone(model.draft, model.commands.taken(model, a))
+  )
+    return;
   if (!takesComments(model, a))
     return "Delete the comments: they can't be sent now";
   if (tooManyComments(model, model.draft, comments))
