@@ -15,6 +15,8 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 )
 
+const maxID = 256 // bytes in a turn ID or a server request ID, before JSON quoting
+
 const LineVersion = "noclip-codex-line/1"
 
 type Start struct{ Thread, Folder, Model, Instructions, Programs string }
@@ -88,7 +90,7 @@ func PromptLine(id, thread, text string) (adapter.Line, error) {
 }
 
 func InterruptLine(id, thread, turn string) (adapter.Line, error) {
-	if !uuid.MatchString(thread) || turn == "" || !utf8.ValidString(turn) {
+	if !uuid.MatchString(thread) || turn == "" || len(turn) > maxID || !utf8.ValidString(turn) {
 		return adapter.Line{}, ErrInput
 	}
 	return request(id, "turn/interrupt", object{"threadId": thread, "turnId": turn})
@@ -96,11 +98,11 @@ func InterruptLine(id, thread, turn string) (adapter.Line, error) {
 
 // Preserve the direction and type of server IDs, even beyond float64 precision.
 func serverID(id json.RawMessage) string {
-	if integer.Match(id) {
+	if len(id) <= maxID && integer.Match(id) {
 		return string(id)
 	}
 	var s *string
-	if !utf8.Valid(id) || json.Unmarshal(id, &s) != nil || s == nil {
+	if !utf8.Valid(id) || json.Unmarshal(id, &s) != nil || s == nil || len(*s) > maxID {
 		return ""
 	}
 	b, _ := json.Marshal(*s)

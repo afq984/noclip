@@ -251,6 +251,8 @@ func TestCommandAndLines(t *testing.T) {
 func TestMalformedRepliesNeverAcknowledge(t *testing.T) {
 	for _, raw := range []string{
 		`{}`, `null`, `{"method":"x","id":null}`,
+		`{"id":"future:bad","result":{}}`,
+		`{"id":":` + id(1) + `","result":{}}`,
 		`{"id":"thread/start:` + id(1) + `","result":{}}`,
 		`{"id":"turn/start:` + id(1) + `","result":{"turn":{}}}`,
 		`{"id":"turn/interrupt:` + id(1) + `","error":{"message":"no code"}}`,
@@ -273,5 +275,82 @@ func TestTurnBeforeReceipt(t *testing.T) {
 	obs := out.Observations
 	if len(obs) != 3 || obs[0].Kind != "turn" || obs[1].Kind != "receipt" || obs[1].Turn != "t" || obs[1].Correlation != id(1) || obs[2].Kind != "control" || obs[2].Correlation != id(2) || string(obs[2].Payload) != `{"code":-32600,"message":"stale","subtype":"error"}` {
 		t.Fatal(out)
+	}
+}
+
+func TestFutureReplies(t *testing.T) {
+	for _, tc := range []struct{ reply, subtype string }{
+		{`"result":{}`, "success"},
+		{`"result":[1,2]`, "success"},
+		{`"result":{"turn":true}`, "success"},
+		{`"error":{"code":-1,"message":"no"}`, "error"},
+	} {
+		raw := `{"id":"model/list:` + id(1) + `",` + tc.reply + "}\n"
+		out := decode(t, adapter.Input{Stdout: []byte(raw)})
+		if len(out.Observations) != 1 {
+			t.Fatal(out)
+		}
+		o := out.Observations[0]
+		if o.Kind != "control" || o.Correlation != id(1) || !bytes.Contains(o.Payload, []byte(`"subtype":"`+tc.subtype+`"`)) {
+			t.Error(tc.reply, o.Kind)
+		}
+	}
+}
+
+func TestWireBounds(t *testing.T) {
+	limit := strings.Repeat("x", 256)
+	long := limit + "z"
+	decodeLine := func(raw string) adapter.Output {
+		return decode(t, adapter.Input{Session: thread, Stdout: []byte(raw + "\n")})
+	}
+	for _, raw := range []string{
+		`{"id":"` + long + `","method":"ask"}`,
+		`{"id":` + strings.Repeat("9", 257) + `,"method":"ask"}`,
+		`{"method":"serverRequest/resolved","params":{"requestId":"` + long + `"}}`,
+		`{"method":"turn/diff/updated","params":{"threadId":"` + thread + `","turnId":"` + long + `"}}`,
+		`{"method":"turn/started","params":{"threadId":"` + thread + `","turn":{"id":"` + long + `"}}}`,
+		`{"method":"turn/completed","params":{"threadId":"` + thread + `","turn":{"id":"` + long + `","status":"completed"}}}`,
+		`{"id":"turn/start:` + id(1) + `","result":{"turn":{"id":"` + long + `"}}}`,
+	} {
+		out := decodeLine(raw)
+		if len(out.Observations) != 1 || out.Observations[0].Kind != "fault" || len(out.Live) != 0 {
+			t.Errorf("accepted %.45s", raw)
+		}
+	}
+	if _, err := RefuseLine(id(1), `"`+long+`"`, "ask"); err == nil {
+		t.Error("oversize refusal")
+	}
+	if _, err := InterruptLine(id(1), thread, long); err == nil {
+		t.Error("oversize interrupt")
+	}
+	method := strings.Repeat("界", 2000)
+	out := decodeLine(`{"id":"` + limit + `","method":"` + method + `","params":{"turnId":"` + long + `"}}`)
+	o := out.Observations[0]
+	if o.Kind != "permission" || o.Turn != "" || o.Question != `"`+limit+`"` {
+		t.Error("lost request or retained long turn")
+	}
+	if len(out.Live) != 1 || len(out.Live[0].Type) > 4096 || !utf8.ValidString(out.Live[0].Type) {
+		t.Error("unbounded live type")
+	}
+	if _, err := RefuseLine(id(1), o.Question, method); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestForeignNotifications(t *testing.T) {
+	raw := `{"method":"item/reasoning/textDelta","params":{"threadId":"other"}}
+{"method":"thread/status/changed","params":{"threadId":"other"}}
+{"method":"future","params":{"threadId":"other"}}
+{"method":"ask","id":0,"params":{"threadId":"other"}}
+{"method":"serverRequest/resolved","params":{"threadId":"other","requestId":0}}
+{"method":"future","params":{"threadId":"` + thread + `"}}
+{"method":"global"}
+`
+	out := decode(t, adapter.Input{Session: thread, Stdout: []byte(raw)})
+	if len(out.Observations) != 2 || out.Observations[0].Kind != "permission" || out.Observations[1].Kind != "withdrawn" {
+		t.Fatal("lost refusal or withdrawal")
+	}
+	if len(out.Live) != 2 || out.Live[0].Type != "future" || out.Live[1].Type != "global" {
+		t.Errorf("got %d live frames", len(out.Live))
 	}
 }

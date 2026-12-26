@@ -102,11 +102,8 @@ type turn struct {
 type frame struct {
 	ID, Params json.RawMessage
 	Method     string
-	Result     *struct {
-		Thread struct{ ID string }
-		Turn   turn
-	}
-	Error *struct {
+	Result     json.RawMessage
+	Error      *struct {
 		Code    *int
 		Message string
 	}
@@ -132,7 +129,8 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 		RequestID        json.RawMessage
 	}
 	err := json.Unmarshal(f.Params, &p)
-	live := adapter.Live{End: end, Type: f.Method, Frame: raw}
+	foreign := p.ThreadID != "" && p.ThreadID != s.Thread
+	live := adapter.Live{End: end, Type: strings.Clone(clip(f.Method)), Frame: raw}
 	switch {
 	case f.ID != nil:
 		o.Kind, o.Question, o.Turn = "permission", serverID(f.ID), p.TurnID
@@ -140,15 +138,17 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 		live.Unrecognized = f.Method != "item/commandExecution/requestApproval"
 	case f.Method == "serverRequest/resolved":
 		o.Kind, o.Question, o.Turn = "withdrawn", serverID(p.RequestID), p.TurnID
+	case foreign:
+		return true
+	case strings.HasPrefix(f.Method, "turn/") && (len(p.Turn.ID) > maxID || len(p.TurnID) > maxID):
+		return false
 	case f.Method == "turn/started" || f.Method == "turn/completed":
 		if err != nil || p.ThreadID == "" || p.Turn.ID == "" {
 			return false
 		}
-		if p.ThreadID != s.Thread {
-			return true
-		}
 		o.Kind, o.Turn = "turn", p.Turn.ID
 		if f.Method == "turn/completed" {
+			// Unknown statuses stop the reader. Guessing an end could release held input.
 			if p.Turn.Status != "completed" && p.Turn.Status != "interrupted" && p.Turn.Status != "failed" {
 				return false
 			}
@@ -166,7 +166,12 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 	if (o.Kind == "permission" || o.Kind == "withdrawn") && o.Question == "" {
 		return false
 	}
-	out.Live = append(out.Live, live)
+	if len(o.Turn) > maxID {
+		o.Turn = "" // An unusable hint must not prevent refusing a request.
+	}
+	if !foreign { // Still report requests and withdrawals from all threads.
+		out.Live = append(out.Live, live)
+	}
 	if o.Kind != "" {
 		out.Observations = append(out.Observations, o)
 	}
@@ -178,11 +183,16 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 	if json.Unmarshal(f.ID, &id) != nil || (f.Result == nil) == (f.Error == nil) {
 		return false
 	}
-	method, key, _ := strings.Cut(id, ":")
+	// A reply to a newer hub's method still acknowledges its UUID.
+	sep := strings.LastIndexByte(id, ':')
+	if sep <= 0 {
+		return false
+	}
+	method, key := id[:sep], id[sep+1:]
 	if !uuid.MatchString(key) {
 		return false
 	}
-	o.Kind, o.Correlation = "control", key
+	o.Kind, o.Correlation = "control", strings.Clone(key)
 	o.Payload = payload(object{"subtype": "success"})
 	if f.Error != nil {
 		if f.Error.Code == nil {
@@ -190,11 +200,21 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 		}
 		o.Payload = payload(object{"subtype": "error", "code": *f.Error.Code, "message": clip(f.Error.Message)})
 	}
+	// Only known replies have a known result shape.
+	var result struct {
+		Thread struct{ ID string }
+		Turn   turn
+	}
 	switch method {
-	case "initialize", "turn/interrupt":
+	case "initialize", "turn/interrupt", "thread/start", "thread/resume", "turn/start":
+		if f.Result != nil && (f.Result[0] != '{' || json.Unmarshal(f.Result, &result) != nil) {
+			return false
+		}
+	}
+	switch method {
 	case "thread/start", "thread/resume":
 		if f.Result != nil {
-			thread := f.Result.Thread.ID
+			thread := result.Thread.ID
 			if !uuid.MatchString(thread) {
 				return false
 			}
@@ -207,13 +227,11 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 	case "turn/start":
 		o.Kind = "declined"
 		if f.Result != nil {
-			o.Kind, o.Turn = "receipt", f.Result.Turn.ID
-			if o.Turn == "" {
+			o.Kind, o.Turn = "receipt", result.Turn.ID
+			if o.Turn == "" || len(o.Turn) > maxID {
 				return false
 			}
 		}
-	default:
-		return false
 	}
 	out.Observations = append(out.Observations, o)
 	return true
