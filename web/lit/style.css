@@ -4783,6 +4783,10 @@ hub-sent-files:has(.file, .thumb + .thumb) {
     display: none;
   }
 }
+/* Clear of the button's edge, which shows under a pointer and with the focus. */
+.back:has(> .back-count) {
+  padding-inline: 0 var(--space-1);
+}
 /* How many agents wait, where the list isn't there to say it. */
 .back-count {
   min-width: 20px;
