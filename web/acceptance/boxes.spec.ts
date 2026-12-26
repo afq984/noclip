@@ -1779,19 +1779,26 @@ test("New agent explains the selected box and keeps Host distinct", async ({
   expect(await host.boundingBox()).toEqual(before);
 });
 
-test("New agent repeats the place row while the box cannot take agents", async ({
+test("New agent explains the box status and offers Start box when the list does", async ({
   page,
 }) => {
   await page.goto("/new?mock=1&scenario=box-stopped");
   const screen = page.getByTestId("new-agent");
   const row = screen.locator(".place", { hasText: "Box stopped" });
   await row.click();
-  for (const [change, word] of [
+  const power = screen.getByRole("button", { name: "Start box" });
+  for (const [change, word, why] of [
     [{ phase: "starting" }, "Starting…"],
     [{ phase: "running", router: "restart" }, "Needs a restart"],
     [{ phase: "stopping" }, "Stopping…"],
     [{ phase: "stopped", reason: "incomplete" }, "Setup failed"],
-    [{ phase: "stopped", reason: "start_failed" }, "Failed"],
+    [{ phase: "stopped", reason: "start_failed" }, "Failed", "didn't start."],
+    [{ phase: "stopped", reason: "exited" }, "Failed", "stopped by itself."],
+    [
+      { phase: "stopped", reason: "pending_install" },
+      "Not installed",
+      "isn't installed yet.",
+    ],
   ] as const) {
     await page.evaluate(
       (change) =>
@@ -1809,12 +1816,15 @@ test("New agent repeats the place row while the box cannot take agents", async (
       change,
     );
     await expect(row).toContainText(word);
-    await expect(screen.locator(".host-note > span:visible")).toHaveText(
-      "Box stopped. " + word,
-    );
-    await expect(
-      screen.getByRole("button", { name: "Start box" }),
-    ).toBeHidden();
+    const line = screen.locator(".host-note > span:visible");
+    if (why) {
+      await expect(line.locator("span")).toHaveText("Box stopped " + why);
+      await expect(power).toBeVisible();
+      await expect(power).toBeEnabled();
+    } else {
+      await expect(line).toHaveText("Box stopped. " + word);
+      await expect(power).toBeHidden();
+    }
   }
 });
 

@@ -3,7 +3,7 @@ import { customElement, property, state } from "lit/decorators.js";
 import { live } from "lit/directives/live.js";
 import { SignalWatcher } from "@lit-labs/signals";
 import type { Box } from "../shared/protocol.ts";
-import { boxStatus, startsItself } from "../shared/box-status.ts";
+import { boxReason, startsItself } from "../shared/box-status.ts";
 import {
   notThere,
   picks,
@@ -26,6 +26,19 @@ import { modelButton, usualModel } from "./model-picker.ts";
 import { startRefused } from "./start-refused.ts";
 import type { HubStore } from "./model.ts";
 import { atDesk, cameByItself, enterToSend } from "./enter.ts";
+
+function stoppedNote(box: Box) {
+  switch (boxReason(box)) {
+    case "start_failed":
+      return "didn't start.";
+    case "exited":
+      return "stopped by itself.";
+    case "pending_install":
+      return "isn't installed yet.";
+    default:
+      return "is stopped.";
+  }
+}
 
 /** An empty conversation that says where its agent starts (app-start-agent-ux.md §1–3). */
 @customElement("hub-new-agent")
@@ -219,7 +232,6 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     const stopped =
       !refused &&
       selected &&
-      boxStatus(selected).status === "stopped" &&
       boxOffer(selected, !!m.boxSupport?.off)?.press === "start"
         ? selected
         : undefined;
@@ -359,7 +371,9 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
                 stopped
                   ? html`<span
                       >${icon("box")}<span
-                        >Box <bdi>${stopped.label}</bdi> is stopped.</span
+                        >Box
+                        <bdi>${stopped.label}</bdi>
+                        ${stoppedNote(stopped)}</span
                       >
                       <button
                         type="button"
