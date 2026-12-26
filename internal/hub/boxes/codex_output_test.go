@@ -211,7 +211,8 @@ func TestCodexNotices(t *testing.T) {
 }
 
 // A hub that finds Codex agents beside a Claude Code agent reads them all, however
-// much they write, sends Codex no more than its start, and ends it when the user stops it.
+// much they write, refuses once what one asks, and ends each when the user stops it: the
+// one in a turn after an Interrupt.
 func TestLiveCodex(t *testing.T) {
 	withCodex(t)
 	f := liveFleet(t, 1)
@@ -226,7 +227,7 @@ func TestLiveCodex(t *testing.T) {
 	long := `{"method":"item/completed","params":{"threadId":"` + thread1 + `","item":"` + strings.Repeat("x", 100<<10) + `"}}` + "\n"
 	ask := `{"id":0,"method":"item/fileChange/requestApproval","params":{"threadId":"` + thread1 + `","turnId":"one"}}` + "\n"
 	x := f.codexAgent(t, id, "x", map[string]string{"thread": thread1, "says-thread": long + long + codexTurn(thread1, "one", "inProgress") + ask,
-		"ends": codexTurn(thread1, "one", "interrupted")})
+		"says-interrupt": codexTurn(thread1, "one", "interrupted")})
 	y := f.codexAgent(t, id, "y", map[string]string{"thread": thread2})
 	until(t, "a turn", working)
 	f.ready(t, id, "y")
@@ -259,8 +260,8 @@ func TestLiveCodex(t *testing.T) {
 	}
 	f.stopAgent(t, id, "y")
 	f.ended(t, id, "y")
-	for _, dir := range []string{x, y} {
-		if sent := codexSent(t, dir); sent != upTo["thread"] {
+	for dir, more := range map[string]string{x: " refuses:0 turn/interrupt", y: ""} {
+		if sent := codexSent(t, dir); sent != upTo["thread"]+more {
 			t.Error("was sent", sent)
 		}
 	}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/codex"
 )
 
 func interruptLine(k child, q request, cancel bool) (inputLine, error) {
@@ -46,6 +47,13 @@ func (s *stopPlan) choose(ctx context.Context, c *sql.Conn, w *input) error {
 	if s.final && ready && harness == "claude" {
 		if cancel, ok := claude.StopFlags(p, session, turn); ok {
 			w.inputLine, err = interruptLine(w.child, w.request, cancel)
+			w.LineBytes = len(w.Body)
+			return err
+		}
+	}
+	if s.final && ready && harness == "codex" { // without a turn there is no line, and the end of its input is enough
+		if line, err := codex.InterruptLine(claude.LineID(w.Box, w.Source, w.Key), session, turn); err == nil {
+			w.inputLine, err = codexLine(line, err)
 			w.LineBytes = len(w.Body)
 			return err
 		}

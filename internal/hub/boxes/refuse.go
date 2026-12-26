@@ -13,6 +13,7 @@ import (
 	"fmt"
 
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/codex"
 )
 
 // maxRefusals bounds how often a refusal that the box didn't write is sent again.
@@ -20,19 +21,21 @@ const maxRefusals = 5
 
 // permission is a request still owed its refusal.
 type permission struct {
+	harness         string
 	request, reason string
-	tries           int // refusals the box didn't write
+	method          string // Codex's, of the request
+	tries           int    // refusals the box didn't write
 }
 
 // owedRefusal is the oldest permission request of an agent's process that no
-// refusal has reached or may have reached, and that the CLI hasn't withdrawn. An
+// refusal has reached or may have reached, and that the harness hasn't withdrawn. An
 // agent with faulted output takes no input, so it is owed none.
 func (r records) owedRefusal(ctx context.Context, k child) (p permission, ok bool, err error) {
 	var payload []byte
 	err = r.db.DB.QueryRowContext(ctx, `WITH asked AS (SELECT question,payload,end_offset,ordinal,
 			'refuse:'||?4||':'||question||':' AS key FROM box_events
 			WHERE box=?1 AND instance=?2 AND process=?3 AND stream='stdout' AND kind='permission' AND decision<>'refused')
-		SELECT a.question,a.payload,(SELECT count(*) FROM box_requests
+		SELECT (SELECT harness FROM box_starts WHERE box=?1 AND job=?4),a.question,a.payload,(SELECT count(*) FROM box_requests
 			WHERE box=?1 AND source='hub' AND request_key>a.key AND request_key<a.key||'~')
 		FROM asked a WHERE NOT EXISTS (SELECT 1 FROM box_requests q LEFT JOIN box_inputs i USING(box,source,request_key)
 			WHERE q.box=?1 AND q.source='hub' AND q.request_key>a.key AND q.request_key<a.key||'~'
@@ -43,7 +46,7 @@ func (r records) owedRefusal(ctx context.Context, k child) (p permission, ok boo
 			AND kind='withdrawn' AND question=a.question)
 		AND `+noFault+`
 		ORDER BY a.end_offset,a.ordinal LIMIT 1`, k.Box, k.Instance, k.Process, k.Job, maxRefusals).
-		Scan(&p.request, &payload, &p.tries)
+		Scan(&p.harness, &p.request, &payload, &p.tries)
 	if errors.Is(err, sql.ErrNoRows) {
 		return permission{}, false, nil
 	}
@@ -52,9 +55,10 @@ func (r records) owedRefusal(ctx context.Context, k child) (p permission, ok boo
 	}
 	var said struct {
 		Reason string `json:"decision_reason"`
+		Method string
 	}
 	json.Unmarshal(payload, &said) // a damaged reason is none
-	p.reason = said.Reason
+	p.reason, p.method = said.Reason, said.Method
 	return p, true, nil
 }
 
@@ -74,7 +78,13 @@ func (r *router) refusePermission(ctx context.Context, k child, p permission) er
 
 func refusal(k child, p permission) (input, error) {
 	q := request{Source: "hub", Key: fmt.Sprintf("refuse:%s:%s:%d", k.Job, p.request, p.tries), Kind: "refuse"}
-	line, err := claudeLine(claude.RefuseLine(claude.LineID(k.Box, q.Source, q.Key), p.request, p.reason))
+	var line inputLine
+	var err error
+	if id := claude.LineID(k.Box, q.Source, q.Key); p.harness == "codex" {
+		line, err = codexLine(codex.RefuseLine(id, p.request, p.method))
+	} else {
+		line, err = claudeLine(claude.RefuseLine(id, p.request, p.reason))
+	}
 	sum := sha256.Sum256(line.Body)
 	return input{child: k, request: q, inputLine: line, LineBytes: len(line.Body), digest: sum[:]}, err
 }

@@ -308,12 +308,11 @@ func (x *liveLoop) tend(ctx context.Context, a *liveAgent, was wire.Process, pas
 		}
 		a.input = "closing"
 	}
-	cli := a.harness == "claude" // the hub refuses only what Claude Code asks
 	// A write an earlier hub left goes before a refusal the agent is owed: part of
 	// it may be in the pipe, and a process has one open write at a time. The pass
 	// after it settles refuses. One the box never got is a held message again, and
 	// that and the refusal then go in either order.
-	if cli && x.owed[a.Run] && a.input == "open" && !exited && !a.writing {
+	if x.owed[a.Run] && a.input == "open" && !exited && !a.writing {
 		if err := x.refuseOwed(ctx, a); err != nil {
 			return err
 		}

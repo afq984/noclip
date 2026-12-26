@@ -84,9 +84,13 @@ func (r *router) codexStep(ctx context.Context, k child, kind string) (input, er
 				}
 				line, err = codex.ThreadLine(id, s.codex())
 			}
-			return inputLine{LineID: line.ID, LineVersion: codex.LineVersion, Body: line.Bytes}, err
+			return codexLine(line, err)
 		})
 	})
+}
+
+func codexLine(line adapter.Line, err error) (inputLine, error) {
+	return inputLine{LineID: line.ID, LineVersion: codex.LineVersion, Body: line.Bytes}, err
 }
 
 // codexReceipt is what the answer to a prompt says of it, in the words that the records

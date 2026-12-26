@@ -366,7 +366,8 @@ func allocate(ctx context.Context, c *sql.Conn, w *input, send *bool, hold bool,
 		if startup != "waiting" || last != step.after {
 			return errStale
 		}
-	} else if cli && startup != "ready" && !(hold && startup == "waiting") {
+	} else if cli && startup != "ready" && !(startup == "waiting" && (hold || q.Kind == "refuse" && last > 1)) {
+		// Codex may ask before it answers the last step, and might wait for the refusal.
 		return errStale
 	}
 	if last == math.MaxInt64 {

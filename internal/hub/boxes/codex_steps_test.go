@@ -18,7 +18,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
 )
 
-// fakeCodex answers the steps of its start and each prompt, and keeps what it is sent in
+// fakeCodex answers the steps of its start, each prompt and an Interrupt, and keeps what it is sent in
 // the file in of its folder. There it also finds its thread, what it ends with, and for
 // each step what it says after its answer, and whether it exits, or fails, or waits for a
 // go before the answer (later) or after it (then).
@@ -31,6 +31,7 @@ while read -r line; do
 	*'"method":"initialize"'*) step=handshake; answer='"result":{}';;
 	*'"method":"thread/'*) step=thread; answer="\"result\":{\"thread\":{\"id\":\"$(cat thread)\"}}";;
 	*'"method":"turn/start"'*) step=prompt; answer='"result":{"turn":{"id":"one","status":"inProgress"}}';;
+	*'"method":"turn/interrupt"'*) step=interrupt; answer='"result":{}';;
 	*) continue;;
 	esac
 	waits later
@@ -85,7 +86,8 @@ func (f *fleet) codexAgent(t *testing.T, id, name string, files map[string]strin
 	return i.Requested.Folder
 }
 
-// codexSent are the methods that an agent was sent, in order.
+// codexSent are the methods that an agent was sent, in order, and for a refusal the
+// request that it answers.
 func codexSent(t *testing.T, dir string) string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(dir, "in"))
@@ -94,8 +96,15 @@ func codexSent(t *testing.T, dir string) string {
 	}
 	var all []string
 	for line := range strings.Lines(string(data)) {
-		var said struct{ Method string }
+		var said struct {
+			Method string
+			ID     json.RawMessage
+			Error  struct{ Code int }
+		}
 		check(t, json.Unmarshal([]byte(line), &said))
+		if said.Error.Code == -32601 {
+			said.Method = "refuses:" + string(said.ID)
+		}
 		all = append(all, said.Method)
 	}
 	return strings.Join(all, " ")
