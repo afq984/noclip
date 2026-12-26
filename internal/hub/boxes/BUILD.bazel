@@ -68,6 +68,7 @@ go_library(
         "supervisor.go",
         "turns.go",
         "unheard.go",
+        "viewhooks.go",
         "views.go",
         "writer.go",
     ],

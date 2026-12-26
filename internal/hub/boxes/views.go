@@ -9,8 +9,8 @@ package boxes
 // readers get, whole, once the file is read into it.
 
 import (
-	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"maps"
 	"slices"
@@ -19,9 +19,6 @@ import (
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
-	"github.com/afq984/noclip/internal/hub/boxes/codex"
-	rows "github.com/afq984/noclip/internal/transcript/claude"
-	threads "github.com/afq984/noclip/internal/transcript/codex"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
@@ -73,8 +70,8 @@ type convs struct {
 	record func(context.Context, viewKey) (viewRecord, error)
 	read   readFile
 	turn   readTurn
-	mark   func(viewKey, []conv.Entry, map[string]promptRecord)  // says which messages aren't the user's
-	asked  func(context.Context, viewKey) ([]codex.Asked, error) // what a Codex agent asked
+	mark   func(viewKey, []conv.Entry, map[string]promptRecord) // says which messages aren't the user's
+	viewSources
 	// name completes the steps of a session that don't say which subagent they started.
 	name func(box, session string, entries []conv.Entry)
 
@@ -96,7 +93,7 @@ type viewEvent struct {
 	live claude.Live
 }
 
-// view is one conversation as its readers get it: claude.View, or codexView.
+// view is one conversation as its readers get it.
 type view interface {
 	Live(child any, l claude.Live) bool
 	Ended(child any)
@@ -126,11 +123,12 @@ type openView struct {
 	wake chan struct{}
 	stop context.CancelFunc
 
-	mu     sync.Mutex
-	queue  []viewEvent
-	queued int
-	view   view   // the one readers see
-	of     string // the session it's of
+	mu            sync.Mutex
+	queue         []viewEvent
+	queued        int
+	view          view // the one readers see
+	nameSubagents bool
+	of            string // the session it's of
 	// blank is why there's nothing to show, until a read succeeds: Reading,
 	// before readers are first told, Away or Unread.
 	blank   conv.State
@@ -141,14 +139,15 @@ type openView struct {
 
 // Reader is one reader of a conversation. One goroutine uses it, but for Close.
 type Reader struct {
-	v     *openView
-	news  chan struct{}
-	view  view   // of the last Next
-	of    string // the session that is of
-	gen   string
-	count int64
-	known map[string]promptRecord // what the records said of its messages, by line
-	uids  map[string]int64        // of all events it has, and in which entry
+	v             *openView
+	news          chan struct{}
+	view          view // of the last Next
+	nameSubagents bool
+	of            string // the session that is of
+	gen           string
+	count         int64
+	known         map[string]promptRecord // what the records said of its messages, by line
+	uids          map[string]int64        // of all events it has, and in which entry
 }
 
 // Converse opens an agent's conversation. It doesn't wait for anything.
@@ -168,7 +167,7 @@ func (m *Manager) Converse(box, agent string) (*Reader, error) {
 			return nil, errStale
 		}
 		ctx, stop := context.WithCancel(m.ctx)
-		v = &openView{viewKey: k, c: c, wake: make(chan struct{}, 1), stop: stop, view: claude.NewView(),
+		v = &openView{viewKey: k, c: c, wake: make(chan struct{}, 1), stop: stop, view: unbound.newView(c, k, "", ""), nameSubagents: unbound.nameSubagents,
 			blank: conv.Reading, readers: map[*Reader]bool{}}
 		open := c.open[box]
 		if !open {
@@ -213,6 +212,7 @@ func (r *Reader) News() <-chan struct{} { return r.news }
 func (r *Reader) Next() conv.Update {
 	r.v.mu.Lock()
 	view, of, blank, limited := r.v.view, r.v.of, r.v.blank, r.v.limited
+	r.nameSubagents = r.v.nameSubagents
 	r.v.mu.Unlock()
 	if blank == conv.Reading {
 		return conv.Update{State: blank}
@@ -261,7 +261,7 @@ func (r *Reader) mark(entries []conv.Entry) {
 	if r.v.c.mark != nil {
 		r.v.c.mark(r.v.viewKey, entries, r.known)
 	}
-	if _, codex := r.view.(*codexView); r.v.c.name != nil && !codex {
+	if r.nameSubagents && r.v.c.name != nil {
 		r.v.c.name(r.v.box, r.of, entries)
 	}
 }
@@ -448,12 +448,12 @@ func (c *convs) box(id string, open bool) {
 
 // viewState is what a view's goroutine alone uses.
 type viewState struct {
-	asked   func(context.Context) ([]codex.Asked, error)
+	hooks   *viewHooks
+	v       *openView
 	open    bool
 	stale   bool // read the record again
 	session string
-	harness string
-	user    string // the box user's home, of a Codex agent
+	user    string // the box user's home
 	begun   bool   // the session must have a file
 	dead    string // a run whose frames are another session's
 	next    view   // started over, and not read yet
@@ -491,11 +491,7 @@ func (s *viewState) glanced(now time.Time) time.Time {
 
 // fileSize is how big the conversation's file is in the user's home, or 0.
 func (s *viewState) fileSize() int64 {
-	find := rows.Find
-	if s.harness == "codex" {
-		find = threads.FindSession
-	}
-	size, _ := sizeOf(find, s.home, s.session, &s.path)
+	size, _ := sizeOf(s.hooks.find, s.home, s.session, &s.path)
 	return size
 }
 
@@ -526,7 +522,7 @@ type readDone struct {
 
 func (v *openView) run(ctx context.Context, open bool) {
 	s := &viewState{open: open, stale: true, want: true, opening: true}
-	s.asked = func(ctx context.Context) ([]codex.Asked, error) { return v.c.asked(ctx, v.viewKey) }
+	s.v, s.hooks = v, &unbound
 	done := make(chan readDone, 1)
 	defer func() {
 		if s.reading {
@@ -592,10 +588,8 @@ func (v *openView) target(s *viewState) view {
 // A View started over doesn't know which rows are still to come, so the file is
 // read once more a little later.
 func (s *viewState) startOver() {
-	s.next, s.want, s.again = claude.NewView(), true, true
-	if s.harness == "codex" {
-		s.next = &codexView{codex.NewView(s.user, s.session), s.asked}
-	}
+	s.next = s.hooks.newView(s.v.c, s.v.viewKey, s.user, s.session)
+	s.want, s.again = true, true
 }
 
 // moved gives up on a run that may be on another session: its frames would be
@@ -617,16 +611,17 @@ func (v *openView) take(ctx context.Context, s *viewState) {
 		switch e.kind {
 		case evLive:
 			if s.stale && s.session == "" {
-				v.look(ctx, s) // a Codex thread gets its ID as it starts, and what follows goes to its View
+				v.look(ctx, s) // a session can get its ID as it starts
 				s.stale = true // if the run is over, that's to be seen after its frames too
 			}
+			action := s.hooks.frame(e.live)
 			switch {
 			case e.run == s.dead:
-			case e.live.Type == claude.NowIn: // the record has the new session already
+			case action.moved: // the record has the new session already
 				s.startOver()
 				s.stale, s.limited, s.session = true, false, ""
-			case s.limited && !turnOver(e.live): // the file is all there is
-				s.added = s.added || e.live.Type == "user" || e.live.Type == "assistant" || e.live.Type == "item/completed"
+			case s.limited && !action.over: // the file is all there is
+				s.added = s.added || action.added
 				s.fresh += len(e.live.Frame)
 			default:
 				v.mu.Lock()
@@ -637,12 +632,9 @@ func (v *openView) take(ctx context.Context, s *viewState) {
 					s.added, s.until = true, time.Time{}
 				}
 				s.fresh += len(e.live.Frame)
-				// Read at a prompt and at a turn's end. A tool's result isn't one.
-				// Of what Codex does, only its file tells.
-				s.want = s.want || turnOver(e.live) || e.live.Type == "item/started" || e.live.Type == "item/completed" ||
-					added && e.live.Type == "user" && !bytes.Contains(e.live.Frame, []byte(`"type":"tool_result"`))
+				s.want = s.want || action.over || action.read || added && action.prompt
 				s.again = s.again || s.limited // its last rows may not be filed yet
-				s.limited = s.limited && !turnOver(e.live)
+				s.limited = s.limited && !action.over
 			}
 		case evLost:
 			s.startOver()
@@ -681,9 +673,6 @@ func (v *openView) take(ctx context.Context, s *viewState) {
 	v.tell()
 }
 
-// turnOver says whether a turn ended with this item.
-func turnOver(l claude.Live) bool { return l.Type == "result" || l.Type == "turn/completed" }
-
 // look reads the record again.
 func (v *openView) look(ctx context.Context, s *viewState) {
 	got, err := v.c.record(ctx, v.viewKey)
@@ -697,8 +686,11 @@ func (v *openView) look(ctx context.Context, s *viewState) {
 		return
 	}
 	if was := s.session; got.session != was {
-		s.session, s.harness, s.user, s.path = got.session, got.harness, got.user, ""
-		if was != "" || s.harness == "codex" {
+		s.session, s.user, s.path = got.session, got.user, ""
+		if hooks := codecs[got.harness].view; hooks != nil {
+			s.hooks = hooks
+		}
+		if was != "" || s.hooks.bind {
 			s.startOver()
 		}
 	}
@@ -781,6 +773,7 @@ func (v *openView) took(s *viewState, got readDone) {
 	case got.err == nil || !s.begun && errors.Is(got.err, claude.ErrNoFile):
 		s.retry, s.next = 0, nil
 		v.view, v.of, v.blank = got.into, s.session, ""
+		v.nameSubagents = s.hooks.nameSubagents
 		if s.again {
 			s.again, s.look = false, s.ended.Add(slowRead)
 		}
@@ -876,8 +869,11 @@ func (m *Manager) viewRecord(ctx context.Context, k viewKey) (got viewRecord, er
 			AND e.process=p.process AND e.kind='result'),
 		CASE WHEN d.box='`+launch.HostID+`' AND d.disposition='ended' THEN (SELECT home FROM boxes WHERE id=d.box) ELSE '' END
 		FROM box_drivers d JOIN `+starts+` s USING(box,job) LEFT JOIN box_processes p USING(box,instance,process)
-		WHERE d.box=? AND d.agent=? AND (d.harness='claude' OR d.harness='codex' AND d.box='`+launch.HostID+`') AND s.session<>''`, k.box, k.agent).
+		WHERE d.box=? AND d.agent=? AND s.session<>''`, k.box, k.agent).
 		Scan(&got.session, &got.run, &got.harness, &got.user, &got.moved, &got.exited, &got.begun, &got.home)
+	if hooks := codecs[got.harness].view; err == nil && (hooks == nil || !hooks.allowed(k.box)) {
+		return viewRecord{}, sql.ErrNoRows
+	}
 	return got, err
 }
 

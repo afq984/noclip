@@ -20,6 +20,7 @@ type codec struct {
 	// Whether the user and other agents can start, resume and write to its agents. Those of
 	// another are left by a later version of the hub, and only read, listed and ended.
 	offered bool
+	view    *viewHooks
 }
 
 // startsIn says whether an agent of a harness can be started or resumed in a box, if the box
@@ -43,6 +44,6 @@ func hostHarnesses() []string {
 
 // codecs has the harnesses that the hub can run agents of, which inRuns names too.
 var codecs = map[string]codec{
-	"claude": {claude.LineVersion, claude.DecodeRead, claude.Suspends, claude.Stderr, claude.PayloadVersion, claudeTurnEnd, true},
-	"codex":  {codex.LineVersion, codex.DecodeRead, codex.Suspends, codex.Stderr, codex.PayloadVersion, codex.TurnEnd, true},
+	"claude": {line: claude.LineVersion, decode: claude.DecodeRead, suspends: claude.Suspends, stderr: claude.Stderr, payload: claude.PayloadVersion, turnEnd: claudeTurnEnd, offered: true, view: &unbound},
+	"codex":  {line: codex.LineVersion, decode: codex.DecodeRead, suspends: codex.Suspends, stderr: codex.Stderr, payload: codex.PayloadVersion, turnEnd: codex.TurnEnd, offered: true, view: &threadView},
 }
