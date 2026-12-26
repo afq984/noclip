@@ -1,7 +1,7 @@
 import { Signal } from "signal-polyfill";
 import type { Agent, SentFile } from "../shared/protocol.ts";
 import { uuid4 } from "../shared/uuid.ts";
-import { newAgent } from "./agent-start.ts";
+import { newDraft } from "./agent-start.ts";
 import { boxOf } from "./boxes.ts";
 import { goesAlone, isCommand, named } from "./commands.ts";
 import { reportOf } from "./harness.ts";
@@ -162,9 +162,9 @@ export function startTakesFiles(m: HubStore) {
 /** What stands above Start about the files on New agent, if anything (host-files-ux.md):
  * one line, the first that's true. */
 export function startFilesHint(m: HubStore, text: string) {
-  const notice = m.boxFiles.notice(newAgent);
+  const notice = m.boxFiles.notice(newDraft);
   if (notice) return notice;
-  const files = m.boxFiles.of(newAgent);
+  const files = m.boxFiles.of(newDraft);
   if (!files.length) return;
   if (!startTakesFiles(m))
     return "Files only work on Host. Remove them or pick Host.";
@@ -335,6 +335,17 @@ export class BoxFiles {
     );
   }
 
+  /** Shows a draft only these of the files kept for it. The others stay kept. */
+  only(key: string, ids: string[]) {
+    this.set(
+      key,
+      this.of(key).filter((f) => ids.includes(f.id)),
+    );
+  }
+  /** New agent's draft lists its files. */
+  private listed(model: HubStore, key: string) {
+    if (key === newDraft) model.agentStart.saveDraft(model);
+  }
   /** A draft that goes on under another key. */
   move(model: HubStore, from: string, to: string) {
     const files = this.of(from);
@@ -390,6 +401,7 @@ export class BoxFiles {
     });
     for (const f of files) this.added.add(f.id);
     this.set(key, [...this.of(key), ...files]);
+    this.listed(model, key);
     this.fit(model, key);
   }
   /** A paste into the message field. False where the clipboard's text is what was meant. */
@@ -462,6 +474,7 @@ export class BoxFiles {
   remove(model: HubStore, key: string, id: string) {
     model.storage.tellRemoved([id]);
     this.takeOut(model, key, [id]);
+    this.listed(model, key);
   }
   /** Takes out what another tab's user has removed or sent. */
   removedElsewhere(model: HubStore, ids: string[]) {

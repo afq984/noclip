@@ -54,7 +54,7 @@ import {
 } from "./agent-stop.ts";
 import "./new-box.ts";
 import "./new-agent.ts";
-import { newAgent, shownFolder } from "./agent-start.ts";
+import { newAgent, shownFolder, newDraft } from "./agent-start.ts";
 import {
   composerLine,
   sendHint,
@@ -722,8 +722,8 @@ export class HubApp extends SignalWatcher(LitElement) {
     if (m.route === newAgent) {
       // A start under way has its files.
       if (m.agentStart.waiting || m.agentStart.saving) return;
-      if (startTakesFiles(m)) m.boxFiles.add(m, newAgent, dropped(data));
-      else if (m.boxSupport?.attach) m.boxFiles.say(newAgent, hostFilesOnly);
+      if (startTakesFiles(m)) m.boxFiles.add(m, newDraft, dropped(data));
+      else if (m.boxSupport?.attach) m.boxFiles.say(newDraft, hostFilesOnly);
     } else if (takesFiles(m, m.agent))
       m.boxFiles.add(m, m.draftKey, dropped(data));
     else if (!m.agent?.box) m.chat.add([...data.files]);
@@ -761,10 +761,10 @@ export class HubApp extends SignalWatcher(LitElement) {
       if (!data?.files.length) return;
       if (m.agentStart.waiting || m.agentStart.saving) return;
       if (startTakesFiles(m)) {
-        if (m.boxFiles.paste(m, newAgent, data)) event.preventDefault();
+        if (m.boxFiles.paste(m, newDraft, data)) event.preventDefault();
       } else if (m.boxSupport?.attach && pastesFiles(data)) {
         event.preventDefault();
-        m.boxFiles.say(newAgent, hostFilesOnly);
+        m.boxFiles.say(newDraft, hostFilesOnly);
       }
       return;
     }

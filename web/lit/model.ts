@@ -12,7 +12,13 @@ import { PushEntry } from "./push-entry.ts";
 import { ChatModel } from "./chat-model.ts";
 import { BoxAsks } from "./box-asks.ts";
 import { TaskLists } from "./tasks.ts";
-import { AgentStart, type Choice, type Saved } from "./agent-start.ts";
+import {
+  AgentStart,
+  newAgent,
+  newDraft,
+  type Choice,
+  type Starting,
+} from "./agent-start.ts";
 import { failureSeen, firstList, resultsSeen } from "./boxes.ts";
 import { BoxResumes, type Resume } from "./box-resume.ts";
 import { AgentStops } from "./agent-stop.ts";
@@ -671,7 +677,10 @@ export class HubStore extends HubState {
       : this.route;
   }
   get draft() {
-    return this.drafts[this.draftKey] ?? "";
+    // New agent's words are part of its own record, which an app from before it doesn't read.
+    return this.route === newAgent
+      ? this.agentStart.words
+      : (this.drafts[this.draftKey] ?? "");
   }
   get frame() {
     return this.agent ? this.frames.get(identity(this.agent)) : undefined;
@@ -786,7 +795,7 @@ export class HubStore extends HubState {
       device,
       creating,
       starting,
-      choice,
+      draft,
       boxSends,
       resumes,
       recordsShown,
@@ -808,8 +817,8 @@ export class HubStore extends HubState {
       this.storage.get<BoxSupport>("boxSupport"),
       this.storage.get<string>("device"),
       this.storage.get<Creating>("boxCreate"),
-      this.storage.get<Saved>("agentStart"),
-      this.storage.get<Choice>("agentChoice"),
+      this.storage.get<Starting[]>("newStarts"),
+      this.storage.get<Choice>("newForm"),
       this.storage.get<SavedBoxSends>("boxSends"),
       this.storage.get<Resume[]>("agentResume"),
       this.storage.get<boolean>("recordsShown"),
@@ -832,13 +841,14 @@ export class HubStore extends HubState {
     await this.chat.restore();
     this.boxSupport = boxSupport;
     this.boxCreate.restore(creating);
-    this.agentStart.restore(this, starting, choice);
+    this.boxFiles.restore(files);
+    if (draft) this.agentStart.restore(this, draft, starting);
+    else await this.takeOver();
     // Before the messages: one restored as taken may carry the words.
     this.terminalWords.restore(terminalWords);
     this.boxResumes.restore(this, resumes);
     this.boxSends.restore(this, boxSends);
     this.boxAnswers.restore(this, answers);
-    this.boxFiles.restore(files);
     if (cached) {
       this.agents = cached.agents;
       this.machines = cached.machines;
@@ -1910,7 +1920,8 @@ export class HubStore extends HubState {
   setDraft(text: string) {
     this.sendNoteState.set(undefined);
     this.agentStops.quiet();
-    this.writeDrafts({ ...this.drafts, [this.draftKey]: text });
+    if (this.route === newAgent) this.agentStart.write(this, text);
+    else this.writeDrafts({ ...this.drafts, [this.draftKey]: text });
   }
   /** A box agent that is told to be in another conversation than before takes along what is being
    * written to it, and the page of a subagent that still runs. */
@@ -2023,6 +2034,28 @@ export class HubStore extends HubState {
     this.drafts = rest;
     this.storage.journalDrafts(rest, [key]);
     void this.storage.set("drafts", rest);
+  }
+  /** Once, at the first load with New agent's own records: takes what an app from before them
+   * kept, and leaves it none of it. */
+  private async takeOver() {
+    const [choice, start] = await Promise.all([
+      this.storage.get<Choice>("agentChoice"),
+      this.storage.get<Starting>("agentStart"),
+    ]);
+    const text = this.drafts[newAgent];
+    this.boxFiles.move(this, newAgent, newDraft);
+    const draft = {
+      ...choice,
+      ...(text ? { text } : {}),
+      files: this.boxFiles.of(newDraft).map((f) => f.id),
+    };
+    const starts = start ? [start] : [];
+    void this.storage.set("newStarts", starts);
+    void this.storage.set("newForm", draft);
+    this.dropDraft(newAgent);
+    void this.storage.set("agentStart", undefined);
+    void this.storage.set("agentChoice", undefined);
+    this.agentStart.restore(this, draft, starts);
   }
   private updatePending(p: Pending, changes: Partial<Pending>) {
     this.pending = this.pending.map((row) =>

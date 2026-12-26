@@ -15,6 +15,7 @@ import {
   tooLong,
   type Place,
   newAgent,
+  newDraft,
 } from "./agent-start.ts";
 import { hostFilesOnly, startFilesHint, startTakesFiles } from "./box-files.ts";
 import { boxName, boxNote, boxOffer } from "./boxes.ts";
@@ -313,7 +314,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
             }
             ${
               start.draftKept &&
-              (m.draft.trim() || m.boxFiles.of(newAgent).length)
+              (m.draft.trim() || m.boxFiles.of(newDraft).length)
                 ? html`<p class="box-notice" role="status">
                     Your draft was kept. The failed agent's message is still in
                     its conversation.
@@ -455,7 +456,6 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
               @input=${(event: Event) => {
                 const { value } = event.target as HTMLTextAreaElement;
                 m.setDraft(value);
-                if (!value) start.forget(m);
               }}
               @keydown=${(event: KeyboardEvent) =>
                 enterToSend(event, () => this.submit())}

@@ -235,7 +235,7 @@ test("a Start and a Resume whose writes have no answer go on too", async ({
   await screen.getByRole("button", { name: "Start", exact: true }).click();
   await expect(transcript(page)).toContainText("Look around");
   await letWrites(page);
-  await expect.poll(() => saved(page, "agentStart")).toBeUndefined();
+  await expect.poll(() => saved(page, "newStarts")).toEqual([]);
   await page.goto(ended);
   await expect(page.getByTestId("resume")).toHaveText("Resume");
   await holdWrites(page);

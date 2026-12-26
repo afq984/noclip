@@ -1,12 +1,17 @@
 import { boxReason, startsItself } from "../shared/box-status.ts";
 import { startTakesFiles, tooManyFiles } from "./box-files.ts";
 import { boxName } from "./boxes.ts";
-import { isCommand, named } from "./commands.ts";
+import { isCommand, named as commandsOf } from "./commands.ts";
 import { reportOf, reports } from "./harness.ts";
 import { Signal } from "signal-polyfill";
 import { boxMachine, boxRid } from "../shared/box-address.ts";
 import { encodedBytes } from "../shared/box-budget.ts";
-import type { Box, ModelChoice, SentFile } from "../shared/protocol.ts";
+import type {
+  BoxSendState,
+  Box,
+  ModelChoice,
+  SentFile,
+} from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
 import type { Refusal } from "./start-refused.ts";
 import { boxText } from "./box-send.ts";
@@ -16,17 +21,24 @@ import { pressLimit } from "./storage.ts";
 export type Place = { box: string; folder: string };
 /** A model and effort that a start names; without, as the user's own settings have it. */
 export type Uses = { model?: string; effort?: string };
-/** The last choices made on this device, and the last place typed, which stays listed. */
+/** New agent's draft: the words and files, and what they'd start. It's saved as one record, so
+ * that words never come back under another harness; of two tabs, the last to write it wins. With
+ * it go the last choices made and the last place typed, which stays listed. */
 export type Choice = {
   place?: Place;
   typed?: Place;
   harness?: string;
   /** What it was called when picked: a hub met later may not list it. */
-  harnessName?: string;
+  harnessName?: string | undefined;
   /** Picked for the next start, which then has the usual one again. */
   uses?: Uses;
   /** What the last start named, for "Start again…" of its agent. */
   last?: Uses & { box: string; agent: string };
+  text?: string;
+  /** Which of the files kept for `newDraft` are this draft's. */
+  files?: string[];
+  /** The start whose message this is, if it's a start's. */
+  from?: string | undefined;
 };
 /** A start as it's saved before it's sent, until the hub answers it. */
 export type Starting = {
@@ -46,16 +58,15 @@ export type Starting = {
   /** Saved by the device this phone was before it paired again. It isn't sent again: the hub
    * keeps the key per device, and would start a second agent. */
   unsure?: boolean;
+  /** Why the hub refused it. Its message stays until it's sent again or discarded. */
+  refused?: Refusal;
+  /** What the hub said of the message before its reply said whose it is. */
+  early?: BoxSendState;
 };
 
 /** For now, until the council has confirmed it: a start without an answer is sent again by
  * itself for this long after the press, reloads included, and after that only when asked. */
 const persist = 120_000;
-
-/** What's saved of the starts that have no answer, one for each tab that waits: a change to one,
- * known by its key, leaves the others. One alone is saved bare. */
-export type Saved = Starting | Starting[] | undefined;
-const all = (saved: Saved) => [saved ?? []].flat();
 
 // Which of them is this tab's, so that a reload takes its own back.
 const tab = "hub-lit-start";
@@ -74,8 +85,11 @@ function owns(key: string) {
   }
 }
 
-/** The route of the screen an agent is started from, and the key of its draft. */
+/** The route of the screen an agent is started from. */
 export const newAgent = "/new";
+/** What its draft's files are kept by. Not the route, by which an app from before these records
+ * kept the draft: it must not read this one. */
+export const newDraft = "new-agent";
 /** A box send's text limit (api.md §2.9). */
 const textBytes = 16384;
 export const tooLong = (text: string) =>
@@ -222,6 +236,17 @@ export function notThere(
 
 const sameUses = (a: Uses | undefined, b: Uses) =>
   a?.model === b.model && a?.effort === b.effort;
+/** What a start names, and nothing else of it. */
+const named = ({ model, effort }: Uses): Uses => ({
+  ...(model ? { model } : {}),
+  ...(effort ? { effort } : {}),
+});
+/** Whether a draft is what a start sent. */
+const holds = (draft: Choice, start: Starting) =>
+  draft.from
+    ? draft.from === start.key
+    : draft.harness === start.harness &&
+      boxText(draft.text ?? "").trim() === start.message.text;
 
 /** What of `uses` a list has: a model that isn't listed is the usual one, and the usual one's
  * levels aren't known. */
@@ -293,7 +318,7 @@ export class AgentStart {
   /** The start that still has to be answered. */
   private get asking() {
     const record = this.record.get();
-    return record?.unsure ? undefined : record;
+    return record?.unsure || record?.refused ? undefined : record;
   }
   get waiting() {
     return !!this.asking || !!this.made.get();
@@ -315,18 +340,16 @@ export class AgentStart {
     this.record.set({ ...record, over: true });
     this.mark(model, record.key, { over: true });
   }
-  /** Changes what's saved of the starts, as it is now: another tab may have written since. */
+  /** Changes what's saved of the starts, each known by its key, as it is now: another tab may
+   * have written since. */
   private save(
     model: HubStore,
     change: (saved: Starting[]) => Starting[],
     limit?: number,
   ) {
-    return model.storage.update<Saved>(
-      "agentStart",
-      (saved) => {
-        const kept = change(all(saved));
-        return kept.length > 1 ? kept : kept[0];
-      },
+    return model.storage.update<Starting[]>(
+      "newStarts",
+      (saved = []) => change(saved),
       limit,
     );
   }
@@ -338,6 +361,63 @@ export class AgentStart {
   }
   private drop(model: HubStore, key: string) {
     void this.save(model, (saved) => saved.filter((s) => s.key !== key));
+  }
+  /** The draft as it is, with the harness it shows. */
+  private form(model: HubStore): Choice {
+    const draft = this.chosen.get();
+    const files = model.boxFiles.of(newDraft).map((f) => f.id);
+    const shown = (draft.text || files.length) && this.pick(model);
+    return {
+      ...draft,
+      ...(shown ? { harness: shown.harness, harnessName: shown.label } : {}),
+      files,
+    };
+  }
+  /** Saves the draft whole. For what the user does here: what only happens to a tab leaves
+   * another's draft in place. */
+  saveDraft(model: HubStore) {
+    void model.storage.set("newForm", this.form(model));
+  }
+  /** The words of New agent's draft. */
+  get words() {
+    return this.chosen.get().text ?? "";
+  }
+  write(model: HubStore, text: string) {
+    this.chosen.set({ ...this.chosen.get(), text });
+    // A start given back is discarded with its words.
+    const record = this.record.get();
+    if (!text && record && (record.unsure || record.refused)) {
+      this.record.set(undefined);
+      this.drop(model, record.key);
+      this.chosen.set({ ...this.chosen.get(), from: undefined });
+    }
+    this.saveDraft(model);
+  }
+  /** Puts a start's message in the draft, as it was asked. */
+  private hold(model: HubStore, record: Starting) {
+    const { box, folder = "", harness, message } = record;
+    const before = this.chosen.get();
+    this.chosen.set({
+      ...before,
+      text: message.text,
+      place: { box, folder },
+      harness,
+      harnessName:
+        reportOf(model, harness)?.name ??
+        (before.harness === harness ? before.harnessName : undefined),
+      uses: named(record),
+      from: record.key,
+    });
+    // The ones kept for it already are shown again, and not kept a second time.
+    const blobs = new Set(message.files?.map((f) => f.blob));
+    model.boxFiles.only(
+      newDraft,
+      model.boxFiles
+        .of(newDraft)
+        .flatMap((f) => (blobs.has(f.blob!) ? [f.id] : [])),
+    );
+    model.boxFiles.putBack(model, newDraft, message.files ?? []);
+    this.refused.set(record.refused);
   }
   /** Checks now and when the two minutes are up. Called again when the app is shown: a phone
    * that slept has a timer that's behind. */
@@ -371,10 +451,16 @@ export class AgentStart {
     this.stop();
     this.record.set(undefined);
     if (record) this.drop(model, record.key);
+    this.chosen.set({ ...this.chosen.get(), from: undefined });
+    this.saveDraft(model);
   }
-  /** The first message of the start that's under way, by its ID. */
-  get firstMessage() {
-    return this.asking?.message.rid;
+  /** Keeps what the hub pushes of the first message of the start under way. */
+  heard(model: HubStore, state: BoxSendState) {
+    const record = this.asking;
+    if (record?.message.rid !== state.rid) return;
+    if ((record.early?.version ?? -1) >= state.version) return;
+    this.record.set({ ...record, early: state });
+    this.mark(model, record.key, { early: state });
   }
   /** A start that may not have happened, its text back in the field. */
   get unsure() {
@@ -451,13 +537,7 @@ export class AgentStart {
   /** The model and effort the next start names, or those of the one under way. */
   uses(model: HubStore): Uses {
     const starting = this.asking;
-    if (starting) {
-      const { model: named, effort } = starting;
-      return {
-        ...(named ? { model: named } : {}),
-        ...(effort ? { effort } : {}),
-      };
-    }
+    if (starting) return named(starting);
     return (
       this.made.get()?.uses ??
       listed(this.offered(model), this.chosen.get().uses)
@@ -473,11 +553,7 @@ export class AgentStart {
   usedBy(box: string, agent: string): Uses | undefined {
     const last = this.chosen.get().last;
     if (last?.box !== box || last.agent !== agent) return undefined;
-    const { model, effort } = last;
-    return {
-      ...(model ? { model } : {}),
-      ...(effort ? { effort } : {}),
-    };
+    return named(last);
   }
   choose(model: HubStore, choice: Choice) {
     // A start is asked with what was chosen when it was pressed, until it's answered.
@@ -488,34 +564,27 @@ export class AgentStart {
     const name =
       reportOf(model, harness)?.name ??
       (before.harness === harness ? before.harnessName : undefined);
-    const changed = {
+    this.chosen.set({
+      ...before,
       ...choice,
       ...(harness && name ? { harnessName: name } : {}),
-    };
-    this.chosen.set({ ...before, ...changed });
+    });
     // A place whose list hasn't the picked model has the usual one.
-    if (choice.place && this.takesModels(model)) {
-      const picked = this.chosen.get().uses;
-      const uses = listed(this.offered(model), picked);
-      if (!sameUses(picked, uses)) {
-        changed.uses = uses;
-        this.chosen.set({ ...this.chosen.get(), uses });
-      }
-    }
-    // Only what was chosen here: another tab's choices since stay.
-    void model.storage.update("agentChoice", (saved?: Choice) => ({
-      ...saved,
-      ...changed,
-    }));
+    if (choice.place && this.takesModels(model))
+      this.chosen.set({
+        ...this.chosen.get(),
+        uses: listed(this.offered(model), this.chosen.get().uses),
+      });
+    this.saveDraft(model);
   }
   /** Whether Start can be pressed with what's typed. */
   ready(model: HubStore, text: string) {
     const place = this.place(model);
     const box = takingBoxes(model).find((b) => b.box === place?.box);
     const pick = this.pick(model);
-    const commands = named(reportOf(model, pick?.harness)?.commands);
+    const commands = commandsOf(reportOf(model, pick?.harness)?.commands);
     // Undefined while one is still being uploaded, or can't be.
-    const files = model.boxFiles.ready(newAgent);
+    const files = model.boxFiles.ready(newDraft);
     return (
       !!files &&
       !tooManyFiles(model, files) &&
@@ -541,7 +610,7 @@ export class AgentStart {
     const uses = this.uses(model);
     const text = boxText(typed).trim();
     const name = firstWords(text);
-    const files = model.boxFiles.ready(newAgent)!;
+    const files = model.boxFiles.ready(newDraft)!;
     const record: Starting = {
       key: crypto.randomUUID(),
       box: place.box,
@@ -555,6 +624,10 @@ export class AgentStart {
       message: { rid: boxRid(), text, ...(files.length ? { files } : {}) },
       pressed: Date.now(),
     };
+    // One given back and now sent again makes way for this.
+    const given = this.record.get()?.key;
+    this.record.set(undefined);
+    this.chosen.set({ ...this.chosen.get(), from: undefined });
     this.choose(model, {
       place,
       harness: pick.harness,
@@ -566,7 +639,11 @@ export class AgentStart {
     this.keeping.set(true);
     this.pressing = record.key;
     owns(record.key);
-    await this.save(model, (saved) => [...saved, record], pressLimit);
+    await this.save(
+      model,
+      (saved) => [...saved.filter((s) => s.key !== given), record],
+      pressLimit,
+    );
     this.keeping.set(false);
     // The pairing ended, the phone is a new device, or the app is going.
     if (mine !== this.sent) return;
@@ -575,17 +652,31 @@ export class AgentStart {
     await this.send(model);
   }
   /** What an earlier run saved. A start goes at the next welcome. */
-  restore(model: HubStore, saved: Saved, choice: Choice | undefined) {
-    const starts = all(saved);
+  restore(model: HubStore, draft: Choice | undefined, starts: Starting[] = []) {
+    this.chosen.set(draft ?? {});
     const own = ownStart();
-    // Else the newest: its tab may be gone.
+    const newest = [...starts].sort(
+      (a, b) => (b.pressed ?? 0) - (a.pressed ?? 0),
+    );
+    // Else the one whose message the draft holds; else one still waiting, whose tab may be
+    // gone; and one given back, where there's room.
     const record =
       starts.find((s) => s.key === own) ??
-      starts.sort((a, b) => (b.pressed ?? 0) - (a.pressed ?? 0))[0];
-    if (record) owns(record.key);
-    this.record.set(record);
+      starts.find((s) => s.key === draft?.from) ??
+      newest.find((s) => !s.unsure && !s.refused) ??
+      (draft?.text || draft?.files?.length ? undefined : newest[0]);
+    // What was written over a message given back stays.
+    const written =
+      record && draft?.from === record.key && (record.unsure || record.refused);
+    if (record) {
+      owns(record.key);
+      this.record.set(record);
+      this.refused.set(record.refused);
+    }
+    // The files kept are every tab's: the draft's own are those it lists.
+    if (record && !written) this.hold(model, record);
+    else model.boxFiles.only(newDraft, draft?.files ?? []);
     this.watch(model);
-    this.chosen.set(choice ?? {});
   }
   /** Sends the start that has no answer, if the hub can take it now. */
   async send(model: HubStore, asked = false) {
@@ -595,7 +686,8 @@ export class AgentStart {
     // With boxes off the hub looks no key up, so it's kept for later (api.md §2.9).
     if (!model.online || !model.boxSupport || model.boxSupport.off) return;
     const mine = ++this.sent;
-    const { pressed, over, unsure, message, ...request } = record;
+    const { pressed, over, unsure, refused, early, message, ...request } =
+      record;
     const { files, ...words } = message;
     const reply = await model.askRequest({
       t: "agent.start",
@@ -614,58 +706,61 @@ export class AgentStart {
       }, 2000);
       return;
     }
-    if (reply.t === "ok" && reply.agent) {
-      const uses = {
-        ...(record.model ? { model: record.model } : {}),
-        ...(record.effort ? { effort: record.effort } : {}),
+    if (reply.t === "err") {
+      // The hub says which of the files it no longer has, and their chips say so.
+      const why = {
+        ...reply,
+        asked: { box: record.box, folder: record.folder ?? "" },
       };
+      const back = { ...record, refused: why };
+      this.record.set(back);
+      this.mark(model, record.key, { refused: why });
+      // Nothing was saved: the text, the files and the choices are the draft again.
+      this.hold(model, back);
+      this.saveDraft(model);
+      if (reply.code === "file_gone")
+        for (const f of files ?? []) void model.boxFiles.renew(model, f.blob);
+      return;
+    }
+    const last = this.record.get()?.early;
+    this.record.set(undefined);
+    this.drop(model, record.key);
+    if (reply.t === "ok" && reply.agent) {
+      const uses = named(record);
       this.made.set({
         box: record.box,
         agent: reply.agent,
         text: record.message.text,
         uses,
       });
-      // The next new agent has the usual one again, unless another pick has been made since, as
-      // another tab may have. A start that could name none has used none.
+      // The next new agent has the usual pick again, and only a draft that is what was sent is
+      // emptied: one written since, in another tab too, stays.
       const models = !!reportOf(model, record.harness)?.models;
-      const last = { ...uses, box: record.box, agent: reply.agent };
-      const spent = (choice: Choice = {}): Choice => ({
-        ...choice,
-        ...(models &&
-        choice.harness === record.harness &&
-        sameUses(choice.uses, uses)
-          ? { uses: {} }
+      const done = (draft: Choice = {}): Choice => ({
+        ...draft,
+        ...(models && sameUses(draft.uses, uses) ? { uses: {} } : {}),
+        ...(holds(draft, record)
+          ? { text: "", files: [], from: undefined }
           : {}),
-        last,
+        last: { ...uses, box: record.box, agent: reply.agent! },
       });
-      this.chosen.set(spent(this.chosen.get()));
-      void model.storage.update("agentChoice", spent);
-      this.record.set(undefined);
+      this.chosen.set(done(this.chosen.get()));
+      void model.storage.update("newForm", done);
+      if (files) model.boxFiles.went(model, newDraft, files);
       // The message is the hub's now, and is kept like any other until the agent starts on it.
-      // A field that holds something else by now keeps it.
-      const draft = boxText(model.drafts[newAgent] ?? "").trim();
-      if (draft === record.message.text) model.dropDraft(newAgent);
-      if (files) model.boxFiles.went(model, newAgent, files);
-      model.boxSends.adopt(model, {
-        rid: record.message.rid,
-        box: record.box,
-        agent: reply.agent,
-        run: reply.run ?? "",
-        text: record.message.text,
-        ...(files ? { files } : {}),
-      });
-    } else {
-      this.record.set(undefined);
-      // Nothing was saved, so the text, the files and the choices stay.
-      if (reply.t === "err") {
-        // The hub says which of them it no longer has, and their chips say so.
-        if (reply.code === "file_gone")
-          for (const f of files ?? []) void model.boxFiles.renew(model, f.blob);
-        const asked = { box: record.box, folder: record.folder ?? "" };
-        this.refused.set({ ...reply, asked });
-      }
+      model.boxSends.adopt(
+        model,
+        {
+          rid: record.message.rid,
+          box: record.box,
+          agent: reply.agent,
+          run: reply.run ?? "",
+          text: record.message.text,
+          ...(files ? { files } : {}),
+        },
+        last,
+      );
     }
-    this.drop(model, record.key);
     this.listed(model);
   }
   /** The list changed: the screen becomes the conversation once its agent is in it. */
@@ -689,20 +784,17 @@ export class AgentStart {
     const unsent = this.saving ? this.pressing : undefined;
     const record = this.asking;
     if (unsent || record) this.stop();
-    if (record) this.record.set({ ...record, unsure: true });
+    if (record) {
+      this.record.set({ ...record, unsure: true });
+      this.chosen.set({ ...this.chosen.get(), from: record.key });
+      this.saveDraft(model);
+    }
     // None of the old device's is sent again, whichever tab pressed it.
     void this.save(model, (saved) =>
       saved
         .filter((s) => s.key !== unsent)
         .map((s) => ({ ...s, unsure: true })),
     );
-  }
-  /** The user emptied the field: nothing is left to warn about. */
-  forget(model: HubStore) {
-    const record = this.record.get();
-    if (!record?.unsure) return;
-    this.record.set(undefined);
-    this.drop(model, record.key);
   }
   /** The app is going: the saved start is the next run's to send. */
   stop() {
