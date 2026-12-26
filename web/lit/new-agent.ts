@@ -192,10 +192,10 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     const harnesses = start.choices(m);
     // Said where "Choose where it should run." stands. What any box and harness would have said
     // there is in it unseen, so that nothing moves as the words come and go.
-    const refused = notThere(m, box, pick?.harness);
+    const refused = notThere(m, box, pick?.harness, pick?.label);
     const room = new Set(
-      harnesses.flatMap(({ harness }) =>
-        m.boxes.map((b) => notThere(m, b, harness)),
+      harnesses.flatMap(({ harness, label }) =>
+        m.boxes.map((b) => notThere(m, b, harness, label)),
       ),
     );
     room.delete(refused);

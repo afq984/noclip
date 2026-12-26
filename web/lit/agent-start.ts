@@ -2,7 +2,7 @@ import { boxReason, startsItself } from "../shared/box-status.ts";
 import { startTakesFiles, tooManyFiles } from "./box-files.ts";
 import { boxName } from "./boxes.ts";
 import { isCommand, named } from "./commands.ts";
-import { reportOf } from "./harness.ts";
+import { reportOf, reports } from "./harness.ts";
 import { Signal } from "signal-polyfill";
 import { boxMachine, boxRid } from "../shared/box-address.ts";
 import { encodedBytes } from "../shared/box-budget.ts";
@@ -21,6 +21,8 @@ export type Choice = {
   place?: Place;
   typed?: Place;
   harness?: string;
+  /** What it was called when picked: a hub met later may not list it. */
+  harnessName?: string;
   /** Picked for the next start, which then has the usual one again. */
   uses?: Uses;
   /** What the last start named, for "Start again…" of its agent. */
@@ -145,7 +147,7 @@ const boxKind = (box: Box) => (box.kind === "host" ? "host" : "box");
 
 /** Each harness that can be started in a box. */
 export function picks(model: HubStore, box: Box | undefined) {
-  return (model.boxSupport?.harnesses ?? [])
+  return reports(model)
     .filter(
       (h) =>
         h.agents &&
@@ -161,11 +163,12 @@ const runs = (model: HubStore, box: Box, harness: string) =>
 
 /** Why Start can't start this harness in this box, and what would work instead: the first of
  * these that's true, or "" where none is. It names only what would work. Without a ticked box,
- * only what's true of every box is said. */
+ * only what's true of every box is said. `label` names a harness the hub doesn't list. */
 export function notThere(
   model: HubStore,
   box: Box | undefined,
   harness: string | undefined,
+  label = harness,
 ) {
   if (!model.ready || !model.online || !model.boxSupport) return "";
   const off = model.boxSupport.off;
@@ -175,7 +178,7 @@ export function notThere(
     return `No agent can be started now.${off ? ` Boxes are off: ${off}` : ""}`;
   if (!box || !harness || runs(model, box, harness)) return "";
   const report = reportOf(model, harness);
-  const name = report?.name ?? harness;
+  const name = report?.name ?? label;
   const here = picks(model, box)[0]?.label;
   const elsewhere = boxes.some((b) => runs(model, b, harness));
   const pick = (...ways: (string | false | undefined)[]) => {
@@ -347,15 +350,23 @@ export class AgentStart {
     );
   }
   /** The harnesses to choose between: those that can be started in some box, and the picked one
-   * for as long as the hub lists it. */
+   * whatever the hub now says of it, so that no other ever takes its place unasked. */
   choices(model: HubStore) {
     const some = new Set(
       model.boxes.flatMap((b) => picks(model, b).map((p) => p.harness)),
     );
     const wanted = this.wanted;
-    return (model.boxSupport?.harnesses ?? [])
+    const listed = reports(model);
+    const all = listed
       .filter((h) => some.has(h.kind) || (some.size && h.kind === wanted))
       .map((h) => ({ harness: h.kind, label: h.name }));
+    // An older hub may not list it at all.
+    if (some.size && wanted && !listed.some((h) => h.kind === wanted))
+      all.push({
+        harness: wanted,
+        label: this.chosen.get().harnessName ?? wanted,
+      });
+    return all;
   }
   /** The harness to start: the one picked, also where the ticked place can't start it, so that
    * no other ever starts unasked. With none picked, the place's first. */
@@ -407,7 +418,16 @@ export class AgentStart {
   }
   choose(model: HubStore, choice: Choice) {
     this.refused.set(undefined);
-    this.chosen.set({ ...this.chosen.get(), ...choice });
+    const before = this.chosen.get();
+    const { harness } = choice;
+    const name =
+      reportOf(model, harness)?.name ??
+      (before.harness === harness ? before.harnessName : undefined);
+    this.chosen.set({
+      ...before,
+      ...choice,
+      ...(harness && name ? { harnessName: name } : {}),
+    });
     // A place whose list hasn't the picked model has the usual one.
     if (choice.place && this.takesModels(model))
       this.chosen.set({

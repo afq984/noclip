@@ -226,6 +226,42 @@ for (const size of [
     });
   });
 
+// What a hub from before the report says, as one does after going back a version.
+const olderClaude: BoxHarness = {
+  kind: "claude",
+  name: "Claude Code",
+  agents: true,
+  modes: ["bypassPermissions"],
+};
+for (const [which, told] of [
+  [
+    "can't start it",
+    [olderClaude, { kind: "codex", name: "Codex", agents: false }],
+  ],
+  ["doesn't list it", [olderClaude]],
+] as const)
+  test(`no other harness takes the picked one's place where an older hub ${which}`, async ({
+    page,
+  }) => {
+    await newAgent(page);
+    await harness(page).selectOption("Codex");
+    await field(page).fill("Fix the login bug");
+    await offer(page, [...told]);
+    await boxes(page, both);
+    await expect(refusal(page)).toHaveText(
+      "noclip can't run Codex now. Pick Claude Code.",
+    );
+    await expect(harness(page)).toHaveValue("Codex");
+    await expect(start(page)).toBeDisabled();
+    await field(page).press("Control+Enter");
+    expect(await starts(page)).toEqual([]);
+    await harness(page).selectOption("Claude Code");
+    await expect(refusal(page)).toHaveText("");
+    await expect(model(page)).toBeVisible();
+    await start(page).click();
+    await expect.poll(() => starts(page)).toEqual([{ harness: "claude" }]);
+  });
+
 /** The one agent of a box, working, as Codex runs it. */
 async function codexAgent(page: Page) {
   await page.goto(

@@ -936,6 +936,10 @@ what noclip can do with those: where they start (`places`), whether a start name
 goes in during a turn (`midTurn`), which words are commands (`commands`), how a session goes on in a terminal
 (`terminal`), and whether an older conversation can go on here (`continues`). The app follows this and never the
 harness's name: what isn't there isn't offered. Of a harness whose agents the hub can't start only the name is there.
+A hub from before `places`, as after going back a version, sends none of these: the app then takes a harness whose
+agents it can start to start wherever a box lists it, with a model to name and messages during a turn. A harness that
+was picked on New agent and that the hub doesn't offer, or doesn't list at all, stays picked, and nothing starts in
+its place.
 Without it the app offers nothing about boxes. Boxes came with `proto` 3; an older app gets 4426 and updates. A newer
 app meeting a rolled-back hub gets 4426 and fetches that hub's shell. A hub without these messages answers them with
 `bad_request`. With `welcome.boxes.off`, the hub's sentence on why, boxes are off: the app says that, never that there are none, offers no box action, and every request is `box_unavailable`.
