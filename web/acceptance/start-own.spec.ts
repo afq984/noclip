@@ -103,7 +103,7 @@ test("the choices are off while a start is being saved", async ({ page }) => {
     const gate = new Promise<void>((done) => (release = done));
     Object.assign(window, { release });
     model.storage.update = async (key, change) => {
-      if (key === "agentStart") await gate;
+      if (key === "newStarts") await gate;
       return update(key, change);
     };
   });

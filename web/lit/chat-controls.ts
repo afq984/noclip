@@ -9,7 +9,7 @@ import type { HubStore } from "./model.ts";
 import { chatDeliveryHint } from "./chat-model.ts";
 import type { UploadChip } from "./chat-model.ts";
 import { fileSize } from "./attachments.ts";
-import { newAgent } from "./agent-start.ts";
+import { newDraft } from "./agent-start.ts";
 import {
   isPicture,
   startTakesFiles,
@@ -346,16 +346,16 @@ export function startAttach(m: HubStore, held: boolean) {
   return paperclip(
     "attach",
     undefined,
-    () => (files) => m.boxFiles.add(m, newAgent, files),
+    () => (files) => m.boxFiles.add(m, newDraft, files),
     held,
   );
 }
 export function startTray(m: HubStore, held: boolean) {
-  const files = m.boxFiles.of(newAgent);
+  const files = m.boxFiles.of(newDraft);
   if (!files.length) return nothing;
   return tray(
     files.map((f) => ({
-      ...hostChip(m, newAgent, f),
+      ...hostChip(m, newDraft, f),
       ...(held ? { held, retry: undefined } : {}),
     })),
     "file",

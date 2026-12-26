@@ -203,7 +203,12 @@ export class LocalData {
   /** What is stored that wasn't sent, as "your drafts and 2 unsent messages"; "" for nothing. */
   async unsent() {
     // A draft can be only files, which are kept by the draft's key while it has any.
+    // New agent's has a record of its own, and so have the starts that weren't answered.
+    const form = await this.get<{ text?: string }>("newForm");
+    const starts = await this.get<unknown[]>("newStarts");
     const drafts =
+      !!form?.text ||
+      !!starts?.length ||
       Object.values(
         this.draftJournal() ??
           (await this.get<Record<string, string>>("drafts")) ??

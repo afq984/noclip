@@ -693,9 +693,13 @@ with the message inside (api.md §2.9), saved on the device first with its key, 
 that key until the hub answers, so no second agent is made. The screen then becomes the agent's
 conversation, and Back leads to the list. A phone that was paired again is a new device and doesn't
 send what the old one saved: the text stays in the field, as one that may not have started.
-From the press until the answer, the place, the harness and the model can't be changed. Each tab's
-start is saved under its own key: a reply removes only that one, changes a draft only if it's still
-the words it sent, and leaves the choices another tab has made since.
+From the press until the answer, the place, the harness and the model can't be changed.
+
+The draft here is kept as one: its words, files, harness and place. With two tabs open, the last to
+write it wins, so words never come back under another harness; a tab sees the other's after a
+reload. Each tab's start keeps its own message and files under its own key until it has succeeded,
+or the user has sent or discarded it. A success clears only its own, and a refused start gives its
+own message back with the reason, after a reload too.
 
 **Files with the first message** (host agents). "New agent" takes pictures and text files as a
 conversation does: the paperclip, paste and drop, with the same chips, also while no place is ticked
@@ -895,8 +899,8 @@ gone it stays in the send log, refused, with the page's banner. The two verifica
 delivered, so its text stays in the send log with Edit retained text rather than returning on its
 own.
 
-With noclip open in two tabs, neither loses the other's: a write changes only the drafts that tab
-changed, and text and comments written in one show in the other. A file added in one is added to
+With noclip open in two tabs, neither loses the other's (New agent's draft aside, §4.8): a write
+changes only the drafts that tab changed, and text and comments written in one show in the other. A file added in one is added to
 what is stored, and the other tab shows it after a reload. What one tab takes back or sends leaves
 the other at once: a file removed or sent, and a message to a box's agent that was cancelled, edited
 or sent again, which the other tab then doesn't send. The exception is a tab that never heard of it,

@@ -1,7 +1,7 @@
 import { html, nothing } from "lit";
 import { driverNote } from "../shared/box-status.ts";
 import type { Agent } from "../shared/protocol.ts";
-import { homeRelative, newAgent } from "./agent-start.ts";
+import { homeRelative, newAgent, newDraft } from "./agent-start.ts";
 import { startTakesFiles } from "./box-files.ts";
 import type { HubStore } from "./model.ts";
 import { canStartAgents } from "./new-agent.ts";
@@ -28,7 +28,7 @@ function startAgain(model: HubStore, a: Agent) {
   const theirs = new Set(files.map((f) => f.blob));
   const other =
     (!!model.draft.trim() && model.draft !== text) ||
-    model.boxFiles.of(newAgent).some((f) => !f.blob || !theirs.has(f.blob));
+    model.boxFiles.of(newDraft).some((f) => !f.blob || !theirs.has(f.blob));
   start.keepDraft(other && said);
   if (other) return;
   start.choose(model, {
@@ -43,7 +43,8 @@ function startAgain(model: HubStore, a: Agent) {
   // The files come too: the uploads stay when a start fails. Where the start takes none, it says
   // that theirs have to be attached again.
   const takes = startTakesFiles(model);
-  if (takes) model.boxFiles.putBack(model, newAgent, files);
+  if (takes) model.boxFiles.putBack(model, newDraft, files);
+  start.saveDraft(model);
   model.agentStart.leaveBehind(takes ? 0 : files.length);
 }
 
