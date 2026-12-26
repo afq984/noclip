@@ -59,7 +59,7 @@ func TestOpenReasons(t *testing.T) {
 				}
 			}
 			m.OnChange(func(b hub.Box) { log.boxes = append(log.boxes, b) })
-			ctx, cancel := context.WithTimeout(t.Context(), time.Minute) // nothing here waits for a box
+			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second) // nothing here waits for a box: the hub gives one 30 s
 			defer cancel()
 			_, err := m.openBox(ctx, b.ID, unitSays(t, m, c.unit, c.fault))
 			if err == nil || errors.Is(err, errNotUp) == c.up || ctx.Err() != nil {
