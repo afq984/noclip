@@ -372,6 +372,10 @@ export class AgentStart {
     this.record.set(undefined);
     if (record) this.drop(model, record.key);
   }
+  /** The first message of the start that's under way, by its ID. */
+  get firstMessage() {
+    return this.asking?.message.rid;
+  }
   /** A start that may not have happened, its text back in the field. */
   get unsure() {
     return !!this.record.get()?.unsure;

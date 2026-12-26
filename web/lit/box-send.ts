@@ -76,6 +76,7 @@ export class BoxSends {
   private list = new Signal.State<BoxMessage[]>([]);
   /** What this tab has added to the list, changed or taken from it: all that it writes into
    * the store, which other tabs write too. */
+  private early: BoxSendState | undefined;
   private added = new Set<string>();
   private changed = new Set<string>();
   private removed = new Set<string>();
@@ -375,8 +376,11 @@ export class BoxSends {
     this.added.add(m.rid);
     this.list.set([...this.all, m]);
     void this.save(model);
-    // What the hub pushed of it before now was about no message of ours.
-    this.ask(model, [m]);
+    // What the hub pushed of it before the reply to the start said it was ours.
+    const early = this.early;
+    this.early = undefined;
+    if (early?.rid === m.rid) this.receive(model, early);
+    if (this.find(m.rid)) this.ask(model, [m]);
   }
 
   receive(model: HubStore, state: BoxSendState) {
@@ -387,6 +391,12 @@ export class BoxSends {
       changed = true;
     }
     const m = this.find(state.rid);
+    if (
+      !m &&
+      state.rid === model.agentStart.firstMessage &&
+      !(this.early?.rid === state.rid && this.early.version >= state.version)
+    )
+      this.early = state;
     if (m && !m.elsewhere) {
       if (started(state)) model.terminalWords.taken(model, m.rid);
       if (state.state === "none" && started(m.state)) {
@@ -641,6 +651,7 @@ export class BoxSends {
   }
   reset() {
     this.stop();
+    this.early = undefined;
     this.posting.clear();
     this.taking.clear();
     this.records.clear();

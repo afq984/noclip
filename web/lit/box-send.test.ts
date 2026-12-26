@@ -758,3 +758,36 @@ test("sending one again tells the other tabs that the old one is gone", async (t
   // Theirs still offers to send it again, which would send it a second time.
   assert.deepEqual(told, [rid]);
 });
+
+test("what the hub says of a new agent's first message before its start is answered is kept", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("running");
+  const rid = `b${"5".repeat(64)}`;
+  const text = "Write the docs.";
+  // A start that waits for the user to ask again, so nothing of it is sent here.
+  const storage = new Map<string, unknown>([
+    [
+      "agentStart",
+      {
+        key: "k1",
+        box: "b-scenario",
+        harness: "claude",
+        message: { rid, text },
+        over: true,
+      },
+    ],
+  ]);
+  const { model } = await run(t, hub, storage);
+  const state = { t: "box.send.state", rid, at: 1, state: "queued" } as const;
+  model.boxSends.receive(model, { ...state, version: 7 });
+  model.boxSends.receive(model, { ...state, version: 6 });
+  model.send = () => {};
+  model.boxSends.adopt(model, {
+    rid,
+    box: "b-scenario",
+    agent: "a-new",
+    run: "j-new",
+    text,
+  });
+  assert.equal(model.boxSends.all[0]!.state?.version, 7);
+});
