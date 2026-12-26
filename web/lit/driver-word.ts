@@ -2,9 +2,10 @@ import { driverNote } from "../shared/box-status.ts";
 import type { Agent } from "../shared/protocol.ts";
 
 /** A turn that ended without a result and without the user's doing. One that the user's own Stop
- * cut off is shown as stopped (api.md §2.9, `userStopped`). */
+ * cut off is shown as stopped (api.md §2.9, `userStopped`). Of an agent noclip has lost track of,
+ * `userStopped` says nothing: that was an earlier run's Stop, and it waits for the user now. */
 export const lostOutcome = (a: Pick<Agent, "outcome" | "driver">) =>
-  a.outcome === "unknown" && !a.driver?.userStopped;
+  a.outcome === "unknown" && (!a.driver?.userStopped || lostTrack(a));
 /** The user stopped it before it was ready: no failure to tell them of. With an outcome,
  * `userStopped` is about that turn's run instead, and a failure since is one. */
 export const stoppedUnready = (a: Pick<Agent, "outcome" | "driver">) =>

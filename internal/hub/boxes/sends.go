@@ -86,7 +86,7 @@ func (s boxSend) digest() []byte {
 		fields = append(fields, "approve")
 	}
 	if len(s.Comments) > 0 {
-		b, _ := json.Marshal(s.Comments)
+		b, _ := json.Marshal(withoutSource(s.Comments))
 		fields = append(fields, "comments", string(b))
 	}
 	for _, field := range fields {

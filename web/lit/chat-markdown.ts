@@ -238,9 +238,9 @@ export function textMarkdown(
       ><span class="words">${content}</span></a
     >`;
   // Found in the text as the hub finds them; other links, web ones among them, stay as written.
-  const found = scanFileMarkdown(source).links.filter((link) =>
-    byTarget.has(link.target),
-  );
+  const scan = scanFileMarkdown(source);
+  const listed = ({ target }: { target: string }) => byTarget.has(target);
+  const found = scan.links.filter(listed);
   const show = (occurrence: FileOccurrence) =>
     anchor(byTarget.get(occurrence.target)!, spans(labelSpans(occurrence)));
   const chars = Array.from(source);
@@ -248,6 +248,7 @@ export function textMarkdown(
   const isPicture = ({ start, target }: FileOccurrence) =>
     chars[start] === "!" && pictureName.test(byTarget.get(target)!.path);
   return markedBlocks(source, found, {
+    removed: scan.definitions.filter(listed),
     options: { images: true },
     alone: (occurrences) => {
       const pictures = occurrences.map((i) => found[i]!);

@@ -554,3 +554,78 @@ test("a terminal agent's reader is where they were, and nothing is read", async 
   await page.waitForTimeout(200);
   expect(await asked(page)).toBe(0);
 });
+
+test("a jump through many short turns draws what the view shows", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1106, height: 723 });
+  await page.goto("/a/local/claude?mock=1");
+  await expect(page.getByTestId("event").first()).toBeVisible();
+  await page.evaluate(() => {
+    const model = document.querySelector("hub-transcript")!
+      .model as unknown as {
+      opened: { m: string; key: string };
+      receive(message: object): void;
+    };
+    const { m, key } = model.opened;
+    model.receive({
+      t: "conv.page",
+      m,
+      key,
+      stream: { key, gen: "g", pv: "p2" },
+      liveness: { state: "live" },
+      events: Array.from({ length: 200 }, (_, i) => ({
+        id: `${(i + 1) * 500}:0`,
+        ...(i % 2
+          ? { kind: "text", text: "Done." }
+          : { kind: "user", source: "prompt", text: `Q${i / 2}.` }),
+      })),
+      start: "k:g:500",
+      cursor: "live:0",
+      fromStart: true,
+      more: false,
+      reset: { reason: "replaced" },
+    });
+  });
+  const log = page.getByTestId("transcript");
+  const first = log.getByText("Q0.", { exact: true });
+  await expect(log.getByText("Q99.")).toBeInViewport();
+  /** Scrolls as a jump does, and waits for what that draws. */
+  const jump = (to: number) =>
+    log.evaluate(async (el, to) => {
+      el.scrollTop = to;
+      await new Promise((next) => setTimeout(next, 100));
+    }, to);
+  /** The first turn drawn, and the room in view above and below the drawn ones. */
+  const drawn = () =>
+    log.evaluate((el) => {
+      const turns = [...el.querySelectorAll<HTMLElement>("[data-turn]")];
+      const edge = el.getBoundingClientRect();
+      return {
+        first: Number(/Q(\d+)/.exec(turns[0]!.innerText)![1]),
+        above: turns[0]!.getBoundingClientRect().top - edge.top,
+        below: edge.bottom - turns.at(-1)!.getBoundingClientRect().bottom,
+        top: el.scrollTop,
+      };
+    });
+  await jump(0);
+  await expect(first).toBeInViewport();
+  // Read down until a few turns above aren't drawn, fewer than fill the view.
+  for (let y = 100; (await drawn()).first < 5; y += 100) await jump(y);
+  await jump(0);
+  await expect(first).toBeInViewport();
+  expect((await drawn()).top).toBe(0);
+  // The same under the drawn rows. Down through rows, so that they're measured, and back; then
+  // to just above the last one drawn, in a window so tall that the few drawn ahead don't fill it.
+  for (let y = 300; (await drawn()).first < 30; y += 300) await jump(y);
+  await jump(0);
+  await page.setViewportSize({ width: 1106, height: 1300 });
+  await jump(0);
+  await log.evaluate(async (el) => {
+    const turn = [...el.querySelectorAll<HTMLElement>("[data-turn]")].at(-1)!;
+    el.scrollTop +=
+      turn.getBoundingClientRect().bottom - el.getBoundingClientRect().top - 40;
+    await new Promise((next) => setTimeout(next, 100));
+  });
+  expect((await drawn()).below).toBeLessThanOrEqual(0);
+});

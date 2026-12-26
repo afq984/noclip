@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ownParts } from "./own-words.ts";
+import { ownBlocks, ownParts } from "./own-words.ts";
 
 /** The code found, after checking that nothing typed is lost. */
 const code = (text: string) => {
@@ -43,4 +43,40 @@ test("Long hostile messages end in time", () => {
   code("`" + " ".repeat(50_000));
   code("`" + "x".repeat(200_000));
   assert.ok(performance.now() - start < 1000);
+});
+
+test("Lines that begin with > and a space, or are >, are quoted", () => {
+  assert.equal(ownBlocks("no >quote\n>file\n```\n> code\n```"), undefined);
+  assert.deepEqual(ownBlocks("> a\n>\n> b"), [
+    { quote: true, text: "> a\n>\n> b" },
+  ]);
+});
+
+test("One blank line next to a quote isn't drawn", () => {
+  const quote = (text: string) => ({ quote: true, text });
+  const said = (text: string) => ({ quote: false, text });
+  assert.deepEqual(ownBlocks("words\n\n> q\n\nmore"), [
+    said("words"),
+    "gap",
+    quote("> q"),
+    "gap",
+    said("more"),
+  ]);
+  // Further ones show, and so does a blank line between words.
+  assert.deepEqual(ownBlocks("a\n\nb\n\n\n> q\n\n\nc"), [
+    said("a\n\nb\n\n"),
+    "gap",
+    quote("> q"),
+    "gap",
+    said("\nc"),
+  ]);
+  assert.deepEqual(ownBlocks("> q\n\n> r\n\n\n> s\n> t"), [
+    quote("> q"),
+    "gap",
+    quote("> r"),
+    "gap",
+    said("\n"),
+    quote("> s\n> t"),
+  ]);
+  assert.deepEqual(ownBlocks("> q\nw"), [quote("> q"), said("w")]);
 });

@@ -46,8 +46,10 @@ test.describe("on a phone", () => {
     );
     await expect(rows(page)).toHaveText(
       each.map(
-        ([, words]) =>
-          new RegExp(`^\\s*${words.replaceAll(" ", "\\s+")}\\s*›?\\s*$`),
+        ([notice, words]) =>
+          new RegExp(
+            `^\\s*${words.replaceAll(" ", "\\s+")}\\s*${(notice.text ?? "").replaceAll(".", "\\.")}\\s*›?\\s*$`,
+          ),
       ),
     );
     // None reads as the user's message or an agent's.
@@ -69,21 +71,30 @@ test.describe("on a phone", () => {
   }) => {
     await open(page);
     await tell(page, [
-      { event: "ended", text: "Done.\n<b>All</b> green." },
+      {
+        event: "ended",
+        text: "**Done** with `ls`.\n\n- <b>All</b> green\n- Nothing else",
+      },
       { event: "stopped" },
     ]);
     const [ended, stopped] = await rows(page).all();
     await expect(ended!).not.toContainText("green");
     await expect(stopped!.locator("[aria-expanded]")).toHaveCount(0);
     const fold = ended!.getByRole("button", {
-      name: "helper finished: what it said",
+      name: "helper finished: Done with ls.",
     });
     await expect(fold).toHaveAttribute("aria-expanded", "false");
     await fold.click();
-    await expect(ended!.locator(".msg-quote")).toHaveText(
-      "Done.\n<b>All</b> green.",
+    // Drawn like a subagent's report, and as it was written when asked for.
+    const report = ended!.locator(".report");
+    await expect(report.locator("strong")).toHaveText("Done");
+    await expect(report.locator("li").first()).toHaveText("<b>All</b> green");
+    await report.getByRole("button", { name: "Show original" }).click();
+    expect(await report.locator("pre").textContent()).toContain(
+      "**Done** with `ls`.\n\n- <b>All</b> green",
     );
-    await expect(ended!.locator(".msg-quote b")).toHaveCount(0);
+    await report.getByRole("button", { name: "Hide original" }).click();
+    await expect(report.locator("strong")).toHaveText("Done");
     await fold.click();
     await expect(ended!).not.toContainText("green");
   });

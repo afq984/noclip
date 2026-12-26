@@ -53,3 +53,14 @@ test("hostile Markdown lines stay bounded", () => {
   );
   assert.ok(performance.now() - start < 1000);
 });
+
+test("only a definition that a link uses is taken out", () => {
+  const source =
+    "[docs][d] `[c]`\n[d]: a.md\n[d]: b.md\n[c]: c.md\n[FAIL]: TestFoo";
+  assert.deepEqual(
+    scanFileMarkdown(source).definitions.map(({ start, end }) =>
+      source.slice(start, end),
+    ),
+    ["[d]: a.md"],
+  );
+});

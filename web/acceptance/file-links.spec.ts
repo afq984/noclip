@@ -471,6 +471,26 @@ test("paths behind Show more are links", async ({ page }) => {
   await expect(view(page).locator("#L120")).toBeVisible();
 });
 
+test("a link's address on a line of its own is hidden only if a link uses it", async ({
+  page,
+}) => {
+  await open(page);
+  await page.evaluate(
+    (event) =>
+      window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [event]),
+    {
+      id: "900:0" as const,
+      kind: "text" as const,
+      text: "See [the server][s].\n\n[s]: src/main.go:120\n[FAIL]: TestFoo",
+      links: listed,
+    },
+  );
+  await give(page, main);
+  await expect(link(page, "the server")).toBeVisible();
+  await expect(transcript(page)).toContainText("[FAIL]: TestFoo");
+  await expect(transcript(page)).not.toContainText("[s]:");
+});
+
 test("without the hub, the file waits and opens when it's back", async ({
   page,
 }) => {

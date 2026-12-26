@@ -175,8 +175,13 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 	a.Driver.State, a.Driver.Reason = r.driver()
 	// What became of its turn can't be told of an agent that is followed no
 	// further: the app has it wait for the user, who can Stop it.
-	if a.Driver.Reason == "output_unusable" || a.Driver.Reason == "stalled" {
+	switch a.Driver.Reason {
+	case "output_unusable", "stalled":
 		a.Outcome = "unknown"
+	case "session_moved":
+		if a.Driver.State != "stopped" { // one that ended can be resumed
+			a.Outcome = "unknown"
+		}
 	}
 	if a.Driver.State == "failed" && runs(harness) {
 		a.Driver.Error = lastLines(codecs[harness].stderr(saved))

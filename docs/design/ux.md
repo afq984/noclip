@@ -778,7 +778,8 @@ noclip's notice of an agent that this one started (api.md §2.9, `from.event`) i
 bubble and no box: "helper finished", "helper was interrupted", "helper hit an error",
 "helper stopped", "helper stopped in the middle of its work", "helper didn't start", "Can't tell
 whether helper started".
-What that agent said folds under the row, closed at first. Its name opens it, while it's in the
+The row goes on with the first line of what that agent said, and all of it folds under the row,
+closed at first: drawn like a subagent's report (§7.1). Its name opens it, while it's in the
 list. Words that don't fit beside the name go under it, so that the name is cut only when it's
 longer than a line. Rows that follow each other stand together.
 
@@ -812,6 +813,14 @@ tap picks, the keyboard stays, and Enter is a new line.
 
 A command of the harness's own takes only words: the draft's files and comments stay for the next
 message. With one of the user's own they go along. No command answers a question.
+
+**Quote.** While text of the conversation is selected (what's read in it, a waiting plan or question
+included), **Quote** stands under the field and puts what Copy would give into it, `> ` before each
+line: at the cursor, on lines of its own, after a quote the cursor is in, and the cursor goes to the
+line under it. Trailing spaces and blank lines at either end go, several blank lines become one, and
+one Undo takes the whole quote out. It's plain text of the message, any number of times, and has
+nothing to do with comments on files. A subagent's page has no field and no Quote; text selected in
+a file is for Comment. The message shows its quoted lines as quotes (§7.1).
 
 ### 5.2 Local echo and the life of a send
 
@@ -1106,11 +1115,12 @@ The coordinator parses Claude Code and Codex into one record model; the client n
 
 | Record | Rendering |
 |---|---|
-| User prompt | a bubble on the right, no You label; as typed, with only text between single backticks on one line shown as code, which copies with its backticks |
+| User prompt | a bubble on the right, no You label; as typed, with only text between single backticks on one line shown as code, which copies with its backticks, and lines that begin with `> ` drawn as quotes |
 | Assistant text | Markdown renders through `web/lit/markdown.ts`, adapted from Collie under MIT. Lists keep their levels. Code wraps, tables scroll sideways. Code has Copy: "Copied" for 2 s once the browser confirms, else "Couldn’t copy" with the code selected. |
 | Tool step | one folded row (§7.2) |
 | Thinking | folded "Thinking · 12s" with a greyed first line; redacted: "Thinking (hidden)"; setting Hidden drops it |
 | Subagent (Claude `Task`/`Agent`) | card "Agent · Explore — Find the auth flow · 14 steps · 2m" (§7.3) |
+| What a subagent reports, or a background command tells | one folded row: "Subagent reported" (finished, if it said nothing; failed; stopped) with what it was asked to do in grey, else its first line, or a command's line alone. Opened: all of it as Markdown, Show conversation, and Show original: the harness's note at its start is left out, and Markdown can hide something. Never inside "4 steps" |
 | Todo / plan (TodoWrite, Codex `update_plan`) | checklist ○ pending, → in progress, ✓ done; only the latest open, older ones fold to "Plan updated" |
 | Compaction | centred "Context compacted · 14:02"; summary folds behind it |
 | Interrupt | "Interrupted by you" / "Interrupted" |

@@ -1527,6 +1527,25 @@ hub-new-agent {
   font: inherit;
   color: var(--text-muted);
 }
+/* A subagent's report: its first line in the row, in the text's font, and all of it below. */
+.step--said .target {
+  font: inherit;
+  color: var(--text-muted);
+}
+div.step--said:hover {
+  background: transparent;
+  color: var(--text-muted);
+}
+.report {
+  margin: var(--space-1) var(--space-2) var(--space-2);
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--border);
+}
+/* Their words stand where the report's do. */
+.report > .btn-quiet {
+  padding-inline: 0;
+  margin-right: var(--space-4);
+}
 .step--thinking .target {
   font: inherit;
   font-style: italic;
@@ -2446,6 +2465,7 @@ hub-ask > .ask[data-collapsed="false"] {
 }
 
 .composer {
+  position: relative;
   cursor: text;
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr) auto;
@@ -2550,6 +2570,39 @@ hub-ask > .ask[data-collapsed="false"] {
     width: var(--row-fine);
     min-width: var(--row-fine);
     height: var(--row-fine);
+    min-height: var(--row-fine);
+  }
+}
+/* **Quote** stands where the line about sending does while text of the conversation is
+   selected. The line keeps its room, and Quote takes none, so nothing moves; a long model name
+   is cut for it. */
+.composer hub-quote {
+  grid-area: hint;
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space-2);
+  pointer-events: none;
+}
+.composer:has(.quote) {
+  grid-template-columns: auto minmax(0, auto) minmax(5.5rem, 1fr) auto;
+}
+.composer:has(.quote) > .composer-hint {
+  visibility: hidden;
+}
+.composer .quote {
+  min-width: 0;
+  padding: 0 var(--space-3);
+  border-color: var(--border-strong);
+  background: var(--bg-card);
+  pointer-events: auto;
+}
+.composer .quote:hover {
+  background: var(--bg-hover);
+}
+@media (pointer: fine) {
+  .composer .quote {
     min-height: var(--row-fine);
   }
 }
@@ -3571,6 +3624,8 @@ pre {
   overflow: hidden;
 }
 .code-caption {
+  /* A copy of the code, or a quote of it, has no language and no "Copy". */
+  user-select: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -3703,10 +3758,15 @@ summary {
   align-items: center;
   column-gap: var(--space-1);
   min-height: var(--target);
-  padding: 0 var(--space-3);
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
+  /* What goes under the first line stands under its words, not under the icon. */
+  --icon: calc(14px + var(--space-2));
+  padding-left: var(--icon);
+  font-size: var(--text-md);
+  line-height: var(--leading-ui);
   color: var(--text-muted);
+}
+.agent-notice-line > .step-icon {
+  margin: 0 var(--space-1) 0 calc(-1 * var(--icon));
 }
 .agent-notice-line button {
   min-height: var(--target);
@@ -3743,16 +3803,28 @@ summary {
 /* The rest of the row opens what the agent said. */
 .agent-notice-fold {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1 12rem;
+  min-width: 0;
   align-items: center;
   gap: var(--space-2);
   text-align: left;
 }
+.agent-notice-fold .chev {
+  margin-left: auto;
+}
 .agent-notice-fold[aria-expanded="true"] .chev {
   transform: rotate(90deg);
 }
-.agent-notice-said {
-  padding: 0 var(--space-3) var(--space-2);
+/* What happened stays whole; what was said gives way. */
+.agent-notice-first {
+  flex-shrink: 1000;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-notice .report {
+  margin-inline: 0;
 }
 /* A coordinator's helpers report one after another: the rows stand together. */
 hub-event:has([data-kind="agent-notice"])
@@ -3881,6 +3953,34 @@ hub-event:has([data-kind="agent-notice"])
 }
 .message-text .tick {
   font-size: 0;
+  line-height: 0;
+}
+/* Quoted lines: a line at the left and grey words. The mark has no width. */
+.own-quote,
+.own-said,
+.own-gap {
+  display: block;
+}
+.own-quote {
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--border-focus);
+  color: var(--text-muted);
+}
+/* The space between them stands for one blank line, which is still copied. */
+.own-gap {
+  height: 0;
+  overflow: hidden;
+}
+:is(.own-quote, .own-said) ~ .own-quote {
+  margin-top: var(--space-3);
+}
+.own-quote + .own-said,
+.own-quote + .own-gap + .own-said {
+  margin-top: var(--space-1);
+}
+/* Grey words on code's ground would be too faint. */
+.message-text .own-quote code {
+  background: none;
 }
 [data-kind="user"] {
   margin-top: 0;

@@ -114,7 +114,7 @@ export const boxScenarios = {
   "agent-ended-stopped-box": { box: { phase: "stopped" }, agent: driver("stopped", { resume: true }) },
   "agent-ended-for-good": { box: running, agent: driver("stopped") },
   "agent-outcome-unknown": { box: running, agent: { ...driver("stopped", { resume: true }), outcome: "unknown" } },
-  "agent-session-moved": { box: running, agent: driver("live", { reason: "session_moved" }) },
+  "agent-session-moved": { box: running, agent: { outcome: "unknown", ...driver("live", { reason: "session_moved" }) } },
   "agent-stalled": { box: running, agent: { outcome: "unknown", ...driver("live", { reason: "stalled" }) } },
   "agent-loss": { box: running, agent: driver("stopping", { loss: { id: "l-scenario", stdout: { from: "4096", to: "8192", damaged: true },
     stderr: { from: "0", to: null, damaged: false } } }) },

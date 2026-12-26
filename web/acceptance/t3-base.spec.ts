@@ -747,7 +747,7 @@ test("on a phone line 1 still carries the state word beside the name", async ({
 // slow share one element; only the offline state can be driven from the mock hub.
 for (const size of [
   { name: "phone", width: 390, height: 844 },
-  { name: "desktop", width: 1440, height: 900 },
+  { name: "desktop", width: 1440, height: 700 },
 ] as const)
   for (const scheme of ["light", "dark"] as const)
     test.describe(`the connection strip at ${size.name}, ${scheme}`, () => {
