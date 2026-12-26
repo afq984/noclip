@@ -42,6 +42,7 @@ go_library(
         "//internal/box/client",
         "//internal/box/harness",
         "//internal/hub/blob",
+        "//internal/hub/boxes/adapter",
         "//internal/transcript",
         "//internal/transcript/claude",
         "//internal/transcript/conv",
