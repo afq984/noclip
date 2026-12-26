@@ -3,9 +3,12 @@ package boxes
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"slices"
 
 	"github.com/afq984/noclip/internal/box/client"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
 )
@@ -86,6 +89,32 @@ func (r *router) codexStep(ctx context.Context, k child, kind string) (input, er
 	})
 }
 
+// codexReceipt is what the answer to a prompt says of it, in the words that the records
+// have for Claude Code's.
+func codexReceipt(o adapter.Observation) json.RawMessage {
+	if o.Kind == "receipt" {
+		return json.RawMessage(`{"state":"started"}`)
+	}
+	return slices.Concat([]byte(`{"state":"refused",`), o.Payload[1:])
+}
+
+// endedTurns has those of the turns that receipts name which have ended already.
+func endedTurns(ctx context.Context, c *sql.Conn, k child, events []event) (map[string]bool, error) {
+	ended := make(map[string]bool)
+	for _, e := range events {
+		if e.Kind != "receipt" {
+			continue
+		}
+		var over bool
+		if err := c.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM box_events INDEXED BY box_event_turn WHERE box=? AND instance=?
+			AND process=? AND turn=? AND kind='result' AND decision='applied')`, k.Box, k.Instance, k.Process, e.Turn).Scan(&over); err != nil {
+			return nil, err
+		}
+		ended[e.Turn] = over
+	}
+	return ended, nil
+}
+
 // textVersion marks the body of a held message that is its text, as a JSON string.
 const textVersion = "noclip-text/1"
 
@@ -101,10 +130,11 @@ func (s boxSend) lineFor(harness string) (inputLine, error) {
 	return inputLine{LineID: claude.LineID(s.Box, q.Source, q.Key), LineVersion: textVersion, Body: append(text, '\n')}, err
 }
 
-// heldText is the text of a saved message, whichever its harness.
+// heldText is the text of a saved message, whichever its harness. One that Codex's box
+// didn't take is held as the line that it was sent.
 func heldText(body []byte) (text string) {
-	if json.Unmarshal(body, &text) != nil {
-		text = claude.LineText(body)
+	if json.Unmarshal(body, &text) == nil {
+		return text
 	}
-	return text
+	return cmp.Or(codex.PromptText(body), claude.LineText(body))
 }

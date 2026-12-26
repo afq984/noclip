@@ -87,9 +87,12 @@ func boxDrivers(ctx context.Context, db *store.Store, box string) ([]boxDriver, 
 }
 
 // turnOpened is where the hub saved the opening of the turn that a driver d with
-// process p has open.
-const turnOpened = `coalesce((SELECT max(t.end_offset) FROM box_events t WHERE t.box=p.box AND t.instance=p.instance
-	AND t.process=p.process AND t.kind='turn' AND t.turn=d.turn AND t.decision='applied'),0)`
+// process p has open. Codex's can open with the receipt of a prompt, and nothing that
+// names it later changes that.
+const turnOpened = `coalesce(CASE d.harness WHEN 'codex' THEN (SELECT min(t.end_offset) FROM box_events t WHERE t.box=p.box
+		AND t.instance=p.instance AND t.process=p.process AND t.kind IN ('turn','receipt') AND t.turn=d.turn AND t.decision='applied')
+	ELSE (SELECT max(t.end_offset) FROM box_events t WHERE t.box=p.box AND t.instance=p.instance
+		AND t.process=p.process AND t.kind='turn' AND t.turn=d.turn AND t.decision='applied') END,0)`
 
 // userStopped holds where the user's Stop ended the run that driver d's row
 // speaks of: the one whose turn has no result, which a Resume keeps until the

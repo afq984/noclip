@@ -89,6 +89,17 @@ func PromptLine(id, thread, text string) (adapter.Line, error) {
 	return request(id, "turn/start", object{"threadId": thread, "clientUserMessageId": id, "input": []object{{"type": "text", "text": text, "text_elements": []any{}}}})
 }
 
+// PromptText is the text of a PromptLine, or "" for any other line.
+func PromptText(line []byte) string {
+	var said struct {
+		Params struct{ Input []struct{ Text string } }
+	}
+	if json.Unmarshal(line, &said) != nil || len(said.Params.Input) != 1 {
+		return ""
+	}
+	return said.Params.Input[0].Text
+}
+
 func InterruptLine(id, thread, turn string) (adapter.Line, error) {
 	if !uuid.MatchString(thread) || turn == "" || len(turn) > maxID || !utf8.ValidString(turn) {
 		return adapter.Line{}, ErrInput

@@ -54,6 +54,9 @@ func (l localRecords) commitOutput(ctx context.Context, k child, in claude.Input
 		}
 		ordinal++
 		kind := o.Kind
+		if in.Harness == "codex" && (kind == "receipt" || kind == "declined") {
+			kind, o.Payload = "receipt", codexReceipt(o)
+		}
 		switch kind {
 		case "control":
 			var p struct{ Subtype string }
@@ -89,9 +92,10 @@ func (l localRecords) commitOutput(ctx context.Context, k child, in claude.Input
 
 type outputDriver struct {
 	agent, live, claimed, origin bool
-	codex                        bool   // what it says of its thread and of a withdrawal isn't about its open turn
-	taken                        string // the session that the run moved to or was given, if another agent has it
-	turn, lastStep               string // lastStep is the line that the agent is ready after, while it waits for that
+	codex                        bool            // what it says of its thread and of a withdrawal isn't about its open turn
+	over                         map[string]bool // Codex's turns that ended
+	taken                        string          // the session that the run moved to or was given, if another agent has it
+	turn, lastStep               string          // lastStep is the line that the agent is ready after, while it waits for that
 }
 
 // The run already owns its session, unless its harness names it. A reported one can
@@ -100,6 +104,10 @@ type outputDriver struct {
 func (d *outputDriver) apply(e event) string {
 	switch e.Kind {
 	case "turn", "session", "question", "result":
+	case "receipt":
+		if !d.codex || e.Turn == "" {
+			return ""
+		}
 	case "control_ok", "control_error":
 		if d.lastStep == "" || d.lastStep != e.Correlation {
 			return ""
@@ -123,6 +131,13 @@ func (d *outputDriver) apply(e event) string {
 			return "resume_conflict"
 		}
 	case e.Kind == "session" && d.codex:
+	case e.Kind == "receipt":
+		// Codex names the turn as it takes the prompt, and again as the turn begins. It
+		// may end in between.
+		if d.turn == "" && !d.over[e.Turn] {
+			d.turn = e.Turn
+		}
+	case e.Kind == "turn" && d.codex && d.turn == e.Turn:
 	case e.Kind == "turn":
 		if d.turn != "" || e.Turn == "" {
 			return "turn_conflict"
@@ -132,6 +147,9 @@ func (d *outputDriver) apply(e event) string {
 		return "turn_conflict"
 	case e.Kind == "result":
 		d.turn = ""
+		if d.codex {
+			d.over[e.Turn] = true
+		}
 	}
 	return ""
 }
@@ -158,6 +176,11 @@ func (b *decodedBatch) prepare(ctx context.Context, c *sql.Conn, k child, curren
 		Scan(&driver.agent, &driver.live, &driver.claimed, &driver.origin, &driver.turn, &driver.lastStep, &b.used, &b.runStart, &b.digest, &b.started, &driver.taken, &driver.codex)
 	if err != nil {
 		return err
+	}
+	if driver.codex {
+		if driver.over, err = endedTurns(ctx, c, k, out.Events); err != nil {
+			return err
+		}
 	}
 	if !safe && b.moved != "" { // a suspended agent doesn't go on in another session
 		if b.refused == nil {

@@ -354,6 +354,21 @@ func (r records) ended(ctx context.Context, b box, reason string, replaced bool)
 				AND job IN (SELECT job FROM box_starts WHERE box=?1 AND instance=?2)`,
 			`UPDATE box_processes SET exit_unknown=1 WHERE box=?1 AND instance=?2 AND exit_code IS NULL AND exit_unknown=0`,
 			finishDriver + ` AND i.retired_at IS NOT NULL AND s.harness ` + inRuns + ` AND s.outcome='started'`,
+		} {
+			if _, err := c.ExecContext(ctx, q, b.ID, b.Instance); err != nil {
+				return err
+			}
+		}
+		// What there is to resume is lost if the next update ends a run in its place.
+		var left bool
+		if err := c.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM box_drivers d JOIN box_starts s USING(box,job)
+			WHERE s.box=? AND s.instance=? AND s.outcome='started' AND s.harness `+inRuns+` AND d.disposition<>'ended')`,
+			b.ID, b.Instance).Scan(&left); err != nil {
+			return err
+		} else if left {
+			return errStale
+		}
+		for _, q := range []string{
 			// Even an unknown start can no longer be running. Preserve its
 			// outcome and any earlier Resume target, but release the claim.
 			`UPDATE box_drivers SET disposition='ended'

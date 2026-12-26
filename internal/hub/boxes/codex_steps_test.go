@@ -18,24 +18,29 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
 )
 
-// fakeCodex answers the steps of its start, and keeps what it is sent in the file in of
-// its folder. There it also finds its thread, what it says once it has that and what it
-// ends with, and for each step whether it exits, or fails, or answers only after a go.
+// fakeCodex answers the steps of its start and each prompt, and keeps what it is sent in
+// the file in of its folder. There it also finds its thread, what it ends with, and for
+// each step what it says after its answer, and whether it exits, or fails, or waits for a
+// go before the answer (later) or after it (then).
 const fakeCodex = `#!/bin/sh
 printf '%s\n' "$*" >args; env >env
+waits() { while [ -e $1-$step ] && [ ! -e go-$step ]; do [ -d "/proc/$PPID" ] && [ -d "$PWD" ] || exit 9; sleep .02; done; }
 while read -r line; do
 	printf '%s\n' "$line" >>in
 	case $line in
 	*'"method":"initialize"'*) step=handshake; answer='"result":{}';;
 	*'"method":"thread/'*) step=thread; answer="\"result\":{\"thread\":{\"id\":\"$(cat thread)\"}}";;
+	*'"method":"turn/start"'*) step=prompt; answer='"result":{"turn":{"id":"one","status":"inProgress"}}';;
 	*) continue;;
 	esac
-	while [ -e later-$step ] && [ ! -e go-$step ]; do [ -d "/proc/$PPID" ] && [ -d "$PWD" ] || exit 9; sleep .02; done
+	waits later
 	[ ! -e exits-$step ] || break
 	[ ! -e fails-$step ] || answer="\"error\":{\"code\":-32600,\"message\":\"no $step\"}"
 	id=${line#*\"id\":\"}; id=${id%%\"*}
 	printf '{"id":"%s",%s}\n' "$id" "$answer"
-	[ $step = handshake ] || [ ! -e says ] || cat says
+	waits then
+	[ ! -e says-$step ] || cat says-$step
+	[ $step != prompt ] || rm -f says-$step
 done
 [ ! -e ends ] || cat ends
 echo bye >&2
@@ -334,7 +339,7 @@ func TestCodexResumeRefused(t *testing.T) {
 	f := liveFleet(t, 1)
 	id := f.ids[0]
 	r := f.opened(t, id)
-	dir := f.codexAgent(t, id, "x", map[string]string{"thread": thread1, "says": codexTurn(thread1, "one", "inProgress")})
+	dir := f.codexAgent(t, id, "x", map[string]string{"thread": thread1, "says-thread": codexTurn(thread1, "one", "inProgress")})
 	reads := func(want driver) {
 		t.Helper()
 		if got, err := f.loadDriver(t.Context(), id, "x"); err != nil || got.Job != want.Job || got.Session != thread1 ||
@@ -361,7 +366,7 @@ func TestCodexResumeRefused(t *testing.T) {
 		return s.Job
 	}
 
-	check(t, os.Remove(dir+"/says"))
+	check(t, os.Remove(dir+"/says-thread"))
 	check(t, os.WriteFile(dir+"/fails-thread", nil, 0600))
 	second := resumes(first)
 	f.ended(t, id, "x")
@@ -378,7 +383,7 @@ func TestCodexSentNoClaude(t *testing.T) {
 	withCodex(t)
 	f := liveFleet(t, 1)
 	id := f.ids[0]
-	dir := f.codexAgent(t, id, "x", map[string]string{"thread": thread1, "says": codexTurn(thread1, "one", "inProgress")})
+	dir := f.codexAgent(t, id, "x", map[string]string{"thread": thread1, "says-thread": codexTurn(thread1, "one", "inProgress")})
 	until(t, "a turn", func() bool { return f.driverOf(t, id, "x").State == "live" })
 	k := f.childOf(t, id, "x")
 	if _, err := f.m.AgentModels(t.Context(), id, "x"); !errors.Is(err, ErrNoModels) {

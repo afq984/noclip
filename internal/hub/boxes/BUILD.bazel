@@ -115,6 +115,7 @@ go_test(
         "changed_test.go",
         "claude_test.go",
         "codex_output_test.go",
+        "codex_prompts_test.go",
         "codex_starts_test.go",
         "codex_steps_test.go",
         "commands_test.go",

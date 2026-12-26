@@ -121,6 +121,19 @@ func TestCodexOutput(t *testing.T) {
 	turns(Turns{Last: "failed"})
 	p.reads(t, p.k, thread1, "", "")
 
+	// A prompt's answer names its turn too, before it begins, while it runs or after its end.
+	accepts := func(turn string) string {
+		return `{"id":"turn/start:` + firstLine + `","result":{"turn":{"id":"` + turn + `"}}}` + "\n"
+	}
+	p.writes(t, p.k, accepts("three"))
+	p.reads(t, p.k, thread1, "three", "")
+	shows("working", 2)
+	p.writes(t, p.k, codexTurn(thread1, "three", "inProgress")+accepts("three"), accepts("other"))
+	p.reads(t, p.k, thread1, "three", "")
+	p.writes(t, p.k, codexTurn(thread1, "three", "completed")+accepts("three"), accepts("three"))
+	p.reads(t, p.k, thread1, "", "")
+	shows("idle", 3)
+
 	// Nor does it go on in another thread.
 	p.writes(t, p.k, threadReply(thread2))
 	p.reads(t, p.k, thread1, "", "session_change")
@@ -212,7 +225,7 @@ func TestLiveCodex(t *testing.T) {
 	r := f.opened(t, id)
 	long := `{"method":"item/completed","params":{"threadId":"` + thread1 + `","item":"` + strings.Repeat("x", 100<<10) + `"}}` + "\n"
 	ask := `{"id":0,"method":"item/fileChange/requestApproval","params":{"threadId":"` + thread1 + `","turnId":"one"}}` + "\n"
-	x := f.codexAgent(t, id, "x", map[string]string{"thread": thread1, "says": long + long + codexTurn(thread1, "one", "inProgress") + ask,
+	x := f.codexAgent(t, id, "x", map[string]string{"thread": thread1, "says-thread": long + long + codexTurn(thread1, "one", "inProgress") + ask,
 		"ends": codexTurn(thread1, "one", "interrupted")})
 	y := f.codexAgent(t, id, "y", map[string]string{"thread": thread2})
 	until(t, "a turn", working)
@@ -262,7 +275,7 @@ func TestCodexBoxStops(t *testing.T) {
 	withCodex(t)
 	f := liveFleet(t, 1)
 	id := f.ids[0]
-	f.codexAgent(t, id, "x", map[string]string{"thread": thread1, "says": codexTurn(thread1, "one", "inProgress")})
+	f.codexAgent(t, id, "x", map[string]string{"thread": thread1, "says-thread": codexTurn(thread1, "one", "inProgress")})
 	d := driver{}
 	until(t, "a turn", func() (on bool) {
 		var err error
@@ -275,5 +288,40 @@ func TestCodexBoxStops(t *testing.T) {
 	check(t, err)
 	if d.Disposition, d.ResumeJob, d.ResumeTurn = "ended", d.Job, "one"; got != d || d.Session != thread1 {
 		t.Errorf("reads %+v, want %+v", got, d)
+	}
+}
+
+// What a Codex agent writes after a damaged line fills the journal that it shares with a
+// Claude Code agent, and holds that one up under neither hub.
+func TestCodexFillsJournal(t *testing.T) {
+	withCodex(t)
+	f := newFleet(t, 1)
+	f.flags = []string{"--journal-bytes", "1048576"}
+	f.hear()
+	id := f.ids[0]
+	check(t, f.m.SetRunning(t.Context(), id, f.s, true))
+	dir := f.agent(t, id, "a", `wait one; say 1; wait two; say 2; wait quit`)
+	f.ready(t, id, "a")
+	says := func(file, n string) {
+		t.Helper()
+		check(t, os.WriteFile(filepath.Join(dir, file), nil, 0600))
+		until(t, "the other agent", func() bool {
+			return slices.Contains(f.told(id, "a"), fmt.Sprintf(`{"type":"assistant","n":"%s"}`+"\n", n))
+		})
+	}
+	f.codexAgent(t, id, "x", map[string]string{"thread": thread1, "says-thread": codexTurn(thread1, "one", "inProgress") +
+		"stray\n" + strings.Repeat(strings.Repeat("x", 1000)+"\n", 4000), "ends": "the end\n"})
+	until(t, "the damage", func() bool { return f.driverOf(t, id, "x").Reason != "" })
+	says("one", "1")
+	f.hub(t)
+	f.hear()
+	f.opened(t, id)
+	says("two", "2")
+	if d := f.driverOf(t, id, "x"); d.State != "live" || d.Reason != "output_unusable" {
+		t.Errorf("reads %+v", d)
+	}
+	f.stopAgent(t, id, "x")
+	if d := f.ended(t, id, "x"); d.Reason != "output_lost" || !d.Resume {
+		t.Errorf("once stopped it reads %+v", d)
 	}
 }
