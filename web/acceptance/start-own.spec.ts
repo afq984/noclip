@@ -174,3 +174,17 @@ test("Start again changes nothing while another start waits", async ({
   await expect(harness(page)).toHaveValue("Codex");
   await expect(field(page)).toHaveValue("For Codex");
 });
+
+test("/model starts nothing and opens nothing where nothing can be started", async ({
+  page,
+}) => {
+  await newAgent(page);
+  await harness(page).selectOption("Claude Code");
+  await place(page, "Box web").click();
+  await expect(screen(page).getByTestId("model-button")).toHaveCount(0);
+  await field(page).fill("/model");
+  await expect(start(page)).toBeDisabled();
+  await field(page).press("Control+Enter");
+  await expect(page.getByRole("dialog", { name: "Model" })).toHaveCount(0);
+  await expect(field(page)).toHaveValue("/model");
+});

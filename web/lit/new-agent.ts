@@ -155,10 +155,19 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
   private pickerAsked(text: string) {
     const start = this.model.agentStart;
     return (
-      !start.waiting &&
-      !start.saving &&
-      start.takesModels(this.model) &&
-      asksPicker(text)
+      !start.waiting && !start.saving && this.hasModel() && asksPicker(text)
+    );
+  }
+  /** Whether there's a model to pick: where nothing can be started there's none to speak of.
+   * The pick stays. */
+  private hasModel() {
+    const m = this.model;
+    const start = m.agentStart;
+    const box = m.boxes.find((b) => b.box === start.place(m)?.box);
+    return (
+      !!start.pick(m) &&
+      (!box || picks(m, box).length > 0) &&
+      start.takesModels(m)
     );
   }
   private placeNote(box: Box) {
