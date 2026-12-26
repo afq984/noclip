@@ -3404,8 +3404,11 @@ hub-screen {
 .sheet p {
   margin-block: var(--space-4);
 }
+/* Apart from the heading below it, as Reload is from what stands above that. */
 .sheet-changes {
   margin-bottom: var(--space-4);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--border-subtle);
 }
 /* The changes an agent presented: each opens, and Delete… stands at its end. */
 .change-rows {
@@ -5222,6 +5225,13 @@ button.change-past[aria-current="true"] {
 .viewer--change .viewer-bar {
   flex-wrap: wrap;
 }
+/* The head stays as it is when that line comes. */
+.viewer--change .viewer-details {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: calc(var(--header-h) - 1px);
+}
 .change-newer {
   display: flex;
   flex-basis: 100%;
@@ -5232,21 +5242,34 @@ button.change-past[aria-current="true"] {
   padding: 0 var(--space-2);
   font-size: var(--text-sm);
 }
+/* Its words end where the counts of the files below do. */
+.change-newer .btn {
+  margin-right: calc(-1 * var(--space-3) - 1px);
+}
 .change-list [aria-current="true"] {
   font-weight: var(--weight-strong);
 }
 .change-count {
   display: inline-flex;
+  position: relative;
   align-items: center;
-  /* Room for a finger, which takes none in the line. */
-  margin: calc(-1 * var(--space-2)) 0;
-  padding: var(--space-2) 0;
+  gap: var(--space-1);
+  min-height: 0;
+  padding: 0;
   border: 0;
   background: none;
   color: inherit;
   font: inherit;
 }
+/* Room for a finger, which takes none in the line: most of it over the title, which does nothing. */
+.change-count::after {
+  content: "";
+  position: absolute;
+  inset: -20px 0 -8px;
+}
 .change-count .chev {
+  /* Without the room beside what's drawn. */
+  margin-inline: -3px -1px;
   rotate: 90deg;
 }
 .change-count[aria-expanded="true"] .chev {

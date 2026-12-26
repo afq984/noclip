@@ -1,5 +1,5 @@
 import { test, expect } from "../shared/browser-test.ts";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type { FileDiff } from "../shared/protocol.ts";
 
 /* A change an agent presented, where a file would be (api.md, "Presented changes"). */
@@ -128,6 +128,14 @@ test.describe("at a desk", () => {
       file(page, "orders/handler.go").locator(".change-hunk"),
     ).toHaveText(["@@ −31,3 +31,4 @@", "@@ −90,1 +91,1 @@"]);
     await expect(head(page, "orders/keys.go")).toContainText("New");
+    await expect(head(page, "logo.png")).toHaveText(/^\s*logo\.png\s*New\s*$/);
+    // The code starts at one place in every file, whatever its line numbers.
+    const lefts = await view(page)
+      .locator(".file-line-text")
+      .evaluateAll((cells) =>
+        cells.map((cell) => cell.getBoundingClientRect().left),
+      );
+    expect(new Set(lefts).size).toBe(1);
     await expect(head(page, "old.txt → new.txt")).toBeVisible();
     await expect(file(page, "old.txt → new.txt")).toContainText(
       "No lines changed.",
@@ -385,6 +393,8 @@ test("a later revision is told, not put in place of the one being read, and each
   await expect(file(page, "run.sh")).toBeVisible();
   const revision = view(page).locator(".change-revision");
   await expect(revision).toHaveCount(0);
+  const close = view(page).getByRole("button", { name: "Close change" }),
+    top = (await close.boundingBox())!.y;
 
   await page.evaluate(
     ({ own, change, files }) => {
@@ -394,6 +404,17 @@ test("a later revision is told, not put in place of the one being read, and each
   );
   await expect(view(page)).toContainText("Revision 2 is here");
   await expect(file(page, "run.sh")).toBeVisible();
+  // The head stays under the pointer, and Show ends where the files' counts do.
+  expect((await close.boundingBox())!.y).toBe(top);
+  const right = (at: Locator) =>
+    at.evaluate((e) => {
+      const words = new Range();
+      words.selectNodeContents(e);
+      return Math.round(words.getBoundingClientRect().right);
+    });
+  expect(await right(view(page).getByRole("button", { name: "Show" }))).toBe(
+    await right(file(page, "run.sh").locator(".change-counts")),
+  );
   await view(page).getByRole("button", { name: "Show" }).click();
   await expect(summary(page)).toHaveText(/^\s*Revision 2\s+·\s+1 file\s+·/);
   await expect(file(page, "run.sh")).toHaveCount(0);

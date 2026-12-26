@@ -64,28 +64,40 @@ const what = { add: "New", delete: "Deleted", copy: "Copy" } as Record<
 >;
 const counts = (added: number, removed: number) =>
   html`<span class="add">+${added}</span> <span class="del">−${removed}</span>`;
+/** Nothing for a file with no lines to count, as a binary one. */
+const countsOf = ({ added, removed }: FileDiff) =>
+  added || removed
+    ? html`<span class="change-counts">${counts(added, removed)}</span>`
+    : nothing;
 
 /** A file of the change, and its rows: `first` is the number its first row has among all the
- * rows of the change, the first of those being 1. */
+ * rows of the change, the first of those being 1. `digits`, the same for all of them, is how many
+ * the highest line number of the change has: the code starts at one place all the way down. */
 type Section = {
   file: FileDiff;
   path: string;
   hunks: ChangeHunk[];
   rows: ChangeRow[];
   first: number;
+  digits: number;
 };
 const numbered = new WeakMap<ChangeContent, Section[]>();
 function sections(content: ChangeContent) {
   let found = numbered.get(content);
   if (!found) {
-    let first = 1;
+    let first = 1,
+      highest = 0;
     found = content.files.map((file) => {
       const hunks = changeHunks(file),
-        rows = hunks.flatMap((hunk) => hunk.rows);
-      const section = { file, path: changePath(file), hunks, rows, first };
+        rows = hunks.flatMap((hunk) => hunk.rows),
+        path = changePath(file);
+      const section = { file, path, hunks, rows, first, digits: 0 };
       first += rows.length;
+      for (const { old = 0, new: next = 0 } of rows)
+        highest = Math.max(highest, old, next);
       return section;
     });
+    for (const section of found) section.digits = String(highest).length;
     numbered.set(content, found);
   }
   return found;
@@ -138,17 +150,16 @@ function row(line: ChangeRow, number: number | undefined) {
 
 /** A file's lines, each comment's card below the last of its own. */
 const body = (
-  { file, hunks, rows, first }: Section,
+  { file, hunks, first, digits }: Section,
   commentable: boolean,
   cards: (number: number) => unknown,
 ) => {
-  const widest = rows.reduce((n, r) => Math.max(n, r.old ?? 0, r.new ?? 0), 0);
   let number = first;
   return html`<div
     class="change-body"
     ${ref((element) => {
       if (element instanceof HTMLElement)
-        element.style.setProperty("--digits", `${String(widest).length}ch`);
+        element.style.setProperty("--digits", `${digits}ch`);
     })}
   >
     ${changeNotes(file).map((note) => html`<p class="change-note">${note}</p>`)}
@@ -688,9 +699,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
               <span class="chev" aria-hidden="true"></span>
               <span class="path">${named(file)}</span>
               ${what[file.op] ? html`<span class="change-op">${what[file.op]}</span>` : nothing}
-              <span class="change-counts"
-                >${counts(file.added, file.removed)}</span
-              >
+              ${countsOf(file)}
             </button>
           </h2>
           ${
@@ -785,9 +794,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
                   html`<li>
                     <button type="button" @click=${() => void this.jump(file)}>
                       <span class="path">${named(file)}</span>
-                      <span class="change-counts"
-                        >${counts(file.added, file.removed)}</span
-                      >
+                      ${countsOf(file)}
                     </button>
                   </li>`,
               )}
