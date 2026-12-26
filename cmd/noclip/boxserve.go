@@ -201,6 +201,23 @@ func (h *hubBoxes) mark(ctx context.Context, f history.File) (func([]transcript.
 	return m.MarkFile(ctx, f)
 }
 
+// fileOut uses only the existing manager, even when Host is off.
+func (h *hubBoxes) fileOut(ctx context.Context, id string, q boxes.FileRequest) boxes.FileResult {
+	h.mu.Lock()
+	m := h.manager
+	off := h.off != nil || h.closed
+	h.mu.Unlock()
+	if m == nil || off {
+		var result boxes.FileResult
+		result.File.Error = "box_offline"
+		if h.off != nil {
+			result.File.Reason = api.NotSetUp(h.off.Error()).Error()
+		}
+		return result
+	}
+	return m.ReadFile(ctx, id, q)
+}
+
 // picture reads a picture of a host agent's conversation for the app.
 func (h *hubBoxes) picture(ctx context.Context, at transcript.ImageAt) ([]byte, string, error) {
 	h.mu.Lock()

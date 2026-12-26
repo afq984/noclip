@@ -1013,3 +1013,22 @@ test("a refused folder says what's wrong with it, as the hub resolved it", async
   assert.deepEqual(await why("box_home", "boxes/web"),
     { reason: "folder", why: "box_home", folder: "~/boxes/web", boxFolder: "~/src/web" });
 });
+
+test("each box has its own files, even when Host has the very same path", async () => {
+  const { hub, request, welcome, box } = await setup("running");
+  assert.ok(welcome.t === "welcome" && welcome.boxes?.filesOut);
+  const path = "/home/notes.md";
+  hub.boxes.boxes.push({ box: "another", label: "another", harnesses: [], phase: "running" });
+  for (const [size, id] of ["host", "b-scenario", "another"].entries())
+    hub.setFile(path, { kind: "text", modified: 0, size }, "/download/" + id, 600000, undefined, boxMachine(id));
+  for (const id of ["host", "b-scenario", "another"]) {
+    for (const t of ["file.open", "file.ticket"] as const) {
+      const r = await request({ t, m: boxMachine(id), path });
+      assert.ok((r.t === "file.content" || r.t === "file.ticket") && r.download === "/download/" + id);
+    }
+  }
+  box("another").phase = "stopped";
+  const offline = await request({ t: "file.open", m: boxMachine("another"), path });
+  assert.ok(offline.t === "file.content" && offline.file.error === "box_offline");
+  assert.equal((await request({ t: "file.open", m: "box:missing", path })).t, "err");
+});

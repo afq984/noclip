@@ -1,0 +1,159 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/afq984/noclip/internal/coordapi"
+	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/boxes"
+)
+
+func TestBoxFileRoute(t *testing.T) {
+	f := newAPI(t)
+	var calls, coords atomic.Int32
+	f.fake.Handler = func(context.Context, string, any, any) error { coords.Add(1); return nil }
+	b := hub.Box{Box: "b", Label: "work", Phase: "running"}
+	f.s.State.Box(b)
+	text := bytes.Repeat([]byte("<html>"), 9000)
+	v := "i." + strings.Repeat("a", 64) + "." + strings.Repeat("b", 64)
+	var replaced atomic.Bool
+	f.s.Boxes = &Boxes{FileOut: func(ctx context.Context, id string, q boxes.FileRequest) boxes.FileResult {
+		calls.Add(1)
+		if id != "b" {
+			t.Errorf("routed to %s", id)
+		}
+		if q.Version != "" && replaced.Load() {
+			return boxes.FileResult{File: coordapi.FileContents{Error: "changed"}}
+		}
+		out := boxes.FileResult{Close: func() {}}
+		switch q.Path {
+		case "/x":
+			out.Version = "t.54000.hash.time"
+			if q.Version != "" && q.Version != out.Version {
+				t.Error(q.Version)
+			}
+			out.File = coordapi.FileContents{Kind: "text", Data: text, Size: int64(len(text))}
+		case "/pic":
+			out.Version = v
+			out.File = coordapi.FileContents{Kind: "image", Media: "image/png", Size: 2}
+			if q.Download {
+				if q.Version != v {
+					t.Error("missing picture version", q)
+				}
+				deadline, ok := ctx.Deadline()
+				if !ok || time.Until(deadline) > 30*time.Second {
+					t.Error("picture has no overall deadline")
+				}
+				out.File.Data = []byte("a")
+				out.Next = func() ([]byte, string) {
+					if d, _ := ctx.Deadline(); d != deadline {
+						t.Error("a drip reset the deadline")
+					}
+					return []byte("b"), ""
+				}
+			}
+		default:
+			out.File.Error = "gone"
+		}
+		return out
+	}}
+	c, welcome := connectWelcome(t, f)
+	if !strings.Contains(string(welcome["boxes"]), `"filesOut":true`) {
+		t.Fatal(string(raw(welcome)))
+	}
+	send(t, c, map[string]any{"t": "file.open", "id": "open", "m": "box:b", "path": "/x", "fetch": true})
+	reply := read(t, c)
+	download, view := get[string](reply, "download"), get[string](reply, "content")
+	if get[coordapi.FileContents](reply, "file").Data != nil || view == "" || download == "" {
+		t.Fatal(string(raw(reply)))
+	}
+	request := func(path, dest string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "https://hub.test"+path, nil)
+		r.Header.Set("Sec-Fetch-Dest", dest)
+		w := httptest.NewRecorder()
+		f.s.ServeHTTP(w, r)
+		return w
+	}
+	w := request(view, "")
+	if w.Code != 200 || !bytes.Equal(w.Body.Bytes(), text) || w.Header().Get("Content-Type") != "text/plain; charset=utf-8" || w.Header().Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(w.Header().Get("Content-Security-Policy"), "sandbox") {
+		t.Fatal(w.Code, w.Header())
+	}
+	if w := request(download, ""); w.Code != 200 || !strings.Contains(w.Header().Get("Content-Disposition"), "Box work") || w.Header().Get("Content-Type") != "application/octet-stream" {
+		t.Fatal(w.Code, w.Header())
+	}
+	if w := request(download, "image"); w.Code != 415 {
+		t.Fatal(w.Code)
+	}
+	send(t, c, map[string]any{"t": "file.open", "id": "pic", "m": "box:b", "path": "/pic"})
+	pic := get[string](read(t, c), "download")
+	if w := request(pic, "image"); w.Code != 200 || w.Body.String() != "ab" || w.Header().Get("Cross-Origin-Resource-Policy") != "same-origin" {
+		t.Fatal(w.Code, w.Header())
+	}
+	send(t, c, map[string]any{"t": "file.ticket", "id": "renew", "m": "box:b", "path": "/pic", "v": v})
+	u, _ := url.Parse(get[string](read(t, c), "download"))
+	if u.Query().Get("v") != v {
+		t.Error("renewed another version")
+	}
+	before := calls.Load()
+	for _, bad := range []string{strings.Replace(view, "box%3Ab", "box%3Aa", 1), strings.Replace(view, "%2Fx", "%2Fy", 1), view + "bad", download + "&view=1", pic + "&view=1", strings.Replace(pic, v, "i."+strings.Repeat("d", 64)+"."+strings.Repeat("a", 64), 1)} {
+		if w := request(bad, ""); w.Code != 400 && w.Code != 403 {
+			t.Error(w.Code, bad)
+		}
+	}
+	send(t, c, map[string]any{"t": "file.open", "id": "unknown", "m": "box:missing", "path": "/x"})
+	if got := get[string](read(t, c), "code"); got != "not_supported" {
+		t.Error(got)
+	}
+	unknown, _ := (&connection{s: f.s, device: f.device.ID}).fileDownloadTicket(fileTarget{"box:missing", "/x"})
+	if w := request(unknown, ""); w.Code != 503 {
+		t.Fatal(w.Code)
+	}
+	b.Phase = "stopped"
+	f.s.State.Box(b)
+	if w := request(download, ""); w.Code != 503 {
+		t.Fatal(w.Code)
+	}
+	if calls.Load() != before || coords.Load() != 0 {
+		t.Fatal(calls.Load(), before, coords.Load())
+	}
+	b.Phase = "running"
+	f.s.State.Box(b)
+	replaced.Store(true)
+	for _, address := range []string{view, pic} {
+		if w := request(address, ""); w.Code != 409 {
+			t.Fatal(w.Code)
+		}
+	}
+	check(t, f.s.Auth.Revoke(t.Context(), f.device.ID))
+	if w := request(pic, "image"); w.Code != 403 {
+		t.Fatal(w.Code)
+	}
+}
+
+func TestBoxFileAbort(t *testing.T) {
+	f := newAPI(t)
+	f.s.State.Box(hub.Box{Box: "b", Phase: "running"})
+	closed := false
+	f.s.Boxes = &Boxes{FileOut: func(ctx context.Context, id string, q boxes.FileRequest) boxes.FileResult {
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) > time.Hour {
+			t.Fatal("no download deadline")
+		}
+		return boxes.FileResult{File: coordapi.FileContents{Data: []byte("a"), Size: 2}, Close: func() { closed = true }, Next: func() ([]byte, string) { return nil, "changed" }}
+	}}
+	w := httptest.NewRecorder()
+	defer func() {
+		if p := recover(); p != http.ErrAbortHandler || w.Body.String() != "a" || !closed {
+			t.Fatal(p, w.Body.String(), closed)
+		}
+	}()
+	f.s.serveBoxFile(w, httptest.NewRequest("GET", "/", nil), fileTarget{"box:b", "/x"}, "", false)
+}

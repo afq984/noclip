@@ -90,7 +90,7 @@ type fileTarget struct {
 }
 
 func (target fileTarget) valid() bool {
-	return target.Machine != "" && len(target.Machine) <= 512 && filepath.IsAbs(target.Path) &&
+	return (!target.inBox() || validBoxPath(target.Path)) && target.Machine != "" && len(target.Machine) <= 512 && filepath.IsAbs(target.Path) &&
 		len(target.Path) <= 4096 && !strings.ContainsRune(target.Path, 0)
 }
 
@@ -100,6 +100,9 @@ func (target fileTarget) binding() string {
 }
 
 func (s *Server) readLinkedFile(ctx context.Context, target fileTarget, offset *int64) coordapi.FileContents {
+	if target.inBox() {
+		return coordapi.FileContents{Error: "box_offline"}
+	}
 	if s.readsItself(target.Machine) {
 		if s.Boxes == nil || s.Boxes.Files == nil {
 			return coordapi.FileContents{Error: "offline"}
@@ -123,10 +126,18 @@ func (s *Server) readLinkedFile(ctx context.Context, target fileTarget, offset *
 }
 
 func (x *connection) fileDownloadTicket(target fileTarget) (string, int64) {
+	return x.fileTicket(target, "")
+}
+func (x *connection) fileTicket(target fileTarget, version string) (string, int64) {
 	now := time.Now()
 	expires := now.Add(fileTicketLife).Truncate(time.Second)
-	token := x.s.blobToken("file", target.binding(), x.device, expires, "")
-	query := url.Values{"m": {target.Machine}, "path": {target.Path}, "t": {token}}
+	binding := target.binding()
+	query := url.Values{"m": {target.Machine}, "path": {target.Path}}
+	if version != "" {
+		binding += "\x00" + version
+		query.Set("v", version)
+	}
+	query.Set("t", x.s.blobToken("file", binding, x.device, expires, ""))
 	return "/v1/file?" + query.Encode(), expires.Sub(now).Milliseconds()
 }
 
@@ -137,6 +148,13 @@ func (x *connection) linkedFileTicket(id string, req map[string]json.RawMessage)
 		return
 	}
 	download, ttl := x.fileDownloadTicket(target)
+	if v := get[string](req, "v"); target.inBox() && v != "" {
+		if !imageVersion.MatchString(v) {
+			x.err(id, "bad_request")
+			return
+		}
+		download, ttl = x.pictureFileTicket(target, v)
+	}
 	x.reply(id, map[string]any{"t": "file.ticket", "download": download, "downloadTTL": ttl}, 0)
 }
 
@@ -146,17 +164,31 @@ func (x *connection) openLinkedFile(id string, req map[string]json.RawMessage) {
 		x.err(id, "bad_request")
 		return
 	}
-	data := x.s.readLinkedFile(x.ctx, target, nil)
+	var data coordapi.FileContents
+	var version string
+	if target.inBox() {
+		out, _ := x.s.boxFile(x.ctx, target, false, "")
+		if out.Close != nil {
+			out.Close()
+		}
+		data, version = out.File, out.Version
+	} else {
+		data = x.s.readLinkedFile(x.ctx, target, nil)
+		version = fileVersion(data)
+	}
 	result := map[string]any{"t": "file.content"}
 	if data.Error == "" && data.Kind != "unknown_large" {
 		download, ttl := x.fileDownloadTicket(target)
 		if data.Kind == "image" {
-			download, ttl = x.pictureFileTicket(target, fileVersion(data))
+			download, ttl = x.pictureFileTicket(target, version)
 			data.Revision = nil // the address has what of it matters
 		}
 		result["download"], result["downloadTTL"] = download, ttl
 		if get[bool](req, "fetch") && len(data.Data) > inlineFile {
 			if data.Kind == "text" {
+				if target.inBox() {
+					download, _ = x.fileTicket(target, version)
+				}
 				result["content"] = download + "&view=1"
 			}
 			data.Data = nil
@@ -179,19 +211,26 @@ func (s *Server) serveLinkedFile(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	binding, life, version := target.binding(), fileTicketLife, query.Get("v")
-	// A view shows what the file holds now, so it takes no picture's address.
-	if version != "" && query.Get("view") != "" {
+	view := query.Get("view")
+	if target.inBox() && !validBoxView(version, view) || !target.inBox() && version != "" && view != "" {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
 	if version != "" {
-		binding, life = binding+"\x00"+version, pictureFileLife
+		binding = binding + "\x00" + version
+		if view == "" {
+			life = pictureFileLife
+		}
 	}
 	if _, ok := s.validBlobToken(ctx, query.Get("t"), "file", binding, "", life); !ok {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	if query.Get("view") == "1" {
+	if target.inBox() {
+		s.serveBoxFile(w, r, target, version, view == "1")
+		return
+	}
+	if view == "1" {
 		s.serveFileView(w, r, target)
 		return
 	}
@@ -306,7 +345,9 @@ func fileFailed(w http.ResponseWriter, target fileTarget, data coordapi.FileCont
 	case "busy":
 		http.Error(w, "Too many files are being read on "+target.Machine+". Try again shortly.", http.StatusServiceUnavailable)
 		return
-	case "offline":
+	case "changed":
+		status = http.StatusConflict
+	case "box_offline", "box_old", "timeout", "offline":
 		status = http.StatusServiceUnavailable
 	case "gone":
 		status = http.StatusNotFound
@@ -330,6 +371,9 @@ func (s *Server) serveFileView(w http.ResponseWriter, r *http.Request, target fi
 		w.WriteHeader(http.StatusUnsupportedMediaType)
 		return
 	}
+	writeFileText(w, r, data)
+}
+func writeFileText(w http.ResponseWriter, r *http.Request, data coordapi.FileContents) {
 	h := w.Header()
 	h.Set("Content-Type", "text/plain; charset=utf-8")
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")

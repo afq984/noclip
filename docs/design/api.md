@@ -1664,6 +1664,20 @@ way to write one.
   the download URL. Besides the errors of a machine's file there are `folder` and `denied`. A `file.open` may be answered
   after later messages; with 8 under way on a connection the next is answered `busy`.
 
+**Files in a box.** With `welcome.boxes.filesOut`, these requests also take `m: "box:<id>"` for a listed box.
+Only a running, ready box can read a file. It resolves the path inside the box, including links
+([box protocol](boxes.md#protocol)). A request never starts the box or goes to a coordinator.
+A preview has five seconds. A growing text gets one more read, cut at its original size.
+A reported size of zero allows up to 1 MiB, then `unknown_large` without Download.
+Pictures must also have known dimensions of at most 50 million pixels within the first 256 KiB.
+A download with a reported size streams to that size on one revision, with one hour in all and 30 seconds
+per write. A picture has 30 seconds in all. A broken transfer aborts the response.
+A picture's version and the version on a fetched text's `content` include the instance and file revision.
+A growing text can still serve the unchanged prefix. Only signed text versions allow `view=1`.
+Renew a picture download with its `v` in `file.ticket`. A changed version gives 409.
+Errors also include `special`, `changed`, `timeout`, `box_reply`, `box_old` and `box_offline` (see the box's status
+or `reason` when boxes are off).
+
 **Past and subagent conversations** that the hub reads itself (`m: "local"`, no coordinator linked, host agents on)
 have the same `links`, relative ones from the folder their own file started in, and `file.open`, `file.ticket` and
 `GET /v1/file` take `m: "local"` for them. Their tool results have no pictures' `url`, and links no `seen`. A host

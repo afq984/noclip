@@ -53,7 +53,7 @@ for (const e of examples)
     await connect();
     const welcome = devices[0]!.got.find((m) => m.t === "welcome")!;
     const snapshot = devices[0]!.got.find((m) => m.t === "agents.snapshot")!;
-    assert.deepEqual(welcome.boxes, e.welcome && { harnesses, ...e.welcome });
+    assert.deepEqual(welcome.boxes, e.welcome && { harnesses, filesOut: true, ...e.welcome });
     assert.deepEqual(snapshot.boxes, e.boxes);
     let restarted: Box[] | undefined;
     for (const step of e.send ?? []) {

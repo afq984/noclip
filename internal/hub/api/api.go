@@ -459,10 +459,9 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 		}
 		x.ids[id] = true
 	}
-	// A box's address never reaches a handler written for terminals. The file
-	// view reads the host's files under its address.
-	hostFile := (t == "file.open" || t == "file.ticket") && get[string](req, "m") == hostMachine
-	if t != "presence" && t != "box.send" && !strings.HasPrefix(t, "conv.") && !hostFile && namesBox(req) {
+	// A box's address never reaches a handler written for terminals.
+	boxFile := (t == "file.open" || t == "file.ticket") && x.s.listedFile(get[string](req, "m"))
+	if t != "presence" && t != "box.send" && !strings.HasPrefix(t, "conv.") && !boxFile && namesBox(req) {
 		if id != "" {
 			x.err(id, "not_supported")
 		}

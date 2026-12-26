@@ -56,6 +56,8 @@ type Boxes struct {
 	// Attach is what a message to a host agent may carry, or nil while they
 	// take no files.
 	Attach *blob.Limits
+	// FileOut reads a file in an already running box.
+	FileOut func(context.Context, string, boxes.FileRequest) boxes.FileResult
 	// Files reads the host's files for the file view; nil while host agents are off.
 	Files *fileview.Pool
 	// Picture reads a picture of a tool's result from a session of a host
@@ -593,6 +595,9 @@ func (s *Server) welcomeBoxes(ctx context.Context, device string, welcome map[st
 		why = cmp.Or(why, "the hub can't read its box messages; its log says why")
 	}
 	told := map[string]any{"harnesses": boxes.Harnesses(), "sendVersion": version}
+	if s.Boxes.FileOut != nil {
+		told["filesOut"] = true
+	}
 	if s.Boxes.Attach != nil {
 		told["attach"] = s.Boxes.Attach
 		told["comments"] = map[string]any{"bytes": boxes.CommentBytes, "count": boxes.CommentCount, "selection": true}

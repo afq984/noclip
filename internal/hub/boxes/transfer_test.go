@@ -131,3 +131,44 @@ func TestFileSlotLimits(t *testing.T) {
 	release()
 	take("d", "/x")
 }
+
+func TestBoxFileHubRestart(t *testing.T) {
+	m, f := manager(t)
+	b, l := f.peer(t, m)
+	admit(getRouter(t, m, b))
+	open := func(m *Manager) FileResult {
+		result := make(chan FileResult, 1)
+		go func() { result <- m.ReadFile(t.Context(), b.ID, FileRequest{Path: "/log", Download: true}) }()
+		until := time.Now().Add(4 * time.Second)
+		check(t, l.SetDeadline(until))
+		peer, err := l.Accept()
+		check(t, err)
+		t.Cleanup(func() { peer.Close() })
+		check(t, peer.SetDeadline(until))
+		check(t, wire.Write(peer, wire.Hello{Version: 1, Instance: b.Instance}))
+		check(t, wire.Read(peer, new(wire.Hello)))
+		var q wire.Request
+		check(t, wire.Read(peer, &q))
+		if q.Path != "/log" || q.Offset != 0 || q.Count != wire.MaxFileChunk {
+			t.Fatal(q)
+		}
+		check(t, wire.Write(peer, wire.FileReply{Chunk: &wire.FileChunk{Size: wire.MaxFileChunk + 1, Data: make([]byte, wire.MaxFileChunk)}}))
+		out := <-result
+		if out.File.Error != "" || len(out.File.Data) != wire.MaxFileChunk {
+			t.Fatal(out.File.Error)
+		}
+		t.Cleanup(out.Close)
+		return out
+	}
+	old := open(m)
+	if !m.Close() {
+		t.Fatal("old hub did not release the router")
+	}
+	fresh := lockRoot(t, m.runtime)
+	check(t, fresh.Attach(f.db))
+	admit(getRouter(t, fresh, b))
+	if data, code := old.Next(); code != "box_offline" || data != nil {
+		t.Fatal("continued after restart", code)
+	}
+	open(fresh)
+}

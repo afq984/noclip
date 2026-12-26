@@ -1224,6 +1224,8 @@ export type HubMessage =
         sendVersion: number;
         /** Boxes are off on this hub, and why. Say so, not that there are none. */
         off?: string;
+        /** The file view can read files inside a running box. */
+        filesOut?: true;
         /** Host agents take files with a message, up to these. Absent: offer no way to add one. */
         attach?: AttachLimits;
         /** Host agents take comments on lines with a message. Absent: offer no way to write one. */
