@@ -216,6 +216,11 @@ func (n *Manager) needsUser(a hub.Agent) bool {
 	if a.Status == "blocked" || a.ChatQuestion != nil {
 		return true
 	}
+	// One that has to catch up, in a stopping or stopped box too
+	// (catch-up.ts, mustCatchUp).
+	if a.Elsewhere != nil && a.Elsewhere.State == "written" {
+		return true
+	}
 	// A turn that the user's own Stop cut off doesn't wait for them
 	// (driver-word.ts, lostOutcome).
 	if a.Outcome != "unknown" || a.Driver != nil && a.Driver.UserStopped {
