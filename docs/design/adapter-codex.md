@@ -41,6 +41,10 @@ Stop sends `turn/interrupt` if a turn is open, and closes the input. Codex exits
 (**measured**, sometimes without `turn/completed`). The answer to the interrupt decides nothing: only `turn/completed`
 ends the turn.
 
+noclip adds nothing to a turn yet. A message goes out once no turn is open and Codex has answered the prompt before it,
+as that one may still begin a turn. A prompt that Codex refuses doesn't hold up the next. What Claude Code makes of a
+message that begins with a slash (`/clear`, `/model`) isn't Codex's: it gets the text.
+
 ## What Codex asks
 
 noclip can't pass a request of Codex's on yet, so it refuses each at once with the error -32601, and the turn goes on

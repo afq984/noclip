@@ -178,7 +178,11 @@ func (m *Manager) saveAgentSend(ctx context.Context, q AgentRequest, rid, sum st
 	}
 	said := msg
 	said.Text = heading(relation, q.Agent, name) + quote(q.Text)
-	line, err := said.line()
+	harness, err := db.harnessOf(ctx, q.Box, q.To)
+	if err != nil {
+		return err
+	}
+	line, err := said.lineFor(harness)
 	if err != nil {
 		return err
 	}

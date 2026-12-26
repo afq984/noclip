@@ -140,8 +140,7 @@ func (r records) oldHolds(ctx context.Context, id string) ([]input, error) {
 // The writer checks eligibility again in the allocation transaction. An agent is
 // first asked what it uses, if that is due. So what a /model or /effort changes is
 // told from what was before, also if it is the first message or follows another.
-// What is held for a Codex agent stays held: nothing here makes its line yet.
-const whereHead = ` WHERE r.box=?1 AND s.instance=?2 AND s.harness='claude' AND ` + isHeld + ` AND ` + currentHold + `
+const whereHead = ` WHERE r.box=?1 AND s.instance=?2 AND ` + isHeld + ` AND ` + currentHold + `
 		AND EXISTS (SELECT 1 FROM box_instances WHERE ` + runningInstance + `)
 		AND EXISTS (SELECT 1 FROM box_processes WHERE box=?1 AND instance=?2 AND process=s.process AND startup='ready')
 		AND NOT EXISTS (SELECT 1 FROM agent_models WHERE box=?1 AND agent=s.agent AND job=s.job AND due=1)
@@ -358,10 +357,6 @@ func allocate(ctx context.Context, c *sql.Conn, w *input, send *bool, hold bool,
 		}
 		return nil
 	}
-	// Much here makes Claude Code's lines. No other harness is sent one.
-	if cli && !hold && harness != "claude" && w.LineVersion != codecs[harness].line {
-		return errStale
-	}
 	if step, ok := startSteps[q.Kind]; cli && ok {
 		if startup != "waiting" || last != step.after {
 			return errStale
@@ -377,10 +372,20 @@ func allocate(ctx context.Context, c *sql.Conn, w *input, send *bool, hold bool,
 		if w.HubID == 0 || g == nil {
 			return errStale
 		}
-		if ok, err := g.mayDispatch(ctx, c, *w, turn); err != nil || !ok {
+		var ok bool
+		if harness == "claude" {
+			ok, err = g.mayDispatch(ctx, c, *w, turn)
+		} else if ok, err = betweenTurns(ctx, c, *w, turn); ok {
+			err = encodeHeld(ctx, c, w)
+		}
+		if err != nil || !ok {
 			return err
 		}
 	} else if !hold && !closing && turn != q.Turn && !anyTurn(q.Kind) {
+		return errStale
+	}
+	// Much here makes Claude Code's lines. No other harness is sent one.
+	if cli && !hold && harness != "claude" && w.LineVersion != codecs[harness].line {
 		return errStale
 	}
 	// Count the wire envelope with one base64 quartet. Avoid encoding

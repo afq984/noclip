@@ -360,7 +360,7 @@ func TestChosen(t *testing.T) {
 		n++
 		s := prompt(b, k)
 		s.RID, s.Text = fmt.Sprintf("b%064d", n), text
-		line, err := s.line()
+		line, err := s.lineFor("claude")
 		check(t, err)
 		do(func(ctx context.Context, c *sql.Conn) error { _, err := saveSend(ctx, c, s, k, "", line); return err })
 		return line.LineID

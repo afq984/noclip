@@ -1,7 +1,6 @@
 package boxes
 
 import (
-	"context"
 	"database/sql"
 	"fmt"
 	"os"
@@ -10,12 +9,97 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
 )
 
-// This hub holds the messages for a Codex agent. A later one sends them, and this one has
-// to go on from wherever that stopped.
+// A Codex agent gets its messages one at a time, each between two turns and with its text
+// whole: its starter's first one, the user's and another agent's. A restart of the hub in
+// a turn sends none twice or early, and one that Codex refuses doesn't hold up the next.
+func TestCodexPrompts(t *testing.T) {
+	noneLost(t)
+	offersCodex(t)
+	f := liveFleet(t, 1)
+	f.paired(t, "device")
+	id := f.ids[0]
+	f.agent(t, id, "a", idles)
+	f.ready(t, id, "a")
+	i := codexIntent(t, "x", map[string]string{"thread": thread1,
+		"says-prompt": codexTurn(thread1, "one", "inProgress"), "until-prompt": "", "ends-prompt": codexTurn(thread1, "one", "completed"),
+		"fails-prompt2": "", "says-prompt3": codexTurn(thread1, "three", "inProgress") + codexTurn(thread1, "three", "completed"), "later-prompt4": ""})
+	dir := i.Requested.Folder
+	first := StartMessage{RID: randomRID(), Text: "Why is a <b> \"red\"?\n\nLook \u2028 here"}
+	i.Source, i.Message = agentSource+"a", first.digest()
+	by := AgentRequest{Box: id, Agent: "a", Run: f.childOf(t, id, "a").Job}
+	_, err := f.opened(t, id).startCodex(t.Context(), i, messaging{}, startIn{first: first, asked: &asked{by, heading("the agent that started you", "a", ""), ""}})
+	check(t, err)
+	f.m.Wake(id)
+	heard := []string{heading("the agent that started you", "a", "") + quote(first.Text)}
+	hears := func(n int) {
+		t.Helper()
+		until(t, fmt.Sprint(n, " prompts"), func() bool { return strings.Count(codexSent(t, dir), "turn/start") >= n })
+		f.m.Wake(id)
+		f.quiet(id, "x")
+		if got := codexHeard(t, dir); !slices.Equal(got, heard[:n]) {
+			t.Fatalf("heard %q, want %q", got, heard[:n])
+		}
+	}
+	hears(1)
+
+	run := f.childOf(t, id, "x").Job
+	sends := func(text string) string {
+		t.Helper()
+		s := Send{Device: "device", RID: randomRID(), Box: id, Agent: "x", Run: run, Kind: "text", Text: text}
+		if got, err := f.m.Send(t.Context(), s, 1000, 10); err != nil || got.State != "queued" {
+			t.Fatalf("%+v (%v)", got, err)
+		}
+		heard = append(heard, text)
+		return s.RID
+	}
+	reads := func(rid, state, outcome string) {
+		t.Helper()
+		until(t, state+" "+outcome, func() bool { s := f.appSays(t, "device")[rid]; return s.State == state && s.Outcome == outcome })
+	}
+	asks := func(text string) {
+		t.Helper()
+		by.Key, by.To, by.Text = text, "x", text
+		if _, err := f.m.SaveAgentRequest(t.Context(), f.s, by, func() error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		heard = append(heard, heading("the agent that started you", "a", "")+quote(text))
+	}
+	refused := sends("/model big")
+	asks("Say <it>.")
+	unanswered := sends("/clear")
+	asks("Last.")
+	hears(1)
+	f.hub(t)
+	f.hear()
+	f.opened(t, id)
+	hears(1)
+	reads(refused, "queued", "")
+
+	check(t, os.WriteFile(dir+"/go-prompt", nil, 0600))
+	hears(4) // the fourth waits for its answer, and may begin a turn
+	reads(refused, "done", "failed")
+	check(t, os.WriteFile(dir+"/go-prompt4", nil, 0600))
+	reads(unanswered, "done", "delivered")
+	hears(4)
+	for _, table := range []string{"agent_choices", "agent_clears"} { // what Claude Code makes of such messages
+		if n := count(t, f.db, table); n != 0 {
+			t.Error(n, "rows in", table)
+		}
+	}
+	f.stopAgent(t, id, "x")
+	f.ended(t, id, "x")
+	var body []byte
+	check(t, f.db.DB.QueryRow("SELECT body FROM box_requests WHERE request_key GLOB 'notice/undelivered/*'").Scan(&body))
+	if said := heldText(body); !strings.HasSuffix(said, "\n\n"+quote("Last.")) {
+		t.Errorf("its sender hears %q", said)
+	}
+	if n := len(codexHeard(t, dir)); n != 4 {
+		t.Error("heard", n)
+	}
+}
 
 // holdFor saves a message for an agent, as a later hub does, and returns its rid.
 func (f *fixture) holdFor(t *testing.T, k child, agent, text string) (rid string) {
@@ -30,42 +114,22 @@ func (f *fixture) holdFor(t *testing.T, k child, agent, text string) (rid string
 	return s.RID
 }
 
-// encodes makes the message that an agent has on hold the line that Codex is sent, and
-// reserves makes that its next write.
-func (f *fixture) encodes(t *testing.T, k child) input {
+// reserves makes the message that an agent has on hold its next write, without writing it.
+func (f *fixture) reserves(t *testing.T, k child) input {
 	t.Helper()
-	held := func() input {
-		t.Helper()
-		all, err := f.inputs(t.Context(), " WHERE r.box=? AND r.job=? AND r.state='held'", k.Box, k.Job)
-		check(t, err)
-		if len(all) != 1 {
-			t.Fatalf("holds %+v", all)
-		}
-		return all[0]
-	}
-	w := held()
-	var thread string
-	check(t, f.db.DB.QueryRow("SELECT session FROM box_starts WHERE job=?", k.Job).Scan(&thread))
-	line, err := codex.PromptLine(w.LineID, thread, heldText(w.Body))
+	all, err := f.inputs(t.Context(), " WHERE r.box=? AND r.job=? AND r.state='held'", k.Box, k.Job)
 	check(t, err)
-	f.exec(t, "UPDATE box_requests SET body=?,line_version=?,line_bytes=? WHERE hub_id=? AND box=?", line.Bytes, codex.LineVersion, len(line.Bytes), w.HubID, w.Box)
-	return held()
-}
-
-func reserves(ctx context.Context, db records, w input) (input, bool, error) {
-	return db.promote(ctx, w, &gate{eligible: func(claude.Queue) (bool, error) { return true, nil }})
-}
-
-func (f *fleet) sendsHeld(t *testing.T, r *router, k child) {
-	t.Helper()
-	w := f.encodes(t, k)
-	w, err := r.issueInput(t.Context(), w, nil, func(ctx context.Context, db records) (input, bool, error) { return reserves(ctx, db, w) })
-	if err != nil || w.Outcome != "written" {
-		t.Fatalf("%+v (%v)", w, err)
+	if len(all) != 1 {
+		t.Fatalf("holds %+v", all)
 	}
+	w, send, err := f.dispatchHeld(t.Context(), all[0])
+	if err != nil || !send {
+		t.Fatal(send, err)
+	}
+	return w
 }
 
-// A later hub leaves Codex agents at every point of a turn. This one tells the user what
+// A hub leaves Codex agents at every point of a turn. The next one tells the user what
 // became of each message, goes on with each turn and keeps what there is to resume, while
 // a Claude Code agent in their box works.
 func TestCodexTurnCut(t *testing.T) {
@@ -88,8 +152,8 @@ func TestCodexTurnCut(t *testing.T) {
 		files               map[string]string
 		then, stopped, turn string
 	}{
-		"held":       {nil, "idle queued", "refused", ""},
-		"unwritten":  {nil, "idle queued", "refused", ""},
+		"held":       {nil, "working delivered", "delivered", "one"},
+		"unwritten":  {nil, "working delivered", "delivered", "one"},
 		"unsettled":  {map[string]string{"says-prompt": begins}, "working delivered", "delivered", "one"},
 		"unanswered": {map[string]string{"later-prompt": "", "says-prompt": begins}, "working delivered", "delivered", "one"},
 		"accepted":   {map[string]string{"then-prompt": "", "says-prompt": begins}, "working delivered", "delivered", "one"},
@@ -127,11 +191,15 @@ func TestCodexTurnCut(t *testing.T) {
 	for name, a := range agents {
 		f.ready(t, id, name)
 		kids[name] = f.childOf(t, id, name)
-		rids[name] = f.holdFor(t, kids[name], name, text)
 		if name == "held" || name == "unwritten" {
 			continue
 		}
-		f.sendsHeld(t, r, kids[name])
+		rids[name] = f.holdFor(t, kids[name], name, text)
+		f.m.Wake(id)
+		until(t, name+" to be sent it", func() (sent bool) {
+			check(t, f.db.DB.QueryRow("SELECT EXISTS (SELECT 1 FROM box_inputs WHERE request_key=? AND outcome='written')", "send/"+rids[name]).Scan(&sent))
+			return sent
+		})
 		if _, waits := a.files["later-prompt"]; !waits {
 			until(t, name, func() bool { return reads(name) == a.then })
 		}
@@ -150,9 +218,10 @@ func TestCodexTurnCut(t *testing.T) {
 		t.Fatal("shutdown left a box call behind")
 	}
 	f.m = nil
-	if _, send, err := reserves(t.Context(), f.records, f.encodes(t, kids["unwritten"])); err != nil || !send {
-		t.Fatal(send, err)
+	for _, name := range []string{"held", "unwritten"} {
+		rids[name] = f.holdFor(t, kids[name], name, text)
 	}
+	f.reserves(t, kids["unwritten"])
 	f.exec(t, "UPDATE box_inputs SET outcome='pending' WHERE request_key=?", "send/"+rids["unsettled"])
 	f.exec(t, "UPDATE box_requests SET body=CAST(printf('%.*c',line_bytes-1,'x')||char(10) AS BLOB) WHERE request_key=?", "send/"+rids["unsettled"])
 	check(t, os.WriteFile(dirs["unread"]+"/go-prompt", nil, 0600))
@@ -173,11 +242,7 @@ func TestCodexTurnCut(t *testing.T) {
 	}
 	for name, a := range agents {
 		until(t, name+" to read "+a.then, func() bool { return reads(name) == a.then })
-		sent := upTo["thread"] + " turn/start"
-		if strings.HasSuffix(a.then, "queued") {
-			sent = upTo["thread"]
-		}
-		if got := codexSent(t, dirs[name]); got != sent {
+		if got := codexSent(t, dirs[name]); got != upTo["thread"]+" turn/start" {
 			t.Errorf("%s was sent %s", name, got)
 		}
 	}

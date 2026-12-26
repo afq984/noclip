@@ -121,6 +121,49 @@ func endedTurns(ctx context.Context, c *sql.Conn, k child, events []event) (map[
 	return ended, nil
 }
 
+// betweenTurns says whether w can be a Codex agent's next prompt now: noclip adds nothing
+// to a turn, and a prompt that Codex hasn't answered may still begin one. As each waits
+// for the one before, only the last one is looked at.
+func betweenTurns(ctx context.Context, c *sql.Conn, w input, turn string) (ok bool, err error) {
+	if turn != "" {
+		return false, nil
+	}
+	err = c.QueryRowContext(ctx, `SELECT ?4=(SELECT min(hub_id) FROM box_requests INDEXED BY box_request_held WHERE box=?1 AND job=?5 AND state='held')
+		AND NOT EXISTS (SELECT 1 FROM devices WHERE id=?6 AND revoked_at IS NOT NULL)
+		AND NOT EXISTS (SELECT 1 FROM box_inputs WHERE box=?1 AND instance=?2 AND process=?3 AND outcome='pending')
+		AND coalesce((SELECT EXISTS (SELECT 1 FROM box_events e INDEXED BY box_event_match
+				WHERE e.box=r.box AND e.matched_hub_id=r.hub_id AND e.kind='receipt' AND e.decision='applied')
+			FROM box_inputs i JOIN box_requests r USING(box,source,request_key)
+			WHERE i.box=?1 AND i.instance=?2 AND i.process=?3 AND r.kind='message' ORDER BY i.input_id DESC LIMIT 1),1)`,
+		w.Box, w.Instance, w.Process, w.HubID, w.Job, w.Source).Scan(&ok)
+	return ok, err
+}
+
+// encodeHeld makes a message on hold the line that Codex is sent. One that the box didn't
+// take is that already.
+func encodeHeld(ctx context.Context, c *sql.Conn, w *input) error {
+	if w.LineVersion != textVersion {
+		return nil
+	}
+	var thread string
+	if err := c.QueryRowContext(ctx, "SELECT session FROM box_starts WHERE box=? AND job=?", w.Box, w.Job).Scan(&thread); err != nil {
+		return err
+	}
+	line, err := codexLine(codex.PromptLine(w.LineID, thread, heldText(w.Body)))
+	if err != nil {
+		return err
+	}
+	w.inputLine, w.LineBytes = line, len(line.Body)
+	return changeOne(ctx, c, "UPDATE box_requests SET body=?,line_version=?,line_bytes=? WHERE box=? AND hub_id=? AND state='held'",
+		w.Body, w.LineVersion, w.LineBytes, w.Box, w.HubID)
+}
+
+// harnessOf is an agent's, or "" if there is no such agent.
+func (r records) harnessOf(ctx context.Context, box, agent string) (harness string, err error) {
+	err = r.db.DB.QueryRowContext(ctx, "SELECT coalesce(max(harness),'') FROM box_drivers WHERE box=? AND agent=?", box, agent).Scan(&harness)
+	return harness, err
+}
+
 // textVersion marks the body of a held message that is its text, as a JSON string.
 const textVersion = "noclip-text/1"
 

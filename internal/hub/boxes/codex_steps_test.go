@@ -22,7 +22,8 @@ import (
 // fakeCodex answers the steps of its start, each prompt and an Interrupt, and keeps what it is sent in
 // the file in of its folder. There it also finds its thread, what it ends with, and for
 // each step what it says after its answer, and whether it exits, or fails, or waits for a
-// go before the answer (later) or after it (then).
+// go before the answer (later), after it (then) or after what it says (until), before what
+// ends it. The step of its second prompt is prompt2, and so on.
 const fakeCodex = `#!/bin/sh
 printf '%s\n' "$*" >args; env >env
 waits() { while [ -e $1-$step ] && [ ! -e go-$step ]; do [ -d "/proc/$PPID" ] && [ -d "$PWD" ] || exit 9; sleep .02; done; }
@@ -31,7 +32,7 @@ while read -r line; do
 	case $line in
 	*'"method":"initialize"'*) step=handshake; answer='"result":{}';;
 	*'"method":"thread/'*) step=thread; answer="\"result\":{\"thread\":{\"id\":\"$(cat thread)\"}}";;
-	*'"method":"turn/start"'*) step=prompt; answer='"result":{"turn":{"id":"one","status":"inProgress"}}';;
+	*'"method":"turn/start"'*) n=$((n+1)); step=prompt${n#1}; answer="\"result\":{\"turn\":{\"id\":\"$(echo one two three four | cut -d' ' -f$n)\",\"status\":\"inProgress\"}}";;
 	*'"method":"turn/interrupt"'*) step=interrupt; answer='"result":{}';;
 	*) continue;;
 	esac
@@ -42,7 +43,8 @@ while read -r line; do
 	printf '{"id":"%s",%s}\n' "$id" "$answer"
 	waits then
 	[ ! -e says-$step ] || cat says-$step
-	[ $step != prompt ] || rm -f says-$step
+	waits until
+	[ ! -e ends-$step ] || cat ends-$step
 done
 [ ! -e ends ] || cat ends
 echo bye >&2
@@ -57,6 +59,17 @@ func withCodex(t *testing.T) {
 	original := harness.Table
 	t.Cleanup(func() { harness.Table = original })
 	harness.Table = []harness.Entry{{Name: harness.Codex, Command: command}}
+}
+
+// offersCodex is a hub that offers Codex agents. It comes before the fleet too.
+func offersCodex(t *testing.T) {
+	t.Helper()
+	withCodex(t)
+	was := codecs["codex"]
+	t.Cleanup(func() { codecs["codex"] = was })
+	now := was
+	now.offered = true
+	codecs["codex"] = now
 }
 
 // codexIntent is a new agent with its own folder, which has these files.
@@ -109,6 +122,19 @@ func codexSent(t *testing.T, dir string) string {
 		all = append(all, said.Method)
 	}
 	return strings.Join(all, " ")
+}
+
+// codexHeard are the texts of the prompts that an agent was sent, in order.
+func codexHeard(t *testing.T, dir string) (all []string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, "in"))
+	check(t, err)
+	for line := range strings.Lines(string(data)) {
+		if text := codex.PromptText([]byte(line)); text != "" {
+			all = append(all, text)
+		}
+	}
+	return all
 }
 
 type threadParams struct{ Cwd, Model, ThreadID, DeveloperInstructions, ApprovalPolicy, Sandbox string }
@@ -436,59 +462,6 @@ func TestCodexSentNoClaude(t *testing.T) {
 	}
 	if sent := codexSent(t, dir); sent != upTo["thread"] || count(t, f.db, "box_inputs") != 2 {
 		t.Error("was sent", sent)
-	}
-}
-
-// A Codex agent's first message is saved with its start and stays held: a restart
-// neither sends nor loses it. When the agent ends, its sender gets it back.
-func TestCodexHoldsMessage(t *testing.T) {
-	noneLost(t)
-	withCodex(t)
-	f := liveFleet(t, 1)
-	id := f.ids[0]
-	f.agent(t, id, "a", idles)
-	f.ready(t, id, "a")
-	i := codexIntent(t, "x", map[string]string{"thread": thread1})
-	first := StartMessage{RID: randomRID(), Text: "Why is a <b> \"red\"?\n\nLook \u2028 here"}
-	i.Source, i.Message = agentSource+"a", first.digest()
-	by := &asked{AgentRequest{Box: id, Agent: "a", Run: f.childOf(t, id, "a").Job}, heading("the agent that started you", "a", ""), ""}
-	_, err := f.opened(t, id).startCodex(t.Context(), i, messaging{}, startIn{first: first, asked: by})
-	check(t, err)
-	f.m.Wake(id)
-	f.ready(t, id, "x")
-	holds := func() {
-		t.Helper()
-		f.m.Wake(id)
-		f.quiet(id, "x")
-		var state, version string
-		var body []byte
-		check(t, f.db.DB.QueryRow("SELECT state,line_version,body FROM box_requests WHERE job=? AND kind='message'", f.childOf(t, id, "x").Job).
-			Scan(&state, &version, &body))
-		var text string
-		check(t, json.Unmarshal(body, &text))
-		if state != "held" || version != textVersion || text != by.heading+quote(first.Text) || heldText(body) != text {
-			t.Errorf("%s as %s: %q", state, version, body)
-		}
-		if sent := codexSent(t, i.Requested.Folder); sent != upTo["thread"] {
-			t.Error("was sent", sent)
-		}
-		if heads, err := f.holdHeads(t.Context(), box{ID: id, Instance: f.childOf(t, id, "x").Instance}); err != nil || len(heads) != 0 {
-			t.Errorf("%+v is to go (%v)", heads, err)
-		}
-	}
-	holds()
-	f.hub(t)
-	f.hear()
-	f.opened(t, id)
-	holds()
-	f.stopAgent(t, id, "x")
-	f.ended(t, id, "x")
-	var state string
-	var body []byte
-	check(t, f.db.DB.QueryRow("SELECT state FROM box_requests WHERE request_key=?", "send/"+first.RID).Scan(&state))
-	check(t, f.db.DB.QueryRow("SELECT body FROM box_requests WHERE request_key GLOB 'notice/undelivered/*'").Scan(&body))
-	if said := heldText(body); state != "discarded" || !strings.HasSuffix(said, "\n\n"+quote(first.Text)) {
-		t.Errorf("%s, and its sender hears %q", state, said)
 	}
 }
 

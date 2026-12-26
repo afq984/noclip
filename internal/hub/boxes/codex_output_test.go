@@ -240,7 +240,7 @@ func TestCodexStarterHears(t *testing.T) {
 	if len(held) != 1 || held[0].State != "held" || held[0].LineVersion != textVersion || heldText(held[0].Body) != want {
 		t.Fatalf("holds %+v, want %q", held, want)
 	}
-	if text := heldText(p.encodes(t, p.k).Body); text != want {
+	if text := heldText(p.reserves(t, p.k).Body); text != want {
 		t.Errorf("Codex is sent %q", text)
 	}
 }

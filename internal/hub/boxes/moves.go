@@ -55,7 +55,7 @@ func Before(ctx context.Context, db *store.Store, box, session string) (before s
 // An agent that another one started keeps the name it was given.
 func clearOrName(ctx context.Context, c *sql.Conn, w input) error {
 	text := heldText(w.Body)
-	if claude.Clears(text) { // it may go again, if the box didn't take it
+	if w.LineVersion == claude.LineVersion && claude.Clears(text) { // it may go again, if the box didn't take it
 		_, err := c.ExecContext(ctx, "INSERT OR IGNORE INTO agent_clears(box,hub_id) VALUES(?,?)", w.Box, w.HubID)
 		return err
 	}
