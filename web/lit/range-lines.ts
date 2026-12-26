@@ -41,7 +41,8 @@ export class RangeLines implements ReactiveController {
   private watched: Element | undefined;
   private standing: Row[] = [];
   private frame = 0;
-  /** The words of the waiting comments, and of the one that stands out, drawn over them. */
+  /** The words of the comments that wait, and of the one that stands out: drawn over the others,
+   * where they share words. */
   private words =
     "highlights" in CSS
       ? { waiting: new Highlight(), stands: new Highlight() }
@@ -145,8 +146,8 @@ export class RangeLines implements ReactiveController {
           ? wordsInText(old, selection.text)
           : wordsIn(on, selection);
       for (const range of words) {
-        this.words?.waiting.add(range);
-        if (card === stands) this.words?.stands.add(range);
+        // Not both: the dashes would show at the edges of the solid line.
+        this.words?.[card === stands ? "stands" : "waiting"].add(range);
       }
       if (card === stands) {
         this.standing = on;

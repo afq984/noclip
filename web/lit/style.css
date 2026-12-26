@@ -5162,10 +5162,6 @@ tr > * > .md-plus {
   text-decoration-thickness: 2px;
   text-underline-offset: 4px;
 }
-/* Code in the words has that ground already: under the selection it's a step darker. */
-code::highlight(comment-words-stands) {
-  background-color: var(--bg-active);
-}
 /* At a desk, at the end of a selection. */
 .select-comment {
   position: absolute;
@@ -5178,10 +5174,22 @@ code::highlight(comment-words-stands) {
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
   background: var(--bg-card);
-  box-shadow: var(--shadow-1);
+  box-shadow: var(--shadow-2);
   color: var(--text);
-  font: var(--text-sm) / 1 var(--font-sans);
+  font: var(--weight-medium) var(--text-md) / 1 var(--font-sans);
   cursor: pointer;
+}
+/* It lies over the text, which mustn't show through. */
+.select-comment:hover {
+  background: linear-gradient(var(--bg-hover) 0 0) var(--bg-card);
+}
+.select-comment:active {
+  background: linear-gradient(var(--bg-active) 0 0) var(--bg-card);
+}
+.select-comment svg {
+  width: 16px;
+  height: 16px;
+  color: var(--text-muted);
 }
 .comment-bar > .comment-words {
   overflow: hidden;
