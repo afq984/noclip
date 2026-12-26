@@ -981,7 +981,7 @@ test("a long title is cut, never the revision or the place; no counts where noth
     locator.evaluate((el) => el.scrollWidth > el.clientWidth);
   const earlier = log.locator("button.change-past");
   await expect(earlier).toHaveText(`${title} · Revision 1`);
-  expect(await cut(earlier.locator("bdi"))).toBe(true);
+  await expect.poll(() => cut(earlier.locator("bdi"))).toBe(true);
   await expect(earlier.locator("span span")).toBeInViewport({ ratio: 1 });
 
   await earlier.click();
@@ -994,7 +994,8 @@ test("a long title is cut, never the revision or the place; no counts where noth
   // The message names it by the title the conversation has.
   const named = log.locator(".comment-row small");
   await expect(named).toHaveText(`keys.go:50 · ${title} · revision 1`);
-  expect(await cut(named.locator("bdi"))).toBe(true);
+  // Polled: the message is drawn anew as the conversation takes it in.
+  await expect.poll(() => cut(named.locator("bdi"))).toBe(true);
   for (const part of await named.locator("span").all())
     await expect(part).toBeInViewport({ ratio: 1 });
   // One row: the title gives way before anything moves to the next.
