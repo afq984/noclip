@@ -1794,7 +1794,7 @@ test.describe("selected text at a desk", () => {
     await expect(writing(page)).toBeFocused();
     await expect(button(page)).toHaveCount(0);
     await expect(view(page).locator(".comment--writing small")).toHaveText(
-      "Line 3 “c.path”",
+      "Line 3:17 “c.path”",
     );
     // The words stay marked while one writes, and only they. No dashes under the solid line.
     expect(await underlined(page, "comment-words-stands")).toEqual(["c.path"]);
@@ -1809,11 +1809,11 @@ test.describe("selected text at a desk", () => {
     await page.mouse.move(0, 0);
     expect(await underlined(page)).toEqual(["c.path"]);
     expect(await underlined(page, "comment-words-stands")).toEqual([]);
-    await expect(onWhat(page)).toHaveText("Line 3 “c.path”");
+    await expect(onWhat(page)).toHaveText("Line 3:17 “c.path”");
     await close(page);
     await chip(page).click();
     await expect(sheet(page).locator(".comment-row small")).toHaveText(
-      "serve.go:3 · “c.path”",
+      "serve.go:3:17 · “c.path”",
     );
     await page.keyboard.press("Escape");
     await send(page).click();
@@ -1827,7 +1827,7 @@ test.describe("selected text at a desk", () => {
       },
     ]);
     await expect(said(page).locator(".comment-row small")).toHaveText(
-      "serve.go:3 · “c.path”",
+      "serve.go:3:17 · “c.path”",
     );
   });
 
@@ -1839,11 +1839,11 @@ test.describe("selected text at a desk", () => {
     await page.mouse.dblclick(word.x, word.y);
     await button(page).click();
     await write(page, "a word");
-    await expect(onWhat(page)).toHaveText("Line 5 “return”");
+    await expect(onWhat(page)).toHaveText("Line 5:2 “return”");
     await page.mouse.click(word.x, word.y, { clickCount: 3 });
     await button(page).click();
     await write(page, "the line");
-    await expect(onWhat(page)).toHaveText(["Line 5 “return”", "Line 5"]);
+    await expect(onWhat(page)).toHaveText(["Line 5:2 “return”", "Line 5"]);
     // Several whole lines, too.
     await drag(page, [code_(page, 3), 0], [code_(page, 4), 15]);
     await button(page).click();
@@ -1863,7 +1863,7 @@ test.describe("selected text at a desk", () => {
     await button(page).click();
     await write(page, "both");
     await expect(onWhat(page).last()).toHaveText(
-      "Lines 3–4 “c.path + c.path if path”",
+      "Lines 3:8–4:7 “c.path + c.path if path”",
     );
     await close(page);
     await send(page).click();
@@ -1905,7 +1905,7 @@ test.describe("selected text at a desk", () => {
     await drag(page, [code_(page, 3), 6], [code_(page, 3), 14]);
     await button(page).click();
     await expect(view(page).locator(".comment--writing small")).toHaveText(
-      "Line 3 “c.path”",
+      "Line 3:8 “c.path”",
     );
   });
 
@@ -1920,7 +1920,7 @@ test.describe("selected text at a desk", () => {
     expect(await selectedNow(page)).toBe("c.path");
     await button(page).click();
     await expect(view(page).locator(".comment--writing small")).toHaveText(
-      "Line 3 “c.path”",
+      "Line 3:8 “c.path”",
     );
     await page.keyboard.press("Escape");
     await drag(page, [code_(page, 3), 7], [code_(page, 3), 13]);
@@ -1972,7 +1972,7 @@ test.describe("selected text at a desk", () => {
     await close(page);
     await give(page, ["new first line", ...words]);
     await file(page);
-    await expect(onWhat(page)).toHaveText("Line 4 “c.path”");
+    await expect(onWhat(page)).toHaveText("Line 4:17 “c.path”");
     expect(await underlined(page)).toEqual(["c.path"]);
     await close(page);
     await give(
@@ -2196,6 +2196,204 @@ test.describe("selected text in prose", () => {
   });
 });
 
+test.describe("the column in Markdown", () => {
+  test.use({ viewport: { width: 1106, height: 723 } });
+
+  const doc = [
+    "see [api.md](api.md) here", // 1
+    "",
+    "all **so** *on* and `code` now", // 3
+    "",
+    "soft wrapped words go", // 5
+    "on to the next line",
+    "",
+    "> quoted words here", // 8
+    "",
+    "- first",
+    "  - nested item word", // 11
+    "",
+    "| name | what |",
+    "| ---- | ---- |",
+    "|one|thing|", // 15
+    "",
+    "- in a list:",
+    "",
+    "  ```go",
+    "  x := value",
+    "  ```",
+    "",
+    "🎉 then 𝒙 marks it", // 23
+  ];
+  /** Where `words` begin in line `n` of the file, or end, in code points. */
+  const at = (n: number, words: string, end = false) => {
+    const line = doc[n - 1]!;
+    return [...line.slice(0, line.indexOf(words) + (end ? words.length : 0))]
+      .length;
+  };
+  /** Selects from the first `from` in the part of line `n` to the end of the next `to`, as
+   * a drag does. */
+  const pick = async (page: Page, n: number, from: string, to = from) => {
+    await view(page)
+      .locator(`[data-from="${n}"]`)
+      .last()
+      .evaluate(
+        (part, [from, to]) => {
+          const texts: Text[] = [];
+          const walk = document.createTreeWalker(
+            part.closest(".prose")!,
+            NodeFilter.SHOW_TEXT,
+          );
+          while (walk.nextNode()) texts.push(walk.currentNode as Text);
+          const first = texts.findIndex(
+            (t) => part.contains(t) && t.data.includes(from!),
+          );
+          const last = texts.findIndex(
+            (t, i) => i >= first && t.data.includes(to!),
+          );
+          const range = document.createRange();
+          range.setStart(texts[first]!, texts[first]!.data.indexOf(from!));
+          range.setEnd(
+            texts[last]!,
+            texts[last]!.data.indexOf(to!) + to!.length,
+          );
+          part.scrollIntoView({ block: "center" });
+          getSelection()!.removeAllRanges();
+          getSelection()!.addRange(range);
+          part.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+        },
+        [from, to],
+      );
+    await button(page).click();
+  };
+
+  test("a place in the source goes with words where it's certain, and names them", async ({
+    page,
+  }) => {
+    await open(page);
+    // With a byte order mark, which is no character of the first line.
+    const body = Buffer.from("\uFEFF" + doc.join("\n") + "\n");
+    await page.evaluate(
+      ({ path, size, data }) =>
+        window.__mockHub!.setFile(
+          path,
+          { kind: "text", size, modified: 1, data },
+          "/v1/file?t=one",
+        ),
+      { path: notes, size: body.length, data: body.toString("base64") },
+    );
+    await page.evaluate(
+      (event) =>
+        window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [event]),
+      {
+        ...link,
+        id: "902:0" as const,
+        text: "The [notes](notes.md).",
+        links: [{ target: "notes.md", path: notes }],
+      },
+    );
+    await record(page);
+    await transcript(page).getByRole("link", { name: "notes" }).click();
+
+    /** The line, the words picked, and what's known of their place in the source. */
+    const cases: [number, [string, string?], string, object | undefined][] = [
+      // The link's address has its word too, so it could be either; so only where the words
+      // begin is said where they end at it.
+      [1, ["api.md"], "“api.md”", undefined],
+      [1, ["see", "api.md"], "“see api.md”", { from: [0, at(1, "see")] }],
+      [
+        1,
+        ["here"],
+        "“here”",
+        { from: [0, at(1, "here")], to: [0, at(1, "here", true)] },
+      ],
+      [
+        3,
+        ["so", "code"],
+        "“so on and code”",
+        { from: [0, at(3, "so")], to: [0, at(3, "code", true)] },
+      ],
+      [
+        5,
+        ["words", "on to"],
+        "“words go on to”",
+        { from: [0, at(5, "words")], to: [1, at(6, "on to", true)] },
+      ],
+      [
+        8,
+        ["words here"],
+        "“words here”",
+        { from: [0, at(8, "words")], to: [0, at(8, "here", true)] },
+      ],
+      // Over two parts, with the lines counted from the first one's.
+      [
+        8,
+        ["quoted", "fir"],
+        "“quoted words here fir”",
+        { from: [0, at(8, "quoted")], to: [2, at(10, "fir", true)] },
+      ],
+      [
+        11,
+        ["item word"],
+        "“item word”",
+        { from: [0, at(11, "item")], to: [0, at(11, "word", true)] },
+      ],
+      [
+        15,
+        ["thing"],
+        "“thing”",
+        { from: [0, at(15, "thing")], to: [0, at(15, "thing", true)] },
+      ],
+      [
+        19,
+        ["value"],
+        "“value”",
+        { from: [1, at(20, "value")], to: [1, at(20, "value", true)] },
+      ],
+      [
+        23,
+        ["marks it"],
+        "“marks it”",
+        { from: [0, at(23, "marks")], to: [0, at(23, "it", true)] },
+      ],
+    ];
+    for (const [n, [from, to], words] of cases) {
+      await pick(page, n, from, to);
+      // No line numbers are on screen here, so none in the box.
+      await expect(view(page).locator(".comment--writing small")).toHaveText(
+        words,
+      );
+      await writing(page).fill(`on ${n}`);
+      await writing(page).press("Enter");
+      await expect(writing(page)).toHaveCount(0);
+    }
+    await close(page);
+    await send(page).click();
+    await expect.poll(() => sent(page)).toHaveLength(1);
+    const comments = (await sentComments(page)) as {
+      line: number;
+      selection: { source?: object; shown?: boolean };
+    }[];
+    expect(comments.map((c) => [c.line, c.selection.source])).toEqual(
+      cases.map(([n, , , source]) => [n, source]),
+    );
+    expect(comments.every((c) => c.selection.shown)).toBe(true);
+    await said(page).getByRole("button", { name: /more/ }).click();
+    await expect(said(page).locator(".comment-row small")).toHaveText([
+      "notes.md:1 · “api.md”",
+      "notes.md:1:1 · “see api.md”",
+      "notes.md:1:22 · “here”",
+      "notes.md:3:7 · “so on and code”",
+      "notes.md:5:14–6:5 · “words go on to”",
+      "notes.md:8:10 · “words here”",
+      "notes.md:8:3–10:5 · “quoted words here fir”",
+      "notes.md:11:12 · “item word”",
+      "notes.md:15:6 · “thing”",
+      "notes.md:20:8 · “value”",
+      "notes.md:23:10 · “marks it”",
+    ]);
+  });
+});
+
 test.describe("selected text on a phone", () => {
   test.use({ hasTouch: true, isMobile: true });
 
@@ -2241,7 +2439,7 @@ test.describe("selected text on a phone", () => {
     await page.waitForTimeout(50);
     await comment.dispatchEvent("click");
     await expect(view(page).locator(".comment--writing small")).toHaveText(
-      "Line 3 “c.path”",
+      "Line 3:8 “c.path”",
     );
   });
 });

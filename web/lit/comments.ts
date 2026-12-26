@@ -254,6 +254,40 @@ export const commentCount = (n: number) => `${n} comment${n === 1 ? "" : "s"}`;
 /** Selected words as a comment's place names them, on one line. */
 export const inQuotes = (text: string) => `“${text.replace(/\s+/g, " ")}”`;
 
-/** `serve.go:42`, `serve.go:42–43`. */
+const ordinal = (n: number) =>
+  `${n}${(n % 100 > 10 && n % 100 < 14 ? "" : ["", "st", "nd", "rd"][n % 10]) || "th"}`;
+
+/** What a comment's place and words are called, in its box, a list and a message alike. Selected
+ * text has its column too, counted from 1 as editors count; in Markdown only where that's certain
+ * of its place in the source. Where there's no column and the words repeat, which of them it is
+ * stands behind them: `words` behind the place, `alone` where no numbers are on screen. */
+export function commentName(c: LineComment) {
+  const s = c.selection;
+  let place = c.endLine ? `${c.line}–${c.endLine}` : `${c.line}`,
+    plural = !!c.endLine,
+    column = false;
+  if (s && !s.shown) {
+    column = true;
+    place = c.endLine
+      ? `${c.line}:${s.from + 1}–${c.endLine}:${s.to}`
+      : `${c.line}:${s.from + 1}`;
+  } else if (s?.source) {
+    const { from, to } = s.source;
+    column = true;
+    plural = !!to && to[0] !== from[0];
+    place = `${c.line + from[0]}:${from[1] + 1}`;
+    if (plural) place += `–${c.line + to![0]}:${to![1]}`;
+  }
+  const words = s && inQuotes(s.text),
+    which = s?.of ? ` (${ordinal(s.nth!)} of ${s.of})` : "";
+  return {
+    place,
+    plural,
+    words: words && words + (column ? "" : which),
+    alone: words && words + which,
+  };
+}
+
+/** `serve.go:42`, `serve.go:42–43`, `serve.go:42:5`. */
 export const commentPlace = (c: LineComment) =>
-  `${c.path.slice(c.path.lastIndexOf("/") + 1)}:${c.line}${c.endLine ? `–${c.endLine}` : ""}`;
+  `${c.path.slice(c.path.lastIndexOf("/") + 1)}:${commentName(c).place}`;

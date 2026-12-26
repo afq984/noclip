@@ -1,7 +1,12 @@
 import { html, nothing } from "lit";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { ref } from "lit/directives/ref.js";
-import { commentCount, inQuotes, type Comment } from "./comments.ts";
+import {
+  commentCount,
+  commentName,
+  inQuotes,
+  type Comment,
+} from "./comments.ts";
 import { enterToSend } from "./enter.ts";
 import { icon } from "./icons.ts";
 import type { Range } from "./line-picking.ts";
@@ -48,6 +53,17 @@ const fit = (field: HTMLTextAreaElement) => {
   field.style.height = `${field.scrollHeight + 2}px`;
 };
 
+/** What a comment on selected text says above its words: by the lines the text has now, where
+ * the view shows numbers. */
+function selected(c: Comment, at: Range | undefined, numbers?: true) {
+  const { endLine, ...rest } = c;
+  const now = at
+    ? { ...rest, line: at.from, ...(at.to > at.from ? { endLine: at.to } : {}) }
+    : c;
+  const { place, plural, words, alone } = commentName(now);
+  return numbers ? `${plural ? "Lines" : "Line"} ${place} ${words}` : alone;
+}
+
 /** `names` is what it's on now, and `at` its lines where the text has them, which a line is
  * drawn from (range-lines.ts). With `focus`, a field that comes up takes the cursor. */
 export function commentCard(
@@ -58,9 +74,7 @@ export function commentCard(
   focus: boolean,
   actions: CardActions,
 ) {
-  const said = c.selection
-    ? [numbers ? above : "", inQuotes(c.selection.text)].join(" ").trim()
-    : above;
+  const said = c.selection ? selected(c, at, numbers) : above;
   const label = said ? html`<small>${said}</small>` : nothing;
   if (!editing)
     return html`<div

@@ -5,11 +5,11 @@ import { attachmentName, type FilePlace } from "../shared/chat.ts";
 import type { LineComment } from "../shared/protocol.ts";
 import {
   commentCount,
+  commentName,
   commentPlace,
   commentsOf,
   dropComment,
   dropComments,
-  inQuotes,
   type Comment,
 } from "./comments.ts";
 import type { FileSelection } from "./file-view.ts";
@@ -47,15 +47,15 @@ export function commentChip(
 }
 
 /** One comment in a list: its place and words. */
-const row = (c: LineComment, open: (event: Event) => void) =>
-  html`<button type="button" class="comment-row" @click=${open}>
+function row(c: LineComment, open: (event: Event) => void) {
+  const { words } = commentName(c);
+  return html`<button type="button" class="comment-row" @click=${open}>
     <small
-      >${attachmentName(commentPlace(c))}${
-        c.selection ? ` · ${inQuotes(c.selection.text)}` : ""
-      }</small
+      >${attachmentName(commentPlace(c))}${words ? ` · ${words}` : ""}</small
     >
     <span>${c.text}</span>
   </button>`;
+}
 
 /** Asks the screen to show a comment's file at its lines, as a link to it would. */
 function show(
