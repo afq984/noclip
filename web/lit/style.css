@@ -927,6 +927,17 @@ hub-new-agent {
   font-size: var(--text-sm);
   line-height: var(--leading-xs);
 }
+/* The button takes what's left of the row as those words do, and what it says runs on as words,
+   onto two lines if that's little: a long name then pushes Start nowhere. */
+.composer.new-composer .model-button {
+  display: block;
+  flex: 1 1 0;
+  text-align: left;
+  line-height: var(--leading-xs);
+}
+.new-composer .model-button > span {
+  white-space: normal;
+}
 .new-composer button[type="submit"] {
   margin-inline-start: auto;
 }

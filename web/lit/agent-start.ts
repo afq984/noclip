@@ -23,8 +23,9 @@ export type Choice = {
   harness?: string;
   /** What it was called when picked: a hub met later may not list it. */
   harnessName?: string;
-  /** Picked for the next start, which then has the usual one again. */
-  uses?: Uses;
+  /** Picked for the next start of each harness, which then has the usual one again. One
+   * harness's pick never goes into another's start. */
+  picks?: Record<string, Uses>;
   /** What the last start named, for "Start again…" of its agent. */
   last?: Uses & { box: string; agent: string };
 };
@@ -381,9 +382,29 @@ export class AgentStart {
     return !!reportOf(model, this.pick(model)?.harness)?.models;
   }
   /** The models a start can name there, or undefined while none are known or where the picked
-   * harness takes none. The hub's list is the box's. */
+   * harness takes none. The hub's lists are the box's, one for each harness; an older hub has
+   * one, for the harness that takes a model. */
   offered(model: HubStore) {
-    return this.takesModels(model) ? this.offering(model)?.models : undefined;
+    const box = this.offering(model);
+    if (!box || !this.takesModels(model)) return undefined;
+    return box.modelsOf ? box.modelsOf[this.pick(model)!.harness] : box.models;
+  }
+  /** Whether there's a model to pick: a button and its picker. A harness that's said to be as
+   * set in its own settings has none until the hub lists a model for it. */
+  hasModelPicker(model: HubStore) {
+    if (!this.takesModels(model)) return false;
+    return (
+      !reportOf(model, this.pick(model)!.harness)?.asSet ||
+      !!this.offered(model)?.some((m) => m.value !== "default")
+    );
+  }
+  /** What's picked for the next start of this harness. */
+  picked(harness: string) {
+    return this.chosen.get().picks?.[harness];
+  }
+  /** The picks with this harness's changed. */
+  private picksWith(harness: string, uses: Uses) {
+    return { ...this.chosen.get().picks, [harness]: uses };
   }
   /** The model and effort the next start names, or those of the one under way. */
   uses(model: HubStore): Uses {
@@ -395,16 +416,20 @@ export class AgentStart {
         ...(effort ? { effort } : {}),
       };
     }
+    const harness = this.pick(model)?.harness;
     return (
       this.made.get()?.uses ??
-      listed(this.offered(model), this.chosen.get().uses)
+      listed(this.offered(model), harness ? this.picked(harness) : undefined)
     );
   }
   /** Keeps a pick for the next start. Nothing is asked of anyone. Where the picked harness takes
    * no model, what was picked for one that does stays. */
   use(model: HubStore, uses: Uses) {
-    if (this.takesModels(model))
-      this.choose(model, { uses: listed(this.offered(model), uses) });
+    if (!this.takesModels(model)) return;
+    const { harness } = this.pick(model)!;
+    this.choose(model, {
+      picks: this.picksWith(harness, listed(this.offered(model), uses)),
+    });
   }
   /** What the start that made an agent named, if this device still knows: empty for none. */
   usedBy(box: string, agent: string): Uses | undefined {
@@ -429,11 +454,14 @@ export class AgentStart {
       ...(harness && name ? { harnessName: name } : {}),
     });
     // A place whose list hasn't the picked model has the usual one.
-    if (choice.place && this.takesModels(model))
+    if (choice.place && this.takesModels(model)) {
+      const { harness } = this.pick(model)!;
+      const uses = listed(this.offered(model), this.picked(harness));
       this.chosen.set({
         ...this.chosen.get(),
-        uses: listed(this.offered(model), this.chosen.get().uses),
+        picks: this.picksWith(harness, uses),
       });
+    }
     void model.storage.set("agentChoice", this.chosen.get());
   }
   /** Whether Start can be pressed with what's typed. */
@@ -486,7 +514,9 @@ export class AgentStart {
     this.choose(model, {
       place,
       harness: pick.harness,
-      ...(this.takesModels(model) ? { uses } : {}),
+      ...(this.takesModels(model)
+        ? { picks: this.picksWith(pick.harness, uses) }
+        : {}),
     });
     // Saved before it shows as under way or is sent: a reload then loses nothing the app has
     // said it's doing, and however the answer is lost, the same key is asked again.
@@ -551,7 +581,9 @@ export class AgentStart {
       // The next new agent has the usual one again. A start that could name none has used none.
       this.chosen.set({
         ...this.chosen.get(),
-        ...(reportOf(model, record.harness)?.models ? { uses: {} } : {}),
+        ...(reportOf(model, record.harness)?.models
+          ? { picks: this.picksWith(record.harness, {}) }
+          : {}),
         last: { ...uses, box: record.box, agent: reply.agent },
       });
       void model.storage.set("agentChoice", this.chosen.get());

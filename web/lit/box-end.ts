@@ -25,7 +25,8 @@ function startAgain(model: HubStore, a: Agent) {
   if (model.agentStart.waiting) return;
   // A pick made for words already there stays. Else the failed one's comes with its words.
   const uses = model.agentStart.usedBy(a.box!.box, a.term);
-  if (uses && !(model.draft.trim() && model.agentStart.choice.uses?.model))
+  const picked = a.kind ? model.agentStart.picked(a.kind)?.model : undefined;
+  if (uses && !(model.draft.trim() && picked))
     model.agentStart.use(model, uses);
   if (text && !model.draft.includes(text))
     model.setDraft([model.draft, text].filter(Boolean).join("\n"));

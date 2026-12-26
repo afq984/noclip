@@ -21,14 +21,14 @@ const host = (list?: ModelChoice[]): Box => ({
   kind: "host",
   harnesses: ["claude"],
   phase: "running",
-  ...(list ? { models: list } : {}),
+  ...(list ? { modelsOf: { claude: list } } : {}),
 });
 const web = (list: ModelChoice[]): Box => ({
   box: "b-web",
   label: "web",
   harnesses: ["claude"],
   phase: "running",
-  models: list,
+  modelsOf: { claude: list },
 });
 
 const screen = (page: Page) => page.getByTestId("new-agent");
@@ -117,6 +117,12 @@ async function started(page: Page) {
   await start(page).click();
   await page.waitForURL(/\/a\//);
 }
+
+test("an older hub's one list is the model button's", async ({ page }) => {
+  await open(page, [{ ...host(), models }]);
+  await button(page).click();
+  await expect(row(page, "Large 2.0")).toBeVisible();
+});
 
 test("with no list yet there's the usual model, and a start names nothing", async ({
   page,

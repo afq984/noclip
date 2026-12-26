@@ -1096,7 +1096,8 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
   of Claude Code is the same as `agent.models` gives: what it told last, to the box's agent that started latest, or if
   none was told, to the latest of all. That of another harness is what it told last in this box. A list that names
   none doesn't count. Without a list there is nothing to choose, and the harness isn't in the field. It is told with the box, so the
-  page has it at once, and the box targets below leave it out. A choice that isn't in it is `not_supported`; an effort
+  page has it at once, and the box targets below leave it out. A hub from before `modelsOf` tells one list, `Box.models`,
+  of the harness that it takes a model for, and the app reads that. A choice that isn't in it is `not_supported`; an effort
   without a model has to be one of `default`'s. What is left out isn't said to Claude Code, which then does what the
   user's own settings say. `default` is said: it's the harness's choice, and may be another model than the settings have
   (tried with 2.1.358). The choices are saved in `agent_choices`, as those of `agent.configure`, with the request 0.
