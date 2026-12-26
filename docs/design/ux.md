@@ -666,8 +666,11 @@ last picked first, and the model button. A harness whose report has no `models` 
 off and the line above the message says why and what would work instead, so that no other harness
 starts in its place. **Another folder…** opens a sheet with the host and the
 boxes that take an agent, and a field for a folder from its home; the hub can't list folders yet.
-Picking a listed place moves no row. With the host ticked, and nothing to say about the harness, the
-line above the message says "Host. It can do anything you can, without asking."
+Picking a listed place moves no row. A refusal of the picked harness goes before any other note.
+Otherwise the line above the message says "Host. It can do anything you can, without asking." for Host
+or "Box work. It has its own files and can use the internet." for a box named work that takes agents.
+For a stopped box it says "Box work is stopped." with **Start box** beside it. Other boxes that
+can't take agents show the same status as the place row, as in "Box work. Starting…".
 
 The host is listed with the boxes, under a computer and the word "Host" where a box has its cube and
 name: its heading, which has no actions, the agent's header, its rows in Needs you and the places.

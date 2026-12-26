@@ -2,7 +2,8 @@ import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { live } from "lit/directives/live.js";
 import { SignalWatcher } from "@lit-labs/signals";
-import { startsItself } from "../shared/box-status.ts";
+import type { Box } from "../shared/protocol.ts";
+import { boxStatus, startsItself } from "../shared/box-status.ts";
 import {
   notThere,
   picks,
@@ -130,6 +131,11 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
       asksPicker(text)
     );
   }
+  private placeNote(box: Box) {
+    return takesAgents(this.model, box)
+      ? ""
+      : boxNote(box, !!this.model.boxSupport?.off);
+  }
   private placeRow(place: Place) {
     const m = this.model;
     const box = m.boxes.find((b) => b.box === place.box)!;
@@ -140,7 +146,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
       place.folder.split("/").filter(Boolean).at(-1) ??
       (host ? "Home" : box.label);
     // Why it takes no agent now, as its heading says it.
-    const note = takesAgents(m, box) ? "" : boxNote(box, !!m.boxSupport?.off);
+    const note = this.placeNote(box);
     return html`<button
       type="button"
       class="place"
@@ -197,9 +203,11 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     const stopped =
       !refused &&
       selected &&
+      boxStatus(selected).status === "stopped" &&
       boxOffer(selected, !!m.boxSupport?.off)?.press === "start"
         ? selected
         : undefined;
+    const note = selected && this.placeNote(selected);
     const room = new Set(
       harnesses.flatMap(({ harness, label }) =>
         m.boxes.map((b) => notThere(m, b, harness, label)),
@@ -322,12 +330,11 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
               ${
                 m.boxes.some((b) => b.kind !== "host")
                   ? html`<span
+                      class="box-note"
                       ?data-unsaid=${!!refused || !selected || !!stopped || !!why}
                       >${icon("box")}<span
-                        ><b>Box <bdi>${selected?.label}</bdi>.</b> It has its
-                        own files and can reach the public internet. When it
-                        starts, it blocks Host’s current addresses and local
-                        networks.</span
+                        ><b>Box <bdi>${selected?.label}</bdi>.</b>
+                        ${note || "It has its own files and can use the internet."}</span
                       ></span
                     >`
                   : nothing

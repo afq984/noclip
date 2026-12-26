@@ -1054,9 +1054,10 @@ agents on Host. It also says a box can't be deleted yet (the team's choice while
 Before stopping a box the app warns that unfinished work may be lost and files stay. Where no agent can have
 unfinished work, it says only that files stay.
 
-**New agent.** The box description follows [Security promises](../decisions.md#security-promises).
+**New agent.** While the selected box takes agents, New agent names it by its label and says
+“It has its own files and can use the internet.” The description follows [Security promises](../decisions.md#security-promises).
 The box has its own files (`ownFolderList` and `ownFolders` in `internal/box/launch/launch.go` bind its own
-home and journals). Agents in that box share them. It can reach the public internet (`internal/box/netrules/netrules.go`,
+home and journals). Agents in that box share them. The network rules allow public internet traffic (`internal/box/netrules/netrules.go`,
 `Ruleset`). At box startup `internal/box/launch/network.go` takes the host interface prefixes from `HostPrefixes` and
 loads the rules blocking those addresses and directly connected networks before running the box. This is a snapshot.
 It doesn't cover public addresses added later or public networks reached through a router. Port 53 DNS uses the host's

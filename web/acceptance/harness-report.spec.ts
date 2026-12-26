@@ -210,6 +210,24 @@ for (const size of [
       expect(await starts(page)).toEqual([]);
     });
 
+    test("Start box and a harness refusal share a place without moving the rows", async ({
+      page,
+    }) => {
+      await newAgent(page, [
+        host("claude", "codex"),
+        { ...web("claude"), phase: "stopped" },
+      ]);
+      const before = await lie(page);
+      await place(page, "Box web").click();
+      const power = screen(page).getByRole("button", { name: "Start box" });
+      await expect(power).toBeVisible();
+      expect(await lie(page)).toEqual(before);
+      await harness(page).selectOption("Codex");
+      await expect(power).toBeHidden();
+      await expect(refusal(page)).toBeVisible();
+      expect(await lie(page)).toEqual(before);
+    });
+
     test("a place without the picked harness says what would work", async ({
       page,
     }) => {

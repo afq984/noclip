@@ -1770,13 +1770,52 @@ test("New agent explains the selected box and keeps Host distinct", async ({
   await screen.getByRole("button", { name: /Box work/ }).click();
   await expect(note).toBeVisible();
   await expect(note).toHaveText(
-    "Box work. It has its own files and can reach the public internet. When it starts, it blocks Host’s current addresses and local networks.",
+    "Box work. It has its own files and can use the internet.",
   );
   await expect(screen.getByText("without asking")).toBeHidden();
   await host.click();
   await expect(note).toBeHidden();
   await expect(screen.getByText("without asking")).toBeVisible();
   expect(await host.boundingBox()).toEqual(before);
+});
+
+test("New agent repeats the place row while the box cannot take agents", async ({
+  page,
+}) => {
+  await page.goto("/new?mock=1&scenario=box-stopped");
+  const screen = page.getByTestId("new-agent");
+  const row = screen.locator(".place", { hasText: "Box stopped" });
+  await row.click();
+  for (const [change, word] of [
+    [{ phase: "starting" }, "Starting…"],
+    [{ phase: "running", router: "restart" }, "Needs a restart"],
+    [{ phase: "stopping" }, "Stopping…"],
+    [{ phase: "stopped", reason: "incomplete" }, "Setup failed"],
+    [{ phase: "stopped", reason: "start_failed" }, "Failed"],
+  ] as const) {
+    await page.evaluate(
+      (change) =>
+        window.__mockHub!.upsert(
+          [],
+          [
+            {
+              box: "b-scenario",
+              label: "stopped",
+              harnesses: ["claude"],
+              ...change,
+            },
+          ],
+        ),
+      change,
+    );
+    await expect(row).toContainText(word);
+    await expect(screen.locator(".host-note > span:visible")).toHaveText(
+      "Box stopped. " + word,
+    );
+    await expect(
+      screen.getByRole("button", { name: "Start box" }),
+    ).toBeHidden();
+  }
 });
 
 test("New agent starts a stopped box without sending the draft", async ({

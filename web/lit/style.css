@@ -891,6 +891,10 @@ hub-new-agent {
   align-items: center;
   gap: var(--space-2);
 }
+/* Reserve two lines or the height of Start box, whichever needs more room. */
+.host-note > .box-note {
+  min-height: max(var(--target), 2 * var(--leading-sm));
+}
 .host-note > span > span {
   overflow-wrap: anywhere;
 }
