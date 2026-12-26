@@ -162,6 +162,7 @@ export class MockHub {
   // The paths asked for with fetch, and those a ticket was asked for.
   private fileFetches: string[] = [];
   private fileTickets: string[] = [];
+  private fileVersions: { m: string; v: string }[] = [];
   private chats = new Map<string, { version: number; message: ChatMessage }>();
   private chatRequests: Extract<ClientMessage, {t: "chat.send"}>[] = [];
   private refuseNextChat = false;
@@ -806,6 +807,7 @@ export class MockHub {
       fileOpens: this.fileOpens,
       fileFetches: this.fileFetches,
       fileTickets: this.fileTickets,
+      fileVersions: this.fileVersions,
       stopKeys: this.boxes.stopKeys,
       agents: this.agents,
       chatRequests: this.chatRequests,
@@ -1351,6 +1353,7 @@ export class MockHub {
       }
       case "file.ticket": {
         this.fileTickets.push(q.path);
+        if (q.v) this.fileVersions.push({ m: q.m, v: q.v });
         const file = this.files.get(this.fileKey(q.path, q.m));
         if (!file?.download || file.downloadTTL === undefined) err("not_found");
         else this.emit(c, { t: "file.ticket", re: q.id, download: file.download, downloadTTL: file.downloadTTL });

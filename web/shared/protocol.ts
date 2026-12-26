@@ -120,7 +120,7 @@ type EventBody =
       comments?: LineComment[];
     } & Clip)
   /** `links`: of a finished text of a host agent, the paths in it that open as files. */
-  | ({ kind: "text"; links?: TextLink[] } & Clip)
+  | ({ kind: "text"; links?: TextLink[]; boxLinks?: TextLink[] } & Clip)
   | ({ kind: "thinking"; hidden?: boolean; ms?: number } & Clip)
   | ({ kind: "call" } & ToolCall)
   | ({

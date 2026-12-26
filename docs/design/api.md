@@ -1665,6 +1665,11 @@ way to write one.
   after later messages; with 8 under way on a connection the next is answered `busy`.
 
 **Files in a box.** With `welcome.boxes.filesOut`, these requests also take `m: "box:<id>"` for a listed box.
+A finished text carries its links as `boxLinks`, with the same fields and limits as Host's `links` except for
+`seen`. It never has `links`, because older tabs would ask Host for those paths. A box resolves each code
+span or picture size on the page's own connection, from the agent's start folder and the box's home.
+When those checks cannot run, Markdown links still open the file view. A Read step can show the picture
+from the file on disk. Nothing is fetched from a box session for it.
 Only a running, ready box can read a file. It resolves the path inside the box, including links
 ([box protocol](boxes.md#protocol)). A request never starts the box or goes to a coordinator.
 A preview has five seconds. A growing text gets one more read, cut at its original size.

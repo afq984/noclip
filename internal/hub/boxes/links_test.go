@@ -2,6 +2,7 @@ package boxes
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -30,7 +31,7 @@ func TestLinksOfAText(t *testing.T) {
 		"`src/main.go` at `src/main.go:7:3` or `src/main.go:10-20`, `~/notes.md`, `/etc/hosts`, `a b.txt`, `100%.txt`.\n\n" +
 		"Not `localhost:8080`, `made/up.go`, `src/main.go:9-2`, ` src/main.go `, `go test ./...` or \\`src/main.go.\n\n" +
 		"```\n`src/main.go:99` [no](x.go)\n```\n"
-	got := strings.Join(shownLinks(linksOf(text, "/w", "/h", func(path string) bool { return there[path] })), "\n")
+	got := strings.Join(shownLinks(linksOf(text, "/w", "/h", func(path string) bool { return there[path] }, false)), "\n")
 	want := strings.Join([]string{
 		"src/main.go:42 -> /w/src/main.go 42:0-0 ",
 		"no such.go -> /w/no such.go 0:0-0 ",
@@ -53,7 +54,7 @@ func TestLinksOfAText(t *testing.T) {
 		text += fmt.Sprintf("[a](%s%d)\n", many, i)
 	}
 	size := 0
-	for _, l := range linksOf(text+"\n", "/w", "/h", nil) {
+	for _, l := range linksOf(text+"\n", "/w", "/h", nil, false) {
 		size += len(l.Target) + len(l.Path)
 	}
 	if size == 0 || size > linkBytes {
@@ -217,8 +218,24 @@ func TestLooksThatHang(t *testing.T) {
 // A text far back in the session file has its links too, in a page and by itself.
 func TestListFilesFurtherBack(t *testing.T) {
 	f := newPlayers(t)
+	checkLinksBack(t, f, launch.HostID, f.boss.Agent)
+}
+func TestBoxLinksFurtherBack(t *testing.T) {
+	f := newPlayers(t)
+	checkLinksBack(t, f, f.made, f.owner(t, f.made, "boxed").Agent)
+}
+func checkLinksBack(t *testing.T, f *players, id, agent string) {
+	links := func(text *transcript.Text) []transcript.Link {
+		if id == launch.HostID {
+			return text.Links
+		}
+		if text.Links != nil {
+			t.Fatal("exposed box links to old tabs")
+		}
+		return text.BoxLinks
+	}
 	var session string
-	check(t, f.db.DB.QueryRow("SELECT session FROM box_drivers WHERE agent=?", f.boss.Agent).Scan(&session))
+	check(t, f.db.DB.QueryRow("SELECT session FROM box_drivers WHERE agent=?", agent).Scan(&session))
 	lines := `{"type":"assistant","uuid":"00000000-0000-4000-8000-000000000001","message":{"id":"msg_1","role":"assistant","content":[{"type":"text","text":"See [it](a.go)."}]}}` + "\n" +
 		`{"type":"mode","pad":"` + strings.Repeat("x", 2<<20) + "\"}\n" +
 		`{"type":"user","uuid":"00000000-0000-4000-8000-000000000002","message":{"role":"user","content":"last"}}` + "\n"
@@ -226,19 +243,63 @@ func TestListFilesFurtherBack(t *testing.T) {
 	check(t, os.MkdirAll(filepath.Dir(file), 0700))
 	check(t, os.WriteFile(file, []byte(lines), 0600))
 
-	r, err := f.m.Converse(launch.HostID, f.boss.Agent)
+	r, err := f.m.Converse(id, agent)
 	check(t, err)
 	defer r.Close()
 	until(t, "the conversation", func() bool { return len(r.Next().Entries) > 0 })
 	page, _, err := r.Before(t.Context(), 0)
 	check(t, err)
 	i := slices.IndexFunc(page, func(e conv.Entry) bool { return e.Events[0].Text != nil })
-	if i < 0 || len(page[i].Events[0].Text.Links) != 1 {
+	if i < 0 || len(links(page[i].Events[0].Text)) != 1 {
 		t.Fatalf("no links in %+v", page)
 	}
 	one, err := r.Entry(t.Context(), page[i].ID)
 	check(t, err)
-	if len(one.Events[0].Text.Links) != 1 {
+	if len(links(one.Events[0].Text)) != 1 {
 		t.Error("fetched", one.Events[0].Text.Links)
+	}
+}
+
+func TestBoxLinks(t *testing.T) {
+	f := newPlayers(t)
+	agent := f.owner(t, f.made, "reader")
+	f.m.looks.stat = func(path string) (os.FileInfo, error) { t.Error("Host stat", path); return nil, os.ErrNotExist }
+	file := t.TempDir() + "/a.gif"
+	check(t, os.WriteFile(file, []byte("GIF89a\x03\x00\x02\x00\x00\x00\x00"), 0600))
+	name := strings.TrimPrefix(file, "/tmp/")
+	text := &transcript.Text{Clip: transcript.Clip{Text: "[link](link/../a%2520#L3-L8) [H](~/a#Heading) [home](~) [local](file:///tmp/x:9) [bad](file://other/hi) [query](a?bad) [bad](%00) [bad](a:0)\n\n`" + name + ":3-8` `missing.go`\n\n![picture](" + name + ")"}, Row: 1}
+	k := viewKey{f.made, agent.Agent}
+	entry := conv.Entry{Events: []transcript.Event{{Kind: "text", Text: text}}}
+	entry.Writing = true
+	f.m.listFiles(k, []conv.Entry{entry})
+	if len(text.BoxLinks) > 0 {
+		t.Fatal("links in unfinished text")
+	}
+	entry.Writing = false
+	f.m.listFiles(k, []conv.Entry{entry})
+	if len(text.BoxLinks) != 6 {
+		t.Fatal(shownLinks(text.BoxLinks))
+	}
+	a := text.BoxLinks
+	if a[0].Path != "/tmp/link/../a%20" || a[0].Line != 3 || a[0].EndLine != 8 || a[1].Path != f.s.Home+"/a" || a[1].Heading != "Heading" || a[2].Path != f.s.Home || a[3].Path != "/tmp/x" || a[3].Line != 9 || a[4].Width != 3 || a[4].Height != 2 || a[4].Seen != nil || a[5].EndLine != 8 {
+		t.Fatal(a)
+	}
+	raw, err := json.Marshal(text)
+	check(t, err)
+	var old struct{ Links []transcript.Link }
+	check(t, json.Unmarshal(raw, &old))
+	if len(old.Links) != 0 {
+		t.Fatal("old app would ask Host", old)
+	}
+}
+
+func TestBoxLinksNoReader(t *testing.T) {
+	m := &Manager{}
+	checkPath, done := m.boxFileCheck(t.Context(), "b")
+	defer done()
+	text := &transcript.Text{Clip: transcript.Clip{Text: "[docs](a.go) `a.go:42`\n\n![x](b.png)"}}
+	linkTexts(t.Context(), checkPath, "/w", "/home", []*transcript.Text{text}, true)
+	if len(text.BoxLinks) != 2 || text.Links != nil {
+		t.Fatal(text)
 	}
 }

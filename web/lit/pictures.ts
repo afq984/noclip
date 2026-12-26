@@ -10,7 +10,7 @@ import type { ImageStub, TextLink } from "../shared/protocol.ts";
 import { fileSize } from "./attachments.ts";
 import {
   choosePicture,
-  openHostFile,
+  openAgentFile,
   pictureFileName,
   type Opened,
 } from "./host-file.ts";
@@ -102,6 +102,8 @@ function frame(
 export class HubPicture extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor model!: HubStore;
   @property({ attribute: false }) accessor link!: TextLink;
+  @property() accessor machine: string = boxMachine("host");
+  @property({ type: Boolean }) accessor step = false;
   /** What the text calls it. */
   @property() accessor words = "";
   /** When the text was written. */
@@ -137,7 +139,7 @@ export class HubPicture extends SignalWatcher(LitElement) {
     super.disconnectedCallback();
   }
   private get identity() {
-    return `${this.link.path}\n${this.since ?? ""}`;
+    return `${this.machine}\n${this.link.path}\n${this.since ?? ""}`;
   }
   protected willUpdate(changed: PropertyValues<this>) {
     // Back online, what gave no picture is worth another try.
@@ -146,7 +148,12 @@ export class HubPicture extends SignalWatcher(LitElement) {
       this.away = false;
       if (this.broken.size) this.again();
     }
-    if (!changed.has("link") && !changed.has("since")) return;
+    if (
+      !changed.has("link") &&
+      !changed.has("since") &&
+      !changed.has("machine")
+    )
+      return;
     if (this.asked && this.asked !== this.identity) this.again();
   }
   protected updated() {
@@ -163,17 +170,21 @@ export class HubPicture extends SignalWatcher(LitElement) {
   }
   private async ask() {
     this.asking = true;
+    const machine = this.machine;
     const identity = (this.asked = this.identity);
     const done = await turn();
     const still = () =>
-      this.isConnected && this.asked === identity && this.model.online;
+      this.isConnected &&
+      this.asked === identity &&
+      this.identity === identity &&
+      this.model.online;
     let answer: Opened | undefined;
     for (let tries = 0; still(); tries++) {
       const reply = await this.model.chat.request(
         {
           t: "file.open",
           id: this.model.id(),
-          m: boxMachine("host"),
+          m: machine,
           path: this.link.path,
           // A file that's no picture is shown as its name: its text isn't wanted.
           fetch: true,
@@ -219,10 +230,12 @@ export class HubPicture extends SignalWatcher(LitElement) {
   }
   private tap(event: Event) {
     const { target: _, width, height, seen, ...place } = this.link;
-    openHostFile(
+    openAgentFile(
       this,
+      this.machine,
       {
         ...place,
+        ...(this.step ? { step: true } : {}),
         ...(this.since === undefined ? {} : { since: this.since }),
         ...(seen ? { seen } : {}),
       },
@@ -265,7 +278,9 @@ export class HubPicture extends SignalWatcher(LitElement) {
           >${
             choice.show === "changed"
               ? html`<span class="picture-note"
-                  >Changed<span> since this message</span></span
+                  >Changed<span>
+                    since this ${this.step ? "step" : "message"}</span
+                  ></span
                 >`
               : nothing
           }`,

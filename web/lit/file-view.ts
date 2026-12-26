@@ -44,7 +44,12 @@ import {
   proseBlocks,
   widestLines,
 } from "./line-blocks.ts";
-import { choosePicture, pictureFileName, type Opened } from "./host-file.ts";
+import {
+  inBox,
+  choosePicture,
+  pictureFileName,
+  type Opened,
+} from "./host-file.ts";
 import { icon } from "./icons.ts";
 import { markdownBlocks, type Pickable } from "./markdown-view.ts";
 import {
@@ -566,10 +571,13 @@ export class HubFileView extends SignalWatcher(LitElement) {
     if (bytes) this.fetched = bytes;
     // The address has run out, or the hub is busy: asked again, it says how things are.
     else if (
-      (status === 403 && !tries) ||
+      ((status === 403 || (status === 409 && inBox(selection.link.machine))) &&
+        !tries) ||
       (status === 503 && tries < busyTries)
     )
       void this.open(selection, tries + 1);
+    else if (status === 409 && inBox(selection.link.machine))
+      this.result = { file: { error: "changed" } };
     else if (status === 404) this.result = { file: { error: "gone" } };
     else if (status === 413) this.grown();
     else this.failed = true;
@@ -720,8 +728,15 @@ export class HubFileView extends SignalWatcher(LitElement) {
     this.renewing = attempt;
     const { machine, path } = selection.link;
     const started = performance.now();
+    const v =
+      inBox(machine) &&
+      !this.result.file.error &&
+      this.result.file.kind === "image"
+        ? new URL(this.result.download, location.href).searchParams.get("v")
+        : null;
     const reply = await this.model.chat.request({
       t: "file.ticket",
+      ...(v ? { v } : {}),
       id: this.model.id(),
       m: machine,
       path,
@@ -1014,7 +1029,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
               ? html`<a
                   class="btn"
                   href=${ifDefined(this.ticket?.url)}
-                  download=${name}
+                  download=${inBox(link.machine) ? placeName(this.model, link.machine) + " - " + name : name}
                   aria-disabled=${!this.ticket}
                   @click=${this.checkDownload}
                   >Download</a
@@ -1377,9 +1392,12 @@ export class HubFileView extends SignalWatcher(LitElement) {
     if (!link) return nothing;
     const slash = link.path.lastIndexOf("/");
     const name = attachmentName(link.path.slice(slash + 1));
-    const directory = attachmentName(
-      shownPath(link.path.slice(0, slash) || "/"),
-    );
+    const prefix = inBox(link.machine)
+      ? placeName(this.model, link.machine)
+      : "";
+    const directory =
+      (prefix ? prefix + " · " : "") +
+      attachmentName(shownPath(link.path.slice(0, slash) || "/"));
     const file = this.result?.file;
     const download = this.result?.download;
     const seen =
@@ -1435,7 +1453,9 @@ export class HubFileView extends SignalWatcher(LitElement) {
                     >${file.kind === "unknown_large" ? "Over 1 MiB" : fileSize(file.size)}
                     · modified ${dayOrTime(file.modified)} · ${directory}</small
                   >`
-                : nothing
+                : prefix
+                  ? html`<small>${directory}</small>`
+                  : nothing
           }
         </span>
         ${
@@ -1452,7 +1472,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
               ? html`<a
                   class="icon-btn"
                   href=${ifDefined(this.ticket?.url)}
-                  download=${name}
+                  download=${inBox(link.machine) ? placeName(this.model, link.machine) + " - " + name : name}
                   aria-label="Download file"
                   aria-disabled=${!this.ticket}
                   @click=${this.checkDownload}

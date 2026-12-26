@@ -6,12 +6,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/afq984/noclip/internal/coordapi"
+	"github.com/afq984/noclip/internal/fileview"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes"
 )
@@ -156,4 +158,26 @@ func TestBoxFileAbort(t *testing.T) {
 		}
 	}()
 	f.s.serveBoxFile(w, httptest.NewRequest("GET", "/", nil), fileTarget{"box:b", "/x"}, "", false)
+}
+
+func TestBoxFileSamePath(t *testing.T) {
+	f := newAPI(t)
+	path := t.TempDir() + "/notes.md"
+	check(t, os.WriteFile(path, []byte("host"), 0600))
+	for _, id := range []string{"first", "second"} {
+		f.s.State.Box(hub.Box{Box: id, Label: id, Phase: "running"})
+	}
+	f.s.Boxes = &Boxes{Files: &fileview.Pool{}, FileOut: func(_ context.Context, id string, q boxes.FileRequest) boxes.FileResult {
+		if q.Path != path {
+			t.Error(q.Path)
+		}
+		return boxes.FileResult{File: coordapi.FileContents{Kind: "text", Size: int64(len(id)), Data: []byte(id)}, Close: func() {}}
+	}}
+	c, _ := connectWelcome(t, f)
+	for _, id := range []string{"first", "host", "second"} {
+		send(t, c, map[string]any{"t": "file.open", "id": id, "m": "box:" + id, "path": path})
+		if file := get[coordapi.FileContents](read(t, c), "file"); string(file.Data) != id {
+			t.Fatal(id, file)
+		}
+	}
 }

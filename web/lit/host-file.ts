@@ -1,6 +1,6 @@
-/** Files of the computer's own, as a host agent's conversation names them. */
+/** Files named in an agent’s conversation. */
 import type { FileContents, FilePlace } from "../shared/chat.ts";
-import { boxMachine } from "../shared/box-address.ts";
+import { boxMachine, isBoxTarget } from "../shared/box-address.ts";
 import { atDesk } from "./enter.ts";
 import type { FileSelection } from "./file-view.ts";
 
@@ -56,9 +56,12 @@ export function choosePicture(
   return { show: "none" } as const;
 }
 
-/** Has the file view show a file. Only this computer's are listed, a subagent's page included. */
-export function openHostFile(
+export const inBox = (machine: string) =>
+  isBoxTarget(machine) && machine !== boxMachine("host");
+
+export function openAgentFile(
   from: Element,
+  machine: string,
   file: Omit<FilePlace, "machine">,
   trigger: HTMLElement,
 ) {
@@ -68,7 +71,7 @@ export function openHostFile(
     new CustomEvent<FileSelection>("chat-file", {
       bubbles: true,
       detail: {
-        link: { ...file, machine: boxMachine("host") },
+        link: { ...file, machine },
         trigger: atDesk() && at instanceof HTMLTextAreaElement ? at : trigger,
       },
     }),
