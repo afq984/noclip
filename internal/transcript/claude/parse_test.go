@@ -6,6 +6,7 @@ import (
 	"fmt"
 	t "github.com/afq984/noclip/internal/transcript"
 	"math/rand/v2"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
@@ -80,7 +81,7 @@ func TestUserOrigins(tst *testing.T) {
 		{"image companion", `{"type":"user","origin":{"kind":"human"},"isMeta":true,"message":{"content":[{"type":"text","text":"image companion"}]}}`, "", "", ""},
 		{"system meta", `{"type":"user","isMeta":true,"promptSource":"system","message":{"content":"system detail"}}`, "user", "system", "system detail"},
 		{"task blocks", `{"type":"user","origin":{"kind":"task-notification","producer":"session-task","runId":"run-test"},"promptId":"p-test","promptSource":"system","turnOrigin":"test","turnPosition":1,"queueSkipAttachments":true,"message":{"content":[{"type":"text","text":"<task-notification><summary>Fixture finished.</summary></task-notification>"}]}}`, "notice", "task-notification", "Fixture finished."},
-		{"task string", `{"type":"user","origin":{"kind":"task-notification"},"message":{"content":"<task-notification><tool-use-id>call</tool-use-id><result>Fixture output.</result></task-notification>"}}`, "notice", "task-notification", "Fixture output."},
+		{"task string", `{"type":"user","origin":{"kind":"task-notification"},"message":{"content":"<task-notification><tool-use-id>call</tool-use-id><result>Fixture output.</result></task-notification>"}}`, "task", "", ""},
 		{"other origin", `{"type":"user","origin":{"kind":"scheduled"},"message":{"content":[{"type":"text","text":"Fixture update."}]}}`, "notice", "non-human-origin", "Fixture update."},
 		{"null origin", `{"type":"user","origin":null,"message":{"content":"Fixture update."}}`, "notice", "non-human-origin", "Fixture update."},
 	} {
@@ -242,8 +243,9 @@ func TestNotificationEscapes(tst *testing.T) {
 		if len(queued) != 1 || queued[0].Task == nil || queued[0].Task.Text != c.want {
 			tst.Errorf("%s, queued: %+v", name, queued)
 		}
+		// The row that begins a turn gives the same event.
 		row := parse(tst, `{"type":"user","origin":{"kind":"task-notification"},"message":{"content":"`+c.prompt+`"}}`, false)
-		if len(row) != 1 || row[0].Notice == nil || row[0].Notice.Text != c.want {
+		if len(row) != 1 || row[0].Task == nil || !reflect.DeepEqual(row[0].Task, queued[0].Task) {
 			tst.Errorf("%s, row: %+v", name, row)
 		}
 	}
