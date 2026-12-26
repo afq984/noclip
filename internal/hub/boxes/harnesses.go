@@ -32,7 +32,7 @@ var harnesses = []Harness{
 	{Kind: "codex", Name: "Codex", Places: []string{"host"}, Terminal: []string{"codex", "resume"}},
 }
 
-// Harnesses are all that a box can be given. Of one whose agents this hub doesn't offer it says
+// Harnesses are all that the hub knows. Of one whose agents this hub doesn't offer it says
 // only the name.
 func Harnesses() []Harness {
 	all := slices.Clone(harnesses)
