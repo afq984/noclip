@@ -15,19 +15,21 @@ func FuzzOrder(f *testing.F) {
 	f.Add([]byte{0, 1, 2, 3, 1, 0, 4, 1, 5, 0, 1})
 	f.Add([]byte{1, 0, 4, 1, 5, 3, 0, 1})
 	f.Add([]byte{5, 4, 2, 0, 3, 1, 0, 5, 0, 1})
+	f.Add([]byte{1, 7, 3, 0, 6, 1, 0, 1})
+	f.Add([]byte{0, 6, 1, 3, 0, 1})
 	f.Fuzz(func(t *testing.T, ops []byte) {
 		s, db := database(t, "schema", "early")
 		r, now := reader(s)
 		client := map[int64]conv.Entry{}
 		var gen string
-		var finished, exited bool
+		var finished, exited, missed bool
 		var framed int
 		want := map[int64]string{}
 		n := min(48, len(ops))
 		for i, op := range append(ops[:n:n], 1) {
 			*now = now.Add(time.Second)
 			priorFrames := framed
-			switch op % 6 {
+			switch op % 8 {
 			case 0:
 				switch framed {
 				case 0:
@@ -43,6 +45,7 @@ func FuzzOrder(f *testing.F) {
 					framed++
 				}
 			case 1:
+				missed = false
 				u := refresh(t, r)
 				if u.Whole {
 					clear(client)
@@ -80,14 +83,29 @@ func FuzzOrder(f *testing.F) {
 			case 4:
 				r.Ended()
 				exited = true
-			case 5:
+			case 5, 7:
 				s.Running = !exited
 				r, now = reader(s)
+				missed = false
+				if op%8 == 7 && framed == 0 {
+					// Attach after the first chunk. Only its suffix will arrive.
+					framed, priorFrames = 1, 1
+				}
+			case 6:
+				if !missed {
+					execSQL(t, db, "ALTER TABLE steps RENAME TO hidden")
+					u := refresh(t, r)
+					if u.Whole || len(u.Entries) != 0 || r.NextRead().IsZero() {
+						t.Fatalf("failed read changed the page or stopped retries at %d", i)
+					}
+					execSQL(t, db, "ALTER TABLE hidden RENAME TO steps")
+					missed = true
+				}
 			}
-			if (priorFrames != framed || op%6 == 2 || op%6 == 4) && r.NextRead().IsZero() {
+			if (priorFrames != framed || op%8 == 2 || op%8 == 4) && r.NextRead().IsZero() {
 				t.Fatalf("no read scheduled after action %d", i)
 			}
-			if op%6 == 1 && r.NextRead().IsZero() == (!finished && !exited) {
+			if op%8 == 1 && r.NextRead().IsZero() == (!finished && !exited) {
 				t.Fatalf("wrong retry after read %d", i)
 			}
 			got := map[int64]string{}

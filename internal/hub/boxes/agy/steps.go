@@ -79,8 +79,8 @@ const spacing = 4096 // standalone frames go between steps
 
 type step struct {
 	conv.Entry
-	turn, key string
-	active    bool
+	turn, key        string
+	active, finished bool
 }
 
 func notice(code, text string) t.Event {
@@ -110,6 +110,7 @@ func (r record) decode(running bool) step {
 	case 2, 8, 9:
 		s.active = running
 	case 3, 6, 7:
+		s.finished = true
 	default:
 		return bad("unknown-status")
 	}

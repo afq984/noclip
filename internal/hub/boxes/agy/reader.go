@@ -29,6 +29,7 @@ type Reader struct {
 	source          Source
 	gen, trajectory string
 	now             func() time.Time
+	timeout         time.Duration
 	next, earliest  time.Time
 	watch           map[int64]watch // includes unfinished rows above the page
 	tail            map[int64]step
@@ -41,7 +42,7 @@ type watch struct {
 }
 
 func NewReader(s Source) *Reader {
-	return &Reader{source: s, now: time.Now, watch: map[int64]watch{}}
+	return &Reader{source: s, now: time.Now, timeout: readFor, watch: map[int64]watch{}}
 }
 
 // NextRead returns zero if nothing needs another look. A result asks
@@ -104,7 +105,7 @@ func (r *Reader) page(ctx context.Context, lo, hi int64) (page, error) {
 }
 
 func (r *Reader) track(s step) {
-	if !s.active {
+	if !s.active && !(s.finished && r.samples[s.ID] != nil) {
 		delete(r.watch, s.ID)
 		return
 	}
@@ -151,61 +152,56 @@ func (r *Reader) Refresh(ctx context.Context) (conv.Update, error) {
 	if r.now().Before(r.earliest) {
 		return u, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, readFor)
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 	r.next = time.Time{}
 	defer func() { r.earliest = r.now().Add(readApart) }()
 	p, err := r.page(ctx, 0, endStep)
-	if err != nil {
-		if ctx.Err() != nil {
-			return u, ctx.Err()
+	rows := map[int64]step{}
+	if err == nil {
+		if r.trajectory != "" && p.trajectory != r.trajectory {
+			r.stream = stream{}
+			clear(r.watch)
 		}
+		for _, s := range p.rows {
+			rows[s.ID] = s
+		}
+		err = r.revisit(ctx, p.trajectory, rows, p.last)
+	}
+	if err != nil {
 		if errors.Is(err, ErrInput) {
 			return u, err
 		}
-		if r.retryUntil.IsZero() {
+		first := r.retryUntil.IsZero()
+		if first {
 			r.retryUntil = r.now().Add(lookFor)
 		}
 		if r.now().Before(r.retryUntil) {
 			r.wake(r.now().Add(recheck))
-			if errors.Is(err, ErrNotReady) && len(r.samples) == 0 && r.gen == "" {
-				u.State = conv.Reading
-				return u, nil
+		}
+		if ctx.Err() != nil {
+			return u, ctx.Err()
+		}
+		// One missed read is common while the file is being created.
+		// Keep the page intact. Only repeated failures need live text.
+		if first || len(r.samples) == 0 && len(r.waiting) == 0 {
+			if r.gen == "" {
+				u.State = conv.Unread
+				if errors.Is(err, ErrNotReady) && !r.next.IsZero() {
+					u.State = conv.Reading
+				}
 			}
+			return u, nil
 		}
-		// Preserve the last successful read. A file error mustn't blank
-		// the page or stop the caller from draining stdout.
-		r.fallback = true
-		p = page{trajectory: r.trajectory, last: r.last, rows: slices.Collect(maps.Values(r.tail))}
-		if len(r.samples) == 0 && r.extras[r.last+1].ID == 0 {
-			r.place(r.last, notice("unreadable", "The conversation file could not be read."))
-		}
+		p = page{trajectory: r.trajectory, last: r.last}
+		clear(rows)
+		maps.Copy(rows, r.tail)
 	} else {
 		r.retryUntil = time.Time{}
 	}
-	if r.trajectory != "" && p.trajectory != r.trajectory {
-		r.stream = stream{}
-		clear(r.watch)
-	}
-	rows := map[int64]step{}
-	last := p.last
-	for _, s := range p.rows {
-		rows[s.ID] = s
-	}
-	reset := r.gen == "" || r.trajectory != p.trajectory || last < r.last
-	if r.last != 0 && err == nil && p.first > r.last+spacing {
+	reset := r.compare(rows, p.last, err != nil)
+	if r.gen == "" || r.trajectory != p.trajectory || p.last < r.last || r.last != 0 && p.first > r.last+spacing {
 		reset = true
-	}
-	if e := r.revisit(ctx, p.trajectory, rows, last, err != nil); e != nil {
-		return u, e
-	}
-	r.compare(rows, last)
-	if r.fallback {
-		for id := range r.samples {
-			s := rows[id]
-			s.ID = id
-			rows[id] = r.supplement(s)
-		}
 	}
 	maps.Copy(rows, r.extras)
 	for id, s := range rows {
@@ -236,27 +232,24 @@ func (r *Reader) Refresh(ctx context.Context) (conv.Update, error) {
 	if len(rows) == 0 {
 		u.State = conv.Empty
 	}
-	r.trajectory, r.tail, r.last = p.trajectory, rows, last
+	r.trajectory, r.tail, r.last = p.trajectory, rows, p.last
 	return u, nil
 }
 
 // A daemon or late frame can change an entry above the newest page.
-func (r *Reader) revisit(ctx context.Context, trajectory string, rows map[int64]step, last int64, unavailable bool) error {
+func (r *Reader) revisit(ctx context.Context, trajectory string, rows map[int64]step, last int64) error {
 	for id, w := range r.watch {
 		if _, ok := rows[id]; ok {
 			continue
 		}
 		if !r.now().Before(w.until) && (r.source.Running || w.call == "") {
-			if r.samples[id] != nil {
-				r.fallback = true
-			}
 			// Stop polling, but a late tool update still names this step.
 			if w.call == "" {
 				delete(r.watch, id)
 			}
 			continue
 		}
-		if id > last || unavailable {
+		if id > last {
 			r.wake(r.now().Add(recheck))
 			continue
 		}
@@ -282,7 +275,7 @@ func (r *Reader) Before(ctx context.Context, gen string, id int64) ([]conv.Entry
 	if id <= 0 || id >= (endStep+1)*spacing {
 		return nil, false, ErrInput
 	}
-	ctx, cancel := context.WithTimeout(ctx, readFor)
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 	p, err := r.page(ctx, 0, (id-1)/spacing)
 	if err != nil {
@@ -301,7 +294,7 @@ func (r *Reader) Before(ctx context.Context, gen string, id int64) ([]conv.Entry
 	for _, s := range p.rows {
 		r.track(s)
 		if len(s.Events) > 0 {
-			out = append(out, r.supplement(s).shown(r.trajectory, r.Links))
+			out = append(out, s.shown(r.trajectory, r.Links))
 		}
 	}
 	return out, p.top, nil
@@ -311,13 +304,10 @@ func (r *Reader) Entry(ctx context.Context, gen string, id int64) (conv.Entry, e
 	if gen == "" || gen != r.gen {
 		return conv.Entry{}, ErrReplaced
 	}
-	ctx, cancel := context.WithTimeout(ctx, readFor)
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 	if extra, ok := r.extras[id]; ok {
 		return extra.shown(r.trajectory, r.Links), nil
-	}
-	if s, ok := r.tail[id]; ok && r.fallback && r.samples[id] != nil {
-		return s.shown(r.trajectory, r.Links), nil
 	}
 	s, err := r.single(ctx, r.trajectory, id)
 	if errors.Is(err, ErrNotReady) || err == nil && len(s.Events) == 0 {

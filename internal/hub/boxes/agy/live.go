@@ -21,13 +21,13 @@ type standalone struct {
 }
 
 type stream struct {
-	checked, fallback bool
-	samples           map[int64]*sample
-	extras            map[int64]step
-	anchor            int64
-	call              string
-	waiting           []standalone
-	held              int
+	checked bool
+	samples map[int64]*sample
+	extras  map[int64]step
+	anchor  int64
+	call    string
+	waiting []standalone
+	held    int
 }
 
 // Held counts live data for the hub's view limit.
@@ -62,7 +62,7 @@ func (r *Reader) Live(l adapter.Live) {
 		if keyed {
 			r.anchor, r.call = id, ""
 			r.watch[id] = watch{until: r.now().Add(lookFor)}
-			if r.checked && !r.fallback {
+			if r.checked && len(r.samples) == 0 && r.retryUntil.IsZero() {
 				break
 			}
 		}
@@ -120,7 +120,7 @@ func (r *Reader) place(after int64, ev t.Event) {
 	if r.extras == nil {
 		r.extras = map[int64]step{}
 	}
-	id := after + 1
+	id := after + 2 // reserve the first slot for differing live text
 	for r.extras[id].ID != 0 {
 		if (id+1)%spacing == 0 {
 			s := r.extras[id]
@@ -130,7 +130,11 @@ func (r *Reader) place(after int64, ev t.Event) {
 		}
 		id++
 	}
-	r.extras[id] = step{Entry: conv.Entry{ID: id, Events: []t.Event{ev}}, key: fmt.Sprintf("frame-%s-%d", r.source.Session, id)}
+	r.extras[id] = r.frame(id, ev)
+}
+
+func (r *Reader) frame(id int64, events ...t.Event) step {
+	return step{Entry: conv.Entry{ID: id, Events: events}, key: fmt.Sprintf("frame-%s-%d", r.source.Session, id)}
 }
 
 func (m *sample) matches(s step) bool {
@@ -150,7 +154,7 @@ func (m *sample) matches(s step) bool {
 		strings.HasPrefix(text, "\n\n") && strings.HasPrefix(answer, text[2:]))
 }
 
-func (r *Reader) compare(rows map[int64]step, last int64) {
+func (r *Reader) compare(rows map[int64]step, last int64, failed bool) (removed bool) {
 	for _, pending := range r.waiting {
 		after := last
 		for id, row := range rows {
@@ -161,50 +165,35 @@ func (r *Reader) compare(rows map[int64]step, last int64) {
 		r.place(after, pending.event)
 	}
 	r.waiting = nil
-	if r.checked || r.fallback {
-		return
-	}
 	for id, m := range r.samples {
 		s, ok := rows[id]
-		if !ok {
-			continue
-		}
-		if !m.matches(s) {
-			r.fallback = true
-			return
-		}
-		r.checked = true
-	}
-	if r.checked {
-		for _, m := range r.samples {
-			r.held -= m.answer.Len() + m.thought.Len()
-		}
-		r.samples = nil
-	}
-}
-
-// supplement also serves earlier pages and individual text fetches.
-func (r *Reader) supplement(s step) step {
-	if m := r.samples[s.ID]; r.fallback && m != nil {
-		old := s.Events
-		s.Events = nil
-		for _, e := range old {
-			if e.Thinking != nil && m.thought.Len() == 0 || e.User != nil || e.Call != nil || e.Result != nil {
-				s.Events = append(s.Events, e)
+		if !failed {
+			if ok && !s.finished || !ok && r.now().Before(r.watch[id].until) {
+				continue
+			}
+			if ok && m.matches(s) {
+				r.checked = true
+				r.held -= m.answer.Len() + m.thought.Len()
+				delete(r.samples, id)
+				if _, shown := r.extras[id+1]; shown {
+					delete(r.extras, id+1)
+					removed = true // conv.Update needs a whole page to remove an entry
+				}
+				continue
 			}
 		}
+		var events []t.Event
 		if m.thought.Len() > 0 {
-			s.Events = append(s.Events, words(true, m.thought.String()))
+			events = append(events, words(true, m.thought.String()))
 		}
 		if m.answer.Len() > 0 {
-			s.Events = append(s.Events, words(false, m.answer.String()))
+			events = append(events, words(false, m.answer.String()))
 		}
-		for _, e := range old {
-			if e.Text != nil && m.answer.Len() == 0 || e.Notice != nil && e.Notice.Code == "cut" {
-				s.Events = append(s.Events, e)
-			}
+		events = append(events, notice("live-text", "The conversation file could not be verified. Showing live text."))
+		if r.extras == nil {
+			r.extras = map[int64]step{}
 		}
-		s.Events = append(s.Events, notice("live-text", "The conversation file could not be verified. Showing live text."))
+		r.extras[id+1] = r.frame(id+1, events...)
 	}
-	return s
+	return removed
 }

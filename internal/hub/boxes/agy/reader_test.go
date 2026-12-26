@@ -220,3 +220,28 @@ func TestHiddenLastStep(t *testing.T) {
 		t.Fatal(v)
 	}
 }
+
+func TestReaderTimeout(t *testing.T) {
+	s, _ := database(t, "schema", "steps")
+	r, now := reader(s)
+	if r.timeout != 5*time.Second {
+		t.Fatal(r.timeout)
+	}
+	r.timeout = 0
+	if _, err := r.Refresh(t.Context()); !errors.Is(err, context.DeadlineExceeded) || !r.NextRead().After(*now) {
+		t.Fatal("deadline or retry missing", err, r.NextRead())
+	}
+	r.timeout = readFor
+	*now = r.NextRead()
+	u := refresh(t, r)
+	if !u.Whole || len(u.Entries) != 26 {
+		t.Fatal("retry did not recover", u)
+	}
+	r.timeout = 0
+	if _, _, err := r.Before(t.Context(), u.Gen, u.Entries[1].ID); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	if _, err := r.Entry(t.Context(), u.Gen, u.Entries[0].ID); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+}

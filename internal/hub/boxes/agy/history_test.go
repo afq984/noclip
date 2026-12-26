@@ -78,6 +78,8 @@ func TestSchema(t *testing.T) {
 		}
 	}
 	check(ErrNotReady)
+	execSQL(t, db, "PRAGMA user_version=1") // file exists, still no tables
+	check(ErrNotReady)
 	fixture(t, db, "schema")
 	execSQL(t, db, `ALTER TABLE steps ADD COLUMN unrelated INT; PRAGMA user_version=42`)
 	check(nil)
@@ -107,5 +109,31 @@ func TestBatch(t *testing.T) {
 	b, err = s.copy(t.Context(), 0, 37)
 	if err != nil || !b.top || len(b.rows) != 37 {
 		t.Fatal(err, len(b.rows))
+	}
+}
+
+func TestNoIdleConnection(t *testing.T) {
+	s, _ := database(t, "schema")
+	db, err := s.open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.PingContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if stats := db.Stats(); stats.OpenConnections != 0 {
+		t.Fatal("reader kept SQLite open", stats)
+	}
+}
+
+func TestBatchByteLimit(t *testing.T) {
+	s, db := database(t, "schema")
+	execSQL(t, db, `INSERT INTO steps(idx, metadata, step_payload)
+		VALUES (0,NULL,X'01'), (1,zeroblob(1048576),zeroblob(1048576)),
+		(2,zeroblob(1048576),zeroblob(1048576))`)
+	b, err := s.copy(t.Context(), 0, endStep)
+	if err != nil || b.top || len(b.rows) != 2 || b.rows[1].idx != 1 {
+		t.Fatal(err, b.top, len(b.rows))
 	}
 }

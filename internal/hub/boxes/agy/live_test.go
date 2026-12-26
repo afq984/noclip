@@ -24,7 +24,7 @@ func TestRowAhead(t *testing.T) {
 	r.Live(chunk("step-1", "thought-A", true))
 	r.Live(chunk("step-1", "start-A", false))
 	u := refresh(t, r)
-	if r.Held() != 0 || !r.checked || r.fallback || u.Entries[1].Events[1].Text.Text != "start-A end-A" {
+	if r.Held() != 0 || !r.checked || u.Entries[1].Events[1].Text.Text != "start-A end-A" {
 		t.Fatal(u)
 	}
 	r.Result()
@@ -37,7 +37,7 @@ func TestRowAhead(t *testing.T) {
 		r, _ := reader(s)
 		r.Live(f)
 		refresh(t, r)
-		if !r.checked || r.fallback {
+		if !r.checked {
 			t.Fatal("missed framing", string(f.Frame))
 		}
 	}
@@ -52,7 +52,14 @@ func TestFallback(t *testing.T) {
 		r, now := reader(s)
 		r.Live(chunk("step-1", "real", false))
 		u := refresh(t, r)
-		if !r.fallback {
+		if broken {
+			if u.Whole || len(u.Entries) > 0 || r.NextRead().IsZero() {
+				t.Fatal("first failure", u)
+			}
+			*now = r.NextRead()
+			u = refresh(t, r)
+		}
+		if len(u.Entries) == 0 {
 			t.Fatal("no fallback")
 		}
 		r.Live(chunk("step-1", " text", false))
@@ -209,5 +216,79 @@ func TestLateCommand(t *testing.T) {
 				t.Fatal("missed late completion", got)
 			}
 		})
+	}
+}
+func TestRetryMidReply(t *testing.T) {
+	s, db := database(t, "schema", "overlap")
+	r, now := reader(s)
+	first := refresh(t, r)
+	execSQL(t, db, "ALTER TABLE steps RENAME TO hidden")
+	r.Live(chunk("step-1", "after-end", false))
+	*now = r.NextRead()
+	if u := refresh(t, r); u.Whole || len(u.Entries) != 0 || r.NextRead().IsZero() {
+		t.Fatal("one failed read changed the page or stopped retries", u)
+	}
+	execSQL(t, db, "ALTER TABLE hidden RENAME TO steps")
+	*now = r.NextRead()
+	if u := refresh(t, r); u.Whole || len(u.Entries) != 0 || r.Held() != 0 {
+		t.Fatal("did not recover", u)
+	}
+	e, err := r.Entry(t.Context(), first.Gen, 2*spacing)
+	if err != nil || !reflect.DeepEqual(e, first.Entries[1]) {
+		t.Fatal("lost prefix", e, err)
+	}
+}
+
+func TestCompareAtFinish(t *testing.T) {
+	s, db := database(t, "schema", "early")
+	r, now := reader(s)
+	r.Live(chunk("step-1", "after-end", false))
+	u := refresh(t, r)
+	if len(u.Entries) != 2 || !u.Entries[1].Writing || u.Entries[1].Events[0].Text.Text != "before-end" || len(u.Entries[1].Events) != 1 || r.checked {
+		t.Fatal("compared unfinished reply", u)
+	}
+	fixture(t, db, "overlap")
+	*now = r.NextRead()
+	u = refresh(t, r)
+	if !r.checked || r.Held() != 0 || u.Entries[0].Events[0].Text.Text != "before-endafter-end" {
+		t.Fatal(u)
+	}
+}
+
+func TestRecoverMismatch(t *testing.T) {
+	s, db := database(t, "schema", "steps")
+	r, now := reader(s)
+	r.Live(chunk("step-1", "after-end", false))
+	u := refresh(t, r)
+	if len(u.Entries) != 27 || u.Entries[1].Events[1].Text.Text != "start-A end-A" ||
+		u.Entries[2].Events[0].Text.Text != "after-end" || u.Entries[2].Events[1].Notice.Code != "live-text" || r.NextRead().IsZero() {
+		t.Fatal("expected both saved and live text", len(u.Entries))
+	}
+	fixture(t, db, "overlap")
+	*now = r.NextRead()
+	next := refresh(t, r)
+	if !next.Whole || next.Gen == u.Gen || len(next.Entries) != 26 || next.Entries[1].Events[0].Text.Text != "before-endafter-end" || r.Held() != 0 {
+		t.Fatal("live copy not retired", next)
+	}
+}
+
+func TestPersistentReadFailure(t *testing.T) {
+	s, db := database(t, "schema", "overlap")
+	r, now := reader(s)
+	first := refresh(t, r)
+	execSQL(t, db, "ALTER TABLE steps RENAME TO hidden")
+	r.Live(chunk("step-1", "after-end", false))
+	*now = r.NextRead()
+	refresh(t, r)
+	*now = r.NextRead()
+	live := refresh(t, r)
+	if live.Whole || len(live.Entries) != 1 || live.Entries[0].ID <= first.Entries[1].ID || live.Entries[0].Events[1].Notice.Code != "live-text" {
+		t.Fatal(live)
+	}
+	execSQL(t, db, "ALTER TABLE hidden RENAME TO steps")
+	*now = r.NextRead()
+	u := refresh(t, r)
+	if !u.Whole || !reflect.DeepEqual(first.Entries, u.Entries) || r.Held() != 0 || !r.NextRead().IsZero() {
+		t.Fatal("persistent failure survived recovery", u)
 	}
 }
