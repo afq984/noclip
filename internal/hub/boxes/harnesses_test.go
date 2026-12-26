@@ -16,7 +16,7 @@ func TestHarnesses(t *testing.T) {
 	t.Cleanup(func() { codecs["codex"] = was })
 	for offered, want := range map[bool]string{
 		false: `{"kind":"codex","name":"Codex","agents":false}`,
-		true:  `{"kind":"codex","name":"Codex","agents":true,"places":["host"],"terminal":["codex","resume"]}`,
+		true:  `{"kind":"codex","name":"Codex","agents":false,"places":["host"],"terminal":["codex","resume"]}`,
 	} {
 		now := was
 		now.offered = offered
@@ -24,7 +24,12 @@ func TestHarnesses(t *testing.T) {
 			t.Errorf("offered %v, the app is told %s", offered, told())
 		}
 	}
+	// An app from before places offers what has agents as it does Claude Code, and would start
+	// that one in its place.
 	for _, h := range Harnesses() {
+		if h.Agents != (h.Kind == "claude") {
+			t.Errorf("an earlier app is told of %s: agents %v", h.Kind, h.Agents)
+		}
 		if _, ok := codecs[h.Kind]; !ok {
 			t.Error("the hub can't read", h.Kind)
 		}

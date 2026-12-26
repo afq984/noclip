@@ -220,8 +220,11 @@ type Agent struct {
 	Process coordapi.AgentProcess `json:"-"`
 	Box     *BoxRef               `json:"box,omitempty"`
 	Driver  *Driver               `json:"driver,omitempty"`
-	// Session is what the harness's Terminal command takes in the folder Cwd, once
+	// SessionID is what the harness's Terminal command takes in the folder Cwd, once
 	// something was said to the agent.
+	SessionID string `json:"sessionId,omitempty"`
+	// Session is the same of a Claude Code agent: an app from before SessionID gives
+	// claude --resume for any that has it.
 	Session string `json:"session,omitempty"`
 	// StartedBy is the agent in the same box that started this one; empty means the user.
 	StartedBy string `json:"startedBy,omitempty"`

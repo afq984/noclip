@@ -345,14 +345,14 @@ export interface Box {
 export interface BoxHarness {
   kind: string;
   name: string;
-  /** Whether the hub can start its agents. */
+  /** Whether an app from before `places` can start its agents, which it offers as it does Claude Code's. This one goes by `places`. */
   agents: boolean;
   /**
-   * The modes it can be started in, the default first; present when `agents` is. The
+   * The modes it can be started in, the default first; present when `places` is. The
    * app sends only listed ones. They are ones that don't ask for permission.
    */
   modes?: string[];
-  /** Where its agents can be started, among what has it in `Box.harnesses`. */
+  /** Where its agents can be started, among what has it in `Box.harnesses`. Absent: nowhere. */
   places?: ("host" | "box")[];
   /** A start can name a model and an effort, of the box's `models`. */
   models?: true;
@@ -360,7 +360,7 @@ export interface BoxHarness {
   midTurn?: true;
   /** What an agent takes as commands before `agent.commands` has any of it. Absent: nothing is one. */
   commands?: string[];
-  /** The program and its arguments that go on with an agent's `session` in a terminal, before the session's ID. */
+  /** The program and its arguments that go on with an agent's `sessionId` in a terminal, before the session's ID. */
   terminal?: string[];
   /** A conversation of the host's that noclip didn't start can go on here, where its row says so. */
   continues?: true;
@@ -558,6 +558,8 @@ export interface Agent extends ChatAgent {
    * resume. A host agent's is what its harness's `terminal` needs, in `cwd`. Two writers lose
    * messages, so the app offers the command only once `driver` says the agent has ended.
    */
+  sessionId?: string;
+  /** The same, of a Claude Code agent alone: an earlier app gives `claude --resume` for each that has it. */
   session?: string;
   /** The agent in the same box that started this one. */
   startedBy?: string;

@@ -19,7 +19,7 @@ const claude: BoxHarness = {
 const codex: BoxHarness = {
   kind: "codex",
   name: "Codex",
-  agents: true,
+  agents: false,
   modes: ["bypassPermissions"],
   places: ["host"],
   terminal: ["codex", "resume"],
@@ -287,8 +287,8 @@ for (const size of [
       await newAgent(page);
       await field(page).fill("Fix the login bug");
       await offer(page, [
-        { ...claude, agents: false },
-        { ...codex, agents: false },
+        { kind: "claude", name: "Claude Code", agents: false },
+        { kind: "codex", name: "Codex", agents: false },
       ]);
       await boxes(page, both);
       await expect(refusal(page)).toHaveText("No agent can be started now.");
@@ -427,19 +427,19 @@ for (const size of [
   });
 
 /** A host agent of this harness, at rest. */
-async function hostAgent(page: Page, list: BoxHarness[], session?: string) {
+async function hostAgent(page: Page, list: BoxHarness[], sessionId?: string) {
   await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
   await expect(page.getByTestId("composer-input")).toBeVisible();
   await offer(page, list);
   await page.evaluate(
-    (session) =>
+    (sessionId) =>
       window.__mockHub!.boxScene("a-2-idle", {
         kind: "codex",
         harnessName: "Codex",
         cwd: "~/s",
-        session,
+        sessionId,
       }),
-    session ?? "",
+    sessionId ?? "",
   );
   await page.getByRole("button", { name: "More", exact: true }).click();
 }

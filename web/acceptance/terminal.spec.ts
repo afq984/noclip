@@ -12,7 +12,7 @@ const scene = (page: Page, change: Partial<Agent>) =>
 async function open(page: Page, change: Partial<Agent> = {}) {
   await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
   await expect(page.getByTestId("composer-input")).toBeVisible();
-  await scene(page, { session, cwd: "~/s", ...change });
+  await scene(page, { sessionId: session, cwd: "~/s", ...change });
 }
 const menu = async (page: Page) => {
   await page.getByRole("button", { name: "More", exact: true }).click();
@@ -150,7 +150,7 @@ test("a Resume elsewhere takes the sheet away", async ({ page }) => {
 test("without a session there's no such item", async ({ page }) => {
   await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
   await expect(page.getByTestId("composer-input")).toBeVisible();
-  await scene(page, { session: "" });
+  await scene(page, { sessionId: "" });
   await menu(page);
   await expect(page.getByRole("button", { name: "Stop agent…" })).toBeVisible();
   await expect(item(page)).toHaveCount(0);
@@ -162,7 +162,7 @@ test("a box's agent has none", async ({ page }) => {
   );
   await expect(page.getByTestId("composer-input")).toBeVisible();
   await page.evaluate(
-    (session) => window.__mockHub!.boxScene("a-scenario", { session }),
+    (sessionId) => window.__mockHub!.boxScene("a-scenario", { sessionId }),
     session,
   );
   await menu(page);

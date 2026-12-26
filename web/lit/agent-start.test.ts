@@ -72,7 +72,7 @@ test("why a start can't be made, and only what would work instead", () => {
   const codex = {
     kind: "codex",
     name: "Codex",
-    agents: true,
+    agents: false,
     places: ["host"],
   };
   const at = (box: string, ...harnesses: string[]) =>
@@ -103,7 +103,7 @@ test("why a start can't be made, and only what would work instead", () => {
       harness,
     );
   const both = [host, web];
-  const gone = { ...codex, agents: false };
+  const gone = { kind: "codex", name: "Codex", agents: false };
 
   assert.equal(say(both, host), "");
   assert.equal(say(both, web, "claude"), "");
@@ -153,7 +153,7 @@ test("why a start can't be made, and only what would work instead", () => {
     "noclip can't run Codex now.",
   );
   // Nothing anywhere comes first, picked place or not.
-  const none = [{ ...claude, agents: false }, gone];
+  const none = [{ kind: "claude", name: "Claude Code", agents: false }, gone];
   for (const box of [undefined, web])
     assert.equal(say(both, box, "codex", none), "No agent can be started now.");
   // With boxes off only the host counts.

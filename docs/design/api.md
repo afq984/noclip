@@ -931,8 +931,8 @@ Create, start and stop a box; start an agent, prompt it, Interrupt, Stop and Res
 Types: `web/shared/protocol.ts`. One status per box: `web/shared/box-status.ts`. The mock: `web/shared/mock-box-hub.ts`. What the hub records and recovers:
 [Boxes in the hub](box-hub.md).
 
-**Versions.** `welcome.boxes` lists the harnesses known to the hub, whether the hub can start their agents, and
-what noclip can do with those: where they start (`places`), whether a start names a model (`models`), whether a message
+**Versions.** `welcome.boxes` lists the harnesses known to the hub, and what noclip can do with their agents: where
+they start (`places`, left out where none can), whether a start names a model (`models`), whether a message
 goes in during a turn (`midTurn`), which words are commands (`commands`), how a session goes on in a terminal
 (`terminal`), and whether an older conversation can go on here (`continues`). The app follows this and never the
 harness's name: what isn't there isn't offered. Of a harness whose agents the hub can't start only the name is there.
@@ -942,7 +942,11 @@ there is no "Continue in a terminal…", and no word is a command until the hub 
 harness's program or words of its own. A harness that
 was picked on New agent and that the hub doesn't offer, or doesn't list at all, stays picked, and nothing starts in
 its place.
-New box offers only harnesses with `agents: true` and `box` in `places`.
+`agents` is for an app from before `places`, which offers what has it as it offers Claude Code: in every place whose
+list has the harness, ticked in New box, and with Claude Code started where the picked one isn't there. So it is `true`
+for Claude Code alone, and an app that knows `places` doesn't read it beside them. A tab can stay open with such an app
+long after the hub has a later one.
+New box offers only harnesses with `box` in `places`.
 For a new key the hub refuses any other listed harness (`box_failed`, `setup`) before reading login files or saving a box.
 An existing key still finds its box with its original choices.
 Without `welcome.boxes` the app offers nothing about boxes. Boxes came with `proto` 3; an older app gets 4426 and updates. A newer
@@ -1412,7 +1416,8 @@ diagnostic, attribution or capability a box supplies routes a request, names a t
 | `m`, `term`, `box`, `kind`, `harnessName` | Its own box record and the harness chosen at `agent.start`. |
 | `name` | The one given since its start ("Names", below), else the one given at `agent.start`, else empty: the app then shows the folder's last part. Only a label: nothing finds an agent by it. After a `/clear` an agent that the user started gets a new one in place of the start's, made of the first words they write next, as the app makes the first; comments and files are none. One given since holds. |
 | `renamed` | `{by: "user"\|"agent", was}`, only where `name` was given since the start: who gave it, and the name without it, which may be `""`. |
-| `session` | The agent's session ID, once a message has been written to it or it went on with a conversation. For a host agent, what its harness's `terminal` command takes, in `cwd`. |
+| `sessionId` | The agent's session ID, once a message has been written to it or it went on with a conversation. For a host agent, what its harness's `terminal` command takes, in `cwd`. |
+| `session` | The same, of a Claude Code agent alone: an app from before `sessionId` gives `claude --resume` for each host agent that has it. |
 | `startedBy` | The saved start's starter: the ID of the agent in the same box that started this one. Left out when the user did, as for every agent so far. |
 | `conv.key`, `cwd` | The saved start: the session and folder noclip chose. Only after a `/clear` is the session the one that Claude Code went on in, and `conv.key` changes while the agent runs. `cwd` is sent with the box's or host's home written `~` (`~` itself, or `~/…`); what is saved is the full path. |
 | `turn` | A handle the hub mints from the job and the position where it committed the turn's opening, never the harness's UUID. Not listed while the driver is `initializing`. The Interrupt checks it again after waiting to write. |

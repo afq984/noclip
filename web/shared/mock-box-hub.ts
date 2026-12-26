@@ -205,6 +205,9 @@ function badChoices(q: Extract<Request, { t: "agent.start" }>): BoxReply | undef
   return;
 }
 
+/** An earlier hub says with `agents` alone that it starts a harness's agents, in any place. */
+const startsIn = (h: BoxHarness, place: "host" | "box") => h.places ? h.places.includes(place) : h.agents;
+
 export class MockBoxes {
   boxes: Box[];
   /** Undefined is a hub without box support. */
@@ -214,7 +217,7 @@ export class MockBoxes {
       models: true, midTurn: true, commands: ["clear", "new", "reset", "compact", "model", "effort"],
       terminal: ["claude", "--resume"], continues: true,
     },
-    { kind: "codex", name: "Codex", agents: true, places: ["host"], terminal: ["codex", "resume"] },
+    { kind: "codex", name: "Codex", agents: false, places: ["host"], terminal: ["codex", "resume"] },
   ];
   private host: BoxHost;
   private keys = new Map<string, { sig: string; box: string; agent?: string; run?: string }>();
@@ -281,7 +284,7 @@ export class MockBoxes {
       ];
       for (const [term, change] of all) {
         this.ready.add(term);
-        this.host.add({ ...this.agent("host", term, "claude"), session: term, ...change });
+        this.host.add({ ...this.agent("host", term, "claude"), sessionId: term, ...change });
       }
       return;
     }
@@ -292,7 +295,7 @@ export class MockBoxes {
       this.host.boxChanged(box);
       for (const term of ["a-scenario", "a-second"]) {
         this.ready.add(term);
-        this.host.add({ ...this.agent(box.box, term, "claude"), session: term, driver: { state: "stopped", run: `j-${term}`, resume: true } });
+        this.host.add({ ...this.agent(box.box, term, "claude"), sessionId: term, driver: { state: "stopped", run: `j-${term}`, resume: true } });
       }
       return;
     }
@@ -328,7 +331,7 @@ export class MockBoxes {
     const driver = scene.agent.driver;
     if (driver?.state === "live" || driver?.state === "stopping" || driver?.reason === "exit_unknown")
       this.ready.add("a-scenario");
-    const listed: Agent = { ...this.agent(box.box, "a-scenario", "claude"), session: "a-scenario", ...scene.agent };
+    const listed: Agent = { ...this.agent(box.box, "a-scenario", "claude"), sessionId: "a-scenario", ...scene.agent };
     if (listed.questions) listed.questions = listed.questions.map((q) => ({ ...q, since: this.host.now() }));
     if (scene.undated) {
       delete listed.since;
@@ -512,7 +515,7 @@ export class MockBoxes {
     let failure: BoxFailure | undefined;
     // Before the box's row exists there is no box to name.
     if (!box) {
-      const unsupported = this.harnesses!.find((h) => harnesses.includes(h.kind) && (!h.agents || !h.places?.includes("box")));
+      const unsupported = this.harnesses!.find((h) => harnesses.includes(h.kind) && !startsIn(h, "box"));
       if (unsupported) return { t: "err", code: "box_failed", msg: `the hub can't start ${unsupported.name} in a box`, detail: { reason: "setup" } };
       if (this.take("setup")) return fail("box_failed", { reason: "setup" });
       box = { box: `b-mock${++this.n}`, label: q.label, harnesses, phase: "creating" };
@@ -644,7 +647,7 @@ export class MockBoxes {
       return fail("box_unavailable", { reason: boxStatus(box).status });
     const refused = q.message?.blocks && (box.kind === "host" ? this.refusedFiles(q.message.blocks) : "not_supported");
     if (refused) return fail(refused);
-    const h = this.harnesses!.find((h) => h.kind === q.harness && h.agents);
+    const h = this.harnesses!.find((h) => h.kind === q.harness && startsIn(h, box.kind === "host" ? "host" : "box"));
     const model = box.models?.find((m) => m.value === (q.model ?? "default"));
     if (!h || !box.harnesses.includes(q.harness) || q.mode !== undefined && !h.modes!.includes(q.mode)
       || q.model !== undefined && !model || q.effort !== undefined && !model?.efforts?.includes(q.effort)) return fail("not_supported");
@@ -667,14 +670,14 @@ export class MockBoxes {
       name: q.name ?? "" };
     if (q.session) {
       a.conv = { key: q.session, liveness: "live" };
-      a.session = q.session.slice(q.session.indexOf("/") + 1);
+      a.sessionId = q.session.slice(q.session.indexOf("/") + 1);
     }
     a.driver = { state: "starting", run: `j-mock${this.n}` };
     const { run } = a.driver;
     this.keys.set(key, { sig, box: q.box, agent: term, run });
     if (q.message) this.firsts.add(q.message.rid);
     // The hub names a session once something was said in it: a start's message is.
-    if (q.message) a.session ??= term;
+    if (q.message) a.sessionId ??= term;
     if (q.model || q.effort) this.chosen.set(term, { value: q.model ?? "default", effort: q.effort ?? "medium" });
     this.host.add(a);
     this.launch(a);

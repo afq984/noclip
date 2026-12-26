@@ -45,7 +45,7 @@ export class BoxCreate {
     return this.waiting?.label ?? this.form.get().label;
   }
   offered(model: HubStore) {
-    return reports(model).filter((h) => h.agents && h.places?.includes("box"));
+    return reports(model).filter((h) => h.places?.includes("box"));
   }
   /** A saved request keeps its choices for a retry. A fresh press only takes
    * harnesses still offered, even after a change of hub. */

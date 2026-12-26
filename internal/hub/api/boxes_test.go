@@ -20,9 +20,9 @@ import (
 
 func TestNewBoxHarnesses(t *testing.T) {
 	known := []boxes.Harness{
-		{Kind: "both", Agents: true, Places: []string{"host", "box"}},
-		{Kind: "codex", Name: "Codex", Agents: true, Places: []string{"host"}},
-		{Kind: "off", Name: "Off", Places: []string{"box"}},
+		{Kind: "both", Places: []string{"host", "box"}},
+		{Kind: "codex", Name: "Codex", Places: []string{"host"}},
+		{Kind: "off", Name: "Off"},
 	}
 	if err := checkNewBoxHarnesses(known, []string{"both"}); err != nil {
 		t.Fatal(err)

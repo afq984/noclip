@@ -576,7 +576,7 @@ func checkNewBoxHarnesses(known []boxes.Harness, names []string) error {
 		if h == nil {
 			return NotSetUp("unknown box harness")
 		}
-		if !h.Agents || !slices.Contains(h.Places, "box") {
+		if !slices.Contains(h.Places, "box") {
 			return NotSetUp("the hub can't start " + h.Name + " in a box")
 		}
 	}

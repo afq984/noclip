@@ -102,8 +102,8 @@ func TestCodexConversation(t *testing.T) {
 	}
 	next := page()
 	next("empty")
-	if got, err := readAgent(t.Context(), f.db, id, a.Agent); err != nil || got.Session != "" {
-		t.Error("before anything was said the app is told of", got.Session, err)
+	if got, err := readAgent(t.Context(), f.db, id, a.Agent); err != nil || got.SessionID != "" {
+		t.Error("before anything was said the app is told of", got.SessionID, err)
 	}
 	message := f.message(t, "dev_phone", id, a.Agent, "Look.")
 	next("|All do…")
@@ -123,8 +123,10 @@ func TestCodexConversation(t *testing.T) {
 		t.Errorf("the user's message is %+v", ev)
 	}
 	page()("|> Look.|All done.")
-	if got, err := readAgent(t.Context(), f.db, id, a.Agent); err != nil || !got.Transcript || got.Conv.Key != "codex/"+thread1 || got.Session != thread1 {
-		t.Error("the app is told", got.Transcript, got.Conv, got.Session, err)
+	if got, err := readAgent(t.Context(), f.db, id, a.Agent); err != nil || !got.Transcript || got.Conv.Key != "codex/"+thread1 || got.SessionID != thread1 {
+		t.Error("the app is told", got.Transcript, got.Conv, got.SessionID, err)
+	} else if got.Session != "" {
+		t.Error("an earlier app would give Claude Code's command for session", got.Session)
 	}
 
 	// What it asks of noclip is refused, and stands at the call that asked. All that Codex says of a

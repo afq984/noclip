@@ -2060,10 +2060,10 @@ test("a Create is saved until its answer, and a later run sends it with the same
 test("a new box takes only the selected harnesses that can start agents in boxes", async (t) => {
   const hub = new MockHub(fixtures);
   hub.boxes.harnesses = [
-    { kind: "one", name: "One", agents: true, places: ["box"] },
-    { kind: "two", name: "Two", agents: false, places: ["box"] },
+    { kind: "one", name: "One", agents: false, places: ["box"] },
+    { kind: "two", name: "Two", agents: false },
     { kind: "three", name: "Three", agents: true, places: ["host", "box"] },
-    { kind: "four", name: "Four", agents: true, places: ["host"] },
+    { kind: "four", name: "Four", agents: false, places: ["host"] },
     { kind: "five", name: "Five", agents: true }, // A hub from before places.
   ];
   const { model, boxSent } = await creator(t, hub);
@@ -2086,7 +2086,7 @@ test("a failed Create keeps its name and a new press uses only current offers", 
   hub.boxes.harnesses![1] = {
     kind: "codex",
     name: "Codex",
-    agents: true,
+    agents: false,
     places: ["host"],
   };
   const saved = { key: "k1", label: "api", harnesses: ["codex"] };
@@ -2137,8 +2137,9 @@ test("a box is started once after its Create, and a hub that starts no agents ti
   assert.equal(hub.boxes.boxes[0]!.phase, "running");
 
   const none = new MockHub(fixtures);
-  none.boxes.harnesses = none.boxes.harnesses!.map((h) => ({
-    ...h,
+  none.boxes.harnesses = none.boxes.harnesses!.map(({ kind, name }) => ({
+    kind,
+    name,
     agents: false,
   }));
   const other = await creator(t, none);
@@ -2536,7 +2537,7 @@ test("a refused open of a host agent's conversation names the host, not a box", 
       box: { box: "host", agent: "a" },
       transcript: true,
       conv: { key: "claude/s", liveness: "live" },
-      session: "s",
+      sessionId: "s",
     } as Agent,
   ];
   model.route = "/a/box:host/a";
@@ -2554,7 +2555,7 @@ test("a refused open of a host agent's conversation names the host, not a box", 
   // With no session there's no conversation to read yet: nothing failed.
   model.agents = model.agents.map((a) => {
     const unsaid = { ...a };
-    delete unsaid.session;
+    delete unsaid.sessionId;
     return unsaid;
   });
   receive({ t: "err", re, code: "box_failed", msg: "box_failed" });

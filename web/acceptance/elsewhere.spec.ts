@@ -422,7 +422,7 @@ test("stopping the agent beside an open terminal is warned of", async ({
   const since = new Date(2026, 0, 2, 14, 3).getTime();
   await open(page, {
     elsewhere: { ...terminal, both: true, since },
-    session: "0199c2f4-5e1a-7c33-9b2d-4a6f8e1c9d07",
+    sessionId: "0199c2f4-5e1a-7c33-9b2d-4a6f8e1c9d07",
   });
   const warning =
     "Close the terminal first, or the agent can forget what it did since 14:03.";

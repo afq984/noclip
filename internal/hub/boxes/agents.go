@@ -195,7 +195,10 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 		session = ""
 	}
 	if told {
-		a.Session = session
+		a.SessionID = session
+		if harness == "claude" {
+			a.Session = session
+		}
 	}
 	if session != "" {
 		a.Conv = &hub.Conv{Key: harness + "/" + session, Liveness: liveness[a.Driver.State]}

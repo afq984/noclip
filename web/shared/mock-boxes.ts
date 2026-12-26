@@ -42,7 +42,7 @@ export function boxFixtures(f: Fixtures): Pick<Fixtures, "agents" | "pages"> {
     pages.push({ ...f.claude, m: "local", key, stream: { ...f.claude.stream, key }, events });
     return {
       ...harness, m: "local", term, name, box: { box: boxIDs[box], agent: `a-${++serial}` }, status, since: now - 3 * min,
-      cwd: `~/src/${box}`, conv: { key, liveness: "live" }, session: term,
+      cwd: `~/src/${box}`, conv: { key, liveness: "live" }, sessionId: term,
       line2: { src: status === "working" ? "step" : "reply", text: line2 }, ...extra,
     };
   };

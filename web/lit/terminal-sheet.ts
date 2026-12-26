@@ -11,7 +11,7 @@ import {
 import { boxOf } from "./boxes.ts";
 import "./copy-button.ts";
 import { closeFirst } from "./elsewhere.ts";
-import { reportOf } from "./harness.ts";
+import { reportOf, sessionOf } from "./harness.ts";
 import type { HubStore } from "./model.ts";
 import { SheetElement } from "./sheet.ts";
 
@@ -19,9 +19,9 @@ import { SheetElement } from "./sheet.ts";
  * that has a conversation, and reports the command that takes a session of its harness up
  * (api.md §2.9). A box's files are in the box. */
 export const forTerminal = (model: HubStore, a: Agent | undefined) =>
-  !!a?.session &&
+  !!sessionOf(a) &&
   boxOf(model, a)?.kind === "host" &&
-  !!reportOf(model, a.kind)?.terminal;
+  !!reportOf(model, a?.kind)?.terminal;
 
 // Quotes and backslashes stand outside the single quotes, where bash, zsh and fish read a
 // backslash before them alike.
@@ -78,7 +78,7 @@ export class HubTerminalSheet extends SheetElement {
     const command = terminalCommand(
       a.cwd ?? "",
       reportOf(this.model, a.kind)!.terminal!,
-      a.session!,
+      sessionOf(a)!,
     );
     // Offline the command stays: with noclip itself down, a terminal is the way on. Another
     // device may have resumed the agent since the list last came.

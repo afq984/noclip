@@ -6,12 +6,16 @@ import "slices"
 // agents. The app offers what is said here, and what isn't said, not (docs/decisions.md,
 // Capabilities).
 type Harness struct {
-	Kind   string `json:"kind"`
-	Name   string `json:"name"`
-	Agents bool   `json:"agents"` // whether any can be started, resumed and written to
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+	// Agents says that an app from before Places can start its agents. Such an app offers them
+	// wherever a box has the harness, with a model to name, and starts another harness's where
+	// it hasn't: so it's said of Claude Code alone.
+	Agents bool `json:"agents"`
 	// Modes are those an agent can be started in, the default first.
 	Modes []string `json:"modes,omitempty"`
-	// Places are where an agent can be started: on the "host", in a "box".
+	// Places are where an agent can be started: on the "host", in a "box". None: the hub
+	// starts, resumes and writes to none of its agents.
 	Places []string `json:"places,omitempty"`
 	// Models says that a start can name a model and an effort, of the box's list.
 	Models bool `json:"models,omitempty"`
@@ -27,7 +31,7 @@ type Harness struct {
 }
 
 var harnesses = []Harness{
-	{Kind: "claude", Name: "Claude Code", Modes: ClaudeModes, Places: []string{"host", "box"}, Models: true, MidTurn: true,
+	{Kind: "claude", Name: "Claude Code", Agents: true, Modes: ClaudeModes, Places: []string{"host", "box"}, Models: true, MidTurn: true,
 		Commands: []string{"clear", "new", "reset", "compact", "model", "effort"}, Terminal: []string{"claude", "--resume"}, Continues: true},
 	{Kind: "codex", Name: "Codex", Places: []string{"host"}, Terminal: []string{"codex", "resume"}},
 }
@@ -37,7 +41,7 @@ var harnesses = []Harness{
 func Harnesses() []Harness {
 	all := slices.Clone(harnesses)
 	for i, h := range all {
-		if all[i].Agents = codecs[h.Kind].offered; !all[i].Agents {
+		if !codecs[h.Kind].offered {
 			all[i] = Harness{Kind: h.Kind, Name: h.Name}
 		}
 	}

@@ -150,7 +150,6 @@ export function picks(model: HubStore, box: Box | undefined) {
   return reports(model)
     .filter(
       (h) =>
-        h.agents &&
         !!box &&
         box.harnesses.includes(h.kind) &&
         h.places?.includes(boxKind(box)),
@@ -185,7 +184,7 @@ export function notThere(
     const named = ways.filter(Boolean);
     return named.length ? ` Pick ${named.join(" or ")}.` : "";
   };
-  if (!report?.agents || !report.places?.length)
+  if (!report?.places?.length)
     return `noclip can't run ${name} now.${pick(here)}`;
   if (!here) return "No agent can be started here. Pick another place.";
   const kind = boxKind(box);

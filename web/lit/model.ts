@@ -65,6 +65,7 @@ import type {
 import { LocalData, notSent } from "./storage.ts";
 import { Continues } from "./box-continue.ts";
 import { CatchUps } from "./catch-up.ts";
+import { sessionOf } from "./harness.ts";
 import { TerminalWords } from "./terminal-words.ts";
 
 export const identity = (a: { m: string; term: string }) => `${a.m}/${a.term}`;
@@ -501,7 +502,7 @@ export class HubStore extends HubState {
       r.code === "box_failed" &&
       a?.conv?.key === this.key &&
       a.transcript !== false &&
-      !a.session
+      !sessionOf(a)
     )
       return "Nothing written yet.";
     return boxReadText(r.code, host);

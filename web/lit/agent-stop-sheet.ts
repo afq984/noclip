@@ -9,6 +9,7 @@ import {
 import { talksTo } from "./boxes.ts";
 import { lostTrack } from "./driver-word.ts";
 import { closeFirst } from "./elsewhere.ts";
+import { sessionOf } from "./harness.ts";
 import type { HubStore } from "./model.ts";
 import { SheetElement } from "./sheet.ts";
 
@@ -75,7 +76,7 @@ export class HubAgentStopSheet extends SheetElement {
                 The conversation
                 stays${
                   // With nothing said there's no session to go on with.
-                  ready && a.session
+                  ready && sessionOf(a)
                     ? `, and you can resume it${talks ? "" : " after an update"}`
                     : ""
                 }.
