@@ -326,6 +326,18 @@ const namesModels: BoxHarness = { ...codex, models: true, asSet: true };
 const own = [
   { value: "gpt-a", name: "GPT A", efforts: ["low", "high"] },
   { value: "gpt-b", name: "GPT B" },
+  {
+    value: "gpt-c",
+    name: "GPT C",
+    efforts: ["low", "medium", "high"],
+    defaultEffort: "medium",
+  },
+  {
+    value: "gpt-d",
+    name: "GPT D",
+    efforts: ["low", "high"],
+    defaultEffort: "low",
+  },
 ];
 const listed = (modelsOf: Box["modelsOf"]): Box => ({
   box: "host",
@@ -411,6 +423,42 @@ for (const size of [
       await expect
         .poll(() => starts(page))
         .toEqual([{ harness: "codex", model: "gpt-a", effort: "high" }]);
+    });
+
+    test("a model without a picked effort shows its own default", async ({
+      page,
+    }) => {
+      const pressed = picker(page).locator(".effort-list [aria-pressed=true]");
+      await newAgent(page);
+      await offer(page, [claude, namesModels]);
+      await boxes(page, [listed({ claude: models, codex: own })]);
+      await harness(page).selectOption("Codex");
+      await model(page).click();
+      await row(page, "GPT C").click();
+      await expect(pressed).toHaveText("medium");
+      await expect(model(page)).toHaveText(/^GPT C\s· medium$/);
+      // Each has its own, and a pick goes along to another.
+      await row(page, "GPT D").click();
+      await expect(pressed).toHaveText("low");
+      await row(page, "high").click();
+      await row(page, "GPT C").click();
+      await expect(pressed).toHaveText("high");
+      // Pressed again, it's as the model has it.
+      await row(page, "high").click();
+      await expect(pressed).toHaveText("medium");
+      await row(page, "medium").click();
+      await expect(pressed).toHaveText("medium");
+      // One that lists no default has none marked.
+      await row(page, "GPT A").click();
+      await expect(row(page, "low")).toBeVisible();
+      await expect(pressed).toHaveCount(0);
+      await row(page, "GPT C").click();
+      await close(page);
+      await field(page).fill("Fix the login bug");
+      await start(page).click();
+      await expect
+        .poll(() => starts(page))
+        .toEqual([{ harness: "codex", model: "gpt-c" }]);
     });
 
     test("a long name with nowhere to break stays clear of Start", async ({

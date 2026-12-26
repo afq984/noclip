@@ -258,7 +258,9 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     const startable = !box || picks(m, box).length > 0;
     const uses = start.uses(m);
     const unnamed = unnamedModel(reportOf(m, pick?.harness), pick?.label ?? "");
-    const named = start.offered(m)?.find((c) => c.value === uses.model)?.name;
+    const chosen = start.offered(m)?.find((c) => c.value === uses.model);
+    const named = chosen?.name;
+    const effort = uses.effort ?? chosen?.defaultEffort;
     const text = start.text ?? m.draft;
     const stalled = start.stalled(m);
     const targets = takingBoxes(m).map((b) => b.box);
@@ -498,7 +500,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
                   ? modelButton(
                       {
                         model: named ?? uses.model ?? unnamed,
-                        ...(uses.effort ? { effort: uses.effort } : {}),
+                        ...(effort ? { effort } : {}),
                       },
                       () => (this.choosing = true),
                       named || uses.model ? undefined : unnamed,

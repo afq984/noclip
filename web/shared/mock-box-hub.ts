@@ -133,9 +133,9 @@ const models: ModelChoice[] = [
 const listed: Record<string, ModelChoice[]> = {
   claude: models,
   codex: [
-    { value: "vast-3", name: "Vast 3.0", description: "For the hardest work", efforts: [...efforts, "xhigh", "max"] },
-    { value: "swift-3", name: "Swift 3.0", description: "For everyday work", efforts: [...efforts, "xhigh"] },
-    { value: "swift-2", name: "Swift 2.0", efforts },
+    { value: "vast-3", name: "Vast 3.0", description: "For the hardest work", efforts: [...efforts, "xhigh", "max"], defaultEffort: "low" },
+    { value: "swift-3", name: "Swift 3.0", description: "For everyday work", efforts: [...efforts, "xhigh"], defaultEffort: "medium" },
+    { value: "swift-2", name: "Swift 2.0", efforts, defaultEffort: "medium" },
   ],
 };
 
