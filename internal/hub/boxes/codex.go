@@ -14,23 +14,6 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
 )
 
-// startSteps are what the hub writes to a new process before anything else, by kind.
-// An agent is ready once it has answered its harness's last one. None is sent twice.
-var startSteps = map[string]struct {
-	key   string // before the job's ID
-	after int64  // the inputs that came before it
-}{
-	"initialize": {"init:", 0}, // Claude Code's only one
-	"handshake":  {"handshake:", 0},
-	"thread":     {"thread:", 1}, // makes a Codex agent's thread or goes on with one
-}
-
-// In SQL, all of startSteps, and the last one for the harness of a start s.
-const (
-	isStartStep = `IN ('initialize','handshake','thread')`
-	lastStep    = `CASE s.harness WHEN 'claude' THEN 'initialize' ELSE 'thread' END`
-)
-
 // startCodex starts a Codex agent, as startClaude does. The live loop then takes it
 // through its steps. No other program can have its thread open: Codex sees to that.
 func (r *router) startCodex(ctx context.Context, i startIntent, msg messaging, in startIn) (start, error) {
@@ -102,7 +85,7 @@ func codexInterrupt(w input, thread, turn string) (inputLine, error) {
 
 // codexReceipt is what the answer to a prompt says of it, in the words that the records
 // have for Claude Code's.
-func codexReceipt(o adapter.Observation) json.RawMessage {
+func codexReceipt(o adapter.Observation) []byte {
 	if o.Kind == "receipt" {
 		return json.RawMessage(`{"state":"started"}`)
 	}

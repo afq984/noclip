@@ -235,7 +235,7 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 		case "receipt", "listed", "control_ok", "control_error":
 			err := c.QueryRowContext(ctx, `SELECT r.hub_id,r.request_key,r.kind FROM box_requests r JOIN box_inputs i USING(box,source,request_key)
 				WHERE r.box=? AND i.instance=? AND i.process=? AND r.job=? AND r.state='dispatched' AND r.line_id=?
-				AND ?='stdout' AND CASE WHEN ? THEN r.kind='message' ELSE r.kind IN ('initialize','handshake','thread','interrupt','stop','models','settings','model','effort') END`,
+				AND ?='stdout' AND CASE WHEN ? THEN r.kind='message' ELSE r.kind `+isStartStep+` OR r.kind IN ('interrupt','stop','models','settings','model','effort') END`,
 				k.Box, k.Instance, k.Process, k.Job, e.Correlation, stream, e.Kind == "receipt" || e.Kind == "listed").Scan(&match, &key, &asked)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err

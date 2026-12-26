@@ -56,8 +56,8 @@ func (l localRecords) commitOutput(ctx context.Context, k child, in claude.Input
 		}
 		ordinal++
 		kind := o.Kind
-		if in.Harness == "codex" && (kind == "receipt" || kind == "declined") {
-			kind, o.Payload = "receipt", codexReceipt(o)
+		if codec.receipt != nil && (kind == "receipt" || kind == "declined") {
+			kind, o.Payload = "receipt", codec.receipt(o)
 		}
 		switch kind {
 		case "control":
@@ -94,7 +94,7 @@ func (l localRecords) commitOutput(ctx context.Context, k child, in claude.Input
 
 type outputDriver struct {
 	agent, live, claimed, origin bool
-	codex                        bool            // what it says of its thread and of a withdrawal isn't about its open turn
+	assigns, receipts            bool
 	over                         map[string]bool // Codex's turns that ended
 	taken                        string          // the session that the run moved to or was given, if another agent has it
 	turn, lastStep               string          // lastStep is the line that the agent is ready after, while it waits for that
@@ -107,7 +107,7 @@ func (d *outputDriver) apply(e event) string {
 	switch e.Kind {
 	case "turn", "session", "question", "result":
 	case "receipt":
-		if !d.codex || e.Turn == "" {
+		if !d.receipts || e.Turn == "" {
 			return ""
 		}
 	case "control_ok", "control_error":
@@ -115,7 +115,7 @@ func (d *outputDriver) apply(e event) string {
 			return ""
 		}
 	case "withdrawn":
-		if e.Turn == "" || d.codex {
+		if e.Turn == "" || d.receipts {
 			return ""
 		}
 	default:
@@ -132,14 +132,14 @@ func (d *outputDriver) apply(e event) string {
 		if e.Kind == "control_ok" && !d.origin {
 			return "resume_conflict"
 		}
-	case e.Kind == "session" && d.codex:
+	case e.Kind == "session" && d.assigns:
 	case e.Kind == "receipt":
 		// Codex names the turn as it takes the prompt, and again as the turn begins. It
 		// may end in between.
 		if d.turn == "" && !d.over[e.Turn] {
 			d.turn = e.Turn
 		}
-	case e.Kind == "turn" && d.codex && d.turn == e.Turn:
+	case e.Kind == "turn" && d.receipts && d.turn == e.Turn:
 	case e.Kind == "turn":
 		if d.turn != "" || e.Turn == "" {
 			return "turn_conflict"
@@ -149,7 +149,7 @@ func (d *outputDriver) apply(e event) string {
 		return "turn_conflict"
 	case e.Kind == "result":
 		d.turn = ""
-		if d.codex {
+		if d.receipts {
 			d.over[e.Turn] = true
 		}
 	}
@@ -160,26 +160,27 @@ func (d *outputDriver) apply(e event) string {
 // on a verified child. Stage all effects of a frame before changing the
 // driver. A rejected frame keeps its facts and none of its effects.
 func (b *decodedBatch) prepare(ctx context.Context, c *sql.Conn, k child, current checkpoint, fresh, safe bool, to *checkpoint, out *prefix) error {
-	var driver outputDriver
+	codec := codecs[b.in.Harness]
+	driver := outputDriver{assigns: codec.assigns, receipts: codec.receipt != nil}
 	err := c.QueryRowContext(ctx, `SELECT s.kind='agent',d.disposition IS 'live',d.session IS s.session,
 		d.resume_job IS s.origin_job AND d.resume_turn IS s.origin_turn,coalesce(d.turn,''),
 		coalesce((SELECT r.line_id FROM box_inputs i JOIN box_requests r USING(box,source,request_key)
 			WHERE p.startup='waiting' AND i.box=p.box AND i.instance=p.instance AND i.process=p.process
-			AND i.input_id<=2 AND r.job=s.job AND r.kind=`+lastStep+`),''),p.suspended_bytes,coalesce(p.bad_start,-1),p.suspended_digest,
+			AND r.job=s.job AND r.kind=?9 AND r.source='hub' AND r.request_key=?10||s.job),''),p.suspended_bytes,coalesce(p.bad_start,-1),p.suspended_digest,
 		coalesce(s.starter,'owner')<>'owner',
 		CASE WHEN EXISTS (SELECT 1 FROM box_drivers o WHERE o.box=s.box AND o.harness=s.harness AND o.session=?8 AND o.agent<>s.agent)
-			THEN ?8 ELSE '' END,s.harness='codex'
+			THEN ?8 ELSE '' END
 		FROM `+starts+` s JOIN box_instances i USING(box,instance) JOIN boxes b ON b.id=s.box
 		JOIN box_processes p USING(box,instance,process) LEFT JOIN box_drivers d USING(box,job,agent,harness)
 		WHERE s.box=?1 AND s.instance=?2 AND s.process=?3 AND s.job=?4 AND s.start_id=?5 AND b.runtime_dir=?6
 		AND b.phase='running' AND i.revision=b.launch_revision AND s.revision=i.revision
 		AND (s.kind<>'agent' OR (s.harness `+inRuns+` AND coalesce(s.session,'') IN (?7,?8) AND d.job IS NOT NULL))`,
-		k.Box, k.Instance, k.Process, k.Job, k.ID, b.runtime, b.in.Session, cmp.Or(b.moved, b.named)). // or this batch is saved already
-		Scan(&driver.agent, &driver.live, &driver.claimed, &driver.origin, &driver.turn, &driver.lastStep, &b.used, &b.runStart, &b.digest, &b.started, &driver.taken, &driver.codex)
+		k.Box, k.Instance, k.Process, k.Job, k.ID, b.runtime, b.in.Session, cmp.Or(b.moved, b.named), codec.last, startSteps[codec.last].key). // or this batch is saved already
+		Scan(&driver.agent, &driver.live, &driver.claimed, &driver.origin, &driver.turn, &driver.lastStep, &b.used, &b.runStart, &b.digest, &b.started, &driver.taken)
 	if err != nil {
 		return err
 	}
-	if driver.codex {
+	if driver.receipts {
 		if driver.over, err = endedTurns(ctx, c, k, out.Events); err != nil {
 			return err
 		}

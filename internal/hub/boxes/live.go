@@ -86,11 +86,14 @@ type liveAgent struct {
 func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
 	rows, err := r.local.db.DB.QueryContext(ctx, `SELECT s.agent,s.job,s.start_id,s.process,p.input_state,p.startup,
 		CASE WHEN p.startup<>'waiting' THEN ''
-			WHEN p.last_input_id=0 THEN CASE s.harness WHEN 'claude' THEN 'initialize' ELSE 'handshake' END
-			WHEN p.last_input_id=1 AND EXISTS (SELECT 1 FROM box_inputs i JOIN box_requests r USING(box,source,request_key)
+			WHEN p.last_input_id=0 THEN 'first'
+			WHEN NOT EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.source='hub'
+				AND `+finalStepKey+`)
+			AND EXISTS (SELECT 1 FROM box_inputs i JOIN box_requests r USING(box,source,request_key)
 				JOIN box_events e INDEXED BY box_event_match ON e.box=i.box AND e.instance=i.instance AND e.process=i.process AND e.matched_hub_id=r.hub_id
-				WHERE (i.box,i.instance,i.process)=(s.box,s.instance,s.process) AND i.outcome='written' AND r.kind='handshake'
-				AND e.kind='control_ok' AND e.decision='applied') THEN 'thread' ELSE '' END,
+				WHERE (i.box,i.instance,i.process)=(s.box,s.instance,s.process) AND i.outcome='written' AND r.kind='handshake' AND r.job=s.job
+				AND r.source='hub' AND r.request_key='handshake:'||s.job AND e.correlation=r.line_id
+				AND e.kind='control_ok' AND e.decision='applied') THEN 'last' ELSE '' END,
 		EXISTS (SELECT 1 FROM box_inputs i WHERE (i.box,i.instance,i.process)=(s.box,s.instance,s.process) AND i.outcome='pending'),
 		CASE WHEN p.input_state='open' THEN 0 -- a stop closes the input as it is saved, and all the run's messages are looked through for it
 			ELSE EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.job=s.job AND r.kind='stop') END,
@@ -111,6 +114,12 @@ func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
 			return nil, err
 		}
 		a.AgentRun.Box, a.child.Box, a.Instance, a.Job = r.local.id, r.local.id, r.client.Instance(), a.Run
+		switch a.step {
+		case "first":
+			a.step = codecs[a.harness].first
+		case "last":
+			a.step = codecs[a.harness].last
+		}
 		all = append(all, a)
 	}
 	return all, rows.Err()
@@ -335,12 +344,7 @@ func (x *liveLoop) tend(ctx context.Context, a *liveAgent, was wire.Process, pas
 	case a.step != "" && a.input == "open" && !exited:
 		x.beside.Go(func() { // an agent that doesn't read mustn't hold up the others
 			// It sends each only once, however often it's called. Faulted output refuses it for good.
-			var err error
-			if a.step == "initialize" {
-				_, err = x.initialize(ctx, a.child)
-			} else {
-				_, err = x.codexStep(ctx, a.child, a.step)
-			}
+			_, err := codecs[a.harness].step(x.router, ctx, a.child, a.step)
 			if err == nil && ctx.Err() == nil { // else the next pass can wait
 				x.m.Wake(x.local.id)
 			}
