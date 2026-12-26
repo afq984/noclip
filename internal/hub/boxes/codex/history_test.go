@@ -269,3 +269,133 @@ func TestHistoryMatchesRollouts(t *testing.T) {
 		}
 	}
 }
+
+func TestHistoryBackgroundCommand(t *testing.T) {
+	home := t.TempDir()
+	early := strings.Replace(outputRow, "wrapper", "Process running with session ID 7", 1)
+	prefix := callRow + early + `{"type":"turn_context"}` + "\n"
+	rollout(t, home, thread, prefix+fmt.Sprintf(commandRow, "finished"))
+	h, u, err := ReadHistory(t.Context(), home, thread)
+	if err != nil || !u.FromStart || len(u.Entries) != 1 {
+		t.Fatalf("want just the completed command, got %d entries, %v", len(u.Entries), err)
+	}
+	e := u.Entries[0]
+	if e.ID != int64(len(prefix)+1) || len(e.Events) != 2 ||
+		e.Events[0].Call == nil || e.Events[0].Call.Command.Text != "printf hello" ||
+		e.Events[1].Result == nil || e.Events[1].Result.Text != "finished" {
+		t.Fatal(e)
+	}
+	if _, err := h.Entry(t.Context(), int64(len(callRow)+1)); !errors.Is(err, ErrReplaced) {
+		t.Fatal("interim output still available", err)
+	}
+}
+
+func TestHistoryCommandSearch(t *testing.T) {
+	const hidden = `{"type":"turn_context"}` + "\n"
+	command := fmt.Sprintf(commandRow, "done")
+	for _, tc := range []struct {
+		name, gap string
+		want      int
+	}{
+		{"row 32", strings.Repeat(hidden, 31), 1},
+		{"row 33", strings.Repeat(hidden, 32), 3},
+		{"turn ended", `{"type":"event_msg","payload":{"type":"task_complete"}}` + "\n", 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			rollout(t, home, thread, callRow+tc.gap+command+tc.gap+outputRow)
+			_, u, err := ReadHistory(t.Context(), home, thread)
+			if err != nil || !u.FromStart || len(u.Entries) != tc.want {
+				t.Fatal(err, u)
+			}
+		})
+	}
+}
+
+func TestHistoryPromptTurn(t *testing.T) {
+	home := t.TempDir()
+	other := strings.Replace(fmt.Sprintf(completedRow, id(1)), `"turn_id":"a"`, `"turn_id":"b"`, 1)
+	rollout(t, home, thread, promptRow+other)
+	_, u, err := ReadHistory(t.Context(), home, thread)
+	if err != nil || len(u.Entries) != 1 || len(u.Entries[0].Events[0].User.Sends) != 0 {
+		t.Fatal(err, u)
+	}
+}
+
+func TestHistoryAnchor(t *testing.T) {
+	home := t.TempDir()
+	rollout(t, home, thread, promptRow+outputRow)
+	h, _, err := ReadHistory(t.Context(), home, thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Keep the inode, first line and length. Change only the last 64 bytes.
+	rollout(t, home, thread, promptRow+strings.Replace(outputRow, `"turn_id":"a"`, `"turn_id":"b"`, 1))
+	if _, err := h.Entry(t.Context(), 1); !errors.Is(err, ErrReplaced) {
+		t.Fatal("changed tail", err)
+	}
+}
+
+func TestHistoryOversize(t *testing.T) {
+	home := t.TempDir()
+	path := rollout(t, home, thread, "")
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A sparse row one byte over the 32 MiB limit.
+	_, err = f.WriteAt([]byte{'\n'}, (32<<20)+1)
+	if closeErr := f.Close(); err != nil || closeErr != nil {
+		t.Fatal(err, closeErr)
+	}
+	wantTooLarge(t, home)
+}
+
+func wantTooLarge(t *testing.T, home string) {
+	t.Helper()
+	_, u, err := ReadHistory(t.Context(), home, thread)
+	if err != nil || len(u.Entries) != 1 || len(u.Entries[0].Events) != 1 {
+		t.Fatalf("want one notice, got %d entries, %v", len(u.Entries), err)
+	}
+	event := u.Entries[0].Events[0]
+	if event.Notice == nil || event.Notice.Code != "row-too-large" {
+		t.Fatalf("want row-too-large, got %s %v", event.Kind, event.Notice)
+	}
+}
+
+func TestHistoryDenseToolJSON(t *testing.T) {
+	values := `{"items":[` + strings.Repeat("0,", 1<<17) + `0]}`
+	inner, err := json.Marshal(map[string]string{"stdout": values})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ kind, field, raw string }{
+		{"function_call", "arguments", values},
+		{"custom_tool_call", "input", values},
+		{"function_call_output", "output", values},
+		{"custom_tool_call_output", "output", strings.ReplaceAll(string(inner), ",", `\u002c`)},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			home := t.TempDir()
+			data, err := json.Marshal(map[string]any{"type": "response_item", "payload": map[string]string{"type": tc.kind, tc.field: tc.raw}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rollout(t, home, thread, string(data)+"\n")
+			wantTooLarge(t, home)
+		})
+	}
+}
+
+func TestHistoryPlainToolOutput(t *testing.T) {
+	home := t.TempDir()
+	text := "plain text " + strings.Repeat(",", 1<<17)
+	rollout(t, home, thread, strings.Replace(outputRow, "wrapper", text, 1))
+	_, u, err := ReadHistory(t.Context(), home, thread)
+	if err != nil || len(u.Entries) != 1 {
+		t.Fatal(err, len(u.Entries))
+	}
+	if result := u.Entries[0].Events[0].Result; result == nil || result.Text != text {
+		t.Fatal("lost plain text")
+	}
+}

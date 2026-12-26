@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/transcript"
@@ -22,6 +23,10 @@ type History struct {
 }
 
 var ErrReplaced = errors.New("codex: history changed")
+
+// Only one history page or text fetch may build large JSON trees at a
+// time. A caller can still cancel while another scans for a visible row.
+var parsing = make(chan struct{}, 1)
 
 func (h History) open(ctx context.Context) (*jsonl.Reader, error) {
 	if err := ctx.Err(); err != nil {
@@ -105,6 +110,12 @@ func (h History) Entry(ctx context.Context, id int64) (conv.Entry, error) {
 		return conv.Entry{}, err
 	}
 	defer r.Close()
+	select {
+	case parsing <- struct{}{}:
+		defer func() { <-parsing }()
+	case <-ctx.Done():
+		return conv.Entry{}, ctx.Err()
+	}
 	row, ok, err := r.Next(id - 1)
 	if err != nil {
 		return conv.Entry{}, err
@@ -122,6 +133,12 @@ func (h History) Entry(ctx context.Context, id int64) (conv.Entry, error) {
 // Stop at a small batch even for many tiny rows. Skip invisible stretches
 // until there's something to show or we reach the beginning.
 func older(ctx context.Context, r *jsonl.Reader, end int64) ([]conv.Entry, bool, error) {
+	select {
+	case parsing <- struct{}{}:
+		defer func() { <-parsing }()
+	case <-ctx.Done():
+		return nil, false, ctx.Err()
+	}
 	var out []conv.Entry
 	pos := end
 	for pos > 0 && len(out) < 64 && (len(out) == 0 || end-pos < 128<<10) {
@@ -153,9 +170,12 @@ func entry(ctx context.Context, r *jsonl.Reader, row jsonl.Row) (conv.Entry, err
 	if err := ctx.Err(); err != nil {
 		return e, err
 	}
-	if row.TooLarge || dense(row.Data) {
+	tooLarge := func() (conv.Entry, error) {
 		e.Events = []transcript.Event{{ID: transcript.EventID{Off: e.ID}, Kind: "notice", Notice: &transcript.Notice{Code: "row-too-large"}}}
 		return e, nil
+	}
+	if row.TooLarge || dense(row.Data) {
+		return tooLarge()
 	}
 	v, err := transcript.Decode(row.Data)
 	if err != nil {
@@ -164,13 +184,21 @@ func entry(ctx context.Context, r *jsonl.Reader, row jsonl.Row) (conv.Entry, err
 	p := v.Get("payload")
 	turn := p.Get("internal_chat_message_metadata_passthrough", "turn_id").String()
 	typ := p.Get("type").String()
-	if v.Get("type").String() == "response_item" && turn != "" {
+	if v.Get("type").String() == "response_item" {
 		exec := typ == "function_call" && p.Get("name").String() == "exec_command"
-		if exec || typ == "function_call_output" {
-			found, err := completedCommand(ctx, r, row, turn, p.Get("call_id").String(), exec)
+		if turn != "" && (exec || typ == "function_call_output") {
+			call := p.Get("call_id").String()
+			found, err := completedCommand(ctx, r, row, turn, call, exec)
+			// A background command files its interim output before completion.
+			if !exec && !found && err == nil {
+				found, err = completedCommand(ctx, r, row, turn, call, true)
+			}
 			if err != nil || found {
 				return e, err
 			}
+		}
+		if denseToolJSON(p) {
+			return tooLarge()
 		}
 	}
 	e.Events = rows.Parse(v, transcript.Context{Off: e.ID})
@@ -261,11 +289,12 @@ func completedCommand(ctx context.Context, r *jsonl.Reader, row jsonl.Row, turn,
 	return false, nil
 }
 
+const valueLimit = 1 << 17
+
 // Bound the tree built by transcript.Decode even for a short row made
-// almost entirely of JSON values. Punctuation in command output is text.
+// almost entirely of JSON values.
 func dense(b []byte) bool {
-	const limit = 1 << 17
-	if len(b) <= limit {
+	if len(b) <= valueLimit {
 		return false
 	}
 	quoted, n := false, 0
@@ -278,9 +307,42 @@ func dense(b []byte) bool {
 		case '[', '{', ',', ':':
 			if !quoted {
 				n++
-				if n >= limit {
+				if n >= valueLimit {
 					return true
 				}
+			}
+		}
+	}
+	return false
+}
+
+// Parse decodes these strings as JSON again. Code-mode output may even
+// wrap another JSON string, so count separators inside it too, including
+// possible Unicode escapes. Plain output needn't pay for punctuation.
+func denseToolJSON(p *transcript.Value) bool {
+	var raw string
+	switch p.Get("type").String() {
+	case "function_call":
+		raw = p.Get("arguments").String()
+	case "custom_tool_call":
+		raw = p.Get("input").String()
+	case "function_call_output", "custom_tool_call_output":
+		raw = p.Get("output").String()
+	}
+	if len(raw) <= valueLimit {
+		return false
+	}
+	raw = strings.TrimLeft(raw, " \t\r\n")
+	if !strings.HasPrefix(raw, "{") && !strings.HasPrefix(raw, "[") {
+		return false
+	}
+	n := 0
+	for i := 0; i < len(raw); i++ {
+		switch raw[i] {
+		case '[', '{', ',', ':', '\\':
+			n++
+			if n >= valueLimit {
+				return true
 			}
 		}
 	}
