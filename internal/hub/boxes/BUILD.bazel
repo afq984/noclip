@@ -114,6 +114,7 @@ go_test(
         "agentstart_cut_test.go",
         "agentstart_test.go",
         "agentstop_test.go",
+        "agy_live_test.go",
         "agy_test.go",
         "answers_test.go",
         "aside_test.go",

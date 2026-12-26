@@ -104,7 +104,7 @@ func TestAgySteps(t *testing.T) {
 // no prompt dispatcher in the hidden installation.
 func reserveAgy(t *testing.T, f *fixture, k child, session string) input {
 	t.Helper()
-	q := message("from-later-hub")
+	q := message("from-later-hub-" + k.Job)
 	line, err := agyLine(agy.PromptLine(claude.LineID(k.Box, q.Source, q.Key), session, "hello"))
 	check(t, err)
 	w := input{child: k, request: q, inputLine: line, State: "dispatched", LineBytes: len(line.Body), digest: promptDigest(blocks())}
