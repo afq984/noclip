@@ -225,7 +225,7 @@ func (r records) saveLine(ctx context.Context, k child, q request, blocks []prom
 	}
 	lines := 1
 	if q.Kind == "thread" {
-		lines = 2 // Codex is first told that its answer arrived
+		lines = 3 // Codex is first told that its answer arrived, and last asked for its models
 	}
 	w := input{child: k, request: q}
 	if prompt {

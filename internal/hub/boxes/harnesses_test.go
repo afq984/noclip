@@ -16,7 +16,7 @@ func TestHarnesses(t *testing.T) {
 	t.Cleanup(func() { codecs["codex"] = was })
 	for offered, want := range map[bool]string{
 		false: `{"kind":"codex","name":"Codex","agents":false}`,
-		true:  `{"kind":"codex","name":"Codex","agents":true,"places":["host"],"terminal":["codex","resume"]}`,
+		true:  `{"kind":"codex","name":"Codex","agents":true,"places":["host"],"models":true,"asSet":true,"terminal":["codex","resume"]}`,
 	} {
 		now := was
 		now.offered = offered

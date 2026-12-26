@@ -393,3 +393,33 @@ func TestLastMessage(t *testing.T) {
 		}
 	}
 }
+
+func TestModels(t *testing.T) {
+	line, err := ModelsLine(id(1))
+	if want := `{"id":"model/list:` + id(1) + `","method":"model/list","params":{}}` + "\n"; err != nil || string(line.Bytes) != want {
+		t.Errorf("asks %s (%v), want %s", line.Bytes, err, want)
+	}
+	long := strings.Repeat("長", 200)
+	for said, want := range map[string]string{
+		`"result":{"data":[{"model":"a","displayName":"A 1","description":"Good","supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":""}]},
+			{"model":"b","hidden":true},{"model":""},{"model":"c\n"},{"model":"d","displayName":"` + long + `","description":"` + long + `"}]}`: `models {"models":[{"value":"a","name":"A 1","description":"Good","efforts":["low"]},{"value":"d","name":"` +
+			long[:63] + `","description":"` + long[:255] + `"}]}`,
+		`"result":{"data":[]}`:                   `control {"subtype":"success"}`,
+		`"result":{"data":{}}`:                   `control {"subtype":"success"}`,
+		`"result":[]`:                            `control {"subtype":"success"}`,
+		`"error":{"code":-32603,"message":"no"}`: `control {"code":-32603,"message":"no","subtype":"error"}`,
+	} {
+		out := decode(t, adapter.Input{Harness: "codex", Stdout: []byte(`{"id":"model/list:` + id(1) + `",` + strings.NewReplacer("\n", "", "\t", "", "c\\n", `c\n`).Replace(said) + "}\n")})
+		if len(out.Observations) != 1 || out.Observations[0].Correlation != id(1) {
+			t.Fatalf("%s: %+v", said, out)
+		}
+		if o := out.Observations[0]; o.Kind+" "+string(o.Payload) != want {
+			t.Errorf("%.80s: %s %s, want %s", said, o.Kind, o.Payload, want)
+		}
+	}
+	many := decode(t, adapter.Input{Harness: "codex", Stdout: []byte(`{"id":"model/list:` + id(1) + `","result":{"data":[` +
+		strings.TrimSuffix(strings.Repeat(`{"model":"m"},`, 200), ",") + "]}}\n")})
+	if n := bytes.Count(many.Observations[0].Payload, []byte(`"value"`)); n != maxListed {
+		t.Error("keeps", n)
+	}
+}

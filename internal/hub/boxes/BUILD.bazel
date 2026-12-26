@@ -119,6 +119,7 @@ go_test(
         "claude_test.go",
         "codex_controls_test.go",
         "codex_messages_test.go",
+        "codex_models_test.go",
         "codex_output_test.go",
         "codex_prompts_test.go",
         "codex_starts_test.go",

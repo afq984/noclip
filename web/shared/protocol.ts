@@ -332,9 +332,11 @@ export interface Box {
   /** The agent `stalled` or `recovery_failed` is about. */
   agent?: string;
   /**
-   * What a new Claude Code agent can be started with here, as Claude Code listed it last.
-   * Absent as long as it never has: then a start names no model and no effort.
+   * What a new agent can be started with here, by the harness's `kind`, as the harness listed
+   * it last. One that never has isn't in it: then a start of it names no model and no effort.
    */
+  modelsOf?: Record<string, ModelChoice[]>;
+  /** An older hub's `modelsOf`, of the one harness that it takes models for. */
   models?: ModelChoice[];
 }
 /**
@@ -354,8 +356,13 @@ export interface BoxHarness {
   modes?: string[];
   /** Where its agents can be started, among what has it in `Box.harnesses`. */
   places?: ("host" | "box")[];
-  /** A start can name a model and an effort, of the box's `models`. */
+  /** A start can name a model and an effort, of the box's `modelsOf`. */
   models?: true;
+  /**
+   * A start that names no model has the one of the harness's own settings, and the list has no
+   * entry for that.
+   */
+  asSet?: true;
   /** A message sent while a turn runs goes in between two of its steps. Otherwise it waits until the turn has ended. */
   midTurn?: true;
   /** What an agent takes as commands before `agent.commands` has any of it. Absent: nothing is one. */
@@ -1041,7 +1048,7 @@ export type ClientMessage =
       acceptIncompleteScan?: boolean;
       mode?: string;
       /**
-       * The `value` of one of `Box.models`, and one of its efforts, or, without a model, one
+       * The `value` of one of `Box.modelsOf`, and one of its efforts, or, without a model, one
        * of the "default" one's. What is left out is as the user's own settings have it, which
        * "default" may not be: that's the harness's choice.
        */

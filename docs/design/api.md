@@ -932,8 +932,8 @@ Types: `web/shared/protocol.ts`. One status per box: `web/shared/box-status.ts`.
 [Boxes in the hub](box-hub.md).
 
 **Versions.** `welcome.boxes` lists the harnesses a box can be given, whether the hub can start their agents, and
-what noclip can do with those: where they start (`places`), whether a start names a model (`models`), whether a message
-goes in during a turn (`midTurn`), which words are commands (`commands`), how a session goes on in a terminal
+what noclip can do with those: where they start (`places`), whether a start names a model (`models`), whether one that
+doesn't has that of the harness's settings (`asSet`), whether a message goes in during a turn (`midTurn`), which words are commands (`commands`), how a session goes on in a terminal
 (`terminal`), and whether an older conversation can go on here (`continues`). The app follows this and never the
 harness's name: what isn't there isn't offered. Of a harness whose agents the hub can't start only the name is there.
 A hub from before `places`, as after going back a version, sends none of these: the app then takes a harness whose
@@ -1092,9 +1092,10 @@ may be lost; files stay. Where no agent can have unfinished work, only that file
   (`docs/decisions.md`). Each harness in `welcome.boxes` whose agents the hub can start lists its `modes`, the default
   first. In the first trial only modes that don't ask are listed (council session 033): for Claude Code
   `["bypassPermissions"]`. An omitted folder means the home. Resume keeps all choices.
-- **The model and effort of a new agent** come from `Box.models`, the same list as `agent.models` gives: what Claude
-  Code told last, to the box's agent that started latest, or if none was told, to the latest of all. A list that names
-  none doesn't count. Without a list there is nothing to choose, and the field is absent. It is told with the box, so the
+- **The model and effort of a new agent** come from `Box.modelsOf`, which has a list for each harness, by its `kind`. That
+  of Claude Code is the same as `agent.models` gives: what it told last, to the box's agent that started latest, or if
+  none was told, to the latest of all. That of another harness is what it told last in this box. A list that names
+  none doesn't count. Without a list there is nothing to choose, and the harness isn't in the field. It is told with the box, so the
   page has it at once, and the box targets below leave it out. A choice that isn't in it is `not_supported`; an effort
   without a model has to be one of `default`'s. What is left out isn't said to Claude Code, which then does what the
   user's own settings say. `default` is said: it's the harness's choice, and may be another model than the settings have

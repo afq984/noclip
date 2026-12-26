@@ -355,9 +355,9 @@ type Box struct {
 	Agent     string   `json:"agent,omitempty"` // whom the reason is about
 	Created   int64    `json:"-"`               // boxes are listed in this order
 	Kind      string   `json:"kind,omitempty"`  // "host" for the host, absent on boxes
-	// Models is what a new Claude Code agent can be started with here, as Claude
-	// Code said it last. Empty if it never has.
-	Models []ModelChoice `json:"models,omitempty"`
+	// ModelsOf is what a new agent of a harness can be started with here, as the
+	// harness said it last. One that never has isn't in it.
+	ModelsOf map[string][]ModelChoice `json:"modelsOf,omitempty"`
 }
 
 // ModelChoice is a model that a harness offers, in its words. Value is what to ask

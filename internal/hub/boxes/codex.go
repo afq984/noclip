@@ -34,7 +34,7 @@ const (
 // startCodex starts a Codex agent, as startClaude does. The live loop then takes it
 // through its steps. No other program can have its thread open: Codex sees to that.
 func (r *router) startCodex(ctx context.Context, i startIntent, msg messaging, in startIn) (start, error) {
-	if i.Kind != "agent" || i.Harness != "codex" || i.Requested.Mode != "" && i.Requested.Mode != "default" || i.Requested.Effort != "" {
+	if i.Kind != "agent" || i.Harness != "codex" || i.Requested.Mode != "" && i.Requested.Mode != "default" {
 		return start{}, codex.ErrInput
 	}
 	return r.issueStart(ctx, i, func(s *start) (client.Command, error) {
@@ -65,8 +65,9 @@ func (s *start) codex() codex.Start {
 	if s.Operation != "create" {
 		c.Thread = s.Session
 	}
-	if s.Resolved.Model != "default" {
-		c.Model = s.Resolved.Model
+	// A thread keeps the model and the effort that it used last, also in a terminal.
+	if s.Operation == "create" && s.Resolved.Model != "default" {
+		c.Model, c.Effort = s.Resolved.Model, s.Requested.Effort
 	}
 	return c
 }
@@ -84,7 +85,13 @@ func (r *router) codexStep(ctx context.Context, k child, kind string) (input, er
 				if s, err = scanStart(db.db.DB.QueryRowContext(ctx, selectStart+" WHERE box=? AND job=?", k.Box, k.Job)); err != nil {
 					return inputLine{}, err
 				}
-				line, err = codex.ThreadLine(id, s.codex())
+				if line, err = codex.ThreadLine(id, s.codex()); err != nil {
+					return inputLine{}, err
+				}
+				// In the same write, as no step waits for the answer: that is there for the next start.
+				var list adapter.Line
+				list, err = codex.ModelsLine(claude.LineID(w.Box, w.Source, "models:"+k.Job))
+				line.Bytes = append(line.Bytes, list.Bytes...)
 			}
 			return codexLine(line, err)
 		})

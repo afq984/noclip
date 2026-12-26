@@ -27,7 +27,7 @@ import (
 type AgentStart struct {
 	Device, Key, Box, Harness string
 	Folder, Mode              string
-	Model, Effort             string       // from the box's list
+	Model, Effort             string       // from the box's list for the harness
 	Message                   StartMessage // zero for none
 	Name                      string       // a label only; addresses and records use the ID
 
@@ -195,10 +195,7 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 	}
 	// What an agent passes on of its own needn't be in the list, as "opusplan".
 	if passed := q.asked != nil && q.asked.Model == ""; !passed && (q.Model != "" || q.Effort != "") {
-		if q.Harness != "claude" { // the list is Claude Code's
-			return none, ErrNotOffered
-		}
-		list, err := r.offered(ctx, b.ID)
+		list, err := r.offered(ctx, b.ID, q.Harness)
 		if err != nil {
 			return none, err
 		}

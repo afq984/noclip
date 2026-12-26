@@ -190,7 +190,7 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 		by[k].changed = by[k].changed || d.Recounted || len(d.Observations)+len(d.Faults)+len(faults) > 0
 		for _, o := range d.Observations {
 			x.owed[by[k].Run] = x.owed[by[k].Run] || o.Kind == "permission"
-			models = models || o.Kind == "control"
+			models = models || o.Kind == "control" || o.Kind == "models"
 		}
 		return x.local.commitOutput(ctx, k, in, d, faults...)
 	}

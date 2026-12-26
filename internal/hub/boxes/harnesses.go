@@ -13,8 +13,11 @@ type Harness struct {
 	Modes []string `json:"modes,omitempty"`
 	// Places are where an agent can be started: on the "host", in a "box".
 	Places []string `json:"places,omitempty"`
-	// Models says that a start can name a model and an effort, of the box's list.
+	// Models says that a start can name a model and an effort, of the box's list for it.
 	Models bool `json:"models,omitempty"`
+	// AsSet says that a start which names no model has the one of the harness's own settings, and
+	// its list has no entry for that.
+	AsSet bool `json:"asSet,omitempty"`
 	// MidTurn says that a message sent while a turn runs goes in between two of its steps.
 	MidTurn bool `json:"midTurn,omitempty"`
 	// Commands are what an agent takes as commands before it has listed its own.
@@ -29,7 +32,7 @@ type Harness struct {
 var harnesses = []Harness{
 	{Kind: "claude", Name: "Claude Code", Modes: ClaudeModes, Places: []string{"host", "box"}, Models: true, MidTurn: true,
 		Commands: []string{"clear", "new", "reset", "compact", "model", "effort"}, Terminal: []string{"claude", "--resume"}, Continues: true},
-	{Kind: "codex", Name: "Codex", Places: []string{"host"}, Terminal: []string{"codex", "resume"}},
+	{Kind: "codex", Name: "Codex", Places: []string{"host"}, Models: true, AsSet: true, Terminal: []string{"codex", "resume"}},
 }
 
 // Harnesses are all that a box can be given. Of one whose agents this hub doesn't offer it says
