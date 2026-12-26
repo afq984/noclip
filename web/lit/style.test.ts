@@ -25,3 +25,15 @@ test("the style sheets use no custom property that nothing defines", () => {
     [],
   );
 });
+
+// Such a rule is gone through again, the whole of what it's anchored on, at every change in it:
+// at the root or around a long file's lines that's tens of thousands of elements.
+test("no `:has` rule looks through the root or a viewer", () => {
+  const css = read("style.css") + read("tokens.css");
+  assert.deepEqual(css.match(/(:root|\bhtml|\bbody)[\w[\]="-]*:has\(/g), null);
+  // A child or a sibling is found without going further in.
+  assert.deepEqual(
+    css.match(/\.(app-shell|viewer)[\w[\]="-]*:has\((?![>~+])/g),
+    null,
+  );
+});

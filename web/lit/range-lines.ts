@@ -1,5 +1,6 @@
 import type { ReactiveController, ReactiveControllerHost } from "lit";
 import type { CommentSelection } from "../shared/protocol.ts";
+import { cardsIn, rowsBetween } from "./line-blocks.ts";
 import { wordsIn, wordsInText } from "./selected-text.ts";
 
 // The line at the left that joins the lines of each comment to its card, the underline of its
@@ -17,29 +18,17 @@ const lanes = 3;
 const width = { thin: 1.5, thick: 3 };
 /** How far below the top of its first line a line begins. */
 const inset = 3;
+/** A block of lines is drawn, or passed over (line-blocks.ts). */
+const shownAgain = "contentvisibilityautostatechange";
 
 type Row = HTMLElement;
-const from = (row: Row) => Number(row.dataset.from);
-const to = (row: Row) => Number(row.dataset.to ?? row.dataset.from);
-
-/** The rows with a line from `first` to `last`. Rows come in the order of their lines. */
-function rowsOf(rows: readonly Row[], first: number, last: number) {
-  let low = 0,
-    high = rows.length;
-  while (low < high) {
-    const middle = (low + high) >> 1;
-    if (to(rows[middle]!) < first) low = middle + 1;
-    else high = middle;
-  }
-  let end = low;
-  while (end < rows.length && from(rows[end]!) <= last) end++;
-  return rows.slice(low, end);
-}
 
 export class RangeLines implements ReactiveController {
   private observer = new ResizeObserver(() => this.draw());
   private watched: Element | undefined;
-  private standing: Row[] = [];
+  private standing = new Map<Row, string>();
+  /** Kept once found: it stands behind all the lines, which a search for it would go through. */
+  private layer: HTMLElement | undefined;
   private frame = 0;
   /** The words of the comments that wait, and of the one that stands out: drawn over the others,
    * where they share words. */
@@ -63,10 +52,13 @@ export class RangeLines implements ReactiveController {
     }
     for (const type of ["pointerover", "pointerout", "focusin", "focusout"])
       this.host.addEventListener(type, this.moved);
+    // Lines that were passed over come to be drawn, and may stand elsewhere than was guessed.
+    this.host.addEventListener(shownAgain, this.later, true);
   }
   hostDisconnected() {
     for (const type of ["pointerover", "pointerout", "focusin", "focusout"])
       this.host.removeEventListener(type, this.moved);
+    this.host.removeEventListener(shownAgain, this.later, true);
     CSS.highlights?.delete("comment-words");
     CSS.highlights?.delete("comment-words-stands");
     cancelAnimationFrame(this.frame);
@@ -80,8 +72,11 @@ export class RangeLines implements ReactiveController {
 
   /** The pointer or the focus came to a card, or left one. */
   private moved = (event: Event) => {
-    if (!(event.target as Element).closest?.("[data-comment]")) return;
-    // Once it's known where they are now.
+    if ((event.target as Element).closest?.("[data-comment]")) this.later();
+  };
+
+  /** Draws once it's known where the lines are now. */
+  private later = () => {
     this.frame ||= requestAnimationFrame(() => {
       this.frame = 0;
       this.draw();
@@ -102,7 +97,10 @@ export class RangeLines implements ReactiveController {
   }
 
   private draw() {
-    const layer = this.host.querySelector<HTMLElement>(".range-layer");
+    if (!this.layer || !this.host.contains(this.layer))
+      this.layer =
+        this.host.querySelector<HTMLElement>(".range-layer") ?? undefined;
+    const layer = this.layer;
     const container = layer?.parentElement ?? undefined;
     if (container !== this.watched) {
       this.observer.disconnect();
@@ -110,20 +108,12 @@ export class RangeLines implements ReactiveController {
       if (container) this.observer.observe(container);
       this.watched = container;
     }
-    for (const row of this.standing) row.removeAttribute("data-stands");
-    this.standing = [];
     this.words?.waiting.clear();
     this.words?.stands.clear();
-    if (!layer || !container) return;
+    const standing = new Map<Row, string>();
+    if (!layer || !container) return this.stand(standing);
     // A comment whose lines are gone stands above the rows and cards, not among them.
-    const cards = [
-      ...(
-        container.closest(".viewer-stage") ?? container
-      ).querySelectorAll<HTMLElement>(".comment"),
-    ];
-    const rows = cards.length
-      ? [...container.querySelectorAll<Row>("[data-from]")]
-      : [];
+    const cards = cardsIn(container.closest(".viewer-stage") ?? container);
     const stands = this.standsOut(cards);
     const code = container.classList.contains("file-lines");
     const origin = layer.getBoundingClientRect();
@@ -139,7 +129,7 @@ export class RangeLines implements ReactiveController {
         last = Number(card.dataset.last);
       // One whose lines are gone has its words in the old ones above it, and no line.
       const old = card.closest(".comment-lost")?.querySelector("pre");
-      const on = card.dataset.first ? rowsOf(rows, first, last) : [];
+      const on = card.dataset.first ? rowsBetween(container, first, last) : [];
       const words = !selection
         ? []
         : old
@@ -149,12 +139,9 @@ export class RangeLines implements ReactiveController {
         // Not both: the dashes would show at the edges of the solid line.
         this.words?.[card === stands ? "stands" : "waiting"].add(range);
       }
-      if (card === stands) {
-        this.standing = on;
-        // With words of their own marked, the lines get no ground.
-        for (const row of on)
-          row.setAttribute("data-stands", words.length ? "words" : "");
-      }
+      // With words of their own marked, the lines get no ground.
+      if (card === stands)
+        for (const row of on) standing.set(row, words.length ? "words" : "");
       if (!on.length) continue;
       const box = card.getBoundingClientRect();
       const label = (
@@ -179,8 +166,9 @@ export class RangeLines implements ReactiveController {
           ? box.left - origin.left - step.code * (lane + 1)
           : -step.prose * (lane + 1)) -
         thick / 2;
-      line.className =
+      const name =
         card === stands ? "range-line range-line--stands" : "range-line";
+      if (line.className !== name) line.className = name;
       line.dataset.on = `${first}-${last}`;
       line.style.left = `${left}px`;
       line.style.top = `${top}px`;
@@ -188,5 +176,16 @@ export class RangeLines implements ReactiveController {
       line.style.height = `${end + thick / 2 - top}px`;
     }
     while (layer.children.length > used) layer.lastElementChild!.remove();
+    this.stand(standing);
+  }
+
+  /** Marks the lines of the comment that stands out, writing only what has changed. */
+  private stand(standing: Map<Row, string>) {
+    for (const row of this.standing.keys())
+      if (!standing.has(row)) row.removeAttribute("data-stands");
+    for (const [row, as] of standing)
+      if (row.getAttribute("data-stands") !== as)
+        row.setAttribute("data-stands", as);
+    this.standing = standing;
   }
 }
