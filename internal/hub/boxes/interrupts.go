@@ -4,7 +4,7 @@ package boxes
 // Claude Code ends whatever turn is open when it reads the line, so the hub sends
 // it only while the named turn is open in all that the agent has written by then.
 // The turn can still end in the milliseconds that the line takes, and a prompt that
-// waits in Claude Code start.
+// waits in Claude Code start. Codex's line names the turn, and ends no other.
 
 import (
 	"bytes"
@@ -112,6 +112,11 @@ func (r *router) unread(ctx context.Context, k child, enough time.Time) (ended, 
 	if err != nil {
 		return false, false, err
 	}
+	var harness string
+	if err := r.local.db.DB.QueryRowContext(ctx, "SELECT harness FROM box_starts WHERE box=? AND job=?", k.Box, k.Job).Scan(&harness); err != nil {
+		return false, false, err
+	}
+	turnEnd := []byte(codecs[harness].turnEnd)
 	var last []byte
 	for at := p.Stdout; ; {
 		out, err := r.client.Read(ctx, k.Process, "stdout", at, p.Stdout)
@@ -199,9 +204,9 @@ func tellAll(ctx context.Context, c *sql.Conn, k child, turn, which string) erro
 	return nil
 }
 
-// turnEnd is in each frame that ends a turn. Text within a frame has its quotes
-// escaped, so it's never taken for this.
-var turnEnd = []byte(`"type":"result"`)
+// claudeTurnEnd is in each frame of Claude Code's that ends a turn. Text within a frame
+// has its quotes escaped, so it's never taken for this.
+const claudeTurnEnd = `"type":"result"`
 
 // admitAtOnce saves an Interrupt, or the answer a, as refused for good, or with its
 // write if the caller holds the agent's write slot. Without the slot, a record
@@ -242,14 +247,15 @@ func (r records) admitAtOnce(ctx context.Context, s boxSend, a *reply, open, slo
 		} else if reason == "" {
 			var ready, ending bool
 			var opened int64
+			var harness, session string
 			now := time.Now() // what was saved later is from before the clock was set back
-			if err := c.QueryRowContext(ctx, `SELECT coalesce(d.turn,''),p.startup='ready',`+turnOpened+`,
+			if err := c.QueryRowContext(ctx, `SELECT coalesce(d.turn,''),p.startup='ready',s.harness,coalesce(s.session,''),`+turnOpened+`,
 				EXISTS (SELECT 1 FROM box_requests r JOIN box_sends m USING(box,hub_id) JOIN box_inputs i USING(box,source,request_key)
 					WHERE r.box=d.box AND r.job=d.job AND r.kind='interrupt' AND r.turn=d.turn AND i.outcome<>'notWritten'
 					AND m.at BETWEEN ?3 AND ?5 AND NOT `+sentReceipts+`&?4)
 				FROM box_drivers d JOIN box_starts s USING(box,job) JOIN box_processes p USING(box,instance,process)
 				WHERE d.box=?1 AND d.job=?2`, k.Box, k.Job, now.Add(-interruptAgain).UnixMilli(), saidRefused, now.UnixMilli()).
-				Scan(&w.Turn, &ready, &opened, &ending); err != nil {
+				Scan(&w.Turn, &ready, &harness, &session, &opened, &ending); err != nil {
 				return err
 			}
 			switch {
@@ -258,7 +264,12 @@ func (r records) admitAtOnce(ctx context.Context, s boxSend, a *reply, open, slo
 			case !slot:
 				return nil
 			default:
-				if w.inputLine, err = interruptLine(k, w.request, false); err != nil {
+				if harness == "codex" {
+					w.inputLine, err = codexInterrupt(w, session, w.Turn)
+				} else {
+					w.inputLine, err = interruptLine(k, w.request, false)
+				}
+				if err != nil {
 					return err
 				}
 				w.LineBytes = len(w.Body)

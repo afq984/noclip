@@ -102,7 +102,7 @@ func TestStdio(t *testing.T) {
 			t.Fatalf("got %s, want %s", got, c.want)
 		}
 		for _, v := range out.Live {
-			if v.Unrecognized || !bytes.HasSuffix(c.raw[:v.End], v.Frame) {
+			if v.Unrecognized || !bytes.HasSuffix(c.raw[:v.End], v.Frame) || bytes.Contains(v.Frame, []byte(TurnEnd)) != (v.Type == "turn/completed") {
 				t.Fatal(v)
 			}
 			switch v.Type {

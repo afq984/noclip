@@ -37,9 +37,10 @@ Codex says a turn's last message before `turn/completed`, which doesn't have it.
 ([agent-messages.md](agent-messages.md)). A hub that doesn't know of this drops it from the state, and then the notice
 has no message.
 
-Stop sends `turn/interrupt` if a turn is open, and closes the input. Codex exits by itself at the end of its input
-(**measured**, sometimes without `turn/completed`). The answer to the interrupt decides nothing: only `turn/completed`
-ends the turn.
+An Interrupt sends `turn/interrupt`, which names the turn and so ends no other. Stop sends it too if a turn is open, and
+closes the input. Codex exits by itself at the end of its input (**measured**), often without `turn/completed`: its own
+record of the thread then has the turn as interrupted, and noclip's has it without a result. The answer to the interrupt
+decides nothing: only `turn/completed` ends the turn.
 
 noclip adds nothing to a turn yet. A message goes out once no turn is open and Codex has answered the prompt before it,
 as that one may still begin a turn. A prompt that Codex refuses doesn't hold up the next. What Claude Code makes of a

@@ -95,6 +95,11 @@ func codexLine(line adapter.Line, err error) (inputLine, error) {
 	return inputLine{LineID: line.ID, LineVersion: codex.LineVersion, Body: line.Bytes}, err
 }
 
+// codexInterrupt is the line of a Stop or an Interrupt w that ends this turn.
+func codexInterrupt(w input, thread, turn string) (inputLine, error) {
+	return codexLine(codex.InterruptLine(claude.LineID(w.Box, w.Source, w.Key), thread, turn))
+}
+
 // codexReceipt is what the answer to a prompt says of it, in the words that the records
 // have for Claude Code's.
 func codexReceipt(o adapter.Observation) json.RawMessage {
