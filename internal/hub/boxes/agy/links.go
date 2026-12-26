@@ -73,8 +73,24 @@ func (s Source) Resolve(ctx context.Context, line, message, call string) (Link, 
 // The SQL substring test only narrows candidates. Decode and check the
 // exact protobuf field after close. Extra candidates leave the row unnamed.
 func (s Source) match(ctx context.Context, kind int, key string) (batch, error) {
-	return s.selectRows(ctx, stepsSQL+` AND step_type=?4 AND
-		CASE WHEN octet_length(metadata)<=?1 THEN instr(metadata,?5)>0 ELSE 1 END`+newest, maxRow, 0, endStep, kind, []byte(key))
+	var found batch
+	for hi := int64(endStep); hi > 0; {
+		b, err := s.selectRows(ctx, 0, hi, kind, key)
+		if err != nil {
+			return batch{}, err
+		}
+		if found.trajectory != "" && found.trajectory != b.trajectory {
+			return batch{}, ErrReplaced
+		}
+		if !b.top || len(found.rows)+len(b.rows) > 1 {
+			return batch{}, nil
+		}
+		if len(b.rows) > 0 || found.trajectory == "" {
+			found = b
+		}
+		hi = b.before
+	}
+	return found, nil
 }
 
 // shown gives each reader an independent copy, with the same UID scheme

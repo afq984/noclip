@@ -55,3 +55,19 @@ func TestResolve(t *testing.T) {
 	resolve("step-1", "", -1)
 	resolve("step-3", "", -1)
 }
+
+func TestAmbiguousAcrossBatches(t *testing.T) {
+	s, db := database(t, "schema", "steps")
+	execSQL(t, db, "UPDATE steps SET idx=5000 WHERE idx=1")
+	check := func(linked bool) {
+		t.Helper()
+		l, err := s.Resolve(t.Context(), id(3), "step-5000", "")
+		if err != nil || linked != (l.Line == id(3)) {
+			t.Fatal(l, err)
+		}
+	}
+	check(true)
+	execSQL(t, db, `INSERT INTO steps (idx,step_type,status,metadata,step_payload)
+		SELECT 4999,step_type,status,metadata,step_payload FROM steps WHERE idx=0`)
+	check(false)
+}

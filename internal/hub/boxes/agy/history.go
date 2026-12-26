@@ -36,6 +36,7 @@ type batch struct {
 	trajectory string
 	rows       []record // newest first
 	top        bool
+	before     int64 // next upper bound for a metadata search
 }
 
 var (
@@ -99,10 +100,10 @@ const newest = `) ORDER BY idx DESC LIMIT 64`
 // copy reads [lo, hi). Only copied bytes escape this transaction. In
 // particular even a slow decoder can't pin agy's WAL during shutdown.
 func (s Source) copy(ctx context.Context, lo, hi int64) (batch, error) {
-	return s.selectRows(ctx, stepsSQL+newest, maxRow, lo, hi)
+	return s.selectRows(ctx, lo, hi, 0, "")
 }
 
-func (s Source) selectRows(ctx context.Context, query string, args ...any) (batch, error) {
+func (s Source) selectRows(ctx context.Context, lo, hi int64, kind int, key string) (batch, error) {
 	var b batch
 	if err := ctx.Err(); err != nil {
 		return b, err
@@ -137,7 +138,22 @@ func (s Source) selectRows(ctx context.Context, query string, args ...any) (batc
 	if !uuid.MatchString(b.trajectory) {
 		return b, ErrReplaced
 	}
-	rows, err := tx.QueryContext(ctx, query, args...)
+	query := stepsSQL
+	args := []any{maxRow, lo, hi}
+	if key != "" {
+		// There is no index on a turn or call ID. Release the WAL between
+		// stretches even if there isn't a single matching row.
+		err = tx.QueryRowContext(ctx, `SELECT coalesce(max(idx),0) FROM steps WHERE idx<?`, hi).Scan(&b.before)
+		if err != nil {
+			return b, err
+		}
+		b.before = max(0, b.before-2047)
+		args[1] = b.before
+		query += ` AND step_type=?4 AND
+			CASE WHEN octet_length(metadata)<=?1 THEN instr(metadata,?5)>0 ELSE 1 END`
+		args = append(args, kind, []byte(key))
+	}
+	rows, err := tx.QueryContext(ctx, query+newest, args...)
 	if err != nil {
 		return b, err
 	}
