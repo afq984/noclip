@@ -79,7 +79,7 @@ trap '' PIPE
 home=$run/home
 mkdir -p "$home/.local/bin" "$home/.local/share" "$home/.local/state" "$home/.cache" "$home/.config/noclip" "$home/work" "$run/tmp"
 
-# Claude Code, pointed at the stand-in, with a dummy key and no other way out.
+# Claude Code, pointed at the stand-in, with a dummy key and a proxy that leads nowhere else.
 cat >"$home/.local/bin/claude" <<WRAPPER
 #!/bin/sh
 export ANTHROPIC_BASE_URL=http://127.0.0.1:$api ANTHROPIC_API_KEY=noclip-verify-dummy

@@ -146,6 +146,7 @@ async function toFirst(page) {
 
 /** Whether the hub finds a Codex to start. */
 const codexHere = ["/usr/local/bin", "/usr/bin", "/bin"].some((folder) => fs.existsSync(`${folder}/codex`));
+if (!codexHere) console.log("skip  the Codex step: there's no codex in /usr/local/bin, /usr/bin or /bin");
 
 export const steps = [
   ["pair", async ({ page, url, code }) => {
