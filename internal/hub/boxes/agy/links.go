@@ -33,64 +33,77 @@ func (s Source) Resolve(ctx context.Context, line, message, call string) (Link, 
 	if !uuid.MatchString(line) || message != "" && call != "" {
 		return Link{}, ErrInput
 	}
-	var b batch
-	var err error
-	if n, ok := stepNumber(message); ok {
-		b, err = s.copy(ctx, n, n+1)
-	} else if call != "" && len(call) <= 256 {
-		b, err = s.match(ctx, 132, call)
-	} else {
+	n, keyed := stepNumber(message)
+	hi := int64(endStep)
+	if keyed {
+		// Include the following steps too: overlapping prompts can
+		// share a turn, even with a reply between the two user rows.
+		hi = min(n+64, endStep)
+	} else if call == "" || len(call) > 256 {
 		return Link{}, nil
 	}
-	if err != nil || len(b.rows) != 1 {
-		return Link{}, err
-	}
-	r := b.rows[0]
-	output := r.decode(s.Running)
-	if output.turn == "" || len(output.Events) == 0 {
-		return Link{}, nil
-	}
-	ev := output.Events[0]
-	if call != "" {
-		if !b.top || ev.Call == nil || ev.Call.CallID != call {
-			return Link{}, nil
+	var link Link
+	later := map[string]bool{}
+	// Usually the output and its prompt are in one batch. Bound the
+	// walk even when a tool ID never arrives in the file.
+	for range 32 {
+		b, err := s.copy(ctx, 0, hi)
+		if err != nil {
+			return Link{}, err
 		}
-	} else if ev.Text == nil && ev.Thinking == nil {
-		return Link{}, nil
+		if link.Trajectory != "" && link.Trajectory != b.trajectory {
+			return Link{}, ErrReplaced
+		}
+		link.Trajectory = b.trajectory
+		boundary := false
+		for _, raw := range b.rows {
+			hi = raw.idx
+			row := raw.decode(s.Running)
+			switch {
+			case row.matchesOutput(n, keyed, call):
+				if link.Turn != "" || row.turn == "" || later[row.turn] {
+					return Link{}, nil
+				}
+				link.Turn = row.turn
+			case link.Turn == "":
+				if keyed && hi <= n {
+					return Link{}, nil
+				}
+				if raw.kind == 14 {
+					later[row.turn] = true
+				}
+			// Another turn can write between our prompt and its output.
+			// Finish the batch at the first earlier turn after the prompt.
+			case row.turn != link.Turn:
+				if link.Line != "" && row.turn != "" {
+					boundary = true
+				}
+			case raw.kind == 14:
+				if link.Line != "" || row.key == "" || row.Events[0].User == nil {
+					return Link{}, nil
+				}
+				link.Idx, link.Key, link.Line = raw.idx, row.key, line
+			}
+		}
+		if b.top || boundary {
+			if link.Line != "" {
+				return link, nil
+			}
+			break
+		}
 	}
-	users, err := s.match(ctx, 14, output.turn)
-	if err != nil || users.trajectory != b.trajectory || !users.top || len(users.rows) != 1 {
-		return Link{}, err
-	}
-	user := users.rows[0]
-	u := user.decode(s.Running)
-	if user.idx >= r.idx || u.turn != output.turn || u.key == "" || u.Events[0].User == nil {
-		return Link{}, nil
-	}
-	return Link{user.idx, b.trajectory, u.turn, u.key, line}, nil
+	return Link{}, nil
 }
 
-// The SQL substring test only narrows candidates. Decode and check the
-// exact protobuf field after close. Extra candidates leave the row unnamed.
-func (s Source) match(ctx context.Context, kind int, key string) (batch, error) {
-	var found batch
-	for hi := int64(endStep); hi > 0; {
-		b, err := s.selectRows(ctx, 0, hi, kind, key)
-		if err != nil {
-			return batch{}, err
-		}
-		if found.trajectory != "" && found.trajectory != b.trajectory {
-			return batch{}, ErrReplaced
-		}
-		if !b.top || len(found.rows)+len(b.rows) > 1 {
-			return batch{}, nil
-		}
-		if len(b.rows) > 0 || found.trajectory == "" {
-			found = b
-		}
-		hi = b.before
+func (s step) matchesOutput(n int64, keyed bool, call string) bool {
+	if len(s.Events) == 0 {
+		return false
 	}
-	return found, nil
+	e := s.Events[0]
+	if keyed {
+		return s.ID == (n+1)*spacing && (e.Text != nil || e.Thinking != nil)
+	}
+	return e.Call != nil && e.Call.CallID == call
 }
 
 // shown gives each reader an independent copy, with the same UID scheme

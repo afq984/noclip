@@ -77,8 +77,10 @@ and reattaching to the output stream are hub work.
 Pass a prompt line and evidence from its own stdout to `Source.Resolve`
 on first output and recheck it at the result. Supply confirmed links
 in `Reader.Links` by user step, removing a link on an ambiguous result.
-Resolution searches metadata across the session in short transactions.
-Keep that search outside page reads. The hub maps line IDs to senders.
+Walk back from the output in at most 32 batches, matching the turn ID.
+For numbered output also check the following 63 steps for overlap.
+A missing or ambiguous prompt stays unnamed. The hub maps line IDs
+to senders.
 
 ## Recordings
 

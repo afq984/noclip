@@ -71,3 +71,21 @@ func TestAmbiguousAcrossBatches(t *testing.T) {
 		SELECT 4999,step_type,status,metadata,step_payload FROM steps WHERE idx=0`)
 	check(false)
 }
+
+func TestLocalEvidence(t *testing.T) {
+	s, db := database(t, "schema", "steps")
+	call := readStep(t, s, 4).decode(true).Events[0].Call.CallID
+	execSQL(t, db, `INSERT INTO steps(idx,step_type,status,metadata,step_payload)
+		SELECT 26,step_type,status,metadata,step_payload FROM steps WHERE idx=4`)
+	if l, err := s.Resolve(t.Context(), id(1), "", call); err != nil || l != (Link{}) {
+		t.Fatal("ambiguous tool", l, err)
+	}
+	execSQL(t, db, "DELETE FROM steps WHERE idx=26")
+	appendRows(t, db, 26, 2200)
+	if l, err := s.Resolve(t.Context(), id(1), "", call); err != nil || l != (Link{}) {
+		t.Fatal("searched past the batch limit", l, err)
+	}
+	if l, err := s.Resolve(t.Context(), id(1), "step-1", ""); err != nil || l.Line != id(1) {
+		t.Fatal("missed numbered output", l, err)
+	}
+}
