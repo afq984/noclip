@@ -1785,14 +1785,20 @@ test.describe("selected text at a desk", () => {
     const line = (await row(page, 3).boundingBox())!;
     expect(at.y).toBeGreaterThanOrEqual(line.y + line.height + 5);
     expect(at.height).toBeCloseTo(32, 0);
+    // A button like the others, which shows that it's under the pointer.
+    await expect(button(page)).toHaveCSS("font-size", "14px");
+    await expect(button(page)).toHaveCSS("background-image", "none");
+    await button(page).hover();
+    await expect(button(page)).not.toHaveCSS("background-image", "none");
     await button(page).click();
     await expect(writing(page)).toBeFocused();
     await expect(button(page)).toHaveCount(0);
     await expect(view(page).locator(".comment--writing small")).toHaveText(
       "Line 3 “c.path”",
     );
-    // The words stay marked while one writes, and only they.
+    // The words stay marked while one writes, and only they. No dashes under the solid line.
     expect(await underlined(page, "comment-words-stands")).toEqual(["c.path"]);
+    expect(await underlined(page)).toEqual([]);
     await expect(marked(page)).toHaveCount(0);
     await expect(row(page, 3)).toHaveAttribute("data-stands", "words");
     await expect(row(page, 3)).toHaveCSS(
@@ -2023,7 +2029,10 @@ test.describe("selected text at a desk", () => {
     await drag(page, [code_(page, 1), 1], [code_(page, 1), 699]);
     await button(page).click();
     await write(page, "shorter");
-    expect((await underlined(page)).join("").length).toBe(698);
+    await page.mouse.move(0, 0);
+    await expect
+      .poll(async () => (await underlined(page)).join("").length)
+      .toBe(698);
     await close(page);
     await send(page).click();
     await expect.poll(() => sent(page)).toHaveLength(1);
@@ -2175,7 +2184,8 @@ test.describe("selected text in prose", () => {
     await button(page).click();
     await writing(page).fill("when");
     await writing(page).press("Enter");
-    expect(await underlined(page)).toEqual(["now"]);
+    await page.mouse.move(0, 0);
+    await expect.poll(() => underlined(page)).toEqual(["now"]);
     await close(page);
     // Without the link's address the same line reads as it's written.
     await give(page, [text], notes);
