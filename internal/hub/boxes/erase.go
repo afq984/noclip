@@ -93,6 +93,11 @@ func (r records) erase(ctx context.Context, b box, step int) error {
 		return unlessMissing(err)
 	}
 	defer unix.Close(dir)
+	parentDir, err := openFolder(dir)
+	if err != nil {
+		return err
+	}
+	defer parentDir.Close()
 	regular := func(name string) error {
 		var st unix.Stat_t
 		if err := unix.Fstatat(dir, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
@@ -107,7 +112,7 @@ func (r records) erase(ctx context.Context, b box, step int) error {
 	case settingsFile:
 		err = regular(b.ID + ".json")
 	case savedOutput:
-		return eachName(ctx, dir, func(name string) error {
+		err = eachName(ctx, parentDir, func(name string) error {
 			if strings.HasPrefix(name, b.ID+"-") {
 				return regular(name)
 			}
@@ -143,21 +148,25 @@ func (r records) erase(ctx context.Context, b box, step int) error {
 	if err != nil && !errors.Is(err, unix.ENOENT) {
 		return err
 	}
-	return eachName(ctx, dir, nil)
+	// Sync the surviving parent, even on retry. Once its entry is gone
+	// durably, nothing below that name can reappear. Until all these
+	// syncs finish, a power cut leaves the deleting row for startup.
+	return parentDir.Sync()
 }
 
-// Read names in batches from the pinned directory. With no visitor, sync only.
-func eachName(ctx context.Context, dir int, visit func(string) error) error {
+func openFolder(dir int) (*os.File, error) {
 	fd, err := unix.Openat2(dir, ".", &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: confined})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	f := os.NewFile(uintptr(fd), "folder")
-	defer f.Close()
-	for visit != nil {
+	return os.NewFile(uintptr(fd), "folder"), nil
+}
+
+func eachName(ctx context.Context, f *os.File, visit func(string) error) error {
+	for {
 		names, err := f.Readdirnames(128)
 		if err == io.EOF {
-			break
+			return nil
 		}
 		if err != nil {
 			return err
@@ -171,7 +180,6 @@ func eachName(ctx context.Context, dir int, visit func(string) error) error {
 			}
 		}
 	}
-	return f.Sync()
 }
 
 // Unlink leaves (including links) without opening them. Only chmod a pinned
@@ -196,7 +204,12 @@ func eraseTree(ctx context.Context, parent int, name string, verify func(int) er
 			return err
 		}
 	}
-	if err = eachName(ctx, fd, func(child string) error {
+	f, err := openFolder(fd)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err = eachName(ctx, f, func(child string) error {
 		err := unix.Unlinkat(fd, child, 0)
 		if err == unix.EISDIR {
 			return eraseTree(ctx, fd, child, nil)

@@ -20,14 +20,29 @@ func TestEraseBindMount(t *testing.T) {
 		}
 		return
 	}
+	for _, at := range []string{"folder", "home", "file"} {
+		t.Run(at, func(t *testing.T) { eraseMounted(t, at) })
+	}
+}
+
+func eraseMounted(t *testing.T, at string) {
 	f, b, names := deletionFixture(t)
 	home := names[dataDir] + "/home"
 	outside := t.TempDir()
 	check(t, os.WriteFile(outside+"/keep", nil, 0600))
-	check(t, os.Chmod(outside, 0755))
-	check(t, os.Mkdir(home+"/mounted", 0700))
-	check(t, unix.Mount(outside, home+"/mounted", "", unix.MS_BIND, ""))
-	defer unix.Unmount(home+"/mounted", unix.MNT_DETACH)
+	check(t, os.Chmod(outside, 0555))
+	defer os.Chmod(outside, 0700)
+	src, dest := outside, home
+	switch at {
+	case "folder":
+		dest += "/mounted"
+		check(t, os.Mkdir(dest, 0700))
+	case "file":
+		src += "/keep"
+		dest += "/login"
+	}
+	check(t, unix.Mount(src, dest, "", unix.MS_BIND, ""))
+	defer unix.Unmount(dest, unix.MNT_DETACH)
 	m := lockRoot(t, b.RuntimeDir)
 	check(t, m.Attach(f.db))
 	updates := make(chan hub.Box, 8)
@@ -35,18 +50,26 @@ func TestEraseBindMount(t *testing.T) {
 	s := deletionSetup(b)
 	check(t, m.Delete(b.ID, s, false))
 	<-updates
-	if v := <-updates; v.Reason != "delete_files" || v.Deletion == nil || !strings.Contains(v.Deletion.Why, "mount") {
-		t.Fatalf("mount not reported: %+v", v)
+	if v := <-updates; v.Reason != "delete_files" || v.Deletion == nil || !strings.Contains(v.Deletion.Why, "Unmount it") {
+		t.Fatalf("mount not reported: %s %+v", v.Reason, v.Deletion)
 	}
-	check(t, m.Delete(b.ID, s, true))
+	leave := at == "folder"
+	if !leave {
+		check(t, unix.Unmount(dest, unix.MNT_DETACH))
+	}
+	check(t, m.Delete(b.ID, s, leave))
 	waitDeleted(t, f, b.ID)
-	_, err := os.Stat(home + "/mounted/keep")
-	check(t, err)
-	_, err = os.Stat(outside + "/keep")
+	if leave {
+		_, err := os.Stat(dest + "/keep")
+		check(t, err)
+	} else if _, err := os.Stat(home); !os.IsNotExist(err) {
+		t.Fatal("home left after unmount", err)
+	}
+	_, err := os.Stat(outside + "/keep")
 	check(t, err)
 	st, err := os.Stat(outside)
 	check(t, err)
-	if st.Mode().Perm() != 0755 {
+	if st.Mode().Perm() != 0555 {
 		t.Fatal("changed permissions through mount")
 	}
 }

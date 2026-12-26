@@ -50,7 +50,9 @@ func (m *Manager) clean(r records, b box, s Setup, leave bool) *found {
 	fail := func(stage string, err error) *found {
 		log.Printf("deleting %s: %v", id, err)
 		why := err.Error()
-		if errors.Is(err, syscall.EXDEV) {
+		// openat2 rejects a mounted directory with EXDEV. Unlinking
+		// a mounted file fails with EBUSY instead.
+		if errors.Is(err, syscall.EXDEV) || errors.Is(err, syscall.EBUSY) {
 			why = "A mount blocks deletion. Unmount it and try again."
 		}
 		if stage == "delete_records" {
