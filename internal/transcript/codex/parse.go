@@ -3,6 +3,7 @@
 package codex
 
 import (
+	"cmp"
 	"encoding/json"
 	t "github.com/afq984/noclip/internal/transcript"
 	"regexp"
@@ -36,13 +37,18 @@ func Parse(v *t.Value, ctx t.Context) (got []t.Event) {
 			if role == "user" {
 				blockType = "input_text"
 			}
-			for _, b := range p.Get("content").List() {
-				if b.Get("type").String() == blockType {
+			content := p.Get("content").List()
+			kinds := p.Get("internal_chat_message_metadata_passthrough", "content_item_kinds").List()
+			for i, b := range content {
+				own := role == "user" && len(kinds) == len(content) && ownKinds[kinds[i].String()]
+				if b.Get("type").String() == blockType && !own {
 					pieces = append(pieces, b.Get("text").String())
 				}
 			}
 			text := strings.Join(pieces, "\n")
-			if role == "user" && !strings.HasPrefix(strings.TrimSpace(text), "<environment_context>") && !codexsOwn(p) {
+			if len(kinds) == 1 && kinds[0].String() == "multi_agent.subagent_notification" {
+				out = []t.Event{{Kind: "notice", Notice: &t.Notice{Code: "task-notification", Clip: t.Clip{Text: reportOf(text)}}}}
+			} else if role == "user" && !strings.HasPrefix(strings.TrimSpace(text), "<environment_context>") {
 				u := &t.UserMsg{Source: "prompt", Clip: t.Clip{Text: text}}
 				for _, b := range p.Get("content").List() {
 					if b.Get("type").String() == "input_image" {
@@ -173,24 +179,26 @@ func Parse(v *t.Value, ctx t.Context) (got []t.Event) {
 	return t.Stamp(out, v, ctx.Off)
 }
 
-// ownKinds are the kinds of what Codex tells the model under the user's name.
+// ownKinds are the kinds of what Codex tells the model in the user's messages, or under
+// the user's name. Pieces of any other kind are shown, as they may have the user's words.
 var ownKinds = map[string]bool{
 	"agents_md.instructions":             true,
 	"environments.environment_context":   true,
 	"generic.turn_aborted":               true, // after an Interrupt, which has a row of its own
+	"images.resize_notice":               true,
+	"images.wrapper":                     true, // the name and the path around a picture
 	"skills.selected_skill_instructions": true, // after the message that names the skill
 }
 
-// codexsOwn says whether all of a message is of these kinds. One with any other
-// kind, or with none, may have the user's words.
-func codexsOwn(p *t.Value) bool {
-	kinds := p.Get("internal_chat_message_metadata_passthrough", "content_item_kinds").List()
-	for _, kind := range kinds {
-		if !ownKinds[kind.String()] {
-			return false
-		}
+// reportOf is what a subagent said last, or else its state, from Codex's note about it.
+func reportOf(note string) string {
+	said := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(note), "<subagent_notification>"), "</subagent_notification>")
+	v, _ := t.Decode([]byte(said)) // of a damaged note the whole is shown
+	status := v.Get("status")
+	for _, state := range status.Pairs() { // one, with what goes with it
+		return cmp.Or(state.Value.String(), state.Key)
 	}
-	return len(kinds) > 0
+	return cmp.Or(status.String(), note)
 }
 
 func userNotice(p *t.Value, text string) *t.Notice {

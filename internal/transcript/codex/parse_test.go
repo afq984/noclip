@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	t "github.com/afq984/noclip/internal/transcript"
@@ -217,27 +218,51 @@ func TestInterruptedTurn(tst *testing.T) {
 
 // Codex says some things to the model under the user's name. They aren't the user's.
 func TestWhatCodexSaysAsTheUser(tst *testing.T) {
-	for _, tc := range []struct {
-		kinds, text string
-		shown       bool
-	}{
-		{`["agents_md.instructions","environments.environment_context"]`, "# AGENTS.md instructions for /work", false},
-		{`["generic.turn_aborted"]`, "<turn_aborted>The user interrupted the previous turn on purpose.</turn_aborted>", false},
-		{`["skills.selected_skill_instructions"]`, "<skill><name>tidy</name></skill>", false},
-		{`["user.text"]`, "<turn_aborted>is what I typed</turn_aborted>", true},
-		{`["environments.environment_context","user.text"]`, "Both", true},
-		{`["shell.user_command"]`, "<user_shell_command>ls</user_shell_command>", true},
-		{`["unknown"]`, "Who knows", true},
-		{`[]`, "# AGENTS.md instructions for /work", true},
+	for _, tc := range []struct{ kinds, texts, want string }{
+		{`["agents_md.instructions","environments.environment_context"]`, `["# AGENTS.md instructions for /work","<environment_context>"]`, ""},
+		{`["generic.turn_aborted"]`, `["<turn_aborted>The user interrupted the previous turn on purpose.</turn_aborted>"]`, ""},
+		{`["skills.selected_skill_instructions"]`, `["<skill><name>tidy</name></skill>"]`, ""},
+		{`["user.text","images.wrapper","user.image","images.wrapper"]`, `["Look.","<image name=[Image #1] path=/a.png>","","</image>"]`, "user: Look.\n"},
+		{`["environments.environment_context","user.text"]`, `["<environment_context>","Both"]`, "user: Both"},
+		{`["user.text"]`, `["<turn_aborted>is what I typed</turn_aborted>"]`, "user: <turn_aborted>is what I typed</turn_aborted>"},
+		{`["shell.user_command"]`, `["<user_shell_command>ls</user_shell_command>"]`, "user: <user_shell_command>ls</user_shell_command>"},
+		{`["unknown"]`, `["Who knows"]`, "user: Who knows"},
+		{`[]`, `["# AGENTS.md instructions for /work"]`, "user: # AGENTS.md instructions for /work"},
+		{`["generic.turn_aborted"]`, `["Of one kind,","two pieces"]`, "user: Of one kind,\ntwo pieces"},
+		{subagentKind, `["<subagent_notification>\n{\"agent_path\":\"x\",\"status\":{\"completed\":\"All good.\"}}\n</subagent_notification>"]`, "task-notification: All good."},
+		{subagentKind, `["<subagent_notification>{\"status\":{\"completed\":null}}</subagent_notification>"]`, "task-notification: completed"},
+		{subagentKind, `["<subagent_notification>{\"status\":\"shutdown\"}</subagent_notification>"]`, "task-notification: shutdown"},
+		{subagentKind, `["<subagent_notification>{"]`, "task-notification: <subagent_notification>{"},
 	} {
-		v, err := t.Decode([]byte(`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"` + tc.text +
-			`"}],"internal_chat_message_metadata_passthrough":{"content_item_kinds":` + tc.kinds + `}}}`))
+		var texts []string
+		if err := json.Unmarshal([]byte(tc.texts), &texts); err != nil {
+			tst.Fatal(err)
+		}
+		var content []map[string]string
+		for _, text := range texts {
+			content = append(content, map[string]string{"type": "input_text", "text": text})
+		}
+		row, _ := json.Marshal(content)
+		v, err := t.Decode([]byte(`{"type":"response_item","payload":{"type":"message","role":"user","content":` + string(row) +
+			`,"internal_chat_message_metadata_passthrough":{"content_item_kinds":` + tc.kinds + `}}}`))
 		if err != nil {
 			tst.Fatal(err)
 		}
-		events := Parse(v, t.Context{})
-		if shown := len(events) == 1 && events[0].User != nil && events[0].User.Text == tc.text; shown != tc.shown || !shown && len(events) > 0 {
-			tst.Errorf("%s: shown %v: %v", tc.kinds, shown, events)
+		got := ""
+		for _, e := range Parse(v, t.Context{}) {
+			switch {
+			case e.User != nil:
+				got += "user: " + e.User.Text
+			case e.Notice != nil:
+				got += e.Notice.Code + ": " + e.Notice.Text
+			default:
+				got += string(e.Kind)
+			}
+		}
+		if got != tc.want {
+			tst.Errorf("%s %s: got %q, want %q", tc.kinds, tc.texts, got, tc.want)
 		}
 	}
 }
+
+const subagentKind = `["multi_agent.subagent_notification"]`

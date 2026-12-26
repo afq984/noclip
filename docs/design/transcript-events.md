@@ -222,11 +222,13 @@ the origin kind for `non-human-origin`. The step body holds the notice text.
     Completed `UserMessage`, `AgentMessage` and `Reasoning` items double-book `response_item`.
     Other unmapped items stay visible as unknowns.
   - `developer` messages, `<environment_context>` user messages and encrypted reasoning;
-  - `user` messages that are all Codex's own by their `content_item_kinds`: the AGENTS.md files,
-    the environment, the text of a skill that a message names, and the note to the model after an
-    interrupt. Whether that note is a `developer` or a `user` message depends on the model. A
-    message with any other kind stays, `shell.user_command` (`!` in the terminal) too, although
-    the command has an item of its own;
+  - what Codex tells the model in `user` messages, piece by piece by its `content_item_kinds`: the
+    AGENTS.md files, the environment, the text of a skill that a message names, the note after an
+    interrupt, and the name and path around a picture. Whether the note after an interrupt is a
+    `developer` or a `user` message depends on the model. A piece of any other kind stays,
+    `shell.user_command` (`!` in the terminal) too, although the command has an item of its own.
+    `images.resize_notice` is among them by its name; it was never seen. A
+    `multi_agent.subagent_notification` is the same notice as Claude Code's `task-notification`;
   - row `metadata`, `internal_chat_message_metadata_passthrough`,
     `inter_agent_communication_metadata` and `response_item/additional_tools` (tool definitions).
 
@@ -316,7 +318,7 @@ So each item maps to a self-contained call and result, and `exec` itself is plum
 | Row (`type` / `payload.type`) | Events |
 |---|---|
 | `session_meta` with `history_base` set | `boundary{rewound}` (this file is a rewind segment; the retained history is Later, §7) |
-| `response_item/message`, role `user` | `user{prompt}` from the `input_text` blocks; none if the text opens with `<environment_context>` (`codex.ts:308-314`) or its kinds are all Codex's own (§1.4). `input_image` blocks become `Images`. |
+| `response_item/message`, role `user` | `user{prompt}` from the `input_text` blocks; none if the text opens with `<environment_context>` (`codex.ts:308-314`) or its pieces are all Codex's own (§1.4). A subagent's report is `notice{task-notification}`. `input_image` blocks become `Images`. |
 | `response_item/message`, role `assistant` | `text` from the `output_text` blocks (`codex.ts:431-444`). `phase` (`commentary`) is ignored. |
 | `response_item/message`, any other role | none (`codex.ts:432-437`) |
 | `response_item/agent_message` | assistant `text` from readable `content` blocks (observed `input_text`); encrypted blocks are discarded |
