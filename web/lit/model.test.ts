@@ -2538,6 +2538,37 @@ test("a late reply leaves the choice another tab has made since", async (t) => {
   assert.ok(choice.last);
 });
 
+test("nothing changes what a start is asked with while it's saved or waits", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host");
+  const { model, storage, start } = await starter(t, hub);
+  let release!: () => void;
+  const gate = new Promise<void>((done) => (release = done));
+  const update = model.storage.update.bind(model.storage);
+  model.storage.update = async (key, change) => {
+    if (key === "agentStart") await gate;
+    return update(key, change);
+  };
+  const reply = holdReply(model);
+  const pressed = start("go");
+  const held = () => {
+    model.agentStart.choose(model, { harness: "codex" });
+    assert.equal(model.agentStart.choice.harness, "claude");
+  };
+  assert.ok(model.agentStart.saving);
+  held();
+  release();
+  await settle();
+  assert.ok(model.agentStart.waiting);
+  held();
+  assert.equal(
+    (storage.get("agentChoice") as { harness?: string }).harness,
+    "claude",
+  );
+  reply();
+  await pressed;
+});
+
 test("a box conversation that can't be opened says why on its page, not in the banner", async (t) => {
   const { model } = await setup(t);
   const to = { m: "box:b-1", key: "claude/s" };

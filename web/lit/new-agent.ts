@@ -180,7 +180,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
       type="button"
       class="place"
       aria-pressed=${on}
-      ?disabled=${m.agentStart.waiting}
+      ?disabled=${m.agentStart.waiting || m.agentStart.saving}
       @click=${() => m.agentStart.choose(m, { place })}
     >
       ${icon(host ? "host" : "box")}
@@ -333,7 +333,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
           <button
             type="button"
             class="place place--more"
-            ?disabled=${start.waiting || !targets.length}
+            ?disabled=${held || !targets.length}
             @click=${() => (this.folder = true)}
           >
             ${icon("folder")}<span class="place-name">Another folder…</span>
@@ -447,7 +447,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
                 ? html`<select
                     class="pick"
                     aria-label="Harness"
-                    ?disabled=${start.waiting}
+                    ?disabled=${held}
                     @change=${(event: Event) => {
                       const { selectedIndex } =
                         event.target as HTMLSelectElement;
@@ -481,7 +481,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
                       },
                       () => (this.choosing = true),
                       named || uses.model ? undefined : usualModel,
-                      start.waiting,
+                      held,
                     )
                   : nothing
             }

@@ -467,6 +467,8 @@ export class AgentStart {
     };
   }
   choose(model: HubStore, choice: Choice) {
+    // A start is asked with what was chosen when it was pressed, until it's answered.
+    if (this.saving || this.waiting) return;
     this.refused.set(undefined);
     const before = this.chosen.get();
     const { harness } = choice;
