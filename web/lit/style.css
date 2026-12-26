@@ -3881,6 +3881,34 @@ hub-event:has([data-kind="agent-notice"])
 }
 .message-text .tick {
   font-size: 0;
+  line-height: 0;
+}
+/* Quoted lines: a line at the left and grey words. The mark has no width. */
+.own-quote,
+.own-said,
+.own-gap {
+  display: block;
+}
+.own-quote {
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--border-focus);
+  color: var(--text-muted);
+}
+/* The space between them stands for one blank line, which is still copied. */
+.own-gap {
+  height: 0;
+  overflow: hidden;
+}
+:is(.own-quote, .own-said) ~ .own-quote {
+  margin-top: var(--space-3);
+}
+.own-quote + .own-said,
+.own-quote + .own-gap + .own-said {
+  margin-top: var(--space-1);
+}
+/* Grey words on code's ground would be too faint. */
+.message-text .own-quote code {
+  background: none;
 }
 [data-kind="user"] {
   margin-top: 0;

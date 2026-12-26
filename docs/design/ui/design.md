@@ -111,7 +111,10 @@ Text fades out over 12 px under the header and above the field, clear of the scr
 text starts.
 
 - **User message:** T3 Code's bubble: right-aligned, at most 80 % wide, `--bg-subtle`, padding 12,
-  radius 16, 14/23, no "YOU" label. **Assistant markdown:** unboxed 14/23 prose, every line 23 high, with code or a link
+  radius 16, 14/23, no "YOU" label. Its lines that begin with `> `, or are `>`, outside ``` fences,
+  are drawn as a quote: a 2 px `--border-focus` line, muted words, no mark, 4 px to the words below
+  it and 12 px to the next quote; one blank line beside it isn't drawn. Copy gives what was typed.
+  **Assistant markdown:** unboxed 14/23 prose, every line 23 high, with code or a link
   in it too. Headings are 18, 16 and 14 px, 24 above and 8 below. Lists keep their levels, 4 between
   points; code, tables and paragraphs under a point stand in it. A task shows its box, which isn't
   pressed. A table breaks only between words, scrolls by itself, and from four columns is up to 640 px
