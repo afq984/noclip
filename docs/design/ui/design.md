@@ -73,8 +73,8 @@ Settings; below it *Needs you*, then the machine groups. All ten fixture rows fi
   conversation pane at every width, as on the phone (`desktop.html`); there is no third column.
 - A file opens beside the conversation it was opened from, whose message field stays in use. Under
   1400 px the list makes way: the conversation is 400 px and the file the rest, and the
-  conversation's header has **‹**, with the number of agents that need the user in amber, which does
-  what the file's × does. From 1400 px all three stand side by side, the conversation 400 to 440 px.
+  conversation's header has **‹**, which does what the file's × does, with the number of other
+  agents that need the user in amber (the one on screen has its question in sight). From 1400 px all three stand side by side, the conversation 400 to 440 px.
   A cursor that's in the field stays there as a file opens. Escape closes the file after whatever
   is in front of it: a menu, a sheet, a picture, an open
   comment. The conversation's text wraps anew; the link that was pressed stays where it is.

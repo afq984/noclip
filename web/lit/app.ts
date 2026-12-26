@@ -115,8 +115,8 @@ import { atDesk, cameByItself, enterToSend } from "./enter.ts";
 import { lostOutcome } from "./driver-word.ts";
 
 /** Why the hub wouldn't go on with a conversation, above the field at full width. */
-const needWords = (n: number) =>
-  `${n} ${n === 1 ? "agent needs" : "agents need"} you`;
+const needWords = (n: number, other = "") =>
+  `${n} ${other}${n === 1 ? "agent needs" : "agents need"} you`;
 const refusalNote = (text: string) =>
   html`<p class="continue-note" id="composer-refusal" role="alert">${text}</p>`;
 
@@ -1335,16 +1335,20 @@ export class HubApp extends SignalWatcher(LitElement) {
     );
   }
   /** The head's **‹**. Where the list has made way for a file it closes that, and says how many
-   * agents wait, which the list would. */
+   * other agents wait: the question of the one on screen is in sight. A subagent's page shows
+   * none, so there its agent counts too. */
   private backButton() {
     const m = this.hub,
       sub = subagentOf(m),
       beside = this.beside,
-      needs = beside ? m.agents.filter((a) => needsYou(m, a)).length : 0;
+      shown = m.agent && identity(m.agent),
+      needs = beside
+        ? m.agents.filter((a) => identity(a) !== shown && needsYou(m, a)).length
+        : 0;
     return html`<button
       data-testid="back-agents"
       class="icon-btn back"
-      aria-label=${beside ? `Back to Agents${needs ? `, ${needWords(needs)}` : ""}` : sub ? "Close subagent" : "Back to Agents"}
+      aria-label=${beside ? `Back to Agents${needs ? `, ${needWords(needs, shown ? "other " : "")}` : ""}` : sub ? "Close subagent" : "Back to Agents"}
       @click=${() => (beside ? m.closeFile() : sub ? this.leavePage() : this.navigate("/"))}
     >
       ${icon("back")}${needs ? html`<span class="back-count">${needs}</span>` : nothing}

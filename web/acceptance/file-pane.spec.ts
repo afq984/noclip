@@ -251,7 +251,7 @@ test.describe("at a desk", () => {
     await file(page);
     await expect(back(page)).toHaveText(waiting);
     await expect(back(page)).toHaveAccessibleName(
-      `Back to Agents, ${waiting} agents need you`,
+      `Back to Agents, ${waiting} other agents need you`,
     );
     await back(page).click();
     await expect(view(page)).toHaveCount(0);
@@ -259,6 +259,30 @@ test.describe("at a desk", () => {
     await expect(list(page)).toBeVisible();
     await expect(back(page)).toBeHidden();
     await expect(link(page)).toBeFocused();
+  });
+
+  test("‹'s number leaves out the agent on screen, whose question is in sight", async ({
+    page,
+  }) => {
+    await page.goto("/a/local/claude?mock=1");
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+    await give(page);
+    await page.evaluate(
+      (event) =>
+        window.__mockHub!.appendEvents("local", "claude/fixture", [event]),
+      linked,
+    );
+    await file(page);
+    const before = await back(page).innerText();
+    await page.evaluate(() =>
+      window.__mockHub!.setStatus("local", "claude", "blocked"),
+    );
+    await expect(page.locator("hub-ask .ask")).toBeVisible();
+    await expect(back(page)).toHaveText(before);
+    await back(page).click();
+    await expect(
+      list(page).getByRole("heading", { name: /^Needs you/ }),
+    ).toContainText(String(Number(before) + 1));
   });
 
   test("the app's keys work with a file beside the conversation", async ({
@@ -357,6 +381,11 @@ test.describe("at a desk", () => {
     await expect(page).toHaveURL(/\/a1/);
     await file(page);
     await expect(conversation(page)).not.toHaveAttribute("inert", "");
+    const before = Number(await back(page).innerText());
+    await page.evaluate(() =>
+      window.__mockHub!.boxScene("a-2-idle", { status: "blocked" }),
+    );
+    await expect(back(page)).toHaveText(String(before + 1));
     // Escape closes the file first.
     await page.keyboard.press("Escape");
     await expect(view(page)).toHaveCount(0);
