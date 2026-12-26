@@ -25,6 +25,7 @@ go_test(
         "clip_test.go",
         "decode_test.go",
         "golden_test.go",
+        "guard_test.go",
         "model_test.go",
     ],
     data = glob(["testdata/**"]),

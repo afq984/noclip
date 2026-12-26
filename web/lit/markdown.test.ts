@@ -293,6 +293,50 @@ test("A definition under a point gives its link the address", () => {
   );
 });
 
+test("A definition no link uses reads as text, but not in a file", () => {
+  const lines = "Failed:\n[FAIL]: TestFoo\n[FAIL]: TestBar";
+  for (const chat of [false, true])
+    assert.deepEqual(parseMarkdown(lines, { chat, breaks: true }), [
+      paragraph(
+        text("Failed:"),
+        br,
+        text("[FAIL]: TestFoo"),
+        br,
+        text("[FAIL]: TestBar"),
+      ),
+    ]);
+  assert.deepEqual(parseMarkdown(lines, { file: true }), [
+    paragraph(text("Failed:")),
+  ]);
+
+  // Only the definition in use is hidden, and code or brackets in prose don't use one.
+  const web = "[a]: http://a.test";
+  const link: MdSpan = {
+    kind: "link",
+    href: "http://a.test",
+    spans: [text("a")],
+  };
+  assert.deepEqual(parseMarkdown(`[a]\n\n${web}\n${web}\n[b]: http://b.test`), [
+    paragraph(link),
+    paragraph(text("[b]: "), {
+      kind: "link",
+      href: "http://b.test",
+      spans: [text("http://b.test")],
+    }),
+  ]);
+  assert.deepEqual(outline(parseMarkdown("`[a]`\n\n[a]: http")), [
+    { p: "[a]" },
+    { p: "[a]: http" },
+  ]);
+  assert.deepEqual(outline(parseMarkdown("2 [FAIL]\n\n[FAIL]: TestFoo")), [
+    { p: "2 [FAIL]" },
+    { p: "[FAIL]: TestFoo" },
+  ]);
+  assert.deepEqual(outline(parseMarkdown("[docs][d]\n\n[d]: x.md")), [
+    { p: "docs" },
+  ]);
+});
+
 test("Tasks say whether they're done", () => {
   const [list] = parseMarkdown("- [x] a\n- [ ] b\n- [y] c\n- [ ]");
   assert.ok(list?.kind === "list");

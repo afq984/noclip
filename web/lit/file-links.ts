@@ -200,11 +200,14 @@ function definition(line: string[]): [string, string] | undefined {
   return key ? [key, dest[0]] : undefined;
 }
 
+/** The first definition of each label, and whether a link has used it. */
+type FileDefs = Map<string, { target: string; used: boolean }>;
+
 function useTarget(
   text: string[],
   next: number,
   label: string[],
-  defs: Map<string, string>,
+  defs: FileDefs,
 ): [string, number] | undefined {
   if (text[next] === "(") {
     const dest = destination(text, skipSpace(text, next + 1), true);
@@ -217,12 +220,16 @@ function useTarget(
     if (end < 0) return undefined;
     const key =
       refKey(unquote(text.slice(next + 1, end))) || refKey(unquote(label));
-    const target = defs.get(key);
-    return target === undefined ? undefined : [target, end + 1];
+    const def = defs.get(key);
+    if (!def) return undefined;
+    def.used = true;
+    return [def.target, end + 1];
   }
-  const target =
+  const def =
     label.length <= 200 ? defs.get(refKey(unquote(label))) : undefined;
-  return target === undefined ? undefined : [target, next];
+  if (!def) return undefined;
+  def.used = true;
+  return [def.target, next];
 }
 
 export function codeEnds(text: ArrayLike<string>) {
@@ -246,7 +253,7 @@ export function codeEnds(text: ArrayLike<string>) {
 function scanLinks(
   text: string[],
   base: number,
-  defs: Map<string, string>,
+  defs: FileDefs,
   found: FileOccurrence[],
 ) {
   const code = codeEnds(text);
@@ -349,8 +356,13 @@ export async function fileOccurrenceDigest({
 export function scanFileMarkdown(source: string) {
   let start = 0;
   let fence: string | undefined;
-  const defs = new Map<string, string>();
-  const definitions: { start: number; end: number }[] = [];
+  const defs: FileDefs = new Map();
+  const definitions: {
+    start: number;
+    end: number;
+    key: string;
+    target: string;
+  }[] = [];
   const lines = source.split("\n").map((line) => {
     const text = Array.from(line);
     const entry = { text, start, skip: true };
@@ -363,9 +375,12 @@ export function scanFileMarkdown(source: string) {
     } else if (line.length <= 2000 && line.trim()) {
       const def = definition(text);
       if (def) {
-        if (defs.size < 1000 && !defs.has(def[0])) defs.set(...def);
+        if (defs.size < 1000 && !defs.has(def[0]))
+          defs.set(def[0], { target: def[1], used: false });
         if (isFile(def[1]))
           definitions.push({
+            key: def[0],
+            target: def[1],
             start: entry.start,
             end: entry.start + text.length,
           });
@@ -390,5 +405,12 @@ export function scanFileMarkdown(source: string) {
       found,
     );
   }
-  return { links: found, definitions };
+  return {
+    links: found,
+    // Those that links use. Any other is text, such as "[FAIL]: TestFoo".
+    definitions: definitions.filter(({ key, target }) => {
+      const def = defs.get(key);
+      return def?.used && def.target === target;
+    }),
+  };
 }

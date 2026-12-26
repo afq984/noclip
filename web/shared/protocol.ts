@@ -144,7 +144,8 @@ type EventBody =
        * looks like it. */
       said?: Clip;
     } & Clip)
-  | ({ kind: "task"; callId?: string; agentId?: string; status: string } & Clip)
+  /** `desc`: what the subagent `agentId` was started to do, where its report's summary says. */
+  | ({ kind: "task"; callId?: string; agentId?: string; status: string; desc?: string } & Clip)
   | ({
       kind: "notice";
       code:

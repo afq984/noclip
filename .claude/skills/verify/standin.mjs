@@ -1,5 +1,6 @@
 // Stands for Claude's API, on loopback. It answers "Done: <end of what was sent>". A message with
 // `@do [[NAME, INPUT], …]` makes those tool calls first, and `@slow N` answers a word a second.
+// A line `@wait N` of its own holds the answer back N seconds, and leaves it as it would be.
 // `asked` has the model and the effort of each request for an agent's next step, in order.
 // It is also everybody's proxy, so whatever tries to leave the computer ends here.
 import http from "node:http";
@@ -27,6 +28,8 @@ export function standin() {
       response.setHeader("content-type", "application/json");
       return void response.end(JSON.stringify({ ...message, content: [{ type: "text", text: answer }], stop_reason: "end_turn" }));
     }
+    const wait = Number(/^@wait (\d+)$/m.exec(said)?.[1] ?? 0);
+    if (wait) await new Promise((done) => setTimeout(done, wait * 1000));
     response.writeHead(200, { "content-type": "text/event-stream" });
     const event = (type, data) => response.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
     const block = (index, start, delta) => {

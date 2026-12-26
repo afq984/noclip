@@ -40,8 +40,11 @@ type fleet struct {
 	count int
 	last  map[string]hub.Box // what the app was told
 	heard []string           // and of agents
-	went  map[string]string  // and of other programs in their sessions
-	filed map[string]string  // by session, the last row that a test put into its file
+	// The live loop tells of other programs, and waits for that: under mu, a test
+	// that stands for a slow listener of boxes would stop its agents being read.
+	wentMu sync.Mutex
+	went   map[string]string // and of other programs in their sessions
+	filed  map[string]string // by session, the last row that a test put into its file
 }
 
 func newFleet(t *testing.T, n int) *fleet {

@@ -1,6 +1,7 @@
 import "./comment-list.ts";
 import "./attachments.ts";
 import { ownWords } from "./own-words.ts";
+import { firstLine, ownReport, reportHeading } from "./report.ts";
 import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { SignalWatcher } from "@lit-labs/signals";
@@ -108,6 +109,8 @@ export class HubEvent extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor callName = "";
   @property() accessor commandPrefix = "";
   @state() accessor expanded = false;
+  /** A report as it was recorded, with what the harness wrote before it. */
+  @state() private accessor original = false;
   protected createRenderRoot() {
     return this;
   }
@@ -215,6 +218,50 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
       `${clip.text}${more?.tail ? `\n\n⋯ ${lineCount(more.lines)} ⋯\n\n${more.tail}` : ""}`;
     return html`<div class="prose">${draw(text)}</div>
       ${more && (!full || (full.loaded ?? 0) < (full.total ?? 0)) ? html`<button class="btn btn-quiet more" ?disabled=${!this.model.online} @click=${() => this.model.fetchMore(more.h)}>Show more · ${lineCount(more.lines)} · ${Math.ceil(more.bytes / 1024)} KB</button>` : nothing}`;
+  }
+  /** What a subagent said at its end: one row, and all of it under that. Drawn as Markdown a text
+   * can lose something, as a line that reads like a link's address: the original has it. */
+  private report(e: Extract<TranscriptEvent, { kind: "task" }>) {
+    const icon = stepIcon(e.agentId ? "task" : "exec"),
+      heading = html`<span class="tool">${reportHeading(e)}</span>`;
+    if (!e.text && !e.more)
+      return html`<div class="steps" data-testid="subagent">
+        <div class="step step--said">
+          ${icon}${heading}${e.desc ? html`<span class="target">${e.desc}</span>` : nothing}
+        </div>
+      </div>`;
+    return html`<details
+      class="steps"
+      data-testid="subagent"
+      ?open=${this.opened}
+    >
+      <summary class="step step--said">
+        ${icon}${
+          // A command's line says by itself what it is.
+          e.agentId ? heading : nothing
+        }<span class="target">${e.desc || firstLine(ownReport(e.text))}</span
+        ><span class="chev" aria-hidden="true"></span>
+      </summary>
+      <div class="report">
+        ${this.reported(e)} ${this.conversation(e.agentId)}
+        ${this.originalButton()}
+      </div>
+    </details>`;
+  }
+  /** What another agent said, as Markdown or as it's recorded. */
+  private reported(e: Clip) {
+    return this.original
+      ? this.clip(e)
+      : this.prose(e, (text) => markdown(ownReport(text)));
+  }
+  private originalButton() {
+    return html`<button
+      type="button"
+      class="btn btn-quiet"
+      @click=${() => (this.original = !this.original)}
+    >
+      ${this.original ? "Hide original" : "Show original"}
+    </button>`;
   }
   /** Whether the card has this plan now, so that it isn't there twice. */
   private onCard(callId: string) {
@@ -394,9 +441,8 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
     </div>`;
   }
   /** The way to what the subagent that this step started says and does. */
-  private conversation(call: string) {
-    const m = this.model,
-      open = openSubagent(m, startedBy(m, call, this.result?.agentId));
+  private conversation(id: string | undefined) {
+    const open = openSubagent(this.model, id);
     return open
       ? html`<button
           type="button"
@@ -423,10 +469,11 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
     const [before, after] = Object.hasOwn(noticeWords, event!)
       ? noticeWords[event!]
       : ["Notice about", ""];
-    const said = !!(e.text || e.more);
+    const said = !!(e.text || e.more),
+      first = said ? firstLine(e.text) : "";
     return html`<div class="agent-notice" data-testid="agent-notice">
       <div class="agent-notice-line">
-        ${before ? html`<span>${before}</span>` : nothing}
+        ${stepIcon("task")}${before ? html`<span>${before}</span>` : nothing}
         ${
           listed
             ? html`<button
@@ -447,13 +494,14 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
                 type="button"
                 class="agent-notice-fold"
                 aria-expanded=${this.expanded ? "true" : "false"}
-                aria-label=${`${[before, who, after].filter(Boolean).join(" ")}: what it said`}
+                aria-label=${`${[before, who, after].filter(Boolean).join(" ")}: ${first || "what it said"}`}
                 @click=${() => {
                   this.expanded = !this.expanded;
                   this.model.unfold("tool", e.uid, this.expanded);
                 }}
               >
                 <span>${after}</span
+                ><span class="agent-notice-first">${first}</span
                 ><span class="chev" aria-hidden="true"></span>
               </button>`
             : html`<span>${after}</span>`
@@ -461,8 +509,8 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
       </div>
       ${
         said && this.expanded
-          ? html`<div class="agent-notice-said">
-              ${e.more ? this.clip(e) : html`<div class="msg-quote">${e.text}</div>`}
+          ? html`<div class="report">
+              ${this.reported(e)} ${this.originalButton()}
             </div>`
           : nothing
       }
@@ -641,7 +689,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
                   ${e.agent.prompt ? this.clip(e.agent.prompt) : nothing}`
                 : nothing
             }
-            ${e.tool === "task" ? this.conversation(e.callId) : nothing}
+            ${e.tool === "task" ? this.conversation(startedBy(this.model, e.callId, this.result?.agentId)) : nothing}
             ${
               e.plan
                 ? html`<ul class="plan">
@@ -678,10 +726,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
         break;
       }
       case "task":
-        body = html`<div data-testid="subagent" class="subagent-card">
-          <small>Agent · ${e.status}</small>
-          ${e.more ? this.clip(e) : html`<p>${e.text}</p>`}
-        </div>`;
+        body = this.report(e);
         break;
       case "notice": {
         if (e.code === "channel") return nothing;
