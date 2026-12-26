@@ -100,6 +100,28 @@ func clip(v string) string {
 	return strings.ToValidUTF8(v[:min(len(v), 4096)], "")
 }
 
+// preview bounds a JSON string including quotes and escape sequences.
+func preview(raw []byte, limit int) string {
+	for n := min(len(raw), limit-2); ; n /= 2 {
+		s := strings.ToValidUTF8(string(raw[:n]), "")
+		if b, _ := json.Marshal(s); len(b) <= limit {
+			return s
+		}
+	}
+}
+
+// Keep the original JSON type when it fits. Never pass a clipped prefix
+// off as complete params or error data.
+func detail(p object, key string, raw json.RawMessage, limit int) {
+	if len(raw) <= limit {
+		if b, err := json.Marshal(raw); err == nil && len(b) <= limit {
+			p[key] = raw
+			return
+		}
+	}
+	p[key+"Preview"] = preview(raw, limit)
+}
+
 // SessionUpdate is the params of a session/update. Key chunks by session,
 // kind and message ID. An absent ID denotes standalone text (e.g. choices).
 // Tool fields, including rawInput and rawOutput, remain in Live.Frame.
@@ -127,18 +149,24 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 	live := adapter.Live{End: end, Frame: raw, Type: clip(method), Unrecognized: true}
 	var p SessionUpdate
 	err := json.Unmarshal(f.Params, &p)
+	foreign := p.SessionID != "" && p.SessionID != s.Session
 	if f.ID != nil {
 		// The server can reuse a client ID, including a prompt ID.
 		o.Kind, o.Question = "permission", serverID(f.ID)
 		if o.Question == "" {
 			return false
 		}
-		o.Payload = payload(object{"method": live.Type, "params": f.Params})
+		saved := object{"method": preview([]byte(live.Type), 4096)}
+		if foreign {
+			saved["foreign"] = true
+		}
+		detail(saved, "params", f.Params, (16<<10)-len(payload(saved))-len(`,"paramsPreview":`))
+		o.Payload = payload(saved)
 		out.Observations = append(out.Observations, o)
 		live.Unrecognized = method != "session/request_permission"
 	} else if method == "session/update" {
 		// A display update can neither open a session nor end a turn.
-		if p.SessionID == "" {
+		if foreign || p.SessionID == "" {
 			return true
 		}
 		u := p.Update
@@ -146,7 +174,9 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 			live.Type = clip(u.SessionUpdate)
 		}
 		switch u.SessionUpdate {
-		case "agent_message_chunk", "agent_thought_chunk":
+		case "usage_update", "available_commands_update", "config_option_update":
+			live.Unrecognized = err != nil
+		case "agent_message_chunk", "agent_thought_chunk", "user_message_chunk":
 			var content struct {
 				Type string
 				Text *string
@@ -158,7 +188,7 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 		}
 	}
 	// Refuse foreign requests too, without displaying another session as ours.
-	if p.SessionID == "" || p.SessionID == s.Session {
+	if !foreign {
 		out.Live = append(out.Live, live)
 	}
 	return true
@@ -179,11 +209,15 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 		var e struct {
 			Code    *int
 			Message *string
+			Data    json.RawMessage
 		}
 		if json.Unmarshal(f.Error, &e) != nil || e.Code == nil || e.Message == nil {
 			return false
 		}
 		p = object{"subtype": "error", "code": *e.Code, "message": clip(*e.Message)}
+		if e.Data != nil {
+			detail(p, "data", e.Data, 4096)
+		}
 		if method == "session/prompt" {
 			p["status"] = "failed"
 		}

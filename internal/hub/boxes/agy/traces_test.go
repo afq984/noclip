@@ -74,10 +74,10 @@ func TestRecordedReads(t *testing.T) {
 		results                     []int // negative for cancelled
 	}{
 		{"new", "", "control session control result permission result result result",
-			"?usage_update thought:step-1:thinking text:step-1:one text:step-1:two tool_call:in_progress tool_call_update:pending session/request_permission tool_call_update:failed tool_call:in_progress tool_call_update:pending choices tool_call_update:completed text:step-8:prefix", []int{3, 4, 6, -7}},
+			"usage_update thought:step-1:thinking text:step-1:one text:step-1:two tool_call:in_progress tool_call_update:pending session/request_permission tool_call_update:failed tool_call:in_progress tool_call_update:pending choices tool_call_update:completed text:step-8:prefix", []int{3, 4, 6, -7}},
 		{"resume", session, "control session control result", "text:step-11:after-resume text:step-13:partial", []int{10}},
 		{"move", session, "result result", "text:step-1:stub-part text:step-1:stub-suffix text:step-3:reply-text", []int{3, 4}},
-		{"late", session, "result result result", "text:step-281:ready ?user_message_chunk text:step-284:ready", []int{5, -6, 7}},
+		{"late", session, "result result result", "text:step-281:ready user_message_chunk text:step-284:ready", []int{5, -6, 7}},
 		{"daemon", session, "result result", "tool_call:in_progress text:step-3:parent-done tool_call_update:completed text:step-5:reply-text text:step-7:after-background", []int{3, 4}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

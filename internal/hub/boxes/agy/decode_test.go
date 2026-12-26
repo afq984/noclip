@@ -101,6 +101,7 @@ func TestSessionScope(t *testing.T) {
 		update(session, `{"sessionUpdate":"tool_call_update","toolCallId":"own"}`)
 	out := replay(t, session, []byte(raw))
 	if len(out.Observations) != 2 || out.Observations[0].Kind != "fault" || out.Observations[1].Question != "0" ||
+		!bytes.Contains(out.Observations[1].Payload, []byte(`"foreign":true`)) ||
 		len(out.Live) != 1 || !bytes.Contains(out.Live[0].Frame, []byte("own")) {
 		t.Fatal(out)
 	}
@@ -206,5 +207,54 @@ func TestUnknownStopReason(t *testing.T) {
 	o := out.Observations[0]
 	if code, ok := Suspends(o); !ok || code != "stop_reason" || o.Correlation != id(4) || !bytes.Contains(o.Payload, []byte(`"stopReason":"future"`)) {
 		t.Fatal(o)
+	}
+}
+
+func TestKnownUpdates(t *testing.T) {
+	for _, kind := range []string{"usage_update", "available_commands_update", "config_option_update", "user_message_chunk"} {
+		raw := update(session, `{"sessionUpdate":"`+kind+`","content":{"type":"text","text":"echo"}}`)
+		out := replay(t, session, []byte(raw))
+		if len(out.Observations) != 0 || len(out.Live) != 1 || out.Live[0].Unrecognized || out.Live[0].Type != kind {
+			t.Errorf("%s should stay live without an unknown event notice", kind)
+		}
+	}
+}
+
+func TestSavedRequestLimit(t *testing.T) {
+	for _, tc := range []struct{ method, text string }{
+		{"session/request_permission", strings.Repeat("界", 2<<20)},
+		{strings.Repeat("<", 4096), strings.Repeat("&", 3000)},
+	} {
+		raw := []byte(`{"jsonrpc":"2.0","method":"` + tc.method + `","id":77,"params":{"command":"head` + tc.text + `tail"}}` + "\n")
+		out := decode(t, adapter.Input{Session: session, Stdout: raw})
+		if len(out.Live) != 1 || !bytes.Equal(out.Live[0].Frame, raw) || len(out.Observations) != 1 {
+			t.Fatal("lost live request or refusal")
+		}
+		o := out.Observations[0]
+		var p struct{ Method, ParamsPreview string }
+		if o.Kind != "permission" || o.Question != "77" || len(o.Payload) > 16<<10 || json.Unmarshal(o.Payload, &p) != nil ||
+			p.Method == "" || !strings.HasPrefix(p.ParamsPreview, `{"command":"head`) || strings.Contains(p.ParamsPreview, "�") {
+			t.Errorf("bad saved request (%d bytes)", len(o.Payload))
+		}
+	}
+}
+
+func TestErrorData(t *testing.T) {
+	for _, method := range []string{"session/new", "session/prompt"} {
+		for _, data := range []string{`{"why":[9007199254740993,"details"]}`, `null`, `"head` + strings.Repeat("界", 2000) + `"`} {
+			raw := rpc(method, 1, `"error":{"code":-32603,"message":"failed","data":`+data+`}`)
+			out := replay(t, session, []byte(raw))
+			var p struct{ Data, DataPreview json.RawMessage }
+			if len(out.Observations) != 1 || json.Unmarshal(out.Observations[0].Payload, &p) != nil {
+				t.Fatal("lost error reply")
+			}
+			if len(data) <= 4096 {
+				if string(p.Data) != data || p.DataPreview != nil {
+					t.Errorf("%s: lost data %s", method, data)
+				}
+			} else if p.Data != nil || len(p.DataPreview) > 4096 || !bytes.Contains(p.DataPreview, []byte("head")) {
+				t.Errorf("%s: missing or oversized data preview", method)
+			}
+		}
 	}
 }
