@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/afq984/noclip/internal/box/client"
+	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
@@ -57,9 +58,10 @@ func (r *router) startCodex(ctx context.Context, i startIntent, msg messaging, i
 	})
 }
 
-// codex is what Codex is told of a start.
+// codex is what Codex is told of a start. On the host it has the user's whole access and
+// doesn't ask first, as Claude Code there: that is the owner's decision, for the host alone.
 func (s *start) codex() codex.Start {
-	c := codex.Start{Folder: s.Resolved.Folder, Instructions: stockText(s)}
+	c := codex.Start{Folder: s.Resolved.Folder, Instructions: stockText(s), FullAccess: s.Box == launch.HostID}
 	if s.Operation != "create" {
 		c.Thread = s.Session
 	}

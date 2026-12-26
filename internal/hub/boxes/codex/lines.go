@@ -19,7 +19,10 @@ const maxID = 256 // bytes in a turn ID or a server request ID, before JSON quot
 
 const LineVersion = "noclip-codex-line/1"
 
-type Start struct{ Thread, Folder, Model, Instructions, Programs string }
+type Start struct {
+	Thread, Folder, Model, Instructions, Programs string
+	FullAccess                                    bool // runs everything without a sandbox and never asks first
+}
 
 type object = map[string]any
 
@@ -71,6 +74,9 @@ func ThreadLine(id string, s Start) (adapter.Line, error) {
 	method, p := "thread/start", object{"cwd": s.Folder, "developerInstructions": s.Instructions}
 	if s.Model != "" {
 		p["model"] = s.Model
+	}
+	if s.FullAccess {
+		p["approvalPolicy"], p["sandbox"] = "never", "danger-full-access"
 	}
 	if s.Thread != "" {
 		method, p["threadId"], p["excludeTurns"] = "thread/resume", s.Thread, true

@@ -14,6 +14,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/harness"
+	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/box/wire"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
 )
@@ -110,6 +111,18 @@ func codexSent(t *testing.T, dir string) string {
 	return strings.Join(all, " ")
 }
 
+type threadParams struct{ Cwd, Model, ThreadID, DeveloperInstructions, ApprovalPolicy, Sandbox string }
+
+// codexAsked is what an agent's nth line, which starts or resumes its thread, asks for.
+func codexAsked(t *testing.T, dir string, n int) (p threadParams) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, "in"))
+	check(t, err)
+	said := struct{ Params any }{&p}
+	check(t, json.Unmarshal([]byte(strings.Split(string(data), "\n")[n]), &said))
+	return p
+}
+
 // upTo is what an agent was sent once it was sent a step.
 var upTo = map[string]string{"handshake": "initialize", "thread": "initialize initialized thread/start"}
 
@@ -164,17 +177,8 @@ func TestCodexStarts(t *testing.T) {
 	if d.Session != thread1 || codexSent(t, dir) != upTo["thread"] {
 		t.Errorf("%+v was sent %s", d, codexSent(t, dir))
 	}
-	// asks is what an agent's nth line asks of Codex.
-	asks := func(dir string, n int) (p struct{ Cwd, Model, ThreadID, DeveloperInstructions string }) {
-		t.Helper()
-		data, err := os.ReadFile(dir + "/in")
-		check(t, err)
-		said := struct{ Params any }{&p}
-		check(t, json.Unmarshal([]byte(strings.Split(string(data), "\n")[n]), &said))
-		return p
-	}
-	first := asks(dir, 2)
-	if first.Cwd != dir || first.Model != "Big 1.0" || first.ThreadID != "" ||
+	first := codexAsked(t, dir, 2)
+	if first.Cwd != dir || first.ApprovalPolicy != "" || first.Sandbox != "" || first.Model != "Big 1.0" || first.ThreadID != "" ||
 		!strings.HasPrefix(first.DeveloperInstructions, "Started by owner in noclip.") || !strings.Contains(first.DeveloperInstructions, "noclip-msg send ID") {
 		t.Errorf("asks for %+v", first)
 	}
@@ -199,7 +203,7 @@ func TestCodexStarts(t *testing.T) {
 	f.m.Wake(id)
 	f.ready(t, id, "x")
 	first.ThreadID = thread1
-	if got := asks(dir, 5); got != first || codexSent(t, dir) != upTo["thread"]+" initialize initialized thread/resume" {
+	if got := codexAsked(t, dir, 5); got != first || codexSent(t, dir) != upTo["thread"]+" initialize initialized thread/resume" {
 		t.Errorf("asks for %+v, was sent %s", got, codexSent(t, dir))
 	}
 
@@ -213,11 +217,37 @@ func TestCodexStarts(t *testing.T) {
 	if d := f.driverOf(t, id, "y"); d.State != "initializing" || codexSent(t, i.Requested.Folder) != "initialize initialized thread/resume" {
 		t.Errorf("%+v, was sent %s", d, codexSent(t, i.Requested.Folder))
 	}
-	if got := asks(i.Requested.Folder, 2); got.Model != "" || got.ThreadID != thread2 || got.Cwd != i.Requested.Folder {
+	if got := codexAsked(t, i.Requested.Folder, 2); got.Model != "" || got.ThreadID != thread2 || got.Cwd != i.Requested.Folder {
 		t.Errorf("asks for %+v", got)
 	}
 	if f.opened(t, id) != r {
 		t.Error("the box was opened again")
+	}
+}
+
+// On the host Codex runs everything without asking, also when it goes on with a thread.
+func TestCodexOnHost(t *testing.T) {
+	withCodex(t)
+	f := hostFleet(t)
+	f.hear()
+	check(t, f.m.SetRunning(t.Context(), launch.HostID, f.s, true))
+	r := f.opened(t, launch.HostID)
+	f.exec(t, `UPDATE box_settings SET harnesses='["claude","codex"]' WHERE box=?`, launch.HostID)
+	i := codexIntent(t, "x", map[string]string{"thread": thread1})
+	s, err := r.startCodex(t.Context(), i, messaging{}, startIn{})
+	check(t, err)
+	f.m.Wake(launch.HostID)
+	f.ready(t, launch.HostID, "x")
+	f.stopAgent(t, launch.HostID, "x")
+	f.ended(t, launch.HostID, "x")
+	_, err = r.startCodex(t.Context(), resumeIntent(start{startKey: s.startKey, startIntent: i, Session: thread1}, "more", ""), messaging{}, startIn{})
+	check(t, err)
+	f.m.Wake(launch.HostID)
+	f.ready(t, launch.HostID, "x")
+	for _, n := range []int{2, 5} {
+		if got := codexAsked(t, i.Requested.Folder, n); got.ApprovalPolicy != "never" || got.Sandbox != "danger-full-access" {
+			t.Errorf("line %d asks for %+v", n, got)
+		}
 	}
 }
 
