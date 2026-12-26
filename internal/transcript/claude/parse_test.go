@@ -222,6 +222,15 @@ func TestResultFactsAndOrder(tst *testing.T) {
 	}
 }
 
+// A box writes its own session file. Terminal codes that another stripping turns
+// into nothing must not leave the parser without an event.
+func TestNotificationOfCodesOnly(tst *testing.T) {
+	row := `{"type":"user","origin":{"kind":"task-notification"},"message":{"content":"<task-notification><tool-use-id>\u001b\u001b[0m[0m</tool-use-id></task-notification>"}}`
+	if got := parse(tst, row, false); len(got) != 1 || got[0].Notice == nil {
+		tst.Error(got)
+	}
+}
+
 // The rows are as 2.1.358 wrote them, shortened to what is read.
 func TestNotificationEscapes(tst *testing.T) {
 	const agent = `<task-notification>\n<task-id>a84cac2a24e124a4f</task-id>\n<tool-use-id>toolu_01XyoRpLUWdJ3Js5MiRqZ7gC</tool-use-id>\n<status>completed</status>\n<summary>Agent \"Report with escape test line\" finished</summary>\n<result>**Bold** and ` + "`code &lt;T&gt; &amp;&amp; x`" + `\nliteral entity: &amp;lt;b&amp;gt; and &amp;amp;\nquotes: \"double\" 'single'\n&lt;/result&gt; and &lt;result&gt; and &lt;summary&gt;\n- last point</result>\n</task-notification>`

@@ -477,9 +477,12 @@ func originNotice(kind string, content *t.Value) t.Event {
 	}
 	// Claude Code files a subagent's or a command's report this way where it
 	// begins a turn, and as an attachment within one: it is the same event.
+	// userText strips the codes once more, which can leave less than there was here.
 	if kind == "task-notification" && envelope(text, kind) &&
 		(inner(text, "tool-use-id") != "" || agentID.MatchString(inner(text, "task-id"))) {
-		return userText(text, "prompt", false)[0]
+		if events := userText(text, "prompt", false); len(events) > 0 {
+			return events[0]
+		}
 	}
 	notice := &t.Notice{Code: "non-human-origin", Target: t.Chars(t.StripANSI(kind), 200), Clip: t.Clip{Text: text}}
 	if kind == "task-notification" {
