@@ -713,7 +713,7 @@ test.describe("comments on a change's lines, on a phone", () => {
   }) => {
     await open(page);
     const bar = view(page).getByTestId("comment-bar");
-    await expect(bar).toContainText("Tap a line to comment");
+    await expect(bar).toContainText(/Tap a line or select text to\s+comment/);
     const line = (text: string) =>
       view(page)
         .locator(".change-line", { hasText: text })
@@ -732,5 +732,89 @@ test.describe("comments on a change's lines, on a phone", () => {
     await bar.getByRole("button", { name: "Write message" }).click();
     await expect(view(page)).toHaveCount(0);
     await expect(page.getByTestId("composer-input")).toBeFocused();
+  });
+});
+
+/** Selects from the `from`th character of one line's text to the `to`th of another's. */
+const select = (page: Page, from: [string, number], to: [string, number]) =>
+  page.evaluate(
+    ({ from, to }) => {
+      const place = ([line, at]: [string, number]) => {
+        const text = [...document.querySelectorAll(".file-line-text")].find(
+          (e) => e.textContent!.includes(line),
+        )!;
+        const node = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+        let found = node.nextNode() as Text;
+        while (!found.data) found = node.nextNode() as Text;
+        return [found, at] as const;
+      };
+      const range = document.createRange();
+      range.setStart(...place(from));
+      range.setEnd(...place(to));
+      getSelection()!.removeAllRanges();
+      getSelection()!.addRange(range);
+    },
+    { from, to },
+  );
+const underlined = (page: Page) =>
+  page.evaluate(() =>
+    [...(CSS.highlights.get("comment-words") ?? [])]
+      .concat([...(CSS.highlights.get("comment-words-stands") ?? [])])
+      .map((r) => r.toString()),
+  );
+
+test.describe("comments on words of a change", () => {
+  test.use({ viewport: { width: 1106, height: 723 } });
+  const comment = (page: Page) => view(page).locator(".select-comment");
+
+  test("selected words take a comment, which keeps them underlined also once sent", async ({
+    page,
+  }) => {
+    await open(page);
+    await record(page);
+    // "store.Insert" of the removed line.
+    await select(page, ["order := s.store", 12], ["order := s.store", 24]);
+    await page.mouse.up();
+    await comment(page).click();
+    await view(page).getByRole("textbox").fill("Keep the store.");
+    await add(page);
+    await expect(card(page).locator("small")).toContainText(
+      "Removed line 32 “",
+    );
+    await expect.poll(() => underlined(page)).toHaveLength(1);
+    const [words] = await underlined(page);
+
+    // Words of two files take none.
+    await select(page, ["// the end", 3], ["key 2", 3]);
+    await page.mouse.up();
+    await page.waitForTimeout(100);
+    await expect(comment(page)).toHaveCount(0);
+
+    await page.getByTestId("composer-input").click();
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect.poll(() => sent(page)).toHaveLength(1);
+    const [{ comments }] = (await sent(page)) as [
+      { comments: { selection: { text: string } }[] },
+    ];
+    expect(comments[0]!.selection.text).toBe(words);
+    await expect(view(page).locator(".comment--sent small")).toContainText(
+      `Removed line 32 “${words}” · Sent`,
+    );
+    await expect.poll(() => underlined(page)).toEqual([words]);
+  });
+});
+
+test.describe("comments on words of a change, on a phone", () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  test("the bar offers a comment on what's selected", async ({ page }) => {
+    await open(page);
+    await select(page, ["// the end", 3], ["// the end", 6]);
+    const bar = view(page).getByTestId("comment-bar");
+    await expect(bar).toContainText("“the”");
+    await bar.getByRole("button", { name: "Comment" }).tap();
+    await view(page).getByRole("textbox").fill("Which end?");
+    await add(page);
+    await expect(card(page).locator("small")).toContainText("“the”");
   });
 });

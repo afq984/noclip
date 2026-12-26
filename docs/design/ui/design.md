@@ -90,7 +90,7 @@ Settings; below it *Needs you*, then the machine groups. All ten fixture rows fi
   the rest two characters further in. Neither numbers nor the `+` and `−` are part of a selection.
   Where there are more, the head's revision lists them all. One presented while an earlier one is
   read leaves it as it is, with "Revision 2 is here" and **Show** in the head.
-- Its lines take comments as a file's do, removed ones too, which count in the old file: "Removed
+- Its lines and selected words take comments as a file's do, removed ones too, which count in the old file: "Removed
   line 37", "Line 36 to removed line 38". A range stays in its file. The comments are of the
   revision they were made on, and wait in the same chip as those on files, whose line says
   "Revision 2" while all are of one. Once sent they stay at their lines on that revision, with no
