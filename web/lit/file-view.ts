@@ -36,6 +36,7 @@ import {
 } from "./comments.ts";
 import { atDesk } from "./enter.ts";
 import { RangeLines } from "./range-lines.ts";
+import { keepTab, PaneEscape } from "./side-pane.ts";
 import { selectionIn } from "./selected-text.ts";
 import { byTap, LinePicking, type Range } from "./line-picking.ts";
 import { choosePicture, pictureFileName, type Opened } from "./host-file.ts";
@@ -180,6 +181,11 @@ export class HubFileView extends SignalWatcher(LitElement) {
   constructor() {
     super();
     new RangeLines(this, () => this.writing?.c.id);
+    new PaneEscape(
+      this,
+      () => !!this.selection,
+      () => this.escape(),
+    );
   }
 
   protected createRenderRoot() {
@@ -188,8 +194,6 @@ export class HubFileView extends SignalWatcher(LitElement) {
 
   connectedCallback() {
     super.connectedCallback();
-    window.addEventListener("keydown", this.escapeInFile, true);
-    window.addEventListener("keydown", this.escapeBeside);
     this.width.addEventListener("change", this.widthChanged);
     window.addEventListener("focus", this.checkTicket);
     window.addEventListener("pageshow", this.checkTicket);
@@ -203,8 +207,6 @@ export class HubFileView extends SignalWatcher(LitElement) {
   }
 
   disconnectedCallback() {
-    window.removeEventListener("keydown", this.escapeInFile, true);
-    window.removeEventListener("keydown", this.escapeBeside);
     this.width.removeEventListener("change", this.widthChanged);
     window.removeEventListener("focus", this.checkTicket);
     window.removeEventListener("pageshow", this.checkTicket);
@@ -220,32 +222,8 @@ export class HubFileView extends SignalWatcher(LitElement) {
     super.disconnectedCallback();
   }
 
-  /** Escape in the file, or with the focus nowhere. */
-  private escapeInFile = (event: KeyboardEvent) => {
-    const at = event.target as Node;
-    if (at === document.body || this.contains(at)) this.escape(event);
-  };
-
-  /** Escape beside the file, where what has the focus gets it first. */
-  private escapeBeside = (event: KeyboardEvent) => {
-    const at = event.target as Node;
-    if (at === document.body || this.contains(at)) return;
-    if (!event.defaultPrevented && !event.isComposing && !event.repeat)
-      this.escape(event);
-  };
-
-  private escape(event: KeyboardEvent) {
-    if (!this.selection || event.key !== "Escape") return;
-    // A sheet or a picture opened beside the file lies over it, and the words of a search go first.
-    const at = event.target;
-    if (
-      document.querySelector(".sheet-backdrop, hub-chat-viewer .viewer") ||
-      (at instanceof HTMLInputElement && at.type === "search" && at.value)
-    )
-      return;
-    event.preventDefault();
-    event.stopPropagation();
-    // An open comment closes first, then a selection or marks come off, then the file.
+  /** An open comment closes first, then a selection or marks come off, then the file. */
+  private escape() {
     if (this.writing) this.finish();
     else if (this.selected) this.unselect();
     else if (!this.picking.unmark()) this.close();
@@ -605,20 +583,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
 
   private key(event: KeyboardEvent) {
     // At a desk the list beside the file is within reach of Tab.
-    if (event.key === "Tab" && !desk()) {
-      const focusable = this.querySelectorAll<HTMLElement>(
-        "button:not(:disabled), a[href], textarea, [data-gutter][tabindex='0']",
-      );
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last?.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first?.focus();
-      }
-    }
+    if (!desk()) keepTab(event, this);
   }
 
   private clearTicket() {
