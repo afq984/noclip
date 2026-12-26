@@ -19,6 +19,9 @@ import (
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/codex"
+	rows "github.com/afq984/noclip/internal/transcript/claude"
+	threads "github.com/afq984/noclip/internal/transcript/codex"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
@@ -92,6 +95,19 @@ type viewEvent struct {
 	live claude.Live
 }
 
+// view is one conversation as its readers get it: claude.View, or codexView.
+type view interface {
+	Live(child any, l claude.Live) bool
+	Ended(child any)
+	Refresh(ctx context.Context, read rangeReader) (waiting, unfinished bool, err error)
+	Held() int
+	Since(count int64) (conv.Update, int64)
+	Before(gen string, id int64) (out []conv.Entry, fromStart, ok bool)
+	Entry(gen string, id int64) (conv.Entry, bool)
+	Older(ctx context.Context, gen string, id int64, read rangeReader) (out []conv.Entry, fromStart bool, err error)
+	OlderEntry(ctx context.Context, gen string, id int64, read rangeReader) (conv.Entry, error)
+}
+
 const (
 	evLive    byte = iota
 	evLost         // frames were dropped
@@ -112,8 +128,8 @@ type openView struct {
 	mu     sync.Mutex
 	queue  []viewEvent
 	queued int
-	view   *claude.View // the one readers see
-	of     string       // the session it's of
+	view   view   // the one readers see
+	of     string // the session it's of
 	// blank is why there's nothing to show, until a read succeeds: Reading,
 	// before readers are first told, Away or Unread.
 	blank   conv.State
@@ -126,8 +142,8 @@ type openView struct {
 type Reader struct {
 	v     *openView
 	news  chan struct{}
-	view  *claude.View // of the last Next
-	of    string       // the session that is of
+	view  view   // of the last Next
+	of    string // the session that is of
 	gen   string
 	count int64
 	known map[string]promptRecord // what the records said of its messages, by line
@@ -244,7 +260,7 @@ func (r *Reader) mark(entries []conv.Entry) {
 	if r.v.c.mark != nil {
 		r.v.c.mark(r.v.viewKey, entries, r.known)
 	}
-	if r.v.c.name != nil {
+	if _, codex := r.view.(codexView); r.v.c.name != nil && !codex {
 		r.v.c.name(r.v.box, r.of, entries)
 	}
 }
@@ -434,10 +450,12 @@ type viewState struct {
 	open    bool
 	stale   bool // read the record again
 	session string
-	begun   bool         // the session must have a file
-	dead    string       // a run whose frames are another session's
-	next    *claude.View // started over, and not read yet
-	limited bool         // takes no live messages until the turn ends
+	harness string
+	user    string // the box user's home, of a Codex agent
+	begun   bool   // the session must have a file
+	dead    string // a run whose frames are another session's
+	next    view   // started over, and not read yet
+	limited bool   // takes no live messages until the turn ends
 
 	reading     bool
 	want        bool // read the file at once
@@ -463,10 +481,20 @@ type viewState struct {
 func (s *viewState) glanced(now time.Time) time.Time {
 	if !s.reading && !now.Before(s.glance) {
 		s.glance = now.Add(glances)
-		size, _ := sizeOf(s.home, s.session, &s.path)
+		size := s.fileSize()
 		s.want = s.want || size != s.size
 	}
 	return s.glance
+}
+
+// fileSize is how big the conversation's file is in the user's home, or 0.
+func (s *viewState) fileSize() int64 {
+	find := rows.Find
+	if s.harness == "codex" {
+		find = threads.FindSession
+	}
+	size, _ := sizeOf(find, s.home, s.session, &s.path)
+	return size
 }
 
 // due is when the next read should start, if one should.
@@ -488,7 +516,7 @@ func (s *viewState) due(now time.Time) (at time.Time, ok bool) {
 }
 
 type readDone struct {
-	into                *claude.View
+	into                view
 	waiting, unfinished bool
 	took                time.Duration
 	err                 error
@@ -551,7 +579,7 @@ func (v *openView) run(ctx context.Context, open bool) {
 }
 
 // target is the View that takes what's new. The caller holds mu.
-func (v *openView) target(s *viewState) *claude.View {
+func (v *openView) target(s *viewState) view {
 	if s.next != nil {
 		return s.next
 	}
@@ -560,7 +588,12 @@ func (v *openView) target(s *viewState) *claude.View {
 
 // A View started over doesn't know which rows are still to come, so the file is
 // read once more a little later.
-func (s *viewState) startOver() { s.next, s.want, s.again = claude.NewView(), true, true }
+func (s *viewState) startOver() {
+	s.next, s.want, s.again = claude.NewView(), true, true
+	if s.harness == "codex" {
+		s.next = codexView{codex.NewView(s.user, s.session)}
+	}
+}
 
 // moved gives up on a run that may be on another session: its frames would be
 // that session's.
@@ -585,8 +618,8 @@ func (v *openView) take(s *viewState) {
 			case e.live.Type == claude.NowIn: // the record has the new session already
 				s.startOver()
 				s.stale, s.limited, s.session = true, false, ""
-			case s.limited && e.live.Type != "result": // the file is all there is
-				s.added = s.added || e.live.Type == "user" || e.live.Type == "assistant"
+			case s.limited && !turnOver(e.live): // the file is all there is
+				s.added = s.added || e.live.Type == "user" || e.live.Type == "assistant" || e.live.Type == "item/completed"
 				s.fresh += len(e.live.Frame)
 			default:
 				v.mu.Lock()
@@ -598,10 +631,11 @@ func (v *openView) take(s *viewState) {
 				}
 				s.fresh += len(e.live.Frame)
 				// Read at a prompt and at a turn's end. A tool's result isn't one.
-				s.want = s.want || e.live.Type == "result" ||
+				// Of what Codex does, only its file tells.
+				s.want = s.want || turnOver(e.live) || e.live.Type == "item/started" || e.live.Type == "item/completed" ||
 					added && e.live.Type == "user" && !bytes.Contains(e.live.Frame, []byte(`"type":"tool_result"`))
 				s.again = s.again || s.limited // its last rows may not be filed yet
-				s.limited = s.limited && e.live.Type != "result"
+				s.limited = s.limited && !turnOver(e.live)
 			}
 		case evLost:
 			s.startOver()
@@ -640,6 +674,9 @@ func (v *openView) take(s *viewState) {
 	v.tell()
 }
 
+// turnOver says whether a turn ended with this item.
+func turnOver(l claude.Live) bool { return l.Type == "result" || l.Type == "turn/completed" }
+
 // look reads the record again.
 func (v *openView) look(ctx context.Context, s *viewState) {
 	got, err := v.c.record(ctx, v.viewKey)
@@ -652,13 +689,13 @@ func (v *openView) look(ctx context.Context, s *viewState) {
 		}
 		return
 	}
-	if got.session != s.session {
-		if s.session != "" {
+	if was := s.session; got.session != was {
+		s.session, s.harness, s.user, s.path = got.session, got.harness, got.user, ""
+		if was != "" || s.harness == "codex" {
 			s.startOver()
 		}
-		s.path = ""
 	}
-	s.session, s.begun = got.session, got.begun
+	s.begun = got.begun
 	s.want = s.want || s.home != "" && got.home == "" // it was resumed, and nobody looks any more
 	s.home = got.home
 	if got.moved {
@@ -682,7 +719,7 @@ func (v *openView) start(ctx context.Context, s *viewState, done chan<- readDone
 	v.mu.Unlock()
 	c, box, session, opening := v.c, v.box, s.session, s.opening
 	if s.home != "" {
-		s.size, _ = sizeOf(s.home, session, &s.path)
+		s.size = s.fileSize()
 	}
 	s.reading, s.want, s.opening, s.added, s.fresh, s.look, s.began = true, false, false, false, 0, time.Time{}, c.clock.Now()
 	go func() {
@@ -815,23 +852,25 @@ func (t *readTurn) give() {
 // viewRecord is what the records say of an agent's conversation.
 type viewRecord struct {
 	session, run string
-	moved        bool // the run may be on another session than the record's
+	harness      string
+	user         string // the home of the box's user
+	moved        bool   // the run may be on another session than the record's
 	exited       bool
 	begun        bool   // it was resumed, or a turn has ended
 	home         string // the user's, of a host agent that ended
 }
 
 func (m *Manager) viewRecord(ctx context.Context, k viewKey) (got viewRecord, err error) {
-	err = m.store.DB.QueryRowContext(ctx, `SELECT s.session,d.job,
+	err = m.store.DB.QueryRowContext(ctx, `SELECT s.session,d.job,d.harness,(SELECT home FROM boxes WHERE id=d.box),
 		coalesce(p.bad_move OR EXISTS (SELECT 1 FROM box_stream_ranges f WHERE f.box=p.box AND f.instance=p.instance
 			AND f.process=p.process AND f.kind='fault' AND f.code IN ('reset','session_change')),0),
 		d.disposition='ended' OR coalesce(p.exit_code IS NOT NULL OR p.exit_unknown,0),
 		s.operation<>'create' OR EXISTS (SELECT 1 FROM box_events e WHERE e.box=p.box AND e.instance=p.instance
 			AND e.process=p.process AND e.kind='result'),
 		CASE WHEN d.box='`+launch.HostID+`' AND d.disposition='ended' THEN (SELECT home FROM boxes WHERE id=d.box) ELSE '' END
-		FROM box_drivers d JOIN box_starts s USING(box,job) LEFT JOIN box_processes p USING(box,instance,process)
-		WHERE d.box=? AND d.agent=? AND d.harness='claude' AND s.session<>''`, k.box, k.agent).
-		Scan(&got.session, &got.run, &got.moved, &got.exited, &got.begun, &got.home)
+		FROM box_drivers d JOIN `+starts+` s USING(box,job) LEFT JOIN box_processes p USING(box,instance,process)
+		WHERE d.box=? AND d.agent=? AND (d.harness='claude' OR d.harness='codex' AND d.box='`+launch.HostID+`') AND s.session<>''`, k.box, k.agent).
+		Scan(&got.session, &got.run, &got.harness, &got.user, &got.moved, &got.exited, &got.begun, &got.home)
 	return got, err
 }
 

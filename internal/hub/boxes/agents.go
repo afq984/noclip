@@ -166,8 +166,8 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 	if by != "" {
 		a.Renamed = hub.Renamed{By: by, Was: started}
 	}
-	a.Transcript = harness == "claude" // the hub reads no other box agent's conversation (viewRecord)
-	homes := []string{home}            // the box's own
+	a.Transcript = codecs[harness].offered // else the app shows nothing of it
+	homes := []string{home}                // the box's own
 	if box == launch.HostID {
 		homes = homesOf(home) // a host agent's folder has its links followed
 	}

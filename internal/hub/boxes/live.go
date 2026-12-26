@@ -196,11 +196,8 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 	}
 	before := pass.status
 	*pass, err = x.readBox(ctx, kids, *pass, commit, func(k child, l claude.Live) {
-		if by[k].harness != "claude" {
-			return // nothing shows the frames of another harness
-		}
 		x.m.convs.live(by[k].AgentRun, l) // before Changed
-		if tell := x.m.agents.Activity; tell != nil {
+		if tell := x.m.agents.Activity; tell != nil && by[k].harness == "claude" {
 			if a := claude.ActivityOf(l, by[k].folder); a != (claude.Activity{}) {
 				tell(by[k].AgentRun, a)
 			}

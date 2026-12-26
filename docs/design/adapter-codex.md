@@ -54,6 +54,25 @@ noclip adds nothing to a turn yet. A message goes out once no turn is open and C
 as that one may still begin a turn. A prompt that Codex refuses doesn't hold up the next. What Claude Code makes of a
 message that begins with a slash (`/clear`, `/model`) isn't Codex's: it gets the text.
 
+## The conversation
+
+An agent's page has the end of Codex's own file of the thread (its rollout), and after that what Codex is writing. The
+hub reads the file itself, on the host. `codex.View` joins the two, and `ReadHistory` reads the pages before.
+
+- **What Codex does is only read in the file.** That has a call before app-server says that it began, and every finished
+  item a few milliseconds before or after (**measured**, 0.180.0). So the hub reads it as an item begins or ends, at
+  most once a second.
+- **What Codex writes, messages and summaries of its reasoning, comes live,** and is shown until the file has it. Both
+  have the same ID. A message that the end of the turn or of the process cuts off goes from the page: Codex doesn't keep
+  it either (**measured** for an Interrupt).
+- **An entry's ID** is made from its row's offset. A live message gets one above all rows that can still come before its
+  own, which its row then keeps, and later rows go on from there. A finished command's row takes the ID of its call. So
+  an open page rarely has to be sent again as a whole.
+- **The user's message** is known by `clientUserMessageId`, which is its line's ID. Codex files it in a row after the
+  message's own, and the hub waits for that one before it shows the message.
+- **A file that's missing** is only normal before the first turn. After that the page says that it can't be read. A read
+  has 5 s.
+
 ## What Codex asks
 
 noclip can't pass a request of Codex's on yet, so it refuses each at once with the error -32601, and the turn goes on

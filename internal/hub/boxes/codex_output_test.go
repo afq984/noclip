@@ -271,8 +271,8 @@ func TestLiveCodex(t *testing.T) {
 	if f.opened(t, id) != r {
 		t.Error("the box was opened again")
 	}
-	if all := f.told(id, "x"); slices.ContainsFunc(all, func(what string) bool { return what != "changed" }) {
-		t.Errorf("told %q", all)
+	if !slices.Contains(f.told(id, "x"), codexTurn(thread1, "one", "inProgress")) {
+		t.Error("its page isn't told what it does")
 	}
 
 	f.hub(t)
