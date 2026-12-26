@@ -2001,9 +2001,10 @@ for (const openContext of [false, true]) {
       await expect(
         transcript.getByText("An ordinary event in the gap"),
       ).toHaveCount(0);
+      // Not click(): scrolling up to the button reads by itself and may take it away.
       await transcript
         .getByRole("button", { name: "Load earlier messages" })
-        .click();
+        .dispatchEvent("click");
     }
     await expect(page.getByTestId("filter-all")).toHaveAttribute(
       "aria-pressed",
