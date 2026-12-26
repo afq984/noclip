@@ -2064,14 +2064,15 @@ test("a new box takes only the selected harnesses that can start agents in boxes
     { kind: "two", name: "Two", agents: false, places: ["box"] },
     { kind: "three", name: "Three", agents: true, places: ["host", "box"] },
     { kind: "four", name: "Four", agents: true, places: ["host"] },
-    { kind: "five", name: "Five", agents: true },
+    { kind: "five", name: "Five", agents: true }, // A hub from before places.
   ];
   const { model, boxSent } = await creator(t, hub);
   const form = model.boxCreate;
-  assert.deepEqual(form.picked(model), ["one", "three"]);
+  assert.deepEqual(form.picked(model), ["one", "three", "five"]);
   form.type("api");
   form.pick(model, "one", false);
   form.pick(model, "three", false);
+  form.pick(model, "five", false);
   await form.press(model);
   assert.deepEqual(boxSent(), []);
   form.pick(model, "three", true);
