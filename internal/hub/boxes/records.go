@@ -278,6 +278,9 @@ func (r records) settings(ctx context.Context, id string, revision int64) (launc
 	if err == nil {
 		err = json.Unmarshal([]byte(protect), &s.Protect)
 	}
+	if id == launch.HostID && err == nil {
+		s.Harnesses = hostHarnesses()
+	}
 	return s, err
 }
 

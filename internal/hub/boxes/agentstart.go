@@ -120,6 +120,9 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 	if !s.Unboxed && q.Folder != "" && !mounted(s.Home, q.Folder) {
 		return none, ErrFolder
 	}
+	if q.Session != "" && q.Harness != "claude" { // whose conversations alone can be taken over
+		return none, ErrNotOffered
+	}
 	ctx, done, err := m.startTurn(ctx, q.Box)
 	if err != nil {
 		return none, err
@@ -186,12 +189,15 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 	if err != nil {
 		return none, err
 	}
-	if q.Harness != "claude" || !slices.Contains(settings.Harnesses, q.Harness) ||
-		q.Mode != "" && !slices.Contains(ClaudeModes, q.Mode) {
+	if !startsIn(b.ID, q.Harness) || !slices.Contains(settings.Harnesses, q.Harness) ||
+		q.Mode != "" && (q.Harness != "claude" || !slices.Contains(ClaudeModes, q.Mode)) {
 		return none, ErrNotOffered
 	}
 	// What an agent passes on of its own needn't be in the list, as "opusplan".
 	if passed := q.asked != nil && q.asked.Model == ""; !passed && (q.Model != "" || q.Effort != "") {
+		if q.Harness != "claude" { // the list is Claude Code's
+			return none, ErrNotOffered
+		}
 		list, err := r.offered(ctx, b.ID)
 		if err != nil {
 			return none, err
@@ -260,7 +266,13 @@ func (m *Manager) hostStart(ctx context.Context, all, s Setup, folder string) (i
 func (m *Manager) launch(ctx context.Context, open *router, intent startIntent, scan registryScan, msg messaging, in startIn) (StartedAgent, error) {
 	var none StartedAgent
 	id := open.local.id
-	got, err := open.startClaude(ctx, intent, scan, msg, in)
+	var got start
+	var err error
+	if intent.Harness == "codex" {
+		got, err = open.startCodex(ctx, intent, msg, in)
+	} else {
+		got, err = open.startClaude(ctx, intent, scan, msg, in)
+	}
 	if got.Outcome == "" {
 		// A save can fail at its commit and still be there. Only what the
 		// records don't have is answered as not started.
@@ -279,7 +291,7 @@ func (m *Manager) launch(ctx context.Context, open *router, intent startIntent, 
 	if err != nil {
 		log.Printf("box %s: agent %s: %v", id, got.Agent, err)
 	}
-	m.Wake(id) // the loop sends Initialize
+	m.Wake(id) // the loop sends the first step
 	return StartedAgent{got.Agent, got.Job}, nil
 }
 

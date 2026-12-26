@@ -31,8 +31,8 @@ const (
 	lastStep    = `CASE s.harness WHEN 'claude' THEN 'initialize' ELSE 'thread' END`
 )
 
-// startCodex starts a Codex agent. The live loop then takes it through its steps.
-// Only tests call it: noclip doesn't offer Codex agents yet.
+// startCodex starts a Codex agent, as startClaude does. The live loop then takes it
+// through its steps. No other program can have its thread open: Codex sees to that.
 func (r *router) startCodex(ctx context.Context, i startIntent, msg messaging, in startIn) (start, error) {
 	if i.Kind != "agent" || i.Harness != "codex" || i.Requested.Mode != "" && i.Requested.Mode != "default" || i.Requested.Effort != "" {
 		return start{}, codex.ErrInput

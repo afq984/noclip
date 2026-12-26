@@ -1,6 +1,7 @@
 package boxes
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,7 +17,9 @@ import (
 	"github.com/afq984/noclip/internal/box/harness"
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/box/wire"
+	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
+	"github.com/afq984/noclip/internal/msgwire"
 )
 
 // fakeCodex answers the steps of its start, each prompt and an Interrupt, and keeps what it is sent in
@@ -251,29 +254,118 @@ func TestCodexStarts(t *testing.T) {
 	}
 }
 
-// On the host Codex runs everything without asking, also when it goes on with a thread.
+// A Codex agent is started and resumed on the host as Claude Code's are, in its folder, with
+// what the setup names and with the user's whole access. A thread without a turn is none to
+// Codex, so it isn't offered to go on with.
 func TestCodexOnHost(t *testing.T) {
-	withCodex(t)
+	offersCodex(t)
 	f := hostFleet(t)
+	f.paired(t, "dev_phone")
+	f.s.Host.Env, f.s.Host.RunKey = []string{"SSH_AUTH_SOCK=/run/agent"}, []byte("key")
 	f.hear()
-	check(t, f.m.SetRunning(t.Context(), launch.HostID, f.s, true))
-	r := f.opened(t, launch.HostID)
-	f.exec(t, `UPDATE box_settings SET harnesses='["claude","codex"]' WHERE box=?`, launch.HostID)
-	i := codexIntent(t, "x", map[string]string{"thread": thread1})
-	s, err := r.startCodex(t.Context(), i, messaging{}, startIn{})
+	const id = launch.HostID
+	dir := codexIntent(t, "x", map[string]string{"thread": thread1, "says-prompt": codexTurn(thread1, "one", "inProgress")}).Requested.Folder
+	link := dir + "/link"
+	check(t, os.Symlink(".", link))
+	asks := AgentStart{Device: "dev_phone", Key: "one", Box: id, Harness: "codex", Folder: link, Name: "helper",
+		Message: StartMessage{RID: testRID(1), Text: "Look."}}
+	a, err := f.m.StartAgent(t.Context(), f.s, asks)
 	check(t, err)
-	f.m.Wake(launch.HostID)
-	f.ready(t, launch.HostID, "x")
-	f.stopAgent(t, launch.HostID, "x")
-	f.ended(t, launch.HostID, "x")
-	_, err = r.startCodex(t.Context(), resumeIntent(start{startKey: s.startKey, startIntent: i, Session: thread1}, "more", ""), messaging{}, startIn{})
+	if again, err := f.m.StartAgent(t.Context(), f.s, asks); err != nil || again != a {
+		t.Errorf("once more: %+v (%v), want %+v", again, err, a)
+	}
+	f.ready(t, id, a.Agent)
+	until(t, "a turn", func() bool { return f.appSays(t, "dev_phone")[testRID(1)].Outcome == "delivered" })
+	if got := codexHeard(t, dir); !slices.Equal(got, []string{"Look."}) {
+		t.Errorf("heard %q", got)
+	}
+	env, err := os.ReadFile(dir + "/env")
 	check(t, err)
-	f.m.Wake(launch.HostID)
-	f.ready(t, launch.HostID, "x")
-	for _, n := range []int{2, 5} {
-		if got := codexAsked(t, i.Requested.Folder, n); got.ApprovalPolicy != "never" || got.Sandbox != "danger-full-access" {
+	if all := strings.Split(string(env), "\n"); !slices.Contains(all, "SSH_AUTH_SOCK=/run/agent") ||
+		!slices.ContainsFunc(all, func(v string) bool { return strings.HasPrefix(v, msgwire.TokenEnv+"=") }) {
+		t.Errorf("runs with %q", all)
+	}
+
+	stop := func(agent, run string) hub.Driver {
+		t.Helper()
+		check(t, f.m.StopAgent(t.Context(), AgentStop{Device: "dev_phone", Key: "stop/" + run, Box: id, Agent: agent, Run: run}))
+		return f.ended(t, id, agent)
+	}
+	resume := func(a StartedAgent, key string) (string, error) {
+		t.Helper()
+		stop(a.Agent, a.Run)
+		return f.m.ResumeAgent(t.Context(), f.s, AgentResume{Device: "dev_phone", Key: key, Box: id, Agent: a.Agent, Run: a.Run})
+	}
+	run, err := resume(a, "again")
+	if err != nil || run == a.Run {
+		t.Fatal(run, err)
+	}
+	f.ready(t, id, a.Agent)
+	if sent := codexSent(t, dir); sent != upTo["thread"]+" turn/start turn/interrupt initialize initialized thread/resume" {
+		t.Error("was sent", sent)
+	}
+	for _, n := range []int{2, 7} {
+		if got := codexAsked(t, dir, n); got.ApprovalPolicy != "never" || got.Sandbox != "danger-full-access" || got.Cwd != dir {
 			t.Errorf("line %d asks for %+v", n, got)
 		}
+	}
+	if !stop(a.Agent, run).Resume {
+		t.Error("once resumed, it isn't again")
+	}
+
+	check(t, os.WriteFile(dir+"/thread", []byte(thread2), 0600))
+	asks.Key, asks.Message = "two", StartMessage{}
+	b, err := f.m.StartAgent(t.Context(), f.s, asks)
+	check(t, err)
+	f.ready(t, id, b.Agent)
+	if _, err := resume(b, "idle"); !errors.Is(err, AgentState("stopped")) {
+		t.Error("a thread without a turn:", err)
+	}
+}
+
+// Only the host starts Codex agents, only while the hub offers them, and only as Codex
+// itself is set up: with no mode, model or conversation chosen here.
+func TestCodexStartRefused(t *testing.T) {
+	t.Run("not offered", func(t *testing.T) {
+		withCodex(t)
+		codexRefused(t, []string{"claude"}, map[string]func(*AgentStart){"a hub that doesn't offer it": func(*AgentStart) {}})
+	})
+	t.Run("offered", func(t *testing.T) {
+		offersCodex(t)
+		codexRefused(t, []string{"claude", "codex"}, map[string]func(*AgentStart){
+			"a box":          func(q *AgentStart) { q.Box = "" },
+			"a mode":         func(q *AgentStart) { q.Mode = ClaudeModes[0] },
+			"a model":        func(q *AgentStart) { q.Model = "default" },
+			"an effort":      func(q *AgentStart) { q.Effort = "low" },
+			"a conversation": func(q *AgentStart) { q.Session = thread1 },
+		})
+	})
+}
+
+func codexRefused(t *testing.T, has []string, starts map[string]func(*AgentStart)) {
+	t.Helper()
+	f := hostFleet(t)
+	f.paired(t, "dev_phone")
+	f.exec(t, `UPDATE box_settings SET harnesses='["claude","codex"]' WHERE box=?`, f.ids[0])
+	check(t, f.m.SetRunning(t.Context(), f.ids[0], f.s, true))
+	check(t, f.m.SetRunning(t.Context(), launch.HostID, f.s, true))
+	// What Claude Code offers is nothing to Codex.
+	f.exec(t, `INSERT INTO agent_models(box,agent,job,list,model,effort,since,due,message)
+		VALUES(?,'a','a','[{"value":"default","name":"Default","efforts":["low"]}]','','',0,0,0)`, f.ids[0])
+	v, err := (records{f.db}).view(t.Context(), launch.HostID, nil)
+	if err != nil || !slices.Equal(v.Harnesses, has) {
+		t.Errorf("the host has %q (%v), want %q", v.Harnesses, err, has)
+	}
+	for what, change := range starts {
+		q := AgentStart{Device: "dev_phone", Key: what, Box: launch.HostID, Harness: "codex", Folder: f.s.Home}
+		change(&q)
+		q.Box = cmp.Or(q.Box, f.ids[0])
+		if _, err := f.m.StartAgent(t.Context(), f.s, q); !errors.Is(err, ErrNotOffered) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	if n := count(t, f.db, "box_starts"); n != 0 {
+		t.Error(n, "starts")
 	}
 }
 

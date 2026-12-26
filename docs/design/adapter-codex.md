@@ -10,6 +10,11 @@ The codec is `internal/hub/boxes/codex`, and the hub's side is `internal/hub/box
 **This version starts none.** It follows, lists, stops and recovers those that a later version left, so that one can go
 back to it. `offered` in `codecs.go` says which harnesses' agents can be started, resumed and written to.
 
+**Where they run.** For now only the host can start them (`startsIn`). What the host has comes from the code, not from
+its record, which is made once and names Claude Code alone. A start has no mode, model or effort, and none can take over
+a conversation from History yet. Codex keeps no file of a thread that never had a turn, and refuses to resume it
+(**measured**, 0.180.0), so such an agent has no Resume.
+
 ## What is saved
 
 - **The start's details** (folder, model, operation and so on) are in `agent_starts`, as `box_starts` has columns for

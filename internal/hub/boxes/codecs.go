@@ -1,6 +1,7 @@
 package boxes
 
 import (
+	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
@@ -17,6 +18,21 @@ type codec struct {
 	// Whether the user and other agents can start, resume and write to its agents. Those of
 	// another are left by a later version of the hub, and only read, listed and ended.
 	offered bool
+}
+
+// startsIn says whether an agent of a harness can be started or resumed in a box, if the box
+// has the harness. For now a box runs Claude Code's alone.
+func startsIn(box, harness string) bool {
+	return codecs[harness].offered && (harness == "claude" || box == launch.HostID)
+}
+
+// hostHarnesses are what the host has. Its record, made once, names Claude Code alone.
+func hostHarnesses() []string {
+	all := []string{"claude"}
+	if startsIn(launch.HostID, "codex") {
+		all = append(all, "codex")
+	}
+	return all
 }
 
 // codecs has the harnesses that the hub can run agents of, which inRuns names too.
