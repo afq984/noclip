@@ -111,6 +111,17 @@ type Selection struct {
 	Nth   int    `json:"nth,omitempty"` // which of the Of places in the lines that have Text
 	Of    int    `json:"of,omitempty"`
 	Shown bool   `json:"shown,omitempty"`
+	// Source is where in the file's markup text selected as Shown is, as far as
+	// the app could tell for certain.
+	Source *Source `json:"source,omitempty"`
+}
+
+// Source is a selection's places in the source: a line, counted from 0 at the
+// comment's, and a character in it, counted from 0 in code points. From is the
+// first character's place and To the place after the last one's.
+type Source struct {
+	From []int `json:"from"`
+	To   []int `json:"to,omitempty"`
 }
 
 // From names the agent that wrote the whole of a message. It is empty where
