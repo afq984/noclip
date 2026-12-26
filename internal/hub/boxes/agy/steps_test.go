@@ -1,0 +1,124 @@
+package agy
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+)
+
+func readStep(t *testing.T, s Source, idx int64) record {
+	t.Helper()
+	b, err := s.copy(t.Context(), idx, idx+1)
+	if err != nil || len(b.rows) != 1 {
+		t.Fatalf("step %d: %v", idx, err)
+	}
+	return b.rows[0]
+}
+
+func TestRecordedSteps(t *testing.T) {
+	s, db := database(t, "schema", "steps")
+	stepAt := func(i int64) step { return readStep(t, s, i).decode(true) }
+	b, err := s.copy(t.Context(), 0, endStep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range b.rows {
+		got := r.decode(true)
+		if len(got.Events) == 0 || got.active || got.Writing {
+			t.Errorf("step %d: %+v", r.idx, got)
+		}
+		for _, ev := range got.Events {
+			if n := ev.Notice; n != nil && n.Code != "system" && n.Code != "cut" && n.Code != "error" {
+				t.Errorf("%d: %+v", r.idx, n)
+			}
+		}
+	}
+	u := stepAt(0).Events[0].User
+	if u.Text != "same-input" || u.From == nil || u.From.Name != "" || u.Sends != nil {
+		t.Fatal(u)
+	}
+	reply := stepAt(1)
+	if len(reply.Events) != 2 || reply.Events[0].Thinking.Text != "thought-A" || reply.Events[1].Text.Text != "start-A end-A" {
+		t.Fatal(reply)
+	}
+	plan, tool := stepAt(3), stepAt(4)
+	if len(plan.Events) != 1 || plan.Events[0].Text.Text != "before-command" || len(tool.Events) != 2 {
+		t.Fatal(plan, tool)
+	}
+	c, r := tool.Events[0].Call, tool.Events[1].Result
+	if c.Name != "run_command" || c.Command.Text != "printf cmd-output" || c.CallID != r.CallID || r.Status != "ok" || !strings.HasSuffix(r.Text, "cmd-output") {
+		t.Fatal(c, r)
+	}
+	if stepAt(7).Events[0].Boundary.Type != "compaction" || !strings.HasPrefix(stepAt(11).Events[0].Notice.Text, "[Notice]") {
+		t.Fatal("missing boundary or system notice")
+	}
+	if n := stepAt(18).Events[0].Notice; !strings.HasPrefix(n.Text, "agent executor error") || len(n.Text) > 250 {
+		t.Fatal(n)
+	}
+	cut := stepAt(14).Events
+	if cut[0].Text.Text != "cancel-cut" || cut[1].Notice.Code != "cut" || cut[2].Notice.Text != "context canceled by user" {
+		t.Fatal(cut)
+	}
+	if stepAt(22).Events[1].Notice.Code != "cut" {
+		t.Fatal("resumed after kill")
+	}
+	fixture(t, db, "partial", "killed")
+	for _, idx := range []int64{14, 22} {
+		r := readStep(t, s, idx)
+		live, dead := r.decode(true), r.decode(false)
+		if !live.Writing || !live.active || dead.active || dead.Writing || dead.Events[1].Notice.Code != "cut" || live.Events[0].Text.Text != dead.Events[0].Text.Text {
+			t.Fatal(live, dead)
+		}
+	}
+}
+
+func TestTools(t *testing.T) {
+	for _, tc := range []struct{ first, last, output string }{
+		{"question", "answered", "A1: same-input"}, {"background", "finished", "finished"},
+	} {
+		s, db := database(t, "schema", tc.first)
+		if len(readStep(t, s, 1).decode(true).Events) != 0 {
+			t.Error("duplicate planner call")
+		}
+		pending := readStep(t, s, 2).decode(true)
+		if !pending.active || len(pending.Events) != 1 {
+			t.Fatal(pending)
+		}
+		call := pending.Events[0].Call
+		if tc.first == "question" {
+			q := call.Questions[0]
+			if q.Question != "Which color?" || q.Options[1].Label != "Green" {
+				t.Fatal(q)
+			}
+		}
+		fixture(t, db, tc.last)
+		got := readStep(t, s, 2).decode(true)
+		if got.active || len(got.Events) != 2 || got.Events[1].Result.CallID != call.CallID || !strings.HasSuffix(got.Events[1].Result.Text, tc.output) {
+			t.Fatal(got)
+		}
+	}
+}
+
+func TestDamagedStep(t *testing.T) {
+	s, db := database(t, "schema", "steps")
+	for _, edit := range []string{
+		"step_payload=X'80'", "status=9", "step_type=9999", "step_format=1", "step_type='bad'",
+		"metadata=zeroblob(5)", "error_details=X'00'", "step_payload=zeroblob(8400000)",
+	} {
+		fixture(t, db, "steps")
+		execSQL(t, db, "UPDATE steps SET "+edit+" WHERE idx=1")
+		b, err := s.copy(t.Context(), 0, 3)
+		if err != nil || len(b.rows) != 3 {
+			t.Fatal(edit, err)
+		}
+		events := b.rows[1].decode(true).Events
+		if len(events) != 1 || events[0].Notice == nil || len(events[0].Notice.Text) > 100 || b.rows[0].decode(true).Events[0].User == nil {
+			t.Fatal(edit, events)
+		}
+	}
+	for _, b := range [][]byte{{0}, {10, 255}, {9}, {10, 3, 1}, {13, 1}, {11}, bytes.Repeat([]byte{8, 1}, 1025), bytes.Repeat([]byte{255}, 20)} {
+		if unpack(b) != nil {
+			t.Fatal("malformed message", b[:min(len(b), 8)])
+		}
+	}
+}
