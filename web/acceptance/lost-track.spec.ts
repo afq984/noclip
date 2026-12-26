@@ -115,6 +115,29 @@ test("lost before it was ready, it's to be stopped and started again", async ({
   ).toBeVisible();
 });
 
+// The user stopped it mid-turn and resumed it: `userStopped` and the outcome are still that
+// turn's while it comes up, and say nothing once noclip has lost track of it.
+test("one lost as it was resumed after a Stop needs you, and isn't said to be stopped", async ({
+  page,
+}) => {
+  await open(page, "agent-suspended-starting");
+  await page.evaluate(() =>
+    window.__mockHub!.boxScene("a-scenario", {
+      driver: {
+        state: "initializing",
+        run: "j-scenario",
+        reason: "output_unusable",
+        userStopped: true,
+      },
+    }),
+  );
+  await expect(card(page)).toContainText("before it was ready");
+  await expect(
+    page.getByTestId("needs-you").locator('[data-agent$="a-scenario"]'),
+  ).toHaveCount(1);
+  await expect(page.getByText("Stopped while it was working.")).toHaveCount(0);
+});
+
 test("one that moved to another conversation says so", async ({ page }) => {
   await open(page, "agent-session-moved");
   await expect(card(page)).toContainText(

@@ -1007,7 +1007,7 @@ export class HubApp extends SignalWatcher(LitElement) {
           }}
         ></hub-ask>
         ${
-          a.driver?.userStopped && a.outcome === "unknown"
+          a.driver?.userStopped && a.outcome === "unknown" && !lostTrack(a)
             ? html`<p class="ask-receipt stopped-midway" role="status">
                 Stopped while it was working.
               </p>`
