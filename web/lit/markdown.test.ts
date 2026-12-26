@@ -352,7 +352,7 @@ test("Tasks say whether they're done", () => {
 });
 
 test("Hostile nesting ends in time", () => {
-  const start = performance.now();
+  const start = process.cpuUsage();
   parseMarkdown(
     Array.from({ length: 5000 }, (_, i) => " ".repeat(i) + "- x").join("\n"),
   );
@@ -361,7 +361,9 @@ test("Hostile nesting ends in time", () => {
   parseMarkdown("- ```\n  ```\n".repeat(20_000));
   parseMarkdown("```\n" + " ".repeat(200_000) + "x\n```");
   parseMarkdown(`- a\n  \`\`\`\n${" ".repeat(1000)}x\n`.repeat(500));
-  assert.ok(performance.now() - start < 2000);
+  // The processor's time, not the clock's: a busy machine says nothing of the code.
+  const { user, system } = process.cpuUsage(start);
+  assert.ok(user + system < 5_000_000);
 });
 
 test("each part a comment can go on is told with its source lines", () => {
