@@ -864,3 +864,26 @@ test("a deleted change takes the comments on it that weren't sent, also from an 
   await expect(page.getByTestId("composer-input")).toBeVisible();
   await expect(chip(page)).toHaveCount(0);
 });
+
+test("from the keyboard the lines' numbers are one stop, and arrows go along them", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1106, height: 723 });
+  await open(page);
+  const stops = view(page).locator("[data-gutter][tabindex='0']");
+  await expect(stops).toHaveCount(1);
+  await stops.focus();
+  await expect(gutter(page, "orders/handler.go", "line 31")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(
+    gutter(page, "orders/handler.go", "removed line 32"),
+  ).toBeFocused();
+  await page.keyboard.press("Shift+ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(field(page, "removed line 32 to line 32")).toBeFocused();
+  await page.keyboard.press("Escape");
+  // With the first file folded, the stop is in the next.
+  await head(page, "orders/handler.go").click();
+  await expect(stops).toHaveCount(1);
+  await expect(stops).toHaveAccessibleName("Comment on line 1");
+});

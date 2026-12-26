@@ -102,7 +102,7 @@ type Card = Placed & { sent?: number };
 /** A line, its wrapped rest two characters further in than it begins. Set on the element: the
  * page's policy allows no style attribute. With a `number` one can comment on it: the cell that
  * has its line number is the stop for the keyboard. */
-function row(line: ChangeRow, number: number | undefined) {
+function row(line: ChangeRow, number: number | undefined, first: boolean) {
   const { mark, old, new: next, text, end } = line;
   const space = /^[ \t]*/.exec(text)![0];
   const cell = (side: "old" | "new", value: number | undefined) => {
@@ -111,7 +111,7 @@ function row(line: ChangeRow, number: number | undefined) {
       class=${`change-${side}`}
       ?data-gutter=${number !== undefined}
       role=${ifDefined(stop ? "button" : undefined)}
-      tabindex=${ifDefined(stop ? (number === 1 ? 0 : -1) : undefined)}
+      tabindex=${ifDefined(stop ? (first ? 0 : -1) : undefined)}
       aria-label=${ifDefined(stop ? `Comment on ${mark === "-" ? "removed " : ""}line ${lineOf(line)}` : undefined)}
       >${value}</span
     >`;
@@ -143,6 +143,8 @@ function row(line: ChangeRow, number: number | undefined) {
 const body = (
   { file, hunks, rows, first }: Section,
   commentable: boolean,
+  /** The row that Tab goes to is this file's first. */
+  stop: boolean,
   cards: (number: number) => unknown,
 ) => {
   const widest = rows.reduce((n, r) => Math.max(n, r.old ?? 0, r.new ?? 0), 0);
@@ -160,7 +162,7 @@ const body = (
         html`<div class="change-hunk">${hunk.head}</div>
           ${hunk.rows.map((r) => {
             const at = number++;
-            return html`${row(r, commentable ? at : undefined)}${cards(at)}`;
+            return html`${row(r, commentable ? at : undefined, stop && at === first)}${cards(at)}`;
           })}`,
     )}
   </div>`;
@@ -698,6 +700,10 @@ export class HubChangeView extends SignalWatcher(LitElement) {
       ),
       commentable = !!this.owner,
       writing = this.field.writing?.c.id;
+    // Tab has one stop among the numbers: in the first file that's open and has lines.
+    const stop = sections(this.content).find(
+      (section) => section.rows.length && !this.folded.has(section.file),
+    );
     const files = repeat(
       sections(this.content),
       (section) => section.file,
@@ -731,8 +737,8 @@ export class HubChangeView extends SignalWatcher(LitElement) {
           </h2>
           ${
             open
-              ? guard([file, commentable, drawn], () =>
-                  body(section, commentable, (number) =>
+              ? guard([file, commentable, drawn, section === stop], () =>
+                  body(section, commentable, section === stop, (number) =>
                     own
                       .filter(({ at }) => at.to === number)
                       .map((p) => this.card(p)),
