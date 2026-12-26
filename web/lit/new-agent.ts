@@ -113,8 +113,9 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
   disconnectedCallback() {
     super.disconnectedCallback();
     this.resized.disconnect();
-    // It was said of this visit's words.
+    // They were said of this visit's words.
     this.model.agentStart.leaveBehind(0);
+    this.model.agentStart.keepDraft(false);
     // At a desk, what's typed next goes to the new agent.
     if (
       this.model.agentStart.takeArrival() &&
@@ -298,6 +299,15 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
                         ? "1 file wasn't taken along. Attach it again once the agent has started."
                         : `${start.filesLeft} files weren't taken along. Attach them again once the agent has started.`
                     }
+                  </p>`
+                : nothing
+            }
+            ${
+              start.draftKept &&
+              (m.draft.trim() || m.boxFiles.of(newAgent).length)
+                ? html`<p class="box-notice" role="status">
+                    Your draft was kept. The failed agent's message wasn't added
+                    to it.
                   </p>`
                 : nothing
             }

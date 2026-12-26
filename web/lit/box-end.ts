@@ -14,24 +14,32 @@ function startAgain(model: HubStore, a: Agent) {
     .map((m) => m.text)
     .filter(Boolean)
     .join("\n");
-  model.agentStart.choose(model, {
-    place: { box: a.box!.box, folder: homeRelative(a.cwd ?? "") },
-    harness: a.kind,
-  });
+  const files = sent.flatMap((m) => m.files ?? []);
   model.navigate(newAgent);
   // Its × leads back to this conversation.
   history.replaceState({ ...history.state, over: true }, "", location.href);
-  // Not over a start that is on its way. What was already written there stays.
-  if (model.agentStart.waiting) return;
-  // A pick made for words already there stays. Else the failed one's comes with its words.
-  const uses = model.agentStart.usedBy(a.box!.box, a.term);
-  if (uses && !(model.draft.trim() && model.agentStart.choice.uses?.model))
-    model.agentStart.use(model, uses);
-  if (text && !model.draft.includes(text))
-    model.setDraft([model.draft, text].filter(Boolean).join("\n"));
+  const start = model.agentStart;
+  // A start on its way keeps the form as it was asked.
+  if (start.waiting || start.saving) return;
+  // What the form holds already gets no other agent's words, files or choices. Its own are
+  // those an earlier "Start again…" of this one put there.
+  const theirs = new Set(files.map((f) => f.blob));
+  const other =
+    (!!model.draft.trim() && model.draft !== text) ||
+    model.boxFiles.of(newAgent).some((f) => !f.blob || !theirs.has(f.blob));
+  start.keepDraft(other);
+  if (other) return;
+  start.choose(model, {
+    place: { box: a.box!.box, folder: homeRelative(a.cwd ?? "") },
+    harness: a.kind,
+  });
+  // A pick made since for these words stays. Else the failed one's comes with them.
+  const uses = start.usedBy(a.box!.box, a.term);
+  if (uses && !(model.draft.trim() && start.choice.uses?.model))
+    start.use(model, uses);
+  if (text) model.setDraft(text);
   // The files come too: the uploads stay when a start fails. Where the start takes none, it says
   // that theirs have to be attached again.
-  const files = sent.flatMap((m) => m.files ?? []);
   const takes = startTakesFiles(model);
   if (takes) model.boxFiles.putBack(model, newAgent, files);
   model.agentStart.leaveBehind(takes ? 0 : files.length);

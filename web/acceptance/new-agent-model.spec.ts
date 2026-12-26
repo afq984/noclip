@@ -311,7 +311,7 @@ test('"Start again…" brings the pick back with the words', async ({ page }) =>
   await expect(button(page)).toHaveText("Large 2.0 · high");
 });
 
-test('"Start again…" leaves the pick of words already typed', async ({
+test('"Start again…" leaves words already typed, and their pick', async ({
   page,
 }) => {
   await open(page, [host()]);
@@ -340,7 +340,10 @@ test('"Start again…" leaves the pick of words already typed', async ({
     term,
   );
   await page.getByRole("button", { name: "Start again…" }).click();
-  await expect(field(page)).toHaveValue("next\nlook into it");
+  await expect(page.getByTestId("new-agent")).toContainText(
+    "Your draft was kept.",
+  );
+  await expect(field(page)).toHaveValue("next");
   await expect(button(page)).toHaveText("Large 2.0 · high");
 });
 

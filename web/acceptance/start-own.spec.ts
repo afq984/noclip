@@ -46,8 +46,27 @@ const harness = (page: Page) =>
   screen(page).getByRole("combobox", { name: "Harness" });
 const place = (page: Page, name: string) =>
   screen(page).locator(".place", { hasText: name }).first();
+const chips = (page: Page) => screen(page).getByTestId("file-chip");
+const kept = (page: Page) => screen(page).getByText("Your draft was kept.");
 const again = (page: Page) =>
   page.getByRole("button", { name: "Start again…" });
+const go = (page: Page, route: string) =>
+  page.evaluate(
+    (route) =>
+      document
+        .querySelector<HubFileView>("hub-file-view")!
+        .model.navigate(route),
+    route,
+  );
+const attach = (page: Page, name: string) =>
+  screen(page)
+    .locator('[data-testid="attach"] + input[type=file]')
+    .setInputFiles({
+      name,
+      mimeType: "text/markdown",
+      buffer: Buffer.from("# Notes"),
+    });
+
 /** New agent, with Claude Code and Codex on the host and a box that has Codex alone. */
 async function newAgent(page: Page) {
   await page.goto("/?mock=1&scenario=box-host");
@@ -64,6 +83,15 @@ async function newAgent(page: Page) {
   await page.getByRole("button", { name: "New agent" }).click();
   await place(page, "Host ·").click();
   await expect(harness(page)).toBeVisible();
+}
+
+/** A Claude Code agent that didn't start, on screen. Returns its conversation's route. */
+async function failed(page: Page, text: string) {
+  await field(page).fill(text);
+  await page.evaluate(() => window.__mockHub!.failNextBox("init_failed"));
+  await start(page).click();
+  await expect(again(page)).toBeVisible();
+  return new URL(page.url()).pathname;
 }
 
 test("the choices are off while a start is being saved", async ({ page }) => {
@@ -91,4 +119,58 @@ test("the choices are off while a start is being saved", async ({ page }) => {
     (window as unknown as { release(): void }).release(),
   );
   await expect(again(page).or(page.getByTestId("transcript"))).toBeVisible();
+});
+
+test("Start again leaves a form that holds something else as it is", async ({
+  page,
+}) => {
+  await newAgent(page);
+  const route = await failed(page, "deploy");
+  await go(page, "/new");
+  await harness(page).selectOption("Codex");
+  // The failed one's words are in these, and still they're other words.
+  await field(page).fill("do not deploy");
+  await attach(page, "mine.md");
+  await expect(chips(page)).toContainText("mine.md");
+  await go(page, route);
+  await again(page).press("Enter");
+  await expect(kept(page)).toBeVisible();
+  await expect(field(page)).toHaveValue("do not deploy");
+  await expect(harness(page)).toHaveValue("Codex");
+  await expect(chips(page)).toHaveCount(1);
+
+  // With nothing of its own left, the form takes the failed one, once.
+  await field(page).fill("");
+  await screen(page).getByRole("button", { name: "Remove mine.md" }).click();
+  await expect(kept(page)).toHaveCount(0);
+  for (let time = 0; time < 2; time++) {
+    await go(page, route);
+    await again(page).press("Enter");
+    await expect(harness(page)).toHaveValue("Claude Code");
+    await expect(field(page)).toHaveValue("deploy");
+    await expect(kept(page)).toHaveCount(0);
+  }
+});
+
+test("Start again changes nothing while another start waits", async ({
+  page,
+}) => {
+  await newAgent(page);
+  const route = await failed(page, "deploy");
+  await go(page, "/new");
+  await harness(page).selectOption("Codex");
+  await page.evaluate(() => {
+    const { model } = document.querySelector<HubFileView>("hub-file-view")!;
+    const ask = model.askRequest.bind(model);
+    model.askRequest = (message) =>
+      message.t === "agent.start" ? new Promise(() => {}) : ask(message);
+  });
+  await field(page).fill("For Codex");
+  // By key: a click where the last one was, this soon after it, is taken for a double tap.
+  await field(page).press("Control+Enter");
+  await expect(screen(page)).toContainText("Starting…");
+  await go(page, route);
+  await again(page).press("Enter");
+  await expect(harness(page)).toHaveValue("Codex");
+  await expect(field(page)).toHaveValue("For Codex");
 });

@@ -315,7 +315,7 @@ test('"Edit" beside other files says that there are too many, and Send waits', a
   await expect(line).toHaveCount(0);
 });
 
-test('"Start again" beside other files says that there are too many, and Start waits', async ({
+test('"Start again" leaves other files alone, and brings its own to an empty form', async ({
   page,
 }) => {
   // A file waits on "New agent" while a message with two is on its way elsewhere.
@@ -344,14 +344,23 @@ test('"Start again" beside other files says that there are too many, and Start w
     }),
   );
   await takes(page, 2);
-  await page.getByRole("button", { name: "Start again…" }).click();
-  await expect(chips(page)).toHaveCount(3);
-  await expect(why(page)).toHaveText("Too many files · max 2 per message");
-  await expect(start(page)).toBeDisabled();
-  await field(page).press("Control+Enter");
-  await expect(field(page)).toHaveValue("Read these.");
-  await expect(chips(page)).toHaveCount(3);
+  const again = page.getByRole("button", { name: "Start again…" });
+  await again.click();
+  await expect(screen(page)).toContainText("Your draft was kept.");
+  await expect(chips(page)).toHaveCount(1);
+  await expect(chips(page)).toContainText("c.md");
+  await expect(field(page)).toHaveValue("");
   await screen(page).getByRole("button", { name: "Remove c.md" }).click();
+  await page.goBack();
+  // A hub that takes fewer by now.
+  await takes(page, 1);
+  // By key: a click where the last one was, this soon after it, is taken for a double tap.
+  await again.press("Enter");
+  await expect(field(page)).toHaveValue("Read these.");
+  await expect(chips(page)).toHaveCount(2);
+  await expect(why(page)).toHaveText("Too many files · max 1 per message");
+  await expect(start(page)).toBeDisabled();
+  await screen(page).getByRole("button", { name: "Remove a.md" }).click();
   await expect(start(page)).toBeEnabled();
   await expect(why(page)).toHaveText("");
 });

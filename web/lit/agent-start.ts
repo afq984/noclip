@@ -275,6 +275,15 @@ export class AgentStart {
   leaveBehind(files: number) {
     this.left.set(files);
   }
+  private other = new Signal.State(false);
+  /** Whether "Start again…" left the form as it was, holding something else. */
+  get draftKept() {
+    return this.other.get();
+  }
+  keepDraft(kept: boolean) {
+    this.other.set(kept);
+    if (kept) this.left.set(0);
+  }
   /** Once, after a start became its agent's conversation. */
   takeArrival() {
     const arrived = this.arrived;
@@ -704,5 +713,6 @@ export class AgentStart {
     this.refused.set(undefined);
     this.made.set(undefined);
     this.left.set(0);
+    this.other.set(false);
   }
 }

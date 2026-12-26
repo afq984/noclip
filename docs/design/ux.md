@@ -707,13 +707,14 @@ command of the harness's own ("Files can't go with a command. Remove them."); an
 as the files are, so that no place moves as the reason changes; with a box ticked it takes the
 note's room too.
 
-"Edit" and "Start again" can put a message's files beside those already in the draft. Over the
-number the hub takes with one message, Start or Send is off, a line says "Too many files · max 10
-per message" (the hub's number), and no file is added until enough are removed.
+"Edit" can put a message's files beside those already in the draft. Over the number the hub takes
+with one message, Start or Send is off, a line says "Too many files · max 10 per message" (the hub's
+number), and no file is added until enough are removed.
 
 A start that was refused or not answered keeps the words and the files. After a start the files show
 on the message. "Start again" on an agent that never got the message brings its files with its
-words, and says how many stayed where the next start takes none.
+words, and says how many stayed where the next start takes none. A form that already holds other
+words or files gets none of it.
 
 ## 5. Composer
 
@@ -786,8 +787,10 @@ in grey (tasks/answer-questions-ux.md, "Next step").
 At the end of such a conversation, where the agent didn't start: "Claude Code didn't start" (the
 harness's name, as the hub gives it) and under it the harness's own last words, all of them, as
 plain text; without any, "Claude Code didn't start and gave no reason." Then "Start again…", which
-opens New agent with the same place and the message this device sent. The message stays as it was
-sent, without its own card and "Send again". While a message of the user's own stands in a
+opens New agent with the same place, harness and model and the message this device sent. Where the
+form there holds other words or files, or a start is under way, nothing in it changes, and a line
+says "Your draft was kept. The failed agent's message wasn't added to it."
+The message stays as it was sent, without its own card and "Send again". While a message of the user's own stands in a
 conversation whose page hasn't come, neither "Loading conversation…" nor "No conversation yet." is
 said, so that it doesn't move (tasks/first-day-ux-3.md, points 1 and 2). A stopped agent's lost output
 and its switch to another conversation are said there too, in grey, like "Interrupted".
