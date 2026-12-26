@@ -512,7 +512,23 @@ export class HubAgents extends SignalWatcher(LitElement) {
                           <summary>Details</summary>
                           <p>${box.deletion.why}</p>
                           ${box.deletion.left.map((path) => html`<p>${path}</p>`)}
-                          ${box.reason === "delete_files" ? html`<button class="btn delete-box" data-once ?disabled=${!m.online || !m.boxSupport?.delete} @click=${() => void m.boxAsks.remove(m, box, true)}>Remove it from noclip and leave these folders</button>` : nothing}
+                          ${
+                            box.reason === "delete_files"
+                              ? html`<p>
+                                    If you leave these folders, any logins still
+                                    in the box's home folder stay there too.
+                                  </p>
+                                  <button
+                                    class="btn delete-box"
+                                    data-once
+                                    ?disabled=${!m.online || !m.boxSupport?.delete}
+                                    @click=${() => void m.boxAsks.remove(m, box, true)}
+                                  >
+                                    Remove it from noclip and leave these
+                                    folders
+                                  </button>`
+                              : nothing
+                          }
                         </details>
                       </div>`
                     : nothing

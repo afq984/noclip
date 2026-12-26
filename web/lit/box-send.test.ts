@@ -829,7 +829,10 @@ test("a missed deletion is learned from the next snapshot and a lost reply never
     model.boxAsks.remove(model, b),
     model.boxAsks.remove(model, b),
   ]);
-  assert.match(model.boxAsks.failure({ ...b }), /wasn't deleted/);
+  assert.equal(
+    model.boxAsks.failure({ ...b }),
+    "The hub hasn't confirmed whether Box agent-working was deleted.",
+  );
   assert.equal(requests.length, 1);
   assert.equal(requests[0]!.t, "box.delete");
   model.drafts = { [model.draftKey]: "gone" };

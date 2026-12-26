@@ -2315,6 +2315,11 @@ for (const size of sizes)
       await expect(dialog).toHaveCount(0);
       await group.getByText("Details", { exact: true }).click();
       await expect(group.getByText("/trial/home")).toBeVisible();
+      await expect(
+        group.getByText(
+          "any logins still in the box's home folder stay there too",
+        ),
+      ).toBeVisible();
       await group.getByRole("button", { name: /leave these folders/ }).click();
       await expect(group).toHaveCount(0);
     });

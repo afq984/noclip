@@ -40,7 +40,10 @@ export class BoxAsks {
     if (reply?.t !== "ok" && now && now.phase !== "deleting") {
       this.deleting.delete(id);
       this.put(this.failed, id, {
-        text: `Box ${now.label} wasn't deleted. Try again from ⋯.`,
+        text:
+          reply?.t === "err"
+            ? `Box ${now.label} wasn't deleted. Try again from ⋯.`
+            : `The hub hasn't confirmed whether Box ${now.label} was deleted.`,
       });
     }
   }
