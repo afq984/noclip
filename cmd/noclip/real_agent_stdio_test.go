@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/afq984/noclip/internal/hub/boxes/codex"
 	"github.com/afq984/noclip/internal/testherdr"
 )
 
@@ -57,6 +58,9 @@ func checkStdio(t *testing.T, bin string) {
 	m := &testherdr.Machine{Home: "/home/test", Env: []string{"HOME=/home/test", "PATH=/usr/bin:/bin", "SHELL=/bin/sh"}}
 	var trace strings.Builder
 	var thread string
+	var completed []string
+	var listing bool
+	var cursor any
 	start := prepareRealCodexLaunch(t, m, provider, func(t *testing.T, _ *testherdr.Machine, project string, env []string, _ string) {
 		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 		defer cancel()
@@ -93,6 +97,11 @@ func checkStdio(t *testing.T, bin string) {
 					t.Fatal(err)
 				}
 				method, _ := v["method"].(string)
+				if !listing && method == "item/completed" {
+					params := stdioFields(v["params"].(rpcObject))
+					delete(params, "threadId")
+					completed = append(completed, mustJSON(params))
+				}
 				switch method {
 				case "", "turn/started", "turn/completed", "item/started", "item/completed", "item/agentMessage/delta", "item/commandExecution/requestApproval", "serverRequest/resolved", "error":
 					fmt.Fprintln(&trace, "<", mustJSON(stdioFields(v)))
@@ -121,8 +130,43 @@ func checkStdio(t *testing.T, bin string) {
 		prompt := func(n int, text string) rpcObject {
 			return request(n, "turn/start", rpcObject{"threadId": thread, "input": []rpcObject{{"type": "text", "text": text, "text_elements": []any{}}}})
 		}
+		finish := func() {
+			in.Close()
+			for scan.Scan() {
+				t.Errorf("unexpected output after completion")
+			}
+			if err := scan.Err(); err != nil {
+				t.Error(err)
+			}
+			if err := cmd.Wait(); err != nil {
+				t.Fatal(err)
+			}
+		}
 		send(request(1, "initialize", rpcObject{"clientInfo": rpcObject{"name": "noclip", "version": "1"}}))
 		read("")
+		if listing {
+			// A new process for each page. Never resume or acquire the writer.
+			params := rpcObject{"threadId": thread, "limit": 2, "sortDirection": "desc", "cursor": cursor}
+			send(rpcObject{"method": "initialized"}, request(8, "thread/items/list", params))
+			result := read("")["result"].(rpcObject)
+			data := result["data"].([]any)
+			if len(data) != min(2, len(completed)) {
+				t.Fatalf("list: %d items with %d left", len(data), len(completed))
+			}
+			for _, row := range data {
+				last := len(completed) - 1
+				if got := mustJSON(stdioFields(row.(rpcObject))); got != completed[last] {
+					t.Fatalf("listed %s, completed %s", got, completed[last])
+				}
+				completed = completed[:last]
+			}
+			cursor = result["nextCursor"]
+			if (cursor == nil) != (len(completed) == 0) {
+				t.Fatal("wrong end of list")
+			}
+			finish()
+			return
+		}
 		params := rpcObject{"cwd": project, "developerInstructions": "Fixture instructions."}
 		method := "thread/start"
 		if thread != "" {
@@ -153,16 +197,7 @@ func checkStdio(t *testing.T, bin string) {
 			send(rpcObject{"id": ask["id"], "error": rpcObject{"code": -32601, "message": "Unsupported request"}})
 			read("turn/completed")
 		}
-		in.Close()
-		for scan.Scan() {
-			t.Errorf("unexpected output after completion")
-		}
-		if err := scan.Err(); err != nil {
-			t.Error(err)
-		}
-		if err := cmd.Wait(); err != nil {
-			t.Fatal(err)
-		}
+		finish()
 	})
 	start(m, "")
 	start(m, "")
@@ -180,6 +215,11 @@ func checkStdio(t *testing.T, bin string) {
 	})
 	if got != stdioTrace {
 		t.Fatalf("stdio trace changed:\n%s", got)
+	}
+	checkFiled(t, m.Home, thread)
+	listing = true
+	for len(completed) > 0 {
+		start(m, "")
 	}
 }
 
@@ -200,4 +240,51 @@ func stdioFields(v rpcObject) rpcObject {
 		}
 	}
 	return out
+}
+
+// The same recorded turns through the host reader. Only the rollout tells
+// of the interruption. Neither the partial delta nor the developer context
+// is a message. Both command results also have a redundant function output.
+func checkFiled(t *testing.T, home, thread string) {
+	t.Helper()
+	_, u, err := codex.ReadHistory(t.Context(), home, thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, entry := range u.Entries {
+		for _, e := range entry.Events {
+			switch {
+			case e.User != nil:
+				got = append(got, "prompt "+e.User.Text+" "+strings.Join(e.User.Sends, ","))
+			case e.Text != nil:
+				got = append(got, "text "+e.Text.Text)
+			case e.Notice != nil:
+				got = append(got, "notice "+e.Notice.Code)
+			case e.Call != nil:
+				got = append(got, "call "+e.Call.CallID+" "+e.Call.Command.Text)
+			case e.Result != nil:
+				exit := "-"
+				if e.Result.Exit != nil {
+					exit = fmt.Sprint(*e.Result.Exit)
+				}
+				got = append(got, strings.TrimSpace("result "+e.Result.CallID+" "+e.Result.Status+" "+exit+" "+e.Result.Text))
+			default:
+				t.Fatalf("unexpected event: %s", mustJSON(e))
+			}
+		}
+	}
+	const want = `prompt First 00000000-0000-4000-8000-000000000003
+call print printf hello
+result print ok 0 hello
+text Done.
+prompt Second 00000000-0000-4000-8000-000000000004
+notice interrupted
+prompt Third 00000000-0000-4000-8000-000000000006
+call ask printf refused
+result ask error -
+text Refused.`
+	if !u.FromStart || strings.Join(got, "\n") != want {
+		t.Fatalf("rollout changed:\n%s", strings.Join(got, "\n"))
+	}
 }

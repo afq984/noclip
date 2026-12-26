@@ -4,6 +4,7 @@ go_library(
     name = "codex",
     srcs = [
         "decode.go",
+        "history.go",
         "lines.go",
     ],
     importpath = "github.com/afq984/noclip/internal/hub/boxes/codex",
@@ -13,13 +14,28 @@ go_library(
         "//internal/box/harness",
         "//internal/hub/boxes/adapter",
         "//internal/msgwire",
+        "//internal/transcript",
+        "//internal/transcript/codex",
+        "//internal/transcript/conv",
+        "//internal/transcript/jsonl",
     ],
 )
 
 go_test(
     name = "codex_test",
-    srcs = ["codec_test.go"],
-    data = ["//cmd/noclip:testdata/codex-stdio.txt"],  # keep
+    srcs = [
+        "codec_test.go",
+        "history_test.go",
+    ],
+    data = [
+        # keep
+        "//cmd/noclip:testdata/codex-stdio.txt",
+        "//internal/transcript:testdata",
+    ],
     embed = [":codex"],
-    deps = ["//internal/hub/boxes/adapter"],
+    deps = [
+        "//internal/hub/boxes/adapter",
+        "//internal/transcript",
+        "//internal/transcript/conv",
+    ],
 )
