@@ -122,6 +122,10 @@ func (v *View) Live(_ any, l adapter.Live) bool {
 		v.giveUp()
 		return false
 	}
+	if p.Item.Type == "userMessage" && l.Type == "item/started" {
+		v.cut() // Codex begins its answer anew with a message that goes into the turn
+		return false
+	}
 	key, kind := cmp.Or(p.ItemID, p.Item.ID), cmp.Or(p.Item.Type, "agentMessage")
 	if l.Type == "item/reasoning/summaryTextDelta" {
 		kind = "reasoning"
@@ -176,12 +180,17 @@ func (v *View) Ended(any) {
 	v.giveUp()
 }
 
-// giveUp ends the turn. What Codex left unfinished goes, as its file won't have it.
-func (v *View) giveUp() {
+// cut takes away what Codex left unfinished, as its file won't have it.
+func (v *View) cut() {
 	for _, m := range v.writing {
 		v.withdraw(m)
 	}
 	clear(v.writing)
+}
+
+// giveUp ends the turn.
+func (v *View) giveUp() {
+	v.cut()
 	for _, m := range v.items {
 		m.over = true
 	}

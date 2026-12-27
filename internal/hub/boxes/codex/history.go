@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -84,6 +85,35 @@ func ReadHistory(ctx context.Context, home, thread string) (History, conv.Update
 		u.State = conv.Empty
 	}
 	return h, u, err
+}
+
+// Took says whether the thread's last turn has the message with this line ID, by the file of a
+// thread that no process writes any more.
+func Took(ctx context.Context, home, thread, id string) (bool, error) {
+	if !directory(home) || !uuid.MatchString(thread) {
+		return false, ErrInput
+	}
+	r, err := History{home: home, thread: thread}.open(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer r.Close()
+	for at := r.End; ; {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		row, ok, err := r.Prev(at)
+		if err != nil || !ok {
+			return false, err
+		}
+		switch { // text has its quotes escaped, so it's never taken for these
+		case bytes.Contains(row.Data, []byte(`"client_id":"`+id+`"`)):
+			return true, nil
+		case bytes.Contains(row.Data, []byte(`"type":"task_started"`)):
+			return false, nil
+		}
+		at = row.Off
+	}
 }
 
 // Before supplies conv.Pages.Earlier. Entry IDs are byte offsets plus

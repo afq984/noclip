@@ -310,6 +310,29 @@ func TestViewCut(t *testing.T) {
 	p.is("Before. | !joined-late… | (Two\nthree)…")
 }
 
+// A message that goes into a turn has Codex begin its answer anew. What it had begun isn't in
+// the file, and mustn't stand as an answer. What it had finished stays.
+func TestViewSteered(t *testing.T) {
+	p := newPage(t)
+	p.item("started", "m1", "")
+	p.item("completed", "m1", "I look.")
+	p.item("started", "m2", "")
+	p.delta("m2", "The answer is n")
+	p.live("item/started", `{"item":{"type":"reasoning","id":"r"}}`)
+	p.live("item/reasoning/summaryTextDelta", `{"itemId":"r","delta":"Hm","summaryIndex":0}`)
+	p.is("I look. | The answer is n… | (Hm)…")
+	p.live("item/started", `{"item":{"type":"userMessage","id":"u"}}`)
+	p.is("I look.")
+	p.file(filedMessage("m1", "I look."), promptRow, fmt.Sprintf(completedRow, id(1)))
+	p.item("started", "m3", "")
+	p.delta("m3", "Ye")
+	p.read()
+	p.is("I look. | > Again | Ye…")
+	p.item("completed", "m3", "Yes.")
+	p.live("item/completed", `{"item":{"type":"userMessage","id":"u"}}`)
+	p.is("I look. | > Again | Yes.")
+}
+
 // Whatever comes when, a reader has what the View has, in the file's order, and at the end
 // what another View reads. Every entry can be read again by its ID, and all before it.
 func TestViewReaders(t *testing.T) {
