@@ -157,6 +157,7 @@ func TestTook(t *testing.T) {
 		"taken, then more":      {started("b") + has("b", 3) + started("c") + has("c", 4) + many, true, true},
 		"not taken, then more":  {started("b") + has("b", 1) + started("c") + has("c", 4), false, true},
 		"not named yet":         {started("b") + many + filed("b"), true, true},
+		"others, not named yet": {started("b") + strings.Replace(filed("b"), `"Again"`, `"Other"`, 1), false, true},
 		"same words, another":   {started("b") + filed("b") + has("b", 1) + many, false, true},
 		"same words, and it":    {started("b") + filed("b") + has("b", 1) + filed("b") + started("c"), true, true},
 		"same words, earlier":   {started("a") + filed("a") + started("b") + many, false, true},
