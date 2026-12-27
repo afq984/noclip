@@ -61,7 +61,7 @@ func TestBoxCreateReplies(t *testing.T) {
 		"long label": {"key": "k", "label": long + "4"},
 		"a number":   {"key": "k", "label": 1},
 		"not a list": {"key": "k", "label": "one", "harnesses": "claude"},
-		"not asked":  {"key": "k", "label": "one", "harnesses": []string{"agy"}},
+		"not asked":  {"key": "k", "label": "one", "harnesses": []string{"unknown"}},
 	} {
 		asked = boxes.CreateRequest{}
 		q["t"], q["id"] = "box.create", id

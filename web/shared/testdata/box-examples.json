@@ -3,7 +3,8 @@
     { "kind": "claude", "name": "Claude Code", "agents": true, "modes": ["bypassPermissions"], "places": ["host", "box"],
       "models": true, "midTurn": true, "commands": ["clear", "new", "reset", "compact", "model", "effort"],
       "terminal": ["claude", "--resume"], "continues": true },
-    { "kind": "codex", "name": "Codex", "agents": false, "places": ["host"], "models": true, "asSet": true, "midTurn": true, "terminal": ["codex", "resume"] }
+    { "kind": "codex", "name": "Codex", "agents": false, "places": ["host"], "models": true, "asSet": true, "midTurn": true, "terminal": ["codex", "resume"] },
+    { "kind": "agy", "name": "Antigravity", "agents": false }
   ],
   "examples": [
     {
@@ -72,10 +73,12 @@
       "name": "a new box refuses a harness whose agents the hub cannot start",
       "welcome": { "sendVersion": 0 },
       "send": [
-        { "t": "box.create", "id": "1", "key": "k1", "label": "work", "harnesses": ["claude", "codex"] }
+        { "t": "box.create", "id": "1", "key": "k1", "label": "work", "harnesses": ["claude", "codex"] },
+        { "t": "box.create", "id": "2", "key": "k2", "label": "work", "harnesses": ["agy"] }
       ],
       "replies": [
-        { "re": "1", "code": "box_failed", "reason": "setup" }
+        { "re": "1", "code": "box_failed", "reason": "setup" },
+        { "re": "2", "code": "box_failed", "reason": "setup" }
       ],
       "upserts": []
     },
