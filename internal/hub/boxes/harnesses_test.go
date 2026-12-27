@@ -2,6 +2,7 @@ package boxes
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 )
 
@@ -44,5 +45,14 @@ func TestAgyHidden(t *testing.T) {
 	check(t, err)
 	if string(b) != `{"kind":"agy","name":"Antigravity","agents":false}` {
 		t.Fatal(string(b))
+	}
+}
+
+func TestCodexOfferedOnHost(t *testing.T) {
+	if got := hostHarnesses(); !slices.Contains(got, "codex") {
+		t.Errorf("host offers %v, missing Codex", got)
+	}
+	if !startsIn("host", "codex") || startsIn("box", "codex") {
+		t.Error("Codex should start and resume on the host alone")
 	}
 }

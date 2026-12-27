@@ -51,7 +51,7 @@ func (h Harness) allows(box string) bool {
 	if box == launch.HostID {
 		place = "host"
 	}
-	return h.Agents && slices.Contains(h.Places, place)
+	return slices.Contains(h.Places, place)
 }
 
 func report(kind string) Harness {
