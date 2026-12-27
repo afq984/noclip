@@ -426,6 +426,26 @@ func TestViewCutPlace(t *testing.T) {
 			p.is(old + "Hel!cut-off")
 			p.file(filedPrompt(2))
 		}, old + "Hel!cut-off | > Again"},
+		"a prompt without a name read before": {func(p *page) {
+			p.file(filedMessage("m0", "Before."), promptRow)
+			p.read()
+			p.read() // the first holds it back, as its name may still come
+			p.says(1)
+			writes(p)
+			p.file(p.says(2))
+		}, "Before. | > Again | Hel!cut-off | > Again"},
+		"the end of the turn before filed late": {func(p *page) {
+			p.file(p.says(1))
+			p.read()
+			over(p)
+			prompt := p.says(2)
+			writes(p)
+			steered := p.says(3)
+			p.file(abortedRow)
+			p.read()
+			p.is("> Again | !interrupted | Hel!cut-off")
+			p.file(prompt, steered)
+		}, "> Again | !interrupted | > Again | Hel!cut-off | > Again"},
 		"no prompt": {func(p *page) {
 			p.file(p.says(1), abortedRow)
 			p.read()

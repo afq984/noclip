@@ -74,6 +74,7 @@ func TestCodexSteered(t *testing.T) {
 	gets(" turn/start")
 	a, b, c := sends("A"), sends("B"), sends("C")
 	gets("")
+	reads(a, "queued ") // while the model writes, though Codex wouldn't have read it yet
 	goes("prompt")
 	gets(" turn/steer")
 	reads(a, "sending ")
