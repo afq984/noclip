@@ -101,7 +101,9 @@ for (const size of [
         second = await place(end(page, 20)),
         all = await place(list(page).getByRole("button", { name: "End all…" }));
       await listed(page, 19, 20, 21);
-      await expect(list(page)).toContainText("and 1 more");
+      await expect(list(page)).toContainText(
+        "and 1 more. Close and reopen this list to see it.",
+      );
       await settle(page);
       expect(await under(page, first)).toBe("End sleep 19");
       expect(await under(page, second)).toBe("End sleep 20");
@@ -145,7 +147,7 @@ for (const size of [
         list(page).getByRole("button", { name: "Cancel" }),
       ).toBeInViewport();
       await expect(
-        list(page).getByRole("button", { name: "End all", exact: true }),
+        list(page).getByRole("button", { name: "End these 2", exact: true }),
       ).toBeInViewport();
       await settle(page);
       expect(await under(page, all)).not.toMatch(/^End/);
@@ -165,13 +167,131 @@ for (const size of [
   });
 }
 
-test("one command says who may be using it", async ({ page }) => {
-  await page.goto(
-    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-suspended",
-  );
-  await expect(page.getByTestId("composer-input")).toBeVisible();
-  await listed(page, 19);
-  await expect(list(page)).toContainText(
-    "Something else may be using it by now.",
-  );
+// End stands only in an opened list: a closed line comes, goes and counts, with nothing on it
+// that a press could end.
+for (const size of [
+  { width: 390, height: 700 },
+  { width: 1150, height: 600 },
+]) {
+  test.describe(`closed, ${size.width}x${size.height}`, () => {
+    test.use({ viewport: size });
+    const line = (page: Page, name: string) =>
+      list(page).getByRole("button", { name });
+    const ends = (page: Page) =>
+      list(page).getByRole("button", { name: /^(End|Try again)/ });
+    async function closed(page: Page, ...ns: number[]) {
+      await page.goto(
+        "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-suspended",
+      );
+      await expect(page.getByTestId("composer-input")).toBeVisible();
+      await grow(page, 1000);
+      await listed(page, ...ns);
+      await expect(list(page)).toBeInViewport();
+    }
+
+    test("one command has End only once opened, also when another takes its place", async ({
+      page,
+    }) => {
+      await closed(page, 19);
+      await expect(line(page, "1 command left running")).toBeVisible();
+      await expect(ends(page)).toHaveCount(0);
+      await listed(page, 20);
+      await settle(page);
+      await expect(ends(page)).toHaveCount(0);
+      await line(page, "1 command left running").click();
+      await expect(list(page)).toContainText(
+        "Something else may be using it by now.",
+      );
+      await expect(end(page, 20)).toBeVisible();
+    });
+
+    test("two that shrink to one leave no End under the line's press", async ({
+      page,
+    }) => {
+      await closed(page, 19, 20);
+      const box = (await line(page, "2 commands left running").boundingBox())!;
+      // Where a row's End stands: the line's right end.
+      const right = { x: box.x + box.width - 24, y: box.y + box.height / 2 };
+      await listed(page, 20);
+      await expect(line(page, "1 command left running")).toBeVisible();
+      await settle(page);
+      expect(await under(page, right)).toContain("left running");
+      await expect(ends(page)).toHaveCount(0);
+    });
+  });
+}
+
+test.describe("a phone's row", () => {
+  test.use({
+    viewport: { width: 390, height: 700 },
+    hasTouch: true,
+    isMobile: true,
+  });
+
+  test("says what End ends in two lines, without the program's folder, at the same height", async ({
+    page,
+  }) => {
+    await page.goto(
+      "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-suspended",
+    );
+    await expect(page.getByTestId("composer-input")).toBeVisible();
+    const long =
+      "/home/someone/.cache/bazelisk/downloads/0123456789/bin/bazel test //web:acceptance_test --local_test_jobs=2";
+    await page.evaluate(
+      (long) =>
+        window.__mockHub!.boxScene("a-scenario", {
+          driver: { state: "stopped", run: "j-scenario" },
+          left: {
+            commands: [long, "sleep 20"].map((command, i) => ({
+              run: "j-scenario",
+              pid: i + 1,
+              start: i + 1,
+              since: 0,
+              command,
+            })),
+          },
+        }),
+      long,
+    );
+    await list(page)
+      .getByRole("button", { name: "2 commands left running" })
+      .click();
+    const rows = list(page).locator("li .task-row");
+    await expect(rows.first().locator("code")).toHaveText(
+      "bazel test //web:acceptance_test --local_test_jobs=2",
+    );
+    const [two, short] = [
+      (await rows.nth(0).boundingBox())!,
+      (await rows.nth(1).boundingBox())!,
+    ];
+    expect(two.height).toBe(short.height);
+    expect(
+      (await rows.first().locator(".task-words").boundingBox())!.height,
+    ).toBe(32);
+    await rows.first().getByRole("button").first().click();
+    await expect(list(page).locator(".left-full")).toContainText(long);
+  });
+
+  test("End all\u2026 pressed at the foot shows its buttons whole, clear of all else", async ({
+    page,
+  }) => {
+    await open(page);
+    const button = list(page).getByRole("button", { name: "End all\u2026" });
+    // Its button just shows above the foot, as for one who has scrolled up to it.
+    await page
+      .getByTestId("transcript")
+      .evaluate((log) => (log.scrollTop -= 24));
+    await settle(page);
+    await button.click();
+    await expect(page.getByTestId("jump-latest")).toHaveCount(0);
+    for (const name of ["Cancel", "End these 2"]) {
+      const ask = list(page).getByRole("button", { name, exact: true });
+      await expect(ask).toBeInViewport({ ratio: 1 });
+      await settle(page);
+      const box = (await ask.boundingBox())!;
+      // To both its ends: nothing lies over it.
+      for (const x of [box.x + 8, box.x + box.width - 8])
+        expect(await under(page, { x, y: box.y + box.height - 2 })).toBe(name);
+    }
+  });
 });

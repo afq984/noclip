@@ -206,7 +206,7 @@ func TestTakesCommand(t *testing.T) {
 func TestShellRow(t *testing.T) {
 	for script, want := range map[string]string{
 		"sleep 301; true":             "sleep 301",
-		"sleep 301 & sleep 302; wait": "2 commands: sleep 30",
+		"sleep 301 & sleep 302; wait": "2 together: sleep 30",
 	} {
 		c := exec.Command("/bin/sh", "-c", script)
 		c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

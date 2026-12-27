@@ -32,8 +32,9 @@ type View = {
   open: boolean;
   /** The open list's rows as they stand on screen. */
   order: LeftCommand[];
-  /** The open list has said "and N more", and keeps the line. */
-  saidMore: boolean;
+  /** The open list has said of more, over what is listed or new, and keeps the line. */
+  saidOver: boolean;
+  saidNew: boolean;
   /** The row pressed for the whole of its command. */
   full: string;
   /** The rows "End all" asks about: those listed when it was pressed. */
@@ -61,7 +62,8 @@ export class LeftEnds {
     this.change(a, {
       open: !view.open,
       order: view.open ? [] : this.rows(a),
-      saidMore: false,
+      saidOver: false,
+      saidNew: false,
       asking: undefined,
       full: "",
       pressed: new Map([...view.pressed].filter(([id]) => listed.has(id))),
@@ -128,7 +130,8 @@ function fresh(agent: string): View {
     agent,
     open: false,
     order: [],
-    saidMore: false,
+    saidOver: false,
+    saidNew: false,
     full: "",
     asking: undefined,
     pressed: new Map(),

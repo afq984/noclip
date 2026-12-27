@@ -222,6 +222,13 @@ export class HubTranscript extends SignalWatcher(LitElement) {
    * there, whatever grows or shrinks around it, and the end is not followed. */
   private held: number | undefined;
   private letGo = () => (this.held = undefined);
+  /** A question came up in the list. The list is the tail of the conversation, so its buttons
+   * show at the end, clear of the notices below and of "Latest": gone to once it is drawn. */
+  private asked = false;
+  private ask = () => {
+    this.letGo();
+    this.asked = true;
+  };
   private rememberHold() {
     const log = this.log,
       rect = this.querySelector("[data-hold]")?.getBoundingClientRect();
@@ -731,6 +738,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     // `toggle` doesn't bubble.
     this.addEventListener("toggle", this.toggled, true);
     this.addEventListener("let-go", this.letGo);
+    this.addEventListener("left-asked", this.ask);
   }
   /** Keeps what the reader opens or closes: a folded group by each of its rows, since a page
    * may start in the middle of one. */
@@ -1014,6 +1022,10 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     this.previousEvents = events;
     this.previousPage = chat ? undefined : this.model.page;
     this.previousPending = sent;
+    if (this.asked && this.querySelector(".left-question")) {
+      this.asked = false;
+      this.latest();
+    }
     if (this.toTop && this.log) this.log.scrollTop = 0;
     this.toTop = false;
     this.readOn();

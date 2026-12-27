@@ -174,8 +174,9 @@ func command(all []proc, root proc) string {
 			case n == 1:
 				s = under[0]
 			case n > 1:
-				// The count first: it stays when the rest is cut.
-				s = strconv.Itoa(n) + " commands: " + strings.Join(under, ", ")
+				// The count first: it stays when the rest is cut. Not "commands", which
+				// is what the app counts rows as.
+				s = strconv.Itoa(n) + " together: " + strings.Join(under, ", ")
 			}
 		}
 	}

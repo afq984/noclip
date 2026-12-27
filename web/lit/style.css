@@ -1864,6 +1864,21 @@ button.task-row {
   font: inherit;
   text-align: start;
 }
+/* A phone's line holds too little to say what End ends: two, in the row's height. */
+@media (max-width: 899px) {
+  .left-command .task-words {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1rem;
+  }
+  .left-command .task-words code {
+    vertical-align: top;
+    line-height: 1rem;
+  }
+}
 .left-end {
   flex: none;
   padding: 0 var(--space-3);
@@ -1877,8 +1892,9 @@ button.task-row {
 .left-list ~ * {
   margin-top: var(--space-2);
 }
-/* So that End all doesn't start where End all… stood. */
-.left-list ~ .task-row {
+/* So that "End these" doesn't start where End all… stood. */
+.left-question .task-row {
+  margin-top: var(--space-2);
   gap: var(--space-3);
 }
 /* It keeps its lines, so that no row moves as the last command ends. */

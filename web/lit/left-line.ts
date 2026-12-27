@@ -6,6 +6,16 @@ import "./age.ts";
 import { beforeResume, counted, leftCount, rowId } from "./left.ts";
 import type { HubStore } from "./model.ts";
 
+/** A row's command without the folder of its program, which the pressed row shows: a phone's
+ * line has no room for it. */
+const short = (command: string) =>
+  command.replace(
+    /^\d+ together: /.test(command)
+      ? /(^\d+ together: |, )(?:\.{0,2}|~)\/(?:[^\s,]*\/)?/g
+      : /^()(?:\.{0,2}|~)\/(?:\S*\/)?/,
+    "$1",
+  );
+
 /** The line at the end of the conversation, and opened, a row for each command. */
 export function leftLine(model: HubStore) {
   const a = model.agent;
@@ -15,9 +25,11 @@ export function leftLine(model: HubStore) {
   if (!rows.length) return nothing;
   const view = ends.of(a),
     before = beforeResume(a, rows),
-    more = (a.left?.more ?? 0) + (view.open ? ends.unseen(a) : 0);
-  if (view.open && more) view.saidMore = true;
-  const row = (c: LeftCommand, lead: string) => {
+    over = a.left?.more ?? 0,
+    fresh = view.open ? ends.unseen(a) : 0;
+  if (view.open && over) view.saidOver = true;
+  if (view.open && fresh) view.saidNew = true;
+  const row = (c: LeftCommand) => {
     const state = ends.state(a, c),
       full = view.full === rowId(c);
     return html`<div
@@ -33,7 +45,7 @@ export function leftLine(model: HubStore) {
           }}
         >
           <span class="task-words"
-            >${lead}<bdi><code>${c.command}</code></bdi></span
+            ><bdi><code>${short(c.command)}</code></bdi></span
           >
         </button>
         ${
@@ -45,10 +57,7 @@ export function leftLine(model: HubStore) {
         }
         ${
           state === "ended"
-            ? // The single row says it in its lead.
-              lead
-              ? nothing
-              : html`<span class="task-time">Ended</span>`
+            ? html`<span class="task-time">Ended</span>`
             : state === "ending"
               ? html`<span class="task-time">Ending…</span>`
               : html`${state === "stuck" ? html`<span class="task-time">It didn’t end.</span>` : nothing}<button
@@ -74,19 +83,11 @@ export function leftLine(model: HubStore) {
   const listed = a.left?.commands ?? [];
   // What End all would end: the rows on screen that still run.
   const running = rows.filter((c) => ends.state(a, c) !== "ended");
-  // The open list takes the same room whatever comes and goes, and the transcript holds it in
-  // place (`data-hold`): what is under a finger stays what it was.
-  // An open list stays one while a single row is left in it.
-  if (!view.open && rows.length === 1 && !more)
-    return html`<div class="tasks" data-testid="left-running">
-      <p class="muted">
-        The agent started this.
-        <span class=${running.length ? "" : "left-unsaid"}
-          >Something else may be using it by now.</span
-        >
-      </p>
-      ${row(rows[0]!, running.length ? `Left running${before} · ` : "Ended · ")}
-    </div>`;
+  // End is only in an opened list, so that the line, which comes and goes and counts, has
+  // nothing under it that a press could end. The open list takes the same room whatever comes
+  // and goes, and the transcript holds it in place (`data-hold`): what is under a finger stays
+  // what it was.
+  const one = rows.length === 1;
   return html`<div
     class="tasks"
     data-testid="left-running"
@@ -105,17 +106,19 @@ export function leftLine(model: HubStore) {
     ${
       view.open
         ? html`<p class="muted">
-              The agent started these.
+              The agent started ${one ? "this" : "these"}.
               <span class=${listed.length ? "" : "left-unsaid"}
-                >Something else may be using them by now.</span
+                >Something else may be using ${one ? "it" : "them"} by
+                now.</span
               >
             </p>
             <ul class="left-list">
-              ${repeat(rows, rowId, (c) => html`<li>${row(c, "")}</li>`)}
+              ${repeat(rows, rowId, (c) => html`<li>${row(c)}</li>`)}
             </ul>
             ${
               view.asking
-                ? html`<p>
+                ? html`<div class="left-question">
+                    <p>
                       End ${counted(view.asking.length)}? What they haven’t
                       saved is lost.
                     </p>
@@ -133,27 +136,38 @@ export function leftLine(model: HubStore) {
                         ?disabled=${!model.online}
                         @click=${() => void ends.end(model, a, view.asking!)}
                       >
-                        End all
+                        End these ${view.asking.length}
                       </button>
-                    </div>`
+                    </div>
+                  </div>`
                 : rows.length > 1
                   ? html`<button
                       type="button"
                       class=${`btn left-end ${running.length > 1 ? "" : "left-unsaid"}`}
                       ?disabled=${!model.online}
                       @click=${(e: Event) => {
-                        letGo(e);
+                        e.currentTarget!.dispatchEvent(
+                          new Event("left-asked", { bubbles: true }),
+                        );
                         ends.ask(a, running);
                       }}
                     >
-                      ${more ? `End these ${running.length}…` : "End all…"}
+                      ${over || fresh ? `End these ${running.length}…` : "End all…"}
                     </button>`
                   : nothing
             }
             ${
-              view.saidMore
-                ? html`<p class=${`muted ${more ? "" : "left-unsaid"}`}>
-                    and ${more} more
+              view.saidOver
+                ? html`<p class=${`muted ${over ? "" : "left-unsaid"}`}>
+                    and ${over} more
+                  </p>`
+                : nothing
+            }
+            ${
+              view.saidNew
+                ? html`<p class=${`muted ${fresh ? "" : "left-unsaid"}`}>
+                    and ${fresh} more. Close and reopen this list to see
+                    ${fresh > 1 ? "them" : "it"}.
                   </p>`
                 : nothing
             }`
@@ -162,6 +176,6 @@ export function leftLine(model: HubStore) {
   </div>`;
 }
 
-/** What the press opens below is to be seen: the transcript stops holding the list's place. */
+/** What the press opens below is to be seen: the transcript stops holding the list's place, */
 const letGo = (e: Event) =>
   e.currentTarget!.dispatchEvent(new Event("let-go", { bubbles: true }));
