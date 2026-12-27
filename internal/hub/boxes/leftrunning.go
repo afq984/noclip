@@ -46,14 +46,28 @@ func (x *liveLoop) lookLeft(ctx context.Context) {
 	if _, refused := errors.AsType[*client.ReplyError](err); refused {
 		x.ran.not = true
 	}
-	agents := map[string]*hub.LeftRunning{}
+	var agents map[string]*hub.LeftRunning
 	if err == nil {
 		agents, err = x.byAgent(call, found)
 	}
-	if err != nil && ctx.Err() != nil {
+	if err != nil {
+		if ctx.Err() == nil {
+			x.tellLeft(nil) // the box can't say
+		}
 		return
 	}
-	x.tellLeft(agents) // nothing, where the box can't say
+	x.answered(agents)
+}
+
+// answered tells what the box has now. What was told of and isn't there has
+// ended: said as an empty list, which is not the same as not knowing.
+func (x *liveLoop) answered(agents map[string]*hub.LeftRunning) {
+	for agent := range x.ran.agents {
+		if agents[agent] == nil {
+			agents[agent] = &hub.LeftRunning{Commands: []hub.LeftCommand{}}
+		}
+	}
+	x.tellLeft(agents)
 }
 
 // byAgent gives what was found to the agents whose runs the processes were.
@@ -146,10 +160,7 @@ func (m *Manager) EndLeft(ctx context.Context, box, agent string, which []hub.Le
 	defer cancel()
 	for _, c := range which {
 		// The run must be this agent's, in the box that runs now.
-		var process int
-		err := r.local.db.DB.QueryRowContext(ctx, `SELECT coalesce((SELECT process FROM `+starts+`
-			WHERE box=? AND agent=? AND job=? AND instance=? AND kind='agent' AND outcome='started'),0)`,
-			box, agent, c.Run, r.client.Instance()).Scan(&process)
+		process, err := r.leftProcess(ctx, box, agent, c.Run, r.client.Instance())
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrUnknown, err)
 		}
@@ -161,4 +172,13 @@ func (m *Manager) EndLeft(ctx context.Context, box, agent string, which []hub.Le
 		}
 	}
 	return nil
+}
+
+// leftProcess is the number in the box of a run of the agent, 0 if the box of
+// this instance didn't start it.
+func (r *router) leftProcess(ctx context.Context, box, agent, job, instance string) (process int, err error) {
+	err = r.local.db.DB.QueryRowContext(ctx, `SELECT coalesce((SELECT process FROM `+starts+`
+		WHERE box=? AND agent=? AND job=? AND instance=? AND kind='agent' AND outcome='started'),0)`,
+		box, agent, job, instance).Scan(&process)
+	return process, err
 }

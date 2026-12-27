@@ -13,7 +13,7 @@ export const leftCount = (a: Agent) =>
 /** An agent's row says it once the agent has ended; a resumed one's is said on its page. */
 export function leftSays(a: Agent) {
   const state = a.driver?.state;
-  return a.left && (state === "stopped" || state === "failed")
+  return a.left?.commands.length && (state === "stopped" || state === "failed")
     ? `${counted(leftCount(a))} left running`
     : undefined;
 }
@@ -75,7 +75,9 @@ export class LeftEnds {
    * goes last. */
   rows(a: Agent) {
     const view = this.of(a);
-    const listed = a.left?.commands ?? [];
+    // No list is not an empty one: the hub can't tell, and nothing is said.
+    if (!a.left) return [];
+    const listed = a.left.commands;
     const now = new Map(listed.map((c) => [rowId(c), c]));
     if (view.open) {
       const had = new Set(view.order.map(rowId));

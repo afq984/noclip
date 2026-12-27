@@ -33,7 +33,8 @@ func TestLeftRunning(t *testing.T) {
 		t.Fatalf("%+v", l)
 	}
 	told := 0
-	x.m.agents.Left = func(_, _ string, now *hub.LeftRunning) { told++ }
+	var last *hub.LeftRunning
+	x.m.agents.Left = func(_, _ string, now *hub.LeftRunning) { told, last = told+1, now }
 	x.tellLeft(agents)
 	// The clock wavers; the start of the same process is the same.
 	found[0].Rows[1].Since = 901
@@ -43,9 +44,26 @@ func TestLeftRunning(t *testing.T) {
 	if told != 1 {
 		t.Fatal("told", told)
 	}
+	// All ended is an empty list; a box that can't say leaves nothing.
+	for range 2 {
+		x.answered(map[string]*hub.LeftRunning{})
+	}
+	if told != 2 || last == nil || last.Commands == nil || len(last.Commands) != 0 {
+		t.Fatal("all ended", told, last)
+	}
 	x.tellLeft(nil)
-	if told != 2 {
-		t.Fatal("not taken back", told)
+	if told != 3 || last != nil {
+		t.Fatal("not taken back", told, last)
+	}
+	// Only a run of the agent asked about, in the box that runs now, is ended.
+	now := r.client.Instance()
+	for _, c := range []struct {
+		agent, job, instance string
+		want                 int
+	}{{"one", job, now, process}, {"two", job, now, 0}, {"one", "other", now, 0}, {"one", job, "other", 0}} {
+		if got, err := r.leftProcess(t.Context(), id, c.agent, c.job, c.instance); err != nil || got != c.want {
+			t.Errorf("%+v: %d %v", c, got, err)
+		}
 	}
 	// The box has no such row, and another agent's name ends nothing.
 	for _, agent := range []string{"one", "two"} {

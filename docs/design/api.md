@@ -1239,8 +1239,9 @@ opens it with `conv.open` of `m` and `conv.key`, once it has a `conv`; where `tr
 
 A host agent has `left: {commands: [{run, pid, start, since, command}], more?}` while commands that its ended runs
 started are still running ([boxes.md](boxes.md), "What an ended agent left running"): a row per command, the oldest
-first, `since` in Unix milliseconds, `run` the run that started it. It is absent when there are none and when the hub
-can't tell. `command` may hold secrets. `agent.endLeft` sends SIGTERM to a command and all under it, and SIGKILL 10 s
+first, `since` in Unix milliseconds, `run` the run that started it. It is absent when the hub can't tell, and for an
+agent with nothing to tell of. An empty `commands` says that what was listed has ended: only that, never absence, is
+what an app may show as ended. `command` may hold secrets. `agent.endLeft` sends SIGTERM to a command and all under it, and SIGKILL 10 s
 later; `ok` promises no more, and a command that is still listed after that didn't end.
 
 A later version of the hub can leave an agent of a harness that this one can't start. It is

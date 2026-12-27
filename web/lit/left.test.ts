@@ -35,6 +35,7 @@ test("an ended agent's row says what it left, and a resumed one's doesn't", () =
     " before Resume",
   );
   assert.equal(beforeResume(agent("stopped", [command(1)]), [command(1)]), "");
+  assert.equal(leftSays(agent("stopped", [])), undefined);
 });
 
 test("a row is ending, then ended or not, and End is back after no answer", async () => {
@@ -86,7 +87,10 @@ test("while the list is open no row moves: what ends stays, and what is new goes
   assert.deepEqual(pids(two), [2, 3, 4, 1]);
   assert.equal(ends.state(two, command(2)), "ended");
   assert.equal(ends.state(two, command(3)), "");
-  assert.deepEqual(pids(agent("stopped")), [2, 3, 4, 1]);
+  assert.deepEqual(pids(agent("stopped", [])), [2, 3, 4, 1]);
+  // The hub can't tell: nothing is said to have ended, and the list comes back.
+  assert.deepEqual(pids(agent("stopped")), []);
+  assert.deepEqual(pids(two), [2, 3, 4, 1]);
   ends.toggle(two);
   assert.deepEqual(pids(two), [1, 3, 4]);
 });

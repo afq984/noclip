@@ -248,8 +248,8 @@ type Agent struct {
 	Background *BoxBackground `json:"background,omitempty"`
 	// Elsewhere says that another program has a live host agent's session, or wrote in it.
 	Elsewhere *BoxElsewhere `json:"elsewhere,omitempty"`
-	// Left is what ended runs of a host agent left running; nil for nothing, and
-	// while the hub can't tell.
+	// Left is what ended runs of a host agent left running; empty once all that
+	// was told of has ended, nil where there was nothing or the hub can't tell.
 	Left *LeftRunning `json:"left,omitempty"`
 
 	ScreenCheck   string           `json:"-"`
