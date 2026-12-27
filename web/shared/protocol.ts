@@ -166,6 +166,9 @@ type EventBody =
         /** `asked` is what the agent asked of the user or of noclip, which couldn't pass it on. The
          * text is the questions with their options, or the command, or why it asked. */
         | "refused"
+        /** The agent never finished the message before this in its row, and its harness doesn't
+         * keep it: it's here only while someone reads the conversation. The text says so. */
+        | "cut-off"
         /** The user's Interrupt ended the turn here. */
         | "interrupted";
       target?: string;
