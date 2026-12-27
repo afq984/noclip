@@ -222,8 +222,8 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   /** Where the last scroll left the transcript: a move up from it is the reader's. */
   private lastTop = 0;
   /** Where the transcript was scrolled to when last looked at: elsewhere, it has been scrolled
-   * since, and the event that says so is still to come. */
-  private seenTop = 0;
+   * since, and the event that says so is still to come. -1 before it has been looked at. */
+  private seenTop = -1;
   private restoringScroll:
     { key: string; position: ScrollPosition | HistoryAnchor } | undefined;
   private frame = 0;
@@ -479,6 +479,8 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       this.questionOutside = false;
       return;
     }
+    // Under Screen no card has a place: looked at again once back.
+    if (!log.clientHeight) return;
     const card = [
       ...this.querySelectorAll<HTMLElement>("[data-chat-msg]"),
     ].find((e) => e.dataset.chatMsg === q.msg);
@@ -691,6 +693,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     }
     if (this.following) this.scrollToEnd();
     this.rememberAnchor();
+    this.updateQuestion();
   });
 
   protected createRenderRoot() {
@@ -764,7 +767,12 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   }
   private onScroll = () => {
     const el = this.log;
-    if (!el || this.restoringScroll || this.scrollKey !== this.previousKey)
+    // Under Screen it has no size and reads as at 0, and so as at its end: nothing to learn.
+    if (
+      !el?.clientHeight ||
+      this.restoringScroll ||
+      this.scrollKey !== this.previousKey
+    )
       return;
     this.seenTop = el.scrollTop;
     const atEnd = el.scrollHeight - el.clientHeight - el.scrollTop <= 1;
@@ -800,7 +808,8 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   };
   private scrollToEnd() {
     const el = this.log;
-    if (!el) return;
+    // Under Screen nothing scrolls, and the 0 it reads as isn't where its end is.
+    if (!el?.clientHeight) return;
     el.scrollTop = el.scrollHeight;
     this.endTop = this.seenTop = el.scrollTop;
   }
@@ -856,6 +865,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       this.places = [];
       this.seek = undefined;
       this.lastTop = 0;
+      this.seenTop = -1;
       const { heights } = this.kept;
       this.heights = heights.get(key) ?? new Map<string, number>();
       heights.set(key, this.heights);
@@ -880,9 +890,10 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       }
     } else {
       // A scroll the event hasn't told of yet is taken first: the place kept from before it
-      // would put the reader back. Under Screen the transcript has no size and reads as at 0.
+      // would put the reader back.
       const log = this.log;
-      if (log?.clientHeight && log.scrollTop !== this.seenTop) this.onScroll();
+      if (log && this.seenTop >= 0 && log.scrollTop !== this.seenTop)
+        this.onScroll();
       if (this.restoreAnchor()) this.rememberAnchor();
       const page = this.model.page;
       if (
