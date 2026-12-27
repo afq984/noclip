@@ -63,6 +63,29 @@ export function choosePicture(
 export const inBox = (machine: string) =>
   isBoxTarget(machine) && machine !== boxMachine("host");
 
+export const busyTries = 3;
+export const busyWait = 2_000;
+
+/** An img error hides the HTTP status. A box may have had no space for
+ * the picture, so allow the same retries as for a busy file.open. Elsewhere
+ * ask once more right away in case the version changed. */
+export class PictureRetries {
+  private url = "";
+  private tries = 0;
+
+  async retry(machine: string, url: string) {
+    if (url !== this.url) {
+      this.url = url;
+      this.tries = 0;
+    }
+    const box = inBox(machine);
+    if (this.tries >= (box ? busyTries : 1)) return false;
+    this.tries++;
+    if (box) await new Promise((next) => setTimeout(next, busyWait));
+    return true;
+  }
+}
+
 /** What stands in a picture and a viewer until the box can answer.
  * Only rendering passes the last reply. A refusal while the box is listed
  * as running must leave the user free to ask again. */

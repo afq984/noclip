@@ -45,10 +45,13 @@ import {
   widestLines,
 } from "./line-blocks.ts";
 import {
+  busyTries,
+  busyWait,
   fileDelay,
   inBox,
   choosePicture,
   pictureFileName,
+  PictureRetries,
   type Opened,
 } from "./host-file.ts";
 import { icon } from "./icons.ts";
@@ -85,9 +88,6 @@ type Release = { x: number; y: number; upwards: boolean };
 const renewBefore = 60_000;
 const renewalRetryDelays = [3_000, 6_000, 12_000, 30_000] as const;
 const maxPreviewLines = 20_000;
-/** A text the hub is too busy to give is asked for again in a moment, this often. */
-const busyTries = 3;
-const busyWait = 2_000;
 const count = (value: number) => value.toLocaleString("en-US");
 /** A desk has the file beside the conversation; a phone has the file alone. */
 export const deskWidth = () => matchMedia("(min-width: 900px)");
@@ -167,8 +167,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
   /** They couldn't be. */
   @state() private accessor failed = false;
   private fetching: AbortController | undefined;
-  /** The picture's address that failed, and was asked after once more. */
-  private askedAfter = "";
+  private retries = new PictureRetries();
   /** The addresses that gave no picture. */
   @state() private accessor broken: ReadonlySet<string> = new Set();
   @state() private accessor ticket: DownloadTicket | undefined;
@@ -440,7 +439,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
       this.fetched = undefined;
       this.failed = false;
       this.broken = new Set();
-      this.askedAfter = "";
+      this.retries = new PictureRetries();
       this.waiting = false;
       this.stopFetching();
       this.stopAwaiting();
@@ -655,14 +654,19 @@ export class HubFileView extends SignalWatcher(LitElement) {
     this.slow = false;
   }
 
-  private failedPicture(url: string) {
-    // The file may have changed, which ends its address: the hub says how it is now.
-    if (url === this.result?.download && url !== this.askedAfter) {
-      this.askedAfter = url;
-      this.result = undefined;
-      this.clearTicket();
-      void this.open(this.selection!);
-    } else this.broken = new Set(this.broken).add(url);
+  private async failedPicture(url: string) {
+    const selection = this.selection;
+    const result = this.result;
+    if (selection && url === result?.download) {
+      const retry = await this.retries.retry(selection.link.machine, url);
+      if (result !== this.result || !this.isConnected) return;
+      if (retry) {
+        this.result = undefined;
+        this.clearTicket();
+        return this.open(selection);
+      }
+    }
+    this.broken = new Set(this.broken).add(url);
   }
 
   private close() {

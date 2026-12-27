@@ -1,12 +1,35 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 import type { FilePosition } from "../shared/chat.ts";
 import { parseFileTarget, scanFileMarkdown } from "./file-links.ts";
 import type { Box } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
 import { BoxAsks } from "./box-asks.ts";
-import { fileDelay } from "./host-file.ts";
+import { fileDelay, PictureRetries } from "./host-file.ts";
+
+test("a box picture retries a busy request three times", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const retries = new PictureRetries();
+  for (const url of ["/v1/file?v=first", "/v1/file?v=second"]) {
+    for (let i = 0; i < 3; i++) {
+      let ready = false;
+      const retry = retries.retry("box:work", url).then((again) => {
+        ready = again;
+      });
+      t.mock.timers.tick(1_999);
+      await setImmediate();
+      assert.equal(ready, false);
+      t.mock.timers.tick(1);
+      await retry;
+      assert.equal(ready, true);
+    }
+    assert.equal(await retries.retry("box:work", url), false);
+  }
+  assert.equal(await retries.retry("box:host", "/host"), true);
+  assert.equal(await retries.retry("box:host", "/host"), false);
+});
 
 test("shared file link grammar", () => {
   const cases = JSON.parse(

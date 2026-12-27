@@ -9,10 +9,13 @@ import { boxMachine } from "../shared/box-address.ts";
 import type { ImageStub, TextLink } from "../shared/protocol.ts";
 import { fileSize } from "./attachments.ts";
 import {
+  busyTries,
+  busyWait,
   choosePicture,
   fileDelay,
   openAgentFile,
   pictureFileName,
+  PictureRetries,
   type Opened,
 } from "./host-file.ts";
 import type { HubStore } from "./model.ts";
@@ -57,10 +60,6 @@ function whenNear(element: Element, near: () => void) {
   observer.observe(element);
   return observer;
 }
-
-/** The hub is busy with other files: asked again in a moment, this often. */
-const busyTries = 3;
-const busyWait = 2_000;
 
 const least = { width: 224, height: 64 };
 /** A picture taller than this, for its width, shows only its top. A phone's screen fits whole. */
@@ -114,8 +113,7 @@ export class HubPicture extends SignalWatcher(LitElement) {
   @state() private accessor answer: Opened | undefined;
   @state() private accessor broken: ReadonlySet<string> = new Set();
   private observer: IntersectionObserver | undefined;
-  /** The file's address that gave no picture, and was asked after once more. */
-  private askedAfter = "";
+  private retries = new PictureRetries();
   /** What the answer is of. */
   private asked = "";
   private asking = false;
@@ -219,14 +217,15 @@ export class HubPicture extends SignalWatcher(LitElement) {
       if (this.isConnected && this.asked !== identity) this.requestUpdate();
     }
   }
-  private failed(url: string) {
+  private async failed(url: string) {
     this.done?.();
     // Without a connection it says nothing of the picture: all is asked again.
     if (!this.model.online) return this.again();
-    // The file may have changed, which ends its address: the hub says how it is now.
-    if (url === this.answer?.download && url !== this.askedAfter) {
-      this.askedAfter = url;
-      return this.again();
+    const answer = this.answer;
+    if (url === answer?.download) {
+      const retry = await this.retries.retry(this.machine, url);
+      if (answer !== this.answer || !this.isConnected) return;
+      if (retry) return this.again();
     }
     this.broken = new Set(this.broken).add(url);
     if (url === this.link.seen?.url) this.model.renewPictures();
