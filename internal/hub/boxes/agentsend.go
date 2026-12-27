@@ -227,9 +227,10 @@ func (m *Manager) saveAgentSend(ctx context.Context, q AgentRequest, rid, sum st
 
 // A new agent gets its starter's harness, folder and mode, and the model that was
 // chosen for its starter, by the user or by the agent that started that one,
-// unless the starter names another. For Codex the effort chosen with it goes along. In a box it can't have another folder. An agent of
-// another harness gets that one's own model, and its own mode if its starter's is one that
-// asks for nothing, as every mode on the host is (docs/decisions.md).
+// unless the starter names another. For Codex the effort chosen with it goes along.
+// In a box it can't have another folder. An agent of another harness gets that one's
+// own model, and its own mode if its starter's is one that asks for nothing, as every
+// mode on the host is (docs/decisions.md).
 func (m *Manager) saveAgentStart(ctx context.Context, s Setup, q AgentRequest, rid, sum string) (string, error) {
 	var harness, folder, mode, name string
 	err := m.store.DB.QueryRowContext(ctx, `SELECT s.harness,s.folder,s.mode,`+ShownName+` FROM `+starts+` s

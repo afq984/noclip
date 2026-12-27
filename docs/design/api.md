@@ -1115,12 +1115,14 @@ resolver, so private names may be visible.
   if none was told, to the latest of all. That of another harness is what it told last in this box. A list that names
   none doesn't count. Without a list there is nothing to choose, and the harness isn't in the field. It is told with the
   box, so the page has it at once, and the box targets below leave it out. `Box.models` is Claude Code's list again, for
-  a page from before `modelsOf`; a hub from before it tells only that one, and the app reads it. A choice that isn't in
-  it is `not_supported`; an effort without a model has to be one of `default`'s. What is left out isn't said to Claude
-  Code, which then does what the user's own settings say. `default` is said: it's the harness's choice, and may be
-  another model than the settings have (tried with 2.1.358). A model with a `defaultEffort` goes with that effort where
-  the start names none: the hub says it to the harness, and the app shows it as the one in use. The choices are saved in
-  `agent_choices`, as those of `agent.configure`, with the request 0.
+  a page from before `modelsOf`; a hub from before it tells only that one, and the app reads it. With each list at its
+  32 KiB a box with both harnesses would tell 96 KiB of them, more than the 65,536 B below and less than the 128 KiB
+  that close the socket. Real lists have a few KiB. A choice that isn't in it is `not_supported`; an effort without a
+  model has to be one of `default`'s. What is left out isn't said to Claude Code, which then does what the user's own
+  settings say. `default` is said: it's the harness's choice, and may be another model than the settings have (tried
+  with 2.1.358). A model with a `defaultEffort` goes with that effort where the start names none: the hub says it to the
+  harness, and the app shows it as the one in use. The choices are saved in `agent_choices`, as those of
+  `agent.configure`, with the request 0.
 - **Answers to agent.start.** An `err` other than `outcome_unknown` means that this request saved no agent, except while
   boxes are off: the hub looks nothing up then, so the app keeps the key. After `rid_conflict` the key belongs to an
   agent with other choices. `outcome_unknown` means the hub couldn't look the key up, so an agent may be saved: the app
