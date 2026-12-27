@@ -484,7 +484,7 @@ for (const width of [320, 360, 390])
     const line = page.locator("#composer-hint");
     const whole = () =>
       page
-        .locator("#composer-hint, .model-button > span")
+        .locator("#composer-hint, .model-level, .model-later")
         .evaluateAll((all) =>
           all
             .filter((e) => e.checkVisibility())
@@ -497,12 +497,13 @@ for (const width of [320, 360, 390])
     for (const nextModel of [
       { model: later.model, effort: "low" },
       { model: "GPT-6.3-Astra", effort: "high" },
+      { model: "GPT-5.1-Codex-Max-Preview", effort: "high" },
     ]) {
       await field(page).fill("");
       await scene(page, "a-6-working", { ...later, turn: "t-1", nextModel });
       await expect(line).toHaveCount(0);
       const first =
-        nextModel.model === later.model ? "Effort low" : "GPT-6.3-Astra";
+        nextModel.model === later.model ? "Effort low" : nextModel.model;
       await expect(button(page)).toHaveText(`${first} · next turn`, {
         useInnerText: true,
       });
@@ -519,6 +520,16 @@ for (const width of [320, 360, 390])
       expect((await page.locator("form.composer").boundingBox())!.height).toBe(
         height,
       );
+      // One that says something else will happen is read at any width.
+      await page.evaluate(() => window.__mockHub!.online(false));
+      await expect(line).toHaveText("offline; sends when you reconnect");
+      await expect(line).toBeVisible();
+      await expect(button(page)).toContainText("next turn", {
+        useInnerText: true,
+      });
+      expect(await whole()).toBe(true);
+      await page.evaluate(() => window.__mockHub!.online(true));
+      await expect(line).toHaveText(/safe point/);
     }
     // A sentence that mustn't be cut still has the row to itself.
     await scene(page, "a-6-working", {
@@ -551,7 +562,9 @@ test("no level of effort touches its frame", async ({ page }) => {
             value: "m-1",
             effort: "low",
           })
-        : ask(message);
+        : message.t === "agent.configure"
+          ? new Promise(() => {})
+          : ask(message);
   });
   await button(page).click();
   await expect(efforts(page)).toHaveCount(7);
@@ -568,6 +581,20 @@ test("no level of effort touches its frame", async ({ page }) => {
     );
     expect(Math.min(...room), `${width} px`).toBeGreaterThanOrEqual(12);
   }
+
+  // While a change is under way its mark stands there, and no level moves.
+  await page.setViewportSize({ width: 390, height: 780 });
+  const places = () =>
+    efforts(page).evaluateAll((all) =>
+      all.map((e) => {
+        const { x, y, width } = e.getBoundingClientRect();
+        return [x, y, width];
+      }),
+    );
+  const before = await places();
+  await effort(page, "medium").click();
+  await expect(effort(page, "medium").locator(".spinner")).toBeVisible();
+  expect(await places()).toEqual(before);
 });
 
 test("a model in use that isn't listed has a row of its own", async ({

@@ -58,6 +58,7 @@ import { newAgent, shownFolder, newDraft } from "./agent-start.ts";
 import {
   composerLine,
   sendHint,
+  saysOnlyWhen,
   takesModel,
   takesStop,
   turnToStop,
@@ -1267,7 +1268,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                       </p>`
                     : line
                       ? html`<p
-                          class=${`composer-hint ${line.whole ? "composer-hint--whole" : ""} ${line.text === commandHint(m.draft, commands) || line.text.startsWith("noclip ") ? "composer-hint--as-is" : ""}`}
+                          class=${`composer-hint ${line.whole ? "composer-hint--whole" : ""} ${saysOnlyWhen(line.text) ? "composer-hint--when" : ""} ${line.text === commandHint(m.draft, commands) || line.text.startsWith("noclip ") ? "composer-hint--as-is" : ""}`}
                           id="composer-hint"
                         >
                           ${hintWords(line.text)}

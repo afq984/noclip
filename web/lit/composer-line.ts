@@ -44,6 +44,13 @@ export const takesStop = (a: Agent, held: string) =>
   !a.driver.reason &&
   !held;
 
+const midTurn = "goes in at a safe point, without interrupting",
+  afterTurn = "goes in after this turn";
+/** Whether a line only says when the message goes in, as most do: the narrowest phone may leave it
+ * out. Any other tells of something else that happens. */
+export const saysOnlyWhen = (line: string) =>
+  line === midTurn || line === afterTurn;
+
 /** What Send does while a box agent's question is open (BoxAnswers.mode). */
 type Mode = "answer" | "message" | "wait" | undefined;
 
@@ -163,8 +170,8 @@ function howItGoes(
     : clears(model.draft) && command && !command.own
       ? "clears after this turn"
       : goesInMidTurn(model, a)
-        ? "goes in at a safe point, without interrupting"
-        : "goes in after this turn";
+        ? midTurn
+        : afterTurn;
 }
 
 /**
