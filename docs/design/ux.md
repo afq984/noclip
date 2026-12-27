@@ -693,13 +693,17 @@ with the message inside (api.md §2.9), saved on the device first with its key, 
 that key until the hub answers, so no second agent is made. The screen then becomes the agent's
 conversation, and Back leads to the list. A phone that was paired again is a new device and doesn't
 send what the old one saved: the text stays in the field, as one that may not have started.
-From the press until the answer, the place, the harness and the model can't be changed.
+From the press until the answer, the place, the harness and the model can't be changed. When the app
+opens, the field and these pickers take nothing until what this device saved has been read, so that
+nothing typed is written over.
 
 The draft here is kept as one: its words, files, harness and place. With two tabs open, the last to
 write it wins, so words never come back under another harness; a tab sees the other's after a
 reload. Each tab's start keeps its own message and files under its own key until it has succeeded,
-or the user has sent or discarded it. A success clears only its own, and a refused start gives its
-own message back with the reason, after a reload too.
+or the user has sent or discarded it. A success empties the draft only if it is the very one that
+was sent, untouched since, and keeps a file that the draft still names. A refused start gives its
+message back with the reason, into an empty draft or that untouched one; newer words stay, and the
+message stays with its start.
 
 **Files with the first message** (host agents). "New agent" takes pictures and text files as a
 conversation does: the paperclip, paste and drop, with the same chips, also while no place is ticked

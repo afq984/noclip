@@ -13,6 +13,9 @@ const sizes = [
   { width: 360, height: 640 },
 ];
 const heights = Array.from({ length: 20 }, (_, i) => 80 + i * 16);
+/** How long after the first tap the second comes: within the second in which a tap that follows
+ * one on a field is refused (web/lit/press-guard.ts). */
+const gap = 900;
 
 const cards: {
   name: string;
@@ -88,6 +91,17 @@ for (const c of cards)
         await expect(card).toBeVisible();
         await page.evaluate(() => document.fonts.ready);
         await c.choose(card);
+        // The guard times taps by the page's clock. It's set for the two, so that the gap between
+        // them doesn't depend on how busy the machine is.
+        await page.evaluate(() => {
+          const clock = window as { at?: number };
+          const now = performance.now.bind(performance);
+          performance.now = () => clock.at ?? now();
+        });
+      };
+      const tap = async (at: number, point: { x: number; y: number }) => {
+        await page.evaluate((at) => ((window as { at?: number }).at = at), at);
+        await page.touchscreen.tap(point.x, point.y);
       };
       const sending: number[] = [];
       for (const keyboard of heights) {
@@ -97,13 +111,13 @@ for (const c of cards)
         await field.scrollIntoViewIfNeeded();
         const box = (await field.boundingBox())!;
         const at = { x: box.x + box.width - 30, y: box.y + box.height / 2 };
-        await page.touchscreen.tap(at.x, at.y);
+        await tap(1e7, at);
         await page.setViewportSize({
           width: size.width,
           height: size.height - keyboard,
         });
         await page.waitForTimeout(60);
-        await page.touchscreen.tap(at.x, at.y);
+        await tap(1e7 + gap, at);
         await page.waitForTimeout(150);
         if ((await sent(page)).length) sending.push(keyboard);
       }

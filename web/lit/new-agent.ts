@@ -191,7 +191,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
       type="button"
       class="place"
       aria-pressed=${on}
-      ?disabled=${m.agentStart.waiting || m.agentStart.saving}
+      ?disabled=${m.agentStart.held}
       @click=${() => m.agentStart.choose(m, { place })}
     >
       ${icon(host ? "host" : "box")}
@@ -261,7 +261,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     const text = start.text ?? m.draft;
     const stalled = start.stalled(m);
     const targets = takingBoxes(m).map((b) => b.box);
-    const held = start.waiting || start.saving;
+    const { held } = start;
     // What keeps the agent from starting at all goes before what's wrong with its files.
     const why = refused ? undefined : startFilesHint(m, text);
     const tray = startTray(m, held);
@@ -452,7 +452,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
               rows="2"
               enterkeyhint="enter"
               .value=${live(text)}
-              ?readonly=${start.waiting || start.saving}
+              ?readonly=${held}
               @input=${(event: Event) => {
                 const { value } = event.target as HTMLTextAreaElement;
                 m.setDraft(value);

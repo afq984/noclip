@@ -1859,17 +1859,41 @@ test("New agent starts a stopped box without sending the draft", async ({
   );
 });
 
-for (const touch of [false, true])
-  test(`Start box returns to the message only at a keyboard (touch ${touch})`, async ({
+/** Has the database open a second late, as on a slow start. */
+const slowStorage = () => {
+  const open = indexedDB.open.bind(indexedDB);
+  indexedDB.open = (name, version) => {
+    const request = open(name, version);
+    let then: ((event: Event) => void) | null = null;
+    Object.defineProperty(request, "onsuccess", {
+      get: () => then,
+      set: (fn) => (then = fn),
+    });
+    request.addEventListener("success", (event) =>
+      setTimeout(() => then?.call(request, event), 1000),
+    );
+    return request;
+  };
+};
+
+for (const { touch, slow } of [
+  { touch: false, slow: false },
+  { touch: true, slow: false },
+  { touch: true, slow: true },
+])
+  test(`Start box returns to the message only at a keyboard (touch ${touch}${slow ? ", slow storage" : ""})`, async ({
     newPage,
   }) => {
     const page = await newPage({
       hasTouch: touch,
       viewport: touch ? sizes[0]! : sizes[1]!,
     });
+    if (slow) await page.addInitScript(slowStorage);
     await page.goto("/new?mock=1&scenario=box-stopped");
     const screen = page.getByTestId("new-agent");
     const field = screen.getByRole("textbox", { name: "Message" });
+    // Until the saved draft is read the field takes nothing, which `fill` waits for.
+    if (slow) await expect(field).not.toBeEditable();
     await field.fill("Keep my draft");
     await screen.getByRole("button", { name: /Box stopped/ }).click();
     const power = screen.getByRole("button", { name: "Start box" });

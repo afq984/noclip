@@ -15,7 +15,6 @@ import { TaskLists } from "./tasks.ts";
 import {
   AgentStart,
   newAgent,
-  newDraft,
   type Choice,
   type Starting,
 } from "./agent-start.ts";
@@ -796,6 +795,7 @@ export class HubStore extends HubState {
       creating,
       starting,
       draft,
+      older,
       boxSends,
       resumes,
       recordsShown,
@@ -819,6 +819,7 @@ export class HubStore extends HubState {
       this.storage.get<Creating>("boxCreate"),
       this.storage.get<Starting[]>("newStarts"),
       this.storage.get<Choice>("newForm"),
+      this.storage.get<Starting>("agentStart"),
       this.storage.get<SavedBoxSends>("boxSends"),
       this.storage.get<Resume[]>("agentResume"),
       this.storage.get<boolean>("recordsShown"),
@@ -842,8 +843,9 @@ export class HubStore extends HubState {
     this.boxSupport = boxSupport;
     this.boxCreate.restore(creating);
     this.boxFiles.restore(files);
-    if (draft) this.agentStart.restore(this, draft, starting);
-    else await this.takeOver();
+    if (draft && !older) this.agentStart.restore(this, draft, starting);
+    else if (await this.agentStart.takeOver(this, this.drafts[newAgent]))
+      this.dropDraft(newAgent);
     // Before the messages: one restored as taken may carry the words.
     this.terminalWords.restore(terminalWords);
     this.boxResumes.restore(this, resumes);
@@ -2034,28 +2036,6 @@ export class HubStore extends HubState {
     this.drafts = rest;
     this.storage.journalDrafts(rest, [key]);
     void this.storage.set("drafts", rest);
-  }
-  /** Once, at the first load with New agent's own records: takes what an app from before them
-   * kept, and leaves it none of it. */
-  private async takeOver() {
-    const [choice, start] = await Promise.all([
-      this.storage.get<Choice>("agentChoice"),
-      this.storage.get<Starting>("agentStart"),
-    ]);
-    const text = this.drafts[newAgent];
-    this.boxFiles.move(this, newAgent, newDraft);
-    const draft = {
-      ...choice,
-      ...(text ? { text } : {}),
-      files: this.boxFiles.of(newDraft).map((f) => f.id),
-    };
-    const starts = start ? [start] : [];
-    void this.storage.set("newStarts", starts);
-    void this.storage.set("newForm", draft);
-    this.dropDraft(newAgent);
-    void this.storage.set("agentStart", undefined);
-    void this.storage.set("agentChoice", undefined);
-    this.agentStart.restore(this, draft, starts);
   }
   private updatePending(p: Pending, changes: Partial<Pending>) {
     this.pending = this.pending.map((row) =>
