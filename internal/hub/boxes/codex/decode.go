@@ -236,6 +236,12 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 	case f.Method == "thread/tokenUsage/updated":
 		// Codex counts once a step's tools have ended, and right before it asks the model again.
 		s.Worked, s.Between = false, s.Between || s.Worked
+	case f.Method == "configWarning":
+		if n := leftOut(f.Params); n != nil {
+			o.Kind, o.Payload = "leftOut", payload(n)
+		} else {
+			live.Unrecognized = true
+		}
 	default:
 		live.Unrecognized = true
 	}

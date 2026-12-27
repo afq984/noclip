@@ -59,6 +59,7 @@ type View struct {
 	keep      int              // about how many bytes of rows
 	unsure    int64            // where the file ended when its last prompt was held back
 	asked     []Asked          // by Codex, of noclip
+	top       *transcript.Notice
 }
 
 // shift says that from the row at off on, the ID of a row is (offset+1)*spread + by. A live
@@ -274,8 +275,9 @@ func (v *View) off(id int64) (int64, bool) {
 
 // Refresh reads the end of the file again. It reports whether to look again though nothing
 // new happens: a live message waits for its row, or a prompt for the row that names it.
-// After an error everything stands. asked is all that Codex asked in this conversation.
-func (v *View) Refresh(ctx context.Context, asked []Asked) (waiting, unfinished bool, err error) {
+// After an error everything stands. asked is all that Codex asked in this conversation, and top
+// what it said before that began, or nil.
+func (v *View) Refresh(ctx context.Context, asked []Asked, top *transcript.Notice) (waiting, unfinished bool, err error) {
 	v.reading.Lock()
 	defer v.reading.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, readFor)
@@ -321,9 +323,18 @@ func (v *View) Refresh(ctx context.Context, asked []Asked) (waiting, unfinished 
 	if n := len(rows); n > 0 && rows[n-1].Writing && v.unsure != h.end {
 		rows, v.unsure, unfinished = rows[:n-1], h.end, true
 	}
-	v.file, v.asked = h, asked
-	v.merge(withAsked(rows, asked), fromStart, was.end, over)
+	v.file, v.asked, v.top = h, asked, top
+	v.merge(v.begun(withAsked(rows, asked), fromStart), fromStart, was.end, over)
 	return slices.ContainsFunc(v.items, func(m *item) bool { return m.off < 0 && !m.Writing && !m.cut }), unfinished, nil
+}
+
+// begun has the notice for the top above rows that go back to the conversation's start. It takes
+// the place of the file's first line, which has the thread's own details and shows nothing.
+func (v *View) begun(rows []conv.Entry, fromStart bool) []conv.Entry {
+	if v.top == nil || !fromStart {
+		return rows
+	}
+	return slices.Insert(rows, 0, conv.Entry{ID: 1, Events: []transcript.Event{{UID: v.top.Code, Kind: "notice", Notice: v.top}}})
 }
 
 // merge puts the last rows of the file, which had ended at end before, in place of those it
@@ -644,7 +655,7 @@ func (v *View) Older(ctx context.Context, gen string, id int64) ([]conv.Entry, b
 	if gen != v.gen {
 		return nil, false, ErrGone
 	}
-	entries = withAsked(entries, v.asked)
+	entries = v.begun(withAsked(entries, v.asked), fromStart && err == nil)
 	for i, e := range entries {
 		e.ID = v.id(e.ID - 1)
 		entries[i] = shown(e)
