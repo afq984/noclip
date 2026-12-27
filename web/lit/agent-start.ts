@@ -901,10 +901,10 @@ export class AgentStart {
     this.sent++;
     clearTimeout(this.timer);
   }
-  /** The pairing ended: nothing of it is asked again. */
+  /** The pairing ended: nothing of it is asked again. New agent still takes input: what was
+   * saved is deleted, and pairing again in this page reads nothing anew. */
   reset() {
     this.stop();
-    this.read.set(false);
     this.record.set(undefined);
     this.chosen.set({});
     this.refused.set(undefined);

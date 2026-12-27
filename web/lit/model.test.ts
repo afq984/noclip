@@ -3425,6 +3425,16 @@ test("New agent takes no input until what's saved has been read", async (t) => {
   }
 });
 
+test("New agent takes input after the pairing's end, with no load of the app anew", async (t) => {
+  const { model, storage } = await creator(t, codexHost());
+  model.clearLocal();
+  model.route = "/new";
+  assert.equal(model.agentStart.held, false);
+  model.setDraft("typed");
+  assert.equal(model.draft, "typed");
+  assert.equal((storage.get("newForm") as { text: string }).text, "typed");
+});
+
 test("an older app's start moves past a draft that's already here, whose words stay", async (t) => {
   browser(t);
   const storage = new Map<string, unknown>([
