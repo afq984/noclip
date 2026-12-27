@@ -73,11 +73,12 @@ func TestFileFrames(t *testing.T) {
 
 func TestFileConnection(t *testing.T) {
 	ctx := testContext(t)
-	path, n := fake(t, wire.Hello{Version: 1, Instance: "new"}, func(wire.Request) wire.Reply { return wire.Reply{Error: "unknown process"} })
-	if _, err := open(t, path, "old").Files(ctx); err == nil {
+	instance := strings.Repeat("A", 26)
+	path, n := fake(t, wire.Hello{Version: 1, Instance: instance}, func(wire.Request) wire.Reply { return wire.Reply{Error: "unknown process"} })
+	if _, err := open(t, path, strings.Repeat("B", 26)).Files(ctx); err == nil {
 		t.Fatal("changed instance")
 	}
-	f, err := open(t, path, "new").Files(ctx)
+	f, err := open(t, path, instance).Files(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
