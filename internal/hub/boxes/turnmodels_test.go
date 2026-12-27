@@ -1,0 +1,323 @@
+package boxes
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/afq984/noclip/internal/box/client"
+	"github.com/afq984/noclip/internal/hub/boxes/codex"
+)
+
+// Wide has a default that isn't among the levels of the one before it, and Odd none.
+const turnList = `[{"value":"vast","name":"Vast 3.0","efforts":["low","high"],"usual":"low"},
+	{"value":"wide","name":"Wide 2.0","efforts":["low","medium","max"],"usual":"medium"},
+	{"value":"odd","name":"Odd 1.0","efforts":["low","max"]},{"value":"plain","name":"Plain 1.0"}]`
+
+// turnPeer is a Codex agent that takes messages, with the records alone.
+type turnPeer struct {
+	*codexPeer
+	s start
+	n int
+}
+
+func threadUses(line, model, effort string) string {
+	return `{"id":"thread/start:` + line + `","result":{"thread":{"id":"` + thread1 + `"},"model":"` + model + `","reasoningEffort":` + effort + `}}` + "\n"
+}
+
+// newTurnPeer is one whose start named an effort, or none.
+func newTurnPeer(t *testing.T, effort string) *turnPeer {
+	t.Helper()
+	p := &turnPeer{codexPeer: newCodexPeer(t, "create", "")}
+	p.paired(t, "device")
+	p.exec(t, "INSERT INTO harness_models(box,harness,list) VALUES(?,'codex',?)", p.b.ID, turnList)
+	if effort != "" {
+		p.exec(t, "INSERT INTO agent_choices(box,agent,kind,request,value) VALUES(?,'x','effort',0,?)", p.b.ID, effort)
+	}
+	p.says(t, "vast", "null")
+	return p
+}
+
+// says has a process name its thread and what that uses.
+func (p *turnPeer) says(t *testing.T, model, effort string) {
+	t.Helper()
+	w := p.saveStep(t, p.k, "handshake")
+	check(t, p.settleInput(t.Context(), w, client.Written))
+	p.writes(t, p.k, `{"id":"initialize:`+w.LineID+`","result":{}}`+"\n")
+	w = p.saveStep(t, p.k, "thread")
+	check(t, p.settleInput(t.Context(), w, client.Written))
+	p.writes(t, p.k, threadUses(w.LineID, model, effort))
+}
+
+// resumed is the agent in another process.
+func (p *turnPeer) resumed(t *testing.T, model, effort string) {
+	t.Helper()
+	s, err := scanStart(p.db.DB.QueryRow(selectStart+" WHERE job=?", p.k.Job))
+	check(t, err)
+	p.exit(t, s, p.k.Process)
+	next := p.save(t, p.b, resumeIntent(s, fmt.Sprint("resume", p.k.Process), ""), uint64(p.k.Process+1))
+	check(t, p.settleStart(t.Context(), next.startKey, "started", p.k.Process+1))
+	p.k = child{next.startKey, p.k.Process + 1}
+	p.says(t, model, effort)
+}
+
+func (p *turnPeer) reopened(t *testing.T) {
+	t.Helper()
+	p.reopen(t)
+	p.l.db = p.db
+}
+
+func (p *turnPeer) pick(t *testing.T, model, effort string) error {
+	t.Helper()
+	m, told := &Manager{store: p.db}, 0
+	run := AgentRun{Box: p.b.ID, Agent: "x", Run: p.k.Job}
+	m.agents.Changed = func(r AgentRun) {
+		if told++; r != run {
+			t.Error("told of", r)
+		}
+	}
+	err := m.pickForTurn(t.Context(), AgentChoice{Box: run.Box, Agent: run.Agent, Run: run.Run, Model: model, Effort: effort}, "codex")
+	if told > 1 || (told == 1) != (err == nil) {
+		t.Errorf("told %d times (%v)", told, err)
+	}
+	return err
+}
+
+// shows is what the agent uses, and after an arrow what waits.
+func (p *turnPeer) shows(t *testing.T, want string) {
+	t.Helper()
+	a, err := readAgent(t.Context(), p.db, p.b.ID, "x")
+	check(t, err)
+	got := strings.TrimSpace(a.Model + " " + a.Effort)
+	if a.NextModel != nil {
+		got += " -> " + strings.TrimSpace(a.NextModel.Model+" "+a.NextModel.Effort)
+	}
+	if got != want {
+		t.Errorf("shows %q, want %q", got, want)
+	}
+}
+
+// goes reserves the write of the message on hold, and checks what its line names.
+func (p *turnPeer) goes(t *testing.T, want string) input {
+	t.Helper()
+	w := p.reserves(t, p.k)
+	var line struct{ Params modelUse }
+	check(t, json.Unmarshal(w.Body, &line))
+	if got := strings.TrimSpace(line.Params.Model + " " + line.Params.Effort); got != want || codex.PromptText(w.Body) != "Go." {
+		t.Errorf("names %q, want %q: %s", got, want, w.Body)
+	}
+	return w
+}
+
+func (p *turnPeer) sends(t *testing.T, want string) input {
+	t.Helper()
+	p.holdFor(t, p.k, "x", "Go.")
+	return p.goes(t, want)
+}
+
+// begins has Codex begin a turn with a message.
+func (p *turnPeer) begins(t *testing.T, w input) (turn string) {
+	t.Helper()
+	p.n++
+	turn = fmt.Sprint("turn", p.n)
+	check(t, p.settleInput(t.Context(), w, client.Written))
+	p.writes(t, p.k, `{"id":"turn/start:`+w.LineID+`","result":{"turn":{"id":"`+turn+`"}}}`+"\n", codexTurn(thread1, turn, "inProgress"))
+	return turn
+}
+
+func (p *turnPeer) ends(t *testing.T, turn string) {
+	t.Helper()
+	p.writes(t, p.k, codexTurn(thread1, turn, "completed"))
+}
+
+// passesOn is what an agent that this one starts gets.
+func (p *turnPeer) passesOn(t *testing.T, want string) {
+	t.Helper()
+	model, err := chosen(t.Context(), p.db, p.b.ID, "x", "model")
+	check(t, err)
+	effort, err := chosen(t.Context(), p.db, p.b.ID, "x", "effort")
+	check(t, err)
+	if got := strings.TrimSpace(model + " " + effort); got != want {
+		t.Errorf("passes on %q, want %q", got, want)
+	}
+}
+
+// A pick waits for the message that begins the next turn, and holds once the harness has begun it.
+func TestTurnModels(t *testing.T) {
+	p := newTurnPeer(t, "")
+	p.shows(t, "Vast 3.0 low") // its default, as the harness named no effort
+	p.ends(t, p.begins(t, p.sends(t, "")))
+	p.passesOn(t, "Big 1.0") // as its start names it
+
+	check(t, p.pick(t, "wide", ""))
+	p.shows(t, "Vast 3.0 low -> Wide 2.0 medium")
+	p.passesOn(t, "Big 1.0")
+	p.reopened(t)
+	w := p.sends(t, "wide medium")
+	p.shows(t, "Vast 3.0 low -> Wide 2.0 medium")
+	check(t, p.pick(t, "vast", "high"))          // after the message went, and before its answer
+	for _, turn := range []string{"", "other"} { // another message's receipt
+		check(t, p.db.Tx(t.Context(), func(c *sql.Conn) error { return turnBegan(t.Context(), c, p.k, int64(w.HubID)+1, turn) }))
+	}
+	p.shows(t, "Vast 3.0 low -> Vast 3.0 high")
+	turn := p.begins(t, w)
+	p.shows(t, "Wide 2.0 medium -> Vast 3.0 high")
+	p.passesOn(t, "wide medium") // with the default, not an effort picked before
+
+	// What goes into the open turn names nothing, and uses up nothing.
+	p.writes(t, p.k, codexWorks(turn))
+	w = p.sends(t, "")
+	if !codex.Steers(w.Body) {
+		t.Fatalf("begins a turn: %s", w.Body)
+	}
+	check(t, p.settleInput(t.Context(), w, client.Written))
+	p.writes(t, p.k, `{"id":"turn/steer:`+w.LineID+`","result":{"turnId":"`+turn+`"}}`+"\n", codexItem("started", turn, `{"type":"userMessage","id":"u","clientId":"`+w.LineID+`"}`))
+	p.shows(t, "Wide 2.0 medium -> Vast 3.0 high")
+	p.ends(t, turn)
+
+	// One that the box didn't write is made anew.
+	check(t, p.settleInput(t.Context(), p.sends(t, "vast high"), client.NotWritten))
+	check(t, p.pick(t, "wide", "max"))
+	w = p.goes(t, "wide max")
+	check(t, p.settleInput(t.Context(), w, client.NotWritten))
+	check(t, p.pick(t, "", "low"))
+	p.ends(t, p.begins(t, p.goes(t, "wide low")))
+	p.shows(t, "Wide 2.0 low")
+	p.passesOn(t, "wide low")
+	p.ends(t, p.begins(t, p.sends(t, "")))
+
+	// One that Codex refused leaves the pick for the next.
+	check(t, p.pick(t, "plain", ""))
+	w = p.sends(t, "plain low") // the harness would keep the effort, which this model has no use for
+	check(t, p.settleInput(t.Context(), w, client.Written))
+	p.writes(t, p.k, `{"id":"turn/start:`+w.LineID+`","error":{"code":-32600,"message":"no"}}`+"\n")
+	p.shows(t, "Wide 2.0 low -> Plain 1.0")
+	p.ends(t, p.begins(t, p.sends(t, "plain low")))
+	p.shows(t, "Plain 1.0")
+}
+
+// To pick what's in use takes the pick back, unless a message with it is on its way.
+func TestTurnModelTakenBack(t *testing.T) {
+	p := newTurnPeer(t, "")
+	check(t, p.pick(t, "wide", "max"))
+	check(t, p.pick(t, "vast", "low"))
+	p.shows(t, "Vast 3.0 low")
+	w := p.sends(t, "")
+	p.ends(t, p.begins(t, w))
+
+	check(t, p.pick(t, "wide", "max"))
+	w = p.sends(t, "wide max")
+	check(t, p.pick(t, "vast", "low"))
+	p.ends(t, p.begins(t, w))
+	p.shows(t, "Wide 2.0 max -> Vast 3.0 low")
+	p.ends(t, p.begins(t, p.sends(t, "vast low")))
+	p.shows(t, "Vast 3.0 low")
+
+	// The model in use comes back with the effort in use, which the harness's settings may have set.
+	p = newTurnPeer(t, "")
+	p.exec(t, "UPDATE turn_models SET effort='high'")
+	check(t, p.pick(t, "wide", ""))
+	check(t, p.pick(t, "vast", ""))
+	p.shows(t, "Vast 3.0 high")
+}
+
+// The effort that goes with a model where none is picked, and what is refused.
+func TestTurnModelEfforts(t *testing.T) {
+	p := newTurnPeer(t, "")
+	refused := func(model, effort string) {
+		t.Helper()
+		if err := p.pick(t, model, effort); !errors.Is(err, ErrNoModels) {
+			t.Errorf("takes %q %q: %v", model, effort, err)
+		}
+	}
+	refused("huge", "")
+	refused("vast", "max")
+	refused("plain", "low")
+	p.shows(t, "Vast 3.0 low")
+	check(t, p.pick(t, "odd", "")) // it has no default, but the effort in use
+	p.shows(t, "Vast 3.0 low -> Odd 1.0 low")
+	check(t, p.pick(t, "wide", ""))
+	p.shows(t, "Vast 3.0 low -> Wide 2.0 medium")
+	refused("odd", "")
+	p.shows(t, "Vast 3.0 low -> Wide 2.0 medium")
+	check(t, p.pick(t, "", "max"))
+	check(t, p.pick(t, "odd", "")) // the effort that was picked stays
+	p.shows(t, "Vast 3.0 low -> Odd 1.0 max")
+	check(t, p.pick(t, "vast", "")) // and comes back with a model that has it
+	check(t, p.pick(t, "wide", ""))
+	p.shows(t, "Vast 3.0 low -> Wide 2.0 max")
+
+	p = newTurnPeer(t, "max")
+	check(t, p.pick(t, "wide", "")) // the effort that its start named
+	p.shows(t, "Vast 3.0 low -> Wide 2.0 max")
+
+	// An agent from before this was saved: what it uses isn't known, and only a model can be picked.
+	p.exec(t, "DELETE FROM turn_models")
+	p.shows(t, "")
+	refused("", "low")
+	check(t, p.pick(t, "wide", ""))
+	p.shows(t, " -> Wide 2.0 medium")
+	p.ends(t, p.begins(t, p.sends(t, "wide medium")))
+	p.shows(t, "Wide 2.0 medium")
+}
+
+// What the harness says at a Resume decides over a pick that waits.
+func TestTurnModelResumed(t *testing.T) {
+	for _, tc := range []struct {
+		name, model, effort, shows, passesOn string
+		unknown                              bool // what became of a message with the pick
+	}{
+		{"nothing newer", "vast", "null", "Vast 3.0 low -> Wide 2.0 max", "Big 1.0", false},
+		{"nothing newer, as it wasn't taken", "vast", "null", "Vast 3.0 low -> Wide 2.0 max", "Big 1.0", true},
+		{"it had been taken", "wide", `"max"`, "Wide 2.0 max", "wide max", true},
+		{"changed elsewhere", "odd", `"low"`, "Odd 1.0 low", "odd low", false},
+		{"changed elsewhere since it was taken", "odd", `"low"`, "Odd 1.0 low", "odd low", true},
+		{"another effort elsewhere", "vast", `"high"`, "Vast 3.0 high", "vast high", false},
+		{"one that isn't listed", "own", "null", "own", "own", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, reopens := range []bool{false, true} {
+				p := newTurnPeer(t, "")
+				check(t, p.pick(t, "wide", "max"))
+				if tc.unknown {
+					check(t, p.settleInput(t.Context(), p.sends(t, "wide max"), client.Written))
+				}
+				if reopens {
+					p.reopened(t)
+				}
+				p.resumed(t, tc.model, tc.effort)
+				if reopens {
+					p.reopened(t)
+				}
+				p.shows(t, tc.shows)
+				p.passesOn(t, tc.passesOn)
+				names := ""
+				if strings.Contains(tc.shows, "->") {
+					names = "wide max"
+				}
+				p.sends(t, names)
+			}
+		})
+	}
+
+	p := newTurnPeer(t, "")
+	check(t, p.pick(t, "wide", "max"))
+	check(t, p.settleInput(t.Context(), p.sends(t, "wide max"), client.Written))
+	p.resumed(t, "vast", "null")
+	check(t, p.pick(t, "vast", "")) // no answer comes any more, so this takes the pick back
+	p.shows(t, "Vast 3.0 low")
+	p.resumed(t, "vast", `"high"`)
+	p.resumed(t, "odd", `"low"`)
+	check(t, p.pick(t, "wide", "")) // with the effort that was set elsewhere
+	p.shows(t, "Odd 1.0 low -> Wide 2.0 low")
+
+	// Before an update nobody saved what was in use, so a pick isn't older than what's said.
+	p = newTurnPeer(t, "")
+	p.exec(t, "DELETE FROM turn_models")
+	check(t, p.pick(t, "wide", "max"))
+	p.resumed(t, "odd", `"low"`)
+	p.shows(t, "Odd 1.0 low -> Wide 2.0 max")
+}

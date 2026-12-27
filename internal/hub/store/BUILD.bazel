@@ -37,6 +37,7 @@ go_library(
         "migrations/ext_0013_agent_starts.sql",
         "migrations/ext_0014_harness_models.sql",
         "migrations/ext_0015_agy_prompts.sql",
+        "migrations/ext_0016_turn_models.sql",
     ],
     importpath = "github.com/afq984/noclip/internal/hub/store",
     visibility = ["//:__subpackages__"],

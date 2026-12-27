@@ -27,7 +27,8 @@ import (
 // each step what it says after its answer, and whether it exits, or fails (and with what
 // words), or waits for a go before the answer (later), after it (then) or after what it says (until), before what
 // ends it. The step of its second prompt is prompt2, and so on, and that of a message put
-// into a turn is steer, which it may take after its answer (takes).
+// into a turn is steer, which it may take after its answer (takes). What its thread uses, after a
+// comma, is in uses.
 const fakeCodex = `#!/bin/sh
 printf '%s\n' "$*" >args; env >env
 waits() { while [ -e $1-$step ] && [ ! -e go-$step ]; do [ -d "/proc/$PPID" ] && [ -d "$PWD" ] || exit 9; sleep .02; done; }
@@ -35,7 +36,7 @@ while read -r line; do
 	printf '%s\n' "$line" >>in
 	case $line in
 	*'"method":"initialize"'*) step=handshake; answer='"result":{}';;
-	*'"method":"thread/'*) step=thread; answer="\"result\":{\"thread\":{\"id\":\"$(cat thread)\"}}";;
+	*'"method":"thread/'*) step=thread; answer="\"result\":{\"thread\":{\"id\":\"$(cat thread)\"}$([ ! -e uses ] || cat uses)}";;
 	*'"method":"turn/start"'*) n=$((n+1)); step=prompt${n#1}; answer="\"result\":{\"turn\":{\"id\":\"$(echo one two three four | cut -d' ' -f$n)\",\"status\":\"inProgress\"}}";;
 	*'"method":"turn/steer"'*) s=$((s+1)); step=steer${s#1}; turn=${line#*'"expectedTurnId":"'}; turn=${turn%%\"*}; answer="\"result\":{\"turnId\":\"$turn\"}";;
 	*'"method":"turn/interrupt"'*) step=interrupt; answer='"result":{}';;

@@ -241,6 +241,9 @@ type Agent struct {
 	// the model has any. Both are the harness's words, and empty when it hasn't said.
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
+	// NextModel is what the user picked for the agent's next turn, where its harness changes
+	// neither before that; nil if nothing waits.
+	NextModel *ModelUse `json:"nextModel,omitempty"`
 	// Background is a box agent's work beside its main turn; nil when none is known.
 	Background *BoxBackground `json:"background,omitempty"`
 	// Elsewhere says that another program has a live host agent's session, or wrote in it.
@@ -372,6 +375,13 @@ type Box struct {
 	// Models are Claude Code's of these, for an app from before ModelsOf.
 	Models   []ModelChoice `json:"models,omitempty"`
 	Deletion *Deletion     `json:"deletion,omitempty"`
+}
+
+// ModelUse is a model that an agent is to use, in its harness's words, and its level of effort,
+// if it has any.
+type ModelUse struct {
+	Model  string `json:"model"`
+	Effort string `json:"effort,omitempty"`
 }
 
 // ModelChoice is a model that a harness offers, in its words. Value is what to ask

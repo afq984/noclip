@@ -300,6 +300,9 @@ func (x *connection) agentCommands(id string, req map[string]json.RawMessage) {
 
 // uses is an answer with what an agent uses now.
 func uses(got boxes.AgentModels) map[string]any {
+	if got.Next != nil { // what Value stands for
+		got.Effort = got.Next.Effort
+	}
 	ok := map[string]any{"t": "ok"}
 	for name, v := range map[string]string{"value": got.Value, "effort": got.Effort} {
 		if v != "" {

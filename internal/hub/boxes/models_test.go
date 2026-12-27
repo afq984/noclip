@@ -175,7 +175,7 @@ func TestModelsAskedAfterRestart(t *testing.T) {
 	f := liveFleet(t, 1)
 	id := f.ids[0]
 	f.withModels(t, id, "a")
-	_, k, err := f.m.asks(t.Context(), id, "a")
+	_, k, _, err := f.m.asks(t.Context(), id, "a")
 	check(t, err)
 	f.m.Bar()
 	f.m.Close()
@@ -214,7 +214,7 @@ func TestModelsUnread(t *testing.T) {
 	// Once the pipe is full, too, a write waits, and the next one for that.
 	defer os.Remove(dir + "/deaf")
 	f.prompt(t, r, "a", strings.Repeat("x", 56<<10)) // most of what a pipe holds
-	_, k, err := f.m.asks(t.Context(), id, "a")
+	_, k, _, err := f.m.asks(t.Context(), id, "a")
 	check(t, err)
 	for err == nil {
 		_, err = r.ask(k, ofHub("settings"), "")
@@ -256,7 +256,7 @@ func TestModelsLateAnswer(t *testing.T) {
 	save("settings", 7, `{}`)
 	save("models", 8, `{"models":7}`)
 	got, err := readModels(t.Context(), f.db, k.Box, k.Job)
-	if check(t, err); fmt.Sprint(got) != "{[{m  M 2  [low] }] m M 2 low}" {
+	if check(t, err); fmt.Sprint(got) != "{[{m  M 2  [low] }] m M 2 low <nil>}" {
 		t.Error(got)
 	}
 }

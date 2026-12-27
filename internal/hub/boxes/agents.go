@@ -236,11 +236,17 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 		if plans {
 			a.Mode = "plan"
 		}
-		models, err := readModels(ctx, db, box, job)
+		var models AgentModels
+		var err error
+		if report(a.Kind).ModelNextTurn {
+			models, err = records{db}.turnModels(ctx, box, agent, a.Kind)
+		} else {
+			models, err = readModels(ctx, db, box, job)
+		}
 		if err != nil {
 			return hub.Agent{}, err
 		}
-		a.Model, a.Effort = models.Name, models.Effort
+		a.Model, a.Effort, a.NextModel = models.Name, models.Effort, models.Next
 		if background != nil {
 			a.Background = new(hub.BoxBackground)
 			if err := json.Unmarshal(background, a.Background); err != nil {

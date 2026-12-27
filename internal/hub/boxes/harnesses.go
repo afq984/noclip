@@ -19,6 +19,9 @@ type Harness struct {
 	Places []string `json:"places,omitempty"`
 	// Models says that a start can name a model and an effort, of the box's list for it.
 	Models bool `json:"models,omitempty"`
+	// ModelNextTurn says that a live agent's model and effort can be changed from its next turn on,
+	// also where the hub can't say yet which it uses.
+	ModelNextTurn bool `json:"modelNextTurn,omitempty"`
 	// AsSet says that a start which names no model has the one of the harness's own settings, and
 	// its list has no entry for that.
 	AsSet bool `json:"asSet,omitempty"`
@@ -36,7 +39,7 @@ type Harness struct {
 var harnesses = []Harness{
 	{Kind: "claude", Name: "Claude Code", Agents: true, Modes: ClaudeModes, Places: []string{"host", "box"}, Models: true, MidTurn: true,
 		Commands: []string{"clear", "new", "reset", "compact", "model", "effort"}, Terminal: []string{"claude", "--resume"}, Continues: true},
-	{Kind: "codex", Name: "Codex", Places: []string{"host"}, Models: true, AsSet: true, MidTurn: true, Terminal: []string{"codex", "resume"}},
+	{Kind: "codex", Name: "Codex", Places: []string{"host"}, Models: true, ModelNextTurn: true, AsSet: true, MidTurn: true, Terminal: []string{"codex", "resume"}},
 	{Kind: "agy", Name: "Antigravity", Places: []string{"host"}},
 }
 

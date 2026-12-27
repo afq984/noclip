@@ -148,18 +148,23 @@ func takesNext(ctx context.Context, c *sql.Conn, w input, turn string) (ok bool,
 }
 
 // encodeHeld makes a message on hold the line that Codex is sent: one that begins a turn, or
-// goes into the open one. One that the box didn't take may be the first already.
+// goes into the open one. One that the box didn't take may be the first already, and is made anew:
+// the user may have picked another model since.
 func encodeHeld(ctx context.Context, c *sql.Conn, w *input, turn string) error {
-	if w.LineVersion != textVersion && turn == "" {
-		return nil
-	}
 	var thread string
 	if err := c.QueryRowContext(ctx, "SELECT session FROM box_starts WHERE box=? AND job=?", w.Box, w.Job).Scan(&thread); err != nil {
 		return err
 	}
-	line, err := codexLine(codex.PromptLine(w.LineID, thread, w.heldText()))
+	var line inputLine
+	var err error
 	if turn != "" {
 		line, err = codexLine(codex.SteerLine(w.LineID, thread, turn, w.heldText()))
+	} else {
+		var use modelUse
+		if use, err = forTurn(ctx, c, *w); err != nil {
+			return err
+		}
+		line, err = codexLine(codex.PromptLine(w.LineID, thread, w.heldText(), use.Model, use.Effort))
 	}
 	if err != nil {
 		return err

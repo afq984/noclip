@@ -558,6 +558,9 @@ func TestConfigureAgentAnswers(t *testing.T) {
 	}{
 		{`"model":"big"`, boxes.AgentModels{Value: "big", Name: "Big 1.0", Effort: "low"}, nil, `{"effort":"low","t":"ok","value":"big"}`},
 		{`"effort":"low"`, boxes.AgentModels{Name: "other"}, nil, `{"t":"ok"}`},
+		// One for the next turn: value and effort are of that.
+		{`"model":"big"`, boxes.AgentModels{Value: "big", Name: "Vast 3.0", Effort: "low", Next: &hub.ModelUse{Model: "Big 1.0", Effort: "max"}}, nil, `{"effort":"max","t":"ok","value":"big"}`},
+		{`"model":"big"`, boxes.AgentModels{Value: "big", Name: "Vast 3.0", Effort: "low", Next: &hub.ModelUse{Model: "Big 1.0"}}, nil, `{"t":"ok","value":"big"}`},
 		{`"model":"big","effort":"low"`, boxes.AgentModels{}, boxes.NotTaken("Not for you."), `{"code":"harness_refused","msg":"Not for you.","t":"err"}`},
 		{`"model":"big"`, boxes.AgentModels{}, boxes.ErrNoModels, `{"code":"not_supported","msg":"not_supported","t":"err"}`},
 		{`"model":"big"`, boxes.AgentModels{}, boxes.ErrKeyReused, `{"code":"rid_conflict","msg":"rid_conflict","t":"err"}`},
@@ -583,7 +586,7 @@ func TestConfigureAgentAnswers(t *testing.T) {
 		}
 	}
 	want := boxes.AgentChoice{Device: asked[0].Device, Key: "k", Box: "b-1", Agent: "a-1", Run: "j-1", Model: "big", Effort: "low"}
-	if len(asked) != 7 || asked[2] != want || want.Device == "" {
+	if len(asked) != 9 || asked[4] != want || want.Device == "" {
 		t.Errorf("asked for %+v", asked)
 	}
 }

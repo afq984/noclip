@@ -325,6 +325,8 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 		Thread struct{ ID string }
 		Turn   turn
 		TurnID string
+		// What the thread uses. No start fails because these have a form that isn't known.
+		Model, ReasoningEffort any
 	}
 	switch method {
 	case "initialize", "turn/interrupt", "thread/start", "thread/resume", "turn/start", steer:
@@ -345,7 +347,7 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 			if s.Thread == "" {
 				s.Thread = thread
 			}
-			out.Observations = append(out.Observations, adapter.Observation{Kind: "session", Correlation: thread, End: o.End, Payload: json.RawMessage("{}")})
+			out.Observations = append(out.Observations, adapter.Observation{Kind: "session", Correlation: thread, End: o.End, Payload: uses(result.Model, result.ReasoningEffort)})
 			o.Ordinal++
 		}
 	case "model/list":

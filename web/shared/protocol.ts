@@ -364,6 +364,12 @@ export interface BoxHarness {
   /** A start can name a model and an effort, of the box's `modelsOf`. */
   models?: true;
   /**
+   * A live agent takes `agent.models` and `agent.configure`, also where its record has no `model`, as
+   * the hub can't say yet which it uses. A change holds from the agent's next turn on. Absent: only
+   * one with a `model` takes them, a new model holds from its next step, and a new effort from its next turn.
+   */
+  modelNextTurn?: true;
+  /**
    * A start that names no model has the one of the harness's own settings, and the list has no
    * entry for that.
    */
@@ -589,10 +595,13 @@ export interface Agent extends ChatAgent {
   /**
    * The name of the model that a box agent uses now, never "Default", and its effort,
    * where the model has levels. In the harness's words. Absent while the agent isn't
-   * `live`, and where the harness doesn't say it: then it takes no `agent.models` either.
+   * `live`, and where the harness doesn't say it: then it takes no `agent.models` either, unless
+   * the harness has `modelNextTurn`.
    */
   model?: string;
   effort?: string;
+  /** What the user picked for the agent's next turn, where the harness has `modelNextTurn`. Absent: nothing waits. */
+  nextModel?: { model: string; effort?: string };
   /**
    * Work that still runs after or beside the main turn, counted: subagents and
    * the like, also those the turn waits for, and commands. The agent takes a
@@ -1093,7 +1102,8 @@ export type ClientMessage =
   | { t: "agent.commands"; id: string; box: BoxRef }
   /**
    * Has the agent use a model from the list, one of its efforts, or both, also while it works, and
-   * keeps the choice for its next run. The `ok` says what it uses then, as `value` and `effort`.
+   * keeps the choice for its next run. The `ok` says what it uses then, as `value` and `effort`, or
+   * with `modelNextTurn` what its next turn will. To pick what's in use takes back a pick that waits.
    * Refused `harness_refused`, the harness's own sentence is in `msg`.
    */
   | { t: "agent.configure"; id: string; key: string; box: BoxRef; run: string; model?: string; effort?: string }

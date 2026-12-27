@@ -301,4 +301,7 @@ func TestAgyModel(t *testing.T) {
 		t.Fatalf("without one: %+v", a)
 	}
 	f.ready(t, launch.HostID, a.Agent)
+	if _, err := f.m.AgentModels(t.Context(), launch.HostID, a.Agent); err != ErrNoModels {
+		t.Error("asked which it offers:", err)
+	}
 }

@@ -28,6 +28,32 @@ nothing: a thread keeps the model and the effort that it used last, also in a te
 **Measured** (0.180.0): `model/list` needs no login and answers in about 1 ms, and `thread/start` doesn't check either
 name. The list has no entry for `config.toml`'s model, and doesn't say which ones an account may use.
 
+**Another model in a conversation.** Codex takes one with `turn/start`, for that turn and all later ones, and keeps it
+over a Resume and a SIGKILL. While a turn runs it changes nothing: `turn/steer` has no model, and what a `turn/start`
+names then holds from the next turn. A model alone keeps the old effort, even one that the new model doesn't list, and
+`null` changes nothing. (All **measured**, 0.177.3 and 0.180.0.) So the hub does this, with `turn_models` and
+`turnmodels.go`:
+
+- **A pick is saved and Codex asked nothing.** The next message that begins a turn names it, always with both the model
+  and the effort. The pick is read as that message is made into its line, so it counts for one on hold too. A message
+  that goes into the running turn names nothing: the old model answers it.
+- **The effort of a model picked alone** is the one that the user picked last, if the model lists it, then the model's
+  default. The model in use comes back with the effort in use, so that this takes back a pick that waits. A model without
+  a default goes on with the effort in use. If it doesn't list that either, the hub refuses the pick until it names an
+  effort.
+- **A pick is used up** when Codex answers that message with its turn, however the turn ends. Only the pick that the
+  message named is: one made since waits on. If Codex declines the message, or the box didn't take it, the pick waits.
+- **What is in use** is in Codex's answer to `thread/start` and `thread/resume`; there `null` stands for the model's
+  default effort. Later it is what a used pick named. Of an agent that runs since before the hub had `turn_models` it
+  isn't known until its next pick or Resume.
+- **At a Resume** the answer is compared with the pick that waits and with what was in use. Codex names the pick: it had
+  taken it. It names what was in use: the pick waits on. It names anything else: that was set in a terminal and is newer,
+  so the pick is dropped. **Limit:** who sets in the terminal just what was in use before can't be told from who set
+  nothing, and the pick stays.
+- **A change to or from some models** has Codex ask the old one for a summary first, and the new one gets that instead of
+  the conversation: with one of the 12 that 0.180.0 lists (**measured**). The list doesn't say which. The page then has
+  "Context compacted".
+
 ## What is saved
 
 - **The start's details** (folder, model, operation and so on) are in `agent_starts`, as `box_starts` has columns for
@@ -158,3 +184,6 @@ the taking: usually some milliseconds, or as long as the model's server takes to
 message, once, but that hub doesn't see it. It holds what is sent to the agent later, and at a Stop of the agent it says
 "unconfirmed" of the first message and "Not sent" of the held ones. After a Resume the user sends those again. The newer
 hub also holds them until the Stop, but finds the first one in Codex's file. (**Tried** with 0.180.0.)
+
+A hub without `turn_models` names no model in a message, so a pick that waits isn't used until the newer hub is back. One
+that was used is Codex's own by then, and stays.

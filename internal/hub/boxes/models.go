@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"slices"
 	"time"
 
 	"github.com/afq984/noclip/internal/hub"
@@ -26,6 +25,9 @@ type AgentModels struct {
 	Value  string // the entry that stands for the agent's model, the chosen one if several do, or ""
 	Name   string // that model's own name, never "Default"
 	Effort string // "" for a model without levels
+	// Next is what the user picked for the next turn, where the harness takes it only then. Value
+	// stands for that one.
+	Next *hub.ModelUse
 }
 
 // Choices is a harness's list as the app gets it.
@@ -192,11 +194,8 @@ func (r records) offered(ctx context.Context, box, harness string) (list []claud
 // another it can turn that model's reasoning off (measured with 0.177.3).
 func (r records) usualEffort(ctx context.Context, box, harness, model string) (string, error) {
 	list, err := r.offered(ctx, box, harness)
-	i := slices.IndexFunc(list, func(m claude.Model) bool { return m.Value == model })
-	if err != nil || i < 0 {
-		return "", err
-	}
-	return list[i].Usual, nil
+	m, _ := listedModel(list, model)
+	return m.Usual, err
 }
 
 // saveOffered saves the models that an agent's harness offers, for the next agent.
@@ -223,9 +222,16 @@ func (r records) latestModels(ctx context.Context, box string) (list string, err
 
 // AgentModels asks the harness of an agent that runs, and returns what it says.
 func (m *Manager) AgentModels(ctx context.Context, box, agent string) (AgentModels, error) {
-	open, k, err := m.asks(ctx, box, agent)
+	open, k, harness, err := m.asks(ctx, box, agent)
 	if err != nil {
 		return AgentModels{}, err
+	}
+	if report(harness).ModelNextTurn {
+		got, err := records{m.store}.turnModels(ctx, box, agent, harness)
+		if err == nil && len(got.Models) == 0 {
+			err = ErrNoModels
+		}
+		return got, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, answerWait)
 	defer cancel()
@@ -267,29 +273,29 @@ func (r *router) put(ctx context.Context, k child, q request, to string) error {
 	return records{r.local.db}.answered(ctx, k.Box, w.HubID)
 }
 
-// asks finds the process of an agent that a request about its models is for.
-func (m *Manager) asks(ctx context.Context, box, agent string) (*router, child, error) {
+// asks finds the process of an agent that a request about its models is for, and its harness.
+func (m *Manager) asks(ctx context.Context, box, agent string) (*router, child, string, error) {
 	open := m.opened(box)
 	if open == nil {
-		return nil, child{}, ErrNotOpen
+		return nil, child{}, "", ErrNotOpen
 	}
 	a, err := readAgent(ctx, m.store, box, agent)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return nil, child{}, ErrNoAgent
+		return nil, child{}, "", ErrNoAgent
 	case err != nil:
-		return nil, child{}, fmt.Errorf("%w: %w", ErrNotOpen, err)
-	case a.Kind != "claude":
-		return nil, child{}, ErrNoModels
+		return nil, child{}, "", fmt.Errorf("%w: %w", ErrNotOpen, err)
+	case a.Kind != "claude" && !report(a.Kind).ModelNextTurn:
+		return nil, child{}, "", ErrNoModels
 	case a.Driver.State != "live" || a.Driver.Reason != "":
-		return nil, child{}, AgentState(cmp.Or(a.Driver.Reason, a.Driver.State))
+		return nil, child{}, "", AgentState(cmp.Or(a.Driver.Reason, a.Driver.State))
 	}
 	k := child{startKey: startKey{Box: box, Job: a.Driver.Run}}
 	if err := m.store.DB.QueryRowContext(ctx, "SELECT instance,start_id,process FROM box_starts WHERE box=? AND job=?",
 		box, k.Job).Scan(&k.Instance, &k.ID, &k.Process); err != nil {
-		return nil, child{}, fmt.Errorf("%w: %w", ErrNotOpen, err)
+		return nil, child{}, "", fmt.Errorf("%w: %w", ErrNotOpen, err)
 	}
-	return open, k, nil
+	return open, k, a.Kind, nil
 }
 
 // answered waits for the harness's answer to a request, and fails with its words

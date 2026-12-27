@@ -1,10 +1,13 @@
 package boxes
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -103,6 +106,98 @@ func TestCodexModels(t *testing.T) {
 		t.Errorf("asked again it's %s, not %s (%v)", again.Agent, z, err)
 	}
 	if a, err := readAgent(t.Context(), f.db, launch.HostID, y); err != nil || a.Model != "" || a.Effort != "" {
-		t.Errorf("the app would offer another model for %+v (%v)", a, err)
+		t.Errorf("Codex hasn't said what it uses, and the app is told of %+v (%v)", a, err)
 	}
+}
+
+// The app picks another model while an agent works. Its next turn begins with it, also under another
+// hub, and Codex keeps it for a Resume.
+func TestCodexModelPicked(t *testing.T) {
+	const id = launch.HostID
+	withCodex(t)
+	f := hostFleet(t)
+	f.paired(t, "dev_phone")
+	told := make(chan string, 100)
+	f.m.agents.Changed = func(run AgentRun) {
+		if a, err := readAgent(context.Background(), f.db, id, run.Agent); err == nil && a.NextModel != nil {
+			select {
+			case told <- fmt.Sprint(a.Model, a.Effort, *a.NextModel):
+			default:
+			}
+		}
+	}
+	check(t, f.m.SetRunning(t.Context(), id, f.s, true))
+	dir := codexIntent(t, "x", map[string]string{"thread": thread1, "models": codexModels, "uses": `,"model":"swift-3","reasoningEffort":null`,
+		"says-prompt": codexTurn(thread1, "one", "inProgress"), "until-prompt": "", "ends-prompt": codexTurn(thread1, "one", "completed"),
+		"says-prompt2": codexTurn(thread1, "two", "inProgress") + codexTurn(thread1, "two", "completed")}).Requested.Folder
+	made, err := f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "dev_phone", Key: "x", Box: id, Harness: "codex", Folder: dir,
+		Message: StartMessage{RID: randomRID(), Text: "Go."}})
+	check(t, err)
+	f.ready(t, id, made.Agent)
+	turns := func(n int) string {
+		t.Helper()
+		until(t, fmt.Sprint(n, " turns"), func() bool { return strings.Count(codexSent(t, dir), "turn/start") == n })
+		data, err := os.ReadFile(dir + "/in")
+		check(t, err)
+		var all []string
+		for line := range strings.Lines(string(data)) {
+			var said struct {
+				Method string
+				Params struct{ Model, Effort string }
+			}
+			if check(t, json.Unmarshal([]byte(line), &said)); said.Method == "turn/start" {
+				all = append(all, said.Params.Model+" "+said.Params.Effort)
+			}
+		}
+		return strings.Join(all, ",")
+	}
+	turns(1)
+	until(t, "its models", func() bool { return count(t, f.db, "harness_models") == 1 })
+	if got, err := f.m.AgentModels(t.Context(), id, made.Agent); err != nil || got.Value != "swift-3" || got.Effort != "" || len(got.Models) != 2 || got.Next != nil {
+		t.Errorf("offers %+v (%v)", got, err)
+	}
+	q := AgentChoice{Device: "dev_phone", Key: "k", Box: id, Agent: made.Agent, Run: "other", Model: "vast-3"}
+	if _, err := f.m.ConfigureAgent(t.Context(), q); err != AgentState("run_changed") {
+		t.Error("for another run:", err)
+	}
+	q.Run = made.Run
+	if got, err := f.m.ConfigureAgent(t.Context(), q); err != nil || got.Value != "vast-3" || got.Next == nil || *got.Next != (hub.ModelUse{Model: "Vast 3.0", Effort: "low"}) {
+		t.Errorf("then it's %+v (%v)", got, err)
+	}
+	select {
+	case got := <-told:
+		if got != "swift-3{Vast 3.0 low}" {
+			t.Errorf("the app hears %s", got)
+		}
+	case <-time.After(20 * time.Second):
+		t.Error("the app doesn't hear of it")
+	}
+
+	f.hub(t)
+	f.opened(t, id)
+	_, err = f.m.Send(t.Context(), Send{Device: "dev_phone", RID: randomRID(), Box: id, Agent: made.Agent, Run: made.Run, Kind: "text", Text: "And this."}, 1000, 10)
+	check(t, err)
+	check(t, os.WriteFile(dir+"/go-prompt", nil, 0600))
+	if got := turns(2); got != " ,vast-3 low" {
+		t.Errorf("its turns name %q", got)
+	}
+	reads := func(want string) {
+		t.Helper()
+		until(t, want, func() bool {
+			a, err := readAgent(t.Context(), f.db, id, made.Agent)
+			check(t, err)
+			return a.Model+" "+a.Effort == want && a.NextModel == nil
+		})
+	}
+	reads("Vast 3.0 low")
+	f.stopAgent(t, id, made.Agent)
+	f.ended(t, id, made.Agent)
+	if _, err := f.m.ConfigureAgent(t.Context(), q); err != AgentState("stopped") {
+		t.Error("once it has ended:", err)
+	}
+	check(t, os.WriteFile(dir+"/uses", []byte(`,"model":"vast-3","reasoningEffort":"high"`), 0600)) // since, in a terminal
+	_, err = f.m.ResumeAgent(t.Context(), f.s, AgentResume{Device: "dev_phone", Key: "again", Box: id, Agent: made.Agent, Run: made.Run})
+	check(t, err)
+	f.ready(t, id, made.Agent)
+	reads("Vast 3.0 high")
 }

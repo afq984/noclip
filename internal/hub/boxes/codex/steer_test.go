@@ -113,7 +113,7 @@ func TestSteerLine(t *testing.T) {
 	if err != nil || line.ID != id(1) || json.Unmarshal(line.Bytes, &got) != nil || json.Unmarshal([]byte(want), &wanted) != nil || wire(t, got) != wire(t, wanted) || strings.Count(string(line.Bytes), "\n") != 1 {
 		t.Errorf("%s (%v), want %s", line.Bytes, err, want)
 	}
-	prompt, err := PromptLine(id(1), thread, text)
+	prompt, err := PromptLine(id(1), thread, text, "", "")
 	if err != nil || !Steers(line.Bytes) || Steers(prompt.Bytes) || Steers(nil) || PromptText(line.Bytes) != text || PromptText(prompt.Bytes) != text {
 		t.Error("a line isn't known for what it is", err)
 	}
@@ -174,7 +174,7 @@ func TestTook(t *testing.T) {
 		}
 	}
 	elsewhere, _ := SteerLine(id(3), id(9), "b", "Again")
-	prompt, _ := PromptLine(id(3), thread, "Again")
+	prompt, _ := PromptLine(id(3), thread, "Again", "", "")
 	for name, bad := range map[string]struct {
 		home string
 		line []byte

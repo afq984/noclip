@@ -26,6 +26,17 @@ func word(s string) bool {
 	return s != "" && len(s) <= 128 && !strings.ContainsFunc(s, unicode.IsControl)
 }
 
+// uses is what a thread uses, as far as Codex says it. Where that is the model's default, it names no effort.
+func uses(model, effort any) json.RawMessage {
+	said := object{}
+	for name, v := range map[string]any{"model": model, "effort": effort} {
+		if s, _ := v.(string); word(s) {
+			said[name] = s
+		}
+	}
+	return payload(said)
+}
+
 // ModelsLine asks which models Codex offers.
 func ModelsLine(id string) (adapter.Line, error) { return request(id, "model/list", object{}) }
 

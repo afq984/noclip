@@ -43,13 +43,13 @@ func TestStdio(t *testing.T) {
 	start := Start{Folder: "/home/test/project", Instructions: "Fixture instructions."}
 	line(InitializeLine(id(1)))
 	line(ThreadLine(id(2), start))
-	line(PromptLine(id(3), thread, "First"))
-	line(PromptLine(id(4), thread, "Second"))
+	line(PromptLine(id(3), thread, "First", "", ""))
+	line(PromptLine(id(4), thread, "Second", "", ""))
 	line(InterruptLine(id(5), thread, "10000000-0000-4000-8000-000000000004"))
 	start.Thread = thread
 	line(InitializeLine(id(1)))
 	line(ThreadLine(id(2), start))
-	line(PromptLine(id(6), thread, "Third"))
+	line(PromptLine(id(6), thread, "Third", "", ""))
 	line(RefuseLine(id(7), "0", "item/commandExecution/requestApproval"))
 	var requests, first, second bytes.Buffer
 	stdout := &first
@@ -260,11 +260,11 @@ func TestCommandAndLines(t *testing.T) {
 	if _, err := InterruptLine(id(1), thread, ""); err == nil {
 		t.Fatal("missing turn")
 	}
-	if _, err := PromptLine(id(1), thread, "\xff"); err == nil {
+	if _, err := PromptLine(id(1), thread, "\xff", "", ""); err == nil {
 		t.Fatal("invalid UTF-8")
 	}
 	text := "line one\n\"line two\" & <三>"
-	line, err := PromptLine(id(1), thread, text)
+	line, err := PromptLine(id(1), thread, text, "", "")
 	var msg struct {
 		Params struct{ Input []struct{ Text string } }
 	}
@@ -415,6 +415,39 @@ func TestLastMessage(t *testing.T) {
 		}
 		if said.Text != c.want || said.Bytes != c.bytes {
 			t.Errorf("%s: said %.40v", name, said)
+		}
+	}
+}
+
+// A start says what its thread uses, and a prompt can name what the thread is to use from then on.
+func TestThreadUses(t *testing.T) {
+	for said, want := range map[string]string{
+		``:                                       `{}`,
+		`,"model":"big","reasoningEffort":"low"`: `{"effort":"low","model":"big"}`,
+		`,"model":"big","reasoningEffort":null`:  `{"model":"big"}`,
+		`,"model":{"name":"big"},"reasoningEffort":["low"]`:      `{}`,
+		`,"model":"b\u0000","reasoningEffort":"` + thread + `"`:  `{"effort":"` + thread + `"}`,
+		`,"model":"` + strings.Repeat("m", 129) + `","effort":1`: `{}`,
+	} {
+		out := decode(t, adapter.Input{Harness: "codex", Stdout: []byte(`{"id":"thread/resume:` + id(1) + `","result":{"thread":{"id":"` + thread + `"}` + said + "}}\n")})
+		if o := out.Observations; len(o) != 2 || o[0].Kind != "session" || string(o[0].Payload) != want || o[1].Kind != "control" {
+			t.Errorf("%.60s: %+v", said, out)
+		}
+	}
+	for want, use := range map[string][2]string{`{}`: {}, `{"model":"big"}`: {"big", ""}, `{"effort":"low","model":"big"}`: {"big", "low"}} {
+		line, err := PromptLine(id(1), thread, "x", use[0], use[1])
+		var said struct {
+			Method string
+			Params map[string]any
+		}
+		if err != nil || json.Unmarshal(line.Bytes, &said) != nil || said.Method != "turn/start" || said.Params["threadId"] != thread {
+			t.Fatal(line, err)
+		}
+		for _, name := range []string{"threadId", "clientUserMessageId", "input"} {
+			delete(said.Params, name)
+		}
+		if got, _ := json.Marshal(said.Params); string(got) != want {
+			t.Errorf("names %s, want %s", got, want)
 		}
 	}
 }

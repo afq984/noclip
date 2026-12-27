@@ -337,6 +337,7 @@ func TestDeleteTransaction(t *testing.T) {
 		"notify_turns":     "?,'one',0,'',0,0,'',0,0",
 		"notifications":    "?,'','e','stopped','',1,'sent',1",
 		"harness_models":   "?,'codex','[]'",
+		"turn_models":      "?,'one','big','',NULL,NULL,'',0,NULL,NULL",
 	}
 	// Whatever has a box's ID and doesn't go with its records has to be listed in remove.
 	rows, err := f.db.DB.Query(`SELECT m.name FROM sqlite_master m JOIN pragma_table_info(m.name) c

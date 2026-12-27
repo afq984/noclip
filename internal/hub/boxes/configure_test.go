@@ -145,7 +145,7 @@ func TestConfigureAgent(t *testing.T) {
 		t.Error("another run:", err)
 	}
 	// The record says what holds also if the app doesn't wait for the answer.
-	r, k, err := c.m.asks(t.Context(), launch.HostID, c.agent)
+	r, k, _, err := c.m.asks(t.Context(), launch.HostID, c.agent)
 	check(t, err)
 	_, err = r.ask(k, request{Source: "device", Key: "configure/gone/effort", Kind: "effort"}, "low")
 	check(t, err)

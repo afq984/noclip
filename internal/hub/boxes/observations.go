@@ -285,6 +285,9 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 				if err := settleSteer(ctx, c, k, uint64(match.Int64)); err != nil {
 					return err
 				}
+				if err := turnBegan(ctx, c, k, match.Int64, e.Turn); err != nil {
+					return err
+				}
 			}
 			if e.Kind == "control_ok" {
 				if err := saveModels(ctx, c, k, asked, match.Int64, e.Payload); err != nil {
@@ -309,6 +312,11 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 		}
 		if decision == "applied" && e.Kind == "session" && batch != nil && batch.named != "" {
 			if err := claimSession(ctx, c, k.startKey, batch.named); err != nil {
+				return err
+			}
+		}
+		if decision == "applied" && e.Kind == "session" && batch != nil && report(batch.in.Harness).ModelNextTurn {
+			if err := sessionUses(ctx, c, k, e.Payload); err != nil {
 				return err
 			}
 		}

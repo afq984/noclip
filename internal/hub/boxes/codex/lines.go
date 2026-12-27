@@ -92,11 +92,19 @@ func ThreadLine(id string, s Start) (adapter.Line, error) {
 	return line, err
 }
 
-func PromptLine(id, thread, text string) (adapter.Line, error) {
+// PromptLine begins a turn. A model and an effort are for this turn and those after it, and Codex
+// keeps the one that isn't named, also with another model that doesn't have that effort.
+func PromptLine(id, thread, text, model, effort string) (adapter.Line, error) {
 	if !uuid.MatchString(thread) || text == "" || !utf8.ValidString(text) {
 		return adapter.Line{}, ErrInput
 	}
-	return request(id, "turn/start", object{"threadId": thread, "clientUserMessageId": id, "input": textInput(text)})
+	p := object{"threadId": thread, "clientUserMessageId": id, "input": textInput(text)}
+	for name, v := range map[string]string{"model": model, "effort": effort} {
+		if v != "" {
+			p[name] = v
+		}
+	}
+	return request(id, "turn/start", p)
 }
 
 // SteerLine puts a message into this turn, if it's still the open one.

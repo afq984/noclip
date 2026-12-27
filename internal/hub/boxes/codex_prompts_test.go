@@ -309,7 +309,7 @@ func TestHeldText(t *testing.T) {
 			t.Errorf("%s: %q reads %q", harness, line.Body, got)
 		}
 	}
-	line, err := codexLine(codex.PromptLine(firstLine, thread1, text))
+	line, err := codexLine(codex.PromptLine(firstLine, thread1, text, "", ""))
 	check(t, err)
 	if got := line.heldText(); got != text {
 		t.Errorf("%q reads %q", line.Body, got)
@@ -327,7 +327,7 @@ func TestClears(t *testing.T) {
 		check(t, err)
 		return line
 	}
-	sent, err := codexLine(codex.PromptLine(firstLine, thread1, "/clear"))
+	sent, err := codexLine(codex.PromptLine(firstLine, thread1, "/clear", "", ""))
 	check(t, err)
 	for _, x := range []struct {
 		line inputLine

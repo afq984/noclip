@@ -32,12 +32,18 @@ func (e NotTaken) Error() string { return "the harness refused: " + string(e) }
 // then. The same device and key change it once. ErrUnknown means that the harness
 // didn't answer, and may still do it.
 func (m *Manager) ConfigureAgent(ctx context.Context, q AgentChoice) (AgentModels, error) {
-	open, k, err := m.asks(ctx, q.Box, q.Agent)
+	open, k, harness, err := m.asks(ctx, q.Box, q.Agent)
 	if err != nil {
 		return AgentModels{}, err
 	}
 	if k.Job != q.Run {
 		return AgentModels{}, AgentState("run_changed")
+	}
+	if report(harness).ModelNextTurn {
+		if err := m.pickForTurn(ctx, q, harness); err != nil {
+			return AgentModels{}, err
+		}
+		return records{m.store}.turnModels(ctx, q.Box, q.Agent, harness)
 	}
 	had, err := readModels(ctx, m.store, k.Box, k.Job)
 	if err != nil {

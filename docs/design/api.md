@@ -935,17 +935,16 @@ Types: `web/shared/protocol.ts`. One status per box: `web/shared/box-status.ts`.
 [Boxes in the hub](box-hub.md).
 
 **Versions.** `welcome.boxes` lists the harnesses known to the hub, and what noclip can do with their agents: where
-they start (`places`, left out where none can), whether a start names a model (`models`), whether one that
-doesn't has that of the harness's settings (`asSet`), whether a message
-goes in during a turn (`midTurn`), which words are commands (`commands`), how a session goes on in a terminal
-(`terminal`), and whether an older conversation can go on here (`continues`). The app follows this and never the
-harness's name: what isn't there isn't offered. Of a harness whose agents the hub can't start only the name is there.
-A hub from before `places`, as after going back a version, sends none of these: the app then takes a harness whose
-agents it can start to start wherever a box lists it, with a model to name and messages during a turn. With such a hub
-there is no "Continue in a terminal…", and no word is a command until the hub lists the agent's: the app has no
-harness's program or words of its own. A harness that
-was picked on New agent and that the hub doesn't offer, or doesn't list at all, stays picked, and nothing starts in
-its place.
+they start (`places`, left out where none can), whether a start names a model (`models`), whether a live agent's can
+be changed from its next turn on (`modelNextTurn`, "Models" below), whether a start that names none has that of the
+harness's settings (`asSet`), whether a message goes in during a turn (`midTurn`), which words are commands
+(`commands`), how a session goes on in a terminal (`terminal`), and whether an older conversation can go on here
+(`continues`). The app follows this and never the harness's name: what isn't there isn't offered. Of a harness whose
+agents the hub can't start only the name is there. A hub from before `places`, as after going back a version, sends
+none of these: the app then takes a harness whose agents it can start to start wherever a box lists it, with a model
+to name and messages during a turn. With such a hub there is no "Continue in a terminal…", and no word is a command
+until the hub lists the agent's: the app has no harness's program or words of its own. A harness that was picked on
+New agent and that the hub doesn't offer, or doesn't list at all, stays picked, and nothing starts in its place.
 `agents` is for an app from before `places`, which offers what has it as it offers Claude Code: in every place whose
 list has the harness, ticked in New box, and with Claude Code started where the picked one isn't there. So it is `true`
 for Claude Code alone, and an app that knows `places` doesn't read it beside them. A tab can stay open with such an app
@@ -1085,7 +1084,7 @@ resolver, so private names may be visible.
 | `agent.resume{key,box,run,acceptIncompleteScan?}`, `run` from `driver.run` | `ok{run}` once saved, the new run | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the latest; else not offered, or `session_move`), `not_supported` (a harness that this hub can't start), `session_held`, `scan_failed`, `scan_incomplete`, `rid_conflict`; on the host `bad_request` for its folder | The same attempt. | driver starting; `outcome` stays until it is live |
 | `agent.models{box}` | `ok{models,value?,effort?}` | `box_unavailable`, `agent_state` (the driver's state, or its `reason`), `not_supported`, `outcome_unknown` (no answer in 5 s) | Asks again. | the record's `model` and `effort` |
 | `agent.commands{box}` | `ok{commands}`, empty until the harness has said any | `box_unavailable` (only while boxes are off) | Reads again. | none |
-| `agent.configure{key,box,run,model?,effort?}`, at least one of the two | `ok{value?,effort?}`: what holds then | `box_unavailable`, `agent_state` (as `agent.models`, or `run_changed`), `not_supported` (not in the list), `harness_refused` with the harness's sentence in `msg`, `rid_conflict`, `outcome_unknown` (no answer in 5 s) | Changes nothing again, and says what holds now. After `outcome_unknown` a new key is harmless. | the record's `model` and `effort` |
+| `agent.configure{key,box,run,model?,effort?}`, at least one of the two | `ok{value?,effort?}`: what holds then, or with `modelNextTurn` from the next turn on | `box_unavailable`, `agent_state` (as `agent.models`, or `run_changed`), `not_supported` (not in the list), `harness_refused` with the harness's sentence in `msg`, `rid_conflict`, `outcome_unknown` (no answer in 5 s) | Changes nothing again, and says what holds now. After `outcome_unknown` a new key is harmless. | the record's `model` and `effort` |
 | `agent.rename{box,name}`, `box` as `{box,agent}`; `name` as at `agent.start`, or `""` | `ok` once saved | `not_found`, `bad_request` (no `name`, or one that can't be a name), `box_unavailable` | Changes nothing again. It has no `key`. | the record's `name` and `renamed` |
 | `agent.discard{box,loss}`, after the trial | `ok` once recorded | `not_supported` in the trial; later `agent_state`, `loss_changed` | `ok` if that loss was discarded. | `driver.loss` is gone |
 
@@ -1438,6 +1437,7 @@ diagnostic, attribution or capability a box supplies routes a request, names a t
 | `completionSeq` | The hub's count of committed results. A turn of Claude Code's own in which the model wasn't asked, as it tells of work a stopped run left, isn't counted. |
 | `mode` | `"plan"` while the harness says that it is in plan mode: it plans, and changes nothing. No other mode is sent. Only while `status` isn't `unknown`. |
 | `model`, `effort` | The name of the model that the harness says it uses, and its effort where the model has levels ("Models", below). Only while `status` isn't `unknown`, and where the harness tells it. |
+| `nextModel` | `{model, effort?}`: what the user picked for the agent's next turn, in the words of `model` and `effort`. Only with `modelNextTurn`, and left out when nothing waits. |
 | `background` | `{agents?, commands?, tasks?, unlisted?}`: the work Claude Code lists as running beside or after its main turn (`system/background_tasks_changed`, the whole list each time), and the subagents that the turn itself waits for, which aren't in that list. `commands` counts `local_bash` (the Monitor tool's too), `monitor_ws`, `monitor_mcp` and `mcp_task`; `agents` counts every other type, ones the hub doesn't know included. `ambient` tasks aren't counted. A zero is left out, and the field when both are. Only while `status` isn't `unknown`. `tasks` is each of them, `{id, kind: "agent"\|"command", type?, description?, startedAt?, call?}`, in the order they came: one that still runs never moves. `id` is Claude Code's, `type` a subagent's ("Explore"), `description` the model's words, or a command that it gave none; the two are cut to 80 and 200 B. `startedAt` is in ms, by the clock of Claude Code's machine, and left out where Claude Code doesn't say it (2.1.332). `call` is the tool use that started a subagent the turn waits for: its step has no result yet to name it. What doesn't fit is left out ("Hard limits", below). `unlisted: true`: that includes a subagent the turn waits for, which isn't counted either; until the turn ends. |
 | `elsewhere` | `{state, both?, said?, terminal?, since?, pid?}`: another program has the session of a host agent, or had it ("Another program in the session"). From Claude Code's own list of its live sessions and the session's file. `open` and `written` only while the driver is `live`, `both` always. |
 | `stale` | True while the hub can't watch the box (`router` set, closed, or in any phase but `running`), and while it can't read the agent's records; `asOf` is its last contact. Never for an agent whose driver is `stopped` or `failed`: nothing about it can change unseen. |
@@ -1452,9 +1452,16 @@ the main turn's end and for no `agents`. `commands` don't hold it back, as a ser
 stay shown, since one that ends can start the agent again. When a task ends, Claude Code starts a turn of its own:
 `working`, a new `turn` and `since`, and one more `completionSeq` at its result.
 
-**Models.** All that the hub says of them is Claude Code's: it has no list of its own, and names none itself. It asks
-with control requests, which Claude Code answers in about 20 ms, also at work and while it waits for the user
-(`internal/hub/boxes/models.go`).
+**Models of a harness with `modelNextTurn`,** which is Codex. The two requests are the same, and the hub answers both from
+its records. `agent.models` gives the list that the harness told last in this box, and in `value` and `effort` the pick
+that waits, or else what is in use. `agent.configure` saves a pick for the next turn, and `ok` says what that turn will
+have. To pick what is in use takes back one that waits. A model picked without an effort gets one that goes with it, and
+is `not_supported` if none does. A pick only says what is to hold, so the hub doesn't remember its key. More in
+[Codex agents](adapter-codex.md).
+
+**Models of a Claude Code agent.** All that the hub says of them is Claude Code's: it has no list of its own, and
+names none itself. It asks with control requests, which Claude Code answers in about 20 ms, also at work and while it
+waits for the user (`internal/hub/boxes/models.go`).
 
 - **`agent.models`** asks for the list (`list_models`) and what holds now (`get_settings`) and waits for both. A model is
   `{value, name, description?, efforts?}`, in Claude Code's order. What an entry lacks, or has in a form that isn't
