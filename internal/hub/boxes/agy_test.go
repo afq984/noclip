@@ -1,6 +1,7 @@
 package boxes
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -21,7 +22,11 @@ func acpReply(method, id, result string) string {
 func newAgyPeer(t *testing.T) *codexPeer {
 	t.Helper()
 	f := newFixture(t)
-	b := f.live(t, "i")
+	return agyPeer(t, f, f.live(t, "i"))
+}
+
+func agyPeer(t *testing.T, f *fixture, b box) *codexPeer {
+	t.Helper()
 	i := startIntent{Source: "device", Key: "new", Kind: "agent", Agent: "x", Harness: "agy", Operation: "create"}
 	s := f.plan(t, b, i, 1)
 	s.Starter, s.StockVersion, s.Resolved = "owner", 2, startChoices{Folder: "/work", Mode: "default", Model: "default"}
@@ -315,5 +320,92 @@ func TestAgyReplacement(t *testing.T) {
 	}
 	if heads, err := p.holdHeads(ctx, b); err != nil || len(heads) != 0 {
 		t.Fatal(heads, err)
+	}
+}
+
+// Leave a ready agent with a prompt returned by a later hub.
+func heldAgy(t *testing.T, p *codexPeer) input {
+	t.Helper()
+	check(t, p.claim(t, p.k.startKey, thread1))
+	p.exec(t, "UPDATE box_processes SET startup='ready'")
+	w := reserveAgy(t, p.fixture, p.k, thread1)
+	check(t, p.settleInput(t.Context(), w, client.NotWritten))
+	heads, err := p.holdHeads(t.Context(), p.b)
+	check(t, err)
+	if len(heads) != 1 || heads[0].HubID != w.HubID {
+		t.Fatal(heads)
+	}
+	return heads[0]
+}
+
+func TestAgyHiddenDelivery(t *testing.T) {
+	m, f := manager(t)
+	b, _ := f.peer(t, m)
+	x := &liveLoop{router: getRouter(t, m, b), m: m}
+	admit(x.router)
+	w := heldAgy(t, agyPeer(t, f, b))
+	all, err := x.liveAgents(t.Context())
+	check(t, err)
+	check(t, x.deliver(t.Context(), all))
+	x.beside.Wait()
+	if x.gates[w.Process] != nil {
+		t.Error("delivery tried to dispatch a hidden agent's prompt")
+	}
+	heads, err := f.holdHeads(t.Context(), b)
+	check(t, err)
+	if len(heads) != 1 || heads[0].HubID != w.HubID {
+		t.Fatal(heads)
+	}
+}
+
+// A dispatcher can be installed before starts and messages are offered.
+func TestAgyHiddenAllocation(t *testing.T) {
+	p := newAgyPeer(t)
+	w := heldAgy(t, p)
+	was := codecs["agy"]
+	t.Cleanup(func() { codecs["agy"] = was })
+	c := was
+	c.dispatch = func(context.Context, *sql.Conn, *gate, *input, string) (bool, error) {
+		return true, nil
+	}
+	codecs["agy"] = c
+	got, send, err := p.promote(t.Context(), w, &gate{})
+	check(t, err)
+	if send || got.State != "held" || count(t, p.db, "box_inputs") != 0 {
+		t.Errorf("hidden allocation sent=%v state=%s input=%d", send, got.State, got.InputID)
+	}
+}
+
+// A reply can name a saved line without that line being the hub's startup
+// request. Keep the ID consistent with the source and key except in the ID case.
+func TestAgyStartIdentity(t *testing.T) {
+	for _, bad := range []string{"source", "key", "id"} {
+		t.Run(bad, func(t *testing.T) {
+			p := newAgyPeer(t)
+			q := stepOf(p.k, "handshake")
+			switch bad {
+			case "source":
+				q.Source = "device"
+			case "key":
+				q.Key += "-other"
+			}
+			id := claude.LineID(p.k.Box, q.Source, q.Key)
+			if bad == "id" {
+				id = firstLine
+			}
+			line, err := agyLine(agy.InitializeLine(id))
+			check(t, err)
+			w := input{child: p.k, request: q, inputLine: line, LineBytes: len(line.Body), State: "dispatched"}
+			ctx := t.Context()
+			check(t, p.db.Tx(ctx, func(c *sql.Conn) error {
+				if err := insertRequest(ctx, c, &w); err != nil {
+					return err
+				}
+				return changeOne(ctx, c, "INSERT INTO box_inputs(box,instance,process,input_id,source,request_key,outcome) VALUES(?,?,?,1,?,?,'written')",
+					w.Box, w.Instance, w.Process, w.Source, w.Key)
+			}))
+			p.writes(t, p.k, acpReply("initialize", id, acpCaps))
+			p.reads(t, p.k, "", "", "unmatched_reply")
+		})
 	}
 }
