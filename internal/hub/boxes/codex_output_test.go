@@ -237,10 +237,10 @@ func TestCodexStarterHears(t *testing.T) {
 	held, err := p.inputs(t.Context(), " WHERE r.box=? AND r.job=? AND r.kind='message'", p.b.ID, p.k.Job)
 	check(t, err)
 	const want = "[noclip] Not from the user. An agent you started ended its turn: a. Its last message is every line that starts with >:\n\n> Two <faults>."
-	if len(held) != 1 || held[0].State != "held" || held[0].LineVersion != textVersion || heldText(held[0].Body) != want {
+	if len(held) != 1 || held[0].State != "held" || held[0].LineVersion != textVersion || held[0].heldText() != want {
 		t.Fatalf("holds %+v, want %q", held, want)
 	}
-	if text := heldText(p.reserves(t, p.k).Body); text != want {
+	if text := p.reserves(t, p.k).heldText(); text != want {
 		t.Errorf("Codex is sent %q", text)
 	}
 }

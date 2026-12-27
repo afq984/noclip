@@ -189,8 +189,9 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 	if err != nil {
 		return none, err
 	}
-	if !startsIn(b.ID, q.Harness) || !slices.Contains(settings.Harnesses, q.Harness) ||
-		q.Mode != "" && (q.Harness != "claude" || !slices.Contains(ClaudeModes, q.Mode)) {
+	h := report(q.Harness)
+	if !h.allows(b.ID) || !slices.Contains(settings.Harnesses, q.Harness) ||
+		q.Mode != "" && !slices.Contains(h.Modes, q.Mode) {
 		return none, ErrNotOffered
 	}
 	// What an agent passes on of its own needn't be in the list, as "opusplan".
@@ -263,13 +264,11 @@ func (m *Manager) hostStart(ctx context.Context, all, s Setup, folder string) (i
 func (m *Manager) launch(ctx context.Context, open *router, intent startIntent, scan registryScan, msg messaging, in startIn) (StartedAgent, error) {
 	var none StartedAgent
 	id := open.local.id
-	var got start
-	var err error
-	if intent.Harness == "codex" {
-		got, err = open.startCodex(ctx, intent, msg, in)
-	} else {
-		got, err = open.startClaude(ctx, intent, scan, msg, in)
+	launch := codecs[intent.Harness].launch
+	if launch == nil {
+		return none, ErrNotOffered
 	}
+	got, err := launch(open, ctx, intent, scan, msg, in)
 	if got.Outcome == "" {
 		// A save can fail at its commit and still be there. Only what the
 		// records don't have is answered as not started.

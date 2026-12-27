@@ -43,17 +43,9 @@ func (s *stopPlan) choose(ctx context.Context, c *sql.Conn, w *input) error {
 	if err != nil {
 		return err
 	}
-	if s.final && ready && harness == "claude" {
-		if cancel, ok := claude.StopFlags(p, session, turn); ok {
-			w.inputLine, err = interruptLine(w.child, w.request, cancel)
-			w.LineBytes = len(w.Body)
-			return err
-		}
-	}
-	if s.final && ready && harness == "codex" { // without a turn there is no line, and the end of its input is enough
-		if line, err := codexInterrupt(*w, session, turn); err == nil {
-			w.inputLine = line
-			w.LineBytes = len(w.Body)
+	if stop := codecs[harness].stop; s.final && ready && stop != nil {
+		if line, ok, err := stop(*w, p, session, turn); ok {
+			w.inputLine, w.LineBytes = line, len(line.Body)
 			return err
 		}
 	}

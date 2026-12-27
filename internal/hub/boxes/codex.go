@@ -16,23 +16,6 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
 )
 
-// startSteps are what the hub writes to a new process before anything else, by kind.
-// An agent is ready once it has answered its harness's last one. None is sent twice.
-var startSteps = map[string]struct {
-	key   string // before the job's ID
-	after int64  // the inputs that came before it
-}{
-	"initialize": {"init:", 0}, // Claude Code's only one
-	"handshake":  {"handshake:", 0},
-	"thread":     {"thread:", 1}, // makes a Codex agent's thread or goes on with one
-}
-
-// In SQL, all of startSteps, and the last one for the harness of a start s.
-const (
-	isStartStep = `IN ('initialize','handshake','thread')`
-	lastStep    = `CASE s.harness WHEN 'claude' THEN 'initialize' ELSE 'thread' END`
-)
-
 // startCodex starts a Codex agent, as startClaude does. The live loop then takes it
 // through its steps. No other program can have its thread open: Codex sees to that.
 func (r *router) startCodex(ctx context.Context, i startIntent, msg messaging, in startIn) (start, error) {
@@ -117,7 +100,7 @@ func codexInterrupt(w input, thread, turn string) (inputLine, error) {
 
 // codexReceipt is what the answer to a prompt says of it, in the words that the records
 // have for Claude Code's.
-func codexReceipt(o adapter.Observation) json.RawMessage {
+func codexReceipt(o adapter.Observation) []byte {
 	if o.Kind == "receipt" {
 		return json.RawMessage(`{"state":"started"}`)
 	}
@@ -174,9 +157,9 @@ func encodeHeld(ctx context.Context, c *sql.Conn, w *input, turn string) error {
 	if err := c.QueryRowContext(ctx, "SELECT session FROM box_starts WHERE box=? AND job=?", w.Box, w.Job).Scan(&thread); err != nil {
 		return err
 	}
-	line, err := codexLine(codex.PromptLine(w.LineID, thread, heldText(w.Body)))
+	line, err := codexLine(codex.PromptLine(w.LineID, thread, w.heldText()))
 	if turn != "" {
-		line, err = codexLine(codex.SteerLine(w.LineID, thread, turn, heldText(w.Body)))
+		line, err = codexLine(codex.SteerLine(w.LineID, thread, turn, w.heldText()))
 	}
 	if err != nil {
 		return err
@@ -301,13 +284,4 @@ func heldLine(harness, id, text string) (inputLine, error) {
 	}
 	body, err := json.Marshal(text)
 	return inputLine{LineID: id, LineVersion: textVersion, Body: append(body, '\n')}, err
-}
-
-// heldText is the text of a saved message, whichever its harness. One that Codex's box
-// didn't take is held as the line that it was sent.
-func heldText(body []byte) (text string) {
-	if json.Unmarshal(body, &text) == nil {
-		return text
-	}
-	return cmp.Or(codex.PromptText(body), claude.LineText(body))
 }

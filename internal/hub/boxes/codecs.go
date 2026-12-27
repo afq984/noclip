@@ -1,6 +1,8 @@
 package boxes
 
 import (
+	"context"
+	"database/sql"
 	"slices"
 
 	"github.com/afq984/noclip/internal/box/launch"
@@ -11,7 +13,8 @@ import (
 
 // codec is how the hub reads what the agents of a harness write.
 type codec struct {
-	line     string // the version of the lines that they are sent
+	line     string              // the version of the lines that they are sent
+	text     func([]byte) string // text of a prompt the relay didn't write
 	decode   func(adapter.Input) (adapter.Output, error)
 	suspends func(adapter.Observation) (code string, stop bool)
 	stderr   func(state []byte) []byte // the end of what the process printed
@@ -20,30 +23,111 @@ type codec struct {
 	turnEnd  string                    // what is in each frame that ends a turn, maybe a subagent's, and in no other
 	// Whether the user and other agents can start, resume and write to its agents. Those of
 	// another are left by a later version of the hub, and only read, listed and ended.
-	offered bool
+	offered       bool
+	first, last   string // startup steps, the same for a single step
+	step          func(*router, context.Context, child, string) (input, error)
+	match         func(context.Context, *sql.Conn, child, event) (string, error) // require a reply to a saved input
+	offsetRefusal bool                                                           // a server request ID can be reused
+	earlyRefusal  bool                                                           // requests may precede even the handshake reply
+	assigns       bool                                                           // the harness assigns the session
+	receipt       func(adapter.Observation) []byte                               // the harness can open a turn at a receipt
+	view          *viewHooks
+	launch        func(*router, context.Context, startIntent, registryScan, messaging, startIn) (start, error)
+	noAsk         string // the resolved mode that can start another harness
+	dispatch      func(context.Context, *sql.Conn, *gate, *input, string) (bool, error)
+	interrupt     func(input, string, string) (inputLine, error)
+	stop          func(input, claude.Checkpoint, string, string) (inputLine, bool, error)
+	refuse        func(string, permission) (inputLine, error)
 }
 
 // startsIn says whether an agent of a harness can be started or resumed in a box, if the box
 // has the harness. The app is told the same.
 func startsIn(box, harness string) bool {
+	return report(harness).allows(box)
+}
+
+func (h Harness) allows(box string) bool {
 	place := "box"
 	if box == launch.HostID {
 		place = "host"
 	}
-	return slices.ContainsFunc(Harnesses(), func(h Harness) bool { return h.Kind == harness && slices.Contains(h.Places, place) })
+	return h.Agents && slices.Contains(h.Places, place)
+}
+
+func report(kind string) Harness {
+	for _, h := range Harnesses() {
+		if h.Kind == kind {
+			return h
+		}
+	}
+	return Harness{}
 }
 
 // hostHarnesses are what the host has. Its record, made once, names Claude Code alone.
 func hostHarnesses() []string {
-	all := []string{"claude"}
-	if startsIn(launch.HostID, "codex") {
-		all = append(all, "codex")
+	var all []string
+	for _, h := range Harnesses() {
+		if h.allows(launch.HostID) {
+			all = append(all, h.Kind)
+		}
 	}
 	return all
 }
 
 // codecs has the harnesses that the hub can run agents of, which inRuns names too.
-var codecs = map[string]codec{
-	"claude": {claude.LineVersion, claude.DecodeRead, claude.Suspends, claude.Stderr, nil, claude.PayloadVersion, claudeTurnEnd, true},
-	"codex":  {codex.LineVersion, codex.DecodeRead, codex.Suspends, codex.Stderr, codex.Unready, codex.PayloadVersion, codex.TurnEnd, true},
+// Launchers themselves consult the registry when preparing instructions.
+var codecs map[string]codec
+
+func init() {
+	codecs = map[string]codec{
+		"agy": agyCodec(),
+		"claude": {
+			line: claude.LineVersion, text: claude.LineText, decode: claude.DecodeRead, suspends: claude.Suspends, stderr: claude.Stderr,
+			payload: claude.PayloadVersion, turnEnd: claudeTurnEnd, offered: true, view: &unbound, noAsk: claude.ModeNoAsk,
+			first: "initialize", last: "initialize", step: func(r *router, ctx context.Context, k child, _ string) (input, error) {
+				return r.initialize(ctx, k)
+			},
+			launch: func(r *router, ctx context.Context, i startIntent, scan registryScan, msg messaging, in startIn) (start, error) {
+				return r.startClaude(ctx, i, scan, msg, in)
+			},
+			dispatch: func(ctx context.Context, c *sql.Conn, g *gate, w *input, turn string) (bool, error) {
+				return g.mayDispatch(ctx, c, *w, turn)
+			},
+			interrupt: func(w input, _, _ string) (inputLine, error) { return interruptLine(w.child, w.request, false) },
+			stop: func(w input, p claude.Checkpoint, session, turn string) (inputLine, bool, error) {
+				cancel, ok := claude.StopFlags(p, session, turn)
+				if !ok {
+					return inputLine{}, false, nil
+				}
+				line, err := interruptLine(w.child, w.request, cancel)
+				return line, true, err
+			},
+			refuse: func(id string, p permission) (inputLine, error) {
+				return claudeLine(claude.RefuseLine(id, p.request, p.reason))
+			},
+		},
+		"codex": {
+			line: codex.LineVersion, text: codex.PromptText, decode: codex.DecodeRead, suspends: codex.Suspends, stderr: codex.Stderr, unready: codex.Unready,
+			payload: codex.PayloadVersion, turnEnd: codex.TurnEnd, offered: true, view: &threadView, noAsk: "default",
+			first: "handshake", last: "thread", step: (*router).codexStep, assigns: true, receipt: codexReceipt,
+			launch: func(r *router, ctx context.Context, i startIntent, _ registryScan, msg messaging, in startIn) (start, error) {
+				return r.startCodex(ctx, i, msg, in)
+			},
+			dispatch: func(ctx context.Context, c *sql.Conn, _ *gate, w *input, turn string) (bool, error) {
+				ok, err := takesNext(ctx, c, *w, turn)
+				if ok {
+					err = encodeHeld(ctx, c, w, turn)
+				}
+				return ok, err
+			},
+			interrupt: codexInterrupt,
+			stop: func(w input, _ claude.Checkpoint, session, turn string) (inputLine, bool, error) {
+				line, err := codexInterrupt(w, session, turn)
+				return line, err == nil, nil // without a turn, just close the input
+			},
+			refuse: func(id string, p permission) (inputLine, error) {
+				return codexLine(codex.RefuseLine(id, p.request, p.method))
+			},
+		},
+	}
 }

@@ -50,6 +50,24 @@ type inputLine struct {
 	CancelQueued        bool
 }
 
+// A prompt the relay didn't write returns to its hold in wire format.
+// Use its saved version even when the harness is no longer offered.
+func (l inputLine) heldText() string {
+	if l.LineVersion == textVersion {
+		var text string
+		if json.Unmarshal(l.Body, &text) == nil {
+			return text
+		}
+		return ""
+	}
+	for _, c := range codecs {
+		if c.line == l.LineVersion {
+			return c.text(l.Body)
+		}
+	}
+	return ""
+}
+
 type input struct {
 	child
 	request
@@ -206,6 +224,24 @@ func rawInput(k child, q request, body []byte, hold bool) (input, error) {
 	return input{child: k, request: q, inputLine: inputLine{Body: body}, digest: digest}, nil
 }
 
+// The step key, not the input number, identifies a startup write. Refusals can
+// intervene. Codex's thread write also acknowledges initialize and asks for models.
+var startSteps = map[string]struct {
+	key   string
+	after int64
+	lines int
+}{
+	"initialize": {"init:", 0, 1},
+	"handshake":  {"handshake:", 0, 1},
+	"thread":     {"thread:", 1, 3},
+	"session":    {"session:", 1, 1},
+}
+
+const (
+	isStartStep  = `IN ('initialize','handshake','thread','session')`
+	finalStepKey = `r.request_key IN ('init:'||s.job,'thread:'||s.job,'session:'||s.job)`
+)
+
 // Look up a CLI request before encoding. The transaction repeats the check
 // in case another caller saved the key while we were building the line.
 // A nil encoder selects a local Drain or Stop without an interrupt.
@@ -225,8 +261,8 @@ func (r records) saveLine(ctx context.Context, k child, q request, blocks []prom
 		}
 	}
 	lines := 1
-	if q.Kind == "thread" {
-		lines = 3 // Codex is first told that its answer arrived, and last asked for its models
+	if starts {
+		lines = step.lines
 	}
 	w := input{child: k, request: q}
 	if prompt {
@@ -358,12 +394,14 @@ func allocate(ctx context.Context, c *sql.Conn, w *input, send *bool, hold bool,
 		}
 		return nil
 	}
+	codec := codecs[harness]
 	if step, ok := startSteps[q.Kind]; cli && ok {
-		if startup != "waiting" || last != step.after {
+		if startup != "waiting" || (q.Kind != codec.first && q.Kind != codec.last) ||
+			(last != step.after && !(codec.earlyRefusal && step.after > 0 && last > step.after)) {
 			return errStale
 		}
-	} else if cli && startup != "ready" && !(startup == "waiting" && (hold || q.Kind == "refuse" && last > 1)) {
-		// Codex may ask before it answers the last step, and might wait for the refusal.
+	} else if cli && startup != "ready" && !(startup == "waiting" && (hold || q.Kind == "refuse" && (last > 1 || codec.earlyRefusal && last > 0))) {
+		// An agent may wait for a refusal before it answers a startup step.
 		return errStale
 	}
 	if last == math.MaxInt64 {
@@ -373,12 +411,10 @@ func allocate(ctx context.Context, c *sql.Conn, w *input, send *bool, hold bool,
 		if w.HubID == 0 || g == nil {
 			return errStale
 		}
-		var ok bool
-		if harness == "claude" {
-			ok, err = g.mayDispatch(ctx, c, *w, turn)
-		} else if ok, err = takesNext(ctx, c, *w, turn); ok {
-			err = encodeHeld(ctx, c, w, turn)
+		if !codec.offered || codec.dispatch == nil {
+			return nil
 		}
+		ok, err := codec.dispatch(ctx, c, g, w, turn)
 		if err != nil || !ok {
 			return err
 		}
@@ -463,14 +499,15 @@ func checkStartup(ctx context.Context, c *sql.Conn, k child) error {
 	err := c.QueryRowContext(ctx, `SELECT p.input_state<>'open' OR p.exit_code IS NOT NULL OR p.exit_unknown
 		OR e.kind='control_error' AS failed
 		FROM box_processes p JOIN box_starts s USING(box,instance,process)
-		LEFT JOIN box_inputs i ON (i.box,i.instance,i.process)=(p.box,p.instance,p.process) AND i.input_id<=2
-		LEFT JOIN box_requests r ON r.box=s.box AND r.job=s.job AND r.kind `+isStartStep+`
+		LEFT JOIN box_requests r ON r.box=s.box AND r.job=s.job AND r.kind `+isStartStep+` AND r.source='hub'
+			AND (`+finalStepKey+` OR r.request_key='handshake:'||s.job)
+		LEFT JOIN box_inputs i ON (i.box,i.instance,i.process)=(p.box,p.instance,p.process)
 			AND r.source=i.source AND r.request_key=i.request_key
 		LEFT JOIN box_events e ON (e.box,e.instance,e.process)=(p.box,p.instance,p.process)
 			AND e.matched_hub_id=r.hub_id AND e.decision='applied'
 		WHERE p.box=?1 AND p.instance=?2 AND p.process=?3 AND s.job=?4 AND s.start_id=?5
 		AND p.startup='waiting' AND (failed OR (p.forget_state='kept' AND `+noFault+`
-			AND e.kind='control_ok' AND i.outcome='written' AND r.kind=`+lastStep+` AND s.session IS NOT NULL))
+			AND e.kind='control_ok' AND i.outcome='written' AND `+finalStepKey+` AND e.correlation=r.line_id AND s.session IS NOT NULL))
 		ORDER BY failed DESC LIMIT 1`, k.Box, k.Instance, k.Process, k.Job, k.ID).Scan(&failed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -528,7 +565,7 @@ func takeBack(ctx context.Context, c *sql.Conn, w input, stopped bool) error {
 		return err
 	}
 	if codex.Steers(w.Body) { // which is for a turn that ends before it goes again
-		line, err := heldLine("codex", w.LineID, heldText(w.Body))
+		line, err := heldLine("codex", w.LineID, w.heldText())
 		if err != nil {
 			return err
 		}
@@ -603,8 +640,12 @@ func (r records) finishInput(ctx context.Context, w input, outcome client.Outcom
 				return err
 			}
 		}
-		if outcome == client.NotWritten && w.Kind == "message" && w.LineID != "" {
-			return takeBack(ctx, c, saved, stopped)
+		if outcome == client.NotWritten && saved.Kind == "message" && saved.LineID != "" {
+			if undo, err := undoOpening(ctx, c, saved); err != nil {
+				return err
+			} else if undo {
+				return takeBack(ctx, c, saved, stopped)
+			}
 		}
 		if outcome == client.Written && codex.Steers(saved.Body) {
 			if err := sendChanged(ctx, c, w, ""); err != nil {

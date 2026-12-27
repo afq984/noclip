@@ -188,6 +188,13 @@ func (r records) saveObservation(ctx context.Context, k child, old checkpoint, o
 				return err
 			}
 		}
+		// A bad reply while opening a session cannot be recovered by a later frame.
+		if len(faults) != 0 && batch != nil && codecs[batch.in.Harness].match != nil {
+			if _, err := c.ExecContext(ctx, `UPDATE box_processes SET startup='failed',input_state=CASE WHEN input_state='open' THEN 'closing' ELSE input_state END
+				WHERE box=? AND instance=? AND process=? AND startup='waiting'`, k.Box, k.Instance, k.Process); err != nil {
+				return err
+			}
+		}
 		if !progress {
 			return nil
 		}
@@ -232,21 +239,23 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 		decision := "recorded"
 		var match sql.NullInt64
 		var key, asked string
-		switch e.Kind {
-		case "receipt", "untaken", "listed", "control_ok", "control_error":
+		promptResult := e.Kind == "result" && batch != nil && codecs[batch.in.Harness].match != nil
+		messageReply := promptResult || slices.Contains([]string{"receipt", "untaken", "listed"}, e.Kind)
+		switch {
+		case messageReply || e.Kind == "control_ok" || e.Kind == "control_error":
 			err := c.QueryRowContext(ctx, `SELECT r.hub_id,r.request_key,r.kind FROM box_requests r JOIN box_inputs i USING(box,source,request_key)
 				WHERE r.box=? AND i.instance=? AND i.process=? AND r.job=? AND r.state='dispatched' AND r.line_id=?
-				AND ?='stdout' AND CASE WHEN ? THEN r.kind='message' ELSE r.kind IN ('initialize','handshake','thread','interrupt','stop','models','settings','model','effort') END`,
-				k.Box, k.Instance, k.Process, k.Job, e.Correlation, stream, slices.Contains([]string{"receipt", "untaken", "listed"}, e.Kind)).Scan(&match, &key, &asked)
+				AND ?='stdout' AND CASE WHEN ? THEN r.kind='message' ELSE r.kind `+isStartStep+` OR r.kind IN ('interrupt','stop','models','settings','model','effort') END`,
+				k.Box, k.Instance, k.Process, k.Job, e.Correlation, stream, messageReply).Scan(&match, &key, &asked)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
 			if match.Valid {
 				decision = "applied"
 			}
-		case "turn", "session", "question", "result", "commands", "models":
+		case e.Kind == "turn" || e.Kind == "session" || e.Kind == "question" || e.Kind == "result" || e.Kind == "commands" || e.Kind == "models":
 			decision = "applied"
-		case "answer", "withdrawn":
+		case e.Kind == "answer" || e.Kind == "withdrawn":
 			if e.Turn == "" || e.Question == "" {
 				break
 			}

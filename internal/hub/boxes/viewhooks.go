@@ -1,0 +1,63 @@
+package boxes
+
+import (
+	"bytes"
+	"context"
+
+	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/codex"
+	rows "github.com/afq984/noclip/internal/transcript/claude"
+	threads "github.com/afq984/noclip/internal/transcript/codex"
+)
+
+// A view may need the session ID before it can take even its first live frame.
+// Until then the unbound view holds frames for harnesses that can move sessions.
+type viewHooks struct {
+	newView             func(*convs, viewKey, string, string) view
+	allowed             func(box string) bool
+	find                func(home, session string) (string, error)
+	frame               func(claude.Live) frameAction
+	bind, nameSubagents bool
+}
+
+type frameAction struct {
+	added, read, prompt, over, moved bool
+}
+
+type viewSources struct {
+	asked func(context.Context, viewKey) ([]codex.Asked, error)
+}
+
+var unbound = viewHooks{
+	newView:       func(*convs, viewKey, string, string) view { return claude.NewView() },
+	allowed:       func(string) bool { return true },
+	find:          rows.Find,
+	nameSubagents: true,
+	frame: func(l claude.Live) frameAction {
+		return frameAction{
+			added:  l.Type == "user" || l.Type == "assistant",
+			prompt: l.Type == "user" && !bytes.Contains(l.Frame, []byte(`"type":"tool_result"`)),
+			over:   l.Type == "result",
+			moved:  l.Type == claude.NowIn,
+		}
+	},
+}
+
+var threadView = viewHooks{
+	newView: func(c *convs, k viewKey, user, session string) view {
+		return &codexView{codex.NewView(user, session), func(ctx context.Context) ([]codex.Asked, error) {
+			return c.asked(ctx, k)
+		}}
+	},
+	allowed: func(box string) bool { return box == launch.HostID },
+	find:    threads.FindSession,
+	bind:    true,
+	frame: func(l claude.Live) frameAction {
+		return frameAction{
+			added: l.Type == "item/completed",
+			read:  l.Type == "item/started" || l.Type == "item/completed",
+			over:  l.Type == "turn/completed",
+		}
+	},
+}

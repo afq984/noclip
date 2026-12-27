@@ -38,3 +38,11 @@ func TestHarnesses(t *testing.T) {
 		t.Error("the app isn't told of every harness")
 	}
 }
+
+func TestAgyHidden(t *testing.T) {
+	b, err := json.Marshal(report("agy"))
+	check(t, err)
+	if string(b) != `{"kind":"agy","name":"Antigravity","agents":false}` {
+		t.Fatal(string(b))
+	}
+}

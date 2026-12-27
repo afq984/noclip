@@ -71,7 +71,7 @@ func TestMigrationGoldenPermissionsAndLock(t *testing.T) {
 		// Exclude only objects owned by the extension tables. Even
 		// a box-prefixed index or trigger on a base table must fail here.
 		rows, e := db.Query(`SELECT type||':'||name||':'||COALESCE(sql,'') FROM sqlite_master
-			WHERE tbl_name NOT IN ` + boxTables + ` AND tbl_name NOT IN ('notify_questions','notify_turns','elsewhere_said','run_starts','send_files','agent_models','agent_choices','agent_moves','agent_clears','agent_names','agent_commands','send_comments','send_comments_said','agent_starts','harness_models') ORDER BY type,name`)
+			WHERE tbl_name NOT IN ` + boxTables + ` AND tbl_name NOT IN ('notify_questions','notify_turns','elsewhere_said','run_starts','send_files','agent_models','agent_choices','agent_moves','agent_clears','agent_names','agent_commands','send_comments','send_comments_said','agent_starts','harness_models','agy_prompts') ORDER BY type,name`)
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -545,4 +545,71 @@ func TestUpgradeVersionTenKeepsMessagesAndWipesFileLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	records(0)
+}
+
+func TestAgyPromptExtension(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	s, err := OpenWithBoxes(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storetest.PopulateBoxes(t, s.DB)
+	execSQL(t, s.DB, `INSERT INTO agy_prompts VALUES('b',1,NULL,'step-1',NULL,'s','trajectory','turn',0,'key','line');
+		INSERT INTO agy_prompts(box,hub_id,answer) VALUES('b',3,'ask')`)
+	for _, q := range []string{
+		"UPDATE agy_prompts SET box='c'",
+		"UPDATE agy_prompts SET turn=NULL WHERE hub_id=1",
+		"UPDATE agy_prompts SET answer='ask' WHERE hub_id=1",
+		"UPDATE agy_prompts SET call='tool' WHERE hub_id=1",
+		"INSERT INTO agy_prompts VALUES('b',2,NULL,NULL,'tool','s','trajectory','other',0,'key2','line2')",
+	} {
+		if _, err := s.DB.Exec(q); err == nil {
+			t.Error("accepted", q)
+		}
+	}
+	s.Close()
+	if s, err = openBase(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.migrateBoxes(true); err != nil {
+		t.Fatal(err)
+	}
+	execSQL(t, s.DB, "UPDATE boxes SET label='older hub' WHERE id='b'")
+	s.Close()
+	if s, err = OpenWithBoxes(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var n int
+	if err := s.DB.QueryRow("SELECT count(*) FROM agy_prompts WHERE line='line' OR answer='ask'").Scan(&n); err != nil || n != 2 {
+		t.Fatal(n, err)
+	}
+	execSQL(t, s.DB, "DELETE FROM box_sends WHERE box='b'; DELETE FROM boxes WHERE id='b'")
+	if err := s.DB.QueryRow("SELECT count(*) FROM agy_prompts").Scan(&n); err != nil || n != 0 {
+		t.Fatal(n, err)
+	}
+}
+
+func TestAgyMarkerRollback(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	s, err := openBase(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execSQL(t, s.DB, "CREATE TRIGGER skip BEFORE INSERT ON meta WHEN new.k='agy_prompts' BEGIN SELECT RAISE(IGNORE); END")
+	s.Close()
+	if s, err = Open(dir); err == nil {
+		s.Close()
+		t.Fatal("missing marker")
+	}
+	if s, err = openBase(dir); err != nil {
+		t.Fatal(err)
+	}
+	execSQL(t, s.DB, "DROP TRIGGER skip")
+	s.Close()
+	if s, err = Open(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	execSQL(t, s.DB, "SELECT 1 FROM agy_prompts")
 }

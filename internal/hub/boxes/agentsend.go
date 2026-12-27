@@ -20,7 +20,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/agentwire"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
 // AgentRequest is a start or a send. Box, Agent and Run say who asks, from a
@@ -252,10 +251,10 @@ func (m *Manager) saveAgentStart(ctx context.Context, s Setup, q AgentRequest, r
 		return "", ErrNotOffered
 	}
 	other := q.Harness != "" && q.Harness != harness
-	if other && harness == "claude" && mode != claude.ModeNoAsk {
+	if other && (!codecs[harness].offered || mode == "" || mode != codecs[harness].noAsk) {
 		return "", ErrNotOffered
 	}
-	if other || harness != "claude" {
+	if other || len(report(harness).Modes) == 0 {
 		mode = ""
 	}
 	model, effort := q.Model, ""

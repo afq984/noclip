@@ -50,8 +50,9 @@ func tookUsers(turn string) string {
 var latestResults = `SELECT
 		coalesce(CAST(e.payload AS TEXT)->>'subtype'='success' AND NOT CAST(e.payload AS TEXT)->>'error',
 			CAST(e.payload AS TEXT)->>'status'='completed',0),
+		coalesce(CAST(e.payload AS TEXT)->>'stopReason'='cancelled',
 		EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.job=s.job AND r.kind='interrupt'
-			AND CASE WHEN ` + tookLate + ` THEN ` + hitTurn + `=e.turn ELSE r.turn=e.turn END),
+			AND CASE WHEN ` + tookLate + ` THEN ` + hitTurn + `=e.turn ELSE r.turn=e.turn END)),
 		` + tookUsers("e.turn") + `
 	FROM box_starts s CROSS JOIN box_events e ON e.box=s.box AND e.instance=s.instance AND e.process=s.process AND e.stream='stdout'
 	WHERE s.box=? AND s.job=? AND e.kind='result' AND e.decision='applied'

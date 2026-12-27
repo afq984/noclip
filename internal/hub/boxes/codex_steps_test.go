@@ -681,7 +681,10 @@ func TestCodexSteps(t *testing.T) {
 func TestCodexStepCut(t *testing.T) {
 	p := newOutputPeer(t)
 	admit(p.r)
-	p.exec(t, "UPDATE box_processes SET last_input_id=1")
+	s := p.codexStart(t, p.b, "create", "", 2)
+	check(t, p.settleStart(t.Context(), s.startKey, "started", 2))
+	p.k = child{s.startKey, 2}
+	p.exec(t, "UPDATE box_processes SET last_input_id=1 WHERE process=2")
 	line, err := stepLine("thread")
 	check(t, err)
 	done := attempt(func() error {

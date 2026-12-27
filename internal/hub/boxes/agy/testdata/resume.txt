@@ -1,0 +1,9 @@
+> {"id":"initialize:00000000-0000-4000-8000-000000000001","jsonrpc":"2.0","method":"initialize","params":{"clientCapabilities":{},"protocolVersion":1}}
+< {"id":"initialize:00000000-0000-4000-8000-000000000001","jsonrpc":"2.0","result":{"agentCapabilities":{"_meta":{"antigravity":{"autoReview":true,"systemPrompt":{"append":true},"tier":true,"turnUsage":true}},"sessionCapabilities":{"resume":{}}},"agentInfo":{"name":"Antigravity ACP Server","version":"1.6.4"},"protocolVersion":1}}
+> {"id":"session/resume:00000000-0000-4000-8000-000000000009","jsonrpc":"2.0","method":"session/resume","params":{"cwd":"/tmp/disposable/project","mcpServers":[],"sessionId":"10000000-0000-4000-8000-000000000001"}}
+< {"id":"session/resume:00000000-0000-4000-8000-000000000009","jsonrpc":"2.0","result":{"sessionId":"10000000-0000-4000-8000-000000000001"}}
+> {"id":"session/prompt:00000000-0000-4000-8000-000000000010","jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Continue","type":"text"}],"sessionId":"10000000-0000-4000-8000-000000000001"}}
+< {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"10000000-0000-4000-8000-000000000001","update":{"content":{"text":"after-resume","type":"text"},"messageId":"step-11","sessionUpdate":"agent_message_chunk"}}}
+< {"id":"session/prompt:00000000-0000-4000-8000-000000000010","jsonrpc":"2.0","result":{"stopReason":"end_turn"}}
+> {"id":"session/prompt:00000000-0000-4000-8000-000000000011","jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Unfinished","type":"text"}],"sessionId":"10000000-0000-4000-8000-000000000001"}}
+< {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"10000000-0000-4000-8000-000000000001","update":{"content":{"text":"partial","type":"text"},"messageId":"step-13","sessionUpdate":"agent_message_chunk"}}}
