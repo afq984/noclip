@@ -437,7 +437,9 @@ for (const size of [
       await row(page, "GPT C").click();
       await expect(pressed).toHaveText("medium");
       await expect(model(page)).toHaveText("GPT C · medium");
-      // Each has its own, and a pick goes along to another.
+      // Each has its own, and a pick goes along to another. The sheet has grown, and this row may
+      // lie where the last one was: a click there this soon is a double click (lit/press-guard.ts).
+      await page.waitForTimeout(600);
       await row(page, "GPT D").click();
       await expect(pressed).toHaveText("low");
       await row(page, "high").click();
