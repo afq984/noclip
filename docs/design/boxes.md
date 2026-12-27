@@ -94,9 +94,10 @@ agent's command has a box's environment and, of the hub's, `XDG_RUNTIME_DIR`, `D
 `systemctl --user stop noclip-host.service`.
 
 The host's record moves to the folders the hub has now at its next start, as after a new user ID, which changes the
-runtime folder. One that still reads as running is ended first, its agents with it, only once it is proven gone: the
-service manager has the unit ended, and nothing listens on the old socket. Otherwise the start is refused and nothing
-changes. A sandboxed box has no such step.
+runtime folder. One that still reads as running under another runtime folder is ended first, its agents with it, as
+after any reboot, only once it is proven gone: the service manager has the unit ended, and nothing listens on the old
+socket. A hub does that as it opens its boxes, so the agents can be resumed. In doubt nothing changes, the log says
+why, and a refused request points to `systemctl --user status noclip-host`. A sandboxed box has no such step.
 
 ## Setup
 

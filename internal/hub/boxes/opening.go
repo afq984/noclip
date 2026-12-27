@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log"
 	"time"
 
@@ -38,6 +39,9 @@ func (m *Manager) openBox(ctx context.Context, id string, s Setup) (outputPass, 
 	return p, err
 }
 
+// endedAt is the app's reason for a box found ended, by the phase it was in.
+var endedAt = map[string]string{"starting": "start_failed", "running": "exited"}
+
 // attempt also returns what the app is told. It never starts or stops a unit.
 func (m *Manager) attempt(ctx context.Context, r records, id string, s Setup) (p outputPass, now *found, err error) {
 	contact, stop := context.WithTimeout(ctx, 30*time.Second)
@@ -64,9 +68,20 @@ func (m *Manager) attempt(ctx context.Context, r records, id string, s Setup) (p
 	default:
 		return p, nil, errNotUp
 	}
-	// Its unit isn't one that this hub can ask for.
+	// Its socket isn't one that this hub can reach. A box's unit isn't one it can
+	// ask for either. The host's is: proven gone, the host is ended as after any
+	// reboot, so that its agents can be resumed.
 	if b.RuntimeDir != m.runtime {
-		return p, now, errStale
+		if !s.Unboxed {
+			return p, now, errStale
+		}
+		if err := hostGone(contact, s, b); err != nil {
+			return p, now, fmt.Errorf("its folders changed: %w", err)
+		}
+		if err := m.finishUnit(contact, r, b, s, false); err != nil {
+			return p, now, err
+		}
+		return p, &found{Reason: endedAt[b.Phase]}, errNotUp
 	}
 	// A box whose settings can't be read is left alone: it may still run.
 	if _, err = r.settings(contact, id, b.Desired); err != nil {
@@ -109,8 +124,7 @@ func (m *Manager) attempt(ctx context.Context, r records, id string, s Setup) (p
 		if err := m.finishUnit(contact, r, b, s, false); err != nil {
 			return p, now, err
 		}
-		ended := map[string]string{"starting": "start_failed", "running": "exited"}
-		return p, &found{Reason: ended[b.Phase]}, errNotUp
+		return p, &found{Reason: endedAt[b.Phase]}, errNotUp
 	}
 	// An agent that ended during the last look only needs another one.
 	for again := true; ; again = false {

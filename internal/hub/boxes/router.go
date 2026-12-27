@@ -422,11 +422,15 @@ func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) (
 				log.Printf("the host's folders changed from %+v to %+v", b.roots, now)
 				continue
 			}
-			if (b.Phase == "starting" || b.Phase == "running" || b.Phase == "stopping") && hostGone(ctx, s, b) {
-				if err = m.finishUnit(ctx, r, b, s, false); err != nil && err != errStale {
-					return err
+			if b.Phase == "starting" || b.Phase == "running" || b.Phase == "stopping" {
+				if doubt := hostGone(ctx, s, b); doubt != nil {
+					log.Printf("the host's folders changed, and it may still run: %v", doubt)
+				} else {
+					if err = m.finishUnit(ctx, r, b, s, false); err != nil && err != errStale {
+						return err
+					}
+					continue
 				}
-				continue
 			}
 		}
 		if b.Phase == "creating" || b.Phase == "deleting" || frozen != 0 && b.Launch != frozen {
@@ -434,6 +438,11 @@ func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) (
 		}
 		// A Stop needs only the runtime folder and the box's ID.
 		if err := moved(b.roots, roots{s.Home, s.ConfigHome, s.DataHome, s.RuntimeDir, s.Settings.State}, on); err != nil {
+			// The host's old folders may be gone for good, as after a new user ID.
+			if e, ok := errors.AsType[Moved](err); ok && s.Unboxed {
+				e.Host = true
+				return e
+			}
 			return err
 		}
 		var unit string

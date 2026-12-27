@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"reflect"
@@ -87,21 +88,28 @@ func (r records) moveHost(ctx context.Context, b box, now roots, program string)
 	})
 }
 
-// hostGone says that the host of a record, whose folders the hub no longer has,
-// is proven not to run: the service manager has its unit ended, and nothing
-// listens where it did, as a host under another service manager would. Any doubt
-// counts as running.
-func hostGone(ctx context.Context, s Setup, b box) bool {
-	if unit, err := s.Unit(ctx, b.ID, "show"); err != nil || unit != "" {
-		return false
+// hostGone returns nil once the host of a record, whose folders the hub no
+// longer has, is proven not to run: the service manager has its unit ended, and
+// nothing listens where it did, as a host under another service manager would.
+// Any doubt counts as running, and is what it returns.
+func hostGone(ctx context.Context, s Setup, b box) error {
+	switch unit, err := s.Unit(ctx, b.ID, "show"); {
+	case err != nil:
+		return fmt.Errorf("its unit can't be asked about: %w", err)
+	case unit != "":
+		return errors.New("its unit is running")
 	}
 	var d net.Dialer
-	c, err := d.DialContext(ctx, "unix", launch.SocketPath(b.RuntimeDir, b.ID))
+	path := launch.SocketPath(b.RuntimeDir, b.ID)
+	c, err := d.DialContext(ctx, "unix", path)
 	if err == nil {
 		c.Close()
-		return false
+		return fmt.Errorf("something still listens at %s", path)
 	}
-	return errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ECONNREFUSED) || errors.Is(err, unix.ENOTDIR)
+	if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ECONNREFUSED) || errors.Is(err, unix.ENOTDIR) {
+		return nil
+	}
+	return fmt.Errorf("whether anything listens can't be told: %w", err)
 }
 
 // HostMayRun reports whether the records leave the host's unit running.

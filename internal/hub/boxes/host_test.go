@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -343,5 +344,84 @@ func TestHostRuntimeFolderMoved(t *testing.T) {
 	}
 	if got := f.run(t, launch.HostID, "one"); !strings.HasSuffix(got, " ended") {
 		t.Fatal("the old agent reads", got)
+	}
+}
+
+// The host dies with the hub down. The next hub ends it by itself, whether or
+// not the runtime folder is the same, and Resume works.
+func TestHostRebootResumes(t *testing.T) {
+	for _, moved := range []bool{false, true} {
+		t.Run(fmt.Sprint("moved ", moved), func(t *testing.T) {
+			f := hostFleet(t)
+			cli := filepath.Join(f.s.Home, ".local/bin/claude")
+			check(t, os.MkdirAll(filepath.Dir(cli), 0700))
+			check(t, os.WriteFile(cli, []byte("#!/bin/sh\nset -- "+t.TempDir()+"\nexport PATH=/usr/bin:/bin\n"+answers+"while read -r line; do :; done\n"), 0700))
+			check(t, os.Mkdir(filepath.Join(f.s.Home, "work"), 0700))
+			a, err := f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "dev_phone", Key: "one", Box: launch.HostID, Harness: "claude", Folder: "work"})
+			check(t, err)
+			until(t, "the agent", func() bool { return strings.HasPrefix(f.run(t, launch.HostID, a.Agent), "ready open") })
+			f.m.Bar()
+			if !f.m.Close() {
+				t.Fatal("shutdown left a box call behind")
+			}
+			_, err = f.unit(launch.HostID, "stop")
+			check(t, err)
+			if moved {
+				check(t, os.RemoveAll(filepath.Join(f.s.RuntimeDir, "noclip/boxes", launch.HostID)))
+				short, err := os.MkdirTemp("", "run")
+				check(t, err)
+				t.Cleanup(func() { os.RemoveAll(short) })
+				f.s.RuntimeDir, f.s.Host.RuntimeDir = short, short
+			}
+			f.hub(t) // which only supervises
+			until(t, "the agent to be ended", func() bool { return f.driverOf(t, launch.HostID, a.Agent).Resume })
+			_, err = f.m.ResumeAgent(t.Context(), f.s, AgentResume{Device: "dev_phone", Key: "again", Box: launch.HostID, Agent: a.Agent, Run: a.Run})
+			check(t, err)
+		})
+	}
+}
+
+// Every doubt about a host of another runtime folder counts as it running.
+func TestHostGone(t *testing.T) {
+	ctx := t.Context()
+	at := func() box {
+		dir, err := os.MkdirTemp("", "run")
+		check(t, err)
+		t.Cleanup(func() { os.RemoveAll(dir) })
+		return box{ID: launch.HostID, roots: roots{RuntimeDir: dir}}
+	}
+	unit := func(invocation string, err error) Setup {
+		return Setup{Unit: func(context.Context, string, string) (string, error) { return invocation, err }}
+	}
+	ended := unit("", nil)
+	if err := hostGone(ctx, ended, at()); err != nil {
+		t.Error("an ended one:", err)
+	}
+	// A socket file that nothing holds is left by a box that was killed.
+	stale := at()
+	path := launch.SocketPath(stale.RuntimeDir, launch.HostID)
+	check(t, os.MkdirAll(filepath.Dir(path), 0700))
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path})
+	check(t, err)
+	l.SetUnlinkOnClose(false)
+	if hostGone(ctx, ended, stale) == nil {
+		t.Error("a listening one passes")
+	}
+	check(t, l.Close())
+	if err := hostGone(ctx, ended, stale); err != nil {
+		t.Error("a killed one:", err)
+	}
+	// Nothing listens in these, so each rests on one proof.
+	if hostGone(ctx, unit("run 1", nil), at()) == nil {
+		t.Error("a running unit passes")
+	}
+	if hostGone(ctx, unit("", errors.New("no user manager")), at()) == nil {
+		t.Error("an unasked unit passes")
+	}
+	shut := at()
+	check(t, os.Chmod(shut.RuntimeDir, 0))
+	defer os.Chmod(shut.RuntimeDir, 0700)
+	if hostGone(ctx, ended, shut) == nil {
+		t.Error("a folder that refuses access passes")
 	}
 }
