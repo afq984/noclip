@@ -1866,9 +1866,29 @@ button.task-row {
 }
 .left-end {
   flex: none;
+  padding: 0 var(--space-3);
+  font-size: var(--text-sm);
+}
+/* The buttons don't touch each other. */
+.left-list > li + li {
+  margin-top: var(--space-1);
+}
+/* End all, or its question: apart from the rows. */
+.left-list ~ * {
+  margin-top: var(--space-2);
+}
+/* It keeps its lines, so that no row moves as the last command ends. */
+.left-unsaid {
+  visibility: hidden;
 }
 .left-full {
   overflow-wrap: anywhere;
+  padding-bottom: var(--space-2);
+}
+@media (pointer: fine) {
+  .left-end {
+    min-height: var(--control-sm);
+  }
 }
 .latest {
   position: absolute;

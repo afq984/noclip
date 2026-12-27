@@ -92,9 +92,12 @@ export function leftLine(model: HubStore) {
     ${
       view.open
         ? html`<p class="muted">
-              The agent started these. Something else may be using them by now.
+              The agent started these.
+              <span class=${listed.length ? "" : "left-unsaid"}
+                >Something else may be using them by now.</span
+              >
             </p>
-            <ul>
+            <ul class="left-list">
               ${repeat(rows, rowId, (c) => html`<li>${row(c, "")}</li>`)}
             </ul>
             ${more ? html`<p class="muted">and ${more} more</p>` : nothing}
