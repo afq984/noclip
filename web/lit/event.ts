@@ -852,8 +852,8 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
         body =
           e.code === "row-too-large"
             ? html`<p class="system-note">Record too large to show</p>`
-            : e.code === "interrupted"
-              ? html`<p class="system-note">Interrupted</p>`
+            : e.code === "interrupted" || e.code === "cut-off"
+              ? html`<p class="system-note">${e.text}</p>`
               : e.code === "joined-late"
                 ? // The user has to see this without opening anything.
                   html`<p class="system-note">

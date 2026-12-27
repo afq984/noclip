@@ -173,7 +173,9 @@ type Hunk struct {
 ```
 
 Notice codes are `command-output`, `summary`, `background`, `task-notification`,
-`non-human-origin`, `row-too-large`, `row-overflow`, `failed`, `refused` and `interrupted`. Of `refused`, `asked` says
+`non-human-origin`, `row-too-large`, `row-overflow`, `failed`, `refused`, `interrupted` and, from a view of live
+messages alone, `joined-late` and `cut-off`. `cut-off` stands in the row of a message that the agent never finished,
+after its text: the harness doesn't keep that, so it's there only as long as the view. Of `refused`, `asked` says
 what the agent asked and noclip couldn't pass on; the text is its words, which are only cut for a command. The client renders an
 origin notice as a collapsed **System** step. Its target is `task notification` for `task-notification` and
 the origin kind for `non-human-origin`. The step body holds the notice text.

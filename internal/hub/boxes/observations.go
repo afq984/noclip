@@ -10,6 +10,7 @@ import (
 	"log"
 	"math"
 	"reflect"
+	"slices"
 
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
@@ -232,11 +233,11 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 		var match sql.NullInt64
 		var key, asked string
 		switch e.Kind {
-		case "receipt", "listed", "control_ok", "control_error":
+		case "receipt", "untaken", "listed", "control_ok", "control_error":
 			err := c.QueryRowContext(ctx, `SELECT r.hub_id,r.request_key,r.kind FROM box_requests r JOIN box_inputs i USING(box,source,request_key)
 				WHERE r.box=? AND i.instance=? AND i.process=? AND r.job=? AND r.state='dispatched' AND r.line_id=?
 				AND ?='stdout' AND CASE WHEN ? THEN r.kind='message' ELSE r.kind IN ('initialize','handshake','thread','interrupt','stop','models','settings','model','effort') END`,
-				k.Box, k.Instance, k.Process, k.Job, e.Correlation, stream, e.Kind == "receipt" || e.Kind == "listed").Scan(&match, &key, &asked)
+				k.Box, k.Instance, k.Process, k.Job, e.Correlation, stream, slices.Contains([]string{"receipt", "untaken", "listed"}, e.Kind)).Scan(&match, &key, &asked)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
@@ -270,6 +271,11 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 		if decision == "applied" && match.Valid {
 			if err := sendChanged(ctx, c, input{child: k, request: request{Key: key}, HubID: uint64(match.Int64)}, ""); err != nil {
 				return err
+			}
+			if e.Kind == "receipt" || e.Kind == "untaken" {
+				if err := settleSteer(ctx, c, k, uint64(match.Int64)); err != nil {
+					return err
+				}
 			}
 			if e.Kind == "control_ok" {
 				if err := saveModels(ctx, c, k, asked, match.Int64, e.Payload); err != nil {

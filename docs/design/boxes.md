@@ -1295,9 +1295,8 @@ What box work relies on about each harness, and ideas for the box tools' layout.
   - **Claude Code** queues it natively.
   - **Antigravity** holds the second prompt but ends the first turn early. So noclip holds the message itself, to
     keep turn ends clear (ACP probe trace, `TestRealAgyACPInterruption-steer`).
-  - **Codex's** `turn/steer` keeps the turn but restarts the model response with the new input. noclip steers
-    if Codex's own app steers on Enter, so the user gets what they'd get without interrupting. Whether it does is
-    unchecked.
+  - **Codex's** `turn/steer` keeps the turn but restarts the model response with the new input. noclip sends it
+    between two steps, where there is no response to cut off ([adapter-codex.md](adapter-codex.md), Turns).
 - **Antigravity resume:** its ACP session showed in the terminal app's `/resume` list, but continuing it wasn't
   probed.
 - **Developing noclip inside a box** needs nested user namespaces, since the gate uses them. This design allows them.

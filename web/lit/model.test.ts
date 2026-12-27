@@ -2380,6 +2380,15 @@ test("a box agent's word comes from its driver where that says more than its sta
     }),
     { word: "Couldn't start", line: "Error: no key" },
   );
+  // Where the hub knows the reason, its sentence stands there.
+  assert.deepEqual(
+    shown("failed", {
+      reason: "init_failed",
+      error: "Still open elsewhere.",
+      original: "active writer",
+    }),
+    { word: "Couldn't start", line: "Still open elsewhere." },
+  );
   assert.deepEqual(shown("stopping"), { word: "Stopping…" });
   assert.deepEqual(shown("stopped", { resume: true }), { word: "Stopped" });
   // A turn that was cut off is still said.
@@ -3635,6 +3644,186 @@ test("what an older app saved stays where it is while it can't be taken over", a
     model.storage.rewrite = async () => false;
   });
   assert.deepEqual(storage.get("drafts"), { "/new": "go" });
+});
+
+test("an older app's draft keeps every word where its two copies differ", async (t) => {
+  browser(t);
+  for (const [journal, stored, taken] of [
+    // The journal had no room for the rest of what was typed.
+    ["Fix the", "Fix the tests", "Fix the tests"],
+    ["Fix the tests", "Fix the", "Fix the tests"],
+    [
+      "Fix the tests",
+      "Fix all the tests",
+      "Fix the tests\n\nFix all the tests",
+    ],
+    // The database was read as having nothing.
+    [undefined, "Fix the tests", "Fix the tests"],
+  ] as const) {
+    const storage = new Map<string, unknown>([["drafts", { "/new": stored }]]);
+    const { model } = await creator(t, codexHost(), storage, (model) => {
+      model.storage.draftJournal = () => (journal ? { "/new": journal } : {});
+    });
+    model.navigate("/new");
+    assert.equal(model.draft, taken);
+    assert.equal((storage.get("newForm") as { text: string }).text, taken);
+    assert.deepEqual(storage.get("drafts"), {});
+  }
+});
+
+test("what couldn't be taken from an older app is taken at a later load, after a place is picked", async (t) => {
+  browser(t);
+  const file = {
+    id: "f1",
+    name: "notes.md",
+    media: "text/markdown",
+    bytes: 8,
+    blob: "x",
+  };
+  for (const [words, tray] of [
+    ["go", "/new"],
+    ["", "/new"],
+    // An earlier build moved the files before it knew the words would follow.
+    ["go", "new-agent"],
+  ] as const) {
+    const storage = new Map<string, unknown>([
+      ["drafts", words ? { "/new": words } : {}],
+      ["boxFiles", { [tray]: [file] }],
+    ]);
+    const hub = codexHost();
+    const first = await creator(t, hub, storage, (model) => {
+      model.storage.rewrite = async () => false;
+    });
+    first.model.agentStart.choose(first.model, {
+      place: { box: "host", folder: "d/noclip" },
+    });
+    await settle();
+    first.model.dispose();
+    const { model } = await creator(t, hub, storage);
+    model.navigate("/new");
+    assert.equal(model.draft, words);
+    assert.equal(model.agentStart.choice.place?.folder, "d/noclip");
+    assert.deepEqual(
+      model.boxFiles.of("new-agent").map((f) => f.name),
+      ["notes.md"],
+    );
+    const form = storage.get("newForm") as { files: string[] };
+    assert.deepEqual(form.files, ["f1"]);
+    assert.deepEqual(
+      (storage.get("drafts") as Record<string, string>)["/new"],
+      undefined,
+    );
+  }
+});
+
+test("the draft here is shown while an older app's can't be looked at", async (t) => {
+  browser(t);
+  const storage = new Map<string, unknown>([
+    ["newForm", { text: "new words", files: [] }],
+    ["drafts", { "/new": "old words" }],
+  ]);
+  const { model } = await creator(t, codexHost(), storage, (model) => {
+    model.storage.rewrite = async () => false;
+  });
+  model.navigate("/new");
+  assert.equal(model.draft, "new words");
+  assert.deepEqual(storage.get("drafts"), { "/new": "old words" });
+});
+
+/** The one file of an older app's New agent draft. */
+const oldFile = {
+  id: "f1",
+  name: "notes.md",
+  media: "text/markdown",
+  bytes: 8,
+  blob: "x",
+};
+
+test("words worked out in a write that aborts aren't shown without their file", async (t) => {
+  browser(t);
+  const storage = new Map<string, unknown>([
+    ["drafts", { "/new": "go" }],
+    ["boxFiles", { "/new": [oldFile] }],
+  ]);
+  const hub = codexHost();
+  const first = await creator(t, hub, storage, (model) => {
+    // No room: what's to be written is worked out, and then the transaction aborts.
+    model.storage.rewrite = async (keys, change) => {
+      change(Object.fromEntries(keys.map((key) => [key, storage.get(key)])));
+      return false;
+    };
+  });
+  first.model.navigate("/new");
+  assert.equal(first.model.draft, "");
+  first.model.dispose();
+  const { model } = await creator(t, hub, storage);
+  model.navigate("/new");
+  assert.equal(model.draft, "go");
+  assert.deepEqual(
+    model.boxFiles.of("new-agent").map((f) => f.name),
+    ["notes.md"],
+  );
+});
+
+test("an older draft that was taken and sent doesn't come back from the journal", async (t) => {
+  browser(t);
+  const journal: Record<string, string> = { "/new": "go" };
+  const hub = codexHost();
+  const file = { ...oldFile, blob: hub.attach.begin(oldFile) };
+  const storage = new Map<string, unknown>([
+    ["drafts", { "/new": "go" }],
+    ["boxFiles", { "/new": [file] }],
+  ]);
+  let ended = true;
+  const stored = (model: HubStore) => {
+    model.storage.draftJournal = () => ({ ...journal });
+    model.storage.journalDrafts = (drafts, keys) => {
+      if (ended) return;
+      for (const key of keys ?? [])
+        if (drafts[key] === undefined) delete journal[key];
+        else journal[key] = drafts[key];
+    };
+  };
+  // The app ends once the database has the draft: the journal and the file stay as they were.
+  (await creator(t, hub, storage, stored)).model.dispose();
+  storage.set("boxFiles", { "/new": [file] });
+  ended = false;
+  const second = await creator(t, hub, storage, stored);
+  second.model.agentStart.choose(second.model, {
+    place: { box: "host", folder: "d/noclip" },
+  });
+  second.model.navigate("/new");
+  assert.equal(second.model.draft, "go");
+  await second.model.agentStart.press(second.model, second.model.draft);
+  await settle();
+  assert.equal(second.sent.filter((m) => m.t === "agent.start").length, 1);
+  assert.equal(journal["/new"], undefined);
+  second.model.dispose();
+  const { model } = await creator(t, hub, storage, stored);
+  model.navigate("/new");
+  assert.equal(model.draft, "");
+  assert.deepEqual(model.boxFiles.of("new-agent"), []);
+});
+
+test("older words go once a later draft has them, unless a file of theirs isn't in it", async (t) => {
+  browser(t);
+  for (const [tray, left] of [
+    [[], undefined],
+    [[oldFile], "go"],
+  ] as const) {
+    const storage = new Map<string, unknown>([
+      ["newForm", { text: "go ahead", files: [] }],
+      ["drafts", { "/new": "go" }],
+      ["boxFiles", { "/new": tray }],
+    ]);
+    const { model } = await creator(t, codexHost(), storage);
+    model.navigate("/new");
+    assert.equal(model.draft, "go ahead");
+    assert.equal(
+      (storage.get("drafts") as Record<string, string>)["/new"],
+      left,
+    );
+  }
 });
 
 test("a late refusal doesn't bring back a message another tab has delivered", async (t) => {

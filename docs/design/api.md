@@ -981,7 +981,8 @@ With the host on, `welcome.boxes.off` isn't sent. While boxes are off, `agent.st
 - **Hub's words only.** The hub chooses box statuses, driver states, reasons, IDs and `turn`; no text from a box's
   output goes into them. A loss amount rests on the box's report and is for display only. The exception is
   `driver.error`, on a `failed` driver: the harness's last lines on stderr as plain text, at most 512 B and never cut
-  within a character, shown as text and deciding nothing. It's left out if nothing was printed.
+  within a character, shown as text and deciding nothing. It's left out if nothing was printed. Where the harness's adapter
+  knows the reason, `driver.error` is a sentence of the hub's, and `driver.original` has those lines.
 - **`line2` is from the box's output,** as `driver.error` is: it is for display only, cleaned, and decides nothing.
   While the agent works or is blocked it is the tool it last began to use in this turn ("Edit docs/start.md", with the path under the agent's
   folder, or the command; `src: "step"`), else the first line of what it has written in this turn (`src: "reply"`), else
@@ -1835,7 +1836,7 @@ don't fit a box agent, whose real IDs alone come to more; these figures are this
 | `questions` of one agent | 3,072 B; the rest are only counted in `moreQuestions` |
 | `background.tasks` of one agent | 3,072 B; one that Claude Code lists is then only counted in `agents` or `commands`, and a subagent that the turn waits for not at all, which `unlisted` says |
 | One `box.send.state` | 400 B |
-| `driver.error` | 512 B |
+| `driver.error` and `driver.original` | 512 B each |
 | One `agents.snapshot`, `agents.page` or `agents.delta` | 65,536 B, half of what closes the socket (`internal/hub/api/outbound.go:45–89`) |
 
 The hub bounds every other string of a record too, so one record never fills a page.

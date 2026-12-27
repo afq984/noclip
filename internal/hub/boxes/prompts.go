@@ -224,7 +224,7 @@ func (g *gate) mayDispatch(ctx context.Context, c *sql.Conn, w input, turn strin
 	if err := rows.Err(); err != nil {
 		return false, err
 	}
-	q.Clears = claude.Clears(claude.LineText(w.Body))
+	q.Clears = w.clears()
 	if len(ids) > 0 {
 		if err := c.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM agent_clears WHERE box=? AND hub_id=?)",
 			w.Box, ids[len(ids)-1]).Scan(&q.Cleared); err != nil {

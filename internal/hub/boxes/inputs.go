@@ -14,6 +14,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/wire"
+	"github.com/afq984/noclip/internal/hub/boxes/codex"
 )
 
 type child struct {
@@ -87,7 +88,7 @@ func scanInput(row interface{ Scan(...any) error }) (input, error) {
 	// A foreign child projects a zero ID but still has an outcome.
 	if !validSend || (w.State == "dispatched") != (w.InputID != 0) || (w.InputID != 0) != (w.Outcome != "") ||
 		cli != (w.State == "local" || w.LineID != "") ||
-		w.LineID != "" && (w.Body != nil) != (w.State == "held" || w.Outcome == "pending") {
+		w.LineID != "" && (w.Body != nil) != (w.State == "held" || w.Outcome == "pending" || w.Outcome == "written" && codex.Steers(w.Body)) {
 		return input{}, errStale
 	}
 	return w, nil
@@ -375,8 +376,8 @@ func allocate(ctx context.Context, c *sql.Conn, w *input, send *bool, hold bool,
 		var ok bool
 		if harness == "claude" {
 			ok, err = g.mayDispatch(ctx, c, *w, turn)
-		} else if ok, err = betweenTurns(ctx, c, *w, turn); ok {
-			err = encodeHeld(ctx, c, w)
+		} else if ok, err = takesNext(ctx, c, *w, turn); ok {
+			err = encodeHeld(ctx, c, w, turn)
 		}
 		if err != nil || !ok {
 			return err
@@ -517,13 +518,24 @@ func (r records) settleInput(ctx context.Context, w input, outcome client.Outcom
 const maxCuts = 3
 
 // takeBack settles a prompt of which the box says that nothing was written, and
-// that nothing will be under its input ID. It goes back on hold, before any later
-// one, while its run takes input. Otherwise it's discarded. stopped says the box
-// doesn't take the agent's input any more. Each cut leaves a gap in the IDs.
+// that nothing will be under its input ID, or which Codex says it didn't take. It
+// goes back on hold, before any later one, while its run takes input. Otherwise it's
+// discarded. stopped says the box doesn't take the agent's input any more. Each cut
+// leaves a gap in the IDs.
 func takeBack(ctx context.Context, c *sql.Conn, w input, stopped bool) error {
-	if err := changeOne(ctx, c, "DELETE FROM box_inputs WHERE box=? AND instance=? AND process=? AND input_id=? AND outcome='notWritten'",
+	if err := changeOne(ctx, c, "DELETE FROM box_inputs WHERE box=? AND instance=? AND process=? AND input_id=? AND outcome IN ('notWritten','written')",
 		w.Box, w.Instance, w.Process, w.InputID); err != nil {
 		return err
+	}
+	if codex.Steers(w.Body) { // which is for a turn that ends before it goes again
+		line, err := heldLine("codex", w.LineID, heldText(w.Body))
+		if err != nil {
+			return err
+		}
+		if err := changeOne(ctx, c, "UPDATE box_requests SET body=?,line_version=?,line_bytes=? WHERE box=? AND hub_id=? AND state='dispatched'",
+			line.Body, line.LineVersion, len(line.Body), w.Box, w.HubID); err != nil {
+			return err
+		}
 	}
 	var reason string
 	if err := c.QueryRowContext(ctx, `SELECT CASE WHEN ?3 OR NOT `+holdRuns+` THEN 'agent_gone'
@@ -592,7 +604,13 @@ func (r records) finishInput(ctx context.Context, w input, outcome client.Outcom
 			}
 		}
 		if outcome == client.NotWritten && w.Kind == "message" && w.LineID != "" {
-			return takeBack(ctx, c, w, stopped)
+			return takeBack(ctx, c, saved, stopped)
+		}
+		if outcome == client.Written && codex.Steers(saved.Body) {
+			if err := sendChanged(ctx, c, w, ""); err != nil {
+				return err
+			}
+			return settleSteer(ctx, c, w.child, w.HubID)
 		}
 		if err := changeOne(ctx, c, `UPDATE box_requests SET body=NULL,claimed=CASE WHEN ? THEN 0 ELSE claimed END
 			WHERE box=? AND source=? AND request_key=? AND job=? AND state='dispatched'`,

@@ -3839,6 +3839,10 @@ summary {
   font-size: var(--text-md);
   line-height: var(--leading-ui);
 }
+.start-failed details[open] .closed,
+.start-failed details:not([open]) .opened {
+  display: none;
+}
 .start-failed pre {
   max-width: 100%;
   font-family: var(--font-mono);

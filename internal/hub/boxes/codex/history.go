@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -84,6 +85,75 @@ func ReadHistory(ctx context.Context, home, thread string) (History, conv.Update
 		u.State = conv.Empty
 	}
 	return h, u, err
+}
+
+// Took says whether the turn that this SteerLine was for has its message, by the file of the
+// thread, which the process that got the line doesn't write any more. Later turns can be
+// another's. A file without that turn proves nothing.
+func Took(ctx context.Context, home string, line []byte) (bool, error) {
+	var l struct {
+		Params struct{ ThreadID, ExpectedTurnID, ClientUserMessageID string }
+	}
+	if !directory(home) || !Steers(line) || json.Unmarshal(line, &l) != nil || !uuid.MatchString(l.Params.ThreadID) {
+		return false, ErrInput
+	}
+	id, turn := l.Params.ClientUserMessageID, l.Params.ExpectedTurnID
+	ctx, cancel := context.WithTimeout(ctx, readFor)
+	defer cancel()
+	r, err := History{home: home, thread: l.Params.ThreadID}.open(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer r.Close()
+	text, named := PromptText(line), false // whether a later row names the next message of the turn
+	for at := r.End; ; {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		row, ok, err := r.Prev(at)
+		if err != nil {
+			return false, err
+		} else if !ok {
+			return false, errors.New("codex: the file doesn't have the turn")
+		}
+		at = row.Off
+		if !slices.ContainsFunc([]string{`"UserMessage"`, `"user"`, `"task_started"`}, func(s string) bool { return bytes.Contains(row.Data, []byte(s)) }) {
+			continue
+		}
+		var v struct {
+			Type    string
+			Payload struct {
+				Type, Role string
+				Turn       string `json:"turn_id"`
+				Item       struct {
+					Type string
+					ID   string `json:"client_id"`
+				}
+				Content []struct{ Text string }
+				In      struct {
+					Turn string `json:"turn_id"`
+				} `json:"internal_chat_message_metadata_passthrough"`
+			}
+		}
+		if json.Unmarshal(row.Data, &v) != nil {
+			continue
+		}
+		switch p := v.Payload; {
+		case v.Type == "event_msg" && p.Type == "item_completed" && p.Item.Type == "UserMessage":
+			if p.Item.ID == id {
+				return true, nil
+			}
+			named = named || p.Turn == turn
+		case v.Type == "event_msg" && p.Type == "task_started" && p.Turn == turn:
+			return false, nil
+		// Codex files the message first, and can be killed before it names it.
+		case v.Type == "response_item" && p.Type == "message" && p.Role == "user" && p.In.Turn == turn:
+			if !named && len(p.Content) == 1 && p.Content[0].Text == text {
+				return true, nil
+			}
+			named = false
+		}
+	}
 }
 
 // Before supplies conv.Pages.Earlier. Entry IDs are byte offsets plus

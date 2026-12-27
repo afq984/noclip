@@ -846,8 +846,21 @@ export class HubStore extends HubState {
     this.boxSupport = boxSupport;
     this.boxCreate.restore(creating);
     this.boxFiles.restore(files);
-    if (draft && !older) this.agentStart.restore(this, draft, starting);
-    else if (await this.agentStart.takeOver(this, this.drafts[newAgent]))
+    // What an earlier app kept is taken over, and tried again while it's still there.
+    const kept =
+      older ||
+      this.drafts[newAgent] ||
+      drafts?.[newAgent] ||
+      this.boxFiles.of(newAgent).length;
+    if (draft && !kept) this.agentStart.restore(this, draft, starting);
+    else if (
+      await this.agentStart.takeOver(
+        this,
+        this.drafts[newAgent],
+        draft,
+        starting,
+      )
+    )
       this.dropDraft(newAgent);
     // Before the messages: one restored as taken may carry the words.
     this.terminalWords.restore(terminalWords);

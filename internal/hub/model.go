@@ -210,7 +210,9 @@ type Driver struct {
 	// this run, or the one whose outcome still reads "unknown" after a Resume.
 	UserStopped bool `json:"userStopped,omitempty"`
 	// Error is the harness's last lines from a start that failed: its words, to show as text only.
-	Error string `json:"error,omitempty"`
+	// Where noclip knows the reason, Error is noclip's sentence and Original the harness's lines.
+	Error    string `json:"error,omitempty"`
+	Original string `json:"original,omitempty"`
 }
 
 // Ended reports whether the run is over: nothing about it changes before the next one.

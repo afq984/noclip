@@ -159,6 +159,9 @@ func (r *router) release(ctx context.Context, k child, pass outputPass, discard 
 			return err
 		}
 	}
+	if err := (records{r.local.db}).steersLeft(ctx, k.Box, k.Instance, k.Job); err != nil {
+		return err
+	}
 	var state string
 	err = r.local.db.Tx(ctx, func(c *sql.Conn) error {
 		var known, unknown, pending bool

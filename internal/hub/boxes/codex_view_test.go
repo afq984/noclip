@@ -1,11 +1,13 @@
 package boxes
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -71,10 +73,12 @@ func TestCodexConversation(t *testing.T) {
 					all = nil
 				}
 				for _, e := range u.Entries {
-					for len(all) > 0 && all[len(all)-1].ID >= e.ID {
-						all = all[:len(all)-1]
+					i, had := slices.BinarySearchFunc(all, e.ID, func(a conv.Entry, id int64) int { return cmp.Compare(a.ID, id) })
+					if had {
+						all[i] = e
+					} else {
+						all = slices.Insert(all, i, e)
 					}
-					all = append(all, e)
 				}
 				got = string(u.State)
 				for _, e := range all {
@@ -145,14 +149,25 @@ func TestCodexConversation(t *testing.T) {
 		return saved
 	})
 	check(t, os.WriteFile(dir+"/go-prompt2", nil, 0600))
-	const shown = "|> Look.|All done.|$ask refused: Which one?|failed: Not allowed."
+	shown := "|> Look.|All done.|$ask refused: Which one?|failed: Not allowed."
 	next(shown)
 
+	// What a Stop cuts off stays, also for who comes later, and what a terminal adds goes after it.
+	for file, text := range map[string]string{"takes-prompt3": "", "says-prompt3": codexTurn(thread1, "three", "inProgress") +
+		item("started", `"item":{"type":"agentMessage","id":"m2","text":""}`) + item("agentMessage/delta", `"itemId":"m2","delta":"I'd sa"`)} {
+		check(t, os.WriteFile(filepath.Join(dir, file), []byte(text), 0600))
+	}
+	f.message(t, "dev_phone", id, a.Agent, "Say it.")
+	next(shown + "|I'd sa…")
+	files(said("user", "input_text", "msg_2", "Say it."), `"event_msg","payload":{"type":"task_started"}`)
 	f.stopAgent(t, id, a.Agent)
 	f.ended(t, id, a.Agent)
-	files(said("user", "input_text", "msg_2", "And now?"), said("assistant", "output_text", "m2", "From a terminal."))
+	shown += "|> Say it.|I'd sacut-off: Cut off. Codex doesn't remember this part. It's gone once you leave this conversation."
+	next(shown)
+	page()(shown)
+	files(said("user", "input_text", "msg_3", "And now?"), said("assistant", "output_text", "m3", "From a terminal."))
 	next(shown + "|> And now?|From a terminal.")
-	files(said("assistant", "output_text", "m3", "Again.")) // the end is read, and nothing tells of this one
+	files(said("assistant", "output_text", "m4", "Again.")) // the end is read, and nothing tells of this one
 	next(shown + "|> And now?|From a terminal.|Again.")
 
 	// A conversation that was there isn't shown as empty once its file is gone.
@@ -173,9 +188,9 @@ func TestCodexConversation(t *testing.T) {
 }
 
 // The first message can begin before the view was told that the thread has an ID by now. If the
-// agent is gone by then, no more comes of it.
+// agent is gone by then, no more comes of it, and the page says so.
 func TestViewsCodexBegins(t *testing.T) {
-	for exited, want := range map[bool]string{false: "text:All do", true: "empty"} {
+	for exited, want := range map[bool]string{false: "text:All do", true: "text:All do|notice"} {
 		w := newWorld(t)
 		w.m.convs.asked = func(context.Context, viewKey) ([]codex.Asked, error) { return nil, nil }
 		a := w.agent("b", "x")

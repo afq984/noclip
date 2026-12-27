@@ -49,17 +49,21 @@ func Before(ctx context.Context, db *store.Store, box, session string) (before s
 	return before, at, err
 }
 
+// clears says whether a message is a /clear. Only Claude Code has one: to Codex it's text.
+func (w input) clears() bool {
+	return w.LineVersion == claude.LineVersion && claude.Clears(claude.LineText(w.Body))
+}
+
 // clearOrName saves of a message, as it goes to the agent, that it is a /clear: those
 // after it wait until its turn is over. The first other one with words of the user's own after
 // a move gives the agent its name, as the app names an agent after its first message.
 // An agent that another one started keeps the name it was given.
 func clearOrName(ctx context.Context, c *sql.Conn, w input) error {
-	text := heldText(w.Body)
-	if w.LineVersion == claude.LineVersion && claude.Clears(text) { // it may go again, if the box didn't take it
+	if w.clears() { // it may go again, if the box didn't take it
 		_, err := c.ExecContext(ctx, "INSERT OR IGNORE INTO agent_clears(box,hub_id) VALUES(?,?)", w.Box, w.HubID)
 		return err
 	}
-	words := withoutNote(text)
+	words := withoutNote(heldText(w.Body))
 	err := c.QueryRowContext(ctx, "SELECT words FROM send_comments WHERE box=? AND source=? AND request_key=?", w.Box, w.Source, w.Key).Scan(&words)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
