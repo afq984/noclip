@@ -105,7 +105,7 @@ func Took(ctx context.Context, home string, line []byte) (bool, error) {
 		return false, err
 	}
 	defer r.Close()
-	text, named := PromptText(line), int64(-1) // where the row begins that names the message before it
+	text, named := PromptText(line), false // whether a later row names the next message of the turn
 	for at := r.End; ; {
 		if err := ctx.Err(); err != nil {
 			return false, err
@@ -143,13 +143,15 @@ func Took(ctx context.Context, home string, line []byte) (bool, error) {
 			if p.Item.ID == id {
 				return true, nil
 			}
-			named = row.Off
+			named = named || p.Turn == turn
 		case v.Type == "event_msg" && p.Type == "task_started" && p.Turn == turn:
 			return false, nil
 		// Codex files the message first, and can be killed before it names it.
-		case v.Type == "response_item" && p.Type == "message" && p.Role == "user" && p.In.Turn == turn && row.Next != named &&
-			len(p.Content) == 1 && p.Content[0].Text == text:
-			return true, nil
+		case v.Type == "response_item" && p.Type == "message" && p.Role == "user" && p.In.Turn == turn:
+			if !named && len(p.Content) == 1 && p.Content[0].Text == text {
+				return true, nil
+			}
+			named = false
 		}
 	}
 }
