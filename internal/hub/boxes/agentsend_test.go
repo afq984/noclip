@@ -110,6 +110,8 @@ func TestSaveAgentRequest(t *testing.T) {
 	unnamed := start
 	unnamed.Name = "a\u202eb"
 	refused(ErrNotOffered, unnamed, allow)
+	f.exec(t, `INSERT INTO agent_models(box,agent,job,list,model,effort,since,due,message) VALUES(?,?,?,'[{"value":"big"}]','','',0,0,0)`,
+		made.ID, boss.Agent, boss.Run)
 	unlisted := start
 	unlisted.Model = "opusplan"
 	refused(ErrNotOffered, unlisted, allow)

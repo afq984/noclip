@@ -83,6 +83,8 @@ func TestMessagesBetweenAgents(t *testing.T) {
 		run(boss, 1, "You can write to agents you started", "news", "send", to)
 	}
 	run(inner, 1, "You can write to agents you started", "news", "send", boss.Agent)
+	f.exec(t, `INSERT INTO agent_models(box,agent,job,list,model,effort,since,due,message) VALUES(?,?,?,'[{"value":"big"}]','','',0,0,0)`,
+		launch.HostID, boss.Agent, boss.Run)
 	run(boss, 1, "can't be used", "news", "start", "--name", "x", "--model", "none")
 
 	second := start(boss, "second")
@@ -260,7 +262,7 @@ func TestMessageBound(t *testing.T) {
 		f.m.bound.take(pair, fmt.Sprint(i))
 	}
 	bad := start
-	bad.Model = "none"
+	bad.Harness = "none"
 	want(ask(helper, bad), "bad_request") // not counted
 	inner := want(ask(helper, start), "") // the 30th that boss set off
 	want(ask(boss, start), "limit")       // directly
