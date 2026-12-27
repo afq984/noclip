@@ -436,7 +436,7 @@ for (const size of [
       await model(page).click();
       await row(page, "GPT C").click();
       await expect(pressed).toHaveText("medium");
-      await expect(model(page)).toHaveText(/^GPT C\s· medium$/);
+      await expect(model(page)).toHaveText("GPT C · medium");
       // Each has its own, and a pick goes along to another.
       await row(page, "GPT D").click();
       await expect(pressed).toHaveText("low");
