@@ -19,6 +19,10 @@ StandardError=journal
 # Only the unit ends what agents left behind: the host box has no PID
 # namespace of its own.
 KillMode=control-group
+# The box program gives each agent a cgroup of its own, to say what an ended one
+# left running. Only these two controllers: cpu or io here would change how they
+# are shared among all the user's programs.
+Delegate=memory pids
 # A stop that waits longer than the hub does reads as unconfirmed.
 TimeoutStopSec=10
 # The hub starts it again when it is next used.

@@ -5,12 +5,14 @@ import (
 	"crypto/rand"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"log"
 	"maps"
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"sync"
@@ -49,6 +51,10 @@ func main() {
 	if err := b.budget.Probe(); err != nil {
 		log.Fatalf("journal probe in %s: %v", *state, err)
 	}
+	self, err := os.ReadFile("/proc/self/cgroup")
+	if err == nil {
+		b.cgroups = hostCgroup(cgroupMount, string(self), os.Getpid())
+	}
 	for {
 		c, err := l.Accept()
 		if err != nil {
@@ -69,6 +75,10 @@ type box struct {
 	children   map[int]*child
 	startID    uint64
 	startReply wire.Reply
+	// cgroups is where each process gets a cgroup of its own, or "".
+	cgroups string
+	// forgotten are the cgroups of forgotten processes that still have some.
+	forgotten map[int]string
 }
 
 type child struct {
@@ -79,6 +89,7 @@ type child struct {
 	streams     map[string]*journal.Stream
 	exit        *int
 	exitUnknown bool
+	cgroup      string // "" without one of its own
 }
 
 func (b *box) serve(c net.Conn) {
@@ -127,6 +138,10 @@ func (b *box) handle(q wire.Request) wire.Reply {
 		return b.start(q)
 	case "list":
 		return b.list(q)
+	case "left":
+		return b.left(q)
+	case "endLeft":
+		return b.endLeft(q)
 	}
 	b.mu.Lock()
 	p := b.children[q.Process]
@@ -147,6 +162,16 @@ func (b *box) handle(q wire.Request) wire.Reply {
 			return wire.Reply{Error: "process running"}
 		}
 		delete(b.children, q.Process)
+		if p.cgroup != "" {
+			if populated(p.cgroup) {
+				if b.forgotten == nil {
+					b.forgotten = map[int]string{}
+				}
+				b.forgotten[q.Process] = p.cgroup
+			} else {
+				removeCgroup(p.cgroup)
+			}
+		}
 		if p.groupErr == nil {
 			unix.Close(p.group)
 		}
@@ -255,10 +280,49 @@ func (b *box) spawn(q wire.Request) (*child, *exec.Cmd, error) {
 	if len(q.Args) == 0 {
 		return nil, nil, errors.New("missing command")
 	}
+	// The process gets a cgroup of its own where it can; else it starts as it
+	// would without.
+	if b.cgroups != "" {
+		dir := filepath.Join(b.cgroups, fmt.Sprintf("run-%d", q.ID))
+		if fd, err := makeCgroup(dir); err != nil {
+			log.Printf("cgroup %s: %v", dir, err)
+		} else {
+			p, cmd, err := b.run(q, &syscall.SysProcAttr{Setpgid: true, UseCgroupFD: true, CgroupFD: fd})
+			unix.Close(fd)
+			if err == nil {
+				p.cgroup = dir
+				return p, cmd, nil
+			}
+			os.Remove(dir)
+			log.Printf("start in cgroup %s: %v", dir, err)
+		}
+	}
+	return b.run(q, &syscall.SysProcAttr{Setpgid: true})
+}
+
+func makeCgroup(dir string) (int, error) {
+	if err := os.Mkdir(dir, 0700); err != nil {
+		return -1, err
+	}
+	fd, err := unix.Open(dir, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		os.Remove(dir)
+	}
+	return fd, err
+}
+
+func (b *box) run(q wire.Request, attr *syscall.SysProcAttr) (_ *child, _ *exec.Cmd, err error) {
 	cmd := exec.Command(q.Args[0], q.Args[1:]...)
 	cmd.Dir, cmd.Env = q.Dir, q.Env
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = attr
 	p := &child{streams: make(map[string]*journal.Stream)}
+	defer func() {
+		if err != nil {
+			for _, s := range p.streams {
+				s.Forget()
+			}
+		}
+	}()
 	// Own the readers separately so Wait cannot cut off trailing output.
 	for name, dst := range map[string]*io.Writer{"stdout": &cmd.Stdout, "stderr": &cmd.Stderr} {
 		s, w, err := b.budget.Pipe()

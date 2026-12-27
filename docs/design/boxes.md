@@ -85,6 +85,21 @@ The box program gets only `HOME` and a box's `PATH`, and keeps the user manager'
 namespace: stopping the unit ends its control group, but after a crash of the box program agents can work on
 until systemd ends them, and what they started through `systemd-run --user` is outside the unit and goes on.
 
+### What an ended agent left running
+
+The box program starts each agent in a cgroup of its own inside the unit's (`Delegate=memory pids`; with `yes`, cpu
+and io would be turned on for the whole slice, the user's other services too). What an agent starts stays in that
+cgroup through `setsid`, daemonizing and a cleared environment, so membership says which run a process is from without
+reading any environment. A command run through `systemd-run --user`, Docker or another daemon isn't in it, and a
+process of the same user can move itself out: this reports what is left, it doesn't contain it. A daemon that an
+agent happened to start, such as a Bazel server, is listed although others may use it.
+
+The box answers `left` with what each ended process left, a row for each process whose parent isn't left too, and
+`endLeft` ends one row with all under it, on SIGTERM and after 10 s on SIGKILL, only when asked. It makes cgroups
+only as the main process of `noclip-host.service`, and starts a process without one where it can't. A host box that
+was running at an update has none until it is next started, so nothing is shown for its runs; that doesn't mean that
+nothing runs.
+
 In the hub the host is one more box record, under the ID `host`, turned on by `host_agents = true`
 (`internal/hub/boxes/host.go`). Its setup is chosen by that ID alone and has no step that fills a home: the record is
 never made by `Create`, which copies logins into the home of the box it inserts, here the user's own. Its creator is
