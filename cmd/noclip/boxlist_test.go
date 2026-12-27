@@ -220,7 +220,7 @@ func TestServeTellsTheAppAboutBoxes(t *testing.T) {
 				Off       string
 			}
 			createCheck(t, json.Unmarshal(welcome["boxes"], &told))
-			if len(told.Harnesses) != 2 || (told.Off == "") != (tc.off == "") || !strings.Contains(told.Off, tc.off) {
+			if len(told.Harnesses) != len(boxes.Harnesses()) || (told.Off == "") != (tc.off == "") || !strings.Contains(told.Off, tc.off) {
 				t.Fatalf("welcome.boxes: %s", welcome["boxes"])
 			}
 			want := ""
