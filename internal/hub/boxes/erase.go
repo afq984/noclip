@@ -143,7 +143,22 @@ func (r records) erase(ctx context.Context, b box, step int) error {
 				}
 				return nil
 			})
-			if err == nil || errors.Is(err, unix.ENOENT) {
+			if err == nil {
+				return r.finishHome(ctx, b.ID, parentDir, data)
+			}
+		}
+		if errors.Is(err, unix.ENOENT) {
+			// Start can recreate noclip/boxes while the data disk is offline.
+			// Neither a missing box nor a missing home proves it was erased.
+			var recorded bool
+			if err := r.db.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM box_folders
+				WHERE box=? AND role='home')`, b.ID).Scan(&recorded); err != nil {
+				return err
+			}
+			if recorded {
+				return errors.New("The box's home isn't there. Check that the data folder is available and try again.")
+			}
+			if data >= 0 {
 				err = unix.Unlinkat(dir, b.ID, unix.AT_REMOVEDIR)
 			}
 		}
@@ -157,6 +172,30 @@ func (r records) erase(ctx context.Context, b box, step int) error {
 	// durably, nothing below that name can reappear. Until all these
 	// syncs finish, a power cut leaves the deleting row for startup.
 	return parentDir.Sync()
+}
+
+// Only forget a verified home after its removal is durable. A crash in
+// between leaves the record, so startup asks before leaving any files.
+func (r records) finishHome(ctx context.Context, id string, boxes *os.File, data int) error {
+	removeErr := unix.Unlinkat(int(boxes.Fd()), id, unix.AT_REMOVEDIR)
+	parent := boxes
+	if removeErr != nil {
+		// An unexpected sibling can keep the box directory in place.
+		// Sync it instead so removing the sibling and retrying still works.
+		f, err := openFolder(data)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		parent = f
+	}
+	if err := parent.Sync(); err != nil {
+		return err
+	}
+	if _, err := r.db.DB.ExecContext(ctx, "DELETE FROM box_folders WHERE box=? AND role='home'", id); err != nil {
+		return err
+	}
+	return removeErr
 }
 
 func openFolder(dir int) (*os.File, error) {

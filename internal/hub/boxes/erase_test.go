@@ -134,6 +134,7 @@ func TestEraseMissingParents(t *testing.T) {
 	for _, step := range []int{journalDir, runtimeDir} {
 		check(t, f.erase(t.Context(), b, step))
 	}
+	disk := b.DataHome
 	b.DataHome = t.TempDir() + "/data"
 	for _, dir := range []string{b.DataHome, b.DataHome + "/noclip", b.DataHome + "/noclip/boxes"} {
 		if err := f.erase(t.Context(), b, dataDir); err == nil || !strings.Contains(err.Error(), "data folder") {
@@ -141,7 +142,18 @@ func TestEraseMissingParents(t *testing.T) {
 		}
 		check(t, os.Mkdir(dir, 0700))
 	}
-	// With boxes reachable, a missing box can be the result of an earlier attempt.
+	// Even an empty box directory doesn't account for a recorded home.
+	check(t, os.Mkdir(b.targets()[dataDir], 0700))
+	if err := f.erase(t.Context(), b, dataDir); err == nil {
+		t.Fatal("accepted a missing home that is still on record")
+	}
+	// Retry with the original disk. Only this verified removal can clear
+	// the home record and make an empty directory safe to clean up.
+	empty := b.DataHome
+	b.DataHome = disk
+	check(t, f.erase(t.Context(), b, dataDir))
+	b.DataHome = empty
+	check(t, f.erase(t.Context(), b, dataDir))
 	check(t, f.erase(t.Context(), b, dataDir))
 }
 

@@ -60,6 +60,12 @@ func TestDeleteCrash(t *testing.T) {
 		check(t, err)
 		m := lockRoot(t, b.RuntimeDir)
 		check(t, m.Attach(db))
+		if cut == "home" {
+			// Stop the write after the filesystem step. The trigger vanishes on restart.
+			_, err := db.DB.Exec(`CREATE TEMP TRIGGER cut BEFORE DELETE ON box_folders
+				WHEN OLD.role='home' BEGIN SELECT RAISE(ABORT,'cut'); END`)
+			check(t, err)
+		}
 		kill := func(stage string) {
 			if cut == stage {
 				syscall.Kill(os.Getpid(), syscall.SIGKILL)
@@ -67,6 +73,9 @@ func TestDeleteCrash(t *testing.T) {
 		}
 		m.OnChange(func(v hub.Box) {
 			if v.Deletion != nil {
+				if v.Reason == "delete_files" {
+					kill("home")
+				}
 				kill("files")
 				t.Errorf("unexpected block: %+v", v)
 			}
@@ -79,7 +88,7 @@ func TestDeleteCrash(t *testing.T) {
 		time.Sleep(5 * time.Second)
 		t.Fatal("missed cut")
 	}
-	for _, cut := range []string{"deleting", "stop", "show", "reset-failed", "output", "journal", "runtime", "records", "removed"} {
+	for _, cut := range []string{"deleting", "stop", "show", "reset-failed", "output", "journal", "runtime", "home", "records", "removed"} {
 		t.Run(cut, func(t *testing.T) {
 			f, b, names := deletionFixture(t)
 			check(t, f.starting(t.Context(), b))
@@ -111,9 +120,23 @@ func TestDeleteCrash(t *testing.T) {
 			}
 			f.db = nil
 			f.reopen(t)
+			if cut == "home" || cut == "records" {
+				if _, err := os.Stat(names[dataDir]); !os.IsNotExist(err) {
+					t.Fatal("box directory still present", err)
+				}
+				var recorded bool
+				check(t, f.db.DB.QueryRow("SELECT EXISTS(SELECT 1 FROM box_folders WHERE box=? AND role='home')", b.ID).Scan(&recorded))
+				if recorded != (cut == "home") {
+					t.Fatal("unexpected home record", recorded)
+				}
+			}
 			m := lockRoot(t, b.RuntimeDir)
 			check(t, m.Attach(f.db))
 			check(t, m.Supervise(t.Context(), deletionSetup(b)))
+			if cut == "home" {
+				until(t, "restart asks about missing home", func() bool { return m.last(b.ID, "delete_files") })
+				check(t, m.Delete(b.ID, deletionSetup(b), true))
+			}
 			waitDeleted(t, f, b.ID)
 			for _, n := range names {
 				if _, err := os.Lstat(n); !os.IsNotExist(err) {
@@ -220,6 +243,14 @@ func TestDeleteMissingData(t *testing.T) {
 	if v.Reason != "delete_files" || v.Deletion == nil || !strings.Contains(v.Deletion.Why, "data folder") ||
 		!slices.Equal(v.Deletion.Left, []string{names[dataDir]}) {
 		t.Fatalf("missing data folder: %s %+v", v.Reason, v.Deletion)
+	}
+	// New box or Start can recreate these parents while the disk is offline.
+	check(t, os.MkdirAll(disk+"-offline/noclip/boxes", 0700))
+	check(t, m.Delete(b.ID, s, false))
+	<-updates
+	if v := <-updates; v.Reason != "delete_files" || v.Deletion == nil ||
+		!slices.Equal(v.Deletion.Left, []string{names[dataDir]}) {
+		t.Fatalf("empty boxes folder: %s %+v", v.Reason, v.Deletion)
 	}
 	check(t, m.Delete(b.ID, s, true))
 	waitDeleted(t, f, b.ID)
