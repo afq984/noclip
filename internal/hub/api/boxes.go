@@ -187,7 +187,7 @@ func (x *connection) startAgent(id string, req map[string]json.RawMessage) {
 		x.reply(id, boxError("not_found", "not_found", nil), 0)
 	case given("session") && (q.Box != launch.HostID || kept.Agent != "claude" || q.Harness != "claude"):
 		x.err(id, "not_supported") // a box has no conversation noclip didn't start
-	case !boxKey.MatchString(q.Key) || q.Harness == "" || given("folder") && badFolder(q.Folder) || given("model") && badModel(q.Model) || given("effort") && badModel(q.Effort) ||
+	case !boxKey.MatchString(q.Key) || q.Harness == "" || given("folder") && badFolder(q.Folder) || given("model") && !agentwire.ValidModel(q.Model) || given("effort") && !agentwire.ValidModel(q.Effort) ||
 		given("name") && !agentwire.ValidName(q.Name) || given("message") && (extra || !q.Message.Valid(x.s.Queue.Limits.TextBytes)):
 		x.err(id, "bad_request")
 	case given("mode") && q.Mode == "": // an empty one here would mean the default
@@ -319,7 +319,7 @@ func (x *connection) configureAgent(id string, req map[string]json.RawMessage) {
 	switch _, listed := x.s.State.ListedBox(q.Box); {
 	case !listed:
 		x.reply(id, boxError("not_found", "not_found", nil), 0)
-	case !boxKey.MatchString(q.Key) || q.Run == "" || !model && !effort || model && badModel(q.Model) || effort && badModel(q.Effort):
+	case !boxKey.MatchString(q.Key) || q.Run == "" || !model && !effort || model && !agentwire.ValidModel(q.Model) || effort && !agentwire.ValidModel(q.Effort):
 		x.err(id, "bad_request")
 	default:
 		go func() { // the change goes on when this connection drops
@@ -410,15 +410,11 @@ func (s *Server) resumed(q boxes.AgentResume, run string, err error) map[string]
 	return s.refusedAgent("agent.resume", q.Box, q.Agent, err)
 }
 
-// badFolder, badModel and agentwire.ValidName are the forms refused whatever the box's state (api.md §2.9).
+// badFolder, agentwire.ValidModel and agentwire.ValidName are the forms refused whatever the box's state (api.md §2.9).
 func badFolder(folder string) bool {
 	odd := func(part string) bool { return part == "" || part == "." || part == ".." }
 	return folder != "/" && (wireSize(folder) > 256 || strings.ContainsFunc(folder, unicode.IsControl) ||
 		slices.ContainsFunc(strings.Split(strings.TrimPrefix(folder, "/"), "/"), odd))
-}
-
-func badModel(model string) bool {
-	return model == "" || wireSize(model) > 128 || strings.HasPrefix(model, "-") || strings.ContainsFunc(model, unicode.IsControl)
 }
 
 // wireSize is what a string takes in a message, without its quotes.
