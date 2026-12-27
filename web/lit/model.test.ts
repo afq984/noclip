@@ -3458,6 +3458,44 @@ test("what an older app saved stays where it is while it can't be taken over", a
   assert.deepEqual(storage.get("drafts"), { "/new": "go" });
 });
 
+test("a late refusal doesn't bring back a message another tab has delivered", async (t) => {
+  const tab = tabs(t);
+  const hub = codexHost();
+  tab("a");
+  const a = await starter(t, hub);
+  const release = refuseStart(a.model);
+  const pressed = a.start("deploy");
+  await settle();
+  // The other tab loads with the start waiting, asks, and the agent starts.
+  tab("b");
+  await creator(t, hub, a.storage);
+  assert.deepEqual(keys(a.storage), []);
+  release();
+  await pressed;
+  await settle();
+  assert.equal((a.storage.get("newForm") as { text: string }).text, "");
+});
+
+test("a sent file stays stored while the start and draft that name it couldn't be cleared", async (t) => {
+  browser(t);
+  const kept = { name: "notes.md", media: "text/markdown", bytes: 8 };
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host");
+  const blob = hub.attach.begin(kept);
+  const storage = new Map<string, unknown>([
+    ["newForm", { place: { box: "host", folder: "d/noclip" }, files: ["f1"] }],
+    ["boxFiles", { "new-agent": [{ ...kept, id: "f1", blob }] }],
+  ]);
+  const a = await starter(t, hub, storage);
+  a.model.storage.rewrite = async () => false;
+  await a.start("go");
+  await settle();
+  assert.equal(
+    (storage.get("boxFiles") as Record<string, unknown[]>)["new-agent"]!.length,
+    1,
+  );
+});
+
 test("a start's message is saved before the start is dropped", async (t) => {
   const hub = new MockHub(fixtures);
   hub.boxes.load("host");

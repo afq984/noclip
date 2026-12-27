@@ -386,14 +386,19 @@ export class AgentStart {
     void model.storage.set("newForm", this.form(model));
   }
   /** Saves a start's message as the draft again, into an empty one or its own. Newer words stay,
-   * and the start keeps the message. */
+   * and the start keeps the message. Not once another tab has had the start answered, or has
+   * discarded it. */
   private saveBack(model: HubStore, record: Starting) {
     const back = this.form(model);
-    void model.storage.update<Choice>("newForm", (saved) =>
-      (saved?.text || saved?.files?.length) && !itsOwn(saved, record)
-        ? saved
-        : back,
-    );
+    void model.storage.rewrite(["newForm", "newStarts"], (stored) => {
+      const saved = stored.newForm as Choice | undefined;
+      const starts = stored.newStarts as Starting[] | undefined;
+      const room =
+        !(saved?.text || saved?.files?.length) || itsOwn(saved, record);
+      return room && starts?.some((s) => s.key === record.key)
+        ? { newForm: back }
+        : {};
+    });
   }
   /** The words of New agent's draft. */
   get words() {
@@ -844,16 +849,20 @@ export class AgentStart {
     // What it was made from goes only once it's saved: else the start is asked again.
     if (!(await saved)) return;
     let kept: string[] = [];
-    await model.storage.rewrite(["newForm", "newStarts"], (stored) => {
-      const form = done(stored.newForm as Choice | undefined);
-      kept = form.files ?? [];
-      const starts = (stored.newStarts ?? []) as Starting[];
-      return {
-        newForm: form,
-        newStarts: starts.filter((s) => s.key !== record.key),
-      };
-    });
-    if (files) model.boxFiles.went(model, newDraft, files, kept);
+    const cleared = await model.storage.rewrite(
+      ["newForm", "newStarts"],
+      (stored) => {
+        const form = done(stored.newForm as Choice | undefined);
+        kept = form.files ?? [];
+        const starts = (stored.newStarts ?? []) as Starting[];
+        return {
+          newForm: form,
+          newStarts: starts.filter((s) => s.key !== record.key),
+        };
+      },
+    );
+    // Unwritten, the saved draft and start still have them.
+    if (files && cleared) model.boxFiles.went(model, newDraft, files, kept);
   }
   /** The list changed: the screen becomes the conversation once its agent is in it. */
   listed(model: HubStore) {
