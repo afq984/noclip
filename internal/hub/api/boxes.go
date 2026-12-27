@@ -37,6 +37,8 @@ type Boxes struct {
 	Send func(ctx context.Context, q boxes.Send, text, perAgent int) (boxes.SendState, error)
 	// Cancel runs send.cancel of a message that Send took.
 	Cancel func(ctx context.Context, device, rid string) (boxes.SendState, error)
+	// EndLeft runs agent.endLeft.
+	EndLeft func(ctx context.Context, box, agent string, which []hub.LeftCommand) error
 	// Stop runs agent.stop.
 	Stop func(context.Context, boxes.AgentStop) error
 	// Resume runs agent.resume, and returns the new run.
@@ -109,6 +111,8 @@ func (x *connection) boxRequest(id, t string, req map[string]json.RawMessage) {
 		x.startAgent(id, req)
 	case t == "agent.stop":
 		x.stopAgent(id, req)
+	case t == "agent.endLeft":
+		x.endLeft(id, req)
 	case t == "agent.models":
 		x.agentModels(id, req)
 	case t == "agent.commands":
@@ -238,6 +242,27 @@ func (s *Server) stopped(q boxes.AgentStop, err error) map[string]any {
 		return map[string]any{"t": "ok"}
 	}
 	return s.refusedAgent("agent.stop", q.Box, q.Agent, err)
+}
+
+// endLeft answers agent.endLeft. It says that the commands were signalled, or
+// were gone; the agent's list says which are still there.
+func (x *connection) endLeft(id string, req map[string]json.RawMessage) {
+	at := get[hub.BoxRef](req, "box")
+	which := get[[]hub.LeftCommand](req, "commands")
+	switch _, listed := x.s.State.ListedBox(at.Box); {
+	case !listed:
+		x.reply(id, boxError("not_found", "not_found", nil), 0)
+	case len(which) == 0 || len(which) > 64 || x.s.Boxes.EndLeft == nil:
+		x.err(id, "bad_request")
+	default:
+		go func() { // the end goes on when this connection drops
+			if err := x.s.Boxes.EndLeft(context.Background(), at.Box, at.Agent, which); err != nil {
+				x.reply(id, x.s.refusedAgent("agent.endLeft", at.Box, at.Agent, err), 0)
+				return
+			}
+			x.reply(id, map[string]any{"t": "ok"}, 0)
+		}()
+	}
 }
 
 // renameAgent answers agent.rename. The name is the user's from then on; an

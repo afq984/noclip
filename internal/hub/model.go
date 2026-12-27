@@ -248,6 +248,9 @@ type Agent struct {
 	Background *BoxBackground `json:"background,omitempty"`
 	// Elsewhere says that another program has a live host agent's session, or wrote in it.
 	Elsewhere *BoxElsewhere `json:"elsewhere,omitempty"`
+	// Left is what ended runs of a host agent left running; nil for nothing, and
+	// while the hub can't tell.
+	Left *LeftRunning `json:"left,omitempty"`
 
 	ScreenCheck   string           `json:"-"`
 	ScreenClear   bool             `json:"-"`
@@ -326,6 +329,23 @@ type BoxElsewhere struct {
 	Terminal bool   `json:"terminal,omitempty"` // by its own word
 	Since    int64  `json:"since,omitempty"`    // when the hub saw it come, or go
 	PID      int    `json:"pid,omitempty"`      // while open
+}
+
+// LeftRunning is the commands that ended runs of an agent left running, the
+// oldest first, and how many more there are than are listed.
+type LeftRunning struct {
+	Commands []LeftCommand `json:"commands"`
+	More     int           `json:"more,omitempty"`
+}
+
+// LeftCommand is one of them. Run, PID and Start name it to agent.endLeft.
+// Since is when it started, in Unix milliseconds. Command may hold secrets.
+type LeftCommand struct {
+	Run     string `json:"run"`
+	PID     int    `json:"pid"`
+	Start   uint64 `json:"start"`
+	Since   int64  `json:"since"`
+	Command string `json:"command"`
 }
 
 // BoxQuestion is one thing a box agent asks. ID is the hub's, the words the harness's.

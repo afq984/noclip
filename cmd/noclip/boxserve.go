@@ -43,6 +43,8 @@ type hubBoxes struct {
 	recalled func(box, agent, run, step, reply string, at int64, asked map[string]int64)
 	// elsewhere is told of another program in a host agent's session. It must not wait.
 	elsewhere func(box, agent, run string, now *hub.BoxElsewhere)
+	// left is told what a host agent's ended runs left running. It must not wait.
+	left func(box, agent string, now *hub.LeftRunning)
 }
 
 var errBoxRecords = errors.New("the hub can't set up its box records")
@@ -76,7 +78,7 @@ func (h *hubBoxes) on() (*boxes.Manager, error) {
 			h.tell(b)
 		}
 	})
-	events := boxes.AgentEvents{Changed: later(h.read)}
+	events := boxes.AgentEvents{Changed: later(h.read), Left: h.left}
 	if tell := h.elsewhere; tell != nil {
 		events.Elsewhere = func(a boxes.AgentRun, now *hub.BoxElsewhere) { tell(a.Box, a.Agent, a.Run, now) }
 	}
@@ -365,6 +367,17 @@ func (h *hubBoxes) stop(serving hubServing) func(context.Context, boxes.AgentSto
 		err = m.StopAgent(ctx, q)
 		h.read(q.Box) // the driver reads stopping at once
 		return err
+	}
+}
+
+// endLeft runs the app's agent.endLeft.
+func (h *hubBoxes) endLeft(serving hubServing) func(context.Context, string, string, []hub.LeftCommand) error {
+	return func(ctx context.Context, box, agent string, which []hub.LeftCommand) error {
+		m, _, err := h.ready(serving, box)
+		if err != nil {
+			return fmt.Errorf("%w: %w", boxes.ErrNotOpen, err)
+		}
+		return m.EndLeft(ctx, box, agent, which)
 	}
 }
 

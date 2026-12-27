@@ -563,7 +563,7 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 		x.asks(id, t, m, term, req)
 	case "elsewhere.fetch", "elsewhere.dismiss":
 		x.elsewhere(id, t, req)
-	case "box.create", "box.start", "box.stop", "box.delete", "agent.start", "agent.stop", "agent.resume", "agent.discard", "agent.models", "agent.commands", "agent.configure", "agent.rename":
+	case "box.create", "box.start", "box.stop", "box.delete", "agent.start", "agent.stop", "agent.endLeft", "agent.resume", "agent.discard", "agent.models", "agent.commands", "agent.configure", "agent.rename":
 		x.boxRequest(id, t, req)
 	case "box.send":
 		x.boxSend(id, req)

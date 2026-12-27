@@ -45,6 +45,9 @@ type AgentEvents struct {
 	// the end of its session's file. Once for each, at most, and for agents of
 	// different boxes at once.
 	Recalled Recalled
+	// Left is told what ended runs of a host agent left running, nil for none.
+	// Changed comes after it. It must not wait.
+	Left func(box, agent string, now *hub.LeftRunning)
 }
 
 // OnAgents sets who is told of agents. Set it once, after Attach and before any
@@ -139,6 +142,7 @@ type liveLoop struct {
 	stops  map[string]*stopping
 	left   map[string]leftOpen // runs whose process is gone and output isn't
 	others others              // programs in the sessions of the host's agents
+	ran    leftRunning         // what the host's ended processes left
 	beside sync.WaitGroup
 }
 
@@ -149,6 +153,7 @@ func (m *Manager) live(r *router, pass outputPass, wake <-chan struct{}) error {
 	x := &liveLoop{router: r, m: m, own: client.New(fmt.Sprintf("/proc/self/fd/%d", r.socket), r.client.Instance()),
 		owed: make(map[string]bool), stops: make(map[string]*stopping), left: make(map[string]leftOpen)}
 	defer x.beside.Wait()
+	defer x.forgetLeft()
 	defer x.own.Close()
 	defer cancel()
 	defer func() { m.busy.Add(-x.busy) }()
@@ -253,6 +258,7 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 			}
 		}
 	}
+	x.lookLeft(ctx)
 	if err == nil {
 		err = x.finishReleases(ctx)
 	}

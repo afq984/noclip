@@ -574,7 +574,7 @@ func run() error {
 	// before anything changes a box
 	host := &hubBoxes{db: db, off: off, hostAgents: cfg.HostAgents && !*headless}
 	host.tell, host.read = tellBox(db, registry)
-	host.doing, host.elsewhere = registry.Doing, registry.Elsewhere
+	host.doing, host.elsewhere, host.left = registry.Doing, registry.Elsewhere, registry.Left
 	host.recalled = registry.Recalled
 	host.shown = func(box string) []hub.Agent {
 		host.read(box)
@@ -648,6 +648,7 @@ func run() error {
 		}
 		web.handler.Boxes.Start, web.handler.Boxes.Stop = host.start(serving), host.stop(serving)
 		web.handler.Boxes.Resume = host.resume(serving)
+		web.handler.Boxes.EndLeft = host.endLeft(serving)
 		web.handler.Boxes.Models, web.handler.Boxes.Configure = host.models, host.configure
 		web.handler.Boxes.Rename, web.handler.Boxes.Commands = host.rename, host.commands
 		web.handler.Boxes.Converse, web.handler.Boxes.Send, web.handler.Boxes.Cancel = host.converse, host.send, host.cancel
