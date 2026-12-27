@@ -439,7 +439,7 @@ test("a question asked under Screen has its button once back", async ({
     const question = agent!.chatQuestion;
     window.__mockHub!.patchAgent("local", "builder", {
       chatQuestion: undefined,
-    });
+    } as never);
     return question;
   });
   await log.evaluate((el) => (el.scrollTop = 0));
@@ -447,7 +447,9 @@ test("a question asked under Screen has its button once back", async ({
   await view("screen");
   await page.evaluate(
     (chatQuestion) =>
-      window.__mockHub!.patchAgent("local", "builder", { chatQuestion }),
+      window.__mockHub!.patchAgent("local", "builder", {
+        chatQuestion,
+      } as never),
     question,
   );
   await page.waitForTimeout(200);
