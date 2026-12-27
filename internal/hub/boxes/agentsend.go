@@ -248,7 +248,7 @@ func (m *Manager) saveAgentStart(ctx context.Context, s Setup, q AgentRequest, r
 		folder = q.Folder
 	}
 	// The start would refuse it too, but as a fault to try again.
-	if q.Name != "" && !agentwire.ValidName(q.Name) {
+	if q.Name != "" && !agentwire.ValidName(q.Name) || q.Model != "" && !agentwire.ValidModel(q.Model) {
 		return "", ErrNotOffered
 	}
 	other := q.Harness != "" && q.Harness != harness

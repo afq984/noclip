@@ -18,6 +18,11 @@ func ValidName(name string) bool {
 	return utf8.ValidString(name) && fits(name, MaxName) && name != "" && shown(name) == name
 }
 
+// ValidModel says whether text can name a model or an effort. Which ones there are, the harness says.
+func ValidModel(name string) bool {
+	return fits(name, 128) && strings.TrimSpace(name) != "" && !strings.HasPrefix(name, "-") && !strings.ContainsFunc(name, unicode.IsControl)
+}
+
 func fits(name string, n int) bool {
 	wire, _ := json.Marshal(name)
 	return len(wire)-2 <= n

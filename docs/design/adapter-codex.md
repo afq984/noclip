@@ -19,11 +19,12 @@ An agent starts one of the other harness with `noclip-msg start --harness` ([age
 start-up text names that only where both can be started.
 
 **Model and effort.** Every process is asked `model/list` in the same write as its thread, and its answer is saved in
-`harness_models` for the next agent: a start waits for nothing more. It names what the user picked, or nothing, and then
-`config.toml` holds. A model picked without an effort goes with the default that the list has for it, named too, since
-Codex would take the effort in `config.toml`, which was set for another model and can turn this one's reasoning off
-(measured with 0.177.3). An agent that starts another of its harness passes on the model and the effort that were
-picked for it. A Resume names nothing: a thread keeps the model and the effort that it used last, also in a terminal.
+`harness_models` for the next agent: a start waits for nothing more. It names what the user picked, or nothing, and
+then `config.toml` holds. A model picked without an effort goes with the default that the list has for it, named too,
+since Codex would take the effort in `config.toml`, which was set for another model and can turn this one's reasoning
+off (measured with 0.177.3). That can still happen to a model that another agent names before any list is saved. An
+agent that starts another of its harness passes on the model and the effort that were picked for it. A Resume names
+nothing: a thread keeps the model and the effort that it used last, also in a terminal.
 **Measured** (0.180.0): `model/list` needs no login and answers in about 1 ms, and `thread/start` doesn't check either
 name. The list has no entry for `config.toml`'s model, and doesn't say which ones an account may use.
 
@@ -152,5 +153,8 @@ A hub that doesn't know Codex agents, one without `agent_starts`, can't open a b
 Code agents in that box are out of reach until the newer hub is back. Going back that far needs every Codex agent
 stopped first.
 
-A hub that knows Codex agents and no `turn/steer` goes on with them. If it takes over between Codex's answer to one and
-the taking, usually some milliseconds, it holds what is sent to that agent later until the agent is stopped and resumed.
+A hub that knows Codex agents and no `turn/steer` goes on with them. It can take over between Codex's answer to one and
+the taking: usually some milliseconds, or as long as the model's server takes to begin its answer. Codex still takes the
+message, once, but that hub doesn't see it. It holds what is sent to the agent later, and at a Stop of the agent it says
+"unconfirmed" of the first message and "Not sent" of the held ones. After a Resume the user sends those again. The newer
+hub also holds them until the Stop, but finds the first one in Codex's file. (**Tried** with 0.180.0.)

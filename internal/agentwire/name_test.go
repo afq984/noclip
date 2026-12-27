@@ -53,3 +53,12 @@ func TestFirstWords(t *testing.T) {
 		}
 	}
 }
+
+func TestValidModel(t *testing.T) {
+	for name, want := range map[string]bool{"big": true, "vast-3.1[1m]": true, strings.Repeat("m", 128): true,
+		"": false, " ": false, "-x": false, "a\nb": false, "a\x1b": false, strings.Repeat("m", 129): false, strings.Repeat("<", 22): false} {
+		if ValidModel(name) != want {
+			t.Errorf("%q: want %t", name, want)
+		}
+	}
+}

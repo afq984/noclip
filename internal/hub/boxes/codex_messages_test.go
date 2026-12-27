@@ -70,6 +70,22 @@ func TestCodexBetweenAgents(t *testing.T) {
 		t.Errorf("one of its own was asked for %q %v", p.Model, p.Config)
 	}
 
+	// Codex judges a model that's named until it has told which ones it has.
+	name := func(model, dir string) msgwire.Answer {
+		t.Helper()
+		f.keys++
+		return f.request(t, launch.HostID, f.boss, msgwire.Request{Op: "start", Key: fmt.Sprint("k", f.keys), Name: "helper", Harness: "codex", Folder: dir, Model: model, Text: "Look."})
+	}
+	early := folder(thread1[:len(thread1)-1] + "3")
+	started(name("vast-9", early), "codex")
+	if p := codexAsked(t, early, 2); p.Model != "vast-9" || p.Config.Effort != "" {
+		t.Errorf("the one named before any was told was asked for %q %v", p.Model, p.Config)
+	}
+	f.exec(t, `INSERT INTO harness_models(box,harness,list) VALUES(?,'codex','[{"value":"vast-3"}]')`, launch.HostID)
+	if a := name("vast-9", early); a.Error != "bad_request" || !strings.Contains(a.Message, "model") {
+		t.Errorf("one that Codex doesn't list: %+v", a)
+	}
+
 	in := f.owner(t, f.made, "in a box")
 	for what, a := range map[string]msgwire.Answer{"in a box": start(in, f.made, "codex", ""), "an unknown one": start(f.boss, launch.HostID, "agy", ""),
 		"none": start(x, launch.HostID, "Codex", dir)} {

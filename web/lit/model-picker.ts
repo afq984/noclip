@@ -1,6 +1,6 @@
 /** Choosing the model and effort of a running agent (api.md §2.9, "Models"). The models and the
  * levels, and their words, are the harness's. */
-import { html, nothing } from "lit";
+import { html, nothing, type TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import type { Agent, BoxHarness, ModelChoice } from "../shared/protocol.ts";
 import { uuid4 } from "../shared/uuid.ts";
@@ -55,23 +55,28 @@ function row(kind: string, at: Press, content: unknown) {
     ${content}${at.waiting ? html`<span class="spinner" aria-hidden="true"></span>` : nothing}
   </button>`;
 }
-/** A row for each model, and below them the marked one's levels of effort. */
-function rows(
-  models: { name: string; description?: string; at: Press }[],
-  levels: { name: string; at: Press }[],
-) {
+function rows(models: { name: string; description?: string; at: Press }[]) {
   return html`<div class="model-list" role="group" aria-label="Model">
-      ${models.map(({ name, description, at }) =>
-        row(
-          "model-row",
-          at,
-          html`<span class="model-words"
-            ><b>${name}</b
-            >${description ? html`<small>${description}</small>` : nothing}</span
-          >`,
-        ),
-      )}
-    </div>
+    ${models.map(({ name, description, at }) =>
+      row(
+        "model-row",
+        at,
+        html`<span class="model-words"
+          ><b>${name}</b
+          >${description ? html`<small>${description}</small>` : nothing}</span
+        >`,
+      ),
+    )}
+  </div>`;
+}
+/** What stays in view below the models, however many there are: the marked one's levels of
+ * effort, and what's said of a change. */
+function end(
+  levels: { name: string; at: Press }[],
+  said: (TemplateResult | undefined)[] = [],
+) {
+  if (!levels.length && !said.some(Boolean)) return nothing;
+  return html`<div class="sheet-end model-end">
     ${
       levels.length
         ? html`<h3 id="effort-label">Effort</h3>
@@ -83,14 +88,43 @@ function rows(
               ${levels.map(({ name, at }) => row("effort-choice", at, name))}
             </div>`
         : nothing
-    }`;
+    }
+    ${said.map((words) => words ?? nothing)}
+  </div>`;
+}
+
+/** Keeps the marked model in view: when the picker opens, amid its neighbours; when the mark
+ * moves; and when the end of the sheet grows over it. The title and × stay above the models. */
+class PickerSheet extends SheetElement {
+  private marked: Element | null = null;
+  /** How much of the sheet its end covered. */
+  private covered = 0;
+  protected updated() {
+    const sheet = this.querySelector<HTMLElement>(".sheet")!,
+      end = this.querySelector<HTMLElement>(".model-end")?.offsetHeight ?? 0,
+      head = this.querySelector<HTMLElement>(".model-title")!.offsetHeight,
+      row = this.querySelector(".model-row[aria-pressed=true]");
+    // For style.css: also the row that Tab goes to stops above the end.
+    sheet.style.setProperty("--model-end", `${end}px`);
+    sheet.style.setProperty("--model-head", `${head}px`);
+    if (row) {
+      const { top, bottom } = sheet.getBoundingClientRect(),
+        at = row.getBoundingClientRect();
+      const seen = at.top >= top + head && at.bottom <= bottom - this.covered;
+      if (!this.marked) row.scrollIntoView({ block: "center" });
+      else if (row !== this.marked || seen)
+        row.scrollIntoView({ block: "nearest" });
+    }
+    this.marked = row;
+    this.covered = end;
+  }
 }
 
 type Change = { model?: string; effort?: string };
 const unanswered = "No answer. It may have changed anyway.";
 
 @customElement("hub-model-picker")
-export class HubModelPicker extends SheetElement {
+export class HubModelPicker extends PickerSheet {
   @property({ attribute: false }) accessor model!: HubStore;
   @property() accessor m = "";
   @property() accessor term = "";
@@ -213,27 +247,11 @@ export class HubModelPicker extends SheetElement {
       },
     };
   }
-  private list(choices: ModelChoice[]) {
-    const marked = choices.find((choice) => choice.value === this.value);
-    return rows(
-      choices.map((choice) => ({
-        ...choice,
-        at: this.at(choice === marked, this.pending?.model === choice.value, {
-          model: choice.value,
-        }),
-      })),
-      (marked?.efforts ?? []).map((level) => ({
-        name: level,
-        at: this.at(level === this.effort, this.pending?.effort === level, {
-          effort: level,
-        }),
-      })),
-    );
-  }
   render() {
     const a = this.agent,
       online = this.model.online;
     const again = this.trouble?.again;
+    const marked = this.choices?.find((choice) => choice.value === this.value);
     return this.sheet(
       "Model",
       html`<h2 class="model-title">Model</h2>
@@ -247,7 +265,16 @@ export class HubModelPicker extends SheetElement {
           }
           ${
             this.choices
-              ? this.list(this.choices)
+              ? rows(
+                  this.choices.map((choice) => ({
+                    ...choice,
+                    at: this.at(
+                      choice === marked,
+                      this.pending?.model === choice.value,
+                      { model: choice.value },
+                    ),
+                  })),
+                )
               : this.failed
                 ? html`<p role="alert">Couldn't load the models.</p>
                     <button
@@ -266,41 +293,46 @@ export class HubModelPicker extends SheetElement {
                     ></span>`
                   : nothing
           }
-          ${
-            this.trouble
-              ? html`<p class="model-trouble" role="alert">
-                    ${this.trouble.text}
-                  </p>
-                  ${
-                    again
-                      ? html`<button
-                          type="button"
-                          class="btn"
-                          ?disabled=${!online}
-                          @click=${() => void this.configure(again)}
-                        >
-                          Retry
-                        </button>`
-                      : nothing
-                  }`
-              : nothing
-          }
-          ${
+        </div>
+        ${end(
+          (marked?.efforts ?? []).map((level) => ({
+            name: level,
+            at: this.at(level === this.effort, this.pending?.effort === level, {
+              effort: level,
+            }),
+          })),
+          [
+            this.trouble &&
+              html`<div class="model-trouble">
+                <p role="alert">${this.trouble.text}</p>
+                ${
+                  again
+                    ? html`<button
+                        type="button"
+                        class="btn"
+                        ?disabled=${!online}
+                        @click=${() => void this.configure(again)}
+                      >
+                        Retry
+                      </button>`
+                    : nothing
+                }
+              </div>`,
             a?.turn
               ? html`<p class="model-note">
                   The agent is working. A new model starts with its next step, a
                   new effort after this turn.
                 </p>`
-              : nothing
-          }
-        </div>`,
+              : undefined,
+          ],
+        )}`,
     );
   }
 }
 
 /** The picker on "New agent": a pick is only kept, for the start to name. */
 @customElement("hub-start-picker")
-export class HubStartPicker extends SheetElement {
+export class HubStartPicker extends PickerSheet {
   @property({ attribute: false }) accessor model!: HubStore;
 
   disconnectedCallback() {
@@ -326,42 +358,26 @@ export class HubStartPicker extends SheetElement {
       "Model",
       html`<h2 class="model-title">Model</h2>
         <div class="model-picker">
-          ${rows(
-            [
-              {
-                name: unnamedModel(report, pick?.label ?? ""),
-                // Words that say where it's set need no more said under them.
-                ...(report?.asSet
-                  ? {}
-                  : {
-                      description: `As set in ${pick?.label}, or its own default`,
-                    }),
-                at: { pressed: !marked, press: () => use({}) },
-              },
-              ...choices.map((choice) => ({
-                ...choice,
-                at: {
-                  pressed: choice === marked,
-                  // A picked level stays, if the other model has it.
-                  press: () => use({ ...uses, model: choice.value }),
-                },
-              })),
-            ],
-            (marked?.efforts ?? []).map((level) => ({
-              name: level,
-              at: {
-                pressed: level === effort,
-                // The model's default is what goes without a pick.
-                press: () =>
-                  use({
-                    model: marked!.value,
-                    ...(level === uses.effort || level === marked!.defaultEffort
-                      ? {}
-                      : { effort: level }),
+          ${rows([
+            {
+              name: unnamedModel(report, pick?.label ?? ""),
+              // Words that say where it's set need no more said under them.
+              ...(report?.asSet
+                ? {}
+                : {
+                    description: `As set in ${pick?.label}, or its own default`,
                   }),
+              at: { pressed: !marked, press: () => use({}) },
+            },
+            ...choices.map((choice) => ({
+              ...choice,
+              at: {
+                pressed: choice === marked,
+                // A picked level stays, if the other model has it.
+                press: () => use({ ...uses, model: choice.value }),
               },
             })),
-          )}
+          ])}
           ${
             choices.length
               ? nothing
@@ -370,7 +386,23 @@ export class HubStartPicker extends SheetElement {
                   You can also change the model while the agent runs.
                 </p>`
           }
-        </div>`,
+        </div>
+        ${end(
+          (marked?.efforts ?? []).map((level) => ({
+            name: level,
+            at: {
+              pressed: level === effort,
+              // The model's default is what goes without a pick.
+              press: () =>
+                use({
+                  model: marked!.value,
+                  ...(level === uses.effort || level === marked!.defaultEffort
+                    ? {}
+                    : { effort: level }),
+                }),
+            },
+          })),
+        )}`,
     );
   }
 }
