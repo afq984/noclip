@@ -96,10 +96,30 @@ func PromptLine(id, thread, text string) (adapter.Line, error) {
 	if !uuid.MatchString(thread) || text == "" || !utf8.ValidString(text) {
 		return adapter.Line{}, ErrInput
 	}
-	return request(id, "turn/start", object{"threadId": thread, "clientUserMessageId": id, "input": []object{{"type": "text", "text": text, "text_elements": []any{}}}})
+	return request(id, "turn/start", object{"threadId": thread, "clientUserMessageId": id, "input": textInput(text)})
 }
 
-// PromptText is the text of a PromptLine, or "" for any other line.
+// SteerLine puts a message into this turn, if it's still the open one.
+func SteerLine(id, thread, turn, text string) (adapter.Line, error) {
+	if !uuid.MatchString(thread) || turn == "" || len(turn) > maxID || !utf8.ValidString(turn) || text == "" || !utf8.ValidString(text) {
+		return adapter.Line{}, ErrInput
+	}
+	return request(id, steer, object{"threadId": thread, "expectedTurnId": turn, "clientUserMessageId": id, "input": textInput(text)})
+}
+
+const steer = "turn/steer"
+
+// Steers says whether this is a SteerLine.
+func Steers(line []byte) bool {
+	var l struct{ Method string }
+	return json.Unmarshal(line, &l) == nil && l.Method == steer
+}
+
+func textInput(text string) []object {
+	return []object{{"type": "text", "text": text, "text_elements": []any{}}}
+}
+
+// PromptText is the text of a PromptLine or a SteerLine, or "" for any other line.
 func PromptText(line []byte) string {
 	var said struct {
 		Params struct{ Input []struct{ Text string } }

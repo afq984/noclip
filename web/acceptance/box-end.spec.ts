@@ -53,6 +53,23 @@ test("its words are text, and wrap", async ({ page }) => {
   ).toBe(true);
 });
 
+test("where the hub knows the reason it says so, and shows the harness's words on demand", async ({
+  page,
+}) => {
+  await open(page, "box-agent-open-elsewhere");
+  await expect(failure(page)).toContainText("Codex didn't start");
+  await expect(failure(page)).toContainText(
+    "Codex still has this conversation open. If you've closed its terminal, try again in a minute.",
+  );
+  const words = failure(page).locator("pre");
+  await expect(words).toBeHidden();
+  await failure(page).getByText("Show original").click();
+  await expect(words).toContainText("already has an active writer");
+  await failure(page).getByText("Hide original").click();
+  await expect(words).toBeHidden();
+  await expect(page.getByTestId("resume")).toBeVisible();
+});
+
 test("Start again opens New agent with the same place", async ({ page }) => {
   await open(page, "box-agent-init-failed");
   await expect(failure(page)).toContainText(

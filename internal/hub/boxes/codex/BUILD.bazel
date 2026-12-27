@@ -30,6 +30,7 @@ go_test(
         "asked_test.go",
         "codec_test.go",
         "history_test.go",
+        "steer_test.go",
         "view_test.go",
     ],
     data = [

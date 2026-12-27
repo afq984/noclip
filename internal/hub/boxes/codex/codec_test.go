@@ -177,6 +177,31 @@ func TestFaultsAndReplies(t *testing.T) {
 	}
 }
 
+// Only Codex's own answer to a Resume says that another Codex has the thread.
+func TestUnready(t *testing.T) {
+	refused := func(method, words string) string {
+		return `{"id":"` + method + `:` + id(1) + `","error":{"code":-32600,"message":"` + words + `"}}` + "\n"
+	}
+	open := "thread " + thread + " already has an active writer"
+	for _, c := range []struct {
+		name, out, err string
+		known          bool
+	}{
+		{"open elsewhere", refused("thread/resume", open), "", true},
+		{"open elsewhere, and its log", refused("thread/resume", open), "ERROR " + open + "\n", true},
+		{"another error", refused("thread/resume", "no rollout found for thread id "+thread), "", false},
+		{"another error, with the words in its log", refused("thread/resume", "no such thread"), open + "\n", false},
+		{"a new thread", refused("thread/start", open), "", false},
+		{"a turn", refused("turn/start", open), "", false},
+		{"nothing", "", "", false},
+	} {
+		saved := decode(t, adapter.Input{Session: thread, Stdout: []byte(c.out), Stderr: []byte(c.err)}).State
+		if why := Unready(saved); (why != "") != c.known {
+			t.Errorf("%s: %q", c.name, why)
+		}
+	}
+}
+
 func TestResumeMismatchAndForeignTurns(t *testing.T) {
 	other := id(2)
 	input := `{"id":"thread/resume:` + id(1) + `","result":{"thread":{"id":"` + other + `"}}}

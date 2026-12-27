@@ -278,28 +278,216 @@ func TestViewLetsGo(t *testing.T) {
 	}
 }
 
-// What Codex doesn't finish isn't in its file, so it goes at the end of the turn or of the
-// process. A message finished in the turn stays until its row is read, and not after that.
+const abortedRow = `{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"a","reason":"interrupted"}}
+`
+const failedRow = `{"type":"event_msg","payload":{"type":"task_complete","turn_id":"a","error":{"message":"No."}}}
+`
+
+// says is the user's message n as Codex takes it, with its rows.
+func (p *page) says(n int) string {
+	p.t.Helper()
+	p.live("item/started", fmt.Sprintf(`{"item":{"type":"userMessage","id":"u%d","clientId":"%s"}}`, n, id(n)))
+	return filedPrompt(n)
+}
+
+func filedPrompt(n int) string { return promptRow + fmt.Sprintf(completedRow, id(n)) }
+
+// What Codex leaves half-written stays, marked as cut off, and stands before what came next,
+// however the turn ended and whenever its rows are read.
 func TestViewCut(t *testing.T) {
+	const half = "Hel!cut-off"
+	over := func(p *page) { p.live("turn/completed", `{}`) }
+	exits := func(p *page) { p.v.Ended(1); p.next() }
+	for name, c := range map[string]struct {
+		end        func(p *page)
+		row, shows string
+	}{
+		"Interrupt":     {over, abortedRow, " | !interrupted"},
+		"error":         {over, failedRow, " | !failed"},
+		"no word of it": {exits, "", ""},
+	} {
+		for _, early := range []bool{false, true} { // the file is read before app-server says so
+			p := newPage(t)
+			p.file(filedMessage("m0", "Before."))
+			p.read()
+			prompt := filedPrompt(1)
+			if early {
+				p.file(prompt)
+				p.read()
+				prompt = ""
+			}
+			p.says(1)
+			p.item("started", "m1", "")
+			p.delta("m1", "Hel")
+			at := p.entries[len(p.entries)-1].ID
+			// What came before it is filed late.
+			p.file(prompt, callRow, c.row)
+			if early {
+				p.read()
+			}
+			c.end(p)
+			if e := p.entries[len(p.entries)-1]; !early && (e.ID != at || p.whole) || e.Writing {
+				t.Error(name, early, "it isn't the same one", e, at)
+			}
+			want := "Before. | > Again | $print | " + half + c.shows
+			for range 3 {
+				if waits, _ := p.read(); waits {
+					t.Error(name, early, "waits for a row")
+				}
+				p.is(want)
+			}
+			p.file(p.says(2))
+			if early {
+				p.read()
+			}
+			p.item("started", "m2", "")
+			p.delta("m2", "Yes")
+			for range 2 {
+				p.read()
+				p.is(want + " | > Again | Yes…")
+			}
+			c.end(p)
+			p.file(p.says(3))
+			p.read()
+			p.is(want + " | > Again | Yes!cut-off | > Again")
+			// Whoever comes now sees it too.
+			kept, _ := p.v.Since(0)
+			for _, e := range kept.Entries {
+				if got, ok := p.v.Entry(kept.Gen, e.ID); !ok || wire(t, got) != wire(t, e) {
+					t.Error(name, early, "one alone is", got, ok)
+				}
+				before, _, _ := p.v.Before(kept.Gen, e.ID)
+				if older, top, err := p.v.Older(t.Context(), kept.Gen, e.ID); err != nil || !top || !strings.HasPrefix(
+					strings.ReplaceAll(says(before), " | "+half, ""), says(older)) {
+					t.Errorf("%s: before %s there's %s (%v)", name, says([]conv.Entry{e}), says(older), err)
+				}
+			}
+		}
+	}
+}
+
+// The View finds the place whatever it has read of the file by then: more than the prompt, as
+// when the hub was away while the turn began, or nothing yet.
+func TestViewCutPlace(t *testing.T) {
+	const old = "> Again | One. | > Again | Two. | " // prompts that the file doesn't name
+	unnamed := promptRow + filedMessage("a1", "One.") + promptRow + filedMessage("a2", "Two.")
+	writes := func(p *page) { p.item("started", "m1", ""); p.delta("m1", "Hel") }
+	over := func(p *page) { p.live("turn/completed", `{}`) }
+	for name, c := range map[string]struct {
+		do   func(p *page)
+		want string
+	}{
+		"calls read before": {func(p *page) {
+			p.file(filedPrompt(1), callRow)
+			p.read()
+			p.says(1)
+			writes(p)
+			p.file(p.says(2))
+		}, "> Again | $print | Hel!cut-off | > Again"},
+		"the end read before": {func(p *page) {
+			p.file(filedPrompt(1), callRow, abortedRow)
+			p.read()
+			p.says(1)
+			writes(p)
+			over(p)
+		}, "> Again | $print | Hel!cut-off | !interrupted"},
+		"a turn put into it read before": {func(p *page) {
+			p.file(filedPrompt(1), callRow, filedPrompt(2))
+			p.read()
+			p.says(1)
+			writes(p)
+			p.says(2)
+		}, "> Again | $print | Hel!cut-off | > Again"},
+		"nothing read before": {func(p *page) {
+			p.file(unnamed)
+			p.file(p.says(1))
+			writes(p)
+			over(p)
+			p.read()
+			p.is(old + "> Again | Hel!cut-off")
+			p.file(abortedRow)
+		}, old + "> Again | Hel!cut-off | !interrupted"},
+		"its prompt filed after the first read": {func(p *page) {
+			p.file(unnamed)
+			prompt := p.says(1)
+			writes(p)
+			p.read()
+			p.is(old + "Hel…")
+			p.file(prompt, callRow, abortedRow)
+			p.read()
+			over(p)
+		}, old + "> Again | $print | Hel!cut-off | !interrupted"},
+		"its prompt never named": {func(p *page) {
+			p.file(unnamed)
+			p.says(1)
+			writes(p)
+			over(p)
+			p.read()
+			p.is(old + "Hel!cut-off")
+			p.file(filedPrompt(2))
+		}, old + "Hel!cut-off | > Again"},
+		"no prompt": {func(p *page) {
+			p.file(p.says(1), abortedRow)
+			p.read()
+			over(p)
+			writes(p)
+			over(p)
+			p.file(filedPrompt(2))
+		}, "> Again | !interrupted | Hel!cut-off | > Again"},
+		"another file": {func(p *page) {
+			p.file(unnamed, p.says(1))
+			p.read()
+			rollout(t, p.v.home, thread, callRow)
+			p.read()
+			writes(p)
+			over(p)
+			p.file(filedPrompt(2))
+		}, "$print | Hel!cut-off | > Again"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPage(t)
+			c.do(p)
+			p.read()
+			p.is(c.want)
+			p.file(filedMessage("m9", "Later."), filedPrompt(3))
+			for range 2 {
+				p.read()
+				p.is(c.want + " | Later. | > Again")
+			}
+		})
+	}
+}
+
+// What isn't text to read goes, as before: a thought, nothing yet, one whose beginning was
+// missed and one that Codex began anew.
+func TestViewCutGoes(t *testing.T) {
 	p := newPage(t)
 	p.file(filedMessage("m0", "Before."))
 	p.read()
 	for _, end := range []func(){func() { p.live("turn/completed", `{}`) }, func() { p.v.Ended(1); p.next() }} {
-		p.item("started", "m1", "")
-		p.delta("m1", "Hel")
+		p.delta("m1", "lo")
+		p.is("Before. | !joined-late…")
 		at := p.entries[1].ID
 		if end(); !p.whole || p.same != at {
 			t.Error("the rest isn't kept", p.whole, p.same, at)
 		}
 		p.is("Before.")
-		p.delta("m2", "lo") // another, whose beginning was missed
-		if p.is("Before. | !joined-late…"); p.entries[1].ID <= at {
+		p.item("started", "m2", "")
+		p.delta("m2", "\n")
+		if p.entries[1].ID <= at {
 			t.Error("an ID stands for a second thing")
 		}
-		p.item("completed", "m2", "Hello")
-		p.is("Before. | Hello")
 		end()
-		p.is("Before. | Hello")
+		p.is("Before.")
+		p.item("started", "m3", "")
+		p.delta("m3", "The answ")
+		p.item("started", "m4", "")
+		p.is("Before.")
+		p.delta("m4", "The an")
+		p.is("Before. | The an…")
+		p.item("completed", "m4", "The answer.")
+		end()
+		p.is("Before. | The answer.")
 		p.read()
 		p.is("Before.")
 	}
@@ -307,17 +495,57 @@ func TestViewCut(t *testing.T) {
 	p.live("item/started", `{"item":{"type":"reasoning","id":"s"}}`)
 	p.live("item/reasoning/summaryTextDelta", `{"itemId":"s","delta":"Two","summaryIndex":0}`)
 	p.live("item/reasoning/summaryTextDelta", `{"itemId":"s","delta":"three","summaryIndex":1}`)
-	p.is("Before. | !joined-late… | (Two\nthree)…")
+	p.is("Before. | (Two\nthree)…")
+	p.live("turn/completed", `{}`)
+	p.is("Before.")
+}
+
+// A message that goes into a turn has Codex begin its answer anew. What it had begun isn't in
+// the file, and mustn't stand as an answer. What it had finished stays.
+func TestViewSteered(t *testing.T) {
+	p := newPage(t)
+	p.file(p.says(1))
+	p.read()
+	p.item("started", "m1", "")
+	p.item("completed", "m1", "I look.")
+	p.live("item/started", `{"item":{"type":"reasoning","id":"r"}}`)
+	p.live("item/reasoning/summaryTextDelta", `{"itemId":"r","delta":"Hm","summaryIndex":0}`)
+	p.item("started", "m2", "")
+	p.delta("m2", "The answer is n")
+	p.is("> Again | I look. | The answer is n…")
+	steered := p.says(2)
+	p.is("> Again | I look. | The answer is n!cut-off")
+	p.file(filedMessage("m1", "I look."), steered)
+	p.item("started", "m3", "")
+	p.delta("m3", "Ye")
+	p.read()
+	p.is("> Again | I look. | The answer is n!cut-off | > Again | Ye…")
+	p.item("completed", "m3", "Yes.")
+	p.live("item/completed", `{"item":{"type":"userMessage","id":"u2"}}`)
+	p.is("> Again | I look. | The answer is n!cut-off | > Again | Yes.")
+}
+
+// filed are the entries that aren't cut off.
+func filed(entries []conv.Entry) []conv.Entry {
+	return slices.DeleteFunc(slices.Clone(entries), func(e conv.Entry) bool { return strings.HasSuffix(says([]conv.Entry{e}), "!cut-off") })
 }
 
 // Whatever comes when, a reader has what the View has, in the file's order, and at the end
 // what another View reads. Every entry can be read again by its ID, and all before it.
 func TestViewReaders(t *testing.T) {
+	whole := 0
 	for seed := range uint64(12) {
 		r := rand.New(rand.NewPCG(seed, 1))
 		p := newPage(t)
 		p.v.keep = 1 << (12 + seed)
 		waits, open, n := []string(nil), "", 0
+		begun, cuts := false, 0 // whether the open one has text, and how many were cut off
+		cut := func() {
+			if begun {
+				cuts++
+			}
+			open, begun = "", false
+		}
 		row := func(s string) { // Codex files in order, sometimes a little later
 			waits = append(waits, s)
 			if r.IntN(3) > 0 {
@@ -326,13 +554,14 @@ func TestViewReaders(t *testing.T) {
 			}
 		}
 		for range 150 {
-			switch k := r.IntN(8); {
+			switch k := r.IntN(9); {
 			case k < 2 && open == "":
 				n++
 				open = fmt.Sprint("m", n)
 				p.item("started", open, "")
 			case k < 4 && open != "":
 				p.delta(open, "x")
+				begun = true
 			case k == 4 && open != "":
 				text := strings.Repeat("y", r.IntN(9000))
 				early := r.IntN(2) == 0 // the file is read before app-server has said so
@@ -344,8 +573,8 @@ func TestViewReaders(t *testing.T) {
 				if !early {
 					row(filedMessage(open, text+open))
 				}
-				open = ""
-			case k == 5:
+				open, begun = "", false
+			case k == 5 && open == "":
 				n++
 				turn := strings.NewReplacer(`"print"`, fmt.Sprintf(`"c%d"`, n))
 				row(turn.Replace(callRow))
@@ -354,13 +583,27 @@ func TestViewReaders(t *testing.T) {
 				}
 				row(turn.Replace(fmt.Sprintf(commandRow, "hello") + outputRow))
 			case k == 6:
-				row(promptRow + fmt.Sprintf(completedRow, id(n)))
+				n++
+				rows := p.says(n)
+				cut()
+				row(rows)
+			case k == 7 && r.IntN(3) == 0:
+				p.file(waits...)
+				if waits = nil; r.IntN(2) == 0 { // read before app-server has said so
+					p.file(abortedRow)
+					p.read()
+				} else {
+					waits = []string{abortedRow}
+				}
+				p.live("turn/completed", `{}`)
+				cut()
 			default:
 				p.read()
 			}
 		}
 		p.file(waits...)
 		p.live("turn/completed", `{}`)
+		cut()
 		p.read()
 		kept, _ := p.v.Since(0)
 		half := kept.Entries[len(kept.Entries)/2:] // of a reader who has no more
@@ -377,8 +620,19 @@ func TestViewReaders(t *testing.T) {
 		}
 		// What the reader has from before is the same, but for the ID that a command's row
 		// can have from its call.
-		if had := len(all) - len(p.entries); had < 0 || says(all[had:]) != says(p.entries) {
-			t.Fatalf("%d: a reader has\n%s\nof\n%s", seed, says(p.entries), says(all))
+		has, now := filed(p.entries), filed(all)
+		if had := len(now) - len(has); had < 0 || says(now[had:]) != says(has) {
+			t.Fatalf("%d: a reader has\n%s\nof\n%s", seed, says(has), says(now))
+		}
+		// What was cut off is there as long as nothing is let go, and stands before the next
+		// prompt or the end of its turn.
+		if n := len(p.entries) - len(has); kept.FromStart && (n != cuts || len(all)-len(now) != cuts) {
+			t.Errorf("%d: %d cut off, a reader has %d and the View %d", seed, cuts, n, len(all)-len(now))
+		}
+		for i, e := range all[:len(all)-1] {
+			if next := says(all[i+1 : i+2]); len(filed([]conv.Entry{e})) == 0 && !strings.HasPrefix(next, "> ") && next != "!interrupted" && !strings.HasSuffix(next, "!cut-off") {
+				t.Errorf("%d: %s stands before %s", seed, says([]conv.Entry{e}), next)
+			}
 		}
 		for _, e := range all {
 			got, ok := p.v.Entry(p.v.gen, e.ID)
@@ -392,15 +646,21 @@ func TestViewReaders(t *testing.T) {
 				t.Fatalf("%d: %d reads\n%s, not\n%s", seed, e.ID, wire(t, got), wire(t, e))
 			}
 		}
+		if kept.FromStart {
+			whole++
+		}
 		var want []conv.Entry
 		h, u, err := ReadHistory(t.Context(), p.v.home, thread)
 		for want = u.Entries; err == nil && !u.FromStart; {
 			u.Entries, u.FromStart, err = h.Before(t.Context(), want[0].ID)
 			want = append(u.Entries, want...)
 		}
-		if err != nil || says(all) != says(want) {
-			t.Fatalf("%d: %v shows\n%s\nof\n%s", seed, err, says(all), says(want))
+		if err != nil || says(now) != says(want) {
+			t.Fatalf("%d: %v shows\n%s\nof\n%s", seed, err, says(now), says(want))
 		}
+	}
+	if whole < 4 {
+		t.Error("only", whole, "Views kept all")
 	}
 }
 

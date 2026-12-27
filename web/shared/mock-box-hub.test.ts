@@ -83,7 +83,9 @@ test("every box status has a scenario, a reason where it needs one, and fits its
     assert.equal(!!a, name.startsWith("agent-"), name);
     if (a) {
       assert.deepEqual([a.m, a.term], [boxMachine(a.box!.box), a.box!.agent]);
-      assert.ok(bytes({ driver: a.driver, turn: a.turn }) <= 200, name);
+      // A failed start's words have limits of their own.
+      const { error, original, ...driver } = a.driver ?? {};
+      assert.ok(bytes({ driver, turn: a.turn }) <= 200 && bytes({ error, original }) <= 1100, name);
     }
   }
   // Deletion isn't built, so nothing stages it.

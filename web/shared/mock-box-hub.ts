@@ -106,6 +106,10 @@ export const boxScenarios = {
     agent: { outcome: "unknown", ...driver("initializing", { reason: "output_unusable" }) } },
   "agent-failed": { box: running, agent: driver("failed", { reason: "init_failed",
     error: "Error: no API key found\n    at Session.start" }) },
+  // Resumed while a terminal, or what it left behind, still has the conversation.
+  "agent-open-elsewhere": { box: running, agent: { kind: "codex", harnessName: "Codex", ...driver("failed", { reason: "init_failed", resume: true,
+    error: "Codex still has this conversation open. If you've closed its terminal, try again in a minute.",
+    original: "thread 01a2b449-7cd8-7030-95c3-734008e06a2d already has an active writer" }) } },
   "agent-background": { box: running, agent: { ...driver("live"), status: "idle", background: { agents: 1, commands: 1 } } },
   "agent-unconfirmed": { box: running, agent: driver("unconfirmed", { reason: "start_unconfirmed" }) },
   "agent-exit-unknown": { box: running, agent: driver("unconfirmed", { reason: "exit_unknown" }) },
@@ -227,7 +231,7 @@ export class MockBoxes {
       models: true, midTurn: true, commands: ["clear", "new", "reset", "compact", "model", "effort"],
       terminal: ["claude", "--resume"], continues: true,
     },
-    { kind: "codex", name: "Codex", agents: false, places: ["host"], models: true, asSet: true, terminal: ["codex", "resume"] },
+    { kind: "codex", name: "Codex", agents: false, places: ["host"], models: true, asSet: true, midTurn: true, terminal: ["codex", "resume"] },
   ];
   private host: BoxHost;
   private keys = new Map<string, { sig: string; box: string; agent?: string; run?: string }>();

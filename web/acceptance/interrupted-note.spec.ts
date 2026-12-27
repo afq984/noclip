@@ -1,7 +1,8 @@
 import { test, expect } from "../shared/browser-test.ts";
 import type { TranscriptEvent } from "../shared/protocol.ts";
 
-// The hub's note that an Interrupt ended a turn: a muted line, never folded away.
+// The hub's notes that an Interrupt ended a turn, and that a message was cut off: muted lines,
+// never folded away.
 
 test("an interrupted turn says so between its steps", async ({ page }) => {
   await page.goto("/a/local/builder?mock=1&scenario=chat");
@@ -37,4 +38,37 @@ test("an interrupted turn says so between its steps", async ({ page }) => {
   );
   // The steps on each side fold by themselves.
   await expect(page.locator(".folded-steps")).toHaveCount(2);
+});
+
+test("a message that was cut off stays, and the hub's words stand below it", async ({
+  page,
+}) => {
+  await page.goto("/a/local/builder?mock=1&scenario=chat");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await expect(page.locator("[data-event-id]").first()).toBeVisible();
+  await page.evaluate(() =>
+    window.__mockHub!.appendChatEvents([
+      { id: "900001:0", kind: "text", text: "The answer is n" },
+      {
+        id: "900001:1",
+        kind: "notice",
+        code: "cut-off",
+        text: "Cut off. It's gone once you leave.",
+      },
+      {
+        id: "900002:0",
+        kind: "notice",
+        code: "interrupted",
+        text: "Interrupted",
+      },
+    ]),
+  );
+  const rows = page.locator('[data-event-id^="90000"]');
+  await expect(rows).toHaveText([
+    /^\s*The answer is n/,
+    "Cut off. It's gone once you leave.",
+    "Interrupted",
+  ]);
+  await expect(rows.nth(1).locator(".system-note")).toBeVisible();
+  await expect(rows.locator("details")).toHaveCount(0);
 });

@@ -2380,6 +2380,15 @@ test("a box agent's word comes from its driver where that says more than its sta
     }),
     { word: "Couldn't start", line: "Error: no key" },
   );
+  // Where the hub knows the reason, its sentence stands there.
+  assert.deepEqual(
+    shown("failed", {
+      reason: "init_failed",
+      error: "Still open elsewhere.",
+      original: "active writer",
+    }),
+    { word: "Couldn't start", line: "Still open elsewhere." },
+  );
   assert.deepEqual(shown("stopping"), { word: "Stopping…" });
   assert.deepEqual(shown("stopped", { resume: true }), { word: "Stopped" });
   // A turn that was cut off is still said.

@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/rand"
@@ -47,6 +48,8 @@ type View struct {
 	fromStart bool             // the first of items is the conversation's first
 	items     []*item          // those shown, by their IDs
 	writing   map[string]*item // Codex's unfinished messages by its IDs, also those without text yet
+	prompt    string           // the user's message that Codex took last in this turn, until its row is read
+	taken     int64            // where that row ends, or until then where the file ended when Codex took it; 0 is unknown
 	used      int64            // the last ID given to a live message
 	shifts    []shift          // in order
 	above     map[int64]int64  // the offsets of rows that aren't kept any more and have a call's ID
@@ -69,15 +72,21 @@ var ErrGone = errors.New("codex: the conversation was numbered anew")
 
 type item struct {
 	conv.Entry
-	off     int64  // of its row, or -1
-	key     string // Codex's ID of the message or the call
-	kind    string // of a live message, as "agentMessage"
-	text    []byte // of a live message
-	parts   int    // of a summary, which it has begun
-	late    bool   // the beginning was missed
-	over    bool   // its turn has ended, so a later read finds its row
-	size    int    // about how many bytes a filed one's events take
-	changed int64
+	off   int64  // of its row, or -1
+	key   string // Codex's ID of the message or the call
+	kind  string // of a live message, as "agentMessage"
+	text  []byte // of a live message
+	parts int    // of a summary, which it has begun
+	late  bool   // the beginning was missed
+	over  bool   // its turn has ended, so a later read finds its row
+	cut   bool   // Codex left it unfinished, so the file never has it
+	// Where a live message goes if it's cut off: before the row at before, once that's known.
+	// follows looks for it from from on, once the row of the prompt after has been read or the
+	// turn is over.
+	before, from int64
+	after        string
+	size         int // about how many bytes a filed one's events take
+	changed      int64
 }
 
 // move says that at one count a reader could no longer go on with the entries from one ID on.
@@ -107,8 +116,8 @@ func (v *View) Live(_ any, l adapter.Live) bool {
 			ItemID, Delta string
 			SummaryIndex  int
 			Item          struct {
-				ID, Type, Text string
-				Summary        []string
+				ID, Type, Text, ClientID string
+				Summary                  []string
 			}
 		}
 	}
@@ -122,6 +131,19 @@ func (v *View) Live(_ any, l adapter.Live) bool {
 		v.giveUp()
 		return false
 	}
+	if l.Type == "item/started" {
+		if p.Item.Type == "userMessage" {
+			v.cut() // Codex begins its answer anew with a message that goes into the turn
+			v.prompt, v.taken = cmp.Or(p.Item.ClientID, p.Item.ID), v.file.end
+			last := int64(0)
+			for _, m := range v.items {
+				last = max(last, m.off)
+			}
+			if end := promptEnd(v.items, v.prompt, last); end > 0 {
+				v.prompt, v.taken = "", end // the file was read before app-server said so
+			}
+		}
+	}
 	key, kind := cmp.Or(p.ItemID, p.Item.ID), cmp.Or(p.Item.Type, "agentMessage")
 	if l.Type == "item/reasoning/summaryTextDelta" {
 		kind = "reasoning"
@@ -134,7 +156,12 @@ func (v *View) Live(_ any, l adapter.Live) bool {
 		if slices.ContainsFunc(v.items, func(m *item) bool { return m.key == key }) {
 			return false // filed, or finished before
 		}
-		m = &item{off: -1, key: key, kind: kind, Entry: conv.Entry{Writing: true}, late: l.Type != "item/started"}
+		for _, m := range v.writing { // after a lost connection Codex begins it anew
+			v.withdraw(m)
+		}
+		clear(v.writing)
+		m = &item{off: -1, key: key, kind: kind, Entry: conv.Entry{Writing: true}, late: l.Type != "item/started",
+			from: cmp.Or(v.taken, v.file.end), after: v.prompt}
 		v.writing[key] = m
 	}
 	switch l.Type {
@@ -176,12 +203,25 @@ func (v *View) Ended(any) {
 	v.giveUp()
 }
 
-// giveUp ends the turn. What Codex left unfinished goes, as its file won't have it.
-func (v *View) giveUp() {
+// cut ends what Codex left unfinished, which its file won't have. The message it was writing
+// stays as long as the View does. What it thought goes, and so does a message whose beginning
+// was missed.
+func (v *View) cut() {
 	for _, m := range v.writing {
-		v.withdraw(m)
+		if m.kind != "agentMessage" || m.late || len(bytes.TrimSpace(m.text)) == 0 {
+			v.withdraw(m)
+			continue
+		}
+		v.count++
+		m.cut, m.Writing, m.Events, m.size, m.changed = true, false, nil, len(m.text), v.count
 	}
 	clear(v.writing)
+}
+
+// giveUp ends the turn.
+func (v *View) giveUp() {
+	v.cut()
+	v.prompt, v.taken = "", 0
 	for _, m := range v.items {
 		m.over = true
 	}
@@ -243,7 +283,7 @@ func (v *View) Refresh(ctx context.Context, asked []Asked) (waiting, unfinished 
 	v.mu.Lock()
 	was, over := v.file, map[*item]bool{}
 	for _, m := range v.items {
-		over[m] = m.off < 0 && m.over
+		over[m] = m.off < 0 && m.over && !m.cut
 	}
 	v.mu.Unlock()
 	again := was.gen != ""
@@ -273,7 +313,7 @@ func (v *View) Refresh(ctx context.Context, asked []Asked) (waiting, unfinished 
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if !again && was.gen != "" { // another file
-		v.gen, v.items, v.moves, v.above, v.used = newGen(), nil, nil, map[int64]int64{}, 0
+		v.gen, v.items, v.moves, v.above, v.used, v.taken = newGen(), nil, nil, map[int64]int64{}, 0, 0
 		v.shifts = []shift{{}}
 		v.count++
 		v.moved(0)
@@ -283,7 +323,7 @@ func (v *View) Refresh(ctx context.Context, asked []Asked) (waiting, unfinished 
 	}
 	v.file, v.asked = h, asked
 	v.merge(withAsked(rows, asked), fromStart, was.end, over)
-	return slices.ContainsFunc(v.items, func(m *item) bool { return m.off < 0 && !m.Writing }), unfinished, nil
+	return slices.ContainsFunc(v.items, func(m *item) bool { return m.off < 0 && !m.Writing && !m.cut }), unfinished, nil
 }
 
 // merge puts the last rows of the file, which had ended at end before, in place of those it
@@ -303,6 +343,8 @@ func (v *View) merge(rows []conv.Entry, fromStart bool, end int64, over map[*ite
 	var next []*item
 	for _, m := range was {
 		switch {
+		case m.before > 0:
+			continue // place puts it back
 		case m.off >= 0 && m.off < first && (first <= end || fromStart || len(rows) == 0) && !calls[m.key]:
 			next, kept[m] = append(next, m), true
 			continue
@@ -345,15 +387,30 @@ func (v *View) merge(rows []conv.Entry, fromStart bool, end int64, over map[*ite
 		}
 		next, kept[m] = append(next, m), true
 	}
+	if end := promptEnd(next, v.prompt, v.taken); end > 0 {
+		v.prompt, v.taken = "", end
+	} else if v.prompt != "" && v.taken == 0 { // the first read
+		v.taken = v.file.end
+	}
 	for _, m := range was {
-		if m.off >= 0 || kept[m] || over[m] {
+		if m.off >= 0 || kept[m] || over[m] || m.before > 0 {
 			continue
+		}
+		if end := promptEnd(next, m.after, m.from); end > 0 {
+			m.from, m.after = end, ""
+		} else if m.from == 0 {
+			m.from = v.file.end
 		}
 		if kept[m] = true; m.ID <= last() {
 			from = min(from, m.ID)
 			m.ID, m.changed = v.fresh(), now
 		}
 		next = append(next, m)
+	}
+	for _, m := range was {
+		if m.cut {
+			next, kept[m] = m.place(next, now, &from)
+		}
 	}
 	for _, m := range was {
 		if !kept[m] {
@@ -370,6 +427,62 @@ func (v *View) merge(rows []conv.Entry, fromStart bool, end int64, over map[*ite
 	v.trim()
 }
 
+// place puts a message that was cut off before the row that comes next in the file, once that
+// is there, and reports whether it's among next then. Until then it's last. from is the first
+// ID that a reader has to get anew.
+func (m *item) place(next []*item, now int64, from *int64) ([]*item, bool) {
+	at := slices.IndexFunc(next, m.follows)
+	if at < 0 {
+		return next, m.before == 0
+	}
+	id := next[at].ID - spread + 1
+	if at > 0 {
+		id = max(id, next[at-1].ID+1) // another that was cut off there
+	}
+	if m.ID != id {
+		next = slices.DeleteFunc(next, func(n *item) bool { return n == m }) // from after at
+		*from = min(*from, m.ID, id)
+		m.ID, m.changed = id, now
+	}
+	m.before = next[at].off
+	return slices.Insert(next, at, m), true
+}
+
+// follows says whether the row n is what comes next after the message m that was cut off: how
+// its turn ended, or else the user's next message. What the turn did before m can be filed
+// late, and comes before it.
+func (m *item) follows(n *item) bool {
+	if m.before > 0 {
+		return n.off == m.before
+	}
+	return (m.after == "" || m.over) && n.off >= m.from && slices.ContainsFunc(n.Events, func(e transcript.Event) bool {
+		return e.User != nil || e.Notice != nil && (e.Notice.Code == "interrupted" || e.Notice.Code == "failed")
+	})
+}
+
+// promptEnd is where the row of the user's message with this ID ends, or 0 if it isn't there. If
+// Codex's file doesn't name it, as with a picture, it's the first such row from from on; with
+// from 0 that can't be told.
+func promptEnd(rows []*item, id string, from int64) (end int64) {
+	if id == "" {
+		return 0
+	}
+	for _, m := range rows {
+		for _, e := range m.Events {
+			if e.User == nil {
+				continue
+			}
+			if slices.Contains(e.User.Sends, id) {
+				return m.off + 1
+			}
+			if end == 0 && len(e.User.Sends) == 0 && from > 0 && m.off >= from {
+				end = m.off + 1
+			}
+		}
+	}
+	return end
+}
+
 // trim lets go of the oldest rows that are too many.
 func (v *View) trim() {
 	size, n := 0, len(v.items)
@@ -377,10 +490,10 @@ func (v *View) trim() {
 		size += v.items[n-1].size
 	}
 	for _, m := range v.items[:n] {
-		if m.off < 0 {
+		if m.off < 0 && m.before == 0 {
 			break // a live message has nowhere else to be
 		}
-		if v.left = max(v.left, m.changed); m.ID != v.id(m.off) {
+		if v.left = max(v.left, m.changed); m.off >= 0 && m.ID != v.id(m.off) {
 			v.above[m.ID] = m.off
 		}
 		v.items, v.fromStart = v.items[1:], false
@@ -428,6 +541,10 @@ func (m *item) copied() conv.Entry {
 				Clip: transcript.Clip{Text: "Reconnected partway through this message. The rest shows when it's finished."}}}
 		}
 		m.Events = []transcript.Event{e}
+		if m.cut {
+			m.Events = append(m.Events, transcript.Event{Kind: "notice", Notice: &transcript.Notice{Code: "cut-off",
+				Clip: transcript.Clip{Text: "Cut off. Codex doesn't remember this part. It's gone once you leave this conversation."}}})
+		}
 	}
 	return shown(conv.Entry{ID: m.ID, Events: m.Events, Writing: m.Writing})
 }
@@ -514,7 +631,8 @@ func (v *View) row(gen string, id int64) (History, int64, error) {
 
 // Older reads what comes before the entry id and isn't kept.
 func (v *View) Older(ctx context.Context, gen string, id int64) ([]conv.Entry, bool, error) {
-	h, off, err := v.row(gen, id)
+	// What was cut off has its ID between two rows, and is read on from the second.
+	h, off, err := v.row(gen, (id+spread-1)/spread*spread)
 	if err != nil || off == 0 {
 		return nil, err == nil, err
 	}

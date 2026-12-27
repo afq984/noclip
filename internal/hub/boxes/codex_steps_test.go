@@ -24,9 +24,10 @@ import (
 
 // fakeCodex answers the steps of its start, each prompt and an Interrupt, and keeps what it is sent in
 // the file in of its folder. There it also finds its thread, what it ends with, and for
-// each step what it says after its answer, and whether it exits, or fails, or waits for a
-// go before the answer (later), after it (then) or after what it says (until), before what
-// ends it. The step of its second prompt is prompt2, and so on.
+// each step what it says after its answer, and whether it exits, or fails (and with what
+// words), or waits for a go before the answer (later), after it (then) or after what it says (until), before what
+// ends it. The step of its second prompt is prompt2, and so on, and that of a message put
+// into a turn is steer, which it may take after its answer (takes).
 const fakeCodex = `#!/bin/sh
 printf '%s\n' "$*" >args; env >env
 waits() { while [ -e $1-$step ] && [ ! -e go-$step ]; do [ -d "/proc/$PPID" ] && [ -d "$PWD" ] || exit 9; sleep .02; done; }
@@ -36,16 +37,18 @@ while read -r line; do
 	*'"method":"initialize"'*) step=handshake; answer='"result":{}';;
 	*'"method":"thread/'*) step=thread; answer="\"result\":{\"thread\":{\"id\":\"$(cat thread)\"}}";;
 	*'"method":"turn/start"'*) n=$((n+1)); step=prompt${n#1}; answer="\"result\":{\"turn\":{\"id\":\"$(echo one two three four | cut -d' ' -f$n)\",\"status\":\"inProgress\"}}";;
+	*'"method":"turn/steer"'*) s=$((s+1)); step=steer${s#1}; turn=${line#*'"expectedTurnId":"'}; turn=${turn%%\"*}; answer="\"result\":{\"turnId\":\"$turn\"}";;
 	*'"method":"turn/interrupt"'*) step=interrupt; answer='"result":{}';;
 	*'"method":"model/list"'*) [ -e models ] || continue; step=models; answer="\"result\":$(cat models)";;
 	*) continue;;
 	esac
 	waits later
 	[ ! -e exits-$step ] || break
-	[ ! -e fails-$step ] || answer="\"error\":{\"code\":-32600,\"message\":\"no $step\"}"
+	[ ! -e fails-$step ] || answer="\"error\":{\"code\":-32600,\"message\":\"$(grep . fails-$step || echo no $step)\"}"
 	id=${line#*\"id\":\"}; id=${id%%\"*}
 	printf '{"id":"%s",%s}\n' "$id" "$answer"
 	waits then
+	[ ! -e takes-$step ] || printf '{"method":"item/started","params":{"threadId":"%s","turnId":"%s","item":{"type":"userMessage","id":"u","clientId":"%s"}}}\n' "$(cat thread)" "$turn" "${id#*:}"
 	[ ! -e says-$step ] || cat says-$step
 	waits until
 	[ ! -e ends-$step ] || cat ends-$step
@@ -133,7 +136,7 @@ func codexSent(t *testing.T, dir string) string {
 	return strings.Join(all, " ")
 }
 
-// codexHeard are the texts of the prompts that an agent was sent, in order.
+// codexHeard are the texts of the messages that an agent was sent, in order.
 func codexHeard(t *testing.T, dir string) (all []string) {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(dir, "in"))
@@ -553,12 +556,25 @@ func TestCodexResumeRefused(t *testing.T) {
 	check(t, os.Remove(dir+"/says-thread"))
 	check(t, os.WriteFile(dir+"/fails-thread", nil, 0600))
 	second := resumes(first)
-	f.ended(t, id, "x")
+	if d := f.ended(t, id, "x"); d.Error != "no thread\nbye" || d.Original != "" {
+		t.Errorf("a reason of Codex's own: %+v", d)
+	}
 	reads(driver{startKey: startKey{Job: second}, Disposition: "ended", ResumeJob: first, ResumeTurn: "one"})
-	check(t, os.Remove(dir+"/fails-thread"))
+
+	open := "thread " + thread1 + " already has an active writer"
+	check(t, os.WriteFile(dir+"/fails-thread", []byte(open), 0600))
 	third := resumes(second)
+	if d := f.ended(t, id, "x"); d.State != "failed" || d.Original != open+"\nbye" ||
+		d.Error != "Codex still has this conversation open. If you've closed its terminal, try again in a minute." {
+		t.Errorf("while a terminal has the thread: %+v", d)
+	}
+	check(t, os.Remove(dir+"/fails-thread"))
+	fourth := resumes(third)
 	until(t, "the thread", func() bool { return f.driverOf(t, id, "x").State == "live" })
-	reads(driver{startKey: startKey{Job: third}, Disposition: "live"})
+	reads(driver{startKey: startKey{Job: fourth}, Disposition: "live"})
+	if d := f.driverOf(t, id, "x"); d.Error+d.Original != "" {
+		t.Errorf("once it goes on: %+v", d)
+	}
 }
 
 // Nothing asks a Codex agent for its models in Claude Code's words, or sends it any line

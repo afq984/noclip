@@ -31,6 +31,24 @@ type state struct {
 	SaidBytes int    `json:",omitempty"`
 	// Item is the last thing of the thread that its file has, by its ID there.
 	Item string `json:",omitempty"`
+	// Worked says that the model's latest step used a tool. Between says that such a step is
+	// over and the model hasn't begun to write since.
+	Worked  bool `json:",omitempty"`
+	Between bool `json:",omitempty"`
+	// Steered is the message that Codex has accepted for the open turn and not taken yet.
+	// Heard is the last that it took, and Ended the last turn that is over.
+	Steered string `json:",omitempty"`
+	Heard   string `json:",omitempty"`
+	Ended   string `json:",omitempty"`
+	// Open says that Codex didn't go on with the thread, as another Codex had it open.
+	Open bool `json:",omitempty"`
+}
+
+// BetweenSteps says whether a message put into the open turn now cuts off nothing that the
+// model writes.
+func BetweenSteps(saved []byte) bool {
+	var s state
+	return json.Unmarshal(saved, &s) == nil && s.Between
 }
 
 // Stderr is the end of what the process printed for people, and why it refused a step of
@@ -39,6 +57,17 @@ func Stderr(saved []byte) []byte {
 	var s state
 	json.Unmarshal(saved, &s)
 	return s.Tail
+}
+
+// Unready says why the agent didn't get ready, where noclip knows more than what Codex says
+// of it. A terminal's Codex leaves the thread with a daemon, which lets go of it about a
+// minute after the user has left.
+func Unready(saved []byte) string {
+	var s state
+	if json.Unmarshal(saved, &s) != nil || !s.Open {
+		return ""
+	}
+	return "Codex still has this conversation open. If you've closed its terminal, try again in a minute."
 }
 
 func Suspends(o adapter.Observation) (string, bool) {
@@ -182,6 +211,15 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 			}
 		}
 		s.Said, s.SaidBytes = nil, 0
+		s.Worked, s.Between = false, false
+		if o.Kind == "result" {
+			s.Ended = strings.Clone(o.Turn)
+			// What a turn hasn't taken by its end it never does.
+			if s.Steered != "" {
+				out.Observations = append(out.Observations, adapter.Observation{Kind: "untaken", Correlation: s.Steered, Turn: o.Turn, End: end, Payload: json.RawMessage("{}")})
+				s.Steered, o.Ordinal = "", 1
+			}
+		}
 	case f.Method == "item/started", f.Method == "item/completed", f.Method == "item/agentMessage/delta",
 		f.Method == "item/commandExecution/outputDelta", f.Method == "error":
 		if p.ThreadID != s.Thread {
@@ -190,6 +228,14 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 		if f.Method == "item/started" || f.Method == "item/completed" {
 			s.hear(f.Params, f.Method == "item/completed")
 		}
+		if f.Method == "item/started" {
+			if taken := s.begin(f.Params); taken != "" {
+				o.Kind, o.Correlation, o.Turn = "receipt", taken, p.TurnID
+			}
+		}
+	case f.Method == "thread/tokenUsage/updated":
+		// Codex counts once a step's tools have ended, and right before it asks the model again.
+		s.Worked, s.Between = false, s.Between || s.Worked
 	default:
 		live.Unrecognized = true
 	}
@@ -227,6 +273,31 @@ func (s *state) hear(params json.RawMessage, finished bool) {
 	s.Said, s.SaidBytes = []byte(head(p.Item.Text, msgwire.MaxText)), len(p.Item.Text)
 }
 
+// begin follows the open turn by the item that begins, and returns the steered message that
+// Codex takes with it, if it does.
+func (s *state) begin(params json.RawMessage) (taken string) {
+	var p struct {
+		Item struct{ ClientID, Type string }
+	}
+	if json.Unmarshal(params, &p) != nil {
+		return ""
+	}
+	switch p.Item.Type {
+	case "userMessage":
+		if len(p.Item.ClientID) > maxID {
+			return ""
+		}
+		if s.Heard = strings.Clone(p.Item.ClientID); s.Heard != "" && s.Heard == s.Steered {
+			taken, s.Steered = s.Steered, ""
+		}
+	case "commandExecution", "fileChange", "mcpToolCall":
+		s.Worked, s.Between = true, false
+	default:
+		s.Between = false
+	}
+	return taken
+}
+
 func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool {
 	var id string
 	if json.Unmarshal(f.ID, &id) != nil || (f.Result == nil) == (f.Error == nil) {
@@ -253,9 +324,10 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 	var result struct {
 		Thread struct{ ID string }
 		Turn   turn
+		TurnID string
 	}
 	switch method {
-	case "initialize", "turn/interrupt", "thread/start", "thread/resume", "turn/start":
+	case "initialize", "turn/interrupt", "thread/start", "thread/resume", "turn/start", steer:
 		if f.Result != nil && (f.Result[0] != '{' || json.Unmarshal(f.Result, &result) != nil) {
 			return false
 		}
@@ -264,6 +336,7 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 	case "initialize", "thread/start", "thread/resume":
 		if f.Error != nil { // the agent doesn't start: this is why
 			s.printed([]byte(f.Error.Message + "\n"))
+			s.Open = method == "thread/resume" && strings.Contains(f.Error.Message, "already has an active writer")
 		} else if method != "initialize" {
 			thread := result.Thread.ID
 			if !uuid.MatchString(thread) {
@@ -278,6 +351,19 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 	case "model/list":
 		if list := models(f.Result); len(list) > 0 {
 			o.Kind, o.Payload = "models", payload(object{"models": list})
+		}
+	case steer:
+		switch { // Codex can say what became of the message before it answers
+		case s.Heard == key:
+			o.Kind, o.Payload = "receipt", json.RawMessage("{}")
+			if o.Turn = result.TurnID; len(o.Turn) > maxID {
+				return false
+			}
+		case f.Error != nil || s.Ended != "" && s.Ended == result.TurnID:
+			o.Kind = "untaken"
+		default:
+			s.Steered = strings.Clone(key)
+			return true
 		}
 	case "turn/start":
 		o.Kind = "declined"

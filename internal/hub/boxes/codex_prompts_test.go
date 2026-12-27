@@ -319,6 +319,26 @@ func TestHeldText(t *testing.T) {
 	}
 }
 
+// A /clear is one for Claude Code alone. To Codex it is text, on hold and as the line that a
+// box didn't take.
+func TestClears(t *testing.T) {
+	held := func(harness, text string) inputLine {
+		line, err := heldLine(harness, firstLine, text)
+		check(t, err)
+		return line
+	}
+	sent, err := codexLine(codex.PromptLine(firstLine, thread1, "/clear"))
+	check(t, err)
+	for _, x := range []struct {
+		line inputLine
+		want bool
+	}{{held("claude", "/clear old one"), true}, {held("claude", "no /clear"), false}, {held("codex", "/clear"), false}, {sent, false}} {
+		if got := (input{inputLine: x.line}).clears(); got != x.want {
+			t.Errorf("%s: %v", x.line.Body, got)
+		}
+	}
+}
+
 // What the user attaches to a message for a Codex agent is named under the words, as for a
 // Claude Code agent. It has no list of commands.
 func TestCodexFiles(t *testing.T) {
