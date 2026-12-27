@@ -24,7 +24,8 @@ func agyCodec() codec {
 	}
 }
 
-// Only tests offer starts. No permission override until a host policy is chosen.
+// Only tests offer starts. New agents always keep permission checks.
+// On Resume planStart copies the original run's mode, even after an update.
 func (r *router) startAgy(ctx context.Context, i startIntent, _ registryScan, msg messaging, in startIn) (start, error) {
 	if r.local.id != launch.HostID || i.Kind != "agent" || i.Harness != "agy" || in.folder == "" ||
 		i.Operation != "create" && i.Operation != "resume" || i.Requested.Mode != "" || i.Requested.Model != "" || i.Requested.Effort != "" {
@@ -40,10 +41,18 @@ func (r *router) startAgy(ctx context.Context, i startIntent, _ registryScan, ms
 			s.begunBy()
 			s.Resolved = startChoices{Folder: in.folder, Mode: "default", Model: "default"}
 		}
-		if s.Resolved.Folder != in.folder || s.Resolved.Mode != "default" {
+		if s.Resolved.Folder != in.folder {
 			return client.Command{}, agy.ErrInput
 		}
-		cmd, err := agy.Command(home, agy.Start{Folder: in.folder, Session: s.Session, Programs: msg.programs(s.Box)})
+		with := agy.Start{Folder: in.folder, Session: s.Session, Programs: msg.programs(s.Box)}
+		switch s.Resolved.Mode {
+		case "default": // never skip permissions for existing agents
+		case "fullAccess":
+			with.SkipPermissions = true
+		default:
+			return client.Command{}, agy.ErrInput
+		}
+		cmd, err := agy.Command(home, with)
 		if err == nil {
 			cmd.Env = append(append(cmd.Env, msg.env(s.Box, s.Job, state)...), in.env...)
 		}
