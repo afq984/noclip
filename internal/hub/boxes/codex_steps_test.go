@@ -26,7 +26,8 @@ import (
 // the file in of its folder. There it also finds its thread, what it ends with, and for
 // each step what it says after its answer, and whether it exits, or fails, or waits for a
 // go before the answer (later), after it (then) or after what it says (until), before what
-// ends it. The step of its second prompt is prompt2, and so on.
+// ends it. The step of its second prompt is prompt2, and so on, and that of a message put
+// into a turn is steer, which it may take after its answer (takes).
 const fakeCodex = `#!/bin/sh
 printf '%s\n' "$*" >args; env >env
 waits() { while [ -e $1-$step ] && [ ! -e go-$step ]; do [ -d "/proc/$PPID" ] && [ -d "$PWD" ] || exit 9; sleep .02; done; }
@@ -36,6 +37,7 @@ while read -r line; do
 	*'"method":"initialize"'*) step=handshake; answer='"result":{}';;
 	*'"method":"thread/'*) step=thread; answer="\"result\":{\"thread\":{\"id\":\"$(cat thread)\"}}";;
 	*'"method":"turn/start"'*) n=$((n+1)); step=prompt${n#1}; answer="\"result\":{\"turn\":{\"id\":\"$(echo one two three four | cut -d' ' -f$n)\",\"status\":\"inProgress\"}}";;
+	*'"method":"turn/steer"'*) s=$((s+1)); step=steer${s#1}; turn=${line#*'"expectedTurnId":"'}; turn=${turn%%\"*}; answer="\"result\":{\"turnId\":\"$turn\"}";;
 	*'"method":"turn/interrupt"'*) step=interrupt; answer='"result":{}';;
 	*'"method":"model/list"'*) [ -e models ] || continue; step=models; answer="\"result\":$(cat models)";;
 	*) continue;;
@@ -46,6 +48,7 @@ while read -r line; do
 	id=${line#*\"id\":\"}; id=${id%%\"*}
 	printf '{"id":"%s",%s}\n' "$id" "$answer"
 	waits then
+	[ ! -e takes-$step ] || printf '{"method":"item/started","params":{"threadId":"%s","turnId":"%s","item":{"type":"userMessage","id":"u","clientId":"%s"}}}\n' "$(cat thread)" "$turn" "${id#*:}"
 	[ ! -e says-$step ] || cat says-$step
 	waits until
 	[ ! -e ends-$step ] || cat ends-$step
@@ -133,7 +136,7 @@ func codexSent(t *testing.T, dir string) string {
 	return strings.Join(all, " ")
 }
 
-// codexHeard are the texts of the prompts that an agent was sent, in order.
+// codexHeard are the texts of the messages that an agent was sent, in order.
 func codexHeard(t *testing.T, dir string) (all []string) {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(dir, "in"))

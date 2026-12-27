@@ -5,6 +5,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"log"
 	"slices"
 
 	"github.com/afq984/noclip/internal/box/client"
@@ -139,28 +141,30 @@ func endedTurns(ctx context.Context, c *sql.Conn, k child, events []event) (map[
 	return ended, nil
 }
 
-// betweenTurns says whether w can be a Codex agent's next prompt now: noclip adds nothing
-// to a turn, and a prompt that Codex hasn't answered may still begin one. As each waits
-// for the one before, only the last one is looked at.
-func betweenTurns(ctx context.Context, c *sql.Conn, w input, turn string) (ok bool, err error) {
-	if turn != "" {
-		return false, nil
-	}
+// takesNext says whether a Codex agent can be sent w now: if it's the oldest on hold, and no
+// turn is open or the open one is between two steps. A message that a turn didn't take waits
+// for a turn of its own. While Codex hasn't taken the message before w, that may still begin a
+// turn or go into the open one. As each waits for the one before, only the last is looked at.
+func takesNext(ctx context.Context, c *sql.Conn, w input, turn string) (ok bool, err error) {
+	var tried bool
+	var state []byte
 	err = c.QueryRowContext(ctx, `SELECT ?4=(SELECT min(hub_id) FROM box_requests INDEXED BY box_request_held WHERE box=?1 AND job=?5 AND state='held')
 		AND NOT EXISTS (SELECT 1 FROM devices WHERE id=?6 AND revoked_at IS NOT NULL)
 		AND NOT EXISTS (SELECT 1 FROM box_inputs WHERE box=?1 AND instance=?2 AND process=?3 AND outcome='pending')
 		AND coalesce((SELECT EXISTS (SELECT 1 FROM box_events e INDEXED BY box_event_match
 				WHERE e.box=r.box AND e.matched_hub_id=r.hub_id AND e.kind='receipt' AND e.decision='applied')
 			FROM box_inputs i JOIN box_requests r USING(box,source,request_key)
-			WHERE i.box=?1 AND i.instance=?2 AND i.process=?3 AND r.kind='message' ORDER BY i.input_id DESC LIMIT 1),1)`,
-		w.Box, w.Instance, w.Process, w.HubID, w.Job, w.Source).Scan(&ok)
-	return ok, err
+			WHERE i.box=?1 AND i.instance=?2 AND i.process=?3 AND r.kind='message' ORDER BY i.input_id DESC LIMIT 1),1),
+		EXISTS (SELECT 1 FROM box_events e INDEXED BY box_event_match WHERE e.box=?1 AND e.matched_hub_id=?4 AND e.kind='untaken'),
+		(SELECT adapter_state FROM box_processes WHERE box=?1 AND instance=?2 AND process=?3)`,
+		w.Box, w.Instance, w.Process, w.HubID, w.Job, w.Source).Scan(&ok, &tried, &state)
+	return ok && (turn == "" || !tried && codex.BetweenSteps(state)), err
 }
 
-// encodeHeld makes a message on hold the line that Codex is sent. One that the box didn't
-// take is that already.
-func encodeHeld(ctx context.Context, c *sql.Conn, w *input) error {
-	if w.LineVersion != textVersion {
+// encodeHeld makes a message on hold the line that Codex is sent: one that begins a turn, or
+// goes into the open one. One that the box didn't take may be the first already.
+func encodeHeld(ctx context.Context, c *sql.Conn, w *input, turn string) error {
+	if w.LineVersion != textVersion && turn == "" {
 		return nil
 	}
 	var thread string
@@ -168,12 +172,106 @@ func encodeHeld(ctx context.Context, c *sql.Conn, w *input) error {
 		return err
 	}
 	line, err := codexLine(codex.PromptLine(w.LineID, thread, heldText(w.Body)))
+	if turn != "" {
+		line, err = codexLine(codex.SteerLine(w.LineID, thread, turn, heldText(w.Body)))
+	}
 	if err != nil {
 		return err
 	}
 	w.inputLine, w.LineBytes = line, len(line.Body)
 	return changeOne(ctx, c, "UPDATE box_requests SET body=?,line_version=?,line_bytes=? WHERE box=? AND hub_id=? AND state='held'",
 		w.Body, w.LineVersion, w.LineBytes, w.Box, w.HubID)
+}
+
+// settleSteer does what Codex said of a message put into its open turn, once that and the
+// outcome of the write are both saved. Until then the message keeps its line. Taken, it needs
+// that no more. Not taken, it goes back on hold in its place.
+func settleSteer(ctx context.Context, c *sql.Conn, k child, hubID uint64) error {
+	var key, source, said string
+	err := c.QueryRowContext(ctx, `SELECT r.source,r.request_key,(SELECT e.kind FROM box_events e INDEXED BY box_event_match
+			WHERE e.box=r.box AND e.matched_hub_id=r.hub_id AND e.kind IN ('receipt','untaken') AND e.decision='applied'
+			ORDER BY e.end_offset DESC LIMIT 1) AS said
+		FROM box_requests r JOIN box_inputs i USING(box,source,request_key)
+		WHERE r.box=? AND r.hub_id=? AND r.state='dispatched' AND r.body IS NOT NULL AND i.outcome='written' AND said IS NOT NULL`,
+		k.Box, hubID).Scan(&source, &key, &said)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if said == "receipt" {
+		return changeOne(ctx, c, "UPDATE box_requests SET body=NULL WHERE box=? AND hub_id=?", k.Box, hubID)
+	}
+	w, err := loadInput(ctx, c, k, request{Source: source, Key: key, Kind: "message"})
+	if err != nil {
+		return err
+	}
+	return takeBack(ctx, c, w, false)
+}
+
+// steersLeft settles the messages that Codex accepted for a turn and whose fate it hadn't said
+// when its process ended, as at a Stop: of the run of a job, or with "" of all that an instance
+// had. The thread is what its file has from then on, so that says whether the turn took one
+// (measured). Where it can't be read, nobody knows.
+func (r records) steersLeft(ctx context.Context, box, instance, job string) error {
+	type left struct {
+		child
+		home, thread, line, source, key string
+		hubID                           uint64
+	}
+	rows, err := r.db.DB.QueryContext(ctx, `SELECT s.job,s.start_id,s.process,CASE WHEN s.box='`+launch.HostID+`' THEN b.home ELSE '' END,
+			coalesce(s.session,''),r.line_id,r.source,r.request_key,r.hub_id
+		FROM box_starts s JOIN box_processes p USING(box,instance,process) JOIN boxes b ON b.id=s.box
+		CROSS JOIN box_requests r INDEXED BY box_request_job ON r.box=s.box AND r.job=s.job
+		JOIN box_inputs i ON i.box=r.box AND i.source=r.source AND i.request_key=r.request_key
+		WHERE s.box=?1 AND s.instance=?2 AND s.harness='codex' AND (?3='' OR s.job=?3 AND (p.exit_code IS NOT NULL OR p.exit_unknown))
+		AND r.state='dispatched' AND r.body IS NOT NULL AND i.outcome='written'`, box, instance, job)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var all []left
+	for rows.Next() {
+		w := left{child: child{startKey: startKey{Box: box, Pending: client.Pending{Instance: instance}}}}
+		if err := rows.Scan(&w.Job, &w.ID, &w.Process, &w.home, &w.thread, &w.line, &w.source, &w.key, &w.hubID); err != nil {
+			return err
+		}
+		all = append(all, w)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, w := range all {
+		kind, payload := "untaken", "{}"
+		taken, unread := codex.Took(ctx, w.home, w.thread, w.line)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		} else if unread != nil {
+			log.Printf("box %s: whether message %d to %s was taken can't be told: %v", box, w.hubID, w.Job, unread)
+		} else if taken {
+			kind, payload = "receipt", `{"state":"started"}`
+		}
+		if err := r.db.Tx(ctx, func(c *sql.Conn) error {
+			if unread != nil {
+				return changeOne(ctx, c, "UPDATE box_requests SET body=NULL WHERE box=? AND hub_id=?", box, w.hubID)
+			}
+			if err := changeOne(ctx, c, `INSERT INTO box_events(box,instance,process,stream,end_offset,ordinal,kind,turn,correlation,version,payload,decision,matched_hub_id)
+				SELECT p.box,p.instance,p.process,'stdout',p.stdout_consumed,(SELECT coalesce(max(ordinal)+1,0) FROM box_events e
+					WHERE (e.box,e.instance,e.process,e.stream,e.end_offset)=(p.box,p.instance,p.process,'stdout',p.stdout_consumed)),
+					?4,(SELECT turn FROM box_drivers WHERE box=?1 AND job=?5),?6,?7,CAST(?8 AS BLOB),'applied',?9
+				FROM box_processes p WHERE p.box=?1 AND p.instance=?2 AND p.process=?3`,
+				box, instance, w.Process, kind, w.Job, w.line, codex.PayloadVersion, payload, w.hubID); err != nil {
+				return err
+			}
+			if err := sendChanged(ctx, c, input{child: w.child, request: request{Source: w.source, Key: w.key}, HubID: w.hubID}, ""); err != nil {
+				return err
+			}
+			return settleSteer(ctx, c, w.child, w.hubID)
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // harnessOf is an agent's, or "" if there is no such agent.

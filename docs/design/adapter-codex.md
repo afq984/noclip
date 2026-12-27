@@ -40,8 +40,9 @@ name. The list has no entry for `config.toml`'s model, and doesn't say which one
   session: Codex chooses it. A step whose write may not have been made ends the start; it is never written again. Why
   Codex refused a step stands with the last lines that it printed, as why the agent didn't start.
 - **A message on hold is its text**, a notice of noclip's too: a JSON string with the line version `noclip-text/1`. It
-  becomes a `turn/start` as it goes out, as only then is the thread known. One that the box didn't take is held again as
-  that line.
+  becomes a `turn/start` or a `turn/steer` as it goes out, as only then are the thread and the turn known. A `turn/start`
+  that the box didn't take is held again as that line, and a `turn/steer`, which is for one turn, as its text. A message
+  keeps the line of its `turn/steer` until it's known what became of it.
 - **Codex is sent only lines of version `noclip-codex-line/1`.** This is checked where a write is reserved.
 
 ## Turns
@@ -60,9 +61,31 @@ closes the input. Codex then exits by itself before it says `turn/completed`, or
 12 times of 12, 0.177.3): its own record of the thread has the turn as interrupted, and noclip's has it without a result.
 The answer to an interrupt decides nothing: only `turn/completed` ends the turn.
 
-noclip adds nothing to a turn yet. A message goes out once no turn is open and Codex has answered the prompt before it,
-as that one may still begin a turn. A prompt that Codex refuses doesn't hold up the next. What Claude Code makes of a
-message that begins with a slash (`/clear`, `/model`) isn't Codex's: it gets the text.
+Messages go out one at a time and in their order:
+
+- **With no turn open** as a `turn/start`, once Codex has answered the prompt before it, as that one may still begin a
+  turn. A prompt that Codex refuses doesn't hold up the next.
+- **Between two steps of the open turn** as a `turn/steer`. Once all tools of a step have ended, Codex counts the tokens
+  (`thread/tokenUsage/updated`) and asks the model again (**measured** with 0.177.3 and 0.180.0, for one command, two at
+  once, a patch and an MCP server's tool). For a message it drops that request and asks once more with it. While the
+  model writes, a message would cut its answer off, so it waits for the next step's end or the turn's.
+
+It is between two steps until the model begins a message, a thought or a tool. Codex doesn't say when the model writes
+a call, so a message that comes in the middle of one goes in too. That call is dropped and doesn't run, and the model
+begins anew with the message (**measured** for a command with 0.177.3 and 0.180.0).
+
+What Claude Code makes of a message that begins with a slash (`/clear`, `/model`) isn't Codex's: it gets the text.
+
+**Accepted isn't taken.** Codex answers a `turn/steer` at once and takes the message as it asks the model again, which it
+says by beginning an item with the message's `clientId`. With an Interrupt in between it often never does (**measured**,
+31 of 60 with 0.177.3 and 72 of 200 with 0.180.0), and then the model hasn't seen it. So:
+
+- **Taken** is the receipt `started`.
+- **Refused, or not taken by the turn's end,** is the event `untaken`. The message goes back on hold in its place, so no
+  later one overtakes it, and is the next prompt. No turn is tried twice.
+- **The process ends before Codex says either,** as at a Stop. Then the file of the thread decides (`codex.Took`): it has
+  the message exactly if the thread goes on with it (**measured** 80 times, 0.180.0). Only if the file can't be read is
+  the message "unconfirmed". It's never sent again.
 
 ## The conversation
 
@@ -73,8 +96,8 @@ hub reads the file itself, on the host. `codex.View` joins the two, and `ReadHis
   item a few milliseconds before or after (**measured**, 0.180.0). So the hub reads it as an item begins or ends, at
   most once a second.
 - **What Codex writes, messages and summaries of its reasoning, comes live,** and is shown until the file has it. Both
-  have the same ID. A message that the end of the turn or of the process cuts off goes from the page: Codex doesn't keep
-  it either (**measured** for an Interrupt).
+  have the same ID. What the end of the turn, the end of the process or a message put into the turn cuts off goes from
+  the page: Codex doesn't keep it either (**measured** for an Interrupt).
 - **An entry's ID** is made from its row's offset. A live message gets one above all rows that can still come before its
   own, which its row then keeps, and later rows go on from there. A finished command's row takes the ID of its call. So
   an open page rarely has to be sent again as a whole.
@@ -116,3 +139,6 @@ its configuration says.
 A hub that doesn't know Codex agents, one without `agent_starts`, can't open a box that has a live one, and the Claude
 Code agents in that box are out of reach until the newer hub is back. Going back that far needs every Codex agent
 stopped first.
+
+A hub that knows Codex agents and no `turn/steer` goes on with them. If it takes over between Codex's answer to one and
+the taking, usually some milliseconds, it holds what is sent to that agent later until the agent is stopped and resumed.
