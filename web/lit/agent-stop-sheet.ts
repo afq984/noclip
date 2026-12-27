@@ -68,7 +68,7 @@ export class HubAgentStopSheet extends SheetElement {
                 agent${
                   // What one that noclip has lost track of is at, nobody can tell.
                   lostTrack(a) && ready
-                    ? " and whatever it’s still doing"
+                    ? ", in the middle of whatever it’s doing"
                     : working
                       ? " and its unfinished work"
                       : ""

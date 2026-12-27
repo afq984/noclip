@@ -42,7 +42,7 @@ for (const [scene, turn] of [
     await expect(hint(page)).toHaveText("Can't send: stop the agent first");
     await expect(page.getByTestId("composer-send")).toBeDisabled();
     await expect(await ask(page)).toContainText(
-      "Ends the agent and whatever it’s still doing. The conversation stays, and you can resume it.",
+      "Ends the agent, in the middle of whatever it’s doing. The conversation stays, and you can resume it.",
     );
   });
 

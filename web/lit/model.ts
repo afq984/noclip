@@ -20,6 +20,7 @@ import {
 } from "./agent-start.ts";
 import { failureSeen, firstList, resultsSeen } from "./boxes.ts";
 import { BoxResumes, type Resume } from "./box-resume.ts";
+import { LeftEnds } from "./left.ts";
 import { AgentStops } from "./agent-stop.ts";
 import { BoxCreate } from "./box-create.ts";
 import type { Creating } from "./box-create.ts";
@@ -919,6 +920,7 @@ export class HubStore extends HubState {
   readonly catchUps = new CatchUps();
   readonly terminalWords = new TerminalWords();
   readonly agentStops = new AgentStops();
+  readonly leftEnds = new LeftEnds();
   readonly boxSends = new BoxSends();
   readonly boxAnswers = new BoxAnswers();
   readonly boxFiles = new BoxFiles();
@@ -1010,7 +1012,8 @@ export class HubStore extends HubState {
         message.t.startsWith("box.") ||
         message.t === "agent.start" ||
         message.t === "agent.resume" ||
-        message.t === "agent.stop"
+        message.t === "agent.stop" ||
+        message.t === "agent.endLeft"
           ? 35_000
           : 10_000;
       const timeout = setTimeout(() => {

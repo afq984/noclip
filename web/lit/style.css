@@ -1851,6 +1851,25 @@ button.task-row {
     min-height: var(--row-fine);
   }
 }
+.left-command {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  min-height: var(--target);
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+.left-end {
+  flex: none;
+}
+.left-full {
+  overflow-wrap: anywhere;
+}
 .latest {
   position: absolute;
   right: var(--space-4);
