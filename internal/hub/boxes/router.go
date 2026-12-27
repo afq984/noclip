@@ -412,12 +412,22 @@ func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) (
 		}
 		// The host's folders are where the hub is now: it keeps nothing in
 		// them that a new start needs, and it can't be made anew.
-		if now := (roots{s.Home, s.ConfigHome, s.DataHome, s.RuntimeDir, s.Settings.State}); on && s.Unboxed && b.Phase == "stopped" && b.roots != now {
-			if err = r.moveHost(ctx, b, now, s.Settings.Program); err != nil {
-				return err
+		// A record can still say running after a reboot. Its host is ended first,
+		// once it is proven gone; else it is refused below.
+		if now := (roots{s.Home, s.ConfigHome, s.DataHome, s.RuntimeDir, s.Settings.State}); on && s.Unboxed && b.roots != now {
+			if b.Phase == "stopped" {
+				if err = r.moveHost(ctx, b, now, s.Settings.Program); err != nil {
+					return err
+				}
+				log.Printf("the host's folders changed from %+v to %+v", b.roots, now)
+				continue
 			}
-			log.Printf("the host's folders changed from %+v to %+v", b.roots, now)
-			continue
+			if (b.Phase == "starting" || b.Phase == "running" || b.Phase == "stopping") && hostGone(ctx, s, b) {
+				if err = m.finishUnit(ctx, r, b, s, false); err != nil && err != errStale {
+					return err
+				}
+				continue
+			}
 		}
 		if b.Phase == "creating" || b.Phase == "deleting" || frozen != 0 && b.Launch != frozen {
 			return errStale

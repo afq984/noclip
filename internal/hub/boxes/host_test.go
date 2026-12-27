@@ -276,3 +276,72 @@ func TestStartAgentTakesOver(t *testing.T) {
 		t.Fatal("twice: ", err)
 	}
 }
+
+// A host whose record says running is ended and moved to the hub's new runtime
+// folder once it is proven gone, as after a reboot with another user ID; never
+// while it may run.
+func TestHostRuntimeFolderMoved(t *testing.T) {
+	f := hostFleet(t)
+	ctx := t.Context()
+	check(t, f.m.SetRunning(ctx, launch.HostID, f.s, true))
+	f.agent(t, launch.HostID, "one", "while needed; do sleep .02; done")
+	until(t, "the agent", func() bool { return f.run(t, launch.HostID, "one") == "ready open - kept live" })
+	old := f.s.RuntimeDir
+	short, err := os.MkdirTemp("", "run")
+	check(t, err)
+	t.Cleanup(func() { os.RemoveAll(short) })
+	// The next hub has another runtime folder.
+	f.m.Bar()
+	if !f.m.Close() {
+		t.Fatal("shutdown left a box call behind")
+	}
+	f.reopen(t)
+	f.s.RuntimeDir, f.s.Host.RuntimeDir = short, short
+	f.m = lockRoot(t, short)
+	check(t, f.m.Attach(f.db))
+	f.m.OnChange(f.tell)
+	recorded := func() (got string) {
+		t.Helper()
+		b, err := f.load(t.Context(), launch.HostID)
+		check(t, err)
+		return b.Phase + " " + b.RuntimeDir
+	}
+	refused := func(what string, s Setup) {
+		t.Helper()
+		starts := f.count
+		if _, moved := errors.AsType[Moved](f.m.SetRunning(ctx, launch.HostID, s, true)); !moved {
+			t.Fatal(what, "was not refused")
+		}
+		if recorded() != "running "+old || f.count != starts || f.run(t, launch.HostID, "one") != "ready open - kept live" {
+			t.Fatal(what, "changed something:", recorded(), f.count, f.run(t, launch.HostID, "one"))
+		}
+	}
+	refused("a running unit", f.s)
+	with := func(unit string, err error) Setup {
+		s, host := f.s, *f.s.Host
+		host.Unit = func(_ context.Context, _, op string) (string, error) {
+			if op != "show" {
+				t.Fatal("asked to", op)
+			}
+			return unit, err
+		}
+		s.Host = &host
+		return s
+	}
+	refused("a unit that can't be asked about", with("", errors.New("no user manager")))
+	// Another service manager has no such unit, but the box still listens.
+	refused("a listening box", with("", nil))
+
+	// The reboot: the box is gone, and its folder with it.
+	_, err = f.unit(launch.HostID, "stop")
+	check(t, err)
+	check(t, os.RemoveAll(launch.SocketPath(old, launch.HostID)))
+	check(t, f.m.SetRunning(ctx, launch.HostID, f.s, true))
+	f.opened(t, launch.HostID)
+	if got := recorded(); got != "running "+short {
+		t.Fatal(got)
+	}
+	if got := f.run(t, launch.HostID, "one"); !strings.HasSuffix(got, " ended") {
+		t.Fatal("the old agent reads", got)
+	}
+}

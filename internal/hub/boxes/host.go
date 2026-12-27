@@ -7,11 +7,14 @@ package boxes
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log"
+	"net"
 	"reflect"
 	"time"
 
 	"github.com/afq984/noclip/internal/box/launch"
+	"golang.org/x/sys/unix"
 )
 
 // hostDevice is the creator in the host's record. No paired device has this
@@ -82,6 +85,23 @@ func (r records) moveHost(ctx context.Context, b box, now roots, program string)
 			WHERE id=? AND phase='stopped' AND desired_revision=?`,
 			now.Home, now.ConfigHome, now.DataHome, now.RuntimeDir, now.StateDir, b.Desired+1, b.ID, b.Desired)
 	})
+}
+
+// hostGone says that the host of a record, whose folders the hub no longer has,
+// is proven not to run: the service manager has its unit ended, and nothing
+// listens where it did, as a host under another service manager would. Any doubt
+// counts as running.
+func hostGone(ctx context.Context, s Setup, b box) bool {
+	if unit, err := s.Unit(ctx, b.ID, "show"); err != nil || unit != "" {
+		return false
+	}
+	var d net.Dialer
+	c, err := d.DialContext(ctx, "unix", launch.SocketPath(b.RuntimeDir, b.ID))
+	if err == nil {
+		c.Close()
+		return false
+	}
+	return errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ECONNREFUSED) || errors.Is(err, unix.ENOTDIR)
 }
 
 // HostMayRun reports whether the records leave the host's unit running.
