@@ -48,8 +48,8 @@ type View struct {
 	fromStart bool             // the first of items is the conversation's first
 	items     []*item          // those shown, by their IDs
 	writing   map[string]*item // Codex's unfinished messages by its IDs, also those without text yet
-	prompt    string           // the user's message that Codex took last, until its row is read
-	taken     int64            // where the file ended when Codex took it, as far as it was read
+	prompt    string           // the user's message that Codex took last in this turn, until its row is read
+	taken     int64            // where that row ends, or until then where the file ended when Codex took it; 0 is unknown
 	used      int64            // the last ID given to a live message
 	shifts    []shift          // in order
 	above     map[int64]int64  // the offsets of rows that aren't kept any more and have a call's ID
@@ -81,7 +81,8 @@ type item struct {
 	over  bool   // its turn has ended, so a later read finds its row
 	cut   bool   // Codex left it unfinished, so the file never has it
 	// Where a live message goes if it's cut off: before the row at before, once that's known.
-	// follows looks for it from from on, once the row of the prompt after has been read.
+	// follows looks for it from from on, once the row of the prompt after has been read or the
+	// turn is over.
 	before, from int64
 	after        string
 	size         int // about how many bytes a filed one's events take
@@ -134,13 +135,12 @@ func (v *View) Live(_ any, l adapter.Live) bool {
 		if p.Item.Type == "userMessage" {
 			v.cut() // Codex begins its answer anew with a message that goes into the turn
 			v.prompt, v.taken = cmp.Or(p.Item.ClientID, p.Item.ID), v.file.end
-			for _, m := range slices.Backward(v.items) {
-				if m.off >= 0 {
-					if isPrompt(m.Events, v.prompt) {
-						v.prompt = "" // the file was read before app-server said so
-					}
-					break
-				}
+			last := int64(0)
+			for _, m := range v.items {
+				last = max(last, m.off)
+			}
+			if end := promptEnd(v.items, v.prompt, last); end > 0 {
+				v.prompt, v.taken = "", end // the file was read before app-server said so
 			}
 		}
 	}
@@ -160,7 +160,8 @@ func (v *View) Live(_ any, l adapter.Live) bool {
 			v.withdraw(m)
 		}
 		clear(v.writing)
-		m = &item{off: -1, key: key, kind: kind, Entry: conv.Entry{Writing: true}, late: l.Type != "item/started", from: v.file.end, after: v.prompt}
+		m = &item{off: -1, key: key, kind: kind, Entry: conv.Entry{Writing: true}, late: l.Type != "item/started",
+			from: cmp.Or(v.taken, v.file.end), after: v.prompt}
 		v.writing[key] = m
 	}
 	switch l.Type {
@@ -220,6 +221,7 @@ func (v *View) cut() {
 // giveUp ends the turn.
 func (v *View) giveUp() {
 	v.cut()
+	v.prompt, v.taken = "", 0
 	for _, m := range v.items {
 		m.over = true
 	}
@@ -311,7 +313,7 @@ func (v *View) Refresh(ctx context.Context, asked []Asked) (waiting, unfinished 
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if !again && was.gen != "" { // another file
-		v.gen, v.items, v.moves, v.above, v.used = newGen(), nil, nil, map[int64]int64{}, 0
+		v.gen, v.items, v.moves, v.above, v.used, v.taken = newGen(), nil, nil, map[int64]int64{}, 0, 0
 		v.shifts = []shift{{}}
 		v.count++
 		v.moved(0)
@@ -364,9 +366,6 @@ func (v *View) merge(rows []conv.Entry, fromStart bool, end int64, over map[*ite
 	}
 	for _, e := range rows {
 		off, key := e.ID-1, keyOf(e)
-		if v.prompt != "" && off >= v.taken && isPrompt(e.Events, v.prompt) {
-			v.prompt = ""
-		}
 		m := filed[off]
 		if m == nil && key != "" {
 			m = named[key]
@@ -388,15 +387,18 @@ func (v *View) merge(rows []conv.Entry, fromStart bool, end int64, over map[*ite
 		}
 		next, kept[m] = append(next, m), true
 	}
+	if end := promptEnd(next, v.prompt, v.taken); end > 0 {
+		v.prompt, v.taken = "", end
+	} else if v.prompt != "" && v.taken == 0 { // the first read
+		v.taken = v.file.end
+	}
 	for _, m := range was {
 		if m.off >= 0 || kept[m] || over[m] || m.before > 0 {
 			continue
 		}
-		if m.after != "" {
-			if i := slices.IndexFunc(next, func(n *item) bool { return n.off >= m.from && isPrompt(n.Events, m.after) }); i >= 0 {
-				m.from, m.after = next[i].off+1, ""
-			}
-		} else if m.from == 0 { // the first read
+		if end := promptEnd(next, m.after, m.from); end > 0 {
+			m.from, m.after = end, ""
+		} else if m.from == 0 {
 			m.from = v.file.end
 		}
 		if kept[m] = true; m.ID <= last() {
@@ -453,17 +455,32 @@ func (m *item) follows(n *item) bool {
 	if m.before > 0 {
 		return n.off == m.before
 	}
-	return m.after == "" && n.off >= m.from && slices.ContainsFunc(n.Events, func(e transcript.Event) bool {
+	return (m.after == "" || m.over) && n.off >= m.from && slices.ContainsFunc(n.Events, func(e transcript.Event) bool {
 		return e.User != nil || e.Notice != nil && (e.Notice.Code == "interrupted" || e.Notice.Code == "failed")
 	})
 }
 
-// isPrompt says whether a row is the user's message with this ID, or one that Codex's file
-// doesn't name, as with a picture.
-func isPrompt(events []transcript.Event, id string) bool {
-	return slices.ContainsFunc(events, func(e transcript.Event) bool {
-		return e.User != nil && (len(e.User.Sends) == 0 || slices.Contains(e.User.Sends, id))
-	})
+// promptEnd is where the row of the user's message with this ID ends, or 0 if it isn't there. If
+// Codex's file doesn't name it, as with a picture, it's the first such row from from on; with
+// from 0 that can't be told.
+func promptEnd(rows []*item, id string, from int64) (end int64) {
+	if id == "" {
+		return 0
+	}
+	for _, m := range rows {
+		for _, e := range m.Events {
+			if e.User == nil {
+				continue
+			}
+			if slices.Contains(e.User.Sends, id) {
+				return m.off + 1
+			}
+			if end == 0 && len(e.User.Sends) == 0 && from > 0 && m.off >= from {
+				end = m.off + 1
+			}
+		}
+	}
+	return end
 }
 
 // trim lets go of the oldest rows that are too many.

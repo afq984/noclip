@@ -104,8 +104,9 @@ hub reads the file itself, on the host. `codex.View` joins the two, and `ReadHis
 - **A message cut off** by the end of the turn or of the process, or by a message put into the turn, isn't in the file,
   and Codex doesn't remember it (**measured**, 0.177.3 and 0.180.0, for an Interrupt, `turn/steer` and a lost
   connection). The View keeps what there is of it, marked as cut off, as long as someone has the conversation open and
-  30 s more. It's saved nowhere. It stands before the first row after its turn's prompt that ends the turn, or that is
-  the user's next message. A half-written thought goes, and so does a message whose beginning the hub missed.
+  30 s more, or until the hub loses its connection to the box. It's saved nowhere. It stands before the first row after
+  its turn's prompt that ends the turn, or that is the user's next message. A half-written thought goes, and so does a
+  message whose beginning the hub missed.
 - **After a lost connection** Codex begins the message anew under another ID, and never ends the first one
   (**measured**). So what's unfinished goes from the page as the next message or thought begins.
 - **An entry's ID** is made from its row's offset. A live message gets one above all rows that can still come before its

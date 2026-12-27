@@ -366,6 +366,98 @@ func TestViewCut(t *testing.T) {
 	}
 }
 
+// The View finds the place whatever it has read of the file by then: more than the prompt, as
+// when the hub was away while the turn began, or nothing yet.
+func TestViewCutPlace(t *testing.T) {
+	const old = "> Again | One. | > Again | Two. | " // prompts that the file doesn't name
+	unnamed := promptRow + filedMessage("a1", "One.") + promptRow + filedMessage("a2", "Two.")
+	writes := func(p *page) { p.item("started", "m1", ""); p.delta("m1", "Hel") }
+	over := func(p *page) { p.live("turn/completed", `{}`) }
+	for name, c := range map[string]struct {
+		do   func(p *page)
+		want string
+	}{
+		"calls read before": {func(p *page) {
+			p.file(filedPrompt(1), callRow)
+			p.read()
+			p.says(1)
+			writes(p)
+			p.file(p.says(2))
+		}, "> Again | $print | Hel!cut-off | > Again"},
+		"the end read before": {func(p *page) {
+			p.file(filedPrompt(1), callRow, abortedRow)
+			p.read()
+			p.says(1)
+			writes(p)
+			over(p)
+		}, "> Again | $print | Hel!cut-off | !interrupted"},
+		"a turn put into it read before": {func(p *page) {
+			p.file(filedPrompt(1), callRow, filedPrompt(2))
+			p.read()
+			p.says(1)
+			writes(p)
+			p.says(2)
+		}, "> Again | $print | Hel!cut-off | > Again"},
+		"nothing read before": {func(p *page) {
+			p.file(unnamed)
+			p.file(p.says(1))
+			writes(p)
+			over(p)
+			p.read()
+			p.is(old + "> Again | Hel!cut-off")
+			p.file(abortedRow)
+		}, old + "> Again | Hel!cut-off | !interrupted"},
+		"its prompt filed after the first read": {func(p *page) {
+			p.file(unnamed)
+			prompt := p.says(1)
+			writes(p)
+			p.read()
+			p.is(old + "Hel…")
+			p.file(prompt, callRow, abortedRow)
+			p.read()
+			over(p)
+		}, old + "> Again | $print | Hel!cut-off | !interrupted"},
+		"its prompt never named": {func(p *page) {
+			p.file(unnamed)
+			p.says(1)
+			writes(p)
+			over(p)
+			p.read()
+			p.is(old + "Hel!cut-off")
+			p.file(filedPrompt(2))
+		}, old + "Hel!cut-off | > Again"},
+		"no prompt": {func(p *page) {
+			p.file(p.says(1), abortedRow)
+			p.read()
+			over(p)
+			writes(p)
+			over(p)
+			p.file(filedPrompt(2))
+		}, "> Again | !interrupted | Hel!cut-off | > Again"},
+		"another file": {func(p *page) {
+			p.file(unnamed, p.says(1))
+			p.read()
+			rollout(t, p.v.home, thread, callRow)
+			p.read()
+			writes(p)
+			over(p)
+			p.file(filedPrompt(2))
+		}, "$print | Hel!cut-off | > Again"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPage(t)
+			c.do(p)
+			p.read()
+			p.is(c.want)
+			p.file(filedMessage("m9", "Later."), filedPrompt(3))
+			for range 2 {
+				p.read()
+				p.is(c.want + " | Later. | > Again")
+			}
+		})
+	}
+}
+
 // What isn't text to read goes, as before: a thought, nothing yet, one whose beginning was
 // missed and one that Codex began anew.
 func TestViewCutGoes(t *testing.T) {
