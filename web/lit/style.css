@@ -1877,6 +1877,10 @@ button.task-row {
 .left-list ~ * {
   margin-top: var(--space-2);
 }
+/* So that End all doesn't start where End all… stood. */
+.left-list ~ .task-row {
+  gap: var(--space-3);
+}
 /* It keeps its lines, so that no row moves as the last command ends. */
 .left-unsaid {
   visibility: hidden;
