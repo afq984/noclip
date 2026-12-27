@@ -360,14 +360,15 @@ export class BoxSends {
     return rid;
   }
   /** Takes over the first message of an agent the hub has started, so that it's kept and its
-   * fate shown like any other. A second call for the same `rid` does nothing. */
+   * fate shown like any other. A second call for the same `rid` does nothing. Resolves to
+   * whether it's saved. */
   adopt(
     model: HubStore,
     first: Pick<BoxMessage, "rid" | "box" | "agent" | "run" | "text" | "files">,
     /** What the hub pushed of it before the reply to the start said it was ours. */
     early?: BoxSendState,
   ) {
-    if (this.find(first.rid)) return;
+    if (this.find(first.rid)) return this.save(model);
     const m: BoxMessage = {
       ...first,
       createdAt: Date.now(),
@@ -376,9 +377,10 @@ export class BoxSends {
     };
     this.added.add(m.rid);
     this.list.set([...this.all, m]);
-    void this.save(model);
+    const saved = this.save(model);
     if (early) this.receive(model, early);
     if (this.find(m.rid)) this.ask(model, [m]);
+    return saved;
   }
 
   receive(model: HubStore, state: BoxSendState) {

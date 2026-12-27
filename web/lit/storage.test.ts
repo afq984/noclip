@@ -208,6 +208,19 @@ test("a write without an answer is waited for, unless the caller gives a limit",
   assert.equal(storage.warning, "");
 });
 
+test("several values are rewritten from what all of them held", async (t) => {
+  database(t);
+  const storage = new LocalData();
+  await storage.set("a", 1);
+  await storage.set("b", 2);
+  const done = await storage.rewrite(["a", "b"], ({ a, b }) => ({
+    a: b,
+    b: a,
+  }));
+  assert.equal(done, true);
+  assert.deepEqual([await storage.get("a"), await storage.get("b")], [2, 1]);
+});
+
 test("a draft of only files is unsent too", async () => {
   const storage = new LocalData();
   storage.get = (async (key: string) =>

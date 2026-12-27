@@ -2012,6 +2012,17 @@ async function creator(
       );
       return true;
     },
+    rewrite: async (
+      keys: string[],
+      change: (stored: Record<string, unknown>) => Record<string, unknown>,
+    ) => {
+      const stored = Object.fromEntries(
+        keys.map((key) => [key, structuredClone(storage.get(key))]),
+      );
+      for (const [key, value] of Object.entries(change(stored)))
+        storage.set(key, structuredClone(value));
+      return true;
+    },
   });
   model.storage.get = async <T>(key: string) => storage.get(key) as T;
   const sent: { t: string; key?: string }[] = [];
@@ -3192,6 +3203,211 @@ test("a refused start gives its own message back, whatever another's success cle
   assert.equal((await given()).draft, "deploy, and report");
   two.setDraft("");
   assert.deepEqual(a.storage.get("newStarts"), []);
+});
+
+test("a refusal leaves a draft written since in another tab", async (t) => {
+  const tab = tabs(t);
+  const hub = codexHost();
+  tab("a");
+  const a = await starter(t, hub);
+  tab("b");
+  const b = await starter(t, hub, a.storage);
+  const release = refuseStart(a.model);
+  tab("a");
+  const pressed = a.start("deploy");
+  await settle();
+  b.model.navigate("/new");
+  b.model.setDraft("write the docs");
+  release();
+  await pressed;
+  await settle();
+  tab("b");
+  const again = await creator(t, hub, a.storage);
+  again.model.navigate("/new");
+  assert.equal(again.model.draft, "write the docs");
+  assert.equal(keys(a.storage).length, 1);
+});
+
+test("of two tabs that take over at once, the later keeps what the first took", async (t) => {
+  const hub = codexHost();
+  const place = { box: "host", folder: "d" };
+  const storage = new Map<string, unknown>([
+    ["drafts", { "/new": "go" }],
+    ["agentChoice", { harness: "codex", place }],
+    [
+      "agentStart",
+      {
+        key: "k1",
+        box: "host",
+        harness: "codex",
+        folder: "d",
+        message: { rid: "r1", text: "go" },
+        unsure: true,
+      },
+    ],
+  ]);
+  const first = await starter(t, hub, storage);
+  // An older app's unsure start is still shown as one.
+  assert.ok(first.model.agentStart.unsure);
+  // The second tab looked for the new record before the first had written it, and for the old
+  // ones after it had cleared them.
+  const get = storage.get.bind(storage);
+  let missed = false;
+  storage.get = (key) =>
+    key === "newForm" && !missed ? void (missed = true) : get(key);
+  const second = await starter(t, hub, storage);
+  assert.deepEqual(keys(storage), ["k1"]);
+  second.model.navigate("/new");
+  assert.equal(second.model.draft, "go");
+  assert.equal(second.model.agentStart.choice.harness, "codex");
+  assert.ok(second.model.agentStart.unsure);
+});
+
+test("a start's success empties only the draft that was sent, and keeps another's files", async (t) => {
+  const kept = { name: "notes.md", media: "text/markdown", bytes: 8 };
+  const place = { box: "host", folder: "d/noclip" };
+  for (const [since, words, files] of [
+    [() => {}, "", []],
+    // The same words for another folder, with another file.
+    [
+      (b: HubStore, hub: MockHub) => {
+        b.agentStart.choose(b, { place: { box: "host", folder: "other" } });
+        b.boxFiles.remove(b, "new-agent", "f1");
+        const blob = hub.attach.begin(kept);
+        b.boxFiles.putBack(b, "new-agent", [{ ...kept, blob }]);
+        b.setDraft("go");
+      },
+      "go",
+      ["another"],
+    ],
+    // Other words with the file that was sent.
+    [(b: HubStore) => b.setDraft("and then"), "and then", ["sent"]],
+  ] as const) {
+    const hub = new MockHub(fixtures);
+    hub.boxes.load("host");
+    const blob = hub.attach.begin(kept);
+    const storage = new Map<string, unknown>([
+      ["newForm", { place, files: ["f1"] }],
+      ["boxFiles", { "new-agent": [{ ...kept, id: "f1", blob }] }],
+    ]);
+    const a = await starter(t, hub, storage);
+    const b = await starter(t, hub, storage);
+    const release = holdReply(a.model);
+    const pressed = a.start("go");
+    await settle();
+    assert.equal(a.sent().length, 1);
+    b.model.navigate("/new");
+    since(b.model, hub);
+    await settle();
+    release();
+    await pressed;
+    await settle();
+    const again = await creator(t, hub, storage);
+    again.model.navigate("/new");
+    assert.equal(again.model.draft, words);
+    assert.deepEqual(
+      again.model.boxFiles
+        .of("new-agent")
+        .map((f) => (f.blob === blob ? "sent" : "another")),
+      files,
+    );
+  }
+});
+
+test("a late refusal leaves what was written since, in a tab that asked again", async (t) => {
+  const tab = tabs(t);
+  const hub = codexHost();
+  tab("a");
+  const a = await starter(t, hub);
+  const releaseA = refuseStart(a.model);
+  const pressed = a.start("deploy");
+  await settle();
+  // The other tab loads with the start waiting, and is the first to be refused.
+  const make = hub.transport.bind(hub);
+  hub.transport = (device) => {
+    const transport = make(device);
+    const send = transport.send.bind(transport);
+    transport.send = (m) => {
+      if (m.t !== "agent.start") send(m);
+    };
+    return transport;
+  };
+  tab("b");
+  const b = await creator(t, hub, a.storage);
+  const releaseB = refuseStart(b.model);
+  const retried = b.model.agentStart.retry(b.model);
+  releaseB();
+  await retried;
+  b.model.navigate("/new");
+  assert.equal(b.model.draft, "deploy");
+  b.model.setDraft("deploy, and report");
+  releaseA();
+  await pressed;
+  await settle();
+  const again = await creator(t, hub, a.storage);
+  again.model.navigate("/new");
+  assert.equal(again.model.draft, "deploy, and report");
+});
+
+test("an older app's waiting start, once it has started, empties only its own words", async (t) => {
+  for (const [field, left] of [
+    ["go", ""],
+    ["written since", "written since"],
+  ]) {
+    const hub = codexHost();
+    const storage = new Map<string, unknown>([
+      ["drafts", { "/new": field }],
+      [
+        "agentStart",
+        {
+          key: "k1",
+          box: "host",
+          harness: "claude",
+          folder: "d",
+          message: { rid: `b${"1".repeat(64)}`, text: "go" },
+          pressed: Date.now(),
+        },
+      ],
+    ]);
+    const { model } = await starter(t, hub, storage);
+    await settle();
+    assert.deepEqual(keys(storage), []);
+    assert.equal((storage.get("newForm") as { text: string }).text, left);
+    model.dispose();
+  }
+});
+
+test("a start stays while its message can't be saved", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host");
+  const a = await starter(t, hub);
+  const update = a.model.storage.update.bind(a.model.storage);
+  a.model.storage.update = async (key, change, limit) =>
+    key === "boxSends" ? false : update(key, change, limit);
+  await a.start("go");
+  await settle();
+  assert.equal(keys(a.storage).length, 1);
+  assert.equal((a.storage.get("newForm") as { text: string }).text, "go");
+});
+
+test("a start's message is saved before the start is dropped", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host");
+  const a = await starter(t, hub);
+  const rewrite = a.model.storage.rewrite.bind(a.model.storage);
+  let messages: number | undefined;
+  // How many messages are saved as the start goes.
+  a.model.storage.rewrite = (of, change) => {
+    const done = rewrite(of, change);
+    if (!keys(a.storage).length) {
+      const sends = a.storage.get("boxSends") as { messages: unknown[] };
+      messages = sends?.messages.length ?? 0;
+    }
+    return done;
+  };
+  await a.start("go");
+  await settle();
+  assert.equal(messages, 1);
 });
 
 test("what the hub said of a first message before the app closed is still said", async (t) => {

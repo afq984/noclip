@@ -351,6 +351,26 @@ export class LocalData {
       read.onsuccess = () => store.put(change(read.result), key);
     }, limit);
   }
+  /** As `update`, of several values at once: `change` is given what is stored under `keys`, and
+   * says what to store under which. */
+  rewrite(
+    keys: string[],
+    change: (stored: Record<string, unknown>) => Record<string, unknown>,
+  ) {
+    return this.write((store) => {
+      const stored: Record<string, unknown> = {};
+      let left = keys.length;
+      for (const key of keys) {
+        const read = store.get(key);
+        read.onsuccess = () => {
+          stored[key] = read.result;
+          if (--left) return;
+          for (const [at, value] of Object.entries(change(stored)))
+            store.put(value, at);
+        };
+      }
+    });
+  }
   private write(
     work: (store: IDBObjectStore) => void,
     limit?: number,

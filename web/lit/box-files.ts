@@ -663,12 +663,14 @@ export class BoxFiles {
     if (sent) this.went(model, key, sent);
     return sent;
   }
-  /** Takes out of a draft what a message has gone with. */
-  went(model: HubStore, key: string, sent: SentFile[]) {
+  /** Takes out of a draft what a message has gone with. Those a saved draft still names (`keep`)
+   * stay stored for it. */
+  went(model: HubStore, key: string, sent: SentFile[], keep: string[] = []) {
     const gone = new Set(sent.map((f) => f.blob));
     const taken = this.of(key).filter((f) => f.blob && gone.has(f.blob));
-    for (const f of taken) this.removed.add(f.id);
-    model.storage.tellRemoved(taken.map((f) => f.id));
+    const over = taken.map((f) => f.id).filter((id) => !keep.includes(id));
+    for (const id of over) this.removed.add(id);
+    model.storage.tellRemoved(over);
     this.set(
       key,
       this.of(key).filter((f) => !taken.includes(f)),
