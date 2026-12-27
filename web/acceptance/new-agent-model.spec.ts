@@ -246,6 +246,16 @@ test("a pick stays with what's typed, over a reload and a refused start", async 
   await place(page, "Home").click();
   await pick(page, "Large 2.0", "high");
   await field(page).fill("later");
+  // A reload this soon can come before the words are saved.
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const { storage } =
+          document.querySelector<HubFileView>("hub-file-view")!.model;
+        return (await storage.get<{ text?: string }>("newForm"))?.text;
+      }),
+    )
+    .toBe("later");
   await page.reload();
   await expect(page.getByTestId("app-ready")).toBeVisible();
   await boxes(page, [host(models)]);
