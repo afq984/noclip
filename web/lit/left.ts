@@ -69,6 +69,9 @@ export class LeftEnds {
       pressed: new Map([...view.pressed].filter(([id]) => listed.has(id))),
     });
   }
+  close(a: Agent) {
+    if (this.of(a).open) this.toggle(a);
+  }
   show(a: Agent, id: string) {
     this.change(a, { full: this.of(a).full === id ? "" : id });
   }

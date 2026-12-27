@@ -1,8 +1,8 @@
 import { test, expect } from "../shared/browser-test.ts";
 import type { Locator, Page } from "@playwright/test";
 
-// What an ended agent left running, listed under its conversation (boxes.md). While the list is
-// open, what is under the finger stays what it was.
+// What an ended agent left running, said under its conversation and listed in a sheet over it
+// (boxes.md). While the sheet is open, what is under the finger stays what it was.
 
 const command = (n: number) => ({
   run: "j-scenario",
@@ -12,7 +12,9 @@ const command = (n: number) => ({
   command: `sleep ${n}`,
 });
 
+/** The line at the end of the conversation, and the sheet it opens. */
 const list = (page: Page) => page.getByTestId("left-running");
+const sheet = (page: Page) => page.getByTestId("left-sheet");
 const listed = (page: Page, ...ns: number[]) =>
   page.evaluate(
     (commands) =>
@@ -42,7 +44,7 @@ const place = async (at: Locator) => {
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 };
 const end = (page: Page, n: number) =>
-  list(page)
+  page
     .locator(".task-row", { hasText: `sleep ${n}` })
     .getByRole("button", { name: "End", exact: true });
 /** What a press at this point would land on: a button, by its row's words. */
@@ -65,18 +67,6 @@ async function open(page: Page) {
     .getByRole("button", { name: "2 commands left running" })
     .click();
   await expect(end(page, 20)).toBeInViewport();
-  // Scrolled, and at its end.
-  await expect
-    .poll(() =>
-      page
-        .getByTestId("transcript")
-        .evaluate(
-          (log) =>
-            log.scrollTop > 0 &&
-            log.scrollHeight - log.clientHeight - log.scrollTop <= 1,
-        ),
-    )
-    .toBe(true);
 }
 const settle = (page: Page) =>
   page.evaluate(
@@ -99,9 +89,11 @@ for (const size of [
       await open(page);
       const first = await place(end(page, 19)),
         second = await place(end(page, 20)),
-        all = await place(list(page).getByRole("button", { name: "End all…" }));
+        all = await place(
+          sheet(page).getByRole("button", { name: "End all…" }),
+        );
       await listed(page, 19, 20, 21);
-      await expect(list(page)).toContainText(
+      await expect(sheet(page)).toContainText(
         "and 1 more. Close and reopen this list to see it.",
       );
       await settle(page);
@@ -117,7 +109,7 @@ for (const size of [
       const first = await place(end(page, 19)),
         second = await place(end(page, 20));
       await listed(page, 19);
-      await expect(list(page)).toContainText("Ended");
+      await expect(sheet(page)).toContainText("Ended");
       await settle(page);
       expect(await under(page, first)).toBe("End sleep 19");
       expect(await under(page, second)).toBe("no button");
@@ -140,29 +132,95 @@ for (const size of [
       page,
     }) => {
       await open(page);
-      const button = list(page).getByRole("button", { name: "End all…" }),
+      const button = sheet(page).getByRole("button", { name: "End all…" }),
         all = await place(button);
       await button.click();
       await expect(
-        list(page).getByRole("button", { name: "Cancel" }),
+        sheet(page).getByRole("button", { name: "Cancel" }),
       ).toBeInViewport();
       await expect(
-        list(page).getByRole("button", { name: "End these 2", exact: true }),
+        sheet(page).getByRole("button", { name: "End these 2", exact: true }),
       ).toBeInViewport();
       await settle(page);
       expect(await under(page, all)).not.toMatch(/^End/);
     });
 
-    test("so it does for one who has scrolled up", async ({ page }) => {
+    test("closed and opened again, it lists what has come since", async ({
+      page,
+    }) => {
       await open(page);
-      const log = page.getByTestId("transcript");
-      await log.evaluate((log) => (log.scrollTop -= 40));
-      await settle(page);
-      const first = await place(end(page, 19));
-      await grow(page, 2000);
-      await expect(page.getByText("Said 2011.")).toHaveCount(1);
-      await settle(page);
-      expect(await under(page, first)).toBe("End sleep 19");
+      await listed(page, 19, 20, 21);
+      await expect(sheet(page)).toContainText("and 1 more");
+      await sheet(page).page().getByLabel("Close dialog").click();
+      await expect(sheet(page)).toHaveCount(0);
+      await list(page)
+        .getByRole("button", { name: "3 commands left running" })
+        .click();
+      await expect(end(page, 21)).toBeInViewport();
+    });
+  });
+}
+
+// Nothing to scroll: what the conversation gains or loses moves all that is in it.
+for (const size of [
+  { width: 390, height: 844 },
+  { width: 1150, height: 800 },
+]) {
+  test.describe(`short, ${size.width}x${size.height}`, () => {
+    test.use({ viewport: size });
+
+    test("a message and Working come and go, and every button stays", async ({
+      page,
+    }) => {
+      await page.goto(
+        "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-suspended",
+      );
+      await expect(page.getByTestId("composer-input")).toBeVisible();
+      await listed(page, 19, 20, 21);
+      await list(page)
+        .getByRole("button", { name: "3 commands left running" })
+        .click();
+      await expect(end(page, 21)).toBeInViewport();
+      expect(
+        await page
+          .getByTestId("transcript")
+          .evaluate((log) => log.scrollHeight - log.clientHeight),
+      ).toBe(0);
+      const at = [
+        await place(end(page, 19)),
+        await place(end(page, 20)),
+        await place(end(page, 21)),
+      ];
+      const stays = async () => {
+        await settle(page);
+        for (const [i, p] of at.entries())
+          expect(await under(page, p)).toBe(`End sleep ${19 + i}`);
+      };
+      const working = (status: "working" | "idle") =>
+        page.evaluate(
+          (status) =>
+            window.__mockHub!.boxScene("a-scenario", {
+              status,
+              driver: {
+                state: status === "working" ? "live" : "stopped",
+                run: "j-scenario",
+              },
+            }),
+          status,
+        );
+      await working("working");
+      await expect(page.locator(".working-text")).toBeVisible();
+      await stays();
+      await page.evaluate(() =>
+        window.__mockHub!.appendEvents("box:b-scenario", "claude/a-scenario", [
+          { id: "900:0" as const, kind: "text" as const, text: "Said once." },
+        ]),
+      );
+      await expect(page.getByText("Said once.")).toHaveCount(1);
+      await stays();
+      await working("idle");
+      await expect(page.locator(".working-text")).toHaveCount(0);
+      await stays();
     });
   });
 }
@@ -199,7 +257,7 @@ for (const size of [
       await settle(page);
       await expect(ends(page)).toHaveCount(0);
       await line(page, "1 command left running").click();
-      await expect(list(page)).toContainText(
+      await expect(sheet(page)).toContainText(
         "Something else may be using it by now.",
       );
       await expect(end(page, 20)).toBeVisible();
@@ -256,7 +314,7 @@ test.describe("a phone's row", () => {
     await list(page)
       .getByRole("button", { name: "2 commands left running" })
       .click();
-    const rows = list(page).locator("li .task-row");
+    const rows = sheet(page).locator("li .task-row");
     await expect(rows.first().locator("code")).toHaveText(
       "bazel test //web:acceptance_test --local_test_jobs=2",
     );
@@ -269,23 +327,27 @@ test.describe("a phone's row", () => {
       (await rows.first().locator(".task-words").boundingBox())!.height,
     ).toBe(32);
     await rows.first().getByRole("button").first().click();
-    await expect(list(page).locator(".left-full")).toContainText(long);
+    await expect(sheet(page).locator(".left-full")).toContainText(long);
   });
 
-  test("End all\u2026 pressed at the foot shows its buttons whole, clear of all else", async ({
+  test("End all\u2026 at the foot of a long list shows its buttons whole, clear of where it stood", async ({
     page,
   }) => {
-    await open(page);
-    const button = list(page).getByRole("button", { name: "End all\u2026" });
-    // Its button just shows above the foot, as for one who has scrolled up to it.
-    await page
-      .getByTestId("transcript")
-      .evaluate((log) => (log.scrollTop -= 24));
+    await page.goto(
+      "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-suspended",
+    );
+    await expect(page.getByTestId("composer-input")).toBeVisible();
+    await listed(page, ...Array.from({ length: 12 }, (_, i) => 19 + i));
+    await list(page)
+      .getByRole("button", { name: "12 commands left running" })
+      .click();
+    const button = sheet(page).getByRole("button", { name: "End all\u2026" });
+    await button.scrollIntoViewIfNeeded();
     await settle(page);
+    const all = await place(button);
     await button.click();
-    await expect(page.getByTestId("jump-latest")).toHaveCount(0);
-    for (const name of ["Cancel", "End these 2"]) {
-      const ask = list(page).getByRole("button", { name, exact: true });
+    for (const name of ["Cancel", "End these 12"]) {
+      const ask = sheet(page).getByRole("button", { name, exact: true });
       await expect(ask).toBeInViewport({ ratio: 1 });
       await settle(page);
       const box = (await ask.boundingBox())!;
@@ -293,5 +355,6 @@ test.describe("a phone's row", () => {
       for (const x of [box.x + 8, box.x + box.width - 8])
         expect(await under(page, { x, y: box.y + box.height - 2 })).toBe(name);
     }
+    expect(await under(page, all)).not.toMatch(/^End/);
   });
 });

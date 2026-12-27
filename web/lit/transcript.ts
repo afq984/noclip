@@ -218,37 +218,6 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   private get scrollPositions() {
     return this.kept.places;
   }
-  /** How far down the transcript an open list (`data-hold`) stands, while it shows: it is held
-   * there, whatever grows or shrinks around it, and the end is not followed. */
-  private held: number | undefined;
-  private letGo = () => (this.held = undefined);
-  /** A question came up in the list. The list is the tail of the conversation, so its buttons
-   * show at the end, clear of the notices below and of "Latest": gone to once it is drawn. */
-  private asked = false;
-  private ask = () => {
-    this.letGo();
-    this.asked = true;
-  };
-  private rememberHold() {
-    const log = this.log,
-      rect = this.querySelector("[data-hold]")?.getBoundingClientRect();
-    const area = log?.getBoundingClientRect();
-    this.held =
-      rect && area && rect.bottom > area.top && rect.top < area.bottom
-        ? rect.top - area.top
-        : undefined;
-  }
-  private restoreHold() {
-    const log = this.log,
-      list = this.querySelector("[data-hold]");
-    if (!log?.clientHeight || !list || this.held === undefined) return false;
-    log.scrollTop +=
-      list.getBoundingClientRect().top -
-      log.getBoundingClientRect().top -
-      this.held;
-    this.seenTop = log.scrollTop;
-    return true;
-  }
   /** Where the last move to the end came to. */
   private endTop = -1;
   /** Where the last scroll left the transcript: a move up from it is the reader's. */
@@ -531,7 +500,6 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     const log = this.log;
     // Under Screen it has no size and no row to see: what was kept stays for the way back.
     if (log && !log.clientHeight) return;
-    this.rememberHold();
     this.anchor = undefined;
     this.places = [];
     if (log) this.seenTop = log.scrollTop;
@@ -569,7 +537,6 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       this.kept.rows.set(this.scrollKey, { anchor, places });
   }
   private restoreAnchor() {
-    if (this.restoreHold()) return true;
     const log = this.log,
       anchor = this.anchor;
     if (!log || !anchor || this.following) return true;
@@ -737,8 +704,6 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     super.connectedCallback();
     // `toggle` doesn't bubble.
     this.addEventListener("toggle", this.toggled, true);
-    this.addEventListener("let-go", this.letGo);
-    this.addEventListener("left-asked", this.ask);
   }
   /** Keeps what the reader opens or closes: a folded group by each of its rows, since a page
    * may start in the middle of one. */
@@ -845,7 +810,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   private scrollToEnd() {
     const el = this.log;
     // Under Screen nothing scrolls, and the 0 it reads as isn't where its end is.
-    if (!el?.clientHeight || this.restoreHold()) return;
+    if (!el?.clientHeight) return;
     el.scrollTop = el.scrollHeight;
     this.endTop = this.seenTop = el.scrollTop;
   }
@@ -858,9 +823,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     // Or the rows would be put back where they were in the transcript, as after a resize.
     this.rememberAnchor();
   }
-  /** To the end. A press lets go of a held list; output that comes doesn't. */
-  latest(release = true) {
-    if (release) this.letGo();
+  latest() {
     this.following = true;
     this.anchor = undefined;
     const end = this.turnList.length;
@@ -899,7 +862,6 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   protected willUpdate() {
     const key = this.scrollKey;
     if (key !== this.previousKey) {
-      this.letGo();
       this.anchor = undefined;
       this.places = [];
       this.seek = undefined;
@@ -1022,10 +984,6 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     this.previousEvents = events;
     this.previousPage = chat ? undefined : this.model.page;
     this.previousPending = sent;
-    if (this.asked && this.querySelector(".left-question")) {
-      this.asked = false;
-      this.latest();
-    }
     if (this.toTop && this.log) this.log.scrollTop = 0;
     this.toTop = false;
     this.readOn();
@@ -1145,7 +1103,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
             this.onScroll();
           }
         } else if (pendingChanged || (!navigation && this.following && changed))
-          this.latest(pendingChanged);
+          this.latest();
       });
     }
   }

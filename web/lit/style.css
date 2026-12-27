@@ -1851,6 +1851,16 @@ button.task-row {
     min-height: var(--row-fine);
   }
 }
+/* One height whatever it holds, so that its top, and with it every row, stays. The room for a
+   scrollbar is there from the start. */
+.sheet:has(> .left-sheet) {
+  height: min(28rem, calc(var(--app-height, 100dvh) * 0.8));
+  scrollbar-gutter: stable;
+}
+/* The rows start where the sheet's words do. */
+.left-sheet ul {
+  padding: 0;
+}
 .left-command {
   flex: 1;
   min-width: 0;
