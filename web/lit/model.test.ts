@@ -2047,11 +2047,16 @@ async function creator(
 }
 
 test("a Create is saved until its answer, and a later run sends it with the same key", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const hub = new MockHub(fixtures);
   const first = await creator(t, hub);
   hub.holdBoxRequests(true);
   first.model.boxCreate.type(" api ");
-  await first.model.boxCreate.press(first.model);
+  const pressed = first.model.boxCreate.press(first.model);
+  await settle();
+  // No reply comes, and the wait for one is over.
+  t.mock.timers.tick(35_000);
+  await pressed;
   await first.model.boxCreate.press(first.model);
   const [asked] = first.boxSent();
   assert.equal(first.boxSent().length, 1);
@@ -3325,6 +3330,8 @@ test("a start's success empties only the draft that was sent, and keeps another'
 });
 
 test("a late refusal leaves what was written since, in a tab that asked again", async (t) => {
+  // The second tab's first ask gets no reply: its wait mustn't outlast the test.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const tab = tabs(t);
   const hub = codexHost();
   tab("a");
