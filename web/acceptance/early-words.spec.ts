@@ -131,3 +131,28 @@ test("words that were left under the page's address come back, beside those ther
   await page.reload();
   await expect(field(page)).toHaveValue("written since\nleft behind");
 });
+
+test("two tabs on one new agent have the words once", async ({
+  page,
+  context,
+}) => {
+  const other = await context.newPage();
+  for (const tab of [page, other]) {
+    await tab.goto(`/a/box:host/${idle}${scenario}`);
+    await expect(field(tab)).toBeVisible();
+    await tell(tab, idle, false);
+    await expect(send(tab)).toBeDisabled();
+  }
+  await field(page).fill("only once");
+  await expect(field(other)).toHaveValue("only once");
+  await tell(page, idle, true);
+  await expect(send(page)).toBeEnabled();
+  await field(page).fill("only once, and more");
+  // The other tab hears of it later.
+  await tell(other, idle, true);
+  await expect(send(other)).toBeEnabled();
+  for (const tab of [other, page])
+    await expect(field(tab)).toHaveValue("only once, and more");
+  await page.reload();
+  await expect(field(page)).toHaveValue("only once, and more");
+});
