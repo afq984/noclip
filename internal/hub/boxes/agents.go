@@ -187,7 +187,13 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 		}
 	}
 	if a.Driver.State == "failed" && runs(harness) {
-		a.Driver.Error = lastLines(codecs[harness].stderr(saved))
+		c := codecs[harness]
+		a.Driver.Error = lastLines(c.stderr(saved))
+		if c.unready != nil {
+			if why := c.unready(saved); why != "" {
+				a.Driver.Error, a.Driver.Original = why, a.Driver.Error
+			}
+		}
 	}
 	// One that failed to take a session over doesn't have it: its key would
 	// stand for the agent that has it now (HostConversations).

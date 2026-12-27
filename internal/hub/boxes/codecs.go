@@ -15,6 +15,7 @@ type codec struct {
 	decode   func(adapter.Input) (adapter.Output, error)
 	suspends func(adapter.Observation) (code string, stop bool)
 	stderr   func(state []byte) []byte // the end of what the process printed
+	unready  func(state []byte) string // why it didn't get ready, in noclip's words, or ""; nil: it never knows
 	payload  int                       // the version of an observation's payload
 	turnEnd  string                    // what is in each frame that ends a turn, maybe a subagent's, and in no other
 	// Whether the user and other agents can start, resume and write to its agents. Those of
@@ -43,6 +44,6 @@ func hostHarnesses() []string {
 
 // codecs has the harnesses that the hub can run agents of, which inRuns names too.
 var codecs = map[string]codec{
-	"claude": {claude.LineVersion, claude.DecodeRead, claude.Suspends, claude.Stderr, claude.PayloadVersion, claudeTurnEnd, true},
-	"codex":  {codex.LineVersion, codex.DecodeRead, codex.Suspends, codex.Stderr, codex.PayloadVersion, codex.TurnEnd, true},
+	"claude": {claude.LineVersion, claude.DecodeRead, claude.Suspends, claude.Stderr, nil, claude.PayloadVersion, claudeTurnEnd, true},
+	"codex":  {codex.LineVersion, codex.DecodeRead, codex.Suspends, codex.Stderr, codex.Unready, codex.PayloadVersion, codex.TurnEnd, true},
 }

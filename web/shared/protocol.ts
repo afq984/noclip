@@ -495,6 +495,8 @@ export interface Driver {
    * 512 B. The harness wrote them, so they're shown as text and decide nothing.
    */
   error?: string;
+  /** Those words, where the hub knows the reason and `error` is its own sentence. */
+  original?: string;
   /** The hub offers agent.resume: the driver has ended and an attempt of it was once ready. */
   resume?: true;
   /**

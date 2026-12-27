@@ -62,7 +62,8 @@ export function boxEnd(model: HubStore) {
     return html`<p class="system-note">${driverNote(d)}</p>`;
   if (d.state !== "failed") return nothing;
   const unready = stoppedUnready(a);
-  // The harness wrote `error`: it's shown as text, and decides nothing.
+  // The harness wrote `error`, or `original` where there is one: it's shown as text, and decides
+  // nothing.
   return html`<section class="start-failed" data-testid="start-failed">
     ${
       unready
@@ -71,7 +72,20 @@ export function boxEnd(model: HubStore) {
               ${a.harnessName ?? "The agent"} didn't
               start${d.error ? "" : " and gave no reason."}
             </p>
-            ${d.error ? html`<pre>${d.error}</pre>` : nothing}`
+            ${
+              d.original
+                ? html`<p>${d.error}</p>
+                    <details>
+                      <summary class="btn btn-quiet">
+                        <span class="closed">Show original</span
+                        ><span class="opened">Hide original</span>
+                      </summary>
+                      <pre>${d.original}</pre>
+                    </details>`
+                : d.error
+                  ? html`<pre>${d.error}</pre>`
+                  : nothing
+            }`
     }
     ${
       // One that was ready once is resumed, not started again.

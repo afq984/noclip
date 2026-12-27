@@ -40,6 +40,8 @@ type state struct {
 	Steered string `json:",omitempty"`
 	Heard   string `json:",omitempty"`
 	Ended   string `json:",omitempty"`
+	// Open says that Codex didn't go on with the thread, as another Codex had it open.
+	Open bool `json:",omitempty"`
 }
 
 // BetweenSteps says whether a message put into the open turn now cuts off nothing that the
@@ -55,6 +57,17 @@ func Stderr(saved []byte) []byte {
 	var s state
 	json.Unmarshal(saved, &s)
 	return s.Tail
+}
+
+// Unready says why the agent didn't get ready, where noclip knows more than what Codex says
+// of it. A terminal's Codex leaves the thread with a daemon, which lets go of it about a
+// minute after the user has left.
+func Unready(saved []byte) string {
+	var s state
+	if json.Unmarshal(saved, &s) != nil || !s.Open {
+		return ""
+	}
+	return "Codex still has this conversation open. If you've closed its terminal, try again in a minute."
 }
 
 func Suspends(o adapter.Observation) (string, bool) {
@@ -323,6 +336,7 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 	case "initialize", "thread/start", "thread/resume":
 		if f.Error != nil { // the agent doesn't start: this is why
 			s.printed([]byte(f.Error.Message + "\n"))
+			s.Open = method == "thread/resume" && strings.Contains(f.Error.Message, "already has an active writer")
 		} else if method != "initialize" {
 			thread := result.Thread.ID
 			if !uuid.MatchString(thread) {

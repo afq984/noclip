@@ -117,7 +117,8 @@ that. Codex itself lets only one program write to a thread (**measured**, 0.180.
 
 - While the agent runs, the terminal shows the conversation as open in another app, and takes no message.
 - The terminal's Codex leaves its work to a daemon, which keeps the thread for about a minute after the user has left.
-  Until then a Resume fails, with Codex's words "thread … already has an active writer".
+  Until then a Resume fails with "thread … already has an active writer". The adapter knows that error, and the app says
+  that Codex still has the conversation open, with Codex's words under Show original. Nothing resumes it by itself.
 
 ## What Codex asks
 
