@@ -275,6 +275,10 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 			out.Observations = append(out.Observations, adapter.Observation{Kind: "session", Correlation: thread, End: o.End, Payload: json.RawMessage("{}")})
 			o.Ordinal++
 		}
+	case "model/list":
+		if list := models(f.Result); len(list) > 0 {
+			o.Kind, o.Payload = "models", payload(object{"models": list})
+		}
 	case "turn/start":
 		o.Kind = "declined"
 		if f.Result != nil {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { afterEach, beforeEach, mock, test } from "node:test";
 import { AgentStops } from "./agent-stop.ts";
 import { CatchUps } from "./catch-up.ts";
 import type { HubStore } from "./model.ts";
@@ -19,6 +19,10 @@ const host = (phase: "running" | "stopping") => ({
   harnesses: [],
   phase,
 });
+// How long a Stop's trouble is said for isn't waited out.
+beforeEach(() => mock.timers.enable({ apis: ["setTimeout"] }));
+afterEach(() => mock.timers.reset());
+
 /** A store of just what the two Stops and the catch-up use. */
 function store(reply: object) {
   const resumed: string[] = [];

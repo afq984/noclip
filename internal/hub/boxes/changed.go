@@ -3,6 +3,7 @@ package boxes
 // How this package tells the hub that a box changed.
 
 import (
+	"database/sql"
 	"log"
 	"slices"
 	"strings"
@@ -12,8 +13,9 @@ import (
 
 // found is what the last attempt on a box found. The record doesn't hold it.
 type found struct {
-	Reason string
-	Agent  string // whom stalled and recovery_failed are about
+	Deletion *hub.Deletion
+	Reason   string
+	Agent    string // whom stalled and recovery_failed are about
 }
 
 // OnChange sets who is told of a changed box. Set it once, before any box call.
@@ -36,6 +38,11 @@ func (m *Manager) changed(id string, now *found) {
 	}
 	// The record is read first: m.router reads the store while it holds m.mu.
 	b, err := records{m.store}.view(m.ctx, id, m.found[id])
+	if err == sql.ErrNoRows {
+		delete(m.found, id)
+		m.tell(hub.Box{Box: id, Phase: "removed"})
+		return
+	}
 	if err != nil {
 		if m.ctx.Err() == nil {
 			log.Printf("box %s changed, but its record can't be read: %v", id, err)

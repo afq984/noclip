@@ -9,7 +9,8 @@ import type { Fixtures } from "../shared/mockhub.ts";
 import type { BoxSend, ClientMessage } from "../shared/protocol.ts";
 import type { SavedBoxSends } from "./box-send.ts";
 import { HubStore } from "./model.ts";
-import { boxHold } from "./boxes.ts";
+import { boxHold, boxNote, conversationBoxNote } from "./boxes.ts";
+import { composerLine } from "./composer-line.ts";
 import { boxDropped } from "../shared/recovery.ts";
 
 const fixtures = Object.fromEntries(
@@ -73,6 +74,8 @@ async function run(t: T, hub: MockHub, storage = new Map<string, unknown>()) {
 }
 
 test("a message is saved before it's posted, and a later run posts it again under its rid", async (t) => {
+  // A request without a reply: its wait mustn't outlast the test.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const hub = boxHub("background");
   hub.holdSendRequests(true);
   const first = await run(t, hub);
@@ -360,6 +363,8 @@ for (const reload of [false, true])
   });
 
 test("what's sent, shown and saved has only the newlines and tabs a box takes", async (t) => {
+  // A request without a reply: its wait mustn't outlast the test.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const hub = boxHub("background");
   hub.holdSendRequests(true);
   const app = await run(t, hub);
@@ -523,6 +528,8 @@ const line = ({ model }: { model: HubStore }, i: number) => {
 };
 
 test("a message just sent reads sending from the first, with no Cancel", async (t) => {
+  // A request without a reply: its wait mustn't outlast the test.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const hub = boxHub("working");
   hub.holdSendRequests(true);
   const app = await run(t, hub);
@@ -553,6 +560,8 @@ test("one behind a message the hub put off is held with it", async (t) => {
 });
 
 test("while a tapped notification is checked, only a message already posted reads sending", async (t) => {
+  // A request without a reply: its wait mustn't outlast the test.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const hub = boxHub("working");
   hub.holdSendRequests(true);
   const app = await run(t, hub);
@@ -757,4 +766,194 @@ test("sending one again tells the other tabs that the old one is gone", async (t
   await model.boxSends.again(model, model.boxSends.all[0]!);
   // Theirs still offers to send it again, which would send it a second time.
   assert.deepEqual(told, [rid]);
+});
+
+test("deletion in another tab drops only this box, including offline work", async (t) => {
+  const { model, saved, posted } = await run(t, boxHub("working"));
+  const receive = (msg: object) =>
+    (model as unknown as { receive(m: object): void }).receive(msg);
+  model.boxSupport = { ...model.boxSupport!, delete: true };
+  model.online = false;
+  await model.compose("First line");
+  await model.compose("Second line");
+  assert.equal(model.boxSends.unsent, 2);
+  assert.equal(model.resume().agents, undefined);
+  const key = model.draftKey;
+  const page = model.pages.get(key);
+  model.drafts = {
+    [key]: "secret",
+    ["comments:" + key]: "note",
+    "box:b-scenario2/a": "neighbor",
+    "box:host/a": "host",
+  };
+  const b = model.boxes.find((b) => b.box === "b-scenario")!;
+  receive({
+    t: "agents.delta",
+    v: 100,
+    remove: [model.agent],
+    boxUpsert: [{ ...b, phase: "deleting" }],
+  });
+  await settle();
+  assert.equal(model.route, "/a/box:b-scenario/a-scenario");
+  const deleting =
+    "Box agent-working is being deleted. Its conversations are gone.";
+  assert.equal(model.deletedBox, deleting);
+  assert.equal(model.boxSends.unsent, 0);
+  assert.equal(saved().messages.length, 0);
+  assert.match(
+    model.error!,
+    /Box agent-working is being deleted, so 2 messages weren't sent/,
+  );
+  assert.deepEqual(model.drafts, {
+    "box:b-scenario2/a": "neighbor",
+    "box:host/a": "host",
+  });
+  assert.equal(model.pages.has(key), false);
+  receive({
+    t: "agents.delta",
+    v: 101,
+    boxUpsert: [
+      {
+        ...b,
+        phase: "deleting",
+        reason: "delete_files",
+        deletion: { why: "Home changed", left: ["/trial/home"] },
+      },
+    ],
+  });
+  assert.equal(
+    model.deletedBox,
+    "Box agent-working wasn't fully deleted. Its conversations are gone. Try again from the list of agents.",
+  );
+  assert.equal(
+    model.error,
+    "Box agent-working wasn't fully deleted. 2 messages weren't sent.",
+  );
+  receive({ t: "agents.delta", v: 102, boxRemove: [b.box] });
+  assert.match(
+    model.error,
+    /Box agent-working was deleted, so 2 messages weren't sent/,
+  );
+  model.error = "";
+  receive({
+    t: "conv.page",
+    ...page,
+    m: "box:b-scenario",
+    key: key.split("/")[1],
+  });
+  assert.equal(model.pages.has(key), false);
+  assert.equal(
+    model.boxes.some((x) => x.box === b.box),
+    false,
+  );
+  assert.equal(model.deletedBox, "Box agent-working was deleted.");
+  assert.equal(model.error, "");
+  assert.equal(posted().length, 0);
+});
+
+test("a pending Delete shows in the conversation and hides Start until refused", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("agent-ended-stopped-box");
+  const { model } = await run(t, hub);
+  const a = model.agent!;
+  const b = model.boxes.find((b) => b.box === a.box!.box)!;
+  const line = () => {
+    const held = boxHold(model, a);
+    return composerLine(model, a, { held, hint: held });
+  };
+  model.askRequest = async (q) => ({
+    t: "err" as const,
+    re: q.id,
+    code: "not_found" as const,
+    msg: "not_found",
+  });
+  assert.equal(line()?.show, "start-box");
+  const sent = model.boxAsks.remove(model, b);
+  assert.equal(model.deletedBox, undefined);
+  assert.equal(conversationBoxNote(model, b), "Deleting…");
+  assert.equal(line(), undefined);
+  await sent;
+  assert.equal(conversationBoxNote(model, b), "Stopped");
+  assert.equal(line()?.show, "start-box");
+});
+
+test("deletion shows from the press while Start finishes and until the hub reports a failure", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("starting");
+  const { model } = await run(t, hub);
+  model.route = "/";
+  model.boxSupport = { ...model.boxSupport!, delete: true };
+  const receive = (msg: object) =>
+    (model as unknown as { receive(m: object): void }).receive(msg);
+  const box = () => model.boxes.find((b) => b.box === "b-scenario")!;
+  const heading = () => boxNote(box(), false, model.boxAsks.pending(box()));
+  model.askRequest = async (q) => ({ t: "ok" as const, re: q.id });
+  assert.equal(box().phase, "starting");
+  const sent = model.boxAsks.remove(model, box());
+  assert.equal(heading(), "Deleting…");
+  receive({
+    t: "agents.delta",
+    v: 100,
+    boxUpsert: [{ ...box(), phase: "running" }],
+  });
+  await sent;
+  assert.equal(heading(), "Deleting…");
+  receive({
+    t: "agents.delta",
+    v: 101,
+    boxUpsert: [
+      {
+        ...box(),
+        phase: "deleting",
+        reason: "delete_files",
+        deletion: { why: "Home changed", left: ["/trial/home"] },
+      },
+    ],
+  });
+  assert.equal(heading(), "Not deleted");
+  model.askRequest = async () => undefined;
+  const retry = model.boxAsks.remove(model, box());
+  receive({ t: "agents.delta", v: 102, boxRemove: ["b-other"] });
+  assert.equal(heading(), "Deleting…");
+  await retry;
+  assert.equal(heading(), "Not deleted");
+});
+
+test("a missed deletion is learned from the next snapshot and a lost reply never repeats the request", async (t) => {
+  const { model } = await run(t, boxHub("working"));
+  model.boxSupport = { ...model.boxSupport!, delete: true };
+  const b = model.boxes.find((b) => b.box === "b-scenario")!;
+  const requests: ClientMessage[] = [];
+  model.askRequest = async (m) => {
+    requests.push(m);
+    return undefined;
+  };
+  const sent = model.boxAsks.remove(model, b);
+  assert.equal(conversationBoxNote(model, b), "Deleting…");
+  assert.ok(boxHold(model, model.agent!));
+  await Promise.all([sent, model.boxAsks.remove(model, b)]);
+  assert.equal(model.boxAsks.pending(b), undefined);
+  assert.equal(boxHold(model, model.agent!), "");
+  assert.equal(
+    model.boxAsks.failure({ ...b }),
+    "No answer from the hub. If this box is still here once you're connected, delete it again from ⋯.",
+  );
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0]!.t, "box.delete");
+  model.drafts = { [model.draftKey]: "gone" };
+  (model as unknown as { receive(m: object): void }).receive({
+    t: "agents.snapshot",
+    v: 101,
+    machines: [],
+    agents: [],
+    boxes: [],
+  });
+  await settle();
+  assert.equal(model.deletedBox, "Box agent-working was deleted.");
+  assert.deepEqual(model.drafts, {});
+  model.route = "/a/box:b-old/old";
+  assert.equal(model.deletedBox, "This box was deleted.");
+  model.route = "/a/box:host/old";
+  assert.equal(model.deletedBox, undefined);
+  assert.equal(requests.length, 1);
 });

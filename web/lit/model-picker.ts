@@ -2,9 +2,10 @@
  * levels, and their words, are the harness's. */
 import { html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import type { Agent, ModelChoice } from "../shared/protocol.ts";
+import type { Agent, BoxHarness, ModelChoice } from "../shared/protocol.ts";
 import { uuid4 } from "../shared/uuid.ts";
 import { atDesk } from "./enter.ts";
+import { reportOf } from "./harness.ts";
 import type { HubStore } from "./model.ts";
 import { SheetElement } from "./sheet.ts";
 
@@ -32,6 +33,9 @@ export function modelButton(
 /** What a new agent is said to use where nothing is picked: not "Default", which is a choice of
  * the harness's own. */
 export const usualModel = "Usual model";
+/** The words for naming none. Some harnesses are said to be as set in their own settings. */
+export const unnamedModel = (report: BoxHarness | undefined, name: string) =>
+  report?.asSet ? `Model as set in ${name}` : usualModel;
 
 type Press = {
   pressed: boolean;
@@ -313,8 +317,11 @@ export class HubStartPicker extends SheetElement {
     );
     const uses = start.uses(this.model);
     const marked = choices.find((choice) => choice.value === uses.model);
+    const effort = uses.effort ?? marked?.defaultEffort;
     const use = (next: { model?: string; effort?: string }) =>
       start.use(this.model, next);
+    const pick = start.pick(this.model);
+    const report = reportOf(this.model, pick?.harness);
     return this.sheet(
       "Model",
       html`<h2 class="model-title">Model</h2>
@@ -322,15 +329,20 @@ export class HubStartPicker extends SheetElement {
           ${rows(
             [
               {
-                name: usualModel,
-                description: `As set in ${start.pick(this.model)?.label}, or its own default`,
+                name: unnamedModel(report, pick?.label ?? ""),
+                // Words that say where it's set need no more said under them.
+                ...(report?.asSet
+                  ? {}
+                  : {
+                      description: `As set in ${pick?.label}, or its own default`,
+                    }),
                 at: { pressed: !marked, press: () => use({}) },
               },
               ...choices.map((choice) => ({
                 ...choice,
                 at: {
                   pressed: choice === marked,
-                  // The level stays, if the other model has it.
+                  // A picked level stays, if the other model has it.
                   press: () => use({ ...uses, model: choice.value }),
                 },
               })),
@@ -338,11 +350,14 @@ export class HubStartPicker extends SheetElement {
             (marked?.efforts ?? []).map((level) => ({
               name: level,
               at: {
-                pressed: level === uses.effort,
+                pressed: level === effort,
+                // The model's default is what goes without a pick.
                 press: () =>
                   use({
                     model: marked!.value,
-                    ...(level === uses.effort ? {} : { effort: level }),
+                    ...(level === uses.effort || level === marked!.defaultEffort
+                      ? {}
+                      : { effort: level }),
                   }),
               },
             })),

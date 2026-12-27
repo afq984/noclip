@@ -246,12 +246,17 @@ func filePreview(ctx context.Context, file fileReader, info os.FileInfo, path st
 		// A picture's address is for one version of it.
 		revision := fileRevision(current)
 		out.Revision = &revision
-	} else if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 || svg(data, path) {
+	} else if !Text(data, path) {
 		out.Kind = "binary"
 	} else {
 		out.Kind, out.Data = "text", data
 	}
 	return out, nil
+}
+
+// Text classifies bounded preview bytes after checking for pictures.
+func Text(data []byte, path string) bool {
+	return utf8.Valid(data) && bytes.IndexByte(data, 0) < 0 && !svg(data, path)
 }
 
 func svg(data []byte, path string) bool {

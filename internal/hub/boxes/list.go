@@ -70,12 +70,28 @@ func (r records) view(ctx context.Context, id string, last *found) (hub.Box, err
 		closed.Kind = kind(id)
 		return closed, nil
 	}
-	if slices.Contains(v.Harnesses, "claude") {
-		offers, err := r.offered(ctx, id)
+	if b.Phase == "deleting" {
+		if last != nil && last.Deletion != nil {
+			v.Reason, v.Deletion = last.Reason, last.Deletion
+		}
+		return v, nil
+	}
+	for _, h := range Harnesses() {
+		if !h.Models || !slices.Contains(v.Harnesses, h.Kind) {
+			continue
+		}
+		offers, err := r.offered(ctx, id, h.Kind)
 		if err != nil {
 			return v, err
 		}
-		v.Models = Choices(offers)
+		if list := Choices(offers); len(list) > 0 {
+			if v.ModelsOf == nil {
+				v.ModelsOf = make(map[string][]hub.ModelChoice)
+			}
+			if v.ModelsOf[h.Kind] = list; h.Kind == "claude" {
+				v.Models = list
+			}
+		}
 	}
 	if b.Phase == "running" {
 		v.Router = "recovering"

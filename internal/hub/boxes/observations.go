@@ -243,7 +243,7 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 			if match.Valid {
 				decision = "applied"
 			}
-		case "turn", "session", "question", "result", "commands":
+		case "turn", "session", "question", "result", "commands", "models":
 			decision = "applied"
 		case "answer", "withdrawn":
 			if e.Turn == "" || e.Question == "" {
@@ -275,6 +275,11 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 				if err := saveModels(ctx, c, k, asked, match.Int64, e.Payload); err != nil {
 					return err
 				}
+			}
+		}
+		if decision == "applied" && e.Kind == "models" {
+			if err := saveOffered(ctx, c, k, e.Payload); err != nil {
+				return err
 			}
 		}
 		if decision == "applied" && (e.Kind == "commands" || e.Kind == "control_ok" && asked == "initialize") {

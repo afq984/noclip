@@ -321,7 +321,7 @@ Code's) use them, and so does noclip's own gate when agents develop noclip in a 
 
 ## The box process
 
-`noclip-box` is the box's main process. It starts agents and short-lived commands for Files, Changes and session
+`noclip-box` is the box's main process. It starts agents and short-lived commands for Changes and session
 discovery. The hub can restart while those children run. The box process owns their pipes, records their exits and
 relays bytes without interpreting the harness protocol. Version 1 has no terminals or messaging socket.
 Terminals, resizing and `/run/noclip/agent.sock` belong to a later protocol version.
@@ -381,9 +381,20 @@ or reply. The receiver checks the length before allocating the body. The
 - List processes, exits and output status, optionally waiting for a change.
 - Forget an exited process and discard its remaining output.
 - Stop the box.
+- Read a regular file in the box (`file`, no child number). The absolute path is at most 4096 UTF-8 bytes
+  without control characters. Count zero returns metadata alone. Otherwise the box returns up to 96 KiB at
+  the requested offset. [FileReply](../../internal/box/wire/file.go) carries either a chunk or an error.
+  File frames use the exact JSON encoding of these Go types. An older box returns `unknown process`.
+  The box pins the path without following magic links, checks the type before opening for data, and keeps
+  both descriptors private across exec. Four reads can run at once. A stalled read holds its place until it ends.
 
 Each connection handles requests in order. The hub uses one write connection per child, a separate connection
 to watch the box and another for reads and control while a write or watch is waiting.
+A file transfer or one page's lookups use a connection of their own to the same pinned socket and instance.
+The hub allows two transfers and two sets of lookups per box, four of each in all. Previews and pictures
+of the same path in one box take turns. At most one transfer per box can be a download. It leaves even
+its own path free to open. A read waits up to three seconds for a place. Each exchange has five seconds at most.
+Stopping the router closes these connections. No file operation resumes on another connection.
 
 ### Starts
 

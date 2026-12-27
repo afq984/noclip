@@ -159,7 +159,7 @@ func TestStartChoices(t *testing.T) {
 	until(t, "the list", func() bool {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		return len(c.last[launch.HostID].Models) == 4
+		return len(c.last[launch.HostID].ModelsOf["claude"]) == 4
 	})
 	c.mu.Lock() // whoever is told of the box is slow, and the agent answers all the same
 	_, err := c.m.AgentModels(t.Context(), launch.HostID, c.agent)
@@ -222,7 +222,7 @@ func TestOffered(t *testing.T) {
 	f := newFixture(t)
 	is := func(box, want string) {
 		t.Helper()
-		list, err := records{f.db}.offered(t.Context(), box)
+		list, err := records{f.db}.offered(t.Context(), box, "claude")
 		check(t, err)
 		if got := fmt.Sprint(Choices(list)); got != want {
 			t.Errorf("%s offers %s, want %s", box, got, want)
@@ -235,16 +235,16 @@ func TestOffered(t *testing.T) {
 			f.exec(t, "INSERT INTO run_starts(box,job,at) VALUES(?,?,?)", x[0], x[1], []int{2, 1, 3}[i])
 		}
 	}
-	is("one", "[{new new  []}]")
-	is("two", "[{newest newest  []}]")
-	is("three", "[{newest newest  []}]")
+	is("one", "[{new new  [] }]")
+	is("two", "[{newest newest  [] }]")
+	is("three", "[{newest newest  [] }]")
 	f.exec(t, "UPDATE agent_models SET list='[]' WHERE job IN ('new','newest')") // which offers nothing
-	is("one", "[{old old  []}]")
-	is("two", "[{undated undated  []}]")
-	is("three", "[{old old  []}]")
+	is("one", "[{old old  [] }]")
+	is("two", "[{undated undated  [] }]")
+	is("three", "[{old old  [] }]")
 	f.exec(t, "UPDATE agent_models SET list='[{' WHERE job='old'")
 	is("one", "[]")
-	is("two", "[{undated undated  []}]")
+	is("two", "[{undated undated  [] }]")
 }
 
 // What a command that the user sends changes is a choice like the app's, in the

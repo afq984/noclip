@@ -930,12 +930,13 @@ to catch a big library added by accident.
 
 ### 2.9 Boxes
 
-Create, start and stop a box; start an agent, prompt it, Interrupt, Stop and Resume. Discarding unreadable output and deleting a box are types only, for after the first trial.
+Create, start, stop and delete a box. Start an agent, prompt it, Interrupt, Stop and Resume. Discarding unreadable output waits until after the first trial.
 Types: `web/shared/protocol.ts`. One status per box: `web/shared/box-status.ts`. The mock: `web/shared/mock-box-hub.ts`. What the hub records and recovers:
 [Boxes in the hub](box-hub.md).
 
 **Versions.** `welcome.boxes` lists the harnesses known to the hub, and what noclip can do with their agents: where
-they start (`places`, left out where none can), whether a start names a model (`models`), whether a message
+they start (`places`, left out where none can), whether a start names a model (`models`), whether one that
+doesn't has that of the harness's settings (`asSet`), whether a message
 goes in during a turn (`midTurn`), which words are commands (`commands`), how a session goes on in a terminal
 (`terminal`), and whether an older conversation can go on here (`continues`). The app follows this and never the
 harness's name: what isn't there isn't offered. Of a harness whose agents the hub can't start only the name is there.
@@ -1057,7 +1058,7 @@ the last attempt. A hub restart forgets them, and the next start or stop finds w
 replaces `incomplete` or `pending_install`.
 
 **Warnings** (`boxWarnings` in `box-status.ts`). New box names the logins copied in and warns that this may log out
-agents on Host. It also says a box can't be deleted yet (the team's choice while deletion waits, council session 031).
+agents on Host. It says a box can't be deleted yet unless the hub offers deletion.
 Before stopping a box the app warns that unfinished work may be lost and files stay. Where no agent can have
 unfinished work, it says only that files stay.
 
@@ -1112,13 +1113,19 @@ resolver, so private names may be visible.
   (`docs/decisions.md`). Each harness in `welcome.boxes` whose agents the hub can start lists its `modes`, the default
   first. In the first trial only modes that don't ask are listed (council session 033): for Claude Code
   `["bypassPermissions"]`. An omitted folder means the home. Resume keeps all choices.
-- **The model and effort of a new agent** come from `Box.models`, the same list as `agent.models` gives: what Claude
-  Code told last, to the box's agent that started latest, or if none was told, to the latest of all. A list that names
-  none doesn't count. Without a list there is nothing to choose, and the field is absent. It is told with the box, so the
-  page has it at once, and the box targets below leave it out. A choice that isn't in it is `not_supported`; an effort
-  without a model has to be one of `default`'s. What is left out isn't said to Claude Code, which then does what the
-  user's own settings say. `default` is said: it's the harness's choice, and may be another model than the settings have
-  (tried with 2.1.358). The choices are saved in `agent_choices`, as those of `agent.configure`, with the request 0.
+- **The model and effort of a new agent** come from `Box.modelsOf`, which has a list for each harness, by its `kind`.
+  That of Claude Code is the same as `agent.models` gives: what it told last, to the box's agent that started latest, or
+  if none was told, to the latest of all. That of another harness is what it told last in this box. A list that names
+  none doesn't count. Without a list there is nothing to choose, and the harness isn't in the field. It is told with the
+  box, so the page has it at once, and the box targets below leave it out. `Box.models` is Claude Code's list again, for
+  a page from before `modelsOf`; a hub from before it tells only that one, and the app reads it. With each list at its
+  32 KiB a box with both harnesses would tell 96 KiB of them, more than the 65,536 B below and less than the 128 KiB
+  that close the socket. Real lists have a few KiB. A choice that isn't in it is `not_supported`; an effort without a
+  model has to be one of `default`'s. What is left out isn't said to Claude Code, which then does what the user's own
+  settings say. `default` is said: it's the harness's choice, and may be another model than the settings have (tried
+  with 2.1.358). A model with a `defaultEffort` goes with that effort where the start names none: the hub says it to the
+  harness, and the app shows it as the one in use. The choices are saved in `agent_choices`, as those of
+  `agent.configure`, with the request 0.
 - **Answers to agent.start.** An `err` other than `outcome_unknown` means that this request saved no agent, except while
   boxes are off: the hub looks nothing up then, so the app keeps the key. After `rid_conflict` the key belongs to an
   agent with other choices. `outcome_unknown` means the hub couldn't look the key up, so an agent may be saved: the app
@@ -1602,8 +1609,8 @@ file, `messageBytes` a message, `storeBytes` in all, and `perMessage` files. Wit
 - A `url` of a blob is good for 12 to 24 hours and stays the same within each 12, and what it serves never changes
   (`Cache-Control: private, immutable`), so the app need not fetch a picture twice.
 
-**Comments on lines** (proposed; the host only). The user writes comments on the lines of a host file and they go with
-the next message. `welcome.boxes.comments: {bytes, count}` says that host agents take them; without it the app offers no
+**Comments on lines.** The user writes comments on a file and they go with the next message.
+`welcome.boxes.comments: {bytes, count}` allows comments on Host, and with `filesOut` also in boxes. Without it the app offers no
 way to write one.
 
 - `box.send` takes `payload.comments` beside `payload.text` and `blocks`; the text may then be empty. Each is
@@ -1630,7 +1637,7 @@ way to write one.
 - Limits: at most `count` comments, and at most `bytes` of UTF-8 counted as the payload's `text` plus every comment's
   `path`, `lines`, `text` and `selection.text`; past either, `too_large`. They're 30 and 16384: comments are never cut or previewed, so
   they must fit a client message and a page of the conversation. What the hub writes around them isn't counted, so the app can
-  count the same. A box refuses `comments` `not_supported`, and `agent.start` takes none.
+  count the same. `agent.start` takes no comments. Only Host takes attachments.
 - A message that is a command of the agent's carries no `comments` and no `blocks`: the agent would read them as part
   of it. The app sends the command alone and keeps them for the next message. Nor does it answer an open question or plan: it
   goes as a message and waits like one. Until the hub lists an agent's commands,
@@ -1671,6 +1678,32 @@ way to write one.
   ([File links](file-view.md)). Text up to 1 MiB is in `data`; a picture up to 10 MiB is `kind: "image"`, loaded from
   the download URL. Besides the errors of a machine's file there are `folder` and `denied`. A `file.open` may be answered
   after later messages; with 8 under way on a connection the next is answered `busy`.
+
+**Files in a box.** With `welcome.boxes.filesOut`, these requests also take `m: "box:<id>"` for a listed box.
+A finished text carries its links as `boxLinks`, with the same fields and limits as Host's `links` except for
+`seen`. It never has `links`, because older tabs would ask Host for those paths. A box resolves each code
+span or picture size on the page's own connection, from the agent's start folder and the box's home.
+When those checks cannot run, Markdown links still open the file view. A Read step can show the picture
+from the file on disk. Nothing is fetched from a box session for it.
+Only a running, ready box can read a file. It resolves the path inside the box, including links
+([box protocol](boxes.md#protocol)). A request never starts the box or goes to a coordinator.
+A preview has five seconds. A growing text gets one more read, cut at its original size.
+A reported size of zero allows up to 1 MiB, then `unknown_large` without Download.
+Pictures must also have known dimensions of at most 50 million pixels within the first 256 KiB.
+For a GIF, the first frame must fit the stated screen and its descriptor must be in that header.
+A download with a reported size streams to that size on one revision, with one hour in all, including
+for a picture download. Downloads take at most one of each box's two transfer places and three of
+the hub's four. After three seconds waiting, HTTP 503 says which download limit was reached.
+The hub holds up to eight pictures and fetched texts in all, four per box, from before the read
+until the last write or disconnect. After three seconds waiting for space it returns HTTP 503.
+The hub reads a picture up to 10 MiB or fetches text up to 1 MiB within 30 seconds, releases the box
+connection, then sends the bytes in pieces. Each write has 30 seconds, including for compressed text.
+A broken transfer aborts the response.
+A picture's version and the version on a fetched text's `content` include the instance and file revision.
+A growing text can still serve the unchanged prefix. Only signed text versions allow `view=1`.
+Renew a picture download with its `v` in `file.ticket`. A changed version gives 409.
+Errors also include `special`, `changed`, `timeout`, `box_reply`, `box_old` and `box_offline` (see the box's status
+or `reason` when boxes are off).
 
 **Past and subagent conversations** that the hub reads itself (`m: "local"`, no coordinator linked, host agents on)
 have the same `links`, relative ones from the folder their own file started in, and `file.open`, `file.ticket` and
@@ -1837,10 +1870,17 @@ from protocol 3 any snapshot can come in pages, terminal agents and machines inc
 - Status and question changes go out at once, as §2.8 has for an Ask; other changes are coalesced to one delta a second
   per agent.
 
+**Deletion.** Where `welcome.boxes.delete` is true, the app asks before sending `box.delete{box}` over a live
+connection. Host cannot be deleted. `ok` means the hub recorded `deleting` or finished deleting the box
+while this request waited. Its agents disappear as soon as deletion starts.
+The hub removes settings, proves unit exit, removes output, journals, runtime and home, then deletes the records
+in one transaction. It resumes after restart. A failure keeps the phase and reports `deletion{why,left}`
+with the reason and paths that may remain. Retry with the same request. Only after `delete_files` can the user
+choose `leave:true` to leave those folders after a fresh stop check. The other reasons are `delete_stop` and
+`delete_records`. Success sends `boxRemove:[id]` in the agents delta. A later send is refused with `not_found`.
+This leaves system logs, old database copies (`hub.db.pre-N`), snoozed summaries and already delivered copies.
+
 **Not here, and how each is added:**
-- **Deletion** (after the trial; `not_supported` until then): `box.delete{box}` after the app asks, the `deleting` phase,
-  `boxRemove` in the delta, and the paths of any folder the hub leaves in place. A send to a deleted box answers
-  `box.send.state` `forgotten`, with no outcome, whatever the app had saved, and its `rid` is never used again.
 - **Discarding output** (after the trial): each of `loss.stdout` and `loss.stderr` is the span of bytes given up, from
   `from` to `to` as decimal strings, `to` null when the end is unknown, and whether the stream is damaged. `loss.id` binds
   those exact spans, so a changed span needs a new consent, even for an equal count. A repeat of a recorded discard gets

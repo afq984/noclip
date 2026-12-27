@@ -99,8 +99,8 @@ import {
   backgroundCounts,
   boxHold,
   boxName,
-  boxNote,
   boxOf,
+  conversationBoxNote,
   placeName,
   thisComputer,
   inStoppedFold,
@@ -109,7 +109,6 @@ import {
   shownStatus,
 } from "./boxes.ts";
 import { boxPreview } from "../shared/preview.ts";
-import { startsItself } from "../shared/box-status.ts";
 import { isBoxTarget } from "../shared/box-address.ts";
 import "./age.ts";
 import "./keyboard.ts";
@@ -1383,12 +1382,19 @@ export class HubApp extends SignalWatcher(LitElement) {
     </button>`;
   }
   private conversation() {
+    const deleted = this.hub.deletedBox;
+    if (deleted)
+      return html`<section class="conversation conv-pane empty">
+        <p>${deleted}</p>
+        <button class="btn" @click=${() => this.navigate("/")}>
+          Back to Agents
+        </button>
+      </section>`;
     const m = this.hub,
       a = m.agent,
       sub = subagentOf(m),
       box = boxOf(m, a),
-      // A host that starts itself is said where the user acts, not beside every agent's name.
-      note = box && !startsItself(box) ? boxNote(box, !!m.boxSupport?.off) : "";
+      note = box ? conversationBoxNote(m, box) : "";
     return html`<section
       class="conversation conv-pane"
       data-testid="conversation"
@@ -1656,7 +1662,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     // In parts, so that a long label or path is cut and the box's state never is.
     return html`<span class="where where--box"
       ><span class="where-label">· ${boxName(box)}</span>
-      ${note ? html`<span>(${note.replace("…", "")})</span>` : nothing}
+      ${note ? html`<span>(${note})</span>` : nothing}
       <span class="where-rest"><span>${rest}</span></span></span
     >`;
   }

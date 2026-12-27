@@ -93,13 +93,15 @@ test("with a box ticked the chips stay, and Start is off", async ({ page }) => {
   await expect(start(page)).toBeEnabled();
   await place(page, "Box web").click();
   await expect(why(page)).toHaveText(
-    "Files only work on Host. Remove them or pick Host.",
+    "Files can only be attached on Host. Remove them or pick Host.",
   );
   await expect(chips(page)).toHaveCount(1);
   await expect(start(page)).toBeDisabled();
   await expect(paperclip(page)).toHaveCount(0);
   await give(page, "drop", "dropped.md");
-  await expect(why(page)).toHaveText("Files only work on Host for now.");
+  await expect(why(page)).toHaveText(
+    "Files can only be attached on Host for now.",
+  );
   await expect(chips(page)).toHaveCount(1);
   await place(page, "Host ·").click();
   await expect(start(page)).toBeEnabled();
@@ -224,7 +226,9 @@ for (const [where, size] of [
     await field(page).fill("Read this.");
     // The longest one, and no paperclip.
     await place(page, "Box web").click();
-    await expect(why(page)).toContainText("Files only work on Host.");
+    await expect(why(page)).toContainText(
+      "Files can only be attached on Host.",
+    );
     await expect(paperclip(page)).toHaveCount(0);
     expect(await at()).toEqual(before);
     await home.click();
@@ -236,7 +240,9 @@ for (const [where, size] of [
     await expect(why(page)).toHaveCount(0);
     const bare = await at();
     await give(page, "drop", "dropped.md");
-    await expect(why(page)).toHaveText("Files only work on Host for now.");
+    await expect(why(page)).toHaveText(
+      "Files can only be attached on Host for now.",
+    );
     expect(await at()).toEqual(bare);
   });
 

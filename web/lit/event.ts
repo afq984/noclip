@@ -17,7 +17,7 @@ import { markdown } from "./markdown-view.ts";
 import { textMarkdown } from "./chat-markdown.ts";
 import { beginsCleared } from "./clear.ts";
 import { clearedLine } from "./clear-view.ts";
-import { openHostFile } from "./host-file.ts";
+import { openAgentFile, inBox } from "./host-file.ts";
 import "./pictures.ts";
 import { stepIcon } from "./icons.ts";
 import { placeKey } from "./grouping.ts";
@@ -129,24 +129,37 @@ export class HubEvent extends SignalWatcher(LitElement) {
   private get opened() {
     return this.model.unfolded.has(`details:${this.event.uid}`);
   }
-  /** A host agent's text, its paths opening the file they name (api.md §2.9). */
-  private hostText(
+  /** A subagent page on this computer names Host files. A box never does. */
+  private get fileMachine() {
+    const machine = this.model.machine ?? "";
+    return inBox(machine) ? machine : boxMachine("host");
+  }
+
+  private agentText(
     e: Extract<TranscriptEvent, { kind: "text" }>,
     text: string,
   ) {
+    const machine = this.fileMachine;
+    const links = inBox(machine) ? e.boxLinks : e.links;
+    if (!links?.length)
+      return isBoxTarget(this.model.machine ?? "")
+        ? markdown(text, { images: true })
+        : markdown(text);
     const since = e.ts ? Date.parse(e.ts) : undefined;
     return textMarkdown(
       text,
-      e.links!,
+      links,
       ({ target: _, width, height, ...place }, trigger) =>
-        openHostFile(
+        openAgentFile(
           this,
+          machine,
           { ...place, ...(since === undefined ? {} : { since }) },
           trigger,
         ),
       (link, words) =>
         html`<hub-picture
           .model=${this.model}
+          .machine=${machine}
           .link=${link}
           words=${words}
           .since=${since}
@@ -157,34 +170,49 @@ export class HubEvent extends SignalWatcher(LitElement) {
    * host agent names"). */
   private openStepFile(e: Extract<TranscriptEvent, { kind: "call" }>) {
     const path = e.path;
+    const machine = this.model.machine ?? "";
     if (
       (e.tool !== "read" && e.tool !== "edit") ||
       !path?.startsWith("/") ||
-      this.model.machine !== boxMachine("host")
+      !(
+        machine === boxMachine("host") ||
+        (inBox(machine) && this.model.boxSupport?.filesOut)
+      )
     )
       return nothing;
     // Where a Read began, if not at the top.
     const line = e.line && e.line > 1 ? e.line : undefined;
     // From the result on: before it, the change may be the step's own.
     const since = this.result?.ts ? Date.parse(this.result.ts) : undefined;
+    const picture = this.stepPicture(e);
     return html`<button
-      type="button"
-      class="btn btn-quiet"
-      data-testid="open-file"
-      @click=${(event: Event) =>
-        openHostFile(
-          this,
-          {
-            path,
-            step: true,
-            ...(line ? { line } : {}),
-            ...(since === undefined ? {} : { since }),
-          },
-          event.currentTarget as HTMLElement,
-        )}
-    >
-      Open file
-    </button>`;
+        type="button"
+        class="btn btn-quiet"
+        data-testid="open-file"
+        @click=${(event: Event) =>
+          openAgentFile(
+            this,
+            machine,
+            {
+              path,
+              step: true,
+              ...(line ? { line } : {}),
+              ...(since === undefined ? {} : { since }),
+            },
+            event.currentTarget as HTMLElement,
+          )}
+      >
+        Open file</button
+      >${picture ? html`<hub-picture .model=${this.model} .machine=${machine} .link=${{ path, target: path, width: picture.width, height: picture.height }} .since=${since} step></hub-picture>` : nothing}`;
+  }
+  private stepPicture(e: Extract<TranscriptEvent, { kind: "call" }>) {
+    return (
+      this.model.boxSupport?.filesOut &&
+      inBox(this.fileMachine) &&
+      e.tool === "read" &&
+      e.path?.startsWith("/") &&
+      this.result?.images?.[0]
+    );
   }
   private clip(clip: Clip) {
     const more = clip.more,
@@ -635,6 +663,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
             ${ownWords(e.text)}${
               e.comments?.length
                 ? html`<hub-sent-comments
+                    .model=${this.model}
                     .comments=${e.comments}
                     .machine=${this.model.machine ?? ""}
                   ></hub-sent-comments>`
@@ -659,15 +688,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
           ${e.more ? this.clip(e) : nothing}`;
         break;
       case "text":
-        body = this.prose(
-          e,
-          e.links?.length
-            ? (text) => this.hostText(e, text)
-            : isBoxTarget(this.model.machine ?? "")
-              ? // A picture from the web is a link to it, not only its words.
-                (text) => markdown(text, { images: true })
-              : markdown,
-        );
+        body = this.prose(e, (text) => this.agentText(e, text));
         break;
       case "thinking":
         body = this.model.thinkingHidden
@@ -716,6 +737,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
           (!r ||
             (!!r.images?.length &&
               !r.images.some((picture) => picture.url) &&
+              !this.stepPicture(e) &&
               !(r.text || r.more || r.diff || r.answers?.length)));
         body = html` <div
           class=${e.tool === "task" ? "subagent-card" : "tool-step"}

@@ -61,6 +61,7 @@ func main() {
 }
 
 type box struct {
+	fileSlots  [4]sync.Mutex // independent of agent starts and control
 	instance   string
 	budget     *journal.Budget
 	mu         sync.Mutex
@@ -103,6 +104,12 @@ func (b *box) serve(c net.Conn) {
 		if q.Op == "stop" {
 			wire.Write(c, wire.Reply{})
 			os.Exit(0) // Exiting ends the box's PID namespace.
+		}
+		if q.Op == "file" {
+			if wire.Write(c, b.file(q)) != nil {
+				return
+			}
+			continue
 		}
 		reply := b.handle(q)
 		if len(q.Data) >= 1<<20 {

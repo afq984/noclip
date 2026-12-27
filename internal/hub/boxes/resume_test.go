@@ -324,7 +324,7 @@ func TestBoxDeletionIndexes(t *testing.T) {
 	f.exec(t, `CREATE TEMP TRIGGER check_limit BEFORE DELETE ON boxes
 		WHEN (SELECT analysis_limit FROM pragma_analysis_limit) NOT BETWEEN 1 AND 1000
 		BEGIN SELECT RAISE(ABORT,'missing analysis limit'); END`)
-	check(t, f.remove(ctx, f.want(t, b.ID, "deleting", 1, 0, "")))
+	check(t, f.remove(ctx, f.want(t, b.ID, "deleting", 1, 0, ""), false))
 	var limit int
 	check(t, f.db.DB.QueryRow("PRAGMA analysis_limit").Scan(&limit))
 	if limit != 5000 {

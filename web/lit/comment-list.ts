@@ -12,6 +12,8 @@ import {
   dropComments,
   type Comment,
 } from "./comments.ts";
+import { inBox } from "./host-file.ts";
+import { placeName } from "./boxes.ts";
 import type { FileSelection } from "./file-view.ts";
 import { icon } from "./icons.ts";
 import type { HubStore } from "./model.ts";
@@ -20,8 +22,12 @@ import { SheetElement } from "./sheet.ts";
 // Comments on lines where they're seen apart from their file: the chip above the message field,
 // its list, and a message that took them.
 
+const label = (m: HubStore, machine: string) =>
+  inBox(machine) ? placeName(m, machine) + " · " : "";
+
 /** In the tray above the field. No × of its own: one press would delete several texts. */
 export function commentChip(
+  model: HubStore,
   comments: readonly Comment[],
   open: (trigger: HTMLElement) => void,
 ) {
@@ -36,7 +42,7 @@ export function commentChip(
     <span class="att-text"
       ><b>${commentCount(comments.length)}</b
       ><small
-        >${
+        >${label(model, model.agent!.m)}${
           files.length === 1
             ? attachmentName(files[0]!.slice(files[0]!.lastIndexOf("/") + 1))
             : `${files.length} files`
@@ -47,11 +53,11 @@ export function commentChip(
 }
 
 /** One comment in a list: its place and words. */
-function row(c: LineComment, open: (event: Event) => void) {
+function row(box: string, c: LineComment, open: (event: Event) => void) {
   const { words } = commentName(c);
   return html`<button type="button" class="comment-row" @click=${open}>
     <small
-      >${attachmentName(commentPlace(c))}${words ? ` · ${words}` : ""}</small
+      >${box}${attachmentName(commentPlace(c))}${words ? ` · ${words}` : ""}</small
     >
     <span>${c.text}</span>
   </button>`;
@@ -80,7 +86,8 @@ const place = (machine: string, c: LineComment): FilePlace => ({
 
 /** The comments of a message that took them: three, and the rest when asked for. */
 @customElement("hub-sent-comments")
-export class HubSentComments extends LitElement {
+export class HubSentComments extends SignalWatcher(LitElement) {
+  @property({ attribute: false }) accessor model!: HubStore;
   @property() accessor machine = "";
   @property({ attribute: false }) accessor comments: LineComment[] = [];
   @state() private accessor all = false;
@@ -92,7 +99,7 @@ export class HubSentComments extends LitElement {
     const shown = this.all ? this.comments : this.comments.slice(0, 3);
     const rest = this.comments.length - shown.length;
     return html`${shown.map((c) =>
-      row(c, (event) =>
+      row(label(this.model, this.machine), c, (event) =>
         show(this, place(this.machine, c), event.currentTarget as HTMLElement),
       ),
     )}${
@@ -134,7 +141,7 @@ export class HubCommentsSheet extends SheetElement {
           ${comments.map(
             (c) =>
               html`<li>
-                ${row(c, () => {
+                ${row(label(this.model, this.m), c, () => {
                   show(this, { ...place(this.m, c), comment: c.id }, this.chip);
                   this.close();
                 })}

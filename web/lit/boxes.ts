@@ -11,6 +11,19 @@ import type { BoxPress } from "./box-asks.ts";
 import type { HubStore } from "./model.ts";
 import { lostOutcome, lostTrack, stoppedUnready } from "./driver-word.ts";
 
+export function stoppedNote(box: Box) {
+  switch (boxReason(box)) {
+    case "start_failed":
+      return "didn't start.";
+    case "exited":
+      return "stopped by itself.";
+    case "pending_install":
+      return "isn't installed yet.";
+    default:
+      return "is stopped.";
+  }
+}
+
 export function boxOf(model: HubStore, a: Agent | undefined) {
   return a?.box ? model.boxes.find((box) => box.box === a.box?.box) : undefined;
 }
@@ -198,6 +211,7 @@ const reasonWords: Partial<Record<BoxReason, string>> = {
 };
 // Orange is for a box that waits for the user; the rest are as quiet as "unreachable".
 const waiting = new Set([
+  "Not deleted",
   "Not installed",
   "Failed",
   "Needs a restart",
@@ -210,7 +224,10 @@ export const boxWaits = (note: string) => waiting.has(note);
 const unchecked = (box: Box, off: boolean) =>
   off && box.kind !== "host" && box.phase === "running";
 /** The word a box's heading shows, or "" while it runs normally. */
-export function boxNote(box: Box, off = false) {
+export function boxNote(box: Box, off = false, pending?: BoxPress | "delete") {
+  if (pending === "delete") return words.deleting;
+  if (pending === "stop") return words.stopping;
+  if (box.deletion) return "Not deleted";
   if (unchecked(box, off)) return "Not checked";
   // Nothing for the user to fix, whatever stopped it.
   if (startsItself(box)) return words.stopped;
@@ -219,6 +236,13 @@ export function boxNote(box: Box, off = false) {
   if (status === "restart") return words.restart;
   const reason = boxReason(box);
   return (reason && reasonWords[reason]) || words[status];
+}
+/** Keep the conversation in place until the hub confirms the request. */
+export function conversationBoxNote(model: HubStore, box: Box) {
+  if (model.boxAsks.pending(box) === "delete") return words.deleting;
+  // A host that starts itself is said where the user acts.
+  if (startsItself(box)) return "";
+  return boxNote(box, !!model.boxSupport?.off).replace("…", "");
 }
 /** The sentence under a box's heading: only what its word and button don't say. */
 export function boxWhy(box: Box, off = false) {
@@ -243,6 +267,14 @@ export type BoxOffer = {
   press: BoxPress;
   button: "" | "Start" | "Stop…" | "Check again";
 };
+export const canDelete = (m: HubStore, b: Box) =>
+  m.boxSupport?.delete &&
+  !m.boxSupport.off &&
+  b.kind !== "host" &&
+  b.reason !== "closed" &&
+  b.phase !== "deleting" &&
+  (b.phase !== "creating" || b.reason === "incomplete");
+
 export function boxOffer(box: Box, off = false): BoxOffer | undefined {
   const offer = offered(box, off);
   if (box.kind !== "host") return offer;
@@ -303,9 +335,9 @@ export function boxSheetWhy(box: Box) {
   return sheetWhys[reason] ?? boxStatus(box).why;
 }
 /** What Stop would end. */
-export function stopWarning(box: Box, agents: Agent[]) {
+export function stopWarning(box: Box, agents: Agent[], deleting = false) {
   // Nothing can be running in a box that's just starting.
-  if (box.phase === "starting" && !box.reason && !box.router)
+  if (!deleting && box.phase === "starting" && !box.reason && !box.router)
     return "Files stay.";
   const host = box.kind === "host";
   // Out of touch, the list shows what was last seen, not what runs.
@@ -325,6 +357,18 @@ export function stopWarning(box: Box, agents: Agent[]) {
       ["working", "blocked", "unknown"].includes(a.status) ||
       a.background?.agents,
   ).length;
+  if (deleting) {
+    if (
+      box.phase === "creating" ||
+      (box.phase === "stopped" &&
+        !["unit_active", "check_failed"].includes(reason ?? ""))
+    )
+      return "";
+    if (!known)
+      return "Can't tell what's running in it. Everything in it will be stopped.";
+    if (!count) return "";
+    return `${count === 1 ? "1 agent is" : count + " agents are"} running${unfinished ? ", " + unfinished + " with unfinished work" : ""}. ${count === 1 ? "It" : "They"} will be stopped.`;
+  }
   if (!known)
     return `${host ? "Ends every host agent." : "Can't tell what's running."} ${boxWarnings.stop}`;
   if (!count) return "No agents running. Files stay.";
@@ -347,6 +391,8 @@ export function boxHold(model: HubStore, a: Agent) {
   const box = boxOf(model, a);
   if (!a.box) return "";
   if (!box) return "Can't send: this agent's box is gone";
+  if (model.boxAsks.pending(box) === "delete")
+    return "Can't send: this box is being deleted";
   const off = !!model.boxSupport?.off;
   if (off && box.kind !== "host")
     return `Can't send yet. Boxes are off: ${model.boxSupport!.off}`;

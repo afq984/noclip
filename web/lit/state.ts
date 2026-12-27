@@ -251,11 +251,12 @@ export class HubState {
   set now(value: number) {
     this._clock.set({ server: value, receivedAt: Date.now() });
   }
-  private _error = new Signal.State<string>("");
-  get error() {
-    return this._error.get();
+  private _error = new Signal.State<string | (() => string)>("");
+  get error(): string {
+    const value = this._error.get();
+    return typeof value === "string" ? value : value();
   }
-  set error(value: string) {
+  set error(value: string | (() => string)) {
     this._error.set(value);
   }
   private _slow = new Signal.State<boolean>(false);

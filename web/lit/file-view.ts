@@ -44,7 +44,16 @@ import {
   proseBlocks,
   widestLines,
 } from "./line-blocks.ts";
-import { choosePicture, pictureFileName, type Opened } from "./host-file.ts";
+import {
+  busyTries,
+  busyWait,
+  fileDelay,
+  inBox,
+  choosePicture,
+  pictureFileName,
+  PictureRetries,
+  type Opened,
+} from "./host-file.ts";
 import { icon } from "./icons.ts";
 import { markdownBlocks, type Pickable } from "./markdown-view.ts";
 import {
@@ -79,9 +88,6 @@ type Release = { x: number; y: number; upwards: boolean };
 const renewBefore = 60_000;
 const renewalRetryDelays = [3_000, 6_000, 12_000, 30_000] as const;
 const maxPreviewLines = 20_000;
-/** A text the hub is too busy to give is asked for again in a moment, this often. */
-const busyTries = 3;
-const busyWait = 2_000;
 const count = (value: number) => value.toLocaleString("en-US");
 /** A desk has the file beside the conversation; a phone has the file alone. */
 export const deskWidth = () => matchMedia("(min-width: 900px)");
@@ -161,8 +167,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
   /** They couldn't be. */
   @state() private accessor failed = false;
   private fetching: AbortController | undefined;
-  /** The picture's address that failed, and was asked after once more. */
-  private askedAfter = "";
+  private retries = new PictureRetries();
   /** The addresses that gave no picture. */
   @state() private accessor broken: ReadonlySet<string> = new Set();
   @state() private accessor ticket: DownloadTicket | undefined;
@@ -410,6 +415,15 @@ export class HubFileView extends SignalWatcher(LitElement) {
     this.pick(selected, selected.selection);
   }
 
+  private get delay() {
+    return this.selection && fileDelay(this.model, this.selection.link.machine);
+  }
+
+  private get availableTicket() {
+    return this.delay ? undefined : this.ticket;
+  }
+
+  private generation = 0;
   protected willUpdate(changed: PropertyValues<this>) {
     if (changed.has("selection")) {
       // Another file, or none: what was in the field stays. Outside this update, which
@@ -425,15 +439,24 @@ export class HubFileView extends SignalWatcher(LitElement) {
       this.fetched = undefined;
       this.failed = false;
       this.broken = new Set();
-      this.askedAfter = "";
+      this.retries = new PictureRetries();
       this.waiting = false;
       this.stopFetching();
       this.stopAwaiting();
       this.clearTicket();
       if (this.selection) {
         this.over = this.model.route;
-        void this.open(this.selection);
+        if (!this.delay) void this.open(this.selection);
       }
+    }
+    // Leave an open file and its comments in place. An unfinished read waits for
+    // the next start, including when an answer was already on the way.
+    if (this.delay && !this.waiting && (!this.answered || this.fetching)) {
+      this.generation++;
+      this.stopFetching();
+      this.stopAwaiting();
+      this.result = undefined;
+      this.waiting = true;
     }
   }
 
@@ -473,7 +496,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
       this.failed = false;
       this.waiting = true;
     }
-    if (this.waiting && this.selection && this.model.online) {
+    if (this.waiting && this.selection && this.model.online && !this.delay) {
       this.waiting = false;
       void this.open(this.selection);
     }
@@ -504,11 +527,17 @@ export class HubFileView extends SignalWatcher(LitElement) {
     const started = performance.now();
     this.failed = false;
     this.awaitAnswer();
+    const generation = this.generation;
     const response = await this.model.chat.request(
       { t: "file.open", id: this.model.id(), m: machine, path, fetch: true },
       true,
     );
-    if (!this.isConnected || this.selection !== selection) return;
+    if (
+      !this.isConnected ||
+      this.selection !== selection ||
+      generation !== this.generation
+    )
+      return;
     // Asked again, the first answer with the file is the one.
     if (this.answered) return;
     this.stopAwaiting();
@@ -566,10 +595,13 @@ export class HubFileView extends SignalWatcher(LitElement) {
     if (bytes) this.fetched = bytes;
     // The address has run out, or the hub is busy: asked again, it says how things are.
     else if (
-      (status === 403 && !tries) ||
+      ((status === 403 || (status === 409 && inBox(selection.link.machine))) &&
+        !tries) ||
       (status === 503 && tries < busyTries)
     )
       void this.open(selection, tries + 1);
+    else if (status === 409 && inBox(selection.link.machine))
+      this.result = { file: { error: "changed" } };
     else if (status === 404) this.result = { file: { error: "gone" } };
     else if (status === 413) this.grown();
     else this.failed = true;
@@ -622,14 +654,19 @@ export class HubFileView extends SignalWatcher(LitElement) {
     this.slow = false;
   }
 
-  private failedPicture(url: string) {
-    // The file may have changed, which ends its address: the hub says how it is now.
-    if (url === this.result?.download && url !== this.askedAfter) {
-      this.askedAfter = url;
-      this.result = undefined;
-      this.clearTicket();
-      void this.open(this.selection!);
-    } else this.broken = new Set(this.broken).add(url);
+  private async failedPicture(url: string) {
+    const selection = this.selection;
+    const result = this.result;
+    if (selection && url === result?.download) {
+      const retry = await this.retries.retry(selection.link.machine, url);
+      if (result !== this.result || !this.isConnected) return;
+      if (retry) {
+        this.result = undefined;
+        this.clearTicket();
+        return this.open(selection);
+      }
+    }
+    this.broken = new Set(this.broken).add(url);
   }
 
   private close() {
@@ -720,8 +757,15 @@ export class HubFileView extends SignalWatcher(LitElement) {
     this.renewing = attempt;
     const { machine, path } = selection.link;
     const started = performance.now();
+    const v =
+      inBox(machine) &&
+      !this.result.file.error &&
+      this.result.file.kind === "image"
+        ? new URL(this.result.download, location.href).searchParams.get("v")
+        : null;
     const reply = await this.model.chat.request({
       t: "file.ticket",
+      ...(v ? { v } : {}),
       id: this.model.id(),
       m: machine,
       path,
@@ -753,7 +797,8 @@ export class HubFileView extends SignalWatcher(LitElement) {
   // A backgrounded tab can miss its renewal timer. Never navigate to the
   // expired URL, and let the user click the real link once renewal finishes.
   private checkDownload = (event: MouseEvent) => {
-    if (this.ticket && this.ticket.expires > Date.now()) return;
+    if (this.availableTicket && this.availableTicket.expires > Date.now())
+      return;
     event.preventDefault();
     this.checkTicket();
   };
@@ -953,6 +998,30 @@ export class HubFileView extends SignalWatcher(LitElement) {
           noclip isn't connected. The file opens when it's back.
         </p>`,
       );
+    const delay = fileDelay(this.model, link.machine, this.result?.file);
+    if (delay && !this.answered) {
+      if (delay.retry) return this.retry(delay.words);
+      const box = delay.start;
+      const m = this.model;
+      return this.center(
+        html`<p role="status">
+            ${delay.heading ? html`<b>${delay.heading}</b> ` : nothing}${delay.words}
+          </p>
+          ${delay.failure ? html`<p role="alert">${delay.failure}</p>` : nothing}
+          ${
+            box
+              ? html`<button
+                  type="button"
+                  class="btn"
+                  ?disabled=${!online || !!m.boxAsks.pending(box)}
+                  @click=${() => void m.boxAsks.send(m, box, "start")}
+                >
+                  Start box
+                </button>`
+              : nothing
+          }`,
+      );
+    }
     if (!this.result)
       return this.slow
         ? this.retry("No answer yet. The file shows here when it comes.")
@@ -981,6 +1050,31 @@ export class HubFileView extends SignalWatcher(LitElement) {
     }
     if (file.error) {
       const machine = placeName(this.model, link.machine);
+      switch (file.error) {
+        case "box_old":
+          return this.center(
+            html`<p role="status">
+              ${machine} was started before noclip could open its files. Stop it
+              and start it again once its agents are done.
+            </p>`,
+          );
+        case "timeout":
+          return this.retry(
+            "noclip can't read this file: the file could not be read in time",
+          );
+        case "box_reply":
+          return this.retry(
+            `noclip can't read this file: ${machine} gave no usable answer`,
+          );
+        case "changed":
+          return this.retry("The file changed while it was being read.");
+        case "special":
+          return this.center(
+            html`<p role="status">
+              noclip can't read this file: not a regular file
+            </p>`,
+          );
+      }
       const reason =
         file.error === "gone"
           ? `There's no file here now: ${attachmentName(shownPath(link.path))}`
@@ -1013,9 +1107,9 @@ export class HubFileView extends SignalWatcher(LitElement) {
             download
               ? html`<a
                   class="btn"
-                  href=${ifDefined(this.ticket?.url)}
-                  download=${name}
-                  aria-disabled=${!this.ticket}
+                  href=${ifDefined(this.availableTicket?.url)}
+                  download=${inBox(link.machine) ? placeName(this.model, link.machine) + " - " + name : name}
+                  aria-disabled=${!this.availableTicket}
                   @click=${this.checkDownload}
                   >Download</a
                 >`
@@ -1377,9 +1471,12 @@ export class HubFileView extends SignalWatcher(LitElement) {
     if (!link) return nothing;
     const slash = link.path.lastIndexOf("/");
     const name = attachmentName(link.path.slice(slash + 1));
-    const directory = attachmentName(
-      shownPath(link.path.slice(0, slash) || "/"),
-    );
+    const prefix = inBox(link.machine)
+      ? placeName(this.model, link.machine)
+      : "";
+    const directory =
+      (prefix ? prefix + " · " : "") +
+      attachmentName(shownPath(link.path.slice(0, slash) || "/"));
     const file = this.result?.file;
     const download = this.result?.download;
     const seen =
@@ -1389,6 +1486,15 @@ export class HubFileView extends SignalWatcher(LitElement) {
         ? link.seen
         : undefined;
     const stage = this.stage(link, name);
+    const delay = this.delay;
+    const blocked =
+      download && delay && this.answered
+        ? this.note(
+            delay.start
+              ? delay.frame + ". Start it to download this file."
+              : delay.words,
+          )
+        : nothing;
     const selectable = this.selectable;
     // Only where one can comment: a text that shows its lines, by tap.
     const marked = this.picking.marked;
@@ -1410,6 +1516,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
         : nothing;
     return html`<section
       class="viewer viewer--file side-pane"
+      ?data-box-wait=${!!delay}
       role="dialog"
       aria-modal=${desk() ? "false" : "true"}
       aria-label="File viewer"
@@ -1435,7 +1542,9 @@ export class HubFileView extends SignalWatcher(LitElement) {
                     >${file.kind === "unknown_large" ? "Over 1 MiB" : fileSize(file.size)}
                     · modified ${dayOrTime(file.modified)} · ${directory}</small
                   >`
-                : nothing
+                : prefix
+                  ? html`<small>${directory}</small>`
+                  : nothing
           }
         </span>
         ${
@@ -1451,17 +1560,17 @@ export class HubFileView extends SignalWatcher(LitElement) {
             : download
               ? html`<a
                   class="icon-btn"
-                  href=${ifDefined(this.ticket?.url)}
-                  download=${name}
+                  href=${ifDefined(this.availableTicket?.url)}
+                  download=${inBox(link.machine) ? placeName(this.model, link.machine) + " - " + name : name}
                   aria-label="Download file"
-                  aria-disabled=${!this.ticket}
+                  aria-disabled=${!this.availableTicket}
                   @click=${this.checkDownload}
                   >${icon("download")}</a
                 >`
               : nothing
         }
       </header>
-      <div class="viewer-stage">${stage}</div>
+      <div class="viewer-stage">${blocked}${stage}</div>
       ${bar}
       ${
         this.selected && !byTap()

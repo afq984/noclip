@@ -162,6 +162,8 @@ type Text struct {
 	Clip
 	// Links are the files that the text names, by how it names them.
 	Links []Link `json:"links,omitempty"`
+	// Older tabs send Links to Host, even automatic requests for pictures.
+	BoxLinks []Link `json:"boxLinks,omitempty"`
 	// Row is where the text's row stands in the session file Session, plus 1. 0
 	// means that it isn't filed.
 	Session string `json:"-"`

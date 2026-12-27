@@ -131,7 +131,7 @@ func SendCode(err error) (code string, again bool) {
 	case !errors.As(err, &e):
 		return "internal", false
 	}
-	return string(e), e != "bad_request" && e != "not_supported" && e != "rid_conflict"
+	return string(e), e != "not_found" && e != "bad_request" && e != "not_supported" && e != "rid_conflict"
 }
 
 // IsSendRID says that a rid is a message's to a box agent. A terminal's is

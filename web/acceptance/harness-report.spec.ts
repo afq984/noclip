@@ -321,6 +321,183 @@ for (const size of [
     });
   });
 
+// A start that can name a model and effort, from the lists the box has for each harness.
+const namesModels: BoxHarness = { ...codex, models: true, asSet: true };
+const own = [
+  { value: "gpt-a", name: "GPT A", efforts: ["low", "high"] },
+  { value: "gpt-b", name: "GPT B" },
+  {
+    value: "gpt-c",
+    name: "GPT C",
+    efforts: ["low", "medium", "high"],
+    defaultEffort: "medium",
+  },
+  {
+    value: "gpt-d",
+    name: "GPT D",
+    efforts: ["low", "high"],
+    defaultEffort: "low",
+  },
+];
+const listed = (modelsOf: Box["modelsOf"]): Box => ({
+  box: "host",
+  label: "Host",
+  kind: "host",
+  harnesses: ["claude", "codex"],
+  phase: "running",
+  modelsOf: modelsOf!,
+});
+const row = (page: Page, name: string) =>
+  picker(page).getByRole("button", { name });
+const close = (page: Page) =>
+  picker(page).getByRole("button", { name: "Close dialog" }).click();
+
+for (const size of [
+  { name: "phone", width: 360, height: 700 },
+  { name: "desk", width: 1280, height: 800 },
+])
+  test.describe(`a model for Codex on a ${size.name}`, () => {
+    test.use({ viewport: { width: size.width, height: size.height } });
+
+    test("its first row says where it's set, and names nothing", async ({
+      page,
+    }) => {
+      await newAgent(page);
+      await offer(page, [claude, namesModels]);
+      await boxes(page, [
+        listed({ claude: models, codex: own }),
+        web("claude", "codex"),
+      ]);
+      // The words on the button take no more room than a model's name: nothing moves.
+      const before = await lie(page);
+      await harness(page).selectOption("Codex");
+      await expect(model(page)).toHaveText("Model as set in Codex");
+      await expect(asSet(page)).toHaveCount(0);
+      expect(await lie(page)).toEqual(before);
+      // The choice is as wide as its word, and wide enough for a finger.
+      const { width } = (await harness(page).boundingBox())!;
+      expect(width).toBeGreaterThanOrEqual(44);
+      expect(width).toBeLessThan(100);
+      // Nothing of the button's two lines is cut away at it.
+      await expect(model(page)).toHaveCSS("overflow", "visible");
+      await place(page, "Box web").click();
+      await expect(refusal(page)).not.toHaveText("");
+      expect(await lie(page)).toEqual(before);
+      await place(page, "Host ·").click();
+      await model(page).click();
+      const first = picker(page).locator(".model-list button").first();
+      await expect(first).toHaveText("Model as set in Codex");
+      await expect(first).toHaveAttribute("aria-pressed", "true");
+      await expect(picker(page)).not.toContainText("Usual model");
+      await expect(row(page, "Large 2.0")).toHaveCount(0);
+      // No effort without a model.
+      await expect(row(page, "high")).toHaveCount(0);
+      await close(page);
+      await field(page).fill("Fix the login bug");
+      await start(page).click();
+      await expect.poll(() => starts(page)).toEqual([{ harness: "codex" }]);
+    });
+
+    test("each harness keeps its own pick, and a start names only its own", async ({
+      page,
+    }) => {
+      await newAgent(page);
+      await offer(page, [claude, namesModels]);
+      await boxes(page, [listed({ claude: models, codex: own })]);
+      await model(page).click();
+      await row(page, "Large 2.0").click();
+      await close(page);
+      await harness(page).selectOption("Codex");
+      await expect(model(page)).toHaveText("Model as set in Codex");
+      await field(page).fill("/model");
+      await field(page).press("Control+Enter");
+      await row(page, "GPT A").click();
+      await row(page, "high").click();
+      await close(page);
+      await expect(model(page)).toContainText("GPT A");
+      await harness(page).selectOption("Claude Code");
+      await expect(model(page)).toHaveText("Large 2.0");
+      await harness(page).selectOption("Codex");
+      await field(page).fill("Fix the login bug");
+      await start(page).click();
+      await expect
+        .poll(() => starts(page))
+        .toEqual([{ harness: "codex", model: "gpt-a", effort: "high" }]);
+    });
+
+    test("a model without a picked effort shows its own default", async ({
+      page,
+    }) => {
+      const pressed = picker(page).locator(".effort-list [aria-pressed=true]");
+      await newAgent(page);
+      await offer(page, [claude, namesModels]);
+      await boxes(page, [listed({ claude: models, codex: own })]);
+      await harness(page).selectOption("Codex");
+      await model(page).click();
+      await row(page, "GPT C").click();
+      await expect(pressed).toHaveText("medium");
+      await expect(model(page)).toHaveText(/^GPT C\s· medium$/);
+      // Each has its own, and a pick goes along to another.
+      await row(page, "GPT D").click();
+      await expect(pressed).toHaveText("low");
+      await row(page, "high").click();
+      await row(page, "GPT C").click();
+      await expect(pressed).toHaveText("high");
+      // Pressed again, it's as the model has it.
+      await row(page, "high").click();
+      await expect(pressed).toHaveText("medium");
+      await row(page, "medium").click();
+      await expect(pressed).toHaveText("medium");
+      // One that lists no default has none marked.
+      await row(page, "GPT A").click();
+      await expect(row(page, "low")).toBeVisible();
+      await expect(pressed).toHaveCount(0);
+      await row(page, "GPT C").click();
+      await close(page);
+      await field(page).fill("Fix the login bug");
+      await start(page).click();
+      await expect
+        .poll(() => starts(page))
+        .toEqual([{ harness: "codex", model: "gpt-c" }]);
+    });
+
+    test("a long name with nowhere to break stays clear of Start", async ({
+      page,
+    }) => {
+      const name = "a_model_named_by_its_id_with_no_place_in_it_to_break";
+      await newAgent(page);
+      await offer(page, [claude, namesModels]);
+      await boxes(page, [listed({ codex: [{ value: "long", name }] })]);
+      await harness(page).selectOption("Codex");
+      await model(page).click();
+      await row(page, name).click();
+      await close(page);
+      await expect(model(page)).toHaveText(name);
+      // Where its words are drawn, which may be outside the button.
+      const right = await model(page).evaluate((button) => {
+        const words = document.createRange();
+        words.selectNodeContents(button);
+        return words.getBoundingClientRect().right;
+      });
+      expect(right).toBeLessThanOrEqual((await start(page).boundingBox())!.x);
+    });
+
+    test("without a list of its own there's nothing to pick", async ({
+      page,
+    }) => {
+      await newAgent(page);
+      await offer(page, [claude, namesModels]);
+      await boxes(page, [listed({ claude: models })]);
+      await harness(page).selectOption("Codex");
+      await expect(asSet(page)).toHaveText("Model as set in Codex");
+      await expect(model(page)).toHaveCount(0);
+      // Claude Code's button stays where its list is yet to come.
+      await boxes(page, [listed({})]);
+      await harness(page).selectOption("Claude Code");
+      await expect(model(page)).toHaveText("Usual model");
+    });
+  });
+
 // What a hub from before the report says, as one does after going back a version.
 const olderClaude: BoxHarness = {
   kind: "claude",

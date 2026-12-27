@@ -1,10 +1,11 @@
 #!/bin/bash
 # The test account's side of a run. Everything is in a new folder in its home, in units made for
 # the run, and goes when its input ends, however the run ends.
-# Usage: account.sh STAGE HUB_PORT API_PORT BIG_MIB BIG_SESSION SMALL_SESSION PUBLIC_PORT
+# Usage: account.sh STAGE HUB_PORT API_PORT BIG_MIB BIG_SESSION SMALL_SESSION PUBLIC_PORT [boxes]
 set -eu
 umask 077
-stage=$1 hub=$2 api=$3 mib=$4 big=$5 small=$6 front=$7
+stage=$1 hub=$2 api=$3 mib=$4 big=$5 small=$6 front=$7 boxes=${8:-}
+forward=
 # The stage belongs to whoever runs the driver: never that account, which may be somebody's own.
 if [ "$(stat -c %u -- "$stage")" = "$(id -u)" ]; then
   echo "FAIL this is the account the run was started from; use a test account"
@@ -13,6 +14,7 @@ fi
 export XDG_RUNTIME_DIR=/run/user/$(id -u)
 units=$XDG_RUNTIME_DIR/systemd/user
 dropin=$units/noclip-host.service.d/noclip-verify.conf
+boxdropin=$units/noclip-box@.service.d/noclip-verify.conf
 
 exec 9<"$HOME"
 flock -n 9 || { echo "FAIL another verify run is using this account"; exit 1; }
@@ -24,6 +26,22 @@ stop_ours() {
     rm -f -- "$dropin"
   fi
   systemctl --user reset-failed noclip-verify-hub.service noclip-host.service 2>/dev/null || true
+  # Boxes a run made, and what a step added to one box's unit.
+  if [ -e "$boxdropin" ]; then
+    systemctl --user stop 'noclip-box@*.service' 2>/dev/null || true
+    local slow
+    for slow in "$units"/noclip-box@?*.service.d/noclip-verify-slow.conf; do
+      [ -e "$slow" ] || continue
+      rm -f -- "$slow"
+      rmdir -- "${slow%/*}" 2>/dev/null || true
+    done
+    rm -f -- "$boxdropin"
+    systemctl --user reset-failed 'noclip-box@*.service' 2>/dev/null || true
+  fi
+  if [ -e "$units/noclip-box@.service.noclip-verify" ]; then
+    rm -f -- "$units/noclip-box@.service" "$units/noclip-box@.service.noclip-verify"
+  fi
+  rmdir -- "$units/noclip-box@.service.d" 2>/dev/null || true
   if [ -e "$units/noclip-host.service.noclip-verify" ]; then
     rm -f -- "$units/noclip-host.service" "$units/noclip-host.service.noclip-verify"
   fi
@@ -51,6 +69,13 @@ remove_ours() {
   local old
   for old in "$HOME"/noclip-verify.??????; do
     [ -d "$old" ] || continue
+    # The runtime folders of its boxes, where noclip's folder there was not the run's.
+    local box id
+    for box in "$old"/home/.config/noclip/boxes/*.json; do
+      [ -e "$box" ] || continue
+      id=${box##*/}
+      rm -rf -- "$XDG_RUNTIME_DIR/noclip/boxes/${id%.json}"
+    done
     if [ -e "$old/made-runtime" ] && [ -d "$XDG_RUNTIME_DIR/noclip" ] && ! busy >/dev/null; then
       rm -rf -- "$XDG_RUNTIME_DIR/noclip"
     fi
@@ -58,6 +83,7 @@ remove_ours() {
   done
 }
 cleanup() {
+  [ -z "$forward" ] || kill "$forward" 2>/dev/null || true
   stop_ours
   remove_ours
 }
@@ -119,8 +145,11 @@ mkdir -p "$project"
 last_big=$(node "$stage/conversation.mjs" "$project/$big.jsonl" "$mib" "$big" "$home/work")
 last_small=$(node "$stage/conversation.mjs" "$project/$small.jsonl" 3 "$small" "$home/work")
 
+# A hub with boxes listens on a socket, which no box can reach: something else holds the port.
+listen=127.0.0.1:$hub
+[ "$boxes" != boxes ] || listen=unix:$run/hub.sock
 cat >"$home/.config/noclip/noclip.toml" <<TOML
-listen = "127.0.0.1:$hub"
+listen = "$listen"
 public_url = "http://127.0.0.1:$front"
 assets = "$stage/web"
 host_agents = true
@@ -140,12 +169,42 @@ mkdir -p "$units/noclip-host.service.d"
   echo "ExecStart="
   echo "ExecStart=$stage/noclip host start"
 } >"$dropin"
+
+if [ "$boxes" = boxes ]; then
+  # A box takes Claude Code only from where its installer puts it, and runs the installed hub.
+  # No agent is started in a box: it can reach neither the stand-in nor $stage.
+  mkdir -p "$home/.local/share/claude/versions"
+  mv "$home/.local/bin/claude" "$home/.local/share/claude/versions/verify"
+  ln -s "$home/.local/share/claude/versions/verify" "$home/.local/bin/claude"
+  cp "$stage/noclip" "$home/.local/bin/noclip"
+  if [ ! -e "$HOME/.config/systemd/user/noclip-box@.service" ]; then
+    : >"$units/noclip-box@.service.noclip-verify"
+    cp "$stage/noclip-box@.service" "$units/noclip-box@.service"
+  fi
+  mkdir -p "$units/noclip-box@.service.d"
+  {
+    echo "[Service]"
+    printf 'Environment=%s\n' "${folders[@]}"
+    echo "ExecStart="
+    echo "ExecStart=$home/.local/bin/noclip box start %i"
+  } >"$boxdropin"
+  node -e 'const net = require("net");
+    net.createServer((near) => {
+      const far = net.connect(process.argv[1]);
+      for (const s of [near, far]) { s.on("error", () => {}); s.on("close", () => { near.destroy(); far.destroy(); }); }
+      near.pipe(far).pipe(near);
+    }).listen(Number(process.argv[2]), "127.0.0.1");
+    setTimeout(() => process.exit(), 1300e3);' "$run/hub.sock" "$hub" </dev/null >/dev/null 9<&- &
+  forward=$!
+fi
 systemctl --user daemon-reload
 
 setenv=()
 for f in "${folders[@]}"; do setenv+=("--setenv=$f"); done
-systemd-run --user --quiet --collect --unit=noclip-verify-hub -p MemoryMax=4G "${setenv[@]}" \
-  --setenv=PATH="$home/.local/bin:/usr/local/bin:/usr/bin:/bin" -p WorkingDirectory="$home" "$stage/noclip" serve
+# Written down so that a step can start the hub again after killing it.
+printf '%q ' systemd-run --user --quiet --collect --unit=noclip-verify-hub -p MemoryMax=4G "${setenv[@]}" \
+  --setenv=PATH="$home/.local/bin:/usr/local/bin:/usr/bin:/bin" -p WorkingDirectory="$home" "$stage/noclip" serve >"$run/hub"
+bash "$run/hub"
 code=
 for _ in $(seq 100); do
   code=$(env "${folders[@]}" "$stage/noclip" pair 2>/dev/null | head -1) && [ -n "$code" ] && break
@@ -160,4 +219,4 @@ fi
 echo "READY {\"pair\":$code,\"big\":$last_big,\"small\":$last_small}"
 # Held until the driver is done, or gone.
 read -r -t 1200 _ || true
-journalctl --user -u noclip-verify-hub -u noclip-host --since "@$since" --no-pager -o cat >&2
+journalctl --user -u noclip-verify-hub -u noclip-host -u 'noclip-box@*' --since "@$since" --no-pager -o cat >&2

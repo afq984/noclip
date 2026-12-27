@@ -116,11 +116,11 @@ type EventBody =
       /** The pictures and files sent with a host agent's message, in the order attached. Such a
        * message has no `images`: those are pictures pasted in a terminal. */
       files?: SentFile[];
-      /** The comments sent with a host agent's message; `text` is then the user's words alone. */
+      /** The comments sent with an agent's message; `text` is then the user's words alone. */
       comments?: LineComment[];
     } & Clip)
   /** `links`: of a finished text of a host agent, the paths in it that open as files. */
-  | ({ kind: "text"; links?: TextLink[] } & Clip)
+  | ({ kind: "text"; links?: TextLink[]; boxLinks?: TextLink[] } & Clip)
   | ({ kind: "thinking"; hidden?: boolean; ms?: number } & Clip)
   | ({ kind: "call" } & ToolCall)
   | ({
@@ -285,6 +285,7 @@ export interface Machine {
 export type AgentRef = { m: string; term: string };
 /** Why a box isn't plainly in its phase. The hub's word, never the box's (api.md §2.9). */
 export type BoxReason =
+  | "delete_stop" | "delete_files" | "delete_records"
   | "incomplete"
   | "pending_install"
   | "start_failed"
@@ -303,6 +304,7 @@ export type BoxReason =
   /** The box answered in a protocol the hub doesn't speak, before it was ever ready. */
   | "incompatible";
 export interface Box {
+  deletion?: { why: string; left: string[] };
   /**
    * The box's permanent ID, as the launcher accepts it (lowercase letters,
    * digits and hyphens). Not a machine: a box runs on the hub's host.
@@ -332,9 +334,11 @@ export interface Box {
   /** The agent `stalled` or `recovery_failed` is about. */
   agent?: string;
   /**
-   * What a new Claude Code agent can be started with here, as Claude Code listed it last.
-   * Absent as long as it never has: then a start names no model and no effort.
+   * What a new agent can be started with here, by the harness's `kind`, as the harness listed
+   * it last. One that never has isn't in it: then a start of it names no model and no effort.
    */
+  modelsOf?: Record<string, ModelChoice[]>;
+  /** Claude Code's of these, for an app from before `modelsOf`. A hub from before it has only this. */
   models?: ModelChoice[];
 }
 /**
@@ -354,8 +358,13 @@ export interface BoxHarness {
   modes?: string[];
   /** Where its agents can be started, among what has it in `Box.harnesses`. Absent: nowhere. */
   places?: ("host" | "box")[];
-  /** A start can name a model and an effort, of the box's `models`. */
+  /** A start can name a model and an effort, of the box's `modelsOf`. */
   models?: true;
+  /**
+   * A start that names no model has the one of the harness's own settings, and the list has no
+   * entry for that.
+   */
+  asSet?: true;
   /** A message sent while a turn runs goes in between two of its steps. Otherwise it waits until the turn has ended. */
   midTurn?: true;
   /** What an agent takes as commands before `agent.commands` has any of it. Absent: nothing is one. */
@@ -510,6 +519,8 @@ export interface ModelChoice {
   description?: string;
   /** Its levels of effort, the lowest first. Absent for a model without any. */
   efforts?: string[];
+  /** The level that a start goes with where it names this model and none. Absent: the harness settles that. */
+  defaultEffort?: string;
 }
 /** A command that an agent's harness takes, in its words: a message that begins "/name" runs it. */
 export interface AgentCommand {
@@ -908,8 +919,6 @@ export type SendState = {
   | { state: "done"; outcome: Outcome; reason?: Reason }
   | { state: "none" }
 );
-/** After the first trial: what a message to a deleted box answers. It joins BoxSendState when deletion is built. */
-export type ForgottenSend = { t: "box.send.state"; re?: string; rid: string; version: number; at: number; state: "forgotten" };
 export interface Rules {
   needsYou: boolean;
   finished: boolean;
@@ -1043,7 +1052,7 @@ export type ClientMessage =
       acceptIncompleteScan?: boolean;
       mode?: string;
       /**
-       * The `value` of one of `Box.models`, and one of its efforts, or, without a model, one
+       * The `value` of one of `Box.modelsOf`, and one of its efforts, or, without a model, one
        * of the "default" one's. What is left out is as the user's own settings have it, which
        * "default" may not be: that's the harness's choice.
        */
@@ -1091,8 +1100,7 @@ export type ClientMessage =
   | { t: "agent.rename"; id: string; box: BoxRef; name: string }
   /** After the first trial. */
   | { t: "agent.discard"; id: string; box: BoxRef; loss: string }
-  /** After the first trial. */
-  | { t: "box.delete"; id: string; box: string }
+  | { t: "box.delete"; id: string; box: string; leave?: boolean }
   | { t: "auth"; proto: 3; device: string; sig: string; shell: string }
   | {
       t: "resume";
@@ -1224,11 +1232,14 @@ export type HubMessage =
         harnesses: BoxHarness[];
         /** The highest version of this device's box messages; 0 with none. */
         sendVersion: number;
+        delete?: boolean;
         /** Boxes are off on this hub, and why. Say so, not that there are none. */
         off?: string;
+        /** The file view can read files inside a running box. */
+        filesOut?: true;
         /** Host agents take files with a message, up to these. Absent: offer no way to add one. */
         attach?: AttachLimits;
-        /** Host agents take comments on lines with a message. Absent: offer no way to write one. */
+        /** Host agents take comments on lines, and so do boxes with filesOut. Absent: offer no way to write one. */
         comments?: CommentLimits;
       };
     }
@@ -1301,6 +1312,7 @@ export type HubMessage =
       machines?: Machine[];
       /** Each changed box, whole. A new box goes last. */
       boxUpsert?: Box[];
+      boxRemove?: string[];
       approvalDefaults?: ApprovalDefault[];
       /** New lines of box agents that didn't otherwise change. */
       lines?: { m: string; term: string; line2: NonNullable<Agent["line2"]> | null }[];

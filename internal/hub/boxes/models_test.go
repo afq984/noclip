@@ -256,7 +256,7 @@ func TestModelsLateAnswer(t *testing.T) {
 	save("settings", 7, `{}`)
 	save("models", 8, `{"models":7}`)
 	got, err := readModels(t.Context(), f.db, k.Box, k.Job)
-	if check(t, err); fmt.Sprint(got) != "{[{m  M 2  [low]}] m M 2 low}" {
+	if check(t, err); fmt.Sprint(got) != "{[{m  M 2  [low] }] m M 2 low}" {
 		t.Error(got)
 	}
 }

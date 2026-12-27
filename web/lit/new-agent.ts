@@ -3,7 +3,7 @@ import { customElement, property, state } from "lit/decorators.js";
 import { live } from "lit/directives/live.js";
 import { SignalWatcher } from "@lit-labs/signals";
 import type { Box } from "../shared/protocol.ts";
-import { boxReason, startsItself } from "../shared/box-status.ts";
+import { startsItself } from "../shared/box-status.ts";
 import {
   notThere,
   picks,
@@ -18,28 +18,16 @@ import {
   newDraft,
 } from "./agent-start.ts";
 import { hostFilesOnly, startFilesHint, startTakesFiles } from "./box-files.ts";
-import { boxName, boxNote, boxOffer } from "./boxes.ts";
+import { boxName, boxNote, boxOffer, stoppedNote } from "./boxes.ts";
 import { dropOverlay, startAttach, startTray } from "./chat-controls.ts";
 import { asksPicker } from "./composer-line.ts";
 import "./folder-sheet.ts";
 import { icon } from "./icons.ts";
-import { modelButton, usualModel } from "./model-picker.ts";
+import { modelButton, unnamedModel } from "./model-picker.ts";
 import { startRefused } from "./start-refused.ts";
+import { reportOf } from "./harness.ts";
 import type { HubStore } from "./model.ts";
 import { atDesk, cameByItself, enterToSend } from "./enter.ts";
-
-function stoppedNote(box: Box) {
-  switch (boxReason(box)) {
-    case "start_failed":
-      return "didn't start.";
-    case "exited":
-      return "stopped by itself.";
-    case "pending_install":
-      return "isn't installed yet.";
-    default:
-      return "is stopped.";
-  }
-}
 
 /** An empty conversation that says where its agent starts (app-start-agent-ux.md §1–3). */
 @customElement("hub-new-agent")
@@ -140,7 +128,9 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     for (const own of [place, typed])
       if (own && !this.rows.some((p) => samePlace(p, own)))
         this.rows = [own, ...this.rows];
-    return this.rows.filter((p) => m.boxes.some((b) => b.box === p.box));
+    return this.rows.filter((p) =>
+      m.boxes.some((b) => b.box === p.box && b.phase !== "deleting"),
+    );
   }
   private submit() {
     const { agentStart, draft } = this.model;
@@ -168,7 +158,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     return (
       !!start.pick(m) &&
       (!box || picks(m, box).length > 0) &&
-      start.takesModels(m)
+      start.hasModelPicker(m)
     );
   }
   private placeNote(box: Box) {
@@ -257,7 +247,10 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     // Where nothing can be started, there's no model to speak of. The pick stays.
     const startable = !box || picks(m, box).length > 0;
     const uses = start.uses(m);
-    const named = start.offered(m)?.find((c) => c.value === uses.model)?.name;
+    const unnamed = unnamedModel(reportOf(m, pick?.harness), pick?.label ?? "");
+    const chosen = start.offered(m)?.find((c) => c.value === uses.model);
+    const named = chosen?.name;
+    const effort = uses.effort ?? chosen?.defaultEffort;
     const text = start.text ?? m.draft;
     const stalled = start.stalled(m);
     const targets = takingBoxes(m).map((b) => b.box);
@@ -488,18 +481,18 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
                 : nothing
             }
             ${
-              pick && startable && !start.takesModels(m)
+              pick && startable && !start.hasModelPicker(m)
                 ? html`<span class="model-set"
                     >Model as set in ${pick.label}</span
                   >`
                 : pick && startable
                   ? modelButton(
                       {
-                        model: named ?? uses.model ?? usualModel,
-                        ...(uses.effort ? { effort: uses.effort } : {}),
+                        model: named ?? uses.model ?? unnamed,
+                        ...(effort ? { effort } : {}),
                       },
                       () => (this.choosing = true),
-                      named || uses.model ? undefined : usualModel,
+                      named || uses.model ? undefined : unnamed,
                       held,
                     )
                   : nothing

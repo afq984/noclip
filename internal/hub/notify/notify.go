@@ -306,6 +306,12 @@ func (n *Manager) report(a hub.Agent, err error) {
 	}
 }
 
+// Drain waits out a tick that read the list before a box disappeared.
+func (n *Manager) Drain() {
+	n.tickMu.Lock()
+	n.tickMu.Unlock()
+}
+
 func (n *Manager) Tick(ctx context.Context, now time.Time) error {
 	n.tickMu.Lock()
 	defer n.tickMu.Unlock()

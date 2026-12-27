@@ -1,21 +1,28 @@
 import { html, nothing } from "lit";
 import { messagesWait, waitingNote } from "./agent-stop.ts";
-import { customElement, property } from "lit/decorators.js";
+import { customElement, property, state } from "lit/decorators.js";
 import type { Box } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
-import { boxNote, boxOffer, boxSheetWhy, stopWarning } from "./boxes.ts";
+import {
+  canDelete,
+  boxNote,
+  boxOffer,
+  boxSheetWhy,
+  stopWarning,
+} from "./boxes.ts";
 import { closeFirst } from "./elsewhere.ts";
 import { SheetElement } from "./sheet.ts";
 
 const stateOf = (box: Box) =>
   JSON.stringify([box.phase, box.router, box.reason]);
 
-/** A box's one action (app-boxes-buttons-ux.md §1), and the Stop of a host that's stuck. Stop
+/** A box's actions (app-boxes-buttons-ux.md §1), and the Stop of a host that's stuck. Stop
  * is only here, so this is its confirmation. */
 @customElement("hub-box-sheet")
 export class HubBoxSheet extends SheetElement {
   @property({ attribute: false }) accessor model!: HubStore;
   @property() accessor box = "";
+  @state() private accessor asking = false;
   private was = "";
   /** The box while it is as it was when the sheet opened: Start and Stop never swap in place. */
   private shown() {
@@ -23,7 +30,9 @@ export class HubBoxSheet extends SheetElement {
     if (!box) return;
     this.was ||= stateOf(box);
     const offer = boxOffer(box, !!this.model.boxSupport?.off);
-    return offer && stateOf(box) === this.was ? { box, offer } : undefined;
+    const remove = canDelete(this.model, box);
+    if (this.asking ? remove : (offer || remove) && stateOf(box) === this.was)
+      return { box, offer, remove };
   }
   protected updated() {
     if (!this.shown()) this.close();
@@ -31,8 +40,57 @@ export class HubBoxSheet extends SheetElement {
   protected render() {
     const shown = this.shown();
     if (!shown) return nothing;
-    const { box, offer } = shown;
+    const { box, offer, remove } = shown;
     const m = this.model;
+    const button = html`<button
+      class="btn delete-box"
+      data-once
+      ?disabled=${!m.online}
+      @click=${async () => {
+        if (this.asking) {
+          void m.boxAsks.remove(m, box);
+          this.close();
+        } else {
+          this.asking = true;
+          await this.updateComplete;
+          this.querySelector<HTMLElement>(".cancel")?.focus();
+        }
+      }}
+    >
+      ${this.asking ? "Delete box" : "Delete box…"}
+    </button>`;
+    if (this.asking) {
+      const title = `Delete box ${box.label}?`;
+      const agents = m.agents.filter((a) => a.box?.box === box.box);
+      const names = agents.map((a) => a.label || a.name).join(", ");
+      const warning = stopWarning(box, agents, true);
+      return this.sheet(
+        title,
+        html`<h2 class="box-sheet-title">${title}</h2>
+          ${m.boxes.some((b) => b !== box && b.label === box.label) ? html`<p>${names ? "Its agents: " + names : "It has no agents."}</p>` : nothing}
+          ${warning ? html`<p>${warning}</p>` : nothing}
+          <p>
+            Its files, its agents and their conversations are deleted, and the
+            logins copied into it. They can't be brought back.
+          </p>
+          ${agents.some((a) => messagesWait(m, a)) ? html`<p>Messages that haven't gone in are deleted too.</p>` : nothing}
+          <p>Nothing on Host is deleted.</p>
+          ${m.online ? nothing : html`<p>Needs a live connection</p>`}
+          <button class="btn cancel" @click=${() => this.close()}>
+            Cancel
+          </button>
+          ${button}`,
+      );
+    }
+    const deletion = remove
+      ? html`<div class="sheet-end">${button}</div>`
+      : nothing;
+    if (!offer)
+      return this.sheet(
+        `Box ${box.label}`,
+        html`<h2 class="box-sheet-title">${box.label} · ${boxNote(box)}</h2>
+          ${m.online ? nothing : html`<p>Needs a live connection</p>`}${deletion}`,
+      );
     const pending = m.online ? m.boxAsks.pending(box) : undefined;
     const why = boxSheetWhy(box);
     const host = box.kind === "host";
@@ -90,8 +148,8 @@ export class HubBoxSheet extends SheetElement {
               this.close();
           }}
         >
-          ${offer.press === "stop" ? (host ? "Stop host" : "Stop box") : pending ? html`<span class="spinner"></span>Starting…` : "Start"}
-        </button>`,
+          ${offer.press === "stop" ? (host ? "Stop host" : "Stop box") : pending ? html`<span class="spinner"></span>Starting…` : "Start"}</button
+        >${deletion}`,
     );
   }
 }

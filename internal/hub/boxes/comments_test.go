@@ -167,13 +167,37 @@ func TestSendComments(t *testing.T) {
 		}
 	}
 	boxed := f.owner(t, f.made, "boxed")
-	until(t, "a box's refusal", func() bool {
-		reason, err := try(f.made, boxed.Agent, boxed.Run, comments, "")
-		if err == nil && reason != "not_supported" {
-			t.Fatal(reason)
-		}
-		return err == nil
-	})
+	q.Box, q.Agent, q.Run, q.RID = f.made, boxed.Agent, boxed.Run, randomRID()
+	if s := say(q); s.Reason != "not_supported" {
+		t.Fatal("a box took attachments", s)
+	}
+	q.RID, q.Blocks = randomRID(), nil
+	if s := say(q); s.Reason != "" {
+		t.Fatal(s)
+	}
+	if s := say(q); s.Reason != "" {
+		t.Fatal("repeat", s)
+	}
+	q.Comments = asJSON(comments[:1])
+	if _, err := f.m.Send(t.Context(), q, 1<<10, 8); err == nil || err.Error() != "rid_conflict" {
+		t.Fatal("different comments on replay", err)
+	}
+	if got := f.heard(t, boxed, "Comment: why"); got != strings.TrimSuffix(want, "\n\n"+attachedNote+"\n> ") {
+		t.Fatal(got)
+	}
+}
+
+func TestBoxCommentsWithoutAttachments(t *testing.T) {
+	f := newPlayers(t)
+	a := f.owner(t, f.made, "comments")
+	q := Send{Device: "dev_phone", RID: randomRID(), Box: f.made, Agent: a.Agent, Kind: "text", Run: a.Run,
+		Comments: asJSON([]transcript.Comment{{Path: "/work/x", Line: 1, Lines: []string{"hello"}, Text: "why?"}})}
+	s, err := f.m.Send(t.Context(), q, CommentBytes, 8)
+	check(t, err)
+	if s.Reason != "" {
+		t.Fatal(s)
+	}
+	f.heard(t, a, "Comment: why?")
 }
 
 // What a file or its name holds can't pass for the end of a quote, or for a

@@ -226,15 +226,15 @@ func TestOpenFinding(t *testing.T) {
 		want    found
 	}{
 		{fmt.Errorf("read: %w", context.DeadlineExceeded), false, found{}}, // still catching up
-		{refuse(p.k, "stuck", context.DeadlineExceeded), false, found{"recovery_failed", firstLine}},
-		{refuse(p.k, "wrong", errStale), false, found{"recovery_failed", firstLine}},
-		{refuse(p.k, "full", errReleaseWaiting), true, found{"stalled", firstLine}},
+		{refuse(p.k, "stuck", context.DeadlineExceeded), false, found{Reason: "recovery_failed", Agent: firstLine}},
+		{refuse(p.k, "wrong", errStale), false, found{Reason: "recovery_failed", Agent: firstLine}},
+		{refuse(p.k, "full", errReleaseWaiting), true, found{Reason: "stalled", Agent: firstLine}},
 		{refuse(child{}, "wrong", errStale), false, found{Reason: "recovery_failed"}},
 		{refuse(other, "wrong", errStale), false, found{Reason: "recovery_failed"}},
 		{refuse(p.k, "cut", lost), false, found{Reason: "check_failed"}},
 		{refuse(p.k, "cut", io.ErrUnexpectedEOF), false, found{Reason: "check_failed"}},
 		{refuse(p.k, "cut", io.EOF), false, found{Reason: "check_failed"}},
-		{refuse(p.k, "gone", sql.ErrNoRows), false, found{"recovery_failed", firstLine}},
+		{refuse(p.k, "gone", sql.ErrNoRows), false, found{Reason: "recovery_failed", Agent: firstLine}},
 		{refuse(p.k, "unsaved", errors.New("disk full")), false, found{Reason: "check_failed"}},
 		{errStale, false, found{Reason: "check_failed"}},
 	} {

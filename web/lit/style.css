@@ -722,6 +722,17 @@ hub-agents .pane-header .reload {
   min-height: var(--target);
   color: var(--text-muted);
 }
+.btn.delete-box:not(:disabled) {
+  color: var(--danger);
+}
+.box-notice details {
+  overflow-wrap: anywhere;
+  margin-block: var(--space-2);
+}
+.box-notice .delete-box {
+  max-width: 100%;
+  white-space: normal;
+}
 .box-sheet-title + .box-sheet-act {
   margin-top: var(--space-4);
 }
@@ -920,8 +931,11 @@ hub-new-agent {
   flex-basis: 100%;
 }
 .new-composer .pick {
-  min-width: 0;
-  max-width: 100%;
+  /* As wide as the name picked, where the browser can, so the model has the rest of the row. A
+     finger still finds it, and no name is long enough to push Start to a second row. */
+  field-sizing: content;
+  min-width: var(--target);
+  max-width: min(100%, 10rem);
   border: 0;
   background: transparent;
   color: var(--text-muted);
@@ -938,6 +952,21 @@ hub-new-agent {
   color: var(--text-muted);
   font-size: var(--text-sm);
   line-height: var(--leading-xs);
+}
+/* The button takes what's left of the row as those words do, and what it says runs on as words,
+   onto two lines if that's little: a long name then pushes Start nowhere. The two are as high as
+   the button, its border included, so nothing of them is cut away at it. */
+.composer.new-composer .model-button {
+  display: block;
+  flex: 1 1 0;
+  overflow: visible;
+  text-align: left;
+  line-height: var(--leading-xs);
+}
+.new-composer .model-button > span {
+  white-space: normal;
+  /* A name with nowhere to break does so anywhere, rather than lie over Start. */
+  overflow-wrap: anywhere;
 }
 .new-composer button[type="submit"] {
   margin-inline-start: auto;
@@ -4985,6 +5014,10 @@ hub-sent-files:has(.file, .thumb + .thumb) {
 }
 .viewer--file .viewer-bar {
   border-bottom: 1px solid var(--border-subtle);
+}
+.viewer--file[data-box-wait] [download] {
+  opacity: 0.5;
+  cursor: default;
 }
 .viewer--file .viewer-details small {
   color: var(--text-muted);

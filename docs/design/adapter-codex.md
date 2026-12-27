@@ -11,12 +11,21 @@ The codec is `internal/hub/boxes/codex`, and the hub's side is `internal/hub/box
 that a later version left are followed, listed, stopped and recovered, so that one can go back to this one.
 
 **Where they run.** For now only the host can start them (`startsIn`). What the host has comes from the code, not from
-its record, which is made once and names Claude Code alone. A start has no mode, model or effort, and none can take over
+its record, which is made once and names Claude Code alone. A start has no mode, and none can take over
 a conversation from History yet. Codex keeps no file of a thread that never had a turn, and refuses to resume it
 (**measured**, 0.180.0), so such an agent has no Resume.
 
 An agent starts one of the other harness with `noclip-msg start --harness` ([agent-messages.md](agent-messages.md)). Its
 start-up text names that only where both can be started.
+
+**Model and effort.** Every process is asked `model/list` in the same write as its thread, and its answer is saved in
+`harness_models` for the next agent: a start waits for nothing more. It names what the user picked, or nothing, and then
+`config.toml` holds. A model picked without an effort goes with the default that the list has for it, named too, since
+Codex would take the effort in `config.toml`, which was set for another model and can turn this one's reasoning off
+(measured with 0.177.3). An agent that starts another of its harness passes on the model and the effort that were
+picked for it. A Resume names nothing: a thread keeps the model and the effort that it used last, also in a terminal.
+**Measured** (0.180.0): `model/list` needs no login and answers in about 1 ms, and `thread/start` doesn't check either
+name. The list has no entry for `config.toml`'s model, and doesn't say which ones an account may use.
 
 ## What is saved
 
@@ -25,7 +34,7 @@ start-up text names that only where both can be started.
 - **The start is two steps**, each a request of the hub's that is saved before it is written, and written once:
   - `handshake` (key `handshake:<job>`): `initialize`.
   - `thread` (key `thread:<job>`), once Codex has answered the first: `initialized` and `thread/start` or
-    `thread/resume`, in one write.
+    `thread/resume`, in one write, with `model/list` after it, whose answer no step waits for.
 
   The agent is ready once `thread` is written and answered with success, and the thread's ID is saved. That ID is the
   session: Codex chooses it. A step whose write may not have been made ends the start; it is never written again. Why

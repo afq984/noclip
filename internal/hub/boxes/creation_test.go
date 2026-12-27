@@ -83,7 +83,7 @@ func TestCreationLifecycle(t *testing.T) {
 	check(t, f.ended(ctx, retry("stopping", "running name"), "exit", false))
 	check(t, f.deleting(ctx, retry("stopped", "running name")))
 	f.reopen(t)
-	check(t, f.remove(ctx, retry("deleting", "running name")))
+	check(t, f.remove(ctx, retry("deleting", "running name"), false))
 	f.reopen(t)
 	replacement := f.created(t, q, true)
 	if replacement.ID == original.ID || replacement.Label != q.Label || replacement.Phase != "creating" {

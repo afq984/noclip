@@ -172,6 +172,14 @@ func (p *Pages) preview(e Entry) []transcript.Event {
 		return transcript.Handle{Pos: p.pos(e.ID), N: id.N, Field: name}.String() + "@" + version(text, diff)
 	}
 	transcript.TrimWith(events, handle)
+	// Keep the agent's words ahead of optional file hints.
+	if slices.ContainsFunc(events, func(e transcript.Event) bool { return e.Text != nil && len(e.Text.BoxLinks) > 0 }) && replyBytes(events) > 40<<10 {
+		for _, e := range events {
+			if e.Text != nil {
+				e.Text.BoxLinks = nil
+			}
+		}
+	}
 	if !shrink(events, handle, func() int { return replyBytes(events) }) {
 		whole, _ := json.Marshal(e.Events)
 		notice := overflow(e.ID, len(whole), handle(transcript.EventID{Off: e.ID}, "row"))

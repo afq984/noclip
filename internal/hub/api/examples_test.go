@@ -454,6 +454,7 @@ func TestSharedBoxExamples(t *testing.T) {
 			showRecorded(t, f)
 			if !e.Unsupported {
 				f.s.Boxes = &Boxes{Off: e.Off, Create: boxHub.create, Power: boxHub.power, Start: boxHub.start, Stop: boxHub.stop, Resume: boxHub.resume}
+				f.s.Boxes.FileOut = new(boxes.Manager).ReadFile
 			}
 			tabletDevice, tabletKey := hubtest.Pair(t, f.s.Auth, "Tablet")
 
@@ -506,6 +507,8 @@ func TestSharedBoxExamples(t *testing.T) {
 			want := e.Welcome
 			if told, ok := want.(map[string]any); ok {
 				told["harnesses"] = shared.Harnesses
+				told["filesOut"] = true
+				told["comments"] = map[string]any{"bytes": float64(boxes.CommentBytes), "count": float64(boxes.CommentCount), "selection": true}
 			}
 			same(t, "welcome.boxes", welcome["boxes"], want)
 			same(t, "boxes", snapshot["boxes"], e.Boxes)

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"net"
 	"os"
@@ -621,4 +622,49 @@ func TestServeBoxesListenerFails(t *testing.T) {
 	createCheck(t, l.Close())
 	s.up()
 	s.stop()
+}
+
+// Restart with no settings left to tell startup that a box was ever used.
+// The user manager is the fixture's script. No real unit is consulted.
+func TestDeleteServeRestart(t *testing.T) {
+	for _, mode := range []string{"web", "headless"} {
+		t.Run(mode, func(t *testing.T) {
+			e := createEnv(t)
+			id := e.done(t, "").ID
+			wantTestFile(t, e.home(id)+loginB, marker+loginB)
+			_, err := e.db.DB.Exec("UPDATE boxes SET phase='deleting' WHERE id=?", id)
+			createCheck(t, err)
+			createCheck(t, os.Remove(e.file(id)))
+			e.close()
+			// Neither directory may tip off startup. Only the deleting row
+			// tells it to turn boxes on and finish removing the home.
+			createCheck(t, os.Remove(filepath.Dir(e.file(id))))
+			createCheck(t, os.Remove(e.root+"/state/boxes"))
+
+			s := serveAt(t, e.root)
+			s.unit(id, "dead")
+			if mode == "headless" {
+				s.args = []string{"--headless"}
+			}
+			s.up()
+			db, err := sql.Open("sqlite", "file:"+e.root+"/state/hub.db?mode=ro&_pragma=busy_timeout(5000)")
+			createCheck(t, err)
+			defer db.Close()
+			for until := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				var left int
+				createCheck(t, db.QueryRow("SELECT count(*) FROM boxes WHERE id=?", id).Scan(&left))
+				if left == 0 {
+					break
+				}
+				if time.Now().After(until) {
+					t.Fatalf("records left at restart: %s\n%s", s.calls(), s.stop())
+				}
+			}
+			s.stop()
+			if _, err := os.Stat(e.home(id)); !os.IsNotExist(err) {
+				t.Fatal("home left at restart", err)
+			}
+			wantTestFile(t, e.root+"/home"+loginB, marker+loginB)
+		})
+	}
 }

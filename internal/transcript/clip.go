@@ -58,6 +58,7 @@ func Copy(events []Event) []Event {
 		if own(&e.Text) {
 			own(&e.Text.More)
 			e.Text.Links = slices.Clone(e.Text.Links)
+			e.Text.BoxLinks = slices.Clone(e.Text.BoxLinks)
 		}
 		if own(&e.Thinking) {
 			own(&e.Thinking.More)

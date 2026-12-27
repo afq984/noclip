@@ -1,6 +1,6 @@
 package boxes
 
-// The files that a host agent's text names, for the app to open: the hub reads
+// The files that an agent's text names, for the app to open: the hub reads
 // the host's files itself. Every Markdown link to a path is one. A path in code
 // marks is one only if the file is there, so that a made-up name or an address
 // such as localhost:8080 is never a dead link.
@@ -18,6 +18,7 @@ import (
 	"unicode"
 
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/box/wire"
 	"github.com/afq984/noclip/internal/filelink"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
@@ -33,12 +34,9 @@ const (
 	checksAtOnce  = 4
 )
 
-// listFiles lists the files that each finished text of a host agent's names.
+// listFiles lists the files that each finished text of an agent's names.
 // The entries are copies.
 func (m *Manager) listFiles(k viewKey, entries []conv.Entry) {
-	if k.box != launch.HostID {
-		return
-	}
 	var texts []*transcript.Text
 	for _, e := range entries {
 		for _, event := range e.Events {
@@ -58,7 +56,13 @@ func (m *Manager) listFiles(k viewKey, entries []conv.Entry) {
 		log.Printf("box %s: agent %s: the files it names: %v", k.box, k.agent, err)
 		return
 	}
-	m.LinkFiles(ctx, folder, home, texts)
+	if k.box == launch.HostID {
+		m.LinkFiles(ctx, folder, home, texts)
+		return
+	}
+	check, done := m.boxFileCheck(ctx, k.box)
+	defer done()
+	linkTexts(ctx, check, folder, home, texts, true)
 }
 
 // LinkFiles lists the files that each text names, from folder. A text that is
@@ -74,21 +78,26 @@ func (m *Manager) LinkFiles(ctx context.Context, folder, home string, texts []*t
 func (m *Manager) Linker(ctx context.Context) (link func(folder, home string, texts []*transcript.Text), done func()) {
 	check, done := m.fileCheck(ctx)
 	return func(folder, home string, texts []*transcript.Text) {
-		linkTexts(ctx, check, folder, home, texts)
+		linkTexts(ctx, check, folder, home, texts, false)
 	}, done
 }
 
-func linkTexts(ctx context.Context, check func(string) atPath, folder, home string, texts []*transcript.Text) {
+func linkTexts(ctx context.Context, check func(string) atPath, folder, home string, texts []*transcript.Text, boxed bool) {
 	var filed []pictureText
 	for _, t := range slices.Backward(texts) { // the newest first
-		t.Links = linksOf(t.Text, folder, home, func(path string) bool { return check(path).regular })
+		links := linksOf(t.Text, folder, home, func(path string) bool { return check(path).regular }, boxed)
 		var pictures []*transcript.Link
-		for i := range t.Links {
-			if l := &t.Links[i]; len(pictures) < picturesPerText && pictureName(l.Path) {
+		for i := range links {
+			if l := &links[i]; len(pictures) < picturesPerText && pictureName(l.Path) {
 				found := check(l.Path)
 				l.Width, l.Height, pictures = found.width, found.height, append(pictures, l)
 			}
 		}
+		if boxed {
+			t.Links, t.BoxLinks = nil, links
+			continue
+		}
+		t.Links = links
 		if len(pictures) > 0 && t.Row > 0 {
 			filed = append(filed, pictureText{t, pictures})
 		}
@@ -96,9 +105,12 @@ func linkTexts(ctx context.Context, check func(string) atPath, folder, home stri
 	seePictures(ctx, home, filed)
 }
 
-func linksOf(text, folder, home string, isFile func(string) bool) (links []transcript.Link) {
+func linksOf(text, folder, home string, isFile func(string) bool, boxed bool) (links []transcript.Link) {
 	seen, size := map[string]bool{}, 0
 	add := func(target, path string, pos filelink.Position) {
+		if boxed && !(wire.Request{Path: path}).ValidFile() {
+			return
+		}
 		if n := len(target) + len(path); len(links) < linksPerText && size+n <= linkBytes {
 			links, size = append(links, transcript.Link{Target: target, Path: path, Position: pos}), size+n
 		}
@@ -106,12 +118,18 @@ func linksOf(text, folder, home string, isFile func(string) bool) (links []trans
 	for _, o := range filelink.Find(text) {
 		if path, pos, err := filelink.Resolve(o.Target, folder, home); err == nil && !seen[o.Target] {
 			seen[o.Target] = true
+			if boxed && o.Target == "~" {
+				path = home
+			}
 			add(o.Target, path, pos)
 		}
 	}
 	for _, code := range filelink.Code(text) {
 		if path, pos, ok := codePath(code, folder, home); ok && !seen[code] {
 			seen[code] = true
+			if boxed && code == "~" {
+				path = home
+			}
 			if isFile(path) {
 				add(code, path, pos)
 			}
@@ -261,4 +279,45 @@ func (m *Manager) fileCheck(parent context.Context) (at func(string) atPath, don
 		}
 		return is
 	}, done
+}
+
+// A reading uses at most one connection, including for picture headers.
+// An unavailable box can still have Markdown links. Never ask Host.
+func (m *Manager) boxFileCheck(parent context.Context, id string) (func(string) atPath, func()) {
+	ctx, cancel := context.WithTimeout(parent, checkTime)
+	var s *fileSession
+	had := map[string]atPath{}
+	return func(path string) atPath {
+			if at, ok := had[path]; ok || ctx.Err() != nil || len(had) >= checksPerRead || !(wire.Request{Path: path}).ValidFile() {
+				return at
+			}
+			if s == nil {
+				s, _ = m.filesFrom(ctx, id, FileRequest{})
+				if s == nil {
+					cancel()
+					return atPath{}
+				}
+			}
+			count := 0
+			if pictureName(path) {
+				count = wire.MaxFileChunk
+			}
+			first, code := s.read(ctx, path, 0, count)
+			at := atPath{regular: code == ""}
+			if code == "box_old" || code == "box_reply" || code == "box_offline" || code == "timeout" {
+				cancel()
+			}
+			if at.regular && count > 0 && first.Size <= pictureLimit {
+				if head, grew, code := s.prefix(ctx, path, first, pictureHeader, false); code == "" && !grew {
+					at.width, at.height = pictureDimensions(head)
+				}
+			}
+			had[path] = at
+			return at
+		}, func() {
+			cancel()
+			if s != nil {
+				s.close()
+			}
+		}
 }

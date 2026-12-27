@@ -4,6 +4,7 @@ import { boxPreview } from "./preview.ts";
 import { MockFiles } from "./mock-files.ts";
 import { MockLong, type LongControl } from "./mock-long.ts";
 import { MockBoxes, type BoxFailure } from "./mock-box-hub.ts";
+import { boxStatus as fileBoxStatus } from "./box-status.ts";
 import { boxMachine, isBoxRid, isBoxTarget } from "./box-address.ts";
 import { boxLimits, encodedBytes, snapshotPages } from "./box-budget.ts";
 import { managerChainIncludes } from "./management.ts";
@@ -140,8 +141,11 @@ export class MockHub {
   /** What welcome offers of comments on lines. Null is a hub that takes none. */
   comments: CommentLimits | null = { bytes: 16384, count: 30, selection: true };
   // With `content`, the text goes by that address where the app asks for that. A test serves it.
-  setFile(path: string, file: FileContents, download?: string, downloadTTL = 600_000, content?: string) {
-    this.files.set(path, { file, ...(download ? { download, downloadTTL } : {}), ...(content ? { content } : {}) });
+  setFile(path: string, file: FileContents, download?: string, downloadTTL = 600_000, content?: string, machine?: string) {
+    this.files.set(this.fileKey(path, machine), { file, ...(download ? { download, downloadTTL } : {}), ...(content ? { content } : {}) });
+  }
+  private fileKey(path: string, machine?: string) {
+    return machine && isBoxTarget(machine) && machine !== boxMachine("host") ? machine + "\0" + path : path;
   }
   /** When a file.open is answered: at once, held until it's "now" again, or never. */
   private fileAnswers: "now" | "late" | "never" = "now";
@@ -158,6 +162,7 @@ export class MockHub {
   // The paths asked for with fetch, and those a ticket was asked for.
   private fileFetches: string[] = [];
   private fileTickets: string[] = [];
+  private fileVersions: { m: string; v: string }[] = [];
   private chats = new Map<string, { version: number; message: ChatMessage }>();
   private chatRequests: Extract<ClientMessage, {t: "chat.send"}>[] = [];
   private refuseNextChat = false;
@@ -802,6 +807,7 @@ export class MockHub {
       fileOpens: this.fileOpens,
       fileFetches: this.fileFetches,
       fileTickets: this.fileTickets,
+      fileVersions: this.fileVersions,
       stopKeys: this.boxes.stopKeys,
       agents: this.agents,
       chatRequests: this.chatRequests,
@@ -1143,11 +1149,11 @@ export class MockHub {
         settings: {
           delays: { needsYouS: 20 },
         },
-        ...(this.boxes.harnesses ? { boxes: { harnesses: this.boxes.harnesses, sendVersion: Math.max(0,
+        ...(this.boxes.harnesses ? { boxes: { filesOut: true, harnesses: this.boxes.harnesses, sendVersion: Math.max(0,
           ...[...this.sends.values()].filter((r) => r.device === c.device && isBoxTarget(r.request.m))
             .map((r) => r.state.version)), ...(this.boxes.off ? { off: this.boxes.off } : {}),
           ...(this.attach.limits && this.boxes.boxes.some((b) => b.kind === "host") ? { attach: this.attach.limits } : {}),
-          ...(this.comments && this.boxes.boxes.some((b) => b.kind === "host") ? { comments: this.comments } : {}) } } : {}),
+          ...(this.comments ? { comments: this.comments } : {}) } } : {}),
       });
       return;
     }
@@ -1202,8 +1208,8 @@ export class MockHub {
     // A box address never reaches a handler written for terminals.
     const targets = ["m" in q ? q.m : undefined, "by" in q ? q.by?.m : undefined,
       "peer" in q ? q.peer?.m : undefined, ...("items" in q ? q.items.map((i) => i.m) : [])];
-    // The hub reads this computer's files for its host agents itself.
-    const hostFile = (q.t === "file.open" || q.t === "file.ticket") && q.m === boxMachine("host");
+    const fileBox = (q.t === "file.open" || q.t === "file.ticket") && this.boxes.boxes.find((b) => boxMachine(b.box) === q.m && b.kind !== "host");
+    const hostFile = fileBox || (q.t === "file.open" || q.t === "file.ticket") && q.m === boxMachine("host");
     if (!boxMessages.has(q.t) && !hostFile && targets.some((m) => m && isBoxTarget(m))) {
       if (re) err("not_supported");
       return;
@@ -1330,7 +1336,11 @@ export class MockHub {
         this.fileOpens.push({ m: q.m, path: q.path });
         if (q.fetch) this.fileFetches.push(q.path);
         const answer = () => {
-          const { content, ...result } = this.files.get(q.path) ?? { file: { error: "gone" as const }, content: undefined };
+          if (fileBox && (this.boxes.off || fileBoxStatus(fileBox).status !== "running")) {
+            this.emit(c, { t: "file.content", re: q.id, file: { error: "box_offline" } });
+            return;
+          }
+          const { content, ...result } = this.files.get(this.fileKey(q.path, q.m)) ?? { file: { error: "gone" as const }, content: undefined };
           const { file } = result;
           if (q.fetch && content && !file.error) {
             const { data: _, ...without } = file;
@@ -1343,7 +1353,8 @@ export class MockHub {
       }
       case "file.ticket": {
         this.fileTickets.push(q.path);
-        const file = this.files.get(q.path);
+        if (q.v) this.fileVersions.push({ m: q.m, v: q.v });
+        const file = this.files.get(this.fileKey(q.path, q.m));
         if (!file?.download || file.downloadTTL === undefined) err("not_found");
         else this.emit(c, { t: "file.ticket", re: q.id, download: file.download, downloadTTL: file.downloadTTL });
         break;
@@ -1954,7 +1965,7 @@ export class MockHub {
     }
     const comments = q.kind === "text" && "comments" in q.payload ? (q.payload.comments as LineComment[]) : undefined;
     if (comments) {
-      if (!(this.comments && this.boxes.boxes.some((b) => b.box === a.box?.box && b.kind === "host"))) {
+      if (!this.comments) {
         this.finish(r, "refused", "not_supported");
         return;
       }
@@ -2424,7 +2435,7 @@ export interface MockControl {
   /** Changes a listed agent's record, as from elsewhere. */
   patchAgent(m: string, term: string, patch: Partial<Agent>): void;
   recoverBoxes(): void;
-  setFile(path: string, file: FileContents, download?: string, downloadTTL?: number, content?: string): void;
+  setFile(path: string, file: FileContents, download?: string, downloadTTL?: number, content?: string, machine?: string): void;
   answerFiles(when: "now" | "late" | "never"): void;
   setFetch(handle: string, key: string, text: string): void;
   startFreshConversation(kind: "claude" | "codex", prompt: string): void;
@@ -2480,6 +2491,7 @@ export interface MockControl {
   /** The hub no longer has what was uploaded. */
   loseBlobs(): void;
   /** Changes a box agent as the hub would on seeing something. */
+  patchBox(id: string, patch: Partial<Box>): void;
   boxScene(term: string, change: Partial<Agent>): void;
   /** What the file of a subagent of this computer's has; without events there is none. */
   setSubagent(key: string, events?: TranscriptEvent[], subagent?: SubagentInfo, cleared?: Cleared): void;
@@ -2620,7 +2632,7 @@ export async function createMockTransport(): Promise<Transport> {
     listAgain: () => hub.listAgain(),
     patchAgent: (m, term, patch) => hub.patchAgent(m, term, patch),
     recoverBoxes: () => hub.boxes.recover(),
-    setFile: (path, file, download, downloadTTL, content) => hub.setFile(path, file, download, downloadTTL, content),
+    setFile: (path, file, download, downloadTTL, content, machine) => hub.setFile(path, file, download, downloadTTL, content, machine),
     answerFiles: (when) => hub.answerFiles(when),
     setFetch: (handle, key, text) => hub.setFetch(handle, key, text),
     startFreshConversation: (kind, prompt) => hub.startFreshConversation(kind, prompt),
@@ -2672,6 +2684,10 @@ export async function createMockTransport(): Promise<Transport> {
       hub.boxes.recover();
     },
     holdBoxRequests: (hold) => hub.holdBoxRequests(hold),
+    patchBox: (id, patch) => {
+      const box = hub.boxes.boxes.find((b) => b.box === id)!;
+      hub.upsert([], [Object.assign(box, patch)]);
+    },
     boxScene: (term, change) => hub.boxes.scene(term, change),
     offerAttach: (limits) => hub.attach.offer(limits),
     offerComments: (limits) => (hub.comments = limits || null),

@@ -347,6 +347,12 @@ type QuestionChoice struct {
 	Description string `json:"description,omitempty"`
 }
 
+// Deletion names what may remain after a failed box.delete.
+type Deletion struct {
+	Why  string   `json:"why"`
+	Left []string `json:"left"`
+}
+
 // Box is a box as the app is told it (docs/design/api.md §2.9).
 type Box struct {
 	Box       string   `json:"box"`
@@ -358,9 +364,12 @@ type Box struct {
 	Agent     string   `json:"agent,omitempty"` // whom the reason is about
 	Created   int64    `json:"-"`               // boxes are listed in this order
 	Kind      string   `json:"kind,omitempty"`  // "host" for the host, absent on boxes
-	// Models is what a new Claude Code agent can be started with here, as Claude
-	// Code said it last. Empty if it never has.
-	Models []ModelChoice `json:"models,omitempty"`
+	// ModelsOf is what a new agent of a harness can be started with here, as the
+	// harness said it last. One that never has isn't in it.
+	ModelsOf map[string][]ModelChoice `json:"modelsOf,omitempty"`
+	// Models are Claude Code's of these, for an app from before ModelsOf.
+	Models   []ModelChoice `json:"models,omitempty"`
+	Deletion *Deletion     `json:"deletion,omitempty"`
 }
 
 // ModelChoice is a model that a harness offers, in its words. Value is what to ask
@@ -370,6 +379,9 @@ type ModelChoice struct {
 	Name        string   `json:"name"`
 	Description string   `json:"description,omitempty"`
 	Efforts     []string `json:"efforts,omitempty"`
+	// DefaultEffort is the one that goes with the model where none is picked. Without it the
+	// harness settles that.
+	DefaultEffort string `json:"defaultEffort,omitempty"`
 }
 
 type Machine struct {

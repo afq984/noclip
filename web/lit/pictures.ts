@@ -9,9 +9,13 @@ import { boxMachine } from "../shared/box-address.ts";
 import type { ImageStub, TextLink } from "../shared/protocol.ts";
 import { fileSize } from "./attachments.ts";
 import {
+  busyTries,
+  busyWait,
   choosePicture,
-  openHostFile,
+  fileDelay,
+  openAgentFile,
   pictureFileName,
+  PictureRetries,
   type Opened,
 } from "./host-file.ts";
 import type { HubStore } from "./model.ts";
@@ -57,10 +61,6 @@ function whenNear(element: Element, near: () => void) {
   return observer;
 }
 
-/** The hub is busy with other files: asked again in a moment, this often. */
-const busyTries = 3;
-const busyWait = 2_000;
-
 const least = { width: 224, height: 64 };
 /** A picture taller than this, for its width, shows only its top. A phone's screen fits whole. */
 const tallest = 2.4;
@@ -102,6 +102,8 @@ function frame(
 export class HubPicture extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor model!: HubStore;
   @property({ attribute: false }) accessor link!: TextLink;
+  @property() accessor machine: string = boxMachine("host");
+  @property({ type: Boolean }) accessor step = false;
   /** What the text calls it. */
   @property() accessor words = "";
   /** When the text was written. */
@@ -111,8 +113,7 @@ export class HubPicture extends SignalWatcher(LitElement) {
   @state() private accessor answer: Opened | undefined;
   @state() private accessor broken: ReadonlySet<string> = new Set();
   private observer: IntersectionObserver | undefined;
-  /** The file's address that gave no picture, and was asked after once more. */
-  private askedAfter = "";
+  private retries = new PictureRetries();
   /** What the answer is of. */
   private asked = "";
   private asking = false;
@@ -137,20 +138,32 @@ export class HubPicture extends SignalWatcher(LitElement) {
     super.disconnectedCallback();
   }
   private get identity() {
-    return `${this.link.path}\n${this.since ?? ""}`;
+    return `${this.machine}\n${this.link.path}\n${this.since ?? ""}`;
   }
   protected willUpdate(changed: PropertyValues<this>) {
+    if (fileDelay(this.model, this.machine) && this.asked) this.again();
     // Back online, what gave no picture is worth another try.
     if (!this.model.online) this.away = true;
     else if (this.away) {
       this.away = false;
       if (this.broken.size) this.again();
     }
-    if (!changed.has("link") && !changed.has("since")) return;
+    if (
+      !changed.has("link") &&
+      !changed.has("since") &&
+      !changed.has("machine")
+    )
+      return;
     if (this.asked && this.asked !== this.identity) this.again();
   }
   protected updated() {
-    if (this.near && !this.answer && !this.asking && this.model.online)
+    if (
+      this.near &&
+      !this.answer &&
+      !this.asking &&
+      this.model.online &&
+      !fileDelay(this.model, this.machine)
+    )
       void this.ask();
     // Nothing to load: the turn is over.
     if (this.answer && !this.querySelector("img")) this.done?.();
@@ -163,17 +176,21 @@ export class HubPicture extends SignalWatcher(LitElement) {
   }
   private async ask() {
     this.asking = true;
+    const machine = this.machine;
     const identity = (this.asked = this.identity);
     const done = await turn();
     const still = () =>
-      this.isConnected && this.asked === identity && this.model.online;
+      this.isConnected &&
+      this.asked === identity &&
+      this.identity === identity &&
+      this.model.online;
     let answer: Opened | undefined;
     for (let tries = 0; still(); tries++) {
       const reply = await this.model.chat.request(
         {
           t: "file.open",
           id: this.model.id(),
-          m: boxMachine("host"),
+          m: machine,
           path: this.link.path,
           // A file that's no picture is shown as its name: its text isn't wanted.
           fetch: true,
@@ -200,14 +217,15 @@ export class HubPicture extends SignalWatcher(LitElement) {
       if (this.isConnected && this.asked !== identity) this.requestUpdate();
     }
   }
-  private failed(url: string) {
+  private async failed(url: string) {
     this.done?.();
     // Without a connection it says nothing of the picture: all is asked again.
     if (!this.model.online) return this.again();
-    // The file may have changed, which ends its address: the hub says how it is now.
-    if (url === this.answer?.download && url !== this.askedAfter) {
-      this.askedAfter = url;
-      return this.again();
+    const answer = this.answer;
+    if (url === answer?.download) {
+      const retry = await this.retries.retry(this.machine, url);
+      if (answer !== this.answer || !this.isConnected) return;
+      if (retry) return this.again();
     }
     this.broken = new Set(this.broken).add(url);
     if (url === this.link.seen?.url) this.model.renewPictures();
@@ -219,10 +237,12 @@ export class HubPicture extends SignalWatcher(LitElement) {
   }
   private tap(event: Event) {
     const { target: _, width, height, seen, ...place } = this.link;
-    openHostFile(
+    openAgentFile(
       this,
+      this.machine,
       {
         ...place,
+        ...(this.step ? { step: true } : {}),
         ...(this.since === undefined ? {} : { since: this.since }),
         ...(seen ? { seen } : {}),
       },
@@ -241,6 +261,31 @@ export class HubPicture extends SignalWatcher(LitElement) {
     void this.model.online;
     const words = this.words || this.name;
     const answer = this.answer;
+    const delay = fileDelay(this.model, this.machine, answer?.file);
+    if (delay)
+      return this.frame(
+        html`<span class="picture-said"
+          ><bdi>${this.name}</bdi> ·
+          ${delay.frame}${
+            delay.retry
+              ? html` ·
+                  <button
+                    type="button"
+                    class="text-button"
+                    @click=${this.again}
+                  >
+                    Try again
+                  </button>`
+              : nothing
+          }</span
+        >`,
+      );
+    if (answer?.file.error === "box_old")
+      return this.frame(
+        html`<button type="button" class="btn btn-quiet" @click=${this.tap}>
+          ${this.name}
+        </button>`,
+      );
     if (!answer) return this.frame(nothing);
     const choice = choosePicture(
       answer,
@@ -265,7 +310,9 @@ export class HubPicture extends SignalWatcher(LitElement) {
           >${
             choice.show === "changed"
               ? html`<span class="picture-note"
-                  >Changed<span> since this message</span></span
+                  >Changed<span>
+                    since this ${this.step ? "step" : "message"}</span
+                  ></span
                 >`
               : nothing
           }`,

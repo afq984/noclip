@@ -262,7 +262,7 @@ export function attachmentTray(
     files.map((f) => hostChip(m, key, f)),
     "file",
     "att-tray--files",
-    comments.length ? commentChip(comments, openComments) : nothing,
+    comments.length ? commentChip(m, comments, openComments) : nothing,
   );
 }
 

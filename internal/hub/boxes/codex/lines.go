@@ -20,8 +20,9 @@ const maxID = 256 // bytes in a turn ID or a server request ID, before JSON quot
 const LineVersion = "noclip-codex-line/1"
 
 type Start struct {
-	Thread, Folder, Model, Instructions, Programs string
-	FullAccess                                    bool // runs everything without a sandbox and never asks first
+	Thread, Folder, Instructions, Programs string
+	Model, Effort                          string // empty for what Codex's settings or the thread have
+	FullAccess                             bool   // runs everything without a sandbox and never asks first
 }
 
 type object = map[string]any
@@ -35,7 +36,7 @@ func directory(s string) bool {
 }
 
 func (s Start) valid() bool {
-	return directory(s.Folder) && (s.Thread == "" || uuid.MatchString(s.Thread)) && utf8.ValidString(s.Model) && utf8.ValidString(s.Instructions)
+	return directory(s.Folder) && (s.Thread == "" || uuid.MatchString(s.Thread)) && utf8.ValidString(s.Model+s.Effort) && utf8.ValidString(s.Instructions)
 }
 
 // Command leaves the run's messaging credentials to the hub.
@@ -74,6 +75,9 @@ func ThreadLine(id string, s Start) (adapter.Line, error) {
 	method, p := "thread/start", object{"cwd": s.Folder, "developerInstructions": s.Instructions}
 	if s.Model != "" {
 		p["model"] = s.Model
+	}
+	if s.Effort != "" {
+		p["config"] = object{"model_reasoning_effort": s.Effort}
 	}
 	if s.FullAccess {
 		p["approvalPolicy"], p["sandbox"] = "never", "danger-full-access"

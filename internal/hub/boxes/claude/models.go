@@ -15,6 +15,7 @@ type Model struct {
 	Name        string   `json:"name"`
 	Description string   `json:"description,omitempty"`
 	Efforts     []string `json:"efforts,omitempty"`
+	Usual       string   `json:"usual,omitempty"` // the effort that goes with it if none is picked, which only Codex tells
 }
 
 // Is says whether the entry stands for the model with this ID.

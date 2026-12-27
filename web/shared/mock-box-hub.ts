@@ -129,6 +129,16 @@ const models: ModelChoice[] = [
   { value: "small", name: "Small 1.5", description: "The fastest for quick answers" },
 ];
 
+/** What each harness lists. Codex's has no entry for its settings' own. */
+const listed: Record<string, ModelChoice[]> = {
+  claude: models,
+  codex: [
+    { value: "vast-3", name: "Vast 3.0", description: "For the hardest work", efforts: [...efforts, "xhigh", "max"], defaultEffort: "low" },
+    { value: "swift-3", name: "Swift 3.0", description: "For everyday work", efforts: [...efforts, "xhigh"], defaultEffort: "medium" },
+    { value: "swift-2", name: "Swift 2.0", efforts, defaultEffort: "medium" },
+  ],
+};
+
 /** What its agents take as commands, some of the user's own first. */
 const commands: AgentCommand[] = [
   { name: "ship", hint: "[where] [when]", description: "Ship it, my way", own: true },
@@ -217,7 +227,7 @@ export class MockBoxes {
       models: true, midTurn: true, commands: ["clear", "new", "reset", "compact", "model", "effort"],
       terminal: ["claude", "--resume"], continues: true,
     },
-    { kind: "codex", name: "Codex", agents: false, places: ["host"], terminal: ["codex", "resume"] },
+    { kind: "codex", name: "Codex", agents: false, places: ["host"], models: true, asSet: true, terminal: ["codex", "resume"] },
   ];
   private host: BoxHost;
   private keys = new Map<string, { sig: string; box: string; agent?: string; run?: string }>();
@@ -648,7 +658,7 @@ export class MockBoxes {
     const refused = q.message?.blocks && (box.kind === "host" ? this.refusedFiles(q.message.blocks) : "not_supported");
     if (refused) return fail(refused);
     const h = this.harnesses!.find((h) => h.kind === q.harness && startsIn(h, box.kind === "host" ? "host" : "box"));
-    const model = box.models?.find((m) => m.value === (q.model ?? "default"));
+    const model = box.modelsOf?.[q.harness]?.find((m) => m.value === (q.model ?? "default"));
     if (!h || !box.harnesses.includes(q.harness) || q.mode !== undefined && !h.modes!.includes(q.mode)
       || q.model !== undefined && !model || q.effort !== undefined && !model?.efforts?.includes(q.effort)) return fail("not_supported");
     if (q.session) {
@@ -701,11 +711,11 @@ export class MockBoxes {
       a.driver = { state: "live", run };
       a.status = "idle";
       delete a.outcome;
-      // A harness whose starts name no model says nothing of the one it uses.
       if (this.harnesses?.find((h) => h.kind === a.kind)?.models) {
-        this.uses(a);
+        // The hub says which one an agent uses only where that can be changed.
+        if (a.kind === "claude") this.uses(a);
         const box = this.boxes.find((b) => b.box === a.box!.box)!;
-        this.host.boxChanged(Object.assign(box, { models }));
+        this.host.boxChanged(Object.assign(box, { modelsOf: { ...box.modelsOf, [a.kind]: listed[a.kind]! } }));
       }
     }
     this.host.changed(a);

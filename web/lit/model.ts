@@ -305,7 +305,10 @@ export class HubStore extends HubState {
     );
   }
   resume = () => ({
-    ...(!this.push.pending && !this.chat.hasHeld && this.agentsCursor
+    ...(!this.push.pending &&
+    !this.chat.hasHeld &&
+    !this.boxSends.unsent &&
+    this.agentsCursor
       ? { agents: this.agentsCursor }
       : {}),
     sends: { since: this.sendsSince },
@@ -910,9 +913,77 @@ export class HubStore extends HubState {
   readonly boxStops = new BoxStops();
   /** The agent whose model picker is open, as `m/term`. */
   readonly picking = new Signal.State<string | undefined>(undefined);
-  private boxesListed() {
+  waitingForBoxes = false;
+  private deleted = new Map<string, string>();
+  get deletedBox() {
+    const m = this.route.split("/")[2];
+    if (!m?.startsWith("box:b-")) return;
+    const b = this.boxes.find((b) => boxMachine(b.box) === m);
+    if (b?.phase === "deleting" && b.deletion)
+      return `Box ${b.label} wasn't fully deleted. Its conversations are gone. Try again from the list of agents.`;
+    if (b?.phase === "deleting")
+      return `Box ${b.label} is being deleted. Its conversations are gone.`;
+    const name = this.deleted.get(m);
+    if (name) return `${name} was deleted.`;
+    if (this.ready && this.boxSupport?.delete && !b)
+      return "This box was deleted.";
+  }
+  private boxesListed(next: Box[], removed?: string[]) {
+    const before = this.boxes;
+    this.boxes = next;
+    if (this.boxSupport?.delete) {
+      const ids = new Set(
+        removed ?? [...before, ...this.boxSends.all].map((b) => b.box),
+      );
+      for (const b of next) if (b.phase === "deleting") ids.add(b.box);
+      for (const key of removed ? [] : Object.keys(this.drafts)) {
+        const id = /^(?:ask:|comments:|\/[ac]\/)?box:(b-[a-z0-9-]+)\//.exec(
+          key,
+        )?.[1];
+        if (id) ids.add(id);
+      }
+      for (const id of ids) {
+        const b = next.find((b) => b.box === id);
+        if (id === "host" || (b && b.phase !== "deleting")) continue;
+        const label = b?.label ?? before.find((b) => b.box === id)?.label;
+        const machine = boxMachine(id);
+        const mine = this.boxAsks.takeDelete(id, b);
+        if (this.route.split("/")[2] === machine) {
+          this.push.clear();
+          if (mine) this.navigate("/", true);
+          else if (!this.deleted.has(machine)) {
+            this.file = undefined;
+            this.entryVersion++;
+          }
+        }
+        if (!this.deleted.has(machine))
+          void this.forgetBox(id, machine, label ? "Box " + label : "This box");
+      }
+    }
     this.boxAsks.listed(this.boxes);
     this.boxCreate.listed(this);
+  }
+  private async forgetBox(id: string, machine: string, name: string) {
+    this.deleted.set(machine, name);
+    const prefix = machine + "/";
+    const drafts = { ...this.drafts };
+    for (const key of Object.keys(drafts))
+      if (key.replace(/^(ask:|comments:|\/[ac]\/)/, "").startsWith(prefix))
+        delete drafts[key];
+    this.writeDrafts(drafts);
+    for (const k of this.pages.keys())
+      if (k.startsWith(prefix)) {
+        this.pages.delete(k);
+        this.unsaved.delete(k);
+      }
+    void this.storage.removePages(machine);
+    this.boxSends.forget(this, id, name);
+    this.boxAnswers.forget(this, id);
+    try {
+      const sw = await globalThis.navigator?.serviceWorker?.getRegistration();
+      for (const n of (await sw?.getNotifications()) ?? [])
+        if (n.tag.startsWith("agent:" + machine + ":")) n.close();
+    } catch {}
   }
   private askReplies = new Map<string, (m?: HubMessage) => void>();
   askRequest(message: ClientMessage & { id: string }) {
@@ -975,6 +1046,7 @@ export class HubStore extends HubState {
         this.boxSupport = m.boxes;
         void this.storage.set("boxSupport", m.boxes);
         void this.boxCreate.send(this);
+        this.waitingForBoxes = !!m.boxes?.delete && !!this.boxSends.unsent;
         this.boxSends.welcome(
           this,
           m.boxes?.off ? undefined : m.boxes?.sendVersion,
@@ -1016,8 +1088,8 @@ export class HubStore extends HubState {
         this.retireAnswered(m.agents);
         this.dropAnswers();
         this.machines = m.machines;
-        this.boxes = m.boxes ?? [];
-        this.boxesListed();
+        this.waitingForBoxes = false;
+        this.boxesListed(m.boxes ?? []);
         this.agentStart.listed(this);
         this.agentStops.listed(this);
         this.catchUps.listed(this);
@@ -1084,15 +1156,16 @@ export class HubStore extends HubState {
           if (machines.size > known)
             this.machines.sort((a, b) => (a.m < b.m ? -1 : 1));
         }
-        if (m.boxUpsert) {
+        if (m.boxUpsert || m.boxRemove) {
           // Each comes whole (api.md §2.9) and keeps its place; a new one goes last (protocol.ts).
           const boxes = new Map(this.boxes.map((b) => [b.box, b]));
-          for (const box of m.boxUpsert) boxes.set(box.box, box);
-          this.boxes = [...boxes.values()];
-          this.boxesListed();
+          for (const box of m.boxUpsert ?? []) boxes.set(box.box, box);
+          for (const id of m.boxRemove ?? []) boxes.delete(id);
+          this.boxesListed([...boxes.values()], m.boxRemove ?? []);
         }
         if (m.approvalDefaults) this.approvalDefaults = m.approvalDefaults;
         if (
+          (this.opened && this.deletedBox) ||
           this.key !== previousKey ||
           this.chat.filter !== previousFilter ||
           this.chat.on !== previousChatOn
@@ -1130,6 +1203,7 @@ export class HubStore extends HubState {
         break;
       }
       case "conv.page": {
+        if (this.deleted.has(m.m)) break;
         if (m.re) this.opening.delete(m.re);
         const omitted = this.takePeerRefs(m, m.cursor, m.re);
         const id = conversationID(m.m, m.key),
@@ -1709,7 +1783,7 @@ export class HubStore extends HubState {
     if (!signedIn || this.pages.has(id)) return;
     const page = await this.storage.get<Page>(`page:${id}`);
     if (signedIn !== this.signedIn || this.pages.has(id)) return;
-    if (!page || legacyPage(page)) return;
+    if (!page || this.deleted.has(m) || legacyPage(page)) return;
     this.pages = new Map(this.pages).set(id, page);
     this.chat.syncPage(page);
     if (id !== this.draftKey) return;
@@ -1782,7 +1856,7 @@ export class HubStore extends HubState {
       return;
     }
     this.chat.syncAgent();
-    const m = this.machine;
+    const m = this.deletedBox ? undefined : this.machine;
     const chat = this.view === "transcript" && this.chat.filter === "chat";
     const key = chat || this.agent?.transcript === false ? undefined : this.key;
     if (this.opened && (this.opened.m !== m || this.opened.key !== key)) {
@@ -1893,6 +1967,8 @@ export class HubStore extends HubState {
     this.agents = [];
     this.approvalDefaults = [];
     this.machines = [];
+    this.deleted.clear();
+    this.boxAsks.reset();
     this.boxes = [];
     this.boxSupport = undefined;
     this.boxCreate.reset();
@@ -2156,7 +2232,7 @@ export class HubStore extends HubState {
       this.picking.set(`${a.m}/${a.term}`);
       return void (await this.clearSent(this.draftKey, text));
     }
-    // A host agent's message takes the draft's files and the agent's comments, and can be only
+    // A message takes the agent's comments and, on Host, the draft's files. It can be only
     // those. A command of the harness's takes neither.
     const commands = this.commands.taken(this, a);
     const whole =

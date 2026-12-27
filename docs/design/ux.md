@@ -615,7 +615,7 @@ stopped. The last thing seen is in the transcript just above, and on the list's 
 turn, which stays unknown. Nothing is replayed and no outcome is inferred.
 
 Pasting or dropping a file into a box conversation leaves the message intact and says
-"Files only work on Host for now."
+"Files can only be attached on Host for now."
 
 An agent noclip has lost track of has a card of its own in that place, never both: "**noclip lost
 track of this agent.** It may still be working. What it does now may not show here, and it gets no
@@ -671,7 +671,9 @@ agent will start. At a desk its × leads back to the screen it was opened over. 
 the folders of the agents the user started, newest first, then the home of each place with none, and
 the first time none is ticked. Beside **Start** are the choice of harness, once there are two, the
 last picked first, and the model button. A harness whose report has no `models` has no button there but
-"Model as set in" and its name. What's picked stays picked: where the place can't start it, Start is
+"Model as set in" and its name. One whose report has `asSet` shows the same until the place has its list;
+then there is the button, which says those words until another model is picked, and they are the list's
+first row, naming nothing. Each harness keeps its own pick. What's picked stays picked: where the place can't start it, Start is
 off and the line above the message says why and what would work instead, so that no other harness
 starts in its place. **Another folder…** opens a sheet with the host and the
 boxes that take an agent, and a field for a folder from its home; the hub can't list folders yet.
@@ -708,7 +710,8 @@ message stays with its start.
 **Files with the first message** (host agents). "New agent" takes pictures and text files as a
 conversation does: the paperclip, paste and drop, with the same chips, also while no place is ticked
 if there is a host that takes them. With a box ticked there is no paperclip, and what is pasted or
-dropped isn't attached. Start is off until the files can go, and a line above it says why, the first
+dropped isn't attached. If the draft already has files, the app says "Files can only be attached on
+Host. Remove them or pick Host." Start is off until the files can go, and a line above it says why, the first
 of these: a box is ticked; a file failed or can't be sent; more files than a message takes;
 offline; files but no words ("Add a few words: they give the agent its name."); the message is a
 command of the harness's own ("Files can't go with a command. Remove them."); an upload still runs. The line stands between the note on Host and the chips. Its room is there as long

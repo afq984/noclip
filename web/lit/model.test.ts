@@ -2563,6 +2563,30 @@ test("a late reply leaves the choice another tab has made since", async (t) => {
   assert.ok(choice.last);
 });
 
+test("a late reply takes back only its own harness's pick", async (t) => {
+  const hub = codexHost();
+  const host = hub.boxes.boxes.find((b) => b.box === "host")!;
+  const listed = (value: string) => [{ value, name: value }];
+  host.modelsOf = { claude: listed("large"), codex: listed("vast") };
+  const a = await starter(t, hub);
+  const b = await starter(t, hub, a.storage);
+  const release = holdReply(a.model);
+  a.model.agentStart.use(a.model, { model: "large" });
+  const pressed = a.start("For A");
+  await settle();
+  assert.equal((a.sent()[0] as { model?: string }).model, "large");
+  b.model.agentStart.choose(b.model, {
+    harness: "codex",
+    picks: { claude: { model: "large" } },
+  });
+  b.model.agentStart.use(b.model, { model: "vast" });
+  release();
+  await pressed;
+  await settle();
+  const { picks } = a.storage.get("newForm") as { picks?: object };
+  assert.deepEqual(picks, { claude: {}, codex: { model: "vast" } });
+});
+
 test("nothing changes what a start is asked with while it's saved or waits", async (t) => {
   const hub = new MockHub(fixtures);
   hub.boxes.load("host");

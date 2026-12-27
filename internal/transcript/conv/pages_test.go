@@ -534,3 +534,19 @@ func TestPagesShowNoAgentMessages(t *testing.T) {
 		t.Fatalf("%d rows to fetch", rows)
 	}
 }
+
+func TestBoxLinksBudget(t *testing.T) {
+	p := &Pages{Key: "box/a"}
+	e := said("words")
+	e.Text.BoxLinks = []transcript.Link{{Path: "/tmp/name"}}
+	got := p.preview(entry(1, e))
+	got[0].Text.BoxLinks[0].Path = "/other"
+	if e.Text.BoxLinks[0].Path != "/tmp/name" {
+		t.Fatal("shared box link")
+	}
+	e.Text.BoxLinks[0].Path = strings.Repeat("<", 8000)
+	got = p.preview(entry(1, e))
+	if got[0].Text == nil || got[0].Text.Text != "words" || got[0].Text.BoxLinks != nil {
+		t.Fatal("links displaced the text")
+	}
+}

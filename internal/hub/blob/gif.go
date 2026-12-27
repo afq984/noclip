@@ -38,8 +38,7 @@ func GIF(data []byte) ([]byte, Image, error) {
 			if end+1 >= len(data) || (!global && palette == 0) || data[end] < 2 || data[end] > 8 {
 				return nil, image, ErrType
 			}
-			if err := image.frame(int(le.Uint16(data[1:])), int(le.Uint16(data[3:])),
-				int(le.Uint16(data[5:])), int(le.Uint16(data[7:])), &area); err != nil {
+			if err := image.gifFrame(data, &area); err != nil {
 				return nil, image, err
 			}
 			if data[end+1] == 0 {
@@ -92,6 +91,33 @@ func GIF(data []byte) ([]byte, Image, error) {
 		data = data[end:]
 	}
 	return nil, image, ErrType
+}
+
+func (i *Image) gifFrame(descriptor []byte, area *int64) error {
+	le := binary.LittleEndian
+	return i.frame(int(le.Uint16(descriptor[1:])), int(le.Uint16(descriptor[3:])),
+		int(le.Uint16(descriptor[5:])), int(le.Uint16(descriptor[7:])), area)
+}
+
+// GIFFirstFrameFits checks that the first frame is within the screen
+// reported by Size. A browser can enlarge the screen to fit that frame.
+func GIFFirstFrameFits(head []byte, width, height int) bool {
+	if len(head) < 13 {
+		return false
+	}
+	pos := 13 + gifPalette(head[10])
+	for pos < len(head) && head[pos] == 0x21 { // skip extension label and sub-blocks
+		pos = gifBlocks(head, pos+2)
+		if pos == 0 {
+			return false
+		}
+	}
+	if pos+10 > len(head) || head[pos] != 0x2c {
+		return false
+	}
+	screen := Image{Width: width, Height: height}
+	var area int64
+	return screen.gifFrame(head[pos:], &area) == nil
 }
 
 func gifPalette(flags byte) int {

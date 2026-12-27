@@ -78,7 +78,7 @@ export function dropped(data: DataTransfer): Added[] {
   );
 }
 
-export const hostFilesOnly = "Files only work on Host for now.";
+export const hostFilesOnly = "Files can only be attached on Host for now.";
 
 export function pastesFiles(data: DataTransfer) {
   const files = [...data.files];
@@ -167,7 +167,7 @@ export function startFilesHint(m: HubStore, text: string) {
   const files = m.boxFiles.of(newDraft);
   if (!files.length) return;
   if (!startTakesFiles(m))
-    return "Files only work on Host. Remove them or pick Host.";
+    return "Files can only be attached on Host. Remove them or pick Host.";
   const trouble = troubleHint(m, files);
   if (trouble) return trouble;
   if (!m.online) return offlineHint;

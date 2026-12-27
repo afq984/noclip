@@ -79,7 +79,7 @@ export class HubNewBox extends SheetElement {
           ${m.boxes.some((b) => !b.kind) ? nothing : html`<p>A box is a separate place on the hub's computer where agents work.</p>`}
           ${!listed.length ? html`<p>The hub can't start any agents in a box.</p>` : nothing}
           ${logins.length ? html`<p>${boxWarnings.create(logins)}</p>` : nothing}
-          <p>A box can't be deleted yet.</p>
+          ${m.boxSupport?.delete ? nothing : html`<p>A box can't be deleted yet.</p>`}
           ${create.failure ? html`<p role="alert">${create.failure}</p>` : nothing}
           ${m.online ? nothing : html`<p>Needs a live connection</p>`}
           <button

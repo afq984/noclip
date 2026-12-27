@@ -29,7 +29,8 @@ type Boxes struct {
 	// Create runs box.create, turning boxes on for the first box.
 	Create func(context.Context, boxes.CreateRequest) (boxes.Creation, error)
 	// Power runs box.start and box.stop.
-	Power func(ctx context.Context, box string, on bool) error
+	Power  func(ctx context.Context, box string, on bool) error
+	Delete func(box string, leave bool) error
 	// Start runs agent.start.
 	Start func(context.Context, boxes.AgentStart) (boxes.StartedAgent, error)
 	// Send runs box.send, with welcome.limits.
@@ -56,6 +57,8 @@ type Boxes struct {
 	// Attach is what a message to a host agent may carry, or nil while they
 	// take no files.
 	Attach *blob.Limits
+	// FileOut reads a file in an already running box.
+	FileOut func(context.Context, string, boxes.FileRequest) boxes.FileResult
 	// Files reads the host's files for the file view; nil while host agents are off.
 	Files *fileview.Pool
 	// Picture reads a picture of a tool's result from a session of a host
@@ -86,10 +89,18 @@ func (x *connection) boxRequest(id, t string, req map[string]json.RawMessage) {
 	switch {
 	case x.s.Boxes == nil:
 		x.err(id, "bad_request")
-	case t == "box.delete" || t == "agent.discard":
+	case t == "box.delete" && x.s.Boxes.Delete == nil || t == "agent.discard":
 		x.err(id, "not_supported")
 	case x.s.Boxes.Off != "":
 		x.reply(id, boxError("box_unavailable", "box_unavailable", map[string]string{"reason": "failed"}), 0)
+	case t == "box.delete":
+		box := get[string](req, "box")
+		b, ok := x.s.State.ListedBox(box)
+		if !ok || box == launch.HostID || b.Reason == "closed" || b.Phase == "creating" && b.Reason != "incomplete" {
+			x.err(id, "not_found")
+			return
+		}
+		go func() { x.reply(id, powered(box, x.s.Boxes.Delete(box, get[bool](req, "leave"))), 0) }()
 	case t == "box.create":
 		x.createBox(id, req)
 	case t == "box.start" || t == "box.stop":
@@ -593,8 +604,16 @@ func (s *Server) welcomeBoxes(ctx context.Context, device string, welcome map[st
 		why = cmp.Or(why, "the hub can't read its box messages; its log says why")
 	}
 	told := map[string]any{"harnesses": boxes.Harnesses(), "sendVersion": version}
+	if s.Boxes.Delete != nil && why == "" {
+		told["delete"] = true
+	}
+	if s.Boxes.FileOut != nil {
+		told["filesOut"] = true
+	}
 	if s.Boxes.Attach != nil {
 		told["attach"] = s.Boxes.Attach
+	}
+	if s.Boxes.Attach != nil || s.Boxes.FileOut != nil {
 		told["comments"] = map[string]any{"bytes": boxes.CommentBytes, "count": boxes.CommentCount, "selection": true}
 	}
 	welcome["boxes"] = told

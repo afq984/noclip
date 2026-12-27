@@ -28,7 +28,7 @@ export type BoxMessage = {
   text: string;
   /** A host agent's: the pictures and files sent with it, which the hub has. */
   files?: SentFile[];
-  /** A host agent's: the comments on lines sent with it. */
+  /** The comments on lines sent with this message. */
   comments?: Comment[];
   createdAt: number;
   /** Posted at least once, so the hub may have it. */
@@ -231,6 +231,20 @@ export class BoxSends {
     this.list.set(
       this.all.map((m) => (m.rid === rid ? { ...m, ...changes } : m)),
     );
+  }
+  forget(model: HubStore, id: string, name: string) {
+    const all = this.all.filter((m) => m.box === id);
+    const n = all.filter((m) => !m.state && !m.first && !m.rejected).length;
+    if (n)
+      model.error = () => {
+        const listed = model.boxes.find((box) => box.box === id);
+        const unsent =
+          n === 1 ? "1 message wasn't sent." : `${n} messages weren't sent.`;
+        if (listed?.deletion) return `${name} wasn't fully deleted. ${unsent}`;
+        return `${name} ${listed ? "is being" : "was"} deleted, so ${unsent}`;
+      };
+    for (const m of all) this.drop(m.rid);
+    if (all.length) void this.save(model);
   }
   private drop(rid: string) {
     this.removed.add(rid);
@@ -477,7 +491,7 @@ export class BoxSends {
    * Called whenever the list of agents or boxes changes, too. */
   pump(model: HubStore) {
     clearTimeout(this.timer);
-    if (!model.online || model.push.pending) return;
+    if (!model.online || model.push.pending || model.waitingForBoxes) return;
     const agents = new Set<string>();
     let next = Infinity;
     for (const m of this.all) {

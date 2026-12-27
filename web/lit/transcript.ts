@@ -221,6 +221,9 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   private endTop = -1;
   /** Where the last scroll left the transcript: a move up from it is the reader's. */
   private lastTop = 0;
+  /** Where the transcript was scrolled to when last looked at: elsewhere, it has been scrolled
+   * since, and the event that says so is still to come. */
+  private seenTop = 0;
   private restoringScroll:
     { key: string; position: ScrollPosition | HistoryAnchor } | undefined;
   private frame = 0;
@@ -496,6 +499,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     if (log && !log.clientHeight) return;
     this.anchor = undefined;
     this.places = [];
+    if (log) this.seenTop = log.scrollTop;
     if (!log || this.following) return;
     // Gone to the very top, past rows that aren't drawn yet: the reader is at the top, not at
     // the row that shows under the room left for them.
@@ -762,6 +766,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     const el = this.log;
     if (!el || this.restoringScroll || this.scrollKey !== this.previousKey)
       return;
+    this.seenTop = el.scrollTop;
     const atEnd = el.scrollHeight - el.clientHeight - el.scrollTop <= 1;
     // A move to the end is told a frame later, and more may have come under it: that's no
     // one scrolling away.
@@ -797,7 +802,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     const el = this.log;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
-    this.endTop = el.scrollTop;
+    this.endTop = this.seenTop = el.scrollTop;
   }
   /** What's above has moved the transcript on the screen: `top` is where it scrolls to, for the
    * text to stay where it was. */
@@ -874,6 +879,10 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         if (this.restoringScroll) this.following = false;
       }
     } else {
+      // A scroll the event hasn't told of yet is taken first: the place kept from before it
+      // would put the reader back. Under Screen the transcript has no size and reads as at 0.
+      const log = this.log;
+      if (log?.clientHeight && log.scrollTop !== this.seenTop) this.onScroll();
       if (this.restoreAnchor()) this.rememberAnchor();
       const page = this.model.page;
       if (

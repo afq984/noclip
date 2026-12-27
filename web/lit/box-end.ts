@@ -37,8 +37,8 @@ function startAgain(model: HubStore, a: Agent) {
   });
   // A pick made since for these words stays. Else the failed one's comes with them.
   const uses = start.usedBy(a.box!.box, a.term);
-  if (uses && !(model.draft.trim() && start.choice.uses?.model))
-    start.use(model, uses);
+  const picked = a.kind ? start.picked(a.kind)?.model : undefined;
+  if (uses && !(model.draft.trim() && picked)) start.use(model, uses);
   if (text) model.setDraft(text);
   // The files come too: the uploads stay when a start fails. Where the start takes none, it says
   // that theirs have to be attached again.

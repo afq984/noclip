@@ -27,3 +27,15 @@ The download URL uses the attachment token signer with a separate purpose and bi
 The same view shows what a host agent names in its conversation, read by the hub as the user it runs as, which is what
 the agent runs as too: api.md §2.9, "Files a host agent names". Nothing is recorded, and nothing is loaded from the
 web.
+
+## Files in a box
+
+The box resolves and reads its own files. The viewer, download name and comment list identify the box.
+Pictures in answers and Read steps show the current file. Local links inside a Markdown preview stay text.
+See [Files in a box](api.md) for the limits and the signed versions.
+
+The viewer offers **Start box** when the box is stopped and shows a refused start's reason above the button.
+A read never starts a box. The viewer shows **Needs a restart** or **Not confirmed** when the box needs
+attention. If the box is listed as running but the read reports it offline, **Try again** asks for the file
+again. Once the box is ready, waiting files and pictures open automatically. If it stops while a file is open,
+the file and its comments stay visible and Download is disabled.

@@ -53,8 +53,10 @@ type Manager struct {
 	convs     *convs
 	busy      atomic.Int32      // boxes whose agents are writing
 	found     map[string]*found // under telling
-	looks     looks             // for the files that agents' texts name
-	latest    string            // under telling, the latest list of models when modelsChanged last looked
+	transfers fileSlots
+	probes    fileSlots
+	looks     looks  // for the files that agents' texts name
+	latest    string // under telling, the latest list of models when modelsChanged last looked
 }
 
 // Open the trusted root itself, then stay on its mount. Never open a
@@ -147,6 +149,7 @@ type Setup struct {
 	Publish                                func(id string, s launch.Settings, first bool) error
 	Republish                              func(id string, s launch.Settings, save SaveFolder) error
 	Unit                                   func(ctx context.Context, id, op string) (string, error)
+	Drain                                  func()                       // wait for a notification tick that could still have seen the box
 	RunKey                                 []byte                       // the secret behind each run's message token
 	Shown                                  func(box string) []hub.Agent // its agents as the app has them, read again now
 }
