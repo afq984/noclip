@@ -36,7 +36,7 @@ export function modelButton(
     @click=${open}
   >
     <span class="model-name">${model}</span
-    >${effort ? html`<span class="model-effort">&nbsp;· ${effort}</span>` : nothing}${later === "effort" ? html`<span class="model-level">Effort ${effort}</span>` : nothing}${later ? html`<span class="model-later">&nbsp;· next turn</span>` : nothing}
+    >${effort ? html`<span class="model-effort">&nbsp;· ${effort}</span>` : nothing}${later === "effort" ? html`<span class="model-level">Effort ${effort}</span>` : nothing}${later ? html`<span class="model-later"><span class="model-dot">&nbsp;· </span>next turn</span>` : nothing}
   </button>`;
 }
 

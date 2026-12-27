@@ -2614,6 +2614,41 @@ hub-ask > .ask[data-collapsed="false"] {
   .composer .model-button:has(.model-level) .model-name {
     display: none;
   }
+  /* The line and the button may each take two lines, in the row's own height. What's typed still
+     goes to the model before, so "next turn" stays beside it. A long name is cut. */
+  .composer--model:not(.composer--sentence):has(.composer-hint) {
+    grid-template-columns:
+      auto minmax(0, auto)
+      minmax(clamp(7.5rem, 100vw - 216px, 9rem), 1fr)
+      auto;
+  }
+  .composer--model:not(.composer--sentence):has(.composer-hint--when) {
+    grid-template-columns: auto minmax(0, auto) minmax(5.5rem, 1fr) auto;
+  }
+  .composer--model:not(.composer--sentence) .composer-hint {
+    padding-left: var(--space-1);
+    white-space: normal;
+  }
+  .composer--model:has(.composer-hint) .model-button:has(.model-later) {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    line-height: var(--leading-xs);
+  }
+  .composer--model:has(.composer-hint) .model-button > span {
+    flex: none;
+    max-width: 100%;
+  }
+  .composer--model:has(.composer-hint) .model-dot {
+    display: none;
+  }
+}
+/* No room for both on the narrowest. The message goes in the same way without the words; those
+   that say something else will happen stay. */
+@media (max-width: 359px) {
+  .composer--model:has(.model-later) .composer-hint--when {
+    display: none;
+  }
 }
 .composer button {
   cursor: pointer;
@@ -2820,9 +2855,21 @@ hub-ask > .ask[data-collapsed="false"] {
   flex-wrap: wrap;
   gap: var(--space-1);
 }
+/* As wide as each other where there's room, and on more rows before a word nears its frame. */
 .effort-choice {
-  flex: 1;
+  position: relative;
+  flex: 1 0 var(--target);
+  gap: 0;
+  min-width: max-content;
   justify-content: center;
+}
+/* Beside the word, in room that's there anyway: no level moves under the finger. */
+.effort-choice .spinner {
+  position: absolute;
+  right: 2px;
+  width: 8px;
+  height: 8px;
+  border-width: 1.5px;
 }
 /* The title and × stay above a long list. */
 .sheet:has(> .model-picker) > .model-title {
