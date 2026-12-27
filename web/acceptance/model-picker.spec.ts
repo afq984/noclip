@@ -414,3 +414,110 @@ test.describe("desk", () => {
     await expect(field(page)).toHaveValue("next");
   });
 });
+
+/** Whether a row is in the sheet's view, above the part that stays at its end. */
+const seen = (page: Page, name: string) =>
+  model(page, name).evaluate((row) => {
+    const sheet = row.closest(".sheet")!,
+      end = sheet.querySelector(".model-end")!;
+    const at = row.getBoundingClientRect(),
+      { top } = sheet.getBoundingClientRect();
+    return at.top >= top && at.bottom <= end.getBoundingClientRect().top;
+  });
+
+for (const [size, viewport] of [
+  ["a desk", { width: 1280, height: 720 }],
+  ["a phone", { width: 390, height: 844 }],
+] as const)
+  test.describe(`a list longer than ${size}`, () => {
+    test.use({ viewport });
+
+    test("scrolls above the effort, and keeps the marked model in view", async ({
+      page,
+    }) => {
+      await open(page);
+      await page.evaluate(() => {
+        const store =
+          document.querySelector<HubFileView>("hub-file-view")!.model;
+        const ask = store.askRequest.bind(store);
+        const efforts = ["low", "medium", "high"];
+        const models = Array.from({ length: 16 }, (_, i) => ({
+          value: `m-${i + 1}`,
+          name: `Model ${i + 1}.0`,
+          description: "For everyday work",
+          // One has no levels.
+          ...(i === 15 ? {} : { efforts }),
+        }));
+        let value = "m-14",
+          refuse = false;
+        Object.assign(window, { refuse: () => (refuse = true) });
+        store.askRequest = (message) => {
+          if (message.t === "agent.models")
+            return Promise.resolve({
+              t: "ok",
+              re: message.id,
+              models,
+              value,
+              effort: "low",
+            });
+          if (message.t !== "agent.configure") return ask(message);
+          if (refuse)
+            return Promise.resolve({
+              t: "err",
+              re: message.id,
+              code: "harness_refused",
+              msg: "Not now.\n".repeat(4),
+            });
+          value = message.model ?? value;
+          return Promise.resolve({
+            t: "ok",
+            re: message.id,
+            value,
+            ...(value === "m-16" ? {} : { effort: "low" }),
+          });
+        };
+      });
+      await button(page).click();
+      await expect(models(page)).toHaveCount(16);
+      await marked(page, "Model 14.0");
+      await expect.poll(() => seen(page, "Model 14.0")).toBe(true);
+      await expect(effort(page, "high")).toBeInViewport({ ratio: 1 });
+      // The levels stay where they are while the models scroll.
+      const at = await effort(page, "high").boundingBox();
+      await model(page, "Model 2.0").scrollIntoViewIfNeeded();
+      expect(await effort(page, "high").boundingBox()).toEqual(at);
+
+      // Tab goes to a level without moving the models, and to a model below it comes into view.
+      const first = await model(page, "Model 1.0").boundingBox();
+      await effort(page, "low").focus();
+      expect(await model(page, "Model 1.0").boundingBox()).toEqual(first);
+      await model(page, "Model 13.0").focus();
+      await expect.poll(() => seen(page, "Model 13.0")).toBe(true);
+
+      // Without levels there's nothing to keep there. With them again, they don't hide the row.
+      await model(page, "Model 16.0").click();
+      await marked(page, "Model 16.0");
+      await expect(efforts(page)).toHaveCount(0);
+      await expect(picker(page).locator(".model-end")).toHaveCount(0);
+      await model(page, "Model 15.0").click();
+      await marked(page, "Model 15.0");
+      await expect(effort(page, "high")).toBeInViewport({ ratio: 1 });
+      await expect.poll(() => seen(page, "Model 15.0")).toBe(true);
+
+      // What's said of a change stands there too, and doesn't hide it either.
+      await page.evaluate(() =>
+        (window as unknown as { refuse(): void }).refuse(),
+      );
+      await effort(page, "high").click();
+      await expect(picker(page).getByRole("alert")).toBeInViewport({
+        ratio: 1,
+      });
+      await expect.poll(() => seen(page, "Model 15.0")).toBe(true);
+
+      // Whoever looks further up isn't taken back by it.
+      await model(page, "Model 1.0").scrollIntoViewIfNeeded();
+      await scene(page, "a-2-idle", { turn: "t-1" });
+      await expect(picker(page)).toContainText("The agent is working.");
+      await expect(model(page, "Model 1.0")).toBeInViewport({ ratio: 1 });
+    });
+  });

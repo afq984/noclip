@@ -2769,7 +2769,7 @@ hub-ask > .ask[data-collapsed="false"] {
   gap: var(--space-3);
 }
 .model-title,
-.model-picker h3 {
+.model-end h3 {
   font-size: var(--text-md);
   font-weight: var(--weight-strong);
 }
@@ -2788,6 +2788,11 @@ hub-ask > .ask[data-collapsed="false"] {
   border-radius: var(--radius-md);
   background: transparent;
   text-align: left;
+}
+/* How much of the sheet .model-end covers: model-picker.ts. */
+.model-row {
+  scroll-margin-block: var(--space-2)
+    calc(var(--model-end, 0px) + var(--space-2));
 }
 .model-row[aria-pressed="true"],
 .effort-choice[aria-pressed="true"] {
@@ -2811,6 +2816,13 @@ hub-ask > .ask[data-collapsed="false"] {
 .effort-choice {
   flex: 1;
   justify-content: center;
+}
+.model-end {
+  display: grid;
+  gap: var(--space-3);
+}
+.sheet .model-end > p {
+  margin-block: 0;
 }
 .model-note {
   color: var(--text-muted);
