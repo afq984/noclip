@@ -80,7 +80,13 @@ test("box files out open at the line, return with Back and keep Markdown local",
   ]);
 });
 
-async function picture(page: Page, step: boolean, sized = true) {
+async function picture(
+  page: Page,
+  step: boolean,
+  sized = true,
+  /** What an answer goes on to say under its picture. */
+  rest = "",
+) {
   const events: TranscriptEvent[] = step
     ? [
         {
@@ -106,7 +112,7 @@ async function picture(page: Page, step: boolean, sized = true) {
         {
           id: "900:0",
           kind: "text",
-          text: "![Screen](shot.png)",
+          text: `![Screen](shot.png)${rest}`,
           boxLinks: [
             {
               target: "shot.png",
@@ -210,6 +216,43 @@ test("a picture that the hub couldn't measure, its box stopped, takes its shape 
     })
     .toBeCloseTo(1.5, 1);
 });
+
+for (const [size, viewport] of [
+  ["a desk", { width: 1150, height: 800 }],
+  ["a phone", { width: 390, height: 844 }],
+] as const)
+  test(`the text stays as a picture just above it takes its shape, ${size}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await open(page);
+    await state(page, "stopped");
+    const lines = Array.from(
+      { length: 60 },
+      (_, i) => `Line ${i} of what follows.`,
+    );
+    await picture(page, false, false, `\n\n${lines.join("\n\n")}`);
+    const frame = page.locator(".picture-frame");
+    await expect(frame).toContainText("is stopped");
+    // The reader is further down the same message, the card just out of sight.
+    await frame.evaluate((card) => {
+      const log = card.closest("[data-testid=transcript]")!;
+      log.scrollTop +=
+        card.getBoundingClientRect().bottom -
+        log.getBoundingClientRect().top +
+        20;
+    });
+    await page.waitForTimeout(200);
+    const line = page.getByText("Line 5 of what follows.");
+    await expect(line).toBeInViewport();
+    const before = (await line.boundingBox())!.y;
+    await state(page, "running");
+    await expect
+      .poll(async () => (await frame.boundingBox())!.height)
+      .toBeGreaterThan(100);
+    await page.waitForTimeout(200);
+    expect((await line.boundingBox())!.y).toBeCloseTo(before, -0.5);
+  });
 
 test("box files out on a phone wait for Start box and keep the open file after Stop", async ({
   page,

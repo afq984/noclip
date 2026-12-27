@@ -251,6 +251,25 @@ export class HubPicture extends SignalWatcher(LitElement) {
       event.currentTarget as HTMLElement,
     );
   }
+  /** Takes a loaded picture's size. A card that begins above what the reader sees grows out of
+   * their way: the transcript goes down by as much, so the text they read stays. */
+  private async measured({
+    naturalWidth: width,
+    naturalHeight: height,
+  }: HTMLImageElement) {
+    const log = this.closest<HTMLElement>("[data-testid=transcript]");
+    // What holds the card: two that stand side by side grow it only once.
+    const holder = this.parentElement!;
+    const before = holder.getBoundingClientRect().height;
+    const above =
+      !!log &&
+      this.getBoundingClientRect().top < log.getBoundingClientRect().top;
+    this.natural = { width, height };
+    if (!above) return;
+    await this.updateComplete;
+    const grown = holder.getBoundingClientRect().height - before;
+    if (grown) this.closest("hub-transcript")?.scrollAt(log.scrollTop + grown);
+  }
   /** The same box whatever stands in it, so that its size is the same. */
   private frame(content: unknown, shown?: Shape) {
     const { width, height } = this.link.width
@@ -309,11 +328,7 @@ export class HubPicture extends SignalWatcher(LitElement) {
               src=${choice.url}
               alt=${words}
               @load=${(event: Event) => {
-                const img = event.target as HTMLImageElement;
-                this.natural = {
-                  width: img.naturalWidth,
-                  height: img.naturalHeight,
-                };
+                void this.measured(event.target as HTMLImageElement);
                 this.done?.();
               }}
               @error=${() => this.failed(choice.url)}
