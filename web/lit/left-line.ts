@@ -32,12 +32,19 @@ export function leftLine(model: HubStore) {
             >${lead}<bdi><code>${c.command}</code></bdi></span
           >
         </button>
-        <span class="task-time"
-          ><hub-age precise .since=${c.since} .now=${model.now}></hub-age
-        ></span>
         ${
           state === "ended"
-            ? html`<span class="task-time">Ended</span>`
+            ? nothing
+            : html`<span class="task-time"
+                ><hub-age precise .since=${c.since} .now=${model.now}></hub-age
+              ></span>`
+        }
+        ${
+          state === "ended"
+            ? // The single row says it in its lead.
+              lead
+              ? nothing
+              : html`<span class="task-time">Ended</span>`
             : state === "ending"
               ? html`<span class="task-time">Ending…</span>`
               : html`${state === "stuck" ? html`<span class="task-time">It didn’t end.</span>` : nothing}<button
@@ -60,11 +67,17 @@ export function leftLine(model: HubStore) {
           : nothing
       }`;
   };
-  if (rows.length === 1 && !more)
-    return html`<div class="tasks" data-testid="left-running">
-      ${row(rows[0]!, `Left running${before} · `)}
-    </div>`;
   const listed = a.left?.commands ?? [];
+  // An open list stays one while a single row is left in it.
+  if (!view.open && rows.length === 1 && !more)
+    return html`<div class="tasks" data-testid="left-running">
+      ${row(
+        rows[0]!,
+        ends.state(a, rows[0]!) === "ended"
+          ? "Ended · "
+          : `Left running${before} · `,
+      )}
+    </div>`;
   return html`<div class="tasks" data-testid="left-running">
     <button
       type="button"
@@ -73,7 +86,7 @@ export function leftLine(model: HubStore) {
       @click=${() => ends.toggle(a)}
     >
       <span
-        >${listed.length ? `${counted(leftCount(a))} left running${before}` : "Left running"}</span
+        >${listed.length ? `${counted(leftCount(a))} left running${before}` : `${counted(rows.length)} ended`}</span
       ><span class="chev" aria-hidden="true"></span>
     </button>
     ${

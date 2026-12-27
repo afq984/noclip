@@ -30,6 +30,8 @@ type Press = { row: LeftCommand; at: number };
 type View = {
   agent: string;
   open: boolean;
+  /** The open list's rows as they stand on screen. */
+  order: LeftCommand[];
   /** The row pressed for the whole of its command. */
   full: string;
   /** The rows "End all" asks about: those listed when it was pressed. */
@@ -56,6 +58,7 @@ export class LeftEnds {
     const listed = new Set(a.left?.commands.map(rowId));
     this.change(a, {
       open: !view.open,
+      order: view.open ? [] : this.rows(a),
       asking: undefined,
       full: "",
       pressed: new Map([...view.pressed].filter(([id]) => listed.has(id))),
@@ -67,19 +70,27 @@ export class LeftEnds {
   ask(a: Agent, rows: LeftCommand[] | undefined) {
     this.change(a, { asking: rows });
   }
-  /** The rows to draw: those listed, and those ended here, which keep their place. */
+  /** The rows to draw: those listed, and the gone ones that keep their place. While the list
+   * is open no row moves, so that nothing comes under a finger: what ends stays, and what is new
+   * goes last. */
   rows(a: Agent) {
+    const view = this.of(a);
     const listed = a.left?.commands ?? [];
-    const ids = new Set(listed.map(rowId));
-    const gone = [...this.of(a).pressed.values()]
+    const now = new Map(listed.map((c) => [rowId(c), c]));
+    if (view.open) {
+      const had = new Set(view.order.map(rowId));
+      view.order.push(...listed.filter((c) => !had.has(rowId(c))));
+      return view.order.map((c) => now.get(rowId(c)) ?? c);
+    }
+    const gone = [...view.pressed.values()]
       .map((p) => p.row)
-      .filter((c) => !ids.has(rowId(c)));
+      .filter((c) => !now.has(rowId(c)));
     return [...listed, ...gone].sort((x, y) => x.start - y.start);
   }
   state(a: Agent, c: LeftCommand): RowState {
+    if (!a.left?.commands.some((x) => rowId(x) === rowId(c))) return "ended";
     const press = this.of(a).pressed.get(rowId(c));
     if (!press) return "";
-    if (!a.left?.commands.some((x) => rowId(x) === rowId(c))) return "ended";
     return this.now() - press.at < settled ? "ending" : "stuck";
   }
   async end(model: HubStore, a: Agent, rows: LeftCommand[]) {
@@ -110,6 +121,7 @@ function fresh(agent: string): View {
   return {
     agent,
     open: false,
+    order: [],
     full: "",
     asking: undefined,
     pressed: new Map(),
