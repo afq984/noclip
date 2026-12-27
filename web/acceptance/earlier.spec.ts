@@ -271,6 +271,42 @@ for (const [size, viewport] of [
       ).toBeInViewport();
     });
 
+    for (const from of ["the end", "the middle"])
+      test(`a jump from ${from} to the first message stays when a word comes before it's told`, async ({
+        page,
+      }) => {
+        // Long enough that only the rows in sight are built.
+        await open(page, host, { pages: Array(12).fill("talk") });
+        await page.evaluate(() => {
+          const { m, key } =
+            document.querySelector("hub-transcript")!.model.page!;
+          window.__mockHub!.resetPage(m, key);
+        });
+        for (let pages = 2; pages <= 12; pages++) {
+          await press(page);
+          await expect.poll(() => count(page)).toBe(`${20 * pages}`);
+        }
+        await log(page).evaluate((log, end) => {
+          log.scrollTop = end ? log.scrollHeight : log.scrollHeight / 2;
+        }, from === "the end");
+        await page.waitForTimeout(100);
+        // The word is there before the next frame, which is what tells of the scroll.
+        const at = await log(page).evaluate(async (log) => {
+          const { m, key } =
+            document.querySelector("hub-transcript")!.model.page!;
+          log.scrollTop = 0;
+          window.__mockHub!.append(m, key, "Meanwhile");
+          for (let i = 0; i < 2; i++)
+            await new Promise((done) => requestAnimationFrame(done));
+          return log.scrollTop;
+        });
+        await expect.poll(() => count(page)).toBe("241");
+        expect(at).toBe(0);
+        await expect(
+          page.getByText("Question 12.1: what does this part do?"),
+        ).toBeInViewport();
+      });
+
     test("a reader at the top of a page that begins with steps keeps their place", async ({
       page,
     }) => {
