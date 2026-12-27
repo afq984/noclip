@@ -13,7 +13,6 @@ import (
 	"fmt"
 
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
-	"github.com/afq984/noclip/internal/hub/boxes/codex"
 )
 
 // maxRefusals bounds how often a refusal that the box didn't write is sent again.
@@ -21,7 +20,7 @@ const maxRefusals = 5
 
 // permission is a request still owed its refusal.
 type permission struct {
-	harness         string
+	harness, key    string
 	request, reason string
 	method          string // Codex's, of the request
 	tries           int    // refusals the box didn't write
@@ -31,11 +30,14 @@ type permission struct {
 // refusal has reached or may have reached, and that the harness hasn't withdrawn. An
 // agent with faulted output takes no input, so it is owed none.
 func (r records) owedRefusal(ctx context.Context, k child) (p permission, ok bool, err error) {
+	if err = r.db.DB.QueryRowContext(ctx, "SELECT harness FROM box_starts WHERE box=? AND job=?", k.Box, k.Job).Scan(&p.harness); err != nil {
+		return permission{}, false, err
+	}
 	var payload []byte
 	err = r.db.DB.QueryRowContext(ctx, `WITH asked AS (SELECT question,payload,end_offset,ordinal,
-			'refuse:'||?4||':'||question||':' AS key FROM box_events
+			'refuse:'||?4||':'||CASE WHEN ?6 THEN end_offset ELSE question END||':' AS key FROM box_events
 			WHERE box=?1 AND instance=?2 AND process=?3 AND stream='stdout' AND kind='permission' AND decision<>'refused')
-		SELECT (SELECT harness FROM box_starts WHERE box=?1 AND job=?4),a.question,a.payload,(SELECT count(*) FROM box_requests
+		SELECT a.key,a.question,a.payload,(SELECT count(*) FROM box_requests
 			WHERE box=?1 AND source='hub' AND request_key>a.key AND request_key<a.key||'~')
 		FROM asked a WHERE NOT EXISTS (SELECT 1 FROM box_requests q LEFT JOIN box_inputs i USING(box,source,request_key)
 			WHERE q.box=?1 AND q.source='hub' AND q.request_key>a.key AND q.request_key<a.key||'~'
@@ -45,8 +47,8 @@ func (r records) owedRefusal(ctx context.Context, k child) (p permission, ok boo
 		AND NOT EXISTS (SELECT 1 FROM box_events WHERE box=?1 AND instance=?2 AND process=?3
 			AND kind='withdrawn' AND question=a.question)
 		AND `+noFault+`
-		ORDER BY a.end_offset,a.ordinal LIMIT 1`, k.Box, k.Instance, k.Process, k.Job, maxRefusals).
-		Scan(&p.harness, &p.request, &payload, &p.tries)
+		ORDER BY a.end_offset,a.ordinal LIMIT 1`, k.Box, k.Instance, k.Process, k.Job, maxRefusals, codecs[p.harness].offsetRefusal).
+		Scan(&p.key, &p.request, &payload, &p.tries)
 	if errors.Is(err, sql.ErrNoRows) {
 		return permission{}, false, nil
 	}
@@ -77,14 +79,15 @@ func (r *router) refusePermission(ctx context.Context, k child, p permission) er
 }
 
 func refusal(k child, p permission) (input, error) {
-	q := request{Source: "hub", Key: fmt.Sprintf("refuse:%s:%s:%d", k.Job, p.request, p.tries), Kind: "refuse"}
-	var line inputLine
-	var err error
-	if id := claude.LineID(k.Box, q.Source, q.Key); p.harness == "codex" {
-		line, err = codexLine(codex.RefuseLine(id, p.request, p.method))
-	} else {
-		line, err = claudeLine(claude.RefuseLine(id, p.request, p.reason))
+	if p.key == "" {
+		p.key = fmt.Sprintf("refuse:%s:%s:", k.Job, p.request)
 	}
+	q := request{Source: "hub", Key: fmt.Sprintf("%s%d", p.key, p.tries), Kind: "refuse"}
+	refuse := codecs[p.harness].refuse
+	if refuse == nil {
+		return input{}, errStale
+	}
+	line, err := refuse(claude.LineID(k.Box, q.Source, q.Key), p)
 	sum := sha256.Sum256(line.Body)
 	return input{child: k, request: q, inputLine: line, LineBytes: len(line.Body), digest: sum[:]}, err
 }

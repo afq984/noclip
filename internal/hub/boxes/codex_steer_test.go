@@ -228,7 +228,7 @@ func TestCodexSteerOrders(t *testing.T) {
 			does(w, step)
 		}
 		reads(order, rid, "queued ")
-		if left := keeps(w); heldText([]byte(left)) != "A "+order || codex.Steers([]byte(left)) {
+		if left := keeps(w); (inputLine{LineVersion: textVersion, Body: []byte(left)}).heldText() != "A "+order || codex.Steers([]byte(left)) {
 			t.Errorf("%s: keeps %s", order, left)
 		}
 		if !strings.Contains(order, "E") {

@@ -1,0 +1,277 @@
+package boxes
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/afq984/noclip/internal/box/client"
+	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/msgwire"
+)
+
+// Each process runs in its own folder. It can wait at a step, ask even
+// before replying to initialize, or end with half a line still in the pipe.
+const fakeAgy = `#!/bin/sh
+printf '%s\n' "$*" >args; env >env
+waits() { while [ -e "wait-$1" ] && [ ! -e "go-$1" ]; do [ -d "$PWD" ] || exit 9; sleep .02; done; }
+ask() {
+	printf '{"jsonrpc":"2.0","id":%s,"method":"unknown","params":{"sessionId":"foreign"}}\n' "$1"
+	read -r reply || exit 1
+	printf '%s\n' "$reply" >>in
+	case "$reply" in *'-32601'*) ;; *) exit 2 ;; esac
+}
+while read -r line; do
+	printf '%s\n' "$line" >>in
+	id=${line#*\"id\":\"}; id=${id%%\"*}
+	case "$line" in
+	*'"method":"initialize"'*)
+		step=handshake
+		if [ -e early ]; then ask 1; ask '"1"'; fi
+		answer='"result":` + acpCaps + `'
+		[ ! -e limited ] || answer='"result":{"protocolVersion":1}'
+		;;
+	*'"method":"session/new"'*|*'"method":"session/resume"'*)
+		step=session
+		answer="\"result\":{\"sessionId\":\"$(cat session)\"}"
+		;;
+	*'"method":"session/prompt"'*)
+		step=prompt
+		[ ! -e asks ] || ask 1
+		[ ! -e die ] || { printf '{"jsonrpc":'; kill -9 $$; }
+		answer='"result":{"stopReason":"end_turn"}'
+		;;
+	*) continue;;
+	esac
+	waits "$step"
+	[ ! -e "fails-$step" ] || answer='"error":{"code":-1,"message":"failed"}'
+	printf '{"jsonrpc":"2.0","id":"%s",%s}\n' "$id" "$answer"
+	if [ "$step" = session ] && [ -e early ]; then ask 1; fi
+	if [ "$step" = prompt ]; then
+		printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"%s","update":{"sessionUpdate":"agent_message_chunk","messageId":"step-3","content":{"type":"text","text":"late"}}}}\n' "$(cat session)"
+	fi
+done
+`
+
+func offerAgy(on bool) {
+	codec := codecs["agy"]
+	codec.offered = on
+	codecs["agy"] = codec
+}
+
+func agyFleet(t *testing.T) *fleet {
+	t.Helper()
+	offerAgy(true)
+	t.Cleanup(func() { offerAgy(false) })
+	f := hostFleet(t)
+	f.s.Host.RunKey = []byte("stand-in")
+	f.paired(t, "device")
+	cli := filepath.Join(f.s.Home, ".local/bin/agy")
+	check(t, os.MkdirAll(filepath.Dir(cli), 0700))
+	check(t, os.WriteFile(cli, []byte(fakeAgy), 0700))
+	return f
+}
+
+func (f *fleet) agyAgent(t *testing.T, name, session string, flags ...string) (StartedAgent, string) {
+	t.Helper()
+	dir := t.TempDir()
+	check(t, os.WriteFile(dir+"/session", []byte(session), 0600))
+	for _, flag := range flags {
+		check(t, os.WriteFile(dir+"/"+flag, nil, 0600))
+	}
+	a, err := f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "device", Key: name, Box: launch.HostID, Harness: "agy", Folder: dir, Name: name})
+	check(t, err)
+	return a, dir
+}
+
+func closeAgyHub(t *testing.T, f *fleet) {
+	t.Helper()
+	f.m.Bar()
+	if !f.m.Close() {
+		t.Fatal("hub did not close")
+	}
+	f.m = nil
+}
+
+// Leave settlement to the next hub, as if the writing hub died just after Write.
+func sendAgy(t *testing.T, f *fleet, k child, session string) input {
+	t.Helper()
+	r := f.opened(t, k.Box)
+	_, release := r.inputSlot(r.writers, &input{child: k})
+	defer release()
+	w := reserveAgy(t, f.fixture, k, session)
+	got, err := r.client.Write(t.Context(), k.Process, w.InputID, w.Body)
+	if err != nil || got != client.Written {
+		t.Fatal(got, err)
+	}
+	return w
+}
+
+func TestAgyHost(t *testing.T) {
+	const id = launch.HostID
+	f := agyFleet(t)
+	a, dir := f.agyAgent(t, "one", thread1, "early", "wait-prompt", "asks")
+	f.ready(t, id, a.Agent)
+	const steps = `initialize refuses:1 refuses:"1" session/new refuses:1`
+	until(t, "reused ID to be refused", func() bool { return codexSent(t, dir) == steps })
+	read := func(name string) string {
+		t.Helper()
+		b, err := os.ReadFile(dir + "/" + name)
+		check(t, err)
+		return string(b)
+	}
+	if read("args") != "acp --stdio\n" || !strings.Contains(read("env"), msgwire.TokenEnv+"=") ||
+		strings.Count(read("in"), "Started by owner") != 1 || strings.Contains(read("in"), "elicitation") {
+		t.Fatal("wrong command or instructions")
+	}
+	k := f.childOf(t, id, a.Agent)
+	f.exec(t, `CREATE TEMP TRIGGER wait BEFORE INSERT ON main.box_requests WHEN new.kind='refuse' BEGIN SELECT RAISE(ABORT,'cut'); END`)
+	w := sendAgy(t, f, k, thread1)
+	until(t, "saved request", func() bool { return count(t, f.db, "box_events WHERE kind='permission'") == 4 })
+	closeAgyHub(t, f)
+	// Restore the cut at the write even if the live loop already settled it.
+	f.exec(t, "UPDATE box_inputs SET outcome='pending' WHERE input_id=? AND process=?", w.InputID, k.Process)
+	f.exec(t, "UPDATE box_requests SET body=? WHERE hub_id=?", w.Body, w.HubID)
+	rid := f.holdFor(t, k, a.Agent, "from a previous tab")
+	offerAgy(false)
+	f.hub(t)
+	f.hear()
+	f.opened(t, id)
+	until(t, "owed refusal", func() bool { return codexSent(t, dir) == steps+" session/prompt refuses:1" })
+	got, err := readAgent(t.Context(), f.db, id, a.Agent)
+	check(t, err)
+	if got.Status != "working" || got.Transcript || got.Turn != turnHandle(k.Job, int64(w.InputID)) || got.HarnessName != "Antigravity" {
+		t.Fatal(got)
+	}
+	if _, err := f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "device", Key: "no", Box: id, Harness: "agy"}); !errors.Is(err, ErrNotOffered) {
+		t.Fatal(err)
+	}
+	allow := func() error { return nil }
+	child := AgentRequest{Box: id, Agent: a.Agent, Run: k.Job, Harness: "agy", Key: "child", Text: "no"}
+	if _, err := f.m.SaveAgentRequest(t.Context(), f.s, child, allow); !errors.Is(err, ErrNotOffered) {
+		t.Fatal(err)
+	}
+	f.agent(t, id, "caller", idles)
+	f.ready(t, id, "caller")
+	msg := AgentRequest{Box: id, Agent: "caller", Run: f.childOf(t, id, "caller").Job, To: a.Agent, Key: "msg", Text: "no"}
+	if _, err := f.m.SaveAgentRequest(t.Context(), f.s, msg, allow); !errors.Is(err, ErrNotRunning) {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"text", "interrupt"} {
+		s := Send{Device: "device", RID: randomRID(), Box: id, Agent: a.Agent, Run: k.Job, Kind: kind}
+		if kind == "text" {
+			s.Text = "no"
+		} else {
+			s.Turn = got.Turn
+		}
+		if got, err := f.m.Send(t.Context(), s, 1000, 10); err != nil || got.Reason != "not_supported" {
+			t.Fatal(got, err)
+		}
+	}
+	check(t, os.WriteFile(dir+"/go-prompt", nil, 0600))
+	until(t, "late work", func() bool { return strings.Contains(strings.Join(f.told(id, a.Agent), ""), "late") })
+	f.hub(t)
+	f.opened(t, id)
+	f.ready(t, id, a.Agent)
+	if got := f.appSays(t, "device")[rid]; got.State != "queued" {
+		t.Fatal(got)
+	}
+	if got, err := f.m.Cancel(t.Context(), "device", rid); err != nil || got.Outcome != "cancelled" {
+		t.Fatal(got, err)
+	}
+	f.stopAgent(t, id, a.Agent)
+	f.ended(t, id, a.Agent)
+	if codexSent(t, dir) != steps+" session/prompt refuses:1" || count(t, f.db, "box_events WHERE kind='result' AND decision='applied'") != 1 {
+		t.Fatal(read("in"))
+	}
+	q := AgentResume{Device: "device", Key: "again", Box: id, Agent: a.Agent, Run: a.Run}
+	if _, err := f.m.ResumeAgent(t.Context(), f.s, q); !errors.Is(err, ErrNotOffered) {
+		t.Fatal(err)
+	}
+	closeAgyHub(t, f)
+	offerAgy(true)
+	f.hub(t)
+	f.opened(t, id)
+	_, err = f.m.ResumeAgent(t.Context(), f.s, q)
+	check(t, err)
+	f.ready(t, id, a.Agent)
+	if strings.Count(read("in"), "Started by owner") != 1 || !strings.Contains(read("in"), `"sessionId":"`+thread1+`"`) || !strings.Contains(read("in"), "session/resume") {
+		t.Fatal(read("in"))
+	}
+}
+
+func TestAgyNeighbours(t *testing.T) {
+	const id = launch.HostID
+	f := agyFleet(t)
+	a, dir := f.agyAgent(t, "one", thread1, "wait-session", "die")
+	b, other := f.agyAgent(t, "two", thread2)
+	f.ready(t, id, b.Agent)
+	until(t, "first session request", func() bool { return codexSent(t, dir) == "initialize session/new" })
+	check(t, os.WriteFile(dir+"/go-session", nil, 0600))
+	f.ready(t, id, a.Agent)
+	w := sendAgy(t, f, f.childOf(t, id, a.Agent), thread1)
+	f.ended(t, id, a.Agent)
+	d, err := f.loadDriver(t.Context(), id, a.Agent)
+	if err != nil || d.ResumeTurn != w.LineID {
+		t.Fatal(d, err)
+	}
+	sendAgy(t, f, f.childOf(t, id, b.Agent), thread2)
+	until(t, "neighbour's answer", func() bool { return count(t, f.db, "box_events WHERE kind='result' AND decision='applied'") == 1 })
+	f.stopAgent(t, id, b.Agent)
+	f.ended(t, id, b.Agent)
+	if got := codexSent(t, other); got != "initialize session/new session/prompt" {
+		t.Fatal(got)
+	}
+	for i, flag := range []string{"fails-handshake", "fails-session", "limited"} {
+		bad, _ := f.agyAgent(t, fmt.Sprint("bad", i), thread1, flag)
+		if d := f.ended(t, id, bad.Agent); d.State != "failed" {
+			t.Error(d)
+		}
+	}
+}
+
+func TestAgyResume(t *testing.T) {
+	const id = launch.HostID
+	ctx, f := t.Context(), agyFleet(t)
+	a, dir := f.agyAgent(t, "original", thread1, "die")
+	f.ready(t, id, a.Agent)
+	dup, _ := f.agyAgent(t, "collision", thread1)
+	if d := f.ended(t, id, dup.Agent); d.State != "failed" {
+		t.Fatal(d)
+	}
+	w := sendAgy(t, f, f.childOf(t, id, a.Agent), thread1)
+	f.ended(t, id, a.Agent)
+	run := a.Run
+	for _, failure := range []string{"limited", "fails-session", "wrong", ""} {
+		session := thread1
+		if failure == "wrong" {
+			session = thread2
+		} else if failure != "" {
+			check(t, os.WriteFile(dir+"/"+failure, nil, 0600))
+		}
+		check(t, os.WriteFile(dir+"/session", []byte(session), 0600))
+		next, err := f.m.ResumeAgent(ctx, f.s, AgentResume{Device: "device", Key: "resume-" + failure, Box: id, Agent: a.Agent, Run: run})
+		check(t, err)
+		if failure == "" {
+			f.ready(t, id, a.Agent)
+		} else {
+			f.ended(t, id, a.Agent)
+			if failure != "wrong" {
+				check(t, os.Remove(dir+"/"+failure))
+			}
+		}
+		d, err := f.loadDriver(ctx, id, a.Agent)
+		check(t, err)
+		if d.Session != thread1 || d.Job != next || failure != "" && (d.ResumeJob != a.Run || d.ResumeTurn != w.LineID) ||
+			failure == "" && (d.ResumeJob != "" || d.ResumeTurn != "") {
+			t.Fatal(failure, d)
+		}
+		run = next
+	}
+	if got := codexSent(t, dir); got != "initialize session/new session/prompt initialize initialize session/resume initialize session/resume initialize session/resume" {
+		t.Fatal(got)
+	}
+}

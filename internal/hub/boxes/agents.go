@@ -88,11 +88,14 @@ func boxDrivers(ctx context.Context, db *store.Store, box string) ([]boxDriver, 
 
 // turnOpened is where the hub saved the opening of the turn that a driver d with
 // process p has open. Codex's can open with the receipt of a prompt, and nothing that
-// names it later changes that.
+// names it later changes that. A turn opened at reservation has no opening
+// event. Its handle comes from the input allocated to the prompt.
 const turnOpened = `coalesce(CASE d.harness WHEN 'codex' THEN (SELECT min(t.end_offset) FROM box_events t WHERE t.box=p.box
 		AND t.instance=p.instance AND t.process=p.process AND t.kind IN ('turn','receipt') AND t.turn=d.turn AND t.decision='applied')
 	ELSE (SELECT max(t.end_offset) FROM box_events t WHERE t.box=p.box AND t.instance=p.instance
-		AND t.process=p.process AND t.kind='turn' AND t.turn=d.turn AND t.decision='applied') END,0)`
+		AND t.process=p.process AND t.kind='turn' AND t.turn=d.turn AND t.decision='applied') END,
+	(SELECT i.input_id FROM box_requests r JOIN box_inputs i USING(box,source,request_key)
+		WHERE r.box=d.box AND r.job=d.job AND r.kind='message' AND r.line_id=d.turn AND i.instance=p.instance AND i.process=p.process),0)`
 
 // userStopped holds where the user's Stop ended the run that driver d's row
 // speaks of: the one whose turn has no result, which a Resume keeps until the
@@ -161,7 +164,7 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &a.CompletionSeq, &home, &saved, &background, &plans, &r.unread, &stopped, &told, &operation, &begun); err != nil {
 		return hub.Agent{}, err
 	}
-	a.Kind, a.HarnessName = harness, cmp.Or(harnessNames[harness], harness)
+	a.Kind, a.HarnessName = harness, cmp.Or(report(harness).Name, harness)
 	if by != "" {
 		a.Renamed = hub.Renamed{By: by, Was: started}
 	}
@@ -251,9 +254,6 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 // liveness is conv.liveness for each driver state (api.md §2.9).
 var liveness = map[string]string{"starting": "pending", "initializing": "pending", "live": "live", "stopping": "live",
 	"stopped": "exited", "failed": "exited", "unconfirmed": "stale"}
-
-// harnessNames are welcome.boxes' names.
-var harnessNames = map[string]string{"claude": "Claude Code", "codex": "Codex"}
 
 // run is what the records hold of an agent's latest attempt.
 type run struct {

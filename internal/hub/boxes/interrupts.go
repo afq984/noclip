@@ -259,16 +259,14 @@ func (r records) admitAtOnce(ctx context.Context, s boxSend, a *reply, open, slo
 				return err
 			}
 			switch {
+			case codecs[harness].interrupt == nil:
+				reason = "not_supported"
 			case !ready || ending || w.Turn == "" || s.Turn != turnHandle(k.Job, opened):
 				reason = "turn_changed"
 			case !slot:
 				return nil
 			default:
-				if harness == "codex" {
-					w.inputLine, err = codexInterrupt(w, session, w.Turn)
-				} else {
-					w.inputLine, err = interruptLine(k, w.request, false)
-				}
+				w.inputLine, err = codecs[harness].interrupt(w, session, w.Turn)
 				if err != nil {
 					return err
 				}

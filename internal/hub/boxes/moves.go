@@ -63,7 +63,7 @@ func clearOrName(ctx context.Context, c *sql.Conn, w input) error {
 		_, err := c.ExecContext(ctx, "INSERT OR IGNORE INTO agent_clears(box,hub_id) VALUES(?,?)", w.Box, w.HubID)
 		return err
 	}
-	words := withoutNote(heldText(w.Body))
+	words := withoutNote(w.heldText())
 	err := c.QueryRowContext(ctx, "SELECT words FROM send_comments WHERE box=? AND source=? AND request_key=?", w.Box, w.Source, w.Key).Scan(&words)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err

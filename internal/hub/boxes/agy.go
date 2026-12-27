@@ -1,0 +1,174 @@
+package boxes
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+
+	"github.com/afq984/noclip/internal/box/client"
+	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
+	"github.com/afq984/noclip/internal/hub/boxes/agy"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
+)
+
+func agyCodec() codec {
+	return codec{
+		line: agy.LineVersion, text: agy.PromptText, decode: agy.DecodeRead, suspends: agy.Suspends, stderr: agy.Stderr,
+		payload: agy.PayloadVersion, assigns: true, first: "handshake", last: "session",
+		launch: (*router).startAgy, step: (*router).agyStep, match: matchAgy,
+		earlyRefusal: true, offsetRefusal: true,
+		refuse: func(id string, p permission) (inputLine, error) { return agyLine(agy.RefuseLine(id, p.request)) },
+		// Stop closes stdin. There is no safe second cancel on this protocol.
+	}
+}
+
+// Only tests offer starts. No permission override until a host policy is chosen.
+func (r *router) startAgy(ctx context.Context, i startIntent, _ registryScan, msg messaging, in startIn) (start, error) {
+	if r.local.id != launch.HostID || i.Kind != "agent" || i.Harness != "agy" || in.folder == "" ||
+		i.Operation != "create" && i.Operation != "resume" || i.Requested.Mode != "" || i.Requested.Model != "" || i.Requested.Effort != "" {
+		return start{}, agy.ErrInput
+	}
+	return r.issueStart(ctx, i, func(s *start) (client.Command, error) {
+		home, state, err := r.enabled(ctx, i.Harness)
+		if err != nil {
+			return client.Command{}, err
+		}
+		in.addTo(s)
+		if s.Operation == "create" {
+			s.begunBy()
+			s.Resolved = startChoices{Folder: in.folder, Mode: "default", Model: "default"}
+		}
+		if s.Resolved.Folder != in.folder || s.Resolved.Mode != "default" {
+			return client.Command{}, agy.ErrInput
+		}
+		cmd, err := agy.Command(home, agy.Start{Folder: in.folder, Session: s.Session, Programs: msg.programs(s.Box)})
+		if err == nil {
+			cmd.Env = append(append(cmd.Env, msg.env(s.Box, s.Job, state)...), in.env...)
+		}
+		return cmd, err
+	})
+}
+
+func agyLine(l adapter.Line, err error) (inputLine, error) {
+	return inputLine{LineID: l.ID, LineVersion: agy.LineVersion, Body: l.Bytes}, err
+}
+
+func (r *router) agyStep(ctx context.Context, k child, kind string) (input, error) {
+	w := input{child: k, request: request{Source: "hub", Key: startSteps[kind].key + k.Job, Kind: kind}}
+	return r.startStep(ctx, w, func(ctx context.Context, db records) (input, bool, error) {
+		return db.saveLine(ctx, k, w.request, nil, func() (inputLine, error) {
+			id := claude.LineID(k.Box, w.Source, w.Key)
+			if kind == "handshake" {
+				return agyLine(agy.InitializeLine(id))
+			}
+			s, err := scanStart(db.db.DB.QueryRowContext(ctx, selectStart+" WHERE box=? AND job=?", k.Box, k.Job))
+			if err != nil {
+				return inputLine{}, err
+			}
+			var payload []byte
+			err = db.db.DB.QueryRowContext(ctx, `SELECT e.payload FROM box_requests r JOIN box_inputs i USING(box,source,request_key)
+				JOIN box_events e ON e.box=r.box AND e.matched_hub_id=r.hub_id AND e.instance=i.instance AND e.process=i.process
+				WHERE r.box=? AND r.job=? AND r.source='hub' AND r.request_key='handshake:'||r.job AND r.kind='handshake'
+				AND i.instance=? AND i.process=? AND i.outcome='written' AND e.decision='applied'
+				AND e.kind='control_ok' AND e.correlation=r.line_id`, k.Box, k.Job, k.Instance, k.Process).Scan(&payload)
+			if err != nil {
+				return inputLine{}, err
+			}
+			var caps agy.Capabilities
+			if err := json.Unmarshal(payload, &caps); err != nil {
+				return inputLine{}, err
+			}
+			with := agy.Start{Folder: s.Resolved.Folder, Session: s.Session}
+			if s.Operation == "create" {
+				with.Instructions = stockText(&s)
+			}
+			return agyLine(agy.SessionLine(id, with, caps))
+		})
+	})
+}
+
+// The session observation and the control following it are one frame. Refusing
+// the control must also refuse the claim. Server requests have their own IDs.
+func matchAgy(ctx context.Context, c *sql.Conn, k child, e event) (string, error) {
+	var kind, key, source, op string
+	err := c.QueryRowContext(ctx, `SELECT r.kind,r.request_key,r.source,s.operation FROM box_requests r
+		JOIN box_inputs i USING(box,source,request_key) JOIN agent_starts s USING(box,job)
+		WHERE r.box=? AND r.job=? AND r.line_id=? AND r.line_version=? AND r.state='dispatched'
+		AND i.instance=? AND i.process=? AND i.outcome<>'notWritten'
+		AND NOT EXISTS (SELECT 1 FROM box_events a WHERE a.box=r.box AND a.matched_hub_id=r.hub_id
+			AND a.decision='applied' AND a.kind IN ('control_ok','control_error','result'))`,
+		k.Box, k.Job, e.Correlation, agy.LineVersion, k.Instance, k.Process).Scan(&kind, &key, &source, &op)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "unmatched_reply", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if e.Kind == "result" {
+		if kind != "message" || e.Turn != e.Correlation {
+			return "turn_conflict", nil
+		}
+		return "", nil
+	}
+	var reply struct {
+		agy.Capabilities
+		Method string
+	}
+	if err := json.Unmarshal(e.Payload, &reply); err != nil {
+		return "", err
+	}
+	if source != "hub" || key != kind+":"+k.Job || e.Correlation != claude.LineID(k.Box, source, key) {
+		return "unmatched_reply", nil
+	}
+	switch kind {
+	case "handshake":
+		if reply.Method != "initialize" {
+			return "unmatched_reply", nil
+		}
+		if e.Kind == "control_ok" {
+			if op == "resume" && !reply.Resume {
+				return "no_resume", nil
+			}
+			if op == "create" && !reply.Append {
+				return "no_append", nil
+			}
+		}
+	case "session":
+		if op == "create" && reply.Method != "session/new" || op == "resume" && reply.Method != "session/resume" {
+			return "unmatched_reply", nil
+		}
+	default:
+		return "unmatched_reply", nil
+	}
+	return "", nil
+}
+
+// undoOpening runs in the same transaction as takeBack. An applied result
+// or evidence already linked to a step contradicts the relay. Keep both
+// records and suspend that agent instead of making the prompt eligible again.
+func undoOpening(ctx context.Context, c *sql.Conn, w input) (bool, error) {
+	if w.LineVersion != agy.LineVersion {
+		return true, nil
+	}
+	var matches bool
+	var offset int64
+	err := c.QueryRowContext(ctx, `SELECT d.turn IS ?5 AND NOT EXISTS
+		(SELECT 1 FROM box_events e WHERE e.box=d.box AND e.matched_hub_id=?6 AND e.kind='result' AND e.decision='applied')
+		AND NOT EXISTS (SELECT 1 FROM agy_prompts a WHERE a.box=d.box AND a.hub_id=?6 AND a.line IS NOT NULL),p.stdout_consumed
+		FROM box_starts s JOIN box_drivers d USING(box,job,agent,harness) JOIN box_processes p USING(box,instance,process)
+		WHERE s.box=?1 AND s.instance=?2 AND s.process=?3 AND s.job=?4 AND d.disposition='live' AND s.harness='agy'`,
+		w.Box, w.Instance, w.Process, w.Job, w.LineID, w.HubID).Scan(&matches, &offset)
+	if err != nil {
+		return false, err
+	}
+	if !matches {
+		return false, saveRange(ctx, c, w.child, "fault", streamRange{Stream: "stdout", Start: offset, End: &offset, Code: "write_conflict"})
+	}
+	if err := changeOne(ctx, c, "UPDATE box_drivers SET turn=NULL WHERE box=? AND job=? AND turn=?", w.Box, w.Job, w.LineID); err != nil {
+		return false, err
+	}
+	_, err = c.ExecContext(ctx, "DELETE FROM agy_prompts WHERE box=? AND hub_id=?", w.Box, w.HubID)
+	return true, err
+}

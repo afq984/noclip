@@ -132,7 +132,7 @@ func TestRefuseAfterRestart(t *testing.T) {
 			if saved {
 				var k child
 				check(t, f.db.DB.QueryRow("SELECT box,job,instance,start_id,process FROM box_starts").Scan(&k.Box, &k.Job, &k.Instance, &k.ID, &k.Process))
-				w, err := refusal(k, permission{request: requestID(1)})
+				w, err := refusal(k, permission{harness: "claude", request: requestID(1)})
 				check(t, err)
 				_, send, err := (records{f.db}).recordInput(t.Context(), w, false)
 				check(t, err)

@@ -37,6 +37,7 @@ var harnesses = []Harness{
 	{Kind: "claude", Name: "Claude Code", Agents: true, Modes: ClaudeModes, Places: []string{"host", "box"}, Models: true, MidTurn: true,
 		Commands: []string{"clear", "new", "reset", "compact", "model", "effort"}, Terminal: []string{"claude", "--resume"}, Continues: true},
 	{Kind: "codex", Name: "Codex", Places: []string{"host"}, Models: true, AsSet: true, MidTurn: true, Terminal: []string{"codex", "resume"}},
+	{Kind: "agy", Name: "Antigravity", Places: []string{"host"}},
 }
 
 // Harnesses are all that the hub knows. Of one whose agents this hub doesn't offer it says
