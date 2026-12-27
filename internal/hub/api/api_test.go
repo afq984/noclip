@@ -141,6 +141,22 @@ func TestOldPhoneProtocolClosesForShellUpdate(t *testing.T) {
 	}
 }
 
+// An app from before Codex speaks the same protocol, but must update before it sends anything.
+func TestEarlierAppClosesForShellUpdate(t *testing.T) {
+	f := newAPI(t)
+	for shell, updates := range map[string]bool{"lit": true, "lit-2": false, "": false} {
+		c := dialFixture(t, f, websocket.CompressionDisabled)
+		sig := signFixtureHello(t, f, read(t, c))
+		send(t, c, map[string]any{"t": "auth", "proto": 3, "device": f.device.ID, "sig": sig, "shell": shell})
+		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+		_, msg, err := c.Read(ctx)
+		cancel()
+		if closed := websocket.CloseStatus(err) == 4426; closed != updates || !updates && err != nil {
+			t.Fatalf("app %q got %s, %v", shell, msg, err)
+		}
+	}
+}
+
 func until(t *testing.T, c *websocket.Conn, typ string) map[string]json.RawMessage {
 	t.Helper()
 	for i := 0; i < 100; i++ {

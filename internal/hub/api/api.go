@@ -313,6 +313,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 		Proto  int    `json:"proto"`
 		Device string `json:"device"`
 		Sig    string `json:"sig"`
+		Shell  string `json:"shell"`
 	}
 	if json.Unmarshal(b, &a) != nil || a.T != "auth" {
 		c.Close(websocket.StatusCode(4401), "authentication required")
@@ -320,6 +321,12 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 	}
 	if a.Proto != 3 {
 		c.Close(websocket.StatusCode(4426), "protocol version")
+		return
+	}
+	// A page of an app from before Codex could send a Codex draft to Claude Code.
+	// Those named themselves "lit": they update before they can send anything.
+	if a.Shell == "lit" {
+		c.Close(websocket.StatusCode(4426), "app version")
 		return
 	}
 	d, unregister, e := s.Auth.Register(ctx, a.Device, r.Header.Get("Origin"), nonce, a.Sig, func() { go c.Close(websocket.StatusCode(4403), "device revoked") })

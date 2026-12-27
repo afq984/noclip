@@ -327,7 +327,7 @@ socket with 4408.
 | 4401 | unknown device or bad signature | Pairing; nothing stored is deleted |
 | 4403 | revoked | clear IndexedDB, then Pairing ("This device was unpaired") |
 | 4408 | too slow | reconnect |
-| 4426 | protocol version | update the shell and reload |
+| 4426 | protocol version, or an app from before Codex | update the shell and reload |
 
 ### 2.2 Connect, streams, resume, client cache
 
@@ -346,6 +346,9 @@ still close with 4401. `proto` is the
 hub↔client protocol version (3), independent of the coordinator protocol (3, §5). A version
 mismatch closes with 4426 so the cached web shell updates. The WebSocket subprotocol remains `hub.v1`
 so older shells can reach that update path.
+`shell` names the app. The hub also closes `"lit"`, the app from before Codex, with 4426: its page
+could send a Codex draft to Claude Code. The app now sends `"lit-2"`; `proto` stays 3, so that it
+still works with the earlier hub. A page with no `shell` is let in.
 
 **On `resume`** the hub **first registers the connection** for live agent deltas and `send.state`,
 then computes the catch-up. Registration and the agents journal read happen under the state lock,

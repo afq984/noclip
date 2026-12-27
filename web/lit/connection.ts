@@ -223,7 +223,8 @@ export class Connection {
     await this.store.start(session);
   }
   private auth() {
-    const sign = realAuth("lit");
+    // The app's name to the hub, which has a page named "lit", from before Codex, update first.
+    const sign = realAuth("lit-2");
     return async (hello: Parameters<typeof sign>[0]) => {
       const reply = await sign(hello);
       const { stale, unfinished } = this.store.storage;
