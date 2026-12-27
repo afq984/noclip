@@ -240,6 +240,8 @@ export class HubModelPicker extends PickerSheet {
     if (!a?.box || !a.driver?.run || this.pending) return;
     this.pending = change;
     this.trouble = undefined;
+    // Another model than the one that was to get an effort.
+    if (change.model !== this.needs) this.needs = undefined;
     const reply = await this.model.askRequest({
       t: "agent.configure",
       id: this.model.id(),

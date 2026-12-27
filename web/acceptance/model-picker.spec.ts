@@ -538,6 +538,13 @@ test("a model that no effort goes with asks for one first", async ({
     store.askRequest = async (message) => {
       if (message.t === "agent.configure") {
         asked.push([message.model, message.effort]);
+        if (message.model === "swift-2")
+          return {
+            t: "err",
+            re: message.id,
+            code: "harness_refused",
+            msg: "Not this one.",
+          };
         if (message.model !== "swift-3")
           return {
             t: "ok",
@@ -599,6 +606,11 @@ test("a model that no effort goes with asks for one first", async ({
   await marked(page, "Swift 3.0");
   await model(page, "Odd 1.0").click();
   await expect(picker(page)).toContainText("Pick an effort too.");
+  await model(page, "Swift 2.0").click(); // refused, and the first one isn't meant any more
+  await expect(picker(page).getByRole("alert")).toBeVisible();
+  await expect(picker(page)).not.toContainText("Pick an effort too.");
+  await marked(page, "Swift 3.0");
+  await model(page, "Odd 1.0").click();
   await scene(page, "a-2-idle", { effort: "high" }); // a change elsewhere is newer
   await expect(effort(page, "high")).toHaveAttribute("aria-pressed", "true");
   await model(page, "Even 1.0").click();
@@ -612,6 +624,7 @@ test("a model that no effort goes with asks for one first", async ({
   await model(page, "Odd 1.0").click();
   await expect.poll(asked).toEqual([
     ["odd-1", "max"],
+    ["swift-2", undefined],
     ["even-1", undefined],
     ["odd-1", undefined],
   ]);
