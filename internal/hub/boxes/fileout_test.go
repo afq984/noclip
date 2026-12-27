@@ -152,6 +152,45 @@ func TestFileOutGrowingLog(t *testing.T) {
 	}
 }
 
+func boxGIF(screenW, screenH, x, y, w, h uint16, extension string) []byte {
+	le := binary.LittleEndian
+	data := le.AppendUint16([]byte("GIF89a"), screenW)
+	data = le.AppendUint16(data, screenH)
+	data = append(data, "\x80\x00\x00\xff\x00\x00\x00\x00\xff"...)
+	data = append(data, extension...)
+	data = append(data, ',')
+	for _, n := range []uint16{x, y, w, h} {
+		data = le.AppendUint16(data, n)
+	}
+	return append(data, "\x00\x02\x02\x84\x51\x00;"...)
+}
+
+func TestFileOutGIFFrame(t *testing.T) {
+	// A comment with an embedded comma, then a graphics control extension.
+	const extensions = "!\xfe\x01,\x00!\xf9\x04\x00\x00\x00\x00\x00"
+	good := boxGIF(3, 2, 2, 1, 1, 1, extensions)
+	if w, h := pictureDimensions(good); w != 3 || h != 2 {
+		t.Fatal(w, h)
+	}
+	for name, data := range map[string][]byte{
+		"larger than screen": boxGIF(1, 1, 0, 0, 4000, 3000, ""),
+		"right":              boxGIF(3, 2, 2, 1, 2, 1, extensions),
+		"bottom":             boxGIF(3, 2, 2, 1, 1, 2, extensions),
+		"empty":              boxGIF(3, 2, 0, 0, 0, 1, ""),
+		"short extension":    good[:22],
+		"short descriptor":   good[:len(good)-8],
+	} {
+		f := memoryFile{data: data}
+		if got := f.get(t, FileRequest{}); got.File.Kind != "binary" || got.Version != "" {
+			t.Errorf("%s: offered as %s", name, got.File.Kind)
+		}
+		d := f.get(t, FileRequest{Download: true})
+		if d.File.Media != "" || !bytes.Equal(d.File.Data, data) {
+			t.Errorf("%s: expected an ordinary download", name)
+		}
+	}
+}
+
 func TestFileOutPicture(t *testing.T) {
 	for _, tt := range []struct {
 		size, width, height int
@@ -160,9 +199,7 @@ func TestFileOutPicture(t *testing.T) {
 		{pictureLimit, 10000, 5000, true}, {pictureLimit + 1, 1, 1, false}, {100, 10001, 5000, false}, {100, 0, 1, false}, {100, 30000, 30000, false},
 	} {
 		data := make([]byte, tt.size)
-		copy(data, "GIF89a")
-		binary.LittleEndian.PutUint16(data[6:], uint16(tt.width))
-		binary.LittleEndian.PutUint16(data[8:], uint16(tt.height))
+		copy(data, boxGIF(uint16(tt.width), uint16(tt.height), 0, 0, 1, 1, ""))
 		f := memoryFile{data: data}
 		got := f.get(t, FileRequest{})
 		if (got.File.Kind == "image") != tt.image || got.File.Data != nil || f.calls > 3 {

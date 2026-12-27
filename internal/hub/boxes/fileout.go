@@ -65,6 +65,9 @@ func pictureDimensions(head []byte) (int, int) {
 	if !ok || w <= 0 || h <= 0 || w > pixelLimit/h {
 		return 0, 0
 	}
+	if media, _ := blob.SniffImage(head); media == "image/gif" && !blob.GIFFirstFrameFits(head, w, h) {
+		return 0, 0
+	}
 	return w, h
 }
 

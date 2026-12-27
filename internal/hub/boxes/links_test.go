@@ -265,7 +265,7 @@ func TestBoxLinks(t *testing.T) {
 	agent := f.owner(t, f.made, "reader")
 	f.m.looks.stat = func(path string) (os.FileInfo, error) { t.Error("Host stat", path); return nil, os.ErrNotExist }
 	file := t.TempDir() + "/a.gif"
-	check(t, os.WriteFile(file, []byte("GIF89a\x03\x00\x02\x00\x00\x00\x00"), 0600))
+	check(t, os.WriteFile(file, boxGIF(3, 2, 0, 0, 1, 1, ""), 0600))
 	name := strings.TrimPrefix(file, "/tmp/")
 	text := &transcript.Text{Clip: transcript.Clip{Text: "[link](link/../a%2520#L3-L8) [H](~/a#Heading) [home](~) [local](file:///tmp/x:9) [bad](file://other/hi) [query](a?bad) [bad](%00) [bad](a:0)\n\n`" + name + ":3-8` `missing.go`\n\n![picture](" + name + ")"}, Row: 1}
 	k := viewKey{f.made, agent.Agent}

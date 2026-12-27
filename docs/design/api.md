@@ -1675,6 +1675,7 @@ Only a running, ready box can read a file. It resolves the path inside the box, 
 A preview has five seconds. A growing text gets one more read, cut at its original size.
 A reported size of zero allows up to 1 MiB, then `unknown_large` without Download.
 Pictures must also have known dimensions of at most 50 million pixels within the first 256 KiB.
+For a GIF, the first frame must fit the stated screen and its descriptor must be in that header.
 A download with a reported size streams to that size on one revision, with one hour in all and 30 seconds
 per write. A picture has 30 seconds in all. A broken transfer aborts the response.
 A picture's version and the version on a fetched text's `content` include the instance and file revision.
