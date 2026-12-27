@@ -92,7 +92,10 @@ and io would be turned on for the whole slice, the user's other services too). W
 cgroup through `setsid`, daemonizing and a cleared environment, so membership says which run a process is from without
 reading any environment. A command run through `systemd-run --user`, Docker or another daemon isn't in it, and a
 process of the same user can move itself out: this reports what is left, it doesn't contain it. A daemon that an
-agent happened to start, such as a Bazel server, is listed although others may use it.
+agent happened to start, such as a Bazel server, is listed although others may use it. Ending
+such a server cuts off a build that another agent is running through it: that agent's `bazel` says "Server terminated
+abruptly (error code: 14, error message: 'Socket closed', …)" and exits 37, and its next command starts a server
+again (tried with bazel alone, on the test account).
 
 The box answers `left` with what each ended process left, a row for each process whose parent isn't left too, and
 `endLeft` ends one row with all under it, on SIGTERM and after 10 s on SIGKILL, only when asked. It makes cgroups
