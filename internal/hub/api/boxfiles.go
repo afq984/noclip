@@ -56,6 +56,12 @@ func (s *Server) serveBoxFile(w http.ResponseWriter, r *http.Request, target fil
 	picture := !view && r.Header.Get("Sec-Fetch-Dest") == "image"
 	limit := time.Hour
 	if picture || view {
+		release, code := s.previews.Take(r.Context(), target.Machine)
+		if code != "" {
+			fileFailed(w, target, coordapi.FileContents{Error: code})
+			return
+		}
+		defer release()
 		limit = 30 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), limit)

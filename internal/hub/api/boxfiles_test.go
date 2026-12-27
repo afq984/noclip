@@ -323,3 +323,95 @@ func TestBoxFileSamePath(t *testing.T) {
 		}
 	}
 }
+
+type stalledBrowser struct {
+	*httptest.ResponseRecorder
+	ctx     context.Context
+	writing bool
+}
+
+func (w *stalledBrowser) Write([]byte) (int, error) {
+	w.writing = true
+	<-w.ctx.Done()
+	return 0, w.ctx.Err()
+}
+
+func TestBoxFileBufferedLimits(t *testing.T) {
+	f := newAPI(t)
+	for _, id := range []string{"a", "b", "c"} {
+		f.s.State.Box(hub.Box{Box: id, Phase: "running"})
+	}
+	synctest.Test(t, func(t *testing.T) {
+		reads := 0
+		f.s.Boxes = &Boxes{FileOut: func(ctx context.Context, id string, q boxes.FileRequest) boxes.FileResult {
+			reads++
+			file := coordapi.FileContents{Size: 1, Data: []byte("x")}
+			if q.Picture {
+				file.Media = "image/png"
+			}
+			return boxes.FileResult{File: file, Close: func() {}}
+		}}
+		serve := func(ctx context.Context, w http.ResponseWriter, id, kind string) {
+			r := httptest.NewRequestWithContext(ctx, "GET", "/", nil)
+			if kind == "picture" {
+				r.Header.Set("Sec-Fetch-Dest", "image")
+			}
+			f.s.serveBoxFile(w, r, fileTarget{"box:" + id, "/x"}, "", kind == "text")
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		hold := func(id, kind string) context.CancelFunc {
+			t.Helper()
+			browser, leave := context.WithCancel(ctx)
+			w := &stalledBrowser{ResponseRecorder: httptest.NewRecorder(), ctx: browser}
+			go func() {
+				defer func() {
+					if p := recover(); p != nil && p != http.ErrAbortHandler {
+						t.Errorf("disconnected browser: %v", p)
+					}
+				}()
+				serve(browser, w, id, kind)
+			}()
+			synctest.Wait()
+			if !w.writing || w.Code != 200 {
+				t.Fatalf("%s %s didn't start sending: HTTP %d", id, kind, w.Code)
+			}
+			return leave
+		}
+		busy := func(id, kind string) {
+			t.Helper()
+			before, start := reads, time.Now()
+			w := httptest.NewRecorder()
+			serve(ctx, w, id, kind)
+			if w.Code != 503 || !strings.Contains(w.Body.String(), "Too many files") || time.Since(start) != 3*time.Second || reads != before {
+				t.Errorf("%s %s: HTTP %d after %v, extra reads %d", id, kind, w.Code, time.Since(start), reads-before)
+			}
+		}
+		leave := hold("a", "picture")
+		for range 3 {
+			hold("a", "picture")
+		}
+		busy("a", "picture")
+		for range 4 {
+			hold("b", "picture")
+		}
+		// A third box has no buffered files of its own.
+		busy("c", "picture")
+		busy("c", "text")
+		w := httptest.NewRecorder()
+		serve(ctx, w, "a", "download")
+		if w.Code != 200 || w.Body.String() != "x" {
+			t.Fatal("buffered pictures blocked a download")
+		}
+		// A waiting picture can use the place immediately on disconnect.
+		time.AfterFunc(time.Second, leave)
+		start := time.Now()
+		w = httptest.NewRecorder()
+		serve(ctx, w, "c", "picture")
+		if w.Code != 200 || w.Body.String() != "x" || time.Since(start) != time.Second {
+			t.Fatalf("after disconnect: HTTP %d after %v", w.Code, time.Since(start))
+		}
+		hold("c", "text")
+		busy("a", "picture")
+	})
+}

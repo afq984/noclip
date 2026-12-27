@@ -1679,6 +1679,8 @@ For a GIF, the first frame must fit the stated screen and its descriptor must be
 A download with a reported size streams to that size on one revision, with one hour in all, including
 for a picture download. Downloads take at most one of each box's two transfer places and three of
 the hub's four. After three seconds waiting, HTTP 503 says which download limit was reached.
+The hub holds up to eight pictures and fetched texts in all, four per box, from before the read
+until the last write or disconnect. After three seconds waiting for space it returns HTTP 503.
 To display a picture the hub reads up to 10 MiB in 30 seconds, releases the box
 connection, then sends the picture in pieces. Each write has 30 seconds. A broken transfer aborts the response.
 A picture's version and the version on a fetched text's `content` include the instance and file revision.

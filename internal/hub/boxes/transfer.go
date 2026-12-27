@@ -21,12 +21,33 @@ type fileSlot struct {
 // alongside them, even on that same path. Keep one place in the hub
 // available for previews and pictures. Page lookups use their own pool.
 type fileSlots struct {
-	mu    sync.Mutex
-	used  [4]fileSlot
-	freed chan struct{}
+	pool slotPool
+	used [4]fileSlot
 }
 
 func (s *fileSlots) take(ctx context.Context, want fileSlot) (func(), string) {
+	return s.pool.take(ctx, s.used[:], want)
+}
+
+// PreviewSlots bounds the pictures and texts kept for browsers, independently
+// of connections to boxes. A buffered response no longer needs the path.
+type PreviewSlots struct {
+	pool slotPool
+	used [8]fileSlot
+}
+
+// Take reserves space from before the read until the browser is done.
+func (s *PreviewSlots) Take(ctx context.Context, box string) (func(), string) {
+	return s.pool.take(ctx, s.used[:], fileSlot{box: box})
+}
+
+// Each box can use up to half of a pool.
+type slotPool struct {
+	mu    sync.Mutex
+	freed chan struct{}
+}
+
+func (s *slotPool) take(ctx context.Context, used []fileSlot, want fileSlot) (func(), string) {
 	wait, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	s.mu.Lock()
@@ -34,7 +55,7 @@ func (s *fileSlots) take(ctx context.Context, want fileSlot) (func(), string) {
 	for {
 		free, held, downloads := -1, 0, 0
 		blocked := ""
-		for i, v := range s.used {
+		for i, v := range used {
 			if v.box == "" {
 				free = i
 			}
@@ -56,8 +77,8 @@ func (s *fileSlots) take(ctx context.Context, want fileSlot) (func(), string) {
 		if err := ctx.Err(); err != nil {
 			return nil, fileFailure(err)
 		}
-		if free >= 0 && held < 2 && blocked == "" {
-			slot := &s.used[free]
+		if free >= 0 && held < len(used)/2 && blocked == "" {
+			slot := &used[free]
 			*slot = want
 			return func() {
 				s.mu.Lock()

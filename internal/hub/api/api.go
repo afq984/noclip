@@ -55,6 +55,7 @@ type Server struct {
 	Dev             bool
 	Assets          fs.FS
 	Boxes           *Boxes
+	previews        boxes.PreviewSlots
 	authTimeout     time.Duration // zero uses the protocol's ten-second authentication window
 	screensMu       sync.Mutex
 	screens         map[string]*screenWatch
