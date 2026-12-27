@@ -346,6 +346,12 @@ func fileFailed(w http.ResponseWriter, target fileTarget, data coordapi.FileCont
 	case "busy":
 		http.Error(w, "Too many files are being read on "+target.Machine+". Try again shortly.", http.StatusServiceUnavailable)
 		return
+	case "box_downloading":
+		http.Error(w, "Another file from this box is being downloaded. Try again when it's done.", http.StatusServiceUnavailable)
+		return
+	case "downloads_full":
+		http.Error(w, "Three files are being downloaded. Try again when one is done.", http.StatusServiceUnavailable)
+		return
 	case "changed":
 		status = http.StatusConflict
 	case "box_offline", "box_old", "timeout", "offline":

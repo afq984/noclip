@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/afq984/noclip/internal/box/launch"
@@ -157,6 +158,32 @@ func TestFileDownloadPlace(t *testing.T) {
 	release()
 	take(fileSlot{box: "a", path: "/other"}, "")
 	take(second, "")
+}
+
+func TestFileDownloadLimits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var pool fileSlots
+		download := func(id, path, want string) func() {
+			t.Helper()
+			start := time.Now()
+			release, code := pool.take(t.Context(), fileSlot{box: id, path: path, download: true})
+			if code != want || want != "" && time.Since(start) != 3*time.Second {
+				t.Fatalf("%s %s: got %q after %v, want %q", id, path, code, time.Since(start), want)
+			}
+			return release
+		}
+		release := download("a", "/log", "")
+		download("a", "/other", "box_downloading")
+		download("b", "/log", "")
+		download("c", "/log", "")
+		download("a", "/log", "box_downloading")
+		download("d", "/log", "downloads_full")
+		if _, code := pool.take(t.Context(), fileSlot{box: "a", path: "/log"}); code != "" {
+			t.Fatal("no place left to show the file", code)
+		}
+		release()
+		download("d", "/log", "")
+	})
 }
 
 func TestBoxFileHubRestart(t *testing.T) {

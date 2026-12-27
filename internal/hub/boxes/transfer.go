@@ -18,7 +18,8 @@ type fileSlot struct {
 
 // Each pool gives at most two of its four places to any one box.
 // Previews and pictures take turns on a path. One download can stream
-// alongside them, even on that same path. Page lookups use their own pool.
+// alongside them, even on that same path. Keep one place in the hub
+// available for previews and pictures. Page lookups use their own pool.
 type fileSlots struct {
 	mu    sync.Mutex
 	used  [4]fileSlot
@@ -31,19 +32,26 @@ func (s *fileSlots) take(ctx context.Context, want fileSlot) (func(), string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for {
-		free, held, blocked := -1, 0, ""
+		free, held, downloads := -1, 0, 0
+		blocked := ""
 		for i, v := range s.used {
 			if v.box == "" {
 				free = i
 			}
+			if v.download {
+				downloads++
+			}
 			if v.box == want.box {
 				held++
 				if want.download && v.download {
-					blocked = "busy"
+					blocked = "box_downloading"
 				} else if want.path != "" && v == want {
 					blocked = "read_pending"
 				}
 			}
+		}
+		if want.download && downloads >= 3 && blocked == "" {
+			blocked = "downloads_full"
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, fileFailure(err)

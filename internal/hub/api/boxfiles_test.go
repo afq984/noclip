@@ -141,6 +141,24 @@ func TestBoxFileRoute(t *testing.T) {
 	}
 }
 
+func TestBoxFileDownloadBusy(t *testing.T) {
+	f := newAPI(t)
+	f.s.State.Box(hub.Box{Box: "b", Phase: "running"})
+	for code, want := range map[string]string{
+		"box_downloading": "Another file from this box is being downloaded. Try again when it's done.",
+		"downloads_full":  "Three files are being downloaded. Try again when one is done.",
+	} {
+		f.s.Boxes = &Boxes{FileOut: func(context.Context, string, boxes.FileRequest) boxes.FileResult {
+			return boxes.FileResult{File: coordapi.FileContents{Error: code}}
+		}}
+		w := httptest.NewRecorder()
+		f.s.serveBoxFile(w, httptest.NewRequest("GET", "/", nil), fileTarget{"box:b", "/x"}, "", false)
+		if w.Code != http.StatusServiceUnavailable || w.Body.String() != want+"\n" {
+			t.Errorf("%s: HTTP %d, %q", code, w.Code, w.Body.String())
+		}
+	}
+}
+
 func TestBoxFileAbort(t *testing.T) {
 	f := newAPI(t)
 	f.s.State.Box(hub.Box{Box: "b", Phase: "running"})
