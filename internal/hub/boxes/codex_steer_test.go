@@ -92,6 +92,47 @@ func TestCodexSteered(t *testing.T) {
 	}
 }
 
+// Nothing goes into a turn that the user has interrupted, though a step of it ends before Codex
+// ends it. What waits is the next prompt.
+func TestCodexSteersNoInterrupted(t *testing.T) {
+	withCodex(t)
+	f := liveFleet(t, 1)
+	f.paired(t, "device")
+	id := f.ids[0]
+	dir := f.codexAgent(t, id, "x", map[string]string{"thread": thread1, "says-prompt": codexTurn(thread1, "one", "inProgress"),
+		"says-interrupt": codexWorks("one"), "until-interrupt": "", "ends-interrupt": codexTurn(thread1, "one", "interrupted")})
+	f.ready(t, id, "x")
+	run := f.childOf(t, id, "x").Job
+	sends := func(s Send) {
+		t.Helper()
+		s.Device, s.RID, s.Box, s.Agent, s.Run = "device", randomRID(), id, "x", run
+		got, err := f.m.Send(t.Context(), s, 1000, 10)
+		check(t, err)
+		if got.Outcome == "refused" {
+			t.Fatalf("%+v", got)
+		}
+	}
+	sends(Send{Kind: "text", Text: "Go."})
+	until(t, "a turn", func() bool { return codexSent(t, dir) == upTo["thread"]+" turn/start" && f.turnOf(t, id, "x") != "" })
+	sends(Send{Kind: "text", Text: "Next."})
+	sends(Send{Kind: "interrupt", Turn: f.turnOf(t, id, "x")})
+	until(t, "the step to end", func() (between bool) {
+		var state []byte
+		check(t, f.db.DB.QueryRow("SELECT coalesce(adapter_state,x'') FROM box_processes WHERE box=?", id).Scan(&state))
+		return codex.BetweenSteps(state)
+	})
+	f.m.Wake(id)
+	f.quiet(id, "x")
+	if got := codexSent(t, dir); got != upTo["thread"]+" turn/start turn/interrupt" {
+		t.Errorf("after the Interrupt it was sent %s", got)
+	}
+	check(t, os.WriteFile(dir+"/go-interrupt", nil, 0600))
+	until(t, "the next turn", func() bool { return codexSent(t, dir) == upTo["thread"]+" turn/start turn/interrupt turn/start" })
+	if got := codexHeard(t, dir); !slices.Equal(got, []string{"Go.", "Next."}) {
+		t.Errorf("heard %q", got)
+	}
+}
+
 // The write's outcome, Codex's answer, and what became of the message can be saved in any
 // order. Only all of them settle a message for the open turn. Not taken, it goes back in its
 // place, and no turn is tried twice.
@@ -236,6 +277,7 @@ func TestCodexSteerCut(t *testing.T) {
 	const id = launch.HostID
 	begins, works := codexTurn(thread1, "one", "inProgress"), codexWorks("one")
 	const file = `{"type":"event_msg","payload":{"type":"task_started","turn_id":"one"}}` + "\n"
+	const later = `{"type":"event_msg","payload":{"type":"task_started","turn_id":"two"}}` + "\n" // the user's, in a terminal
 	const row = file + `{"type":"event_msg","payload":{"type":"item_completed","turn_id":"one","item":{"type":"UserMessage","client_id":"LINE","content":[]}}}` + "\n"
 	type steered struct {
 		files      map[string]string // beside its thread and first turn
@@ -248,10 +290,12 @@ func TestCodexSteerCut(t *testing.T) {
 		"taken": {files: map[string]string{"takes-steer": ""}, want: "done delivered", sent: " turn/start turn/steer"},
 		"not taken": {files: map[string]string{"says-steer": codexTurn(thread1, "one", "completed"),
 			"says-prompt2": codexTurn(thread1, "two", "inProgress") + codexTurn(thread1, "two", "completed")}, want: "done delivered", sent: " turn/start turn/steer turn/start"},
-		"filed":     {filed: row, want: "done delivered", sent: " turn/start turn/steer"},
-		"not filed": {filed: file, want: "done refused", sent: " turn/start turn/steer"},
-		"no file":   {want: "done unconfirmed", sent: " turn/start turn/steer"},
-		"crashed":   {filed: row, want: "done delivered", sent: " turn/start turn/steer"},
+		"filed":              {filed: row + later, want: "done delivered", sent: " turn/start turn/steer"},
+		"not filed":          {filed: file + later, want: "done refused", sent: " turn/start turn/steer"},
+		"no file":            {want: "done unconfirmed", sent: " turn/start turn/steer"},
+		"another turn":       {filed: later, want: "done unconfirmed", sent: " turn/start turn/steer"},
+		"crashed, filed":     {filed: row, want: "done delivered", sent: " turn/start turn/steer"},
+		"crashed, not filed": {filed: file, want: "done refused", sent: " turn/start turn/steer"},
 	}
 	n := 10
 	reads := func(a *steered) string { s := f.appSays(t, "dev_phone")[a.rid]; return s.State + " " + s.Outcome }
@@ -298,26 +342,22 @@ func TestCodexSteerCut(t *testing.T) {
 		}
 		if a.files != nil {
 			check(t, os.WriteFile(a.dir+"/go-steer", nil, 0600))
-		} else if name != "crashed" {
+		} else if !strings.HasPrefix(name, "crashed") {
 			f.stopAgent(t, id, a.agent)
 			f.ended(t, id, a.agent)
 		}
 	}
 	for name, a := range agents {
-		if name == "crashed" {
-			continue
+		if !strings.HasPrefix(name, "crashed") {
+			until(t, name+" to read "+a.want, func() bool { return reads(a) == a.want })
 		}
-		until(t, name+" to read "+a.want, func() bool { return reads(a) == a.want })
 	}
 	_, err := f.unit(id, "stop") // it kills the program
 	check(t, err)
-	until(t, "the crash to be settled", func() bool { return reads(agents["crashed"]) == agents["crashed"].want })
 	for name, a := range agents {
+		until(t, name+" to read "+a.want+" at last", func() bool { return reads(a) == a.want })
 		if got := codexSent(t, a.dir); got != upTo["thread"]+a.sent {
 			t.Errorf("%s: was sent %s", name, got)
-		}
-		if got := reads(a); got != a.want {
-			t.Errorf("%s: in the end it reads %q", name, got)
 		}
 		var left int
 		check(t, f.db.DB.QueryRow("SELECT count(*) FROM box_requests WHERE request_key=? AND body IS NOT NULL", "send/"+a.rid).Scan(&left))

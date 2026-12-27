@@ -125,30 +125,50 @@ func TestSteerLine(t *testing.T) {
 	}
 }
 
-// The file of a thread whose process is gone says whether its last turn took a message. A
-// message that only names one has its quotes escaped there.
+// The file of a thread says whether a turn took a message, also if the thread went on after
+// that. A row that only quotes one says nothing, and neither does a file without the turn.
 func TestTook(t *testing.T) {
 	home := t.TempDir()
-	const begins = `{"type":"event_msg","payload":{"type":"task_started","turn_id":"b"}}` + "\n"
-	quotes := filedMessage("m", `"client_id":"`+id(3)+`" and "type":"task_started"`)
+	started := func(turn string) string {
+		return `{"type":"event_msg","payload":{"type":"task_started","turn_id":"` + turn + `"}}` + "\n"
+	}
+	has := func(turn string, n int) string {
+		return strings.Replace(fmt.Sprintf(completedRow, id(n)), `"turn_id":"a"`, `"turn_id":"`+turn+`"`, 1)
+	}
+	quotes := filedMessage("m", `"client_id":"`+id(3)+`" and "type":"task_started"`) +
+		`{"type":"event_msg","payload":{"type":"item_completed","turn_id":"b","item":{"type":"McpToolCall","id":"c","result":` +
+		`{"structured_content":{"type":"task_started","turn_id":"b","client_id":"` + id(3) + `"}}}}}` + "\n"
 	many := strings.Repeat(callRow+fmt.Sprintf(commandRow, strings.Repeat("x", 9000))+outputRow, 40)
+	line, err := SteerLine(id(3), thread, "b", "And this.")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, c := range map[string]struct {
-		file string
-		want bool
+		file        string
+		want, tells bool
 	}{
-		"taken":           {begins + many + fmt.Sprintf(completedRow, id(3)) + many, true},
-		"not taken":       {begins + fmt.Sprintf(completedRow, id(1)) + many, false},
-		"only quoted":     {begins + quotes, false},
-		"taken and after": {begins + fmt.Sprintf(completedRow, id(3)) + quotes, true},
-		"nothing":         {"", false},
+		"taken":                 {started("b") + many + has("b", 3) + many, true, true},
+		"not taken":             {started("a") + started("b") + has("b", 1) + many, false, true},
+		"quoted":                {started("b") + quotes, false, true},
+		"taken and quoted":      {started("b") + has("b", 3) + quotes, true, true},
+		"taken, then more":      {started("b") + has("b", 3) + started("c") + has("c", 4) + many, true, true},
+		"not taken, then more":  {started("b") + has("b", 1) + started("c") + has("c", 4), false, true},
+		"another turn alone":    {started("c") + has("c", 4), false, false},
+		"the turn is only told": {quotes, false, false},
+		"nothing":               {"", false, false},
 	} {
 		rollout(t, home, thread, c.file)
-		if got, err := Took(t.Context(), home, thread, id(3)); err != nil || got != c.want {
+		if got, err := Took(t.Context(), home, line.Bytes); (err == nil) != c.tells || got != c.want {
 			t.Errorf("%s: %v (%v)", name, got, err)
 		}
 	}
-	for name, bad := range map[string][2]string{"home": {"", thread}, "thread": {home, "x"}, "file": {home, id(9)}} {
-		if got, err := Took(t.Context(), bad[0], bad[1], id(3)); err == nil || got {
+	elsewhere, _ := SteerLine(id(3), id(9), "b", "And this.")
+	prompt, _ := PromptLine(id(3), thread, "And this.")
+	for name, bad := range map[string]struct {
+		home string
+		line []byte
+	}{"home": {"", line.Bytes}, "file": {home, elsewhere.Bytes}, "line": {home, prompt.Bytes}} {
+		if got, err := Took(t.Context(), bad.home, bad.line); err == nil || got {
 			t.Errorf("without a good %s it says %v (%v)", name, got, err)
 		}
 	}

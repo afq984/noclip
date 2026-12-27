@@ -143,10 +143,11 @@ func endedTurns(ctx context.Context, c *sql.Conn, k child, events []event) (map[
 
 // takesNext says whether a Codex agent can be sent w now: if it's the oldest on hold, and no
 // turn is open or the open one is between two steps. A message that a turn didn't take waits
-// for a turn of its own. While Codex hasn't taken the message before w, that may still begin a
-// turn or go into the open one. As each waits for the one before, only the last is looked at.
+// for a turn of its own, and so does any once the open turn was interrupted. While Codex
+// hasn't taken the message before w, that may still begin a turn or go into the open one. As
+// each waits for the one before, only the last is looked at.
 func takesNext(ctx context.Context, c *sql.Conn, w input, turn string) (ok bool, err error) {
-	var tried bool
+	var barred bool
 	var state []byte
 	err = c.QueryRowContext(ctx, `SELECT ?4=(SELECT min(hub_id) FROM box_requests INDEXED BY box_request_held WHERE box=?1 AND job=?5 AND state='held')
 		AND NOT EXISTS (SELECT 1 FROM devices WHERE id=?6 AND revoked_at IS NOT NULL)
@@ -155,10 +156,12 @@ func takesNext(ctx context.Context, c *sql.Conn, w input, turn string) (ok bool,
 				WHERE e.box=r.box AND e.matched_hub_id=r.hub_id AND e.kind='receipt' AND e.decision='applied')
 			FROM box_inputs i JOIN box_requests r USING(box,source,request_key)
 			WHERE i.box=?1 AND i.instance=?2 AND i.process=?3 AND r.kind='message' ORDER BY i.input_id DESC LIMIT 1),1),
-		EXISTS (SELECT 1 FROM box_events e INDEXED BY box_event_match WHERE e.box=?1 AND e.matched_hub_id=?4 AND e.kind='untaken'),
+		EXISTS (SELECT 1 FROM box_events e INDEXED BY box_event_match WHERE e.box=?1 AND e.matched_hub_id=?4 AND e.kind='untaken')
+			OR ?7<>'' AND EXISTS (SELECT 1 FROM box_requests r JOIN box_inputs i USING(box,source,request_key)
+				WHERE r.box=?1 AND r.job=?5 AND r.kind='interrupt' AND r.turn=?7 AND i.outcome<>'notWritten'),
 		(SELECT adapter_state FROM box_processes WHERE box=?1 AND instance=?2 AND process=?3)`,
-		w.Box, w.Instance, w.Process, w.HubID, w.Job, w.Source).Scan(&ok, &tried, &state)
-	return ok && (turn == "" || !tried && codex.BetweenSteps(state)), err
+		w.Box, w.Instance, w.Process, w.HubID, w.Job, w.Source, turn).Scan(&ok, &barred, &state)
+	return ok && (turn == "" || !barred && codex.BetweenSteps(state)), err
 }
 
 // encodeHeld makes a message on hold the line that Codex is sent: one that begins a turn, or
@@ -212,15 +215,16 @@ func settleSteer(ctx context.Context, c *sql.Conn, k child, hubID uint64) error 
 // steersLeft settles the messages that Codex accepted for a turn and whose fate it hadn't said
 // when its process ended, as at a Stop: of the run of a job, or with "" of all that an instance
 // had. The thread is what its file has from then on, so that says whether the turn took one
-// (measured). Where it can't be read, nobody knows.
+// (measured). Where the file can't say it, nobody knows.
 func (r records) steersLeft(ctx context.Context, box, instance, job string) error {
 	type left struct {
 		child
-		home, thread, line, source, key string
-		hubID                           uint64
+		home, id, source, key string
+		line                  []byte
+		hubID                 uint64
 	}
 	rows, err := r.db.DB.QueryContext(ctx, `SELECT s.job,s.start_id,s.process,CASE WHEN s.box='`+launch.HostID+`' THEN b.home ELSE '' END,
-			coalesce(s.session,''),r.line_id,r.source,r.request_key,r.hub_id
+			r.line_id,r.body,r.source,r.request_key,r.hub_id
 		FROM box_starts s JOIN box_processes p USING(box,instance,process) JOIN boxes b ON b.id=s.box
 		CROSS JOIN box_requests r INDEXED BY box_request_job ON r.box=s.box AND r.job=s.job
 		JOIN box_inputs i ON i.box=r.box AND i.source=r.source AND i.request_key=r.request_key
@@ -233,7 +237,7 @@ func (r records) steersLeft(ctx context.Context, box, instance, job string) erro
 	var all []left
 	for rows.Next() {
 		w := left{child: child{startKey: startKey{Box: box, Pending: client.Pending{Instance: instance}}}}
-		if err := rows.Scan(&w.Job, &w.ID, &w.Process, &w.home, &w.thread, &w.line, &w.source, &w.key, &w.hubID); err != nil {
+		if err := rows.Scan(&w.Job, &w.ID, &w.Process, &w.home, &w.id, &w.line, &w.source, &w.key, &w.hubID); err != nil {
 			return err
 		}
 		all = append(all, w)
@@ -243,7 +247,7 @@ func (r records) steersLeft(ctx context.Context, box, instance, job string) erro
 	}
 	for _, w := range all {
 		kind, payload := "untaken", "{}"
-		taken, unread := codex.Took(ctx, w.home, w.thread, w.line)
+		taken, unread := codex.Took(ctx, w.home, w.line)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		} else if unread != nil {
@@ -260,7 +264,7 @@ func (r records) steersLeft(ctx context.Context, box, instance, job string) erro
 					WHERE (e.box,e.instance,e.process,e.stream,e.end_offset)=(p.box,p.instance,p.process,'stdout',p.stdout_consumed)),
 					?4,(SELECT turn FROM box_drivers WHERE box=?1 AND job=?5),?6,?7,CAST(?8 AS BLOB),'applied',?9
 				FROM box_processes p WHERE p.box=?1 AND p.instance=?2 AND p.process=?3`,
-				box, instance, w.Process, kind, w.Job, w.line, codex.PayloadVersion, payload, w.hubID); err != nil {
+				box, instance, w.Process, kind, w.Job, w.id, codex.PayloadVersion, payload, w.hubID); err != nil {
 				return err
 			}
 			if err := sendChanged(ctx, c, input{child: w.child, request: request{Source: w.source, Key: w.key}, HubID: w.hubID}, ""); err != nil {

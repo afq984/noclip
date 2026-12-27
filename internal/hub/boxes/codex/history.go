@@ -87,13 +87,20 @@ func ReadHistory(ctx context.Context, home, thread string) (History, conv.Update
 	return h, u, err
 }
 
-// Took says whether the thread's last turn has the message with this line ID, by the file of a
-// thread that no process writes any more.
-func Took(ctx context.Context, home, thread, id string) (bool, error) {
-	if !directory(home) || !uuid.MatchString(thread) {
+// Took says whether the turn that this SteerLine was for has its message, by the file of the
+// thread, which the process that got the line doesn't write any more. Later turns can be
+// another's. A file without that turn proves nothing.
+func Took(ctx context.Context, home string, line []byte) (bool, error) {
+	var l struct {
+		Params struct{ ThreadID, ExpectedTurnID, ClientUserMessageID string }
+	}
+	if !directory(home) || !Steers(line) || json.Unmarshal(line, &l) != nil || !uuid.MatchString(l.Params.ThreadID) {
 		return false, ErrInput
 	}
-	r, err := History{home: home, thread: thread}.open(ctx)
+	id, turn := l.Params.ClientUserMessageID, l.Params.ExpectedTurnID
+	ctx, cancel := context.WithTimeout(ctx, readFor)
+	defer cancel()
+	r, err := History{home: home, thread: l.Params.ThreadID}.open(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -103,16 +110,35 @@ func Took(ctx context.Context, home, thread, id string) (bool, error) {
 			return false, err
 		}
 		row, ok, err := r.Prev(at)
-		if err != nil || !ok {
+		if err != nil {
 			return false, err
-		}
-		switch { // text has its quotes escaped, so it's never taken for these
-		case bytes.Contains(row.Data, []byte(`"client_id":"`+id+`"`)):
-			return true, nil
-		case bytes.Contains(row.Data, []byte(`"type":"task_started"`)):
-			return false, nil
+		} else if !ok {
+			return false, errors.New("codex: the file doesn't have the turn")
 		}
 		at = row.Off
+		if !bytes.Contains(row.Data, []byte(id)) && !bytes.Contains(row.Data, []byte("task_started")) {
+			continue
+		}
+		var v struct {
+			Type    string
+			Payload struct {
+				Type string
+				Turn string `json:"turn_id"`
+				Item struct {
+					Type string
+					ID   string `json:"client_id"`
+				}
+			}
+		}
+		if json.Unmarshal(row.Data, &v) != nil || v.Type != "event_msg" {
+			continue
+		}
+		switch p := v.Payload; {
+		case p.Type == "item_completed" && p.Item.Type == "UserMessage" && p.Item.ID == id:
+			return true, nil
+		case p.Type == "task_started" && p.Turn == turn:
+			return false, nil
+		}
 	}
 }
 
