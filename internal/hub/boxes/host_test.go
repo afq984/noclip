@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -332,6 +333,28 @@ func TestHostRuntimeFolderMoved(t *testing.T) {
 	refused("a unit that can't be asked about", with("", errors.New("no user manager")))
 	// Another service manager has no such unit, but the box still listens.
 	refused("a listening box", with("", nil))
+
+	// A new agent is told why.
+	check(t, os.Mkdir(filepath.Join(f.s.Home, "work"), 0700))
+	_, err = f.m.StartAgent(ctx, f.s, AgentStart{Device: "dev_phone", Key: "two", Box: launch.HostID, Harness: "claude", Folder: "work"})
+	if why, ok := errors.AsType[Moved](err); !ok || !why.Host || !errors.Is(err, ErrNotOpen) {
+		t.Fatal("agent.start was refused with", err)
+	}
+
+	// Nor does a hub that nobody asks end it, however often it looks.
+	var looks atomic.Int32
+	unit := f.s.Host.Unit
+	f.s.Host.Unit = func(ctx context.Context, id, op string) (string, error) {
+		if op == "show" {
+			looks.Add(1)
+		}
+		return unit(ctx, id, op)
+	}
+	f.hub(t) // which only supervises
+	until(t, "two looks", func() bool { return looks.Load() > 1 || !strings.HasPrefix(recorded(), "running") })
+	if recorded() != "running "+old || f.run(t, launch.HostID, "one") != "ready open - kept live" {
+		t.Fatal("supervision changed something:", recorded(), f.run(t, launch.HostID, "one"))
+	}
 
 	// The reboot: the box is gone, and its folder with it.
 	_, err = f.unit(launch.HostID, "stop")

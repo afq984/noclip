@@ -1,6 +1,7 @@
 import { Signal } from "signal-polyfill";
 import type { Agent, HubMessage } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
+import { notReady } from "./box-asks.ts";
 import { pressLimit } from "./storage.ts";
 import { shownFolder } from "./agent-start.ts";
 
@@ -64,7 +65,7 @@ function refusal(
     return "noclip couldn’t check every program. If it’s still open somewhere, messages can get lost.";
   if (reply.code === "box_unavailable") {
     const host = model.boxes.find((b) => b.box === box)?.kind === "host";
-    return `Can’t resume: the ${host ? "host" : "box"} isn’t ready.`;
+    return notReady("resume", host ? "host" : "box", reply);
   }
   if (why && folder) return folderTrouble("resume", why, folder);
   return "Couldn’t resume. The hub’s log says why.";

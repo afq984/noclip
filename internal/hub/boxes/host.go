@@ -142,16 +142,18 @@ func (s Setup) check() (reason string, err error) {
 
 // startHost starts the host for an agent.start, as the app has no Start for it,
 // and waits until it takes work or ctx ends. all is the setup that holds it.
-func (m *Manager) startHost(ctx context.Context, all Setup) {
+// Its error says why the host was refused.
+func (m *Manager) startHost(ctx context.Context, all Setup) error {
 	if err := m.SetRunning(ctx, launch.HostID, all, true); err != nil {
 		log.Printf("the host didn't start: %v", err)
-		return
+		return err
 	}
 	for !m.open(launch.HostID) {
 		select {
 		case <-ctx.Done():
-			return
+			return nil
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
+	return nil
 }

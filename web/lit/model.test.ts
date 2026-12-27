@@ -6,7 +6,7 @@ import { setImmediate } from "node:timers/promises";
 import { MockHub } from "../shared/mockhub.ts";
 import type { Fixtures } from "../shared/mockhub.ts";
 import type { Agent, Box, Page, TranscriptEvent } from "../shared/protocol.ts";
-import { BoxAsks } from "./box-asks.ts";
+import { BoxAsks, notReady } from "./box-asks.ts";
 import {
   backgroundLine,
   boxOffer,
@@ -3911,4 +3911,16 @@ test("what the hub said of a first message before the app closed is still said",
   await settle();
   assert.equal(again.model.boxSends.all.length, 1);
   assert.ok(again.model.boxSends.all[0]!.state);
+});
+
+test("a refused Resume says what the hub's host refused", () => {
+  const code = "box_unavailable";
+  assert.equal(
+    notReady("resume", "host", { code, msg: code }),
+    "Can’t resume: the host isn’t ready.",
+  );
+  assert.equal(
+    notReady("continue", "host", { code, msg: "the host was started with …" }),
+    "Can’t continue: the host was started with …",
+  );
 });

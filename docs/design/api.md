@@ -963,7 +963,8 @@ starts, and for an `agent.start` that finds it stopped. A host agent's Claude Co
 program agents can work on until systemd ends them, and what they started through `systemd-run --user` goes on. Without
 the setting the host isn't listed, its requests are `not_found`, and a unit already running is left to run.
 With the host on, `welcome.boxes.off` isn't sent. While boxes are off, `agent.start` for a box is `box_unavailable`
-(`failed`), and `box.start` and `box.stop` are `box_failed` (`setup`); `msg` says why.
+(`failed`), and `box.start` and `box.stop` are `box_failed` (`setup`); `msg` says why. So it does of an `agent.start`
+or `agent.resume` on the host that the hub's host refused to start it for.
 
 **Rules.**
 - **Keys.** The app saves `key` (1–64 of `a-zA-Z0-9_-`) before it sends; it belongs to the paired device. The same key

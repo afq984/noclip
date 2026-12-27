@@ -378,7 +378,7 @@ func (s *Server) refusedAgent(request, box, agent string, err error) map[string]
 	if status == "running" { // and yet it takes no work
 		status = "recovering"
 	}
-	return boxError("box_unavailable", "box_unavailable", map[string]string{"reason": status})
+	return boxError("box_unavailable", hostSays(err, "box_unavailable"), map[string]string{"reason": status})
 }
 
 // resumeAgent answers agent.resume.
@@ -466,7 +466,7 @@ func (s *Server) started(box string, made boxes.StartedAgent, err error) map[str
 	if status == "running" { // and yet it takes no work
 		status = "recovering"
 	}
-	return boxError("box_unavailable", "box_unavailable", map[string]string{"reason": status})
+	return boxError("box_unavailable", hostSays(err, "box_unavailable"), map[string]string{"reason": status})
 }
 
 // boxState is the status the app shows for a box (web/shared/box-status.ts).
@@ -508,6 +508,17 @@ func (s *Server) unavailable(id string, on bool) map[string]any {
 	return boxError("box_unavailable", "box_unavailable", map[string]string{"reason": status})
 }
 
+// hostSays is why the hub's host refused, in words the app may show, or else fallback.
+func hostSays(err error, fallback string) string {
+	if why, ok := errors.AsType[NotSetUp](err); ok {
+		return why.Error()
+	}
+	if why, ok := errors.AsType[boxes.Moved](err); ok {
+		return NotSetUp(why.Error()).Error() // cut like the others
+	}
+	return fallback
+}
+
 // powered is the reply to box.start and box.stop. Errors are logged, not sent.
 func powered(box string, err error) map[string]any {
 	if err == nil {
@@ -519,12 +530,7 @@ func powered(box string, err error) map[string]any {
 	if errors.As(err, &f) {
 		code, msg, reason = f.Code, f.Code, f.Reason
 	}
-	if why, ok := errors.AsType[NotSetUp](err); ok {
-		msg = why.Error()
-	}
-	if why, ok := errors.AsType[boxes.Moved](err); ok {
-		msg = NotSetUp(why.Error()).Error() // cut like the others
-	}
+	msg = hostSays(err, msg)
 	if code == "outcome_unknown" {
 		return boxError(code, msg, nil)
 	}
