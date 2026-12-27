@@ -10,6 +10,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub/boxes/agy"
 	"github.com/afq984/noclip/internal/msgwire"
 )
 
@@ -303,5 +304,61 @@ func TestAgyModel(t *testing.T) {
 	f.ready(t, launch.HostID, a.Agent)
 	if _, err := f.m.AgentModels(t.Context(), launch.HostID, a.Agent); err != ErrNoModels {
 		t.Error("asked which it offers:", err)
+	}
+}
+
+// Only a later hub can have saved fullAccess. Simulate its record, then
+// reopen the store and check both the command and the next run's record.
+func TestAgySavedMode(t *testing.T) {
+	const id = launch.HostID
+	for _, mode := range []string{"default", "fullAccess", "unknown"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, f := t.Context(), agyFleet(t)
+			a, dir := f.agyAgent(t, "original", thread1)
+			f.ready(t, id, a.Agent)
+			saved := func(run string) string {
+				t.Helper()
+				var got string
+				check(t, f.db.DB.QueryRow("SELECT mode FROM agent_starts WHERE box=? AND job=?", id, run).Scan(&got))
+				return got
+			}
+			if got := saved(a.Run); got != "default" {
+				t.Fatal("new agent saved as", got)
+			}
+			_, err := f.m.StartAgent(ctx, f.s, AgentStart{Device: "device", Key: "new", Box: id, Harness: "agy", Folder: dir, Mode: "fullAccess"})
+			if !errors.Is(err, ErrNotOffered) {
+				t.Fatal("explicit full access", err)
+			}
+			f.stopAgent(t, id, a.Agent)
+			f.ended(t, id, a.Agent)
+			closeAgyHub(t, f)
+			check(t, os.Remove(dir+"/args"))
+			if mode != "default" {
+				f.exec(t, "UPDATE agent_starts SET mode=? WHERE box=? AND job=?", mode, id, a.Run)
+			}
+			f.hub(t)
+			f.opened(t, id)
+			next, err := f.m.ResumeAgent(ctx, f.s, AgentResume{Device: "device", Key: "again", Box: id, Agent: a.Agent, Run: a.Run})
+			if mode == "unknown" {
+				if !errors.Is(err, agy.ErrInput) || next != "" || count(t, f.db, "agent_starts") != 1 {
+					t.Fatal("unrecognized mode", next, err)
+				}
+				if _, err := os.Stat(dir + "/args"); !os.IsNotExist(err) {
+					t.Fatal("unexpected launch", err)
+				}
+				return
+			}
+			check(t, err)
+			f.ready(t, id, a.Agent)
+			want := "acp --stdio"
+			if mode == "fullAccess" {
+				want += " --dangerously-skip-permissions"
+			}
+			args, err := os.ReadFile(dir + "/args")
+			check(t, err)
+			if got := saved(next); got != mode || string(args) != want+"\n" {
+				t.Fatalf("resumed %s as %s with %q", mode, got, args)
+			}
+		})
 	}
 }
