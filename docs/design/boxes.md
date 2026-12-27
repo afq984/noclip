@@ -98,7 +98,7 @@ abruptly (error code: 14, error message: 'Socket closed', …)" and exits 37, an
 again (tried with bazel alone, on the test account).
 
 The box answers `left` with what each ended process left, a row for each process whose parent isn't left too, and
-`endLeft` ends one row with all under it, on SIGTERM and after 10 s on SIGKILL, only when asked. It makes cgroups
+`endLeft` ends one row with all under it (a shell given `-c` shows the commands under it, all of them), on SIGTERM and after 10 s on SIGKILL, only when asked. It makes cgroups
 only as the main process of `noclip-host.service`, and starts a process without one where it can't. A host box that
 was running at an update has none until it is next started, so nothing is shown for its runs; that doesn't mean that
 nothing runs.

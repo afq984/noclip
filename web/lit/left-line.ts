@@ -15,7 +15,8 @@ export function leftLine(model: HubStore) {
   if (!rows.length) return nothing;
   const view = ends.of(a),
     before = beforeResume(a, rows),
-    more = a.left?.more ?? 0;
+    more = (a.left?.more ?? 0) + (view.open ? ends.unseen(a) : 0);
+  if (view.open && more) view.saidMore = true;
   const row = (c: LeftCommand, lead: string) => {
     const state = ends.state(a, c),
       full = view.full === rowId(c);
@@ -26,7 +27,10 @@ export function leftLine(model: HubStore) {
           type="button"
           class="left-command"
           aria-expanded=${full}
-          @click=${() => ends.show(a, rowId(c))}
+          @click=${(e: Event) => {
+            letGo(e);
+            ends.show(a, rowId(c));
+          }}
         >
           <span class="task-words"
             >${lead}<bdi><code>${c.command}</code></bdi></span
@@ -68,17 +72,26 @@ export function leftLine(model: HubStore) {
       }`;
   };
   const listed = a.left?.commands ?? [];
+  // What End all would end: the rows on screen that still run.
+  const running = rows.filter((c) => ends.state(a, c) !== "ended");
+  // The open list takes the same room whatever comes and goes, and the transcript holds it in
+  // place (`data-hold`): what is under a finger stays what it was.
   // An open list stays one while a single row is left in it.
   if (!view.open && rows.length === 1 && !more)
     return html`<div class="tasks" data-testid="left-running">
-      ${row(
-        rows[0]!,
-        ends.state(a, rows[0]!) === "ended"
-          ? "Ended · "
-          : `Left running${before} · `,
-      )}
+      <p class="muted">
+        The agent started this.
+        <span class=${running.length ? "" : "left-unsaid"}
+          >Something else may be using it by now.</span
+        >
+      </p>
+      ${row(rows[0]!, running.length ? `Left running${before} · ` : "Ended · ")}
     </div>`;
-  return html`<div class="tasks" data-testid="left-running">
+  return html`<div
+    class="tasks"
+    data-testid="left-running"
+    ?data-hold=${view.open}
+  >
     <button
       type="button"
       class="task-row tasks-toggle"
@@ -100,7 +113,6 @@ export function leftLine(model: HubStore) {
             <ul class="left-list">
               ${repeat(rows, rowId, (c) => html`<li>${row(c, "")}</li>`)}
             </ul>
-            ${more ? html`<p class="muted">and ${more} more</p>` : nothing}
             ${
               view.asking
                 ? html`<p>
@@ -124,18 +136,32 @@ export function leftLine(model: HubStore) {
                         End all
                       </button>
                     </div>`
-                : listed.length > 1
+                : rows.length > 1
                   ? html`<button
                       type="button"
-                      class="btn left-end"
+                      class=${`btn left-end ${running.length > 1 ? "" : "left-unsaid"}`}
                       ?disabled=${!model.online}
-                      @click=${() => ends.ask(a, listed)}
+                      @click=${(e: Event) => {
+                        letGo(e);
+                        ends.ask(a, running);
+                      }}
                     >
-                      ${more ? `End these ${listed.length}…` : "End all…"}
+                      ${more ? `End these ${running.length}…` : "End all…"}
                     </button>`
                   : nothing
+            }
+            ${
+              view.saidMore
+                ? html`<p class=${`muted ${more ? "" : "left-unsaid"}`}>
+                    and ${more} more
+                  </p>`
+                : nothing
             }`
         : nothing
     }
   </div>`;
 }
+
+/** What the press opens below is to be seen: the transcript stops holding the list's place. */
+const letGo = (e: Event) =>
+  e.currentTarget!.dispatchEvent(new Event("let-go", { bubbles: true }));

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -197,6 +198,42 @@ func TestTakesCommand(t *testing.T) {
 	for arg, want := range map[string]bool{"-c": true, "-lc": true, "-l": false, "--norc": false, "c": false} {
 		if takesCommand(arg) != want {
 			t.Error(arg)
+		}
+	}
+}
+
+// A shell's row names all that End on it ends.
+func TestShellRow(t *testing.T) {
+	for script, want := range map[string]string{
+		"sleep 301; true":             "sleep 301",
+		"sleep 301 & sleep 302; wait": "2 commands: sleep 30",
+	} {
+		c := exec.Command("/bin/sh", "-c", script)
+		c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { unix.Kill(-c.Process.Pid, unix.SIGKILL); c.Wait() })
+		root, _ := readProc(c.Process.Pid)
+		var got string
+		for deadline := time.Now().Add(time.Minute); ; time.Sleep(5 * time.Millisecond) {
+			all := []proc{root}
+			entries, _ := os.ReadDir("/proc")
+			for _, e := range entries {
+				pid, _ := strconv.Atoi(e.Name())
+				if p, ok := readProc(pid); ok && p.parent == root.pid && argv(pid)[0] == "sleep" {
+					all = append(all, p)
+				}
+			}
+			if got = command(all, root); strings.HasPrefix(got, want) && (want == "sleep 301" || len(all) == 3) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: %q", script, got)
+			}
+		}
+		if want != "sleep 301" && (!strings.Contains(got, "sleep 301") || !strings.Contains(got, "sleep 302")) {
+			t.Errorf("%s: %q", script, got)
 		}
 	}
 }

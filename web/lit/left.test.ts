@@ -78,19 +78,20 @@ test("a row is ending, then ended or not, and End is back after no answer", asyn
   assert.equal(ends.state(one, command(2)), "");
 });
 
-test("while the list is open no row moves: what ends stays, and what is new goes last", () => {
+test("the open list's rows stay: what ends keeps its place, and what is new is counted", () => {
   const ends = new LeftEnds();
   const pids = (a: Agent) => ends.rows(a).map((c) => c.pid);
   const three = agent("stopped", [command(2), command(3), command(4)]);
   ends.toggle(three);
   const two = agent("stopped", [command(1), command(3), command(4)]);
-  assert.deepEqual(pids(two), [2, 3, 4, 1]);
+  assert.deepEqual(pids(two), [2, 3, 4]);
+  assert.equal(ends.unseen(two), 1);
   assert.equal(ends.state(two, command(2)), "ended");
   assert.equal(ends.state(two, command(3)), "");
-  assert.deepEqual(pids(agent("stopped", [])), [2, 3, 4, 1]);
+  assert.deepEqual(pids(agent("stopped", [])), [2, 3, 4]);
   // The hub can't tell: nothing is said to have ended, and the list comes back.
   assert.deepEqual(pids(agent("stopped")), []);
-  assert.deepEqual(pids(two), [2, 3, 4, 1]);
+  assert.deepEqual(pids(two), [2, 3, 4]);
   ends.toggle(two);
   assert.deepEqual(pids(two), [1, 3, 4]);
 });

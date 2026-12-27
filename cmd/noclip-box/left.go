@@ -155,19 +155,31 @@ func takesCommand(arg string) bool {
 	return len(arg) > 1 && arg[0] == '-' && arg[1] != '-' && strings.HasSuffix(arg, "c")
 }
 
-// command is what a row shows. A shell given -c, such as the one a harness
-// starts commands through, says less than the command under it.
+// command is what a row shows, and so what End on it ends. A shell given -c,
+// such as the one a harness starts commands through, says less than what runs
+// under it: the row names that, all of it, as End ends all.
 func command(all []proc, root proc) string {
 	args := argv(root.pid)
+	s := strings.Join(args, " ")
 	switch filepath.Base(args[0]) {
 	case "sh", "bash", "dash", "zsh", "fish":
 		if slices.ContainsFunc(args[1:], takesCommand) {
-			if i := slices.IndexFunc(all, func(p proc) bool { return p.parent == root.pid }); i >= 0 {
-				args = argv(all[i].pid)
+			var under []string
+			for _, p := range all {
+				if p.parent == root.pid {
+					under = append(under, strings.Join(argv(p.pid), " "))
+				}
+			}
+			switch n := len(under); {
+			case n == 1:
+				s = under[0]
+			case n > 1:
+				// The count first: it stays when the rest is cut.
+				s = strconv.Itoa(n) + " commands: " + strings.Join(under, ", ")
 			}
 		}
 	}
-	s := strings.ToValidUTF8(strings.Join(args, " "), "\uFFFD")
+	s = strings.ToValidUTF8(s, "\uFFFD")
 	for len(s) > maxLeftCommand {
 		_, n := utf8.DecodeLastRuneInString(s)
 		s = s[:len(s)-n]
