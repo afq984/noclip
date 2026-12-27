@@ -720,8 +720,8 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.dragFiles = false;
     const m = this.hub;
     if (m.route === newAgent) {
-      // A start under way has its files.
-      if (m.agentStart.waiting || m.agentStart.saving) return;
+      // None while what's saved is read, or while a start is under way.
+      if (m.agentStart.held) return;
       if (startTakesFiles(m)) m.boxFiles.add(m, newDraft, dropped(data));
       else if (m.boxSupport?.attach) m.boxFiles.say(newDraft, hostFilesOnly);
     } else if (takesFiles(m, m.agent))
@@ -759,7 +759,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     if (event.target.matches(".new-composer .field")) {
       const data = event.clipboardData;
       if (!data?.files.length) return;
-      if (m.agentStart.waiting || m.agentStart.saving) return;
+      if (m.agentStart.held) return;
       if (startTakesFiles(m)) {
         if (m.boxFiles.paste(m, newDraft, data)) event.preventDefault();
       } else if (m.boxSupport?.attach && pastesFiles(data)) {

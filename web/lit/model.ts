@@ -795,6 +795,7 @@ export class HubStore extends HubState {
       creating,
       starting,
       draft,
+      older,
       boxSends,
       resumes,
       recordsShown,
@@ -818,6 +819,7 @@ export class HubStore extends HubState {
       this.storage.get<Creating>("boxCreate"),
       this.storage.get<Starting[]>("newStarts"),
       this.storage.get<Choice>("newForm"),
+      this.storage.get<Starting>("agentStart"),
       this.storage.get<SavedBoxSends>("boxSends"),
       this.storage.get<Resume[]>("agentResume"),
       this.storage.get<boolean>("recordsShown"),
@@ -841,7 +843,7 @@ export class HubStore extends HubState {
     this.boxSupport = boxSupport;
     this.boxCreate.restore(creating);
     this.boxFiles.restore(files);
-    if (draft) this.agentStart.restore(this, draft, starting);
+    if (draft && !older) this.agentStart.restore(this, draft, starting);
     else if (await this.agentStart.takeOver(this, this.drafts[newAgent]))
       this.dropDraft(newAgent);
     // Before the messages: one restored as taken may carry the words.

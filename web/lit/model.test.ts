@@ -1996,6 +1996,8 @@ async function creator(
   t: { after: (fn: () => void) => void },
   hub: MockHub,
   storage = new Map<string, unknown>(),
+  /** Done while the app loads: before it has asked for what's saved, and as that's read. */
+  meanwhile?: (model: HubStore) => void,
 ) {
   const model = new HubStore();
   model.route = "/";
@@ -2024,7 +2026,11 @@ async function creator(
       return true;
     },
   });
-  model.storage.get = async <T>(key: string) => storage.get(key) as T;
+  model.storage.get = async <T>(key: string) => {
+    const value = storage.get(key) as T;
+    if (key === "newForm") queueMicrotask(() => meanwhile?.(model));
+    return value;
+  };
   const sent: { t: string; key?: string }[] = [];
   const transport = hub.transport();
   const send = transport.send.bind(transport);
@@ -2033,6 +2039,7 @@ async function creator(
     send(m);
   };
   t.after(() => model.dispose());
+  meanwhile?.(model);
   await model.start(new Session(transport, mockAuth, model.resume));
   await settle();
   const boxSent = () => sent.filter((m) => m.t.startsWith("box."));
@@ -2161,16 +2168,19 @@ test("a box is started once after its Create, and a hub that starts no agents ti
 });
 
 /** A model on the New agent screen of a hub with a host, one place ticked. */
+// No browser here: the screen turns into the conversation through the history.
+function browser(t: { after: (fn: () => void) => void }) {
+  Object.assign(globalThis, {
+    history: { pushState() {}, replaceState() {} },
+  });
+  t.after(() => Reflect.deleteProperty(globalThis, "history"));
+}
 async function starter(
   t: { after: (fn: () => void) => void },
   hub: MockHub,
   storage?: Map<string, unknown>,
 ) {
-  // No browser here: the screen turns into the conversation through the history.
-  Object.assign(globalThis, {
-    history: { pushState() {}, replaceState() {} },
-  });
-  t.after(() => Reflect.deleteProperty(globalThis, "history"));
+  browser(t);
   const made = await creator(t, hub, storage);
   const sent = () => made.sent.filter((m) => m.t === "agent.start");
   const start = (text: string) => {
@@ -3388,6 +3398,64 @@ test("a start stays while its message can't be saved", async (t) => {
   await settle();
   assert.equal(keys(a.storage).length, 1);
   assert.equal((a.storage.get("newForm") as { text: string }).text, "go");
+});
+
+test("New agent takes no input until what's saved has been read", async (t) => {
+  browser(t);
+  for (const [key, value] of [
+    ["newForm", { text: "saved", harness: "codex" }],
+    // The first load after an update.
+    ["drafts", { "/new": "saved" }],
+  ] as const) {
+    const storage = new Map<string, unknown>([[key, value]]);
+    const hub = codexHost();
+    const held: boolean[] = [];
+    const { model } = await creator(t, hub, storage, (model) => {
+      model.route = "/new";
+      held.push(model.agentStart.held);
+      model.setDraft("t");
+      model.agentStart.choose(model, { harness: "claude" });
+    });
+    assert.equal(model.draft, "saved", key);
+    assert.deepEqual(held, [true, true]);
+    assert.equal(model.agentStart.held, false);
+    const again = await creator(t, hub, storage);
+    again.model.navigate("/new");
+    assert.equal(again.model.draft, "saved", key);
+  }
+});
+
+test("an older app's start moves past a draft that's already here, whose words stay", async (t) => {
+  browser(t);
+  const storage = new Map<string, unknown>([
+    ["newForm", { text: "new words", files: [] }],
+    ["drafts", { "/new": "old words" }],
+    [
+      "agentStart",
+      {
+        key: "k1",
+        box: "host",
+        harness: "claude",
+        folder: "d",
+        message: { rid: `b${"1".repeat(64)}`, text: "go" },
+        pressed: Date.now(),
+      },
+    ],
+  ]);
+  const { sent } = await creator(t, codexHost(), storage);
+  await settle();
+  assert.equal(sent.filter((m) => m.t === "agent.start").length, 1);
+  assert.equal(storage.get("agentStart"), undefined);
+  assert.equal((storage.get("newForm") as { text: string }).text, "new words");
+  assert.deepEqual(storage.get("drafts"), { "/new": "old words" });
+});
+
+test("what an older app saved stays where it is while it can't be taken over", async (t) => {
+  const storage = new Map<string, unknown>([["drafts", { "/new": "go" }]]);
+  await creator(t, codexHost(), storage, (model) => {
+    model.storage.rewrite = async () => false;
+  });
+  assert.deepEqual(storage.get("drafts"), { "/new": "go" });
 });
 
 test("a start's message is saved before the start is dropped", async (t) => {

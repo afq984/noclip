@@ -282,6 +282,7 @@ export class AgentStart {
     { box: string; agent: string; text: string; uses: Uses } | undefined
   >(undefined);
   private sent = 0;
+  private read = new Signal.State(false);
   /** While a press is being saved: nothing says it's under way, the field takes no typing,
    * and a second press does nothing. */
   private keeping = new Signal.State(false);
@@ -322,6 +323,11 @@ export class AgentStart {
   }
   get waiting() {
     return !!this.asking || !!this.made.get();
+  }
+  /** Whether New agent takes no input: until what's saved has been read, which anything done
+   * before would be written over or lost to, and while a start is under way. */
+  get held() {
+    return !this.read.get() || this.saving || this.waiting;
   }
   /** What's being started. It stays in the field until the screen is the conversation. */
   get text() {
@@ -394,6 +400,7 @@ export class AgentStart {
     return this.chosen.get().text ?? "";
   }
   write(model: HubStore, text: string) {
+    if (!this.read.get()) return;
     this.chosen.set({ ...this.chosen.get(), text });
     // A start given back is discarded with its words.
     const record = this.record.get();
@@ -569,7 +576,7 @@ export class AgentStart {
   }
   choose(model: HubStore, choice: Choice) {
     // A start is asked with what was chosen when it was pressed, until it's answered.
-    if (this.saving || this.waiting) return;
+    if (this.held) return;
     this.refused.set(undefined);
     const before = this.chosen.get();
     const { harness } = choice;
@@ -598,6 +605,7 @@ export class AgentStart {
     // Undefined while one is still being uploaded, or can't be.
     const files = model.boxFiles.ready(newDraft);
     return (
+      this.read.get() &&
       !!files &&
       !tooManyFiles(model, files) &&
       // Files go to the host, and not with a command: none is left behind.
@@ -669,21 +677,31 @@ export class AgentStart {
     this.watch(model);
     await this.send(model);
   }
-  /** Once, at the first load with these records: takes over what an app from before them kept,
-   * `text` being its draft here. All in one write, so that of two tabs that load at once the
-   * later keeps what the first has. False if nothing could be written. */
+  /** At the first load with these records: takes over what an app from before them kept, `text`
+   * being its draft here. What's taken goes from where it was in the same write that stores it
+   * anew, so that of two tabs that load at once the later keeps what the first has. A draft
+   * that's already here stays, and the older words with their own. True if the words were
+   * taken. */
   async takeOver(model: HubStore, text: string | undefined) {
     model.boxFiles.move(model, newAgent, newDraft);
     const files = model.boxFiles.of(newDraft).map((f) => f.id);
     let form: Choice | undefined;
     let starts: Starting[] | undefined;
+    let taken = false;
     const written = await model.storage.rewrite(
-      ["newForm", "newStarts", "agentChoice", "agentStart"],
+      ["newForm", "newStarts", "agentChoice", "agentStart", "drafts"],
       (stored) => {
         form = stored.newForm as Choice | undefined;
         starts = stored.newStarts as Starting[] | undefined;
-        if (form) return {};
         const start = stored.agentStart as Starting | undefined;
+        const changes: Record<string, unknown> = {};
+        if (start) {
+          if (!starts?.some((s) => s.key === start.key))
+            starts = [...(starts ?? []), start];
+          changes.newStarts = starts;
+          changes.agentStart = undefined;
+        }
+        if (form) return changes;
         // An older app left the message it waited on in the field, an unsure one's too.
         const its =
           start &&
@@ -696,20 +714,24 @@ export class AgentStart {
           files,
           ...(its ? { from: start.key } : {}),
         };
-        starts = start ? [start] : [];
+        taken = true;
+        const drafts = { ...(stored.drafts as object | undefined) };
+        delete (drafts as Record<string, string>)[newAgent];
         return {
+          ...changes,
           newForm: form,
-          newStarts: starts,
+          newStarts: starts ?? [],
           agentChoice: undefined,
-          agentStart: undefined,
+          drafts,
         };
       },
     );
     this.restore(model, form, starts);
-    return written;
+    return written && taken;
   }
   /** What an earlier run saved. A start goes at the next welcome. */
   restore(model: HubStore, draft: Choice | undefined, starts: Starting[] = []) {
+    this.read.set(true);
     this.chosen.set(draft ?? {});
     const own = ownStart();
     const newest = [...starts].sort(
@@ -873,6 +895,7 @@ export class AgentStart {
   /** The pairing ended: nothing of it is asked again. */
   reset() {
     this.stop();
+    this.read.set(false);
     this.record.set(undefined);
     this.chosen.set({});
     this.refused.set(undefined);
