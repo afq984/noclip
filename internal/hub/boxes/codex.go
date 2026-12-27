@@ -157,7 +157,7 @@ func takesNext(ctx context.Context, c *sql.Conn, w input, turn string) (ok bool,
 			FROM box_inputs i JOIN box_requests r USING(box,source,request_key)
 			WHERE i.box=?1 AND i.instance=?2 AND i.process=?3 AND r.kind='message' ORDER BY i.input_id DESC LIMIT 1),1),
 		EXISTS (SELECT 1 FROM box_events e INDEXED BY box_event_match WHERE e.box=?1 AND e.matched_hub_id=?4 AND e.kind='untaken')
-			OR ?7<>'' AND EXISTS (SELECT 1 FROM box_requests r JOIN box_inputs i USING(box,source,request_key)
+			OR ?7<>'' AND EXISTS (SELECT 1 FROM box_requests r INDEXED BY box_request_job JOIN box_inputs i USING(box,source,request_key)
 				WHERE r.box=?1 AND r.job=?5 AND r.kind='interrupt' AND r.turn=?7 AND i.outcome<>'notWritten'),
 		(SELECT adapter_state FROM box_processes WHERE box=?1 AND instance=?2 AND process=?3)`,
 		w.Box, w.Instance, w.Process, w.HubID, w.Job, w.Source, turn).Scan(&ok, &barred, &state)

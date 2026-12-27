@@ -139,7 +139,10 @@ func TestTook(t *testing.T) {
 		`{"type":"event_msg","payload":{"type":"item_completed","turn_id":"b","item":{"type":"McpToolCall","id":"c","result":` +
 		`{"structured_content":{"type":"task_started","turn_id":"b","client_id":"` + id(3) + `"}}}}}` + "\n"
 	many := strings.Repeat(callRow+fmt.Sprintf(commandRow, strings.Repeat("x", 9000))+outputRow, 40)
-	line, err := SteerLine(id(3), thread, "b", "And this.")
+	filed := func(turn string) string {
+		return strings.Replace(promptRow, `"turn_id":"a"`, `"turn_id":"`+turn+`"`, 1)
+	}
+	line, err := SteerLine(id(3), thread, "b", "Again")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,6 +156,10 @@ func TestTook(t *testing.T) {
 		"taken and quoted":      {started("b") + has("b", 3) + quotes, true, true},
 		"taken, then more":      {started("b") + has("b", 3) + started("c") + has("c", 4) + many, true, true},
 		"not taken, then more":  {started("b") + has("b", 1) + started("c") + has("c", 4), false, true},
+		"not named yet":         {started("b") + many + filed("b"), true, true},
+		"same words, another":   {started("b") + filed("b") + has("b", 1) + many, false, true},
+		"same words, and it":    {started("b") + filed("b") + has("b", 1) + filed("b") + started("c"), true, true},
+		"same words, earlier":   {started("a") + filed("a") + started("b") + many, false, true},
 		"another turn alone":    {started("c") + has("c", 4), false, false},
 		"the turn is only told": {quotes, false, false},
 		"nothing":               {"", false, false},
@@ -162,8 +169,8 @@ func TestTook(t *testing.T) {
 			t.Errorf("%s: %v (%v)", name, got, err)
 		}
 	}
-	elsewhere, _ := SteerLine(id(3), id(9), "b", "And this.")
-	prompt, _ := PromptLine(id(3), thread, "And this.")
+	elsewhere, _ := SteerLine(id(3), id(9), "b", "Again")
+	prompt, _ := PromptLine(id(3), thread, "Again")
 	for name, bad := range map[string]struct {
 		home string
 		line []byte

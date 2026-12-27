@@ -83,8 +83,9 @@ says by beginning an item with the message's `clientId`. With an Interrupt in be
 - **Taken** is the receipt `started`.
 - **Refused, or not taken by the turn's end,** is the event `untaken`. The message goes back on hold in its place, so no
   later one overtakes it, and is the next prompt. No turn is tried twice.
-- **The process ends before Codex says either,** as at a Stop. Then the file of the thread decides (`codex.Took`): it has
-  the message exactly if the thread goes on with it (**measured** 80 times, 0.180.0). Only if the file can't be read or
+- **The process ends before Codex says either,** as at a Stop. Then the file of the thread decides (`codex.Took`): it
+  has the message exactly if the thread goes on with it (**measured** 80 times, 0.180.0). A process that is killed may
+  not have named it yet (15 of 220 times), and then its words in that turn say it. Only if the file can't be read or
   doesn't have the turn is the message "unconfirmed". It's never sent again.
 
 Nothing goes into a turn once an Interrupt of it is saved. What Codex does take before a turn completes, it answers

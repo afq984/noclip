@@ -105,6 +105,7 @@ func Took(ctx context.Context, home string, line []byte) (bool, error) {
 		return false, err
 	}
 	defer r.Close()
+	text, named := PromptText(line), int64(-1) // where the row begins that names the message before it
 	for at := r.End; ; {
 		if err := ctx.Err(); err != nil {
 			return false, err
@@ -116,28 +117,39 @@ func Took(ctx context.Context, home string, line []byte) (bool, error) {
 			return false, errors.New("codex: the file doesn't have the turn")
 		}
 		at = row.Off
-		if !bytes.Contains(row.Data, []byte(id)) && !bytes.Contains(row.Data, []byte("task_started")) {
+		if !slices.ContainsFunc([]string{`"UserMessage"`, `"user"`, `"task_started"`}, func(s string) bool { return bytes.Contains(row.Data, []byte(s)) }) {
 			continue
 		}
 		var v struct {
 			Type    string
 			Payload struct {
-				Type string
-				Turn string `json:"turn_id"`
-				Item struct {
+				Type, Role string
+				Turn       string `json:"turn_id"`
+				Item       struct {
 					Type string
 					ID   string `json:"client_id"`
 				}
+				Content []struct{ Text string }
+				In      struct {
+					Turn string `json:"turn_id"`
+				} `json:"internal_chat_message_metadata_passthrough"`
 			}
 		}
-		if json.Unmarshal(row.Data, &v) != nil || v.Type != "event_msg" {
+		if json.Unmarshal(row.Data, &v) != nil {
 			continue
 		}
 		switch p := v.Payload; {
-		case p.Type == "item_completed" && p.Item.Type == "UserMessage" && p.Item.ID == id:
-			return true, nil
-		case p.Type == "task_started" && p.Turn == turn:
+		case v.Type == "event_msg" && p.Type == "item_completed" && p.Item.Type == "UserMessage":
+			if p.Item.ID == id {
+				return true, nil
+			}
+			named = row.Off
+		case v.Type == "event_msg" && p.Type == "task_started" && p.Turn == turn:
 			return false, nil
+		// Codex files the message first, and can be killed before it names it.
+		case v.Type == "response_item" && p.Type == "message" && p.Role == "user" && p.In.Turn == turn && row.Next != named &&
+			len(p.Content) == 1 && p.Content[0].Text == text:
+			return true, nil
 		}
 	}
 }
