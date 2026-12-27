@@ -1,7 +1,7 @@
 > {"id":"initialize:00000000-0000-4000-8000-000000000001","method":"initialize","params":{"clientInfo":{"name":"noclip","version":"1"}}}
 < {"id":"initialize:00000000-0000-4000-8000-000000000001","result":{"platformOs":"linux"}}
 > {"method":"initialized"}
-> {"id":"thread/start:00000000-0000-4000-8000-000000000002","method":"thread/start","params":{"cwd":"/home/test/project","developerInstructions":"Fixture instructions."}}
+> {"id":"thread/start:00000000-0000-4000-8000-000000000002","method":"thread/start","params":{"developerInstructions":"Fixture instructions."}}
 < {"id":"thread/start:00000000-0000-4000-8000-000000000002","result":{"thread":{"id":"10000000-0000-4000-8000-000000000001","status":{"type":"idle"}}}}
 > {"id":"turn/start:00000000-0000-4000-8000-000000000003","method":"turn/start","params":{"clientUserMessageId":"00000000-0000-4000-8000-000000000003","input":[{"text":"First","text_elements":[],"type":"text"}],"threadId":"10000000-0000-4000-8000-000000000001"}}
 < {"id":"turn/start:00000000-0000-4000-8000-000000000003","result":{"turn":{"error":null,"id":"10000000-0000-4000-8000-000000000002","status":"inProgress"}}}

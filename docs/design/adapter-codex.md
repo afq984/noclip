@@ -173,6 +173,16 @@ server's question itself, and a command that the model marks `require_escalated`
 can't ask. Its own questions reach noclip only with the feature `default_mode_request_user_input`. In a box it keeps what
 its configuration says.
 
+**No start marks a folder as trusted.** Codex runs what the `.codex/config.toml` of a folder names, such as MCP servers,
+only in a folder that the user trusts, and its terminal asks for that. Its app-server doesn't ask: a `thread/start` that
+names the folder (`cwd`), with leave to write there, saves it in the user's `~/.codex/config.toml` as trusted, and the
+servers start before any message. The leave can also come from the user's own `sandbox_mode`, so leaving it out of the
+request isn't enough. So noclip doesn't name the folder: the app-server runs in it, and the thread gets that one. The
+thread has the whole access from its start, so there is no turn without it, whoever begins that turn. A `thread/resume`
+names both and saves nothing. In a folder that the user trusted, or a worktree or a subfolder of it, the settings count.
+`AGENTS.md` is read in any folder that isn't marked as untrusted. (All **measured**, 0.177.3 and 0.180.0;
+`TestRealCodexUntrusted`.)
+
 ## Going back
 
 A hub that doesn't know Codex agents, one without `agent_starts`, can't open a box that has a live one, and the Claude
@@ -184,6 +194,9 @@ the taking: usually some milliseconds, or as long as the model's server takes to
 message, once, but that hub doesn't see it. It holds what is sent to the agent later, and at a Stop of the agent it says
 "unconfirmed" of the first message and "Not sent" of the held ones. After a Resume the user sends those again. The newer
 hub also holds them until the Stop, but finds the first one in Codex's file. (**Tried** with 0.180.0.)
+
+A hub that names the folder in `thread/start` has Codex trust it with each new agent. noclip leaves what is saved so in
+Codex's settings: it can't tell that from what the user trusted. The thread itself is the same for either hub.
 
 A hub without `turn_models` names no model in a message, so a pick that waits isn't used until the newer hub is back. One
 that was used is Codex's own by then, and stays. (**Tried** with 0.180.0, with agents at work each way.)

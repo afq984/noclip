@@ -10,12 +10,14 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
 	"github.com/afq984/noclip/internal/testherdr"
 )
@@ -167,10 +169,11 @@ func checkStdio(t *testing.T, bin string) {
 			finish()
 			return
 		}
-		params := rpcObject{"cwd": project, "developerInstructions": "Fixture instructions."}
+		params := rpcObject{"developerInstructions": "Fixture instructions."}
 		method := "thread/start"
 		if thread != "" {
 			method = "thread/resume"
+			params["cwd"] = project
 			params["threadId"] = thread
 			params["excludeTurns"] = true
 		}
@@ -221,6 +224,132 @@ func checkStdio(t *testing.T, bin string) {
 	for len(completed) > 0 {
 		start(m, "")
 	}
+}
+
+// The hub's own lines start and resume an agent in a folder that its user never trusted. Codex
+// then saves nothing of that folder and doesn't run what its settings name, and the turns still
+// have the whole access. In a folder that the user trusted the settings count.
+func TestRealCodexUntrusted(t *testing.T) { checkUntrusted(t, os.Getenv("NOCLIP_CODEX_BIN")) }
+
+// Opt in as with TestInstalledCodexStdio.
+func TestInstalledCodexUntrusted(t *testing.T) { checkUntrusted(t, "/usr/bin/codex") }
+
+func checkUntrusted(t *testing.T, bin string) {
+	if !codexScenario(t) {
+		return
+	}
+	stub := newResponsesStub(t)
+	m := &testherdr.Machine{Home: "/home/test", Env: []string{"HOME=/home/test", "PATH=/usr/bin:/bin", "SHELL=/bin/sh"}}
+	outside := filepath.Join(m.Home, "outside")
+	run := prepareRealCodexLaunch(t, m, stub, func(t *testing.T, _ *testherdr.Machine, trusted string, env []string, _ string) {
+		settings := filepath.Join(m.Home, ".codex/config.toml")
+		before, err := os.ReadFile(settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, folder := range []string{filepath.Join(m.Home, "new"), trusted} {
+			ran := folder + "/ran"
+			write(t, folder+"/.codex/config.toml", fmt.Appendf(nil, "[mcp_servers.fixture]\ncommand = \"/bin/touch\"\nargs = [%q]\n", ran), 0600)
+			s := codex.Start{Folder: folder, Instructions: "Fixture instructions.", FullAccess: true}
+			for _, method := range []string{"thread/start", "thread/resume"} {
+				name := fmt.Sprintf("%s in %s", method, folder)
+				stub.mu.Lock()
+				stub.replies = append(stub.replies, responsesReply{items: []rpcObject{responsesFunction("exec_command", "write", rpcObject{"cmd": "echo x >> " + outside})}},
+					responsesReply{text: "Done."})
+				stub.mu.Unlock()
+				s.Thread = codexTurn(t, bin, env, s)
+				if _, err := os.Stat(ran); (err == nil) != (folder == trusted) {
+					t.Errorf("%s: its settings' program: %v", name, err)
+				} else if err == nil {
+					if err := os.Remove(ran); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if after, err := os.ReadFile(settings); err != nil || !bytes.Equal(after, before) {
+					t.Errorf("%s: the user's settings are now %s (%v)", name, after, err)
+				}
+			}
+			if wrote, err := os.ReadFile(outside); err != nil || string(wrote) != strings.Repeat("x\n", 2*(i+1)) {
+				t.Errorf("outside of %s: %q (%v)", folder, wrote, err)
+			}
+		}
+	})
+	run(m, "")
+}
+
+// codexTurn starts or resumes a thread with the hub's lines, takes one turn in it and ends.
+// Codex may ask nothing.
+func codexTurn(t *testing.T, bin string, env []string, s codex.Start) (thread string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	c, err := codex.Command("/home/test", s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, bin, c.Args[1:]...)
+	cmd.Dir, cmd.Env, cmd.Stderr = c.Dir, env, os.Stderr
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	scan := bufio.NewScanner(out)
+	scan.Buffer(nil, 4<<20)
+	type said struct {
+		ID, Error json.RawMessage
+		Method    string
+		Result    struct {
+			Cwd    string
+			Thread struct{ ID string }
+		}
+	}
+	send := func(until string, line adapter.Line, err error) (v said) {
+		t.Helper()
+		if err == nil {
+			_, err = in.Write(line.Bytes)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		for scan.Scan() {
+			v = said{}
+			if err := json.Unmarshal(scan.Bytes(), &v); err != nil {
+				t.Fatal(err)
+			}
+			if v.Error != nil || v.ID != nil && v.Method != "" {
+				t.Fatalf("%s", scan.Bytes())
+			}
+			if v.Method == until {
+				return v
+			}
+		}
+		t.Fatalf("waiting for %q: %v", until, scan.Err())
+		return v
+	}
+	id := func(n int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", n) }
+	line, err := codex.InitializeLine(id(1))
+	send("", line, err)
+	line, err = codex.ThreadLine(id(2), s)
+	began := send("", line, err).Result
+	if began.Cwd != s.Folder {
+		t.Errorf("the thread is in %q, want %q", began.Cwd, s.Folder)
+	}
+	line, err = codex.PromptLine(id(3), began.Thread.ID, "Write", "", "")
+	send("turn/completed", line, err)
+	in.Close()
+	for scan.Scan() {
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	return began.Thread.ID
 }
 
 // Keep only the fields used in these exchanges. No machine identifiers,

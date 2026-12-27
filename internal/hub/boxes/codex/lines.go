@@ -67,12 +67,15 @@ func InitializeLine(id string) (adapter.Line, error) {
 	return request(id, "initialize", object{"clientInfo": object{"name": "noclip", "version": "1"}})
 }
 
-// ThreadLine is one journaled write after initialize succeeds.
+// ThreadLine is one journaled write after initialize succeeds. A new thread is in the app-server's
+// own folder, which Command names, and the line doesn't: Codex saves a folder that it's asked to
+// start a thread in, with leave to write there, as one that the user trusts, and then runs what the
+// settings in that folder name. It doesn't for a thread/resume.
 func ThreadLine(id string, s Start) (adapter.Line, error) {
 	if !s.valid() {
 		return adapter.Line{}, ErrInput
 	}
-	method, p := "thread/start", object{"cwd": s.Folder, "developerInstructions": s.Instructions}
+	method, p := "thread/start", object{"developerInstructions": s.Instructions}
 	if s.Model != "" {
 		p["model"] = s.Model
 	}
@@ -83,7 +86,7 @@ func ThreadLine(id string, s Start) (adapter.Line, error) {
 		p["approvalPolicy"], p["sandbox"] = "never", "danger-full-access"
 	}
 	if s.Thread != "" {
-		method, p["threadId"], p["excludeTurns"] = "thread/resume", s.Thread, true
+		method, p["threadId"], p["cwd"], p["excludeTurns"] = "thread/resume", s.Thread, s.Folder, true
 	}
 	line, err := request(id, method, p)
 	if err == nil {

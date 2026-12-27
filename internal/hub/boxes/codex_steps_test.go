@@ -222,7 +222,7 @@ func TestCodexStarts(t *testing.T) {
 		t.Errorf("%+v was sent %s", d, codexSent(t, dir))
 	}
 	first := codexAsked(t, dir, 2)
-	if first.Cwd != dir || first.ApprovalPolicy != "" || first.Sandbox != "" || first.Model != "Big 1.0" || first.Config.Effort != "high" || first.ThreadID != "" ||
+	if first.Cwd != "" || first.ApprovalPolicy != "" || first.Sandbox != "" || first.Model != "Big 1.0" || first.Config.Effort != "high" || first.ThreadID != "" ||
 		!strings.HasPrefix(first.DeveloperInstructions, "Started by owner in noclip.") || !strings.Contains(first.DeveloperInstructions, "noclip-msg send ID") {
 		t.Errorf("asks for %+v", first)
 	}
@@ -246,7 +246,7 @@ func TestCodexStarts(t *testing.T) {
 	check(t, err)
 	f.m.Wake(id)
 	f.ready(t, id, "x")
-	first.ThreadID, first.Model, first.Config.Effort = thread1, "", "" // the thread has them
+	first.ThreadID, first.Cwd, first.Model, first.Config.Effort = thread1, dir, "", "" // the thread has a model and an effort
 	if got := codexAsked(t, dir, 5); got != first || codexSent(t, dir) != upTo["thread"]+" initialize initialized thread/resume" {
 		t.Errorf("asks for %+v, was sent %s", got, codexSent(t, dir))
 	}
@@ -319,8 +319,9 @@ func TestCodexOnHost(t *testing.T) {
 	if sent := codexSent(t, dir); sent != upTo["thread"]+" turn/start turn/interrupt initialize initialized thread/resume" {
 		t.Error("was sent", sent)
 	}
-	for _, n := range []int{2, 7} {
-		if got := codexAsked(t, dir, n); got.ApprovalPolicy != "never" || got.Sandbox != "danger-full-access" || got.Cwd != dir {
+	// A start that named the folder would have Codex trust it.
+	for n, folder := range map[int]string{2: "", 7: dir} {
+		if got := codexAsked(t, dir, n); got.ApprovalPolicy != "never" || got.Sandbox != "danger-full-access" || got.Cwd != folder {
 			t.Errorf("line %d asks for %+v", n, got)
 		}
 	}
