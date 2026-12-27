@@ -73,6 +73,8 @@ async function run(t: T, hub: MockHub, storage = new Map<string, unknown>()) {
 }
 
 test("a message is saved before it's posted, and a later run posts it again under its rid", async (t) => {
+  // A request without a reply: its wait mustn't outlast the test.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const hub = boxHub("background");
   hub.holdSendRequests(true);
   const first = await run(t, hub);
@@ -360,6 +362,8 @@ for (const reload of [false, true])
   });
 
 test("what's sent, shown and saved has only the newlines and tabs a box takes", async (t) => {
+  // A request without a reply: its wait mustn't outlast the test.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const hub = boxHub("background");
   hub.holdSendRequests(true);
   const app = await run(t, hub);
@@ -523,6 +527,8 @@ const line = ({ model }: { model: HubStore }, i: number) => {
 };
 
 test("a message just sent reads sending from the first, with no Cancel", async (t) => {
+  // A request without a reply: its wait mustn't outlast the test.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const hub = boxHub("working");
   hub.holdSendRequests(true);
   const app = await run(t, hub);
@@ -553,6 +559,8 @@ test("one behind a message the hub put off is held with it", async (t) => {
 });
 
 test("while a tapped notification is checked, only a message already posted reads sending", async (t) => {
+  // A request without a reply: its wait mustn't outlast the test.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const hub = boxHub("working");
   hub.holdSendRequests(true);
   const app = await run(t, hub);
