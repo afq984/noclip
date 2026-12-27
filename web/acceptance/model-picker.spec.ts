@@ -415,14 +415,14 @@ test.describe("desk", () => {
   });
 });
 
-/** Whether a row is in the sheet's view, above the part that stays at its end. */
+/** Whether a row is in the sheet's view, between its title and the part that stays at its end. */
 const seen = (page: Page, name: string) =>
   model(page, name).evaluate((row) => {
     const sheet = row.closest(".sheet")!,
       end = sheet.querySelector(".model-end")!;
     const at = row.getBoundingClientRect(),
-      { top } = sheet.getBoundingClientRect();
-    return at.top >= top && at.bottom <= end.getBoundingClientRect().top;
+      { bottom } = sheet.querySelector(".model-title")!.getBoundingClientRect();
+    return at.top >= bottom && at.bottom <= end.getBoundingClientRect().top;
   });
 
 for (const [size, viewport] of [
@@ -481,11 +481,19 @@ for (const [size, viewport] of [
       await expect(models(page)).toHaveCount(16);
       await marked(page, "Model 14.0");
       await expect.poll(() => seen(page, "Model 14.0")).toBe(true);
+      // It opens amid its neighbours, and the way out is there.
+      expect(await seen(page, "Model 13.0")).toBe(true);
+      expect(await seen(page, "Model 15.0")).toBe(true);
+      const close = picker(page).getByRole("button", { name: "Close dialog" });
+      await expect(close).toBeInViewport({ ratio: 1 });
+      await close.click({ trial: true });
       await expect(effort(page, "high")).toBeInViewport({ ratio: 1 });
       // The levels stay where they are while the models scroll.
-      const at = await effort(page, "high").boundingBox();
+      // A scrolled sheet may place them a part of a pixel off.
+      const top = async () => (await effort(page, "high").boundingBox())!.y;
+      const at = await top();
       await model(page, "Model 2.0").scrollIntoViewIfNeeded();
-      expect(await effort(page, "high").boundingBox()).toEqual(at);
+      expect(Math.abs((await top()) - at)).toBeLessThan(0.5);
 
       // Tab goes to a level without moving the models, and to a model below it comes into view.
       const first = await model(page, "Model 1.0").boundingBox();

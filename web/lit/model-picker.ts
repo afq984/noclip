@@ -93,8 +93,8 @@ function end(
   </div>`;
 }
 
-/** Keeps the marked model in view: when the picker opens, when the mark moves, and when the end
- * of the sheet grows over it. */
+/** Keeps the marked model in view: when the picker opens, amid its neighbours; when the mark
+ * moves; and when the end of the sheet grows over it. The title and × stay above the models. */
 class PickerSheet extends SheetElement {
   private marked: Element | null = null;
   /** How much of the sheet its end covered. */
@@ -102,14 +102,18 @@ class PickerSheet extends SheetElement {
   protected updated() {
     const sheet = this.querySelector<HTMLElement>(".sheet")!,
       end = this.querySelector<HTMLElement>(".model-end")?.offsetHeight ?? 0,
+      head = this.querySelector<HTMLElement>(".model-title")!.offsetHeight,
       row = this.querySelector(".model-row[aria-pressed=true]");
     // For style.css: also the row that Tab goes to stops above the end.
     sheet.style.setProperty("--model-end", `${end}px`);
+    sheet.style.setProperty("--model-head", `${head}px`);
     if (row) {
       const { top, bottom } = sheet.getBoundingClientRect(),
         at = row.getBoundingClientRect();
-      const seen = at.top >= top && at.bottom <= bottom - this.covered;
-      if (row !== this.marked || seen) row.scrollIntoView({ block: "nearest" });
+      const seen = at.top >= top + head && at.bottom <= bottom - this.covered;
+      if (!this.marked) row.scrollIntoView({ block: "center" });
+      else if (row !== this.marked || seen)
+        row.scrollIntoView({ block: "nearest" });
     }
     this.marked = row;
     this.covered = end;
@@ -299,19 +303,20 @@ export class HubModelPicker extends PickerSheet {
           })),
           [
             this.trouble &&
-              html`<p class="model-trouble" role="alert">
-                ${this.trouble.text}
-              </p>`,
-            again &&
-              html`<div>
-                <button
-                  type="button"
-                  class="btn"
-                  ?disabled=${!online}
-                  @click=${() => void this.configure(again)}
-                >
-                  Retry
-                </button>
+              html`<div class="model-trouble">
+                <p role="alert">${this.trouble.text}</p>
+                ${
+                  again
+                    ? html`<button
+                        type="button"
+                        class="btn"
+                        ?disabled=${!online}
+                        @click=${() => void this.configure(again)}
+                      >
+                        Retry
+                      </button>`
+                    : nothing
+                }
               </div>`,
             a?.turn
               ? html`<p class="model-note">
