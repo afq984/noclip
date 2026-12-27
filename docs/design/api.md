@@ -1452,12 +1452,12 @@ the main turn's end and for no `agents`. `commands` don't hold it back, as a ser
 stay shown, since one that ends can start the agent again. When a task ends, Claude Code starts a turn of its own:
 `working`, a new `turn` and `since`, and one more `completionSeq` at its result.
 
-**Models of a harness with `modelNextTurn`,** which is Codex. The two requests are the same, and the hub answers both from
-its records. `agent.models` gives the list that the harness told last in this box, and in `value` and `effort` the pick
-that waits, or else what is in use. `agent.configure` saves a pick for the next turn, and `ok` says what that turn will
-have. To pick what is in use takes back one that waits, also with a model that the list doesn't have: its `value` is then the
-record's `model`. A model picked without an effort gets one that goes with it, and
-is `not_supported` if none does. More in [Codex agents](adapter-codex.md).
+**Models of a harness with `modelNextTurn`,** which is Codex. The two requests are the same, and the hub answers both
+from its records. `agent.models` gives the list that the harness told last in this box, and in `value` and `effort`
+the pick that waits, or else what is in use. `agent.configure` saves a pick for the next turn, and `ok` says what that
+turn will have. To pick what is in use takes back one that waits, also with a model that the list doesn't have: its
+`value` is then the record's `model`. A model picked without an effort gets one that goes with it, and is
+`not_supported` if none does. More in [Codex agents](adapter-codex.md).
 
 **Models of a Claude Code agent.** All that the hub says of them is Claude Code's: it has no list of its own, and
 names none itself. It asks with control requests, which Claude Code answers in about 20 ms, also at work and while it

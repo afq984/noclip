@@ -186,4 +186,4 @@ message, once, but that hub doesn't see it. It holds what is sent to the agent l
 hub also holds them until the Stop, but finds the first one in Codex's file. (**Tried** with 0.180.0.)
 
 A hub without `turn_models` names no model in a message, so a pick that waits isn't used until the newer hub is back. One
-that was used is Codex's own by then, and stays.
+that was used is Codex's own by then, and stays. (**Tried** with 0.180.0, with agents at work each way.)
