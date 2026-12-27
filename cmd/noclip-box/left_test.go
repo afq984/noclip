@@ -80,3 +80,15 @@ func TestLeftRows(t *testing.T) {
 		t.Error("this process:", me, ok)
 	}
 }
+
+// A process is the same one after its parent has ended, and another one once
+// its PID is taken again.
+func TestLeftSameProcess(t *testing.T) {
+	now := []proc{{pid: 12, parent: 1, start: 5}}
+	if !has(now, 12, 5) {
+		t.Error("a child that passed on is skipped")
+	}
+	if has(now, 12, 4) || has(now, 11, 5) {
+		t.Error("another process is taken for it")
+	}
+}

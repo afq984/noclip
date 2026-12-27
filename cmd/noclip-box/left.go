@@ -123,6 +123,12 @@ func roots(all []proc) []proc {
 	return slices.DeleteFunc(slices.Clone(all), func(p proc) bool { return in[p.parent] })
 }
 
+// has says whether all holds the process that pid and start name. Its parent
+// may be another one by now: a child passes on when its parent ends.
+func has(all []proc, pid int, start uint64) bool {
+	return slices.ContainsFunc(all, func(p proc) bool { return p.pid == pid && p.start == start })
+}
+
 // tree is root and every process of all under it.
 func tree(all []proc, root int) []proc {
 	in := map[int]bool{root: true}
@@ -238,7 +244,7 @@ func (b *box) endLeft(q wire.Request) wire.Reply {
 		return wire.Reply{Outcome: "gone"}
 	}
 	all := members(dir)
-	if !slices.ContainsFunc(all, func(p proc) bool { return p.pid == q.PID && p.start == q.Start }) {
+	if !has(all, q.PID, q.Start) {
 		return wire.Reply{Outcome: "gone"}
 	}
 	var held []int
@@ -248,7 +254,7 @@ func (b *box) endLeft(q wire.Request) wire.Reply {
 			continue
 		}
 		// The pidfd holds whatever has the PID now: is it still the member seen?
-		if !slices.Contains(members(dir), p) {
+		if !has(members(dir), p.pid, p.start) {
 			unix.Close(fd)
 			continue
 		}
