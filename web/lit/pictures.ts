@@ -262,12 +262,23 @@ export class HubPicture extends SignalWatcher(LitElement) {
     void this.model.online;
     const words = this.words || this.name;
     const answer = this.answer;
-    const delay = fileDelay(this.model, this.machine);
-    if (delay || answer?.file.error === "box_offline")
+    const delay = fileDelay(this.model, this.machine, answer?.file);
+    if (delay)
       return this.frame(
         html`<span class="picture-said"
           ><bdi>${this.name}</bdi> ·
-          ${delay?.frame ?? (answer?.file.error === "box_offline" && answer.file.reason ? "Boxes are off: " + answer.file.reason : "Box isn't ready yet")}</span
+          ${delay.frame}${
+            delay.retry
+              ? html` ·
+                  <button
+                    type="button"
+                    class="text-button"
+                    @click=${this.again}
+                  >
+                    Try again
+                  </button>`
+              : nothing
+          }</span
         >`,
       );
     if (answer?.file.error === "box_old")

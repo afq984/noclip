@@ -63,15 +63,20 @@ export function choosePicture(
 export const inBox = (machine: string) =>
   isBoxTarget(machine) && machine !== boxMachine("host");
 
-/** What stands in a picture and a viewer until the box can answer. */
+/** What stands in a picture and a viewer until the box can answer.
+ * Only rendering passes the last reply. A refusal while the box is listed
+ * as running must leave the user free to ask again. */
 export function fileDelay(
   model: HubStore,
   machine: string,
+  file?: FileContents,
 ):
   | {
       frame: string;
       words: string;
       start?: Box;
+      failure?: string;
+      retry?: true;
       heading?: string;
     }
   | undefined {
@@ -81,17 +86,26 @@ export function fileDelay(
   const frame = name + " isn't ready yet";
   if (model.boxSupport?.off)
     return { frame, words: "Boxes are off: " + model.boxSupport.off };
-  const status = box && boxStatus(box).status;
-  if (status === "running") return;
-  if (box && boxOffer(box)?.press === "start")
+  if (!box) return { frame, words: frame + "." };
+  if (boxStatus(box).status === "running") {
+    if (file?.error !== "box_offline") return;
+    if (file.reason) {
+      const words = "Boxes are off: " + file.reason;
+      return { frame: words, words, retry: true };
+    }
+    return { frame, words: frame + ".", retry: true };
+  }
+  if (boxOffer(box)?.press === "start")
     return {
       frame: name + " is stopped",
       words: name + " " + stoppedNote(box),
       start: box,
+      failure: model.boxAsks.failure(box),
     };
-  if (!box || status === "starting" || status === "recovering")
+  const words = boxNote(box);
+  if (words === "Starting…" || words === "Recovering")
     return { frame, words: frame + ". The file opens when it is." };
-  return { frame, heading: name + ".", words: boxNote(box) };
+  return { frame: name + ". " + words, heading: name + ".", words };
 }
 
 export function openAgentFile(

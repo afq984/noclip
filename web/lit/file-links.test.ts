@@ -5,6 +5,7 @@ import type { FilePosition } from "../shared/chat.ts";
 import { parseFileTarget, scanFileMarkdown } from "./file-links.ts";
 import type { Box } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
+import { BoxAsks } from "./box-asks.ts";
 import { fileDelay } from "./host-file.ts";
 
 test("shared file link grammar", () => {
@@ -76,7 +77,11 @@ test("the file waits for its box, offering Start only where New agent would", ()
     harnesses: [],
   };
   const support = { off: "" };
-  const model = { boxes: [box], boxSupport: support } as unknown as HubStore;
+  const model = {
+    boxes: [box],
+    boxSupport: support,
+    boxAsks: new BoxAsks(),
+  } as unknown as HubStore;
   const delay = () => fileDelay(model, "box:work");
   assert.equal(fileDelay(model, "box:host"), undefined);
   assert.equal(fileDelay(model, "local"), undefined);
@@ -99,11 +104,81 @@ test("the file waits for its box, offering Start only where New agent would", ()
     delay()?.words,
     "Box work isn't ready yet. The file opens when it is.",
   );
+  box.reason = "start_unconfirmed";
+  assert.equal(delay()?.heading, "Box work.");
+  assert.equal(delay()?.words, "Not confirmed");
+  assert.equal(delay()?.start, undefined);
+  delete box.reason;
   box.phase = "running";
   box.router = "recovering";
   assert.equal(delay()?.frame, "Box work isn't ready yet");
+  assert.equal(
+    delay()?.words,
+    "Box work isn't ready yet. The file opens when it is.",
+  );
+  for (const reason of ["stalled", "recovery_failed"] as const) {
+    box.reason = reason;
+    assert.equal(delay()?.heading, "Box work.");
+    assert.equal(delay()?.words, "Needs a restart");
+    assert.equal(delay()?.frame, "Box work. Needs a restart");
+    assert.equal(delay()?.start, undefined);
+  }
+  delete box.reason;
   delete box.router;
   assert.equal(delay(), undefined);
   support.off = "setup failed";
   assert.equal(delay()?.words, "Boxes are off: setup failed");
+});
+
+test("the file view keeps a refused start's reason with its box", async () => {
+  const box: Box = {
+    box: "work",
+    label: "work",
+    phase: "stopped",
+    harnesses: [],
+  };
+  const model = {
+    online: true,
+    boxes: [box],
+    boxAsks: new BoxAsks(),
+    id: () => "1",
+    askRequest: async () => ({
+      t: "err",
+      code: "box_failed",
+      msg: "the hub is shutting down",
+      detail: { reason: "setup" },
+    }),
+  } as unknown as HubStore;
+  const delay = () => fileDelay(model, "box:work");
+  assert.equal(delay()?.failure, "");
+  await model.boxAsks.send(model, box, "start");
+  assert.equal(delay()?.failure, "Couldn't start: the hub is shutting down");
+  assert.equal(delay()?.start, box);
+  model.boxes[0] = { ...box };
+  assert.equal(delay()?.failure, "");
+});
+
+test("the running box can be tried again after an offline reply", () => {
+  const box: Box = {
+    box: "work",
+    label: "work",
+    phase: "running",
+    harnesses: [],
+  };
+  const support = { off: "" };
+  const model = { boxes: [box], boxSupport: support } as unknown as HubStore;
+  const offline = { error: "box_offline" } as const;
+  const delay = () => fileDelay(model, "box:work", offline);
+  assert.equal(delay()?.words, "Box work isn't ready yet.");
+  assert.equal(delay()?.retry, true);
+  assert.equal(fileDelay(model, "box:work"), undefined);
+  const off = fileDelay(model, "box:work", { ...offline, reason: "setup" });
+  assert.equal(off?.words, "Boxes are off: setup");
+  assert.equal(off?.retry, true);
+  support.off = "setup";
+  assert.equal(delay()?.retry, undefined);
+  support.off = "";
+  box.reason = "stalled";
+  assert.equal(delay()?.retry, undefined);
+  assert.equal(delay()?.words, "Needs a restart");
 });

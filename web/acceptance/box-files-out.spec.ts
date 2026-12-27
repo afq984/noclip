@@ -197,10 +197,20 @@ test("box files out on a phone wait for Start box and keep the open file after S
   await link(page).click();
   await expect(view(page)).toContainText("Box agent-working is stopped.");
   expect(await opens(page)).toEqual([]);
-  await view(page)
-    .getByRole("button", { name: "Start box", exact: true })
-    .click();
+  const start = view(page).getByRole("button", {
+    name: "Start box",
+    exact: true,
+  });
+  await page.evaluate(() => window.__mockHub!.failNextBox("setup"));
+  await start.click();
+  await expect(view(page).getByRole("alert")).toHaveText(
+    "Couldn't start. The hub's log says why.",
+  );
+  await expect(start).toBeEnabled();
+  expect(await opens(page)).toEqual([]);
+  await start.click();
   await expect(view(page).locator("#L2")).toContainText("second line");
+  await expect(view(page).getByRole("alert")).toHaveCount(0);
   await expect(download(page)).toHaveAttribute("href", "/v1/file?t=notes");
   await state(page, "stopped");
   await expect(view(page)).toContainText(
@@ -284,6 +294,7 @@ test("box files out use the same file errors and offer another read", async ({
       "box_reply",
       "noclip can't read this file: Box agent-working gave no usable answer",
     ],
+    ["box_offline", "Box agent-working isn't ready yet."],
     ["changed", "The file changed while it was being read."],
     ["special", "noclip can't read this file: not a regular file"],
   ] as const) {

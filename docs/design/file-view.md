@@ -34,6 +34,8 @@ The box resolves and reads its own files. The viewer, download name and comment 
 Pictures in answers and Read steps show the current file. Local links inside a Markdown preview stay text.
 See [Files in a box](api.md) for the limits and the signed versions.
 
-The viewer offers **Start box** when the box is stopped. A read never starts a box. Once the box is ready,
-waiting files and pictures open automatically. If it stops while a file is open, the file and its comments
-stay visible and Download is disabled.
+The viewer offers **Start box** when the box is stopped and shows a refused start's reason above the button.
+A read never starts a box. The viewer shows **Needs a restart** or **Not confirmed** when the box needs
+attention. If the box is listed as running but the read reports it offline, **Try again** asks for the file
+again. Once the box is ready, waiting files and pictures open automatically. If it stops while a file is open,
+the file and its comments stay visible and Download is disabled.

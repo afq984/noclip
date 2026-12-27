@@ -994,14 +994,16 @@ export class HubFileView extends SignalWatcher(LitElement) {
           noclip isn't connected. The file opens when it's back.
         </p>`,
       );
-    const delay = this.delay;
+    const delay = fileDelay(this.model, link.machine, this.result?.file);
     if (delay && !this.answered) {
+      if (delay.retry) return this.retry(delay.words);
       const box = delay.start;
       const m = this.model;
       return this.center(
         html`<p role="status">
             ${delay.heading ? html`<b>${delay.heading}</b> ` : nothing}${delay.words}
           </p>
+          ${delay.failure ? html`<p role="alert">${delay.failure}</p>` : nothing}
           ${
             box
               ? html`<button
@@ -1045,12 +1047,6 @@ export class HubFileView extends SignalWatcher(LitElement) {
     if (file.error) {
       const machine = placeName(this.model, link.machine);
       switch (file.error) {
-        case "box_offline":
-          return this.center(
-            html`<p role="status">
-              ${file.reason ? "Boxes are off: " + file.reason : machine + " isn't ready yet. The file opens when it is."}
-            </p>`,
-          );
         case "box_old":
           return this.center(
             html`<p role="status">
