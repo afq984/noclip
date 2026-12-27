@@ -564,6 +564,9 @@ func takeBack(ctx context.Context, c *sql.Conn, w input, stopped bool) error {
 		w.Box, w.Instance, w.Process, w.InputID); err != nil {
 		return err
 	}
+	if err := namedNothing(ctx, c, w.Box, w.Job, int64(w.HubID)); err != nil {
+		return err
+	}
 	if codex.Steers(w.Body) { // which is for a turn that ends before it goes again
 		line, err := heldLine("codex", w.LineID, w.heldText())
 		if err != nil {

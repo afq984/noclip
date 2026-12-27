@@ -116,12 +116,17 @@ func forTurn(ctx context.Context, c *sql.Conn, w input) (use modelUse, err error
 	return use, err
 }
 
+// namedNothing forgets what a message named that wasn't written, or that the harness declined.
+func namedNothing(ctx context.Context, c *sql.Conn, box, job string, request int64) error {
+	_, err := c.ExecContext(ctx, "UPDATE turn_models SET named_model=NULL,named_effort=NULL"+ofAgent+" AND request=?3", box, job, request)
+	return err
+}
+
 // turnBegan saves that the agent uses what a message named, as the harness began a turn with it, or
 // with no turn, that it didn't. A pick made since the message went waits on.
 func turnBegan(ctx context.Context, c *sql.Conn, k child, request int64, turn string) error {
 	if turn == "" {
-		_, err := c.ExecContext(ctx, "UPDATE turn_models SET named_model=NULL,named_effort=NULL"+ofAgent+" AND request=?3", k.Box, k.Job, request)
-		return err
+		return namedNothing(ctx, c, k.Box, k.Job, request)
 	}
 	const isNamed = "(next_model,next_effort)=(named_model,named_effort)"
 	var use modelUse
@@ -136,7 +141,7 @@ func turnBegan(ctx context.Context, c *sql.Conn, k child, request int64, turn st
 	return tookBoth(ctx, c, k, request, use)
 }
 
-// goesWith is the effort that a model gets where only the model is picked: the one that the user
+// goesWith is the effort that another model gets where only that is picked: the one that the user
 // picked last, if it has that, or its own default. One without a default goes on with the effort in
 // use. "" says that the user has to pick one.
 func goesWith(m claude.Model, level, inUse string) string {
@@ -181,22 +186,20 @@ func (m *Manager) pickForTurn(ctx context.Context, q AgentChoice, harness string
 		switch {
 		case q.Effort != "":
 			t.level = q.Effort
+		case to.Model == t.now.Model: // as it's in use, whatever was picked with another
+			to.Effort = cmp.Or(t.now.Effort, m.Usual)
 		case levels:
 			was, _ := listedModel(list, from.Model)
-			if to.Model == t.now.Model { // back to it, as it's in use
-				m.Usual = cmp.Or(t.now.Effort, m.Usual)
-			}
 			to.Effort = goesWith(m, t.level, cmp.Or(from.Effort, was.Usual))
 		default: // the harness keeps the one it has
 			to.Effort = from.Effort
 		}
-		if !ok || (levels || q.Effort != "") && !slices.Contains(m.Efforts, to.Effort) {
-			return fmt.Errorf("%w: model %q, effort %q", ErrNoModels, to.Model, to.Effort)
-		}
 		t.next = &to
-		// Unless a message on its way may have changed what is in use.
+		// What a message on its way named may be in use by now.
 		if t.named == nil && to.Model == t.now.Model && to.Effort == cmp.Or(t.now.Effort, m.Usual) {
 			t.next = nil
+		} else if !ok || (levels || q.Effort != "") && !slices.Contains(m.Efforts, to.Effort) {
+			return fmt.Errorf("%w: model %q, effort %q", ErrNoModels, to.Model, to.Effort)
 		}
 		return t.save(ctx, c, q.Box, q.Agent, false)
 	})

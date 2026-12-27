@@ -220,8 +220,41 @@ func TestTurnModelTakenBack(t *testing.T) {
 	p = newTurnPeer(t, "")
 	p.exec(t, "UPDATE turn_models SET effort='high'")
 	check(t, p.pick(t, "wide", ""))
+	check(t, p.pick(t, "", "low"))
 	check(t, p.pick(t, "vast", ""))
 	p.shows(t, "Vast 3.0 high")
+	check(t, p.pick(t, "wide", "")) // with the effort that was picked for it
+	p.shows(t, "Vast 3.0 high -> Wide 2.0 low")
+
+	// Also where the harness doesn't list the model in use, or its effort.
+	p.exec(t, "UPDATE turn_models SET model='own'")
+	check(t, p.pick(t, "own", ""))
+	p.shows(t, "own high")
+	p.exec(t, "UPDATE turn_models SET model='wide'")
+	check(t, p.pick(t, "vast", ""))
+	check(t, p.pick(t, "wide", ""))
+	p.shows(t, "Wide 2.0 high")
+	check(t, p.pick(t, "vast", ""))
+
+	// A message that wasn't written named nothing. It can go into a turn that opened meanwhile.
+	for _, turn := range []string{"", "own"} {
+		p = newTurnPeer(t, "")
+		check(t, p.pick(t, "wide", "max"))
+		w := p.sends(t, "wide max")
+		check(t, p.settleInput(t.Context(), w, client.NotWritten))
+		if turn == "" {
+			check(t, p.pick(t, "vast", ""))
+			p.shows(t, "Vast 3.0 low")
+			continue
+		}
+		p.writes(t, p.k, codexTurn(thread1, turn, "inProgress"), codexWorks(turn))
+		if w = p.goes(t, ""); !codex.Steers(w.Body) {
+			t.Fatalf("begins a turn: %s", w.Body)
+		}
+		check(t, p.settleInput(t.Context(), w, client.Written))
+		p.writes(t, p.k, `{"id":"turn/steer:`+w.LineID+`","result":{"turnId":"`+turn+`"}}`+"\n")
+		p.shows(t, "Vast 3.0 low -> Wide 2.0 max")
+	}
 }
 
 // The effort that goes with a model where none is picked, and what is refused.

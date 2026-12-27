@@ -38,9 +38,9 @@ names then holds from the next turn. A model alone keeps the old effort, even on
   and the effort. The pick is read as that message is made into its line, so it counts for one on hold too. A message
   that goes into the running turn names nothing: the old model answers it.
 - **The effort of a model picked alone** is the one that the user picked last, if the model lists it, then the model's
-  default. The model in use comes back with the effort in use, so that this takes back a pick that waits. A model without
-  a default goes on with the effort in use. If it doesn't list that either, the hub refuses the pick until it names an
-  effort.
+  default. A model without a default goes on with the effort in use. If it doesn't list that either, the hub refuses the
+  pick until it names an effort. The model in use always comes back with the effort in use, so this takes back a pick
+  that waits. An effort that was picked with the other model stays the one picked last.
 - **A pick is used up** when Codex answers that message with its turn, however the turn ends. Only the pick that the
   message named is: one made since waits on. If Codex declines the message, or the box didn't take it, the pick waits.
 - **What is in use** is in Codex's answer to `thread/start` and `thread/resume`; there `null` stands for the model's
