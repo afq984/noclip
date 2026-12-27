@@ -718,9 +718,9 @@ export class AgentStart {
   /** At the first load with these records: takes over what an app from before them kept, `text`
    * being its draft here. What's taken goes from where it was in the same write that stores it
    * anew, so that of two tabs that load at once the later keeps what the first has. A draft
-   * with words or files that's already here stays, and the older words with their own. `form`
-   * and `starts` are what was read, shown if nothing can be written. True if the words were
-   * taken. */
+   * with words or files that's already here stays, and the older words with their own,
+   * unless it has them already. `form` and `starts` are what was read, shown if nothing can
+   * be written. True if the words were taken. */
   async takeOver(
     model: HubStore,
     text: string | undefined,
@@ -730,6 +730,8 @@ export class AgentStart {
     const files = [newDraft, newAgent].flatMap((key) =>
       model.boxFiles.of(key).map((f) => f.id),
     );
+    // What was worked out and not written isn't shown: its words would be without their files.
+    const read = [form, starts] as const;
     let taken = false;
     const written = await model.storage.rewrite(
       ["newForm", "newStarts", "agentChoice", "agentStart", "drafts"],
@@ -750,7 +752,20 @@ export class AgentStart {
         // This page's copy and the database's differ where one couldn't be written.
         const words = both(text, drafts[newAgent]);
         // A place picked while the words couldn't be taken is no draft of its own.
-        if (form?.text || form?.files?.length) return changes;
+        if (form?.text || form?.files?.length) {
+          // Still where they were, though this draft has them: the app ended before the
+          // journal let them go. Theirs still is a file this draft lacks.
+          const here =
+            words &&
+            form.text?.includes(words) &&
+            model.boxFiles
+              .of(newAgent)
+              .every((f) => form?.files?.includes(f.id));
+          if (!here) return changes;
+          taken = true;
+          delete drafts[newAgent];
+          return { ...changes, drafts };
+        }
         if (form && !words && !model.boxFiles.of(newAgent).length)
           return changes;
         // An older app left the message it waited on in the field, an unsure one's too.
@@ -783,7 +798,7 @@ export class AgentStart {
       model.boxFiles.of(newAgent).some((f) => form?.files?.includes(f.id))
     )
       model.boxFiles.move(model, newAgent, newDraft);
-    this.restore(model, form, starts);
+    this.restore(model, ...(written ? ([form, starts] as const) : read));
     return written && taken;
   }
   /** What an earlier run saved. A start goes at the next welcome. */
