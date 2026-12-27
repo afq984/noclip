@@ -108,10 +108,14 @@ test("a double tap on Send doesn't stop the agent", async ({ page }) => {
   const place = (await send(page).boundingBox())!;
   const tap = () =>
     page.mouse.click(place.x + place.width / 2, place.y + place.height / 2);
+  // From here the page's time passes only as told: the second tap comes 550 ms after the first
+  // however slow this computer is, past what press-guard.ts holds back and within Stop's 600.
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
   await tap();
+  await page.clock.runFor(50);
   // The message opened a turn, and Stop stands where Send was.
   await expect(stop(page)).toBeVisible();
-  await page.clock.runFor(550);
+  await page.clock.runFor(500);
   await tap();
   expect((await sends(page)).map((s) => s.kind)).toEqual(["text"]);
 });
