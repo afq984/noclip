@@ -3053,6 +3053,77 @@ test("what's written to a box agent goes with it over a /clear, after what its n
   assert.deepEqual(model.boxFiles.keys, [of("a-1-new")]);
 });
 
+for (const t of ["agents.delta", "agents.snapshot"])
+  test(`what's written before a box agent's conversation is known is found in it, as told by ${t}`, () => {
+    const model = new HubStore();
+    const agent = (term: string, key?: string) =>
+      ({
+        m: "box:host",
+        term,
+        box: { box: "host", agent: term },
+        ...(key ? { conv: { key, liveness: "live" } } : {}),
+      }) as Agent;
+    const of = (term: string) => `box:host/codex/${term}`,
+      address = (term: string) => `/a/box:host/${term}`;
+    model.agents = [
+      agent("a-new"),
+      agent("a-other"),
+      agent("a-later"),
+      agent("a-known", "codex/a-known"),
+    ];
+    model.route = address("a-new");
+    model.setDraft("> quoted\n\nand the first");
+    model.drafts = {
+      ...model.drafts,
+      [address("a-other")]: "the second",
+      [address("a-later")]: "too early",
+      // Left there by an app from before this: the conversation's field has other words by now.
+      [address("a-known")]: "left behind",
+      [of("a-known")]: "written since",
+      [address("a-unlisted")]: "from the last run",
+    };
+    const file = (id: string) =>
+      ({
+        id,
+        name: id,
+        media: "",
+        bytes: 1,
+        blob: id,
+      }) as never;
+    model.boxFiles.restore({
+      [address("a-new")]: [file("f1")],
+      [address("a-known")]: [file("f2")],
+      [of("a-known")]: [file("f3")],
+    });
+    const told = [
+      agent("a-new", "codex/a-new"),
+      agent("a-other", "codex/a-other"),
+      agent("a-later"),
+      agent("a-known", "codex/a-known"),
+      agent("a-unlisted", "codex/a-unlisted"),
+    ];
+    (model as unknown as { receive(m: object): void }).receive({
+      t,
+      v: 1,
+      ...(t === "agents.delta"
+        ? { upsert: told }
+        : { epoch: "e", agents: told, machines: [], boxes: [] }),
+    });
+    assert.equal(model.draftKey, of("a-new"));
+    assert.equal(model.draft, "> quoted\n\nand the first");
+    assert.deepEqual(model.drafts, {
+      [of("a-new")]: "> quoted\n\nand the first",
+      [of("a-other")]: "the second",
+      [address("a-later")]: "too early",
+      [of("a-known")]: "written since\nleft behind",
+      [of("a-unlisted")]: "from the last run",
+    });
+    const files = (key: string) => model.boxFiles.of(key).map((f) => f.id);
+    assert.deepEqual(files(of("a-new")), ["f1"]);
+    assert.deepEqual(files(of("a-known")), ["f3", "f2"]);
+    assert.deepEqual(model.boxFiles.keys.sort(), [of("a-known"), of("a-new")]);
+  });
+
 test("that a conversation began with a /clear stays known with what comes later", () => {
   const model = new HubStore();
   const receive = (more: object) =>

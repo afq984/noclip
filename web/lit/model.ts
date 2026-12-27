@@ -2002,14 +2002,20 @@ export class HubStore extends HubState {
     else this.writeDrafts({ ...this.drafts, [this.draftKey]: text });
   }
   /** A box agent that is told to be in another conversation than before takes along what is being
-   * written to it, and the page of a subagent that still runs. */
+   * written to it, and the page of a subagent that still runs. What was written before its
+   * conversation was known is under its page's address (`draftKey`), and comes along whenever
+   * it's found there. */
   private followMoves(told: Agent[]) {
     for (const a of told) {
       const key = a.box && a.conv?.key,
         was = this.agents.find((b) => identity(b) === identity(a))?.conv?.key;
-      if (!key || !was || key === was) continue;
-      const from = conversationID(a.m, was),
-        to = conversationID(a.m, key);
+      if (!key) continue;
+      const to = conversationID(a.m, key),
+        address = `/a/${a.m}/${a.term}`;
+      if (this.drafts[address]) this.moveDraft(address, to);
+      this.boxFiles.move(this, address, to);
+      if (!was || key === was) continue;
+      const from = conversationID(a.m, was);
       this.moveDraft(from, to);
       this.boxFiles.move(this, from, to);
       const id = this.route.startsWith(`/c/local/${was}/`)
