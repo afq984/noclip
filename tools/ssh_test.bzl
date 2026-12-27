@@ -5,7 +5,7 @@ load("@rules_go//go:def.bzl", "go_test")
 def ssh_test(name):
     go_test(
         name = name,
-        srcs = ["ssh_test.go", "transport_test.go"],
+        srcs = ["export_test.go", "ssh_test.go", "transport_test.go"],
         args = ["-test.run=^TestSSHD$$"],
         data = ["//cmd/coord:coord", "@herdr_linux_amd64//file"],
         env = {
