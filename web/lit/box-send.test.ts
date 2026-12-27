@@ -9,7 +9,8 @@ import type { Fixtures } from "../shared/mockhub.ts";
 import type { BoxSend, ClientMessage } from "../shared/protocol.ts";
 import type { SavedBoxSends } from "./box-send.ts";
 import { HubStore } from "./model.ts";
-import { boxHold, boxNote } from "./boxes.ts";
+import { boxHold, boxNote, conversationBoxNote } from "./boxes.ts";
+import { composerLine } from "./composer-line.ts";
 import { boxDropped } from "../shared/recovery.ts";
 
 const fixtures = Object.fromEntries(
@@ -842,6 +843,32 @@ test("deletion in another tab drops only this box, including offline work", asyn
   assert.equal(posted().length, 0);
 });
 
+test("a pending Delete shows in the conversation and hides Start until refused", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("agent-ended-stopped-box");
+  const { model } = await run(t, hub);
+  const a = model.agent!;
+  const b = model.boxes.find((b) => b.box === a.box!.box)!;
+  const line = () => {
+    const held = boxHold(model, a);
+    return composerLine(model, a, { held, hint: held });
+  };
+  model.askRequest = async (q) => ({
+    t: "err" as const,
+    re: q.id,
+    code: "not_found" as const,
+    msg: "not_found",
+  });
+  assert.equal(line()?.show, "start-box");
+  const sent = model.boxAsks.remove(model, b);
+  assert.equal(model.deletedBox, undefined);
+  assert.equal(conversationBoxNote(model, b), "Deleting…");
+  assert.equal(line(), undefined);
+  await sent;
+  assert.equal(conversationBoxNote(model, b), "Stopped");
+  assert.equal(line()?.show, "start-box");
+});
+
 test("deletion shows from the press while Start finishes and until the hub reports a failure", async (t) => {
   const hub = new MockHub(fixtures);
   hub.boxes.load("starting");
@@ -893,11 +920,12 @@ test("a missed deletion is learned from the next snapshot and a lost reply never
     requests.push(m);
     return undefined;
   };
-  await Promise.all([
-    model.boxAsks.remove(model, b),
-    model.boxAsks.remove(model, b),
-  ]);
+  const sent = model.boxAsks.remove(model, b);
+  assert.equal(conversationBoxNote(model, b), "Deleting…");
+  assert.ok(boxHold(model, model.agent!));
+  await Promise.all([sent, model.boxAsks.remove(model, b)]);
   assert.equal(model.boxAsks.pending(b), undefined);
+  assert.equal(boxHold(model, model.agent!), "");
   assert.equal(
     model.boxAsks.failure({ ...b }),
     "No answer from the hub. If this box is still here once you're connected, delete it again from ⋯.",

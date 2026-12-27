@@ -214,6 +214,8 @@ export function composerLine(
   // How Send will go is no news while the button is Stop.
   if (turn) return;
   const box = boxOf(model, a);
+  // The header already says Deleting… and the box takes no more actions.
+  if (box && model.boxAsks.pending(box) === "delete") return;
   if (a.driver?.resume && takesAgents(model, box)) {
     const resume = model.boxResumes.of(a);
     const trouble = resume?.trouble;

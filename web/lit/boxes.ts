@@ -224,6 +224,13 @@ export function boxNote(box: Box, off = false, pending?: BoxPress | "delete") {
   const reason = boxReason(box);
   return (reason && reasonWords[reason]) || words[status];
 }
+/** Keep the conversation in place until the hub confirms the request. */
+export function conversationBoxNote(model: HubStore, box: Box) {
+  if (model.boxAsks.pending(box) === "delete") return words.deleting;
+  // A host that starts itself is said where the user acts.
+  if (startsItself(box)) return "";
+  return boxNote(box, !!model.boxSupport?.off).replace("…", "");
+}
 /** The sentence under a box's heading: only what its word and button don't say. */
 export function boxWhy(box: Box, off = false) {
   if (unchecked(box, off)) return "";
@@ -371,6 +378,8 @@ export function boxHold(model: HubStore, a: Agent) {
   const box = boxOf(model, a);
   if (!a.box) return "";
   if (!box) return "Can't send: this agent's box is gone";
+  if (model.boxAsks.pending(box) === "delete")
+    return "Can't send: this box is being deleted";
   const off = !!model.boxSupport?.off;
   if (off && box.kind !== "host")
     return `Can't send yet. Boxes are off: ${model.boxSupport!.off}`;
