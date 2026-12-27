@@ -56,7 +56,8 @@ func endFaulted(t *testing.T, grace time.Duration, agents []faultedAgent, ready,
 	}
 	acted(f, dirs)
 	for _, a := range agents {
-		until(t, a.name+" to be stopped", func() bool {
+		// One has 34 MB to be read and saved before it counts as stopped.
+		within(t, 2*time.Minute, a.name+" to be stopped", func() bool {
 			got, err := readAgent(t.Context(), f.db, id, a.name)
 			check(t, err)
 			return got.Driver.State == "stopped" && got.Driver.Resume

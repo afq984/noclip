@@ -403,10 +403,7 @@ func TestBoxStartNamespace(t *testing.T) {
 				// of its own whatever the launcher does, and whose /proc entry
 				// the user may not read: the box's namespace is its child's,
 				// bubblewrap's.
-				bwrap := child(t, pid)
-				if exe, _ := os.Readlink(fmt.Sprintf("/proc/%d/exe", bwrap)); exe != "/usr/bin/bwrap" {
-					t.Errorf("the launcher's child runs %s, want bubblewrap", exe)
-				}
+				bwrap := childRunning(t, pid, "/usr/bin/bwrap")
 				hostNS, boxNS := ns(fmt.Sprint(other)), ns(fmt.Sprint(bwrap))
 				if hostNS == ns("self") || boxNS == hostNS {
 					t.Errorf("mount namespaces: the test's %s, the stand-in host's %s, bubblewrap's %s", ns("self"), hostNS, boxNS)
@@ -416,28 +413,37 @@ func TestBoxStartNamespace(t *testing.T) {
 	}
 }
 
-// child is a process's only child.
-func child(t *testing.T, parent int) int {
+// childRunning is a process's only child that runs program, once it has one.
+// Other children don't count: pasta starts helpers that share its memory, and
+// each is its child until reaped.
+func childRunning(t *testing.T, parent int, program string) int {
 	t.Helper()
-	var found []int
-	stats, _ := filepath.Glob("/proc/[0-9]*/stat")
-	for _, p := range stats {
-		b, err := os.ReadFile(p)
-		if err != nil {
-			continue
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
+		var all, found []int
+		stats, _ := filepath.Glob("/proc/[0-9]*/stat")
+		for _, p := range stats {
+			b, err := os.ReadFile(p)
+			if err != nil {
+				continue
+			}
+			// The command, in parentheses, may hold spaces; the parent follows
+			// the state after it.
+			f := strings.Fields(string(b[strings.LastIndexByte(string(b), ')')+1:]))
+			if len(f) > 1 && f[1] == strconv.Itoa(parent) {
+				n, _ := strconv.Atoi(strings.Split(p, "/")[2])
+				all = append(all, n)
+				if exe, _ := os.Readlink(fmt.Sprintf("/proc/%d/exe", n)); exe == program {
+					found = append(found, n)
+				}
+			}
 		}
-		// The command, in parentheses, may hold spaces; the parent follows
-		// the state after it.
-		f := strings.Fields(string(b[strings.LastIndexByte(string(b), ')')+1:]))
-		if len(f) > 1 && f[1] == strconv.Itoa(parent) {
-			n, _ := strconv.Atoi(strings.Split(p, "/")[2])
-			found = append(found, n)
+		if len(found) == 1 {
+			return found[0]
+		}
+		if len(found) > 1 || time.Now().After(deadline) {
+			t.Fatalf("process %d's children: %v, of which %v run %s; want one", parent, all, found, program)
 		}
 	}
-	if len(found) != 1 {
-		t.Fatalf("process %d's children: %v, want one", parent, found)
-	}
-	return found[0]
 }
 
 // The launcher's inner stage run by hand, without the namespace step, on a
