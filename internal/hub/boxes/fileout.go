@@ -128,8 +128,11 @@ func (s *fileSession) fetch(first, ctx context.Context, q FileRequest) FileResul
 			limit = original.Size
 		}
 		// A fetched text may have grown since file.open. Read exactly the
-		// signed prefix and verify its contents below.
+		// signed prefix and verify its contents below. After the first
+		// chunk it has the same overall read deadline as a picture.
+		prefixCtx := first
 		if !body && q.Version != "" {
+			prefixCtx = ctx
 			part, _, _ := strings.Cut(strings.TrimPrefix(q.Version, "t."), ".")
 			n, err := strconv.ParseInt(part, 10, 64)
 			if err != nil || n <= 0 || n > coordapi.FilePreviewLimit || limit > 0 && n > limit {
@@ -151,7 +154,7 @@ func (s *fileSession) fetch(first, ctx context.Context, q FileRequest) FileResul
 		case body || limit > coordapi.FilePreviewLimit:
 			end = min(end, wire.MaxFileChunk)
 		}
-		data, grew, code := s.prefix(first, q.Path, start, end, original != nil)
+		data, grew, code := s.prefix(prefixCtx, q.Path, start, end, original != nil)
 		if code != "" {
 			return failedFile(code)
 		}

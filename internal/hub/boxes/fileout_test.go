@@ -7,6 +7,8 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/afq984/noclip/internal/box/wire"
 	"github.com/afq984/noclip/internal/coordapi"
@@ -118,6 +120,33 @@ func TestFileOutRevisions(t *testing.T) {
 			t.Error(name, code)
 		}
 	}
+}
+
+func TestFileOutSlowText(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := memoryFile{data: bytes.Repeat([]byte("x"), coordapi.FilePreviewLimit)}
+		version := f.get(t, FileRequest{}).Version
+		for _, delay := range []time.Duration{2 * time.Second, 3 * time.Second} {
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			first, stop := context.WithTimeout(ctx, fileWait)
+			session := fileSession{instance: "not/in/address", read: func(call context.Context, path string, offset int64, count int) (*wire.FileChunk, string) {
+				time.Sleep(delay)
+				if err := call.Err(); err != nil {
+					return nil, fileFailure(err)
+				}
+				return f.read(call, path, offset, count)
+			}}
+			got := session.fetch(first, ctx, FileRequest{Version: version}).File
+			stop()
+			cancel()
+			if delay == 2*time.Second && !bytes.Equal(got.Data, f.data) {
+				t.Fatal("text couldn't use its 30 seconds", got.Error)
+			}
+			if delay == 3*time.Second && (got.Error != "timeout" || got.Data != nil) {
+				t.Fatal("text outlived its deadline", got.Error)
+			}
+		}
+	})
 }
 
 func TestFileOutGrowingLog(t *testing.T) {

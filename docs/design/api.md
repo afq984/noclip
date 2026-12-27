@@ -1681,8 +1681,9 @@ for a picture download. Downloads take at most one of each box's two transfer pl
 the hub's four. After three seconds waiting, HTTP 503 says which download limit was reached.
 The hub holds up to eight pictures and fetched texts in all, four per box, from before the read
 until the last write or disconnect. After three seconds waiting for space it returns HTTP 503.
-To display a picture the hub reads up to 10 MiB in 30 seconds, releases the box
-connection, then sends the picture in pieces. Each write has 30 seconds. A broken transfer aborts the response.
+The hub reads a picture up to 10 MiB or fetches text up to 1 MiB within 30 seconds, releases the box
+connection, then sends the bytes in pieces. Each write has 30 seconds, including for compressed text.
+A broken transfer aborts the response.
 A picture's version and the version on a fetched text's `content` include the instance and file revision.
 A growing text can still serve the unchanged prefix. Only signed text versions allow `view=1`.
 Renew a picture download with its `v` in `file.ticket`. A changed version gives 409.

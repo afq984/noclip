@@ -2,7 +2,9 @@ package api
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -179,18 +181,18 @@ func TestBoxFileAbort(t *testing.T) {
 	f.s.serveBoxFile(w, httptest.NewRequest("GET", "/", nil), fileTarget{"box:b", "/x"}, "", false)
 }
 
-type slowPictureWriter struct {
+type slowFileWriter struct {
 	*httptest.ResponseRecorder
 	until time.Time
 	check func(int, time.Time)
 }
 
-func (w *slowPictureWriter) SetWriteDeadline(d time.Time) error {
+func (w *slowFileWriter) SetWriteDeadline(d time.Time) error {
 	w.until = d
 	return nil
 }
 
-func (w *slowPictureWriter) Write(p []byte) (int, error) {
+func (w *slowFileWriter) Write(p []byte) (int, error) {
 	w.check(len(p), w.until)
 	time.Sleep(20 * time.Second)
 	return w.ResponseRecorder.Write(p)
@@ -231,7 +233,7 @@ func TestBoxFileSlowPictures(t *testing.T) {
 			go func() {
 				r := httptest.NewRequest("GET", "/", nil)
 				r.Header.Set("Sec-Fetch-Dest", "image")
-				w := &slowPictureWriter{ResponseRecorder: httptest.NewRecorder(), check: func(n int, until time.Time) {
+				w := &slowFileWriter{ResponseRecorder: httptest.NewRecorder(), check: func(n int, until time.Time) {
 					if n > coordapi.FileChunkSize || time.Until(until) != 30*time.Second {
 						t.Errorf("write of %d bytes with %v left", n, time.Until(until))
 					}
@@ -366,7 +368,7 @@ func TestBoxFileBufferedLimits(t *testing.T) {
 			w := &stalledBrowser{ResponseRecorder: httptest.NewRecorder(), ctx: browser}
 			go func() {
 				defer func() {
-					if p := recover(); p != nil && p != http.ErrAbortHandler {
+					if p := recover(); p != http.ErrAbortHandler {
 						t.Errorf("disconnected browser: %v", p)
 					}
 				}()
@@ -413,5 +415,47 @@ func TestBoxFileBufferedLimits(t *testing.T) {
 		}
 		hold("c", "text")
 		busy("a", "picture")
+	})
+}
+
+func TestBoxFileSlowText(t *testing.T) {
+	f := newAPI(t)
+	f.s.State.Box(hub.Box{Box: "b", Phase: "running"})
+	synctest.Test(t, func(t *testing.T) {
+		body := bytes.Repeat([]byte("line"), coordapi.FilePreviewLimit/4)
+		for _, encoding := range []string{"identity", "gzip"} {
+			closed := false
+			f.s.Boxes = &Boxes{FileOut: func(ctx context.Context, id string, q boxes.FileRequest) boxes.FileResult {
+				d, ok := ctx.Deadline()
+				if !ok || time.Until(d) != 30*time.Second || q.Picture || q.Download {
+					t.Fatalf("missing text read deadline: %v, %+v", d, q)
+				}
+				time.Sleep(4 * time.Second)
+				return boxes.FileResult{
+					File:  coordapi.FileContents{Kind: "text", Size: int64(len(body)), Data: body},
+					Close: func() { closed = true },
+				}
+			}}
+			r := httptest.NewRequest("GET", "/", nil)
+			r.Header.Set("Accept-Encoding", encoding)
+			w := &slowFileWriter{ResponseRecorder: httptest.NewRecorder(), check: func(n int, until time.Time) {
+				if !closed || n > coordapi.FileChunkSize || time.Until(until) != 30*time.Second {
+					t.Fatalf("%s: write of %d bytes with %v left, closed %t", encoding, n, time.Until(until), closed)
+				}
+			}}
+			start := time.Now()
+			f.s.serveBoxFile(w, r, fileTarget{"box:b", "/log"}, "t.version", true)
+			got := w.Body.Bytes()
+			if encoding == "gzip" {
+				z, err := gzip.NewReader(w.Body)
+				check(t, err)
+				got, err = io.ReadAll(z)
+				check(t, err)
+				check(t, z.Close())
+			}
+			if !bytes.Equal(got, body) || !w.until.IsZero() || time.Since(start) <= 30*time.Second {
+				t.Fatalf("%s: got %d bytes in %v, deadline %v", encoding, len(got), time.Since(start), w.until)
+			}
+		}
 	})
 }

@@ -72,41 +72,36 @@ func (s *Server) serveBoxFile(w http.ResponseWriter, r *http.Request, target fil
 		fileFailed(w, target, data)
 		return
 	}
-	// A slow browser keeps only a download open in the box. The picture's
-	// deadline covers the entire read, independent of the browser's speed.
-	switch {
-	case picture:
-		if data.Media == "" {
-			out.Close()
-			w.WriteHeader(http.StatusUnsupportedMediaType)
-			return
+	// Only a download keeps the box connection while sending. A fetched
+	// text is already complete. Finish a picture under the same read limit.
+	if picture || view {
+		if picture {
+			if data.Media == "" {
+				out.Close()
+				w.WriteHeader(http.StatusUnsupportedMediaType)
+				return
+			}
+			data.Data, data.Error = out.ReadPicture(ctx)
 		}
-		data.Data, data.Error = out.ReadPicture(ctx)
 		out.Close()
+		if data.Error == "" && ctx.Err() != nil {
+			data.Error = "timeout"
+		}
 		cancel()
 		if data.Error != "" {
 			fileFailed(w, target, data)
 			return
 		}
 		ctx = r.Context()
-	case view:
-		out.Close()
-	default:
+	} else {
 		defer out.Close()
 	}
-	deadline, limited := ctx.Deadline()
-	control := http.NewResponseController(w)
-	defer control.SetWriteDeadline(time.Time{})
-	writeTurn := func() {
-		until := time.Now().Add(30 * time.Second)
-		if limited && deadline.Before(until) {
-			until = deadline
-		}
-		control.SetWriteDeadline(until)
-	}
+
+	body := boxFileWriter{w, http.NewResponseController(w), ctx}
+	defer body.control.SetWriteDeadline(time.Time{})
 	if view {
-		writeTurn()
-		writeFileText(w, r, data)
+		writeFileText(body, r, data)
+		body.flush()
 		return
 	}
 	h := w.Header()
@@ -125,30 +120,56 @@ func (s *Server) serveBoxFile(w http.ResponseWriter, r *http.Request, target fil
 		h.Set("Vary", "Sec-Fetch-Dest")
 	}
 	for part, left := data.Data, data.Size; ; {
-		if ctx.Err() != nil {
-			panic(http.ErrAbortHandler)
-		}
-		writeTurn()
-		piece := part[:min(len(part), coordapi.FileChunkSize)]
-		n, err := w.Write(piece)
-		if err != nil || n != len(piece) {
-			panic(http.ErrAbortHandler)
-		}
-		left -= int64(n)
+		body.Write(part)
+		body.flush()
+		left -= int64(len(part))
 		if left == 0 {
 			return
-		}
-		if err := control.Flush(); err != nil && err != http.ErrNotSupported {
-			panic(http.ErrAbortHandler)
-		}
-		if n < len(part) {
-			part = part[n:]
-			continue
 		}
 		next, code := out.Next()
 		if code != "" || len(next) == 0 || int64(len(next)) > left {
 			panic(http.ErrAbortHandler)
 		}
 		part = next
+	}
+}
+
+// Limit writes below the gzip writer too, so progress on a slow connection
+// renews the deadline for plain text, compressed text and pictures alike.
+type boxFileWriter struct {
+	http.ResponseWriter
+	control *http.ResponseController
+	ctx     context.Context
+}
+
+func (w boxFileWriter) writeTurn() {
+	if w.ctx.Err() != nil {
+		panic(http.ErrAbortHandler)
+	}
+	until := time.Now().Add(30 * time.Second)
+	if deadline, ok := w.ctx.Deadline(); ok && deadline.Before(until) {
+		until = deadline
+	}
+	w.control.SetWriteDeadline(until)
+}
+
+func (w boxFileWriter) Write(p []byte) (int, error) {
+	total := len(p)
+	for len(p) > 0 {
+		w.writeTurn()
+		piece := p[:min(len(p), coordapi.FileChunkSize)]
+		n, err := w.ResponseWriter.Write(piece)
+		if err != nil || n != len(piece) {
+			panic(http.ErrAbortHandler)
+		}
+		p = p[n:]
+	}
+	return total, nil
+}
+
+func (w boxFileWriter) flush() {
+	w.writeTurn()
+	if err := w.control.Flush(); err != nil && err != http.ErrNotSupported {
+		panic(http.ErrAbortHandler)
 	}
 }
