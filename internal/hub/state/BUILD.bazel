@@ -25,8 +25,8 @@ go_test(
     srcs = [
         "catchup_test.go",
         "elsewhere_test.go",
-        "left_test.go",
         "exact_test.go",
+        "left_test.go",
         "lines_test.go",
         "recall_test.go",
         "state_test.go",

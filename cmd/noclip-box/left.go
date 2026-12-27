@@ -27,9 +27,10 @@ const (
 	maxLeftRuns    = 16
 	maxLeftRows    = 32
 	maxLeftCommand = 200
-	// endGrace is how long a process has to end on SIGTERM.
-	endGrace = 10 * time.Second
 )
+
+// endGrace is how long a process has to end on SIGTERM.
+var endGrace = 10 * time.Second
 
 // hostCgroup is the folder in which to make a cgroup per process, or "" for
 // none: only as the main process of the host's unit, alone in it at its start.
@@ -148,13 +149,19 @@ func argv(pid int) []string {
 	return strings.Split(strings.TrimRight(string(b), "\x00"), "\x00")
 }
 
+// takesCommand says whether a shell's argument is -c, alone or with others as
+// in -lc.
+func takesCommand(arg string) bool {
+	return len(arg) > 1 && arg[0] == '-' && arg[1] != '-' && strings.HasSuffix(arg, "c")
+}
+
 // command is what a row shows. A shell given -c, such as the one a harness
 // starts commands through, says less than the command under it.
 func command(all []proc, root proc) string {
 	args := argv(root.pid)
 	switch filepath.Base(args[0]) {
 	case "sh", "bash", "dash", "zsh", "fish":
-		if slices.Contains(args[1:], "-c") {
+		if slices.ContainsFunc(args[1:], takesCommand) {
 			if i := slices.IndexFunc(all, func(p proc) bool { return p.parent == root.pid }); i >= 0 {
 				args = argv(all[i].pid)
 			}
@@ -247,18 +254,27 @@ func (b *box) endLeft(q wire.Request) wire.Reply {
 	if !has(all, q.PID, q.Start) {
 		return wire.Reply{Outcome: "gone"}
 	}
-	var held []int
-	for _, p := range tree(all, q.PID) {
+	under := tree(all, q.PID)
+	fds := make([]int, len(under))
+	for i, p := range under {
 		fd, err := unix.PidfdOpen(p.pid, 0)
 		if err != nil {
-			continue
+			fd = -1
 		}
-		// The pidfd holds whatever has the PID now: is it still the member seen?
-		if !has(members(dir), p.pid, p.start) {
-			unix.Close(fd)
-			continue
+		fds[i] = fd
+	}
+	// A pidfd holds whatever had the PID when it was opened: is that still the
+	// member seen? One reading of the cgroup, taken after all of them, tells.
+	now := members(dir)
+	var held []int
+	for i, p := range under {
+		switch {
+		case fds[i] < 0:
+		case has(now, p.pid, p.start):
+			held = append(held, fds[i])
+		default:
+			unix.Close(fds[i])
 		}
-		held = append(held, fd)
 	}
 	for _, fd := range held {
 		unix.PidfdSendSignal(fd, unix.SIGTERM, nil, 0)
