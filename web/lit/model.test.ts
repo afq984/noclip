@@ -3162,6 +3162,73 @@ function refuseStart(model: HubStore) {
   return release;
 }
 
+for (const [answer, words] of [
+  ["started", ""],
+  ["refused", "go"],
+  ["none", "go"],
+] as const)
+  test(`New agent goes on after the box a start waits for was deleted: ${answer}`, async (t) => {
+    const hub = new MockHub(fixtures);
+    hub.boxes.load("host");
+    hub.boxes.load("running");
+    const { model, storage } = await starter(t, hub);
+    const start = model.agentStart;
+    model.boxSupport = { ...model.boxSupport!, delete: true };
+    const box = model.boxes.find((b) => b.box !== "host")!;
+    start.choose(model, { place: { box: box.box, folder: "" } });
+    model.navigate("/new");
+    model.setDraft("go");
+    const release = (answer === "refused" ? refuseStart : holdReply)(model);
+    const asked: { box: string; key: string }[] = [];
+    const ask = model.askRequest.bind(model);
+    model.askRequest = (message) => {
+      if (message.t === "agent.start") asked.push(message);
+      return ask(message);
+    };
+    void start.press(model, model.draft);
+    await settle();
+    assert.ok(start.waiting);
+    const receive = (change: object) =>
+      (model as unknown as { receive(m: object): void }).receive({
+        t: "agents.delta",
+        ...change,
+      });
+    receive({
+      v: 100,
+      remove: model.agents.filter((a) => a.box?.box === box.box),
+      boxUpsert: [{ ...box, phase: "deleting" }],
+    });
+    if (answer === "none") {
+      t.mock.method(Date, "now", () => 2 ** 42);
+      start.watch(model);
+      receive({ v: 101, boxRemove: [box.box] });
+      assert.ok(start.stalled(model));
+      start.giveUp(model);
+    } else {
+      release();
+      await settle();
+      receive({ v: 101, boxRemove: [box.box] });
+    }
+    await settle();
+    assert.equal(start.waiting, false);
+    assert.equal(model.route, "/new");
+    assert.equal(model.draft, words);
+    assert.equal(start.place(model), undefined);
+    assert.equal(start.ready(model, "go"), false);
+    start.choose(model, { place: { box: "host", folder: "" } });
+    assert.ok(start.ready(model, "go"));
+    release();
+    void start.press(model, "go");
+    await settle();
+    assert.deepEqual(
+      asked.map((m) => m.box),
+      [box.box, "host"],
+    );
+    assert.notEqual(asked[0]!.key, asked[1]!.key);
+    const kept = (storage.get("newStarts") ?? []) as { box: string }[];
+    assert.ok(kept.every((s) => s.box === "host"));
+  });
+
 test("words stay with the harness they were written under, past another tab's start", async (t) => {
   const hub = new MockHub(fixtures);
   hub.boxes.load("host");

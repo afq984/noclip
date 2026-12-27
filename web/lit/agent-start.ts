@@ -899,8 +899,11 @@ export class AgentStart {
   /** The list changed: the screen becomes the conversation once its agent is in it. */
   listed(model: HubStore) {
     const made = this.made.get();
+    if (!made) return;
+    const box = model.boxes.find((b) => b.box === made.box);
+    // An agent whose box was deleted meanwhile never comes.
+    if (!box || box.phase === "deleting") return this.made.set(undefined);
     if (
-      !made ||
       !model.agents.some(
         (a) => a.box?.box === made.box && a.term === made.agent,
       )
