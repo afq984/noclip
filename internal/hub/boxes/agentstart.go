@@ -200,9 +200,9 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 		if err != nil {
 			return none, err
 		}
-		// Before the harness has told any, as after an update, it judges what an agent names.
-		// The app names only what is listed.
-		if judges := q.asked != nil && len(list) == 0; !judges && !(AgentModels{Models: list, Value: "default"}).offers(q.Model, q.Effort) {
+		// Before a harness that takes a model has told any, as after an update, it judges what an
+		// agent names. The app names only what is listed.
+		if judges := q.asked != nil && h.Models && len(list) == 0; !judges && !(AgentModels{Models: list, Value: "default"}).offers(q.Model, q.Effort) {
 			return none, ErrNotOffered
 		}
 	}

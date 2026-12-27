@@ -69,10 +69,15 @@ func agyFleet(t *testing.T) *fleet {
 	f := hostFleet(t)
 	f.s.Host.RunKey = []byte("stand-in")
 	f.paired(t, "device")
+	f.hasAgy(t)
+	return f
+}
+
+func (f *fleet) hasAgy(t *testing.T) {
+	t.Helper()
 	cli := filepath.Join(f.s.Home, ".local/bin/agy")
 	check(t, os.MkdirAll(filepath.Dir(cli), 0700))
 	check(t, os.WriteFile(cli, []byte(fakeAgy), 0700))
-	return f
 }
 
 func (f *fleet) agyAgent(t *testing.T, name, session string, flags ...string) (StartedAgent, string) {
@@ -274,4 +279,26 @@ func TestAgyResume(t *testing.T) {
 	if got := codexSent(t, dir); got != "initialize session/new session/prompt initialize initialize session/resume initialize session/resume initialize session/resume" {
 		t.Fatal(got)
 	}
+}
+
+// No model can be named for one, so naming one is refused as such, and not left for it to judge.
+func TestAgyModel(t *testing.T) {
+	offerAgy(true)
+	t.Cleanup(func() { offerAgy(false) })
+	f := newPlayers(t)
+	f.hasAgy(t)
+	dir := t.TempDir()
+	check(t, os.WriteFile(dir+"/session", []byte(thread1), 0600))
+	start := func(model string) msgwire.Answer {
+		return f.request(t, launch.HostID, f.boss, msgwire.Request{Op: "start", Key: "k" + model, Name: "helper", Harness: "agy", Folder: dir, Model: model, Text: "Look."})
+	}
+	before := f.saved(t)
+	if a := start("vast-9"); a.Error != "bad_request" || !strings.Contains(a.Message, "model can't be used") || f.saved(t) != before {
+		t.Errorf("with a model: %+v", a)
+	}
+	a := start("")
+	if !a.OK {
+		t.Fatalf("without one: %+v", a)
+	}
+	f.ready(t, launch.HostID, a.Agent)
 }

@@ -48,7 +48,7 @@ makes afresh for each invocation and repeats on every retry of it.
   own mode, which on the host is as free as the starter's, and are refused if the starter's mode is stricter.
 - `model` is one that the harness lists for the box, or left out. Then it's the one chosen for the starter, if any: by
   the user, or by the agent that started it. An agent of another harness than its starter's gets that harness's own
-  default. Until the harness has told its list, any name is taken: the harness judges it, and a wrong one fails the turn.
+  default. Until a harness that takes one has told its list, any name is taken: the harness judges it, and a wrong one fails the turn.
 - `ok` means the agent and its first message are saved, however the start then goes.
 
 ### `send`
