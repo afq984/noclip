@@ -23,6 +23,10 @@ export const sessionOf = (a: Agent | undefined) => a?.sessionId ?? a?.session;
 export const reportOf = (model: HubStore, kind: string | undefined) =>
   reports(model).find((h) => h.kind === kind);
 
+/** Whether another model or effort holds only from this agent's next turn on. */
+export const changesNextTurn = (model: HubStore, a: Agent | undefined) =>
+  !!reportOf(model, a?.kind)?.modelNextTurn;
+
 /** Whether a message to this box agent goes in between two steps of its turn, or after it. */
 export const goesInMidTurn = (model: HubStore, a: Agent | undefined) =>
   !!reportOf(model, a?.kind)?.midTurn;

@@ -2246,7 +2246,7 @@ export class HubStore extends HubState {
       !preserveDraft &&
       text === this.draft &&
       asksPicker(text) &&
-      takesModel(a)
+      takesModel(this, a)
     ) {
       this.picking.set(`${a.m}/${a.term}`);
       return void (await this.clearSent(this.draftKey, text));

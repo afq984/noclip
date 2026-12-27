@@ -854,6 +854,31 @@ test("a live agent's model and effort can be chosen, and its next run keeps them
   assert.equal(uses(), "Medium 2.0 low");
 });
 
+test("where a change waits for the next turn, the turn begins with what was picked last", async () => {
+  const { hub, request, result, agent } = await setup("agent-models");
+  hub.boxes.scene("a-scenario", { kind: "codex", harnessName: "Codex", model: "Swift 3.0", effort: "high", turn: "t-1" });
+  const { box, driver } = agent("a-scenario");
+  const at = { box: box!, run: driver!.run };
+  const says = () => [agent("a-scenario").model, agent("a-scenario").effort, JSON.stringify(agent("a-scenario").nextModel)].join(" ");
+  const list = await request({ t: "agent.models", box: box! });
+  assert.ok(list.t === "ok" && list.models?.length === 3 && list.value === "swift-3" && list.effort === "high");
+  const vast = await request({ t: "agent.configure", key: "k1", ...at, model: "vast-3" });
+  assert.ok(vast.t === "ok" && vast.value === "vast-3" && vast.effort === "low");
+  assert.equal(says(), 'Swift 3.0 high {"model":"Vast 3.0","effort":"low"}');
+  const then = await request({ t: "agent.models", box: box! });
+  assert.ok(then.t === "ok" && then.value === "vast-3" && then.effort === "low");
+  // To pick what's in use takes it back, with its effort.
+  assert.equal(await result({ t: "agent.configure", key: "k2", ...at, model: "swift-3" }), "ok");
+  assert.equal(says(), "Swift 3.0 high ");
+  assert.equal(await result({ t: "agent.configure", key: "k3", ...at, model: "vast-9" }), "not_supported");
+  assert.equal(await result({ t: "agent.configure", key: "k4", ...at, effort: "max" }), "not_supported");
+  assert.equal(await result({ t: "agent.configure", key: "k5", ...at, model: "vast-3", effort: "max" }), "ok");
+  hub.boxes.scene("a-scenario", { turn: undefined as never });
+  assert.equal(says(), 'Swift 3.0 high {"model":"Vast 3.0","effort":"max"}');
+  assert.equal(await result(prompt(agent("a-scenario"), "go")), "delivered");
+  assert.equal(says(), "Vast 3.0 max ");
+});
+
 test("held prompts are bounded, cancelled once for all, and dropped unsent", async () => {
   const { hub, request, result, agent } = await setup("agent-question");
   const a = agent("a-scenario");

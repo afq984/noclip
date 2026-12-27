@@ -6,7 +6,7 @@ import { boxOf, boxOffer, talksTo } from "./boxes.ts";
 import { commandHint, commandOf, goesAlone, slashWord } from "./commands.ts";
 import { commentCount, commentsHint, commentsOf } from "./comments.ts";
 import { heldHint } from "./catch-up.ts";
-import { goesInMidTurn } from "./harness.ts";
+import { changesNextTurn, goesInMidTurn } from "./harness.ts";
 import { clears } from "./clear.ts";
 import type { HubStore } from "./model.ts";
 
@@ -30,9 +30,11 @@ export function turnToStop(model: HubStore, a: Agent, held: string) {
 export const asksPicker = (text: string) => /^\/(model|effort)\s*$/.test(text);
 
 /** Whether the agent's model can be changed: the hub names it for one that runs and can be
- * asked. */
-export const takesModel = (a: Agent) =>
-  !!a.box && !!a.model && a.driver?.state === "live";
+ * asked. Where a change waits for the next turn it needn't know which one is in use. */
+export const takesModel = (model: HubStore, a: Agent) =>
+  !!a.box &&
+  a.driver?.state === "live" &&
+  (!!a.model || (!a.driver.reason && changesNextTurn(model, a)));
 
 /** The same, whatever is typed: the user can get at Stop. */
 export const takesStop = (a: Agent, held: string) =>
@@ -48,7 +50,7 @@ type Mode = "answer" | "message" | "wait" | undefined;
 /** What a command leaves waiting, said before Send. */
 function staysHint(model: HubStore, a: Agent) {
   if (!a.box || !goesAlone(model.draft, model.commands.taken(model, a))) return;
-  if (asksPicker(model.draft) && takesModel(a)) return;
+  if (asksPicker(model.draft) && takesModel(model, a)) return;
   const files = model.boxFiles.of(model.draftKey).length,
     comments = commentsOf(model, a).length;
   if (files && comments) return "Comments and files stay for your next message";
@@ -102,6 +104,7 @@ export function sendHint(
   if (said) return { hint: said, whole: true };
   // A command of the harness's that noclip can't run goes as any message, which is said.
   if (
+    !(asksPicker(model.draft) && takesModel(model, a)) &&
     !behind &&
     !mode &&
     model.sendLabel !== "Hold" &&
@@ -126,7 +129,7 @@ function howItGoes(
   written: boolean,
 ) {
   // Send opens the picker: nothing goes.
-  if (asksPicker(model.draft) && takesModel(a)) return "";
+  if (asksPicker(model.draft) && takesModel(model, a)) return "";
   if (mode === "answer") {
     if (!model.draft) return "";
     if (!model.online) return "Offline. You can send this when you reconnect.";

@@ -2009,7 +2009,7 @@ export class MockHub {
     if (q.kind === "text") {
       this.append(q.m, a.conv!.key, q.payload.text, r.device, true, r.promptUid, undefined, files, comments);
       this.finish(r, "delivered");
-      a.turn = this.boxes.openTurn();
+      a.turn = this.boxes.openTurn(a);
       this.setStatus(q.m, q.term, "working");
     } else {
       this.finish(r, "delivered");

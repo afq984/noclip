@@ -373,8 +373,14 @@ export class MockBoxes {
     else delete box.reason;
     this.host.boxChanged(box);
   }
-  /** A handle of the hub's own, new for every turn: never one the box or the app chose. */
-  openTurn() {
+  /** A handle of the hub's own, new for every turn: never one the box or the app chose. The turn
+   * begins with what was picked for it. */
+  openTurn(a: Agent) {
+    if (a.nextModel) {
+      delete a.effort;
+      Object.assign(a, a.nextModel);
+      delete a.nextModel;
+    }
     return `t-mock${++this.n}`;
   }
   /** The harness asks in an open turn, or withdraws an open question. */
@@ -460,6 +466,7 @@ export class MockBoxes {
     if (a.elsewhere?.state !== "both") delete a.elsewhere;
     delete a.model;
     delete a.effort;
+    delete a.nextModel;
     a.status = "unknown";
     a.driver = { state: "stopped", run: a.driver?.run ?? `j-${a.term}`, ...(resumable ? { resume: true } : {}),
       ...(byUser ? { userStopped: true } : {}) };
@@ -692,7 +699,7 @@ export class MockBoxes {
     if (q.message) this.firsts.add(q.message.rid);
     // The hub names a session once something was said in it: a start's message is.
     if (q.message) a.sessionId ??= term;
-    if (q.model || q.effort) this.chosen.set(term, { value: q.model ?? "default", effort: q.effort ?? "medium" });
+    if (q.model || q.effort) this.chosen.set(term, { value: q.model ?? "default", effort: q.effort ?? model?.defaultEffort ?? "medium" });
     this.host.add(a);
     this.launch(a);
     // Saved, and the hub can't say so: the same key gets the agent.
@@ -716,8 +723,11 @@ export class MockBoxes {
       a.status = "idle";
       delete a.outcome;
       if (this.harnesses?.find((h) => h.kind === a.kind)?.models) {
-        // The hub says which one an agent uses only where that can be changed.
-        if (a.kind === "claude") this.uses(a);
+        if (this.nextTurn(a)) {
+          const m = listed[a.kind]!.find((m) => m.value === this.chosen.get(a.term)?.value) ?? listed[a.kind]![1]!;
+          a.model = m.name;
+          a.effort = this.chosen.get(a.term)?.effort ?? m.defaultEffort!;
+        } else this.uses(a);
         const box = this.boxes.find((b) => b.box === a.box!.box)!;
         this.host.boxChanged(Object.assign(box, { modelsOf: { ...box.modelsOf, [a.kind]: listed[a.kind]! } }));
       }
@@ -733,6 +743,31 @@ export class MockBoxes {
     else delete a.effort;
     return { value, ...(m.efforts ? { effort } : {}) };
   }
+  /** Whether its harness takes another model only with the next turn. The record says it all then. */
+  private nextTurn(a: Agent) {
+    return !!this.harnesses?.find((h) => h.kind === a.kind)?.modelNextTurn;
+  }
+  private nextUses(a: Agent) {
+    const { model, effort } = a.nextModel ?? a, value = listed[a.kind]!.find((m) => m.name === model)?.value;
+    return { ...(value ? { value } : {}), ...(effort ? { effort } : {}) };
+  }
+  private pickForTurn(a: Agent, q: { model?: string; effort?: string }): BoxReply {
+    const from = a.nextModel ?? a;
+    // Also one that the harness doesn't list.
+    if (q.model === a.model && q.effort === undefined) {
+      delete a.nextModel;
+      this.host.changed(a);
+      return ok(this.nextUses(a));
+    }
+    const model = listed[a.kind]!.find((m) => q.model === undefined ? m.name === from.model : m.value === q.model);
+    const effort = q.effort ?? (model?.name === a.model ? a.effort : model?.defaultEffort ?? from.effort);
+    if (!model || (model.efforts || q.effort !== undefined) && !model.efforts?.includes(effort ?? "")) return fail("not_supported");
+    const next = { model: model.name, ...(model.efforts ? { effort: effort! } : {}) };
+    if (next.model === a.model && next.effort === a.effort) delete a.nextModel;
+    else a.nextModel = next;
+    this.host.changed(a);
+    return ok(this.nextUses(a));
+  }
   private models(device: string, q: Extract<Request, { t: "agent.models" | "agent.configure" }>): BoxReply {
     const a = this.host.agents().find((a) => a.box?.box === q.box.box && a.box.agent === q.box.agent);
     if (!a) return fail("not_found");
@@ -741,9 +776,12 @@ export class MockBoxes {
     if (state !== "live" || reason) return fail("agent_state", { reason: reason ?? state });
     if (q.t === "agent.models") {
       if (this.take("models_unanswered")) return fail("outcome_unknown");
-      return !a.model || this.take("no_models") ? fail("not_supported") : ok({ models, ...this.uses(a) });
+      if (this.take("no_models")) return fail("not_supported");
+      if (this.nextTurn(a)) return ok({ models: listed[a.kind]!, ...this.nextUses(a) });
+      return !a.model ? fail("not_supported") : ok({ models, ...this.uses(a) });
     }
     if (q.run !== run) return fail("agent_state", { reason: "run_changed" });
+    if (this.nextTurn(a)) return this.pickForTurn(a, q);
     if (!a.model) return fail("not_supported");
     const key = `${device}/configure/${q.box.box}/${q.key}`, sig = JSON.stringify([q.box.agent, q.model, q.effort]);
     const old = this.keys.get(key);

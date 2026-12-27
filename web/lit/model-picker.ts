@@ -5,29 +5,56 @@ import { customElement, property, state } from "lit/decorators.js";
 import type { Agent, BoxHarness, ModelChoice } from "../shared/protocol.ts";
 import { uuid4 } from "../shared/uuid.ts";
 import { atDesk } from "./enter.ts";
-import { reportOf } from "./harness.ts";
+import { changesNextTurn, reportOf } from "./harness.ts";
 import type { HubStore } from "./model.ts";
 import { SheetElement } from "./sheet.ts";
 
-/** The button in the message field's row that names a model, and opens the picker. */
+/** The button in the message field's row that names a model, and opens the picker. `later` says
+ * what of it holds only from the next turn on: a phone, which hasn't room for both, shows that. */
 export function modelButton(
-  { model, effort }: { model?: string; effort?: string },
+  {
+    model,
+    effort,
+    later,
+  }: { model?: string; effort?: string; later?: "model" | "effort" },
   open: () => void,
   said = `Model ${model}`,
   disabled = false,
 ) {
+  const words = [
+    said,
+    ...(effort ? [`effort ${effort}`] : []),
+    ...(later ? ["from the next turn"] : []),
+  ];
   return html`<button
     type="button"
     class="btn btn-quiet model-button"
     data-testid="model-button"
     aria-haspopup="dialog"
-    aria-label=${effort ? `${said}, effort ${effort}. Change` : `${said}. Change`}
+    aria-label="${words.join(", ")}. Change"
     ?disabled=${disabled}
     @click=${open}
   >
     <span class="model-name">${model}</span
-    >${effort ? html`<span class="model-effort">&nbsp;· ${effort}</span>` : nothing}
+    >${effort ? html`<span class="model-effort">&nbsp;· ${effort}</span>` : nothing}${later === "effort" ? html`<span class="model-level">Effort ${effort}</span>` : nothing}${later ? html`<span class="model-later">&nbsp;· next turn</span>` : nothing}
   </button>`;
+}
+
+/** The button for an agent that runs. What was picked for its next turn stands there at once, and
+ * is marked while an earlier turn runs. */
+export function agentModelButton(a: Agent, open: () => void) {
+  const { model, effort } = a.nextModel ?? a;
+  return modelButton(
+    {
+      model: model ?? "Model",
+      ...(effort ? { effort } : {}),
+      ...(a.nextModel && a.turn
+        ? { later: model === a.model && effort ? "effort" : "model" }
+        : {}),
+    },
+    open,
+    model ? undefined : "Model",
+  );
 }
 
 /** What a new agent is said to use where nothing is picked: not "Default", which is a choice of
@@ -129,11 +156,13 @@ export class HubModelPicker extends PickerSheet {
   @property() accessor m = "";
   @property() accessor term = "";
   @state() private accessor choices: ModelChoice[] | undefined;
-  /** The entry that's marked, and the effort in use. */
+  /** The entry that's marked, and the effort in use, or those picked for the next turn. */
   @state() private accessor value: string | undefined;
   @state() private accessor effort: string | undefined;
   /** The list couldn't be had. */
   @state() private accessor failed = false;
+  /** A model that was pressed and needs an effort, which only the user can pick. */
+  @state() private accessor needs: string | undefined;
   /** The change that was asked for and isn't answered. */
   @state() private accessor pending: Change | undefined;
   @state() private accessor trouble:
@@ -170,7 +199,7 @@ export class HubModelPicker extends PickerSheet {
       this.loading = undefined;
       return;
     }
-    const says = `${a?.model}\n${a?.effort}`;
+    const says = JSON.stringify([a?.model, a?.effort, a?.nextModel]);
     // Changed from elsewhere, or found out after no answer: ask what holds.
     const changed = this.seen !== undefined && this.seen !== says;
     if (this.away || this.seen === undefined || (changed && !this.pending)) {
@@ -200,6 +229,7 @@ export class HubModelPicker extends PickerSheet {
     this.loading = undefined;
     if (reply?.t === "ok" && reply.models) {
       this.choices = reply.models;
+      this.needs = undefined;
       this.value = reply.value;
       this.effort = reply.effort;
     } else if (!this.choices) this.failed = true;
@@ -220,6 +250,7 @@ export class HubModelPicker extends PickerSheet {
     });
     this.pending = undefined;
     if (reply?.t === "ok") {
+      this.needs = undefined;
       this.value = reply.value;
       this.effort = reply.effort;
     } else if (
@@ -247,11 +278,44 @@ export class HubModelPicker extends PickerSheet {
       },
     };
   }
+  private atModel(
+    { value, name, efforts, defaultEffort }: ModelChoice,
+    marked: boolean,
+  ): Press {
+    const at = this.at(marked, this.pending?.model === value, { model: value });
+    if (value === this.value)
+      return { ...at, press: () => (this.needs = undefined) };
+    // Nothing is asked before an effort is picked too, where none goes with it by itself.
+    const needs =
+      changesNextTurn(this.model, this.agent) &&
+      name !== this.agent?.model &&
+      !!efforts?.length &&
+      !defaultEffort &&
+      !efforts.includes(this.effort ?? "");
+    return needs ? { ...at, press: () => (this.needs = value) } : at;
+  }
   render() {
     const a = this.agent,
       online = this.model.online;
     const again = this.trouble?.again;
-    const marked = this.choices?.find((choice) => choice.value === this.value);
+    const needs = this.choices?.find((choice) => choice.value === this.needs);
+    const marked =
+      needs ?? this.choices?.find((choice) => choice.value === this.value);
+    // The way back to a model that the harness doesn't list, as one set by hand.
+    const own =
+      a?.model &&
+      changesNextTurn(this.model, a) &&
+      !this.choices?.some((choice) => choice.name === a.model)
+        ? [
+            {
+              name: a.model,
+              description: `In use, not in ${a.harnessName ?? "the agent"}'s list`,
+              at: this.at(!marked, this.pending?.model === a.model, {
+                model: a.model,
+              }),
+            },
+          ]
+        : [];
     return this.sheet(
       "Model",
       html`<h2 class="model-title">Model</h2>
@@ -265,16 +329,13 @@ export class HubModelPicker extends PickerSheet {
           }
           ${
             this.choices
-              ? rows(
-                  this.choices.map((choice) => ({
+              ? rows([
+                  ...own,
+                  ...this.choices.map((choice) => ({
                     ...choice,
-                    at: this.at(
-                      choice === marked,
-                      this.pending?.model === choice.value,
-                      { model: choice.value },
-                    ),
+                    at: this.atModel(choice, choice === marked),
                   })),
-                )
+                ])
               : this.failed
                 ? html`<p role="alert">Couldn't load the models.</p>
                     <button
@@ -298,10 +359,13 @@ export class HubModelPicker extends PickerSheet {
           (marked?.efforts ?? []).map((level) => ({
             name: level,
             at: this.at(level === this.effort, this.pending?.effort === level, {
+              ...(needs ? { model: needs.value } : {}),
               effort: level,
             }),
           })),
           [
+            needs &&
+              html`<p class="model-note" role="status">Pick an effort too.</p>`,
             this.trouble &&
               html`<div class="model-trouble">
                 <p role="alert">${this.trouble.text}</p>
@@ -320,8 +384,12 @@ export class HubModelPicker extends PickerSheet {
               </div>`,
             a?.turn
               ? html`<p class="model-note">
-                  The agent is working. A new model starts with its next step, a
-                  new effort after this turn.
+                  The agent is working.
+                  ${
+                    changesNextTurn(this.model, a)
+                      ? `A change starts after this turn, or when you press Stop.${a.model ? ` Until then your messages go to ${a.model}.` : ""}`
+                      : "A new model starts with its next step, a new effort after this turn."
+                  }
                 </p>`
               : undefined,
           ],

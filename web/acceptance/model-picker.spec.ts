@@ -372,6 +372,291 @@ test("a working agent's picker says when a change takes hold", async ({
   );
 });
 
+/** A harness that takes another model only with the next turn. Its list says which effort goes with
+ * each model. */
+const later = {
+  kind: "codex",
+  harnessName: "Codex",
+  model: "Swift 3.0",
+  effort: "high",
+} as const;
+
+test("where a change waits for the next turn, the button says so", async ({
+  page,
+}) => {
+  const term = "a-6-working";
+  await open(page, term, false);
+  await scene(page, term, { ...later, turn: "t-1" });
+  await expect(button(page)).toHaveText("Swift 3.0 · high");
+  await button(page).click();
+  await expect(models(page)).toHaveCount(3);
+  await expect(picker(page).locator(".model-note")).toHaveText(
+    "The agent is working. A change starts after this turn, or when you press Stop. Until then your messages go to Swift 3.0.",
+  );
+  await model(page, "Vast 3.0").click();
+  await expect(model(page, "Vast 3.0")).toHaveAttribute("aria-pressed", "true");
+  await expect(model(page, "Swift 3.0")).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  await expect(effort(page, "low")).toHaveAttribute("aria-pressed", "true");
+  await expect(button(page)).toHaveText("Vast 3.0 · low · next turn");
+  await effort(page, "max").click();
+  await expect(button(page)).toHaveAccessibleName(
+    "Model Vast 3.0, effort max, from the next turn. Change",
+  );
+  // The model that runs until then stays named.
+  await expect(picker(page)).toContainText("your messages go to Swift 3.0.");
+  // One without that effort has its own default, and nothing more is asked.
+  await model(page, "Swift 2.0").click();
+  await expect(effort(page, "medium")).toHaveAttribute("aria-pressed", "true");
+
+  // What's in use takes the pick back, with its own effort.
+  await model(page, "Swift 3.0").click();
+  await expect(effort(page, "high")).toHaveAttribute("aria-pressed", "true");
+  await expect(button(page)).toHaveText("Swift 3.0 · high");
+
+  // Once no turn runs, the next message goes to the pick.
+  await model(page, "Swift 2.0").click();
+  await expect(button(page)).toHaveText("Swift 2.0 · medium · next turn");
+  await scene(page, term, { turn: undefined as never, status: "idle" });
+  await expect(button(page)).toHaveText("Swift 2.0 · medium");
+  await expect(picker(page).locator(".model-note")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await field(page).fill("Go.");
+  await page.getByTestId("composer-send").click();
+  await expect(button(page)).toHaveText("Swift 2.0 · medium");
+  await expect(button(page)).toHaveAccessibleName(
+    "Model Swift 2.0, effort medium. Change",
+  );
+});
+
+test("a pick made elsewhere for the next turn moves the mark", async ({
+  page,
+}) => {
+  await open(page, "a-2-idle", false);
+  await scene(page, "a-2-idle", later);
+  await button(page).click();
+  await expect(models(page)).toHaveCount(3);
+  await scene(page, "a-2-idle", {
+    nextModel: { model: "Swift 2.0", effort: "low" },
+  });
+  await expect(model(page, "Swift 2.0")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(effort(page, "low")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a pick of only the effort says so where there's no room for both", async ({
+  page,
+}) => {
+  await open(page, "a-6-working", false);
+  await scene(page, "a-6-working", {
+    ...later,
+    turn: "t-1",
+    nextModel: { model: later.model, effort: "low" },
+  });
+  const shows = (text: string) =>
+    expect(button(page)).toHaveText(text, { useInnerText: true });
+  await shows("Effort low · next turn");
+  await expect(button(page)).toHaveAccessibleName(
+    "Model Swift 3.0, effort low, from the next turn. Change",
+  );
+  await scene(page, "a-6-working", {
+    nextModel: { model: "Vast 3.0", effort: "low" },
+  });
+  await shows("Vast 3.0 · next turn");
+  await page.setViewportSize({ width: 1106, height: 723 });
+  await shows("Vast 3.0 · low · next turn");
+  await scene(page, "a-6-working", {
+    nextModel: { model: later.model, effort: "low" },
+  });
+  await shows("Swift 3.0 · low · next turn");
+});
+
+test("a model in use that isn't listed has a row of its own", async ({
+  page,
+}) => {
+  await open(page, "a-2-idle", false);
+  await scene(page, "a-2-idle", { ...later, model: "own-1" });
+  await button(page).click();
+  await expect(models(page)).toHaveCount(4);
+  await expect(models(page).first()).toHaveText(
+    "own-1In use, not in Codex's list",
+  );
+  await marked(page, "own-1");
+  await expect(efforts(page)).toHaveCount(0);
+  await model(page, "Vast 3.0").click();
+  await marked(page, "Vast 3.0");
+  await expect(model(page, "own-1")).toHaveAttribute("aria-pressed", "false");
+  await expect(button(page)).toHaveText("Vast 3.0 · low");
+  await model(page, "own-1").click();
+  await marked(page, "own-1");
+  await expect(model(page, "Vast 3.0")).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  await expect(button(page)).toHaveText("own-1 · high");
+});
+
+test("a model in use that isn't known can be changed", async ({ page }) => {
+  await open(page, "a-6-working", false);
+  await scene(page, "a-6-working", {
+    ...later,
+    turn: "t-1",
+    model: undefined as never,
+    effort: undefined as never,
+  });
+  await expect(button(page)).toHaveText("Model");
+  await expect(button(page)).toHaveAccessibleName("Model. Change");
+  await field(page).fill("/model");
+  await page.keyboard.press("Control+Enter");
+  await expect(models(page)).toHaveCount(3);
+  await expect(field(page)).toHaveValue("");
+  await expect(
+    picker(page).locator(".model-row[aria-pressed=true]"),
+  ).toHaveCount(0);
+  await expect(efforts(page)).toHaveCount(0);
+  await expect(picker(page).locator(".model-note")).toHaveText(
+    "The agent is working. A change starts after this turn, or when you press Stop.",
+  );
+  await model(page, "Vast 3.0").click();
+  await expect(button(page)).toHaveText("Vast 3.0 · low · next turn");
+});
+
+test("a model that no effort goes with asks for one first", async ({
+  page,
+}) => {
+  await open(page, "a-2-idle", false);
+  await scene(page, "a-2-idle", later);
+  // The hub's list with one more, which has no default and not the effort in use.
+  await page.evaluate(() => {
+    const store = document.querySelector<HubFileView>("hub-file-view")!.model;
+    const ask = store.askRequest.bind(store);
+    const asked: unknown[] = [];
+    store.askRequest = async (message) => {
+      if (message.t === "agent.configure") {
+        asked.push([message.model, message.effort]);
+        if (message.model !== "swift-3")
+          return {
+            t: "ok",
+            re: message.id,
+            value: message.model!,
+            effort: message.effort ?? "high",
+          };
+      }
+      const reply = await ask(message);
+      if (message.t === "agent.models" && reply?.t === "ok")
+        reply.models = [
+          ...reply.models!,
+          { value: "odd-1", name: "Odd 1.0", efforts: ["low", "max"] },
+          { value: "even-1", name: "Even 1.0", efforts: ["high"] },
+        ];
+      return reply;
+    };
+    Object.assign(window, { asked });
+  });
+  const asked = () =>
+    page.evaluate(() => (window as unknown as { asked: unknown[] }).asked);
+  await button(page).click();
+  await model(page, "Odd 1.0").click();
+  await expect(model(page, "Odd 1.0")).toHaveAttribute("aria-pressed", "true");
+  await expect(model(page, "Swift 3.0")).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  await expect(efforts(page)).toHaveText(["low", "max"]);
+  await expect(
+    picker(page).locator(".effort-choice[aria-pressed=true]"),
+  ).toHaveCount(0);
+  await expect(picker(page)).toContainText("Pick an effort too.");
+  await expect(button(page)).toHaveText("Swift 3.0 · high");
+  // Closed, nothing has changed.
+  await page.keyboard.press("Escape");
+  await button(page).click();
+  await expect(model(page, "Swift 3.0")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(picker(page)).not.toContainText("Pick an effort too.");
+  // Nor once the marked one is pressed again.
+  await model(page, "Odd 1.0").click();
+  await model(page, "Swift 3.0").click();
+  await expect(model(page, "Swift 3.0")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(await asked()).toEqual([]);
+  await model(page, "Odd 1.0").click();
+  await effort(page, "max").click();
+  await expect(effort(page, "max")).toHaveAttribute("aria-pressed", "true");
+  await expect(picker(page)).not.toContainText("Pick an effort too.");
+  expect(await asked()).toEqual([["odd-1", "max"]]);
+
+  // Nothing more to pick where it has the effort in use, or is itself in use.
+  await scene(page, "a-2-idle", { effort: "xhigh" });
+  await marked(page, "Swift 3.0");
+  await model(page, "Odd 1.0").click();
+  await expect(picker(page)).toContainText("Pick an effort too.");
+  await scene(page, "a-2-idle", { effort: "high" }); // a change elsewhere is newer
+  await expect(effort(page, "high")).toHaveAttribute("aria-pressed", "true");
+  await model(page, "Even 1.0").click();
+  await marked(page, "Even 1.0");
+  await scene(page, "a-2-idle", {
+    model: "Odd 1.0",
+    effort: "low",
+    nextModel: { model: "Swift 3.0", effort: "high" },
+  });
+  await marked(page, "Swift 3.0");
+  await model(page, "Odd 1.0").click();
+  await expect.poll(asked).toEqual([
+    ["odd-1", "max"],
+    ["even-1", undefined],
+    ["odd-1", undefined],
+  ]);
+});
+
+test("where a change starts at once, no effort is asked for", async ({
+  page,
+}) => {
+  await picking(page);
+  await models(page).nth(1).click();
+  await effort(page, "max").click();
+  await expect(effort(page, "max")).toHaveAttribute("aria-pressed", "true");
+  await model(page, "Medium 2.0").click(); // which hasn't that one
+  await expect(button(page)).toContainText("Medium 2.0");
+  await expect(picker(page)).not.toContainText("Pick an effort too.");
+});
+
+for (const width of [360, 390])
+  test(`the mark of the next turn stays in a row of ${width} px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 700 });
+    await open(page, "a-6-working", false);
+    await scene(page, "a-6-working", {
+      ...later,
+      turn: "t-1",
+      nextModel: { model: "Swift 3.0 Extended", effort: "medium" },
+    });
+    const mark = button(page).locator(".model-later");
+    const whole = async () => {
+      await expect(mark).toBeVisible();
+      await expect(button(page).locator(".model-effort")).toBeHidden();
+      const [end, edge] = await mark.evaluate((e) => [
+        e.getBoundingClientRect().right,
+        e.parentElement!.getBoundingClientRect().right,
+      ]);
+      expect(end).toBeLessThanOrEqual(edge!);
+      expect(await mark.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
+    };
+    await whole();
+    await field(page).fill("next");
+    await expect(page.locator("#composer-hint")).toBeVisible();
+    await whole();
+  });
+
 test("a phone's row makes room for how Send will go", async ({ page }) => {
   await open(page, "a-6-working");
   await scene(page, "a-6-working", { turn: "t-1" });

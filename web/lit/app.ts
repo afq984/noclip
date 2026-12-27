@@ -71,7 +71,7 @@ import {
   commandOf,
   type MenuRow,
 } from "./commands.ts";
-import { modelButton } from "./model-picker.ts";
+import { agentModelButton } from "./model-picker.ts";
 import { canStartAgents, firstAgent, firstAgentButton } from "./new-agent.ts";
 import {
   bySince,
@@ -854,7 +854,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     if (
       /^(model|effort)$/.test(command.name) &&
       !command.own &&
-      takesModel(a)
+      takesModel(m, a)
     ) {
       m.setDraft("");
       m.picking.set(`${a.m}/${a.term}`);
@@ -972,7 +972,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         (mode === "answer" && !m.online) ||
         // It would only be dropped at the Stop: the draft stays.
         behind === "written";
-    const model = !m.chat.route && takesModel(a);
+    const model = !m.chat.route && takesModel(m, a);
     // Closed where what's typed would answer an open question or plan.
     const rows =
       a.driver?.state === "live" &&
@@ -1152,7 +1152,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         >
           ${attachButton(m)}${
             model
-              ? modelButton(a, () => m.picking.set(`${a.m}/${a.term}`))
+              ? agentModelButton(a, () => m.picking.set(`${a.m}/${a.term}`))
               : nothing
           }
           <textarea
@@ -2058,7 +2058,7 @@ export class HubApp extends SignalWatcher(LitElement) {
   private modelPicker() {
     const m = this.hub,
       a = m.agent;
-    return a && m.picking.get() === `${a.m}/${a.term}` && takesModel(a)
+    return a && m.picking.get() === `${a.m}/${a.term}` && takesModel(m, a)
       ? html`<hub-model-picker
           .model=${m}
           .m=${a.m}

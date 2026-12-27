@@ -2589,6 +2589,11 @@ hub-ask > .ask[data-collapsed="false"] {
 .model-button > span {
   white-space: nowrap;
 }
+@media (min-width: 900px) {
+  .model-level {
+    display: none;
+  }
+}
 .model-button {
   gap: 0;
 }
@@ -2604,7 +2609,9 @@ hub-ask > .ask[data-collapsed="false"] {
   .composer--sentence .model-button {
     display: none;
   }
-  .composer--model:has(.composer-hint) :is(.model-effort, .hint-more) {
+  .composer--model:has(.composer-hint) :is(.model-effort, .hint-more),
+  .composer .model-button:has(.model-later) .model-effort,
+  .composer .model-button:has(.model-level) .model-name {
     display: none;
   }
 }

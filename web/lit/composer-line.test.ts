@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Agent, Box, Driver } from "../shared/protocol.ts";
 import { boxHold } from "./boxes.ts";
-import { composerLine, sendHint, turnToStop } from "./composer-line.ts";
+import {
+  composerLine,
+  sendHint,
+  takesModel,
+  turnToStop,
+} from "./composer-line.ts";
 import type { HubStore } from "./model.ts";
 
 // The pairs that can meet on the composer's line.
@@ -174,6 +179,47 @@ test("an agent of a harness that this version can't start is only ended", () => 
     said(left({ state: "stopped" })),
     "Can't resume Other with this version of noclip",
   );
+});
+
+test("a model can be changed where the hub names it, or takes one for the next turn", () => {
+  const harnesses = [
+    { kind: "now", name: "Now" },
+    { kind: "later", name: "Later", modelNextTurn: true },
+  ];
+  const m = {
+    ...model(host),
+    boxSupport: { harnesses },
+  } as unknown as HubStore;
+  const takes = (kind: string, change: Partial<Agent>, on = m) =>
+    takesModel(on, { ...agent(host, { state: "live" }), kind, ...change });
+  assert.equal(takes("now", { model: "Big 1.0" }), true);
+  assert.equal(takes("now", {}), false);
+  assert.equal(takes("later", {}), true);
+  assert.equal(takes("later", {}, model(host)), false); // a hub that doesn't say so
+  const run = "j1";
+  for (const driver of [
+    { state: "stopped", run },
+    { state: "initializing", run },
+    { state: "live", run, reason: "stalled" },
+  ] as const)
+    assert.equal(takes("later", { driver }), false);
+
+  // "/model" alone opens the picker, also where every other command goes as a message.
+  const hint = (kind: string, draft: string) =>
+    sendHint(
+      {
+        ...m,
+        draft,
+        key: "k",
+        sendLabel: "Send",
+        commands: { taken: () => [] },
+      } as unknown as HubStore,
+      { ...agent(host, { state: "live" }), kind },
+      { held: "", mode: undefined, planOpen: false, behind: false },
+    ).hint;
+  assert.equal(hint("later", "/model"), "");
+  assert.match(hint("later", "/compact"), /goes as a message/);
+  assert.match(hint("now", "/model"), /goes as a message/);
 });
 
 test("an unknown outcome asks for a Resume only where there is one", () => {
