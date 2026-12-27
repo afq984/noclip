@@ -475,6 +475,101 @@ test("a pick of only the effort says so where there's no room for both", async (
   await shows("Swift 3.0 · low · next turn");
 });
 
+for (const width of [320, 360, 390])
+  test(`the words beside Send and "next turn" fit at ${width} px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 780 });
+    await open(page, "a-6-working", false);
+    const line = page.locator("#composer-hint");
+    const whole = () =>
+      page
+        .locator("#composer-hint, .model-button > span")
+        .evaluateAll((all) =>
+          all
+            .filter((e) => e.checkVisibility())
+            .every(
+              (e) =>
+                e.scrollWidth <= e.clientWidth + 1 &&
+                e.scrollHeight <= e.clientHeight + 1,
+            ),
+        );
+    for (const nextModel of [
+      { model: later.model, effort: "low" },
+      { model: "GPT-6.3-Astra", effort: "high" },
+    ]) {
+      await field(page).fill("");
+      await scene(page, "a-6-working", { ...later, turn: "t-1", nextModel });
+      await expect(line).toHaveCount(0);
+      const first =
+        nextModel.model === later.model ? "Effort low" : "GPT-6.3-Astra";
+      await expect(button(page)).toHaveText(`${first} · next turn`, {
+        useInnerText: true,
+      });
+      const height = (await page.locator("form.composer").boundingBox())!
+        .height;
+      await field(page).fill("next");
+      await expect(button(page)).toContainText("next turn", {
+        useInnerText: true,
+      });
+      // The mark is what the message's sender has to know: it stays, and the line goes.
+      if (width < 360) await expect(line).toBeHidden();
+      else await expect(line).toBeVisible();
+      expect(await whole()).toBe(true);
+      expect((await page.locator("form.composer").boundingBox())!.height).toBe(
+        height,
+      );
+    }
+    // A sentence that mustn't be cut still has the row to itself.
+    await scene(page, "a-6-working", {
+      driver: { state: "live", run: "j-scenario", reason: "session_moved" },
+    });
+    await expect(button(page)).toBeHidden();
+    await expect(line).toBeVisible();
+    expect(await whole()).toBe(true);
+  });
+
+test("no level of effort touches its frame", async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => {
+    const store = document.querySelector<HubFileView>("hub-file-view")!.model;
+    const ask = store.askRequest.bind(store);
+    store.askRequest = (message) =>
+      message.t === "agent.models"
+        ? Promise.resolve({
+            t: "ok",
+            re: message.id,
+            models: [
+              {
+                value: "m-1",
+                name: "Vast 3.0",
+                efforts: "none minimal low medium high xhigh persistent".split(
+                  " ",
+                ),
+              },
+            ],
+            value: "m-1",
+            effort: "low",
+          })
+        : ask(message);
+  });
+  await button(page).click();
+  await expect(efforts(page)).toHaveCount(7);
+  for (const width of [320, 390, 1106]) {
+    await page.setViewportSize({ width, height: 780 });
+    const room = await efforts(page).evaluateAll((all) =>
+      all.map((e) => {
+        const words = new Range();
+        words.selectNodeContents(e);
+        return (
+          words.getBoundingClientRect().left - e.getBoundingClientRect().left
+        );
+      }),
+    );
+    expect(Math.min(...room), `${width} px`).toBeGreaterThanOrEqual(12);
+  }
+});
+
 test("a model in use that isn't listed has a row of its own", async ({
   page,
 }) => {

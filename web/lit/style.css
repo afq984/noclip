@@ -2614,6 +2614,34 @@ hub-ask > .ask[data-collapsed="false"] {
   .composer .model-button:has(.model-level) .model-name {
     display: none;
   }
+  /* The line and the button may each take two lines, in the row's own height. What's typed still
+     goes to the model before, so "next turn" stays beside it. */
+  .composer--model:not(.composer--sentence) .composer-hint {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+  }
+  .composer--model:has(.composer-hint) .model-button:has(.model-later) {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    line-height: var(--leading-xs);
+  }
+  .composer--model:has(.composer-hint) .model-button > span {
+    flex: none;
+    max-width: 100%;
+  }
+  .composer--model:has(.composer-hint) .model-dot {
+    display: none;
+  }
+}
+/* No room for both on the narrowest: the message goes in the same way without the line. */
+@media (max-width: 359px) {
+  .composer--model:not(.composer--sentence):has(.model-later) .composer-hint {
+    display: none;
+  }
 }
 .composer button {
   cursor: pointer;
@@ -2820,9 +2848,20 @@ hub-ask > .ask[data-collapsed="false"] {
   flex-wrap: wrap;
   gap: var(--space-1);
 }
+/* As wide as each other where there's room, and on more rows before a word nears its frame. */
 .effort-choice {
-  flex: 1;
+  position: relative;
+  flex: 1 0 var(--target);
+  min-width: max-content;
   justify-content: center;
+}
+/* Beside the word, in room that's there anyway: no level moves under the finger. */
+.effort-choice .spinner {
+  position: absolute;
+  right: 1px;
+  width: 10px;
+  height: 10px;
+  border-width: 1.5px;
 }
 /* The title and × stay above a long list. */
 .sheet:has(> .model-picker) > .model-title {
