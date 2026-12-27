@@ -52,9 +52,9 @@ func validBoxView(version, view string) bool {
 func validBoxPath(path string) bool { return (wire.Request{Path: path}).ValidFile() }
 
 func (s *Server) serveBoxFile(w http.ResponseWriter, r *http.Request, target fileTarget, version string, view bool) {
-	picture := r.Header.Get("Sec-Fetch-Dest") == "image"
+	picture := !view && r.Header.Get("Sec-Fetch-Dest") == "image"
 	limit := time.Hour
-	if picture || version != "" {
+	if picture || view {
 		limit = 30 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), limit)
@@ -65,24 +65,41 @@ func (s *Server) serveBoxFile(w http.ResponseWriter, r *http.Request, target fil
 		fileFailed(w, target, data)
 		return
 	}
-	defer out.Close()
-	deadline, _ := ctx.Deadline()
+	// A slow browser keeps only a download open in the box. The picture's
+	// deadline covers the entire read, independent of the browser's speed.
+	switch {
+	case picture:
+		if data.Media == "" {
+			out.Close()
+			w.WriteHeader(http.StatusUnsupportedMediaType)
+			return
+		}
+		data.Data, data.Error = out.ReadPicture(ctx)
+		out.Close()
+		cancel()
+		if data.Error != "" {
+			fileFailed(w, target, data)
+			return
+		}
+		ctx = r.Context()
+	case view:
+		out.Close()
+	default:
+		defer out.Close()
+	}
+	deadline, limited := ctx.Deadline()
 	control := http.NewResponseController(w)
 	defer control.SetWriteDeadline(time.Time{})
 	writeTurn := func() {
 		until := time.Now().Add(30 * time.Second)
-		if deadline.Before(until) {
+		if limited && deadline.Before(until) {
 			until = deadline
 		}
 		control.SetWriteDeadline(until)
 	}
-	writeTurn()
 	if view {
+		writeTurn()
 		writeFileText(w, r, data)
-		return
-	}
-	if picture && data.Media == "" {
-		w.WriteHeader(http.StatusUnsupportedMediaType)
 		return
 	}
 	h := w.Header()
@@ -105,8 +122,9 @@ func (s *Server) serveBoxFile(w http.ResponseWriter, r *http.Request, target fil
 			panic(http.ErrAbortHandler)
 		}
 		writeTurn()
-		n, err := w.Write(part)
-		if err != nil || n != len(part) {
+		piece := part[:min(len(part), coordapi.FileChunkSize)]
+		n, err := w.Write(piece)
+		if err != nil || n != len(piece) {
 			panic(http.ErrAbortHandler)
 		}
 		left -= int64(n)
@@ -115,6 +133,10 @@ func (s *Server) serveBoxFile(w http.ResponseWriter, r *http.Request, target fil
 		}
 		if err := control.Flush(); err != nil && err != http.ErrNotSupported {
 			panic(http.ErrAbortHandler)
+		}
+		if n < len(part) {
+			part = part[n:]
+			continue
 		}
 		next, code := out.Next()
 		if code != "" || len(next) == 0 || int64(len(next)) > left {

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/afq984/noclip/internal/coordapi"
@@ -158,6 +159,126 @@ func TestBoxFileAbort(t *testing.T) {
 		}
 	}()
 	f.s.serveBoxFile(w, httptest.NewRequest("GET", "/", nil), fileTarget{"box:b", "/x"}, "", false)
+}
+
+type slowPictureWriter struct {
+	*httptest.ResponseRecorder
+	until time.Time
+	check func(int, time.Time)
+}
+
+func (w *slowPictureWriter) SetWriteDeadline(d time.Time) error {
+	w.until = d
+	return nil
+}
+
+func (w *slowPictureWriter) Write(p []byte) (int, error) {
+	w.check(len(p), w.until)
+	time.Sleep(20 * time.Second)
+	return w.ResponseRecorder.Write(p)
+}
+
+func TestBoxFileSlowPictures(t *testing.T) {
+	f := newAPI(t)
+	f.s.State.Box(hub.Box{Box: "b", Phase: "running"})
+	synctest.Test(t, func(t *testing.T) {
+		body := bytes.Repeat([]byte("abc"), coordapi.FileChunkSize)
+		var held atomic.Int32
+		f.s.Boxes = &Boxes{FileOut: func(ctx context.Context, id string, q boxes.FileRequest) boxes.FileResult {
+			if held.Add(1) > 2 {
+				held.Add(-1)
+				return boxes.FileResult{File: coordapi.FileContents{Error: "busy"}}
+			}
+			deadline, ok := ctx.Deadline()
+			if !ok || time.Until(deadline) != 30*time.Second {
+				t.Error("missing picture read deadline")
+			}
+			return boxes.FileResult{
+				File: coordapi.FileContents{Media: "image/png", Size: int64(len(body)), Data: body[:2*coordapi.FileChunkSize]},
+				Next: func() ([]byte, string) {
+					time.Sleep(4 * time.Second)
+					if ctx.Err() != nil {
+						t.Error("picture read canceled early")
+					}
+					return body[2*coordapi.FileChunkSize:], ""
+				},
+				Close: func() { held.Add(-1) },
+			}
+		}}
+		done := make(chan struct{}, 3)
+		for _, path := range []string{"/a", "/b", "/c"} {
+			go func() {
+				r := httptest.NewRequest("GET", "/", nil)
+				r.Header.Set("Sec-Fetch-Dest", "image")
+				w := &slowPictureWriter{ResponseRecorder: httptest.NewRecorder(), check: func(n int, until time.Time) {
+					if n > coordapi.FileChunkSize || time.Until(until) != 30*time.Second {
+						t.Errorf("write of %d bytes with %v left", n, time.Until(until))
+					}
+				}}
+				f.s.serveBoxFile(w, r, fileTarget{"box:b", path}, "", false)
+				if w.Code != 200 || !bytes.Equal(w.Body.Bytes(), body) || !w.until.IsZero() {
+					t.Errorf("%s: HTTP %d, %d bytes, deadline %v", path, w.Code, w.Body.Len(), w.until)
+				}
+				done <- struct{}{}
+			}()
+			// Each browser has just started its first write when the next asks.
+			time.Sleep(5 * time.Second)
+			if held.Load() != 0 {
+				t.Error("browser holds a box transfer")
+			}
+		}
+		for range 3 {
+			<-done
+		}
+	})
+}
+
+func TestBoxFilePictureDownload(t *testing.T) {
+	f := newAPI(t)
+	f.s.State.Box(hub.Box{Box: "b", Phase: "running"})
+	v := "i." + strings.Repeat("a", 64) + "." + strings.Repeat("b", 64)
+	f.s.Boxes = &Boxes{FileOut: func(ctx context.Context, _ string, q boxes.FileRequest) boxes.FileResult {
+		d, ok := ctx.Deadline()
+		if !q.Download || q.Version != v || !ok || time.Until(d) < 59*time.Minute || time.Until(d) > time.Hour {
+			t.Error("versioned download missing its hour", q, d)
+		}
+		return boxes.FileResult{File: coordapi.FileContents{Media: "image/png", Size: 1, Data: []byte("x")}, Close: func() {}}
+	}}
+	w := httptest.NewRecorder()
+	f.s.serveBoxFile(w, httptest.NewRequest("GET", "/", nil), fileTarget{"box:b", "/pic"}, v, false)
+	if w.Code != 200 || w.Body.String() != "x" || w.Header().Get("Content-Disposition") == "" {
+		t.Fatal(w.Code, w.Header())
+	}
+}
+
+func TestBoxFilePictureFailure(t *testing.T) {
+	f := newAPI(t)
+	f.s.State.Box(hub.Box{Box: "b", Phase: "running"})
+	synctest.Test(t, func(t *testing.T) {
+		for _, want := range []int{http.StatusServiceUnavailable, http.StatusConflict} {
+			closed := false
+			f.s.Boxes = &Boxes{FileOut: func(ctx context.Context, _ string, _ boxes.FileRequest) boxes.FileResult {
+				return boxes.FileResult{
+					File:  coordapi.FileContents{Media: "image/png", Size: 9, Data: []byte("a")},
+					Close: func() { closed = true },
+					Next: func() ([]byte, string) {
+						if want == http.StatusConflict {
+							return nil, "changed"
+						}
+						time.Sleep(4 * time.Second)
+						return []byte("b"), ""
+					},
+				}
+			}}
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest("GET", "/", nil)
+			r.Header.Set("Sec-Fetch-Dest", "image")
+			f.s.serveBoxFile(w, r, fileTarget{"box:b", "/pic"}, "", false)
+			if w.Code != want || w.Body.Len() != 0 || !closed {
+				t.Fatalf("wanted %d before the first byte, got %d, %d bytes, closed %t", want, w.Code, w.Body.Len(), closed)
+			}
+		}
+	})
 }
 
 func TestBoxFileSamePath(t *testing.T) {

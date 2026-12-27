@@ -1676,8 +1676,9 @@ A preview has five seconds. A growing text gets one more read, cut at its origin
 A reported size of zero allows up to 1 MiB, then `unknown_large` without Download.
 Pictures must also have known dimensions of at most 50 million pixels within the first 256 KiB.
 For a GIF, the first frame must fit the stated screen and its descriptor must be in that header.
-A download with a reported size streams to that size on one revision, with one hour in all and 30 seconds
-per write. A picture has 30 seconds in all. A broken transfer aborts the response.
+A download with a reported size streams to that size on one revision, with one hour in all, including
+for a picture download. To display a picture the hub reads up to 10 MiB in 30 seconds, releases the box
+connection, then sends the picture in pieces. Each write has 30 seconds. A broken transfer aborts the response.
 A picture's version and the version on a fetched text's `content` include the instance and file revision.
 A growing text can still serve the unchanged prefix. Only signed text versions allow `view=1`.
 Renew a picture download with its `v` in `file.ticket`. A changed version gives 409.

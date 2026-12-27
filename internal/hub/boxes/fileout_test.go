@@ -210,6 +210,9 @@ func TestFileOutPicture(t *testing.T) {
 			t.Fatal(tt, d.File.Error, d.File.Media)
 		}
 		if tt.image {
+			if body, code := d.ReadPicture(t.Context()); code != "" || !bytes.Equal(body, data) {
+				t.Fatal("incomplete picture", len(body), code)
+			}
 			data[8]++
 			if got := f.get(t, FileRequest{Download: true, Version: got.Version}); got.File.Error != "changed" {
 				t.Fatal("changed header", got.File.Error)

@@ -37,6 +37,35 @@ type FileResult struct {
 	Close   func()
 }
 
+// ReadPicture finishes a bounded picture before the browser starts receiving it.
+// Next checks every chunk against the revision of the signed header.
+func (r FileResult) ReadPicture(ctx context.Context) ([]byte, string) {
+	size := r.File.Size
+	data := r.File.Data
+	if r.File.Media == "" || size <= 0 || size > pictureLimit || int64(len(data)) > size {
+		return nil, "box_reply"
+	}
+	if int64(len(data)) < size {
+		data = append(make([]byte, 0, size), data...)
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, fileFailure(err)
+		}
+		if int64(len(data)) == size {
+			return data, ""
+		}
+		next, code := r.Next()
+		if code != "" {
+			return nil, code
+		}
+		if len(next) == 0 || int64(len(next)) > size-int64(len(data)) {
+			return nil, "box_reply"
+		}
+		data = append(data, next...)
+	}
+}
+
 func failedFile(code string) FileResult {
 	return FileResult{File: coordapi.FileContents{Error: code}}
 }
