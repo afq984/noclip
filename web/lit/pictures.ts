@@ -112,6 +112,8 @@ export class HubPicture extends SignalWatcher(LitElement) {
   /** What the hub said of the file. */
   @state() private accessor answer: Opened | undefined;
   @state() private accessor broken: ReadonlySet<string> = new Set();
+  /** The loaded picture's own size, for one the hub couldn't measure: its box was stopped. */
+  @state() private accessor natural: Shape | undefined;
   private observer: IntersectionObserver | undefined;
   private retries = new PictureRetries();
   /** What the answer is of. */
@@ -253,7 +255,9 @@ export class HubPicture extends SignalWatcher(LitElement) {
   private frame(content: unknown, shown?: Shape) {
     const { width, height } = this.link.width
       ? this.link
-      : (this.link.seen ?? {});
+      : this.link.seen?.width
+        ? this.link.seen
+        : (this.natural ?? {});
     return frame(width, height, content, shown);
   }
   protected render() {
@@ -304,7 +308,14 @@ export class HubPicture extends SignalWatcher(LitElement) {
             <img
               src=${choice.url}
               alt=${words}
-              @load=${() => this.done?.()}
+              @load=${(event: Event) => {
+                const img = event.target as HTMLImageElement;
+                this.natural = {
+                  width: img.naturalWidth,
+                  height: img.naturalHeight,
+                };
+                this.done?.();
+              }}
               @error=${() => this.failed(choice.url)}
             /></button
           >${

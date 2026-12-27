@@ -80,7 +80,7 @@ test("box files out open at the line, return with Back and keep Markdown local",
   ]);
 });
 
-async function picture(page: Page, step: boolean) {
+async function picture(page: Page, step: boolean, sized = true) {
   const events: TranscriptEvent[] = step
     ? [
         {
@@ -108,7 +108,11 @@ async function picture(page: Page, step: boolean) {
           kind: "text",
           text: "![Screen](shot.png)",
           boxLinks: [
-            { target: "shot.png", path: shot, width: 600, height: 400 },
+            {
+              target: "shot.png",
+              path: shot,
+              ...(sized ? { width: 600, height: 400 } : {}),
+            },
           ],
         },
       ];
@@ -187,6 +191,25 @@ const state = (page: Page, phase: "stopped" | "running" | "starting") =>
   );
 const download = (page: Page) =>
   view(page).locator('[aria-label="Download file"]');
+
+test("a picture that the hub couldn't measure, its box stopped, takes its shape once it loads", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1150, height: 800 });
+  await open(page);
+  await state(page, "stopped");
+  await picture(page, false, false);
+  const frame = page.locator(".picture-frame");
+  await expect(frame).toContainText("is stopped");
+  await state(page, "running");
+  await expect(frame.locator("img")).toBeVisible();
+  await expect
+    .poll(async () => {
+      const { width, height } = (await frame.boundingBox())!;
+      return width / height;
+    })
+    .toBeCloseTo(1.5, 1);
+});
 
 test("box files out on a phone wait for Start box and keep the open file after Stop", async ({
   page,
