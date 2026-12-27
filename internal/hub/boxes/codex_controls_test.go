@@ -49,7 +49,7 @@ func TestCodexRefused(t *testing.T) {
 		t.Fatal("shutdown left a box call behind")
 	}
 	f.m = nil
-	f.exec(t, "DROP TRIGGER cut")
+	f.exec(t, "DROP TRIGGER IF EXISTS cut") // which is gone with its connection, if the shutdown replaced that
 	saved, err := refusal(f.childOf(t, id, "v"), permission{harness: "codex", request: "0", method: "any"})
 	check(t, err)
 	if _, send, err := f.recordInput(t.Context(), saved, false); err != nil || !send {
