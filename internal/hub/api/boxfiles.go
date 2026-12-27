@@ -19,13 +19,14 @@ func (target fileTarget) inBox() bool {
 	return target.Machine != hostMachine && strings.HasPrefix(target.Machine, "box:")
 }
 
-func (s *Server) boxFile(ctx context.Context, target fileTarget, download bool, version string) (boxes.FileResult, string) {
+func (s *Server) boxFile(ctx context.Context, target fileTarget, q boxes.FileRequest) (boxes.FileResult, string) {
 	id := strings.TrimPrefix(target.Machine, "box:")
 	b, ok := s.State.ListedBox(id)
 	if !ok || !launch.ValidID(id) || id == launch.HostID || s.Boxes == nil || s.Boxes.Off != "" || s.Boxes.FileOut == nil || boxState(b) != "running" {
 		return boxes.FileResult{File: coordapi.FileContents{Error: "box_offline"}}, b.Label
 	}
-	return s.Boxes.FileOut(ctx, id, boxes.FileRequest{Path: target.Path, Download: download, Version: version}), b.Label
+	q.Path = target.Path
+	return s.Boxes.FileOut(ctx, id, q), b.Label
 }
 
 func (s *Server) listedFile(machine string) bool {
@@ -59,7 +60,7 @@ func (s *Server) serveBoxFile(w http.ResponseWriter, r *http.Request, target fil
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), limit)
 	defer cancel()
-	out, label := s.boxFile(ctx, target, !view, version)
+	out, label := s.boxFile(ctx, target, boxes.FileRequest{Download: !view && !picture, Picture: picture, Version: version})
 	data := out.File
 	if data.Error != "" {
 		fileFailed(w, target, data)

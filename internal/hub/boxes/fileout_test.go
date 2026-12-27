@@ -210,7 +210,8 @@ func TestFileOutPicture(t *testing.T) {
 			t.Fatal(tt, d.File.Error, d.File.Media)
 		}
 		if tt.image {
-			if body, code := d.ReadPicture(t.Context()); code != "" || !bytes.Equal(body, data) {
+			p := f.get(t, FileRequest{Picture: true, Version: got.Version})
+			if body, code := p.ReadPicture(t.Context()); code != "" || !bytes.Equal(body, data) {
 				t.Fatal("incomplete picture", len(body), code)
 			}
 			data[8]++

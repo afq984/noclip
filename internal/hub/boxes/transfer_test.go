@@ -13,7 +13,7 @@ import (
 func filePeer(t *testing.T, ctx context.Context, m *Manager, b box, l *net.UnixListener, path string) (*fileSession, net.Conn) {
 	t.Helper()
 	result := make(chan *fileSession, 1)
-	go func() { session, _ := m.filesFrom(ctx, b.ID, path); result <- session }()
+	go func() { session, _ := m.filesFrom(ctx, b.ID, FileRequest{Path: path}); result <- session }()
 	until := time.Now().Add(3 * time.Second)
 	check(t, l.SetDeadline(until))
 	peer, err := l.Accept()
@@ -38,7 +38,7 @@ func TestFileSlotsAndShutdown(t *testing.T) {
 	b, other := f.peer(t, m)
 	r := getRouter(t, m, a)
 	for _, id := range []string{"", "../", launch.HostID, "unlisted", a.ID, b.ID} {
-		if s, code := m.filesFrom(t.Context(), id, "/x"); s != nil || code != "box_offline" {
+		if s, code := m.filesFrom(t.Context(), id, FileRequest{Path: "/x"}); s != nil || code != "box_offline" {
 			t.Fatal(id, s, code)
 		}
 	}
@@ -63,7 +63,7 @@ func TestFileSlotsAndShutdown(t *testing.T) {
 	probe2 := hang(t.Context(), "")
 	for _, path := range []string{"/z", ""} {
 		wait, stop := context.WithTimeout(t.Context(), 20*time.Millisecond)
-		if s, code := m.filesFrom(wait, a.ID, path); s != nil || code != "timeout" {
+		if s, code := m.filesFrom(wait, a.ID, FileRequest{Path: path}); s != nil || code != "timeout" {
 			t.Fatal(s, code)
 		}
 		stop()
@@ -108,7 +108,7 @@ func TestFileSlotsAndShutdown(t *testing.T) {
 func TestFileSlotLimits(t *testing.T) {
 	var p fileSlots
 	take := func(id, path string) func() {
-		release, code := p.take(t.Context(), id, path)
+		release, code := p.take(t.Context(), fileSlot{box: id, path: path})
 		if code != "" {
 			t.Fatal(code)
 		}
@@ -118,7 +118,7 @@ func TestFileSlotLimits(t *testing.T) {
 	wait := func(id, path string) {
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
 		defer cancel()
-		if _, code := p.take(ctx, id, path); code != "timeout" {
+		if _, code := p.take(ctx, fileSlot{box: id, path: path}); code != "timeout" {
 			t.Fatal(id, path, code)
 		}
 	}
@@ -130,6 +130,33 @@ func TestFileSlotLimits(t *testing.T) {
 	wait("d", "/x")
 	release()
 	take("d", "/x")
+}
+
+func TestFileDownloadPlace(t *testing.T) {
+	var pool fileSlots
+	take := func(slot fileSlot, want string) func() {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		close, code := pool.take(ctx, slot)
+		if code != want {
+			t.Fatalf("%+v: got %q, want %q", slot, code, want)
+		}
+		return close
+	}
+	first := fileSlot{box: "a", path: "/log", download: true}
+	second := fileSlot{box: "a", path: "/other", download: true}
+	release := take(first, "")
+	take(second, "timeout")
+	take(fileSlot{box: "b", path: "/log", download: true}, "")
+	for _, path := range []string{"/log", "/other"} {
+		done := take(fileSlot{box: "a", path: path}, "")
+		take(fileSlot{box: "a", path: "/third"}, "timeout")
+		done()
+	}
+	release()
+	take(fileSlot{box: "a", path: "/other"}, "")
+	take(second, "")
 }
 
 func TestBoxFileHubRestart(t *testing.T) {
@@ -161,6 +188,9 @@ func TestBoxFileHubRestart(t *testing.T) {
 		return out
 	}
 	old := open(m)
+	// The browser has the first part of /log and hasn't asked for the next.
+	preview, _ := filePeer(t, t.Context(), m, b, l, "/log")
+	preview.close()
 	if !m.Close() {
 		t.Fatal("old hub did not release the router")
 	}

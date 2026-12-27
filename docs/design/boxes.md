@@ -391,8 +391,9 @@ or reply. The receiver checks the length before allocating the body. The
 Each connection handles requests in order. The hub uses one write connection per child, a separate connection
 to watch the box and another for reads and control while a write or watch is waiting.
 A file transfer or one page's lookups use a connection of their own to the same pinned socket and instance.
-The hub allows two transfers and two sets of lookups per box, four of each in all. Two transfers of one path
-in one box take turns. A read waits up to three seconds for a place. Each exchange has five seconds at most.
+The hub allows two transfers and two sets of lookups per box, four of each in all. Previews and pictures
+of the same path in one box take turns. At most one transfer per box can be a download. It leaves even
+its own path free to open. A read waits up to three seconds for a place. Each exchange has five seconds at most.
 Stopping the router closes these connections. No file operation resumes on another connection.
 
 ### Starts

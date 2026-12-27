@@ -292,7 +292,7 @@ func (m *Manager) boxFileCheck(parent context.Context, id string) (func(string) 
 				return at
 			}
 			if s == nil {
-				s, _ = m.filesFrom(ctx, id, "")
+				s, _ = m.filesFrom(ctx, id, FileRequest{})
 				if s == nil {
 					cancel()
 					return atPath{}

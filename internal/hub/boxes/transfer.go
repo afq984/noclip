@@ -11,43 +11,50 @@ import (
 	"github.com/afq984/noclip/internal/box/wire"
 )
 
+type fileSlot struct {
+	box, path string
+	download  bool
+}
+
 // Each pool gives at most two of its four places to any one box.
-// A transfer holds its path until the response ends. Page lookups
-// (empty path) use a separate pool and share a connection per page.
+// Previews and pictures take turns on a path. One download can stream
+// alongside them, even on that same path. Page lookups use their own pool.
 type fileSlots struct {
 	mu    sync.Mutex
-	used  [4]struct{ box, path string }
+	used  [4]fileSlot
 	freed chan struct{}
 }
 
-func (s *fileSlots) take(ctx context.Context, id, path string) (func(), string) {
+func (s *fileSlots) take(ctx context.Context, want fileSlot) (func(), string) {
 	wait, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for {
-		free, held, same := -1, 0, false
+		free, held, blocked := -1, 0, ""
 		for i, v := range s.used {
 			if v.box == "" {
 				free = i
 			}
-			if v.box == id {
+			if v.box == want.box {
 				held++
-				if path != "" && v.path == path {
-					same = true
+				if want.download && v.download {
+					blocked = "busy"
+				} else if want.path != "" && v == want {
+					blocked = "read_pending"
 				}
 			}
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, fileFailure(err)
 		}
-		if free >= 0 && held < 2 && !same {
+		if free >= 0 && held < 2 && blocked == "" {
 			slot := &s.used[free]
-			slot.box, slot.path = id, path
+			*slot = want
 			return func() {
 				s.mu.Lock()
 				defer s.mu.Unlock()
-				slot.box, slot.path = "", ""
+				*slot = fileSlot{}
 				if s.freed != nil {
 					close(s.freed)
 					s.freed = nil
@@ -55,8 +62,8 @@ func (s *fileSlots) take(ctx context.Context, id, path string) (func(), string) 
 			}, ""
 		}
 		if wait.Err() != nil {
-			if same {
-				return nil, "read_pending"
+			if blocked != "" {
+				return nil, blocked
 			}
 			return nil, "busy"
 		}
@@ -99,7 +106,7 @@ const fileWait = 5 * time.Second
 
 // Use only a router already admitted for this box. Register the dial and
 // each read separately so shutdown never waits for a slow HTTP writer.
-func (m *Manager) filesFrom(ctx context.Context, id, path string) (*fileSession, string) {
+func (m *Manager) filesFrom(ctx context.Context, id string, q FileRequest) (*fileSession, string) {
 	if !launch.ValidID(id) || id == launch.HostID {
 		return nil, "box_offline"
 	}
@@ -110,7 +117,7 @@ func (m *Manager) filesFrom(ctx context.Context, id, path string) (*fileSession,
 		return nil, "box_offline"
 	}
 	pool := &m.transfers
-	if path == "" {
+	if q.Path == "" {
 		pool = &m.probes
 	}
 	start, cancel := context.WithTimeout(ctx, fileWait)
@@ -120,7 +127,7 @@ func (m *Manager) filesFrom(ctx context.Context, id, path string) (*fileSession,
 		return nil, "box_offline"
 	}
 	defer done()
-	release, code := pool.take(call, id, path)
+	release, code := pool.take(call, fileSlot{box: id, path: q.Path, download: q.Download})
 	if code != "" {
 		return nil, code
 	}

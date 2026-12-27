@@ -20,16 +20,18 @@ const (
 	pixelLimit    = 50_000_000
 )
 
-// FileRequest names a preview or download. Version, when present, has
-// already been authenticated for this box, path and use.
+// FileRequest names a preview, inline picture or download. Version, when
+// present, has already been authenticated for this box, path and use.
 type FileRequest struct {
 	Path     string
 	Download bool
+	Picture  bool
 	Version  string
 }
 
-// FileResult starts with a preview or the first bytes of a download.
-// On success the caller must Close. Call Next until Size bytes in all.
+// FileResult starts with a preview or the first bytes of a transfer.
+// On success the caller must Close. Use ReadPicture for display or call
+// Next until Size bytes in all for a download.
 type FileResult struct {
 	File    coordapi.FileContents
 	Version string
@@ -76,7 +78,7 @@ func (m *Manager) ReadFile(ctx context.Context, id string, q FileRequest) FileRe
 	}
 	first, cancel := context.WithTimeout(ctx, fileWait)
 	defer cancel()
-	s, code := m.filesFrom(ctx, id, q.Path)
+	s, code := m.filesFrom(ctx, id, q)
 	if code != "" {
 		return failedFile(code)
 	}
@@ -111,6 +113,7 @@ func sameRevision(a, b *wire.FileChunk) bool {
 // A preview never chases a moving end. Retry growth once, then keep
 // the original prefix of the same file. A download needs one revision.
 func (s *fileSession) fetch(first, ctx context.Context, q FileRequest) FileResult {
+	body := q.Download || q.Picture
 	var original *wire.FileChunk
 	for {
 		start, code := s.read(first, q.Path, 0, wire.MaxFileChunk)
@@ -126,7 +129,7 @@ func (s *fileSession) fetch(first, ctx context.Context, q FileRequest) FileResul
 		}
 		// A fetched text may have grown since file.open. Read exactly the
 		// signed prefix and verify its contents below.
-		if !q.Download && q.Version != "" {
+		if !body && q.Version != "" {
 			part, _, _ := strings.Cut(strings.TrimPrefix(q.Version, "t."), ".")
 			n, err := strconv.ParseInt(part, 10, 64)
 			if err != nil || n <= 0 || n > coordapi.FilePreviewLimit || limit > 0 && n > limit {
@@ -145,7 +148,7 @@ func (s *fileSession) fetch(first, ctx context.Context, q FileRequest) FileResul
 			end = coordapi.FileUnknownSizeDownloadLimit + 1
 		case media != "" && limit <= pictureLimit:
 			end = min(end, pictureHeader)
-		case q.Download || limit > coordapi.FilePreviewLimit:
+		case body || limit > coordapi.FilePreviewLimit:
 			end = min(end, wire.MaxFileChunk)
 		}
 		data, grew, code := s.prefix(first, q.Path, start, end, original != nil)
@@ -153,7 +156,7 @@ func (s *fileSession) fetch(first, ctx context.Context, q FileRequest) FileResul
 			return failedFile(code)
 		}
 		if grew {
-			if q.Download || media != "" {
+			if body || media != "" {
 				return failedFile("changed")
 			}
 			if original == nil {
@@ -164,7 +167,7 @@ func (s *fileSession) fetch(first, ctx context.Context, q FileRequest) FileResul
 		if unknown {
 			limit = int64(len(data))
 			if limit > coordapi.FileUnknownSizeDownloadLimit {
-				if q.Download {
+				if body {
 					return failedFile("too_large")
 				}
 				return FileResult{File: coordapi.FileContents{Kind: "unknown_large"}}
@@ -193,7 +196,7 @@ func (s *fileSession) fetch(first, ctx context.Context, q FileRequest) FileResul
 			version = "i." + digest() + "." + revision()
 		case limit > coordapi.FilePreviewLimit:
 			file.Kind = "large"
-		case !picture && !q.Download && fileview.Text(data, q.Path):
+		case !picture && !body && fileview.Text(data, q.Path):
 			file.Kind, file.Data = "text", data
 			prefix := fmt.Sprintf("t.%d.%s.", limit, digest())
 			version = prefix + revision()
@@ -207,7 +210,7 @@ func (s *fileSession) fetch(first, ctx context.Context, q FileRequest) FileResul
 			return failedFile("changed")
 		}
 		result := FileResult{File: file, Version: version}
-		if q.Download {
+		if body {
 			result.File.Data = data
 			offset := int64(len(data))
 			result.Next = func() ([]byte, string) {

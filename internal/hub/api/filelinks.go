@@ -16,6 +16,7 @@ import (
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/fileview"
+	"github.com/afq984/noclip/internal/hub/boxes"
 )
 
 const fileTicketLife = 10 * time.Minute
@@ -167,7 +168,7 @@ func (x *connection) openLinkedFile(id string, req map[string]json.RawMessage) {
 	var data coordapi.FileContents
 	var version string
 	if target.inBox() {
-		out, _ := x.s.boxFile(x.ctx, target, false, "")
+		out, _ := x.s.boxFile(x.ctx, target, boxes.FileRequest{})
 		if out.Close != nil {
 			out.Close()
 		}

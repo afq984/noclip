@@ -47,7 +47,7 @@ func TestBoxFileRoute(t *testing.T) {
 		case "/pic":
 			out.Version = v
 			out.File = coordapi.FileContents{Kind: "image", Media: "image/png", Size: 2}
-			if q.Download {
+			if q.Picture {
 				if q.Version != v {
 					t.Error("missing picture version", q)
 				}
@@ -185,6 +185,9 @@ func TestBoxFileSlowPictures(t *testing.T) {
 		body := bytes.Repeat([]byte("abc"), coordapi.FileChunkSize)
 		var held atomic.Int32
 		f.s.Boxes = &Boxes{FileOut: func(ctx context.Context, id string, q boxes.FileRequest) boxes.FileResult {
+			if !q.Picture || q.Download {
+				t.Error("display took the download place")
+			}
 			if held.Add(1) > 2 {
 				held.Add(-1)
 				return boxes.FileResult{File: coordapi.FileContents{Error: "busy"}}
