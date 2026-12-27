@@ -20,6 +20,7 @@ import { asOf, time } from "./presentation.ts";
 import { subagentOf } from "./subagent.ts";
 import { subagentEmpty, subagentWorking } from "./subagent-view.ts";
 import { taskLine } from "./task-line.ts";
+import { leftLine } from "./left-line.ts";
 import { icon } from "./icons.ts";
 import { boxHold } from "./boxes.ts";
 import { boxEnd } from "./box-end.ts";
@@ -1184,7 +1185,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       return html`<div class="working working-row">
         ${subagentWorking(this.model, sub)}
       </div>`;
-    return html`${this.renderTurn()}${taskLine(this.model)}`;
+    return html`${this.renderTurn()}${taskLine(this.model)}${leftLine(this.model)}`;
   }
   private renderTurn() {
     const m = this.model,

@@ -1,3 +1,4 @@
+import { leftSays } from "./left.ts";
 import { boxMachine, isBoxTarget } from "../shared/box-address.ts";
 import {
   boxReason,
@@ -91,6 +92,7 @@ export function rowSays(a: Agent, driven: { line?: string } | undefined) {
         : "In use elsewhere"
       : undefined) ??
     backgroundLine(a) ??
+    leftSays(a) ??
     (driven
       ? (driven.line ?? a.line2?.text)
       : (a.line2?.text ??

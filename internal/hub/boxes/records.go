@@ -29,9 +29,16 @@ type roots struct {
 
 // Moved refuses a request for a box that was set up with a folder the hub no
 // longer has there. The app is shown it: the paths are the host's own.
-type Moved struct{ Folder, Was, Now string }
+type Moved struct {
+	Folder, Was, Now string
+	Host             bool // of the host, which moves once its unit has ended
+}
 
 func (e Moved) Error() string {
+	if e.Host {
+		return fmt.Sprintf("the host was started with %s at %s, and the hub now uses %s. noclip can't tell that it has ended: "+
+			"see systemctl --user status noclip-host.", e.Folder, e.Was, e.Now)
+	}
 	return fmt.Sprintf("this box was set up with %s at %s, but the hub now uses %s. To use the box, start the hub with %s again.",
 		e.Folder, e.Was, e.Now, e.Was)
 }
@@ -47,7 +54,7 @@ func moved(was, now roots, on bool) error {
 		{"the hub's state folder", was.StateDir, now.StateDir},
 	} {
 		if f.was != f.now {
-			return Moved{f.name, f.was, f.now}
+			return Moved{Folder: f.name, Was: f.was, Now: f.now}
 		}
 		if !on {
 			break

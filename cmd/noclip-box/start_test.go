@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -101,17 +103,28 @@ func TestStartQueryFirst(t *testing.T) {
 
 // A write lease blocks execve when it opens the script. F_GETLEASE
 // reports the requested downgrade while execve waits (F_GETLEASE(2const)).
-func pauseExec(t *testing.T, first *client) *os.File {
+// The script is in a memfd, as not every filesystem gives leases (bcachefs
+// doesn't). The returned function lets the exec go on.
+func pauseExec(t *testing.T, first *client) (release func()) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "command")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\necho first\n"), 0700); err != nil {
-		t.Fatal(err)
+	fd, err := unix.MemfdCreate("command", unix.MFD_CLOEXEC|unix.MFD_EXEC)
+	if errors.Is(err, unix.EINVAL) { // before Linux 6.3, every memfd is executable
+		fd, err = unix.MemfdCreate("command", unix.MFD_CLOEXEC)
 	}
-	f, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer unix.Close(fd) // a write lease wants no descriptor that can write
+	if _, err := unix.Write(fd, []byte("#!/bin/sh\necho first\n")); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(fmt.Sprintf("/proc/self/fd/%d", fd))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Open until the end: the shell reads the script by this path.
 	t.Cleanup(func() { f.Close() })
+	path := fmt.Sprintf("/proc/%d/fd/%d", os.Getpid(), f.Fd())
 	if _, err := unix.FcntlInt(f.Fd(), unix.F_SETLEASE, unix.F_WRLCK); err != nil {
 		t.Fatal(err)
 	}
@@ -125,9 +138,15 @@ func pauseExec(t *testing.T, first *client) *os.File {
 			t.Fatalf("waiting for exec: lease %d, %v", lease, err)
 		}
 		if lease == unix.F_RDLCK {
-			return f
+			break
 		}
 		time.Sleep(time.Millisecond)
+	}
+	return func() {
+		t.Helper()
+		if _, err := unix.FcntlInt(f.Fd(), unix.F_SETLEASE, unix.F_UNLCK); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -135,7 +154,7 @@ func TestStartPending(t *testing.T) {
 	s := launch(t, 4096)
 	first := s.connect(t, "")
 	c := s.connect(t, first.instance)
-	f := pauseExec(t, first)
+	release := pauseExec(t, first)
 	first.Close() // The start outlives its connection.
 	pending := wire.Reply{Outcome: "pending"}
 	c.expect(queryStart(17), pending)
@@ -146,9 +165,7 @@ func TestStartPending(t *testing.T) {
 	c.expect(queryStart(18), wire.Reply{Error: "start busy"})
 	c.expect(queryStart(17), pending)
 	c.children()
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
+	release()
 	got := c.until(queryStart(17), func(r wire.Reply) bool { return r.Outcome != "pending" })
 	if got.Outcome != "started" || got.Process != 1 {
 		t.Fatal(got)
@@ -160,16 +177,14 @@ func TestStartPending(t *testing.T) {
 func TestGroupOpenFailure(t *testing.T) {
 	s := launch(t, 4096)
 	c := s.connect(t, "")
-	f := pauseExec(t, c)
+	release := pauseExec(t, c)
 	// Pipes and fork succeeded. Deny the box another descriptor when
 	// exec returns. The child itself keeps its original limit.
 	limit := unix.Rlimit{Cur: 3, Max: 3}
 	if err := unix.Prlimit(s.cmd.Process.Pid, unix.RLIMIT_NOFILE, &limit, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
+	release()
 	var r wire.Reply
 	if err := wire.Read(c, &r); err != nil || r.Error != "" || r.Outcome != "started" || r.Process != 1 {
 		t.Fatal(r, err)

@@ -41,6 +41,12 @@ func (h Hello) ValidInstance() bool {
 // close ends stdin only and can be repeated. forget discards an exited child's
 // record and output, closing the pipes even for descendants (SIGPIPE).
 // stop ends the box.
+//
+// left and endLeft are about what an exited process left running, where the box
+// gives each process a cgroup (the host box). left pages with After, as list
+// does, and answers with Left and More. endLeft takes Process and a row's PID
+// and Start, and its Outcome is signalled or gone. A box from before them
+// answers with an Error, which says nothing about the process.
 type Request struct {
 	Op      string `json:"op"`
 	Process int    `json:"process,omitempty"`
@@ -86,6 +92,27 @@ type Request struct {
 	After     int    `json:"after,omitempty"`
 	Since     uint64 `json:"since,omitempty"`
 	TimeoutMS int64  `json:"timeoutMs,omitempty"` // zero returns immediately
+
+	// endLeft names a row of left.
+	PID   int    `json:"pid,omitempty"`
+	Start uint64 `json:"start,omitempty"`
+}
+
+// Left is what one exited process left running: a row per command, the oldest
+// first, and how many more there are.
+type Left struct {
+	Process int       `json:"process"`
+	Rows    []LeftRow `json:"rows"`
+	More    int       `json:"more,omitempty"`
+}
+
+// LeftRow is a process whose parent isn't left too. PID and Start name it.
+// Since is when it started, in Unix milliseconds. Command may hold secrets.
+type LeftRow struct {
+	PID     int    `json:"pid"`
+	Start   uint64 `json:"start"`
+	Since   int64  `json:"since"`
+	Command string `json:"command"`
 }
 
 type Stream struct {
@@ -119,6 +146,7 @@ type Reply struct {
 	First     int64     `json:"first,omitempty"` // earliest available offset
 	Full      bool      `json:"full,omitempty"`  // same as Stream.Full
 	EOF       bool      `json:"eof,omitempty"`
+	Left      []Left    `json:"left,omitempty"`
 }
 
 var ErrSize = errors.New("invalid frame size")

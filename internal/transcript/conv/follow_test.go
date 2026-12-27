@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 const (
@@ -194,10 +196,25 @@ func TestSummaryCacheMutations(t *testing.T) {
 	out.Close()
 	check()
 	// Same-size in-place rewrite, even when mtime is restored.
+	// The change time is then all that tells. A filesystem may keep it only to the tick, as
+	// bcachefs does, so rewrite until it has moved.
 	info, _ := os.Stat(path)
-	put(t, path, row("other")+row("second"))
-	if e := os.Chtimes(path, info.ModTime(), info.ModTime()); e != nil {
-		t.Fatal(e)
+	ctime := func(i os.FileInfo) syscall.Timespec { return i.Sys().(*syscall.Stat_t).Ctim }
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		put(t, path, row("other")+row("second"))
+		if e := os.Chtimes(path, info.ModTime(), info.ModTime()); e != nil {
+			t.Fatal(e)
+		}
+		now, e := os.Stat(path)
+		if e != nil || now.Size() != info.Size() || !now.ModTime().Equal(info.ModTime()) {
+			t.Fatal("not the same size and mtime", e)
+		}
+		if ctime(now) != ctime(info) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the change time doesn't move")
+		}
 	}
 	check()
 	// Truncate, replace by inode, and rewrite the prior tail while growing.

@@ -19,6 +19,21 @@ type othersRun struct {
 	now *hub.BoxElsewhere
 }
 
+// Left takes what ended runs of a host's agent left running, nil for none. The
+// next BoxAgents tells the apps.
+func (r *Registry) Left(box, agent string, now *hub.LeftRunning) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if k := key("box:"+box, agent); now == nil {
+		delete(r.left, k)
+	} else {
+		if r.left == nil {
+			r.left = make(map[string]*hub.LeftRunning)
+		}
+		r.left[k] = now
+	}
+}
+
 // Elsewhere takes what is so of another program in the session of a run of a
 // host's agent, nil for none. The next BoxAgents tells the apps.
 func (r *Registry) Elsewhere(box, agent, run string, now *hub.BoxElsewhere) {

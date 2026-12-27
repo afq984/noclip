@@ -559,7 +559,11 @@ export interface BackgroundTask {
   /** The tool use that started it, of a subagent the turn waits for: its step has no result yet. */
   call?: string;
 }
+/** A command that an ended run started and that still runs; `since` is when it started. */
+export type LeftCommand = { run: string; pid: number; start: number; since: number; command: string };
 export interface Agent extends ChatAgent {
+  /** Absent where the hub can't tell; an empty list says that all that was listed has ended. */
+  left?: { commands: LeftCommand[]; more?: number };
   harnessName?: string;
   capabilities?: {
     hold: boolean;
@@ -1084,6 +1088,7 @@ export type ClientMessage =
     }
   | BoxSend
   | { t: "agent.stop"; id: string; key: string; box: BoxRef; run: string }
+  | { t: "agent.endLeft"; id: string; box: BoxRef; commands: Pick<LeftCommand, "run" | "pid" | "start">[] }
   /** A hub requires `key` and `run`; they are optional until the app sends them. */
   | {
       t: "agent.resume";

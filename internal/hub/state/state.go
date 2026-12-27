@@ -93,6 +93,7 @@ type Registry struct {
 	subs                   map[chan struct{}]bool
 	lines                  lines // what box agents are doing
 	others                 others
+	left                   map[string]*hub.LeftRunning // by agent; under mu
 	recalled               map[string]recalled
 }
 
@@ -344,6 +345,7 @@ func (r *Registry) boxAgents(box string, agents []hub.Agent, d Delta) {
 		k := key(m, a.Term)
 		r.lines.settle(k, a)
 		a.Elsewhere = r.others.of(k, a)
+		a.Left = r.left[k]
 		r.date(k, &a)
 		// A new line alone doesn't send the agent: it goes with the others'.
 		old, ok := r.agents[k]

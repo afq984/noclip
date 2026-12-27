@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "file.go",
         "input.go",
+        "left.go",
         "main.go",
     ],
     importpath = "github.com/afq984/noclip/cmd/noclip-box",
@@ -36,6 +37,7 @@ go_test(
         "file_test.go",
         "imports_test.go",
         "input_test.go",
+        "left_test.go",
         "lifecycle_test.go",
         "main_test.go",
         "start_test.go",

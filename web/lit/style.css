@@ -1851,6 +1851,75 @@ button.task-row {
     min-height: var(--row-fine);
   }
 }
+/* One height whatever it holds, so that its top, and with it every row, stays. The room for a
+   scrollbar is there from the start. */
+.sheet:has(> .left-sheet) {
+  height: min(28rem, calc(var(--app-height, 100dvh) * 0.8));
+  scrollbar-gutter: stable;
+}
+/* The rows start where the sheet's words do. */
+.left-sheet ul {
+  padding: 0;
+}
+.left-command {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  min-height: var(--target);
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+/* A phone's line holds too little to say what End ends: two, in the row's height. */
+@media (max-width: 899px) {
+  .left-command .task-words {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1rem;
+  }
+  .left-command .task-words code {
+    vertical-align: top;
+    line-height: 1rem;
+  }
+}
+.left-end {
+  flex: none;
+  padding: 0 var(--space-3);
+  font-size: var(--text-sm);
+}
+/* The buttons don't touch each other. */
+.left-list > li + li {
+  margin-top: var(--space-1);
+}
+/* End all, or its question: apart from the rows. */
+.left-list ~ * {
+  margin-top: var(--space-2);
+}
+/* So that "End these" doesn't start where End all… stood. */
+.left-question .task-row {
+  margin-top: var(--space-2);
+  gap: var(--space-3);
+}
+/* It keeps its lines, so that no row moves as the last command ends. */
+.left-unsaid {
+  visibility: hidden;
+}
+.left-full {
+  overflow-wrap: anywhere;
+  padding-bottom: var(--space-2);
+}
+@media (pointer: fine) {
+  .left-end {
+    min-height: var(--control-sm);
+  }
+}
 .latest {
   position: absolute;
   right: var(--space-4);

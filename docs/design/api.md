@@ -1081,6 +1081,7 @@ resolver, so private names may be visible.
 | `box.stop{box}` | `ok` once confirmed stopped | `box_unavailable`, `box_failed{reason: setup, check_failed or unit_active}`, `outcome_unknown` | `ok` if stopped. | stopping, then stopped |
 | `agent.start{key,box,harness,folder?,mode?,model?,effort?,name?,message?,session?,acceptIncompleteScan?}` | `ok{box,agent,run}` once saved, before the harness is ready | `box_unavailable` (also while recovering), `not_supported`, `rid_conflict`, `outcome_unknown`; with `session` also `session_taken`, `agent_state` (`session_move`), `session_held`, `scan_failed`, `scan_incomplete` | The same agent, even a failed one; a new try needs a new key. | driver starting, initializing, then live, failed or unconfirmed |
 | `agent.stop{key,box,run}` | `ok` once saved; not proof of exit | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the current one) | Same key: `ok`. A new key once it's stopping: `agent_state`. | stopping, then stopped, stopping with a `loss`, or unconfirmed (exit_unknown) |
+| `agent.endLeft{box,commands}`, `box` as `{box,agent}`; `commands` as in the agent's `left`, at most 64 | `ok` once signalled, or gone already | `not_found`, `bad_request`, `box_unavailable`, `outcome_unknown` | Ends nothing else: a command is named by run, PID and start. | the record's `left` |
 | `agent.resume{key,box,run,acceptIncompleteScan?}`, `run` from `driver.run` | `ok{run}` once saved, the new run | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the latest; else not offered, or `session_move`), `not_supported` (a harness that this hub can't start), `session_held`, `scan_failed`, `scan_incomplete`, `rid_conflict`; on the host `bad_request` for its folder | The same attempt. | driver starting; `outcome` stays until it is live |
 | `agent.models{box}` | `ok{models,value?,effort?}` | `box_unavailable`, `agent_state` (the driver's state, or its `reason`), `not_supported`, `outcome_unknown` (no answer in 5 s) | Asks again. | the record's `model` and `effort` |
 | `agent.commands{box}` | `ok{commands}`, empty until the harness has said any | `box_unavailable` (only while boxes are off) | Reads again. | none |
@@ -1235,6 +1236,13 @@ presence and cached pages apart from terminals. Input doesn't use it: `box.send`
 
 `transcript` is true for a box agent whose conversation the hub reads itself. A client
 opens it with `conv.open` of `m` and `conv.key`, once it has a `conv`; where `transcript` is false it opens none.
+
+A host agent has `left: {commands: [{run, pid, start, since, command}], more?}` while commands that its ended runs
+started are still running ([boxes.md](boxes.md), "What an ended agent left running"): a row per command, the oldest
+first, `since` in Unix milliseconds, `run` the run that started it. It is absent when the hub can't tell, and for an
+agent with nothing to tell of. An empty `commands` says that what was listed has ended: only that, never absence, is
+what an app may show as ended. `command` may hold secrets. `agent.endLeft` sends SIGTERM to a command and all under it, and SIGKILL 10 s
+later; `ok` promises no more, and a command that is still listed after that didn't end.
 
 A later version of the hub can leave an agent of a harness that this one can't start. It is
 listed with its state, and `agent.stop` ends it. Its `transcript` is false and its `driver` never has `resume`. A

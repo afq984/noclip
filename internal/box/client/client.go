@@ -657,6 +657,41 @@ func (b *Box) Forget(ctx context.Context, process int) error {
 	return err
 }
 
+// Left is what the box's ended processes left running, at most 16 pages of it.
+// A box that doesn't know the question answers with a ReplyError.
+func (b *Box) Left(ctx context.Context) (all []wire.Left, err error) {
+	q := wire.Request{Op: "left"}
+	for range 16 {
+		r, err := b.call(ctx, b.ctl, q)
+		if err == nil {
+			err = refused(q.Op, r)
+		}
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, r.Left...)
+		if !r.More || len(r.Left) == 0 || r.Left[len(r.Left)-1].Process <= q.After {
+			break
+		}
+		q.After = r.Left[len(r.Left)-1].Process
+	}
+	return all, nil
+}
+
+// EndLeft ends one row of what a process left, and all under it. A row that is
+// no longer there counts as ended.
+func (b *Box) EndLeft(ctx context.Context, process, pid int, start uint64) error {
+	q := wire.Request{Op: "endLeft", Process: process, PID: pid, Start: start}
+	r, err := b.call(ctx, b.ctl, q)
+	if err == nil {
+		err = refused(q.Op, r)
+	}
+	if err == nil && r.Outcome != "signalled" && r.Outcome != "gone" {
+		err = fmt.Errorf("%w: endLeft outcome %.100q", ErrProtocol, r.Outcome)
+	}
+	return err
+}
+
 // Signal sends sig to a child, or with group to its process group. A group
 // signal reaches members that outlive the leader, until Forget.
 func (b *Box) Signal(ctx context.Context, process int, sig syscall.Signal, group bool) error {
