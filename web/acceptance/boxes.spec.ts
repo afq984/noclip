@@ -1560,6 +1560,25 @@ test("an agent with no times shows no duration", async ({ page }) => {
   await expect(page.locator(".working-text")).toHaveText("Working");
 });
 
+test("the host agent's working row says the time alone, and its row in the list keeps its line", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1106, height: 800 });
+  await page.goto("/a/box:host/a-6-working?mock=1&scenario=box-host-mixed");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await page.evaluate(() =>
+    window.__mockHub!.patchAgent("box:host", "a-6-working", {
+      line2: { src: "step", text: "Running go test ./..." },
+    }),
+  );
+  await expect(
+    page.getByTestId("agent-row").filter({ hasText: "Running go test" }),
+  ).toHaveCount(1);
+  await expect(page.locator(".working-text")).toHaveText(
+    /^Working · (\d+[hms] ?)+$/,
+  );
+});
+
 // app-boxes-buttons-ux.md §2: New box.
 const newBox = (page: Page) => page.getByRole("button", { name: "New box" });
 /** Opens the sheet and waits until it takes presses. */

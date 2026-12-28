@@ -1190,10 +1190,11 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   private renderTurn() {
     const m = this.model,
       since = m.agent?.turnStartedAt ?? m.agent?.since;
-    // The hub lists no output line for a box's or the host's agent, so nothing is said of its
-    // output: the text growing above may be it.
-    const line =
-      m.agent?.line2?.text ?? (m.agent?.box ? "" : "Waiting for output");
+    // A box's or the host's agent gets the time alone: what it does and writes stands right above.
+    // The list's row keeps its line, where nothing else says it.
+    const line = m.agent?.box
+      ? ""
+      : (m.agent?.line2?.text ?? "Waiting for output");
     const age =
       m.agent?.box && m.agent.stale
         ? asOf(m.agent)

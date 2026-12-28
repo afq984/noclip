@@ -208,7 +208,8 @@ text starts.
 - **Thinking:** a step row with an italic first line and the duration, or "(hidden)".
 - **Working row:** "◐ Working · 1m 12s · ‹activity›" (ellipsis) with a quiet **■ Stop** at its right
   end, 44 px tall, only while the agent works and the hub is reachable. Stop sends Esc (loose aim),
-  with no confirm; it reads "Stopping…" until the status changes.
+  with no confirm; it reads "Stopping…" until the status changes. For a box's or the host's agent
+  it says only "◐ Working · 1m 12s".
 
 **Ask card (`.ask`).**
 

@@ -1226,6 +1226,8 @@ stays open after it finishes so nothing jumps.
   `msg`, else the running step), plus `· 3/7` from a Todo list and a hairline bar from `progress`.
   The timer ticks on the client from `turnStartedAt` (no bytes). After 3 min with no new records:
   `◐ Working · no output for 3m`. Reduced motion: the mark is still, the timer still ticks.
+  In the conversation of a box's or the host's agent the row reads only `◐ Working · 1m 12s`: its
+  steps and words stand right above. The agent's row in the list keeps its line 2.
 
 Stop sits at the right of the live working row, only while working and online. It sends Escape
 with the loose conversation aim, without confirmation. Ignore taps for 600 ms after appearance.
