@@ -626,8 +626,10 @@ Neither changes a security promise: processes in one box share its authority, an
 account acts through noclip.
 
 **A folder's own programs run, and nobody is asked.** The hooks in its `.claude/settings.json` and the MCP servers in its
-`.mcp.json` run as noclip starts Claude Code, also where its terminal would have asked whether to trust the folder
-(**measured**, 2.1.358). New agent says so for the host (`folderPrograms` in [api.md](api.md)).
+`.mcp.json` run as noclip starts Claude Code, also where its terminal would have asked whether to trust the folder. So
+does the `apiKeyHelper` in those settings, and their `env` can send the messages and the login to another address (all
+**measured**, 2.1.358). New agent says so of the hooks and MCP servers, for the host (`folderPrograms` in
+[api.md](api.md)).
 
 ## Box process version 2
 
