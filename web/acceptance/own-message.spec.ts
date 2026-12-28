@@ -143,8 +143,12 @@ test("Show all on a folded message the hub cut asks for the rest of it too", asy
       },
     ]);
   }, report);
+  // One button while it's folded, with what its press reads.
   const said = page.locator(".msg-user");
-  await said.getByRole("button", { name: "Show all" }).click();
+  await expect(said.getByRole("button")).toHaveText(
+    /^\s*Show all · 900 lines · 40 KB\s*$/,
+  );
+  await said.getByRole("button").click();
   await expect(said).toContainText("the middle of it");
   await expect(said.getByRole("button")).toHaveCount(0);
 });

@@ -8,22 +8,31 @@ import type { HubStore } from "./model.ts";
 const shown = 12;
 const spare = 2;
 
+/** What the hub cut off a message: its button to ask for more, and before any of it has come,
+ * how much that is and how to ask. */
+export type Cut = {
+  button: unknown;
+  size?: string | undefined;
+  ask?: (() => void) | undefined;
+};
+
 /** The user's own words, inside their bubble. A long message stands folded until "Show all", and
- * stays open from then on. `rest` asks for what the hub cut off it, if it did. */
+ * stays open from then on. Of one the hub cut, "Show all" asks for the rest too, and is the one
+ * button while folded. */
 export const saidByUser = (
   model: HubStore,
   text: string,
   head = text,
-  rest?: () => void,
+  cut?: Cut,
 ) =>
   // Too little to fill the lines anywhere.
   text.length < 300 && text.split("\n").length <= shown + spare
-    ? ownWords(text)
+    ? html`${ownWords(text)}${cut?.button}`
     : html`<hub-own-words
         .model=${model}
         .text=${text}
         .head=${head}
-        .rest=${rest}
+        .cut=${cut}
       ></hub-own-words>`;
 
 @customElement("hub-own-words")
@@ -33,7 +42,7 @@ export class HubOwnWords extends LitElement {
   /** How the message begins: the same before it's in the conversation and after, and before and
    * after the rest of it has come. */
   @property({ attribute: false }) accessor head = "";
-  @property({ attribute: false }) accessor rest: (() => void) | undefined;
+  @property({ attribute: false }) accessor cut: Cut | undefined;
   @state() private accessor long = false;
   private size = new ResizeObserver(([words]) => {
     const line = parseFloat(getComputedStyle(this).lineHeight);
@@ -58,7 +67,7 @@ export class HubOwnWords extends LitElement {
     // What's being read stays where it is, also at the end of the conversation.
     this.dispatchEvent(new Event("hub-hold", { bubbles: true }));
     this.model.unfold("message", this.key, true);
-    this.rest?.();
+    this.cut?.ask?.();
     this.requestUpdate();
     void this.updateComplete.then(() =>
       this.querySelector<HTMLElement>(".own-fold")!.focus({
@@ -81,9 +90,9 @@ export class HubOwnWords extends LitElement {
               class="btn btn-quiet more"
               @click=${this.open}
             >
-              Show all
+              Show all${this.cut?.size ? ` · ${this.cut.size}` : ""}
             </button>`
-          : nothing
+          : this.cut?.button
       }`;
   }
 }

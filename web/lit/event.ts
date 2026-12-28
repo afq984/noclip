@@ -118,6 +118,9 @@ const asWritten = (text: string) => html`<p class="as-written">${text}</p>`;
 type Result = Extract<TranscriptEvent, { kind: "result" }>;
 const wentWrong = (r: Result) => r.status === "error" || r.status === "denied";
 /** How much a result says: its lines, or that it's a picture, which has none. */
+/** How much a cut text holds, as the button that asks for it says. */
+const leftOut = (more: { lines: number; bytes: number }) =>
+  `${lineCount(more.lines)} · ${Math.ceil(more.bytes / 1024)} KB`;
 const size = (r: Result) =>
   r.lines || !r.images?.length
     ? lineCount(r.lines)
@@ -358,7 +361,7 @@ export class HubEvent extends SignalWatcher(LitElement) {
     return html`<pre class="code">
 ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)} ⋯\n${more.tail}` : ""}</pre>
       ${full?.diff ? diffView(full.diff) : nothing}
-      ${more && (!full || (full.loaded ?? 0) < (full.total ?? 0)) ? html`<button class="btn btn-quiet more" ?disabled=${!this.model.online} @click=${() => this.model.fetchMore(more.h)}>Show more · ${lineCount(more.lines)} · ${Math.ceil(more.bytes / 1024)} KB</button>` : nothing}`;
+      ${more && (!full || (full.loaded ?? 0) < (full.total ?? 0)) ? html`<button class="btn btn-quiet more" ?disabled=${!this.model.online} @click=${() => this.model.fetchMore(more.h)}>Show more · ${leftOut(more)}</button>` : nothing}`;
   }
   /** A result's pictures, where the hub has an address for them. Without one they are only
    * counted, at the result's top. */
@@ -394,8 +397,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
               ?disabled=${!this.model.online}
               @click=${() => this.model.fetchMore(more.h)}
             >
-              Show more · ${lineCount(more.lines)} ·
-              ${Math.ceil(more.bytes / 1024)} KB
+              Show more · ${leftOut(more)}
             </button>`
           : nothing,
     };
@@ -403,13 +405,13 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
   /** The user's own words, inside their bubble. */
   private saidByUser(clip: Clip) {
     const { text, button } = this.whole(clip),
-      more = clip.more;
-    // "Show all" opens a folded message, and asks for the rest of a cut one too.
-    const rest =
-      more && !this.model.fetched.get(more.h)
-        ? () => this.model.fetchMore(more.h)
-        : undefined;
-    return html`${saidByUser(this.model, text, clip.text, rest)}${button}`;
+      more = clip.more,
+      unread = more && !this.model.fetched.get(more.h) ? more : undefined;
+    return saidByUser(this.model, text, clip.text, {
+      button,
+      size: unread && leftOut(unread),
+      ask: unread && (() => this.model.fetchMore(unread.h)),
+    });
   }
   /** Text that may be clipped, formatted as an agent's. */
   private prose(clip: Clip, draw: (text: string) => unknown = markdown) {
