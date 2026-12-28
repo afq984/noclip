@@ -849,3 +849,34 @@ for (const input of ["mouse", "touch"] as const)
       expect(await sent(t.page)).toEqual([]);
     });
   });
+
+test("a ticked choice of a question card shows its tick, and nothing moves", async ({
+  newPage,
+}) => {
+  const page = await newPage(sizes.mouse);
+  await page.goto("/a/devbox/question?mock=1&scenario=exact-question");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  const block = page.getByTestId("ask-card").locator(".qblock").nth(1);
+  const box = block.getByRole("checkbox", { name: /Search/ });
+  await expect(box).not.toBeChecked();
+  const before = await box.boundingBox();
+  await box.click();
+  await expect(box).toBeChecked();
+  // The blue of a choice, with the tick in it, in the place and size of the empty box.
+  const look = await box.evaluate((element) => {
+    const style = getComputedStyle(element);
+    const probe = element.ownerDocument.createElement("i");
+    probe.style.color = "var(--accent)";
+    element.after(probe);
+    const accent = getComputedStyle(probe).color;
+    probe.remove();
+    return {
+      filled: style.backgroundColor === accent,
+      tick: style.backgroundImage.startsWith("url("),
+      edge: style.borderTopWidth,
+      above: style.marginTop,
+    };
+  });
+  expect(look).toEqual({ filled: true, tick: true, edge: "0px", above: "0px" });
+  expect(await box.boundingBox()).toEqual(before);
+});

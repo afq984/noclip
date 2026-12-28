@@ -7314,7 +7314,12 @@ hub-chat-message {
 .opt input[type="checkbox"] {
   border-radius: var(--radius-xs);
 }
-.opt input[type="checkbox"]:checked,
+.opt input[type="checkbox"]:checked {
+  border: 0;
+  background: var(--accent)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='m5 10.5 3.2 3L15 6.5' fill='none' stroke='%23fff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / 16px no-repeat;
+}
 .qblock + .qblock {
   margin-top: var(--space-4);
   padding-top: var(--space-3);
