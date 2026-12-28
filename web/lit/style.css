@@ -323,8 +323,9 @@ kbd {
   [data-next] .sheet {
     animation: none;
   }
-  /* The tint of a pointer or a press comes at once and goes softly. */
-  :where(button, a, [role="button"]) {
+  /* The tint of a pointer or a press comes at once and goes softly. A filled button has none: its
+     colour says whether it can be pressed, and that shows at once. */
+  :where(button:not(.btn-primary, .send), a, [role="button"]) {
     transition: background-color var(--dur-in) ease-out;
   }
   :where(button, a, [role="button"]):is(:hover, :active) {

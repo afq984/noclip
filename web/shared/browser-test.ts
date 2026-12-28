@@ -65,7 +65,10 @@ export const test = base.extend<{
       await watch(context);
       try {
         await use(async (options) => {
-          const extra = await browser.newContext(options);
+          const extra = await browser.newContext({
+            reducedMotion: "reduce",
+            ...options,
+          });
           extraContexts.push(extra);
           await watch(extra);
           return extra.newPage();

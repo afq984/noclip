@@ -90,7 +90,7 @@ for (const width of [390, 1440])
     await expect(meta.locator(":scope > span")).toHaveText([
       "Needs approval",
       `· managed by ${label}`,
-      `· devbox · claude · ${cwd}`,
+      `· devbox · Claude Code · ${cwd}`,
     ]);
     await expect(meta.locator(".managed")).toHaveAttribute(
       "title",
@@ -130,7 +130,7 @@ test("unmanaged header keeps status and location text", async ({ page }) => {
   const meta = page.getByTestId("conversation").locator(".meta");
   await expect(meta.locator(":scope > span")).toHaveText([
     "Idle",
-    "· Local · claude",
+    "· Local · Claude Code",
   ]);
 });
 

@@ -21,7 +21,8 @@ more access than it has.
 **A folder's own programs run at the first message, and nobody is asked.** In a folder that has them, Antigravity starts
 the MCP servers of `.agents/mcp_config.json` and the hooks SessionStart, PreInvocation and Stop, also where its terminal
 would have asked whether to trust the folder (**measured**). There is no setting against it that works. So to start an
-agent in a folder is to trust what is in it. The same holds for Claude Code, not for Codex
+agent in a folder is to trust what is in it. New agent says so while Antigravity is picked for the host
+(`folderPrograms` in [api.md](api.md)). The same holds for Claude Code, not for Codex
 ([adapter-codex.md](adapter-codex.md)).
 
 **When the model can't answer.** With an error that may pass, as a used-up quota (429) or an overloaded provider (503),
