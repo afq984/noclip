@@ -2,6 +2,11 @@ import { LitElement, html, type TemplateResult } from "lit";
 import { SignalWatcher } from "@lit-labs/signals";
 import { icon } from "./icons.ts";
 
+let gone = -Infinity;
+/** Says that a sheet closes now. One that opens in its place is there at once: its backdrop would
+ * otherwise go and come back. */
+export const sheetGone = () => void (gone = performance.now());
+
 /** A sheet that opens under a finger: the further taps of a double or triple tap do nothing in it,
  * its backdrop included (press-guard.ts, by the backdrop's class). It closes on Escape wherever
  * the focus is, and then gives the focus back. */
@@ -22,10 +27,16 @@ export class SheetElement extends SignalWatcher(LitElement) {
   connectedCallback() {
     super.connectedCallback();
     this.from = document.activeElement;
+    if (
+      performance.now() - gone < 100 ||
+      document.querySelector(".sheet-backdrop")
+    )
+      this.dataset.next = "";
     window.addEventListener("keydown", this.key, true);
   }
   disconnectedCallback() {
     super.disconnectedCallback();
+    sheetGone();
     window.removeEventListener("keydown", this.key, true);
     if (this.from instanceof HTMLElement && this.from.isConnected)
       this.from.focus();

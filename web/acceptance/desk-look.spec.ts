@@ -271,3 +271,94 @@ test("a narrow window holds the steps' rows whole", async ({ newPage }) => {
     ).toBe(0);
   }
 });
+
+for (const width of [900, 1106])
+  test(`the start page's button fits its text's width at ${width} px, however long the name`, async ({
+    newPage,
+  }) => {
+    const page = await newPage({ ...desk, viewport: { width, height: 723 } });
+    await open(page, "");
+    const button = page.locator(".desktop-empty .btn");
+    const box = async (part: Locator) => {
+      const { x, width } = (await part.boundingBox())!;
+      return { left: x, right: x + width, middle: x + width / 2 };
+    };
+    const target = await page.evaluate(() => {
+      const waits = window.__mockHub!.inspect().agents.filter((a) => a.ask);
+      return waits.map(({ m, term }) => ({ m, term }));
+    });
+    for (const name of [
+      "docs",
+      "Look into the flaky reconnect test on the arm runner and fix it",
+    ]) {
+      await page.evaluate(
+        ({ target, name }) => {
+          for (const { m, term } of target)
+            window.__mockHub!.patchAgent(m, term, { name, label: name });
+        },
+        { target, name },
+      );
+      await expect(button).toContainText(name);
+      const [text, pressed, keys, pane] = await Promise.all([
+        box(page.locator(".desktop-empty p")),
+        box(button),
+        box(button.locator("kbd")),
+        box(page.locator(".desktop-empty")),
+      ]);
+      expect(pressed.left).toBeGreaterThanOrEqual(text.left - 0.5);
+      expect(pressed.right).toBeLessThanOrEqual(text.right + 0.5);
+      expect(pressed.middle).toBeCloseTo(pane.middle, 0);
+      expect(keys.right).toBeLessThan(pressed.right);
+      expect(
+        await button.locator("kbd").evaluate((el) => {
+          const words = document.createRange();
+          words.selectNodeContents(el);
+          return (
+            words.getBoundingClientRect().right <=
+            el.getBoundingClientRect().right
+          );
+        }),
+      ).toBe(true);
+    }
+  });
+
+for (const [width, listed] of [
+  [1099, 256],
+  [1100, 288],
+] as const)
+  test(`the list takes ${listed} px at ${width} px, and gives them back to a file`, async ({
+    newPage,
+  }) => {
+    const page = await newPage({ ...desk, viewport: { width, height: 723 } });
+    await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
+    await expect(page.getByTestId("app-ready")).toBeAttached();
+    const pane = page.getByTestId("conversation");
+    const at = async (part: Locator) => {
+      const { x, width } = (await part.boundingBox())!;
+      return [x, width];
+    };
+    expect(await at(pane)).toEqual([listed, width - listed]);
+    await page.evaluate(() => {
+      window.__mockHub!.setFile(
+        "/work/a.txt",
+        { kind: "text", size: 2, modified: 1, data: btoa("a\n") },
+        "/v1/file?t=one",
+      );
+      window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [
+        {
+          id: "900:0",
+          kind: "text",
+          text: "See [a.txt](a.txt).",
+          links: [{ target: "a.txt", path: "/work/a.txt" }],
+        },
+      ]);
+    });
+    await page.locator("a.file-link").click();
+    const file = page.getByRole("dialog", { name: "File viewer" });
+    await expect(file).toBeVisible();
+    expect(await at(pane)).toEqual([0, 400]);
+    expect(await at(file)).toEqual([400, width - 400]);
+    await page.keyboard.press("Escape");
+    await expect(file).toHaveCount(0);
+    expect(await at(pane)).toEqual([listed, width - listed]);
+  });

@@ -108,18 +108,36 @@ func TestTools(t *testing.T) {
 	}
 }
 
-// Tools that failed, made from a question that was answered.
-func TestFailedTool(t *testing.T) {
+// printed is a call of the conversation "answered", with another output.
+func printed(t *testing.T, text string) record {
+	t.Helper()
 	s, _ := database(t, "schema", "answered")
-	answered := readStep(t, s, 2)
-	head, _, ok := bytes.Cut(answered.body, []byte{0xe2, 0x08}) // field 140, the output
-	if !ok {
+	r, n := readStep(t, s, 2), byte(len(text))
+	head, _, ok := bytes.Cut(r.body, []byte{0xe2, 0x08}) // field 140, the output
+	if !ok || n > 100 {
 		t.Fatal("no output")
 	}
+	r.body = append(append(bytes.Clone(head), 0xe2, 0x08, n+4, 18, n+2, 10, n), text...)
+	return r
+}
+
+func TestAnswer(t *testing.T) {
+	for text, want := range map[string]string{
+		"A1: Blue.\nOr green.": "Blue.\nOr green.", "Duration: 1m45s\nA1: Blue.": "Blue.", // both of 1.6.4
+		"A1: Duration: 1s\nA1: Blue.": "Duration: 1s\nA1: Blue.", "Duration: long": "Duration: long",
+	} {
+		got := printed(t, text).decode(true).Events
+		if len(got) != 2 || len(got[1].Result.Answers) != 1 || got[1].Result.Answers[0].Answer != want {
+			t.Errorf("%q: %+v", text, got)
+		}
+	}
+}
+
+// Tools that failed, made from a question that was answered.
+func TestFailedTool(t *testing.T) {
 	for _, tc := range []struct{ printed, why, text string }{{"x", "no", "x"}, {"", "no", "no"}, {"", interrupted, ""}} {
-		r, n := answered, byte(len(tc.printed))
+		r := printed(t, tc.printed)
 		r.status, r.detail = 7, append([]byte{18, byte(len(tc.why))}, tc.why...)
-		r.body = append(append(bytes.Clone(head), 0xe2, 0x08, n+4, 18, n+2, 10, n), tc.printed...)
 		r.body[4] = 7 // the status again
 		got := r.decode(true).Events
 		if len(got) < 2 || got[1].Result == nil || got[1].Result.Status != "error" || got[1].Result.Text != tc.text || got[1].Result.Answers != nil {

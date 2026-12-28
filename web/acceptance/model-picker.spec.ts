@@ -591,6 +591,14 @@ test("no level of effort touches its frame", async ({ page }) => {
         return [x, y, width];
       }),
     );
+  // A phone's sheet rises when it opens, also when the window gets that narrow.
+  await expect
+    .poll(() =>
+      page
+        .locator(".sheet")
+        .evaluate((el) => el.getAnimations({ subtree: true }).length),
+    )
+    .toBe(0);
   const before = await places();
   await effort(page, "medium").click();
   await expect(effort(page, "medium").locator(".spinner")).toBeVisible();

@@ -56,6 +56,7 @@ const pairs: [text: string, surface: string[]][] = [
   ["--code-keyword", ["--bg-content"]],
   ["--code-string", ["--bg-content"]],
   ["--text", ["--bg-content", "--bg-subtle", "--bg-active"]],
+  ["--text", ["--bg-over", "--bg-active"]],
   ["--on-accent", ["--accent"]],
 ];
 for (const colorScheme of ["light", "dark"] as const)
@@ -198,4 +199,35 @@ test("the UI font is the self-hosted Inter, loaded from the app's own assets", a
       /^\/assets\/InterVariable[\w-]*\.woff2$/,
     );
   }
+});
+
+test("in the dark a button over text stands out from what is under it", async ({
+  newPage,
+}) => {
+  const page = await newPage({ colorScheme: "dark" });
+  await page.goto("/a/local/claude?mock=1&scenario=long");
+  const log = page.getByTestId("transcript");
+  await expect(log).toBeVisible();
+  await expect
+    .poll(async () => {
+      await log.hover();
+      await page.mouse.wheel(0, -600);
+      return page.getByTestId("jump-latest").count();
+    })
+    .toBe(1);
+  await page.mouse.move(0, 0);
+  const ground = await page
+    .getByTestId("jump-latest")
+    .evaluate((el) => getComputedStyle(el).backgroundColor);
+  const button = await paint(page, [ground]);
+  for (const under of [["--bg-content"], ["--bg-content", "--bg-subtle"]])
+    expect(
+      contrast(
+        button,
+        await paint(
+          page,
+          under.map((token) => `var(${token})`),
+        ),
+      ),
+    ).toBeGreaterThan(1.2);
 });

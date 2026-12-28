@@ -47,6 +47,7 @@ import {
 import { commentsOf, takesComments, tooManyComments } from "./comments.ts";
 import { elsewhereStrip } from "./elsewhere.ts";
 import { forTerminal } from "./terminal-sheet.ts";
+import { sheetGone } from "./sheet.ts";
 import {
   asStopping,
   stoppableAgent,
@@ -84,7 +85,13 @@ import {
   time,
 } from "./presentation.ts";
 import { SignalWatcher } from "@lit-labs/signals";
-import { LitElement, html, nothing, type TemplateResult } from "lit";
+import {
+  LitElement,
+  html,
+  nothing,
+  type PropertyValues,
+  type TemplateResult,
+} from "lit";
 import { customElement, state } from "lit/decorators.js";
 import { live } from "lit/directives/live.js";
 import { icon } from "./icons.ts";
@@ -630,7 +637,8 @@ export class HubApp extends SignalWatcher(LitElement) {
   private get fieldNow() {
     return `${this.hub.draftKey}\n${this.hub.draft}`;
   }
-  protected willUpdate() {
+  protected willUpdate(changed: PropertyValues<this>) {
+    if (changed.get("promptsOpen") || changed.get("healthOpen")) sheetGone();
     if (this.beside !== this.wasBeside) {
       this.wasBeside = this.beside;
       this.held = this.openerPlace();

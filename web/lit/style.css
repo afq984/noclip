@@ -253,10 +253,10 @@ kbd {
 
 /* A button that lies over text keeps a solid ground under the tint. */
 .app-shell :is(.jump-latest, .latest):hover {
-  background: linear-gradient(var(--bg-hover) 0 0) var(--bg-content);
+  background: linear-gradient(var(--bg-hover) 0 0) var(--bg-over);
 }
 .app-shell :is(.jump-latest, .latest):active {
-  background: linear-gradient(var(--bg-active) 0 0) var(--bg-content);
+  background: linear-gradient(var(--bg-active) 0 0) var(--bg-over);
 }
 
 /* ---------- status marks: shape first, word second, colour third ---------- */
@@ -311,6 +311,39 @@ kbd {
 @media (prefers-reduced-motion: no-preference) {
   .live .mark--working {
     animation: turn 4s linear infinite;
+  }
+  /* What opens fades in, and on a phone a sheet rises a little. Only a sheet moves, so that
+     nothing else comes under a finger; closing is at once. */
+  .sheet-backdrop,
+  .command-menu,
+  .ask-card {
+    animation: appear var(--dur-in) ease-out;
+  }
+  [data-next] .sheet-backdrop,
+  [data-next] .sheet {
+    animation: none;
+  }
+  /* The tint of a pointer or a press comes at once and goes softly. */
+  :where(button, a, [role="button"]) {
+    transition: background-color var(--dur-in) ease-out;
+  }
+  :where(button, a, [role="button"]):is(:hover, :active) {
+    transition-duration: 0s;
+  }
+}
+@media (prefers-reduced-motion: no-preference) and (max-width: 899px) {
+  .sheet {
+    animation: rise var(--dur-rise) var(--ease);
+  }
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes rise {
+  from {
+    transform: translateY(8px);
   }
 }
 @keyframes turn {
@@ -3268,7 +3301,16 @@ body > .empty {
   gap: var(--space-2);
 }
 .empty .btn {
+  max-width: 100%;
   margin-top: var(--space-4);
+}
+.empty .btn > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.empty .btn > kbd {
+  flex: none;
 }
 .notice {
   display: flex;
@@ -4478,7 +4520,9 @@ hub-event:has([data-kind="agent-notice"])
   max-width: 100%;
 }
 .jump-latest {
+  border-color: var(--border-over);
   border-radius: var(--radius-full);
+  background: var(--bg-over);
   box-shadow: var(--shadow-2);
   font-size: var(--text-sm);
 }

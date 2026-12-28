@@ -92,7 +92,7 @@ test.describe("at a desk", () => {
     await expect(list(page)).toBeVisible();
     await expect(back(page)).toBeHidden();
     await expect(link(page)).toBeFocused();
-    expect((await conversation(page).boundingBox())!.width).toBe(850);
+    expect((await conversation(page).boundingBox())!.width).toBe(818);
   });
 
   test("the link that was pressed stays where it is as the text wraps anew", async ({
@@ -493,12 +493,12 @@ test.describe("at a wide desk", () => {
       await expect(back(page)).toBeHidden();
       const at = await places(page);
       expect([at.conversation.x, at.conversation.width]).toEqual([
-        256,
+        288,
         conversationWidth,
       ]);
       expect([at.file.x, at.file.width]).toEqual([
-        256 + conversationWidth,
-        width - 256 - conversationWidth,
+        288 + conversationWidth,
+        width - 288 - conversationWidth,
       ]);
     });
 });

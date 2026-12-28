@@ -75,6 +75,8 @@
   --bg-app: var(--zinc-25); /* page, docks [background] */
   --bg-content: var(--zinc-25); /* transcript [background] */
   --bg-card: var(--white); /* composer, cards, sheets [card] */
+  --bg-over: var(--bg-content); /* a button that lies over text */
+  --border-over: var(--border);
   --bg-sidebar: var(
     --zinc-50
   ); /* agent list [sidebar; data-app-sidebar's dark card is #000] */
@@ -248,6 +250,8 @@
   --shadow-2:
     0 10px 15px -3px rgb(0 0 0 / 10%), 0 4px 6px -4px rgb(0 0 0 / 10%); /* popovers, sheets [shadow-lg] */
   --dur-fold: 200ms;
+  --dur-in: 120ms; /* what opens */
+  --dur-rise: 150ms; /* a phone's sheet */
   --ease: cubic-bezier(0.32, 0.72, 0, 1); /* [ease-drawer] */
 }
 /* Browsers with light-dark() get both themes; others keep the light values above. */
@@ -257,6 +261,15 @@
     --bg-app: light-dark(var(--zinc-25), var(--black));
     --bg-content: light-dark(var(--zinc-25), var(--black));
     --bg-card: light-dark(var(--white), var(--raised-dark));
+    /* In the dark a step above all that can be under it, the user's messages too. */
+    --bg-over: light-dark(
+      var(--zinc-25),
+      color-mix(in srgb, var(--neutral-950) 84%, var(--white))
+    );
+    --border-over: light-dark(
+      var(--zinc-200),
+      color-mix(in srgb, var(--white) 24%, transparent)
+    );
     --bg-sidebar: light-dark(var(--zinc-50), var(--black));
     --bg-subtle: light-dark(
       color-mix(in srgb, var(--zinc-200) 55%, var(--zinc-100)),
@@ -354,6 +367,12 @@
     --pane-w: calc(100vw - var(--list-w));
     --cmd-lines: 8;
     --code-lines: 12;
+  }
+}
+/* Room for a longer name; the conversation keeps its measure, or nearly. */
+@media (min-width: 1100px) {
+  :root {
+    --list-w: 18rem; /* 288px */
   }
 }
 /* A finger leaves no hover behind on what it tapped. */

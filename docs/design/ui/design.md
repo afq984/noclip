@@ -34,7 +34,7 @@ noclip's own CSS. T3 Code builds on Tailwind CSS v4's palette, type scale and 4 
   16 px.
 - **Radius:** T3 Code's 0.5 rem base: 4, 6 and 8 px for controls, 12 px for cards and 16 px for the
   composer and user messages.
-- **Measurements:** a 52 px header, a 256 px sidebar, a 736 px conversation column, 32 px rows with a
+- **Measurements:** a 52 px header, a sidebar of 256 px (288 in a window from 1100 px), a 736 px conversation column, 32 px rows with a
   mouse and 44 px targets on touch.
 
 The mockups ([tokens.css](mockups/tokens.css)) keep the earlier Radix-based tokens; they predate
@@ -68,7 +68,7 @@ Settings; below it *Needs you*, then the machine groups. All ten fixture rows fi
 
 **Desktop (≥ 900 px).**
 
-- Two columns: list (256 px) and conversation.
+- Two columns: list (256 px, 288 from 1100 px) and conversation.
 - The header has a **Transcript | Screen** segmented control. Screen replaces the transcript in the
   conversation pane at every width, as on the phone (`desktop.html`); there is no third column.
 - A file opens beside the conversation it was opened from, whose message field stays in use. Under
@@ -130,7 +130,8 @@ a mouse, their marks 16 px; the first mark and the last stand where the rows' co
 at every width, with a scroll bar or without. The margin is 12 px up to a room of 400 px, grows evenly
 to 48 px at 832, and from there the column keeps its 736 px and stands in the middle.
 
-Text fades out over 12 px under the header and above the field, clear of the scroll bar.
+Text fades out over 12 px under the header and above the field, clear of the scroll bar. "↓ Latest"
+lies over it on `--bg-over`, in the dark lighter than the text's ground and the user's messages.
 
 **Transcript blocks.** Blocks sit 16 px apart, 12 with a mouse; paragraphs, lists, code and tables
 12; turns 24. Rows of the agent's work that follow each other touch, and their arrows stand where the
@@ -323,7 +324,12 @@ Keycaps appear only under `pointer: fine`.
 - **Roles:** transcript `role="log"`; tool rows and the Ask head are buttons with `aria-expanded`;
   the Ask card is a `group` named by its question, holding a `radiogroup`; strips are
   `role="status"`, refusals and "prompt changed" `role="alert"`; ux.md's live regions stay.
-- **Reduced motion:** nothing turns, and folds are instant.
+- **Opening:** a sheet with its ground, the command menu and a question's card fade in (120 ms), and
+  a phone's sheet rises 8 px (150 ms). Everything stands where it will stay from the start: only the
+  phone's sheet moves, and a press that begins while it does counts for nothing. Keys count at once.
+  A sheet that opens from another is there at once, and closing is immediate. A tint comes at once
+  under a pointer or press and goes in 120 ms.
+- **Reduced motion:** nothing turns, rises or fades, and folds are instant.
 
 ## What stays from ux.md and collie, and why
 
