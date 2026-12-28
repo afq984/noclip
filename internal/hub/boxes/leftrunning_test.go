@@ -25,7 +25,7 @@ func TestLeftRunning(t *testing.T) {
 	}
 	x := &liveLoop{router: r, m: &Manager{}}
 	found := []wire.Left{{Process: process, More: 2, Rows: []wire.LeftRow{{PID: 8, Start: 20, Since: 1000, Command: "b"},
-		{PID: 7, Start: 10, Since: 900, Command: "a"}}}, {Process: 999, Rows: []wire.LeftRow{{PID: 9}}}}
+		{PID: 7, Start: 10, Since: 900, Command: "a", Folder: "/srv"}}}, {Process: 999, Rows: []wire.LeftRow{{PID: 9}}}}
 	agents, err := x.byAgent(t.Context(), found)
 	check(t, err)
 	l := agents["one"]
@@ -42,17 +42,26 @@ func TestLeftRunning(t *testing.T) {
 	check(t, err)
 	x.tellLeft(again)
 	if told != 1 {
-		t.Fatal("told", told)
+		t.Fatal("told", told, last)
+	}
+	// The folder is the last one, also where the row says the same command: a
+	// shell's next child may run it elsewhere.
+	found[0].Rows[1].Folder = "/srv/web"
+	moved, err := x.byAgent(t.Context(), found)
+	check(t, err)
+	x.tellLeft(moved)
+	if told != 2 || last.Commands[0].Folder != "/srv/web" || last.Commands[0].Since != 900 {
+		t.Fatal("moved", told, last)
 	}
 	// All ended is an empty list; a box that can't say leaves nothing.
 	for range 2 {
 		x.answered(map[string]*hub.LeftRunning{})
 	}
-	if told != 2 || last == nil || last.Commands == nil || len(last.Commands) != 0 {
+	if told != 3 || last == nil || last.Commands == nil || len(last.Commands) != 0 {
 		t.Fatal("all ended", told, last)
 	}
 	x.tellLeft(nil)
-	if told != 3 || last != nil {
+	if told != 4 || last != nil {
 		t.Fatal("not taken back", told, last)
 	}
 	// Only a run of the agent asked about, in the box that runs now, is ended.

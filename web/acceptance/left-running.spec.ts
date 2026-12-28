@@ -255,6 +255,60 @@ for (const size of [
       await stays("Needs a live connection.");
     });
 
+    test("says the folder of a pressed row's command, where the box sends it", async ({
+      page,
+    }) => {
+      await opened(page, 19);
+      await page.getByLabel("Close dialog").click();
+      await page.evaluate(
+        (commands) =>
+          window.__mockHub!.boxScene("a-scenario", { left: { commands } }),
+        ["/home/someone/shop", "/home/someone/blog", undefined].map(
+          (folder, i) => ({
+            ...command(i + 1),
+            command: "npm run dev",
+            ...(folder ? { folder } : {}),
+          }),
+        ),
+      );
+      await list(page).getByRole("button", { name: "left running" }).click();
+      const rows = sheet(page).locator("li"),
+        full = sheet(page).locator(".left-full");
+      for (const [n, words] of [
+        "Process 1 in /home/someone/shop npm run dev",
+        "Process 2 in /home/someone/blog npm run dev",
+        "Process 3 npm run dev",
+      ].entries()) {
+        await rows.nth(n).getByRole("button", { name: "npm run dev" }).click();
+        await expect(full).toHaveText(words);
+      }
+    });
+
+    test("says only who started them once all have ended and the hub can't tell", async ({
+      page,
+    }) => {
+      await opened(page, 19, 20);
+      await listed(page);
+      await expect(sheet(page)).toContainText("Ended");
+      const said = sheet(page).locator(".left-says > p:not(.left-unsaid)"),
+        row = sheet(page).locator("li").first();
+      await settle(page);
+      const at = await place(row);
+      for (const hub of ["knows", "can't tell"]) {
+        if (hub === "can't tell") await scene(page, "unknown");
+        // Neither sentence after it shows.
+        await expect
+          .poll(() =>
+            said.evaluate((p: HTMLElement) =>
+              p.innerText.replace(/\s+/g, " ").trim(),
+            ),
+          )
+          .toBe("The agent started these.");
+        await settle(page);
+        expect(await place(row)).toEqual(at);
+      }
+    });
+
     test("of a resumed agent says these are from before", async ({ page }) => {
       await opened(page, 19);
       await scene(page, "resumed");
@@ -529,3 +583,125 @@ test.describe("a phone's row", () => {
     expect(await under(page, all)).not.toMatch(/^End/);
   });
 });
+
+// A shell loop changes what a command says, and the folder it says it in, with nobody touching
+// anything.
+for (const size of [
+  { width: 320, height: 640 },
+  { width: 390, height: 844 },
+  { width: 1150, height: 800 },
+]) {
+  test.describe(`a pressed row, ${size.width}x${size.height}`, () => {
+    test.use({ viewport: size });
+
+    test("moves no button, whatever its command and folder turn into", async ({
+      page,
+    }) => {
+      const long = (word: string) => `/home/someone/${`${word}/`.repeat(30)}`;
+      const commands = [
+        "sleep 1",
+        `sh -c 'for p in ${"./internal/hub ".repeat(12)}; do go test "$p"; done'`,
+        "go test ./internal/hub",
+      ];
+      const folders = [undefined, "/srv", long("packages"), long("p")];
+      const say = (command: string, folder?: string, ns = [1, 2, 3]) =>
+        page.evaluate(
+          (commands) =>
+            window.__mockHub!.boxScene("a-scenario", {
+              driver: { state: "stopped", run: "j-scenario" },
+              left: { commands },
+            }),
+          ns.map((pid) => ({
+            run: "j-scenario",
+            pid,
+            start: pid,
+            since: 0,
+            ...(pid === 1
+              ? { command, ...(folder ? { folder } : {}) }
+              : { command: `sleep ${19 + pid}` }),
+          })),
+        );
+      await page.goto(
+        "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-suspended",
+      );
+      await expect(page.getByTestId("composer-input")).toBeVisible();
+      await say(commands[0]!);
+      await list(page).getByRole("button", { name: "left running" }).click();
+      const dialog = page.getByRole("dialog");
+      const rows = sheet(page).locator("li");
+      await rows.first().locator(".left-command").click();
+      const full = sheet(page).locator(".left-full");
+      await expect(full).toContainText("sleep 1");
+      /** Where each button is, by its row and words. */
+      const buttons = async () => {
+        await settle(page);
+        return dialog.locator("button").evaluateAll((all) =>
+          all.map((b) => {
+            const row = [
+              ...document.querySelectorAll(".left-list > li"),
+            ].indexOf(b.closest("li")!);
+            const { x, y, width, height } = b.getBoundingClientRect();
+            const words = b.matches(".left-command")
+              ? "command"
+              : (b.getAttribute("aria-label") ?? b.textContent!.trim());
+            return { at: `${row} ${words}`, x, y, width, height };
+          }),
+        );
+      };
+      const before = await buttons();
+      expect(before.map((b) => b.at)).toContain("2 End");
+      for (const command of commands)
+        for (const folder of folders) {
+          await say(command, folder);
+          await expect(full).toContainText(command);
+          expect(await buttons()).toEqual(before);
+        }
+      // One line of folder, cut at its start: the name at its end is in sight.
+      await say(commands[1]!, `${long("packages")}last`);
+      const path = full.locator(".left-folder-path");
+      expect(
+        await path.evaluate((el) => {
+          const range = document.createRange();
+          range.selectNodeContents(el.querySelector("code")!);
+          const words = range.getBoundingClientRect(),
+            box = el.getBoundingClientRect();
+          return [
+            words.left < box.left,
+            words.right <= box.right + 1,
+            el.scrollHeight <= el.clientHeight + 1,
+          ];
+        }),
+      ).toEqual([true, true, true]);
+
+      // A row whose command ended keeps the last that was said of it.
+      await say(commands[2]!, "/srv");
+      await say(commands[2]!, "/srv", [2, 3]);
+      await expect(rows.first()).toContainText("Ended");
+      await expect(full).toContainText(commands[2]!);
+      await expect(full).toContainText("/srv");
+      const after = before.filter((b) => b.at !== "0 End");
+      expect(
+        (await buttons()).filter((b) => !b.at.endsWith("command")),
+      ).toEqual(after.filter((b) => !b.at.endsWith("command")));
+
+      // Nor when an End that was pressed turns out not to have worked.
+      await rows.nth(1).getByRole("button", { name: "End" }).click();
+      await expect(rows.nth(1)).toContainText("Ending…");
+      await page.evaluate(() => {
+        const open = document.querySelector("hub-left-sheet")!;
+        open.model.leftEnds.now = () => Date.now() + 20_000;
+      });
+      await say(commands[2]!, "/srv", [2, 3]);
+      await expect(rows.nth(1)).toContainText("It didn’t end.");
+      const last = (all: Awaited<ReturnType<typeof buttons>>) =>
+        all.filter((b) => b.at.startsWith("2 ") || b.at.startsWith("-1 "));
+      expect(last(await buttons())).toEqual(last(before));
+      const again = (await rows.nth(1).getByText("Try again").boundingBox())!;
+      const was = before.find((b) => b.at === "1 End")!;
+      expect([again.y, again.x + again.width]).toEqual([
+        was.y,
+        was.x + was.width,
+      ]);
+    });
+  });
+}

@@ -91,7 +91,7 @@ func (x *liveLoop) byAgent(ctx context.Context, found []wire.Left) (map[string]*
 		l.More += max(f.More, 0)
 		for _, r := range f.Rows {
 			l.Commands = append(l.Commands, hub.LeftCommand{Run: job, PID: r.PID, Start: r.Start, Since: r.Since,
-				Command: fmt.Sprintf("%.200s", r.Command)})
+				Command: fmt.Sprintf("%.200s", r.Command), Folder: fmt.Sprintf("%.200s", r.Folder)})
 		}
 	}
 	for _, l := range agents {

@@ -22,11 +22,13 @@ import (
 const (
 	cgroupMount = "/sys/fs/cgroup"
 	hostUnit    = "noclip-host.service"
-	// A reply holds maxLeftRuns runs of maxLeftRows rows of maxLeftCommand
-	// bytes, which is under MaxFrame however JSON escapes them.
-	maxLeftRuns    = 16
+	// A reply holds maxLeftRuns runs of maxLeftRows rows of a command and a
+	// folder of so many bytes, which is under MaxFrame however JSON escapes
+	// them.
+	maxLeftRuns    = 12
 	maxLeftRows    = 32
 	maxLeftCommand = 200
+	maxLeftFolder  = 200
 )
 
 // endGrace is how long a process has to end on SIGTERM.
@@ -155,20 +157,25 @@ func takesCommand(arg string) bool {
 	return len(arg) > 1 && arg[0] == '-' && arg[1] != '-' && strings.HasSuffix(arg, "c")
 }
 
-// command is what a row shows, and so what End on it ends. A shell given -c,
-// such as the one a harness starts commands through, says less than what runs
-// under it: the row names that, all of it, as End ends all.
-func command(all []proc, root proc) string {
+// command is what a row shows, and so what End on it ends, and the processes
+// whose folder the row says. A shell given -c, such as the one a harness starts
+// commands through, says less than what runs under it: the row names that, all
+// of it, as End ends all.
+func command(all []proc, root proc) (string, []int) {
 	args := argv(root.pid)
-	s := strings.Join(args, " ")
+	s, shown := strings.Join(args, " "), []int{root.pid}
 	switch filepath.Base(args[0]) {
 	case "sh", "bash", "dash", "zsh", "fish":
 		if slices.ContainsFunc(args[1:], takesCommand) {
 			var under []string
+			var pids []int
 			for _, p := range all {
 				if p.parent == root.pid {
-					under = append(under, strings.Join(argv(p.pid), " "))
+					under, pids = append(under, strings.Join(argv(p.pid), " ")), append(pids, p.pid)
 				}
+			}
+			if len(under) > 0 {
+				shown = pids
 			}
 			switch n := len(under); {
 			case n == 1:
@@ -184,6 +191,31 @@ func command(all []proc, root proc) string {
 	for len(s) > maxLeftCommand {
 		_, n := utf8.DecodeLastRuneInString(s)
 		s = s[:len(s)-n]
+	}
+	return s, shown
+}
+
+// folder is where the processes run, the end of it if it is long, or "" if they
+// aren't all in one or it can't be read.
+func folder(pids []int) string {
+	cwd := func(pid int) string {
+		s, err := os.Readlink("/proc/" + strconv.Itoa(pid) + "/cwd")
+		if err != nil {
+			return ""
+		}
+		return s
+	}
+	s := cwd(pids[0])
+	if slices.ContainsFunc(pids[1:], func(pid int) bool { return cwd(pid) != s }) {
+		return ""
+	}
+	s = strings.ToValidUTF8(s, "\uFFFD")
+	if len(s) > maxLeftFolder {
+		from := len(s) - maxLeftFolder + len("…")
+		for from < len(s) && !utf8.RuneStart(s[from]) {
+			from++
+		}
+		s = "…" + s[from:]
 	}
 	return s
 }
@@ -236,7 +268,8 @@ func (b *box) left(q wire.Request) wire.Reply {
 			run.More, found = n, found[:maxLeftRows]
 		}
 		for _, p := range found {
-			run.Rows = append(run.Rows, wire.LeftRow{PID: p.pid, Start: p.start, Command: command(all, p),
+			words, shown := command(all, p)
+			run.Rows = append(run.Rows, wire.LeftRow{PID: p.pid, Start: p.start, Command: words, Folder: folder(shown),
 				Since: booted.Add(time.Duration(p.start) * (time.Second / 100)).UnixMilli()})
 		}
 		reply.Left = append(reply.Left, run)

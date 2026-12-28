@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/box/journal"
 	"github.com/afq984/noclip/internal/box/wire"
@@ -225,7 +227,7 @@ func TestShellRow(t *testing.T) {
 					all = append(all, p)
 				}
 			}
-			if got = command(all, root); strings.HasPrefix(got, want) && (want == "sleep 301" || len(all) == 3) {
+			if got, _ = command(all, root); strings.HasPrefix(got, want) && (want == "sleep 301" || len(all) == 3) {
 				break
 			}
 			if time.Now().After(deadline) {
@@ -235,5 +237,94 @@ func TestShellRow(t *testing.T) {
 		if want != "sleep 301" && (!strings.Contains(got, "sleep 301") || !strings.Contains(got, "sleep 302")) {
 			t.Errorf("%s: %q", script, got)
 		}
+	}
+}
+
+// leftRow is the row of a shell that runs script in dir, once it says command
+// under a fake cgroup of an ended run.
+func leftRow(t *testing.T, dir, script, command string, arg ...string) wire.LeftRow {
+	t.Helper()
+	c := exec.Command("/bin/sh", append([]string{"-c", script, "sh"}, arg...)...)
+	c.Dir = dir
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { unix.Kill(-c.Process.Pid, unix.SIGKILL); c.Wait() })
+	cgroup, zero := t.TempDir(), 0
+	b := &box{children: map[int]*child{1: {cgroup: cgroup, exit: &zero}}}
+	if err := os.WriteFile(filepath.Join(cgroup, "cgroup.events"), []byte("populated 1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(5 * time.Millisecond) {
+		pids := []string{strconv.Itoa(c.Process.Pid)}
+		entries, _ := os.ReadDir("/proc")
+		for _, e := range entries {
+			pid, _ := strconv.Atoi(e.Name())
+			if p, ok := readProc(pid); ok && p.parent == c.Process.Pid {
+				pids = append(pids, e.Name())
+			}
+		}
+		if err := os.WriteFile(filepath.Join(cgroup, "cgroup.procs"), []byte(strings.Join(pids, "\n")), 0600); err != nil {
+			t.Fatal(err)
+		}
+		reply := b.left(wire.Request{Op: "left"})
+		if len(reply.Left) == 1 && len(reply.Left[0].Rows) == 1 && reply.Left[0].Rows[0].Command == command {
+			return reply.Left[0].Rows[0]
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: %+v", script, reply)
+		}
+	}
+}
+
+// A row says the folder of the process whose command it shows, its end if that
+// is long, and of several only one that they all share.
+func TestLeftFolder(t *testing.T) {
+	top, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := filepath.Join(top, strings.Repeat("é", 100), strings.Repeat("o", 100), "web")
+	a, other := filepath.Join(top, "a"), filepath.Join(top, "b")
+	for _, dir := range []string{long, a, other} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The shell stays where it was, and its command runs elsewhere.
+	got := leftRow(t, top, `(cd "$1" && exec sleep 303); true`, "sleep 303", long).Folder
+	if !strings.HasPrefix(got, "…") || !strings.HasSuffix(got, "o/web") || !strings.HasSuffix(long, strings.TrimPrefix(got, "…")) ||
+		len(got) > maxLeftFolder || !utf8.ValidString(got) {
+		t.Errorf("%d bytes: %q", len(got), got)
+	}
+	// Two commands at once: the shell's own folder is where neither runs.
+	together := "2 together: sleep 304, sleep 304"
+	for second, want := range map[string]string{a: a, other: ""} {
+		script := `(cd "$1" && exec sleep 304) & (cd "$2" && exec sleep 304) & wait`
+		if got := leftRow(t, top, script, together, a, second).Folder; got != want {
+			t.Errorf("in %s and %s: %q", a, second, got)
+		}
+	}
+	if got := folder([]int{os.Getpid()}); !filepath.IsAbs(got) && !strings.HasPrefix(got, "…") {
+		t.Errorf("this process's: %q", got)
+	}
+}
+
+// A full page of rows fits a frame, however JSON escapes what they hold.
+func TestLeftReplyFits(t *testing.T) {
+	worst := strings.Repeat("<", maxLeftCommand)
+	row := wire.LeftRow{PID: 1 << 22, Start: 1 << 62, Since: 1 << 52, Command: worst, Folder: strings.Repeat("<", maxLeftFolder)}
+	reply := wire.Reply{More: true}
+	for i := range maxLeftRuns {
+		run := wire.Left{Process: 1<<30 + i, More: 1 << 30}
+		for range maxLeftRows {
+			run.Rows = append(run.Rows, row)
+		}
+		reply.Left = append(reply.Left, run)
+	}
+	b, err := json.Marshal(reply)
+	if err != nil || len(b) > wire.MaxFrame {
+		t.Fatal(len(b), err)
 	}
 }

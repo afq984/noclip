@@ -657,11 +657,12 @@ func (b *Box) Forget(ctx context.Context, process int) error {
 	return err
 }
 
-// Left is what the box's ended processes left running, at most 16 pages of it.
+// Left is what the box's ended processes left running, at most 22 pages of it,
+// which is over 256 runs.
 // A box that doesn't know the question answers with a ReplyError.
 func (b *Box) Left(ctx context.Context) (all []wire.Left, err error) {
 	q := wire.Request{Op: "left"}
-	for range 16 {
+	for range 22 {
 		r, err := b.call(ctx, b.ctl, q)
 		if err == nil {
 			err = refused(q.Op, r)

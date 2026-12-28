@@ -1946,10 +1946,41 @@ button.task-row {
 .left-unsaid {
   visibility: hidden;
 }
-/* Nearer its own row than the next. */
+/* A pressed row's process, folder and whole command: one height whatever arrives, so that no
+   button under it moves. Nearer its own row than the next. */
 .sheet .left-full {
-  overflow-wrap: anywhere;
   margin: 0 0 var(--space-4);
+}
+.sheet .left-full > p {
+  margin: 0;
+}
+.left-full code {
+  vertical-align: top;
+  line-height: var(--leading-sm);
+}
+/* A longer command scrolls, the half line saying there's more. */
+.sheet .left-full > .left-full-command {
+  height: calc(3.5 * var(--leading-sm));
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+/* One line, with or without a folder. The end of a path tells the most, so it's cut at its
+   start. */
+.left-folder {
+  display: flex;
+  height: var(--leading-sm);
+  white-space: nowrap;
+  /* The command is what's read: where it runs is as quiet as the times. */
+  color: var(--text-muted);
+}
+.left-folder > span:first-child {
+  white-space: pre;
+}
+.left-folder-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: rtl;
 }
 @media (pointer: fine) {
   .left-end {

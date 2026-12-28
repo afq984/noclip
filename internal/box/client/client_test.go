@@ -1629,6 +1629,22 @@ func TestRejectsNonAdvancingPages(t *testing.T) {
 	}
 }
 
+// Left takes the pages of 12 runs that a box answers with up to 256 runs.
+func TestLeftPages(t *testing.T) {
+	hello := wire.Hello{Version: wire.Version, Instance: rand.Text()}
+	path, _ := fake(t, hello, func(q wire.Request) wire.Reply {
+		var r wire.Reply
+		for n := q.After + 1; n <= 256 && len(r.Left) < 12; n++ {
+			r.Left = append(r.Left, wire.Left{Process: n})
+		}
+		r.More = q.After+12 < 256
+		return r
+	})
+	if all, err := open(t, path, "").Left(testContext(t)); err != nil || len(all) != 256 {
+		t.Fatal(len(all), err)
+	}
+}
+
 func TestInstanceChange(t *testing.T) {
 	ctx := testContext(t)
 	path := socketPath(t, "box.sock")
