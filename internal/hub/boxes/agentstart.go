@@ -105,6 +105,10 @@ const HostConversations = `FROM box_drivers d JOIN box_starts s USING(box,job)
 // ClaudeModes are what a Claude Code agent can be started in, the default first.
 var ClaudeModes = []string{claude.ModeNoAsk}
 
+// starterFolder, under a box's home, is where the app offers to start its
+// first agent.
+const starterFolder = "work"
+
 // StartAgent saves a new agent and starts its harness. A nil error means the
 // start is saved, however it went: the agent's driver says that. The same device
 // and key give the same agent again. ErrUnknown means the records couldn't say
@@ -213,6 +217,13 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 	}
 	intent.Agent = agentID(newest, time.Now())
 	in.first, in.files, in.asked = q.Message, files, q.asked
+	// The app offers starterFolder where no agent has run, so nobody has made
+	// it. If it can't be made, the start fails as in any missing folder.
+	if !s.Unboxed && q.asked == nil && q.Folder == starterFolder && s.MakeWork != nil {
+		if err := s.MakeWork(b.ID); err != nil {
+			log.Printf("box %s: ~/%s: %v", b.ID, starterFolder, err)
+		}
+	}
 	if q.Session == "" {
 		return m.launch(ctx, open, intent, nil, messaging{s.RunKey, s.DataHome}, in)
 	}

@@ -79,6 +79,7 @@ type box struct {
 	cgroups string
 	// forgotten are the cgroups of forgotten processes that still have some.
 	forgotten map[int]string
+	attached  attached
 }
 
 type child struct {
@@ -94,7 +95,7 @@ type child struct {
 
 func (b *box) serve(c net.Conn) {
 	defer c.Close()
-	hello := wire.Hello{Version: wire.Version, Instance: b.instance}
+	hello := wire.Hello{Version: wire.Version, Instance: b.instance, Can: []string{wire.CanAttach}}
 	var h wire.Hello
 	if wire.Write(c, hello) != nil || wire.Read(c, &h) != nil {
 		return
@@ -109,7 +110,14 @@ func (b *box) serve(c net.Conn) {
 	}
 	for {
 		var q wire.Request
-		if wire.Read(c, &q) != nil {
+		if err := wire.Read(c, &q); err != nil {
+			if q.Op == "attach" {
+				wire.Write(c, wire.Reply{Error: wire.AttachInvalid})
+			}
+			return
+		}
+		if q.Op == "attach" {
+			b.attach(c, q) // the connection is the process's from here
 			return
 		}
 		if q.Op == "stop" {
@@ -142,6 +150,9 @@ func (b *box) handle(q wire.Request) wire.Reply {
 		return b.left(q)
 	case "endLeft":
 		return b.endLeft(q)
+	case "signal", "forget", "write", "query", "close", "read": // of a process
+	default:
+		return wire.Reply{Error: "unknown request"}
 	}
 	b.mu.Lock()
 	p := b.children[q.Process]

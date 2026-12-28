@@ -10,7 +10,9 @@ processes, output, inputs and records holds for it. The codec is
 are read. The hub's side is `internal/hub/boxes/agy.go` and `agylinks.go`.
 
 **Where they run.** Only on the host, with the program at `~/.local/bin/agy` and its own login and settings. noclip
-never logs in, and reads or copies nothing of the login. A start can't name a model or an effort.
+never logs in, and reads or copies nothing of the login. Without one Antigravity refuses the session with
+"Authentication required" (**measured**), and the page shows that as the reason why the agent didn't start. A start
+can't name a model or an effort.
 
 **What they may do.** A new agent has full access to this computer, as those of Claude Code and Codex have there, and
 doesn't ask first: `--dangerously-skip-permissions`. Its start is saved with the mode `fullAccess`. One saved with

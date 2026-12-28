@@ -247,10 +247,10 @@ func TestAgyNeighbours(t *testing.T) {
 	if got := codexSent(t, other); got != "initialize session/new session/prompt" {
 		t.Fatal(got)
 	}
-	for i, flag := range []string{"fails-handshake", "fails-session", "limited"} {
-		bad, _ := f.agyAgent(t, fmt.Sprint("bad", i), thread1, flag)
-		if d := f.ended(t, id, bad.Agent); d.State != "failed" {
-			t.Error(d)
+	for flag, why := range map[string]string{"fails-handshake": "failed", "fails-session": "failed", "limited": ""} {
+		bad, _ := f.agyAgent(t, flag, thread1, flag)
+		if d := f.ended(t, id, bad.Agent); d.State != "failed" || d.Error != why {
+			t.Errorf("%s: %+v", flag, d)
 		}
 	}
 }

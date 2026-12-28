@@ -1,6 +1,9 @@
 // Package wire frames JSON with a four-byte big-endian length. Data is base64.
 // The box sends Hello first. The hub answers with Hello. A mismatch gets an
 // error Reply and disconnect. Otherwise each Request gets one Reply, in order.
+// An attach ends the frames of its connection: after the Reply "accepted" the
+// stream is the process's stdin and stdout, until the process ends or the hub
+// closes it.
 // Use a write connection per child and a separate watcher. A blocked write
 // can outlive its connection. Use another connection to query or close it.
 package wire
@@ -21,7 +24,15 @@ const MaxRequest = 20 << 20 // encoded JSON, never split an input across request
 type Hello struct {
 	Version  int    `json:"version"`
 	Instance string `json:"instance,omitempty"`
+	// Can, in the box's Hello, names what it does beyond version 1's first
+	// operations; a box is never tried to find out. It is a list of plain
+	// words for ever, and a word's meaning never changes: a corrected
+	// operation is a new word.
+	Can []string `json:"can,omitempty"`
 }
+
+// CanAttach in Hello.Can says the box does attach.
+const CanAttach = "attach"
 
 // ValidInstance reports whether the box sent a name in the form of rand.Text().
 // Only the client's first Hello may omit the instance.
@@ -41,6 +52,22 @@ func (h Hello) ValidInstance() bool {
 // close ends stdin only and can be repeated. forget discards an exited child's
 // record and output, closing the pipes even for descendants (SIGPIPE).
 // stop ends the box.
+//
+// attach takes Args, Env and Dir, which mean what they mean for start, and no
+// other field. The box checks the program and the folder, answers accepted, and
+// only then starts the program, so that nothing of the program's comes before
+// the answer; the hub sends nothing until it has it. A refusal is one of
+// AttachBusy, AttachNotFound, AttachBadFolder and AttachInvalid. There is no
+// ID, record or exit status: the program says itself that it succeeded, and it
+// may never have started. The hub closes the connection to end it, never one
+// half; the program gets SIGTERM then, and SIGKILL a second later. It must not
+// rely on being handed the connection itself, and may be "/bin/sh -c" but not
+// bash, which reads its rc file when its input is a socket. A box without
+// CanAttach answers with an Error.
+// As for start, the hub rejects invalid UTF-8 in Args, Env and Dir before
+// encoding, or another name is sent than was meant. A program that ends without
+// reading all its input leaves "connection reset" after its output, which alone
+// doesn't say that it failed.
 //
 // left and endLeft are about what an exited process left running, where the box
 // gives each process a cgroup (the host box). left pages with After, as list
@@ -154,6 +181,14 @@ type Reply struct {
 
 var ErrSize = errors.New("invalid frame size")
 
+// What a box says to an attach it refuses.
+const (
+	AttachBusy      = "busy"
+	AttachNotFound  = "not found" // the program, or it may not be run
+	AttachBadFolder = "bad folder"
+	AttachInvalid   = "invalid"
+)
+
 func limit(v any) int {
 	switch v.(type) {
 	case Request, *Request:
@@ -187,6 +222,19 @@ func Read(r io.Reader, v any) error {
 		want, err := json.Marshal(v)
 		if err != nil || !bytes.Equal(b, want) {
 			return errors.New("invalid file frame")
+		}
+	}
+	// attach refuses what it doesn't know or can't use: a newer field, ignored,
+	// would start the wrong thing.
+	if q, ok := v.(*Request); ok && q.Op == "attach" {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(b, &fields); err != nil {
+			return err
+		}
+		for name := range fields {
+			if name != "op" && name != "args" && name != "env" && name != "dir" {
+				return errors.New("attach: unknown field")
+			}
 		}
 	}
 	return nil

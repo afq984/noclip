@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"syscall"
+	"reflect"
 	"testing"
 	"time"
 
@@ -38,7 +39,7 @@ func recoveryFrames(t *testing.T, l *net.UnixListener, b box) <-chan recoveryFra
 				defer c.Close()
 				h := wire.Hello{Instance: b.Instance, Version: wire.Version}
 				var hello wire.Hello
-				if wire.Write(c, h) != nil || wire.Read(c, &hello) != nil || hello != h {
+				if wire.Write(c, h) != nil || wire.Read(c, &hello) != nil || !reflect.DeepEqual(hello, h) {
 					return
 				}
 				for {

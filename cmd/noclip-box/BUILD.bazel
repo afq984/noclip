@@ -4,6 +4,7 @@ load("//internal/depcheck:sources.bzl", "dependency_sources")
 go_library(
     name = "noclip-box_lib",
     srcs = [
+        "attach.go",
         "file.go",
         "input.go",
         "left.go",
@@ -34,6 +35,7 @@ dependency_sources(
 go_test(
     name = "noclip-box_test",
     srcs = [
+        "attach_test.go",
         "file_test.go",
         "imports_test.go",
         "input_test.go",

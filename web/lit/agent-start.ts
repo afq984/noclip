@@ -155,8 +155,37 @@ export const homeRelative = (folder: string) =>
 export const samePlace = (a: Place, b: Place) =>
   a.box === b.box && a.folder === b.folder;
 
-/** The places offered: the folders of agents the user started, newest first, then the home of
- * each box that has none among them. */
+/** The folder offered in a box where the user has started no agent. The hub makes it as the
+ * agent starts, so that nobody has to. */
+const starter = "work";
+
+/** Where the user started agents, newest first. */
+const usedPlaces = (model: HubStore): Place[] =>
+  // An agent's ID begins with the time it was made.
+  [...model.agents]
+    .sort((a, b) => (a.term < b.term ? 1 : -1))
+    .flatMap((a) =>
+      a.box && a.cwd && !a.startedBy && !a.managed
+        ? [{ box: a.box.box, folder: homeRelative(a.cwd) }]
+        : [],
+    );
+
+/** The place ticked for a user who has started nothing yet: their only box's, once it takes
+ * agents. Never the host's, which is always the user's own pick. */
+export function firstPlace(model: HubStore): Place | undefined {
+  const own = (boxes: Box[]) => boxes.filter((b) => b.kind !== "host");
+  const [box] = own(takingBoxes(model));
+  return model.ready &&
+    box &&
+    own(model.boxes).length === 1 &&
+    !usedPlaces(model).length
+    ? { box: box.box, folder: starter }
+    : undefined;
+}
+
+/** The places offered: the folders of the last agents the user started, newest first, then one
+ * for each box that has none among them: where its own last agent ran, or the starter. The host
+ * has its home. */
 export function recentPlaces(model: HubStore): Place[] {
   const boxes = new Set(model.boxes.map((b) => b.box));
   const recent: Place[] = [];
@@ -164,12 +193,16 @@ export function recentPlaces(model: HubStore): Place[] {
     if (boxes.has(place.box) && !recent.some((p) => samePlace(p, place)))
       recent.push(place);
   };
-  // An agent's ID begins with the time it was made.
-  for (const a of [...model.agents].sort((a, b) => (a.term < b.term ? 1 : -1)))
-    if (a.box && a.cwd && !a.startedBy && !a.managed && recent.length < 4)
-      add({ box: a.box.box, folder: homeRelative(a.cwd) });
-  for (const box of boxes)
-    if (!recent.some((p) => p.box === box)) add({ box, folder: "" });
+  const used = usedPlaces(model);
+  for (const place of used) if (recent.length < 4) add(place);
+  for (const { box, kind } of model.boxes)
+    if (!recent.some((p) => p.box === box))
+      add(
+        (kind !== "host" && used.find((p) => p.box === box)) || {
+          box,
+          folder: kind === "host" ? "" : starter,
+        },
+      );
   return recent;
 }
 

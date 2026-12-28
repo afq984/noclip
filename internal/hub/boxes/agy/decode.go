@@ -63,6 +63,8 @@ func (s *state) asks(u SessionUpdate) {
 	}
 }
 
+// Stderr is the end of what the process printed for people, and why it refused a step of its
+// start.
 func Stderr(saved []byte) []byte {
 	var s state
 	json.Unmarshal(saved, &s)
@@ -132,8 +134,7 @@ func DecodeRead(in adapter.Input) (adapter.Output, error) {
 	}
 	out.Stderr = int64(len(in.Stderr))
 	if out.Stdout+out.Stderr != 0 {
-		s.Tail = append(s.Tail, in.Stderr[max(0, len(in.Stderr)-tail):]...)
-		s.Tail = s.Tail[max(0, len(s.Tail)-tail):]
+		s.printed(in.Stderr)
 		out.Version = StateVersion
 		out.State, _ = json.Marshal(s)
 	}
@@ -181,6 +182,12 @@ type SessionUpdate struct {
 		SessionUpdate, MessageID, ToolCallID, Status, Name string
 		Content                                            json.RawMessage
 	}
+}
+
+// printed keeps the end of what the process says of itself, for the user if it doesn't start.
+func (s *state) printed(b []byte) {
+	s.Tail = append(s.Tail, b[max(0, len(b)-tail):]...)
+	s.Tail = s.Tail[max(0, len(s.Tail)-tail):]
 }
 
 func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
@@ -290,7 +297,10 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 		if e.Data != nil {
 			detail(p, "data", e.Data, 4096)
 		}
-		if method == "session/prompt" {
+		switch method {
+		case "initialize", "session/new", "session/resume": // without a login it refuses the session
+			s.printed([]byte(clip(*e.Message) + "\n"))
+		case "session/prompt":
 			p["status"], p["error"] = "failed", p["message"]
 		}
 	} else {

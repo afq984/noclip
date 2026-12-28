@@ -1138,6 +1138,8 @@ resolver, so private names may be visible.
   - `folder`: any folder the box can use, as the box sees it: absolute, or relative to its home (`~` and `~/…` too). A host folder the user
     picked is one, read-only there (picking isn't built). Within its budget, with no control character and no empty, `.`
     or `..` part, else `bad_request`. A path outside what the box mounts is `bad_request` with `detail.reason: "folder"`.
+    `work`, which the app offers in a box that has run nothing, is made in the box's home if nothing has that name.
+    Whatever the box put there is left as it is, and a start in any other folder that's missing fails.
   - `folder` on the host: any existing folder the user can enter, `~` and `~/…` included, but none in a box's home or
     journals: there the box writes what a host agent would trust, hooks included. Links are followed first, and the
     agent starts in the folder they lead to. A refused folder is `bad_request` with

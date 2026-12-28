@@ -7,6 +7,7 @@ import { startsItself } from "../shared/box-status.ts";
 import {
   notThere,
   picks,
+  firstPlace,
   recentPlaces,
   samePlace,
   shownFolder,
@@ -83,6 +84,12 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     // in browsers that don't anchor the scroll themselves too.
     const list = this.querySelector(".places")!;
     if (this.rest !== undefined) list.scrollTop = list.scrollHeight - this.rest;
+    // From then on it's as if the user had picked it.
+    const first = !this.model.agentStart.choice.place && firstPlace(this.model);
+    if (first) {
+      this.model.agentStart.choose(this.model, { place: first });
+      this.requestUpdate(); // a signal set during an update asks for none
+    }
     const ticked = JSON.stringify(this.model.agentStart.place(this.model));
     // A keyboard press loses focus when Start box is disabled. Return it only
     // once the button goes away, and only if the user hasn't moved on.

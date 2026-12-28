@@ -136,8 +136,9 @@ func (m *Manager) Attach(db *store.Store) error {
 	return nil
 }
 
-// Setup comes from the serving hub. Only Prepare may populate the home. The
-// host has a setup of its own, without Ready, Prepare and Publish.
+// Setup comes from the serving hub. Only Prepare and MakeWork may populate the
+// home. The host has a setup of its own, without Ready, Prepare, MakeWork and
+// Publish.
 type Setup struct {
 	Host                                   *Setup   // the host's, or nil while it is off
 	NoBoxes, Unboxed                       bool     // boxes are off; this is the host's
@@ -146,6 +147,7 @@ type Setup struct {
 	Settings                               launch.Settings
 	Ready                                  func(harnesses []string) error // whether a new box could be made
 	Prepare                                func(ctx context.Context, id string, harnesses []string, save SaveFolder) ([]string, error)
+	MakeWork                               func(id string) error // makes ~/work in the box's home, unless something is there
 	Publish                                func(id string, s launch.Settings, first bool) error
 	Republish                              func(id string, s launch.Settings, save SaveFolder) error
 	Unit                                   func(ctx context.Context, id, op string) (string, error)
