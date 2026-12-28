@@ -121,7 +121,7 @@ agent in *Needs you* also keeps its slot in its group as a one-line ▲ row, so 
 moves when it leaves. Row line 1: mark, name, ■ if unseen, ✎ if this device holds a draft, "Word ·
 age". Line 2: blocked → dialog title; error → status `msg`; working → `msg` or latest tool step;
 done or idle → first line of last reply; unknown → "Status unknown".
-In a list narrower than 320 px (the desktop sidebar, 256 px) line 1 is the mark, the name, its flags
+In a list narrower than 320 px (the desktop sidebar, 256 or 288 px) line 1 is the mark, the name, its flags
 and only the time ("7m", or "as of 10:00" when stale), so the name keeps the width; "Word ·" leads
 line 2 instead, in the attention colour when the agent needs you. A one-line ▲ row keeps the word
 for assistive technology only.
@@ -254,7 +254,7 @@ prompt sent here with time and tally ("5 bash · 3 edit", after claude-code-tran
 tap to load around it. A conversation loaded from its start with none says "No prompts yet.". View
 switches are instant from the in-memory frame or cache, then refresh.
 
-**Desktop.** From 900 px: a 256 px agent list and the conversation. Screen replaces
+**Desktop.** From 900 px: an agent list of 256 px (288 from 1100 px) and the conversation. Screen replaces
 Transcript in that pane; prose, Ask and composer share a centred 736 px column. Below 900 px,
 show one pane with a 52 px header and an icon Screen toggle. A file is a whole screen on a phone; at
 a desk it opens beside its conversation, for which the list makes way under 1400 px. History and

@@ -34,7 +34,7 @@ noclip's own CSS. T3 Code builds on Tailwind CSS v4's palette, type scale and 4 
   16 px.
 - **Radius:** T3 Code's 0.5 rem base: 4, 6 and 8 px for controls, 12 px for cards and 16 px for the
   composer and user messages.
-- **Measurements:** a 52 px header, a 256 px sidebar, a 736 px conversation column, 32 px rows with a
+- **Measurements:** a 52 px header, a sidebar of 256 px (288 in a window from 1100 px), a 736 px conversation column, 32 px rows with a
   mouse and 44 px targets on touch.
 
 The mockups ([tokens.css](mockups/tokens.css)) keep the earlier Radix-based tokens; they predate
@@ -68,7 +68,7 @@ Settings; below it *Needs you*, then the machine groups. All ten fixture rows fi
 
 **Desktop (≥ 900 px).**
 
-- Two columns: list (256 px) and conversation.
+- Two columns: list (256 px, 288 from 1100 px) and conversation.
 - The header has a **Transcript | Screen** segmented control. Screen replaces the transcript in the
   conversation pane at every width, as on the phone (`desktop.html`); there is no third column.
 - A file opens beside the conversation it was opened from, whose message field stays in use. Under

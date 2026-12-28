@@ -356,6 +356,12 @@
     --code-lines: 12;
   }
 }
+/* Room for a longer name; the conversation keeps its measure, or nearly. */
+@media (min-width: 1100px) {
+  :root {
+    --list-w: 18rem; /* 288px */
+  }
+}
 /* A finger leaves no hover behind on what it tapped. */
 @media (hover: none) {
   :root {

@@ -321,3 +321,44 @@ for (const width of [900, 1106])
       ).toBe(true);
     }
   });
+
+for (const [width, listed] of [
+  [1099, 256],
+  [1100, 288],
+] as const)
+  test(`the list takes ${listed} px at ${width} px, and gives them back to a file`, async ({
+    newPage,
+  }) => {
+    const page = await newPage({ ...desk, viewport: { width, height: 723 } });
+    await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
+    await expect(page.getByTestId("app-ready")).toBeAttached();
+    const pane = page.getByTestId("conversation");
+    const at = async (part: Locator) => {
+      const { x, width } = (await part.boundingBox())!;
+      return [x, width];
+    };
+    expect(await at(pane)).toEqual([listed, width - listed]);
+    await page.evaluate(() => {
+      window.__mockHub!.setFile(
+        "/work/a.txt",
+        { kind: "text", size: 2, modified: 1, data: btoa("a\n") },
+        "/v1/file?t=one",
+      );
+      window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [
+        {
+          id: "900:0",
+          kind: "text",
+          text: "See [a.txt](a.txt).",
+          links: [{ target: "a.txt", path: "/work/a.txt" }],
+        },
+      ]);
+    });
+    await page.locator("a.file-link").click();
+    const file = page.getByRole("dialog", { name: "File viewer" });
+    await expect(file).toBeVisible();
+    expect(await at(pane)).toEqual([0, 400]);
+    expect(await at(file)).toEqual([400, width - 400]);
+    await page.keyboard.press("Escape");
+    await expect(file).toHaveCount(0);
+    expect(await at(pane)).toEqual([listed, width - listed]);
+  });
