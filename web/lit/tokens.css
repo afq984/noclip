@@ -250,6 +250,8 @@
   --shadow-2:
     0 10px 15px -3px rgb(0 0 0 / 10%), 0 4px 6px -4px rgb(0 0 0 / 10%); /* popovers, sheets [shadow-lg] */
   --dur-fold: 200ms;
+  --dur-in: 120ms; /* what opens */
+  --dur-rise: 150ms; /* a phone's sheet */
   --ease: cubic-bezier(0.32, 0.72, 0, 1); /* [ease-drawer] */
 }
 /* Browsers with light-dark() get both themes; others keep the light values above. */

@@ -312,6 +312,39 @@ kbd {
   .live .mark--working {
     animation: turn 4s linear infinite;
   }
+  /* What opens fades in, and on a phone a sheet rises a little. Only a sheet moves, so that
+     nothing else comes under a finger; closing is at once. */
+  .sheet-backdrop,
+  .command-menu,
+  .ask-card {
+    animation: appear var(--dur-in) ease-out;
+  }
+  [data-next] .sheet-backdrop,
+  [data-next] .sheet {
+    animation: none;
+  }
+  /* The tint of a pointer or a press comes at once and goes softly. */
+  :where(button, a, [role="button"]) {
+    transition: background-color var(--dur-in) ease-out;
+  }
+  :where(button, a, [role="button"]):is(:hover, :active) {
+    transition-duration: 0s;
+  }
+}
+@media (prefers-reduced-motion: no-preference) and (max-width: 899px) {
+  .sheet {
+    animation: rise var(--dur-rise) var(--ease);
+  }
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes rise {
+  from {
+    transform: translateY(8px);
+  }
 }
 @keyframes turn {
   to {

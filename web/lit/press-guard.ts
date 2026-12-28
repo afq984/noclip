@@ -45,6 +45,8 @@ let second = false;
  * a later tap of a run, on something else than the first. */
 let run: typeof last;
 let held = false;
+/** Whether `press` began on a sheet that was still rising. */
+let rising = false;
 
 /** How far a pan of the visual viewport has moved the screen from the layout. */
 const pan = () => ({
@@ -94,6 +96,10 @@ function start(event: PointerEvent) {
     !!run && at - run.at < soon && Math.hypot(x - run.x, y - run.y) < reach;
   held = more && run!.on !== on;
   run = { at, x, y, on: more ? run!.on : on };
+  rising = !!target
+    .closest?.(".sheet-backdrop")
+    ?.getAnimations({ subtree: true })
+    .some((a) => a instanceof CSSAnimation && a.animationName === "rise");
   // A refused press changes nothing: the wait counts from the last one taken, so a button pressed
   // again and again gets through. A tap on bare page moves nothing, unless it takes the focus from
   // a field and so closes the keyboard.
@@ -168,14 +174,14 @@ const scrolled = () => (last = run = undefined);
  * moves as the transcript grows. A sheet, its backdrop included, holds against the whole run of
  * taps that opened it: a second or third tap would press what has just come under the finger, or
  * close the sheet again, before anything was read. A short pause ends the run, and a press
- * elsewhere counts at once. */
+ * elsewhere counts at once. Nor does a press count that began while the sheet was rising. */
 function once(event: MouseEvent) {
   if (!event.detail) return;
   const target = event.target as Element;
   const sheet = !!target.closest?.(".sheet-backdrop");
   if (
     !(second && (sheet || target.closest?.("[data-once]"))) &&
-    !(held && sheet)
+    !((held || rising) && sheet)
   )
     return;
   event.preventDefault();

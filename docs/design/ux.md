@@ -1368,7 +1368,7 @@ permission granted) shows the *Needs you* count. Deep links: §4.6.
   card is a group named by its question and is the accessible way to answer. One polite live region
   (sent, open agent's status) and one assertive (refusals, new dialog), mounted from the start; an
   element gets a role or `aria-live`, never both *(collie)*.
-- Reduced motion: nothing turns or glides; folds are instant.
+- Reduced motion: nothing turns, glides, rises or fades; folds are instant.
 - Dark mode follows the system unless overridden; every colour is a token with light and dark
   values. Terminal colours arrive as palette indices or RGB; the client maps default fg/bg and the
   16 ANSI colours to tokens and passes 256-colour and RGB through.

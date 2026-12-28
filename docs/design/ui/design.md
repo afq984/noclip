@@ -319,7 +319,12 @@ Keycaps appear only under `pointer: fine`.
 - **Roles:** transcript `role="log"`; tool rows and the Ask head are buttons with `aria-expanded`;
   the Ask card is a `group` named by its question, holding a `radiogroup`; strips are
   `role="status"`, refusals and "prompt changed" `role="alert"`; ux.md's live regions stay.
-- **Reduced motion:** nothing turns, and folds are instant.
+- **Opening:** a sheet with its ground, the command menu and a question's card fade in (120 ms), and
+  a phone's sheet rises 8 px (150 ms). Everything stands where it will stay from the start: only the
+  phone's sheet moves, and a press that begins while it does counts for nothing. Keys count at once.
+  A sheet that opens from another is there at once, and closing is immediate. A tint comes at once
+  under a pointer or press and goes in 120 ms.
+- **Reduced motion:** nothing turns, rises or fades, and folds are instant.
 
 ## What stays from ux.md and collie, and why
 
