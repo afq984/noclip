@@ -1000,8 +1000,11 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
           !shows &&
           !replied &&
           e.tool !== "task" &&
-          // A picture without an address isn't there yet.
-          (!r || (!!r.images?.length && !this.stepPicture(e)));
+          // A picture without an address isn't there yet, and what runs on in the background has
+          // none of its result.
+          (!r ||
+            r.status === "running" ||
+            (!!r.images?.length && !this.stepPicture(e)));
         // A step must not open onto nothing.
         const silent =
           !shows &&

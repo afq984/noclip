@@ -915,6 +915,41 @@ test("a change that doesn't say where it goes is left unnumbered", async ({
   expect((await page.locator(".dl .n").allTextContents()).join("")).toBe("");
 });
 
+test("a command that runs on in the background isn't said to have no output", async ({
+  page,
+}) => {
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await expect(page.getByTestId("transcript")).toBeVisible();
+  await page.evaluate(() => {
+    window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [
+      {
+        id: "900:0",
+        kind: "call",
+        callId: "c1",
+        name: "Bash",
+        tool: "exec",
+        title: "make serve",
+        command: { text: "make serve" },
+      },
+      // As the hub reports one started in the background.
+      {
+        id: "901:0",
+        kind: "result",
+        callId: "c1",
+        status: "running",
+        lines: 0,
+        text: "",
+      },
+    ]);
+  });
+  await page.getByTestId("tool-toggle").click();
+  await expect(page.getByTestId("tool-body")).toHaveText(
+    /^\s*No result so far\.\s*$/,
+    { useInnerText: true },
+  );
+});
+
 for (const size of sizes) {
   test(`an opened step says what it was asked once, in one panel as wide as the text, ${size.name}`, async ({
     newPage,
