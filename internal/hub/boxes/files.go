@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/box/wire"
 	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/transcript"
@@ -157,24 +159,33 @@ func (a *Attachments) copyAll(ctx context.Context, r *router, files []transcript
 			Args: []string{"/bin/sh", "-c", publishFile, "copy", attachedDir, f.Blob, f.Name, strconv.Itoa(len(data))},
 		}
 		out, err := r.client.Attach(ctx, cmd, data, 4096)
-		switch {
-		case errors.Is(err, context.DeadlineExceeded):
-			return "", err
-		case errors.Is(err, client.ErrNoAttach):
-			return "old_box", nil
-		case ctx.Err() != nil || r.ctx.Err() != nil:
-			return "", ErrNotOpen
-		case err != nil:
-			return "copy_failed", nil
-		case string(out) == "ok\n":
+		if err == nil && string(out) == "ok\n" {
 			continue
-		case strings.Contains(string(out), "No space left on device"), strings.Contains(string(out), "Disk quota exceeded"):
-			return "no_room", nil
-		default:
-			return "copy_failed", nil
 		}
+		return copyFailure(ctx, r, out, err)
 	}
 	return "", nil
+}
+
+func copyFailure(ctx context.Context, r *router, out []byte, err error) (string, error) {
+	log.Printf("box %s: attachment copy failed (%v), output %q", r.local.id, err, out)
+	reply, refused := errors.AsType[*client.ReplyError](err)
+	switch {
+	case refused && reply.Message == wire.AttachBusy:
+		return "", ErrNotOpen
+	case errors.Is(err, context.DeadlineExceeded):
+		return "", err
+	case errors.Is(err, client.ErrNoAttach):
+		return "old_box", nil
+	case ctx.Err() != nil || r.ctx.Err() != nil:
+		return "", ErrNotOpen
+	case err != nil:
+		return "copy_failed", nil
+	case strings.Contains(string(out), "No space left on device"), strings.Contains(string(out), "Disk quota exceeded"):
+		return "no_room", nil
+	default:
+		return "copy_failed", nil
+	}
 }
 
 func readUpload(path string, size int64) ([]byte, error) {
@@ -196,7 +207,7 @@ set -e
 exec 2>&1
 umask 077
 enter() {
-    test ! -L "$1"
+    if test -L "$1"; then echo "attachment directory is a link"; exit 1; fi
     mkdir -p "$1"
     cd -P "$1"
 }
@@ -213,7 +224,7 @@ trap 'exit 1' TERM
 trap 'if test -n "$tmp"; then rm -f "$tmp"; fi' EXIT
 tmp=$(mktemp .part-XXXXXXXX)
 head -c "$4" >"$tmp"
-test "$(wc -c <"$tmp")" = "$4"
+test "$(wc -c <"$tmp")" = "$4" || { echo "short attachment"; exit 1; }
 sync "$tmp"
 mv -fT "$tmp" "./$3"
 tmp=

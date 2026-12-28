@@ -15,6 +15,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/box/wire"
 	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/transcript"
@@ -665,5 +666,13 @@ func TestPublishFileLeftover(t *testing.T) {
 		if _, err := os.Stat(p); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestBoxCopyBusy(t *testing.T) {
+	r := &router{ctx: t.Context(), local: localRecords{id: "b-busy"}}
+	reason, err := copyFailure(t.Context(), r, nil, &client.ReplyError{Op: "attach", Message: wire.AttachBusy})
+	if code, retry := SendCode(err); reason != "" || !retry || code != "box_unavailable" {
+		t.Fatal(reason, err, code, retry)
 	}
 }
