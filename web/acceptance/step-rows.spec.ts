@@ -691,9 +691,18 @@ test("a step's row ends with what it did, told by what it carries", async ({
   // The list is what was asked: the tool's reply that it took it says nothing.
   await rows.nth(2).click();
   await expect(page.getByTestId("tool-body").nth(2)).toHaveText(
-    /^\s*✓ Read the test done\s+→ Fix the race in progress\s+○ Run it 50 times pending\s+○ Rewrite it all dropped\s*$/,
+    /^\s*✓ Read the test\s+done\s+→ Fix the race\s+in progress\s+○ Run it 50 times\s+pending\s+○ Rewrite it all dropped\s*$/,
     { useInnerText: true },
   );
+  // The words are a screen reader's, but "dropped": its mark is a pending item's.
+  const items = page.getByTestId("tool-body").nth(2).locator("li");
+  await expect(items.locator("small:not(.sr-only)")).toHaveText(["dropped"]);
+  await expect(items.locator('[aria-hidden="true"]')).toHaveText([
+    "✓",
+    "→",
+    "○",
+    "○",
+  ]);
 });
 
 for (const size of sizes) {
