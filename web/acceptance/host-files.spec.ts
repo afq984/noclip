@@ -351,11 +351,8 @@ test("a refused file with a long name keeps its reason and Remove on a narrow ph
   const seen = async () => {
     await expect(remove).toBeInViewport();
     // Within its row from side to side.
-    const [row, button] = await Promise.all(
-      [page.getByTestId("file-tray"), remove].map(
-        async (one) => (await one.boundingBox())!,
-      ),
-    );
+    const row = (await page.getByTestId("file-tray").boundingBox())!;
+    const button = (await remove.boundingBox())!;
     expect(button.x).toBeGreaterThanOrEqual(row.x);
     expect(button.x + button.width).toBeLessThanOrEqual(row.x + row.width);
     await expect(chip.locator("small")).toBeInViewport({ ratio: 1 });
