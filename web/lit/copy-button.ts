@@ -81,16 +81,19 @@ export class HubCopy extends LitElement {
       this.timer = setTimeout(() => (this.now = "idle"), 2000);
   }
   protected render() {
-    // All the words lie on each other, so the button is as wide as the longest from the start.
-    const stack = Object.entries(words).map(([key, word]) => {
-      const state = key as keyof typeof words;
-      return html`<span
-        aria-hidden="true"
-        data-word=${key}
-        ?data-shown=${state === this.now}
-        >${this.drawn === "icon" && state !== "refused" ? mark(state) : word}</span
-      >`;
-    });
+    // Over a piece of code all the words lie on each other, so the button is as wide as the
+    // longest from the start. Among a conversation's words only the one said is there, as the
+    // others would be read with it; the button ends its line, so nothing moves.
+    const states = Object.keys(words) as (keyof typeof words)[];
+    const stack = (this.drawn === "words" ? states : [this.now]).map(
+      (state) =>
+        html`<span
+          aria-hidden="true"
+          data-word=${state}
+          ?data-shown=${state === this.now}
+          >${this.drawn === "icon" && state !== "refused" ? mark(state) : words[state]}</span
+        >`,
+    );
     return html`<button
         class=${this.look}
         aria-label=${this.label}

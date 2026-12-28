@@ -64,6 +64,10 @@ test("each finished turn's answer has Copy and its time, and nothing on the way 
 }) => {
   await opened(page);
   const lines = page.locator(".said-line");
+  // The words a button may come to say aren't in the conversation before it says them.
+  await expect(page.getByTestId("transcript")).not.toContainText(
+    /Copying|Copied|Couldn’t/,
+  );
   await expect(lines.first().locator("time")).toHaveText(/^2 Jan \d\d:\d\d$/);
   // A record with no time.
   await expect(lines.nth(1).locator("time")).toHaveCount(0);
