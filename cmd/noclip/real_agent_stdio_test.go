@@ -540,7 +540,7 @@ func TestRealCodexCommands(t *testing.T) {
 				}
 			}
 		}
-		if got, want := strings.Join(page, " | "), "> First | Done. | > /tidy up | Tidied. | -- compaction | > /review the README | ! interrupted | > Next | After."; got != want {
+		if got, want := strings.Join(page, " | "), "> First | Done. | > /tidy up | Tidied. | -- compaction | > /review the README | Review was interrupted. Please re-run /review and wait for it to complete. | ! interrupted | > Next | After."; got != want {
 			t.Errorf("the page has %s\nwant %s", got, want)
 		}
 	})
