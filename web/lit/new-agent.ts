@@ -49,7 +49,6 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
   }
   private startButton: HTMLButtonElement | undefined;
   private ticked = "";
-  private refused: unknown;
   /** How much of the list lay from the top of the screenful to its end, before a render. */
   private rest: number | undefined;
   private resized = new ResizeObserver(() => this.reveal());
@@ -73,13 +72,6 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     // in browsers that don't anchor the scroll themselves too.
     const list = this.querySelector(".places")!;
     if (this.rest !== undefined) list.scrollTop = list.scrollHeight - this.rest;
-    // Whoever pressed Start sees why nothing happened, also with a phone's keyboard up.
-    const refused = this.model.agentStart.refusal;
-    if (refused && refused !== this.refused)
-      this.querySelector('.places-notes [role="alert"]')?.scrollIntoView({
-        block: "nearest",
-      });
-    this.refused = refused;
     const ticked = JSON.stringify(this.model.agentStart.place(this.model));
     // A keyboard press loses focus when Start box is disabled. Return it only
     // once the button goes away, and only if the user hasn't moved on.
@@ -288,13 +280,6 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
         <div class="places-list" role="group" aria-labelledby="where">
           <div class="places-notes">
             ${
-              start.refusal
-                ? startRefused(m, start.refusal, (place) =>
-                    start.choose(m, { place, typed: place }),
-                  )
-                : nothing
-            }
-            ${
               start.filesLeft
                 ? html`<p class="box-notice" role="status">
                     ${
@@ -431,6 +416,13 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
             }
           </div>
           ${tray}
+          ${
+            start.refusal
+              ? startRefused(m, start.refusal, (place) =>
+                  start.choose(m, { place, typed: place }),
+                )
+              : nothing
+          }
           <form
             class="composer new-composer"
             @submit=${(event: Event) => {

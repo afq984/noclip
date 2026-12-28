@@ -890,6 +890,12 @@ hub-new-agent {
   top: 0;
   background: var(--bg-content);
 }
+.new-agent .dock-inner > .box-notice[role="alert"] {
+  margin: 0 var(--space-2) var(--space-2);
+  color: var(--danger);
+  max-height: 25dvh;
+  overflow: auto;
+}
 .start-stalled p,
 .start-refused p {
   margin: 0 0 var(--space-2);

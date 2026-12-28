@@ -2012,6 +2012,7 @@ test("a refused folder is named, and a box's home offers its box", async ({
   await page.evaluate(() => window.__mockHub!.failNextBox("folder"));
   await start.click();
   await expect(screen.getByRole("alert")).toHaveText(/^\s*No such folder: ~/);
+  await expect(screen.locator('[role="alert"] + .new-composer')).toBeVisible();
   // Nothing was saved: the text and the choices stay.
   await expect(field).toHaveValue("Tidy up");
   await expect(start).toBeEnabled();
