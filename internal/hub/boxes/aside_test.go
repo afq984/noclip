@@ -147,7 +147,9 @@ func TestOneAgentsLostReleaseIsItsOwn(t *testing.T) {
 			f := liveFleet(t, 1)
 			id := f.ids[0]
 			healthy := f.agent(t, id, "healthy", `wait go; say 2; wait more; say 3; while needed; do sleep .05; done`)
-			broken := f.agent(t, id, "broken", `wait go; echo stray; exit 1`)
+			// Keep the process alive until the hub closes input, so the exit
+			// cannot win the race against saving the automatic stop.
+			broken := f.agent(t, id, "broken", `wait go; echo stray; while read -r line; do :; done; exit 1`)
 			for _, name := range []string{"healthy", "broken"} {
 				until(t, name+" to be ready", func() bool { return f.run(t, id, name) == "ready open - kept live" })
 			}

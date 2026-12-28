@@ -328,7 +328,7 @@ func TestCodexBoxStops(t *testing.T) {
 	}
 }
 
-// What a Codex agent writes after a damaged line fills the journal that it shares with a
+// What a Codex agent writes after an unfamiliar turn outcome fills the journal that it shares with a
 // Claude Code agent, and holds that one up under neither hub.
 func TestCodexFillsJournal(t *testing.T) {
 	withCodex(t)
@@ -347,8 +347,8 @@ func TestCodexFillsJournal(t *testing.T) {
 		})
 	}
 	f.codexAgent(t, id, "x", map[string]string{"thread": thread1, "says-thread": codexTurn(thread1, "one", "inProgress") +
-		"stray\n" + strings.Repeat(strings.Repeat("x", 1000)+"\n", 4000), "ends": "the end\n"})
-	until(t, "the damage", func() bool { return f.driverOf(t, id, "x").Reason != "" })
+		codexTurn(thread1, "one", "future") + strings.Repeat(`{"notice":"`+strings.Repeat("x", 1000)+`"}`+"\n", 4000), "ends": "{}\n"})
+	until(t, "the suspension", func() bool { return f.driverOf(t, id, "x").Reason != "" })
 	says("one", "1")
 	f.hub(t)
 	f.hear()

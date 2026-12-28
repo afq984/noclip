@@ -32,7 +32,7 @@ func TestAgentLeavesCommandBehind(t *testing.T) {
 	agents := map[string]struct{ script, end string }{
 		"quiet":   {quiet + "& " + lines + "exit 7", self},
 		"stderr":  {quiet + ">/dev/null & " + lines + "exit 7", self},
-		"logs":    {left(`trap "" PIPE; echo log || : >"$0/broken"; sleep .01`) + "& " + lines + "exit 7", self},
+		"logs":    {left(`trap "" PIPE; echo "{}" || : >"$0/broken"; sleep .01`) + "& " + lines + "exit 7", self},
 		"errlogs": {left("echo log >&2; sleep .01") + ">/dev/null & " + lines + "exit 7", self},
 		"stopped": {quiet + "& " + stopped + lines + "exit 7", stopped},
 		// This one writes on for a moment and goes.
