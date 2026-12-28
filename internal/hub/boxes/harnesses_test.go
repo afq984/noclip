@@ -17,7 +17,7 @@ func TestHarnesses(t *testing.T) {
 	t.Cleanup(func() { codecs["codex"] = was })
 	for offered, want := range map[bool]string{
 		false: `{"kind":"codex","name":"Codex","agents":false}`,
-		true:  `{"kind":"codex","name":"Codex","agents":false,"places":["host"],"models":true,"modelNextTurn":true,"asSet":true,"midTurn":true,"commands":["compact","review"],"terminalOnly":["agents","approve","apps","archive","btw","cd","clear","config","copy","daemon","debug-config","delete","diff","exit","experimental","export","fast","feedback","fork","goal","hooks","ide","import","init","keymap","logout","mcp","memories","mention","new","permissions","persistent","personality","pets","plan","plugins","ps","pwd","quit","raw","rc","recap","rename","resume","side","skills","status","statusline","stop","subagents","theme","title","tui","usage","vim","voice","warnings","worktree"],"terminal":["codex","resume"]}`,
+		true:  `{"kind":"codex","name":"Codex","agents":false,"places":["host"],"models":true,"modelNextTurn":true,"asSet":true,"midTurn":true,"commands":["compact","review"],"bare":["compact"],"alone":["compact","review"],"terminalOnly":["agents","approve","apps","archive","btw","cd","clear","config","copy","daemon","debug-config","delete","diff","exit","experimental","export","fast","feedback","fork","goal","hooks","ide","import","init","keymap","logout","mcp","memories","mention","new","permissions","persistent","personality","pets","plan","plugins","ps","pwd","quit","raw","rc","recap","rename","resume","side","skills","status","statusline","stop","subagents","theme","title","tui","usage","vim","voice","warnings","worktree"],"terminal":["codex","resume"]}`,
 	} {
 		now := was
 		now.offered = offered

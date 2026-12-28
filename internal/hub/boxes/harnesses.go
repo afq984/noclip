@@ -33,6 +33,9 @@ type Harness struct {
 	MidTurn bool `json:"midTurn,omitempty"`
 	// Commands are what an agent takes as commands before it has listed its own.
 	Commands []string `json:"commands,omitempty"`
+	// Of those, Bare take no words, and Alone have a turn of their own, which takes no message.
+	Bare  []string `json:"bare,omitempty"`
+	Alone []string `json:"alone,omitempty"`
 	// TerminalOnly are the commands that only the harness's own terminal has. No agent takes them.
 	TerminalOnly []string `json:"terminalOnly,omitempty"`
 	// Terminal is the program and its arguments that go on with a session in a terminal, before
@@ -46,7 +49,7 @@ var harnesses = []Harness{
 	{Kind: "claude", Name: "Claude Code", Agents: true, Modes: ClaudeModes, Places: []string{"host", "box"}, Models: true, MidTurn: true,
 		Commands: []string{"clear", "new", "reset", "compact", "model", "effort"}, Terminal: []string{"claude", "--resume"}, Continues: true},
 	{Kind: "codex", Name: "Codex", Places: []string{"host"}, Models: true, ModelNextTurn: true, AsSet: true, MidTurn: true,
-		Commands: []string{codex.Compact, codex.Review}, TerminalOnly: codex.TerminalOnly, Terminal: []string{"codex", "resume"}},
+		Commands: []string{codex.Compact, codex.Review}, Bare: []string{codex.Compact}, Alone: []string{codex.Compact, codex.Review}, TerminalOnly: codex.TerminalOnly, Terminal: []string{"codex", "resume"}},
 	{Kind: "agy", Name: "Antigravity", Places: []string{"host"}},
 }
 

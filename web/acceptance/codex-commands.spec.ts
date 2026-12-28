@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "../shared/browser-test.ts";
-import type { TranscriptEvent } from "../shared/protocol.ts";
+import type { Box, TranscriptEvent } from "../shared/protocol.ts";
 
 // Codex's commands in the "/" menu and in the conversation, of the mock hub's Codex agents.
 const term = "a-2-idle",
@@ -140,6 +140,67 @@ for (const [size, viewport] of [
       await shot(page, "status-words");
       await send(page).click();
       await expect.poll(() => sent(page)).toContain("/status page returns 500");
+    });
+
+    test("before the agent has listed its commands, their rules hold too", async ({
+      page,
+    }) => {
+      await open(page);
+      await page.evaluate(() => {
+        const hub = document.querySelector<HTMLElement & { model: never }>(
+          "hub-file-view",
+        )!.model as unknown as { commands: { of: () => object[] } };
+        hub.commands.of = () => [];
+      });
+      await patch(page, { status: "working", turn: "t-1" });
+      await field(page).fill("/compact keep the build notes");
+      await expect(line(page)).toHaveText(
+        "Codex's /compact takes no words. Remove them to compact.",
+      );
+      await expect(send(page)).toBeDisabled();
+      await field(page).fill("/compact");
+      await expect(line(page)).toHaveText("goes in after this turn");
+    });
+
+    test("New agent says what a first message can't be, or goes as", async ({
+      page,
+    }) => {
+      await page.goto("/?mock=1&scenario=box-host-mixed");
+      await expect(page.getByTestId("app-ready")).toBeVisible();
+      // Only Codex, so that there's nothing to pick but the place.
+      await page.evaluate(() => {
+        const { boxes } = document.querySelector<
+          HTMLElement & { model: { boxes: Box[] } }
+        >("hub-file-view")!.model;
+        const host = boxes.find((b) => b.kind === "host")!;
+        window.__mockHub!.upsert([], [{ ...host, harnesses: ["codex"] }]);
+      });
+      await page.getByRole("button", { name: "New agent" }).click();
+      const screen = page.getByTestId("new-agent");
+      await screen.locator(".place", { hasText: "Host ·" }).first().click();
+      const message = screen.getByRole("textbox", { name: "Message" });
+      const start = screen.getByRole("button", { name: "Start", exact: true });
+      const why = screen.getByTestId("start-why");
+      for (const [text, says, off] of [
+        [
+          "/compact extra",
+          "Codex's /compact takes no words. Remove them to compact.",
+          true,
+        ],
+        ["/diff", "Codex's /diff doesn't work in noclip.", true],
+        [
+          "/status page returns 500",
+          "This goes as a message: Codex's /status doesn't work in noclip.",
+          false,
+        ],
+      ] as const) {
+        await message.fill(text);
+        await expect(why).toHaveText(says);
+        await expect(start).toBeEnabled({ enabled: !off });
+        await shot(page, `new-${text.split(" ")[0]!.slice(1)}`);
+      }
+      await message.fill("Fix it");
+      await expect(why).toHaveCount(0);
     });
 
     test("a compact waits for the turn, runs, and leaves only its mark", async ({

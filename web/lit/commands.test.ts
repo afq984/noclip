@@ -9,7 +9,7 @@ import {
   goesAlone,
   isCommand,
   menuRows,
-  named,
+  reported,
   slashWord,
   usable,
 } from "./commands.ts";
@@ -55,9 +55,15 @@ test("only the harness's own commands go without the draft's files and comments"
   assert.equal(isCommand("/unknown", list), false);
   // Names alone, as the hub reports a harness's while an agent has listed none. With none
   // reported, nothing is a command.
-  assert.equal(goesAlone("/effort high", named(["effort"])), true);
-  assert.equal(goesAlone("/ship it", named(["effort"])), false);
-  assert.equal(goesAlone("/effort high", named(undefined)), false);
+  assert.equal(
+    goesAlone("/effort high", reported({ commands: ["effort"] })),
+    true,
+  );
+  assert.equal(
+    goesAlone("/ship it", reported({ commands: ["effort"] })),
+    false,
+  );
+  assert.equal(goesAlone("/effort high", reported({})), false);
   // The user's own "clear" stands in the place of the harness's.
   assert.equal(commandOf("/clear", [{ name: "clear", own: true }])?.own, true);
 });
@@ -194,4 +200,20 @@ test("a skill of the harness's takes files, and one that has gone isn't in the m
   assert.deepEqual(names("/sw", has), []);
   assert.equal(commandOf("/sweep", has)?.gone, true);
   assert.equal(commandOf("/compact", has)?.alone, true);
+});
+
+test("before an agent has listed its commands, the hub's report has their rules", () => {
+  const has = reported({
+    commands: ["compact", "review"],
+    bare: ["compact"],
+    alone: ["compact", "review"],
+  });
+  assert.deepEqual(has, [
+    { name: "compact", bare: true, alone: true },
+    { name: "review", alone: true },
+  ]);
+  assert.equal(cannotRun("/compact now", has, ["diff"], "Codex")?.off, true);
+  assert.equal(cannotRun("/review now", has, ["diff"], "Codex"), undefined);
+  assert.deepEqual(reported({ commands: ["compact"] }), [{ name: "compact" }]);
+  assert.deepEqual(reported(undefined), []);
 });

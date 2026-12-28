@@ -843,7 +843,8 @@ off and the text stays:
 - a skill that has gone: "Codex no longer has the skill /tidy."
 With words, a terminal's command can be a sentence: it goes, and the line says "This goes as a message: Codex's /status
 doesn't work in noclip." Any other "/word" goes without a remark. What the hub refuses all the same reads "Not sent:
-Codex no longer has the skill /tidy." or "Not sent: Codex's /compact takes no words."
+Codex no longer has the skill /tidy." or "Not sent: Codex's /compact takes no words." New agent says the same of a first
+message, with Start off.
 
 **A command with a turn of its own** (Codex's `/compact` and `/review`) "goes in after this turn", and so does each message
 while one waits or runs. After `/compact` the page has "Context compacted" in its place, or the command and why it failed.

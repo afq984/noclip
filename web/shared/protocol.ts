@@ -400,6 +400,9 @@ export interface BoxHarness {
   midTurn?: true;
   /** What an agent takes as commands before `agent.commands` has any of it. Absent: nothing is one. */
   commands?: string[];
+  /** Of `commands`, those that take no words, and those that have a turn of their own, as in AgentCommand. */
+  bare?: string[];
+  alone?: string[];
   /** Commands that only the harness's own terminal has: no agent takes them. `commands` and what the agent lists go before. */
   terminalOnly?: string[];
   /** The program and its arguments that go on with an agent's `sessionId` in a terminal, before the session's ID. */

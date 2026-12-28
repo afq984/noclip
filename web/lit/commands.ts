@@ -2,7 +2,12 @@
  * "Commands"). */
 import { html } from "lit";
 import { Signal } from "signal-polyfill";
-import type { Agent, AgentCommand, BoxRef } from "../shared/protocol.ts";
+import type {
+  Agent,
+  AgentCommand,
+  BoxHarness,
+  BoxRef,
+} from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
 import { clears } from "./clear.ts";
 import { reportOf } from "./harness.ts";
@@ -20,9 +25,15 @@ const useless = new Set([
 const none: AgentCommand[] = [];
 
 const namesOf = (c: AgentCommand) => [c.name, ...(c.aliases ?? [])];
-/** Names alone, as the hub reports a harness's while an agent has listed none. */
-export const named = (names: readonly string[] | undefined): AgentCommand[] =>
-  names?.map((name) => ({ name })) ?? none;
+/** The commands that the hub reports of a harness, while an agent has listed none. */
+export const reported = (
+  report: Pick<BoxHarness, "commands" | "bare" | "alone"> | undefined,
+): AgentCommand[] =>
+  report?.commands?.map((name) => ({
+    name,
+    ...(report.bare?.includes(name) && { bare: true }),
+    ...(report.alone?.includes(name) && { alone: true }),
+  })) ?? none;
 
 /** A message that would be a command, as "/compact", and no path, as "/home/wh". */
 export const slashWord = (text: string) =>
@@ -264,7 +275,7 @@ export class Commands {
     const listed = this.of(a);
     return listed.length || !a?.box
       ? listed
-      : named(reportOf(model, a.kind)?.commands);
+      : reported(reportOf(model, a.kind));
   }
   /** Asks for the agent's list each time "/" is typed first, and shows the last one meanwhile. A
    * message that waits and begins so is another reason: what is said of it depends on the command.

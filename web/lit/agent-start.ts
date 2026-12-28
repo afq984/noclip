@@ -1,7 +1,7 @@
 import { boxReason, startsItself } from "../shared/box-status.ts";
 import { startTakesFiles, tooManyFiles } from "./box-files.ts";
 import { boxName } from "./boxes.ts";
-import { cannotRun, isCommand, named as commandsOf } from "./commands.ts";
+import { cannotRun, isCommand, reported } from "./commands.ts";
 import { reportOf, reports } from "./harness.ts";
 import { Signal } from "signal-polyfill";
 import { boxMachine, boxRid } from "../shared/box-address.ts";
@@ -634,32 +634,31 @@ export class AgentStart {
     }
     this.saveDraft(model);
   }
-  /** Why what's typed can't be a first message: it's a command that only a terminal has. */
+  /** What's wrong with a first message that names a command. `off`: it can't be one. */
   commandTrouble(model: HubStore, text: string) {
     const report = reportOf(model, this.pick(model)?.harness);
     if (!report) return;
-    const why = cannotRun(
+    return cannotRun(
       text.trim(),
-      commandsOf(report.commands),
+      reported(report),
       report.terminalOnly,
       report.name,
       true,
     );
-    return why?.off ? why.hint : undefined;
   }
   /** Whether Start can be pressed with what's typed. */
   ready(model: HubStore, text: string) {
     const place = this.place(model);
     const box = takingBoxes(model).find((b) => b.box === place?.box);
     const pick = this.pick(model);
-    const commands = commandsOf(reportOf(model, pick?.harness)?.commands);
+    const commands = reported(reportOf(model, pick?.harness));
     // Undefined while one is still being uploaded, or can't be.
     const files = model.boxFiles.ready(newDraft);
     return (
       this.read.get() &&
       !!files &&
       !tooManyFiles(model, files) &&
-      !this.commandTrouble(model, text) &&
+      !this.commandTrouble(model, text)?.off &&
       // Files go to the host, and not with a command: none is left behind.
       (!files.length ||
         (startTakesFiles(model) && !isCommand(text.trim(), commands))) &&
