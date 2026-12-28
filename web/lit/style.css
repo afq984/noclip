@@ -1352,8 +1352,9 @@ hub-new-agent {
   min-height: var(--target);
   --edge: max(var(--conv-inset), (100% - var(--measure-conversation)) / 2);
   padding: 0 calc(var(--edge) - var(--space-3)) 0 var(--edge);
-  background: var(--attention-solid);
-  border-bottom: 1px solid var(--attention-border);
+  /* Neutral: amber is for what waits for the user. */
+  background: linear-gradient(var(--bg-subtle) 0 0) var(--bg-content);
+  border-bottom: 1px solid var(--border);
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   color: var(--text);

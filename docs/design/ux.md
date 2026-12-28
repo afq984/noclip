@@ -1308,7 +1308,8 @@ ack return a fresh frame. A "Paused" toggle stops live frames.
 Its glyphs never reuse a status mark. The word shows only while something is wrong. It stands beside
 "Agents", or, in a list narrower than 320 px, in its place: the heading stays for screen readers, and
 the word is announced as a status. It isn't amber, since nothing waits for the user there. A strip appears only for a standing condition and
-sits under the header on a solid ground; the conversation starts below it, text never shows through
+sits under the header on a solid neutral ground, its text in full contrast; the conversation starts
+below it, text never shows through
 it, and the scroll position doesn't move when it comes or goes: "Reconnecting…" (after 5 s), "Offline ·
 showing 14:02 · 2 messages held [Retry]", "Hub can't reach devbox since 14:02"; recovery shows "Back
 online" for 1.5 s. Tapping the word, or "Connection details" in Settings, opens the connection sheet: RTT (median, p90), bytes this

@@ -88,3 +88,32 @@ test("back from Screen the reader's row is where it was, strip and all", async (
     .poll(async () => Math.abs((await offset()) - before))
     .toBeLessThan(2);
 });
+
+for (const scheme of ["light", "dark"] as const)
+  test(`the strip isn't amber, which would say that something waits, ${scheme}`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await open(page);
+    await page.evaluate(() => window.__mockHub!.online(false));
+    await expect(strip(page)).toBeVisible({ timeout: 15_000 });
+    const colours = await strip(page).evaluate((element) => {
+      const of = (value: string) => {
+        const probe = document.body.appendChild(document.createElement("i"));
+        probe.style.color = value;
+        const colour = getComputedStyle(probe).color;
+        probe.remove();
+        return colour;
+      };
+      const style = getComputedStyle(element);
+      return {
+        // A solid ground of the page's own colour, under a grey tint.
+        ground: style.backgroundColor === of("var(--bg-content)"),
+        words: style.color === of("var(--text)"),
+        amber: `${style.backgroundImage} ${style.backgroundColor}`.includes(
+          of("var(--attention-solid)"),
+        ),
+      };
+    });
+    expect(colours).toEqual({ ground: true, words: true, amber: false });
+  });
