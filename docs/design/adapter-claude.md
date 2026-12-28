@@ -593,8 +593,8 @@ The user can open its session in a terminal at any time. What the app is told, a
   from the session file.
 - **After a box restart,** Retire ends every driver of the instance; open turns are unknown and Resume is offered.
   Prompts still held for an ended job show as not sent (History); sending again is a new request.
-- **Outcome unknown, and Resume,** as UI preview 1 shows them ([ux.md](ux.md) §4.7): a turn whose driver ended without a
-  result shows **Outcome unknown** with the last facts observed. **Resume** is the records side's Resume step: it names
+- **Cut off, and Resume,** as UI preview 1 shows them ([ux.md](ux.md) §4.7): a turn whose driver ended without a
+  result shows **Cut off** with the last facts observed. **Resume** is the records side's Resume step: it names
   the latest attempt and the Resume target, runs the registry check first (row 12), and starts `--resume` with the
   saved choices. Only the new job's readiness clears the card; the unknown turn stays unknown, and nothing is replayed.
   If the session has no file (**measured:** a process closed before its first prompt leaves none, and `--resume`

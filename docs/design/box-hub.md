@@ -89,7 +89,7 @@ the box record and show the user the path. Delete records only after cleanup.
    while waiting so a full output journal cannot block input recovery.
 4. Restore drivers and pending questions, catch up from both committed positions and
    confirm them even on idle streams. Admit work only after recovery is durable. If a
-   driver or box died without a turn result, show **Outcome unknown** and offer **Resume**
+   driver or box died without a turn result, show **Cut off** and offer **Resume**
    through the harness. Never run two drivers on the same session.
 5. **Caught up** means read as far as the box had come when a pass began, so a box opens
    while its agents write. What they wrote since is read next, without waiting for news.

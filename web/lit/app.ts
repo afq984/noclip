@@ -57,6 +57,7 @@ import "./new-box.ts";
 import "./new-agent.ts";
 import { newAgent, shownFolder, newDraft } from "./agent-start.ts";
 import {
+  resumeOffered,
   composerLine,
   sendHint,
   saysOnlyWhen,
@@ -1049,8 +1050,15 @@ export class HubApp extends SignalWatcher(LitElement) {
                     data-testid="outcome-unknown"
                   >
                     <p>
-                      <b>Outcome unknown.</b> No result reported. Nothing was
-                      re-sent.
+                      <b>Cut off while it was working.</b> Some of the work may
+                      be
+                      done.${
+                        // Said only where there's a Resume to press: a box's is by the
+                        // message field.
+                        !isBoxTarget(a.m) || resumeOffered(m, a)
+                          ? " Resume to go on."
+                          : ""
+                      }
                     </p>
                     ${
                       // Not sent for a box's agent yet (api.md §2.9, agent.resume).

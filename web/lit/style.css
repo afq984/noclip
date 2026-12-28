@@ -1225,6 +1225,10 @@ hub-new-agent {
   width: 10px;
   height: 10px;
 }
+/* The bar is its own height at either size. */
+.conv-title .meta .mark--ended {
+  height: 2px;
+}
 .segmented {
   display: none;
   padding: var(--space-0);

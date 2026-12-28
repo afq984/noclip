@@ -33,7 +33,7 @@ export function statusWord(a: Agent) {
     : a.ask?.kind === "permission"
       ? "Needs approval"
       : (driverShown(a)?.word ??
-        (lostOutcome(a) ? "Outcome unknown" : stateWord(a.status)));
+        (lostOutcome(a) ? "Cut off" : stateWord(a.status)));
 }
 /** "as of 09:56" for a last-known state, or "" when the hub gave no time. */
 export const asOf = (a: Agent) =>
@@ -43,7 +43,9 @@ export const bySince = (a: Agent, b: Agent) =>
   (a.since ?? Number.MAX_SAFE_INTEGER) - (b.since ?? Number.MAX_SAFE_INTEGER);
 export function status(a: Agent, now = Date.now()) {
   const catchUp = mustCatchUp(a);
-  const mark = catchUp ? "blocked" : lostOutcome(a) ? "unknown" : a.status;
+  const mark = catchUp
+    ? "blocked"
+    : (driverShown(a)?.mark ?? (lostOutcome(a) ? "unknown" : a.status));
   // A box agent out of contact keeps its last-known state, dated, not timed.
   const since = a.turnStartedAt ?? a.since;
   const age =

@@ -48,6 +48,8 @@ Wireframes use 40 columns and example names such as `api-refactor`, `devbox`, an
 | `unknown` | ◌ dashed ring | Unknown | no |
 | *(hub)* pane gone | – dash | Ended | no |
 
+- **Ends** of a box's or host agent have marks of their own: "Couldn't start" the ✕, "Stopped" the
+  dash, and "Cut off" (§4.7) the dashed ring, with its word orange while it's in *Needs you*.
 - **Unseen** ■ follows the name when an agent settled (`done` or `idle`) after this device last
   opened it *(collie)*. herdr 0.9 may report a finished agent as `idle`, so unseen comes from the
   hub's settle time against the device's read marker, never from a literal `done`.
@@ -546,7 +548,7 @@ that nothing was stopped and why, until the user types, sends or leaves, the age
 changes, or 30 s have passed. Back closes whatever lies over the screen it leaves.
 One the user stopped in the middle of work, by this or by stopping its box or the host
 (`driver.userStopped`), reads "Stopped" in grey and goes with the other stopped ones: its
-conversation ends with "Stopped while it was working.". "Outcome unknown" is for one that ended by
+conversation ends with "Stopped while it was working.". "Cut off" is for one that ended by
 itself. A Resume of it that fails still says so. One stopped before it was ready reads "Stopped"
 too, with "Stopped before it was ready." where a failed start says why.
 
@@ -573,7 +575,7 @@ can't check it." A hub with no boxes says nothing of them in the list.
 │ Agents                         + ⟲ ⚙ │
 ├──────────────────────────────────────┤
 │ NEEDS YOU · 2                        │
-│ ◌ docs          Outcome unknown · 6m │
+│ ◌ docs                  Cut off · 6m │
 │   Box web · Last seen: Edit docs/ge… │
 │ ▲ claude         Has a question · 3m │
 │   Box api · Which site generator…    │
@@ -584,7 +586,7 @@ can't check it." A hub with no boxes says nothing of them in the list.
 │   Managed by claude · Reading auth…  │
 │ ▣ web                                │
 │ ○ claude ✎                 Idle · 3m │
-│ ◌ docs          Outcome unknown · 6m │
+│ ◌ docs                  Cut off · 6m │
 │ ▣ data                    Recovering │
 │ ◐ etl          Working · as of 09:56 │
 │ ▣ infra              Needs a restart │
@@ -599,18 +601,19 @@ can't check it." A hub with no boxes says nothing of them in the list.
 | Box or agent state | Heading note | Rows | Composer |
 |---|---|---|---|
 | Starting | Starting… | none yet | — |
-| Stopped | Stopped | unfinished turns read "Stopped" where the user stopped it, else "Outcome unknown" | disabled: "Can't send yet: box sandbox · Stopped" |
+| Stopped | Stopped | unfinished turns read "Stopped" where the user stopped it, else "Cut off" | disabled: "Can't send yet: box sandbox · Stopped" |
 | Running, recovering | Recovering | as of the last contact (§2.2), in the conversation too | disabled: "Can't send yet: box data · Recovering" |
 | Running, needs a restart | Needs a restart | as of the last contact, under **Stop…**. The box keeps running, and stopping it can lose turns in progress: its sheet says so | disabled, as above |
-| Outcome unknown | — | ◌ "Outcome unknown", in *Needs you*; only in its box's group, in grey, while the box is stopping, stopped or starting | disabled until Resume |
+| Cut off | — | ◌ "Cut off", in *Needs you*; only in its box's group, in grey, while the box is stopping, stopped or starting | disabled until Resume |
 | Lost track: noclip follows the agent no further, though it may still run (`driver.reason` of a live or initializing one) | — | "Lost track", in *Needs you* where the hub gives it an unknown outcome; line 2 "Stop it, then Resume", or "then try again" if it never became ready | disabled: "Can't send: stop the agent first" |
 
 **Conversation.** Header line 2: status · Box ‹label› · harness · folder, with the box's state in
 brackets while it can't take work. An agent whose driver ended without a turn result reads
-"Outcome unknown" in the header, the list and the screen reader's status alike. Its card says
-only what is known, in one short line: "**Outcome unknown.** No result reported. Nothing was
-re-sent." The work may have finished before its report was lost, so the card doesn't say it
-stopped. The last thing seen is in the transcript just above, and on the list's second line.
+"Cut off" in the header, the list and the screen reader's status alike. Its card says: "**Cut off
+while it was working.** Some of the work may be done. Resume to go on." The last sentence is left
+out where Resume isn't offered. The work may have finished before its report was lost, so the card
+says no more of what was done. The last thing seen is in the transcript just above, and on the
+list's second line.
 **Resume** starts the harness on the same session and clears the card; it doesn't settle that
 turn, which stays unknown. Nothing is replayed and no outcome is inferred.
 
@@ -626,18 +629,19 @@ stopped neither card shows.
 ```
 ┌──────────────────────────────────────┐
 │ ‹ docs                               │
-│   ◌ Outcome unknown · Box web · cla… │
+│   ◌ Cut off · Box web · claude · ~/… │
 ├──────────────────────────────────────┤
 │ You · 09:54                          │
 │ ▌Write a getting-started page.       │
 │ Writing the page now.                │
 │ › Edit docs/getting-started.md       │
 ├──────────────────────────────────────┤
-│ Outcome unknown. No result reported. │
-│ Nothing was re-sent.        [Resume] │
+│ Cut off while it was working. Some   │
+│ of the work may be done. Resume to   │
+│ go on.                               │
 ├──────────────────────────────────────┤
 │ [Message docs…]                  [↑] │
-│ Resume the agent to send             │
+│ Resume the agent to send    [Resume] │
 └──────────────────────────────────────┘
 ```
 

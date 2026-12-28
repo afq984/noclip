@@ -1217,7 +1217,7 @@ longer lists `unconfirmed`), never an internal error.
   earlier target and `outcome: "unknown"`.
 - `userStopped: true` says that the user's Stop ended the run: of the agent (the Stop saved before
   its exit, and the exit not a crash's signal), or of its box or the host, which ended an agent still running. `outcome`
-  and the turn's records stay as they are; the app shows the stop instead of "Outcome unknown". A crash, a box that went
+  and the turn's records stay as they are; the app shows the stop instead of "Cut off". A crash, a box that went
   by itself or was replaced, and an agent that had ended before its box stopped don't set it.
   The run is the one `outcome` is about, so a Resume under way or failed keeps both, and both go when the new run is
   live; without an `outcome` it is the latest run, and goes with the next.
