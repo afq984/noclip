@@ -37,7 +37,11 @@ const says = (id: TranscriptEvent["id"], text: string) =>
   ({ id, kind: "text", text }) as TranscriptEvent;
 
 /** Has the agent's record say that these run. */
-const runs = (page: Page, tasks: BackgroundTask[], change: object = {}) =>
+const runs = (
+  page: Page,
+  tasks: BackgroundTask[],
+  change: Partial<Agent> = {},
+) =>
   page.evaluate(
     ({ term, tasks, change }) => {
       const { model } = document.querySelector("hub-transcript")!;
@@ -176,8 +180,9 @@ for (const [size, viewport] of [
         questions: [
           {
             id: "q1",
-            kind: "question",
-            questions: [{ question: "Which one?", options: [] }],
+            kind: "ask",
+            since: 0,
+            parts: [{ question: "Which one?", options: [] }],
           },
         ],
       });

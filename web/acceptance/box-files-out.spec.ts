@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "../shared/browser-test.ts";
+import type { Page } from "@playwright/test";
 import type { TranscriptEvent } from "../shared/protocol.ts";
 
 const m = "box:b-scenario";

@@ -14,9 +14,14 @@ export const test = base.extend<{
   newPage: [
     async ({ browser, context }, use) => {
       const violations: string[] = [];
+      // What a page throws and nothing catches: the page may look right all the same.
+      const errors: string[] = [];
       const watchers: Promise<unknown>[] = [];
       const extraContexts: BrowserContext[] = [];
       const watch = async (context: BrowserContext) => {
+        context.on("weberror", (error) =>
+          errors.push(error.error().stack || String(error.error())),
+        );
         context.on("console", (message) => {
           if (
             message.type() === "error" &&
@@ -86,6 +91,7 @@ export const test = base.extend<{
           }
         }
         expect(violations, "Content Security Policy violations").toEqual([]);
+        expect(errors, "Errors thrown in a page").toEqual([]);
       } finally {
         await Promise.all(extraContexts.map((ctx) => ctx.close()));
       }

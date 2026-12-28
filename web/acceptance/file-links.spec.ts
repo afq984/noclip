@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "../shared/browser-test.ts";
+import type { Page } from "@playwright/test";
 import type { TranscriptEvent } from "../shared/protocol.ts";
 
 // Paths in a host agent's text that open as files (api.md §2.9, "Files a host agent names").

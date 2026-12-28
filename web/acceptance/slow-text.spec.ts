@@ -1,4 +1,5 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { expect, test } from "../shared/browser-test.ts";
+import type { Page, Route } from "@playwright/test";
 import type { TranscriptEvent } from "../shared/protocol.ts";
 
 // A text file too large for the answer to file.open is fetched by the address it gives.
