@@ -75,6 +75,8 @@
   --bg-app: var(--zinc-25); /* page, docks [background] */
   --bg-content: var(--zinc-25); /* transcript [background] */
   --bg-card: var(--white); /* composer, cards, sheets [card] */
+  --bg-raised: var(--bg-content); /* a button, field or code on a card */
+  --border-raised: var(--border-strong); /* a field on a card */
   --bg-over: var(--bg-content); /* a button that lies over text */
   --border-over: var(--border);
   --bg-sidebar: var(
@@ -261,6 +263,15 @@
     --bg-app: light-dark(var(--zinc-25), var(--black));
     --bg-content: light-dark(var(--zinc-25), var(--black));
     --bg-card: light-dark(var(--white), var(--raised-dark));
+    /* In the dark what stands on a card is a step above it: the page's ground would be a hole. */
+    --bg-raised: light-dark(
+      var(--zinc-25),
+      color-mix(in srgb, var(--neutral-950) 92%, var(--white))
+    );
+    --border-raised: light-dark(
+      var(--zinc-300),
+      color-mix(in srgb, var(--white) 24%, transparent)
+    );
     /* In the dark a step above all that can be under it, the user's messages too. */
     --bg-over: light-dark(
       var(--zinc-25),
