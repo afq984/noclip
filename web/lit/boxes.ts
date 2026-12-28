@@ -140,7 +140,7 @@ export function contextSays(a: Agent | undefined) {
         `· ${tokens(a!.context!.used)} of ${tokens(a!.context!.limit)}`,
       ] as const);
 }
-/** The header says it from 75% on, of an agent that goes on. */
+/** What the header says after "Context", from 75% on, of an agent that goes on. */
 export function contextNear(a: Agent) {
   const full = contextFull(a),
     run = a.driver?.state;
@@ -148,8 +148,8 @@ export function contextNear(a: Agent) {
     full >= 75 &&
     run !== "stopped" &&
     run !== "failed"
-    ? [`Context ${full}% full`]
-    : [];
+    ? `${full}% full`
+    : undefined;
 }
 /** Nothing in the box is at work: every agent of it has stopped or couldn't start. */
 function allEnded(model: HubStore, box: string) {

@@ -1304,6 +1304,7 @@ hub-new-agent {
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
+  container: conv-meta / inline-size;
 }
 .conv-title .meta > span {
   flex: none;
@@ -1315,13 +1316,26 @@ hub-new-agent {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* The place, the folder and the counts give way before it does: it is cut last, where the state
-   leaves it no room. */
+/* The place, the folder, the counts and who manages it give way before it does: it is cut last,
+   where the state leaves it no room. */
 .conv-title .meta > .context-near {
+  position: relative;
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* Where the header can't hold the widest state ("Working · 59m 59s") beside "· Context 100%
+   full", it says "82% full", in every state, so that the words don't change with it. A screen
+   reader still gets "Context". */
+@container conv-meta (max-width: 20.5em) {
+  .context-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
 }
 .beside > * + * {
   margin-left: var(--space-1);
@@ -1329,7 +1343,7 @@ hub-new-agent {
 .conv-title .meta > .managed {
   display: flex;
   gap: var(--space-1);
-  flex: 0 1 auto;
+  flex: 0 1000000 auto;
   min-width: 0;
 }
 .conv-title .meta > .managed > .by {

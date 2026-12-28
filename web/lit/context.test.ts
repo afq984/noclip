@@ -20,12 +20,12 @@ test("how full a context is rounds down and stops at 100", () => {
 });
 
 test("the header says it from 75%, of an agent that goes on", () => {
-  assert.deepEqual(contextNear(agent(149_999)), []);
-  assert.deepEqual(contextNear(agent(164_000)), ["Context 82% full"]);
+  assert.equal(contextNear(agent(149_999)), undefined);
+  assert.equal(contextNear(agent(164_000)), "82% full");
   for (const state of ["stopped", "failed"])
-    assert.deepEqual(
+    assert.equal(
       contextNear(agent(164_000, 200_000, { driver: { state } })),
-      [],
+      undefined,
     );
 });
 

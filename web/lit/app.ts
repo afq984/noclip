@@ -1669,13 +1669,13 @@ export class HubApp extends SignalWatcher(LitElement) {
       { since: _, turnStartedAt: __, ...untimed } = a;
     // Only an open turn is timed.
     // In one element, which is cut with "…" where the header is too narrow for them. How full
-    // the context is stands after it, and isn't cut.
-    const near = all ? contextNear(a) : [],
+    // the context is stands after it, and is cut last.
+    const near = all ? contextNear(a) : undefined,
       beside = [
         ...(a.mode === "plan" ? ["Plan mode"] : []),
         ...(all ? backgroundCounts(a) : []),
       ];
-    return html`${status(state === a.status ? a : { ...untimed, status: state }, m.now)}${beside.length ? html`<span class="beside">${beside.map((part) => html`<span>· ${part}</span>`)}</span>` : nothing}${near.map((part) => html`<span class="context-near">· ${part}</span>`)}`;
+    return html`${status(state === a.status ? a : { ...untimed, status: state }, m.now)}${beside.length ? html`<span class="beside">${beside.map((part) => html`<span>· ${part}</span>`)}</span>` : nothing}${near ? html`<span class="context-near">· <span class="context-word">Context </span>${near}</span>` : nothing}`;
   }
   /** What a subagent does, as far as that's known, and whose it is. Its agent waiting for the
    * user comes first: on a phone nothing else here says so. */

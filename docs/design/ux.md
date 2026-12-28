@@ -185,8 +185,9 @@ Ask card (§6) or Screen key pad (§5.6), then the always-visible composer (§5)
 
 **How full the context is** (tasks/context-full-ux.md), where the harness reports it: ⋯ says
 "Context 62% full · 124k of 200k" under the agent's name, and from 75% the header says "Context 82%
-full" after the state and what runs beside it, in grey. 100% is where the harness compacts by
-itself, if it says so. Not known, as right after a compaction, shows nothing. An open ⋯ keeps the
+full" after the state and what runs beside it, in grey; a header too narrow for that beside the
+widest state says "82% full" in every state, and a screen reader still gets "Context". 100% is where
+the harness compacts by itself, if it says so. Not known, as right after a compaction, shows nothing. An open ⋯ keeps the
 line it opened with, and only its words change.
 
 ```

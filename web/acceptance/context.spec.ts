@@ -83,36 +83,49 @@ test("an open ⋯ keeps its rows where they are", async ({ page }) => {
   expect((await heading.boundingBox())!.y).toBe(then);
 });
 
-test.describe("on the narrowest phone", () => {
-  test.use({
-    viewport: { width: 320, height: 640 },
-    hasTouch: true,
-    isMobile: true,
-  });
-  test("it's cut last, with …, and the state never", async ({ page }) => {
-    await open(page, full(164_000));
-    const near = header(page).locator(".context-near");
-    const cut = (part = near) =>
-      part.evaluate((el) => el.scrollWidth > el.clientWidth);
-    const inside = async () => {
-      const line = (await header(page).boundingBox())!,
-        part = (await near.boundingBox())!;
-      return part.x + part.width <= line.x + line.width + 0.5;
-    };
-    // Where it fits, it is whole.
-    await expect(near).toHaveText("· Context 82% full");
-    expect(await cut()).toBe(false);
-    await tell(page, {
-      ...full(200_000),
-      status: "working",
-      turnStartedAt: 1794016800000 - 59 * 60_000, // by the mock hub's clock
-      background: { agents: 2, commands: 1 },
+// The widest state the header shows as a rule, with counts to give way beside it.
+const widest = {
+  status: "working",
+  turnStartedAt: 1794016800000 - 3_599_000, // by the mock hub's clock
+  background: { agents: 2, commands: 1 },
+};
+for (const [width, short] of [
+  [320, true],
+  [360, true], // 2 px short of holding them
+  [390, false],
+] as const)
+  test.describe(`on a ${width} px phone`, () => {
+    test.use({
+      viewport: { width, height: 640 },
+      hasTouch: true,
+      isMobile: true,
     });
-    await expect(header(page)).toContainText("Working · 59m");
-    await expect(near).toHaveText("· Context 100% full");
-    expect(await inside()).toBe(true);
-    expect(await cut()).toBe(true);
-    const state = header(page).locator(".status");
-    expect(await cut(state)).toBe(false);
+    test(`it says ${short ? "the share alone" : "Context"}, and the number is whole`, async ({
+      page,
+    }) => {
+      await open(page, full(200_000));
+      const near = header(page).locator(".context-near");
+      const cut = (part = near) =>
+        part.evaluate((el) => el.scrollWidth > el.clientWidth);
+      const word = () =>
+        near
+          .locator(".context-word")
+          .evaluate((el) => el.getBoundingClientRect().width > 1);
+      // The same words in a short state as in the widest.
+      for (const change of [{}, widest]) {
+        await tell(page, { ...full(200_000), ...change });
+        if (change === widest)
+          await expect(header(page)).toContainText("Working · 59m");
+        // Read out in full either way.
+        await expect(near).toHaveText("· Context 100% full");
+        expect(await word()).toBe(!short);
+        expect(await cut()).toBe(false);
+        expect(await cut(header(page).locator(".status"))).toBe(false);
+        const line = (await header(page).boundingBox())!,
+          part = (await near.boundingBox())!;
+        expect(part.x + part.width).toBeLessThanOrEqual(
+          line.x + line.width + 0.5,
+        );
+      }
+    });
   });
-});
