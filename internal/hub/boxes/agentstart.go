@@ -256,7 +256,10 @@ func (m *Manager) hostStart(ctx context.Context, all, s Setup, folder string) (i
 	}
 	in.env = s.Env
 	if !m.open(launch.HostID) {
-		m.startHost(ctx, all)
+		// Another call may have opened it since.
+		if err := m.startHost(ctx, all); err != nil && !m.open(launch.HostID) {
+			return in, fmt.Errorf("%w: %w", ErrNotOpen, err)
+		}
 	}
 	return in, nil
 }

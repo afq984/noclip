@@ -169,6 +169,16 @@ func TestAgentStart(t *testing.T) {
 			t.Fatal(c.err, got)
 		}
 	}
+	// What the hub's host refused is said.
+	for _, why := range []error{boxes.Moved{Folder: "runtime folder", Was: "/a", Now: "/b", Host: true}, NotSetUp("no user manager")} {
+		answer = fmt.Errorf("%w: %w", boxes.ErrNotOpen, why)
+		if got := ask(nil); got != `{"code":"box_unavailable","detail":{"reason":"recovering"},"t":"err"}` || said != why.Error() {
+			t.Fatal(got, said)
+		}
+		if got := f.s.resumed(boxes.AgentResume{Box: "b-1", Agent: "a-1"}, "", answer); got["msg"] != why.Error() || got["code"] != "box_unavailable" {
+			t.Fatal(got)
+		}
+	}
 	// Boxes that can't be set up say why.
 	answer = fmt.Errorf("%w: %w", boxes.ErrUnknown, NotSetUp("the runtime folder is in use"))
 	if got := ask(nil); got != `{"code":"outcome_unknown","t":"err"}` || said != "the runtime folder is in use" {

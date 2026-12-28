@@ -1857,6 +1857,25 @@ button.task-row {
   height: min(28rem, calc(var(--app-height, 100dvh) * 0.8));
   scrollbar-gutter: stable;
 }
+/* One command has no End all and no question, and no other row can come. */
+.sheet:has(> .left-one) {
+  height: min(18rem, calc(var(--app-height, 100dvh) * 0.8));
+}
+/* The title and the × stay while a long list scrolls, as the model picker's do. */
+.left-sheet > h2 {
+  position: sticky;
+  /* Counted from within the sheet's padding, which it covers too. */
+  top: calc(-1 * var(--space-5));
+  z-index: 1;
+  margin: calc(-1 * var(--space-5)) calc(-1 * var(--space-5)) 0;
+  padding: var(--space-5) var(--space-5) var(--space-2);
+  background: var(--bg-card);
+}
+.sheet:has(> .left-sheet) > .sheet-close {
+  position: sticky;
+  top: calc((var(--leading-lg) - var(--target)) / 2);
+  z-index: 2;
+}
 /* The rows start where the sheet's words do. */
 .left-sheet ul {
   padding: 0;
@@ -1894,6 +1913,22 @@ button.task-row {
   padding: 0 var(--space-3);
   font-size: var(--text-sm);
 }
+.left-end:disabled {
+  color: var(--text-muted);
+  cursor: default;
+}
+/* What stands above the rows: all the words it may be, in one place, so that the longest keeps
+   its room and no row moves as they change. */
+.left-says {
+  display: grid;
+  margin-block: var(--space-4);
+}
+.left-says > p {
+  grid-area: 1 / 1;
+}
+.sheet .left-says > p {
+  margin: 0;
+}
 /* The buttons don't touch each other. */
 .left-list > li + li {
   margin-top: var(--space-1);
@@ -1911,9 +1946,10 @@ button.task-row {
 .left-unsaid {
   visibility: hidden;
 }
-.left-full {
+/* Nearer its own row than the next. */
+.sheet .left-full {
   overflow-wrap: anywhere;
-  padding-bottom: var(--space-2);
+  margin: 0 0 var(--space-4);
 }
 @media (pointer: fine) {
   .left-end {

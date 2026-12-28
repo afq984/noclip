@@ -1,6 +1,7 @@
 import { Signal } from "signal-polyfill";
 import { boxMachine } from "../shared/box-address.ts";
 import type { HistoryRow, HubMessage } from "../shared/protocol.ts";
+import { notReady } from "./box-asks.ts";
 import { folderTrouble } from "./box-resume.ts";
 import { conversationID, type HubStore } from "./model.ts";
 
@@ -39,7 +40,7 @@ function refusal(
   if (reply.code === "scan_failed")
     return "Can’t continue: noclip couldn’t check whether it’s open somewhere else.";
   if (reply.code === "box_unavailable")
-    return "Can’t continue: the host isn’t ready.";
+    return notReady("continue", "host", reply);
   if (reply.code === "agent_state") {
     const other = model.agents.find(
       (a) => a.box?.box === c.box && a.driver?.reason === "session_moved",

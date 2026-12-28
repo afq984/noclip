@@ -9,8 +9,9 @@ export function leftLine(model: HubStore) {
   if (!a?.box) return nothing;
   const ends = model.leftEnds;
   const rows = ends.rows(a);
-  if (!rows.length) return nothing;
-  const listed = a.left?.commands.length;
+  // Nothing is said while the hub can't tell, also with the list open over it.
+  if (!a.left || !rows.length) return nothing;
+  const listed = a.left.commands.length;
   return html`<div class="tasks" data-testid="left-running">
     <button
       type="button"

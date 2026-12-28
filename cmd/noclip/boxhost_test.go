@@ -384,3 +384,23 @@ func TestServeHostFaultLeavesBoxes(t *testing.T) {
 		t.Fatalf("%q", out)
 	}
 }
+
+// The app shows why the host can't be started beside an agent's folder, so it
+// says which of its own it is.
+func TestHostInstallFailureSaysWhere(t *testing.T) {
+	e := createEnv(t)
+	for _, c := range []struct{ variable, dir, want string }{
+		{"XDG_DATA_HOME", "/no-data", "the host's program can't be installed in ~/no-data/noclip: no such file or directory"},
+		{"XDG_CONFIG_HOME", "/no-config", "the host's settings can't be written in ~/no-config/noclip/host: no such file or directory"},
+	} {
+		t.Run(c.variable, func(t *testing.T) {
+			t.Setenv(c.variable, e.root+"/home"+c.dir)
+			host, err := e.h.hostSetup()
+			createCheck(t, err)
+			err = host.Republish(launch.HostID, host.Settings, nil)
+			if why, ok := errors.AsType[api.NotSetUp](err); !ok || why.Error() != c.want {
+				t.Fatal(err)
+			}
+		})
+	}
+}

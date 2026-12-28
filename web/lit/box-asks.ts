@@ -8,6 +8,14 @@ export type BoxPress = "start" | "stop";
  * sends its code. */
 export const couldnt = (press: BoxPress, err: { code: string; msg: string }) =>
   `Couldn't ${press}${err.msg === err.code ? ". The hub's log says why." : `: ${err.msg}`}`;
+/** What's said of going on with a conversation where nothing takes work: the hub's words on why,
+ * where it has them (else it sends its code). */
+export const notReady = (
+  what: "resume" | "continue",
+  where: "box" | "host",
+  err: { code: string; msg: string },
+) =>
+  `Can’t ${what}: ${err.msg === err.code ? `the ${where} isn’t ready.` : err.msg}`;
 type Asked = { was: Box; press: BoxPress | "delete" };
 
 /** What this app has asked of boxes. A press is pending until its reply, or until the hub lists

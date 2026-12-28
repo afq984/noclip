@@ -32,12 +32,18 @@ type roots struct {
 type Moved struct {
 	Folder, Was, Now string
 	Host             bool // of the host, which moves once its unit has ended
+	Running          bool // the host's unit is known to run
 }
 
 func (e Moved) Error() string {
-	if e.Host {
-		return fmt.Sprintf("the host was started with %s at %s, and the hub now uses %s. noclip can't tell that it has ended: "+
-			"see systemctl --user status noclip-host.", e.Folder, e.Was, e.Now)
+	// The host's end with the command, so that nothing is copied along with it.
+	switch {
+	case e.Running:
+		return fmt.Sprintf("the host still runs with %s at %s, and the hub now uses %s. "+
+			"To end it and all its agents: systemctl --user stop noclip-host", e.Folder, e.Was, e.Now)
+	case e.Host:
+		return fmt.Sprintf("noclip can't tell whether the host has ended. It has %s at %s, and the hub now uses %s. "+
+			"See: systemctl --user status noclip-host", e.Folder, e.Was, e.Now)
 	}
 	return fmt.Sprintf("this box was set up with %s at %s, but the hub now uses %s. To use the box, start the hub with %s again.",
 		e.Folder, e.Was, e.Now, e.Was)

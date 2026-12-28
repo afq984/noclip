@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Agent, ClientMessage, LeftCommand } from "../shared/protocol.ts";
-import { beforeResume, leftSays, LeftEnds } from "./left.ts";
+import { beforeResume, leftSays, LeftEnds, reads } from "./left.ts";
 import type { HubStore } from "./model.ts";
 
 const command = (pid: number): LeftCommand => ({
@@ -89,9 +89,83 @@ test("the open list's rows stay: what ends keeps its place, and what is new is c
   assert.equal(ends.state(two, command(2)), "ended");
   assert.equal(ends.state(two, command(3)), "");
   assert.deepEqual(pids(agent("stopped", [])), [2, 3, 4]);
-  // The hub can't tell: nothing is said to have ended, and the list comes back.
-  assert.deepEqual(pids(agent("stopped")), []);
+  // The hub can't tell: nothing is said to have ended, and the rows stay.
+  assert.deepEqual(pids(agent("stopped")), [2, 3, 4]);
+  assert.equal(ends.state(agent("stopped"), command(3)), "");
   assert.deepEqual(pids(two), [2, 3, 4]);
   ends.toggle(two);
   assert.deepEqual(pids(two), [1, 3, 4]);
+});
+
+test("a closed list is empty while the hub can't tell", () => {
+  assert.deepEqual(new LeftEnds().rows(agent("stopped")), []);
+});
+
+const alone = (command: string) => reads(command, [command]);
+
+test("a row leaves out where a program or script is", () => {
+  for (const [command, said] of [
+    [
+      "/usr/bin/bazel test //web:acceptance_test",
+      "bazel test //web:acceptance_test",
+    ],
+    [
+      "node /srv/app/node_modules/.bin/vite --port 5173",
+      "node vite --port 5173",
+    ],
+    [
+      "/usr/bin/python3.13 ~/tools/serve.py /srv/www",
+      "python3.13 serve.py /srv/www",
+    ],
+    ["./run.sh /tmp/x", "run.sh /tmp/x"],
+    ["2 together: /a/b/tsc -w, node /c/d.js", "2 together: tsc -w, node d.js"],
+  ])
+    assert.equal(alone(command!), said);
+});
+
+test("a row never changes an argument, and keeps what it isn't certain of", () => {
+  for (const command of [
+    "node -r dotenv/config /srv/app.js",
+    "bash -c OUT=/tmp/build make",
+    "python3 -u ./tools/serve.py",
+    "node --require /srv/hook.js /srv/app.js",
+    "deno run /srv/app.ts",
+    "tail -f /var/log/syslog",
+    "echo node /srv/app.js",
+    "git -C /srv/repo log",
+    // A comma in an argument: the parts can't be told.
+    "2 together: echo a, /tmp/x, sleep 9",
+    // Cut at 200 bytes: nor then.
+    `2 together: echo ${"a".repeat(170)}, /tmp/b/c`,
+  ])
+    assert.equal(alone(command), command);
+});
+
+test("two rows that would read the same show what differs", () => {
+  const all = [
+    "node /home/u/repo1/node_modules/.bin/vite",
+    "node /home/u/repo2/node_modules/.bin/vite",
+    "sleep 9",
+  ];
+  assert.deepEqual(
+    all.map((c) => reads(c, all)),
+    [
+      "node …/repo1/node_modules/.bin/vite",
+      "node …/repo2/node_modules/.bin/vite",
+      "sleep 9",
+    ],
+  );
+  const bin = ["/usr/bin/sleep 9", "/bin/sleep 9"];
+  assert.deepEqual(
+    bin.map((c) => reads(c, bin)),
+    ["…/bin/sleep 9", "/bin/sleep 9"],
+  );
+});
+
+test("what has ended stays ended while the hub can't tell", () => {
+  const ends = new LeftEnds();
+  ends.toggle(agent("stopped", [command(1), command(2)]));
+  assert.equal(ends.state(agent("stopped", [command(2)]), command(1)), "ended");
+  assert.equal(ends.state(agent("stopped"), command(1)), "ended");
+  assert.equal(ends.state(agent("stopped"), command(2)), "");
 });

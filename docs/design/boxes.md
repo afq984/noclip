@@ -115,7 +115,9 @@ The host's record moves to the folders the hub has now at its next start, as aft
 runtime folder. One that still reads as running under another runtime folder is ended first, its agents with it, as
 after any reboot, only once it is proven gone: the service manager has the unit ended, and nothing listens on the old
 socket. A hub does that as it opens its boxes, so the agents can be resumed. In doubt nothing changes, the log says
-why, and a refused request points to `systemctl --user status noclip-host`. A sandboxed box has no such step.
+why, and a refused request says which it is: that the unit runs, and that `systemctl --user stop noclip-host` ends
+the host and all its agents, or that noclip can't tell, pointing to `systemctl --user status noclip-host`. A
+sandboxed box has no such step.
 
 ## Setup
 

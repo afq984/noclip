@@ -88,6 +88,8 @@ func (r records) moveHost(ctx context.Context, b box, now roots, program string)
 	})
 }
 
+var errUnitRuns = errors.New("its unit is running")
+
 // hostGone returns nil once the host of a record, whose folders the hub no
 // longer has, is proven not to run: the service manager has its unit ended, and
 // nothing listens where it did, as a host under another service manager would.
@@ -97,7 +99,7 @@ func hostGone(ctx context.Context, s Setup, b box) error {
 	case err != nil:
 		return fmt.Errorf("its unit can't be asked about: %w", err)
 	case unit != "":
-		return errors.New("its unit is running")
+		return errUnitRuns
 	}
 	var d net.Dialer
 	path := launch.SocketPath(b.RuntimeDir, b.ID)
@@ -142,16 +144,18 @@ func (s Setup) check() (reason string, err error) {
 
 // startHost starts the host for an agent.start, as the app has no Start for it,
 // and waits until it takes work or ctx ends. all is the setup that holds it.
-func (m *Manager) startHost(ctx context.Context, all Setup) {
+// Its error says why the host was refused.
+func (m *Manager) startHost(ctx context.Context, all Setup) error {
 	if err := m.SetRunning(ctx, launch.HostID, all, true); err != nil {
 		log.Printf("the host didn't start: %v", err)
-		return
+		return err
 	}
 	for !m.open(launch.HostID) {
 		select {
 		case <-ctx.Done():
-			return
+			return nil
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
+	return nil
 }

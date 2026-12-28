@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -307,17 +308,17 @@ func TestHostRuntimeFolderMoved(t *testing.T) {
 		check(t, err)
 		return b.Phase + " " + b.RuntimeDir
 	}
-	refused := func(what string, s Setup) {
+	refused := func(what string, s Setup, says string) {
 		t.Helper()
 		starts := f.count
-		if _, moved := errors.AsType[Moved](f.m.SetRunning(ctx, launch.HostID, s, true)); !moved {
-			t.Fatal(what, "was not refused")
+		if why, moved := errors.AsType[Moved](f.m.SetRunning(ctx, launch.HostID, s, true)); !moved || !strings.Contains(why.Error(), says) {
+			t.Fatal(what, "was not refused as such:", why)
 		}
 		if recorded() != "running "+old || f.count != starts || f.run(t, launch.HostID, "one") != "ready open - kept live" {
 			t.Fatal(what, "changed something:", recorded(), f.count, f.run(t, launch.HostID, "one"))
 		}
 	}
-	refused("a running unit", f.s)
+	refused("a running unit", f.s, "still runs")
 	with := func(unit string, err error) Setup {
 		s, host := f.s, *f.s.Host
 		host.Unit = func(_ context.Context, _, op string) (string, error) {
@@ -329,9 +330,31 @@ func TestHostRuntimeFolderMoved(t *testing.T) {
 		s.Host = &host
 		return s
 	}
-	refused("a unit that can't be asked about", with("", errors.New("no user manager")))
+	refused("a unit that can't be asked about", with("", errors.New("no user manager")), "can't tell")
 	// Another service manager has no such unit, but the box still listens.
-	refused("a listening box", with("", nil))
+	refused("a listening box", with("", nil), "can't tell")
+
+	// A new agent is told why.
+	check(t, os.Mkdir(filepath.Join(f.s.Home, "work"), 0700))
+	_, err = f.m.StartAgent(ctx, f.s, AgentStart{Device: "dev_phone", Key: "two", Box: launch.HostID, Harness: "claude", Folder: "work"})
+	if why, ok := errors.AsType[Moved](err); !ok || !why.Running || !errors.Is(err, ErrNotOpen) {
+		t.Fatal("agent.start was refused with", err)
+	}
+
+	// Nor does a hub that nobody asks end it, however often it looks.
+	var looks atomic.Int32
+	unit := f.s.Host.Unit
+	f.s.Host.Unit = func(ctx context.Context, id, op string) (string, error) {
+		if op == "show" {
+			looks.Add(1)
+		}
+		return unit(ctx, id, op)
+	}
+	f.hub(t) // which only supervises
+	until(t, "two looks", func() bool { return looks.Load() > 1 || !strings.HasPrefix(recorded(), "running") })
+	if recorded() != "running "+old || f.run(t, launch.HostID, "one") != "ready open - kept live" {
+		t.Fatal("supervision changed something:", recorded(), f.run(t, launch.HostID, "one"))
+	}
 
 	// The reboot: the box is gone, and its folder with it.
 	_, err = f.unit(launch.HostID, "stop")
