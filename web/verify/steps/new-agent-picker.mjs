@@ -15,7 +15,7 @@ export default async ({ page, url, out, until, asked, freshHub }) => {
   const picker = page.getByRole("dialog", { name: "Model" });
   const rows = picker.getByRole("group", { name: "Model" }).getByRole("button");
   const levels = picker.getByRole("group", { name: "Effort" }).getByRole("button");
-  const close = () => picker.getByRole("button", { name: "Close dialog" }).click();
+  const close = () => page.keyboard.press("Escape");
   const newAgent = async () => {
     await page.getByRole("button", { name: /New agent/ }).first().click();
     await screen.waitFor();

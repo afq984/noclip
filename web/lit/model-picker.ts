@@ -5,6 +5,7 @@ import { customElement, property, state } from "lit/decorators.js";
 import type { Agent, BoxHarness, ModelChoice } from "../shared/protocol.ts";
 import { uuid4 } from "../shared/uuid.ts";
 import { atDesk } from "./enter.ts";
+import { icon } from "./icons.ts";
 import { changesNextTurn, reportOf } from "./harness.ts";
 import type { HubStore } from "./model.ts";
 import { SheetElement } from "./sheet.ts";
@@ -31,6 +32,7 @@ export function modelButton(
     class="btn btn-quiet model-button"
     data-testid="model-button"
     aria-haspopup="dialog"
+    aria-expanded="false"
     aria-label="${words.join(", ")}. Change"
     ?disabled=${disabled}
     @click=${open}
@@ -79,7 +81,7 @@ function row(kind: string, at: Press, content: unknown) {
     ?disabled=${!!at.disabled}
     @click=${at.press}
   >
-    ${content}${at.waiting ? html`<span class="spinner" aria-hidden="true"></span>` : nothing}
+    ${content}${at.waiting ? html`<span class="spinner" aria-hidden="true"></span>` : at.pressed ? html`<span class="chosen">${icon("check")}</span>` : nothing}
   </button>`;
 }
 function rows(models: { name: string; description?: string; at: Press }[]) {
@@ -120,13 +122,80 @@ function end(
   </div>`;
 }
 
-/** Keeps the marked model in view: when the picker opens, amid its neighbours; when the mark
+/** At a desk it stands above the button that opens it (style.css), and nothing in it moves by
+ * itself: it keeps the height it had with the first list.
+ *
+ * It keeps the marked model in view: when the picker opens, amid its neighbours; when the mark
  * moves; and when the end of the sheet grows over it. The title and × stay above the models. */
 class PickerSheet extends SheetElement {
+  /** The field that the button is beside. */
+  protected field = "[data-testid=composer-input]";
+  private button: HTMLElement | null | undefined;
+  /** Another class for the backdrop, where there's a button to stand at. */
+  protected kind = "";
   private marked: Element | null = null;
   /** How much of the sheet its end covered. */
   private covered = 0;
+  connectedCallback() {
+    super.connectedCallback();
+    this.button = document
+      .querySelector(this.field)
+      ?.closest(".composer")
+      ?.querySelector<HTMLElement>("[data-testid=model-button]");
+    this.kind = this.button?.offsetWidth ? "sheet-backdrop--above" : "";
+    this.button?.setAttribute("aria-expanded", "true");
+    window.addEventListener("resize", this.place);
+  }
+  disconnectedCallback() {
+    this.button?.setAttribute("aria-expanded", "false");
+    window.removeEventListener("resize", this.place);
+    // At a desk the cursor goes back to what was being typed, however the picker was opened.
+    if (atDesk()) this.from = document.querySelector(this.field) ?? this.from;
+    super.disconnectedCallback();
+  }
+  protected firstUpdated() {
+    super.firstUpdated();
+    const sheet = this.querySelector<HTMLElement>(".sheet")!;
+    sheet.tabIndex = -1;
+    // Where there's no ×.
+    if (!sheet.contains(document.activeElement)) sheet.focus();
+    this.place();
+  }
+  private place = () => {
+    const at = this.button?.getBoundingClientRect();
+    if (!at) return;
+    this.style.setProperty("--picker-left", `${at.left}px`);
+    this.style.setProperty("--picker-top", `${at.top}px`);
+    this.style.removeProperty("--picker-height");
+    this.keepHeight();
+  };
+  private keepHeight() {
+    if (
+      this.style.getPropertyValue("--picker-height") ||
+      !this.querySelector(".model-row")
+    )
+      return;
+    const { height } = this.querySelector(".sheet")!.getBoundingClientRect();
+    this.style.setProperty("--picker-height", `${height}px`);
+  }
+  /** ↑ and ↓ go through the rows and the levels, from the marked one on. */
+  protected keys(event: KeyboardEvent) {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    const all = [
+      ...this.querySelectorAll<HTMLElement>(
+        ":is(.model-row, .effort-choice):not(:disabled)",
+      ),
+    ];
+    const at = all.indexOf(document.activeElement as HTMLElement);
+    const next =
+      at < 0
+        ? Math.max(0, all.indexOf(this.marked as HTMLElement))
+        : at + (event.key === "ArrowDown" ? 1 : -1);
+    all.at(next % all.length)?.focus();
+  }
   protected updated() {
+    this.keepHeight();
     const sheet = this.querySelector<HTMLElement>(".sheet")!,
       end = this.querySelector<HTMLElement>(".model-end")?.offsetHeight ?? 0,
       head = this.querySelector<HTMLElement>(".model-title")!.offsetHeight,
@@ -181,10 +250,6 @@ export class HubModelPicker extends PickerSheet {
     );
   }
   disconnectedCallback() {
-    // At a desk the cursor goes back to what was being typed, however the picker was opened.
-    if (atDesk())
-      this.from =
-        document.querySelector("[data-testid=composer-input]") ?? this.from;
     super.disconnectedCallback();
     // Not while the app is drawing, which may be what takes this away.
     queueMicrotask(() => {
@@ -396,6 +461,7 @@ export class HubModelPicker extends PickerSheet {
               : undefined,
           ],
         )}`,
+      this.kind,
     );
   }
 }
@@ -404,13 +470,8 @@ export class HubModelPicker extends PickerSheet {
 @customElement("hub-start-picker")
 export class HubStartPicker extends PickerSheet {
   @property({ attribute: false }) accessor model!: HubStore;
+  protected field = ".new-composer textarea";
 
-  disconnectedCallback() {
-    // At a desk the cursor goes back to the message, however the picker was opened.
-    if (atDesk())
-      this.from = document.querySelector(".new-composer textarea") ?? this.from;
-    super.disconnectedCallback();
-  }
   render() {
     const start = this.model.agentStart;
     // The harness's own "default" isn't offered beside the usual one.
@@ -473,6 +534,7 @@ export class HubStartPicker extends PickerSheet {
             },
           })),
         )}`,
+      this.kind,
     );
   }
 }

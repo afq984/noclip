@@ -241,7 +241,7 @@ for (const size of [
       await newAgent(page);
       await model(page).click();
       await picker(page).getByRole("button", { name: "Large 2.0" }).click();
-      await picker(page).getByRole("button", { name: "Close dialog" }).click();
+      await page.keyboard.press("Escape");
       await harness(page).selectOption("Codex");
       await expect(asSet(page)).toHaveText("Model as set in Codex");
       await expect(model(page)).toHaveCount(0);
@@ -440,8 +440,7 @@ const listed = (modelsOf: Box["modelsOf"]): Box => ({
 });
 const row = (page: Page, name: string) =>
   picker(page).getByRole("button", { name });
-const close = (page: Page) =>
-  picker(page).getByRole("button", { name: "Close dialog" }).click();
+const close = (page: Page) => page.keyboard.press("Escape");
 
 for (const size of [
   { name: "phone", width: 360, height: 700 },

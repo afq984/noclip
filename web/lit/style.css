@@ -3461,20 +3461,55 @@ hub-ask > .ask[data-collapsed="false"] {
   gap: var(--space-2);
   min-height: var(--target);
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
   background: transparent;
   text-align: left;
+}
+.effort-choice {
+  border-color: var(--border-subtle);
 }
 /* How much of the sheet its title and .model-end cover: model-picker.ts. */
 .model-row {
   scroll-margin-block: calc(var(--model-head, 0px) + var(--space-2))
     calc(var(--model-end, 0px) + var(--space-2));
 }
+:is(.model-row, .effort-choice):hover:not(:disabled, [aria-pressed="true"]) {
+  background: var(--bg-hover);
+}
+:is(.model-row, .effort-choice):active:not(:disabled, [aria-pressed="true"]) {
+  background: var(--bg-active);
+}
 .model-row[aria-pressed="true"],
 .effort-choice[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--bg-active);
+  background: var(--bg-selected);
+}
+/* The tick of the chosen one, and the spinner that comes in its place: in room that's there
+   anyway, so no word moves. */
+.model-row {
+  position: relative;
+  padding-right: calc(var(--space-3) + 18px + var(--space-2));
+}
+.model-row > :is(.chosen, .spinner) {
+  position: absolute;
+  right: var(--space-3);
+}
+.chosen {
+  display: grid;
+  color: var(--accent-text);
+}
+.chosen svg {
+  width: 18px;
+  height: 18px;
+}
+.effort-choice .chosen {
+  position: absolute;
+  right: 0;
+}
+.effort-choice .chosen svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2.6;
 }
 .model-words {
   display: grid;
@@ -3520,6 +3555,63 @@ hub-ask > .ask[data-collapsed="false"] {
   position: sticky;
   top: calc((var(--leading-lg) - var(--target)) / 2);
   z-index: 2;
+}
+/* At a desk it stands above its button (model-picker.ts says where), and nothing is dimmed. A
+   press beside it closes it, and so does Escape. */
+@media (min-width: 900px) {
+  .sheet-backdrop.sheet-backdrop--above {
+    background: transparent;
+  }
+  .sheet-backdrop--above > .sheet {
+    position: absolute;
+    bottom: calc(100% - var(--picker-top) + var(--space-1));
+    left: min(var(--picker-left), 100% - 340px - var(--space-3));
+    width: 340px;
+    height: var(--picker-height, auto);
+    max-height: calc(var(--picker-top) - var(--space-1) - var(--space-3));
+    padding: var(--space-2);
+    outline: none;
+
+    & > :is(.sheet-close, .sheet-handle) {
+      display: none;
+    }
+    & > .model-title {
+      top: calc(-1 * var(--space-2));
+      margin: calc(-1 * var(--space-2)) calc(-1 * var(--space-2)) 0;
+      padding: var(--space-2) var(--space-4) var(--space-1);
+    }
+    & > .model-picker {
+      margin-top: 0;
+    }
+    & > .model-picker > :not(.model-list) {
+      margin: 0;
+      padding: 0 var(--space-2) var(--space-2);
+    }
+    & .model-row {
+      min-height: var(--row-fine);
+      padding-block: var(--space-1);
+      padding-left: var(--space-2);
+    }
+    & > .model-end {
+      bottom: calc(-1 * var(--space-2));
+      margin: var(--space-2) calc(-1 * var(--space-2)) calc(-1 * var(--space-2));
+      padding: var(--space-2) var(--space-4) var(--space-3);
+      gap: var(--space-2);
+    }
+    & .effort-choice {
+      min-height: var(--row-fine);
+      padding-block: 0;
+    }
+    & :is(.model-title, .model-end h3) {
+      color: var(--text-muted);
+      font-size: var(--text-sm);
+      line-height: var(--leading-sm);
+    }
+  }
+  .model-button[aria-expanded="true"] {
+    background: var(--bg-active);
+    color: var(--text);
+  }
 }
 /* A phone on its side: what stays takes most of the height, and the models need the rest. */
 @media (max-height: 480px) {

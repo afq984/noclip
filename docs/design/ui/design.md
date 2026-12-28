@@ -111,6 +111,14 @@ Settings; below it *Needs you*, then the machine groups. All ten fixture rows fi
 - What it lists is settled as it opens: a row whose time is over is disabled, a new prompt isn't added,
   so nothing moves under a finger. The prompts scroll by themselves and open at the newest; a row grows
   with its prompt up to two lines, three on a phone. The rows below them are always in reach.
+- **The model picker** at a desk: 340 px wide, 4 px above the button that names the model and starting
+  where it does, over nothing dimmed and without a ×, as ⋯. It keeps the height it had with its first
+  list, so no model moves as the levels of effort go and come; what doesn't fit scrolls. ↑ and ↓ go
+  through models and levels, from the chosen model on. Escape and a press beside it give the cursor
+  back to the message. On a phone it is a sheet.
+- **Under the mouse and chosen** look different: a row under the mouse has a grey ground; the chosen one
+  has `--bg-selected` and a tick (a filled circle in questions). Neither has a frame of its own, and
+  the tick's room is there before it is, so no word moves.
 - A host agent's ⋯ has **Changes**: a sheet with its presented changes, the newest first, each with
   its title, latest revision, time, size and how many comments on it aren't sent, and **Delete…**,
   which asks first and says that those go too. Its last line says how much of the agent's room is
