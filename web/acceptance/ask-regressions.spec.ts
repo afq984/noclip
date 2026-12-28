@@ -489,9 +489,7 @@ test("tool-group tally uses ordered nonzero kinds, plural forms, chevron and fai
   await expect(summary.locator(".chip")).toHaveText("2 failed");
   await expect(summary.locator(".chip--danger")).toHaveCount(0);
   await summary.click();
-  expect(
-    await summary.evaluate((e) => getComputedStyle(e).borderBottomWidth),
-  ).toBe("1px");
+  await expect(summary).toHaveCSS("border-bottom-width", "0px");
   expect(
     await summary
       .locator(".chev")
