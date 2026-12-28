@@ -5320,7 +5320,13 @@ hub-sent-files:has(.file, .thumb + .thumb) {
 }
 /* A host agent's chip says why in a sentence, which isn't to be cut. */
 .att-tray--files .att--error {
-  max-width: 340px;
+  /* No wider than its row, so that Remove stays in sight: the name gives way. */
+  max-width: min(340px, 100%);
+  height: auto;
+  min-height: max(var(--target), 40px);
+}
+.att-tray--files .att--error .att-text small {
+  white-space: normal;
 }
 .att--error .att-text small {
   color: var(--danger);
