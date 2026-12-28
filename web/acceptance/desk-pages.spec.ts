@@ -269,3 +269,31 @@ test("Escape closes New agent and keeps what was typed, a sheet first", async ({
   await open.click();
   await expect(field).toHaveValue("Fix the links");
 });
+
+test("New agent has its back arrow where other pages do, and one left edge", async ({
+  newPage,
+}) => {
+  // As a phone does, its scroll bars take no room.
+  const page = await newPage({ ...phone, isMobile: true });
+  /** Where the words or the mark of the first such element on screen start. */
+  const left = async (selector: string) =>
+    Math.round(
+      (await page.locator(`${selector} >> visible=true`).first().boundingBox())!
+        .x,
+    );
+  await page.goto("/settings?mock=1");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  const back = await left(".page > .pane-header .icon-btn");
+  await page.goto("/new?mock=1&scenario=box-running");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  expect(await left(".new-agent > .pane-header .icon-btn")).toBe(back);
+  // "Where" is inside its heading's padding.
+  const where = await page.locator("#where").evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    return Math.round(range.getClientRects()[0]!.left);
+  });
+  expect(await left(".new-agent .place > svg")).toBe(where);
+  // "Choose where it should run.", with no mark before it.
+  expect(await left(".host-note > span:not([data-unsaid])")).toBe(where);
+});

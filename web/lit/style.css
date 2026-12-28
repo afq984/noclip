@@ -777,6 +777,12 @@ hub-new-agent {
 .start-notes {
   display: grid;
   grid-auto-rows: minmax(var(--leading-sm), auto);
+  /* Its words start where "Where" and the places' marks do, and run to the message's edge: a
+     narrow phone needs the width. */
+  padding-left: var(--space-2);
+}
+.start-notes > :is(.host-note, .start-why) {
+  margin-right: 0;
 }
 .start-notes > .host-note {
   grid-area: 1 / 1;
@@ -3688,7 +3694,9 @@ hub-agents {
   flex: 1;
   background: var(--bg-content);
 }
-.page > .pane-header {
+/* Back stands in one place on every page that has it. */
+.page > .pane-header,
+.new-agent > .pane-header {
   padding-left: var(--space-1);
 }
 .page-close {
@@ -4082,7 +4090,8 @@ hub-screen {
   .page-close {
     display: inline-grid;
   }
-  .page > .pane-header {
+  .page > .pane-header,
+  .new-agent > .pane-header {
     padding-left: var(--space-3);
   }
   .desktop-agents {
@@ -4384,6 +4393,10 @@ summary {
 .turn-failed .start-failed-head {
   font-size: var(--text-md);
   line-height: var(--leading-ui);
+}
+/* A button that's only words starts where the words above it do. */
+.start-failed .btn-quiet {
+  margin-left: calc(-1 * var(--space-3) - 1px);
 }
 .start-failed details[open] .closed,
 .start-failed details:not([open]) .opened {
