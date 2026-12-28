@@ -157,7 +157,7 @@ func splitJoined(events []transcript.Event, records map[string]promptRecord) (ou
 		}
 		e := events[0]
 		e.ID.N, e.UID = i, part.UID
-		e.User = &transcript.UserMsg{Clip: transcript.Clip{Text: part.Text}, Source: u.Source, Sends: u.Sends[i : i+1]}
+		e.User = &transcript.UserMsg{Clip: transcript.Clip{Text: part.Text}, Source: u.Source, Mid: u.Mid, Sends: u.Sends[i : i+1]}
 		out = append(out, e)
 	}
 	return out

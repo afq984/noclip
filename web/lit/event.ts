@@ -23,6 +23,7 @@ import { guard } from "lit/directives/guard.js";
 import { hunkLines } from "./code-colours.ts";
 import { filled, fitted, digitsOf, hung } from "./code-lines.ts";
 import "./pictures.ts";
+import { copyOwn } from "./said-line.ts";
 import { stepIcon } from "./icons.ts";
 import { placeKey } from "./grouping.ts";
 import { boxHold } from "./boxes.ts";
@@ -892,31 +893,34 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
         }
         // What was sent through noclip comes with its files. A picture pasted in a terminal is
         // only known in words.
-        body = html`<div class="msg-user">
-          ${this.saidByUser(e)}${
-            e.comments?.length
-              ? html`<hub-sent-comments
-                  .model=${this.model}
-                  .comments=${e.comments}
-                  .machine=${this.model.machine ?? ""}
-                ></hub-sent-comments>`
-              : nothing
-          }${
-            e.files?.length
-              ? html`<hub-sent-files
-                  .files=${e.files}
-                  .model=${this.model}
-                  .online=${this.model.online}
-                  .at=${e.ts ? Date.parse(e.ts) : undefined}
-                ></hub-sent-files>`
-              : e.images?.map(
-                  (i) =>
-                    html`<span class="image-stub"
-                      >Image · ${i.media} · ${Math.ceil(i.bytes / 1024)}
-                      KB</span
-                    >`,
-                )
-          }
+        body = html`<div class="own-line">
+          <div class="msg-user">
+            ${this.saidByUser(e)}${
+              e.comments?.length
+                ? html`<hub-sent-comments
+                    .model=${this.model}
+                    .comments=${e.comments}
+                    .machine=${this.model.machine ?? ""}
+                  ></hub-sent-comments>`
+                : nothing
+            }${
+              e.files?.length
+                ? html`<hub-sent-files
+                    .files=${e.files}
+                    .model=${this.model}
+                    .online=${this.model.online}
+                    .at=${e.ts ? Date.parse(e.ts) : undefined}
+                  ></hub-sent-files>`
+                : e.images?.map(
+                    (i) =>
+                      html`<span class="image-stub"
+                        >Image · ${i.media} · ${Math.ceil(i.bytes / 1024)}
+                        KB</span
+                      >`,
+                  )
+            }
+          </div>
+          ${e.source === "prompt" && e.text ? copyOwn(this.model, e) : nothing}
         </div>`;
         break;
       case "text":

@@ -1319,12 +1319,18 @@ export class HubTranscript extends SignalWatcher(LitElement) {
                 (turn) => turn.id,
                 (turn) =>
                   html`<div class="virtual-turn" data-turn=${turn.id}>
-                    ${blocks(turn.events, m, slots, events)}
+                    ${blocks(turn.events, m, slots, events, !!page && !page.fromStart)}
                   </div>`,
               )}
               ${spacer(Math.max(0, total - (this.positions[this.end] ?? total)))}
             `
-          : blocks(chatTimeline(events, slots, rows), m, slots)
+          : blocks(
+              chatTimeline(events, slots, rows),
+              m,
+              slots,
+              events,
+              !!page && !page.fromStart,
+            )
       }
       ${closedQuestions(m)}
       ${repeat(

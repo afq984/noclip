@@ -389,7 +389,20 @@ export class HubStore extends HubState {
   private peerRefs = new Map<string, string[]>();
   private peerChatRequest: ReturnType<ChatModel["request"]> | undefined;
   private peerChatRetry: ReturnType<typeof setTimeout> | undefined;
-  fetching = new Map<string, { handle: string; m: string; key: string }>();
+  /** What Copy has read of cut texts, so that a second press has it at once. */
+  private copied = new Map<string, string>();
+  fetching = new Map<
+    string,
+    {
+      handle: string;
+      m: string;
+      key: string;
+      /** For Copy: takes the part, or nothing if it couldn't be read. */
+      take?: (
+        part: { text: string; end: number; total: number } | void,
+      ) => void;
+    }
+  >();
   private inputRequests = new Map<
     string,
     { agent: string; status: Status; origin: InputOrigin; label: string }
@@ -1436,13 +1449,26 @@ export class HubStore extends HubState {
       }
       case "conv.text": {
         const request = this.fetching.get(m.re);
-        if (request) {
+        if (request?.take) {
+          this.fetching.delete(m.re);
+          request.take(
+            m.diff
+              ? undefined
+              : {
+                  text: m.text,
+                  end: m.offset + new TextEncoder().encode(m.text).length,
+                  total: m.total,
+                },
+          );
+        } else if (request) {
           const prior = this.fetched.get(request.handle);
           if (m.diff)
             this.fetched = new Map(this.fetched).set(request.handle, {
               diff: m.diff,
             });
-          else
+          // Only what goes on from where the text here ends is added: a part asked for twice
+          // comes twice.
+          else if (m.offset === (prior?.loaded ?? 0))
             this.fetched = new Map(this.fetched).set(request.handle, {
               text: (m.offset ? (prior?.text ?? "") : "") + m.text,
               total: m.total,
@@ -1480,6 +1506,11 @@ export class HubStore extends HubState {
           }
           const fetched = this.fetching.get(m.re);
           this.fetching.delete(m.re);
+          // Copy says at its button that it failed.
+          if (fetched?.take) {
+            fetched.take();
+            break;
+          }
           // A box's or the host's file is read for this, and refused as its opening is.
           if (fetched && isBoxTarget(fetched.m)) {
             this.error = boxReadText(m.code, fetched.m === boxMachine("host"));
@@ -2042,6 +2073,7 @@ export class HubStore extends HubState {
     this.folded = { managed: true };
     this.stoppedKeptOpen.clear();
     this.fetched = new Map();
+    this.copied.clear();
     this.history = [];
     this.historyFor = "";
     this.devices = [];
@@ -2664,6 +2696,53 @@ export class HubStore extends HubState {
       offset: this.fetched.get(handle)?.loaded ?? 0,
       limit: 20480,
     });
+  }
+  /** All of a text the hub cut, for Copy. It's asked for in parts, and what's on screen stays as
+   * it is. Never only a part of it: that is an error. */
+  async wholeText(handle: string) {
+    const had = this.readText(handle);
+    if (had !== undefined) return had;
+    const { machine: m, key } = this;
+    let text = "",
+      offset = 0;
+    for (;;) {
+      if (!m || !key || !this.online) throw new Error("offline");
+      const id = this.id();
+      const part = await new Promise<{
+        text: string;
+        end: number;
+        total: number;
+      } | void>((take) => {
+        this.fetching.set(id, { handle, m, key, take });
+        setTimeout(() => {
+          this.fetching.delete(id);
+          take();
+        }, 20_000);
+        this.send({
+          t: "conv.fetch",
+          id,
+          m,
+          key,
+          handle,
+          offset,
+          limit: 20480,
+        });
+      });
+      if (!part || (part.end <= offset && part.end < part.total))
+        throw new Error("not read");
+      text += part.text;
+      offset = part.end;
+      if (offset >= part.total) break;
+    }
+    this.copied.set(handle, text);
+    return text;
+  }
+  /** All of a cut text, if it has been read. */
+  readText(handle: string) {
+    const shown = this.fetched.get(handle);
+    return shown?.text !== undefined && shown.loaded! >= shown.total!
+      ? shown.text
+      : this.copied.get(handle);
   }
   /** Reads what is before the page on screen, unless that is on its way. A page with only
    * steps is followed at once by the one before it, five of them at most. */

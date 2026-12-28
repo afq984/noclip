@@ -1362,6 +1362,24 @@ test("read errors use recovery sentences and failed text fetches can retry", asy
   assert.equal(model.fetching.size, 0);
 });
 
+test("a part of a cut text asked for twice is added once", async (t) => {
+  const { model, hub } = await setup(t, "/a/devbox/codex");
+  const whole = ["a", "b", "c"].map((c) => c.repeat(20480)).join("");
+  hub.fixtures.fetch.long = { key: model.key!, text: whole };
+  const press = async (times: number) => {
+    for (let i = 0; i < times; i++) model.fetchMore("long");
+    await settle();
+    return model.fetched.get("long")!;
+  };
+  // Pressed again before the answer is here, for the first part and for a later one.
+  for (const parts of [1, 2, 3]) {
+    const shown = await press(2);
+    assert.equal(shown.loaded, parts * 20480);
+    assert.equal(shown.text, whole.slice(0, shown.loaded));
+  }
+  assert.equal(model.readText("long"), whole);
+});
+
 // A request ID is at most 16 characters and unique per connection (api.md, Envelope); the hub
 // answers bad_request otherwise, and the mock enforces the same.
 test("request IDs fit the hub's 16 characters at every counter value, and sends work past 999", async (t) => {

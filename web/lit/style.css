@@ -1543,6 +1543,90 @@ hub-own-words,
 .msg-user + .msg-meta {
   justify-content: flex-end;
 }
+/* The user's message with its Copy in the free room before it, which makes it no taller. */
+.own-line {
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-end;
+  gap: var(--space-1);
+}
+.own-line > .msg-user {
+  margin-left: 0;
+  min-width: 0;
+}
+.own-copy {
+  order: -1;
+  flex: none;
+}
+/* Not part of what's said: a selection across an answer, and a quote of it, pass these by. */
+.said-line,
+.own-copy {
+  -webkit-user-select: none;
+  user-select: none;
+}
+.own-copy svg,
+.own-copy .spinner {
+  width: 16px;
+  height: 16px;
+}
+.own-copy > button {
+  position: relative;
+  width: var(--target);
+  min-height: var(--target);
+  padding: 0;
+  justify-items: center;
+}
+/* A failure's words, over the free room before the message. */
+.own-copy > button > [data-word="refused"] {
+  grid-area: auto;
+  position: absolute;
+  right: 0;
+  width: 4.5em;
+  white-space: normal;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  text-align: right;
+}
+/* The time, then Copy, close under the answer. The line takes its height from the gap to what
+   follows, so that turns don't drift apart. */
+.msg-meta.said-line {
+  gap: var(--space-3);
+  margin-bottom: calc(-1 * var(--conv-gap));
+  font-variant-numeric: tabular-nums;
+}
+.msg-meta.said-line hub-copy > button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0;
+}
+.said-line .copy-words {
+  display: inline-grid;
+  justify-items: start;
+}
+.said-line .copy-words > span {
+  grid-area: 1 / 1;
+}
+.said-line .copy-mark > :is(svg, .spinner) {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+.msg-meta.said-line hub-copy > button,
+.own-copy > button {
+  color: var(--text-muted);
+}
+.msg-meta.said-line hub-copy > button:hover,
+.own-copy > button:hover {
+  background: transparent;
+  color: var(--text);
+}
+/* With a mouse it shows when pointed at or reached by key. */
+@media (hover: hover) and (pointer: fine) {
+  .own-line:not(:hover) .own-copy:not(:focus-within) {
+    opacity: 0;
+  }
+}
 .msg-meta {
   display: flex;
   align-items: center;
@@ -4406,6 +4490,15 @@ pre {
   border-radius: var(--radius-xs);
   background: transparent;
 }
+/* Grey, not the blue of what can be pressed. The tick is cut out of the fill, so the text's own
+   ground shows through it. */
+.prose li > input:checked,
+.prose li > .md-part > input:checked {
+  border: 0;
+  background: var(--text-muted);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cmask id='m'%3E%3Crect width='20' height='20' fill='%23fff'/%3E%3Cpath d='m5 10.5 3.2 3L15 6.5' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/mask%3E%3Crect width='20' height='20' mask='url(%23m)'/%3E%3C/svg%3E")
+    center / 16px no-repeat;
+}
 /* The room for a finger lies around the words, and leaves the lines as high as they are. */
 .prose a {
   padding-block: calc((var(--target) - 1em) / 2);
@@ -4470,7 +4563,7 @@ hub-copy > :is(button, .btn) {
 hub-copy > button > span {
   grid-area: 1 / 1;
 }
-hub-copy > button > :not([data-shown]) {
+hub-copy [data-word]:not([data-shown]) {
   visibility: hidden;
 }
 .code-comment {
@@ -7408,9 +7501,7 @@ hub-chat-message {
 .opt input[type="checkbox"] {
   border-radius: var(--radius-xs);
 }
-.opt input[type="checkbox"]:checked,
-.prose li > input:checked,
-.prose li > .md-part > input:checked {
+.opt input[type="checkbox"]:checked {
   border: 0;
   background: var(--accent)
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='m5 10.5 3.2 3L15 6.5' fill='none' stroke='%23fff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")

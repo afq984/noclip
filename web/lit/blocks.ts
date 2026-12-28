@@ -10,6 +10,8 @@ import { stepIcon } from "./icons.ts";
 import { groupEvents, ownRow, placeKey } from "./grouping.ts";
 import { chatBlock, messageRow } from "./chat-view.ts";
 import type { ChatSlots } from "./chat-view.ts";
+import { answers } from "./answers.ts";
+import { saidLine } from "./said-line.ts";
 
 /** Group consecutive calls/results without changing event identities or their order. */
 export function blocks(
@@ -19,6 +21,8 @@ export function blocks(
   /** Every event of the page that's on screen, which `events` is part of. It isn't always the
    * model's page: the old one stays up while a new one is read. */
   all: TranscriptEvent[] = events,
+  /** Whether the conversation has more before `all`. */
+  earlier = false,
 ) {
   const replaces = (event: TranscriptEvent) =>
     !!(
@@ -32,6 +36,7 @@ export function blocks(
         })())
     );
   const loaded = callNames(all);
+  const answered = answers(all);
   events = events.filter(
     (e) =>
       (!chat?.skipped.has(e.id) || chat.cards.has(e.id)) &&
@@ -51,7 +56,7 @@ export function blocks(
       const cards = chat?.cards.get(id);
       return cards?.length === 1 ? cards[0]! : placeKey(chunk[0]!);
     },
-    kept(model, chat, (chunk) => {
+    kept(model, chat, answered, earlier, (chunk) => {
       const first = chunk[0]!;
       const cards = chat?.cards.get(first.id);
       if (cards?.length) {
@@ -165,6 +170,14 @@ export function blocks(
   );
 }
 
+/** Whether the turn that ends the conversation with an answer of this time is the one that runs
+ * now. One that started after it is a later one, whose message isn't here yet. */
+function stillRuns(model: HubStore, said: number | undefined) {
+  const agent = model.agent;
+  if (agent?.status !== "working" && agent?.status !== "blocked") return false;
+  return !(said && agent.turnStartedAt && agent.turnStartedAt > said);
+}
+
 const names = new WeakMap<TranscriptEvent[], Map<string, string>>();
 /** The loaded calls' tool names, by call: read once for each page of events. */
 function callNames(events: TranscriptEvent[]) {
@@ -180,16 +193,24 @@ function callNames(events: TranscriptEvent[]) {
 }
 
 /** A chunk is built again only when one of its events is another: what else it shows, each
- * `hub-event` reads for itself. One with a chat message is built every time. */
+ * `hub-event` reads for itself. One with a chat message is built every time. Under the text an
+ * answer ends with stand its Copy and time, which change without an event: when the turn ends. */
 function kept(
   model: HubStore,
   chat: ChatSlots | undefined,
+  answered: ReturnType<typeof answers>,
+  earlier: boolean,
   build: (chunk: TranscriptEvent[]) => unknown,
 ) {
   return (chunk: TranscriptEvent[]) => {
     const id = chunk[0]!.id;
-    return chat?.cards.has(id) || chat?.result.has(id)
-      ? build(chunk)
-      : guard([model, ...chunk], () => build(chunk));
+    const shown =
+      chat?.cards.has(id) || chat?.result.has(id)
+        ? build(chunk)
+        : guard([model, ...chunk], () => build(chunk));
+    const answer = answered.byID.get(chunk.at(-1)!.id);
+    const due =
+      answer && !(answer === answered.tail && stillRuns(model, answer.at));
+    return html`${shown}${due ? saidLine(model, answer.parts, answer.at, earlier && answer.leads) : nothing}`;
   };
 }

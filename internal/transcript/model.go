@@ -136,7 +136,9 @@ type From struct {
 }
 type UserMsg struct {
 	Clip
-	Source string  `json:"source"`
+	Source string `json:"source"`
+	// Mid says that the harness took the message while a turn ran, so it starts none.
+	Mid    bool    `json:"mid,omitempty"`
 	Images []Image `json:"images,omitempty"`
 	// Files are those the user attached through noclip. Only the hub sets them,
 	// from its own records.

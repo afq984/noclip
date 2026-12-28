@@ -121,6 +121,8 @@ type EventBody =
   | ({
       kind: "user";
       source: "prompt" | "command" | "system";
+      /** The harness took it while a turn ran, so it starts none. Only Claude Code says so. */
+      mid?: true;
       /** There when not all of it is the user's: an agent wrote it all (`agent`, and `name`
        * which it chose), or some of it may be (`mixed`), or the hub can't tell (empty). With `event` it is
        * noclip's notice about `agent`, which this one started, and the text is what that

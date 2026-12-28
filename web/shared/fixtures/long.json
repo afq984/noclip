@@ -1,5 +1,5 @@
 {
-  "cursor": "c3:b8409786:0123456789abcdef:claude14:148800:52d7a825",
+  "cursor": "c3:b8409786:0123456789abcdef:claude15:148800:52d7a825",
   "events": [
     {
       "id": "0:0",
@@ -11213,6 +11213,6 @@
   "stream": {
     "gen": "0123456789abcdef",
     "key": "claude/long",
-    "pv": "claude14"
+    "pv": "claude15"
   }
 }

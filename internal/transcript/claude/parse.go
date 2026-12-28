@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const Version = "claude14"
+const Version = "claude15"
 
 // PlanSaid goes before the user's words about a plan that they send back from the
 // app. Claude Code hands them to the model as the tool's error, which doesn't say
@@ -303,6 +303,9 @@ func Parse(v *t.Value, ctx t.Context) (got []t.Event) {
 			ts, _ := time.Parse(time.RFC3339Nano, a.Get("timestamp").String())
 			for i := range out {
 				out[i].TS = ts
+				if out[i].User != nil {
+					out[i].User.Mid = true
+				}
 			}
 			stamp(out, a.Get("source_uuid"))
 		}
