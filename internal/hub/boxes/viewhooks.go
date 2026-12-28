@@ -73,3 +73,17 @@ var threadView = viewHooks{
 		}
 	},
 }
+
+var stepView = viewHooks{
+	newView:   func(_ *convs, _ viewKey, user, session, run string) view { return newAgyView(user, session, run) },
+	allowed:   func(box string) bool { return box == launch.HostID },
+	bind:      true,
+	fileFirst: true,
+	frame: func(l claude.Live) frameAction {
+		switch l.Type {
+		case "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update":
+			return frameAction{read: true}
+		}
+		return frameAction{read: l.Unrecognized}
+	},
+}

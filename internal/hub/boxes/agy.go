@@ -17,7 +17,7 @@ func agyCodec() codec {
 	return codec{
 		line: agy.LineVersion, text: agy.PromptText, decode: agy.DecodeRead, suspends: agy.Suspends, stderr: agy.Stderr,
 		payload: agy.PayloadVersion, assigns: true, first: "handshake", last: "session",
-		launch: (*router).startAgy, step: (*router).agyStep, match: matchAgy,
+		view: &stepView, launch: (*router).startAgy, step: (*router).agyStep, match: matchAgy,
 		earlyRefusal: true, offsetRefusal: true, modes: []string{"default", "fullAccess"},
 		refuse: func(id string, p permission) (inputLine, error) { return agyLine(agy.RefuseLine(id, p.request)) },
 		// Stop closes stdin. There is no safe second cancel on this protocol.

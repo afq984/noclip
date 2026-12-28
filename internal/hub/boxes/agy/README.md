@@ -72,8 +72,8 @@ show live text below its row with a notice. A later match removes both
 by refreshing the page. A tool update or exit revisits an unfinished
 command even after polling stops. `Held` lets
 the hub count this and standalone updates against its live memory limit.
-A new reader after restart starts from SQLite. Persisting supplements
-and reattaching to the output stream are hub work.
+A new reader after restart starts from SQLite. Supplements aren't kept: once no
+page is open, or after a restart or a Resume, only what the file has is shown.
 
 Pass a prompt line and evidence from its own stdout to `Source.Resolve`
 on first output and recheck it at the result. Supply confirmed links
@@ -82,6 +82,12 @@ Walk back from the output in at most 32 batches, matching the turn ID.
 For numbered output also check the following 63 steps for overlap.
 A missing or ambiguous prompt stays unnamed. The hub maps line IDs
 to senders.
+
+In the hub, `boxes/agyview.go` has one reader for each run. Frames wait there for the
+next read, so nothing waits for the file. Every page is served from a copy of the last
+4 MiB of steps. `views.go` reads as `NextRead` asks, after each change of the agent's record
+(a prompt's result is one), and every two seconds while someone looks. If too many frames
+wait or some are dropped, a new reader starts from the file.
 
 ## Recordings
 

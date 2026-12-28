@@ -25,6 +25,7 @@ const (
 type Reader struct {
 	stream
 	retryUntil      time.Time
+	failed          error
 	Links           map[int64]Link
 	source          Source
 	gen, trajectory string
@@ -49,6 +50,10 @@ func NewReader(s Source) *Reader {
 // for a read, but cannot finish or discard any entry.
 func (r *Reader) NextRead() time.Time { return r.next }
 func (r *Reader) Result()             { r.wake(r.now()) }
+
+// Failed is why the last read did, or nil. Refresh itself goes on with what it has.
+func (r *Reader) Failed() error { return r.failed }
+
 func (r *Reader) Ended() {
 	r.source.Running = false
 	r.recheckCalls("")
@@ -182,7 +187,7 @@ func (r *Reader) Refresh(ctx context.Context) (conv.Update, error) {
 		}
 		err = r.revisit(ctx, p.trajectory, rows, p.last)
 	}
-	if err != nil {
+	if r.failed = err; err != nil {
 		if errors.Is(err, ErrInput) {
 			return u, err
 		}
