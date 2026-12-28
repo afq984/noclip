@@ -1488,6 +1488,11 @@ hub-new-agent {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* What a to-do list's row names is words, not a command or a path. */
+.step .target--words {
+  font-family: var(--font-sans);
+  font-size: var(--text-md);
+}
 /* The ellipsis stands where the text starts to be cut; the path itself still reads left to
    right, in its <bdi>. */
 .step .target--path {

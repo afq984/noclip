@@ -1185,12 +1185,16 @@ expand):
 | Bash, exec | `$ go test ./auth/...` · `exit 1` / `12 lines` | description, command (6 lines, then more), output head and tail 20 lines each around "⋯ 1,164 lines ⋯ Show all (48 KB)" |
 | Read | `Read auth.go` · `212 lines` | head, loaded on demand |
 | Edit, apply_patch | `Edit auth.go` · `+4 −2` | server hunks; lines wrap with ↪; ± in gutter and colour |
-| Write | `Write new.go` · `120 lines` | first 40 lines, then more |
+| Write | `Write new.go` · `+120` | first 40 lines, then more |
 | Grep, Glob | `Grep "ErrTimeout"` · `7 matches` | matches |
 | WebFetch, WebSearch | `Fetch example.com` | result text |
 | other / MCP | `‹name›` + first argument | arguments as key: value, then result |
 
-A failed step shows `✕ exit 1`, `failed · 20 lines` or `denied` in the error token and stays folded. One that the user's
+The end of a row says what the step did, told by what it carries and never by the harness. A change shows what it added
+and took away over all its files, a new file only `+120`. A to-do list's row reads "To do" and the item in progress, with
+`1 of 3 done` at its end, where the call carries the whole list. A reply of one line has no count.
+
+A failed step shows `✕ exit 1`, `failed` or `denied` in the error token and stays folded. One that the user's
 Interrupt ended shows `stopped` like any other outcome, and doesn't count as failed.
 Three or more consecutive steps fold into "5 steps 3 commands, 2 edits … 1 failed ›" *(collie)*. The
 count of failures is grey, since failed tries are normal in an agent's work, and is never cut.

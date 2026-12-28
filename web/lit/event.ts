@@ -100,13 +100,37 @@ const size = (r: Result) =>
     : r.images.length > 1
       ? `${r.images.length} pictures`
       : "picture";
-/** What came of a step, at the end of its row. Never by its colour alone. */
+/** What came of a step, at the end of its row. Never by its colour alone. Nothing of a reply of
+ * one line, which says no more than that there was one. */
 const outcome = (r: Result) =>
   r.exit
     ? `✕ exit ${r.exit}`
     : r.status === "denied" || r.status === "stopped"
       ? r.status
-      : `${r.status === "error" ? "failed · " : ""}${size(r)}`;
+      : r.status === "error"
+        ? "failed"
+        : r.lines > 1 || r.images?.length
+          ? size(r)
+          : "";
+/** What a change added and took away, over all its files. */
+function counts(diff: Diff) {
+  let added = 0,
+    removed = 0;
+  for (const file of diff.files) {
+    added += file.added;
+    removed += file.removed;
+  }
+  if (!added && !removed) return nothing;
+  return html`<span class="chip"
+    >${added ? html`<span class="add">+${added}</span>` : nothing}${added && removed ? " " : nothing}${removed ? html`<span class="del">−${removed}</span>` : nothing}</span
+  >`;
+}
+type Plan = NonNullable<Extract<TranscriptEvent, { kind: "call" }>["plan"]>;
+/** How far a to-do list is, without what was dropped from it. */
+function done(plan: Plan) {
+  const kept = plan.filter((p) => p.status !== "dropped");
+  return `${kept.filter((p) => p.status === "done").length} of ${kept.length} done`;
+}
 
 @customElement("hub-event")
 export class HubEvent extends SignalWatcher(LitElement) {
@@ -210,6 +234,28 @@ export class HubEvent extends SignalWatcher(LitElement) {
       >
         Open file</button
       >${picture ? html`<hub-picture .model=${this.model} .machine=${machine} .link=${{ path, target: path, width: picture.width, height: picture.height }} .since=${since} step></hub-picture>` : nothing}`;
+  }
+  /** At the end of a step's row: that it went wrong, or what it did, told by what the events
+   * carry and never by the harness. */
+  private rowEnd(e: Extract<TranscriptEvent, { kind: "call" }>) {
+    const r = this.result;
+    if (r && (wentWrong(r) || r.exit || r.status === "stopped"))
+      return html`<span class=${`chip ${wentWrong(r) ? "chip--danger" : ""}`}
+        >${outcome(r)}</span
+      >`;
+    const diff = e.diff ?? r?.diff;
+    if (diff) return counts(diff);
+    if (e.plan?.length) return html`<span class="chip">${done(e.plan)}</span>`;
+    const words = r
+      ? outcome(r)
+      : this.model.agent?.ask?.callId === e.callId
+        ? "waiting for you"
+        : "";
+    return words
+      ? html`<span class=${`chip ${r ? "" : "chip--attention"}`}
+          >${words}</span
+        >`
+      : nothing;
   }
   private stepPicture(e: Extract<TranscriptEvent, { kind: "call" }>) {
     return (
@@ -760,7 +806,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
             }}
           >
             ${stepIcon(e.name === planning ? "plan" : e.tool)}<span class="tool"
-              >${e.tool === "task" ? `Agent · ${e.agent?.type ?? "Subagent"}` : e.name === planning ? "Started planning" : e.name}</span
+              >${e.tool === "task" ? `Agent · ${e.agent?.type ?? "Subagent"}` : e.name === planning ? "Started planning" : e.plan?.length ? "To do" : e.name}</span
             >${
               e.name === planning
                 ? nothing
@@ -771,11 +817,12 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
                         >${shownPath(e.path, this.model.agent?.cwd)}</bdi
                       ></span
                     >`
-                  : html`<span class="target"
-                      >${e.command?.text ?? e.title}</span
+                  : html`<span
+                      class=${`target ${e.plan?.length ? "target--words" : ""}`}
+                      >${e.plan?.length ? (e.plan.find((p) => p.status === "in_progress")?.title ?? "") : (e.command?.text ?? e.title)}</span
                     >`
             }
-            ${this.result ? html`<span class=${`chip ${wentWrong(this.result) ? "chip--danger" : ""}`}>${outcome(this.result)}</span>` : e.diff ? html`<span class="chip"><span class="add">+${e.diff.files.reduce((n, f) => n + f.added, 0)}</span> <span class="del">−${e.diff.files.reduce((n, f) => n + f.removed, 0)}</span></span>` : this.model.agent?.ask?.callId === e.callId ? html`<span class="chip chip--attention">waiting for you</span>` : nothing}
+            ${this.rowEnd(e)}
             <span class="chev" aria-hidden="true"></span>
           </button>
           <div

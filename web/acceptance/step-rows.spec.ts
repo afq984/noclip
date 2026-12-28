@@ -232,7 +232,7 @@ async function atTheEnd(rows: Locator) {
 test("a step that went wrong says so in words", async ({ page }) => {
   const outcomes = [
     ["ok", undefined, "20 lines"],
-    ["error", undefined, "failed · 20 lines"],
+    ["error", undefined, "failed"],
     ["error", 2, "✕ exit 2"],
     ["denied", undefined, "denied"],
     ["stopped", undefined, "stopped"], // by the user's Interrupt, so not in red
@@ -621,3 +621,70 @@ for (const size of sizes) {
     expect(seen[0]!.column).toBeLessThan(seen[2]!.column);
   });
 }
+
+test("a step's row ends with what it did, told by what it carries", async ({
+  page,
+}) => {
+  const file = (path: string, added: number, removed: number) => ({
+    path,
+    op: "modify" as const,
+    added,
+    removed,
+  });
+  const plan = [
+    { title: "Read the test", status: "done" },
+    { title: "Fix the race", status: "in_progress" },
+    { title: "Run it 50 times", status: "pending" },
+    { title: "Rewrite it all", status: "dropped" },
+  ];
+  const steps = [
+    // Two files: the sums.
+    {
+      name: "apply_patch",
+      diff: { files: [file("a", 3, 1), file("b", 2, 0)] },
+    },
+    // Only a result carries the change: a new file.
+    { name: "Write", result: { diff: { files: [file("c", 120, 0)] } } },
+    { name: "TodoWrite", plan },
+    { name: "Bash", result: { lines: 1 } },
+    { name: "Bash", result: { lines: 0 } },
+    { name: "Bash", result: { lines: 2 } },
+    { name: "Edit", diff: { files: [file("a", 1, 1)] }, status: "error" },
+  ];
+  const events = steps.flatMap(({ name, diff, plan, result, status }, i) => [
+    {
+      kind: "call",
+      id: `${3 * i}:0`,
+      callId: `c${i}`,
+      tool: "other",
+      name,
+      title: "step",
+      ...(diff ? { diff } : {}),
+      ...(plan ? { plan } : {}),
+    },
+    {
+      kind: "result",
+      id: `${3 * i + 1}:0`,
+      callId: `c${i}`,
+      status: status ?? "ok",
+      lines: 1,
+      text: "ok",
+      ...result,
+    },
+    { kind: "text", id: `${3 * i + 2}:0`, text: "ok" },
+  ]) as TranscriptEvent[];
+  await page.route("**/fixtures/claude.json", (r) =>
+    r.fulfill({ json: { ...claude, events } }),
+  );
+  await page.goto("/a/local/claude?mock=1");
+  const rows = page.locator(".tool-toggle");
+  await expect(rows).toHaveText([
+    /^\s*apply_patch\s*step\s*\+5 −1\s*$/,
+    /^\s*Write\s*step\s*\+120\s*$/,
+    /^\s*To do\s*Fix the race\s*1 of 3 done\s*$/,
+    /^\s*Bash\s*step\s*$/,
+    /^\s*Bash\s*step\s*$/,
+    /^\s*Bash\s*step\s*2 lines\s*$/,
+    /^\s*Edit\s*step\s*failed\s*$/,
+  ]);
+});

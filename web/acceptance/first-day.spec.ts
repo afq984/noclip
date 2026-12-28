@@ -523,8 +523,9 @@ test("a conversation says its records in the reader's words", async ({
     });
   });
   await page.goto("/a/local/claude?mock=1");
-  await expect(page.getByRole("button", { name: /^Bash/ })).toContainText(
-    "1 line",
+  // A reply of one line is no count at its step's row.
+  await expect(page.getByRole("button", { name: /^Bash/ })).not.toContainText(
+    "line",
   );
   await expect(page.getByText("1 lines")).toHaveCount(0);
   const rows = page.locator("summary.step");
