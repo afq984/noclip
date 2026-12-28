@@ -107,7 +107,7 @@ begins anew with the message (**measured** for a command with 0.177.3 and 0.180.
 
 - **`/compact`** is `thread/compact/start`, a turn of its own. The answer is empty and names no turn, and Codex takes no
   words with it, so the hub refuses a message that has some (`takes_no_words`). It's taken when a turn begins whose first
-  item is `contextCompaction`, or that ends without an item.
+  item is `contextCompaction`, or that ends without an item, and that no other request began: two in a row have a turn each.
 - **`/review`** is `review/start`, also a turn of its own: with words a `custom` target with them, else
   `uncommittedChanges`. Codex then begins a second turn within it, in the same thread, whose end it never tells. An
   Interrupt has to name that inner turn: Codex refuses the outer one's name. Until Codex has named it, the hub waits up to
@@ -117,9 +117,13 @@ begins anew with the message (**measured** for a command with 0.177.3 and 0.180.
 - **A skill** goes along with the message as a second input, `{type: "skill", name, path}`, into the open turn as well.
   If its file is gone, Codex says nothing and takes the text alone. So the hub looks the name up as the message goes, and
   refuses one whose skill has gone (`skill_gone`). The name decides: a skill whose file moved is used from there.
+  What a message is was settled when it was held, or by the first list after that (`noclip-codex-skill/1`, or plain text):
+  one that named a skill never goes as text alone, and a word that named none isn't one later.
 - **The list** is `skills/list`, asked for before the thread, and again at each `skills/changed`. Until it's there, a message
-  that may name a skill waits. A Codex that answers with an error has no skills. The hub keeps the names of skills that went.
-- **A held message** that begins as a command has a line version of its own (`noclip-codex-slash/1`). A hub from before this
+  that may name a skill waits. The question's ID has the number of changes before it, so an answer from before the last one
+  counts for nothing. A Codex that answers with an error is asked three times. Then none of its skills is used until the
+  next change, as Codex would say nothing of one that's gone. The hub keeps the names of skills that went.
+- **A held message** that begins as a command has a line version of its own (`noclip-codex-slash/1` or `noclip-codex-skill/1`). A hub from before this
   doesn't know it: it leaves the message on hold, and those behind it, until the user takes it back.
 - **Going back a version during a review:** the older hub takes the inner turn for a conflict and suspends the agent. Stop
   and Resume help.

@@ -141,7 +141,7 @@ type liveLoop struct {
 	stuck  sync.Map          // messages whose failure is logged, by number
 	owed   map[string]bool   // runs that may still be owed a refusal
 	asked  sync.Map          // by run, what of its models it was asked for
-	skills map[string]int    // by run, after which change of its skills it was asked for them
+	skills sync.Map          // by run, after which change of its skills it was asked for them
 	stops  map[string]*stopping
 	left   map[string]leftOpen // runs whose process is gone and output isn't
 	others others              // programs in the sessions of the host's agents
@@ -154,7 +154,7 @@ type liveLoop struct {
 func (m *Manager) live(r *router, pass outputPass, wake <-chan struct{}) error {
 	ctx, cancel := context.WithCancel(r.ctx)
 	x := &liveLoop{router: r, m: m, own: client.New(fmt.Sprintf("/proc/self/fd/%d", r.socket), r.client.Instance()),
-		owed: make(map[string]bool), skills: make(map[string]int), stops: make(map[string]*stopping), left: make(map[string]leftOpen)}
+		owed: make(map[string]bool), stops: make(map[string]*stopping), left: make(map[string]leftOpen)}
 	defer x.beside.Wait()
 	defer x.forgetLeft()
 	defer x.own.Close()

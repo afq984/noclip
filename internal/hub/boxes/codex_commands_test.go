@@ -24,7 +24,7 @@ func TestCodexCommandLines(t *testing.T) {
 	p := newCodexPeer(t, "create", "")
 	p.paired(t, "device")
 	p.exec(t, "UPDATE box_processes SET startup='ready'")
-	p.writes(t, p.k, threadReply(thread1), `{"id":"skills/list:`+firstLine+`","result":{"data":`+tidySkill+"}}\n")
+	p.writes(t, p.k, threadReply(thread1), `{"id":"skills/list/0:`+firstLine+`","result":{"data":`+tidySkill+"}}\n")
 	next := func() (w input, send bool, err error) {
 		t.Helper()
 		heads, err := p.holdHeads(t.Context(), p.b)
@@ -259,11 +259,22 @@ func TestCodexCommandLines(t *testing.T) {
 	reads("a /compact with words", words, "done refused")
 
 	// Once Codex says that its skills changed, a message that may name one waits for the new list.
-	lists := func(skills string) {
+	asks := func() (n int) {
 		t.Helper()
-		p.writes(t, p.k, `{"id":"skills/list:`+firstLine+`","result":{"data":`+skills+"}}\n")
+		in, err := p.l.outputStart(t.Context(), p.k)
+		check(t, err)
+		_, n = codex.Lists(in.Checkpoint.State)
+		return n
+	}
+	answers := func(n int, says string) {
+		t.Helper()
+		p.writes(t, p.k, fmt.Sprintf(`{"id":"skills/list/%d:%s",%s}`+"\n", n, firstLine, says))
 	}
 	const changed = `{"method":"skills/changed","params":{}}` + "\n"
+	lists := func(skills string) {
+		t.Helper()
+		answers(asks(), `"result":{"data":`+skills+"}")
+	}
 	hold("/tidy up")
 	p.writes(t, p.k, changed)
 	turnedDown("a skill, while that isn't known", "")
@@ -276,12 +287,74 @@ func TestCodexCommandLines(t *testing.T) {
 	went := hold("/tidy up")
 	turnedDown("a skill that has gone", "skill_gone")
 	reads("a skill that has gone", went, "done refused")
+	p.writes(t, p.k, changed)
 	lists(tidySkill)
 	hold("/tidy up")
 	w = goes("a skill that is there again", "turn/start", skill)
 	written(w)
 	accepts(w, "again")
 	p.writes(t, p.k, codexTurn(thread1, "again", "completed"))
+
+	// What a message is was settled when it was held, or by the first list since. A skill that went
+	// is refused, however many others there are, and a word that named none stays one.
+	taken := func(w input) {
+		t.Helper()
+		written(w)
+		turn++
+		accepts(w, fmt.Sprint("t", turn))
+		p.writes(t, p.k, codexTurn(thread1, fmt.Sprint("t", turn), "completed"))
+	}
+	full := strings.Replace(tidySkill, `"enabled":true}`, `"enabled":false}`, 1)
+	for i := range 198 {
+		full = strings.Replace(full, "]}]", fmt.Sprintf(`,{"name":"s%d","path":"/s/SKILL.md","enabled":true}]}]`, i), 1)
+	}
+	hold("/tidy up")
+	hold("/mend it")
+	p.writes(t, p.k, changed)
+	lists(full)
+	turnedDown("a skill that went as many came", "skill_gone")
+	p.writes(t, p.k, changed)
+	mends := strings.ReplaceAll(tidySkill, "tidy", "mend")
+	lists(mends)
+	if w = goes("a word that named no skill", "turn/start", `/mend it`); strings.Contains(string(w.Body), `"skill"`) {
+		t.Errorf("it goes with a skill: %s", w.Body)
+	}
+	taken(w)
+	// One that was held while Codex was asked is settled by the answer.
+	p.writes(t, p.k, changed)
+	hold("/patch it")
+	lists(mends)
+	p.writes(t, p.k, changed)
+	lists(strings.ReplaceAll(tidySkill, "tidy", "patch"))
+	if w = goes("a word that the answer had not", "turn/start", `/patch it`); strings.Contains(string(w.Body), `"skill"`) {
+		t.Errorf("it goes with a skill: %s", w.Body)
+	}
+	taken(w)
+
+	hold("/sew it")
+	p.writes(t, p.k, changed)
+	lists(strings.ReplaceAll(tidySkill, "tidy", "sew"))
+	if w = goes("a word that Codex had no skill for as it was held", "turn/start", `/sew it`); strings.Contains(string(w.Body), `"skill"`) {
+		t.Errorf("it goes with a skill: %s", w.Body)
+	}
+	taken(w)
+	hold("/sew on")
+	p.exec(t, "UPDATE agent_commands SET list='[]'")
+	turnedDown("a skill that noclip has nothing of any more", "skill_gone")
+
+	// Codex can't say what it has now: what noclip had isn't used, nor is a late answer.
+	p.writes(t, p.k, changed)
+	lists(tidySkill)
+	hold("/tidy up")
+	p.writes(t, p.k, changed)
+	late := asks() - 1
+	answers(late, `"result":{"data":`+tidySkill+"}")
+	waits("after a late answer")
+	for i := range 3 {
+		waits(fmt.Sprint("after ", i, " failures"))
+		answers(asks(), `"error":{"code":-32603,"message":"no"}`)
+	}
+	turnedDown("a skill that Codex can't say it has", "skill_gone")
 
 	// Codex refuses one: the message says so, and the next goes.
 	refused := hold("/compact")
@@ -372,6 +445,28 @@ func TestCodexCommands(t *testing.T) {
 	until(t, "the review to end", func() bool { return f.turnOf(t, id, a.Agent) == "" })
 	if in, err = os.ReadFile(dir + "/in"); err != nil || !strings.Contains(string(in), `"turnId":"inner"`) {
 		t.Errorf("the Interrupt names no inner turn (%v): %s", err, in)
+	}
+}
+
+// A question for the skills that the box doesn't take is asked again: a message may wait for the
+// answer.
+func TestSkillsAskedAgain(t *testing.T) {
+	withCodex(t)
+	f := liveFleet(t, 1)
+	f.codexAgent(t, f.ids[0], "a", map[string]string{"thread": thread1})
+	f.ready(t, f.ids[0], "a")
+	r := f.opened(t, f.ids[0])
+	all, err := r.liveAgents(t.Context())
+	check(t, err)
+	x, a := &liveLoop{router: r, m: f.m}, all[0]
+	a.state, a.Process = nil, 99 // which there isn't
+	x.askSkills(a)
+	if _, asked := x.skills.Load(a.Run); !asked {
+		t.Error("it wasn't asked")
+	}
+	x.beside.Wait()
+	if _, asked := x.skills.Load(a.Run); asked {
+		t.Error("the next pass wouldn't ask")
 	}
 }
 

@@ -54,7 +54,7 @@ type inputLine struct {
 // A prompt the relay didn't write returns to its hold in wire format.
 // Use its saved version even when the harness is no longer offered.
 func (l inputLine) heldText() string {
-	if l.LineVersion == textVersion || l.LineVersion == slashVersion {
+	if l.LineVersion == textVersion || l.LineVersion == slashVersion || l.LineVersion == skillVersion {
 		var text string
 		if json.Unmarshal(l.Body, &text) == nil {
 			return text
@@ -588,8 +588,9 @@ func takeBack(ctx context.Context, c *sql.Conn, w input, stopped bool) error {
 		if err != nil {
 			return err
 		}
-		if codex.PromptSkill(w.Body) == nil { // it was found to be no command
-			line.LineVersion = textVersion
+		line.LineVersion = textVersion // and what it was found to be, it stays
+		if codex.PromptSkill(w.Body) != nil {
+			line.LineVersion = skillVersion
 		}
 		if err := changeOne(ctx, c, "UPDATE box_requests SET body=?,line_version=?,line_bytes=? WHERE box=? AND hub_id=? AND state='dispatched'",
 			line.Body, line.LineVersion, len(line.Body), w.Box, w.HubID); err != nil {

@@ -506,7 +506,7 @@ func stepLine(step string) (inputLine, error) {
 	line, err := codex.InitializeLine(firstLine)
 	if step == "thread" {
 		line, err = codex.ThreadLine(secondLine, codex.Start{Folder: "/work"})
-		skills, _ := codex.SkillsLine(firstLine, "/work")
+		skills, _ := codex.SkillsLine(firstLine, "/work", 0)
 		list, _ := codex.ModelsLine(firstLine)
 		line.Bytes = slices.Concat(line.Bytes, skills.Bytes, list.Bytes)
 	}

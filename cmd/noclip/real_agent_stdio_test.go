@@ -452,7 +452,7 @@ func TestRealCodexCommands(t *testing.T) {
 		reads("control")
 		send(codex.ThreadLine(id(2), s))
 		thread := reads("session").Correlation
-		send(codex.SkillsLine(id(3), folder))
+		send(codex.SkillsLine(id(3), folder, 0))
 		var said struct{ Commands []codex.SlashCommand }
 		if err := json.Unmarshal(reads("commands").Payload, &said); err != nil {
 			t.Fatal(err)

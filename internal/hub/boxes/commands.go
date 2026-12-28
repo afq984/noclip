@@ -28,8 +28,12 @@ func saveCommands(ctx context.Context, c *sql.Conn, k child, payload []byte) err
 		now.Commands = codex.KeepGone(old, now.Commands)
 		payload, _ = json.Marshal(now)
 	}
-	return changeOne(ctx, c, `INSERT OR REPLACE INTO agent_commands(box,agent,list)
+	err := changeOne(ctx, c, `INSERT OR REPLACE INTO agent_commands(box,agent,list)
 		SELECT box,agent,coalesce(CAST(?3 AS TEXT)->'commands','[]') FROM box_starts WHERE box=?1 AND job=?2`, k.Box, k.Job, payload)
+	if err != nil || harness != "codex" {
+		return err
+	}
+	return settleHeld(ctx, c, k.Box, k.Job)
 }
 
 // AgentCommands is what an agent's harness said last that it takes as commands, in

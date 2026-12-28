@@ -53,12 +53,35 @@ func ReviewLine(id, thread, of string) (adapter.Line, error) {
 	return request(id, reviewStart, object{"threadId": thread, "target": target})
 }
 
-// SkillsLine asks which skills there are in a folder.
-func SkillsLine(id, folder string) (adapter.Line, error) {
-	if !directory(folder) {
+// SkillsLine asks which skills there are in a folder, after so many changes. The answer tells that
+// number again: one from before the last change says nothing of now.
+func SkillsLine(id, folder string, changes int) (adapter.Line, error) {
+	if !directory(folder) || changes < 0 || !uuid.MatchString(id) {
 		return adapter.Line{}, ErrInput
 	}
-	return request(id, skillsList, object{"cwds": []string{folder}})
+	b, err := json.Marshal(object{"id": fmt.Sprintf("%s/%d:%s", skillsList, changes, id), "method": skillsList, "params": object{"cwds": []string{folder}}})
+	return adapter.Line{ID: id, Bytes: append(b, '\n')}, err
+}
+
+// maxAsks is how often Codex is asked for its skills, if it fails to say them.
+const maxAsks = 3
+
+// skills takes the answer to a SkillsLine. ok is false for one that's out of date, or is no use
+// and is asked for again. Once that was tried enough, no skill can be used: what noclip had may be
+// gone, and Codex would leave it out without a word.
+func (s *state) skills(changes string, result json.RawMessage) (list []SlashCommand, ok bool) {
+	if changes != fmt.Sprint(s.Changes) || s.Listed {
+		return nil, false
+	}
+	if list, ok = commands(result); !ok {
+		if s.Unsaid++; s.Unsaid < maxAsks {
+			s.Changes++
+			return nil, false
+		}
+		list = Commands()
+	}
+	s.Listed, s.Unsaid = true, 0
+	return list, true
 }
 
 // SlashCommand is what an agent takes as a command, in the hub's words.
@@ -77,16 +100,18 @@ type SlashCommand struct {
 // KeepGone adds to a new list the skills that only the old one has, as gone: a message can still
 // name one, which Codex would take for plain words.
 func KeepGone(old, now []SlashCommand) []SlashCommand {
+	gone := 0
 	for _, c := range old {
-		if c.Path != "" && len(now) < maxSkills && !slices.ContainsFunc(now, func(n SlashCommand) bool { return n.Name == c.Name }) {
+		if c.Path != "" && gone < maxSkills && !slices.ContainsFunc(now, func(n SlashCommand) bool { return n.Name == c.Name }) {
 			now = append(now, SlashCommand{Name: c.Name, Path: c.Path, Gone: true})
+			gone++
 		}
 	}
 	return now
 }
 
 // Lists says whether noclip has the agent's skills as they are now, and how often Codex has said
-// that they changed.
+// that they changed, or couldn't say them.
 func Lists(saved []byte) (listed bool, changes int) {
 	var s state
 	json.Unmarshal(saved, &s)

@@ -56,8 +56,8 @@ func TestCommandLines(t *testing.T) {
 			t.Errorf("%s (%v, %v)", line.Bytes, err, err2)
 		}
 	}
-	list, err := SkillsLine(id(1), "/w")
-	if err != nil || !strings.Contains(string(list.Bytes), `"params":{"cwds":["/w"]}`) {
+	list, err := SkillsLine(id(1), "/w", 2)
+	if err != nil || !strings.Contains(string(list.Bytes), `"params":{"cwds":["/w"]}`) || !strings.Contains(string(list.Bytes), `"id":"skills/list/2:`+id(1)) {
 		t.Errorf("%s (%v)", list.Bytes, err)
 	}
 	for what, f := range map[string]func() (adapter.Line, error){
@@ -68,7 +68,7 @@ func TestCommandLines(t *testing.T) {
 		"skill's name":     func() (adapter.Line, error) { return PromptLine(id(1), thread, "a", &Skill{"", "/a"}, "", "") },
 		"skill's path":     func() (adapter.Line, error) { return PromptLine(id(1), thread, "a", &Skill{"a", "a"}, "", "") },
 		"steered skill":    func() (adapter.Line, error) { return SteerLine(id(1), thread, "a", "a", &Skill{"a", ""}) },
-		"folder of a list": func() (adapter.Line, error) { return SkillsLine(id(1), "w") },
+		"folder of a list": func() (adapter.Line, error) { return SkillsLine(id(1), "w", 0) },
 	} {
 		if line, err := f(); err == nil {
 			t.Errorf("without a good %s: %s", what, line.Bytes)
@@ -90,7 +90,7 @@ func TestSkills(t *testing.T) {
 		skill("nowhere", "SKILL.md", "user", `,"enabled":true`),
 		skill("ship", "/h/.codex/skills/ship/SKILL.md", "user", `,"enabled":true,"interface":null`),
 	}, ",")
-	out := decode(t, adapter.Input{Session: thread, Stdout: []byte(`{"id":"skills/list:` + id(2) + `","result":{"data":[{"cwd":"/w","errors":[],"skills":[` + list + `]}]}}` + "\n")})
+	out := decode(t, adapter.Input{Session: thread, Stdout: []byte(`{"id":"skills/list/0:` + id(2) + `","result":{"data":[{"cwd":"/w","errors":[],"skills":[` + list + `]}]}}` + "\n")})
 	want := `{"commands":[{"name":"tidy","description":"For tidy.","own":true,"files":true,"path":"/w/.codex/skills/tidy/SKILL.md"},` +
 		`{"name":"ship","description":"For ship.","own":true,"files":true,"path":"/h/.codex/skills/ship/SKILL.md"},` +
 		`{"name":"compact","description":"Shorten the conversation so far, to free up context.","bare":true,"alone":true},` +
@@ -99,12 +99,46 @@ func TestSkills(t *testing.T) {
 	if len(out.Observations) != 1 || out.Observations[0].Kind != "commands" || string(out.Observations[0].Payload) != want {
 		t.Errorf("%+v\n%s", out.Observations, out.Observations[0].Payload)
 	}
-	// A Codex that can't say has its own two all the same: the hub knows them.
+	// One that can't say is asked again, a few times. Then it has its own two alone, so that none that
+	// may have gone is used. An answer to an earlier question changes nothing, nor does a second one.
 	for _, says := range []string{`"error":{"code":-32600,"message":"unknown variant"}`, `"result":{"data":{}}`} {
-		if out := decode(t, adapter.Input{Session: thread, Stdout: []byte(`{"id":"skills/list:` + id(2) + `",` + says + "}\n")}); len(out.Observations) != 1 || out.Observations[0].Kind != "control" || len(out.Faults) > 0 {
-			t.Errorf("after %s: %+v", says, out)
-		} else if listed, _ := Lists(out.State); !listed {
-			t.Errorf("after %s a message waits for skills", says)
+		answer := func(n int, says string) string {
+			return fmt.Sprintf(`{"id":"skills/list/%d:%s",%s}`+"\n", n, id(2), says)
+		}
+		good := `"result":{"data":[{"skills":[` + skill("tidy", "/w/tidy/SKILL.md", "repo", `,"enabled":true`) + `]}]}`
+		in, lists := "", ""
+		for i, step := range []struct {
+			says   string
+			listed bool
+			asks   int
+			lists  string // what the last answer had listed
+		}{
+			{answer(0, good), true, 0, "3 commands"},
+			{`{"method":"skills/changed","params":{}}` + "\n", false, 1, ""},
+			{answer(0, good), false, 1, ""},
+			{answer(1, says), false, 2, ""},
+			{answer(1, good), false, 2, ""},
+			{answer(2, says), false, 3, ""},
+			{answer(3, says), true, 3, "2 commands"},
+			{answer(3, good), true, 3, ""},
+			{`{"method":"skills/changed","params":{}}` + "\n", false, 4, ""},
+			{answer(4, says), false, 5, ""},
+			{answer(5, good), true, 5, "3 commands"},
+		} {
+			in += step.says
+			out := decode(t, adapter.Input{Session: thread, Stdout: []byte(in)})
+			listed, asks := Lists(out.State)
+			var all []string
+			for _, o := range out.Observations {
+				if o.Kind == "commands" {
+					all = append(all, fmt.Sprint(strings.Count(string(o.Payload), `"name"`), " commands"))
+				}
+			}
+			now := strings.Join(all, ", ")
+			got := strings.TrimPrefix(strings.TrimPrefix(now, lists), ", ")
+			if lists = now; listed != step.listed || asks != step.asks || got != step.lists || len(out.Faults) > 0 {
+				t.Errorf("%s, step %d: listed %v, asked %d, lists %q: %+v", says, i, listed, asks, got, out.Faults)
+			}
 		}
 	}
 	changed := `{"method":"skills/changed","params":{}}` + "\n"
@@ -126,6 +160,17 @@ func TestKeepGone(t *testing.T) {
 	}
 	if list = KeepGone(list, []SlashCommand{c}); !slices.Equal(list, []SlashCommand{c, {Name: "b", Path: "/b", Gone: true}}) {
 		t.Errorf("%+v", list)
+	}
+	// Also where there's no room for more that can be used.
+	var many []SlashCommand
+	for i := range maxSkills {
+		many = append(many, SlashCommand{Name: fmt.Sprint("s", i), Path: "/s"})
+	}
+	if list = KeepGone([]SlashCommand{a}, many); len(list) != maxSkills+1 || !list[maxSkills].Gone {
+		t.Errorf("%d, %+v", len(list), list[len(list)-1])
+	}
+	if list = KeepGone(many, []SlashCommand{a, b}); len(list) != maxSkills+2 || len(KeepGone(list, []SlashCommand{{Name: Review}})) != maxSkills+1 {
+		t.Errorf("%d", len(list))
 	}
 }
 

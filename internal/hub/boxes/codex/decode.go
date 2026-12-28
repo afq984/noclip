@@ -58,6 +58,9 @@ type state struct {
 	// changed, as it did so many times.
 	Listed  bool `json:",omitempty"`
 	Changes int  `json:",omitempty"`
+	// Unsaid is how often it has failed to say them since. Each time counts as a change, so that
+	// it's asked again.
+	Unsaid int `json:",omitempty"`
 	// Open says that Codex didn't go on with the thread, as another Codex had it open.
 	Open bool `json:",omitempty"`
 }
@@ -272,7 +275,7 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 		// Codex counts once a step's tools have ended, and right before it asks the model again.
 		s.Worked, s.Between = false, s.Between || s.Worked
 	case f.Method == "skills/changed":
-		s.Listed, s.Changes = false, s.Changes+1
+		s.Listed, s.Changes, s.Unsaid = false, s.Changes+1, 0
 	case f.Method == "configWarning":
 		if n := leftOut(f.Params); n != nil {
 			o.Kind, o.Payload = "leftOut", payload(n)
@@ -355,6 +358,10 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 		return false
 	}
 	method, key := id[:sep], id[sep+1:]
+	changes, asked := strings.CutPrefix(method, skillsList+"/")
+	if asked {
+		method = skillsList
+	}
 	if !uuid.MatchString(key) {
 		return false
 	}
@@ -414,8 +421,7 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 			return true
 		}
 	case skillsList:
-		s.Listed = true // also if Codex can't say it: no message waits for that
-		if list, ok := commands(f.Result); ok {
+		if list, ok := s.skills(changes, f.Result); ok {
 			o.Kind, o.Payload = "commands", payload(object{"commands": list})
 		}
 	case compactStart:
