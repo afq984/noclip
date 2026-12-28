@@ -456,3 +456,72 @@ test("a question asked under Screen has its button once back", async ({
   await view("transcript");
   await expect(ask).toHaveCount(1);
 });
+
+for (const size of sizes) {
+  test(`a change's line numbers stay whole, ${size.name}`, async ({
+    newPage,
+  }) => {
+    const page = await opened(newPage, size);
+    await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+    await page.evaluate(() => {
+      const diff = {
+        files: [
+          {
+            path: "a.go",
+            op: "modify" as const,
+            added: 3,
+            removed: 3,
+            hunks: [98, 998, 9990, 12345].map((at) => ({
+              old: [at, 3] as [number, number],
+              new: [at, 3] as [number, number],
+              lines: [" a", "-b", "+c", " d"],
+            })),
+          },
+        ],
+      };
+      window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [
+        {
+          id: "900:0",
+          kind: "call",
+          callId: "c1",
+          name: "Edit",
+          tool: "edit",
+          title: "a.go",
+          path: "a.go",
+          diff,
+        },
+        {
+          id: "901:0",
+          kind: "result",
+          callId: "c1",
+          status: "ok",
+          lines: 1,
+          text: "ok",
+        },
+      ]);
+    });
+    await page.getByTestId("tool-toggle").last().click();
+    const lines = page.locator(".dl:not(.h)");
+    await expect(lines).toHaveCount(16);
+    const seen = await lines.evaluateAll((all) =>
+      all.map((line) => {
+        const [, next, sign, text] = [...line.children].map((cell) =>
+          cell.getBoundingClientRect(),
+        );
+        return {
+          height: line.getBoundingClientRect().height,
+          code: Math.round(text!.left),
+          apart: [...line.querySelectorAll(".n")].every(
+            (n) => n.scrollWidth <= n.clientWidth,
+          ),
+          before: next!.right <= sign!.left,
+        };
+      }),
+    );
+    // One line high each, and up to four digits all code starts at the same place.
+    expect(new Set(seen.map((line) => line.height)).size).toBe(1);
+    expect(new Set(seen.slice(0, 12).map((line) => line.code)).size).toBe(1);
+    expect(seen.every((line) => line.apart && line.before)).toBe(true);
+  });
+}

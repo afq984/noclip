@@ -1736,7 +1736,10 @@ div.step--said:hover {
 }
 .dl {
   display: grid;
-  grid-template-columns: 3ch 3ch 2ch minmax(0, 1fr);
+  /* A number has room for four digits; a longer one takes more, and none is broken. */
+  grid-template-columns:
+    repeat(2, minmax(calc(4ch + var(--space-1)), max-content))
+    2ch minmax(0, 1fr);
   font: var(--text-sm) / var(--leading-sm) var(--font-mono);
 }
 .dl > span {
@@ -1749,6 +1752,7 @@ div.step--said:hover {
   padding-right: var(--space-1);
   font-variant-numeric: tabular-nums;
   user-select: none;
+  white-space: nowrap;
 }
 .dl .s {
   text-align: center;
@@ -6730,11 +6734,8 @@ hub-chat-message {
 .xs-code {
   tab-size: 4;
 }
-.xs .dl {
-  grid-template-columns: 4ch 4ch 2ch minmax(0, 1fr);
-}
 .xs .dl--code {
-  grid-template-columns: 4ch minmax(0, 1fr);
+  grid-template-columns: calc(4ch + var(--space-2)) minmax(0, 1fr);
 }
 .xs-url {
   font: var(--text-sm) / var(--leading-sm) var(--font-mono);
@@ -6757,7 +6758,7 @@ hub-chat-message {
   min-height: 32px;
 }
 .dl--code {
-  grid-template-columns: 4ch minmax(0, 1fr);
+  grid-template-columns: calc(4ch + var(--space-2)) minmax(0, 1fr);
 }
 .dl--code .n {
   padding-right: var(--space-2);

@@ -274,3 +274,43 @@ test("unparsed patch keeps its original text visible", async ({ page }) => {
   await expect(card).toContainText("Couldn't parse this patch");
   await expect(card).toContainText("unrecognized patch text");
 });
+
+test("line numbers of a held file and change stay whole", async ({ page }) => {
+  await open(page, "bash");
+  const card = page.getByTestId("ask-card");
+  const heights = () =>
+    card
+      .locator(".dl:not(.h)")
+      .evaluateAll((all) => [
+        ...new Set(all.map((line) => line.getBoundingClientRect().height)),
+      ]);
+  await page.evaluate(() =>
+    window.__mockHub!.patchAsk({
+      tool: { name: "Write", kind: "write" },
+      input: { path: "a.txt", content: { text: "a\n".repeat(1200) } },
+    }),
+  );
+  await expect(card.locator(".dl--code")).toHaveCount(1200);
+  expect(await heights()).toHaveLength(1);
+  await page.evaluate(() =>
+    window.__mockHub!.patchAsk({
+      tool: { name: "Edit", kind: "edit" },
+      input: {
+        path: "a.txt",
+        diff: {
+          path: "a.txt",
+          op: "modify",
+          added: 1,
+          removed: 1,
+          hunks: [98, 998, 1200].map((at) => ({
+            old: [at, 3] as [number, number],
+            new: [at, 3] as [number, number],
+            lines: [" a", "-b", "+c", " d"],
+          })),
+        },
+      },
+    }),
+  );
+  await expect(card.locator(".dl:not(.h)")).toHaveCount(12);
+  expect(await heights()).toHaveLength(1);
+});
