@@ -12,6 +12,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
 import { chromium } from "@playwright/test";
 import { standin } from "../../.claude/skills/verify/standin.mjs";
 import { continueHere, send, steps, until } from "../../.claude/skills/verify/steps.mjs";
@@ -85,7 +86,21 @@ const unknown = placed.filter((name) => !all.has(name));
 if (unplaced.length || unknown.length) throw Error(`no shard runs ${unplaced.join(", ")}; there is no step ${unknown.join(", ")}`);
 const shards = Number(process.env.TEST_TOTAL_SHARDS), shard = Number(process.env.TEST_SHARD_INDEX);
 if (shards > 1 && shards !== parts.length) throw Error(`shard_count is ${shards}, and there are ${parts.length} parts`);
-const mine = shards > 1 ? [parts[shard]] : parts;
+// `--step NAME` or `--step FILE`, any number of them: those alone, in that order, after pairing.
+const { values: args } = parseArgs({ options: { step: { type: "string", multiple: true, default: [] }, mib: { type: "string" } } });
+if (args.step.length && shard > 0) process.exit(0);
+const chosen = [];
+for (const step of args.step) {
+  if (step.endsWith(".mjs")) {
+    const own = await load(step);
+    all.set(own.name, own);
+    chosen.push(own.name);
+  } else if (all.has(step)) chosen.push(step);
+  else throw Error(`there is no step ${step}; there are: ${[...all.keys()].join(", ")}`);
+}
+// The long conversation is made for the steps that are about it.
+const mine = chosen.length ? [{ mib: Number(args.mib ?? (chosen.some((name) => parts[0].steps.includes(name)) ? parts[0].mib : 1)), goOn: true, steps: chosen }]
+  : shards > 1 ? [parts[shard]] : parts;
 const goOn = { name: "go on with the short conversation", run: ({ page, url, sessions }) => continueHere(page, url, sessions.small) };
 // Fresh steps go before anything runs an agent.
 const todo = [all.get("pair"), ...mine.flatMap((p) => {

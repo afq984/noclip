@@ -1,4 +1,4 @@
-load("@aspect_rules_js//js:defs.bzl", "js_test")
+load("@aspect_rules_js//js:defs.bzl", "js_library", "js_test")
 
 _codex = [
     "@codex_cli_linux_amd64//:bin/codex",
@@ -18,7 +18,7 @@ js_test(
     data = [
         "home.sh",
         "inside.mjs",
-        "systemctl.sh",
+        ":standin",
         "//.claude/skills/verify:steps",
         "//cmd/noclip",
         "//web:node_modules/@playwright/test",
@@ -48,4 +48,17 @@ js_test(
         "browser",
         "cpu:2",
     ],
+)
+
+js_test(
+    name = "systemctl_test",
+    size = "small",
+    data = [":standin"],
+    entry_point = "systemctl.test.mjs",
+)
+
+# One copy of it for both tests: their tags differ, so each would make its own, at one place.
+js_library(
+    name = "standin",
+    srcs = ["systemctl.sh"],
 )

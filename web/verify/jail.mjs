@@ -8,6 +8,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { parseArgs } from "node:util";
 
 const here = import.meta.dirname;
 const { homedir, uid } = os.userInfo();
@@ -34,6 +35,18 @@ const args = ["--die-with-parent", "--unshare-user", "--unshare-pid", "--unshare
 const cache = path.join(homedir, ".cache/bazel");
 if (fs.existsSync(cache)) args.push("--ro-bind", cache, cache);
 args.push("--bind", out, out);
+// Steps to try by themselves, `--step` with a name or a file of one's own: the file comes along.
+const { values: asked } = parseArgs({ options: { step: { type: "string", multiple: true, default: [] }, mib: { type: "string" } } });
+const chosen = asked.step.map((step) => {
+  if (!step.endsWith(".mjs")) return step;
+  const found = path.resolve(process.env.BUILD_WORKING_DIRECTORY ?? ".", step);
+  if (!fs.existsSync(found)) {
+    console.log(`FAIL  there is no step file ${found}`);
+    process.exit(1);
+  }
+  args.push("--ro-bind", found, found);
+  return found;
+});
 // The stand-in in the real one's place, and nothing in the place of what else talks to systemd.
 for (const [name, instead] of [["systemctl", standin], ["systemd-run", "/usr/bin/false"], ["busctl", "/usr/bin/false"],
   ["loginctl", "/usr/bin/false"], ["journalctl", "/usr/bin/false"]]) {
@@ -52,7 +65,8 @@ const env = {
   ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith("JS_BINARY__"))),
 };
 args.push("--clearenv", ...Object.entries(env).flatMap(([name, value]) => ["--setenv", name, value]),
-  process.execPath, path.join(here, "inside.mjs"));
+  process.execPath, path.join(here, "inside.mjs"), ...chosen.flatMap((step) => ["--step", step]),
+  ...(asked.mib ? ["--mib", asked.mib] : []));
 // A level above the sandbox, which the test can't change:
 // The network, its own, with loopback and one interface that leads nowhere, as with loopback
 // alone Chromium holds itself offline.
