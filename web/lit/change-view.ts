@@ -29,7 +29,8 @@ import {
   type ChangeHunk,
   type ChangeRow,
 } from "./change-rows.ts";
-import { fitted, hung } from "./code-lines.ts";
+import { hunkLines, type CodePart } from "./code-colours.ts";
+import { filled, fitted, hung } from "./code-lines.ts";
 import {
   commentBar,
   commentCard,
@@ -114,6 +115,18 @@ function sections(content: ChangeContent) {
   return found;
 }
 
+const tinted = new WeakMap<ChangeRow[], (CodePart[] | undefined)[]>();
+/** The parts of a file's rows, by their index, once it is drawn. */
+function colours({ hunks, rows, path }: Section) {
+  let found = tinted.get(rows);
+  if (!found)
+    tinted.set(
+      rows,
+      (found = hunks.flatMap((hunk) => hunkLines(hunk.rows, path))),
+    );
+  return found;
+}
+
 /** A comment, and the numbers of the rows it's on. */
 type Placed = { c: Comment; at: Range };
 /** A card below a row: of a comment that waits, or of one that's gone, sent at `sent`. */
@@ -122,7 +135,12 @@ type Card = Placed & { sent?: number };
 /** A line, its wrapped rest two characters further in than it begins. Set on the element: the
  * page's policy allows no style attribute. With a `number` one can comment on it: the cell that
  * has its line number is the stop for the keyboard. */
-function row(line: ChangeRow, number: number | undefined, first: boolean) {
+function row(
+  line: ChangeRow,
+  parts: CodePart[] | undefined,
+  number: number | undefined,
+  first: boolean,
+) {
   const { mark, old, new: next, text, end } = line;
   const cell = (side: "old" | "new", value: number | undefined) => {
     const stop = number !== undefined && (side === "old") === (mark === "-");
@@ -143,7 +161,15 @@ function row(line: ChangeRow, number: number | undefined, first: boolean) {
         class="change-sign"
         ?data-gutter=${number !== undefined}
         >${mark === "-" ? "−" : mark}</span
-      ><span class="file-line-text" ${hung(text)}>${text}</span>
+      >${
+        parts
+          ? html`<span
+              class="file-line-text"
+              ${hung(text)}
+              ${filled(parts)}
+            ></span>`
+          : html`<span class="file-line-text" ${hung(text)}>${text}</span>`
+      }
     </div>
     ${end ? html`<p class="change-note">No newline at end of file</p>` : nothing}`;
 }
@@ -183,6 +209,7 @@ function body(
   writing: string | undefined,
 ) {
   const { file, rows, heads, first, digits } = section;
+  const parts = colours(section);
   return html`<div class="change-body" ${fitted(digits)}>
     ${changeNotes(file).map((note) => html`<p class="change-note">${note}</p>`)}
     ${Array.from({ length: Math.ceil(rows.length / blockLines) }, (_, i) => {
@@ -212,7 +239,7 @@ function body(
             ${rows.slice(from, to).map((r, j) => {
               const at = first + from + j,
                 head = heads[from + j];
-              return html`${head ? html`<div class="change-hunk">${head}</div>` : nothing}${row(r, commentable ? at : undefined, tabbed && !j)}${own.filter((p) => p.at.to === at).map(card)}`;
+              return html`${head ? html`<div class="change-hunk">${head}</div>` : nothing}${row(r, parts[from + j], commentable ? at : undefined, tabbed && !j)}${own.filter((p) => p.at.to === at).map(card)}`;
             })}
           </div>`,
       );

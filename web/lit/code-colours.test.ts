@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { codeLines, codeParts } from "./code-colours.ts";
+import { codeLines, codeParts, hunkLines } from "./code-colours.ts";
 
 /** The coloured parts, each with the first letter of its kind. */
 const found = (text: string, lang: string) => {
@@ -127,4 +127,38 @@ test("A hostile file ends in time", () => {
       }
   const { user, system } = process.cpuUsage(start);
   assert.ok(user + system < 30_000_000, `${(user + system) / 1e6} s`);
+});
+
+test("A hunk's two sides are each followed by themselves, and nothing open at its end", () => {
+  const rows = (text: string) =>
+    text.split("\n").map((line) => ({ mark: line[0]!, text: line.slice(1) }));
+  const coloured = (text: string, name: string) =>
+    hunkLines(rows(text), name).map((parts) =>
+      (parts ?? []).flatMap((part) => (part.kind ? [part.text] : [])),
+    );
+  // The comment that the old lines open isn't open in the new ones.
+  assert.deepEqual(
+    coloured("-/* if\n- if */\n+x := 1 // for\n if y {", "a.go"),
+    [["/* if"], [" if */"], ["// for"], ["if"]],
+  );
+  // A hunk that begins inside a docstring: its end opens nothing, and the code after it isn't
+  // coloured as a string.
+  assert.deepEqual(coloured(' """\n x = "a"\n if x:', "a.py"), [[], [], []]);
+  assert.deepEqual(coloured('+a = "b"\n+/* half', "a.ts"), [['"b"'], []]);
+  // Nor is the end of a comment that began above coloured as code: its lines begin with "*", or
+  // nothing before its "*/" opens one.
+  assert.deepEqual(coloured("  * if so, return\n+ */\n+return", "a.ts"), [
+    [],
+    [],
+    ["return"],
+  ]);
+  assert.deepEqual(coloured(" or if not. */\n x /* for */ y", "a.go"), [
+    [],
+    ["/* for */"],
+  ]);
+  // A line that says a file ends with no newline is none of its lines.
+  assert.deepEqual(
+    coloured("-if\n\\ No newline at end of file\n+for", "a.ts"),
+    [["if"], [], ["for"]],
+  );
 });

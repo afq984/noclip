@@ -4097,6 +4097,13 @@ hub-copy > button > :not([data-shown]) {
 .code-keyword {
   color: var(--code-keyword);
 }
+/* On a removed line's ground, the darkest, the two paler colours need a little of the text's. */
+:is(.dl.d, .change-line--del) .code-comment {
+  color: color-mix(in srgb, var(--text-muted) 85%, var(--text));
+}
+:is(.dl.d, .change-line--del) .code-string {
+  color: color-mix(in srgb, var(--code-string) 85%, var(--text));
+}
 blockquote {
   margin: var(--space-3) 0;
   padding-left: var(--space-3);

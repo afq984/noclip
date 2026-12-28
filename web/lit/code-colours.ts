@@ -104,11 +104,22 @@ export function codeParts(text: string, lang: string): CodePart[] {
   return rule && text.length <= MAX_COLOURED ? split(text, rule) : [{ text }];
 }
 
+/** Whether a part that a text ends with was still open there. */
+const open = (text: string) =>
+  text.startsWith("/*")
+    ? !text.endsWith("*/")
+    : text.startsWith('"""')
+      ? text.length < 6 || !text.endsWith('"""')
+      : /^["'`]/.test(text) && (text.length < 2 || !text.endsWith(text[0]!));
+
 /** A file's lines in parts, by their index: only those with something to colour. The file's name
- * says its language. A comment or a string is followed from line to line. */
+ * says its language. A comment or a string is followed from line to line. Of a piece of a file,
+ * `piece`, one still open at its end stays plain: it may as well be the end of one that began
+ * above the piece. */
 export function codeLines(
   lines: readonly string[],
   name: string,
+  piece = false,
 ): (CodePart[] | undefined)[] {
   const rule = ruleFor(name.slice(name.lastIndexOf(".") + 1));
   const found: (CodePart[] | undefined)[] = [];
@@ -125,13 +136,56 @@ export function codeLines(
     parts = [];
     coloured = false;
   };
-  for (const { kind, text: run } of split(text, rule))
-    run.split("\n").forEach((piece, i) => {
+  const runs = split(text, rule);
+  const last = runs.at(-1);
+  if (piece && last?.kind && open(last.text)) delete last.kind;
+  for (const { kind, text: run } of runs)
+    run.split("\n").forEach((line, i) => {
       if (i) end();
-      if (!piece) return;
-      parts.push(kind ? { kind, text: piece } : { text: piece });
+      if (!line) return;
+      parts.push(kind ? { kind, text: line } : { text: line });
       coloured ||= !!kind;
     });
   end();
+  return found;
+}
+
+/** The languages whose comments can run from "/*" over lines. */
+const blocks = /\.(?:[cm]?[jt]sx?|go|java|kt|swift|php|c|h|cpp|cs|rs|sql)$/i;
+
+/** How many lines at the top of a piece of a file are the end of a comment that began above it,
+ * as far as they tell: each begins with the "*" of one, or a "*\/" comes with no "/*" before. */
+function begun(lines: readonly string[]) {
+  let starred = 0;
+  while (/^\s*\*(?:\s|\/|$)/.test(lines[starred] ?? "")) starred++;
+  const end = lines.findIndex((line) => line.includes("*/"));
+  if (end < 0) return starred;
+  const before = [
+    ...lines.slice(0, end),
+    lines[end]!.slice(0, lines[end]!.indexOf("*/")),
+  ];
+  return before.some((line) => line.includes("/*"))
+    ? starred
+    : Math.max(starred, end + 1);
+}
+
+/** A hunk's lines in parts, as `codeLines`: the lines as they were and as they are now are each
+ * followed by themselves. `mark` is a line's "-", "+" or " ", or "\\" where it's none of the
+ * file's. */
+export function hunkLines(
+  rows: readonly { mark: string; text: string }[],
+  name: string,
+): (CodePart[] | undefined)[] {
+  const found: (CodePart[] | undefined)[] = rows.map(() => undefined);
+  // The old side first: an unchanged line stands as the new file has it.
+  for (const other of ["+", "-"]) {
+    const at = rows.flatMap(({ mark }, i) =>
+      mark === other || mark === "\\" ? [] : [i],
+    );
+    const lines = at.map((i) => rows[i]!.text),
+      plain = blocks.test(name) ? begun(lines) : 0;
+    const parts = codeLines(lines.slice(plain), name, true);
+    at.forEach((i, n) => (found[i] = parts[n - plain]));
+  }
   return found;
 }
