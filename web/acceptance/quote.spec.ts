@@ -372,3 +372,40 @@ test("a long model name is cut for Quote, never Quote itself", async ({
   const model = (await page.locator(".model-button").boundingBox())!;
   expect(model.x + model.width).toBeLessThanOrEqual(at.x);
 });
+
+test("a quote across answers takes none of Copy's words", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await open(page);
+  const asked = (text: string, id: string) => ({
+    id,
+    kind: "user",
+    source: "prompt",
+    text,
+    ts: "2026-01-02T03:00:00Z",
+  });
+  await say(
+    page,
+    asked("Keep the keys?", "900:0"),
+    answer("Keys are kept for 24 hours.", "901:0"),
+    asked("And the logs?", "902:0"),
+  );
+  const copy = transcript(page).getByRole("button", { name: "Copy answer" });
+  const across = async () => {
+    await select(transcript(page), "Keep the keys?", "And the logs?");
+    await quote(page).click();
+    await expect(field(page)).toHaveValue(
+      /Keys are kept for 24 hours\.[^]*And the logs\?/,
+    );
+    await expect(field(page)).not.toHaveValue(/Cop|Couldn|2 Jan|\d\d:\d\d/);
+    await field(page).fill("");
+  };
+  await across();
+  // With what the button says after a press, too.
+  await copy.click();
+  await expect(transcript(page).getByRole("status").first()).toBeAttached();
+  await expect(copy).toContainText("Copied");
+  await across();
+});

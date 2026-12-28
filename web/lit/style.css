@@ -1490,6 +1490,12 @@ hub-own-words,
   order: -1;
   flex: none;
 }
+/* Not part of what's said: a selection across an answer, and a quote of it, pass these by. */
+.said-line,
+.own-copy {
+  -webkit-user-select: none;
+  user-select: none;
+}
 .own-copy svg,
 .own-copy .spinner {
   width: 16px;
