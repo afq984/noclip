@@ -52,7 +52,8 @@ func (m *Manager) changed(id string, now *found) {
 	if b.Phase == "running" {
 		if b.Reason == "incompatible" {
 			b.Router = "restart"
-		} else if m.open(id) {
+		} else if r := m.opened(id); r != nil {
+			b.FilesIn = b.Kind != "host" && r.client.CanAttach()
 			b.Router = ""
 		}
 	}

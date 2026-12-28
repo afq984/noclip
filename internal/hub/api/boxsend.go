@@ -3,6 +3,7 @@ package api
 // Messages to box agents (api.md §2.9): box.send, and the states that follow.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log"
@@ -26,7 +27,7 @@ type boxSendState struct {
 
 func sendState(s boxes.SendState) boxSendState { return boxSendState{"box.send.state", s} }
 
-// refuseSend answers a box.send of which nothing was saved. With again, the app
+// refuseSend answers a box.send without a saved state. With again, the app
 // posts the same message once more later.
 func (x *connection) refuseSend(id, code string, again bool) {
 	out := map[string]any{"t": "err", "code": code, "msg": code}
@@ -63,15 +64,51 @@ func (x *connection) boxSend(id string, req map[string]json.RawMessage) {
 		x.refuseSend(id, "rate_limited", true)
 		return
 	}
-	if q.Kind == "interrupt" || q.Kind == "ask" { // it can wait for a moment, which mustn't hold up the connection
-		go x.saveBoxSend(id, q)
+	if q.Kind == "text" && q.Blocks != nil {
+		x.sendFiles(id, q)
+	} else if q.Kind == "interrupt" || q.Kind == "ask" { // it can wait for a moment, which mustn't hold up the connection
+		go x.saveBoxSend(x.ctx, id, q)
 	} else {
-		x.saveBoxSend(id, q)
+		x.saveBoxSend(x.ctx, id, q)
 	}
 }
 
-func (x *connection) saveBoxSend(id string, q boxes.Send) {
-	s, err := x.s.Boxes.Send(x.ctx, q, x.s.Queue.Limits.TextBytes, x.s.Queue.Limits.PerAgent)
+// Keep reading pongs and other requests while files are copied. A phone
+// can reconnect and retry before this attempt finishes. Only the hub's
+// shutdown or the deadline (inside the app's 35 seconds) cancels it.
+func (x *connection) sendFiles(id string, q boxes.Send) {
+	s := x.s
+	key := [2]string{q.Device, q.RID}
+	s.connMu.Lock()
+	if s.closed {
+		s.connMu.Unlock()
+		return
+	}
+	if s.fileSends[key] != nil {
+		s.connMu.Unlock()
+		// The first request can still be saved.
+		x.refuseSend(id, "outcome_unknown", true)
+		return
+	}
+	if s.fileSends == nil {
+		s.fileSends = make(map[[2]string]context.CancelFunc)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	s.fileSends[key] = cancel
+	s.connWG.Go(func() {
+		defer func() {
+			cancel()
+			s.connMu.Lock()
+			delete(s.fileSends, key)
+			s.connMu.Unlock()
+		}()
+		x.saveBoxSend(ctx, id, q)
+	})
+	s.connMu.Unlock()
+}
+
+func (x *connection) saveBoxSend(ctx context.Context, id string, q boxes.Send) {
+	s, err := x.s.Boxes.Send(ctx, q, x.s.Queue.Limits.TextBytes, x.s.Queue.Limits.PerAgent)
 	if err == nil {
 		x.reply(id, sendState(s), 0)
 		return

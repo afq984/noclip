@@ -93,6 +93,13 @@ func (m *Manager) clean(r records, b box, s Setup, leave bool) *found {
 	if s.Drain != nil {
 		s.Drain()
 	}
+	// Two boxes deleted together can share the last two references to an
+	// upload. Finish removing one before checking what the other owns.
+	m.pruning.Lock()
+	defer m.pruning.Unlock()
+	if err := r.pruneUploads(ctx, id); err != nil {
+		return fail("delete_records", err)
+	}
 	if err := r.remove(ctx, b, true); err != nil {
 		return fail("delete_records", err)
 	}

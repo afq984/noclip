@@ -33,6 +33,7 @@ for (const e of examples)
   test(`box example: ${e.name}`, async () => {
     const hub = new MockHub(fixtures);
     hub.boxes.harnesses = e.unsupported ? undefined : harnesses;
+    hub.attach.offer(false); // As in the Go examples, uploads are off.
     if (e.off) hub.boxes.off = e.off;
     hub.boxes.boxes.splice(0, Infinity, ...(e.recorded ?? []).map(({ pendingInstall, ...box }) =>
       ({ ...box, ...(pendingInstall ? { reason: "pending_install" as const } : {}) })));

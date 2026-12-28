@@ -16,6 +16,14 @@ import (
 	"github.com/afq984/noclip/internal/hub/store"
 )
 
+func (f *fixture) admit(ctx context.Context, s boxSend, open bool, limits sendLimits) (sendRecord, error) {
+	var r *router
+	if open {
+		r = &router{}
+	}
+	return f.records.admit(ctx, s, r, limits)
+}
+
 var rid = "b" + strings.Repeat("0", 64)
 
 // A running Claude Code agent "one" with its first run, not yet ready.

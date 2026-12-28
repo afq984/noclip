@@ -34,6 +34,7 @@ type Server struct {
 	frameHashes map[string]string
 	connMu      sync.Mutex
 	conns       map[*websocket.Conn]context.CancelFunc
+	fileSends   map[[2]string]context.CancelFunc // device and RID, across reconnects
 	connWG      sync.WaitGroup
 	closed      bool
 	rateMu      sync.Mutex

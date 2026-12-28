@@ -26,6 +26,8 @@ import (
 
 // Manager owns one runtime root. Only the hub can select a box.
 type Manager struct {
+	uploads   fileSlots
+	pruning   sync.Mutex // serialize the last-reference check through removal
 	lifecycle sync.Map
 	naming    sync.Map // box → the lock StartAgent holds
 	asking    sync.Map // box/agent → the lock SaveAgentRequest holds
@@ -712,7 +714,7 @@ func (m *Manager) router(ctx context.Context, id string) (*router, error) {
 	// a later launch replaces its name. Keep fd through the last dial.
 	life, stopRouter := context.WithCancel(m.ctx)
 	r := &router{
-		local: localRecords{m.store, id, m.runtime, &m.bound}, ctx: life, cancel: stopRouter, socket: fd,
+		home: b.Home, uploads: &m.uploads, local: localRecords{m.store, id, m.runtime, &m.bound}, ctx: life, cancel: stopRouter, socket: fd,
 		client:     client.New(fmt.Sprintf("/proc/self/fd/%d", fd), b.Instance),
 		recovering: make(chan struct{}), startSlot: make(chan struct{}, 1),
 		active:  make(map[chan struct{}]struct{}),
@@ -782,6 +784,8 @@ func (m *Manager) Close() (joined bool) {
 }
 
 type router struct {
+	home       string
+	uploads    *fileSlots
 	local      localRecords
 	client     *client.Box
 	socket     int

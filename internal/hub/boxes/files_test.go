@@ -1,14 +1,19 @@
 package boxes
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
+	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
@@ -314,7 +319,7 @@ func TestCopyShortUpload(t *testing.T) {
 	a := Attachments{f.db.BlobDir(), copies, blob.DefaultLimits()}
 	id := f.upload(t, "dev_phone", "a.png", "whole")
 	check(t, os.Truncate(filepath.Join(a.Blobs, id), 3))
-	if err := a.copy(t.Context(), f.db.DB, "dev_phone", []string{id}); err == nil {
+	if err := copyFile(filepath.Join(a.Blobs, id), filepath.Join(copies, id, "a.png"), 5); err == nil {
 		t.Error("a short copy was taken")
 	}
 	if left, err := os.ReadDir(filepath.Join(copies, id)); err != nil || len(left) != 0 {
@@ -322,7 +327,7 @@ func TestCopyShortUpload(t *testing.T) {
 	}
 }
 
-// A hub that takes no files, and a box, refuse a message with them.
+// A hub that takes no files will refuse a message with them.
 func TestSendFilesNotTaken(t *testing.T) {
 	f := newPlayers(t)
 	id := f.upload(t, "dev_phone", "a.png", "x")
@@ -338,6 +343,290 @@ func TestSendFilesNotTaken(t *testing.T) {
 		})
 	}
 	refused(launch.HostID, f.boss)
-	f.m.TakeFiles(Attachments{f.db.BlobDir(), t.TempDir(), blob.DefaultLimits()})
 	refused(f.made, f.owner(t, f.made, "boxed"))
+}
+
+// Run the real socket and box program, with a stand-in for the harness. Its
+// home here is a test folder, separate from the hub's copies.
+func TestFilesIntoBox(t *testing.T) {
+	f := newPlayers(t)
+	ctx := t.Context()
+	files := Attachments{f.db.BlobDir(), t.TempDir(), blob.DefaultLimits()}
+	f.m.TakeFiles(files)
+	f.settle(t, f.made)
+	f.mu.Lock()
+	b := f.last[f.made]
+	f.mu.Unlock()
+	if !b.FilesIn {
+		t.Fatal(b)
+	}
+	const device = "dev_phone"
+	one := f.upload(t, device, "first.log", "first")
+	two := f.upload(t, device, "photo.png", "second")
+	path := func(id, name string) string { return filepath.Join(f.s.Home, ".noclip-attached", id, name) }
+	// Simulate losing the hub between publishing the copy and recording the start.
+	if _, reason, err := files.give(ctx, f.opened(t, f.made), []transcript.File{{Blob: one, Name: "first.log", Bytes: 5}}); err != nil || reason != "" {
+		t.Fatal(reason, err)
+	}
+	check(t, os.WriteFile(path(one, "first.log"), []byte("edits"), 0600))
+	restart := func() {
+		f.hub(t)
+		f.m.TakeFiles(files)
+		f.opened(t, f.made)
+	}
+	restart()
+	q := AgentStart{Device: device, Key: "with-files", Box: f.made, Harness: "claude", Folder: "/tmp",
+		Message: StartMessage{RID: randomRID(), Blocks: string(blocksOf(one))}}
+	made, err := f.m.StartAgent(ctx, f.s, q)
+	check(t, err)
+	if got := f.heard(t, made, one); got != attachedNote+"\n> "+path(one, "first.log") {
+		t.Fatal(got)
+	}
+	again, err := os.ReadFile(path(one, "first.log"))
+	if err != nil || string(again) != "first" {
+		t.Fatal(string(again), err)
+	}
+	f.up(t, f.made, made.Agent)
+	s := Send{Box: f.made, Device: device, Agent: made.Agent, Run: made.Run, RID: randomRID(), Kind: "text", Blocks: blocksOf(two)}
+	send := func(q Send, reason string) {
+		t.Helper()
+		until(t, "save send", func() bool {
+			state, err := f.m.Send(ctx, q, 1024, 8)
+			if _, retry := SendCode(err); err != nil && retry {
+				return false
+			}
+			check(t, err)
+			if state.Reason != reason {
+				t.Fatal(state)
+			}
+			return true
+		})
+	}
+	bad := s
+	bad.RID = randomRID()
+	bad.Blocks = blocksOf(two, f.upload(t, "another", "private.txt", "no"))
+	send(bad, "file_gone")
+	if _, err := os.Stat(path(two, "photo.png")); !os.IsNotExist(err) {
+		t.Fatal("copied before checking all uploads", err)
+	}
+	bad.RID = randomRID()
+	gone := f.upload(t, device, "removed.txt", "gone")
+	check(t, os.Remove(filepath.Join(f.db.BlobDir(), gone)))
+	bad.Blocks = blocksOf(gone)
+	send(bad, "file_gone")
+	bad.RID = randomRID()
+	bad.Blocks = blocksOf(two)
+	check(t, os.Symlink(t.TempDir(), filepath.Dir(path(two, "photo.png"))))
+	send(bad, "copy_failed")
+	check(t, os.Remove(filepath.Dir(path(two, "photo.png"))))
+	send(bad, "copy_failed")
+	send(s, "")
+	restart()
+	if got := f.heard(t, made, two); got != attachedNote+"\n> "+path(two, "photo.png") {
+		t.Fatal(got)
+	}
+	check(t, os.WriteFile(path(two, "photo.png"), []byte("changed"), 0600))
+	send(s, "")
+	if a, err := f.m.StartAgent(ctx, f.s, q); err != nil || a != made {
+		t.Fatal(a, err)
+	}
+	for name, want := range map[string]string{path(two, "photo.png"): "changed", filepath.Join(files.Blobs, two): "second"} {
+		if data, err := os.ReadFile(name); err != nil || string(data) != want {
+			t.Error(name, string(data), err)
+		}
+	}
+	if n := len(f.shown(t, made)); n != 2 || count(t, f.db, "send_files") != 2 {
+		t.Fatal("messages", n)
+	}
+	if copies, err := os.ReadDir(files.Copies); err != nil || len(copies) != 0 {
+		t.Fatal(copies, err)
+	}
+	s.RID = randomRID()
+	send(s, "")
+	if data, err := os.ReadFile(path(two, "photo.png")); err != nil || string(data) != "second" {
+		t.Fatal(string(data), err)
+	}
+}
+
+func TestDeleteBoxUploads(t *testing.T) {
+	f := newPlayers(t)
+	ctx := t.Context()
+	only, shared, draft := f.upload(t, "dev_phone", "one.txt", "1"), f.upload(t, "dev_phone", "two.txt", "2"), f.upload(t, "dev_phone", "three.txt", "3")
+	for _, b := range []string{f.made, "other"} {
+		for _, id := range []string{only, shared} {
+			if b == "other" && id == only {
+				continue
+			}
+			f.exec(t, "INSERT INTO send_files VALUES(?,'dev_phone',?,0,?,'n','m',1,0,0)", b, id, id)
+			f.exec(t, "UPDATE blobs SET attached=1 WHERE id=?", id)
+		}
+	}
+	check(t, f.pruneUploads(ctx, f.made))
+	verify := func(id string, want bool) {
+		t.Helper()
+		var present bool
+		check(t, f.db.DB.QueryRow("SELECT EXISTS(SELECT 1 FROM blobs WHERE id=?)", id).Scan(&present))
+		_, err := os.Stat(filepath.Join(f.db.BlobDir(), id))
+		if present != want || want && err != nil || !want && !os.IsNotExist(err) {
+			t.Fatal(id, present, err)
+		}
+	}
+	verify(only, false)
+	verify(shared, true)
+	verify(draft, true)
+	// An older hub deleted both boxes. A kill after marking leaves the file.
+	f.exec(t, "DELETE FROM send_files")
+	f.exec(t, "UPDATE blobs SET state='deleted' WHERE id=?", shared)
+	check(t, PruneUploads(ctx, f.db))
+	verify(shared, false)
+	verify(draft, true)
+}
+
+// Stop must interrupt even a box that doesn't read its socket. While the
+// copy waits, there is no durable send and other store calls still work.
+func TestStopWhileGivingFiles(t *testing.T) {
+	f := newPlayers(t)
+	ctx := t.Context()
+	f.m.TakeFiles(Attachments{f.db.BlobDir(), t.TempDir(), blob.DefaultLimits()})
+	a := f.owner(t, f.made, "boxed")
+	id := f.upload(t, "dev_phone", "test.log", "test")
+	q := Send{Box: f.made, Device: "dev_phone", Agent: a.Agent, Run: a.Run, RID: randomRID(), Kind: "text", Blocks: blocksOf(id)}
+	f.mu.Lock()
+	box := f.units[f.made].Process
+	f.mu.Unlock()
+	check(t, box.Signal(syscall.SIGSTOP))
+	defer box.Signal(syscall.SIGCONT)
+	done := make(chan error, 1)
+	go func() { _, err := f.m.Send(ctx, q, 1024, 8); done <- err }()
+	until(t, "a copy waiting", func() bool {
+		slots := &f.m.uploads
+		slots.pool.mu.Lock()
+		defer slots.pool.mu.Unlock()
+		return slices.ContainsFunc(slots.used[:], func(s fileSlot) bool { return s.box == q.Box })
+	})
+	unsaved := func() {
+		if _, ok, err := ReadSend(ctx, f.db, q.Device, q.RID); err != nil || ok {
+			t.Fatal(ok, err)
+		}
+	}
+	unsaved()
+	start := time.Now()
+	check(t, f.m.SetRunning(ctx, q.Box, f.s, false))
+	if err := <-done; err == nil || time.Since(start) > 5*time.Second {
+		t.Fatal("stop didn't interrupt copy", err)
+	}
+	unsaved()
+}
+
+// A short input is a successful head, but not a successful publication.
+// Check the temporary name is gone and the old copy survives.
+func TestPublishFile(t *testing.T) {
+	home := t.TempDir()
+	const name = "it's $(echo wrong) *.txt"
+	dir := filepath.Join(home, attachedDir, "id")
+	for _, data := range []string{"first", "cut"} {
+		cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", publishFile, "copy", attachedDir, "id", name, "5")
+		cmd.Dir = home
+		cmd.Stdin = strings.NewReader(data)
+		out, err := cmd.Output()
+		if data == "first" {
+			if err != nil || string(out) != "ok\n" {
+				t.Fatal(string(out), err)
+			}
+		} else if err == nil || len(out) != 0 {
+			t.Fatal(string(out), err)
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil || len(entries) != 1 || entries[0].Name() != name {
+			t.Fatal(entries, err)
+		}
+		got, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil || string(got) != "first" {
+			t.Fatal(string(got), err)
+		}
+	}
+}
+
+// Hold the first read open until the call is cancelled. A slow disk can
+// delay that copy but must never start the next one after cancellation.
+func TestHostCopyCancelled(t *testing.T) {
+	a := Attachments{t.TempDir(), t.TempDir(), blob.DefaultLimits()}
+	r := &router{local: localRecords{id: launch.HostID}}
+	files := []transcript.File{{Blob: "one", Name: "a", Bytes: 1}, {Blob: "two", Name: "b", Bytes: 1}}
+	pipe := filepath.Join(a.Blobs, "one")
+	check(t, syscall.Mkfifo(pipe, 0600))
+	check(t, os.WriteFile(filepath.Join(a.Blobs, "two"), []byte("b"), 0600))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, _, err := a.give(ctx, r, files); done <- err }()
+	w, err := os.OpenFile(pipe, os.O_WRONLY, 0)
+	check(t, err)
+	cancel()
+	_, err = w.WriteString("a")
+	check(t, err)
+	check(t, w.Close())
+	if err := <-done; err != context.Canceled {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(a.path(files[1])); !os.IsNotExist(err) {
+		t.Fatal("second copy started", err)
+	}
+}
+
+func TestBoxCopyDeadline(t *testing.T) {
+	f := newPlayers(t)
+	f.m.TakeFiles(Attachments{f.db.BlobDir(), t.TempDir(), blob.DefaultLimits()})
+	a := f.owner(t, f.made, "boxed")
+	id := f.upload(t, "dev_phone", "test.log", "test")
+	q := Send{Box: f.made, Device: "dev_phone", Agent: a.Agent, Run: a.Run, RID: randomRID(), Kind: "text", Blocks: blocksOf(id)}
+	f.mu.Lock()
+	box := f.units[f.made].Process
+	f.mu.Unlock()
+	check(t, box.Signal(syscall.SIGSTOP))
+	defer box.Signal(syscall.SIGCONT)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	state, err := f.m.Send(ctx, q, 1024, 8)
+	if err != nil || state.Reason != "copy_timeout" || state.Outcome != "refused" {
+		t.Fatal(state, err)
+	}
+	check(t, box.Signal(syscall.SIGCONT))
+	again, err := f.m.Send(t.Context(), q, 1024, 8)
+	if err != nil || again.Reason != state.Reason || count(t, f.db, "send_files") != 0 {
+		t.Fatal(again, err)
+	}
+}
+
+func TestFilesWithoutAttach(t *testing.T) {
+	r := &router{local: localRecords{id: "b-old"}, client: client.New("", "")}
+	files := []transcript.File{{Blob: "one", Name: "a", Bytes: 1}}
+	if copies, reason, err := (Attachments{}).give(t.Context(), r, files); copies != nil || err != nil || reason != "old_box" {
+		t.Fatal(copies, reason, err)
+	}
+}
+
+// dash does not run an EXIT trap on an unhandled TERM. Hold head in
+// the middle of a copy and interrupt the shell before it can publish.
+func TestPublishFileTerm(t *testing.T) {
+	home := t.TempDir()
+	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", publishFile, "copy", attachedDir, "id", "a", "5")
+	cmd.Dir = home
+	in, err := cmd.StdinPipe()
+	check(t, err)
+	defer in.Close()
+	check(t, cmd.Start())
+	dir := filepath.Join(home, attachedDir, "id")
+	until(t, "temporary file", func() bool {
+		files, err := os.ReadDir(dir)
+		return err == nil && len(files) == 1
+	})
+	check(t, cmd.Process.Signal(syscall.SIGTERM))
+	check(t, in.Close())
+	if err := cmd.Wait(); err == nil {
+		t.Error("success on TERM")
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+		t.Fatal(files, err)
+	}
 }

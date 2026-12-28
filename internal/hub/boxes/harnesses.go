@@ -36,15 +36,17 @@ type Harness struct {
 	// first message on, without a question, and has New agent say so for the host. It isn't said of
 	// Claude Code, whose run too.
 	FolderPrograms bool `json:"folderPrograms,omitempty"`
+	// Files says the harness can read attached files by path.
+	Files bool `json:"files,omitempty"`
 	// Continues says that a conversation of the host's that noclip didn't start can go on here.
 	Continues bool `json:"continues,omitempty"`
 }
 
 var harnesses = []Harness{
-	{Kind: "claude", Name: "Claude Code", Agents: true, Modes: ClaudeModes, Places: []string{"host", "box"}, Models: true, MidTurn: true,
+	{Kind: "claude", Name: "Claude Code", Agents: true, Modes: ClaudeModes, Places: []string{"host", "box"}, Models: true, MidTurn: true, Files: true,
 		Commands: []string{"clear", "new", "reset", "compact", "model", "effort"}, Terminal: []string{"claude", "--resume"}, Continues: true},
-	{Kind: "codex", Name: "Codex", Places: []string{"host"}, Models: true, ModelNextTurn: true, AsSet: true, MidTurn: true, Terminal: []string{"codex", "resume"}},
-	{Kind: "agy", Name: "Antigravity", Modes: agyModes, Places: []string{"host"}, FolderPrograms: true},
+	{Kind: "codex", Name: "Codex", Places: []string{"host"}, Models: true, ModelNextTurn: true, AsSet: true, MidTurn: true, Files: true, Terminal: []string{"codex", "resume"}},
+	{Kind: "agy", Name: "Antigravity", Modes: agyModes, Places: []string{"host"}, FolderPrograms: true, Files: true},
 }
 
 // Harnesses are all that the hub knows. Of one whose agents this hub doesn't offer it says

@@ -1622,7 +1622,7 @@ as those are and then marked `truncated`. It's `not_found` once the question is 
 the user: no question, no `blocked`, no push. The conversation shows the step as failed with the hub's words and Claude
 Code's reason ([adapter](adapter-claude.md), "Refusing").
 
-**Files** (the host only, so far). `welcome.boxes.attach` is what a message can take: `imageBytes` and `textBytes` a
+**Files on Host and in boxes.** `welcome.boxes.attach` is what a message can take: `imageBytes` and `textBytes` a
 file, `messageBytes` a message, `storeBytes` in all, and `perMessage` files. Without it the hub takes none.
 
 - A file is uploaded before its message, by `blob.begin` and `PUT /v1/blob/<id>` ([channel-v2](channel-v2.md), "Device
@@ -1632,18 +1632,34 @@ file, `messageBytes` a message, `storeBytes` in all, and `perMessage` files. Wit
   height?, url?}]}`, `state` `ready`, `pending` or `gone`. A sent file answers any paired device, an unsent one only
   its uploader. It is how the app renews a `url` that ran out on an open page.
 - `box.send` takes `payload.blocks: [{blob}]` beside `payload.text`, which may then be empty. The blobs must be ready
-  and this device's: else `file_gone`, or `too_large` past the limits. A box refuses them `not_supported`, as an
-  older hub does. A repeat of a `rid` is answered as before, also once the upload is gone.
-- `agent.start` takes them for a host agent's first message, `message: {rid, text, blocks?: [{blob}]}`, where
+  and this device's: else `file_gone`, or `too_large` past the limits. A harness without `files: true` refuses them `not_supported`.
+  On hubs from before that report, only Host takes them. A file send has one 30-second deadline across all files.
+  The hub keeps reading the connection and continues the send if the device disconnects. While it runs, another
+  file send from the same device with that `rid` gets `err{code: outcome_unknown, retry: true}`. Once saved,
+  a repeat is answered as before, even if the upload is gone.
+- `agent.start` takes them for an agent's first message, `message: {rid, text, blocks?: [{blob}]}`, where
   `welcome.boxes.attach` is there; `text` may then be empty. The limits, the blobs' refusals and what the agent and
-  the conversation get are as for `box.send`. Refused: `not_supported` for a box, `file_gone`, `too_large`; each
-  saved no agent and sends no file, so the app keeps its draft and may try again under the same `key`. A saved
+  the conversation get are as for `box.send`. A refusal saves no agent, so the app keeps its draft and may try again under the same `key`. A saved
   start's message is the one `box.send` would save under the `rid`, so a repeat of either, with the same blocks in
   the same JSON, is answered from it; other blocks are `rid_conflict`. If the agent then fails to start, its message
   is discarded with its files as any waiting one; the uploads stay, and the same device can send them again.
   `agent.start` takes no `comments` (`bad_request`).
 - The agent gets one text: the user's words, then noclip's note with a path per file and "Read them first". The paths
-  are copies on the host, so the agent may change them; those of files that were sent stay.
+  are copies where the agent runs. Agents can change them. The conversation always shows the original.
+- A running box with an open router reports `filesIn: true` when its program can take files. Without it, stop and
+  start that box once its agents are done (`old_box`). Stopped boxes can keep files in drafts. A full disk
+  gives `no_room`, other copy errors `copy_failed`. These refuse the whole message.
+- A box advertising `attach` runs a short `/bin/sh` script in its home over a separate,
+  instance-checked connection. The script reads the exact byte count into a private temporary file,
+  checks the length, syncs the file, replaces `$HOME/.noclip-attached/<blob>/<clean basename>`
+  and syncs its directories before replying `ok`. A hard kill can leave a temporary file.
+  A fresh send replaces a changed copy with the original. If copying takes too long the whole
+  message is refused with `copy_timeout`, leaving time to record that answer.
+- Before copying, the hub checks the uploads and the request. It checks again when recording the message.
+  The box keeps any files already given even if the second check refuses the message. Until the save,
+  retrying a lost request copies to the same names. After it, a repeat uses the recorded result.
+  Deleting a box removes the originals still held only for its messages. A draft reusing one then gets
+  `file_gone`. Startup finishes interrupted cleanup, including after deletion by an older hub.
 - In a conversation the message is the user's words alone, and its event has `files: [{blob, name, media, bytes,
   width?, height?, url}]`. `images` stays for pictures that didn't come through noclip. The hub's records say
   which files a message had: one that they don't know keeps the note, as anybody can write one or copy it.
@@ -1678,7 +1694,7 @@ way to write one.
 - Limits: at most `count` comments, and at most `bytes` of UTF-8 counted as the payload's `text` plus every comment's
   `path`, `lines`, `text` and `selection.text`; past either, `too_large`. They're 30 and 16384: comments are never cut or previewed, so
   they must fit a client message and a page of the conversation. What the hub writes around them isn't counted, so the app can
-  count the same. `agent.start` takes no comments. Only Host takes attachments.
+  count the same. `agent.start` takes no comments.
 - A message that is a command of the agent's carries no `comments` and no `blocks`: the agent would read them as part
   of it. The app sends the command alone and keeps them for the next message. Nor does it answer an open question or plan: it
   goes as a message and waits like one. Until the hub lists an agent's commands,

@@ -1,10 +1,10 @@
 {
   "harnesses": [
     { "kind": "claude", "name": "Claude Code", "agents": true, "modes": ["bypassPermissions"], "places": ["host", "box"],
-      "models": true, "midTurn": true, "commands": ["clear", "new", "reset", "compact", "model", "effort"],
+      "models": true, "midTurn": true, "files": true, "commands": ["clear", "new", "reset", "compact", "model", "effort"],
       "terminal": ["claude", "--resume"], "continues": true },
-    { "kind": "codex", "name": "Codex", "agents": false, "places": ["host"], "models": true, "modelNextTurn": true, "asSet": true, "midTurn": true, "terminal": ["codex", "resume"] },
-    { "kind": "agy", "name": "Antigravity", "agents": false, "modes": ["fullAccess"], "places": ["host"], "folderPrograms": true }
+    { "kind": "codex", "name": "Codex", "agents": false, "places": ["host"], "models": true, "modelNextTurn": true, "asSet": true, "midTurn": true, "files": true, "terminal": ["codex", "resume"] },
+    { "kind": "agy", "name": "Antigravity", "agents": false, "modes": ["fullAccess"], "places": ["host"], "folderPrograms": true, "files": true }
   ],
   "examples": [
     {

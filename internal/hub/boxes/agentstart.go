@@ -42,7 +42,7 @@ type AgentStart struct {
 }
 
 // StartMessage is a new agent's first message, with the rid a box.send of it
-// would carry. Blocks is its payload.blocks as posted, or "": a host agent's
+// would carry. Blocks is its payload.blocks as posted, or "": an agent's
 // files.
 type StartMessage struct{ RID, Text, Blocks string }
 
@@ -154,18 +154,6 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 		return none, fmt.Errorf("%w: %w", ErrUnknown, err)
 	}
 
-	// Only the host takes files. Their copies are made now, as saving the start
-	// holds the store's only connection.
-	var files *Attachments
-	if ids, ok := attached(q.Message.blocks()); ok {
-		if files = m.files; files == nil || q.Box != launch.HostID {
-			return none, ErrNotOffered
-		}
-		if err := files.copy(ctx, m.store.DB, q.Device, ids); err != nil {
-			return none, fmt.Errorf("%w: %w", ErrNotOpen, err)
-		}
-	}
-
 	r := records{m.store}
 	folder := q.Folder
 	if q.Session != "" {
@@ -208,6 +196,47 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 		// agent names. The app names only what is listed.
 		if judges := q.asked != nil && h.Models && len(list) == 0; !judges && !(AgentModels{Models: list, Value: "default"}).offers(q.Model, q.Effort) {
 			return none, ErrNotOffered
+		}
+	}
+	var files *Attachments
+	if ids, ok := attached(q.Message.blocks()); ok {
+		if m.files == nil || !h.Files {
+			return none, ErrNotOffered
+		}
+		var uploads []transcript.File
+		err = m.store.Tx(ctx, func(c *sql.Conn) error {
+			if err := paired(ctx, c, q.Device); err != nil {
+				return err
+			}
+			var used bool
+			if err := c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM box_sends WHERE device_id=? AND rid=?)", q.Device, q.Message.RID).Scan(&used); err != nil {
+				return err
+			}
+			if used {
+				return ErrKeyReused
+			}
+			var reason string
+			var err error
+			uploads, reason, err = m.files.uploads(ctx, c, q.Device, ids)
+			if err == nil && reason != "" {
+				return Refusal(reason)
+			}
+			return err
+		})
+		if err != nil {
+			return none, err
+		}
+		var reason string
+		files, reason, err = m.files.give(ctx, open, uploads)
+		if err != nil && q.Box != launch.HostID && open.ctx.Err() == nil {
+			// The app retries an unanswered start under the same key.
+			return none, fmt.Errorf("%w: %w", ErrUnknown, err)
+		}
+		if err != nil {
+			return none, fmt.Errorf("%w: %w", ErrNotOpen, err)
+		}
+		if reason != "" {
+			return none, Refusal(reason)
 		}
 	}
 	var newest string

@@ -1,6 +1,6 @@
 package boxes
 
-// The files the user attaches to a message to a host agent. The message is the
+// The files the user attaches to a message to an agent. The message is the
 // user's words and, under them, noclip's note with a path for each file: a copy
 // that the agent reads itself. send_files says which files a line carried, so
 // that the conversation shows them in the note's place.
@@ -15,21 +15,26 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
+	"github.com/afq984/noclip/internal/box/client"
+	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/blob"
+	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/transcript"
 )
 
-// Attachments is where a host agent's attached files are, and how many a
+// Attachments is where an agent's attached files are, and how many a
 // message takes.
 type Attachments struct {
 	Blobs, Copies string // the hub's blobs, and the folder of the agents' copies
 	Limits        blob.Limits
 }
 
-// TakeFiles lets messages to host agents carry files. Set it once, before any
+// TakeFiles lets messages to agents carry files. Set it once, before any
 // box call.
 func (m *Manager) TakeFiles(a Attachments) { m.files = &a }
 
@@ -86,24 +91,126 @@ func (a Attachments) path(f transcript.File) string {
 	return filepath.Join(a.Copies, f.Blob, f.Name)
 }
 
-// copy writes the agent's copy of each of the device's uploads. It is never the
-// blob itself: an agent may change what it is given. A copy of one that the
-// message then doesn't take goes with the upload (RemoveAttached).
-func (a Attachments) copy(ctx context.Context, db *sql.DB, device string, ids []string) error {
-	for _, id := range ids[:min(len(ids), a.Limits.PerMessage)] {
-		f, ok, err := attachedFile(ctx, db, device, id)
-		if err != nil {
-			return err
+// give runs only after checking the whole list. Copies is used to compose
+// the note. Only the Host branch may use it as a filesystem path.
+func (a Attachments) give(ctx context.Context, r *router, files []transcript.File) (*Attachments, string, error) {
+	if r == nil {
+		return nil, "", ErrNotOpen
+	}
+	// Leave time in the send's deadline to save a definitive refusal.
+	// A retry after an unanswered send starts over at the first file.
+	budget := 25 * time.Second
+	if d, ok := ctx.Deadline(); ok {
+		budget = min(budget, time.Until(d)/5*4)
+	}
+	call, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	reason, err := a.copyAll(call, r, files)
+	if errors.Is(call.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+		return nil, "copy_timeout", nil
+	}
+	if reason != "" || err != nil {
+		return nil, reason, err
+	}
+	return &a, "", nil
+}
+
+func (a *Attachments) copyAll(ctx context.Context, r *router, files []transcript.File) (string, error) {
+	if r.local.id == launch.HostID {
+		for _, f := range files {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+			if err := copyFile(filepath.Join(a.Blobs, f.Blob), a.path(f), f.Bytes); err != nil {
+				return "", err
+			}
 		}
-		if !ok {
-			continue // the save says so
+		return "", ctx.Err()
+	}
+	if !r.client.CanAttach() {
+		return "old_box", nil
+	}
+	release, code := r.uploads.take(ctx, fileSlot{box: r.local.id})
+	if code != "" {
+		return "", ErrNotOpen
+	}
+	defer release()
+	ctx, done, err := r.begin(ctx, true)
+	if err != nil {
+		return "", ErrNotOpen
+	}
+	defer done()
+	a.Copies = filepath.Join(r.home, attachedDir)
+	for _, f := range files {
+		if err := ctx.Err(); err != nil {
+			return "", err
 		}
-		if err := copyFile(filepath.Join(a.Blobs, id), a.path(f), f.Bytes); err != nil {
-			return err
+		data, err := readUpload(filepath.Join(a.Blobs, f.Blob), f.Bytes)
+		if errors.Is(err, os.ErrNotExist) {
+			return "file_gone", nil
+		}
+		if err != nil || int64(len(data)) != f.Bytes {
+			return "copy_failed", nil
+		}
+		cmd := client.Command{
+			Dir: r.home, Env: []string{"PATH=/usr/bin:/bin", "LC_ALL=C"},
+			Args: []string{"/bin/sh", "-c", publishFile, "copy", attachedDir, f.Blob, f.Name, strconv.Itoa(len(data))},
+		}
+		out, err := r.client.Attach(ctx, cmd, data, 4096)
+		switch {
+		case errors.Is(err, context.DeadlineExceeded):
+			return "", err
+		case errors.Is(err, client.ErrNoAttach):
+			return "old_box", nil
+		case ctx.Err() != nil || r.ctx.Err() != nil:
+			return "", ErrNotOpen
+		case err != nil:
+			return "copy_failed", nil
+		case string(out) == "ok\n":
+			continue
+		case strings.Contains(string(out), "No space left on device"), strings.Contains(string(out), "Disk quota exceeded"):
+			return "no_room", nil
+		default:
+			return "copy_failed", nil
 		}
 	}
-	return nil
+	return "", nil
 }
+
+func readUpload(path string, size int64) ([]byte, error) {
+	in, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer in.Close()
+	return io.ReadAll(io.LimitReader(in, size+1))
+}
+
+const attachedDir = ".noclip-attached"
+
+// Run in the box's home. Names are arguments, never shell text. Always
+// replace an earlier copy: an agent can edit it without changing its size.
+// Send diagnostics back only to recognize a full disk, never to the app.
+const publishFile = `
+set -e
+exec 2>&1
+umask 077
+for dir in "$1" "$2"; do
+    test ! -L "$dir"
+    mkdir -p "$dir"
+    cd -P "$dir"
+done
+trap 'exit 1' TERM
+trap 'if test -n "$tmp"; then rm -f "$tmp"; fi' EXIT
+tmp=$(mktemp .part-XXXXXXXX)
+head -c "$4" >"$tmp"
+test "$(wc -c <"$tmp")" = "$4"
+sync "$tmp"
+mv -fT "$tmp" "./$3"
+tmp=
+sync . .. ../..
+echo ok
+`
 
 // copyFile copies an upload of size bytes; a file that has another size by now
 // makes no copy.
@@ -140,9 +247,8 @@ func RemoveAttached(copies string, ids []string) {
 	}
 }
 
-// take is a message's files, marked as sent, in the transaction that saves the
-// message. A reason refuses it for good.
-func (a Attachments) take(ctx context.Context, c *sql.Conn, device string, ids []string) (files []transcript.File, reason string, err error) {
+// uploads validates every file before giving the box any.
+func (a Attachments) uploads(ctx context.Context, c *sql.Conn, device string, ids []string) (files []transcript.File, reason string, err error) {
 	if len(ids) > a.Limits.PerMessage {
 		return nil, "too_large", nil
 	}
@@ -156,6 +262,16 @@ func (a Attachments) take(ctx context.Context, c *sql.Conn, device string, ids [
 	}
 	if size > a.Limits.Message {
 		return nil, "too_large", nil
+	}
+	return files, "", nil
+}
+
+// take is a message's files, marked as sent, in the transaction that saves the
+// message. A reason refuses it for good.
+func (a Attachments) take(ctx context.Context, c *sql.Conn, device string, ids []string) (files []transcript.File, reason string, err error) {
+	files, reason, err = a.uploads(ctx, c, device, ids)
+	if reason != "" || err != nil {
+		return nil, reason, err
 	}
 	for _, id := range ids {
 		if err := changeOne(ctx, c, "UPDATE blobs SET attached=1 WHERE id=?", id); err != nil {
@@ -222,4 +338,52 @@ func (m *Manager) sentFiles(ctx context.Context, box, lines string, records map[
 		}
 	}
 	return rows.Err()
+}
+
+// PruneUploads catches up with a box deleted by an earlier hub and finishes
+// interrupted unlinks. An attached upload belongs to send_files or chat.
+// Drafts have no reference of their own. Never touch an unsent upload.
+func PruneUploads(ctx context.Context, db *store.Store) error {
+	return (records{db}).pruneUploads(ctx, "")
+}
+
+// While deleting, ignore this box's references. The single UPDATE both
+// checks for other owners and bars any new use before releasing the store.
+// Keep the tombstones until the files are gone, including across a kill.
+func (r records) pruneUploads(ctx context.Context, box string) error {
+	rows, err := r.db.DB.QueryContext(ctx, `UPDATE blobs SET state='deleted'
+ WHERE attached=1 AND (state='ready' OR deleted_at IS NULL)
+ AND (?1='' OR id IN (SELECT blob FROM send_files WHERE box=?1))
+ AND id NOT IN (SELECT blob FROM send_files WHERE box<>?1)
+ AND id NOT IN (SELECT blob FROM message_blobs)
+ RETURNING id`, box)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		if !blobName.MatchString(id) {
+			return errStale
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil || len(ids) == 0 {
+		return err
+	}
+	for _, id := range ids {
+		if err := os.Remove(filepath.Join(r.db.BlobDir(), id)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	list, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	_, err = r.db.DB.ExecContext(ctx, "DELETE FROM blobs WHERE state='deleted' AND id IN (SELECT value FROM json_each(?))", string(list))
+	return err
 }

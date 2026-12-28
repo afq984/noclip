@@ -28,7 +28,7 @@ type hubBoxes struct {
 	drain      func()
 	off        error              // why startup keeps boxes off
 	hostAgents bool               // the user turned the host on
-	files      *boxes.Attachments // what messages to host agents may carry
+	files      *boxes.Attachments // what messages to agents may carry
 	mu         sync.Mutex
 	records    sync.Map       // [box, run] -> pending, found or missing
 	manager    *boxes.Manager // nil while boxes are off

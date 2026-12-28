@@ -128,7 +128,7 @@ type EventBody =
        * With `undelivered`, `agent` may also be this one's starter, and the text is the message. */
       from?: { agent?: string; name?: string; event?: NoticeEvent; mixed?: true };
       images?: ImageStub[];
-      /** The pictures and files sent with a host agent's message, in the order attached. Such a
+      /** The pictures and files sent with an agent's message, in the order attached. Such a
        * message has no `images`: those are pictures pasted in a terminal. */
       files?: SentFile[];
       /** The comments sent with an agent's message; `text` is then the user's words alone. */
@@ -329,6 +329,8 @@ export type BoxReason =
   /** The box answered in a protocol the hub doesn't speak, before it was ever ready. */
   | "incompatible";
 export interface Box {
+  /** This running box program accepts attachments. */
+  filesIn?: boolean;
   deletion?: { why: string; left: string[] };
   /**
    * The box's permanent ID, as the launcher accepts it (lowercase letters,
@@ -372,6 +374,8 @@ export interface Box {
  * agent is the one with its `kind`.
  */
 export interface BoxHarness {
+  /** Can read files attached to messages. */
+  files?: boolean;
   kind: string;
   name: string;
   /** Whether an app from before `places` can start its agents, which it offers as it does Claude Code's. This one goes by `places`. */
@@ -920,7 +924,7 @@ export type Reason =
   | "queue_full"
   | "too_large"
   /** The hub no longer has one of the message's files, or it is another device's. */
-  | "file_gone"
+  | "file_gone" | "old_box" | "no_room" | "copy_failed" | "copy_timeout"
   | "answer_field_busy"
   | "answer_not_focused"
   | "answer_not_cleared"
@@ -1078,7 +1082,7 @@ export type ErrorCode =
   /** The agent was saved in a mode that this version of the hub doesn't know. */
   | "mode_unknown"
   /** The hub no longer has one of an agent.start's files, or it is another device's. */
-  | "file_gone"
+  | "file_gone" | "old_box" | "no_room" | "copy_failed" | "copy_timeout"
   /** The session is an agent's already; `detail.box` and `detail.agent` name it. */
   | "session_taken";
 export interface Meta {
@@ -1339,7 +1343,7 @@ export type HubMessage =
         off?: string;
         /** The file view can read files inside a running box. */
         filesOut?: true;
-        /** Host agents take files with a message, up to these. Absent: offer no way to add one. */
+        /** Message attachment limits for Host and boxes. Absent: offer no way to add one. */
         attach?: AttachLimits;
         /** Host agents take comments on lines, and so do boxes with filesOut. Absent: offer no way to write one. */
         comments?: CommentLimits;
