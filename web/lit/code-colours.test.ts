@@ -193,6 +193,13 @@ test("A hunk's two sides are each followed by themselves, and nothing open at it
     [],
     ["/* for */"],
   ]);
+  // A quote after a "\" closes nothing, and after two it does.
+  assert.deepEqual(coloured('+s = "first\n+end \\"', "a.rs"), [[], []]);
+  assert.deepEqual(coloured('+s = "first\n+end \\\\"', "a.rs"), [
+    ['"first'],
+    ['end \\\\"'],
+  ]);
+  assert.deepEqual(coloured("+s = `a \\`", "a.ts"), [[]]);
   // A line that says a file ends with no newline is none of its lines.
   assert.deepEqual(
     coloured("-if\n\\ No newline at end of file\n+for", "a.ts"),

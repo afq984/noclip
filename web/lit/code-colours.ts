@@ -107,12 +107,16 @@ export function codeParts(text: string, lang: string): CodePart[] {
 }
 
 /** Whether a part that a text ends with was still open there. */
-const open = (text: string) =>
-  text.startsWith("/*")
-    ? !text.endsWith("*/")
-    : text.startsWith('"""')
-      ? text.length < 6 || !text.endsWith('"""')
-      : /^["'`]/.test(text) && (text.length < 2 || !text.endsWith(text[0]!));
+function open(text: string) {
+  if (text.startsWith("/*")) return !text.endsWith("*/");
+  if (!/^["'`]/.test(text)) return false;
+  const quote = text.startsWith('"""') ? '"""' : text[0]!;
+  if (text.length < 2 * quote.length || !text.endsWith(quote)) return true;
+  // A quote after an odd number of "\" is one of the string's own.
+  let before = text.length - quote.length;
+  while (text[before - 1] === "\\") before--;
+  return (text.length - quote.length - before) % 2 === 1;
+}
 
 /** A file's lines in parts, by their index: only those with something to colour. The file's name
  * says its language. A comment or a string is followed from line to line. Of a piece of a file,
