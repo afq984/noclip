@@ -451,6 +451,20 @@ func (h hubServing) boxSetup() (boxes.Setup, error) {
 		}
 		return missing, syncDir(fd)
 	}
+	// The box may have put anything at the name, a link out of it included, so
+	// nothing is opened or followed there: mkdirat makes a folder in the home,
+	// or finds the name taken.
+	s.MakeWork = func(id string) error {
+		fd, err := openHome(id, nil)
+		if err != nil {
+			return err
+		}
+		defer unix.Close(fd)
+		if err := makeDir(fd, "work", 0755); err != nil && err != unix.EEXIST {
+			return err
+		}
+		return nil
+	}
 	publish := func(id string, want launch.Settings, first, replace bool) error {
 		if !first && !replace {
 			// Check the saved revision before considering today's installation.

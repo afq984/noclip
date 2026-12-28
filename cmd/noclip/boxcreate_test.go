@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -971,5 +972,71 @@ func TestStartSaysWhatTheHostRefuses(t *testing.T) {
 	createCheck(t, os.Chmod(e.h.State+"/boxes", 0755))
 	if why, ok := republish(nil); !ok || !strings.HasSuffix(why, "boxes must be the user's own and private") {
 		t.Fatal(why, ok)
+	}
+}
+
+// ~/work is made in the home of a box, a new one or one made long ago. What the
+// box put there itself stays, and a link leads the hub nowhere.
+func TestMakeWork(t *testing.T) {
+	e := createEnv(t)
+	id := e.done(t, "").ID
+	home, outside := e.home(id), e.root+"/outside"
+	work := home + "/work"
+	s := e.setup(t)
+	tree := func(dir string) (list []string) {
+		t.Helper()
+		createCheck(t, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			link, _ := os.Readlink(path)
+			list = append(list, fmt.Sprint(path, info.Mode(), info.ModTime(), link))
+			return nil
+		}))
+		return list
+	}
+
+	createCheck(t, s.MakeWork(id))
+	if st, err := os.Lstat(work); err != nil || !st.IsDir() || st.Mode().Perm()&0700 != 0700 || st.Mode().Perm()&0022 != 0 {
+		t.Fatal(st, err)
+	}
+	createCheck(t, os.Mkdir(outside, 0700))
+	putTestFile(t, outside+"/file", "theirs")
+	for name, put := range map[string]func() error{
+		"a folder with files": func() error {
+			return errors.Join(os.Mkdir(work, 0700), os.WriteFile(work+"/notes", []byte("mine"), 0600))
+		},
+		"a file":             func() error { return os.WriteFile(work, []byte("x"), 0600) },
+		"a link to a folder": func() error { return os.Symlink(outside, work) },
+		"a link to a file":   func() error { return os.Symlink(outside+"/file", work) },
+		"a link to nothing":  func() error { return os.Symlink(outside+"/new", work) },
+		"a link to itself":   func() error { return os.Symlink("work", work) },
+	} {
+		createCheck(t, os.RemoveAll(work))
+		createCheck(t, put())
+		inside, out := tree(home), tree(outside)
+		if err := s.MakeWork(id); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if !slices.Equal(tree(home), inside) || !slices.Equal(tree(outside), out) {
+			t.Errorf("%s was changed", name)
+		}
+	}
+
+	// A home that is a link is none, nor is there one to make for another box.
+	createCheck(t, os.RemoveAll(home))
+	createCheck(t, os.Symlink(outside, home))
+	before := tree(outside)
+	for _, id := range []string{id, "b-none"} {
+		if err := s.MakeWork(id); err == nil {
+			t.Errorf("%s: made", id)
+		}
+	}
+	if _, err := os.Lstat(e.root + "/data/noclip/boxes/b-none"); !slices.Equal(tree(outside), before) || !errors.Is(err, os.ErrNotExist) {
+		t.Error("something was made", err)
 	}
 }

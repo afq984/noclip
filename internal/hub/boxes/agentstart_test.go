@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -37,13 +38,16 @@ func TestStartAgent(t *testing.T) {
 			t.Fatal(got, err, saved()-before)
 		}
 	}
-	refuses(ErrNotOpen, func(*AgentStart) {}) // the box is stopped
+	// Only the app's start in ~/work has it made, and only one that's saved.
+	var worked []string
+	f.s.MakeWork = func(id string) error { worked = append(worked, id); return errors.New("full") }
+	refuses(ErrNotOpen, func(q *AgentStart) { q.Folder = "work" }) // the box is stopped
 	check(t, f.m.SetRunning(t.Context(), made.ID, f.s, true))
 	f.opened(t, made.ID)
 
 	refuses(ErrNotOffered, func(q *AgentStart) { q.Harness = "codex" })
 	refuses(ErrNotOffered, func(q *AgentStart) { q.Mode = "default" }) // Claude Code's own, which asks
-	refuses(ErrNotOffered, func(q *AgentStart) { q.Model = "another" })
+	refuses(ErrNotOffered, func(q *AgentStart) { q.Model, q.Folder = "another", "work" })
 	for _, outside := range []string{"/srv", "/home", "/run/x"} {
 		refuses(ErrFolder, func(q *AgentStart) { q.Folder = outside })
 	}
@@ -99,9 +103,20 @@ func TestStartAgent(t *testing.T) {
 	// A later agent sorts after an earlier one, also in a folder under the home.
 	changed.Key, changed.Mode = "two", "bypassPermissions"
 	changed.Name = "" // none given, none made up
-	check(t, os.Mkdir(filepath.Join(f.s.Home, "work"), 0700))
+	if len(worked) != 0 {
+		t.Fatal(worked)
+	}
+	f.s.MakeWork = func(id string) error {
+		worked = append(worked, id)
+		return os.Mkdir(filepath.Join(f.s.Home, "work"), 0700)
+	}
 	second, err := start(changed)
 	check(t, err)
+	agents, _, err = Agents(t.Context(), f.db, made.ID, untold)
+	check(t, err)
+	if a := agents[1]; a.Driver.State == "failed" || !slices.Equal(worked, []string{made.ID}) {
+		t.Fatal(*a.Driver, worked)
+	}
 	if strings.Compare(second.Agent, first.Agent) <= 0 || saved() != 2 {
 		t.Fatal(first.Agent, second.Agent)
 	}
@@ -133,6 +148,28 @@ func TestStartAgent(t *testing.T) {
 		if folder != want {
 			t.Errorf("%s started in %s, not %s", asked, folder, want)
 		}
+	}
+
+	// A repeat has it made no second time, nor does an agent that starts another.
+	if got, err := start(changed); err != nil || got != second {
+		t.Fatal(got, err)
+	}
+	byAgent := changed
+	byAgent.Key, byAgent.asked = "asked", &asked{}
+	start(byAgent)
+	if len(worked) != 1 {
+		t.Fatal(worked)
+	}
+	// Where it can't be made, the start fails as in any folder that's missing.
+	check(t, os.RemoveAll(filepath.Join(f.s.Home, "work")))
+	f.s.MakeWork = func(string) error { return errors.New("full") }
+	changed.Key = "full"
+	failed, err = start(changed)
+	check(t, err)
+	agents, _, err = Agents(t.Context(), f.db, made.ID, untold)
+	check(t, err)
+	if a := agents[len(agents)-1]; a.Term != failed.Agent || a.Driver.State != "failed" {
+		t.Fatal(a, *a.Driver)
 	}
 
 	// What is saved is answered whatever the box does now.
