@@ -19,6 +19,10 @@ The box network rules' test (`//internal/box/netrules`) runs iproute2's `/usr/bi
 `/usr/bin/nft` (nftables) and `/usr/bin/nsenter` in unprivileged user and network
 namespaces, where it creates dummy and veth interfaces.
 The gate also needs OpenSSH (`sshd`, `ssh`, `ssh-keygen`).
+Browser tests also need fonts that the system's fontconfig can find, at least a
+sans-serif and a monospace face. The app ships its interface font only; code and
+terminal text use the system's. On Arch Linux, `noto-fonts` and `ttf-liberation` are
+installed on the development machine.
 
 - `bazel run //:gazelle` regenerates every Go package's BUILD file.
 - `//:gazelle_test` fails on stale/missing BUILD files. Gazelle's upstream test
