@@ -27,7 +27,7 @@ export type BoxMessage = {
   /** The agent's run at the tap. A message never moves to a later one. */
   run: string;
   text: string;
-  /** A host agent's: the pictures and files sent with it, which the hub has. */
+  /** The pictures and files the hub keeps for this message. */
   files?: SentFile[];
   /** The comments on lines sent with this message. */
   comments?: Comment[];

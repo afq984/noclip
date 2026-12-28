@@ -173,8 +173,8 @@ server's question itself, and a command that the model marks `require_escalated`
 can't ask. Its own questions reach noclip only with the feature `default_mode_request_user_input`. In a box it keeps what
 its configuration says.
 
-**No start marks a folder as trusted.** Codex runs what the `.codex/config.toml` of a folder names, such as MCP servers,
-only in a folder that the user trusts, and its terminal asks for that. Its app-server doesn't ask: a `thread/start` that
+**No start marks a folder as trusted.** Codex uses the settings in a folder's `.codex`, MCP servers and hooks with
+them, only if the user trusts the folder, and its terminal asks for that. Its app-server doesn't ask: a `thread/start` that
 names the folder (`cwd`), with leave to write there, saves it in the user's `~/.codex/config.toml` as trusted, and the
 servers start before any message. The leave can also come from the user's own `sandbox_mode`, so leaving it out of the
 request isn't enough. So noclip doesn't name the folder: the app-server runs in it, and the thread gets that one. The

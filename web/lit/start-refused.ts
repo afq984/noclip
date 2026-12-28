@@ -8,6 +8,7 @@ import {
   takesAgents,
   type Place,
 } from "./agent-start.ts";
+import { copyFailure } from "./box-files.ts";
 import { couldnt } from "./box-asks.ts";
 import type { HubStore } from "./model.ts";
 
@@ -58,7 +59,14 @@ export function startRefused(
       : refusal.code === "too_large"
         ? "Couldn't start: the files are too much for one message. Remove some."
         : "";
-  if (file) return html`<p class="box-notice" role="alert">${file}</p>`;
+  const failure = copyFailure(
+    refusal.code,
+    model.boxes.find((b) => b.box === refusal.asked.box)?.label ??
+      refusal.asked.box,
+    "Couldn't start",
+  );
+  if (file || failure)
+    return html`<p class="box-notice" role="alert">${file || failure}</p>`;
   const detail = refusal.detail;
   const { why, folder, from, boxFolder } = detail ?? {};
   const explained =

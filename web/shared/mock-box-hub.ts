@@ -34,7 +34,7 @@ type Request = Extract<ClientMessage,
 /** `undated`: the agent carries no times. */
 type Scene = { box: Pick<Box, "phase" | "router" | "reason" | "agent">; agent?: Partial<Agent>; undated?: boolean };
 
-const running = { phase: "running" } as const;
+const running = { phase: "running", filesIn: true } as const;
 const driver = (state: NonNullable<Agent["driver"]>["state"], more: Partial<NonNullable<Agent["driver"]>> = {}) =>
   ({ driver: { state, run: "j-scenario", ...more } });
 /** `?mock=1&scenario=box-<name>`: one box, and for `agent-` names one agent in it. */
@@ -228,10 +228,10 @@ export class MockBoxes {
   harnesses: BoxHarness[] | undefined = [
     {
       kind: "claude", name: "Claude Code", agents: true, modes: ["bypassPermissions"], places: ["host", "box"],
-      models: true, midTurn: true, commands: ["clear", "new", "reset", "compact", "model", "effort"],
-      terminal: ["claude", "--resume"], continues: true,
+      models: true, midTurn: true, files: true, commands: ["clear", "new", "reset", "compact", "model", "effort"],
+      terminal: ["claude", "--resume"], folderPrograms: true, continues: true,
     },
-    { kind: "codex", name: "Codex", agents: false, places: ["host"], models: true, modelNextTurn: true, asSet: true, midTurn: true, terminal: ["codex", "resume"] },
+    { kind: "codex", name: "Codex", agents: false, places: ["host"], models: true, modelNextTurn: true, asSet: true, midTurn: true, files: true, terminal: ["codex", "resume"] },
   ];
   private host: BoxHost;
   private keys = new Map<string, { sig: string; box: string; agent?: string; run?: string }>();
@@ -367,6 +367,10 @@ export class MockBoxes {
     if (startsItself(box)) this.set(box, "running");
   }
   private set(box: Box, phase: Box["phase"], reason?: BoxReason) {
+    if (box.kind !== "host" && box.phase !== phase) {
+      if (phase === "running") box.filesIn = true;
+      else delete box.filesIn;
+    }
     box.phase = phase;
     delete box.router;
     if (reason) box.reason = reason;
@@ -666,7 +670,7 @@ export class MockBoxes {
     this.wake(box);
     if (box.phase !== "running" || box.router)
       return fail("box_unavailable", { reason: boxStatus(box).status });
-    const refused = q.message?.blocks && (box.kind === "host" ? this.refusedFiles(q.message.blocks) : "not_supported");
+    const refused = q.message?.blocks && (box.kind === "host" || box.filesIn ? this.refusedFiles(q.message.blocks) : "old_box");
     if (refused) return fail(refused);
     const h = this.harnesses!.find((h) => h.kind === q.harness && startsIn(h, box.kind === "host" ? "host" : "box"));
     const model = box.modelsOf?.[q.harness]?.find((m) => m.value === (q.model ?? "default"));

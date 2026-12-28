@@ -1,5 +1,5 @@
 import { Signal } from "signal-polyfill";
-import type { Agent, SentFile } from "../shared/protocol.ts";
+import type { Agent, Box, SentFile } from "../shared/protocol.ts";
 import { uuid4 } from "../shared/uuid.ts";
 import { newDraft } from "./agent-start.ts";
 import { boxOf } from "./boxes.ts";
@@ -20,7 +20,7 @@ export type FileError =
   | "folder"
   | "storage_full";
 
-/** A file in the draft of a message to a host agent. */
+/** A file in the draft of a message to an agent. */
 export type BoxFile = {
   id: string;
   name: string;
@@ -57,9 +57,67 @@ export type SavedBoxFiles = Record<
   >[]
 >;
 
-/** Whether this agent takes files with a message: a host's, of a hub that takes them. */
-export const takesFiles = (model: HubStore, a: Agent | undefined) =>
-  !!a?.box && !!model.boxSupport?.attach && boxOf(model, a)?.kind === "host";
+const older =
+  "was started before it could take files. Restart this box once, after its agents are done.";
+
+export function copyFailure(
+  code: string | undefined,
+  label: string,
+  prefix: "Not sent" | "Couldn't start",
+) {
+  switch (code) {
+    case "old_box":
+      return `${prefix}: box ${label} ${older}`;
+    case "no_room":
+      return `${prefix}: there's no room in box ${label}.`;
+    case "copy_timeout":
+      return `${prefix}: copying the files took too long.`;
+    case "copy_failed":
+      return `${prefix}: the file couldn't be copied into box ${label}.`;
+  }
+}
+
+/** Stopped boxes can hold drafts. Only an open router tells us about the
+ * running program. Before a place is chosen the draft can go anywhere. */
+function offer(m: HubStore, box: Box | undefined, kind: string | undefined) {
+  const h = reportOf(m, kind);
+  const limits = m.boxSupport?.attach;
+  // Earlier hubs have no files report, and only take files on Host.
+  const host = box
+    ? box.kind === "host"
+    : m.boxes.some((b) => b.kind === "host");
+  const capable =
+    h?.files ??
+    (host && !m.boxSupport?.harnesses.some((r) => r.files !== undefined));
+  const paperclip = !!limits && capable;
+  const why = !limits
+    ? "This hub doesn't take files"
+    : !capable
+      ? `${h?.name ?? "This agent"} can't take files here.`
+      : box && !host && box.phase === "running" && !box.router && !box.filesIn
+        ? `Box ${box.label} ${older}`
+        : "";
+  const where = box && !host ? `Copied into box ${box.label}. ` : "";
+  const below =
+    why ||
+    `${where}Images up to ${limits!.imageBytes >> 20} MB, text files up to ${limits!.textBytes >> 20} MB`;
+  return { paperclip, why, below };
+}
+
+export const agentFiles = (m: HubStore, a: Agent | undefined) =>
+  offer(m, boxOf(m, a), a?.kind);
+export const takesFiles = (m: HubStore, a: Agent | undefined) =>
+  !!boxOf(m, a) && !agentFiles(m, a).why;
+
+export function startFiles(m: HubStore) {
+  const place = m.agentStart.place(m);
+  return offer(
+    m,
+    m.boxes.find((b) => b.box === place?.box),
+    m.agentStart.pick(m)?.harness,
+  );
+}
+export const startTakesFiles = (m: HubStore) => !startFiles(m).why;
 
 /** What's drawn as a picture. The hub says what it found in a file. */
 export const isPicture = (media: string) =>
@@ -77,8 +135,6 @@ export function dropped(data: DataTransfer): Added[] {
     folders.has(file.name) ? { folder: file.name } : file,
   );
 }
-
-export const hostFilesOnly = "Files can only be attached on Host for now.";
 
 export function pastesFiles(data: DataTransfer) {
   const files = [...data.files];
@@ -102,7 +158,7 @@ const endings: Record<string, string> = {
   "image/webp": "webp",
 };
 
-/** What stands under the field of a host agent about the files in its draft, if anything.
+/** What stands under the field of an agent about the files in its draft, if anything.
  * `asked` is what's open: the message waits behind it, as a file can't be part of an answer. */
 export function filesHint(
   m: HubStore,
@@ -112,11 +168,14 @@ export function filesHint(
   const key = m.draftKey;
   const files = a.box ? m.boxFiles.of(key) : [];
   // A box's refusal has its own line even while the send hint is hidden.
-  const notice = takesFiles(m, a) ? m.boxFiles.notice(key) : "";
+  const notice =
+    m.boxSupport?.attach && boxOf(m, a)?.kind === "host"
+      ? m.boxFiles.notice(key)
+      : "";
   if (notice) return notice;
   // A command goes without them, whatever they're at.
   if (!files.length || goesAlone(m.draft, m.commands.taken(m, a))) return;
-  if (!takesFiles(m, a)) return "Remove the files: they can't be sent now";
+  if (!takesFiles(m, a)) return agentFiles(m, a).why;
   const trouble = troubleHint(m, files);
   if (trouble) return trouble;
   const uploads = files.filter((f) => f.state !== "ready").length;
@@ -148,17 +207,6 @@ function troubleHint(m: HubStore, files: BoxFile[]) {
     return `Too many files · max ${m.boxSupport!.attach!.perMessage} per message`;
 }
 
-/** Whether a start takes files: a host's, of a hub that takes them. Before a place is
- * ticked, as long as there's a host. */
-export function startTakesFiles(m: HubStore) {
-  const place = m.agentStart.place(m);
-  const box = m.boxes.find((b) => b.box === place?.box);
-  return (
-    !!m.boxSupport?.attach &&
-    (box ? box.kind === "host" : m.boxes.some((b) => b.kind === "host"))
-  );
-}
-
 /** What stands above Start about the files on New agent, if anything (host-files-ux.md):
  * one line, the first that's true. */
 export function startFilesHint(m: HubStore, text: string) {
@@ -166,8 +214,7 @@ export function startFilesHint(m: HubStore, text: string) {
   if (notice) return notice;
   const files = m.boxFiles.of(newDraft);
   if (!files.length) return;
-  if (!startTakesFiles(m))
-    return "Files can only be attached on Host. Remove them or pick Host.";
+  if (!startTakesFiles(m)) return startFiles(m).why;
   const trouble = troubleHint(m, files);
   if (trouble) return trouble;
   if (!m.online) return offlineHint;
@@ -200,7 +247,7 @@ export class BoxFiles {
   private trays = new Signal.State<Record<string, BoxFile[]>>({});
   /** What the hub last said of each upload, above all where to get it; null: it has none. */
   private infos = new Signal.State(new Map<string, SentFile | null>());
-  private notices = new Signal.State<Record<string, string>>({});
+  private notices = new Signal.State<Record<string, { text: string }>>({});
   private attempts = new Map<string, AbortController>();
   private tries = new Map<string, number>();
   /** The IDs of uploads that got no answer: the hub may have them. */
@@ -225,7 +272,7 @@ export class BoxFiles {
     return Object.keys(this.trays.get());
   }
   notice(key: string) {
-    return this.notices.get()[key] ?? "";
+    return this.notices.get()[key]?.text ?? "";
   }
   info(blob: string) {
     return this.infos.get().get(blob) ?? undefined;
@@ -430,10 +477,12 @@ export class BoxFiles {
   }
   /** A short word under a draft's field, about its files. */
   say(key: string, text: string) {
-    this.notices.set({ ...this.notices.get(), [key]: text });
-    this.later(noticed, () =>
-      this.notices.set({ ...this.notices.get(), [key]: "" }),
-    );
+    const notice = { text };
+    this.notices.set({ ...this.notices.get(), [key]: notice });
+    this.later(text.endsWith(older) ? 10_000 : noticed, () => {
+      const { [key]: current, ...rest } = this.notices.get();
+      if (current === notice) this.notices.set(rest);
+    });
   }
   private later(ms: number, then: () => void) {
     const timer = setTimeout(() => {

@@ -1170,7 +1170,7 @@ export class MockHub {
         ...(this.boxes.harnesses ? { boxes: { filesOut: true, harnesses: this.boxes.harnesses, sendVersion: Math.max(0,
           ...[...this.sends.values()].filter((r) => r.device === c.device && isBoxTarget(r.request.m))
             .map((r) => r.state.version)), ...(this.boxes.off ? { off: this.boxes.off } : {}),
-          ...(this.attach.limits && this.boxes.boxes.some((b) => b.kind === "host") ? { attach: this.attach.limits } : {}),
+          ...(this.attach.limits ? { attach: this.attach.limits } : {}),
           ...(this.comments ? { comments: this.comments } : {}),
           ...(this.changes.offered && this.boxes.boxes.some((b) => b.kind === "host") ? { changes: true } : {}) } } : {}),
       });
@@ -1994,9 +1994,9 @@ export class MockHub {
       this.answerBox(r, a);
       return;
     }
-    // Files go to a host's agent only, on a hub that offers it.
+    // Attachments need a capable receiver.
     const blocks = q.kind === "text" && "blocks" in q.payload ? (q.payload.blocks as PromptBlock[]) : undefined;
-    if (blocks && !(this.attach.limits && this.boxes.boxes.some((b) => b.box === a.box?.box && b.kind === "host"))) {
+    if (blocks && !(this.attach.limits && this.boxes.boxes.some((b) => b.box === a.box?.box && (b.kind === "host" || b.filesIn)))) {
       this.finish(r, "refused", "not_supported");
       return;
     }

@@ -2,6 +2,7 @@ import "./comment-list.ts";
 import { boxMachine } from "../shared/box-address.ts";
 import "./attachments.ts";
 import { carryOpen, saidByUser } from "./own-fold.ts";
+import { copyFailure } from "./box-files.ts";
 import { html, nothing } from "lit";
 import { boxDropped, boxRecoveryText } from "../shared/recovery.ts";
 import type { Agent, TranscriptEvent } from "../shared/protocol.ts";
@@ -43,6 +44,12 @@ function trouble(model: HubStore, m: BoxMessage): Trouble | undefined {
     return { why: "Not sent: too much for one message.", fault: true };
   const s = m.state;
   if (!s) return;
+  const failure = copyFailure(
+    s.state === "done" ? s.reason : undefined,
+    model.boxes.find((b) => b.box === m.box)?.label ?? m.box,
+    "Not sent",
+  );
+  if (failure) return { why: failure, fault: true };
   // The line stands under the message itself, so that it's kept needs no saying.
   const why = boxRecoveryText(s).replace(/ Your text is kept\.$/, "");
   // After the user's own Stop there's no reason to give: they know it.
@@ -85,7 +92,9 @@ function progress(model: HubStore, m: BoxMessage) {
   const s = m.state;
   if (!s)
     return m.first || model.boxSends.sendingNow(model, m)
-      ? "Sending…"
+      ? m.files && model.boxes.find((b) => b.box === m.box)?.kind !== "host"
+        ? "Waiting"
+        : "Sending…"
       : "◷ Held on this device";
   if (s.state === "queued") {
     if (model.agent && !talksTo(model.agent))

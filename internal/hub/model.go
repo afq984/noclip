@@ -394,6 +394,7 @@ type Deletion struct {
 
 // Box is a box as the app is told it (docs/design/api.md §2.9).
 type Box struct {
+	FilesIn   bool     `json:"filesIn,omitempty"` // the running box accepts uploads
 	Box       string   `json:"box"`
 	Label     string   `json:"label"`
 	Harnesses []string `json:"harnesses"`

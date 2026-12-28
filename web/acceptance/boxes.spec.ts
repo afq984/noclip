@@ -1520,7 +1520,7 @@ test("joining a message partway says so without opening anything", async ({
   await expect(row.locator("details")).toHaveCount(0);
 });
 
-test("an agent at a box's address is offered no manager and takes no files", async ({
+test("an agent at a box's address is offered no manager and takes files", async ({
   page,
 }) => {
   await page.goto(
@@ -1542,9 +1542,10 @@ test("an agent at a box's address is offered no manager and takes no files", asy
   const conversation = page.getByTestId("conversation");
   await conversation.dispatchEvent("dragenter", { dataTransfer });
   await expect(page.locator(".drop-box")).toHaveText(
-    "Can't send files Files can only be attached on Host for now.",
+    "Drop to attach Copied into box agent-working. Images up to 10 MB, text files up to 1 MB",
   );
   await conversation.dispatchEvent("drop", { dataTransfer });
+  await expect(page.getByTestId("file-chip")).toContainText("notes.txt");
   await expect(page.locator(".drop-box")).toHaveCount(0);
 });
 
@@ -1719,7 +1720,9 @@ for (const size of sizes)
     await field.fill("Fix the login redirect");
     // The first time nothing is ticked, so Start waits for a place.
     await expect(start).toBeDisabled();
-    const sentence = screen.getByText("without asking");
+    const sentence = screen
+      .getByText("without asking")
+      .filter({ visible: true });
     await expect(sentence).toBeHidden();
     const choose = screen.getByText("Choose where it should run.");
     await expect(choose).toBeVisible();
@@ -1840,10 +1843,11 @@ test("New agent explains the selected box and keeps Host distinct", async ({
   await expect(note).toHaveText(
     "Box work. It has its own files and can use the internet.",
   );
-  await expect(screen.getByText("without asking")).toBeHidden();
+  const free = screen.getByText("without asking").filter({ visible: true });
+  await expect(free).toBeHidden();
   await host.click();
   await expect(note).toBeHidden();
-  await expect(screen.getByText("without asking")).toBeVisible();
+  await expect(free).toBeVisible();
   expect(await host.boundingBox()).toEqual(before);
 });
 

@@ -15,6 +15,7 @@ const claude: BoxHarness = {
   midTurn: true,
   commands: ["clear", "compact"],
   terminal: ["claude", "--resume"],
+  folderPrograms: true,
 };
 const codex: BoxHarness = {
   kind: "codex",
@@ -331,8 +332,8 @@ for (const size of [
     }) => {
       const said = screen(page).locator(".host-note > span:visible");
       const can = "Host. It can do anything you can, without asking.";
-      const runs =
-        " Antigravity runs the folder's hooks and MCP servers from the first message on.";
+      const runs = (name: string) =>
+        `${can} ${name} runs the folder's hooks and MCP servers.`;
       const all = ["claude", "codex", "agy"];
       const list = [host(...all), web(...all)];
       const reports = async (own: BoxHarness) => {
@@ -341,12 +342,13 @@ for (const size of [
       };
       await newAgent(page, list);
       await reports(agy);
-      await expect(said).toHaveText(can);
+      await expect(said).toHaveText(runs("Claude Code"));
       const before = await lie(page);
       for (const [name, words] of [
-        ["Antigravity", can + runs],
+        ["Antigravity", runs("Antigravity")],
         ["Codex", can],
-        ["Antigravity", can + runs],
+        ["Claude Code", runs("Claude Code")],
+        ["Antigravity", runs("Antigravity")],
       ] as const) {
         await harness(page).selectOption(name);
         await expect(said).toHaveText(words);
@@ -366,7 +368,7 @@ for (const size of [
       );
       // A hub that doesn't say it.
       await place(page, "Host ·").click();
-      await expect(said).toHaveText(can + runs);
+      await expect(said).toHaveText(runs("Antigravity"));
       const { folderPrograms: _, ...silent } = agy;
       await reports(silent);
       await expect(said).toHaveText(can);

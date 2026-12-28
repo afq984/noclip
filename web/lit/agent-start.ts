@@ -679,7 +679,7 @@ export class AgentStart {
       this.read.get() &&
       !!files &&
       !tooManyFiles(model, files) &&
-      // Files go to the host, and not with a command: none is left behind.
+      // Files cannot go with a command: none is left behind.
       (!files.length ||
         (startTakesFiles(model) && !isCommand(text.trim(), commands))) &&
       model.online &&

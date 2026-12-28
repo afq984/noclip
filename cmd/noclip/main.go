@@ -582,7 +582,7 @@ func run() error {
 	}
 	defer host.close()
 	copies := filepath.Join(xdg("XDG_DATA_HOME", ".local/share"), "noclip", "attached")
-	if host.hostAgents {
+	if host.hostAgents || off == nil {
 		host.files = &boxes.Attachments{Blobs: db.BlobDir(), Copies: copies, Limits: cfg.Channel.Attach.OrDefault()}
 	}
 	if !used && off == nil { // Only records may remain. A store without boxes has no such table.
@@ -600,6 +600,9 @@ func run() error {
 	}
 	manager := machines.New(registry, machines.List, machines.Connector(transport.Config{Binaries: binaries, Args: cfg.CoordinatorArgs, Stderr: &machines.SafeStderr{}}))
 	manager.Configured = cfg.Machines
+	if err := boxes.PruneUploads(ctx, db); err != nil {
+		fmt.Fprintln(os.Stderr, "could not finish deleting attachments:", err)
+	}
 	agentChannel, e := channel.New(ctx, db, cfg.Channel, func(ids []string) { boxes.RemoveAttached(copies, ids) })
 	if e != nil {
 		return e

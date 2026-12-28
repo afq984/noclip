@@ -168,7 +168,7 @@ func target(ctx context.Context, c *sql.Conn, s boxSend, open bool) (k child, re
 // welcome.limits, which box messages count apart from terminal sends.
 type sendLimits struct {
 	Text, PerAgent int
-	Files          *Attachments // the host's, or nil while it takes no files
+	Files          *Attachments // nil while uploads are off
 }
 
 // A message held on the device for longer than this has expired (api.md §2.9).
@@ -362,7 +362,7 @@ func (m *Manager) send(ctx context.Context, s boxSend, limits sendLimits) (sendR
 	var out sendRecord
 	var err error
 	if s.Kind != "ask" {
-		out, err = db.admit(ctx, s, r != nil, limits)
+		out, err = db.admit(ctx, s, r, limits)
 	} else if !s.valid() {
 		err = sendError("bad_request")
 	} else if a, e := db.replyTo(ctx, s, limits.Text); e != nil {
@@ -393,7 +393,7 @@ func (m *Manager) taking(ctx context.Context, box string) (records, context.Cont
 // admit saves a message in one transaction, as refused for good or as a hold
 // for the run it names. With an error nothing is saved. The order of answers is
 // the mock hub's (web/shared/mockhub.ts, accept and decideBox).
-func (r records) admit(ctx context.Context, s boxSend, open bool, limits sendLimits) (out sendRecord, err error) {
+func (r records) admit(ctx context.Context, s boxSend, router *router, limits sendLimits) (out sendRecord, err error) {
 	if !s.valid() || s.Kind != "text" {
 		return out, sendError("bad_request")
 	}
@@ -414,29 +414,21 @@ func (r records) admit(ctx context.Context, s boxSend, open bool, limits sendLim
 			return out, err
 		}
 	}
-	// Only the host takes files. Their copies are made first, as the
-	// transaction holds the store's only connection, but not for a repeat: the
-	// agent may have changed its copy since.
 	var ids []string
-	takes := limits.Files != nil && s.Box == launch.HostID
+	takes := limits.Files != nil && report(harness).Files
 	if len(s.Blocks) > 0 && takes {
 		var ok bool
 		if ids, ok = attached(s.Blocks); !ok {
 			return out, sendError("bad_request")
 		}
-		// The transaction answers for a saved rid, a conflicting one included.
-		_, found, err := savedSend(ctx, r.db.DB, s)
-		var conflict sendError
-		if err != nil && !errors.As(err, &conflict) {
-			return out, err
-		}
-		if !found && err == nil {
-			if err := limits.Files.copy(ctx, r.db.DB, s.Device, ids); err != nil {
-				return out, err
-			}
-		}
 	}
-	err = r.db.Tx(ctx, func(c *sql.Conn) error {
+	// A first pass can answer a repeat or refuse the message. If it needs
+	// copies, release the store's only connection and then check everything
+	// again before saving. No input is held before all copies are ready.
+	var copies *Attachments
+	var pending []transcript.File
+	var failed string
+	save := func(c *sql.Conn) error {
 		if err := paired(ctx, c, s.Device); err != nil {
 			return err
 		}
@@ -446,7 +438,7 @@ func (r records) admit(ctx context.Context, s boxSend, open bool, limits sendLim
 			out.Again = found
 			return err
 		}
-		k, reason, err := target(ctx, c, s, open)
+		k, reason, err := target(ctx, c, s, router != nil)
 		if err != nil {
 			return err
 		}
@@ -476,11 +468,21 @@ func (r records) admit(ctx context.Context, s boxSend, open bool, limits sendLim
 		}
 		var files []transcript.File
 		if reason == "" && ids != nil {
+			if failed != "" {
+				reason = failed
+			} else if copies == nil {
+				pending, reason, err = limits.Files.uploads(ctx, c, s.Device, ids)
+				if err != nil || reason == "" {
+					return err
+				}
+			}
+		}
+		if reason == "" && copies != nil {
 			if files, reason, err = limits.Files.take(ctx, c, s.Device, ids); err != nil {
 				return err
 			}
 			if reason == "" {
-				noted.Text = limits.Files.note(noted.Text, files)
+				noted.Text = copies.note(noted.Text, files)
 				if line, err = noted.lineFor(harness); err != nil {
 					return err
 				}
@@ -495,7 +497,14 @@ func (r records) admit(ctx context.Context, s boxSend, open bool, limits sendLim
 			}
 		}
 		return saveFiles(ctx, c, s.Box, s.Device, s.request().Key, files)
-	})
+	}
+	err = r.db.Tx(ctx, save)
+	if err == nil && pending != nil {
+		copies, failed, err = limits.Files.give(ctx, router, pending)
+		if err == nil {
+			err = r.db.Tx(ctx, save)
+		}
+	}
 	if err != nil {
 		return sendRecord{}, err
 	}

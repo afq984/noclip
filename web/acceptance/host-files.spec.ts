@@ -101,6 +101,37 @@ for (const size of [
   test.describe(size.name, () => {
     test.use({ viewport: { width: size.width, height: size.height } });
 
+    test("a picture pasted into a box can go on its own", async ({ page }) => {
+      await ready(
+        page,
+        "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-models",
+      );
+      const data = png(240, 160).toString("base64");
+      await field(page).evaluate((field, base64) => {
+        const transfer = new DataTransfer();
+        transfer.items.add(
+          new File(
+            [Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))],
+            "image.png",
+            { type: "image/png" },
+          ),
+        );
+        field.dispatchEvent(
+          new ClipboardEvent("paste", {
+            clipboardData: transfer,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      }, data);
+      await expect(chips(page)).toContainText("B");
+      await send(page).click();
+      await expect(said(page).last().locator("img")).toHaveJSProperty(
+        "naturalWidth",
+        240,
+      );
+    });
+
     test("picked files go with the message and are there after a reload", async ({
       page,
     }) => {
@@ -205,24 +236,33 @@ test("a drop on the conversation attaches, and one beside it does nothing", asyn
   await expect(chips(page)).toHaveCount(1);
 });
 
-test("agents in boxes and hubs without attach have no paperclip", async ({
+test("a harness without files and hubs without attach have no paperclip", async ({
   page,
 }) => {
   await open(
     page,
     "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-working",
   );
+  await page.evaluate(() =>
+    window.__mockHub!.offerHarnesses([
+      {
+        kind: "claude",
+        name: "Example",
+        agents: true,
+        places: ["box"],
+        files: false,
+      },
+    ]),
+  );
   await expect(paperclip(page)).toHaveCount(0);
   const file = { name: "a.txt", type: "text/plain" };
   await give(page, "dragenter", conversation, [file]);
   await expect(page.locator(".drop-box")).toHaveText(
-    /Can't send files\s*Files can only be attached on Host for now\./,
+    /Can't send files\s*Example can't take files here\./,
   );
   await give(page, "drop", conversation, [file]);
   await expect(chips(page)).toHaveCount(0);
-  await expect(
-    page.getByText("Files can only be attached on Host for now."),
-  ).toBeVisible();
+  await expect(page.getByText("Example can't take files here.")).toBeVisible();
 
   await ready(page);
   await page.evaluate(() => window.__mockHub!.offerAttach(false));
@@ -247,8 +287,14 @@ test("a file pasted in a box gets an answer even while Stop is showing", async (
   const file = { name: "notes.txt", type: "text/plain" };
   await field(page).fill("Keep this draft");
   expect(await give(page, "paste", composer, [file], "a\tb")).toBe(false);
-  const notice = page.getByText("Files can only be attached on Host for now.");
-  await expect(notice).toBeHidden();
+  await page.evaluate(() =>
+    window.__mockHub!.patchBox("b-scenario", { filesIn: false, label: "work" }),
+  );
+  const notice = page.getByText(
+    "Box work was started before it could take files. Restart this box once, after its agents are done.",
+  );
+  await paperclip(page).click();
+  await expect(notice).toBeVisible();
   expect(await give(page, "paste", composer, [file], "file:///notes.txt")).toBe(
     true,
   );
@@ -765,4 +811,21 @@ test("a file that another's fitting lets back in is uploaded", async ({
   await expect(chips(page).first()).toContainText("100 B");
   await expect(chips(page).last()).toContainText("100 B");
   await expect(send(page)).toBeEnabled();
+});
+
+test("a stopped box keeps a file in the draft across a reload", async ({
+  page,
+}) => {
+  await ready(
+    page,
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-ended-stopped-box",
+  );
+  await input(page).setInputFiles(notes());
+  await expect(chips(page)).toContainText("notes.md8 B");
+  await expect(line(page)).toContainText(
+    "Can't send yet: box agent-ended-stopped-box · Stopped",
+  );
+  await page.reload();
+  await expect(chips(page)).toContainText("notes.md8 B");
+  await expect(send(page)).toBeDisabled();
 });

@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "client",
     srcs = [
+        "attach.go",
         "client.go",
         "file.go",
     ],
@@ -14,6 +15,7 @@ go_library(
 go_test(
     name = "client_test",
     srcs = [
+        "attach_test.go",
         "client_test.go",
         "file_test.go",
     ],

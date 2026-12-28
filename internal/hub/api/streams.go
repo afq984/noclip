@@ -598,6 +598,9 @@ func (s *Server) PublishFrame(m, t string, f hub.Frame) int64 {
 func (s *Server) Close() {
 	s.connMu.Lock()
 	s.closed = true
+	for _, cancel := range s.fileSends {
+		cancel()
+	}
 	for c, cancel := range s.conns {
 		cancel()
 		c.CloseNow()

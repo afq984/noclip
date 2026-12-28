@@ -8,6 +8,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -436,5 +438,108 @@ func TestBoxQuestion(t *testing.T) {
 		if got := fetch(fmt.Sprint(i+3), bad); got != `{"code":"not_found","t":"err"}` {
 			t.Fatal(bad, got)
 		}
+	}
+}
+
+// Block the copy, not the WebSocket. The stand-in checks the deadline it
+// received and counts saves independently of which connection posted the RID.
+func TestBoxSendCopy(t *testing.T) {
+	for _, how := range []string{"interrupt", "ping", "reconnect", "shutdown"} {
+		t.Run(how, func(t *testing.T) {
+			f := newAPI(t)
+			f.s.State.Box(hub.Box{Box: "b-1", Phase: "running", Harnesses: []string{"claude"}})
+			started := make(chan context.Context, 2)
+			finish := make(chan struct{})
+			release := sync.OnceFunc(func() { close(finish) })
+			defer release()
+			var copies, saved atomic.Int32
+			f.s.Boxes = &Boxes{Send: func(ctx context.Context, q boxes.Send, _, _ int) (boxes.SendState, error) {
+				if q.Kind == "text" {
+					copies.Add(1)
+					started <- ctx
+					select {
+					case <-ctx.Done():
+						return boxes.SendState{}, ctx.Err()
+					case <-finish:
+					}
+					saved.Add(1)
+				}
+				return boxes.SendState{RID: q.RID, Kind: q.Kind, State: "queued", Version: 1, At: 1}, nil
+			}}
+			c, _ := connectWelcome(t, f)
+			file := map[string]any{"payload": map[string]any{"blocks": []any{map[string]any{"blob": "blb_zzzzzzzzzzzzzzzz"}}}}
+			send(t, c, boxMessage("copy", 1, file))
+			var ctx context.Context
+			select {
+			case ctx = <-started:
+			case <-time.After(3 * time.Second):
+				t.Fatal("copy never began")
+			}
+			switch how {
+			case "interrupt":
+				send(t, c, boxMessage("stop", 2, map[string]any{"box": "b-2", "kind": "interrupt", "aim": map[string]any{"run": "j-2", "turn": "t-2"}, "payload": map[string]any{"key": "Escape"}}))
+				if r := readWithin(t, c, time.Second); get[string](r, "re") != "stop" {
+					t.Fatal("interrupt waited", r)
+				}
+			case "ping":
+				f.s.connMu.Lock()
+				var server *websocket.Conn
+				for conn := range f.s.conns {
+					server = conn
+				}
+				f.s.connMu.Unlock()
+				if server == nil {
+					t.Fatal("missing server socket")
+				}
+				pong := make(chan error, 1)
+				go func() {
+					deadline, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+					defer cancel()
+					pong <- server.Ping(deadline)
+				}()
+				// Reading handles control frames. The copy outlasts the ping window.
+				timer := time.AfterFunc(750*time.Millisecond, release)
+				defer timer.Stop()
+				if got := read(t, c); get[string](got, "re") != "copy" {
+					t.Fatal(got)
+				}
+				if err := <-pong; err != nil {
+					t.Fatal("pong didn't reach the hub during the copy", err)
+				}
+			case "shutdown":
+				c.CloseNow()
+				f.s.Close()
+				if ctx.Err() == nil || saved.Load() != 0 {
+					t.Fatal("copy survived shutdown")
+				}
+				return
+			case "reconnect":
+				c.CloseNow()
+				c, _ = connectWelcome(t, f)
+				if got := answer(t, c, boxMessage("again", 1, file)); got != `{"code":"outcome_unknown","retry":true,"t":"err"}` {
+					t.Fatal(got)
+				}
+				if ctx.Err() != nil {
+					t.Fatal("disconnect cancelled the copy")
+				}
+			}
+			release()
+			if how == "interrupt" {
+				if r := read(t, c); get[string](r, "re") != "copy" {
+					t.Fatal(r)
+				}
+			}
+			if end, ok := ctx.Deadline(); !ok || time.Until(end) >= 35*time.Second {
+				t.Fatal("unbounded copy")
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(3 * time.Second):
+				t.Fatal("copy not retired")
+			}
+			if copies.Load() != 1 || saved.Load() != 1 {
+				t.Fatal(copies.Load(), saved.Load())
+			}
+		})
 	}
 }

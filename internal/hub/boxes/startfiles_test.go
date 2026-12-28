@@ -49,7 +49,7 @@ func TestStartWithFiles(t *testing.T) {
 			t.Error("a refused start saved", got, before)
 		}
 	}
-	refused(func(q *AgentStart) { q.Box = f.made }, ErrNotOffered)
+	refused(func(q *AgentStart) { q.Box = f.made; q.Message.Blocks = string(blocksOf(id, id, id)) }, Refusal("too_large"))
 	gone := f.upload(t, "dev_other", "x.md", "x")
 	refused(func(q *AgentStart) { q.Message.Blocks = string(blocksOf(id, gone)) }, Refusal("file_gone"))
 	refused(func(q *AgentStart) { q.Message.Blocks = string(blocksOf(id, id, id)) }, Refusal("too_large"))

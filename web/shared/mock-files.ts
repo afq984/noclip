@@ -1,5 +1,5 @@
 /**
- * The mock hub's files with host agents' messages. In the preview the bytes are sent to the
+ * The mock hub's files with agents' messages. In the preview the bytes are sent to the
  * preview server (scripts/server.mjs), which also says what it made of them; without one, as in
  * the unit tests, an upload counts as done once it's begun. What a reload of the page would lose,
  * the uploads and the messages that took them, is kept in the tab's storage.

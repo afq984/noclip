@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
 )
@@ -115,7 +116,7 @@ func TestChangedKeepsAndWorksOut(t *testing.T) {
 	m.changed(b.ID, nil)
 	wantTold(t, &log, "running recovering ", "running recovering check_failed", "running recovering check_failed")
 
-	open := &router{ctx: t.Context()}
+	open := &router{ctx: t.Context(), client: client.New("", "")}
 	m.routers[b.ID] = open
 	m.changed(b.ID, nil)
 	open.recovering = make(chan struct{})

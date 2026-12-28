@@ -56,7 +56,7 @@ type Boxes struct {
 	// Changed puts a box's agents in the app's list again, after a request changed
 	// their records.
 	Changed func(box string)
-	// Attach is what a message to a host agent may carry, or nil while they
+	// Attach is what a message to an agent may carry, or nil while they
 	// take no files.
 	Attach *blob.Limits
 	// FileOut reads a file in an already running box.
