@@ -176,6 +176,11 @@ const planItem = (p: Plan[number]) =>
     >
   </li>`;
 
+/** A path or a command that wraps after a "/" before it breaks a name. Nothing of it is in what
+ * is copied. */
+const breakable = (text: string) =>
+  text.split(/(?<=\/)/).map((part, i) => (i ? html`<wbr />${part}` : part));
+
 @customElement("hub-event")
 export class HubEvent extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor event!: TranscriptEvent;
@@ -915,6 +920,9 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
             !!r.diff ||
             !!r.answers?.length);
         const openFile = this.openStepFile(e);
+        // Opened, what the row names may run over lines.
+        const wraps = (text: string) =>
+          this.expanded && !cut ? breakable(text) : text;
         // A shut row names one file: of a change over several, how many more is said after it.
         // Opened, each file is named above its lines.
         const others =
@@ -978,12 +986,12 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
                   ? // Cut at its start, so that the name shows.
                     html`<span class="target target--path" title=${e.path}
                         ><bdi dir="ltr"
-                          >${shownPath(e.path, this.model.agent?.cwd)}</bdi
+                          >${wraps(shownPath(e.path, this.model.agent?.cwd))}</bdi
                         ></span
                       >${others > 0 ? html`<span class="target-others">and ${others} more</span>` : nothing}`
                   : html`<span
                       class=${`target ${doing === undefined ? "" : "target--words"} ${cut ? "target--cut" : ""}`}
-                      >${row}</span
+                      >${wraps(row)}</span
                     >`
             }
             ${this.rowEnd(e)}

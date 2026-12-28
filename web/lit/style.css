@@ -1722,7 +1722,7 @@ div.step--said:hover {
   border-radius: 0;
   background: transparent;
 }
-:is(.tool-step, .subagent-card) > .step-body :is(p, .step-files, ul.plan) {
+:is(.tool-step, .subagent-card) > .step-body :is(p, ul.plan) {
   margin: 0;
   padding: var(--space-2) var(--space-3);
 }
@@ -1736,9 +1736,12 @@ div.step--said:hover {
 :is(.tool-step, .subagent-card) > .step-body > button {
   padding-inline: var(--space-3);
 }
-/* Its button stands on its own line, its words where the panel's other text does. */
+/* Its button stands on its own line, as high as it is, its words where the panel's other text
+   does. */
 :is(.tool-step, .subagent-card) > .step-body > .step-files {
-  padding-block: 0;
+  display: flex;
+  margin: 0;
+  padding: 0 var(--space-3);
 }
 :is(.tool-step, .subagent-card) > .step-body > .step-files > .btn {
   padding-inline: 0;
@@ -4510,7 +4513,8 @@ h3 {
     display: none;
   }
 }
-details[open] > summary.step {
+/* Not under an opened group of steps: its rows stand like any others. */
+details[open] > summary.step:not(.step--summary) {
   border-bottom: 1px solid var(--border-subtle);
 }
 .row-state {

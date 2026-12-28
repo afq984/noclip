@@ -826,11 +826,36 @@ for (const size of sizes) {
     await expect(body(1).locator(".diff-file")).toHaveCount(0);
     await expect(body(1).locator(".tool-result")).toBeHidden();
     await expect(body(2).locator(".diff-file")).toHaveCount(2);
+    // The opened row's long path wraps after a "/", never inside a name, and is copied as it is.
+    expect(
+      await row(2)
+        .locator(".target")
+        .evaluate((el) => {
+          const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          const split: string[] = [];
+          for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+            if (!node.textContent!.trim()) continue;
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            if (range.getClientRects().length > 1)
+              split.push(node.textContent!);
+          }
+          getSelection()!.selectAllChildren(el.querySelector("bdi")!);
+          const copied = String(getSelection());
+          getSelection()!.removeAllRanges();
+          return { split, copied };
+        }),
+    ).toEqual({ split: [], copied: long });
     await expect(others).toHaveCount(0);
     await expect(body(3)).toContainText("String to replace not found.");
     await expect(body(4)).toHaveText(/^\s*No output\.\s*$/, {
       useInnerText: true,
     });
     await expect(body(5)).toHaveText(/^\s*No result so far\.\s*$/);
+    // No line under the opened group: its rows stand like any others.
+    await expect(page.locator(".step--summary")).toHaveCSS(
+      "border-bottom-width",
+      "0px",
+    );
   });
 }

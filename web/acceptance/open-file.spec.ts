@@ -186,3 +186,21 @@ test("a terminal agent's step has no such button", async ({ page }) => {
   await expect(read).toHaveAttribute("aria-expanded", "true");
   await expect(anyButton(page)).toHaveCount(0);
 });
+
+test("on a phone its button has no more room than it is high", async ({
+  newPage,
+}) => {
+  const page = await newPage({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+  });
+  await open(page);
+  await append(page, [
+    call(1, { line: 1, range: [1, 50] }),
+    { ...result(1), lines: 2, text: "one\ntwo" } as TranscriptEvent,
+  ]);
+  await row(page, "Read").click();
+  const room = (await page.locator(".step-files").boundingBox())!;
+  const press = (await button(page).boundingBox())!;
+  expect([room.height, press.height]).toEqual([44, 44]);
+});
