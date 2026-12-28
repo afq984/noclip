@@ -1047,6 +1047,47 @@ for (const width of [320, 390, 1150])
     if (width === 1150) expect(box.height).toBeLessThanOrEqual(44);
   });
 
+test("a step that ended with no output says so, also under what it was asked", async ({
+  page,
+}) => {
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await expect(page.getByTestId("transcript")).toBeVisible();
+  await page.evaluate(() => {
+    const call = {
+      kind: "call" as const,
+      name: "Bash",
+      tool: "exec" as const,
+      title: "Make the folder",
+      command: { text: "mkdir -p out" },
+    };
+    window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [
+      { ...call, id: "900:0", callId: "c1" },
+      {
+        id: "901:0",
+        kind: "result",
+        callId: "c1",
+        status: "ok",
+        lines: 0,
+        text: "",
+      },
+      { id: "902:0", kind: "text", text: "And once more." },
+      { ...call, id: "903:0", callId: "c2" },
+    ]);
+  });
+  for (const row of await page.getByTestId("tool-toggle").all())
+    await row.click();
+  const bodies = page.getByTestId("tool-body");
+  await expect(bodies.nth(0)).toHaveText(
+    /^\s*Make the folder\s*No output\.\s*$/,
+    { useInnerText: true },
+  );
+  // The one still running has no more than what it was asked.
+  await expect(bodies.nth(1)).toHaveText(/^\s*Make the folder\s*$/, {
+    useInnerText: true,
+  });
+});
+
 for (const size of sizes) {
   test(`an opened step says what it was asked once, in one panel as wide as the text, ${size.name}`, async ({
     newPage,

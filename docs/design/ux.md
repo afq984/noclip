@@ -1204,7 +1204,8 @@ several says "and 1 more" after it. A to-do list's row reads "To do" and the ite
 `1 of 3 done` at its end, where the call carries the whole list. A reply of one line has no count.
 The change counted and shown is the one the result says was made, where it says; else the one asked
 for, without line numbers where it doesn't say where it goes. In a to-do list each item's state is a
-mark, and the word shows for a dropped or blocked one, whose mark is a pending one's.
+mark, and the word shows for a dropped or blocked one, whose mark is a pending one's. An opened step
+that ended with nothing to show says "No output.", also under what it was asked.
 
 A failed step shows `✕ exit 1`, `failed` or `denied` in the error token and stays folded. One that the user's
 Interrupt ended shows `stopped` like any other outcome, and doesn't count as failed.

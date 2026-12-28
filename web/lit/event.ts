@@ -1006,13 +1006,16 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
           (!r ||
             r.status === "running" ||
             (!!r.images?.length && !this.stepPicture(e)));
-        // A step must not open onto nothing.
+        // A step must not open onto nothing. One that ended with nothing to show says so also
+        // under what it was asked, or it reads as one still running. A change's lines and a list
+        // say what was done.
+        const ended = !!r && r.status !== "running" && !r.images?.length;
         const silent =
-          !shows &&
           !replied &&
           !nothingYet &&
-          openFile === nothing &&
-          conversation === nothing;
+          conversation === nothing &&
+          ((!shows && openFile === nothing) ||
+            (ended && !e.diff && !e.plan?.length && !e.agent?.prompt));
         body = html` <div
           class=${e.tool === "task" ? "subagent-card" : "tool-step"}
           data-testid=${e.tool === "task" ? "subagent" : nothing}
