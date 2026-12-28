@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub/boxes/agy"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
@@ -127,22 +129,27 @@ func (m *Manager) ResumeAgent(ctx context.Context, all Setup, q AgentResume) (st
 // HasRecord checks a stopped agent's actual session before offering Resume.
 // A missing record must never silently turn a Resume into a fresh start.
 func (m *Manager) HasRecord(ctx context.Context, box, agent, run string) (bool, error) {
-	v, err := m.viewRecord(ctx, viewKey{box, agent})
+	// A failed Resume may have no session of its own. Check the last
+	// ready run, which still owns the conversation.
+	var home, harness, session string
+	err := m.store.DB.QueryRowContext(ctx, `SELECT b.home,d.harness,coalesce(s.session,'')
+		FROM box_drivers d JOIN boxes b ON b.id=d.box JOIN box_starts s ON s.box=d.box AND s.job=d.resume_job
+		WHERE d.box=? AND d.agent=? AND d.job=? AND d.disposition='ended'`, box, agent, run).Scan(&home, &harness, &session)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if v.run != run || !v.exited {
 		return false, AgentState("run_changed")
 	}
-	if v.home != "" {
-		find := codecs[v.harness].view.find
-		if find == nil {
+	if err != nil || session == "" {
+		return false, err
+	}
+	if box == launch.HostID {
+		if harness == "agy" {
+			return (agy.Source{Home: home, Session: session}).HasRecord()
+		}
+		view := codecs[harness].view
+		if view == nil || view.find == nil {
 			return false, nil
 		}
-		path, err := find(v.home, v.session)
+		path, err := view.find(home, session)
 		if errors.Is(err, os.ErrNotExist) {
 			return false, nil
 		}
@@ -155,7 +162,10 @@ func (m *Manager) HasRecord(ctx context.Context, box, agent, run string) (bool, 
 		}
 		return err == nil && info.Mode().IsRegular() && info.Size() > 0, err
 	}
-	part, err := m.readSession(ctx, box, v.session, 0, 1)
+	if harness != "claude" {
+		return false, nil
+	}
+	part, err := m.readSession(ctx, box, session, 0, 1)
 	return part.Size > 0, err
 }
 

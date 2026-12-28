@@ -196,7 +196,12 @@ func TestAgyResult(t *testing.T) {
 				return
 			}
 			p.reads(t, p.k, thread1, w.LineID, want)
-			p.writes(t, p.k, acpReply("session/prompt", w.LineID, `{"stopReason":"end_turn"}`))
+			in, err := p.l.outputStart(t.Context(), p.k)
+			check(t, err)
+			in.Stdout = []byte(acpReply("session/prompt", w.LineID, `{"stopReason":"end_turn"}`))
+			d, err := codecs[in.Harness].decode(in)
+			check(t, err)
+			refused(t, "late result", p.l.commitOutput(t.Context(), p.k, in, d))
 			p.reads(t, p.k, thread1, w.LineID, want)
 		})
 	}

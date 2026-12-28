@@ -257,6 +257,9 @@ func TestAgyResume(t *testing.T) {
 	}
 	w := sendAgy(t, f, f.childOf(t, id, a.Agent), thread1)
 	f.ended(t, id, a.Agent)
+	record := filepath.Join(f.s.Home, ".gemini/antigravity-cli/conversations", thread1+".db")
+	check(t, os.MkdirAll(filepath.Dir(record), 0700))
+	check(t, os.WriteFile(record, []byte("stand-in"), 0600))
 	run := a.Run
 	for _, failure := range []string{"limited", "fails-session", "wrong", ""} {
 		session := thread1

@@ -448,10 +448,6 @@ func TestAdmissionStall(t *testing.T) {
 					return x.pass.cleanup(ctx, p.k, func(call context.Context, k child) error { return p.r.release(call, k, x.pass, true) })
 				})
 				q := receive(t, frames)
-				for q.Op == "read" && q.Process == 1 { // what is given up is saved first
-					check(t, wire.Write(q.c, unread(stuck, q.Request)))
-					q = receive(t, frames)
-				}
 				if q.Op != "forget" || q.Process != 1 {
 					t.Fatalf("cleanup %+v", q.Request)
 				}

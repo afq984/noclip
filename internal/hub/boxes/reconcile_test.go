@@ -692,7 +692,6 @@ func TestReconcileCapped(t *testing.T) {
 	p.exec(t, "UPDATE box_processes SET startup='ready'")
 	p.feed(t, "stray\n")
 	data := bytes.Repeat([]byte(resultFrame), 1200)
-	p.feed(t, string(data))
 	p.restart(t)
 	frames := recoveryFrames(t, p.l, p.b)
 	ch := p.reconnectAsync(t.Context(), p.m, p.b)
@@ -700,6 +699,10 @@ func TestReconcileCapped(t *testing.T) {
 		switch q.Op {
 		case "list":
 			return wire.Reply{Counter: 17, Processes: []wire.Process{{Number: 1, Stdout: wire.Stream{End: 6 + int64(len(data))}}, {Number: 2}}}
+		case "close":
+			if q.Process == 1 {
+				return wire.Reply{}
+			}
 		case "read":
 			if q.Process == 2 || q.Process == 1 && q.Stream == "stderr" {
 				return wire.Reply{}

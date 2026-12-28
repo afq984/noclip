@@ -542,7 +542,7 @@ func TestDeliveryDrops(t *testing.T) {
 	check(t, os.WriteFile(filepath.Join(b, "go"), nil, 0600))
 	reads(second, "dispatched written -")
 	reads(fourth, "dispatched written -")
-	reads(lost, "discarded - agent_suspended")
+	reads(lost, "discarded - agent_gone")
 	until(t, "four messages", func() bool { return len(took(t, a)) == 4 })
 }
 

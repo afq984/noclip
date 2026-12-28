@@ -34,7 +34,6 @@ go_library(
         "inputs.go",
         "interrupts.go",
         "issuer.go",
-        "kept.go",
         "leftrunning.go",
         "links.go",
         "list.go",

@@ -170,13 +170,11 @@ func (r records) saveObservation(ctx context.Context, k child, old checkpoint, o
 		}
 		fresh := reflect.DeepEqual(current, old)
 		if batch != nil {
-			if err := batch.prepare(ctx, c, k, current, fresh, safe, &to, &out); err != nil {
-				return err
+			if !safe && fresh && progress {
+				return errStale
 			}
-			if to.Stdout > old.Stdout && (!safe || len(batch.faults) != 0) {
-				if err := batch.bound(ctx, c, k, fresh, safe, &to, &out); err != nil {
-					return err
-				}
+			if err := batch.prepare(ctx, c, k, current, fresh, &to, &out); err != nil {
+				return err
 			}
 			faults = append(faults, batch.faults...)
 		}
@@ -301,7 +299,7 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 				return err
 			}
 		}
-		if e.End > limit && (limit >= 0 || decision == "applied" || batch != nil && batch.refused[e.End]) {
+		if e.End > limit && (limit >= 0 || decision == "applied") {
 			decision = "refused"
 		}
 		if err := changeOne(ctx, c, `INSERT INTO box_events(box,instance,process,stream,end_offset,ordinal,kind,turn,question,

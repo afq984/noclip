@@ -198,8 +198,7 @@ const unreadLimit = 64 << 20
 func (r *router) limitUnread(ctx context.Context, k child) error {
 	return r.local.db.Tx(ctx, func(c *sql.Conn) error {
 		result, err := c.ExecContext(ctx, `UPDATE box_stream_ranges SET reason='auto:limit:'||substr(reason,1,900)
-			WHERE box=? AND instance=? AND process=? AND kind='fault' AND reason NOT GLOB 'auto:*'
-   `, k.Box, k.Instance, k.Process)
+			WHERE box=? AND instance=? AND process=? AND kind='fault' AND reason NOT GLOB 'auto:*'`, k.Box, k.Instance, k.Process)
 		if err != nil {
 			return err
 		}
@@ -230,4 +229,32 @@ func (p outputPass) cleanup(ctx context.Context, k child, action func(context.Co
 		return err
 	}
 	return action(ctx, k)
+}
+
+// Several suspended agents below the individual limit can fill the shared
+// journal. Only after a durable fault, acknowledge through the watched ends.
+// Leave the saved offsets alone so release accounts for the entire loss.
+func (r *router) setUnreadAside(ctx context.Context, known []child, pass outputPass) (made bool) {
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	for _, k := range known {
+		if !pass.seen[k].Capped {
+			continue
+		}
+		p := pass.status[k]
+		for _, s := range []struct {
+			name string
+			end  int64
+		}{{"stdout", p.Stdout.End}, {"stderr", p.Stderr.End}} {
+			stream := agentFailure{k, s.name}
+			if to, ok := r.dropped.Load(stream); s.end == 0 || ok && to.(int64) >= s.end {
+				continue
+			}
+			if _, err := r.client.Read(ctx, k.Process, s.name, s.end, s.end); err == nil {
+				r.dropped.Store(stream, s.end)
+				made = true
+			}
+		}
+	}
+	return made
 }

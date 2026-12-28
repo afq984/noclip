@@ -796,7 +796,6 @@ type router struct {
 	readers    map[int]chan struct{}
 	failing    *sync.Map     // the manager's
 	dropped    sync.Map      // a stream → how far it was dropped unsaved
-	unkept     sync.Map      // children logged as not released, as their output can't be saved
 	gates      map[int]*gate // kept until the router goes
 	pool       chan struct{}
 	waiting    chan struct{}

@@ -547,8 +547,7 @@ func clearIntoTaken(t *testing.T, ended bool) {
 	if f.opened(t, id) != r {
 		t.Error("the box was opened again")
 	}
-	f.stopAgent(t, id, "a")
-	if d := f.ended(t, id, "a"); d.State != "stopped" || d.Reason != "session_moved" {
+	if d := f.ended(t, id, "a"); d.State != "stopped" || d.Reason != "session_moved" || d.CutOff != "session" || d.UserStopped {
 		t.Errorf("a: %+v", d)
 	}
 	if d := f.driverOf(t, id, "b"); !ended && d.State != "live" || d.Reason != "" {

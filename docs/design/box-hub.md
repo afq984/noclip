@@ -109,8 +109,7 @@ the box record and show the user the path. Delete records only after cleanup.
 While a box is open, its supervisor runs the **live loop**. One pass visits each agent once,
 saves what it wrote, and then does what the pass showed:
 
-- An agent that ended and is read to the end is released. One whose output is faulted isn't,
-  while its box stays open.
+- An agent that ended and is read to the end is released. A faulted one is released with a loss record.
 - An agent whose input stopped, or whose close is still owed, gets its input closed.
 - An agent that never had an Initialize gets one. That runs beside the loop, so an agent that
   doesn't read holds up nobody.
@@ -126,7 +125,7 @@ saves what it wrote, and then does what the pass showed:
   what it left. If that agent fails again the box stays open, the agent is logged once and tried again each pass. After
   5 s of that it gets an `unfollowed` fault on stdout: nothing more of its
   output is read, its page shows `output_unusable`, and it takes only what stops it. Like any faulted output, it is
-  released once it has ended, with what was unread saved.
+  released once it has ended. At 64 MiB of unread output the hub ends it automatically.
 - Opening a box with a full journal waits until its agents pause, to tell whether a line is
   stuck there. If they don't pause for 5 seconds, the box opens all the same, and the log says
   so. Its loop then finds a stuck line once they do.
@@ -301,7 +300,7 @@ box deletion cascades. Check cross-row conditions on the transaction's connectio
 | `box_processes` | `startup` | For this driver, waiting → ready or failed. Other children have null startup. The ready flag is `startup=ready`. Set it and clear only the matching Resume target together. | 4d |
 | `box_processes` | Reuse `adapter_version` and `adapter_state` | Decoder state alone remembers whether a turn has ever opened. Version 1 includes the current turn, its init status, process advertisements and open question IDs. No extra column. | 4d |
 | `box_processes` | Reuse `input_state` | `closing` means close due for Stop, Drain, uncertain framing and an input the box has stopped. Both closing and closed bar allocation. | 4b.2 |
-| `box_processes` | `suspended_bytes`, `suspended_digest`, `bad_start`, `bad_end`, `bad_count`, `bad_code`, `bad_move` | Charge individual event rows after suspension. Store the last batch digest and one run of later damaged frames. Keep evidence of a session move until release. | Streaming |
+| `box_processes` | `suspended_bytes`, `suspended_digest`, `bad_start`, `bad_end`, `bad_count`, `bad_code`, `bad_move` | Legacy counters and digest remain for compatibility. Honor older evidence of a session move until release. | Streaming |
 | `box_events` | `decision`, `matched_hub_id` | Require `applied`, `refused` or `recorded` (no effect). Keep decoded fields immutable. Optional `(box, matched_hub_id)` references the unique request. Check its assigned child, job and kind. | 4d |
 | New `box_stream_ranges` | Child, `stream`, `kind`, `start_offset`, `end_offset`, `code`, `reason` | Primary key (child, stream, kind). Child references `box_processes` with cascading deletion. Stream is stdout or stderr. Kind is fault or loss. Require a reason code, bounded detail and nonnegative start. Exclusive end is at least start or null for unknown extent. | 4d |
 
@@ -352,7 +351,7 @@ Enforce the unique claim on box, harness and session at save.
 After a `/clear` Claude Code goes on in another session. In the commit that applies its
 `session` event, move `session` on `box_starts` and `box_drivers` together, and keep the
 one before in `agent_moves(box, job, n, session, before, at, named)`. If another driver
-has the new session, an ended one too, refuse the frame and suspend this child alone. A
+has the new session, an ended one too, refuse the frame and stop this child alone. A
 repeated save of that commit finds the new session and changes nothing. A repeated start
 compares with the session it once asked for, the first `before`.
 
@@ -495,38 +494,17 @@ same read. Never let a later result settle the old turn. Replay compares the dec
 facts and preserves the original refusal. A stale binding or storage failure instead
 rolls back the transaction and requires reload.
 
-Keep the first fault's exact range and reason per stream. After suspension,
-group later malformed or truncated lines, rejected advertisements, resets and
-session changes into one run on the child. Count each damaged frame once,
-including a move with several observations. Record the first reason and the
-range from its first byte through the last damaged frame. Good lines in between
-do not add to the count or split the run. A separate flag remembers any grouped
-session move or reset for the box-wide Attach and Resume check. Keep the other
-frames' facts and decisions, including matched receipts. Commit the run with both
-positions and the decoder state. Compare the last suspended batch's SHA-256
-digest of committed stdout and decoded events on replay without counting again.
+Save the first fault, up to 3000 bytes of its line and the input closing decision
+in the same transaction. A gap has no line. A malformed, truncated or oversized
+line, a gap, an unexpected session change or a state transition the protocol
+cannot explain ends this child. New message kinds and extra fields are allowed.
+The private fault reason starts with `auto:` for automatic stops. It recovers
+the same close and signal timers as Stop after a restart, without a user request.
 
-Allow 128 KiB of individual event rows per child starting at the first refused
-stdout frame, or from the next batch if another stream suspended the child
-first. For each row, charge the lengths of its fields and payload, two copies
-of the box and instance keys and 256 bytes for fixed fields and index overhead.
-Live text and grouped frames use none of this allowance. The decoder state
-keeps its separate 64 KiB bound. SQLite page allocation and
-the write-ahead log vary independently of these record sizes.
-
-If the next frame would exceed the allowance, leave the whole frame
-uncommitted, even when the frame itself caused suspension.
-Keep that first fault's exact range in either case. On reaching the allowance
-or refusing a frame for space, persist the stall. Stop reading and confirming
-stdout across restarts, continue stderr and expose Stop and explicit discard.
-A capped child stays on the stalled list. The cap alone leaves admission open
-for healthy agents in the same box. Unread bytes can still fill the shared box
-journal. Other boxes keep working.
-
-For a gap, regressing end, oversized line or unusable state, record a fault at the
-last safe position without advancing it. Keep the affected range and reason even
-when the far end is unknown. This slice never guesses where to restart parsing.
-Continue safe streams. Show any unresolved turn as unknown.
+An unreadable saved decoder state or failed hub operation suspends the child.
+Both pipes stop at a fault. Use the difference between the watched ends and the
+committed offsets across both streams to stop a suspended process once it has
+64 MiB unread. A later valid frame cannot settle an earlier turn.
 
 Bound incomplete lines across the hub to 256 MiB. Reserve one full line's space
 for a reader to make progress. Rotate fairly across boxes, evicting unconfirmed
@@ -545,20 +523,14 @@ inputs**. A settled unknown write remains unknown.
 
 - With both EOF confirmations and no loss, end the driver and mark forget pending
   together. Trailing output can still settle a turn after the exit was observed.
-- Faulted output needs no user once the process is gone and both streams have ended: release it as discarded, and log
-  the fault (api.md says what of its line). Output still open 10 s after the process is gone is read as far as it can
-  be, and released so. What a command left behind writes later isn't the agent's; it gets a broken pipe.
-- **Output is saved before it's given up.** Before such a release, what the box holds past each saved position is
-  written to files in the hub's state folder and synced:
-  `lost-output/<box>-<instance>-<process>-<stream>-<offset>`, each a piece of at most 16 MiB named by where it begins
-  in the stream. Of each stream the first piece and the last two are kept, and the middle is dropped. All the files
-  together take at most 4 GiB; the hub deletes none but those middles. The loss record's reason names the files and
-  the bytes that aren't in them.
-- **Others never wait for it.** At the 4 GiB, or when saving fails while the journal is full, bytes are dropped, and
-  the log and the record say which. While the journal has room, an agent whose output can't be written isn't
-  released, the log says so once, and each later pass tries again; but not one that lost some that way since the box was last opened.
-- **A stream that is followed no further doesn't fill the journal.** When the journal is full, what it holds of such a
-  stream is saved the same way, and the box drops it.
+- On a fault, release after exit and settled input. Watch can prove that an
+  untouched stream ended at the committed position. Record the loss from
+  the first bad byte or the last committed offset, even when the end is unknown.
+  Without a fault, allow the usual grace for a pipe still open after exit.
+- Discard unread output. Older hubs' lost-output files remain until box deletion.
+  If the shared journal fills, acknowledge the watched ends of faulted streams
+  without advancing the committed positions. Several agents below the individual
+  limit can fill the journal together. Other agents need the room immediately.
 - An unknown exit keeps its reservation until retirement even if the box accepts
   forget. End the driver only after forget completes, when there was a loss.
 
@@ -573,7 +545,7 @@ Never adopt unknown children. A corrupt record or stalled recovery in one box
 cannot prevent another box from reopening.
 
 Answer attribution and multi-harness login refresh need separate records changes.
-Here a reset that is no `/clear` suspends the job, questions are display
+Here a reset that is no `/clear` ends the job, questions are display
 only and the router never starts a login refresh. The session picker for Attach
 and controls for changing mode and model also wait.
 
