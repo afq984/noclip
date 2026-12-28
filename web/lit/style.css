@@ -5600,6 +5600,7 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   background: var(--bg-content);
 }
 .drop-box {
+  padding-inline: var(--space-4);
   display: flex;
   flex-direction: column;
   align-items: center;

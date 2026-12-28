@@ -77,34 +77,40 @@ test("a first message takes files, and they are on it in the conversation", asyn
   await expect(chips(page)).toHaveCount(0);
 });
 
-test("with a box ticked the chips stay, and Start is off", async ({ page }) => {
-  await page.goto("/?mock=1&scenario=box-host-mixed");
+test("switching to a box keeps the chips for its first message", async ({
+  page,
+}) => {
+  await page.goto("/?mock=1&scenario=box-running");
   await expect(page.getByTestId("app-ready")).toBeVisible();
-  await page.evaluate(() =>
+  await page.evaluate(() => {
+    window.__mockHub!.patchBox("b-scenario", { label: "web" });
     window.__mockHub!.upsert(
       [],
-      [{ box: "b-web", label: "web", harnesses: ["claude"], phase: "running" }],
-    ),
-  );
+      [
+        {
+          box: "host",
+          label: "Host",
+          kind: "host",
+          harnesses: ["claude"],
+          phase: "running",
+        },
+      ],
+    );
+  });
   await page.getByRole("button", { name: "New agent" }).click();
   await place(page, "Host ·").click();
   await attach(page);
   await field(page).fill("Read this.");
   await expect(start(page)).toBeEnabled();
   await place(page, "Box web").click();
-  await expect(why(page)).toHaveText(
-    "Files can only be attached on Host. Remove them or pick Host.",
-  );
   await expect(chips(page)).toHaveCount(1);
-  await expect(start(page)).toBeDisabled();
-  await expect(paperclip(page)).toHaveCount(0);
-  await give(page, "drop", "dropped.md");
-  await expect(why(page)).toHaveText(
-    "Files can only be attached on Host for now.",
-  );
-  await expect(chips(page)).toHaveCount(1);
-  await place(page, "Host ·").click();
   await expect(start(page)).toBeEnabled();
+  await give(page, "drop", "run.log");
+  await expect(chips(page)).toHaveCount(2);
+  await start(page).click();
+  const message = said(page).filter({ hasText: "Read this." });
+  await expect(message).toContainText("notes.md");
+  await expect(message).toContainText("run.log");
 });
 
 test("files can't go with a command", async ({ page }) => {
@@ -270,12 +276,12 @@ for (const [where, size] of [
     await expect(why(page)).toContainText("command");
     expect(await at()).toEqual(before);
     await field(page).fill("Read this.");
-    // The longest one, and no paperclip.
+    // An old box explains why it cannot take files.
     await place(page, "Box web").click();
     await expect(why(page)).toContainText(
-      "Files can only be attached on Host.",
+      "Box web was started before it could take files.",
     );
-    await expect(paperclip(page)).toHaveCount(0);
+    await expect(paperclip(page)).toBeVisible();
     expect(await at()).toEqual(before);
     await home.click();
     await expect(why(page)).toHaveText("");
@@ -287,7 +293,7 @@ for (const [where, size] of [
     const bare = await at();
     await give(page, "drop", "dropped.md");
     await expect(why(page)).toHaveText(
-      "Files can only be attached on Host for now.",
+      "Box web was started before it could take files. Restart this box once, after its agents are done.",
     );
     expect(await at()).toEqual(bare);
   });

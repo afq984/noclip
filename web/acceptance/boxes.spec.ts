@@ -1520,7 +1520,7 @@ test("joining a message partway says so without opening anything", async ({
   await expect(row.locator("details")).toHaveCount(0);
 });
 
-test("an agent at a box's address is offered no manager and takes no files", async ({
+test("an agent at a box's address is offered no manager and takes files", async ({
   page,
 }) => {
   await page.goto(
@@ -1542,9 +1542,10 @@ test("an agent at a box's address is offered no manager and takes no files", asy
   const conversation = page.getByTestId("conversation");
   await conversation.dispatchEvent("dragenter", { dataTransfer });
   await expect(page.locator(".drop-box")).toHaveText(
-    "Can't send files Files can only be attached on Host for now.",
+    "Drop to attach Copied into box agent-working. Images up to 10 MB, text files up to 1 MB",
   );
   await conversation.dispatchEvent("drop", { dataTransfer });
+  await expect(page.getByTestId("file-chip")).toContainText("notes.txt");
   await expect(page.locator(".drop-box")).toHaveCount(0);
 });
 

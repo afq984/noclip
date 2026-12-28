@@ -38,7 +38,8 @@ import "./left-sheet.ts";
 import "./rename-sheet.ts";
 import {
   dropped,
-  hostFilesOnly,
+  agentFiles,
+  startFiles,
   pastesFiles,
   startTakesFiles,
   takesFiles,
@@ -742,12 +743,13 @@ export class HubApp extends SignalWatcher(LitElement) {
       // None while what's saved is read, or while a start is under way.
       if (m.agentStart.held) return;
       if (startTakesFiles(m)) m.boxFiles.add(m, newDraft, dropped(data));
-      else if (m.boxSupport?.attach) m.boxFiles.say(newDraft, hostFilesOnly);
+      else if (m.boxSupport?.attach)
+        m.boxFiles.say(newDraft, startFiles(m).why);
     } else if (takesFiles(m, m.agent))
       m.boxFiles.add(m, m.draftKey, dropped(data));
     else if (!m.agent?.box) m.chat.add([...data.files]);
     else if (boxOf(m, m.agent)?.kind !== "host")
-      m.boxFiles.say(m.draftKey, hostFilesOnly);
+      m.boxFiles.say(m.draftKey, agentFiles(m, m.agent).why);
   }
   /** A file let go beside the conversation does nothing: the browser would open it in place of
    * the app. */
@@ -783,7 +785,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         if (m.boxFiles.paste(m, newDraft, data)) event.preventDefault();
       } else if (m.boxSupport?.attach && pastesFiles(data)) {
         event.preventDefault();
-        m.boxFiles.say(newDraft, hostFilesOnly);
+        m.boxFiles.say(newDraft, startFiles(m).why);
       }
       return;
     }
@@ -795,7 +797,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         if (m.boxFiles.paste(m, m.draftKey, data)) event.preventDefault();
       } else if (boxOf(m, m.agent)?.kind !== "host" && pastesFiles(data)) {
         event.preventDefault();
-        m.boxFiles.say(m.draftKey, hostFilesOnly);
+        m.boxFiles.say(m.draftKey, agentFiles(m, m.agent).why);
       }
       return;
     }
@@ -924,7 +926,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     // A file refusal stays visible even when Stop takes the place of the hint.
     const fileNotice =
       a.box && boxOf(m, a)?.kind !== "host" && m.boxFiles.notice(m.draftKey);
-    // A host agent's draft can have files, and can be only those.
+    // An agent's draft can have files, and can be only those.
     // Not for a command of the harness's: it goes alone, and they wait.
     const commands = m.commands.taken(m, a);
     const goes = a.box && !goesAlone(m.draft, commands);
@@ -1379,13 +1381,9 @@ export class HubApp extends SignalWatcher(LitElement) {
           : html`Chat is off for <bdi>${a?.label ?? a?.name ?? ""}</bdi>`,
       m.chat.route
         ? `Images and text files · up to ${m.chat.limits.imageBytes >> 20} MB each · ${m.chat.limits.perMessage} per message`
-        : limits
-          ? `Images up to ${limits.imageBytes >> 20} MB, text files up to ${limits.textBytes >> 20} MB`
-          : a?.box
-            ? boxOf(m, a)?.kind === "host"
-              ? "This hub doesn't take files"
-              : hostFilesOnly
-            : "Turn on chat in ⋯ to send files",
+        : a?.box
+          ? agentFiles(m, a).below
+          : "Turn on chat in ⋯ to send files",
     );
   }
   /** The head's **‹**. Where the list has made way for a file it closes that, and says how many

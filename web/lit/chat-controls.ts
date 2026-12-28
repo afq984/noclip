@@ -12,8 +12,8 @@ import { fileSize } from "./attachments.ts";
 import { newDraft } from "./agent-start.ts";
 import {
   isPicture,
-  startTakesFiles,
-  takesFiles,
+  startFiles,
+  agentFiles,
   type BoxFile,
   type FileError,
 } from "./box-files.ts";
@@ -299,6 +299,7 @@ function paperclip(
   accept: string | undefined,
   into: () => Add,
   disabled = false,
+  refuse?: () => void,
 ) {
   const typing = (input: HTMLInputElement) => {
     const button = input.previousElementSibling as HTMLElement;
@@ -322,6 +323,7 @@ function paperclip(
         else delete button.dataset.typing;
       }}
       @click=${(event: Event) => {
+        if (refuse) return refuse();
         const input = (event.currentTarget as HTMLElement)
           .nextElementSibling as HTMLInputElement;
         picking.set(input, into());
@@ -354,22 +356,31 @@ export function attachButton(m: HubStore) {
       "image/*,text/*,.md,.json,.csv,.log,.diff,.patch,.har",
       () => (files) => m.chat.add(files),
     );
-  if (!takesFiles(m, m.agent)) return nothing;
+  const offer = agentFiles(m, m.agent);
+  if (!m.agent?.box || !offer.paperclip) return nothing;
   // Any file can be picked: the hub tells the kind by what's in it, and browsers don't.
-  return paperclip("attach", undefined, () => {
-    const key = m.draftKey;
-    return (files) => m.boxFiles.add(m, key, files);
-  });
+  return paperclip(
+    "attach",
+    undefined,
+    () => {
+      const key = m.draftKey;
+      return (files) => m.boxFiles.add(m, key, files);
+    },
+    false,
+    offer.why ? () => m.boxFiles.say(m.draftKey, offer.why) : undefined,
+  );
 }
 
 /** The paperclip and the chips of New agent. `held` while a start is under way. */
 export function startAttach(m: HubStore, held: boolean) {
-  if (!startTakesFiles(m)) return nothing;
+  const offer = startFiles(m);
+  if (!offer.paperclip) return nothing;
   return paperclip(
     "attach",
     undefined,
     () => (files) => m.boxFiles.add(m, newDraft, files),
     held,
+    offer.why ? () => m.boxFiles.say(newDraft, offer.why) : undefined,
   );
 }
 export function startTray(m: HubStore, held: boolean) {

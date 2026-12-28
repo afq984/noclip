@@ -18,7 +18,7 @@ import {
   newAgent,
   newDraft,
 } from "./agent-start.ts";
-import { hostFilesOnly, startFilesHint, startTakesFiles } from "./box-files.ts";
+import { startFiles, startFilesHint } from "./box-files.ts";
 import { boxName, boxNote, boxOffer, stoppedNote } from "./boxes.ts";
 import { dropOverlay, startAttach, startTray } from "./chat-controls.ts";
 import { asksPicker } from "./composer-line.ts";
@@ -288,7 +288,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     // What keeps the agent from starting at all goes before what's wrong with its files.
     const why = refused ? undefined : startFilesHint(m, text);
     const tray = startTray(m, held);
-    const limits = startTakesFiles(m) ? m.boxSupport?.attach : undefined;
+    const offer = startFiles(m);
     return html`<section class="new-agent conv-pane" data-testid="new-agent">
       <header class="pane-header">
         <button
@@ -444,6 +444,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
               <span ?data-unsaid=${!!place || !!refused}
                 >Choose where it should run.</span
               >
+              ${selected && tray === nothing && offer.why ? html`<span data-unsaid>${offer.why}</span>` : nothing}
               ${[...room].map((words) => html`<span data-unsaid>${words}</span>`)}
               <span
                 ?data-unsaid=${!refused}
@@ -547,11 +548,9 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
       ${
         this.dragging
           ? dropOverlay(
-              !!limits,
-              limits ? "Drop to attach" : "Can't send files",
-              limits
-                ? `Images up to ${limits.imageBytes >> 20} MB, text files up to ${limits.textBytes >> 20} MB`
-                : hostFilesOnly,
+              !offer.why,
+              !offer.why ? "Drop to attach" : "Can't send files",
+              offer.below,
             )
           : nothing
       }

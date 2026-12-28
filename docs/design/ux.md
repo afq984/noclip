@@ -619,8 +619,11 @@ list's second line.
 **Resume** starts the harness on the same session and clears the card; it doesn't settle that
 turn, which stays unknown. Nothing is replayed and no outcome is inferred.
 
-Pasting or dropping a file into a box conversation leaves the message intact and says
-"Files can only be attached on Host for now."
+A box conversation takes pictures and text files by paperclip, paste or drop. The drop area names
+the box that gets the copies. A stopped box keeps the draft. On an older running box, pressing the
+paperclip, pasting or dropping explains when to stop and start the box. A harness that cannot take
+files has no paperclip, and a paste or drop names that harness. If copying fails, the message stays
+with its files and offers Send again, Edit and Dismiss.
 
 An agent noclip has lost track of has a card of its own in that place, never both: "**noclip lost
 track of this agent.** It may still be working. What it does now may not show here, and it gets no
@@ -717,12 +720,10 @@ was sent, untouched since, and keeps a file that the draft still names. A refuse
 message back with the reason, into an empty draft or that untouched one; newer words stay, and the
 message stays with its start.
 
-**Files with the first message** (host agents). "New agent" takes pictures and text files as a
-conversation does: the paperclip, paste and drop, with the same chips, also while no place is ticked
-if there is a host that takes them. With a box ticked there is no paperclip, and what is pasted or
-dropped isn't attached. If the draft already has files, the app says "Files can only be attached on
-Host. Remove them or pick Host." Start is off until the files can go, and a line above it says why, the first
-of these: a box is ticked; a file failed or can't be sent; more files than a message takes;
+**Files with the first message.** On New agent the paperclip, paste, drop and chips work as in a
+conversation. Changing the place keeps the chips. Start stays off until the files can go.
+The line above it gives the first reason that applies. The place or harness cannot take files,
+a file failed or can't be sent; more files than a message takes;
 offline; files but no words ("Add a few words: they give the agent its name."); the message is a
 command of the harness's own ("Files can't go with a command. Remove them."); an upload still runs. The line stands between the note on Host and the chips. Its room is there as long
 as the files are, so that no place moves as the reason changes; with a box ticked it takes the
