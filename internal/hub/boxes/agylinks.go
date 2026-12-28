@@ -2,28 +2,57 @@ package boxes
 
 // Which rows of an Antigravity conversation are the messages that the hub sent. The file doesn't
 // say. But what the agent's process tells of while it works on a message is in one turn of the
-// file with that message's row. So the hub keeps the first step or call after each write, and
-// finds the row by it.
+// file with that message's row. So the hub keeps a step or call that came after each write, and
+// finds the row by it. That can be late output of an earlier turn, whose message is further up: the
+// row is above what the file had at the write.
 
 import (
 	"context"
 	"database/sql"
 	"log"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/afq984/noclip/internal/hub/boxes/agy"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
+// agyAbove is the last step in the file of an agent whose message w may be written next, as no turn
+// is open. It's null if that can't be read, which holds the message up only briefly.
+func (r *router) agyAbove(ctx context.Context, w input) (above sql.NullInt64) {
+	from := agy.Source{Running: true}
+	err := r.local.db.DB.QueryRowContext(ctx, `SELECT s.session,(SELECT home FROM boxes WHERE id=s.box) FROM box_drivers d JOIN box_starts s USING(box,job)
+		WHERE d.box=? AND d.job=? AND d.turn IS NULL AND s.harness='agy' AND s.session<>''`, w.Box, w.Job).Scan(&from.Session, &from.Home)
+	if err != nil {
+		return above
+	}
+	ctx, cancel := context.WithTimeout(ctx, agyLook)
+	defer cancel()
+	above.Int64, err = from.End(ctx)
+	above.Valid = err == nil
+	return above
+}
+
+const agyLook = time.Second
+
 // agyBegan keeps what live, some frames within an open turn, says of the turn's message: a step or
 // call to find its row by, as long as that isn't found, or that the question it answers took it.
 func agyBegan(ctx context.Context, c *sql.Conn, k child, turn string, live []claude.Live) error {
-	at := agy.Began(live)
+	var above int64
+	err := c.QueryRowContext(ctx, `SELECT coalesce(a.above,-1) FROM box_requests r JOIN agy_prompts a USING(box,hub_id)
+		WHERE r.box=? AND r.job=? AND r.line_id=? AND a.line IS NULL`, k.Box, k.Job, turn).Scan(&above)
+	if err == sql.ErrNoRows {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	at := agy.Began(live, above)
 	if at == (agy.Evidence{}) {
 		return nil
 	}
 	w := input{child: k}
-	err := c.QueryRowContext(ctx, `UPDATE agy_prompts SET message=CASE WHEN answer IS NULL THEN nullif(?4,'') END,
+	err = c.QueryRowContext(ctx, `UPDATE agy_prompts SET message=CASE WHEN answer IS NULL THEN nullif(?4,'') END,
 			call=CASE WHEN answer IS NULL THEN nullif(?5,'') ELSE answer END
 		WHERE box=?1 AND hub_id=(SELECT hub_id FROM box_requests WHERE box=?1 AND job=?2 AND line_id=?3)
 		AND line IS NULL AND CASE WHEN answer IS NULL THEN ?4||?5<>'' ELSE answer=?6 AND call IS NULL END
@@ -37,36 +66,43 @@ func agyBegan(ctx context.Context, c *sql.Conn, k child, turn string, live []cla
 	return sendChanged(ctx, c, w, "")
 }
 
-// unlinked is the message of a run whose row is to be looked for, the one written last, and what it
-// is to be found by. Else it is empty. An answer to a question goes ahead of older messages.
-const unlinked = `CASE WHEN s.harness='agy' THEN coalesce((SELECT CASE WHEN a.line IS NULL AND a.answer IS NULL THEN a.hub_id||' '||coalesce(a.message,a.call) END
+// unlinked are the messages of a run whose rows are to be looked for, of the last two written, as the
+// next can be written in the pass that sees a turn's end. A line for each has the message, what it is
+// to be found by, and whether its turn is over. An answer to a question has no row.
+const unlinked = `CASE WHEN s.harness='agy' THEN coalesce((SELECT group_concat(look,char(10)) FROM
+	(SELECT CASE WHEN a.line IS NULL THEN a.hub_id||' '||coalesce(a.message,a.call)||CASE WHEN r.line_id IS
+		(SELECT turn FROM box_drivers d WHERE d.box=s.box AND d.agent=s.agent AND d.job=s.job) THEN '' ELSE ' over' END END look
 	FROM box_inputs i CROSS JOIN box_requests r USING(box,source,request_key) CROSS JOIN agy_prompts a USING(box,hub_id)
-	WHERE (i.box,i.instance,i.process)=(s.box,s.instance,s.process) ORDER BY i.input_id DESC LIMIT 1),'') ELSE '' END`
+	WHERE (i.box,i.instance,i.process)=(s.box,s.instance,s.process) AND a.answer IS NULL ORDER BY i.input_id DESC LIMIT 2)),'') ELSE '' END`
 
-// link looks beside the loop for the row of an agent's last message, once for each step or call
-// that may lead to it, and once more when the turn is over.
+// link looks beside the loop for the rows of an agent's last messages, once for each step or call
+// that may lead to one, and once more when its turn is over. Where the file can't be read, the next
+// pass tries again, once.
 func (x *liveLoop) link(ctx context.Context, a *liveAgent) {
-	look := a.unlinked
-	if look != "" && !a.turn {
-		look += " over"
-	}
-	if was, _ := x.linked.Swap(a.Run, look); look == "" || was == look {
-		return
-	}
-	x.beside.Go(func() {
-		found, err := x.linkPrompt(ctx, a)
-		if err != nil && ctx.Err() == nil {
-			log.Printf("box %s: agent %s: the row of message %s: %v", a.child.Box, a.Agent, look, err)
-		} else if found {
-			x.m.Wake(x.local.id)
+	was, _ := x.linked.Swap(a.Run, a.unlinked)
+	before, _ := was.(string)
+	for look := range strings.SplitSeq(a.unlinked, "\n") {
+		if look == "" || slices.Contains(strings.Split(before, "\n"), look) {
+			continue
 		}
-	})
+		x.beside.Go(func() {
+			found, err := x.linkPrompt(ctx, a, look)
+			if err != nil && ctx.Err() == nil {
+				if _, again := x.stuck.LoadOrStore(a.Run+" "+look, true); !again {
+					log.Printf("box %s: agent %s: the row of message %s: %v", a.child.Box, a.Agent, look, err)
+					x.linked.Delete(a.Run)
+				}
+			} else if found {
+				x.m.Wake(x.local.id)
+			}
+		})
+	}
 }
 
-func (r *router) linkPrompt(ctx context.Context, a *liveAgent) (found bool, err error) {
+func (r *router) linkPrompt(ctx context.Context, a *liveAgent, look string) (found bool, err error) {
 	from := agy.Source{Session: a.session, Running: true}
 	w := input{child: a.child}
-	id, _, _ := strings.Cut(a.unlinked, " ")
+	id, _, _ := strings.Cut(look, " ")
 	var line, message, call string
 	err = r.local.db.DB.QueryRowContext(ctx, `SELECT a.hub_id,r.request_key,r.line_id,coalesce(a.message,''),coalesce(a.call,''),(SELECT home FROM boxes WHERE id=a.box)
 		FROM agy_prompts a JOIN box_requests r USING(box,hub_id) WHERE a.box=? AND a.hub_id=CAST(? AS INTEGER) AND a.line IS NULL`,
@@ -81,10 +117,8 @@ func (r *router) linkPrompt(ctx context.Context, a *liveAgent) (found bool, err 
 		return false, err
 	}
 	return found, r.local.db.Tx(ctx, func(c *sql.Conn) error {
-		// Late output of an earlier turn leads to that one's message, which is further up.
 		done, err := c.ExecContext(ctx, `UPDATE agy_prompts SET session=?3,trajectory=?4,turn=?5,idx=?6,key=?7,line=?8
-			WHERE box=?1 AND hub_id=?2 AND line IS NULL AND NOT EXISTS (SELECT 1 FROM agy_prompts o
-				WHERE o.box=?1 AND o.session=?3 AND o.trajectory=?4 AND o.idx>=?6)`,
+			WHERE box=?1 AND hub_id=?2 AND line IS NULL AND ?6>coalesce(above,-1)`,
 			w.Box, w.HubID, a.session, l.Trajectory, l.Turn, l.Idx, l.Key, l.Line)
 		if err != nil {
 			return err

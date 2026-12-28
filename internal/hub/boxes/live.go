@@ -84,7 +84,7 @@ type liveAgent struct {
 	changed        bool   // since the last pass
 	stopAsked      bool   // the user stopped it
 	turn           bool   // it had one open as the pass began
-	unlinked       string // Antigravity's message whose row is to be looked for
+	unlinked       string // Antigravity's messages whose rows are to be looked for
 	models         int64  // what the hub has to ask of its models: modelsUnknown, modelsKnown, or what it uses
 }
 
@@ -139,10 +139,10 @@ type liveLoop struct {
 	last   map[string]string // each run's input and start-up, and an open turn that no frame tells of
 	busy   int32             // 1 while its agents write
 	news   chan error        // nil unless a wait is under way
-	stuck  sync.Map          // messages whose failure is logged, by number
+	stuck  sync.Map          // messages whose failure is logged, by number, and looks for a row that failed
 	owed   map[string]bool   // runs that may still be owed a refusal
 	asked  sync.Map          // by run, what of its models it was asked for
-	linked sync.Map          // by run, the last unlinked that was looked for
+	linked sync.Map          // by run, the last unlinked, all of it looked for
 	stops  map[string]*stopping
 	left   map[string]leftOpen // runs whose process is gone and output isn't
 	others others              // programs in the sessions of the host's agents

@@ -1,6 +1,7 @@
 package boxes
 
 import (
+	"fmt"
 	"os"
 	"slices"
 	"sync/atomic"
@@ -8,6 +9,40 @@ import (
 
 	"github.com/afq984/noclip/internal/box/launch"
 )
+
+// from waits until the page has the user's row idx from want: "user", an agent or "unknown".
+func (e *eyes) from(t *testing.T, idx int64, want string) {
+	t.Helper()
+	got := "no row"
+	defer func() {
+		if t.Failed() {
+			t.Logf("row %d is from %s, not %s", idx, got, want)
+		}
+	}()
+	until(t, "a row from "+want, func() bool {
+		e.look()
+		if row := e.have[(idx+1)*4096]; len(row.Events) > 0 && row.Events[0].User != nil {
+			if from := row.Events[0].User.From; from == nil {
+				got = "user"
+			} else if got = from.Agent; got == "" {
+				got = "unknown"
+			}
+		}
+		return got == want
+	})
+}
+
+// endsAgy has the open turn of an agent of Antigravity's end, which no other then has.
+func (f *fleet) endsAgy(t *testing.T, a StartedAgent, dir string) {
+	t.Helper()
+	turn := func() (line string) {
+		check(t, f.db.DB.QueryRow("SELECT coalesce(turn,'') FROM box_drivers WHERE box=? AND agent=?", launch.HostID, a.Agent).Scan(&line))
+		return line
+	}
+	line := turn()
+	say(t, dir, acpReply("session/prompt", line, `{"stopReason":"end_turn"}`))
+	until(t, "the turn's end", func() bool { return turn() != line })
+}
 
 // A user's row is of whoever sent the message that Antigravity worked on as it wrote its first step
 // or call. Until then, and if it's a terminal's, nobody knows.
@@ -20,30 +55,7 @@ func TestAgySenders(t *testing.T) {
 	f.ready(t, id, a.Agent)
 	file := newAgySteps(t, f.s.Home, thread1, "WAL")
 	page := f.page(t, a.Agent)
-	// from is whom the page has the row from: "user", an agent or "unknown".
-	from := func(idx int64) string {
-		page.look()
-		e := page.have[(idx+1)*4096]
-		switch {
-		case len(e.Events) == 0 || e.Events[0].User == nil:
-			return "no row"
-		case e.Events[0].User.From == nil:
-			return "user"
-		case e.Events[0].User.From.Agent == "":
-			return "unknown"
-		}
-		return e.Events[0].User.From.Agent
-	}
-	is := func(idx int64, want string) {
-		t.Helper()
-		var got string
-		defer func() {
-			if t.Failed() {
-				t.Logf("row %d is from %s, not %s", idx, got, want)
-			}
-		}()
-		until(t, "a row from "+want, func() bool { got = from(idx); return got == want })
-	}
+	is := func(idx int64, want string) { t.Helper(); page.from(t, idx, want) }
 	// opens waits until the next message is written, and puts its row into the file.
 	sent := 0
 	opens := func(idx int) {
@@ -55,16 +67,7 @@ func TestAgySenders(t *testing.T) {
 		file.asks(idx, text)
 		is(int64(idx), "unknown")
 	}
-	ends := func() {
-		t.Helper()
-		turn := func() (line string) {
-			check(t, f.db.DB.QueryRow("SELECT coalesce(turn,'') FROM box_drivers WHERE box=? AND agent=?", id, a.Agent).Scan(&line))
-			return line
-		}
-		line := turn()
-		say(t, dir, acpReply("session/prompt", line, `{"stopReason":"end_turn"}`))
-		until(t, "the turn's end", func() bool { return turn() != line })
-	}
+	ends := func() { t.Helper(); f.endsAgy(t, a, dir) }
 
 	// By a step, while the turn goes on. The app hears that its message is in, and where.
 	var told atomic.Bool
@@ -108,7 +111,7 @@ func TestAgySenders(t *testing.T) {
 	check(t, err)
 	opens(3)
 	say(t, dir, agyChunk(thread1, 1, "late"))
-	until(t, "the late word", func() bool { return count(t, f.db, "agy_prompts WHERE line IS NULL AND message='step-1'") == 1 })
+	f.quiet(id, a.Agent)
 	file.runs(4, 2, "")
 	say(t, dir, agyUpdate(thread1, "tool_call", `"toolCallId":"call_1","name":"run_command","status":"in_progress"`))
 	is(3, boss.Agent)
@@ -218,4 +221,102 @@ func TestAgySenders(t *testing.T) {
 	for idx, want := range map[int64]string{0: "user", 2: "unknown", 3: boss.Agent, 5: "user", 7: "user", 10: "user", 12: "unknown", 13: "user", 15: "user", 18: "unknown", 19: "user"} {
 		is(idx, want)
 	}
+}
+
+// The next message can be written in the pass that sees a turn's end. The row of the one before it is
+// still found, also if it came after the frame.
+func TestAgySendersOneAfterTheOther(t *testing.T) {
+	const id = launch.HostID
+	for _, late := range []bool{false, true} {
+		f := toldFleet(t)
+		a, dir := f.agyAgent(t, "one", thread1)
+		f.ready(t, id, a.Agent)
+		file := newAgySteps(t, f.s.Home, thread1, "WAL")
+		page := f.page(t, a.Agent)
+		f.sendsAgy(t, a, "One.")
+		until(t, "the first", func() bool { return len(agyHeard(t, dir)) == 1 })
+		f.sendsAgy(t, a, "Two.")
+		file.asks(0, "One.")
+		if late {
+			say(t, dir, agyChunk(thread1, 1, "ready"))
+			until(t, "a step", func() bool { return count(t, f.db, "agy_prompts WHERE line IS NULL AND message='step-1'") == 1 })
+			f.quiet(id, a.Agent)
+		}
+		file.says(1, 3, "ready")
+		say(t, dir, agyChunk(thread1, 1, "ready"))
+		f.endsAgy(t, a, dir)
+		until(t, "the second", func() bool { return len(agyHeard(t, dir)) == 2 })
+		page.from(t, 0, "user")
+		file.turn++
+		file.asks(2, "Two.")
+		file.says(3, 3, "yes")
+		say(t, dir, agyChunk(thread1, 3, "yes"))
+		page.from(t, 2, "user")
+	}
+}
+
+// A late word on a message that got no answer says nothing of the next one.
+func TestAgySendersLateWord(t *testing.T) {
+	const id = launch.HostID
+	f := toldFleet(t)
+	boss, _ := f.agyAgent(t, "boss", thread2)
+	a, dir := f.agyAgent(t, "one", thread1)
+	f.ready(t, id, boss.Agent)
+	f.ready(t, id, a.Agent)
+	file := newAgySteps(t, f.s.Home, thread1, "WAL")
+	page := f.page(t, a.Agent)
+	for i, second := range []string{boss.Agent, "user"} {
+		row, was := 4*i, 2*i
+		f.sendsAgy(t, a, "No answer.")
+		until(t, "the first", func() bool { return len(agyHeard(t, dir)) == was+1 })
+		file.turn++
+		file.asks(row, "No answer.")
+		f.endsAgy(t, a, dir)
+		rid := ""
+		if second == "user" {
+			rid = f.sendsAgy(t, a, "Two.")
+		} else {
+			_, err := f.m.SaveAgentRequest(t.Context(), f.s, AgentRequest{Box: id, Agent: boss.Agent, Run: boss.Run, Key: "k", To: a.Agent, Text: "Two."}, func() error { return nil })
+			check(t, err)
+		}
+		until(t, "the second", func() bool { return len(agyHeard(t, dir)) == was+2 })
+		file.says(row+1, 3, "late")
+		file.turn++
+		file.asks(row+2, agyHeard(t, dir)[was+1])
+		say(t, dir, agyChunk(thread1, row+1, "late"))
+		until(t, "the late word", func() bool {
+			return count(t, f.db, fmt.Sprintf("agy_prompts WHERE line IS NULL AND message='step-%d'", row+1)) == 1
+		})
+		f.quiet(id, a.Agent)
+		page.from(t, int64(row), "unknown")
+		page.from(t, int64(row+2), "unknown")
+		file.says(row+3, 3, "answer")
+		say(t, dir, agyChunk(thread1, row+3, "answer"))
+		page.from(t, int64(row+2), second)
+		page.from(t, int64(row), "unknown")
+		if uid := page.have[int64(row+3)*4096].Events[0].UID; rid != "" && f.appSays(t, "device")[rid].PromptUID != uid {
+			t.Error("the app doesn't find its message")
+		}
+		f.endsAgy(t, a, dir)
+	}
+}
+
+// A file that can't be read is looked at again in the next pass.
+func TestAgySendersLockedFile(t *testing.T) {
+	const id = launch.HostID
+	f := toldFleet(t)
+	a, dir := f.agyAgent(t, "one", thread1)
+	f.ready(t, id, a.Agent)
+	file := newAgySteps(t, f.s.Home, thread1, "DELETE")
+	f.sendsAgy(t, a, "One.")
+	until(t, "the message", func() bool { return len(agyHeard(t, dir)) == 1 })
+	file.asks(0, "One.")
+	file.says(1, 8, "ready")
+	file.exec("BEGIN EXCLUSIVE")
+	say(t, dir, agyChunk(thread1, 1, "ready"))
+	until(t, "a step", func() bool { return count(t, f.db, "agy_prompts WHERE message='step-1'") == 1 })
+	f.quiet(id, a.Agent)
+	file.exec("COMMIT")
+	f.m.Wake(id)
+	f.page(t, a.Agent).from(t, 0, "user")
 }

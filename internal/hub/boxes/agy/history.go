@@ -94,6 +94,23 @@ FROM (SELECT idx, step_type, status, step_format, metadata, error_details, step_
              coalesce(octet_length(step_payload),0) AS n
       FROM steps WHERE idx >= ?2 AND idx < ?3) ORDER BY idx DESC LIMIT 64`
 
+// End is the last step in the file, or -1 if there's none yet.
+func (s Source) End(ctx context.Context) (int64, error) {
+	db, err := s.open()
+	if errors.Is(err, ErrNotReady) {
+		return -1, nil
+	} else if err != nil {
+		return 0, err
+	}
+	defer db.Close()
+	var ready bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='steps')`).Scan(&ready); err != nil || !ready {
+		return -1, err
+	}
+	end := int64(-1)
+	return end, db.QueryRowContext(ctx, "SELECT coalesce(max(idx),-1) FROM steps").Scan(&end)
+}
+
 // copy reads [lo, hi). Only copied bytes escape this transaction. In
 // particular even a slow decoder can't pin agy's WAL during shutdown.
 func (s Source) copy(ctx context.Context, lo, hi int64) (batch, error) {

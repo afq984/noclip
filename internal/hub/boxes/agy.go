@@ -94,7 +94,7 @@ func agyAsked(ctx context.Context, c *sql.Conn, k child, p []byte) error {
 // agyTakesNext makes the next message on hold the next prompt, if no turn is open. Antigravity
 // doesn't say that it took one, so the turn opens in the transaction that saves the write. Only the
 // answer to the prompt ends it.
-func agyTakesNext(ctx context.Context, c *sql.Conn, _ *gate, w *input, turn string) (bool, error) {
+func agyTakesNext(ctx context.Context, c *sql.Conn, g *gate, w *input, turn string) (bool, error) {
 	var ok bool
 	var session string
 	var call sql.NullString // of the question that it answers
@@ -110,7 +110,7 @@ func agyTakesNext(ctx context.Context, c *sql.Conn, _ *gate, w *input, turn stri
 	if err := sendAs(ctx, c, w, line); err != nil {
 		return false, err
 	}
-	if err := changeOne(ctx, c, "INSERT INTO agy_prompts(box,hub_id,answer) VALUES(?,?,?)", w.Box, w.HubID, call); err != nil {
+	if err := changeOne(ctx, c, "INSERT INTO agy_prompts(box,hub_id,answer,above) VALUES(?,?,?,?)", w.Box, w.HubID, call, g.above); err != nil {
 		return false, err
 	}
 	return true, changeOne(ctx, c, "UPDATE box_drivers SET turn=? WHERE box=? AND job=? AND disposition='live' AND turn IS NULL",

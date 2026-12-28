@@ -9,19 +9,20 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 )
 
-// What a turn began with is its first step or call. An update may be an earlier turn's, and what
-// this version can't read says nothing.
+// What a turn began with is its first step or call. A step that was there before and an update may be
+// an earlier turn's, and what this version can't read says nothing.
 func TestBegan(t *testing.T) {
 	const (
 		text  = `agent_message_chunk "messageId":"step-7"`
+		old   = `agent_message_chunk "messageId":"step-4"`
 		think = `agent_thought_chunk "messageId":"step-5"`
 		call  = `tool_call "toolCallId":"one","name":"run_command"`
 		did   = `tool_call_update "toolCallId":"two","name":"run_command","status":"completed"`
 		asked = `tool_call_update "toolCallId":"which","name":"ask_question","status":"completed"`
 	)
 	for want, frames := range map[Evidence][]string{
-		{}:                                     {`user_message_chunk "messageId":"step-1"`, did, `agent_message_chunk "messageId":"7"`, `?agent_message_chunk "messageId":"step-1"`, `tool_call "toolCallId":"` + strings.Repeat("x", 257) + `"`},
-		{Message: "step-7"}:                    {text, call, think},
+		{}:                                     {`user_message_chunk "messageId":"step-9"`, did, old, `agent_message_chunk "messageId":"7"`, `?agent_message_chunk "messageId":"step-9"`, `tool_call "toolCallId":"` + strings.Repeat("x", 257) + `"`},
+		{Message: "step-7"}:                    {old, text, call, think},
 		{Message: "step-5"}:                    {did, think, text},
 		{Call: "one"}:                          {`tool_call_update "toolCallId":"which","name":"ask_question","status":"pending"`, call, text},
 		{Message: "step-7", Answered: "which"}: {asked, text},
@@ -32,7 +33,7 @@ func TestBegan(t *testing.T) {
 			kind, unread := strings.CutPrefix(kind, "?")
 			live = append(live, adapter.Live{Type: kind, Unrecognized: unread, Frame: []byte(`{"params":{"update":{"sessionUpdate":"` + kind + `",` + rest + `}}}`)})
 		}
-		if got := Began(live); got != want {
+		if got := Began(live, 4); got != want {
 			t.Errorf("%q began with %+v, not %+v", frames, got, want)
 		}
 	}

@@ -143,6 +143,7 @@ type eligibility func(claude.Queue) (bool, error)
 // are read once, not again for each hold. The zero one has read none.
 type gate struct {
 	eligible eligibility
+	above    sql.NullInt64 // for agyTakesNext, see agyAbove
 	next     uint64
 	open     []uint64
 }
@@ -165,7 +166,9 @@ func (r *router) dispatchPrompt(ctx context.Context, w input, eligible eligibili
 		return input{}, errStale
 	}
 	return r.issueInput(ctx, w, nil, func(ctx context.Context, db records) (input, bool, error) {
-		return db.promote(ctx, w, r.gateOf(w.Process, eligible))
+		g := r.gateOf(w.Process, eligible)
+		g.above = r.agyAbove(ctx, w)
+		return db.promote(ctx, w, g)
 	})
 }
 

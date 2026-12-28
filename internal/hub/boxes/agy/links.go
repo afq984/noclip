@@ -24,9 +24,9 @@ type Link struct {
 // a question that took its answer.
 type Evidence struct{ Message, Call, Answered string }
 
-// Began takes the first of each from a process's frames. Of a call only the start counts, as an
-// update can be of an earlier turn's.
-func Began(live []adapter.Live) (e Evidence) {
+// Began takes the first of each from a process's frames. A step up to above was in the file before
+// the prompt, and of a call only the start counts, as an update can be of an earlier turn's.
+func Began(live []adapter.Live, above int64) (e Evidence) {
 	for _, l := range live {
 		var f struct{ Params SessionUpdate }
 		switch l.Type {
@@ -36,7 +36,7 @@ func Began(live []adapter.Live) (e Evidence) {
 			}
 		}
 		u := f.Params.Update
-		_, step := stepNumber(u.MessageID)
+		n, step := stepNumber(u.MessageID)
 		none := e.Message == "" && e.Call == ""
 		switch {
 		case l.Type == "tool_call_update":
@@ -45,7 +45,7 @@ func Began(live []adapter.Live) (e Evidence) {
 			}
 		case l.Type == "tool_call" && none && len(u.ToolCallID) <= 256:
 			e.Call = u.ToolCallID
-		case step && none:
+		case step && n > above && none:
 			e.Message = u.MessageID
 		}
 	}
