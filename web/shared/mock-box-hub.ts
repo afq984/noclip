@@ -229,7 +229,7 @@ export class MockBoxes {
     {
       kind: "claude", name: "Claude Code", agents: true, modes: ["bypassPermissions"], places: ["host", "box"],
       models: true, midTurn: true, commands: ["clear", "new", "reset", "compact", "model", "effort"],
-      terminal: ["claude", "--resume"], continues: true,
+      terminal: ["claude", "--resume"], folderPrograms: true, continues: true,
     },
     { kind: "codex", name: "Codex", agents: false, places: ["host"], models: true, modelNextTurn: true, asSet: true, midTurn: true, terminal: ["codex", "resume"] },
   ];

@@ -377,8 +377,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
                             asking.${
                               h
                                 ? html` <bdi>${h.name}</bdi> runs the folder's
-                                    hooks and MCP servers from the first message
-                                    on.`
+                                    hooks and MCP servers.`
                                 : nothing
                             }</span
                           ></span

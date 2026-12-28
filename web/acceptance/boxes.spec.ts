@@ -1700,7 +1700,9 @@ for (const size of sizes)
     await field.fill("Fix the login redirect");
     // The first time nothing is ticked, so Start waits for a place.
     await expect(start).toBeDisabled();
-    const sentence = screen.getByText("without asking");
+    const sentence = screen
+      .getByText("without asking")
+      .filter({ visible: true });
     await expect(sentence).toBeHidden();
     const choose = screen.getByText("Choose where it should run.");
     await expect(choose).toBeVisible();
@@ -1772,10 +1774,11 @@ test("New agent explains the selected box and keeps Host distinct", async ({
   await expect(note).toHaveText(
     "Box work. It has its own files and can use the internet.",
   );
-  await expect(screen.getByText("without asking")).toBeHidden();
+  const free = screen.getByText("without asking").filter({ visible: true });
+  await expect(free).toBeHidden();
   await host.click();
   await expect(note).toBeHidden();
-  await expect(screen.getByText("without asking")).toBeVisible();
+  await expect(free).toBeVisible();
   expect(await host.boundingBox()).toEqual(before);
 });
 

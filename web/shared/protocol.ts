@@ -391,7 +391,7 @@ export interface BoxHarness {
   commands?: string[];
   /** The program and its arguments that go on with an agent's `sessionId` in a terminal, before the session's ID. */
   terminal?: string[];
-  /** The folder's own hooks and MCP servers run from the first message on, and nobody is asked: New agent says so for the host. */
+  /** An agent runs the folder's own hooks and MCP servers, and nobody is asked: New agent says so for the host. */
   folderPrograms?: true;
   /** A conversation of the host's that noclip didn't start can go on here, where its row says so. */
   continues?: true;

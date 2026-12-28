@@ -625,6 +625,10 @@ per gated operation and unattended waits, and until approvals come, only Interru
 Neither changes a security promise: processes in one box share its authority, and only a paired user or the hub's
 account acts through noclip.
 
+**A folder's own programs run, and nobody is asked.** The hooks in its `.claude/settings.json` and the MCP servers in its
+`.mcp.json` run as noclip starts Claude Code, also where its terminal would have asked whether to trust the folder
+(**measured**, 2.1.358). New agent says so for the host (`folderPrograms` in [api.md](api.md)).
+
 ## Box process version 2
 
 The first slice needs none of it. Taking a session over in a terminal needs version 2's terminals, with the session

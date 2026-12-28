@@ -32,9 +32,9 @@ type Harness struct {
 	// Terminal is the program and its arguments that go on with a session in a terminal, before
 	// the session's ID.
 	Terminal []string `json:"terminal,omitempty"`
-	// FolderPrograms says that the hooks and MCP servers which the folder's files name run from the
-	// first message on, without a question, and has New agent say so for the host. It isn't said of
-	// Claude Code, whose run too.
+	// FolderPrograms says that an agent runs the hooks and MCP servers which the folder's files
+	// name, without a question, and has New agent say so for the host. Codex uses them only in a
+	// folder that the user trusts.
 	FolderPrograms bool `json:"folderPrograms,omitempty"`
 	// Continues says that a conversation of the host's that noclip didn't start can go on here.
 	Continues bool `json:"continues,omitempty"`
@@ -42,7 +42,7 @@ type Harness struct {
 
 var harnesses = []Harness{
 	{Kind: "claude", Name: "Claude Code", Agents: true, Modes: ClaudeModes, Places: []string{"host", "box"}, Models: true, MidTurn: true,
-		Commands: []string{"clear", "new", "reset", "compact", "model", "effort"}, Terminal: []string{"claude", "--resume"}, Continues: true},
+		Commands: []string{"clear", "new", "reset", "compact", "model", "effort"}, Terminal: []string{"claude", "--resume"}, FolderPrograms: true, Continues: true},
 	{Kind: "codex", Name: "Codex", Places: []string{"host"}, Models: true, ModelNextTurn: true, AsSet: true, MidTurn: true, Terminal: []string{"codex", "resume"}},
 	{Kind: "agy", Name: "Antigravity", Modes: agyModes, Places: []string{"host"}, FolderPrograms: true},
 }
