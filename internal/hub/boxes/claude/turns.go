@@ -162,6 +162,10 @@ func (d *decoder) turnFrame(start, end int64, typ string, f fields) (took, ok bo
 		}
 		fields := map[string]any{"subtype": clip(subtype, 64), "error": isError, "stop": clip(f.str("stop_reason"), 64),
 			"terminal": clip(f.str("terminal_reason"), 64)}
+		// A retry can succeed. Only the final API error tells the user the login failed.
+		if isError == true && fields["terminal"] == "api_error" && string(f["api_error_status"]) == "401" {
+			fields["reason"] = "login_rejected"
+		}
 		// Claude Code tells of work a stopped process left behind with a turn
 		// of its own in which the model wasn't asked.
 		var origin struct{ Kind string }
