@@ -1015,6 +1015,8 @@ export type ErrorCode =
   | "bad_body" | "bad_type" | "bad_attachment" | "storage_full" | "too_many_files" | "cid_conflict"
   | "box_unavailable" | "box_failed" | "outcome_unknown" | "agent_state" | "loss_changed"
   | "not_supported" | "harness_refused" | "agent_starting" | "busy" | "session_held" | "scan_incomplete" | "scan_failed"
+  /** The agent was saved in a mode that this version of the hub doesn't know. */
+  | "mode_unknown"
   /** The hub no longer has one of an agent.start's files, or it is another device's. */
   | "file_gone"
   /** The session is an agent's already; `detail.box` and `detail.agent` name it. */

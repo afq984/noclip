@@ -189,7 +189,11 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 			a.Outcome = "unknown"
 		}
 	}
-	if a.Driver.State == "failed" && runs(harness) {
+	switch {
+	case a.Driver.State != "failed" || !runs(harness):
+	case r.fault == modeUnknown:
+		a.Driver.Error = "A newer version of noclip set this agent’s permissions, and the version that went on with its start didn’t know them."
+	default:
 		c := codecs[harness]
 		a.Driver.Error = lastLines(c.stderr(saved))
 		if c.unready != nil {

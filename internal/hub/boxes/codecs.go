@@ -33,11 +33,21 @@ type codec struct {
 	receipt       func(adapter.Observation) []byte                               // the harness can open a turn at a receipt
 	view          *viewHooks
 	launch        func(*router, context.Context, startIntent, registryScan, messaging, startIn) (start, error)
-	noAsk         string // the resolved mode that can start another harness
+	modes         []string // those that an agent of it can be saved in
+	noAsk         string   // the resolved mode that can start another harness
 	dispatch      func(context.Context, *sql.Conn, *gate, *input, string) (bool, error)
 	interrupt     func(input, string, string) (inputLine, error)
 	stop          func(input, claude.Checkpoint, string, string) (inputLine, bool, error)
 	refuse        func(string, permission) (inputLine, error)
+}
+
+// modeUnknown is the code of a start that was refused because of its mode.
+const modeUnknown = "mode_unknown"
+
+// keepsTo says whether this hub knows the mode that an agent was saved in. A later version
+// can have saved another, and what this one does by default may go further.
+func keepsTo(harness, mode string) bool {
+	return slices.Contains(codecs[harness].modes, mode)
 }
 
 // startsIn says whether an agent of a harness can be started or resumed in a box, if the box
@@ -83,7 +93,7 @@ func init() {
 		"agy": agyCodec(),
 		"claude": {
 			line: claude.LineVersion, text: claude.LineText, decode: claude.DecodeRead, suspends: claude.Suspends, stderr: claude.Stderr,
-			payload: claude.PayloadVersion, turnEnd: claudeTurnEnd, offered: true, view: &unbound, noAsk: claude.ModeNoAsk,
+			payload: claude.PayloadVersion, turnEnd: claudeTurnEnd, offered: true, view: &unbound, modes: ClaudeModes, noAsk: claude.ModeNoAsk,
 			first: "initialize", last: "initialize", step: func(r *router, ctx context.Context, k child, _ string) (input, error) {
 				return r.initialize(ctx, k)
 			},
@@ -108,7 +118,7 @@ func init() {
 		},
 		"codex": {
 			line: codex.LineVersion, text: codex.PromptText, decode: codex.DecodeRead, suspends: codex.Suspends, stderr: codex.Stderr, unready: codex.Unready,
-			payload: codex.PayloadVersion, turnEnd: codex.TurnEnd, offered: true, view: &threadView, noAsk: "default",
+			payload: codex.PayloadVersion, turnEnd: codex.TurnEnd, offered: true, view: &threadView, modes: []string{"default"}, noAsk: "default",
 			first: "handshake", last: "thread", step: (*router).codexStep, assigns: true, receipt: codexReceipt,
 			launch: func(r *router, ctx context.Context, i startIntent, _ registryScan, msg messaging, in startIn) (start, error) {
 				return r.startCodex(ctx, i, msg, in)

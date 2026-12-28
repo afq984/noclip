@@ -85,7 +85,7 @@ func startScript(ctx context.Context, r *router, name, script, dir string) error
 	i.Harness, i.Operation = "claude", "create"
 	_, err := r.issueStart(ctx, i, func(s *start) (client.Command, error) {
 		s.Session, s.Starter, s.StockVersion, s.SnapshotPolicy = claude.LineID(s.Box, "session", name), "owner", 1, "default"
-		s.Resolved = startChoices{Folder: "/work", Mode: "auto", Model: "default"}
+		s.Resolved = startChoices{Folder: "/work", Mode: claude.ModeNoAsk, Model: "default"}
 		return client.Command{Args: []string{"/bin/sh", "-c", script, "agent", dir}, Env: []string{"PATH=/usr/bin:/bin"}, Dir: "/"}, nil
 	})
 	return err
