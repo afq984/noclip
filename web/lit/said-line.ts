@@ -22,20 +22,26 @@ function when(at: number) {
 }
 
 /** The quiet line under an answer: when it was said, and Copy. The time comes first, so that
- * nothing moves as Copy's word changes. */
+ * nothing moves as Copy's word changes. An answer that may have begun before what's loaded
+ * (`partly`) has no Copy, which would give a part of it. */
 export const saidLine = (
   model: HubStore,
   parts: readonly Clip[],
   at: number | undefined,
+  partly: boolean,
 ) =>
   html`<div class="msg-meta said-line">
     ${at ? html`<time datetime=${new Date(at).toISOString()}>${when(at)}</time>` : nothing}
-    <hub-copy
-      look="btn btn-quiet"
-      drawn="both"
-      label="Copy answer"
-      .source=${() => whole(model, parts)}
-    ></hub-copy>
+    ${
+      partly
+        ? html`<span>Load earlier messages to copy</span>`
+        : html`<hub-copy
+            look="btn btn-quiet"
+            drawn="both"
+            label="Copy answer"
+            .source=${() => whole(model, parts)}
+          ></hub-copy>`
+    }
   </div>`;
 
 /** The small button beside the user's own bubble. */

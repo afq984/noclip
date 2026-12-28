@@ -3,7 +3,13 @@ import type { Clip, TranscriptEvent } from "../shared/protocol.ts";
 type Said = Extract<TranscriptEvent, { kind: "text" }>;
 
 /** A turn's answer: what the agent said after its last step. */
-export type Answer = { parts: Said[]; at: number | undefined };
+export type Answer = {
+  parts: Said[];
+  at: number | undefined;
+  /** It begins with the first event here: where earlier ones aren't loaded, it may have begun
+   * among those. */
+  leads: boolean;
+};
 
 /** Whether a turn starts here. A message the harness took mid-turn starts none. */
 const starts = (e: TranscriptEvent) =>
@@ -40,10 +46,11 @@ function find(events: readonly TranscriptEvent[]): Answers {
     tail = undefined;
     if (first === end) continue;
     const parts = events.slice(first, end) as Said[];
+    const leads = first === 0;
     // One that is still being written isn't whole.
     if (parts.some((p) => p.more?.writing)) continue;
     const { id, ts } = parts.at(-1)!;
-    tail = { parts, at: ts ? Date.parse(ts) : undefined };
+    tail = { parts, at: ts ? Date.parse(ts) : undefined, leads };
     byID.set(id, tail);
   }
   return { byID, tail };

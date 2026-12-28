@@ -59,3 +59,10 @@ test("the last turn's answer is told apart, as that turn may still run", () => {
   );
   assert.deepEqual(found([asked(), said("half", true)]), []);
 });
+
+test("an answer is told apart that may have begun before the first event here", () => {
+  const leads = (events: TranscriptEvent[]) =>
+    [...answers(events).byID.values()].map((a) => a.leads);
+  assert.deepEqual(leads([said("one"), asked(), said("two")]), [true, false]);
+  assert.deepEqual(leads([asked(), said("one")]), [false]);
+});

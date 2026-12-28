@@ -21,6 +21,8 @@ export function blocks(
   /** Every event of the page that's on screen, which `events` is part of. It isn't always the
    * model's page: the old one stays up while a new one is read. */
   all: TranscriptEvent[] = events,
+  /** Whether the conversation has more before `all`. */
+  earlier = false,
 ) {
   const replaces = (event: TranscriptEvent) =>
     !!(
@@ -54,7 +56,7 @@ export function blocks(
       const cards = chat?.cards.get(id);
       return cards?.length === 1 ? cards[0]! : placeKey(chunk[0]!);
     },
-    kept(model, chat, answered, (chunk) => {
+    kept(model, chat, answered, earlier, (chunk) => {
       const first = chunk[0]!;
       const cards = chat?.cards.get(first.id);
       if (cards?.length) {
@@ -197,6 +199,7 @@ function kept(
   model: HubStore,
   chat: ChatSlots | undefined,
   answered: ReturnType<typeof answers>,
+  earlier: boolean,
   build: (chunk: TranscriptEvent[]) => unknown,
 ) {
   return (chunk: TranscriptEvent[]) => {
@@ -208,6 +211,6 @@ function kept(
     const answer = answered.byID.get(chunk.at(-1)!.id);
     const due =
       answer && !(answer === answered.tail && stillRuns(model, answer.at));
-    return html`${shown}${due ? saidLine(model, answer.parts, answer.at) : nothing}`;
+    return html`${shown}${due ? saidLine(model, answer.parts, answer.at, earlier && answer.leads) : nothing}`;
   };
 }

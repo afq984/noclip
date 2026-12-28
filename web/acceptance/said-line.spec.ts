@@ -170,3 +170,48 @@ test("a turn that runs has no line until it ends", async ({ page }) => {
   );
   await expect(page.locator(".said-line")).toHaveCount(2);
 });
+
+test("an answer that may have begun before what's loaded has no Copy until it's all there", async ({
+  page,
+}) => {
+  const parts = ["One.", "Two.", "Three.", "Four.", "Five."];
+  await page.route("**/fixtures/claude.json", (route) =>
+    route.fulfill({
+      json: {
+        ...claude,
+        events: [
+          {
+            id: "1:0",
+            kind: "user",
+            source: "prompt",
+            text: "Count.",
+            ts: at,
+          },
+          ...parts.map((text, i) => ({
+            id: `${i + 2}:0`,
+            kind: "text",
+            text,
+            ts: at,
+          })),
+        ],
+        more: false,
+        fromStart: true,
+      },
+    }),
+  );
+  // A page of two events: the answer's last two, and two more at each read back.
+  await page.goto("/a/local/claude?mock=1&scenario=midturn");
+  const line = page.locator(".said-line"),
+    earlier = page.getByRole("button", { name: "Load earlier messages" });
+  await expect(line).toContainText("Load earlier messages to copy");
+  await expect(line.locator("time")).toHaveCount(1);
+  await expect(line.getByRole("button")).toHaveCount(0);
+  await earlier.click();
+  await expect(page.getByText("Two.")).toBeVisible();
+  await expect(line).toContainText("Load earlier messages to copy");
+  await earlier.click();
+  await expect(page.getByText("Count.")).toBeVisible();
+  await line.getByRole("button", { name: "Copy answer" }).click();
+  await expect(line.getByRole("status")).toHaveText("Copied");
+  expect(await clipboard(page)).toBe(parts.join("\n\n"));
+});
