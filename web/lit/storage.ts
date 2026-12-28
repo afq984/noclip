@@ -394,7 +394,9 @@ export class LocalData {
           work(tx.objectStore("data"), (does) => () => {
             try {
               does();
-            } catch {
+            } catch (error) {
+              // To the user it couldn't save; a fault in the change itself must show too.
+              console.error(error);
               tx.abort();
             }
           });

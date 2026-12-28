@@ -51,8 +51,20 @@ export const test = base.extend<{
             worker.evaluate(() => {
               const scope = globalThis as typeof globalThis & {
                 cspViolations: string[];
+                errors: string[];
               };
               scope.cspViolations = [];
+              // Playwright tells of no error in a service worker. These see what's thrown
+              // once they're in place, not what's thrown as the worker starts.
+              scope.errors = [];
+              globalThis.addEventListener("error", (event) => {
+                const { error, message } = event as ErrorEvent;
+                scope.errors.push(error?.stack || message);
+              });
+              globalThis.addEventListener("unhandledrejection", (event) => {
+                const { reason } = event as Event & { reason?: Error };
+                scope.errors.push(reason?.stack || String(reason));
+              });
               globalThis.addEventListener(
                 "securitypolicyviolation",
                 (event) => {
@@ -82,12 +94,15 @@ export const test = base.extend<{
         await Promise.all(watchers);
         for (const ctx of [context, ...extraContexts]) {
           for (const worker of ctx.serviceWorkers()) {
-            const workerViolations = await worker.evaluate(
+            const found = await worker.evaluate(
               () =>
-                (globalThis as typeof globalThis & { cspViolations: string[] })
-                  .cspViolations,
+                globalThis as unknown as {
+                  cspViolations: string[];
+                  errors: string[];
+                },
             );
-            violations.push(...workerViolations);
+            violations.push(...found.cspViolations);
+            errors.push(...found.errors);
           }
         }
         expect(violations, "Content Security Policy violations").toEqual([]);

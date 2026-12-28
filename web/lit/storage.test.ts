@@ -226,12 +226,18 @@ test("several values are rewritten from what all of them held", async (t) => {
 test("a write that throws on the way answers false, and throws no further", async (t) => {
   database(t);
   const storage = new LocalData();
+  const logged = t.mock.method(console, "error", () => {});
+  const fault = new DOMException("No room.", "UnknownError");
   const full = () => {
-    throw new DOMException("No room.", "UnknownError");
+    throw fault;
   };
   assert.equal(await storage.update("a", full), false);
   assert.match(storage.warning, /Couldn't save/);
   assert.equal(await storage.rewrite(["a", "b"], full), false);
+  assert.deepEqual(
+    logged.mock.calls.map((call) => call.arguments[0]),
+    [fault, fault],
+  );
 });
 
 test("a draft of only files is unsent too", async () => {
