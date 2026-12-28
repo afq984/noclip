@@ -97,6 +97,26 @@ func (r *router) linkPrompt(ctx context.Context, a *liveAgent) (found bool, err 
 	})
 }
 
+// agyRefused is what noclip refused of an agent's calls, by the call.
+func (m *Manager) agyRefused(ctx context.Context, k viewKey) (map[string]agy.Refused, error) {
+	rows, err := m.store.DB.QueryContext(ctx, refusedOf, k.box, k.agent, "agy")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	all := make(map[string]agy.Refused)
+	for rows.Next() {
+		var payload []byte
+		if err := rows.Scan(&payload); err != nil {
+			return nil, err
+		}
+		if call, r := agy.ReadRefused(payload); call != "" {
+			all[call] = r
+		}
+	}
+	return all, rows.Err()
+}
+
 // agyLinks are the rows of a session that the hub knows, by their steps.
 func (m *Manager) agyLinks(ctx context.Context, box, session string) (map[int64]agy.Link, error) {
 	rows, err := m.store.DB.QueryContext(ctx, "SELECT idx,trajectory,turn,key,line FROM agy_prompts WHERE box=? AND session=? AND idx IS NOT NULL", box, session)

@@ -21,12 +21,13 @@ const (
 
 // Reader follows one process's conversation, including after exit. One
 // goroutine drives it. On restart make a new Reader with the saved links.
-// The caller supplies Links before reading, and owns the wake-up timer.
+// The caller supplies Links and Refused before reading, and owns the wake-up timer.
 type Reader struct {
 	stream
 	retryUntil      time.Time
 	failed          error
 	Links           map[int64]Link
+	Refused         map[string]Refused // by the call that asked
 	source          Source
 	gen, trajectory string
 	now             func() time.Time
@@ -111,7 +112,7 @@ func (r *Reader) page(ctx context.Context, lo, hi int64) (page, error) {
 				continue
 			}
 			if len(s.Events) > 0 {
-				s.Entry = s.shown(b.trajectory, r.Links)
+				s.Entry = r.shown(s, b.trajectory)
 				visible = true
 			}
 			p.rows = append(p.rows, s)
@@ -259,7 +260,7 @@ func (r *Reader) Refresh(ctx context.Context) (conv.Update, error) {
 			continue
 		}
 		if len(s.Events) > 0 && !reflect.DeepEqual(s.Entry, r.tail[id].Entry) {
-			u.Entries = append(u.Entries, s.shown(p.trajectory, r.Links))
+			u.Entries = append(u.Entries, r.shown(s, p.trajectory))
 		}
 	}
 	if len(rows) == 0 {
@@ -333,7 +334,7 @@ func (r *Reader) Before(ctx context.Context, gen string, id int64) ([]conv.Entry
 	slices.SortFunc(p.rows, func(a, b step) int { return int(a.ID - b.ID) })
 	for _, s := range p.rows {
 		if len(s.Events) > 0 {
-			out = append(out, s.shown(r.trajectory, r.Links))
+			out = append(out, r.shown(s, r.trajectory))
 		}
 	}
 	return out, p.top, nil
@@ -346,7 +347,7 @@ func (r *Reader) Entry(ctx context.Context, gen string, id int64) (conv.Entry, e
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 	if extra, ok := r.extras[id]; ok {
-		return extra.shown(r.trajectory, r.Links), nil
+		return r.shown(extra, r.trajectory), nil
 	}
 	s, err := r.single(ctx, r.trajectory, id)
 	if errors.Is(err, ErrNotReady) || err == nil && len(s.Events) == 0 {

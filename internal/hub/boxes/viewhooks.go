@@ -32,8 +32,9 @@ type frameAction struct {
 }
 
 type viewSources struct {
-	links func(ctx context.Context, box, session string) (map[int64]agy.Link, error)
-	said  func(context.Context, viewKey) ([]codex.Asked, *transcript.Notice, error)
+	links   func(ctx context.Context, box, session string) (map[int64]agy.Link, error)
+	refused func(context.Context, viewKey) (map[string]agy.Refused, error)
+	said    func(context.Context, viewKey) ([]codex.Asked, *transcript.Notice, error)
 }
 
 var unbound = viewHooks{
@@ -79,7 +80,12 @@ var threadView = viewHooks{
 var stepView = viewHooks{
 	newView: func(c *convs, k viewKey, user, session, run string) view {
 		v := newAgyView(user, session, run)
-		v.links = func(ctx context.Context) (map[int64]agy.Link, error) { return c.links(ctx, k.box, session) }
+		v.known = func(ctx context.Context) (links map[int64]agy.Link, refused map[string]agy.Refused, err error) {
+			if links, err = c.links(ctx, k.box, session); err == nil {
+				refused, err = c.refused(ctx, k)
+			}
+			return links, refused, err
+		}
 		return v
 	},
 	allowed:   func(box string) bool { return box == launch.HostID },

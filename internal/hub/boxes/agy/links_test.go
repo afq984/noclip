@@ -58,7 +58,7 @@ func TestResolve(t *testing.T) {
 			t.Fatal(l)
 		}
 		u := readStep(t, s, idx).decode(true)
-		e := u.shown(l.Trajectory, map[int64]Link{idx: l}).Events[0]
+		e := (&Reader{Links: map[int64]Link{idx: l}}).shown(u, l.Trajectory).Events[0]
 		if e.User.From != nil || len(e.User.Sends) != 1 || e.User.Sends[0] != line || e.UID != fmt.Sprintf("%x:0", want[:8]) {
 			t.Fatal(e)
 		}
@@ -78,7 +78,7 @@ func TestResolve(t *testing.T) {
 		INSERT INTO steps (idx) SELECT i FROM n`)
 	l := resolve("step-100", "", 0)
 	execSQL(t, db, "DELETE FROM steps WHERE idx=0; UPDATE steps SET idx=0 WHERE idx=2")
-	e := readStep(t, s, 0).decode(true).shown(l.Trajectory, map[int64]Link{0: l}).Events[0]
+	e := (&Reader{Links: map[int64]Link{0: l}}).shown(readStep(t, s, 0).decode(true), l.Trajectory).Events[0]
 	if e.User.From == nil || len(e.User.Sends) != 0 {
 		t.Fatal("link survived replacement")
 	}

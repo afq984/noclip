@@ -36,13 +36,16 @@ func (m *Manager) saidOf(ctx context.Context, k viewKey) (asked []codex.Asked, t
 	return asked, top, err
 }
 
+// refusedOf are the requests of a box's agent, of one harness, that noclip refused.
+const refusedOf = `SELECT e.payload FROM box_starts s JOIN box_events e USING(box,instance,process)
+	WHERE s.box=? AND s.agent=? AND s.harness=? AND e.stream='stdout' AND e.kind='permission' AND e.decision<>'refused'
+	AND EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.source='hub'
+		AND r.request_key>'refuse:'||s.job||':' AND r.request_key<'refuse:'||s.job||':~') -- most agents ask nothing
+	ORDER BY s.process,e.end_offset,e.ordinal`
+
 // askedOf is all that a Codex agent asked and noclip refused, in the order asked.
 func (m *Manager) askedOf(ctx context.Context, k viewKey) (all []codex.Asked, err error) {
-	rows, err := m.store.DB.QueryContext(ctx, `SELECT e.payload FROM box_starts s JOIN box_events e USING(box,instance,process)
-		WHERE s.box=? AND s.agent=? AND s.harness='codex' AND e.stream='stdout' AND e.kind='permission' AND e.decision<>'refused'
-		AND EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.source='hub'
-			AND r.request_key>'refuse:'||s.job||':' AND r.request_key<'refuse:'||s.job||':~') -- most agents ask nothing
-		ORDER BY s.process,e.end_offset,e.ordinal`, k.box, k.agent)
+	rows, err := m.store.DB.QueryContext(ctx, refusedOf, k.box, k.agent, "codex")
 	if err != nil {
 		return nil, err
 	}

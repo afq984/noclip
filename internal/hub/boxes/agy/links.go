@@ -140,15 +140,49 @@ func (s step) matchesOutput(n int64, keyed bool, call string) bool {
 	return e.Call != nil && e.Call.CallID == call
 }
 
+// Refused is what a call asked for and noclip refused.
+type Refused struct{ What, Text string }
+
+// ReadRefused reads the call and what it asked for from a saved request. The call is "" for what
+// isn't a call of this conversation.
+func ReadRefused(payload []byte) (call string, r Refused) {
+	var p struct {
+		Foreign bool
+		Params  struct {
+			ToolCall struct{ ToolCallID, Kind, Title string }
+		}
+	}
+	if json.Unmarshal(payload, &p) != nil || p.Foreign {
+		return "", r
+	}
+	c := p.Params.ToolCall
+	r = Refused{"access", transcript.Head(c.Title, 1024)}
+	switch c.Kind {
+	case "execute":
+		r.What = "command"
+	case "edit", "delete", "move":
+		r.What = "files"
+	}
+	return c.ToolCallID, r
+}
+
 // shown gives each reader an independent copy, with the same UID scheme
-// as the hub's promptUID. Only a linked prompt has a send ID.
-func (s step) shown(trajectory string, links map[int64]Link) conv.Entry {
+// as the hub's promptUID. Only a linked prompt has a send ID. A call that noclip refused says so:
+// its own words are that the user did.
+func (r *Reader) shown(s step, trajectory string) conv.Entry {
 	e := s.Entry
 	e.Events = transcript.Copy(e.Events)
 	name := s.key
+	if len(e.Events) == 2 && e.Events[1].Result != nil && e.Events[1].Result.Status == "error" {
+		if asked, ok := r.Refused[e.Events[1].Result.CallID]; ok {
+			e.Events[1].Result.Clip, e.Events[1].Result.Lines = transcript.Clip{}, 0
+			e.Events = append(e.Events, transcript.Event{TS: e.Events[1].TS, Kind: "notice",
+				Notice: &transcript.Notice{Code: "refused", Clip: transcript.Clip{Text: asked.Text}, Asked: &transcript.Asked{What: asked.What}}})
+		}
+	}
 	if u := e.Events[0].User; u != nil {
 		idx := e.ID/spacing - 1
-		l := links[idx]
+		l := r.Links[idx]
 		if l.Idx == idx && l.Trajectory == trajectory && s.key != "" && l.Key == s.key && l.Turn == s.turn && s.turn != "" && uuid.MatchString(l.Line) {
 			u.From, u.Sends, name = nil, []string{l.Line}, l.Line
 		} else {

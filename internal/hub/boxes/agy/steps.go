@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -87,6 +88,9 @@ func notice(code, text string) t.Event {
 	return t.Event{Kind: "notice", Notice: &t.Notice{Code: code, Clip: t.Clip{Text: text}}}
 }
 
+// interrupted is Antigravity's word for what an Interrupt ended.
+const interrupted = "context canceled by user"
+
 func (r record) decode(running bool) step {
 	s := step{Entry: conv.Entry{ID: (r.idx + 1) * spacing}}
 	bad := func(code string) step {
@@ -122,6 +126,12 @@ func (r record) decode(running bool) step {
 		e.TS = ts
 		s.Events = append(s.Events, e)
 	}
+	var failure string
+	if len(r.detail) > 0 {
+		if failure = unpack(r.detail).text(2); failure == "" {
+			return bad("damaged-row")
+		}
+	}
 	switch r.kind {
 	case 14:
 		text := p.text(19, 2)
@@ -141,8 +151,8 @@ func (r record) decode(running bool) step {
 			add(words(false, text))
 		}
 		// Field 8 repeats the answer. Field 7 plans the call shown at its own step.
-		if r.status == 6 || r.status == 7 || r.status == 8 && !running {
-			add(notice("cut", "Reply cut short."))
+		if failure != interrupted && (r.status == 6 || r.status == 7 || r.status == 8 && !running) {
+			add(notice("cut-off", "Reply cut short."))
 		}
 		if len(s.Events) == 0 && reply.at(7) == nil && !s.active {
 			return bad("damaged-row")
@@ -153,7 +163,7 @@ func (r record) decode(running bool) step {
 		if text == "" {
 			return bad("damaged-row")
 		}
-		add(notice("error", text))
+		add(notice("failed", text))
 	case 23:
 		if p.at(30) == nil {
 			return bad("damaged-row")
@@ -178,17 +188,22 @@ func (r record) decode(running bool) step {
 			if r.status != 3 {
 				status = "error"
 			}
-			add(t.Event{Kind: "result", Result: &t.ToolResult{CallID: call.CallID, Status: status, Clip: t.Clip{Text: text}, Lines: t.Lines(text)}})
+			if text == "" && failure != interrupted {
+				text, failure = failure, ""
+			}
+			result := &t.ToolResult{CallID: call.CallID, Status: status, Clip: t.Clip{Text: text}, Lines: t.Lines(text)}
+			if len(call.Questions) == 1 && status == "ok" {
+				result.Answers = []t.QA{{Question: call.Questions[0].Question, Answer: strings.TrimPrefix(text, "A1: ")}}
+			}
+			add(t.Event{Kind: "result", Result: result})
 		}
 	default:
 		return bad("unknown-step")
 	}
-	if len(r.detail) > 0 {
-		text := unpack(r.detail).text(2)
-		if text == "" {
-			return bad("damaged-row")
-		}
-		add(notice("error", text))
+	if failure == interrupted {
+		add(notice("interrupted", "Interrupted"))
+	} else if failure != "" {
+		add(notice("error", failure))
 	}
 	return s
 }

@@ -92,8 +92,9 @@ func (s *agySteps) asks(idx int, text string) { s.put(idx, 14, 3, "", proto(19, 
 func (s *agySteps) says(idx, status int, text string) {
 	s.put(idx, 15, status, "", proto(20, proto(1, text)))
 }
-func (s *agySteps) runs(idx, status int, out string) {
-	s.put(idx, 132, status, proto(4, proto(1, "call_1")+proto(2, "run_command")+proto(3, `{"CommandLine":"make"}`)),
+func (s *agySteps) runs(idx, status int, out string) { s.call(idx, status, "call_1", out) }
+func (s *agySteps) call(idx, status int, id, out string) {
+	s.put(idx, 132, status, proto(4, proto(1, id)+proto(2, "run_command")+proto(3, `{"CommandLine":"make"}`)),
 		proto(140, proto(2, proto(1, out))))
 }
 
@@ -237,7 +238,7 @@ func TestAgyConversation(t *testing.T) {
 	first = f.page(t, a.Agent)
 	first.is(t, "a hub that joins in the middle", append(slices.Clone(whole), "user more", "text I'd say (writing)")...)
 	signalAgy(t, dir, syscall.SIGKILL)
-	whole = append(whole, "user more", "text I'd say", "notice cut")
+	whole = append(whole, "user more", "text I'd say", "notice cut-off")
 	first.is(t, "the kill", whole...)
 	f.ended(t, id, a.Agent)
 	f.page(t, a.Agent).is(t, "a reload after it", whole...)
@@ -346,12 +347,43 @@ func TestAgyOneHangs(t *testing.T) {
 	first.is(t, "it to go on", "text waited")
 }
 
+// A command that Antigravity asked about reads as refused by noclip, whatever the file says of the
+// user. One that failed says why.
+func TestAgyRefusedCall(t *testing.T) {
+	const id = launch.HostID
+	f := toldFleet(t)
+	a, dir := f.agyAgent(t, "one", thread1)
+	f.ready(t, id, a.Agent)
+	file := newAgySteps(t, f.s.Home, thread1, "WAL")
+	fails := func(idx int, call, why string) {
+		file.call(idx, 7, call, "")
+		file.exec("UPDATE steps SET error_details=? WHERE idx=?", []byte(proto(2, why)), idx)
+	}
+	file.asks(0, "hello")
+	fails(1, "call_1", "user denied permission")
+	fails(2, "call_2", "no such file")
+	w := f.promptAgy(t, a.Agent, thread1, "one")
+	say(t, dir, `{"jsonrpc":"2.0","id":0,"method":"session/request_permission","params":{"sessionId":"`+thread1+`","toolCall":{"toolCallId":"call_1","kind":"execute","title":"make"},"options":[]}}`+"\n")
+	until(t, "the refusal", func() bool { return strings.Contains(codexSent(t, dir), "refuses:0") })
+	say(t, dir, acpReply("session/prompt", w.LineID, `{"stopReason":"end_turn"}`))
+	want := []string{"user hello", "call run_command", "result ", "notice refused", "call run_command", "result no such file"}
+	page := f.page(t, a.Agent)
+	page.is(t, "the refused call", want...)
+	if n := page.have[2*4096].Events[2].Notice; n.Text != "make" || n.Asked.What != "command" {
+		t.Errorf("%+v %+v", n, n.Asked)
+	}
+	f.hub(t)
+	f.opened(t, id)
+	f.page(t, a.Agent).is(t, "a restarted hub", want...)
+}
+
 // When a view reads the file, by a clock that stands still but for the test. What the reader
 // itself asks for goes by the wall clock, and is never due here.
 func TestViewsAgy(t *testing.T) {
 	w, home := newWorld(t), t.TempDir()
 	a, k := w.agent("b", "x"), viewKey{"b", "x"}
 	w.m.convs.links = func(context.Context, string, string) (map[int64]agy.Link, error) { return nil, nil }
+	w.m.convs.refused = func(context.Context, viewKey) (map[string]agy.Refused, error) { return nil, nil }
 	is := func(run string, exited bool) {
 		w.mu.Lock()
 		defer w.mu.Unlock()

@@ -41,6 +41,7 @@ go_test(
     embed = [":agy"],
     deps = [
         "//internal/hub/boxes/adapter",
+        "//internal/transcript",
         "//internal/transcript/conv",
     ],
 )
