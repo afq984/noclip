@@ -69,15 +69,21 @@ for (const size of sizes) {
       prose.getByRole("checkbox", { name: "Open" }),
     ).not.toBeChecked();
     // Drawn by the app: the browser's own, switched off, is grey all over. A done one is filled
-    // and has its tick, an open one has only an edge.
+    // with the grey of quiet words, not the blue of what can be pressed, and has its tick; an
+    // open one has only an edge.
     const [done, open] = await Promise.all(
       ["Done", "Open"].map((name) =>
         prose.getByRole("checkbox", { name }).evaluate((element) => {
           const style = getComputedStyle(element);
+          const probe = element.ownerDocument.createElement("i");
+          probe.style.color = "var(--text-muted)";
+          element.after(probe);
+          const muted = getComputedStyle(probe).color;
+          probe.remove();
           return {
             appearance: style.appearance,
-            filled: style.backgroundColor !== "rgba(0, 0, 0, 0)",
-            tick: style.backgroundImage.startsWith("url("),
+            filled: style.backgroundColor === muted,
+            tick: style.maskImage.startsWith("url("),
             edge: parseFloat(style.borderTopWidth),
           };
         }),
