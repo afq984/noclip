@@ -14,12 +14,12 @@ export default async ({ page, url, out, sessions, questions, continueHere, until
       const q = ev.filter((e) => /^Q\d{5}:/.test(e.text ?? "")).map((e) => Number(e.text.slice(1, 6)));
       return { first: q[0], count: q.length, gaps: q.filter((n, i) => i && n !== q[i - 1] + 1) };
     });
-    // The words of the newest answer, and which message it answers.
-    // It is at the end, which the log has to be at to show them.
-    const written = () => log.evaluate(async (l) => {
+    // The newest turn and the words its answer has: the prompt has none of them. The end of the log
+    // is where it is drawn.
+    const newest = () => log.evaluate(async (l) => {
       l.scrollTop = l.scrollHeight; for (let i = 0; i < 2; i++) await new Promise((d) => requestAnimationFrame(d));
-      const asks = l.textContent.split("Count slowly.");
-      return `${asks.length} ${asks.at(-1).match(/word\d+/g)?.length ?? 0}`;
+      const turn = [...l.querySelectorAll("[data-turn]")].at(-1);
+      return { id: turn?.dataset?.turn, words: turn?.textContent?.match(/\bword\d+\b/g)?.length ?? 0 };
     });
     const button = page.getByRole("button", { name: /^(Load earlier messages|Try again)$/ });
     while (begun < rounds) {
@@ -27,7 +27,7 @@ export default async ({ page, url, out, sessions, questions, continueHere, until
       await page.reload(); await field.waitFor();
       await until("no questions", async () => (await held()).count, 15_000);
       if (sends && await page.getByTestId("composer-stop").count() === 0) { await field.fill("Count slowly. @slow 12"); await page.getByTestId("composer-send").last().click(); }
-      const atStart = await written();
+      const before = await newest();
       await until("the button never goes", async () => {
         await log.evaluate((l) => { l.scrollTop = 0; });
         if (await button.count()) await button.evaluate((b) => b.click()).catch(() => {});
@@ -48,7 +48,9 @@ export default async ({ page, url, out, sessions, questions, continueHere, until
         return { q: [...l.querySelectorAll(".msg-user")].map((r) => /^Q(\d{5}):/.exec(r.innerText)?.[1]).filter(Boolean).slice(0, 3), top: l.scrollTop };
       });
       const one = await seen(), has = await held();
-      if (await written() !== atStart) writing++;
+      // More words of the same answer, or a newer one that has some.
+      const after = await newest();
+      if (after.words > (after.id === before.id ? before.words : 0)) writing++;
       // `held` has only the pages the model keeps itself: the screen decides.
       if (Number(one.q[0]) !== 1) {
         await page.waitForTimeout(500); bad.push({ round, one, has, later: await seen(), laterHas: await held() });

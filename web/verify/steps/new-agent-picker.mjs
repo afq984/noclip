@@ -42,8 +42,10 @@ export default async ({ page, url, out, until, asked, freshHub }) => {
   await says("Usual model");
   await button.click();
   await rows.first().waitFor();
-  if (freshHub && (await rows.count()) !== 1) throw Error("a list is known before any agent ran");
-  if ((await rows.count()) === 1) {
+  // Looked at once: a list can arrive at any moment.
+  const offered = await rows.count();
+  if (freshHub && offered !== 1) throw Error("a list is known before any agent ran");
+  if (offered === 1) {
     await picker.getByText("Other models show here once an agent has run in this place.").waitFor();
     if (await levels.count()) throw Error("effort levels without a list");
     await shot("new-agent-no-list");
