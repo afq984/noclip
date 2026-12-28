@@ -678,8 +678,10 @@ off and the line above the message says why and what would work instead, so that
 starts in its place. **Another folder…** opens a sheet with the host and the
 boxes that take an agent, and a field for a folder from its home; the hub can't list folders yet.
 Picking a listed place moves no row. A refusal of the picked harness goes before any other note.
-Otherwise the line above the message says "Host. It can do anything you can, without asking." for Host
-or "Box work. It has its own files and can use the internet." for a box named work that takes agents.
+Otherwise the line above the message says "Host. It can do anything you can, without asking." for Host.
+Where the picked harness's report has `folderPrograms` it goes on: "Antigravity runs the folder's hooks and
+MCP servers from the first message on." There is room for that as long as such a harness can be picked.
+For a box named work that takes agents the line says "Box work. It has its own files and can use the internet."
 For a stopped box it says "Box work is stopped." with **Start box** beside it. Where the list offers
 Start for another reason, the line says which: "Box work didn't start.", "Box work stopped by itself."
 or "Box work isn't installed yet.", each with **Start box**. A keyboard press

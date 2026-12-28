@@ -25,7 +25,7 @@ import "./folder-sheet.ts";
 import { icon } from "./icons.ts";
 import { modelButton, unnamedModel } from "./model-picker.ts";
 import { startRefused } from "./start-refused.ts";
-import { reportOf } from "./harness.ts";
+import { reportOf, reports } from "./harness.ts";
 import type { HubStore } from "./model.ts";
 import { atDesk, cameByItself, enterToSend } from "./enter.ts";
 
@@ -237,6 +237,14 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
         ? selected
         : undefined;
     const note = selected && this.placeNote(selected);
+    // One note for Host, and a longer one for each harness that runs what's in the folder.
+    const runsFolder = reports(m).filter(
+      (h) =>
+        h.folderPrograms &&
+        h.places?.includes("host") &&
+        harnesses.some(({ harness }) => harness === h.kind),
+    );
+    const its = runsFolder.find((h) => h.kind === pick?.harness);
     const room = new Set(
       harnesses.flatMap(({ harness, label }) =>
         m.boxes.map((b) => notThere(m, b, harness, label)),
@@ -360,12 +368,22 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
               ${
                 // Reserve room for the notes so a tap doesn't move the places.
                 m.boxes.some((b) => b.kind === "host")
-                  ? html`<span ?data-unsaid=${box?.kind !== "host" || !!refused}
-                      >${icon("host")}<span
-                        ><b>Host.</b> It can do anything you can, without
-                        asking.</span
-                      ></span
-                    >`
+                  ? [undefined, ...runsFolder].map(
+                      (h) =>
+                        html`<span
+                          ?data-unsaid=${box?.kind !== "host" || !!refused || h !== its}
+                          >${icon("host")}<span
+                            ><b>Host.</b> It can do anything you can, without
+                            asking.${
+                              h
+                                ? html` <bdi>${h.name}</bdi> runs the folder's
+                                    hooks and MCP servers from the first message
+                                    on.`
+                                : nothing
+                            }</span
+                          ></span
+                        >`,
+                    )
                   : nothing
               }
               ${

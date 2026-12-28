@@ -24,6 +24,14 @@ const codex: BoxHarness = {
   places: ["host"],
   terminal: ["codex", "resume"],
 };
+const agy: BoxHarness = {
+  kind: "agy",
+  name: "Antigravity",
+  agents: false,
+  modes: ["fullAccess"],
+  places: ["host"],
+  folderPrograms: true,
+};
 const models = [
   { value: "default", name: "Default (recommended)", efforts: [] },
   { value: "large", name: "Large 2.0", efforts: [] },
@@ -281,6 +289,52 @@ for (const size of [
       await expect(asSet(page)).toHaveCount(0);
       await expect(model(page)).toHaveCount(0);
       expect(await lie(page)).toEqual(before);
+    });
+
+    test("a harness that runs what's in the folder says so for Host, and nothing moves", async ({
+      page,
+    }) => {
+      const said = screen(page).locator(".host-note > span:visible");
+      const can = "Host. It can do anything you can, without asking.";
+      const runs =
+        " Antigravity runs the folder's hooks and MCP servers from the first message on.";
+      const all = ["claude", "codex", "agy"];
+      const list = [host(...all), web(...all)];
+      const reports = async (own: BoxHarness) => {
+        await offer(page, [claude, codex, own]);
+        await boxes(page, list);
+      };
+      await newAgent(page, list);
+      await reports(agy);
+      await expect(said).toHaveText(can);
+      const before = await lie(page);
+      for (const [name, words] of [
+        ["Antigravity", can + runs],
+        ["Codex", can],
+        ["Antigravity", can + runs],
+      ] as const) {
+        await harness(page).selectOption(name);
+        await expect(said).toHaveText(words);
+        expect(await lie(page)).toEqual(before);
+      }
+      // It is all on the screen, and over nothing.
+      const note = (await said.boundingBox())!;
+      const typed = (await field(page).boundingBox())!;
+      expect(note.y + note.height).toBeLessThanOrEqual(typed.y);
+      // In a box it says only why nothing starts there, or what the box can reach.
+      await place(page, "Box web").click();
+      await expect(said).not.toContainText("hooks");
+      expect(await lie(page)).toEqual(before);
+      await reports({ ...agy, places: ["host", "box"] });
+      await expect(said).toHaveText(
+        "Box web. It has its own files and can use the internet.",
+      );
+      // A hub that doesn't say it.
+      await place(page, "Host ·").click();
+      await expect(said).toHaveText(can + runs);
+      const { folderPrograms: _, ...silent } = agy;
+      await reports(silent);
+      await expect(said).toHaveText(can);
     });
 
     test("with nothing to start, it says so", async ({ page }) => {

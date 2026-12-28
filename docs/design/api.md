@@ -938,7 +938,8 @@ Types: `web/shared/protocol.ts`. One status per box: `web/shared/box-status.ts`.
 they start (`places`, left out where none can), whether a start names a model (`models`), whether a live agent's can
 be changed from its next turn on (`modelNextTurn`, "Models" below), whether a start that names none has that of the
 harness's settings (`asSet`), whether a message goes in during a turn (`midTurn`), which words are commands
-(`commands`), how a session goes on in a terminal (`terminal`), and whether an older conversation can go on here
+(`commands`), how a session goes on in a terminal (`terminal`), whether New agent says that the folder's hooks and MCP
+servers run from the first message on (`folderPrograms`), and whether an older conversation can go on here
 (`continues`). The app follows this and never the harness's name: what isn't there isn't offered. Of a harness whose
 agents the hub can't start only the name is there. A hub from before `places`, as after going back a version, sends
 none of these: the app then takes a harness whose agents it can start to start wherever a box lists it, with a model
