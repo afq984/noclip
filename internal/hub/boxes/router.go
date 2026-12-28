@@ -440,7 +440,8 @@ func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) (
 		if err := moved(b.roots, roots{s.Home, s.ConfigHome, s.DataHome, s.RuntimeDir, s.Settings.State}, on); err != nil {
 			// The host's old folders may be gone for good, as after a new user ID.
 			if e, ok := errors.AsType[Moved](err); ok && s.Unboxed {
-				e.Host, e.Running = true, errors.Is(hostGone(ctx, s, b), errUnitRuns)
+				gone := hostGone(ctx, s, b)
+				e.Host, e.Running, e.Gone = true, errors.Is(gone, errUnitRuns), gone == nil && !on
 				return e
 			}
 			return err

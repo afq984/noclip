@@ -37,9 +37,20 @@ function kept(folder: string, keep: number) {
   if (!keep) return "";
   return keep < names.length ? `…/${names.slice(-keep).join("/")}/` : folder;
 }
-function without(command: string, keep: number) {
+/** The same with only the farthest of those names, the one that tells, where that is shorter:
+ * a phone's line has to reach the program. */
+function ends(folder: string, keep: number) {
+  const whole = kept(folder, keep);
+  const names = folder.split("/").slice(1, -1);
+  if (!keep || !names.length) return whole;
+  const lead =
+    keep < names.length ? "…/" : folder.slice(0, folder.indexOf("/") + 1);
+  const said = `${lead}${names[Math.max(0, names.length - keep)]}/…/`;
+  return said.length < whole.length ? said : whole;
+}
+function without(command: string, keep: number, folders: typeof kept) {
   const cut = (_: string, before: string, folder: string) =>
-    before + kept(folder, keep);
+    before + folders(folder, keep);
   // The script first, while the program's folder still says where the word begins.
   return command.replace(script, cut).replace(program, cut);
 }
@@ -57,21 +68,34 @@ function apart(command: string) {
 }
 /** A command with the folders of its program and script left out, which the pressed row shows:
  * a phone's line has no room for them. No argument or option changes. */
-function short(command: string, keep: number) {
+function short(command: string, keep: number, folders = kept) {
   const { head, parts } = apart(command);
-  return head + parts.map((p) => without(p, keep)).join(", ");
+  return head + parts.map((p) => without(p, keep, folders)).join(", ");
 }
-/** What a row says, among the commands of all rows: as much of its folders as tells it from
+/** What each row says, among the commands of all rows: as much of its folders as tells it from
  * the others. */
-export function reads(command: string, all: string[]) {
-  for (let keep = 0; ; keep++) {
-    const said = short(command, keep);
-    if (
-      said === command ||
-      !all.some((o) => o !== command && short(o, keep) === said)
-    )
-      return said;
-  }
+export function rowWords(all: string[]) {
+  const rows = new Map(
+    all.map((command) => {
+      for (let keep = 0; ; keep++) {
+        const said = short(command, keep);
+        if (
+          said === command ||
+          !all.some((o) => o !== command && short(o, keep) === said)
+        )
+          return [command, { said, less: short(command, keep, ends) }];
+      }
+    }),
+  );
+  return new Map(
+    [...rows].map(([command, { said, less }]) => [
+      command,
+      // Not where another row would then say the same.
+      [...rows].some(([o, row]) => o !== command && row.less === less)
+        ? said
+        : less,
+    ]),
+  );
 }
 
 export const rowId = (c: LeftCommand) => `${c.run}/${c.pid}/${c.start}`;

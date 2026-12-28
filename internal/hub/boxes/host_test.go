@@ -360,6 +360,11 @@ func TestHostRuntimeFolderMoved(t *testing.T) {
 	_, err = f.unit(launch.HostID, "stop")
 	check(t, err)
 	check(t, os.RemoveAll(launch.SocketPath(old, launch.HostID)))
+	// A Stop doesn't move it, and says that it has ended.
+	if why, moved := errors.AsType[Moved](f.m.SetRunning(ctx, launch.HostID, f.s, false)); !moved ||
+		!strings.Contains(why.Error(), "the host has ended") || strings.Contains(why.Error(), "can't tell") {
+		t.Fatal("a Stop of an ended host was refused with", why)
+	}
 	check(t, f.m.SetRunning(ctx, launch.HostID, f.s, true))
 	f.opened(t, launch.HostID)
 	if got := recorded(); got != "running "+short {

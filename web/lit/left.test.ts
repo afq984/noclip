@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Agent, ClientMessage, LeftCommand } from "../shared/protocol.ts";
-import { beforeResume, leftSays, LeftEnds, reads } from "./left.ts";
+import { beforeResume, leftSays, LeftEnds, rowWords } from "./left.ts";
 import type { HubStore } from "./model.ts";
 
 const command = (pid: number): LeftCommand => ({
@@ -101,6 +101,7 @@ test("a closed list is empty while the hub can't tell", () => {
   assert.deepEqual(new LeftEnds().rows(agent("stopped")), []);
 });
 
+const reads = (command: string, all: string[]) => rowWords(all).get(command);
 const alone = (command: string) => reads(command, [command]);
 
 test("a row leaves out where a program or script is", () => {
@@ -149,16 +150,43 @@ test("two rows that would read the same show what differs", () => {
   ];
   assert.deepEqual(
     all.map((c) => reads(c, all)),
-    [
-      "node …/repo1/node_modules/.bin/vite",
-      "node …/repo2/node_modules/.bin/vite",
-      "sleep 9",
-    ],
+    ["node …/repo1/…/vite", "node …/repo2/…/vite", "sleep 9"],
   );
   const bin = ["/usr/bin/sleep 9", "/bin/sleep 9"];
   assert.deepEqual(
     bin.map((c) => reads(c, bin)),
     ["…/bin/sleep 9", "/bin/sleep 9"],
+  );
+});
+
+test("the middle of a folder is left out too, for the program's name to fit", () => {
+  const said = (all: string[]) => all.map((c) => reads(c, all));
+  assert.deepEqual(
+    said([
+      "node /home/u/shop/packages/storefront/node_modules/.bin/next dev",
+      "node /home/u/blog/packages/storefront/node_modules/.bin/next dev",
+    ]),
+    ["node …/shop/…/next dev", "node …/blog/…/next dev"],
+  );
+  assert.deepEqual(said(["/srv/app/bin/next", "/opt/app/bin/next"]), [
+    "/srv/…/next",
+    "/opt/…/next",
+  ]);
+  // The name that tells stands at another depth in another row: without what is between, the
+  // two would read the same.
+  assert.deepEqual(
+    said([
+      "/x/shop/a/b/next",
+      "/y/shop/bin/next",
+      "/x/blog/a/b/next",
+      "/y/blog/bin/next",
+    ]),
+    [
+      "…/shop/a/b/next",
+      "…/shop/bin/next",
+      "…/blog/a/b/next",
+      "…/blog/bin/next",
+    ],
   );
 });
 

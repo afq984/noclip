@@ -346,6 +346,7 @@ type LeftCommand struct {
 	Start   uint64 `json:"start"`
 	Since   int64  `json:"since"`
 	Command string `json:"command"`
+	Folder  string `json:"folder,omitempty"` // where it runs, if the box says
 }
 
 // BoxQuestion is one thing a box agent asks. ID is the hub's, the words the harness's.

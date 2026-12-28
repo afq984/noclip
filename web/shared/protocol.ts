@@ -560,7 +560,7 @@ export interface BackgroundTask {
   call?: string;
 }
 /** A command that an ended run started and that still runs; `since` is when it started. */
-export type LeftCommand = { run: string; pid: number; start: number; since: number; command: string };
+export type LeftCommand = { run: string; pid: number; start: number; since: number; command: string; folder?: string };
 export interface Agent extends ChatAgent {
   /** Absent where the hub can't tell; an empty list says that all that was listed has ended. */
   left?: { commands: LeftCommand[]; more?: number };

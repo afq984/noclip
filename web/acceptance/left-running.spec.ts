@@ -255,6 +255,60 @@ for (const size of [
       await stays("Needs a live connection.");
     });
 
+    test("says the folder of a pressed row's command, where the box sends it", async ({
+      page,
+    }) => {
+      await opened(page, 19);
+      await page.getByLabel("Close dialog").click();
+      await page.evaluate(
+        (commands) =>
+          window.__mockHub!.boxScene("a-scenario", { left: { commands } }),
+        ["/home/someone/shop", "/home/someone/blog", undefined].map(
+          (folder, i) => ({
+            ...command(i + 1),
+            command: "npm run dev",
+            ...(folder ? { folder } : {}),
+          }),
+        ),
+      );
+      await list(page).getByRole("button", { name: "left running" }).click();
+      const rows = sheet(page).locator("li"),
+        full = sheet(page).locator(".left-full");
+      for (const [n, words] of [
+        "npm run devIn /home/someone/shopProcess 1",
+        "npm run devIn /home/someone/blogProcess 2",
+        "npm run devProcess 3",
+      ].entries()) {
+        await rows.nth(n).getByRole("button", { name: "npm run dev" }).click();
+        await expect(full).toHaveText(words);
+      }
+    });
+
+    test("says only who started them once all have ended and the hub can't tell", async ({
+      page,
+    }) => {
+      await opened(page, 19, 20);
+      await listed(page);
+      await expect(sheet(page)).toContainText("Ended");
+      const said = sheet(page).locator(".left-says > p:not(.left-unsaid)"),
+        row = sheet(page).locator("li").first();
+      await settle(page);
+      const at = await place(row);
+      for (const hub of ["knows", "can't tell"]) {
+        if (hub === "can't tell") await scene(page, "unknown");
+        // Neither sentence after it shows.
+        await expect
+          .poll(() =>
+            said.evaluate((p: HTMLElement) =>
+              p.innerText.replace(/\s+/g, " ").trim(),
+            ),
+          )
+          .toBe("The agent started these.");
+        await settle(page);
+        expect(await place(row)).toEqual(at);
+      }
+    });
+
     test("of a resumed agent says these are from before", async ({ page }) => {
       await opened(page, 19);
       await scene(page, "resumed");

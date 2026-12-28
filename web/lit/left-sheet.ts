@@ -5,7 +5,7 @@ import { customElement, property } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";
 import type { Agent, LeftCommand } from "../shared/protocol.ts";
 import "./age.ts";
-import { beforeResume, counted, reads, rowId } from "./left.ts";
+import { beforeResume, counted, rowId, rowWords } from "./left.ts";
 import type { HubStore } from "./model.ts";
 import { SheetElement } from "./sheet.ts";
 
@@ -53,7 +53,7 @@ export class HubLeftSheet extends SheetElement {
     // While the hub can't tell what runs, nothing can be ended.
     const off = !model.online || !a.left;
     const title = `Left running${beforeResume(a, rows)}`;
-    const all = rows.map((c) => c.command);
+    const words = rowWords(rows.map((c) => c.command));
     const row = (c: LeftCommand) => {
       const state = ends.state(a, c),
         full = view.full === rowId(c);
@@ -67,7 +67,7 @@ export class HubLeftSheet extends SheetElement {
             @click=${() => ends.show(a, rowId(c))}
           >
             <span class="task-words"
-              ><bdi><code>${reads(c.command, all)}</code></bdi></span
+              ><bdi><code>${words.get(c.command)}</code></bdi></span
             >
           </button>
           ${
@@ -101,7 +101,13 @@ export class HubLeftSheet extends SheetElement {
           full
             ? html`<p class="left-full">
                 <bdi><code>${c.command}</code></bdi
-                ><br />Process ${c.pid}
+                ><br />${
+                  c.folder
+                    ? html`In <bdi><code>${c.folder}</code></bdi
+                        ><br />`
+                    : nothing
+                }Process
+                ${c.pid}
               </p>`
             : nothing
         }`;
@@ -110,6 +116,9 @@ export class HubLeftSheet extends SheetElement {
     // What End all would end: the rows on screen that still run.
     const running = rows.filter((c) => ends.state(a, c) !== "ended");
     const one = rows.length === 1;
+    // With all of them ended, that the hub can't tell what runs says nothing more.
+    const done = !running.length,
+      unsure = model.online && !a.left && !done;
     const started = `The agent started ${one ? "this" : "these"}.`;
     return this.sheet(
       title,
@@ -119,13 +128,14 @@ export class HubLeftSheet extends SheetElement {
       >
         <h2 class="box-sheet-title">${title}</h2>
         <div class="left-says muted">
-          <p class=${!model.online || !a.left ? "left-unsaid" : ""}>
+          <p class=${!model.online || unsure ? "left-unsaid" : ""}>
             ${started}
-            <span class=${!a.left || listed.length ? "" : "left-unsaid"}
+            <span
+              class=${done || (a.left && !listed.length) ? "left-unsaid" : ""}
               >Something else may be using ${one ? "it" : "them"} by now.</span
             >
           </p>
-          <p class=${model.online && !a.left ? "" : "left-unsaid"}>
+          <p class=${unsure ? "" : "left-unsaid"}>
             ${started} Can’t tell right now what’s still running.
           </p>
           <p class=${model.online ? "left-unsaid" : ""}>
