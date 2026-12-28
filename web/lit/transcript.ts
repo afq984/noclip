@@ -23,7 +23,7 @@ import { taskLine } from "./task-line.ts";
 import { leftLine } from "./left-line.ts";
 import { icon } from "./icons.ts";
 import { boxHold } from "./boxes.ts";
-import { boxEnd } from "./box-end.ts";
+import { boxEnd, closedQuestions } from "./box-end.ts";
 import { boxPending } from "./box-send-view.ts";
 import { goesInMidTurn } from "./harness.ts";
 import { isBoxTarget } from "../shared/box-address.ts";
@@ -1297,6 +1297,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
             `
           : blocks(chatTimeline(events, slots, rows), m, slots)
       }
+      ${closedQuestions(m)}
       ${repeat(
         m.sends
           .filter((p) => p.request.kind === "text" || p.request.kind === "raw")

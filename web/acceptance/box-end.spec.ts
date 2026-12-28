@@ -164,8 +164,29 @@ test("noclip cuts off an agent and checks the record before Resume", async ({
   await expect(cut).toContainText("noclip is stopping this agent");
   await expect(resume).toHaveCount(0);
   await scene(page, {
-    driver: { ...d, state: "stopped", checkingResume: true },
+    driver: {
+      ...d,
+      state: "stopped",
+      checkingResume: true,
+      closedQuestions: [
+        {
+          id: "q",
+          kind: "ask",
+          parts: [
+            {
+              question: "Build?",
+              options: [{ label: "Yes", description: "Now" }, { label: "No" }],
+            },
+          ],
+        },
+      ],
+    },
   });
+  await expect(cut).toContainText("Checking if it can be resumed…");
+  const question = page.getByTestId("closed-question");
+  await expect(question.locator(".tool")).toHaveText("Question");
+  await expect(question.locator("li")).toHaveText(["Yes · Now", "No"]);
+  await expect(question).toContainText("Not answered: the agent was stopped.");
   await expect(again(page)).toHaveCount(0);
   await expect(resume).toHaveCount(0);
   await scene(page, { driver: { ...d, state: "stopped", resume: true } });

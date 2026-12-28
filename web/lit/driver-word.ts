@@ -23,7 +23,7 @@ export const lostTrack = ({ driver: d }: Pick<Agent, "driver">) =>
  * driver's own line under it, if it has one. A stopped or failed agent's status is "unknown". */
 export function driverShown(
   a: Agent,
-): { word: string; line?: string } | undefined {
+): { word: string; line?: string; mark?: "error" | "ended" } | undefined {
   const d = a.driver;
   if (
     d?.cutOff &&
@@ -44,6 +44,7 @@ export function driverShown(
           : d.state === "failed"
             ? "Couldn't start"
             : "Stopping…",
+      ...(d.state === "failed" ? { mark: "error" as const } : {}),
       ...(line ? { line } : {}),
     };
   }

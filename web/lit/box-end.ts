@@ -5,6 +5,7 @@ import { homeRelative, newAgent, newDraft } from "./agent-start.ts";
 import { startTakesFiles } from "./box-files.ts";
 import type { HubStore } from "./model.ts";
 import { canStartAgents } from "./new-agent.ts";
+import { stepIcon } from "./icons.ts";
 import { stoppedUnready } from "./driver-word.ts";
 
 /** New agent with the failed one's place, and the words this device sent it. */
@@ -122,51 +123,67 @@ function cutOff(model: HubStore, a: Agent, d: NonNullable<Agent["driver"]>) {
           ? "it fell too far behind the agent's output"
           : "";
   const line = d.cutOff === "protocol" ? d.badLine : undefined;
-  const next = d.missingRecord
-    ? "Its own record of this conversation is gone, so it can't go on from here."
-    : !d.resume
-      ? ""
-      : d.cutOff === "session"
-        ? "Resume returns to this conversation."
-        : "Resume starts it again in this conversation.";
-  return html`${d.closedQuestions?.map(
-      (q) =>
-        html`<section class="start-failed">
+  const next = d.checkingResume
+    ? "Checking if it can be resumed…"
+    : d.missingRecord
+      ? "Its own record of this conversation is gone, so it can't go on from here."
+      : !d.resume
+        ? ""
+        : d.cutOff === "session"
+          ? "Resume returns to this conversation."
+          : "Resume starts it again in this conversation.";
+  return html`<section class="start-failed turn-failed" data-testid="cut-off">
+    <p class="start-failed-head">${head}${why ? ": " + why : ""}.</p>
+    ${
+      ended
+        ? html`<p>
+              ${early ? "A running command may have been cut off." : "Some of its work may be done, and a running command may have been cut off. The last of what it wrote may be missing."}
+            </p>
+            ${next ? html`<p>${next}</p>` : nothing}`
+        : nothing
+    }
+    ${
+      line
+        ? html`<details>
+            <summary class="btn btn-quiet">
+              <span class="closed">Show the line</span
+              ><span class="opened">Hide the line</span>
+            </summary>
+            <p>
+              ${line.kind === "invalid" ? "This isn't valid JSON. It begins:" : line.kind === "oversized" ? "This line is too long: at least " + Math.floor(line.bytes / 1000000) + " MB. It begins:" : "This doesn't fit what came before. It begins:"}
+            </p>
+            <pre>
+${line.prefix.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/gu, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"))}${line.more ? "…" : ""}</pre>
+          </details>`
+        : nothing
+    }
+    ${ended && !d.resume && !d.checkingResume && canStartAgents(model) ? html`<button type="button" class="btn btn-quiet" data-once @click=${() => startAgain(model, a)}>Start again…</button>` : nothing}
+  </section>`;
+}
+
+export function closedQuestions(m: HubStore) {
+  return m.agent?.driver?.closedQuestions?.map(
+    (q) =>
+      html`<div class="plan-row" data-testid="closed-question">
+        <div class="step step--said">
+          ${stepIcon(q.kind === "plan" ? "plan" : "question")}<span class="tool"
+            >${q.kind === "ask" ? "Question" : q.kind === "plan" ? "Plan" : "Asked for something"}</span
+          >
+        </div>
+        <div class="refused">
           ${q.parts.map(
             (part) =>
-              html`<p>${part.question}</p>
-                ${part.options?.map((o) => html`<p>${o.label} ${o.description}</p>`)}`,
+              html`<p class="as-written">${part.question}</p>
+                ${
+                  part.options?.length
+                    ? html`<ul>
+                        ${part.options.map((o) => html`<li>${o.label}${o.description ? html`<span class="muted"> · ${o.description}</span>` : nothing}</li>`)}
+                      </ul>`
+                    : nothing
+                }`,
           )}
-          <p class="system-note">
-            ${q.kind ? "Not answered: the agent was stopped." : "Not allowed: the agent was stopped."}
-          </p>
-        </section>`,
-    )}
-    <section class="start-failed turn-failed" data-testid="cut-off">
-      <p class="start-failed-head">${head}${why ? ": " + why : ""}.</p>
-      ${
-        ended
-          ? html`<p>
-                ${early ? "A running command may have been cut off." : "Some of its work may be done, and a running command may have been cut off. The last of what it wrote may be missing."}
-              </p>
-              ${next ? html`<p>${next}</p>` : nothing}`
-          : nothing
-      }
-      ${
-        line
-          ? html`<details>
-              <summary class="btn btn-quiet">
-                <span class="closed">Show the line</span
-                ><span class="opened">Hide the line</span>
-              </summary>
-              <p>
-                ${line.kind === "invalid" ? "This isn't valid JSON. It begins:" : line.kind === "oversized" ? "This line is too long: at least " + Math.floor(line.bytes / 1000000) + " MB. It begins:" : "This doesn't fit what came before. It begins:"}
-              </p>
-              <pre>
-${line.prefix.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/gu, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"))}${line.more ? "…" : ""}</pre>
-            </details>`
-          : nothing
-      }
-      ${ended && !d.resume && !d.checkingResume && canStartAgents(model) ? html`<button type="button" class="btn btn-quiet" data-once @click=${() => startAgain(model, a)}>Start again…</button>` : nothing}
-    </section>`;
+          <p class="muted">Not answered: the agent was stopped.</p>
+        </div>
+      </div>`,
+  );
 }

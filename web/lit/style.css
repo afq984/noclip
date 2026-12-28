@@ -1632,7 +1632,8 @@ div.step--said:hover {
   border-left: 2px solid var(--border);
 }
 /* Their words stand where the report's do. */
-:is(.report, .turn-failed) > .btn-quiet {
+:is(.report, .turn-failed) > .btn-quiet,
+.turn-failed summary.btn-quiet {
   padding-inline: 0;
   margin-right: var(--space-4);
 }
