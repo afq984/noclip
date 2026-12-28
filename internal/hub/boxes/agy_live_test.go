@@ -10,6 +10,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub/boxes/agy"
 	"github.com/afq984/noclip/internal/msgwire"
 )
 
@@ -306,6 +307,28 @@ func TestAgyModel(t *testing.T) {
 	}
 }
 
+// The start itself refuses each choice that it wouldn't keep to, whoever asks.
+func TestAgyStartChoices(t *testing.T) {
+	const id = launch.HostID
+	f := agyFleet(t)
+	a, _ := f.agyAgent(t, "opens-the-host", thread1)
+	f.ready(t, id, a.Agent)
+	r := f.opened(t, id)
+	for i, asked := range []startChoices{{Mode: "fullAccess"}, {Mode: "default"}, {Model: "vast-9"}, {Effort: "high"}, {}} {
+		dir := t.TempDir()
+		check(t, os.WriteFile(dir+"/session", []byte(thread2), 0600))
+		agent := fmt.Sprint("a", i)
+		_, err := r.startAgy(t.Context(), startIntent{Source: "device", Key: agent, Kind: "agent", Agent: agent, Harness: "agy",
+			Operation: "create", Requested: asked}, nil, messaging{f.s.RunKey, f.s.DataHome}, startIn{folder: dir})
+		if asked == (startChoices{}) {
+			check(t, err)
+			f.ready(t, id, agent)
+		} else if _, ran := os.Stat(dir + "/args"); !errors.Is(err, agy.ErrInput) || !os.IsNotExist(ran) || count(t, f.db, "agent_starts") != 1 {
+			t.Errorf("%+v: %v, launched: %v", asked, err, ran == nil)
+		}
+	}
+}
+
 // Only a later hub can have saved fullAccess. Simulate its record, then
 // reopen the store and check both the command and the next run's record.
 func TestAgySavedMode(t *testing.T) {
@@ -341,6 +364,12 @@ func TestAgySavedMode(t *testing.T) {
 			if mode == "unknown" {
 				if !errors.Is(err, Refusal("mode_unknown")) || next != "" || count(t, f.db, "agent_starts") != 1 {
 					t.Fatal("unrecognized mode", next, err)
+				}
+				// The start itself refuses it too.
+				_, err := f.opened(t, id).startAgy(ctx, startIntent{Source: "device", Key: "itself", Kind: "agent", Agent: a.Agent, Harness: "agy",
+					Operation: "resume", RequestedSession: thread1, ExpectedJob: a.Run, OriginJob: a.Run}, nil, messaging{f.s.RunKey, f.s.DataHome}, startIn{folder: dir})
+				if !errors.Is(err, agy.ErrInput) || count(t, f.db, "agent_starts") != 1 {
+					t.Fatal("started in an unrecognized mode", err)
 				}
 				if _, err := os.Stat(dir + "/args"); !os.IsNotExist(err) {
 					t.Fatal("unexpected launch", err)
