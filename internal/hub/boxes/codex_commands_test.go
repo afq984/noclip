@@ -348,7 +348,7 @@ func TestCodexCommandLines(t *testing.T) {
 	p.writes(t, p.k, changed)
 	lists(full)
 	p.writes(t, p.k, changed)
-	lists(mends)
+	lists(strings.Replace(mends, "]}]", `,{"name":"sew","path":"/s/SKILL.md","enabled":true},{"name":"patch","path":"/s/SKILL.md","enabled":true}]}]`, 1))
 	p.writes(t, p.k, changed)
 	lists("[]")
 	hold("/tidy up")
