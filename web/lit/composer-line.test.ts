@@ -274,3 +274,59 @@ test("what waits behind a plan has Stop beside it", () => {
     { show: "wait", text: "Waits until you press Stop" },
   );
 });
+
+test("what can't run as a command is said, unless it answers a question", () => {
+  const codex = {
+    kind: "codex",
+    name: "Codex",
+    midTurn: true,
+    terminalOnly: ["diff"],
+  };
+  const hint = (
+    draft: string,
+    a: Partial<Agent> = {},
+    more: Partial<Parameters<typeof sendHint>[2]> = {},
+    waits = false,
+  ) =>
+    sendHint(
+      {
+        ...model(host),
+        boxSupport: { harnesses: [codex] },
+        draft,
+        key: "k",
+        sendLabel: "Queue",
+        commands: {
+          taken: () => [
+            { name: "compact", bare: true, alone: true },
+            { name: "sweep", files: true, gone: true },
+          ],
+        },
+        boxSends: { aloneWaits: () => waits },
+        online: true,
+      } as unknown as HubStore,
+      {
+        ...agent(host, { state: "live" }),
+        kind: "codex",
+        harnessName: "Codex",
+        ...a,
+      },
+      { held: "", mode: undefined, planOpen: false, behind: false, ...more },
+    );
+  assert.deepEqual(hint("/diff"), {
+    hint: "Codex's /diff doesn't work in noclip.",
+    whole: true,
+  });
+  assert.match(hint("/diff it").hint, /^This goes as a message: /);
+  assert.match(hint("/diff it", {}, { mode: "message" }).hint, /^Goes in once/);
+  assert.match(hint("/sweep", {}, { mode: "message" }).hint, /no longer has/);
+  assert.match(hint("/diff", {}, { mode: "answer" }).hint, /^Answers/);
+  assert.equal(hint("/diff", {}, { held: "Can't send" }).hint, "Can't send");
+
+  // A command with a turn of its own waits for the end of this one, and so does all behind it.
+  const safe = "goes in at a safe point, without interrupting",
+    after = "goes in after this turn";
+  assert.equal(hint("Go on").hint, safe);
+  assert.equal(hint("/compact").hint, after);
+  assert.equal(hint("Go on", { turnAlone: true }).hint, after);
+  assert.equal(hint("Go on", {}, {}, true).hint, after);
+});

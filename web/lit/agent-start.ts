@@ -1,7 +1,7 @@
 import { boxReason, startsItself } from "../shared/box-status.ts";
 import { startTakesFiles, tooManyFiles } from "./box-files.ts";
 import { boxName } from "./boxes.ts";
-import { isCommand, named as commandsOf } from "./commands.ts";
+import { cannotRun, isCommand, named as commandsOf } from "./commands.ts";
 import { reportOf, reports } from "./harness.ts";
 import { Signal } from "signal-polyfill";
 import { boxMachine, boxRid } from "../shared/box-address.ts";
@@ -634,6 +634,19 @@ export class AgentStart {
     }
     this.saveDraft(model);
   }
+  /** Why what's typed can't be a first message: it's a command that only a terminal has. */
+  commandTrouble(model: HubStore, text: string) {
+    const report = reportOf(model, this.pick(model)?.harness);
+    if (!report) return;
+    const why = cannotRun(
+      text.trim(),
+      commandsOf(report.commands),
+      report.terminalOnly,
+      report.name,
+      true,
+    );
+    return why?.off ? why.hint : undefined;
+  }
   /** Whether Start can be pressed with what's typed. */
   ready(model: HubStore, text: string) {
     const place = this.place(model);
@@ -646,6 +659,7 @@ export class AgentStart {
       this.read.get() &&
       !!files &&
       !tooManyFiles(model, files) &&
+      !this.commandTrouble(model, text) &&
       // Files go to the host, and not with a command: none is left behind.
       (!files.length ||
         (startTakesFiles(model) && !isCommand(text.trim(), commands))) &&

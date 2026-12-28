@@ -256,7 +256,9 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     const targets = takingBoxes(m).map((b) => b.box);
     const { held } = start;
     // What keeps the agent from starting at all goes before what's wrong with its files.
-    const why = refused ? undefined : startFilesHint(m, text);
+    const why = refused
+      ? undefined
+      : (start.commandTrouble(m, text) ?? startFilesHint(m, text));
     const tray = startTray(m, held);
     const limits = startTakesFiles(m) ? m.boxSupport?.attach : undefined;
     return html`<section class="new-agent conv-pane" data-testid="new-agent">

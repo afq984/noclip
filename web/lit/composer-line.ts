@@ -3,10 +3,16 @@ import { takesAgents } from "./agent-start.ts";
 import { messagesWait } from "./agent-stop.ts";
 import { filesHint } from "./box-files.ts";
 import { boxOf, boxOffer, talksTo } from "./boxes.ts";
-import { commandHint, commandOf, goesAlone, slashWord } from "./commands.ts";
+import {
+  cannotRun,
+  commandHint,
+  commandOf,
+  goesAlone,
+  slashWord,
+} from "./commands.ts";
 import { commentCount, commentsHint, commentsOf } from "./comments.ts";
 import { heldHint } from "./catch-up.ts";
-import { changesNextTurn, goesInMidTurn } from "./harness.ts";
+import { changesNextTurn, goesInMidTurn, reportOf } from "./harness.ts";
 import { clears } from "./clear.ts";
 import type { HubStore } from "./model.ts";
 
@@ -43,6 +49,17 @@ export const takesStop = (a: Agent, held: string) =>
   a.driver?.state === "live" &&
   !a.driver.reason &&
   !held;
+
+/** Why what's typed can't run as the command it names, unless it answers a question. */
+export const commandTrouble = (model: HubStore, a: Agent, text: string) =>
+  a.box
+    ? cannotRun(
+        text,
+        model.commands.taken(model, a),
+        reportOf(model, a.kind)?.terminalOnly,
+        a.harnessName ?? "The agent",
+      )
+    : undefined;
 
 const midTurn = "goes in at a safe point, without interrupting",
   afterTurn = "goes in after this turn";
@@ -100,6 +117,14 @@ export function sendHint(
       (model.boxFiles.of(model.draftKey).length > 0 ||
         commentsOf(model, a).length > 0));
   if (behind && !written) return { hint: "" };
+  // Before what would stay for the next message: this one doesn't go.
+  const trouble =
+    mode === "answer" ? undefined : commandTrouble(model, a, model.draft);
+  if (
+    trouble?.off ||
+    (trouble && !behind && !mode && model.sendLabel !== "Hold")
+  )
+    return { hint: trouble.hint, whole: true };
   // What the draft's files and the comments have to say stands in place of how Send will go.
   const asked = mode && (planOpen ? "plan" : "question");
   // Why nothing can be sent yet goes before what would stay.
@@ -169,7 +194,9 @@ function howItGoes(
     ? "goes in when the agent is ready"
     : clears(model.draft) && command && !command.own
       ? "clears after this turn"
-      : goesInMidTurn(model, a)
+      : goesInMidTurn(model, a) &&
+          !command?.alone &&
+          !model.boxSends.aloneWaits(model, a)
         ? midTurn
         : afterTurn;
 }

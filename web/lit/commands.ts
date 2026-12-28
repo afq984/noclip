@@ -4,6 +4,7 @@ import { html } from "lit";
 import { Signal } from "signal-polyfill";
 import type { Agent, AgentCommand, BoxRef } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
+import { clears } from "./clear.ts";
 import { reportOf } from "./harness.ts";
 /** Left out of the menu, as none does anything for an agent without a terminal. Typed, each still
  * goes. */
@@ -55,8 +56,58 @@ export const isCommand = (text: string, list: AgentCommand[]) =>
  * next message. One of the user's own may be made to take them. */
 export const goesAlone = (text: string, list: AgentCommand[]) => {
   const command = commandOf(text, list);
-  return !!command && !command.own;
+  return !!command && !command.own && !command.files;
 };
+/** The word that a message begins with as a command does, as "status" for "/status now". */
+const firstWord = (text: string) => /^\/([^\s/]+)(\s|$)/.exec(text)?.[1];
+
+/** What to say of a message that names a command which can't run. `off`: it can only be meant as
+ * the command, so it isn't sent and the text stays. */
+export function cannotRun(
+  text: string,
+  list: AgentCommand[],
+  terminalOnly: readonly string[] | undefined,
+  harness: string,
+  /** It would be a new agent's first message. */
+  starts = false,
+): { hint: string; off: boolean } | undefined {
+  const word = firstWord(text);
+  if (!word) return;
+  const alone = !text.slice(word.length + 1).trim();
+  const command = commandOf(text, list);
+  if (command?.gone)
+    return { hint: `${harness} no longer has the skill /${word}.`, off: true };
+  if (command?.bare && !alone)
+    return {
+      hint: `${harness}'s /${word} takes no words. Remove them to ${word}.`,
+      off: true,
+    };
+  if (command || !terminalOnly?.includes(word)) return;
+  if (!alone)
+    return {
+      hint: `This goes as a message: ${harness}'s /${word} doesn't work in noclip.`,
+      off: false,
+    };
+  return {
+    hint:
+      clears(text) && !starts
+        ? `${harness}'s /${word} doesn't work in noclip yet. Start a new agent instead.`
+        : `${harness}'s /${word} doesn't work in noclip.`,
+    off: true,
+  };
+}
+/** Why the hub didn't take a message that began with a command, or nothing if it was something else. */
+export function commandRefused(
+  reason: string | undefined,
+  text: string,
+  harness: string,
+) {
+  const word = firstWord(text);
+  if (reason === "skill_gone")
+    return `Not sent: ${harness} no longer has the skill /${word}.`;
+  if (reason === "takes_no_words")
+    return `Not sent: ${harness}'s /${word} takes no words.`;
+}
 /** What may follow the command, while only its name is in the field. */
 export const commandHint = (draft: string, list: AgentCommand[]) => {
   const typed = draft.trimEnd();
@@ -77,7 +128,7 @@ export function usable(list: AgentCommand[]): AgentCommand[] {
   const line = (text: string) => text.replace(/\p{Cc}+/gu, " ").trim();
   // The mark is kept by name, so a second of one name is left out.
   const listed = new Set<string>();
-  return list.flatMap(({ name: given, hint, description, aliases, own }) => {
+  return list.flatMap(({ name: given, hint, description, aliases, ...is }) => {
     const name = good(given);
     if (!name || listed.has(name)) return [];
     listed.add(name);
@@ -88,7 +139,7 @@ export function usable(list: AgentCommand[]): AgentCommand[] {
       ...(aliases && {
         aliases: aliases.map(good).filter(Boolean),
       }),
-      ...(own && { own }),
+      ...is,
     };
   });
 }
@@ -103,7 +154,7 @@ export function menuRows(list: AgentCommand[], draft: string): MenuRow[] {
   const begins: MenuRow[] = [],
     contains: MenuRow[] = [];
   for (const command of list) {
-    if (!command.own && useless.has(command.name)) continue;
+    if (command.gone || (!command.own && useless.has(command.name))) continue;
     const names = namesOf(command);
     const first = names.find((n) => n.toLowerCase().startsWith(typed));
     const by = first ?? names.find((n) => n.toLowerCase().includes(typed));
@@ -215,15 +266,22 @@ export class Commands {
       ? listed
       : named(reportOf(model, a.kind)?.commands);
   }
-  /** Asks for the agent's list each time "/" is typed first, and shows the last one meanwhile.
+  /** Asks for the agent's list each time "/" is typed first, and shows the last one meanwhile. A
+   * message that waits and begins so is another reason: what is said of it depends on the command.
    * Called as the app has drawn. */
   look(model: HubStore, a: Agent | undefined) {
-    if (!a?.box || !model.online || !model.draft.startsWith("/")) {
+    const typed = model.draft.startsWith("/");
+    if (
+      !a?.box ||
+      !model.online ||
+      !(typed || model.boxSends.waits(a, (m) => m.text.startsWith("/")))
+    ) {
       this.asked = "";
       return;
     }
-    if (this.asked === id(a.box)) return;
-    this.asked = id(a.box);
+    const asks = `${id(a.box)} ${typed}`;
+    if (this.asked === asks) return;
+    this.asked = asks;
     void this.ask(model, a.box);
   }
   private async ask(model: HubStore, box: BoxRef) {

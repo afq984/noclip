@@ -63,6 +63,7 @@ import {
   takesModel,
   takesStop,
   turnToStop,
+  commandTrouble,
 } from "./composer-line.ts";
 import {
   commandHint,
@@ -980,6 +981,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         (comments.length > 0 &&
           (!takesComments(m, a) || tooManyComments(m, m.draft, comments))) ||
         (mode === "answer" && !m.online) ||
+        (mode !== "answer" && !!commandTrouble(m, a, m.draft)?.off) ||
         // It would only be dropped at the Stop: the draft stays.
         behind === "written";
     const model = !m.chat.route && takesModel(m, a);
