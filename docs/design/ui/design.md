@@ -278,9 +278,10 @@ text starts.
 - **Key pad:** Screen view only. Five 44 px columns, with Enter away from the arrows. It takes the
   Ask card's place in the dock while open.
 
-**Health, empty and error states.** Health is a word and a shape: Live (green dot), Slow (amber
-dot), Reconnecting (amber ring), Offline (red square); it opens the connection sheet. Strips are for
-standing conditions only ("Reconnecting… showing 14:02" with Retry). Empty states are centred: a
+**Health, empty and error states.** Health is a word and a shape: Live (green dot), Slow (grey
+dot), Reconnecting (grey ring), Offline (red square); it opens the connection sheet. Strips are for
+standing conditions only ("Reconnecting… showing 14:02" with Retry), on a neutral ground: amber says
+that something waits for the user, and being offline doesn't. Empty states are centred: a
 17 px title, a 13 px line, at most one button. Errors are danger notices ("Can't reach the hub.
 Check the URL and your network.").
 

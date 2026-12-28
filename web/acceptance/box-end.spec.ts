@@ -70,6 +70,22 @@ test("where the hub knows the reason it says so, and shows the harness's words o
   await expect(page.getByTestId("resume")).toBeVisible();
 });
 
+test("Start again… starts where the message above it does", async ({
+  page,
+}) => {
+  await open(page, "box-agent-init-failed");
+  const [message, words] = await Promise.all(
+    [failure(page).locator(".start-failed-head"), again(page)].map((one) =>
+      one.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return Math.round(range.getClientRects()[0]!.x);
+      }),
+    ),
+  );
+  expect(words).toBe(message);
+});
+
 test("Start again opens New agent with the same place", async ({ page }) => {
   await open(page, "box-agent-init-failed");
   await expect(failure(page)).toContainText(

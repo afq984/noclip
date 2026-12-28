@@ -673,6 +673,31 @@ hub-agents .pane-header .reload {
 .row--attention .row-line2 {
   color: var(--text);
 }
+/* A phone's second line for a row with nothing else to say; at a desk such a row stays short. A
+   long path keeps its end, the folder's own name. */
+.row-folder {
+  display: none;
+  grid-column: 2 / 4;
+  font-size: var(--text-sm);
+  line-height: var(--leading-xs);
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+@media (max-width: 899px) and (pointer: coarse) {
+  .row-folder {
+    display: block;
+  }
+}
+/* A list too narrow for the state's word beside the name has it on that line. */
+@container (max-width: 319px) {
+  .row-line2--word ~ .row-folder {
+    display: none;
+  }
+}
 .row .flags {
   color: var(--text-muted);
   font-size: var(--text-sm);
@@ -777,6 +802,31 @@ hub-new-agent {
 .new-agent {
   flex: 1;
 }
+/* The places give way first. If what stays still doesn't fit, as above a phone's keyboard, the
+   bottom scrolls, with the message held at its foot: the notes go under it, Start stays in sight. */
+.new-agent > .dock {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.new-agent .dock-inner {
+  flex-shrink: 0;
+}
+/* The ticked place keeps its row above the keyboard (new-agent.ts scrolls to it): an agent would
+   start in the wrong project. Where there isn't room for both, Start goes before it. */
+:root[data-keyboard] .new-agent > .places {
+  min-height: clamp(0px, var(--app-height) - 12rem, 3.5rem);
+}
+:root[data-keyboard] .new-agent:has(.att-tray) > .places {
+  min-height: clamp(0px, var(--app-height) - 15.25rem, 3.5rem);
+}
+.new-agent .new-composer {
+  position: sticky;
+  bottom: 0;
+}
 @media (min-width: 900px) {
   .new-agent-back {
     display: none;
@@ -786,6 +836,12 @@ hub-new-agent {
 .start-notes {
   display: grid;
   grid-auto-rows: minmax(var(--leading-sm), auto);
+  /* Its words start where "Where" and the places' marks do, and run to the message's edge: a
+     narrow phone needs the width. */
+  padding-left: var(--space-2);
+}
+.start-notes > :is(.host-note, .start-why) {
+  margin-right: 0;
 }
 .start-notes > .host-note {
   grid-area: 1 / 1;
@@ -923,6 +979,11 @@ hub-new-agent {
   position: sticky;
   top: 0;
   background: var(--bg-content);
+}
+/* In the one row a keyboard may leave, a notice held at the top would lie over the ticked place,
+   so there it scrolls with the places. A refusal stays held. */
+:root[data-keyboard] .places-notes:not(:has([role="alert"])) {
+  position: static;
 }
 .start-notes:has(> [role="alert"]) :is(.host-note, .start-why) {
   visibility: hidden;
@@ -1237,6 +1298,16 @@ hub-new-agent {
 .conv-title .meta > span {
   flex: none;
 }
+/* What runs beside the turn gives way only once the location is gone. */
+.conv-title .meta > .beside {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.beside > * + * {
+  margin-left: var(--space-1);
+}
 .conv-title .meta > .managed {
   display: flex;
   gap: var(--space-1);
@@ -1248,9 +1319,11 @@ hub-new-agent {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* The location takes only what the others leave, so it gives way before any of them does. From a
+   basis of its own it would take a fraction of a pixel from them, and that shows as a "…". */
 .conv-title .meta > .where {
-  flex: 0 1 auto;
-  flex-shrink: 1000; /* the location gives way before "managed by" */
+  flex: 1 1 0;
+  max-width: max-content;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1264,13 +1337,13 @@ hub-new-agent {
 }
 .conv-title .meta .where--box > .where-label,
 .conv-title .meta .where--box > .where-rest {
-  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .conv-title .meta .where--box > .where-label {
-  flex-shrink: 1000; /* before "managed by" */
+  flex: 1000 1 0; /* before what follows it */
+  max-width: max-content;
 }
 .conv-title .meta .where--box > .where-rest {
   flex: 1 1 0; /* only what the others leave: a long path never cuts the name */
@@ -1362,8 +1435,9 @@ hub-new-agent {
   min-height: var(--target);
   --edge: max(var(--conv-inset), (100% - var(--measure-conversation)) / 2);
   padding: 0 calc(var(--edge) - var(--space-3)) 0 var(--edge);
-  background: var(--attention-solid);
-  border-bottom: 1px solid var(--attention-border);
+  /* Neutral: amber is for what waits for the user. */
+  background: linear-gradient(var(--bg-subtle) 0 0) var(--bg-content);
+  border-bottom: 1px solid var(--border);
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   color: var(--text);
@@ -3054,6 +3128,38 @@ hub-ask > .ask[data-collapsed="false"] {
   width: 100%;
   field-sizing: content;
 }
+/* With little left above a phone's keyboard, the words scroll in fewer lines, so that the file
+   row, the field and the button below it all stay in sight: two lines at the least, and one on a
+   phone held sideways. --kept is the height of what else is on the screen. */
+:root[data-keyboard] .composer {
+  margin-top: clamp(0px, var(--app-height) - 10rem, var(--space-2));
+}
+:root[data-keyboard] .composer .field {
+  --line-pad: calc(2 * 10px);
+  --kept: 14rem;
+  max-height: max(
+    clamp(
+      var(--leading-input) + var(--line-pad),
+      var(--app-height) - 7.5rem,
+      2 * var(--leading-input) + var(--line-pad)
+    ),
+    min(
+      6 * var(--leading-input) + var(--line-pad),
+      var(--app-height) - var(--kept)
+    )
+  );
+  overflow-y: auto !important;
+}
+/* On New agent the row of the ticked place is kept too. */
+:root[data-keyboard] .new-composer .field {
+  --kept: 11.75rem;
+}
+:root[data-keyboard] .new-composer:has(.att-tray) .field {
+  --kept: 15rem;
+}
+:root[data-keyboard] .composer.new-composer {
+  row-gap: var(--space-1);
+}
 .composer .field::placeholder,
 .answer::placeholder {
   color: var(--text-muted);
@@ -3726,7 +3832,9 @@ hub-agents {
   flex: 1;
   background: var(--bg-content);
 }
-.page > .pane-header {
+/* Back stands in one place on every page that has it. */
+.page > .pane-header,
+.new-agent > .pane-header {
   padding-left: var(--space-1);
 }
 .page-close {
@@ -4120,7 +4228,8 @@ hub-screen {
   .page-close {
     display: inline-grid;
   }
-  .page > .pane-header {
+  .page > .pane-header,
+  .new-agent > .pane-header {
     padding-left: var(--space-3);
   }
   .desktop-agents {
@@ -4214,13 +4323,20 @@ pre {
 .prose li:has(> input) {
   list-style: none;
 }
-.prose li > input {
+/* Drawn as an answer's tick box, below: the browser's own, switched off, is grey all over. */
+.prose li > input,
+.prose li > .md-part > input {
+  appearance: none;
+  box-sizing: border-box;
   width: 14px;
   height: 14px;
   min-height: 0;
   margin: 0 var(--space-2) 0 calc(-14px - var(--space-2));
+  padding: 0;
   vertical-align: -2px;
-  accent-color: var(--text-muted);
+  border: 1px solid color-mix(in srgb, var(--text) 55%, transparent);
+  border-radius: var(--radius-xs);
+  background: transparent;
 }
 /* The room for a finger lies around the words, and leaves the lines as high as they are. */
 .prose a {
@@ -4422,6 +4538,10 @@ summary {
 .turn-failed .start-failed-head {
   font-size: var(--text-md);
   line-height: var(--leading-ui);
+}
+/* A button that's only words starts where the words above it do. */
+.start-failed .btn-quiet {
+  margin-left: calc(-1 * var(--space-3) - 1px);
 }
 .start-failed details[open] .closed,
 .start-failed details:not([open]) .opened {
@@ -6324,14 +6444,6 @@ tr[data-marked="writing"] > :first-child::before {
 .prose li > .md-part {
   margin-block: 0;
 }
-.prose li > .md-part > input {
-  width: 14px;
-  height: 14px;
-  min-height: 0;
-  margin: 0 var(--space-2) 0 calc(-14px - var(--space-2));
-  vertical-align: -2px;
-  accent-color: var(--text-muted);
-}
 .prose li:has(> .md-part > input) {
   list-style: none;
 }
@@ -7231,7 +7343,9 @@ hub-chat-message {
 .opt input[type="checkbox"] {
   border-radius: var(--radius-xs);
 }
-.opt input[type="checkbox"]:checked {
+.opt input[type="checkbox"]:checked,
+.prose li > input:checked,
+.prose li > .md-part > input:checked {
   border: 0;
   background: var(--accent)
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='m5 10.5 3.2 3L15 6.5' fill='none' stroke='%23fff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")

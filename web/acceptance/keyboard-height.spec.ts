@@ -91,6 +91,121 @@ for (const top of [0, 120])
     await expect.poll(() => shell(page)).toEqual([0, tall]);
   });
 
+const conversation = "/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed";
+const newAgent = "/new?mock=1&scenario=box-host-mixed";
+
+/** Six lines typed with the keyboard up, leaving `left` px, on a screen of `width` by `height`;
+ * on New agent with a place ticked. */
+async function written(
+  page: Page,
+  path: string,
+  [width, height, left]: [number, number, number],
+  files: boolean,
+) {
+  await page.setViewportSize({ width, height });
+  await open(page, path);
+  const starting = path === newAgent;
+  const box = starting ? ".new-composer" : ".composer";
+  if (starting) await page.locator(".new-agent .place").first().tap();
+  if (files)
+    await page.locator(`${box} input[type=file]`).setInputFiles(
+      ["a.md", "b.md"].map((name) => ({
+        name,
+        mimeType: "text/markdown",
+        buffer: Buffer.from("x"),
+      })),
+    );
+  const field = page.locator(`${box} textarea`);
+  // Typed before the keyboard comes up, as after it was put away and called back.
+  await field.tap();
+  await field.fill("one\ntwo\nthree\nfour\nfive\nsix");
+  await keyboard(page, height - left);
+  return {
+    field,
+    press: starting
+      ? page.locator(`${box} [type=submit]`)
+      : page.getByTestId("composer-send"),
+    tray: page.locator(`${box} .att-tray`),
+    ticked: page.locator('.new-agent .place[aria-pressed="true"]'),
+  };
+}
+
+for (const files of [false, true])
+  for (const [what, path] of [
+    ["Send", conversation],
+    ["Start", newAgent],
+  ] as const)
+    test(`${what} stays in sight on a small phone with a long message, ${files ? "with" : "without"} files`, async ({
+      page,
+    }) => {
+      const { field, press, tray, ticked } = await written(
+        page,
+        path,
+        [320, 568, 305],
+        files,
+      );
+      await inSight(press, 0, 305);
+      if (files) await inSight(tray, 0, 305);
+      // No agent is started in a folder that can't be seen: the whole of the ticked row shows
+      // among the places.
+      if (path === newAgent)
+        await expect
+          .poll(async () => {
+            const list = (await page
+              .locator(".new-agent .places")
+              .boundingBox())!;
+            const row = (await ticked.boundingBox())!;
+            return (
+              row.y >= list.y - 1 &&
+              row.y + row.height <= list.y + list.height + 1
+            );
+          })
+          .toBe(true);
+      // Fewer lines show, and a finger can scroll to the rest.
+      expect(
+        await field.evaluate((element) => [
+          element.scrollHeight > element.clientHeight,
+          getComputedStyle(element).overflowY,
+        ]),
+      ).toEqual([true, "auto"]);
+    });
+
+for (const left of [150, 175])
+  for (const [what, path] of [
+    ["Send", conversation],
+    ["Start", newAgent],
+  ] as const)
+    test(`${what} stays in sight on a phone held sideways, ${left} px left`, async ({
+      page,
+    }) => {
+      const { press } = await written(page, path, [568, 375, left], false);
+      await inSight(press, 0, left);
+    });
+
+test("a notice above the places doesn't lie over the ticked one under a keyboard", async ({
+  page,
+}) => {
+  const { ticked } = await written(page, newAgent, [320, 568, 305], false);
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await expect(page.getByText("Needs a live connection")).toBeAttached();
+  await inSight(ticked.locator(".place-name"), 0, 305);
+});
+
+test("where there is room above the keyboard the field still shows six lines", async ({
+  page,
+}) => {
+  await open(page, "/a/local/claude?mock=1");
+  const field = page.getByTestId("composer-input");
+  await field.tap();
+  await keyboard(page, keys);
+  await field.fill("one\ntwo\nthree\nfour\nfive\nsix");
+  expect(
+    await field.evaluate(
+      (element) => element.scrollHeight - element.clientHeight,
+    ),
+  ).toBe(0);
+});
+
 for (const [what, scenario] of [
   ["one question", ""],
   ["several questions", "&scenario=exact-question"],

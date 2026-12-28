@@ -1667,7 +1667,12 @@ export class HubApp extends SignalWatcher(LitElement) {
       state = shownStatus(m, a),
       { since: _, turnStartedAt: __, ...untimed } = a;
     // Only an open turn is timed.
-    return html`${status(state === a.status ? a : { ...untimed, status: state }, m.now)}${a.mode === "plan" ? html`<span class="background">· Plan mode</span>` : nothing}${(all ? backgroundCounts(a) : []).map((part) => html`<span class="background">· ${part}</span>`)}`;
+    // In one element, which is cut with "…" where the header is too narrow for them.
+    const beside = [
+      ...(a.mode === "plan" ? ["Plan mode"] : []),
+      ...(all ? backgroundCounts(a) : []),
+    ];
+    return html`${status(state === a.status ? a : { ...untimed, status: state }, m.now)}${beside.length ? html`<span class="beside">${beside.map((part) => html`<span>· ${part}</span>`)}</span>` : nothing}`;
   }
   /** What a subagent does, as far as that's known, and whose it is. Its agent waiting for the
    * user comes first: on a phone nothing else here says so. */

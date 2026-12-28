@@ -61,13 +61,10 @@ test("every row on a phone is as high as one with two lines", async ({
       ),
     ]);
   expect(await heights()).toEqual([50]);
-  // A name that's alone is in the middle.
-  const off = await row(page, "a-2-idle").evaluate((r) => {
-    const name = r.querySelector(".row-name")!.getBoundingClientRect();
-    const box = r.getBoundingClientRect();
-    return name.top + name.height / 2 - (box.top + box.height / 2);
-  });
-  expect(Math.abs(off)).toBeLessThan(0.5);
+  // One with nothing to say has its folder there, so its name is where the others' are.
+  await expect(row(page, "a-2-idle").locator(".row-folder")).toBeVisible();
+  // A lone "~" would look like a stray mark.
+  await expect(row(page, "a-2-idle").locator(".row-folder")).toHaveText("Home");
   await scene(page, "a-2-idle", { background: { commands: 1 } });
   await expect(row(page, "a-2-idle").locator(".row-line2")).toBeVisible();
   expect(await heights()).toEqual([50]);
@@ -87,5 +84,57 @@ test("Needs you says what for", async ({ page }) => {
   // The harness wrote the words: they're text, not markup.
   await expect(asks.locator(".row-line2")).toContainText(
     "Host · Which <b>theme</b>?",
+  );
+});
+
+test("on a phone every row has two lines, the folder where there's nothing else to say", async ({
+  newPage,
+}) => {
+  const show = async (options: object) => {
+    const page = await newPage(options);
+    await page.route("**/fixtures/agents.json", async (route) => {
+      const response = await route.fetch();
+      const list = await response.json();
+      for (const a of list.agents) a.cwd = `/home/me/src/${a.term}`;
+      await route.fulfill({ response, json: list });
+    });
+    await page.goto("/?mock=1");
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+    return page;
+  };
+  const phone = await show({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  // "permission" is in Needs you with its question, so its group row has only its state.
+  const short = phone.locator(
+    '.machine-groups [data-agent="devbox/permission"]',
+  );
+  await expect(short.locator(".row-folder")).toHaveText(
+    "/home/me/src/permission",
+  );
+  await expect(short.locator(".row-folder")).toBeVisible();
+  // How far each name stands from its row's top.
+  const names = await phone
+    .locator('[data-testid="agent-row"]')
+    .evaluateAll((rows) =>
+      rows
+        .filter((row) => row.getClientRects().length)
+        .map((row) =>
+          Math.round(
+            row.querySelector(".row-name")!.getBoundingClientRect().top -
+              row.getBoundingClientRect().top,
+          ),
+        ),
+    );
+  expect(new Set(names).size).toBe(1);
+  // At a desk those rows stay short.
+  const desk = await show({ viewport: { width: 1106, height: 723 } });
+  const row = desk.locator('.machine-groups [data-agent="devbox/permission"]');
+  await expect(row.locator(".row-folder")).toBeHidden();
+  const two = desk.locator('[data-testid="agent-row"]:has(.row-line2)').first();
+  expect((await row.boundingBox())!.height).toBeLessThan(
+    (await two.boundingBox())!.height,
   );
 });

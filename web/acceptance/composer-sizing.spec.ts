@@ -57,7 +57,7 @@ for (const viewport of [
       await expect(page.getByTestId("send-refusal")).toBeVisible();
       await expect(field).toHaveValue("");
       await expect.poll(async () => (await size(field)).height).toBe(44);
-      await page.getByRole("button", { name: "Edit retained text" }).click();
+      await page.getByRole("button", { name: "Edit", exact: true }).click();
       await expect(field).toHaveValue(fourLines);
       await expect.poll(async () => (await size(field)).height).toBe(expanded);
       // The next two agents include a different conversation with an empty draft.

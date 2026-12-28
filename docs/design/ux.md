@@ -59,8 +59,9 @@ Wireframes use 40 columns and example names such as `api-refactor`, `devbox`, an
   and again after its data is cleared.
 - **Work in the background** (`background`, box and host agents). While `agents` run, the row reads
   Working, idle or not, and line 2 says "2 subagents". `commands` leave it Idle or Done, and line 2
-  then says "1 command running". A row with nothing for line 2 is one line, except in a narrow list,
-  where the state word leads it.
+  then says "1 command running". A row with nothing for line 2 is one line at a desk, except in a
+  narrow list, where the state word leads it; on a phone its line 2 is the folder ("Home" for the home
+  itself), so that every row has two lines and the names are evenly apart.
   The conversation's header adds the counts to the state's word: "Working · 2 subagents",
   "Idle · 1 command running", "Working · 2 subagents · 1 command". With subagents only, the button
   is Send: no turn is open. A list that empties is shown a second longer, since a turn often starts
@@ -489,7 +490,8 @@ name; the box tells them apart. Box agents have no terminal screen: their conver
 shows the transcript, whatever the URL, a shortcut or history asks for, with no Screen toggle or
 key pad, and their Ask card has no Screen or Esc button. A manager and the agent it manages share
 a box, or are both outside boxes, and an agent without a running driver can't manage until it
-resumes. A box agent's group row shrinks to one line only while *Needs you* also shows it.
+resumes. A box agent's group row has only its state while *Needs you* also shows it: one line at a
+desk, and on a phone the folder below it.
 
 **Agents.** One *Needs you* section above every group, across boxes and machines (§4.1). Besides
 questions and approvals it holds an agent whose last turn's outcome is unknown. Line 2 of each
@@ -737,7 +739,10 @@ words or files gets none of it.
 
 ### 5.1 Layout, Send and keys
 
-The field grows from 1 to 6 lines and then scrolls; 16 px text on touch so iOS doesn't zoom. With
+The field grows from 1 to 6 lines and then scrolls; 16 px text on touch so iOS doesn't zoom. Where
+a phone's keyboard leaves little room it shows fewer, two at the least and one on a phone held
+sideways, so that Send and Start stay in sight. New agent keeps the ticked place in sight too, except
+on a phone held sideways, which has no room for it. With
 `enterkeyhint="enter"` the soft keyboard's return inserts a newline and only [Send] sends. At a desk
 (a mouse or trackpad) Enter sends and Shift+Enter makes a new line. Ctrl/⌘+Enter sends everywhere,
 and an Enter that only finishes a composed character never does. The same holds for every agent, and
@@ -909,7 +914,7 @@ written in, below anything typed since, and says so in the composer's hint line 
 edit, the next send or any change of conversation, and only while that composer is on screen: if the
 composer goes while the note is up (the conversation ends), or was never there, the page's banner says it; if that conversation is
 gone it stays in the send log, refused, with the page's banner. The two verification refusals are the exception: the message may already have been
-delivered, so its text stays in the send log with Edit retained text rather than returning on its
+delivered, so its text stays in the send log with Edit rather than returning on its
 own.
 
 With noclip open in two tabs, neither loses the other's (New agent's draft aside, §4.8): a write
@@ -1308,7 +1313,8 @@ ack return a fresh frame. A "Paused" toggle stops live frames.
 Its glyphs never reuse a status mark. The word shows only while something is wrong. It stands beside
 "Agents", or, in a list narrower than 320 px, in its place: the heading stays for screen readers, and
 the word is announced as a status. It isn't amber, since nothing waits for the user there. A strip appears only for a standing condition and
-sits under the header on a solid ground; the conversation starts below it, text never shows through
+sits under the header on a solid neutral ground, its text in full contrast; the conversation starts
+below it, text never shows through
 it, and the scroll position doesn't move when it comes or goes: "Reconnecting…" (after 5 s), "Offline ·
 showing 14:02 · 2 messages held [Retry]", "Hub can't reach devbox since 14:02"; recovery shows "Back
 online" for 1.5 s. Tapping the word, or "Connection details" in Settings, opens the connection sheet: RTT (median, p90), bytes this
