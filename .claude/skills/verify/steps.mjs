@@ -227,6 +227,31 @@ export const steps = [
     await until("no turn after the Interrupt", inOrder("Interrupt me.", "Interrupted", "Say shrew.", "Done: Say shrew."));
     if (/turn_aborted|AGENTS\.md|for every project/.test(await words())) throw Error(`what Codex tells the model is on the page: ${await words()}`);
   }]] : []),
+  ...(process.env.NOCLIP_AGY ? [["an Antigravity agent starts another, asks, is answered and interrupted, and goes on", async ({ page, url }) => {
+    const words = () => transcript(page).innerText();
+    const inOrder = (...parts) => async () => { const all = await words(); let at = 0; return parts.every((part) => (at = all.indexOf(part, at) + 1)); };
+    const say = async (text) => { await composer(page).fill(text); await page.getByTestId("composer-send").last().click(); };
+    const call = (name, input) => `@do ${JSON.stringify([[name, input]])}`;
+    const start = "echo 'Say fox.' | noclip-msg start --name fox --harness claude";
+    await startAgent(page, url, `Ask it ${call("run_command", { CommandLine: start, WaitMsBeforeAsync: 20_000, toolSummary: "Ask it" })}`, "Antigravity");
+    await until("the Antigravity agent doesn't hear its Claude Code agent's last message", inOrder("Ask it", "run_command", "Done: ", "fox\nfinished", "Say fox."), 60_000);
+    await say(`Ask me ${call("ask_question", { questions: [{ question: "Which color?", options: ["Blue", "Green"] }] })}`);
+    // What was sent before the agent waits for the answer isn't one.
+    await until("the question isn't there", async () => await inOrder("Ask me", "Which color?", "Blue")() && page.getByText("Has a question").count(), 30_000);
+    await say("Green, please.");
+    await until("the answer didn't reach it", inOrder("Which color?", "Done: A1: Green, please."), 30_000);
+    await say("Interrupt me. @slow 60");
+    await until("no answer to interrupt", inOrder("Interrupt me.", "word0"), 30_000);
+    // Just after Send, a press in the same place doesn't count as Stop.
+    await new Promise((done) => setTimeout(done, 1500));
+    await page.getByTestId("composer-stop").last().click();
+    await until("the turn isn't interrupted", inOrder("Interrupt me.", "word0", "Interrupted"), 20_000);
+    await send(page, "Say shrew.");
+    await page.reload();
+    await until("after a reload the conversation isn't as it was", inOrder("Ask it", "run_command", "fox\nfinished", "Say fox.", "Ask me", "Which color?",
+      "Done: A1: Green, please.", "Interrupt me.", "Interrupted", "Say shrew.", "Done: Say shrew."));
+    if (/unknown|USER_REQUEST|Started by/.test(await words())) throw Error(`something of its file isn't understood: ${await words()}`);
+  }]] : []),
   ["subagents and a command are listed until they end, and a subagent's conversation opens", async ({ page, url, out }) => {
     // One subagent in the background and one the agent waits for. The times are one after the
     // other: the first ends, then the second, then the command.

@@ -1,11 +1,11 @@
 #!/bin/bash
-# The home that the test's hub and host agents have: Claude Code and Codex pointed at the
+# The home that the test's hub and host agents have: Claude Code, Codex and Antigravity pointed at the
 # stand-in, two made-up conversations and the hub's settings. Says the number of the last
 # question of each conversation. The trial on a test account makes its own (account.sh).
-# Usage: home.sh HOME ASSETS CLAUDE NODE CONVERSATION_MJS API_PORT LISTEN PUBLIC_PORT BIG_MIB BIG_SESSION SMALL_SESSION
+# Usage: home.sh HOME ASSETS CLAUDE AGY NODE CONVERSATION_MJS API_PORT LISTEN PUBLIC_PORT BIG_MIB BIG_SESSION SMALL_SESSION
 set -eu
 umask 077
-home=$1 assets=$2 claude=$3 node=$4 conversation=$5 api=$6 listen=$7 front=$8 mib=$9 big=${10} small=${11}
+home=$1 assets=$2 claude=$3 agy=$4 node=$5 conversation=$6 api=$7 listen=$8 front=$9 mib=${10} big=${11} small=${12}
 tmp=${home%/*}/tmp
 mkdir -p "$home/.local/bin" "$home/.local/share" "$home/.local/state" "$home/.cache" "$home/.config/noclip" "$home/work" "$tmp"
 
@@ -41,6 +41,19 @@ exporter = "none"
 trace_exporter = "none"
 metrics_exporter = "none"
 TOML
+
+# And Antigravity, which takes a dummy key for Gemini's API instead of a login.
+data=$home/.gemini/antigravity-cli
+mkdir -p "$data/cache"
+cat >"$home/.local/bin/agy" <<WRAPPER
+#!/bin/sh
+export GEMINI_API_KEY=noclip-verify-dummy GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:$api AGY_CLI_DISABLE_AUTO_UPDATE=true
+export HTTP_PROXY=http://127.0.0.1:$api HTTPS_PROXY=http://127.0.0.1:$api NO_PROXY=127.0.0.1,localhost
+exec $agy "\$@"
+WRAPPER
+chmod 700 "$home/.local/bin/agy"
+echo '{"modelProvider":"gemini","enableTelemetry":false}' >"$data/settings.json"
+echo '{"onboardingComplete":true}' >"$data/cache/onboarding.json"
 
 cat >"$home/.config/noclip/noclip.toml" <<TOML
 listen = "$listen"

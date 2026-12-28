@@ -22,8 +22,6 @@ func agySays(id, text string) string {
 func TestAgyNotices(t *testing.T) {
 	noneLost(t)
 	p := newAgyPeer(t)
-	offerAgy(true)
-	t.Cleanup(func() { offerAgy(false) })
 	p.paired(t, "device")
 	p.claude(t, p.b, "a", 2)
 	check(t, p.claim(t, p.k.startKey, thread1))

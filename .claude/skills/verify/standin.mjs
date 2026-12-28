@@ -1,5 +1,6 @@
-// Stands for Claude's API and Codex's, on loopback. It answers "Done: <end of what was sent>". A message with
+// Stands for Claude's API, Codex's and Gemini's, on loopback. It answers "Done: <end of what was sent>". A message with
 // `@do [[NAME, INPUT], …]` makes those tool calls first, and `@slow N` answers a word a second.
+// `@fail` in a message to Gemini breaks the request off with an error.
 // A line `@wait N` of its own holds the answer back N seconds, and leaves it as it would be.
 // `asked` has the model and the effort of each request for an agent's next step, in order. `codex`
 // has those of Codex, with what was `said`, and `cut` on one that broke off before its answer was whole.
@@ -20,6 +21,7 @@ export function standin() {
     let body = "";
     for await (const part of request) body += part;
     if (request.method === "POST" && request.url === "/v1/responses") return void responses(JSON.parse(body), response, codex);
+    if (request.method === "POST" && request.url.startsWith("/v1beta/models/")) return void gemini(JSON.parse(body), request.url, response);
     if (request.method !== "POST" || !/^(http:\/\/[^/]+)?\/v1\/messages($|\?)/.test(request.url)) return void response.writeHead(404).end("{}");
     const { messages, model, stream, tools, output_config } = JSON.parse(body);
     if (tools?.length) asked.push({ model, effort: output_config?.effort });
@@ -88,5 +90,34 @@ async function responses({ input, model, reasoning }, response, codex) {
   calls.forEach(([name, args], i) => event("response.output_item.done",
     { output_index: i, item: { id: `call${id}_${i}`, call_id: `call${id}_${i}`, type: "function_call", name, arguments: JSON.stringify(args), status: "completed" } }));
   event("response.completed", { response: { id: `resp${id}`, status: "completed", usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } } });
+  response.end();
+}
+
+/** The answer to Antigravity: a message, or the calls first and "Done: …" with what they gave after them. */
+async function gemini({ contents, systemInstruction }, url, response) {
+  const parts = contents.at(-1).parts, results = parts.flatMap((p) => p.functionResponse ?? []);
+  const words = parts.map((p) => p.text ?? "").join("\n");
+  const said = results.length ? results.map((r) => Object.values(r.response).join("\n")).join("\n") : (/<USER_REQUEST>([^]*?)<\/USER_REQUEST>/.exec(words)?.[1] ?? words).trim();
+  const titles = /conversation title generator/.test(JSON.stringify(systemInstruction ?? ""));
+  const { slow, wait, ...marked } = titles ? marks("") : marks(said), calls = results.length ? [] : marked.calls;
+  if (!titles && said.includes("@fail")) {
+    response.writeHead(400, { "content-type": "application/json" });
+    return void response.end(JSON.stringify({ error: { code: 400, message: "The stand-in was told to fail.", status: "INVALID_ARGUMENT" } }));
+  }
+  if (wait) await seconds(wait);
+  const whole = (parts, finishReason) => ({ candidates: [{ content: { role: "model", parts }, finishReason, index: 0 }],
+    usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1, totalTokenCount: 2 } });
+  const answer = calls.length ? calls.map(([name, args]) => ({ functionCall: { name, args } })) : [{ text: titles ? "A title" : `Done: ${said.slice(-200)}` }];
+  if (!url.includes(":streamGenerateContent")) {
+    response.setHeader("content-type", "application/json");
+    return void response.end(JSON.stringify(whole(answer, "STOP")));
+  }
+  response.writeHead(200, { "content-type": "text/event-stream" });
+  const event = (data) => response.write(`data: ${JSON.stringify(data)}\n\n`);
+  for (let i = 0; i < slow && !response.destroyed; i++) {
+    event(whole([{ text: `word${i} ` }], i === slow - 1 ? "STOP" : undefined));
+    await seconds(1);
+  }
+  if (!slow) event(whole(answer, "STOP"));
   response.end();
 }

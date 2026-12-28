@@ -45,7 +45,7 @@ const env = {
   XDG_CACHE_HOME: `${home}/.cache`, XDG_RUNTIME_DIR: run, DBUS_SESSION_BUS_ADDRESS: `unix:path=${run}/no-bus`, TMPDIR: root,
   PATH: `${tools}:${home}/.local/bin:/usr/local/bin:/usr/bin:/bin`, NOCLIP_UNITS: `${root}/units`,
   NOCLIP_REAL_HOME: homedir, NOCLIP_REAL_UID: String(uid), NOCLIP_OUT: out, NOCLIP_ROOT: root,
-  NOCLIP_BIN: file("NOCLIP_BIN"), NOCLIP_CLAUDE: file("NOCLIP_CLAUDE"), NOCLIP_CODEX: file("NOCLIP_CODEX"),
+  NOCLIP_BIN: file("NOCLIP_BIN"), NOCLIP_CLAUDE: file("NOCLIP_CLAUDE"), NOCLIP_CODEX: file("NOCLIP_CODEX"), NOCLIP_AGY: file("NOCLIP_AGY"),
   NOCLIP_CHROMIUM_BIN: file("NOCLIP_CHROMIUM_BIN"), NOCLIP_WEB_DIST: file("NOCLIP_WEB_DIST"),
   TEST_TOTAL_SHARDS: String(shards), TEST_SHARD_INDEX: process.env.TEST_SHARD_INDEX ?? "0",
   // rules_js's `node` is a script, which these lead to the pinned one.

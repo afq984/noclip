@@ -203,6 +203,7 @@ func TestAgyResult(t *testing.T) {
 }
 
 func TestAgySettlement(t *testing.T) {
+	hidesAgy(t) // else a message that came back goes again at once
 	for _, how := range []string{"unwritten", "unknown", "contradiction", "linked"} {
 		t.Run(how, func(t *testing.T) {
 			p, w := openAgy(t)
@@ -339,6 +340,7 @@ func heldAgy(t *testing.T, p *codexPeer) input {
 }
 
 func TestAgyHiddenDelivery(t *testing.T) {
+	hidesAgy(t)
 	m, f := manager(t)
 	b, _ := f.peer(t, m)
 	x := &liveLoop{router: getRouter(t, m, b), m: m}
@@ -360,6 +362,7 @@ func TestAgyHiddenDelivery(t *testing.T) {
 
 // A dispatcher can be installed before starts and messages are offered.
 func TestAgyHiddenAllocation(t *testing.T) {
+	hidesAgy(t)
 	p := newAgyPeer(t)
 	w := heldAgy(t, p)
 	was := codecs["agy"]

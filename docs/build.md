@@ -178,8 +178,8 @@ for isolation details, stub behaviour, verified findings, and fixture limitation
 
 ## The end-to-end test
 
-`bazel test //web/verify:verify_test` runs the built hub, a host agent, the pinned Codex and
-Claude Code and a real browser against a stand-in for both model APIs, through the built-in
+`bazel test //web/verify:verify_test` runs the built hub, a host agent, the pinned Claude Code,
+Codex and Antigravity and a real browser against a stand-in for their model APIs, through the built-in
 steps of `.claude/skills/verify/steps.mjs`. It needs `/usr/bin/bwrap`, util-linux's `unshare`,
 `mount` and `setsid`, iproute2's `ip`, unprivileged user, mount and network namespaces with
 overlayfs, and the kernel's dummy network interface (the browser reports itself offline with

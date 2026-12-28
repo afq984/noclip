@@ -19,13 +19,13 @@ import (
 // don't allow, and noclip refuses that. With agyFullAccess it asks for nothing.
 const agyAsks, agyFullAccess = "default", "fullAccess"
 
-// agyModes are what one can be started in, the default first.
-var agyModes = []string{agyAsks}
+// agyModes are what one can be started in, the default first. One saved with agyAsks keeps it.
+var agyModes = []string{agyFullAccess}
 
 func agyCodec() codec {
 	return codec{
 		line: agy.LineVersion, text: agy.PromptText, decode: agy.DecodeRead, suspends: agy.Suspends, stderr: agy.Stderr,
-		payload: agy.PayloadVersion, assigns: true, first: "handshake", last: "session",
+		payload: agy.PayloadVersion, offered: true, assigns: true, first: "handshake", last: "session",
 		view: &stepView, began: agyBegan, launch: (*router).startAgy, step: (*router).agyStep, match: matchAgy,
 		earlyRefusal: true, offsetRefusal: true, opens: true, dispatch: agyTakesNext,
 		modes: []string{agyAsks, agyFullAccess}, noAsk: agyFullAccess,
@@ -37,7 +37,7 @@ func agyCodec() codec {
 	}
 }
 
-// Only tests offer starts. On Resume planStart copies the original run's mode, even after an update.
+// On Resume planStart copies the original run's mode, even after an update.
 func (r *router) startAgy(ctx context.Context, i startIntent, _ registryScan, msg messaging, in startIn) (start, error) {
 	if r.local.id != launch.HostID || i.Kind != "agent" || i.Harness != "agy" || in.folder == "" ||
 		i.Operation != "create" && i.Operation != "resume" || i.Requested.Mode != "" && !slices.Contains(agyModes, i.Requested.Mode) || i.Requested.Model != "" || i.Requested.Effort != "" {
