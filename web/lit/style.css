@@ -2728,9 +2728,9 @@ hub-ask > .ask[data-collapsed="false"] {
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
 }
-/* The commands that "/" opens, above the message field and shaped like it. A row is as
-   high as two headings, so whatever stands there the height cuts one in the middle of a line, which
-   says that there are more. */
+/* The commands that "/" opens, above the message field and shaped like it. While there are more
+   below, the list fades out at its end (commands.ts marks it). Where all rows are two lines, each
+   as high as two headings, the height cuts one in the middle. */
 .command-menu {
   max-height: min(17.625rem, var(--app-height, 100dvh) / 2);
   margin-top: var(--space-2);
@@ -2741,6 +2741,19 @@ hub-ask > .ask[data-collapsed="false"] {
   border-radius: var(--radius-2xl);
   background: var(--bg-card);
   box-shadow: var(--shadow-1);
+}
+.command-menu::-webkit-scrollbar-track {
+  margin-block: var(--radius-lg);
+}
+.command-menu--more::after {
+  content: "";
+  display: block;
+  position: sticky;
+  bottom: calc(-1 * var(--space-1));
+  height: 2rem;
+  margin-top: -2rem;
+  background: linear-gradient(transparent, var(--bg-card));
+  pointer-events: none;
 }
 .command-head {
   /* Its text and the rows' stand where the field's does. */
@@ -2755,8 +2768,8 @@ hub-ask > .ask[data-collapsed="false"] {
   justify-content: center;
   width: 100%;
   height: 3rem;
-  /* The heading above a row comes into sight with it. */
-  scroll-margin-top: 1.5rem;
+  /* The heading above a row comes into sight with it, and the row clear of the fade below. */
+  scroll-margin-block: 1.5rem 2rem;
   padding: 0 13px;
   border: 0;
   border-radius: var(--radius-lg);
@@ -2789,6 +2802,11 @@ hub-ask > .ask[data-collapsed="false"] {
 }
 .command-row small:empty {
   display: none;
+}
+@media (pointer: fine) {
+  .command-row:has(small:empty) {
+    height: var(--row-fine);
+  }
 }
 .command-row:hover {
   background: var(--bg-hover);

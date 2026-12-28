@@ -288,7 +288,7 @@ test("what may follow a command is shown as the command has it", async ({
 });
 
 for (const height of [844, 500])
-  test(`a row cut in the middle says that there are more commands, in ${height} px`, async ({
+  test(`a list that goes on fades out at its end, in ${height} px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 390, height });
@@ -297,16 +297,14 @@ for (const height of [844, 500])
     for (const text of ["/", "/c"]) {
       await field(page).fill(text);
       await expect(rows(page).first()).toBeVisible();
-      const cut = await menu(page).evaluate((el) => {
-        const end = el.getBoundingClientRect().bottom - 1;
-        return [...el.querySelectorAll(".command-row")]
-          .map((row) => row.getBoundingClientRect())
-          .filter((row) => row.top < end && row.bottom > end)
-          .map((row) => (end - row.top) / row.height);
-      });
-      expect(cut).toHaveLength(1);
-      expect(cut[0]).toBeGreaterThan(0.2);
-      expect(cut[0]).toBeLessThan(0.8);
+      await expect
+        .poll(() =>
+          menu(page).evaluate((el) => [
+            el.scrollHeight > el.clientHeight,
+            getComputedStyle(el, "::after").content,
+          ]),
+        )
+        .toEqual([true, '""']);
     }
   });
 
@@ -554,3 +552,47 @@ test("a command whose name has a space is picked and run as one, and a long name
   await field(page).fill("/review:code (MCP) the last one");
   await expect(line(page)).toHaveText("1 file stays for your next message");
 });
+
+for (const [at, viewport, low] of [
+  ["a desk", { width: 1106, height: 723 }, 32],
+  ["a phone", { width: 390, height: 844 }, 48],
+] as const)
+  test.describe(at, () => {
+    test.use({
+      viewport,
+      hasTouch: low === 48,
+      isMobile: low === 48,
+    });
+    test(`the list fades out while there's more below, at ${at}`, async ({
+      page,
+    }) => {
+      await open(page);
+      await field(page).fill("/");
+      await expect(menu(page)).toBeVisible();
+      const fade = () =>
+        menu(page).evaluate((el) => getComputedStyle(el, "::after").content);
+      await expect.poll(fade).toBe('""');
+      // Keys mark rows only where there are keys: the marked one stands clear of the fade.
+      if (low === 32) {
+        for (let i = 0; i < 6; i++) await field(page).press("ArrowDown");
+        const clear = await menu(page).evaluate(
+          (el) =>
+            el.getBoundingClientRect().bottom -
+            el.querySelector("[aria-selected=true]")!.getBoundingClientRect()
+              .bottom,
+        );
+        expect(clear).toBeGreaterThanOrEqual(24);
+      }
+      await menu(page).evaluate((el) => (el.scrollTop = el.scrollHeight));
+      await expect.poll(fade).toBe("none");
+      // A command that says nothing of itself has one line: lower where no finger needs more.
+      const height = async (name: string) =>
+        (await rows(page).filter({ hasText: name }).boundingBox())!.height;
+      expect(await height("/tidy")).toBe(low);
+      expect(await height("/ship")).toBe(48);
+      // One that fits whole fades nothing.
+      await field(page).fill("/tid");
+      await expect(rows(page)).toHaveCount(1);
+      await expect.poll(fade).toBe("none");
+    });
+  });
