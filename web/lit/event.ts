@@ -1,6 +1,6 @@
 import "./comment-list.ts";
 import "./attachments.ts";
-import { ownWords } from "./own-words.ts";
+import { saidByUser } from "./own-fold.ts";
 import { errorMessage, firstLine, ownReport, reportHeading } from "./report.ts";
 import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
@@ -402,8 +402,14 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
   }
   /** The user's own words, inside their bubble. */
   private saidByUser(clip: Clip) {
-    const { text, button } = this.whole(clip);
-    return html`${ownWords(text)}${button}`;
+    const { text, button } = this.whole(clip),
+      more = clip.more;
+    // "Show all" opens a folded message, and asks for the rest of a cut one too.
+    const rest =
+      more && !this.model.fetched.get(more.h)
+        ? () => this.model.fetchMore(more.h)
+        : undefined;
+    return html`${saidByUser(this.model, text, clip.text, rest)}${button}`;
   }
   /** Text that may be clipped, formatted as an agent's. */
   private prose(clip: Clip, draw: (text: string) => unknown = markdown) {

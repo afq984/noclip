@@ -1,4 +1,4 @@
-import { ownWords } from "./own-words.ts";
+import { saidByUser } from "./own-fold.ts";
 import type { ChatFilter, ChatMessage, ChatSlot } from "../shared/chat.ts";
 import { chatBlock, chatTimeline, transcriptChats } from "./chat-view.ts";
 import "./age.ts";
@@ -120,7 +120,7 @@ function pendingView(p: Pending, model: HubStore) {
     data-rid=${p.request.rid}
     data-state=${p.state}
   >
-    <div class="msg-user pending">${ownWords(p.label)}</div>
+    <div class="msg-user pending">${saidByUser(model, p.label)}</div>
     <div class="msg-meta">
       ${p.state === "sending" ? html`<span class="spinner" aria-hidden="true"></span>` : nothing}
       ${p.state === "held" ? "◷ Held on this device" : p.state === "queued" ? (model.agent?.box ? `◷ Waiting · goes in ${goesInMidTurn(model, model.agent) ? "at a safe point" : "after this turn"}` : "◷ Queued · sends when the turn ends") : p.state === "done" ? (p.result?.state === "done" && p.result.outcome === "delivered" ? `✓ ${model.agent?.box ? "Taken by the agent" : "Sent"} ${time(p.result.at)}` : "Delivery receipt") : "Sending…"}
@@ -705,6 +705,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     super.connectedCallback();
     // `toggle` doesn't bubble.
     this.addEventListener("toggle", this.toggled, true);
+    this.addEventListener("hub-hold", this.hold);
   }
   /** Keeps what the reader opens or closes: a folded group by each of its rows, since a page
    * may start in the middle of one. */
@@ -720,6 +721,12 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         row?.dataset.uid,
         details.open,
       );
+  };
+  /** Something is about to grow under the reader's finger: the end is no longer followed, so
+   * that the rows in sight stay. */
+  private hold = () => {
+    this.following = false;
+    this.rememberAnchor();
   };
   disconnectedCallback() {
     super.disconnectedCallback();

@@ -1384,6 +1384,20 @@ hub-new-agent {
 .msg-user:first-child {
   margin-top: 0;
 }
+hub-own-words,
+.own-fold,
+.own-fold-words {
+  display: block;
+}
+.own-fold--shut {
+  max-height: 12lh;
+  overflow: clip;
+}
+/* "Show all" and "Show more" stand under the words, at their edge. */
+.msg-user .more {
+  margin-bottom: calc(-1 * var(--space-2));
+  padding-inline: 0;
+}
 .msg-user + .msg-meta {
   justify-content: flex-end;
 }
@@ -5022,7 +5036,7 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   width: var(--media-max);
   max-width: 100%;
 }
-.message-text:not(:empty) + hub-sent-files {
+:is(.message-text:not(:empty), hub-own-words) + hub-sent-files {
   margin-top: var(--space-2);
 }
 
@@ -6505,12 +6519,12 @@ hub-sent-comments .comment-row > span {
   white-space: pre-wrap;
 }
 :is(
-  .message-text:not(:empty) + hub-sent-comments,
+  :is(.message-text:not(:empty), hub-own-words) + hub-sent-comments,
   .comment-row + .comment-row
 ) {
   border-top: 1px solid var(--border-strong);
 }
-.message-text:not(:empty) + hub-sent-comments {
+:is(.message-text:not(:empty), hub-own-words) + hub-sent-comments {
   margin-top: var(--space-2);
 }
 /* Its words stand where the comments' do. */

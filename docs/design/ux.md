@@ -1161,7 +1161,7 @@ The coordinator parses Claude Code and Codex into one record model; the client n
 
 | Record | Rendering |
 |---|---|
-| User prompt | a bubble on the right, no You label; as typed, with only text between single backticks on one line shown as code, which copies with its backticks, and lines that begin with `> ` drawn as quotes |
+| User prompt | a bubble on the right, no You label; as typed, with only text between single backticks on one line shown as code, which copies with its backticks, and lines that begin with `> ` drawn as quotes. One over about 14 lines is folded to 12 with "Show all" below them, and stays open once opened, also while it waits or after it failed, when what stands under the bubble stays in sight. Opening it keeps the text on screen where it is. Of one the hub cut, the head and end stand in the bubble and "Show all" asks for the rest too |
 | Assistant text | Markdown renders through `web/lit/markdown.ts`, adapted from Collie under MIT. Lists keep their levels. Code wraps, tables scroll sideways. Code has Copy: "Copied" for 2 s once the browser confirms, else "Couldn’t copy" with the code selected. |
 | Tool step | one folded row (§7.2) |
 | Thinking | folded "Thinking · 12s" with a greyed first line; redacted: "Thinking (hidden)"; setting Hidden drops it |

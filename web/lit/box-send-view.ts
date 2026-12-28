@@ -1,7 +1,7 @@
 import "./comment-list.ts";
 import { boxMachine } from "../shared/box-address.ts";
 import "./attachments.ts";
-import { ownWords } from "./own-words.ts";
+import { saidByUser } from "./own-fold.ts";
 import { html, nothing } from "lit";
 import { boxDropped, boxRecoveryText } from "../shared/recovery.ts";
 import type { Agent, TranscriptEvent } from "../shared/protocol.ts";
@@ -117,7 +117,7 @@ export function boxPending(
   const a = model.agent!;
   // As it will look once it's in, so that nothing jumps.
   const said = html`<div class="msg-user pending">
-    ${ownWords(m.text)}${
+    ${saidByUser(model, m.text)}${
       m.comments
         ? html`<hub-sent-comments
             .model=${model}

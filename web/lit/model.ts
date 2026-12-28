@@ -378,7 +378,11 @@ export class HubStore extends HubState {
   /** What the reader has opened, by `uid`, to stay open when a page replaces another. */
   readonly unfolded = new Set<string>();
   /** Keeps what was opened or closed. Without a `uid` the page alone remembers it. */
-  unfold(what: "tool" | "details" | "steps", uid?: string, open?: boolean) {
+  unfold(
+    what: "tool" | "details" | "steps" | "message",
+    uid?: string,
+    open?: boolean,
+  ) {
     if (uid) this.unfolded[open ? "add" : "delete"](`${what}:${uid}`);
   }
   private peerRefs = new Map<string, string[]>();
