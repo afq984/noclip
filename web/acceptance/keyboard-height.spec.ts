@@ -182,6 +182,15 @@ for (const left of [150, 175])
       await inSight(press, 0, left);
     });
 
+test("a notice above the places doesn't lie over the ticked one under a keyboard", async ({
+  page,
+}) => {
+  const { ticked } = await written(page, newAgent, [320, 568, 305], false);
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await expect(page.getByText("Needs a live connection")).toBeAttached();
+  await inSight(ticked.locator(".place-name"), 0, 305);
+});
+
 test("where there is room above the keyboard the field still shows six lines", async ({
   page,
 }) => {
