@@ -1279,21 +1279,28 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     const pending = chat ? [...slots.pending, ...m.chat.localPending] : [];
     const sub = page && !events.length ? subagentOf(m) : undefined;
     const opening = !page && !waiting && !unstarted && !cannot && !m.refusal;
-    const loading = keyed(
-      m.route,
-      html`<div
-        class="chat-edge opening-page"
-        role="status"
-        aria-label="Loading conversation"
-      >
-        <span class="spinner" aria-hidden="true"></span>
-      </div>`,
-    );
+    // Terminal Stop lives in the working row. Keep it available on a slow connection.
+    const loading =
+      opening && !own
+        ? keyed(
+            m.route,
+            html`<div class="opening-page">
+              <div
+                class="chat-edge"
+                role="status"
+                aria-label="Loading conversation"
+              >
+                <span class="spinner" aria-hidden="true"></span>
+              </div>
+              ${agent && !agent.box && !isBoxTarget(agent.m) ? this.renderTurn() : nothing}
+            </div>`,
+          )
+        : nothing;
     return html`<div class="col">
       ${sub ? subagentEmpty(m, sub) : nothing}
       ${page && !page.fromStart ? this.renderEarlier() : nothing}
       ${clearedAbove(m, page)}
-      ${unstarted ? nothing : waiting ? (own && agent.transcript !== false ? nothing : html`<p class="skeleton" role="status">${agent.transcript !== false ? "No conversation yet." : agent.box ? `This version of noclip can't show conversations with ${agent.harnessName}. This one is kept, and shows again after an update.` : "Transcript unavailable for this agent. Use Screen to see its output."}</p>`) : !page && (cannot || m.refusal) ? html`<div class="skeleton">${cannot ?? m.refusal}</div>` : opening && !own ? loading : nothing}
+      ${unstarted ? nothing : waiting ? (own && agent.transcript !== false ? nothing : html`<p class="skeleton" role="status">${agent.transcript !== false ? "No conversation yet." : agent.box ? `This version of noclip can't show conversations with ${agent.harnessName}. This one is kept, and shows again after an update.` : "Transcript unavailable for this agent. Use Screen to see its output."}</p>`) : !page && (cannot || m.refusal) ? html`<div class="skeleton">${cannot ?? m.refusal}</div>` : loading}
       ${
         this.turnList.length
           ? html`

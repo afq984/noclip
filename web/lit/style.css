@@ -6639,7 +6639,8 @@ hub-sent-comments .text-button {
 }
 /* A fast first page needs no loading indicator. */
 .opening-page {
-  animation: wait-for-page 300ms;
+  /* Keep the delay under reduced motion too. Only visibility changes. */
+  animation: wait-for-page 300ms !important;
 }
 @keyframes wait-for-page {
   from,

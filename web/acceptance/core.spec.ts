@@ -779,9 +779,10 @@ for (const state of ["exited", "none"] as const)
     else await expect(footer).not.toContainText("Ended");
   });
 
-test("opening a working agent waits for its conversation before showing activity", async ({
+test("opening a working agent delays the spinner and terminal Stop together", async ({
   page,
 }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await boot(page);
   await page.evaluate(() => {
     window.__mockHub!.holdPageReplies("conv.page", true);
@@ -795,8 +796,11 @@ test("opening a working agent waits for its conversation before showing activity
   await expect(transcript).toBeVisible();
   await expect(transcript).not.toContainText("Loading conversation");
   const row = transcript.locator(".working-row");
-  await expect(row).toHaveCount(0);
-  const spinner = transcript.locator(".opening-page .spinner");
+  const opening = transcript.locator(".opening-page");
+  await expect(opening).toHaveCSS("animation-name", "wait-for-page");
+  await expect(opening).toHaveCSS("animation-duration", "0.3s");
+  await expect(opening.getByTestId("stop")).toBeVisible();
+  const spinner = opening.locator(".spinner");
   await expect(spinner).toBeVisible();
   await page.evaluate(() =>
     window.__mockHub!.holdPageReplies("conv.page", false),
