@@ -283,7 +283,16 @@ type Notice struct {
 	Code   string `json:"code"`
 	Target string `json:"target,omitempty"`
 	Clip
-	Asked *Asked `json:"asked,omitempty"` // of the code "refused"
+	Asked   *Asked   `json:"asked,omitempty"`   // of the code "refused"
+	LeftOut *LeftOut `json:"leftOut,omitempty"` // of the code "left-out"
+}
+
+// LeftOut says whose settings the harness doesn't use, as the user hasn't trusted them. Command
+// is the program that asks for that in a terminal, and Answer is the choice there that trusts them.
+type LeftOut struct {
+	Folders []string `json:"folders"`
+	Command []string `json:"command"`
+	Answer  string   `json:"answer"`
 }
 
 // Asked says what the agent asked of the user or of noclip, which couldn't pass it on. The

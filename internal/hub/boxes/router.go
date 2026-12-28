@@ -121,7 +121,7 @@ func LockRuntime(root string) (*Manager, error) {
 	m := &Manager{grace: grace, abandon: abandon, ctx: ctx, cancel: cancel, requests: make(map[string][]*unitRequest),
 		runtime: root, dir: dir, lock: lock, routers: make(map[string]*router), found: make(map[string]*found), wakes: make(map[string]chan struct{}), output: make(chan struct{}, maxVisits)}
 	m.convs = newConvs(m.viewRecord, m.readSession)
-	m.convs.mark, m.convs.name, m.convs.asked = m.mark, m.nameSubagents, m.askedOf
+	m.convs.mark, m.convs.name, m.convs.said = m.mark, m.nameSubagents, m.saidOf
 	return m, nil
 }
 
