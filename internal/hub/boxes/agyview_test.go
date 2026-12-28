@@ -362,11 +362,15 @@ func TestAgyRefusedCall(t *testing.T) {
 	file.asks(0, "hello")
 	fails(1, "call_1", "user denied permission")
 	fails(2, "call_2", "no such file")
+	file.call(3, 3, "call_3", "done")
 	w := f.promptAgy(t, a.Agent, thread1, "one")
-	say(t, dir, `{"jsonrpc":"2.0","id":0,"method":"session/request_permission","params":{"sessionId":"`+thread1+`","toolCall":{"toolCallId":"call_1","kind":"execute","title":"make"},"options":[]}}`+"\n")
-	until(t, "the refusal", func() bool { return strings.Contains(codexSent(t, dir), "refuses:0") })
+	for n, call := range []string{"call_1", "call_3"} {
+		say(t, dir, fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"session/request_permission","params":{"sessionId":%q,"toolCall":{"toolCallId":%q,"kind":"execute","title":"make"},"options":[]}}`+"\n", n, thread1, call))
+		until(t, "the refusal", func() bool { return strings.Contains(codexSent(t, dir), fmt.Sprint("refuses:", n)) })
+	}
 	say(t, dir, acpReply("session/prompt", w.LineID, `{"stopReason":"end_turn"}`))
-	want := []string{"user hello", "call run_command", "result ", "notice refused", "call run_command", "result no such file"}
+	want := []string{"user hello", "call run_command", "result ", "notice refused", "call run_command", "result no such file",
+		"call run_command", "result done"} // refused, and run all the same: what it printed stays
 	page := f.page(t, a.Agent)
 	page.is(t, "the refused call", want...)
 	if n := page.have[2*4096].Events[2].Notice; n.Text != "make" || n.Asked.What != "command" {

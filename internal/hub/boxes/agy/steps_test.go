@@ -108,6 +108,26 @@ func TestTools(t *testing.T) {
 	}
 }
 
+// Tools that failed, made from a question that was answered.
+func TestFailedTool(t *testing.T) {
+	s, _ := database(t, "schema", "answered")
+	answered := readStep(t, s, 2)
+	head, _, ok := bytes.Cut(answered.body, []byte{0xe2, 0x08}) // field 140, the output
+	if !ok {
+		t.Fatal("no output")
+	}
+	for _, tc := range []struct{ printed, why, text string }{{"x", "no", "x"}, {"", "no", "no"}, {"", interrupted, ""}} {
+		r, n := answered, byte(len(tc.printed))
+		r.status, r.detail = 7, append([]byte{18, byte(len(tc.why))}, tc.why...)
+		r.body = append(append(bytes.Clone(head), 0xe2, 0x08, n+4, 18, n+2, 10, n), tc.printed...)
+		r.body[4] = 7 // the status again
+		got := r.decode(true).Events
+		if len(got) < 2 || got[1].Result == nil || got[1].Result.Status != "error" || got[1].Result.Text != tc.text || got[1].Result.Answers != nil {
+			t.Errorf("%+v: %+v", tc, got)
+		}
+	}
+}
+
 // What a request asked for, as 1.6.4 sent it.
 func TestReadRefused(t *testing.T) {
 	const call = `"params":{"toolCall":{"toolCallId":"a","kind":"%s","title":"make"}}}`

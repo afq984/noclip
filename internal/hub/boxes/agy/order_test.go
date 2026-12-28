@@ -69,7 +69,7 @@ func FuzzOrder(f *testing.F) {
 					want[3*spacing] = ">overlap2"
 					want[4*spacing] = "next"
 				case exited:
-					want[2*spacing] = "before-end!cut"
+					want[2*spacing] = "before-end!cut-off"
 				default:
 					want[2*spacing] = "before-end…"
 				}
