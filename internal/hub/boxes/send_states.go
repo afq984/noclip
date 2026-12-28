@@ -149,8 +149,8 @@ const saidStarted, saidRefused = 1 << 1, 1 << 2
 const sentReceipts = `((SELECT coalesce(sum(DISTINCT ` + receiptBit + `),0) ` + receiptEvents + `)+(coalesce(` + cancelled + `,0)))`
 
 // cancelled says of an Interrupt r of Antigravity's, whose input is i, whether it ended the turn that
-// it names, or is NULL while that goes on. It gets no answer of its own.
-const cancelled = `CASE WHEN r.kind='interrupt' AND r.line_version='` + agy.LineVersion + `' THEN (SELECT CAST(t.payload AS TEXT)->>'stopReason' IS 'cancelled'
+// it names, or is NULL while that goes on and if it wasn't written. It gets no answer of its own.
+const cancelled = `CASE WHEN r.kind='interrupt' AND i.outcome<>'notWritten' AND r.line_version='` + agy.LineVersion + `' THEN (SELECT CAST(t.payload AS TEXT)->>'stopReason' IS 'cancelled'
 	FROM box_events t INDEXED BY box_event_turn WHERE t.box=i.box AND t.instance=i.instance AND t.process=i.process
 	AND t.turn=r.turn AND t.kind='result' AND t.decision='applied') END`
 
