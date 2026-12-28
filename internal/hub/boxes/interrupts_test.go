@@ -39,6 +39,7 @@ type interruptPeer struct {
 	m      *Manager
 	b      box
 	k      child
+	agent  string
 	r      *router
 	n      int
 	unread atomic.Pointer[string]
@@ -50,8 +51,14 @@ type interruptPeer struct {
 
 func newInterruptPeer(t *testing.T) *interruptPeer {
 	m, f, b, l, k, r := stopFixture(t)
-	f.paired(t, "device")
-	p := &interruptPeer{fixture: f, m: m, b: b, k: k, r: r, writes: make(chan wire.Request, 9), reply: make(chan string)}
+	p := &interruptPeer{fixture: f, m: m, b: b, k: k, agent: firstLine, r: r}
+	p.answers(t, l)
+	return p
+}
+
+func (p *interruptPeer) answers(t *testing.T, l net.Listener) {
+	p.paired(t, "device")
+	p.writes, p.reply = make(chan wire.Request, 9), make(chan string)
 	p.unread.Store(new(string))
 	go func() {
 		for {
@@ -62,7 +69,6 @@ func newInterruptPeer(t *testing.T) *interruptPeer {
 			go p.serve(c)
 		}
 	}()
-	return p
 }
 
 func (p *interruptPeer) serve(c net.Conn) {
@@ -102,7 +108,7 @@ type sendAnswer struct {
 // press sends an Interrupt of a turn.
 func (p *interruptPeer) press(t *testing.T, turn string) <-chan sendAnswer {
 	p.n++
-	q := Send{Device: "device", RID: testRID(p.n), Box: p.b.ID, Agent: firstLine, Kind: "interrupt", Run: p.k.Job, Turn: turn}
+	q := Send{Device: "device", RID: testRID(p.n), Box: p.b.ID, Agent: p.agent, Kind: "interrupt", Run: p.k.Job, Turn: turn}
 	got := make(chan sendAnswer, 1)
 	go func() {
 		s, err := p.m.Send(t.Context(), q, 1<<10, 0)

@@ -134,7 +134,7 @@ type liveLoop struct {
 	*router
 	m      *Manager
 	own    *client.Box       // for waiting, which would hold up any other call
-	last   map[string]string // each run's input and start-up
+	last   map[string]string // each run's input and start-up, and an open turn that no frame tells of
 	busy   int32             // 1 while its agents write
 	news   chan error        // nil unless a wait is under way
 	stuck  sync.Map          // messages whose failure is logged, by number
@@ -193,6 +193,9 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 	kids, by, last := make([]child, len(all)), make(map[child]*liveAgent), make(map[string]string)
 	for i, a := range all {
 		kids[i], by[a.child], last[a.Run] = a.child, a, a.input+" "+a.startup
+		if a.turn && codecs[a.harness].opens { // which no frame tells of
+			last[a.Run] += " turn"
+		}
 		a.changed = x.last[a.Run] != last[a.Run]
 		if _, seen := x.last[a.Run]; !seen {
 			x.owed[a.Run] = true // an earlier hub may have saved a request and not answered it
