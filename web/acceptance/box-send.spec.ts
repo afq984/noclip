@@ -131,6 +131,18 @@ test("a message that may have arrived is sent again only after a yes", async ({
   await page.evaluate(() => window.__mockHub!.failNextBox("write_unknown"));
   await send(page, "Delete the old branch.");
   await expect(pending(page)).toContainText("could deliver it twice");
+  const refusal = page.getByTestId("send-refusal");
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const actions = await refusal
+      .getByRole("button")
+      .evaluateAll((buttons) =>
+        buttons.map((b) => b.getBoundingClientRect().top),
+      );
+    expect(actions).toHaveLength(3);
+    expect(new Set(actions).size).toBe(1);
+    await expect(refusal.locator("span").nth(1)).toBeHidden();
+  }
   page.once("dialog", (dialog) => void dialog.dismiss());
   await pending(page).getByRole("button", { name: "Send again" }).click();
   await page.waitForTimeout(200);
