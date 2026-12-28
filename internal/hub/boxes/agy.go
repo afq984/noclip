@@ -3,6 +3,7 @@ package boxes
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -103,14 +104,16 @@ func agyTakesNext(ctx context.Context, c *sql.Conn, g *gate, w *input, turn stri
 		w.Box, w.Instance, w.Process, w.HubID, w.Job, w.Source).Scan(&ok, &session, &call); err != nil || !ok || turn != "" {
 		return false, err
 	}
-	line, err := agyLine(agy.PromptLine(w.LineID, session, w.heldText()))
+	text := w.heldText()
+	line, err := agyLine(agy.PromptLine(w.LineID, session, text))
 	if err != nil {
 		return false, err
 	}
 	if err := sendAs(ctx, c, w, line); err != nil {
 		return false, err
 	}
-	if err := changeOne(ctx, c, "INSERT INTO agy_prompts(box,hub_id,answer,above) VALUES(?,?,?,?)", w.Box, w.HubID, call, g.above); err != nil {
+	words := sha256.Sum256([]byte(text))
+	if err := changeOne(ctx, c, "INSERT INTO agy_prompts(box,hub_id,answer,above,words) VALUES(?,?,?,?,?)", w.Box, w.HubID, call, g.above, words[:]); err != nil {
 		return false, err
 	}
 	return true, changeOne(ctx, c, "UPDATE box_drivers SET turn=? WHERE box=? AND job=? AND disposition='live' AND turn IS NULL",

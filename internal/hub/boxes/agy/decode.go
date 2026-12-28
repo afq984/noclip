@@ -310,6 +310,10 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 			switch r.StopReason {
 			case "end_turn":
 				p["status"] = "completed"
+				// A turn that an error stopped ends so too. Only its last message says that.
+				if why, failed := strings.CutPrefix(string(s.Said), "⚠ agent executor error: "); failed {
+					p["subtype"], p["status"], p["error"] = "error", "failed", clip(strings.TrimSpace(why))
+				}
 			case "cancelled":
 				p["status"] = "interrupted"
 			case "max_tokens", "max_turn_requests", "refusal":

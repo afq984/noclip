@@ -69,6 +69,10 @@ func TestAgyNotices(t *testing.T) {
 	if got, err := ReadTurns(t.Context(), p.db, p.b.ID, p.k.Job, 1); err != nil || got.Last != "failed" || got.Succeeded {
 		t.Errorf("the app is told of a turn that went %+v (%v)", got, err)
 	}
+	turn(starter, agySays("step-14", "\n⚠ agent executor error: Error 429\n"), ends, "ended its turn with an error: x. The error"+last+"Error 429")
+	if got, err := ReadTurns(t.Context(), p.db, p.b.ID, p.k.Job, 1); err != nil || got.Last != "failed" || got.Succeeded {
+		t.Errorf("the app is told of a turn that the model's error ended %+v (%v)", got, err)
+	}
 	turn(starter, "", `error":{"code":-1,"message":"no credit"}`, "ended its turn with an error: x. The error"+last+"no credit")
 
 	const question = "ended its turn with a question, which your next message to it answers: x. The question" + last + "Which color?\n> - [1] Blue"

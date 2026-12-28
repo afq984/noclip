@@ -183,13 +183,13 @@ func TestQueriesStayBounded(t *testing.T) {
 	p := newOutputPeer(t)
 	for name, query := range map[string]string{"states": sendStates + "m.rid=?", "hitters": hitters,
 		"old holds": selectInput + whereOld + " ORDER BY r.hub_id", "heads": selectInput + whereHead + " ORDER BY r.hub_id",
-		"written since": writtenSince, "unsettled": unsettled} {
+		"written since": writtenSince, "unsettled": unsettled, "next above": nextAbove} {
 		plan := queryPlan(t, p.db.DB, query)
-		if len(plan) < 6 {
+		if len(plan) < 5 {
 			t.Fatal(name, plan)
 		}
 		for _, step := range plan {
-			if !regexp.MustCompile(`hub_id=\?|hub_id>\?|SCAN json_each |^SCAN [dn]$|request_key=\?|rid=\?|turn=\?|end_offset<\?|^SEARCH [ac] .*kind=\?|INDEX box_request_held |^SEARCH s USING INDEX sqlite_autoindex_box_starts|^SEARCH (p|q|d|b|f|boxes|devices|box_drivers|box_instances|box_processes|agent_models|agent_starts) |INDEX box_pending_input `).MatchString(step) &&
+			if !regexp.MustCompile(`hub_id=\?|hub_id>\?|SCAN json_each |^SCAN [dn]$|request_key=\?|rid=\?|turn=\?|end_offset<\?|input_id>\?|^SEARCH [ac] .*kind=\?|INDEX box_request_held |^SEARCH s USING INDEX sqlite_autoindex_box_starts|^SEARCH (p|q|d|b|f|boxes|devices|box_drivers|box_instances|box_processes|agent_models|agent_starts) |INDEX box_pending_input `).MatchString(step) &&
 				(name != "unsettled" || step != "SEARCH r USING INDEX box_request_job (box=? AND job=?)") { // the run that ends, once
 				t.Errorf("%s: %s", name, step)
 			}

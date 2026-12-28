@@ -212,6 +212,25 @@ func TestLimitedOrRefusedPrompt(t *testing.T) {
 	}
 }
 
+// A model's error, as 1.6.4 told of one. Words before the last message don't count.
+func TestEndedByError(t *testing.T) {
+	says := func(step, text string) string {
+		return update(session, `{"sessionUpdate":"agent_message_chunk","messageId":"`+step+`","content":{"type":"text","text":"`+text+`"}}`)
+	}
+	const failed = "\\n⚠ agent executor error: Error 429, Message: No more.\\n"
+	for frames, want := range map[string]string{
+		says("step-1", "I'll look.") + says("step-3", failed):  "failed Error 429, Message: No more.",
+		says("step-1", failed) + says("step-3", "It's there."): "completed ",
+		says("step-1", "It said:"+failed):                      "completed ",
+	} {
+		out := replay(t, session, []byte(frames+rpc("session/prompt", 4, `"result":{"stopReason":"end_turn"}`)))
+		var p struct{ Status, Error string }
+		if len(out.Observations) != 1 || json.Unmarshal(out.Observations[0].Payload, &p) != nil || p.Status+" "+p.Error != want {
+			t.Errorf("%+v, want %q", p, want)
+		}
+	}
+}
+
 func TestUnknownStopReason(t *testing.T) {
 	out := replay(t, session, []byte(rpc("session/prompt", 4, `"result":{"stopReason":"future"}`)))
 	if len(out.Observations) != 1 {

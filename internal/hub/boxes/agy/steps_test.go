@@ -161,6 +161,19 @@ func TestReadRefused(t *testing.T) {
 	}
 }
 
+// An error that it tries again after, and the one that ends the turn.
+func TestErrorSteps(t *testing.T) {
+	s, _ := database(t, "schema", "steps")
+	r := readStep(t, s, 18)
+	for said, want := range map[string]string{"API error (attempt 2): Error 429": "error", "agent executor error: Error 429": "failed"} {
+		n := byte(len(said))
+		r.body = append([]byte{8, 17, 32, 3, 0xc2, 1, n + 4, 26, n + 2, 18, n}, said...)
+		if got := r.decode(true).Events; len(got) != 1 || got[0].Notice == nil || got[0].Notice.Code != want || got[0].Notice.Text != said {
+			t.Errorf("%s: %+v", want, got)
+		}
+	}
+}
+
 func TestDamagedStep(t *testing.T) {
 	s, db := database(t, "schema", "steps")
 	for _, edit := range []string{

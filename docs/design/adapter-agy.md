@@ -24,4 +24,16 @@ would have asked whether to trust the folder (**measured**). There is no setting
 agent in a folder is to trust what is in it. The same holds for Claude Code, not for Codex
 ([adapter-codex.md](adapter-codex.md)).
 
+**When the model can't answer.** With an error that may pass, as a used-up quota (429) or an overloaded provider (503),
+Antigravity asks again up to eight times, which takes about two and a half minutes. The page shows each error as it
+comes, and Interrupt works meanwhile. With others, as a login that is refused, the turn ends at once (**measured**).
+Either way Antigravity reports a turn like any other and says the error as its last message. The hub knows it by its
+first words, so the turn counts as failed: no push says that the agent is done, and an agent that waits for this one
+gets the error, not a result. Should a later version of Antigravity word it otherwise, the turn would count as done and
+the error would still be on the page.
+
+**Who sent a message.** Antigravity's file doesn't say, so the page takes it from the hub, which finds each message's row
+by what the turn did. Where that isn't sure, the row says "sender unknown", as for a message typed in the program's own
+terminal.
+
 **What stays on the computer.** Antigravity keeps each conversation, in plain text, below `~/.gemini/antigravity-cli`.
