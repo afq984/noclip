@@ -743,6 +743,23 @@ hub-new-agent {
 .new-agent {
   flex: 1;
 }
+/* The places give way first. If what stays still doesn't fit, as above a phone's keyboard, the
+   bottom scrolls, with the message held at its foot: the notes go under it, Start stays in sight. */
+.new-agent > .dock {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.new-agent .dock-inner {
+  flex-shrink: 0;
+}
+.new-agent .new-composer {
+  position: sticky;
+  bottom: 0;
+}
 @media (min-width: 900px) {
   .new-agent-back {
     display: none;
@@ -2962,6 +2979,16 @@ hub-ask > .ask[data-collapsed="false"] {
   display: block;
   width: 100%;
   field-sizing: content;
+}
+/* With little left above a phone's keyboard, the words scroll in fewer lines, two at the least,
+   so that the file row, the field and the button below it all stay in sight. */
+:root[data-keyboard] .composer .field {
+  max-height: clamp(
+    calc(2 * var(--leading-input) + 2 * 10px),
+    var(--app-height) - 14rem,
+    calc(6 * var(--leading-input) + 2 * 10px)
+  );
+  overflow-y: auto !important;
 }
 .composer .field::placeholder,
 .answer::placeholder {

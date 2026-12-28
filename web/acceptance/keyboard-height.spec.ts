@@ -91,6 +91,62 @@ for (const top of [0, 120])
     await expect.poll(() => shell(page)).toEqual([0, tall]);
   });
 
+for (const [what, path, box, button] of [
+  [
+    "Send",
+    "/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed",
+    ".composer",
+    "composer-send",
+  ],
+  ["Start", "/new?mock=1&scenario=box-host-mixed", ".new-composer", undefined],
+] as const)
+  test(`${what} stays in sight on a small phone with files and a long message`, async ({
+    page,
+  }) => {
+    // 305 px are left above the keyboard.
+    await page.setViewportSize({ width: 320, height: 568 });
+    await open(page, path);
+    await page.locator(`${box} input[type=file]`).setInputFiles(
+      ["a.md", "b.md"].map((name) => ({
+        name,
+        mimeType: "text/markdown",
+        buffer: Buffer.from("x"),
+      })),
+    );
+    const field = page.locator(`${box} textarea`);
+    const press = button
+      ? page.getByTestId(button)
+      : page.locator(`${box} [type=submit]`);
+    // Typed before the keyboard comes up, as after it was put away and called back.
+    await field.tap();
+    await field.fill("one\ntwo\nthree\nfour\nfive\nsix");
+    await keyboard(page, 568 - 305);
+    await inSight(press, 0, 305);
+    await inSight(page.locator(`${box} .att-tray`), 0, 305);
+    // Fewer lines show, and a finger can scroll to the rest.
+    expect(
+      await field.evaluate((element) => [
+        element.scrollHeight > element.clientHeight,
+        getComputedStyle(element).overflowY,
+      ]),
+    ).toEqual([true, "auto"]);
+  });
+
+test("where there is room above the keyboard the field still shows six lines", async ({
+  page,
+}) => {
+  await open(page, "/a/local/claude?mock=1");
+  const field = page.getByTestId("composer-input");
+  await field.tap();
+  await keyboard(page, keys);
+  await field.fill("one\ntwo\nthree\nfour\nfive\nsix");
+  expect(
+    await field.evaluate(
+      (element) => element.scrollHeight - element.clientHeight,
+    ),
+  ).toBe(0);
+});
+
 for (const [what, scenario] of [
   ["one question", ""],
   ["several questions", "&scenario=exact-question"],
