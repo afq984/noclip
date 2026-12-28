@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 
+	"github.com/afq984/noclip/internal/hub/boxes/agy"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
 	"github.com/afq984/noclip/internal/transcript"
@@ -86,9 +87,9 @@ func (v *codexView) OlderEntry(ctx context.Context, gen string, id int64, _ rang
 // viewError has the errors that readers know, those of a Claude Code conversation.
 func viewError(err error) error {
 	switch {
-	case errors.Is(err, os.ErrNotExist):
+	case errors.Is(err, os.ErrNotExist), errors.Is(err, agy.ErrNotReady):
 		return claude.ErrNoFile
-	case errors.Is(err, codex.ErrGone):
+	case errors.Is(err, codex.ErrGone), errors.Is(err, agy.ErrReplaced):
 		return claude.ErrReplaced
 	case errors.Is(err, codex.ErrReplaced):
 		return claude.ErrOtherFile
