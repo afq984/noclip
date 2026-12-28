@@ -131,6 +131,7 @@ begins anew with the message (**measured** for a command with 0.177.3 and 0.180.
 - **Going back a version while a command is under way:** the older hub doesn't know the answer, so all that's sent later
   waits, also after the turn, and in a review the inner turn is a conflict that suspends the agent. Stop and Resume help:
   the command is then "unconfirmed", and what waited says it wasn't sent (tried with the hub of 2026-12-28).
+  Nothing in the app says so. The user has to stop the agent, resume it, and send the unsent messages again by hand.
 - **In the file** a compact is a `compacted` row, also one of Codex's own, with the last turn's ID. Its summary is filed as
   if the agent had said it, with `compaction_output`, and isn't shown. One that failed leaves only the end of its turn, so
   the hub shows the command above that. A review is `EnteredReviewMode` with what was asked. The reviewer works in a thread
