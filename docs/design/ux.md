@@ -60,8 +60,8 @@ Wireframes use 40 columns and example names such as `api-refactor`, `devbox`, an
 - **Work in the background** (`background`, box and host agents). While `agents` run, the row reads
   Working, idle or not, and line 2 says "2 subagents". `commands` leave it Idle or Done, and line 2
   then says "1 command running". A row with nothing for line 2 is one line at a desk, except in a
-  narrow list, where the state word leads it; on a phone its line 2 is the folder, so that every row
-  has two lines and the names are evenly apart.
+  narrow list, where the state word leads it; on a phone its line 2 is the folder ("Home" for the home
+  itself), so that every row has two lines and the names are evenly apart.
   The conversation's header adds the counts to the state's word: "Working · 2 subagents",
   "Idle · 1 command running", "Working · 2 subagents · 1 command". With subagents only, the button
   is Send: no turn is open. A list that empties is shown a second longer, since a turn often starts

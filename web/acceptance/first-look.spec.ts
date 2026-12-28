@@ -63,6 +63,8 @@ test("every row on a phone is as high as one with two lines", async ({
   expect(await heights()).toEqual([50]);
   // One with nothing to say has its folder there, so its name is where the others' are.
   await expect(row(page, "a-2-idle").locator(".row-folder")).toBeVisible();
+  // A lone "~" would look like a stray mark.
+  await expect(row(page, "a-2-idle").locator(".row-folder")).toHaveText("Home");
   await scene(page, "a-2-idle", { background: { commands: 1 } });
   await expect(row(page, "a-2-idle").locator(".row-line2")).toBeVisible();
   expect(await heights()).toEqual([50]);

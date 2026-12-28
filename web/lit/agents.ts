@@ -54,6 +54,13 @@ export function needsYou(model: HubStore, a: Agent) {
 }
 /** A row stays its agent's element as others come in above it. */
 const agentKey = (a: Agent) => `${a.m}/${a.term}`;
+/** A box's or host agent's folder is named from its home, and a lone "~" would look like a stray
+ * mark under a name. */
+function rowFolder(a: Agent) {
+  if (!a.box) return a.cwd;
+  const folder = shownFolder(a.cwd ?? "");
+  return folder === "~" ? "Home" : folder;
+}
 @customElement("hub-agents")
 export class HubAgents extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor model!: HubStore;
@@ -309,9 +316,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
         // its two lines and the names are evenly apart (style.css shows it there only).
         (compact || !rest.length) && (a.cwd || a.box)
           ? html`<span class="row-folder"
-              ><bdi dir="ltr"
-                >${a.box ? shownFolder(a.cwd ?? "") : a.cwd}</bdi
-              ></span
+              ><bdi dir="ltr">${rowFolder(a)}</bdi></span
             >`
           : nothing
       }
