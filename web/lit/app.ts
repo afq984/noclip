@@ -93,7 +93,9 @@ import type { Key } from "../shared/protocol.ts";
 import { consumePushOpen } from "../client/index.ts";
 import { Connection } from "./connection.ts";
 import "./pairing.ts";
-import { identity, HubStore } from "./model.ts";
+import { echoCovered, identity, HubStore } from "./model.ts";
+import { recallStep, spoken } from "./recall.ts";
+import type { Recalled } from "./recall.ts";
 import type { HubTranscript } from "./transcript.ts";
 import { awayLine } from "./transcript.ts";
 import { isNotice, sender } from "./event.ts";
@@ -805,6 +807,52 @@ export class HubApp extends SignalWatcher(LitElement) {
     );
   };
   /** The keys of the command menu, at a desk. False for one that's the field's. */
+  private recalled?: Recalled;
+  /** At a desk, Up in the empty field brings back what was said last, Up again what came before
+   * it, and Down leads back (recall.ts). */
+  private recallKey(e: KeyboardEvent) {
+    const up = e.key === "ArrowUp";
+    if (!up && e.key !== "ArrowDown") return;
+    if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.isComposing)
+      return;
+    const m = this.hub;
+    if (!atDesk() || m.chat.route) return;
+    const field = e.target as HTMLTextAreaElement,
+      events = m.page?.events ?? [];
+    const said = spoken(events, [
+      ...m.sends.flatMap((p) =>
+        p.request.kind === "text" && !echoCovered(p, m.page)
+          ? [p.request.payload.text]
+          : [],
+      ),
+      ...m.boxSends.of(m.agent).flatMap((x) => {
+        const echo = x.state?.promptUid;
+        return echo && events.some((got) => got.uid === echo) ? [] : [x.text];
+      }),
+    ]);
+    const draft = m.draftKey,
+      had = field.value;
+    const back = recallStep(up, field, this.recalled, draft, said.length);
+    // Past what's loaded there may be more: it's read for the next press.
+    if (up && (back === undefined ? !had : back === said.length - 1))
+      m.earlier();
+    if (back === undefined) return;
+    e.preventDefault();
+    const put = (text: string) => {
+      // A text the hub cut arrives later: not into another draft, or over new words.
+      if (m.draftKey !== draft || field.value !== had) return;
+      field.value = text;
+      field.setSelectionRange(field.value.length, field.value.length);
+      field.scrollTop = field.scrollHeight;
+      m.setDraft(field.value);
+      this.recalled = { draft, back, text: field.value };
+      this.resizeComposer(field);
+    };
+    const clip = said.at(-1 - back);
+    if (back < 0 || !clip) put("");
+    else if (!clip.more) put(clip.text);
+    else void m.wholeText(clip.more.h).then(put, () => {});
+  }
   private commandKey(
     e: KeyboardEvent,
     rows: MenuRow[],
@@ -1205,6 +1253,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             }}
             @keydown=${(e: KeyboardEvent) => {
               if (rows.length && this.commandKey(e, rows, marked, pick)) return;
+              this.recallKey(e);
               enterToSend(e, () => {
                 // As Send does. Never the Stop that stands there with nothing typed.
                 if (!disabled)
@@ -1620,7 +1669,10 @@ export class HubApp extends SignalWatcher(LitElement) {
               m.setDraft(el.value);
               this.resizeComposer(el);
             }}
-            @keydown=${(e: KeyboardEvent) => enterToSend(e, () => {})}
+            @keydown=${(e: KeyboardEvent) => {
+              this.recallKey(e);
+              enterToSend(e, () => {});
+            }}
           ></textarea>
           <hub-quote .draft=${m.draftKey}></hub-quote>
           <div class="composer-hint composer-hint--whole composer-resume">
