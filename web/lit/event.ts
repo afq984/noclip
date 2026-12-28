@@ -941,10 +941,12 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
           !named &&
           !e.agent?.desc &&
           e.name !== planning &&
-          !repeats(e.title, row);
+          !repeats(e.title, row) &&
+          !(e.query && repeats(e.title, e.query));
         const command = e.command && (cut || e.path) ? e.command : undefined;
+        // As it ran, spaces and all: the row has a title made of it, on one line.
         const searched =
-          e.query && !repeats(e.query, row)
+          e.query && !row.startsWith(e.query)
             ? `Search: ${e.query} ${e.where ?? ""}`
             : e.query && e.where
               ? `in ${e.where}`
@@ -1052,7 +1054,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
             ${titled ? html`<p class="desc">${e.title}</p>` : nothing}
             ${openFile === nothing ? nothing : html`<div class="step-files">${openFile}</div>`}
             ${command ? this.clip(command) : nothing}
-            ${searched ? html`<p>${searched}</p>` : nothing}
+            ${searched ? html`<p class="searched">${searched}</p>` : nothing}
             ${url ? html`<p>${url}</p>` : nothing}
             ${e.diff && !r?.diff ? this.fullDiff(e.diff, row) : nothing}
             ${desc ? html`<p>${desc}</p>` : nothing}

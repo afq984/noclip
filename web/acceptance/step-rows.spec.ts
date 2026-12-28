@@ -834,6 +834,39 @@ test("of a change's or a to-do list's one-line reply, only the tool's word that 
   await expect(page.locator(".tool-result:visible pre")).toHaveText(said);
 });
 
+test("an opened search shows its query with the spaces it ran with", async ({
+  page,
+}) => {
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await expect(page.getByTestId("transcript")).toBeVisible();
+  await page.evaluate(() => {
+    const search = {
+      kind: "call" as const,
+      name: "Grep",
+      tool: "search" as const,
+      // As the hub titles it: on one line.
+      title: "func main",
+      query: "func  main",
+    };
+    window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [
+      { ...search, id: "900:0", callId: "c1" },
+      { id: "901:0", kind: "text", text: "And in one folder." },
+      { ...search, id: "902:0", callId: "c2", path: "/w/cmd" },
+    ]);
+  });
+  const bodies = page.getByTestId("tool-body");
+  for (const row of await page.getByTestId("tool-toggle").all())
+    await row.click();
+  for (const i of [0, 1]) {
+    await expect(bodies.nth(i)).toContainText("Search: func  main", {
+      useInnerText: true,
+    });
+    // The title says nothing that the query doesn't.
+    await expect(bodies.nth(i).locator(".desc")).toHaveCount(0);
+  }
+});
+
 for (const size of sizes) {
   test(`an opened step says what it was asked once, in one panel as wide as the text, ${size.name}`, async ({
     newPage,

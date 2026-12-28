@@ -1730,6 +1730,10 @@ div.step--said:hover {
   margin: 0;
   padding: var(--space-2) var(--space-3);
 }
+/* A query as it ran: two spaces in it are two. */
+.step-body .searched {
+  white-space: pre-wrap;
+}
 /* Its items have marks of their own. */
 :is(.tool-step, .subagent-card) > .step-body ul.plan {
   list-style: none;
