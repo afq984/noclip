@@ -1215,6 +1215,16 @@ hub-new-agent {
 .conv-title .meta > span {
   flex: none;
 }
+/* What runs beside the turn gives way only once the location is gone. */
+.conv-title .meta > .beside {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.beside > * + * {
+  margin-left: var(--space-1);
+}
 .conv-title .meta > .managed {
   display: flex;
   gap: var(--space-1);
@@ -1226,9 +1236,11 @@ hub-new-agent {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* The location takes only what the others leave, so it gives way before any of them does. From a
+   basis of its own it would take a fraction of a pixel from them, and that shows as a "…". */
 .conv-title .meta > .where {
-  flex: 0 1 auto;
-  flex-shrink: 1000; /* the location gives way before "managed by" */
+  flex: 1 1 0;
+  max-width: max-content;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1242,13 +1254,13 @@ hub-new-agent {
 }
 .conv-title .meta .where--box > .where-label,
 .conv-title .meta .where--box > .where-rest {
-  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .conv-title .meta .where--box > .where-label {
-  flex-shrink: 1000; /* before "managed by" */
+  flex: 1000 1 0; /* before what follows it */
+  max-width: max-content;
 }
 .conv-title .meta .where--box > .where-rest {
   flex: 1 1 0; /* only what the others leave: a long path never cuts the name */

@@ -63,3 +63,44 @@ test("and where no turn follows, it goes", async ({ page }) => {
   await expect(head(page)).toContainText("Idle");
   await expect(head(page)).not.toContainText("subagent");
 });
+
+test("on the narrowest phone a count that doesn't fit is cut with …", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await open(page);
+  await scene(page, { background: { agents: 1, commands: 2 } });
+  await expect(head(page)).toContainText("· 2 commands");
+  // Everything that reaches past the line's end is in something that says so.
+  await expect
+    .poll(() =>
+      head(page).evaluate((line) => {
+        const end = line.getBoundingClientRect().right;
+        return [...line.querySelectorAll(":scope > *")].filter(
+          (part) =>
+            part.getBoundingClientRect().right > end + 0.5 &&
+            getComputedStyle(part).textOverflow !== "ellipsis",
+        ).length;
+      }),
+    )
+    .toBe(0);
+  expect(
+    await head(page)
+      .locator(".beside")
+      .evaluate((part) => part.scrollWidth > part.clientWidth),
+  ).toBe(true);
+  // What fits with the location cut is whole: not a fraction of a pixel of it goes to the location.
+  await scene(page, { status: "idle", background: { commands: 2 } });
+  await expect(head(page)).toContainText("2 commands running");
+  await expect
+    .poll(() =>
+      head(page)
+        .locator(".beside")
+        .evaluate(
+          (part) =>
+            part.lastElementChild!.getBoundingClientRect().right -
+            part.getBoundingClientRect().right,
+        ),
+    )
+    .toBeLessThanOrEqual(0);
+});
