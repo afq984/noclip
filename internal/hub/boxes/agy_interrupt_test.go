@@ -134,6 +134,28 @@ func TestAgyInterruptLate(t *testing.T) {
 	})
 }
 
+// The turn's end says nothing of an Interrupt that wasn't written.
+func TestAgyInterruptAgain(t *testing.T) {
+	p := newAgyInterruptPeer(t)
+	var rids []string
+	for _, end := range []string{"notWritten", "written"} {
+		got := p.press(t, p.turn)
+		<-p.writes
+		p.want(t, got, "sending")
+		p.reply <- end
+		p.settled(t)
+		rids = append(rids, testRID(p.n))
+	}
+	p.c.writes(t, p.c.k, p.result("cancelled"))
+	p.later(t, "done delivered acknowledged")
+	s, _, err := ReadSend(t.Context(), p.db, "device", rids[0])
+	check(t, err)
+	if s.Outcome != "refused" || s.Reason != "not_written" || len(s.Receipt) > 0 {
+		t.Errorf("the one not written reads %+v", s)
+	}
+	p.goesOn(t, true, "")
+}
+
 func (p *agyInterruptPeer) settled(t *testing.T) {
 	t.Helper()
 	until(t, "the write", func() bool { return count(t, p.db, "box_inputs WHERE outcome='pending'") == 0 })
