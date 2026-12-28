@@ -37,4 +37,13 @@ the error would still be on the page.
 by what the turn did. Where that isn't sure, the row says "sender unknown", as for a message typed in the program's own
 terminal.
 
+**Updates and going back.** An agent runs on through both, also in the middle of an answer or with a question open. A
+version that doesn't offer Antigravity still shows its agents and can stop them, but it writes to none and resumes none:
+the page says that it can't with this version. What was sent before waits, and goes out once when a version that offers
+them is back; the question can be answered then. An agent saved with `default` still asks after an update, after the way
+back and after each Resume (**measured**, by the arguments of its processes and by commands that it had to ask for).
+
+**After a Resume** Antigravity puts a message of its own before the next one, that its subagents and background tasks
+were stopped. The page has it as "System" (**measured**).
+
 **What stays on the computer.** Antigravity keeps each conversation, in plain text, below `~/.gemini/antigravity-cli`.
