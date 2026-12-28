@@ -2111,6 +2111,24 @@ test("a typed folder can be corrected, and stays listed after leaving", async ({
   await expect(screen.getByRole("alert")).toContainText("Can't use this path");
 });
 
+test("a long refused path leaves the places where they were", async ({
+  page,
+}) => {
+  const screen = await newAgentScreen(page);
+  await screen.getByRole("button", { name: /Home/ }).click();
+  const path = "~/" + "folder/".repeat(25) + "missing";
+  await typeFolder(page, path);
+  await screen.getByRole("textbox", { name: "Message" }).fill("go");
+  const place = screen.getByRole("button", { pressed: true });
+  const before = await place.boundingBox();
+  await page.evaluate(() => window.__mockHub!.failNextBox("folder"));
+  await screen.getByRole("button", { name: "Start", exact: true }).click();
+  const alert = screen.getByRole("alert");
+  await expect(alert).toContainText(path);
+  await expect(alert).toBeInViewport({ ratio: 1 });
+  expect(await place.boundingBox()).toEqual(before);
+});
+
 test("no place moves when a notice comes or goes, or an agent turns up", async ({
   page,
 }) => {

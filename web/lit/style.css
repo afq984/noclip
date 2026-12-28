@@ -893,10 +893,15 @@ hub-new-agent {
 .start-notes:has(> [role="alert"]) :is(.host-note, .start-why) {
   visibility: hidden;
 }
+/* The hidden note sets the height. Even a long folder name scrolls within it. */
 .start-notes > .box-notice[role="alert"] {
   grid-area: 1 / 1;
-  align-self: center;
+  contain: size;
+  align-content: safe center;
   margin: 0 var(--space-1) var(--space-2);
+}
+.places-notes > .start-refused,
+.start-notes > .box-notice[role="alert"] {
   color: var(--danger);
   max-height: 25dvh;
   overflow: auto;
