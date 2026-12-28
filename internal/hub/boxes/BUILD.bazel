@@ -124,6 +124,7 @@ go_test(
         "agentstop_test.go",
         "agy_kill_test.go",
         "agy_live_test.go",
+        "agy_prompts_test.go",
         "agy_test.go",
         "answers_test.go",
         "aside_test.go",

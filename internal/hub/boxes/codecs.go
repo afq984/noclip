@@ -31,6 +31,7 @@ type codec struct {
 	earlyRefusal  bool                                                           // requests may precede even the handshake reply
 	assigns       bool                                                           // the harness assigns the session
 	receipt       func(adapter.Observation) []byte                               // the harness can open a turn at a receipt
+	opens         bool                                                           // the write of a prompt opens its turn: nothing that comes says so
 	view          *viewHooks
 	launch        func(*router, context.Context, startIntent, registryScan, messaging, startIn) (start, error)
 	modes         []string // those that an agent of it can be saved in
