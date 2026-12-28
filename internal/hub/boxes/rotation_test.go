@@ -554,3 +554,31 @@ func TestUnreadLimit(t *testing.T) {
 		}
 	}
 }
+
+// A restored database can be many journal lengths behind both pipes.
+// Count only retained bytes, even when reopening an existing suspension.
+func TestUnreadLimitAfterGap(t *testing.T) {
+	p := readyPeer(t)
+	const old = 70 << 20
+	s := wire.Process{Stdout: wire.Stream{End: old}, Stderr: wire.Stream{End: old}}
+	ch := p.visit(t, outputPass{}, s)
+	for _, stream := range []string{"stdout", "stderr"} {
+		p.wantRead(t, stream, 0, 0)
+		check(t, wire.Write(p.c, wire.Reply{Error: "gap", First: old}))
+	}
+	finishPass(t, ch, false)
+	p.status(t, p.k, "ready/open")
+
+	s.Stdout.End += unreadLimit / 2
+	s.Stderr.End += unreadLimit/2 - 1
+	ch = p.visit(t, outputPass{}, s)
+	p.wantRead(t, "stdout", s.Stdout.End, 0)
+	check(t, wire.Write(p.c, wire.Reply{First: old}))
+	p.wantRead(t, "stderr", s.Stderr.End, 0)
+	check(t, wire.Write(p.c, wire.Reply{First: old}))
+	prev := finishPass(t, ch, false)
+	p.status(t, p.k, "ready/open")
+	s.Stderr.End++
+	finishPass(t, p.visit(t, prev, s), false)
+	p.status(t, p.k, "ready/closing")
+}

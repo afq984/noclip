@@ -426,7 +426,7 @@ func TestReadGap(t *testing.T) {
 			if failed == "stderr" {
 				bad, good = good, bad
 			}
-			if bad != (streamProgress{Stalled: true}) || good != (streamProgress{End: n, Stalled: true}) {
+			if bad != (streamProgress{Stalled: true, first: tc.reply.First}) || good != (streamProgress{End: n, Stalled: true}) {
 				t.Fatalf("gap result %+v", got)
 			}
 			var fault bool

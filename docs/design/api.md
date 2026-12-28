@@ -1188,7 +1188,7 @@ resolver, so private names may be visible.
   A gap, an invalid offset, an uncertain match to the hub's records or an unfamiliar turn outcome
   suspends the agent with Stop available. The hub never assumes a turn ended from an unknown status.
   It uses the Stop signal timers. `driver.cutOff` is `protocol`, `session` for an unexpected conversation change,
-  or `limit` when a suspended agent reaches 64 MiB unread across both pipes.
+  or `limit` when a suspended agent has 64 MiB unread still in the box across both pipes.
   The run reports stopping, then stopped or failed if it never became ready. It never sets `userStopped`.
   An idle agent cut off after readiness also needs attention. `closedQuestions` holds the last open prompts for
   display. A held message comes back refused as `agent_gone`. A missing receipt still means unconfirmed.

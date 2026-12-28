@@ -3,9 +3,11 @@ package boxes
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"slices"
 	"time"
 
+	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/wire"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
@@ -162,7 +164,9 @@ func (r *router) readBox(ctx context.Context, known []child, prev outputPass, co
 		if got.automatic || !got.Capped {
 			continue
 		}
-		if p.Stdout.End-got.savedOut < unreadLimit-max(0, p.Stderr.End-got.savedErr) {
+		over := r.overLimit(ctx, k, &got, p)
+		pass.seen[k] = got
+		if !over {
 			continue
 		}
 		if err := r.limitUnread(ctx, k); err != nil {
@@ -192,8 +196,50 @@ func (r *router) readBox(ctx context.Context, known []child, prev outputPass, co
 }
 
 // A suspended agent must not consume the shared journal indefinitely.
-// Use the watched ends and committed positions, not the transient read cursor.
+// Gaps and emergency acknowledgements can outrun the saved offsets.
+// Keep those offsets intact for admission and loss accounting.
 const unreadLimit = 64 << 20
+
+func (r *router) overLimit(ctx context.Context, k child, got *readProgress, p wire.Process) bool {
+	first := func(name string, stream streamProgress, saved int64) int64 {
+		if to, ok := r.dropped.Load(agentFailure{k, name}); ok {
+			saved = max(saved, to.(int64))
+		}
+		return max(saved, stream.first)
+	}
+	full := func() bool {
+		out := max(0, p.Stdout.End-first("stdout", got.Stdout, got.savedOut))
+		diag := max(0, p.Stderr.End-first("stderr", got.Stderr, got.savedErr))
+		return out >= unreadLimit-diag
+	}
+	if !full() {
+		return false
+	}
+	if !got.restored {
+		return true
+	}
+	// A restored suspension skipped both reads. Ask at the watched ends
+	// without acknowledging anything. In doubt leave the agent suspended.
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	confirm := func(name string, end int64, stream *streamProgress) bool {
+		if end == 0 {
+			return true
+		}
+		out, err := r.client.Read(ctx, k.Process, name, end, 0)
+		if gap, ok := errors.AsType[*client.GapError](err); ok {
+			stream.first = gap.First
+			return true
+		}
+		stream.first = out.First
+		return err == nil
+	}
+	if !confirm("stdout", p.Stdout.End, &got.Stdout) || !confirm("stderr", p.Stderr.End, &got.Stderr) {
+		return false
+	}
+	got.restored = false
+	return full()
+}
 
 func (r *router) limitUnread(ctx context.Context, k child) error {
 	return r.local.db.Tx(ctx, func(c *sql.Conn) error {

@@ -16,6 +16,7 @@ import (
 type commitOutput func(context.Context, child, claude.Input, claude.Output, ...streamRange) error
 
 type streamProgress struct {
+	first   int64 // oldest byte still in the box after a gap
 	End     int64 // read cursor, including any uncommitted suffix
 	EOF     bool  // confirmed at the committed position
 	Full    bool
@@ -27,6 +28,7 @@ type readProgress struct {
 	savedOut, savedErr int64 // committed offsets, excluding any read-ahead
 	More, Partial      bool
 	Capped             bool // no further reads on either pipe
+	restored           bool // already capped when loaded, no fresh pipe positions
 	automatic          bool // closing because of the fault
 	Failed             bool // the visit ended in an error of the agent's own
 }
@@ -87,6 +89,7 @@ func (s *streamProgress) read(ctx context.Context, b *client.Box, process int, s
 		f := streamRange{Stream: stream, Start: saved, Code: "gap"}
 		if missing && gap.First > saved {
 			f.End = &gap.First
+			s.first = gap.First
 		}
 		*faults = append(*faults, f)
 		s.Stalled = true
@@ -200,6 +203,7 @@ func (x *outputReader) drain(ctx context.Context, r *router, unchanged int64) er
 		return err
 	}
 	if x.Capped {
+		x.restored = true
 		return nil
 	}
 	for round := 1; ; round++ {
