@@ -413,6 +413,9 @@ type Box struct {
 	// Models are Claude Code's of these, for an app from before ModelsOf.
 	Models   []ModelChoice `json:"models,omitempty"`
 	Deletion *Deletion     `json:"deletion,omitempty"`
+	// LoginCopied is when the box last got a copy of a harness's login again,
+	// in Unix milliseconds.
+	LoginCopied map[string]int64 `json:"loginCopied,omitempty"`
 }
 
 // ModelUse is a model that an agent is to use, in its harness's words, and its level of effort,

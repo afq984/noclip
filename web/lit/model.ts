@@ -22,6 +22,7 @@ import { failureSeen, firstList, resultsSeen } from "./boxes.ts";
 import { BoxResumes, type Resume } from "./box-resume.ts";
 import { LeftEnds } from "./left.ts";
 import { AgentStops } from "./agent-stop.ts";
+import { BoxLogins } from "./box-login.ts";
 import { BoxCreate } from "./box-create.ts";
 import type { Creating } from "./box-create.ts";
 import { boxText, BoxSends } from "./box-send.ts";
@@ -265,6 +266,7 @@ export class HubStore extends HubState {
     // The hub keeps a Create's key per device: sent again by a new one, it makes a second box.
     if (before && before !== device) {
       this.boxCreate.reset();
+      this.boxLogins.reset();
       void this.storage.set("boxCreate", undefined);
       // As much holds for a start, which would be a second agent.
       this.agentStart.elsewhere(this);
@@ -944,6 +946,7 @@ export class HubStore extends HubState {
   readonly boxAsks = new BoxAsks();
   readonly tasks = new TaskLists();
   readonly boxCreate = new BoxCreate();
+  readonly boxLogins = new BoxLogins();
   readonly agentStart = new AgentStart();
   readonly boxResumes = new BoxResumes();
   readonly continues = new Continues();
@@ -2031,6 +2034,7 @@ export class HubStore extends HubState {
     this.boxes = [];
     this.boxSupport = undefined;
     this.boxCreate.reset();
+    this.boxLogins.reset();
     this.boxSends.reset();
     this.boxAnswers.reset();
     this.boxFiles.reset();

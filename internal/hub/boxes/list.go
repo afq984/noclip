@@ -76,6 +76,9 @@ func (r records) view(ctx context.Context, id string, last *found) (hub.Box, err
 		}
 		return v, nil
 	}
+	if v.LoginCopied, err = r.loginsCopied(ctx, id); err != nil {
+		return v, err
+	}
 	for _, h := range Harnesses() {
 		if !h.Models || !slices.Contains(v.Harnesses, h.Kind) {
 			continue
@@ -154,4 +157,26 @@ func SendVersion(ctx context.Context, db *store.Store, device string) (v int64, 
 func hasTables(ctx context.Context, db *store.Store) (found bool, err error) {
 	err = db.DB.QueryRowContext(ctx, "SELECT count(*)>0 FROM sqlite_schema WHERE name='boxes'").Scan(&found)
 	return found, err
+}
+
+// loginsCopied is when each harness's login was last copied into the box again.
+func (r records) loginsCopied(ctx context.Context, id string) (map[string]int64, error) {
+	rows, err := r.db.DB.QueryContext(ctx, "SELECT harness,copied_at FROM login_copies WHERE box=?", id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var copied map[string]int64
+	for rows.Next() {
+		var harness string
+		var at int64
+		if err := rows.Scan(&harness, &at); err != nil {
+			return nil, err
+		}
+		if copied == nil {
+			copied = map[string]int64{}
+		}
+		copied[harness] = at
+	}
+	return copied, rows.Err()
 }

@@ -6,6 +6,7 @@ import { messagesWait } from "./agent-stop.ts";
 import { boxOf } from "./boxes.ts";
 import { reportOf } from "./harness.ts";
 import { startTakesFiles } from "./box-files.ts";
+import { copiesLogins } from "./box-login.ts";
 import type { HubStore } from "./model.ts";
 import { canStartAgents } from "./new-agent.ts";
 import { stepIcon } from "./icons.ts";
@@ -201,6 +202,14 @@ export function loginNotice(model: HubStore) {
   const box = boxOf(model, a);
   if (!box || box.kind === "host") return nothing;
   const name = reportOf(model, a.kind)?.name ?? a.harnessName;
+  const copied = box.loginCopied?.[a.kind ?? ""];
+  // A login copied since: the next message is the way to see whether it is taken.
+  if (copied && copied > a.loginRejectedAt)
+    return html`<p class="system-note" data-testid="login-copied" role="status">
+      ${name} login copied at
+      ${new Date(copied).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.
+      Send your message again.
+    </p>`;
   return html`<section
     class="start-failed turn-failed"
     data-testid="login-rejected"
@@ -209,5 +218,22 @@ export function loginNotice(model: HubStore) {
     <p class="start-failed-head">
       Box ${box.label}'s ${name ? name + " " : ""}login was rejected.
     </p>
+    ${
+      a.kind && copiesLogins(model, box) && box.harnesses.includes(a.kind)
+        ? html`<button
+            type="button"
+            class="btn btn-quiet"
+            @click=${(event: Event) =>
+              event.currentTarget!.dispatchEvent(
+                new CustomEvent("box-sheet", {
+                  detail: { box: box.box, copy: a.kind },
+                  bubbles: true,
+                }),
+              )}
+          >
+            Copy login again…
+          </button>`
+        : nothing
+    }
   </section>`;
 }

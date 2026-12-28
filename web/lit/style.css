@@ -792,8 +792,11 @@ hub-agents .pane-header .reload {
   max-width: 100%;
   white-space: normal;
 }
-.box-sheet-title + .box-sheet-act {
+.box-sheet-title + :is(.box-sheet-act, .copy-login) {
   margin-top: var(--space-4);
+}
+hub-box-sheet .box-harnesses {
+  margin-bottom: var(--space-4);
 }
 /* The screen itself is the conversation's pane, whatever element holds it. */
 hub-new-agent {

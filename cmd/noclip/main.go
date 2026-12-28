@@ -641,6 +641,7 @@ func run() error {
 		web.handler.Boxes.Create, web.handler.Boxes.Power = host.create(serving), host.power(serving)
 		host.drain = web.handler.Notify.Drain
 		if off == nil {
+			web.handler.Boxes.CopyLogin = host.copyLogin(serving)
 			web.handler.Boxes.Delete = func(id string, leave bool) error {
 				m, s, err := host.ready(serving, id)
 				if err != nil {

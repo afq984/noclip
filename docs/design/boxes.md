@@ -407,6 +407,12 @@ or reply. The receiver checks the length before allocating the body. The
 - List processes, exits and output status, optionally waiting for a change.
 - Forget an exited process and discard its remaining output.
 - Stop the box.
+- Attach (`attach`, where the box's greeting has `"can": ["attach"]`): run a program on a connection of its
+  own. The box checks the program and the folder, answers `accepted` and then starts it with the connection
+  as its input and output; there are no more frames. It has no ID, record or exit status, so the program says
+  itself that it succeeded. It ends with the connection (`SIGTERM`, `SIGKILL` a second later) or with the
+  program, and what is left of its process group, on Host of a cgroup made for it, is killed. 32 at once.
+  Copying a box's logins again uses it.
 - Read a regular file in the box (`file`, no child number). The absolute path is at most 4096 UTF-8 bytes
   without control characters. Count zero returns metadata alone. Otherwise the box returns up to 96 KiB at
   the requested offset. [FileReply](../../internal/box/wire/file.go) carries either a chunk or an error.
@@ -1275,7 +1281,7 @@ the hub.
 | Logout with and without linger, in two test accounts over ssh | `internal/box/live` (`TestLogout`), live |
 | Host mounts made after a box starts, or between the launcher's last check and its exec, never reach it; the step can't be skipped, and the inner stage run by hand refuses | `internal/box/escape` (`TestPropagation`), `internal/box/launch` (`TestMountBeforeExec`), `cmd/noclip` (`TestBoxStartNamespace`, `TestBoxLaunchByHand`) |
 | The handoff: the box process gets null, the journal, null and its own listening socket on 0 to 3, with descriptor 3 free or taken and standard descriptors closed on entry | `internal/box/launch` (`TestHandoff`) |
-| Login copies | `internal/box/creds`, with its own bubblewrap command and starts at the wire level; not yet through the launcher and the client |
+| Login copies | `internal/box/creds` (`TestCommand*`), through the box program and the client's attach in a bubblewrap command of its own; not yet through the launcher |
 
 The live tests change the computer's state, so their target is tagged `manual` and runs only when asked:
 

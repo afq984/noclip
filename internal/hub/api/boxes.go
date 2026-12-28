@@ -31,6 +31,8 @@ type Boxes struct {
 	// Power runs box.start and box.stop.
 	Power  func(ctx context.Context, box string, on bool) error
 	Delete func(box string, leave bool) error
+	// CopyLogin runs box.copyLogin: what came of each harness's login.
+	CopyLogin func(ctx context.Context, device, box string, harnesses []string) (map[string]string, error)
 	// Start runs agent.start.
 	Start func(context.Context, boxes.AgentStart) (boxes.StartedAgent, error)
 	// Send runs box.send, with welcome.limits.
@@ -103,6 +105,8 @@ func (x *connection) boxRequest(id, t string, req map[string]json.RawMessage) {
 			return
 		}
 		go func() { x.reply(id, powered(box, x.s.Boxes.Delete(box, get[bool](req, "leave"))), 0) }()
+	case t == "box.copyLogin":
+		x.copyLogin(id, get[string](req, "box"), req)
 	case t == "box.create":
 		x.createBox(id, req)
 	case t == "box.start" || t == "box.stop":
@@ -159,6 +163,38 @@ func (x *connection) powerBox(id, box string, on bool) {
 	go func() { // the start or stop goes on when this connection drops
 		x.reply(id, powered(box, x.s.Boxes.Power(context.Background(), box, on)), 0)
 	}()
+}
+
+// copyLogin answers box.copyLogin, which copies logins from the host into a
+// running box. Never with the box's or a harness's own words.
+func (x *connection) copyLogin(id, box string, req map[string]json.RawMessage) {
+	b, listed := x.s.State.ListedBox(box)
+	names := get[[]string](req, "harnesses")
+	switch {
+	case x.s.Boxes.CopyLogin == nil:
+		x.err(id, "not_supported")
+	case !listed || box == launch.HostID:
+		x.reply(id, boxError("not_found", "not_found", nil), 0)
+	case len(names) == 0 || len(names) > 8 || len(slices.Compact(slices.Sorted(slices.Values(names)))) != len(names):
+		x.err(id, "bad_request")
+	case b.Phase != "running":
+		x.reply(id, boxError("box_unavailable", "box_unavailable", map[string]string{"reason": "stopped"}), 0)
+	default:
+		go func() { // the copy goes on when this connection drops
+			got, err := x.s.Boxes.CopyLogin(context.Background(), x.device, box, names)
+			switch {
+			case errors.Is(err, boxes.ErrNoLogin):
+				x.err(id, "bad_request")
+			case errors.Is(err, boxes.ErrNotOpen):
+				x.reply(id, boxError("box_unavailable", "box_unavailable", map[string]string{"reason": "recovering"}), 0)
+			case err != nil:
+				log.Printf("box %s: logins not copied: %v", box, err)
+				x.err(id, "internal")
+			default:
+				x.reply(id, map[string]any{"t": "ok", "logins": got}, 0)
+			}
+		}()
+	}
 }
 
 // startAgent answers agent.start, refusing in the mock's order.
@@ -636,6 +672,9 @@ func (s *Server) welcomeBoxes(ctx context.Context, device string, welcome map[st
 	told := map[string]any{"harnesses": boxes.Harnesses(), "sendVersion": version}
 	if s.Boxes.Delete != nil && why == "" {
 		told["delete"] = true
+	}
+	if s.Boxes.CopyLogin != nil && why == "" {
+		told["copyLogin"] = true
 	}
 	if s.Boxes.FileOut != nil {
 		told["filesOut"] = true

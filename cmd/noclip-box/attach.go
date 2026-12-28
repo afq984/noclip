@@ -169,7 +169,9 @@ func (b *box) attach(c net.Conn, q wire.Request) {
 		if err == nil || err == unix.ESRCH {
 			return
 		}
-		// A kernel before 6.9. The group keeps its number while it has members.
+		// A kernel before 6.9. The group keeps its number while it has members;
+		// with none left and the leader reaped, the number is free, and in the
+		// microseconds after an exit this could meet a new group. No guarantee.
 		if err := unix.Kill(-cmd.Process.Pid, sig); err != nil && err != unix.ESRCH {
 			log.Printf("attached %s (pid %d): can't signal its group: %v", q.Args[0], cmd.Process.Pid, err)
 		}

@@ -328,10 +328,18 @@ export type BoxReason =
   | "settings_changed"
   /** The box answered in a protocol the hub doesn't speak, before it was ever ready. */
   | "incompatible";
+/**
+ * What came of copying one harness's login into a box. `none`: Host has none. `failed`: the box
+ * still has what it had. `unknown`: it can't be told. `restart`: the box must be restarted once
+ * before it can take one.
+ */
+export type LoginCopy = "copied" | "none" | "failed" | "unknown" | "restart";
 export interface Box {
   /** This running box program accepts attachments. */
   filesIn?: boolean;
   deletion?: { why: string; left: string[] };
+  /** When each harness's login was last copied into the box again, in hub milliseconds. */
+  loginCopied?: Record<string, number>;
   /**
    * The box's permanent ID, as the launcher accepts it (lowercase letters,
    * digits and hyphens). Not a machine: a box runs on the hub's host.
@@ -389,6 +397,11 @@ export interface BoxHarness {
   places?: ("host" | "box")[];
   /** A start can name a model and an effort, of the box's `modelsOf`. */
   models?: true;
+  /**
+   * A running agent reads a login copied again, from its next message on. Absent: it isn't
+   * known to.
+   */
+  rereadsLogin?: true;
   /**
    * A live agent takes `agent.models` and `agent.configure`, also where its record has no `model`, as
    * the hub can't say yet which it uses. A change holds from the agent's next turn on. Absent: only
@@ -1136,6 +1149,8 @@ export type ClientMessage =
   /** Box messages: api.md §2.9. `key` is saved by the app before it sends. */
   | { t: "box.create"; id: string; key: string; label: string; harnesses: string[] }
   | { t: "box.start" | "box.stop"; id: string; box: string }
+  /** Copies the logins of these harnesses from Host into a running box, replacing its. */
+  | { t: "box.copyLogin"; id: string; box: string; harnesses: string[] }
   | {
       t: "agent.start";
       id: string;
@@ -1342,6 +1357,8 @@ export type HubMessage =
         /** The highest version of this device's box messages; 0 with none. */
         sendVersion: number;
         delete?: boolean;
+        /** The hub takes box.copyLogin. */
+        copyLogin?: boolean;
         /** Boxes are off on this hub, and why. Say so, not that there are none. */
         off?: string;
         /** The file view can read files inside a running box. */
@@ -1390,6 +1407,7 @@ export type HubMessage =
    */
   | {
       t: "ok"; re: string; box?: string; agent?: string; run?: string; noLogin?: string[];
+      logins?: Record<string, LoginCopy>;
       models?: ModelChoice[]; value?: string; effort?: string; commands?: AgentCommand[];
     }
   | {
