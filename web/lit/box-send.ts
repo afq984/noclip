@@ -4,6 +4,7 @@ import { boxRetryMs } from "../shared/recovery.ts";
 import type {
   Agent,
   BoxSendState,
+  EventID,
   HubMessage,
   SentFile,
 } from "../shared/protocol.ts";
@@ -31,6 +32,8 @@ export type BoxMessage = {
   /** The comments on lines sent with this message. */
   comments?: Comment[];
   createdAt: number;
+  /** The last event that its conversation showed at the tap. Without one it wasn't on screen. */
+  after?: EventID;
   /** Posted at least once, so the hub may have it. */
   posted?: true;
   /** What the hub last said of it. */
@@ -336,7 +339,7 @@ export class BoxSends {
       if (!files?.length && !comments?.length) return false;
       text = "";
     }
-    const rid = this.add(a, text, files, comments);
+    const rid = this.add(model, a, text, files, comments);
     model.terminalWords.carry(model, rid, a.box!, text, from);
     const saved = await this.save(model);
     this.pump(model);
@@ -351,12 +354,14 @@ export class BoxSends {
     return true;
   }
   private add(
+    model: HubStore,
     a: Agent,
     text: string,
     files?: SentFile[],
     comments?: Comment[],
   ) {
     const rid = boxRid();
+    const page = model.page?.key === a.conv?.key ? model.page : undefined;
     this.added.add(rid);
     this.list.set([
       ...this.all,
@@ -369,6 +374,7 @@ export class BoxSends {
         ...(files?.length ? { files } : {}),
         ...(comments?.length ? { comments } : {}),
         createdAt: Date.now(),
+        ...(page ? { after: page.events.at(-1)?.id ?? "0:0" } : {}),
       },
     ]);
     return rid;
@@ -386,6 +392,7 @@ export class BoxSends {
     const m: BoxMessage = {
       ...first,
       createdAt: Date.now(),
+      after: "0:0",
       posted: true,
       first: true,
     };

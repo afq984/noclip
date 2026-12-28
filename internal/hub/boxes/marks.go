@@ -102,7 +102,7 @@ func (m *Manager) markAgentsWithin(ctx context.Context, k viewKey, entries []con
 		}
 		switch {
 		case notTheUsers:
-			u.From = &transcript.From{}
+			u.From = &transcript.From{Mixed: len(u.Sends) > 1}
 			if len(u.Sends) != 1 || len(u.Images) > 0 {
 				break
 			}
@@ -120,7 +120,7 @@ func (m *Manager) markAgentsWithin(ctx context.Context, k viewKey, entries []con
 		// one, or the hub's state may be newer than the session. noclip's tag is
 		// enough then, except on what the user sent, who can type it too.
 		case tagged(u.Text) && !usersOwn(u, known):
-			u.From = &transcript.From{}
+			u.From = &transcript.From{Mixed: len(u.Sends) > 1}
 		}
 	}
 	return err

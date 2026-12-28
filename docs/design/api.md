@@ -1811,13 +1811,13 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
   asks again, after 1 s, then twice as long each time, up to 30 s. The others it doesn't repeat.
 - **No agent messages (`channel`, `peerChat`, `chat.peerRefs`).** The box writes its own transcript, so an ID in it proves
   nothing.
-- **`from` says a message isn't all the user's:** `from?: { agent?: string; name?: string; event?: string }` on a `user` event. What one
+- **`from` says a message isn't all the user's:** `from?: { agent?: string; name?: string; event?: string; mixed?: true }` on a `user` event. What one
   agent sends another, or starts one with, is a prompt like the user's own in Claude Code's file. noclip puts a line above
   it that begins `[noclip] ` and says that the message is every line that starts with `>`, and marks every line of the
   agent's text with `> `, so that nothing in it reads as noclip's or the user's. The hub marks the event from its records
   of who sent each prompt. A text with a line that begins `[noclip] ` it marks whatever the records say, unless it is
   exactly what the user sent. `agent` and `name` are there when the whole row is one agent's: `name` is what noclip's line called the agent
-  when it was said, so a later rename leaves it, and `text` is what the agent wrote, without that line and the marks. It is empty on a row the hub can't tell about. Without `from` the message is the user's.
+  when it was said, so a later rename leaves it, and `text` is what the agent wrote, without that line and the marks. It is empty on a row the hub can't tell about, and has `mixed` where that row stands for several prompts. Without `from` the message is the user's.
   - **With `event` the row is noclip's notice** about `agent`, which this one started: `ended`, `interrupted`, `error`,
     `stopped`, `cut_off` (it stopped in the middle of its work), `failed` (it didn't start) or `unknown` (nobody can tell
     whether it did). `text` is what that agent said, without noclip's line and marks: its last message, its error, or what
@@ -1827,14 +1827,15 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
   - **Antigravity's file doesn't say which rows noclip sent.** The hub finds a message's row by the first step or tool
     call that the process tells of after the write, or finds it when the turn ends. Until then `from` is empty, and it
     stays so on a row that a terminal wrote and on one that got no reply. The `uid` changes to `promptUid` with it.
+    The app folds the first such row after a message of its own that it still shows a copy of, and only that long.
 - **One event for each prompt.** Claude Code joins the prompts that wait when a turn ends into one row. The hub gives
   each an event of its own, in the order sent, with its own `text`, `more` and `from`. Their `id`s are the row's first
   number and then 0, 1, 2 and so on. Each has the `uid` that it would have in a row of its own, so the one that
   `promptUid` names, live and from the file. If another event has that `uid` already, it has none: no `uid` is there
   twice.
   - The hub does this if its records know every prompt of the row, the row has exactly one text for each, and there are at
-    most 48. Otherwise the row is one event with every line and the last prompt's `uid`, and an empty `from` if any of it
-    may not be the user's. A row with Claude Code's tags for a paste in it stays whole too, and so does one of more than
+    most 48. Otherwise the row is one event with every line and the last prompt's `uid`, and a `from` with
+    only `mixed` if any of it may not be the user's. A row with Claude Code's tags for a paste in it stays whole too, and so does one of more than
     1 MiB. Nothing else that the texts say changes where it is split or whom a part is from.
   - Only a new page (`reset`) ever has fewer events for a row. While the records can't be read, a row that was split
     stays split.

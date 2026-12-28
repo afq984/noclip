@@ -4908,6 +4908,10 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   white-space: nowrap;
   color: var(--text-muted);
 }
+.step--msg .msg-dir--unknown {
+  flex-shrink: 0;
+  max-width: none;
+}
 .msg-quote {
   padding-left: var(--space-3);
   border-left: 2px solid var(--border);

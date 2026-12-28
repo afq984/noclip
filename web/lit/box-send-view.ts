@@ -6,6 +6,7 @@ import { html, nothing } from "lit";
 import { boxDropped, boxRecoveryText } from "../shared/recovery.ts";
 import type { Agent, TranscriptEvent } from "../shared/protocol.ts";
 import type { BoxMessage } from "./box-send.ts";
+import { shows } from "./box-copies.ts";
 import { boxHold, talksTo } from "./boxes.ts";
 import { heldFor } from "./catch-up.ts";
 import { clears } from "./clear.ts";
@@ -113,9 +114,8 @@ export function boxPending(
   events: TranscriptEvent[],
 ) {
   const wrong = trouble(model, m);
-  const echo = m.state?.promptUid;
   // The conversation can show it before the agent says it has started on it.
-  if (!wrong && echo && events.some((e) => e.uid === echo)) return nothing;
+  if (!wrong && shows(events, m)) return nothing;
   const sends = model.boxSends;
   const a = model.agent!;
   // As it will look once it's in, so that nothing jumps.

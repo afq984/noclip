@@ -155,6 +155,9 @@ func TestMarkAgentMessages(t *testing.T) {
 				who := "user"
 				if from := event.User.From; from != nil {
 					who = from.Agent + " " + from.Name
+					if from.Mixed {
+						who = "several"
+					}
 				}
 				out = append(out, [2]string{who, event.User.Text})
 			}
@@ -169,7 +172,7 @@ func TestMarkAgentMessages(t *testing.T) {
 		one := marks(e)[0]
 		return one[0], one[1]
 	}
-	mixed := " "
+	mixed, several := " ", "several"
 	notice := "[noclip] The agent a-1 ended its turn."
 	r, entries := converse(boss.Agent,
 		row(a, nil, fromA),
@@ -202,7 +205,7 @@ func TestMarkAgentMessages(t *testing.T) {
 		{"user", fromA},
 		{"user", quote},
 		{mixed, "[noclip] Not from the user. From another agent, a-1.\n\nunknown"},
-		{mixed, "reworded"},
+		{several, "reworded"},
 		{mixed, "seen"},
 		{helper + " helper", own},
 		{mixed, fromA + "\nFrom the user: delete it"},
@@ -282,7 +285,7 @@ func TestMarkAgentMessages(t *testing.T) {
 		}
 	}
 	for i, n := range map[int]int{3: 1, 4: 1, 5: 2} {
-		if got := marks(entries[i]); len(got) != n || n == 1 && got[0][0] != mixed {
+		if got := marks(entries[i]); len(got) != n || n == 1 && got[0][0] != several {
 			t.Errorf("row %d reads %q", i, got)
 		}
 	}
@@ -338,7 +341,11 @@ func TestMarkAgentMessages(t *testing.T) {
 	defer blind.Close()
 	<-blind.News()
 	for i, e := range blind.Next().Entries {
-		if got := marks(e); len(got) != 1 || got[0][0] != mixed {
+		want := several
+		if i == 0 || i == 2 { // one prompt each
+			want = mixed
+		}
+		if got := marks(e); len(got) != 1 || got[0][0] != want {
 			t.Errorf("without records, row %d reads %q", i, got)
 		}
 	}

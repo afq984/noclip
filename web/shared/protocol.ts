@@ -114,11 +114,11 @@ type EventBody =
       kind: "user";
       source: "prompt" | "command" | "system";
       /** There when not all of it is the user's: an agent wrote it all (`agent`, and `name`
-       * which it chose), or some of it or the hub can't tell (empty). With `event` it is
+       * which it chose), or some of it may be (`mixed`), or the hub can't tell (empty). With `event` it is
        * noclip's notice about `agent`, which this one started, and the text is what that
        * agent said: its last message, its error, or what a failed start printed. It can be "".
        * With `undelivered`, `agent` may also be this one's starter, and the text is the message. */
-      from?: { agent?: string; name?: string; event?: NoticeEvent };
+      from?: { agent?: string; name?: string; event?: NoticeEvent; mixed?: true };
       images?: ImageStub[];
       /** The pictures and files sent with a host agent's message, in the order attached. Such a
        * message has no `images`: those are pictures pasted in a terminal. */
