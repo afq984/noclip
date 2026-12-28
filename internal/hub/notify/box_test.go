@@ -133,6 +133,14 @@ func TestBoxAgentNeedsYou(t *testing.T) {
 	if n := r.after(0, again) + r.after(20*time.Second, again); n != 1 {
 		t.Fatal("a new blocked period:", n)
 	}
+	// A question that ended its turn has no ID. The answer to it can end with another.
+	for turn := int64(1); turn < 3; turn++ {
+		asked := boxAgent("a-1", "blocked")
+		asked.CompletionSeq = turn
+		if n := r.after(0, asked) + r.after(20*time.Second, asked) + r.after(time.Minute, asked); n != 1 {
+			t.Fatal("a turn that ended with a question:", n)
+		}
+	}
 }
 
 // A question nobody was told of is pushed after a restart, one that had already

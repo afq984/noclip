@@ -67,12 +67,15 @@ func (n *Manager) asking(ctx context.Context, now time.Time, a hub.Agent) (episo
 		}
 		return "", since, nil
 	}
-	if a.Status != "blocked" || len(a.Questions) == 0 {
+	if a.Status != "blocked" {
 		return "", since, nil
 	}
-	ids := make([]string, len(a.Questions))
-	for i, q := range a.Questions {
-		ids[i] = q.ID
+	var ids []string
+	for _, q := range a.Questions {
+		ids = append(ids, q.ID)
+	}
+	if ids == nil { // the turn ended with it
+		ids = []string{fmt.Sprintf("c%d", a.CompletionSeq)}
 	}
 	before := strings.Split(open, ",")
 	if !found || !slices.ContainsFunc(ids, func(id string) bool { return slices.Contains(before, id) }) {

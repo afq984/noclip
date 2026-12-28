@@ -8,6 +8,7 @@ import { commentCount, commentsHint, commentsOf } from "./comments.ts";
 import { heldHint } from "./catch-up.ts";
 import { changesNextTurn, goesInMidTurn } from "./harness.ts";
 import { clears } from "./clear.ts";
+import { endedAsking } from "./driver-word.ts";
 import type { HubStore } from "./model.ts";
 
 /** Live chat's line, as chat-controls.ts words it. */
@@ -157,7 +158,8 @@ function howItGoes(
   const follows = commandHint(model.draft, list);
   if (follows) return follows;
   if (model.sendLabel === "Type") return "types straight into the terminal";
-  if (model.sendLabel !== "Queue") return "";
+  if (model.sendLabel !== "Queue")
+    return endedAsking(a) && model.draft ? "Answers the question" : "";
   if (!a.box)
     return a.ask
       ? "sends after you answer the prompt"

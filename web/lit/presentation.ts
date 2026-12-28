@@ -1,5 +1,5 @@
 import "./age.ts";
-import { driverShown, lostOutcome } from "./driver-word.ts";
+import { driverShown, endedAsking, lostOutcome } from "./driver-word.ts";
 import { mustCatchUp } from "./catch-up.ts";
 import { html, nothing } from "lit";
 import type { Agent, Status } from "../shared/protocol.ts";
@@ -28,7 +28,7 @@ export function statusWord(a: Agent) {
   // A box's or host agent is blocked on its `questions`; it never carries an `ask`.
   const asked = a.status === "blocked" ? a.questions?.[0] : undefined;
   if (asked?.kind === "plan") return "Has a plan";
-  return a.ask?.kind === "question" || asked
+  return a.ask?.kind === "question" || asked || endedAsking(a)
     ? "Has a question"
     : a.ask?.kind === "permission"
       ? "Needs approval"
