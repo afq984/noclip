@@ -2054,7 +2054,7 @@ button.task-row {
 }
 /* On a scaled screen a sliver of what scrolls shows above the head and below the actions, on the
    edge where the card cuts it off. The card's edges between its corners are drawn once more, over
-   it. */
+   it, and end where the ring of the head begins. */
 hub-ask:has(> .ask[data-collapsed="false"]:not([data-state="changed"])) {
   position: relative;
 
@@ -2065,7 +2065,7 @@ hub-ask:has(> .ask[data-collapsed="false"]:not([data-state="changed"])) {
     z-index: 2;
     left: var(--radius-2xl);
     right: var(--radius-2xl);
-    height: 4px;
+    height: 3px;
     background: var(--bg-card);
     pointer-events: none;
   }
