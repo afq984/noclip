@@ -91,6 +91,15 @@ func notice(code, text string) t.Event {
 // interrupted is Antigravity's word for what an Interrupt ended.
 const interrupted = "context canceled by user"
 
+// answer is what was answered to a call's only question. After a longer wait its output begins with
+// how long that was.
+func answer(text string) string {
+	if first, rest, ok := strings.Cut(text, "\n"); ok && strings.HasPrefix(first, "Duration: ") {
+		text = rest
+	}
+	return strings.TrimPrefix(text, "A1: ")
+}
+
 func (r record) decode(running bool) step {
 	s := step{Entry: conv.Entry{ID: (r.idx + 1) * spacing}}
 	bad := func(code string) step {
@@ -193,7 +202,7 @@ func (r record) decode(running bool) step {
 			}
 			result := &t.ToolResult{CallID: call.CallID, Status: status, Clip: t.Clip{Text: text}, Lines: t.Lines(text)}
 			if len(call.Questions) == 1 && status == "ok" {
-				result.Answers = []t.QA{{Question: call.Questions[0].Question, Answer: strings.TrimPrefix(text, "A1: ")}}
+				result.Answers = []t.QA{{Question: call.Questions[0].Question, Answer: answer(text)}}
 			}
 			add(t.Event{Kind: "result", Result: result})
 		}

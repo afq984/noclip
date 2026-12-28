@@ -249,7 +249,7 @@ func TestServeHost(t *testing.T) {
 		if off {
 			t.Fatal(listen, ": the app would hide the host")
 		}
-		if len(got) != 1 || got[0].Box != "host" || got[0].Kind != "host" || got[0].Label != "Host" || !slices.Equal(got[0].Harnesses, []string{"claude", "codex"}) {
+		if len(got) != 1 || got[0].Box != "host" || got[0].Kind != "host" || got[0].Label != "Host" || !slices.Equal(got[0].Harnesses, []string{"claude", "codex", "agy"}) {
 			t.Fatalf("%s: %+v", listen, got)
 		}
 		started(before, listen+": the host")
