@@ -44,6 +44,7 @@ func Parse(v *t.Value, ctx t.Context) (got []t.Event) {
 			content := p.Get("content").List()
 			kinds := p.Get("internal_chat_message_metadata_passthrough", "content_item_kinds").List()
 			theirs := func(kind *t.Value) bool { return !ownKinds[kind.String()] }
+			typed := v.Get("metadata", "client_authored").Bool() || slices.ContainsFunc(kinds, func(kind *t.Value) bool { return kind.String() == "user.text" })
 			all := len(kinds) > 0 && !slices.ContainsFunc(kinds, theirs)
 			for i, b := range content {
 				own := role == "user" && (all || len(kinds) == len(content) && !theirs(kinds[i]))
@@ -54,7 +55,7 @@ func Parse(v *t.Value, ctx t.Context) (got []t.Event) {
 			text := strings.Join(pieces, "\n")
 			if len(kinds) == 1 && kinds[0].String() == "multi_agent.subagent_notification" {
 				out = []t.Event{{Kind: "notice", Notice: &t.Notice{Code: "task-notification", Clip: t.Clip{Text: reportOf(text)}}}}
-			} else if role == "user" && !strings.HasPrefix(strings.TrimSpace(text), "<environment_context>") && !reviewed.MatchString(text) {
+			} else if role == "user" && !strings.HasPrefix(strings.TrimSpace(text), "<environment_context>") && (typed || !reviewed.MatchString(text)) {
 				u := &t.UserMsg{Source: "prompt", Clip: t.Clip{Text: text}}
 				for _, b := range p.Get("content").List() {
 					if b.Get("type").String() == "input_image" {
@@ -200,7 +201,8 @@ var ownKinds = map[string]bool{
 	"skills.selected_skill_instructions": true, // after the message that names the skill
 }
 
-// reviewed is what Codex tells the model of a review, in the user's name.
+// reviewed is what Codex tells the model of a review, in the user's name. The user can have typed
+// the same, and that is shown.
 var reviewed = regexp.MustCompile(`^\s*<user_action>\s*<context>User initiated a review task`)
 
 // reviewOf is the command that began a review, as one types it.

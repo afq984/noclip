@@ -7,6 +7,7 @@ import (
 	t "github.com/afq984/noclip/internal/transcript"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -115,6 +116,8 @@ func TestCommandRows(tst *testing.T) {
 		`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"ExitedReviewMode","review_output":null}}}`: "",
 		said("user", told+`. Here's the full review output`, "unknown", ""):                                                "",
 		said("user", told+`, but was interrupted.</context>`, "unknown", ""):                                               "",
+		said("user", told+`. Why?`, "user.text", ""):                                                                       "prompt <user_action>\n  <context>User initiated a review task. Why?",
+		strings.Replace(said("user", told+`?`, "unknown", ""), `"client_authored":false`, `"client_authored":true`, 1):     "prompt <user_action>\n  <context>User initiated a review task?",
 		said("user", `What does <user_action> mean?`, "user.text", ""):                                                     "prompt What does <user_action> mean?",
 		said("assistant", "A summary", "unknown", `,"compaction_output":true`):                                             "",
 		said("assistant", "An answer", "unknown", `,"compaction_output":false`):                                            "An answer",
