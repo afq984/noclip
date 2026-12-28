@@ -161,6 +161,107 @@ for (const size of [
   });
 }
 
+for (const size of [
+  { width: 390, height: 844 },
+  { width: 1150, height: 800 },
+]) {
+  test.describe(`the sheet, ${size.width}x${size.height}`, () => {
+    test.use({ viewport: size });
+    const card = (page: Page) => page.getByRole("dialog");
+    async function opened(page: Page, ...ns: number[]) {
+      await page.goto(
+        "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-suspended",
+      );
+      await expect(page.getByTestId("composer-input")).toBeVisible();
+      await listed(page, ...ns);
+      await list(page).getByRole("button", { name: "left running" }).click();
+      await expect(sheet(page)).toBeVisible();
+    }
+    const scene = (page: Page, change: string) =>
+      page.evaluate(
+        (change) =>
+          window.__mockHub!.boxScene(
+            "a-scenario",
+            change === "unknown"
+              ? ({ left: undefined } as object)
+              : { driver: { state: "live", run: "j-next" } },
+          ),
+        change,
+      );
+
+    test("is lower for exactly one command", async ({ page }) => {
+      await opened(page, 19);
+      const one = (await card(page).boundingBox())!.height;
+      await page.getByLabel("Close dialog").click();
+      await listed(page, 19, 20);
+      await list(page).getByRole("button", { name: "left running" }).click();
+      expect((await card(page).boundingBox())!.height).toBeGreaterThan(
+        one + 100,
+      );
+    });
+
+    test("stays, with its rows and nothing to press, while the hub can't tell", async ({
+      page,
+    }) => {
+      await opened(page, 19, 20);
+      const first = await place(end(page, 19));
+      await scene(page, "unknown");
+      await expect(end(page, 19)).toBeDisabled();
+      await expect(
+        sheet(page).getByRole("button", { name: "End all\u2026" }),
+      ).toBeDisabled();
+      await expect(sheet(page)).not.toContainText("Ended");
+      await expect(list(page)).toHaveCount(0);
+      await settle(page);
+      expect(await under(page, first)).toBe("End sleep 19");
+      await listed(page, 19, 20);
+      await expect(end(page, 19)).toBeEnabled();
+    });
+
+    test("of a resumed agent says these are from before", async ({ page }) => {
+      await opened(page, 19);
+      await scene(page, "resumed");
+      await expect(card(page)).toHaveAccessibleName(
+        "Left running before Resume",
+      );
+      await expect(card(page).getByRole("heading")).toHaveText(
+        "Left running before Resume",
+      );
+    });
+
+    test("keeps its title and × in view over a long list", async ({ page }) => {
+      await opened(page, ...Array.from({ length: 24 }, (_, i) => 19 + i));
+      const title = card(page).getByRole("heading"),
+        close = page.getByLabel("Close dialog");
+      const at = [await place(title), await place(close)];
+      await end(page, 42).scrollIntoViewIfNeeded();
+      await settle(page);
+      await expect(title).toBeInViewport({ ratio: 1 });
+      expect((await place(title)).y).toBeCloseTo(at[0]!.y, 0);
+      expect((await place(close)).y).toBeCloseTo(at[1]!.y, 0);
+      await close.click();
+      await expect(sheet(page)).toHaveCount(0);
+    });
+
+    test("shows a pressed row's command nearer to it than to the next", async ({
+      page,
+    }) => {
+      await opened(page, 19, 20);
+      const words = (n: number) =>
+        sheet(page)
+          .locator("li .task-words", { hasText: `sleep ${n}` })
+          .boundingBox();
+      await sheet(page).getByRole("button", { name: "sleep 19" }).click();
+      const full = (await sheet(page).locator(".left-full").boundingBox())!;
+      const own = (await words(19))!,
+        next = (await words(20))!;
+      expect(full.y - (own.y + own.height)).toBeLessThan(
+        next.y - (full.y + full.height),
+      );
+    });
+  });
+}
+
 // Nothing to scroll: what the conversation gains or loses moves all that is in it.
 for (const size of [
   { width: 390, height: 844 },
@@ -328,6 +429,39 @@ test.describe("a phone's row", () => {
     ).toBe(32);
     await rows.first().getByRole("button").first().click();
     await expect(sheet(page).locator(".left-full")).toContainText(long);
+  });
+
+  test("keeps the word that tells what an interpreter runs", async ({
+    page,
+  }) => {
+    await page.goto(
+      "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-suspended",
+    );
+    await expect(page.getByTestId("composer-input")).toBeVisible();
+    await page.evaluate(() =>
+      window.__mockHub!.boxScene("a-scenario", {
+        driver: { state: "stopped", run: "j-scenario" },
+        left: {
+          commands: [
+            "node /home/someone/src/app/node_modules/.bin/vite --port 5173",
+            "/usr/bin/python3 -u ./tools/serve.py",
+            "2 together: node /a/b/node_modules/.bin/tsc, sleep 9",
+          ].map((command, i) => ({
+            run: "j-scenario",
+            pid: i + 1,
+            start: i + 1,
+            since: 0,
+            command,
+          })),
+        },
+      }),
+    );
+    await list(page).getByRole("button", { name: "left running" }).click();
+    await expect(sheet(page).locator("li code")).toHaveText([
+      "node vite --port 5173",
+      "python3 -u serve.py",
+      "2 together: node tsc, sleep 9",
+    ]);
   });
 
   test("End all\u2026 at the foot of a long list shows its buttons whole, clear of where it stood", async ({

@@ -1857,6 +1857,25 @@ button.task-row {
   height: min(28rem, calc(var(--app-height, 100dvh) * 0.8));
   scrollbar-gutter: stable;
 }
+/* One command has no End all and no question, and no other row can come. */
+.sheet:has(> .left-one) {
+  height: min(18rem, calc(var(--app-height, 100dvh) * 0.8));
+}
+/* The title and the × stay while a long list scrolls, as the model picker's do. */
+.left-sheet > h2 {
+  position: sticky;
+  /* Counted from within the sheet's padding, which it covers too. */
+  top: calc(-1 * var(--space-5));
+  z-index: 1;
+  margin: calc(-1 * var(--space-5)) calc(-1 * var(--space-5)) 0;
+  padding: var(--space-5) var(--space-5) var(--space-2);
+  background: var(--bg-card);
+}
+.sheet:has(> .left-sheet) > .sheet-close {
+  position: sticky;
+  top: calc((var(--leading-lg) - var(--target)) / 2);
+  z-index: 2;
+}
 /* The rows start where the sheet's words do. */
 .left-sheet ul {
   padding: 0;
@@ -1911,9 +1930,10 @@ button.task-row {
 .left-unsaid {
   visibility: hidden;
 }
-.left-full {
+/* Nearer its own row than the next. */
+.sheet .left-full {
   overflow-wrap: anywhere;
-  padding-bottom: var(--space-2);
+  margin: 0 0 var(--space-4);
 }
 @media (pointer: fine) {
   .left-end {

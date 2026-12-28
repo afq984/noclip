@@ -5,19 +5,25 @@ import { customElement, property } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";
 import type { Agent, LeftCommand } from "../shared/protocol.ts";
 import "./age.ts";
-import { counted, rowId } from "./left.ts";
+import { beforeResume, counted, rowId } from "./left.ts";
 import type { HubStore } from "./model.ts";
 import { SheetElement } from "./sheet.ts";
 
 /** A row's command without the folder of its program, which the pressed row shows: a phone's
  * line has no room for it. */
 const short = (command: string) =>
-  command.replace(
-    /^\d+ together: /.test(command)
-      ? /(^\d+ together: |, )(?:\.{0,2}|~)\/(?:[^\s,]*\/)?/g
-      : /^()(?:\.{0,2}|~)\/(?:\S*\/)?/,
-    "$1",
-  );
+  command
+    .replace(
+      /^\d+ together: /.test(command)
+        ? /(^\d+ together: |, )(?:\.{0,2}|~)\/(?:[^\s,]*\/)?/g
+        : /^()(?:\.{0,2}|~)\/(?:\S*\/)?/,
+      "$1",
+    )
+    // An interpreter's name says little: its script's folder goes too.
+    .replace(script, "$1");
+/** An interpreter, its flags, and the folder of the script after them. */
+const script =
+  /((?:^|^\d+ together: |, )(?:node|nodejs|bun|deno|python[\d.]*|ruby|perl|sh|bash)(?: -\S+)* )(?=[^\s,-])[^\s,'"]*\/(?=[^\s,/])/g;
 
 @customElement("hub-left-sheet")
 export class HubLeftSheet extends SheetElement {
@@ -60,6 +66,9 @@ export class HubLeftSheet extends SheetElement {
       fresh = ends.unseen(a);
     if (over) view.saidOver = true;
     if (fresh) view.saidNew = true;
+    // While the hub can't tell what runs, nothing can be ended.
+    const off = !model.online || !a.left;
+    const title = `Left running${beforeResume(a, rows)}`;
     const row = (c: LeftCommand) => {
       const state = ends.state(a, c),
         full = view.full === rowId(c);
@@ -96,7 +105,7 @@ export class HubLeftSheet extends SheetElement {
                       type="button"
                       class="btn left-end"
                       data-once
-                      ?disabled=${!model.online}
+                      ?disabled=${off}
                       @click=${() => void ends.end(model, a, [c])}
                     >
                       ${state === "stuck" ? "Try again" : "End"}
@@ -117,12 +126,15 @@ export class HubLeftSheet extends SheetElement {
     const running = rows.filter((c) => ends.state(a, c) !== "ended");
     const one = rows.length === 1;
     return this.sheet(
-      "Left running",
-      html`<div class="left-sheet tasks" data-testid="left-sheet">
-        <h2 class="box-sheet-title">Left running</h2>
+      title,
+      html`<div
+        class=${`left-sheet tasks ${one ? "left-one" : ""}`}
+        data-testid="left-sheet"
+      >
+        <h2 class="box-sheet-title">${title}</h2>
         <p class="muted">
           The agent started ${one ? "this" : "these"}.
-          <span class=${listed.length ? "" : "left-unsaid"}
+          <span class=${!a.left || listed.length ? "" : "left-unsaid"}
             >Something else may be using ${one ? "it" : "them"} by now.</span
           >
         </p>
@@ -147,7 +159,7 @@ export class HubLeftSheet extends SheetElement {
                     type="button"
                     class="btn left-end"
                     data-once
-                    ?disabled=${!model.online}
+                    ?disabled=${off}
                     @click=${() => void ends.end(model, a, view.asking!)}
                   >
                     End these ${view.asking.length}
@@ -158,7 +170,7 @@ export class HubLeftSheet extends SheetElement {
               ? html`<button
                   type="button"
                   class=${`btn left-end ${running.length > 1 ? "" : "left-unsaid"}`}
-                  ?disabled=${!model.online}
+                  ?disabled=${off}
                   @click=${() => void this.ask(a, running)}
                 >
                   ${over || fresh ? `End these ${running.length}…` : "End all…"}

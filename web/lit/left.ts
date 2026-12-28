@@ -83,8 +83,9 @@ export class LeftEnds {
    * is new is only counted (`unseen`) until it is opened again. */
   rows(a: Agent) {
     const view = this.of(a);
-    // No list is not an empty one: the hub can't tell, and nothing is said.
-    if (!a.left) return [];
+    // No list is not an empty one: the hub can't tell, and nothing is said. An open list keeps
+    // its rows, so that no press on its way lands on what is behind it.
+    if (!a.left) return view.open ? view.order : [];
     const listed = a.left.commands;
     const now = new Map(listed.map((c) => [rowId(c), c]));
     if (view.open) return view.order.map((c) => now.get(rowId(c)) ?? c);
@@ -99,13 +100,14 @@ export class LeftEnds {
     return a.left?.commands.filter((c) => !had.has(rowId(c))).length ?? 0;
   }
   state(a: Agent, c: LeftCommand): RowState {
-    if (!a.left?.commands.some((x) => rowId(x) === rowId(c))) return "ended";
+    if (a.left && !a.left.commands.some((x) => rowId(x) === rowId(c)))
+      return "ended";
     const press = this.of(a).pressed.get(rowId(c));
     if (!press) return "";
     return this.now() - press.at < settled ? "ending" : "stuck";
   }
   async end(model: HubStore, a: Agent, rows: LeftCommand[]) {
-    if (!a.box || !model.online || !rows.length) return;
+    if (!a.box || !a.left || !model.online || !rows.length) return;
     const pressed = new Map(this.of(a).pressed);
     const at = this.now();
     for (const row of rows) pressed.set(rowId(row), { row, at });

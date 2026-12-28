@@ -89,9 +89,14 @@ test("the open list's rows stay: what ends keeps its place, and what is new is c
   assert.equal(ends.state(two, command(2)), "ended");
   assert.equal(ends.state(two, command(3)), "");
   assert.deepEqual(pids(agent("stopped", [])), [2, 3, 4]);
-  // The hub can't tell: nothing is said to have ended, and the list comes back.
-  assert.deepEqual(pids(agent("stopped")), []);
+  // The hub can't tell: nothing is said to have ended, and the rows stay.
+  assert.deepEqual(pids(agent("stopped")), [2, 3, 4]);
+  assert.equal(ends.state(agent("stopped"), command(3)), "");
   assert.deepEqual(pids(two), [2, 3, 4]);
   ends.toggle(two);
   assert.deepEqual(pids(two), [1, 3, 4]);
+});
+
+test("a closed list is empty while the hub can't tell", () => {
+  assert.deepEqual(new LeftEnds().rows(agent("stopped")), []);
 });
