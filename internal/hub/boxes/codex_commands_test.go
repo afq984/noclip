@@ -126,6 +126,45 @@ func TestCodexCommandLines(t *testing.T) {
 	accepts(w, "four")
 	p.writes(t, p.k, codexTurn(thread1, "four", "completed"))
 
+	// Of two in a row, the turn of the first isn't the second's, whose answer names none. Nor is that
+	// of a message, though it can compact before all else.
+	first, second, last := hold("/compact"), hold("/compact"), hold("Last")
+	w = goes("the first of two", "thread/compact/start")
+	written(w)
+	p.writes(t, p.k, `{"id":"thread/compact/start:`+w.LineID+`","result":{}}`+"\n", codexTurn(thread1, "first", "inProgress"),
+		codexCompacts(thread1, "first"), codexTurn(thread1, "first", "completed"))
+	reads("the first of two", first, "done delivered")
+	was := begun("first")
+	w = goes("the second of two", "thread/compact/start")
+	written(w)
+	p.writes(t, p.k, `{"id":"thread/compact/start:`+w.LineID+`","result":{}}`+"\n")
+	reads("the second of two, answered", second, "sending ")
+	waits("before the second's turn")
+	if got := begun("first"); got != was {
+		t.Errorf("the first's turn began with %q, then with %q", was, got)
+	}
+	p.writes(t, p.k, codexTurn(thread1, "second", "inProgress"), codexCompacts(thread1, "second"))
+	reads("the second of two", second, "done delivered")
+	if got := begun("second"); got != "compact "+w.LineID {
+		t.Errorf("the second's turn began with %q", got)
+	}
+	p.writes(t, p.k, codexTurn(thread1, "second", "completed"))
+	w = goes("after both", "turn/start", `"text":"Last"`)
+	written(w)
+	accepts(w, "last")
+	reads("after both", last, "done delivered")
+	p.writes(t, p.k, codexCompacts(thread1, "last"), codexTurn(thread1, "last", "completed"))
+	third := hold("/compact")
+	w = goes("after a turn that compacted", "thread/compact/start")
+	written(w)
+	p.writes(t, p.k, `{"id":"thread/compact/start:`+w.LineID+`","result":{}}`+"\n")
+	reads("after a turn that compacted", third, "sending ")
+	if got := begun("last"); got != "" {
+		t.Errorf("a message's turn began with %q", got)
+	}
+	p.writes(t, p.k, codexTurn(thread1, "third", "inProgress"), codexCompacts(thread1, "third"), codexTurn(thread1, "third", "completed"))
+	reads("its own turn", third, "done delivered")
+
 	review := hold("/review the\ntests")
 	w = goes("a review", "review/start", `"instructions":"the\ntests"`)
 	check(t, p.settleInput(t.Context(), w, client.NotWritten))

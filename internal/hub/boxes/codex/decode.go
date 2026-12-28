@@ -46,6 +46,9 @@ type state struct {
 	Compacts string `json:",omitempty"`
 	First    string `json:",omitempty"`
 	Turn     string `json:",omitempty"`
+	// Claimed is the last turn that a request of the hub's is known to have begun. No /compact
+	// after that one began it, though it can have compacted first.
+	Claimed string `json:",omitempty"`
 	// Alone is the open turn if that is a compact or a review. It takes no message. Inner is the
 	// turn that Codex says it began within a review, and whose end it doesn't tell.
 	Alone   string `json:",omitempty"`
@@ -218,7 +221,7 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 		o.Kind, o.Turn = "turn", p.Turn.ID
 		if f.Method == "turn/started" {
 			s.Turn, s.First = strings.Clone(o.Turn), ""
-		} else if s.Compacts != "" && s.Turn == o.Turn && s.First == "" { // ended before it did anything
+		} else if s.Compacts != "" && s.Turn == o.Turn && s.begunBy("") { // ended before it did anything
 			out.Observations = append(out.Observations, s.compacts(end))
 			o.Ordinal = 1
 		}
@@ -261,7 +264,7 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 			if taken := s.begin(f.Params); taken != "" {
 				o.Kind, o.Correlation, o.Turn = "receipt", taken, p.TurnID
 			}
-			if s.Compacts != "" && s.Turn != "" && s.Turn == p.TurnID && s.First == compaction {
+			if s.Compacts != "" && s.Turn == p.TurnID && s.begunBy(compaction) {
 				o = s.compacts(end)
 			}
 		}
@@ -417,7 +420,7 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 		}
 	case compactStart:
 		if f.Error == nil {
-			if s.Compacts = strings.Clone(key); s.First != compaction {
+			if s.Compacts = strings.Clone(key); !s.begunBy(compaction) {
 				return true
 			}
 			o = s.compacts(o.End) // it had begun before Codex answered
@@ -431,6 +434,7 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 			if o.Turn == "" || len(o.Turn) > maxID {
 				return false
 			}
+			s.Claimed = strings.Clone(o.Turn)
 			if method == reviewStart {
 				s.Reviews = true
 				s.Alone, s.Inner, o.Payload = strings.Clone(o.Turn), "", payload(object{"command": Review})

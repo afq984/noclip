@@ -178,10 +178,16 @@ func TurnOf(text string) string {
 // compaction is the type of the item that is a compact turn's first.
 const compaction = "contextCompaction"
 
+// begunBy says whether the last turn can be that of a /compact with no turn yet: its first item is
+// this, and no other request began it.
+func (s *state) begunBy(first string) bool {
+	return s.Turn != "" && s.Turn != s.Claimed && s.First == first
+}
+
 // compacts says that Codex took the /compact with its last turn.
 func (s *state) compacts(end int64) adapter.Observation {
 	o := adapter.Observation{Kind: "receipt", Correlation: s.Compacts, Turn: strings.Clone(s.Turn), End: end, Payload: payload(object{"command": Compact})}
-	if s.Compacts = ""; s.Turn != s.Ended {
+	if s.Compacts, s.Claimed = "", s.Turn; s.Turn != s.Ended {
 		s.Alone = s.Turn
 	}
 	return o
