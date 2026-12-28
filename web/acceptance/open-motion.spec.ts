@@ -9,8 +9,12 @@ const phone = {
   viewport: { width: 390, height: 844 },
   hasTouch: true,
   isMobile: true,
+  reducedMotion: "no-preference" as const,
 };
-const desk = { viewport: { width: 1106, height: 723 } };
+const desk = {
+  viewport: { width: 1106, height: 723 },
+  reducedMotion: "no-preference" as const,
+};
 async function open(page: Page, url = idle) {
   await page.goto(url);
   await expect(page.getByTestId("app-ready")).toBeAttached();
