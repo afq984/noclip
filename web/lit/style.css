@@ -1913,6 +1913,22 @@ button.task-row {
   padding: 0 var(--space-3);
   font-size: var(--text-sm);
 }
+.left-end:disabled {
+  color: var(--text-muted);
+  cursor: default;
+}
+/* What stands above the rows: all the words it may be, in one place, so that the longest keeps
+   its room and no row moves as they change. */
+.left-says {
+  display: grid;
+  margin-block: var(--space-4);
+}
+.left-says > p {
+  grid-area: 1 / 1;
+}
+.sheet .left-says > p {
+  margin: 0;
+}
 /* The buttons don't touch each other. */
 .left-list > li + li {
   margin-top: var(--space-1);

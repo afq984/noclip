@@ -25,6 +25,55 @@ export const beforeResume = (a: Agent, rows: LeftCommand[]) =>
     ? " before Resume"
     : "";
 
+/** A program's folder, at the start of a command. */
+const program = /^()((?:\.{0,2}|~)\/(?:[^\s]*\/)?)(?=[^\s/])/;
+/** An interpreter, by itself or in a folder, and the folder of the script right after it. With
+ * anything between them, which word is the script isn't certain. */
+const script =
+  /^((?:\S*\/)?(?:node|nodejs|bun|deno|python[\d.]*|ruby|perl|sh|bash|dash|zsh) )((?:\.{0,2}|~)\/(?:\S*\/)?)(?=[^\s/])/;
+/** The folder as a row says it: only its last `keep` names. */
+function kept(folder: string, keep: number) {
+  const names = folder.split("/").slice(1, -1);
+  if (!keep) return "";
+  return keep < names.length ? `…/${names.slice(-keep).join("/")}/` : folder;
+}
+function without(command: string, keep: number) {
+  const cut = (_: string, before: string, folder: string) =>
+    before + kept(folder, keep);
+  // The script first, while the program's folder still says where the word begins.
+  return command.replace(script, cut).replace(program, cut);
+}
+/** The programs of a row of several, or the row as it is. They are joined by ", " (the box's
+ * `command`), which an argument may have too: the count at the start tells, unless the row
+ * was cut at 200 bytes. */
+function apart(command: string) {
+  const [, count, rest] = /^(\d+) together: (.*)$/s.exec(command) ?? [];
+  if (!count) return { head: "", parts: [command] };
+  const parts = rest!.split(", ");
+  return parts.length === Number(count) &&
+    new TextEncoder().encode(command).length < 197
+    ? { head: `${count} together: `, parts }
+    : { head: command, parts: [] };
+}
+/** A command with the folders of its program and script left out, which the pressed row shows:
+ * a phone's line has no room for them. No argument or option changes. */
+function short(command: string, keep: number) {
+  const { head, parts } = apart(command);
+  return head + parts.map((p) => without(p, keep)).join(", ");
+}
+/** What a row says, among the commands of all rows: as much of its folders as tells it from
+ * the others. */
+export function reads(command: string, all: string[]) {
+  for (let keep = 0; ; keep++) {
+    const said = short(command, keep);
+    if (
+      said === command ||
+      !all.some((o) => o !== command && short(o, keep) === said)
+    )
+      return said;
+  }
+}
+
 export const rowId = (c: LeftCommand) => `${c.run}/${c.pid}/${c.start}`;
 type Press = { row: LeftCommand; at: number };
 type View = {
@@ -37,6 +86,8 @@ type View = {
   saidNew: boolean;
   /** The row pressed for the whole of its command. */
   full: string;
+  /** The rows seen gone while open: they stay ended while the hub can't tell. */
+  ended: Set<string>;
   /** The rows "End all" asks about: those listed when it was pressed. */
   asking: LeftCommand[] | undefined;
   pressed: Map<string, Press>;
@@ -64,6 +115,7 @@ export class LeftEnds {
       order: view.open ? [] : this.rows(a),
       saidOver: false,
       saidNew: false,
+      ended: new Set(),
       asking: undefined,
       full: "",
       pressed: new Map([...view.pressed].filter(([id]) => listed.has(id))),
@@ -100,9 +152,12 @@ export class LeftEnds {
     return a.left?.commands.filter((c) => !had.has(rowId(c))).length ?? 0;
   }
   state(a: Agent, c: LeftCommand): RowState {
-    if (a.left && !a.left.commands.some((x) => rowId(x) === rowId(c)))
-      return "ended";
-    const press = this.of(a).pressed.get(rowId(c));
+    const view = this.of(a),
+      id = rowId(c);
+    if (a.left && !a.left.commands.some((x) => rowId(x) === id))
+      view.ended.add(id);
+    if (view.ended.has(id)) return "ended";
+    const press = view.pressed.get(id);
     if (!press) return "";
     return this.now() - press.at < settled ? "ending" : "stuck";
   }
@@ -138,6 +193,7 @@ function fresh(agent: string): View {
     saidOver: false,
     saidNew: false,
     full: "",
+    ended: new Set(),
     asking: undefined,
     pressed: new Map(),
   };

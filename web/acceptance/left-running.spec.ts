@@ -218,6 +218,43 @@ for (const size of [
       await expect(end(page, 19)).toBeEnabled();
     });
 
+    test("says why nothing can be ended, with every row and button where it was", async ({
+      page,
+    }) => {
+      await opened(page, 19, 20, 21);
+      await listed(page, 20, 21);
+      await expect(sheet(page)).toContainText("Ended");
+      await settle(page);
+      const all = sheet(page).getByRole("button", { name: /^End (all|these)/ }),
+        at = [await place(end(page, 20)), await place(all)];
+      const stays = async (words: string) => {
+        await expect(
+          sheet(page).locator(".left-says > p:not(.left-unsaid)"),
+        ).toHaveText(`The agent started these. ${words}`);
+        await settle(page);
+        expect((await place(end(page, 20))).y).toBe(at[0]!.y);
+        expect((await place(all)).y).toBe(at[1]!.y);
+      };
+      const usual = "Something else may be using them by now.";
+      await stays(usual);
+      const muted = () =>
+        end(page, 20).evaluate((b) => getComputedStyle(b).color);
+      const on = await muted();
+      await scene(page, "unknown");
+      await stays("Can’t tell right now what’s still running.");
+      // What had ended has, and no button takes it up again.
+      await expect(end(page, 19)).toHaveCount(0);
+      await expect(sheet(page)).toContainText("Ended");
+      expect(await muted()).not.toBe(on);
+      await page.evaluate(() => window.__mockHub!.online(false));
+      await stays("Needs a live connection.");
+      await page.evaluate(() => window.__mockHub!.online(true));
+      await listed(page, 20, 21);
+      await stays(usual);
+      await page.evaluate(() => window.__mockHub!.online(false));
+      await stays("Needs a live connection.");
+    });
+
     test("of a resumed agent says these are from before", async ({ page }) => {
       await opened(page, 19);
       await scene(page, "resumed");
@@ -444,7 +481,7 @@ test.describe("a phone's row", () => {
         left: {
           commands: [
             "node /home/someone/src/app/node_modules/.bin/vite --port 5173",
-            "/usr/bin/python3 -u ./tools/serve.py",
+            "node -r dotenv/config /srv/app.js",
             "2 together: node /a/b/node_modules/.bin/tsc, sleep 9",
           ].map((command, i) => ({
             run: "j-scenario",
@@ -459,7 +496,7 @@ test.describe("a phone's row", () => {
     await list(page).getByRole("button", { name: "left running" }).click();
     await expect(sheet(page).locator("li code")).toHaveText([
       "node vite --port 5173",
-      "python3 -u serve.py",
+      "node -r dotenv/config /srv/app.js",
       "2 together: node tsc, sleep 9",
     ]);
   });
