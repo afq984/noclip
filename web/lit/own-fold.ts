@@ -33,8 +33,9 @@ export const filedMessage = (
   model: HubStore,
   e: Pick<TranscriptEvent, "id" | "uid">,
 ) => {
-  const page = model.page!;
-  return `${conversationID(page.m, page.key)}|${e.uid || e.id}`;
+  // A row of a conversation that's just left the screen may be drawn once more, with no page.
+  const page = model.page;
+  return `${page ? conversationID(page.m, page.key) : ""}|${e.uid || e.id}`;
 };
 
 /** A message opened while it waited stays open once the conversation shows it: `is` tells which
