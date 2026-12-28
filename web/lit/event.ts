@@ -295,7 +295,9 @@ export class HubEvent extends SignalWatcher(LitElement) {
       return html`<span class=${`chip ${wentWrong(r) ? "chip--danger" : ""}`}
         >${outcome(r)}</span
       >`;
-    const diff = e.diff ?? r?.diff;
+    // The change that was made, where the result says it: the call has only what was asked for,
+    // which says nothing of how many places matched or of what a written file held before.
+    const diff = r?.diff ?? e.diff;
     if (diff) return counts(diff);
     if (e.plan?.length) return html`<span class="chip">${done(e.plan)}</span>`;
     const words = r
@@ -947,7 +949,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
         // Opened, each file is named above its lines.
         const others =
           e.path && !this.expanded
-            ? new Set((e.diff ?? r?.diff)?.files.map((file) => file.path))
+            ? new Set((r?.diff ?? e.diff)?.files.map((file) => file.path))
                 .size - 1
             : 0;
         const conversation =
@@ -1027,7 +1029,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
             ${command ? this.clip(command) : nothing}
             ${searched ? html`<p>${searched}</p>` : nothing}
             ${url ? html`<p>${url}</p>` : nothing}
-            ${e.diff ? this.fullDiff(e.diff, row) : nothing}
+            ${e.diff && !r?.diff ? this.fullDiff(e.diff, row) : nothing}
             ${desc ? html`<p>${desc}</p>` : nothing}
             ${e.agent?.prompt ? this.clip(e.agent.prompt) : nothing}
             ${conversation}

@@ -705,6 +705,64 @@ test("a step's row ends with what it did, told by what it carries", async ({
   ]);
 });
 
+test("a change's row and panel show what was done, where the result says it", async ({
+  page,
+}) => {
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await expect(page.getByTestId("transcript")).toBeVisible();
+  await page.evaluate(() => {
+    const change = (lines: string[], at: number) => {
+      const added = lines.filter((line) => line[0] === "+").length,
+        removed = lines.filter((line) => line[0] === "-").length;
+      return {
+        files: [
+          {
+            path: "a.go",
+            op: "modify" as const,
+            added,
+            removed,
+            hunks: [
+              {
+                old: [at, at && removed] as [number, number],
+                new: [at, at && added] as [number, number],
+                lines,
+              },
+            ],
+          },
+        ],
+      };
+    };
+    window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [
+      {
+        id: "900:0",
+        kind: "call",
+        callId: "c1",
+        name: "Edit",
+        tool: "edit",
+        title: "a.go",
+        path: "a.go",
+        // Asked for once, with every match to be replaced: where isn't known.
+        diff: change(["-one", "+two"], 0),
+      },
+      {
+        id: "901:0",
+        kind: "result",
+        callId: "c1",
+        status: "ok",
+        lines: 1,
+        text: "ok",
+        diff: change(["-one", "-one", "-one", "+two", "+two", "+two"], 7),
+      },
+    ]);
+  });
+  const row = page.getByTestId("tool-toggle").last();
+  await expect(row).toHaveText(/\+3 −3/);
+  await row.click();
+  await expect(page.locator(".dl.a")).toHaveCount(3);
+  await expect(page.getByTestId("diff")).toHaveCount(1);
+});
+
 for (const size of sizes) {
   test(`an opened step says what it was asked once, in one panel as wide as the text, ${size.name}`, async ({
     newPage,
