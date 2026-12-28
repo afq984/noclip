@@ -109,7 +109,8 @@ for (const colorScheme of ["light", "dark"] as const)
       );
       await row.click();
       if (!touch) {
-        expect((await box(page, ".desktop-agents")).width).toBe(256);
+        // T3 Code's is 256; from a window of 1100 px on, names have more room here.
+        expect((await box(page, ".desktop-agents")).width).toBe(288);
         await page.mouse.move(width - 8, height / 2);
         near(
           await pixel(
