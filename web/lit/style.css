@@ -3097,7 +3097,16 @@ body > .empty {
   color: var(--text-muted);
 }
 .empty .btn {
+  max-width: 100%;
   margin-top: var(--space-4);
+}
+.empty .btn > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.empty .btn > kbd {
+  flex: none;
 }
 .notice {
   display: flex;

@@ -271,3 +271,53 @@ test("a narrow window holds the steps' rows whole", async ({ newPage }) => {
     ).toBe(0);
   }
 });
+
+for (const width of [900, 1106])
+  test(`the start page's button fits its text's width at ${width} px, however long the name`, async ({
+    newPage,
+  }) => {
+    const page = await newPage({ ...desk, viewport: { width, height: 723 } });
+    await open(page, "");
+    const button = page.locator(".desktop-empty .btn");
+    const box = async (part: Locator) => {
+      const { x, width } = (await part.boundingBox())!;
+      return { left: x, right: x + width, middle: x + width / 2 };
+    };
+    const target = await page.evaluate(() => {
+      const waits = window.__mockHub!.inspect().agents.filter((a) => a.ask);
+      return waits.map(({ m, term }) => ({ m, term }));
+    });
+    for (const name of [
+      "docs",
+      "Look into the flaky reconnect test on the arm runner and fix it",
+    ]) {
+      await page.evaluate(
+        ({ target, name }) => {
+          for (const { m, term } of target)
+            window.__mockHub!.patchAgent(m, term, { name, label: name });
+        },
+        { target, name },
+      );
+      await expect(button).toContainText(name);
+      const [text, pressed, keys, pane] = await Promise.all([
+        box(page.locator(".desktop-empty p")),
+        box(button),
+        box(button.locator("kbd")),
+        box(page.locator(".desktop-empty")),
+      ]);
+      expect(pressed.left).toBeGreaterThanOrEqual(text.left - 0.5);
+      expect(pressed.right).toBeLessThanOrEqual(text.right + 0.5);
+      expect(pressed.middle).toBeCloseTo(pane.middle, 0);
+      expect(keys.right).toBeLessThan(pressed.right);
+      expect(
+        await button.locator("kbd").evaluate((el) => {
+          const words = document.createRange();
+          words.selectNodeContents(el);
+          return (
+            words.getBoundingClientRect().right <=
+            el.getBoundingClientRect().right
+          );
+        }),
+      ).toBe(true);
+    }
+  });
