@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"golang.org/x/sys/unix"
 )
 
 // offered is what the harness of these tests offers, in its own form.
@@ -204,23 +205,46 @@ func TestModelsAskedAfterRestart(t *testing.T) {
 func TestModelsUnread(t *testing.T) {
 	f := liveFleet(t, 1)
 	id := f.ids[0]
-	dir := f.withModels(t, id, "a")
 	r := f.opened(t, id)
+	dir := t.TempDir()
+	check(t, startScript(t.Context(), r, "a", `ln -s /proc/$$/fd/0 "$1/input"; `+withModels, dir))
+	f.uses(t, id, "a", "Big 1.0 low")
+
+	// Shrink just this agent's pipe so a few requests fill it, whatever
+	// the user's remaining pipe budget was when the box made it.
+	pipe, err := os.OpenFile(dir+"/input", os.O_RDONLY|unix.O_NONBLOCK, 0)
+	check(t, err)
+	_, err = unix.FcntlInt(pipe.Fd(), unix.F_SETPIPE_SZ, os.Getpagesize())
+	check(t, pipe.Close())
+	check(t, err)
+
 	check(t, os.WriteFile(dir+"/deaf", nil, 0600))
+	defer os.Remove(dir + "/deaf")
 	// It answers the first question, and then reads no more.
 	if _, err := f.m.AgentModels(t.Context(), id, "a"); !errors.Is(err, ErrUnknown) {
 		t.Error("unread:", err)
 	}
-	// Once the pipe is full, too, a write waits, and the next one for that.
-	defer os.Remove(dir + "/deaf")
-	f.prompt(t, r, "a", strings.Repeat("x", 56<<10)) // most of what a pipe holds
+	// A prompt waits for its write, and even one may not fit. A settings
+	// request returns once saved, so keep asking until the next one times
+	// out behind the blocked write.
 	_, k, _, err := f.m.asks(t.Context(), id, "a")
 	check(t, err)
-	for err == nil {
-		_, err = r.ask(k, ofHub("settings"), "")
-	}
+	ctx := t.Context()
+	err = receive(t, attempt(func() error {
+		for ctx.Err() == nil {
+			if _, err := r.ask(k, ofHub("settings"), ""); err != nil {
+				return err
+			}
+		}
+		return ctx.Err()
+	}))
 	if !errors.Is(err, context.Canceled) {
-		t.Fatal(err)
+		t.Fatalf("waiting behind a write: %v", err)
+	}
+	var pending int
+	check(t, f.db.DB.QueryRow("SELECT count(*) FROM box_inputs WHERE outcome='pending'").Scan(&pending))
+	if pending != 1 {
+		t.Fatalf("expected a blocked write, got %d pending", pending)
 	}
 	if _, err := f.m.AgentModels(t.Context(), id, "a"); !errors.Is(err, ErrUnknown) {
 		t.Error("behind a write:", err)
