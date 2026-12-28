@@ -2035,6 +2035,17 @@ test("a refused folder is named, and a box's home offers its box", async ({
   await expect(screen.getByRole("button", { pressed: true })).toContainText(
     "~/src/web",
   );
+  await page.evaluate(() => window.__mockHub!.failNextBox("folder"));
+  await start.click();
+  await expect(refused).toBeVisible();
+  await page.evaluate(
+    (id) => window.__mockHub!.patchBox(id, { phase: "stopped" }),
+    boxIDs.api,
+  );
+  await expect(
+    screen.getByRole("button", { name: "Start box", exact: true }),
+  ).toBeVisible();
+  await expect(refused).toHaveCount(0);
   await expect(field).toHaveValue("Tidy up");
 });
 

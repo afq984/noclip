@@ -342,7 +342,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
         <div class="dock-inner">
           <div class="start-notes">
             ${
-              start.refusal
+              !stopped && start.refusal
                 ? startRefused(m, start.refusal, (place) =>
                     start.choose(m, { place, typed: place }),
                   )
