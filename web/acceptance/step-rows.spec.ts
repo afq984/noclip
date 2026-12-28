@@ -999,6 +999,51 @@ test("a change's line that holds a line break leaves the page standing, with all
   expect(errors).toEqual([]);
 });
 
+for (const width of [320, 390, 1150])
+  test(`a shut row of a change over many files keeps its path and its sums inside, at ${width} px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 700 });
+    await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+    await expect(page.getByTestId("transcript")).toBeVisible();
+    await page.evaluate(() => {
+      const files = Array.from({ length: 12 }, (_, i) => ({
+        path: `internal/hub/boxes/adapter/long_name_${i}.go`,
+        op: "modify" as const,
+        added: 1234,
+        removed: 1234,
+      }));
+      window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [
+        {
+          id: "900:0",
+          kind: "call",
+          callId: "c1",
+          name: "apply_patch",
+          tool: "edit",
+          title: files[0]!.path,
+          path: files[0]!.path,
+          diff: { files },
+        },
+      ]);
+    });
+    const row = page.getByTestId("tool-toggle");
+    await expect(row.locator(".target-others")).toHaveText("and 11 more");
+    const box = (await row.boundingBox())!;
+    for (const part of [".target", ".target-others", ".chip", ".chev"]) {
+      const at = (await row.locator(part).boundingBox())!;
+      expect(at.x, part).toBeGreaterThanOrEqual(box.x);
+      expect(at.x + at.width, part).toBeLessThanOrEqual(box.x + box.width);
+    }
+    // Enough of the path to tell the file by.
+    expect((await row.locator(".target").boundingBox())!.width).toBeGreaterThan(
+      70,
+    );
+    expect(await row.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    // Where it all fits, it's one line.
+    if (width === 1150) expect(box.height).toBeLessThanOrEqual(44);
+  });
+
 for (const size of sizes) {
   test(`an opened step says what it was asked once, in one panel as wide as the text, ${size.name}`, async ({
     newPage,
