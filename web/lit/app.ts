@@ -512,7 +512,7 @@ export class HubApp extends SignalWatcher(LitElement) {
   private composerControl(target: EventTarget | null) {
     return (
       target instanceof Element &&
-      !!target.closest("button, textarea, input, a, label, select")
+      !!target.closest("button, textarea, input, a, label, select, .att")
     );
   }
   private navigate(path: string) {
@@ -1113,7 +1113,6 @@ export class HubApp extends SignalWatcher(LitElement) {
             : nothing
         }
         ${fileNotice ? html`<p class="start-why" role="status">${fileNotice}</p>` : nothing}
-        ${attachmentTray(m, (chip) => (this.commentsFor = { a, chip }))}
         ${line?.show === "resume" && line.above ? refusalNote(line.above) : nothing}
         <span class="sr-only" aria-live="polite"
           >${rows.length ? `${rows.length} command${rows.length === 1 ? "" : "s"}` : ""}</span
@@ -1169,6 +1168,7 @@ export class HubApp extends SignalWatcher(LitElement) {
               );
           }}
         >
+          ${attachmentTray(m, (chip) => (this.commentsFor = { a, chip }))}
           ${attachButton(m)}${
             model
               ? agentModelButton(a, () => m.picking.set(`${a.m}/${a.term}`))

@@ -422,7 +422,6 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
                 : nothing
             }
           </div>
-          ${tray}
           <form
             class="composer new-composer"
             @submit=${(event: Event) => {
@@ -430,6 +429,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
               this.submit();
             }}
           >
+            ${tray}
             <textarea
               class="field"
               aria-label="Message"

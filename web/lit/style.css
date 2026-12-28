@@ -768,7 +768,7 @@ hub-new-agent {
   grid-area: 1 / 1;
   align-self: end;
 }
-.start-notes:has(+ .att-tray) .start-why--box {
+.start-notes:has(+ .composer > .att-tray) .start-why--box {
   grid-row: 1 / span 2;
 }
 /* The places rest on the message, within reach of the thumb that types it. */
@@ -2817,7 +2817,10 @@ hub-ask > .ask[data-collapsed="false"] {
   cursor: text;
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr) auto;
-  grid-template-areas: "field field field field" "attach model hint send";
+  grid-template-areas:
+    "files files files files"
+    "field field field field"
+    "attach model hint send";
   align-items: center;
   margin-top: var(--space-2);
   padding: var(--space-1) var(--space-2) var(--space-2);
@@ -2827,6 +2830,15 @@ hub-ask > .ask[data-collapsed="false"] {
   box-shadow: var(--shadow-1);
 }
 
+/* The files that go with the message stand above its words, in a row that scrolls. */
+.composer > .att-tray {
+  grid-area: files;
+  min-width: 0;
+  padding-inline: var(--space-2);
+}
+.new-composer > .att-tray {
+  flex-basis: 100%;
+}
 .composer .attach {
   grid-area: attach;
 }
