@@ -62,6 +62,19 @@ for (const [device, viewport] of [
   test.describe(`on ${device}`, () => {
     test.use({ viewport });
 
+    test("as the page changes to the agent's, nothing fails", async ({
+      page,
+    }) => {
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(e.stack ?? String(e)));
+      await open(page);
+      await button(page).click();
+      await expect(page).toHaveURL(/\/a\/box:host\/a-mock/);
+      await expect(page.getByTestId("event").first()).toBeVisible();
+      await expect(page.locator(".msg-user").first()).not.toBeEmpty();
+      expect(errors).toEqual([]);
+    });
+
     test("Continue here makes the page the agent's, with what was typed", async ({
       page,
     }) => {
