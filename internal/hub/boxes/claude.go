@@ -239,9 +239,9 @@ func (s *start) begunBy() {
 	}
 }
 
-// otherHarness says how an agent starts one of another harness, where it can.
+// otherHarness says how an agent starts one of another harness, where it can (saveAgentStart).
 func otherHarness(s *start) string {
-	if !startsIn(s.Box, s.Harness) {
+	if !startsIn(s.Box, s.Harness) || s.Resolved.Mode != codecs[s.Harness].noAsk {
 		return ""
 	}
 	suffix := ""
@@ -250,7 +250,11 @@ func otherHarness(s *start) string {
 			if suffix == "" {
 				suffix = " like you"
 			}
-			suffix += ", or with `--harness " + h.Kind + "` a " + h.Name + " agent"
+			a := " a "
+			if strings.ContainsAny(h.Name[:1], "AEIOU") {
+				a = " an "
+			}
+			suffix += ", or with `--harness " + h.Kind + "`" + a + h.Name + " agent"
 		}
 	}
 	return suffix

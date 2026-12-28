@@ -121,7 +121,7 @@ func init() {
 		},
 		"codex": {
 			line: codex.LineVersion, text: codex.PromptText, decode: codex.DecodeRead, suspends: codex.Suspends, stderr: codex.Stderr, unready: codex.Unready,
-			payload: codex.PayloadVersion, turnEnd: codex.TurnEnd, offered: true, view: &threadView, modes: []string{"default"}, noAsk: "default",
+			payload: codex.PayloadVersion, turnEnd: codex.TurnEnd, offered: true, view: &threadView, modes: []string{codexFullAccess}, noAsk: codexFullAccess,
 			first: "handshake", last: "thread", step: (*router).codexStep, assigns: true, receipt: codexReceipt,
 			launch: func(r *router, ctx context.Context, i startIntent, _ registryScan, msg messaging, in startIn) (start, error) {
 				return r.startCodex(ctx, i, msg, in)

@@ -287,7 +287,7 @@ func (r run) driver() (state, reason string) {
 			switch {
 			case r.moved || r.fault == "reset" || r.fault == "session_change":
 				return "stopped", "session_moved"
-			case r.unread:
+			case r.unread && r.fault != lateCancelled: // which stops it at the end of a turn
 				return "stopped", "output_lost"
 			}
 			return "stopped", ""

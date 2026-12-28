@@ -1,6 +1,7 @@
 package boxes
 
 import (
+	"errors"
 	"os"
 	"slices"
 	"strings"
@@ -214,5 +215,40 @@ func TestAgyInterruptLive(t *testing.T) {
 	check(t, err)
 	if got := agyHeard(t, dir); !slices.Equal(got, []string{"One.", "Two."}) || turns.Last != "done" || !turns.Succeeded || !turns.User {
 		t.Errorf("heard %q, turns %+v", got, turns)
+	}
+}
+
+// Once stopped, an agent that got an Interrupt too late goes on like any other: nothing it said is lost.
+func TestAgyInterruptLateLive(t *testing.T) {
+	const id = launch.HostID
+	f := agyFleet(t)
+	a, dir := f.agyAgent(t, "one", thread1, "until-cancel", "fails-prompt")
+	f.ready(t, id, a.Agent)
+	f.sendsAgy(t, a, "One.")
+	until(t, "a turn", func() bool { return len(agyHeard(t, dir)) == 1 })
+	second := f.sendsAgy(t, a, "Two.")
+	_, err := f.m.Send(t.Context(), Send{Device: "device", RID: randomRID(), Box: id, Agent: a.Agent, Kind: "interrupt", Run: a.Run, Turn: f.turnOf(t, id, a.Agent)}, 1<<10, 10)
+	check(t, err)
+	until(t, "the message that waited to be given back", func() bool { return f.appSays(t, "device")[second].Outcome == "refused" })
+	reads := func(state, reason string) {
+		t.Helper()
+		got, err := readAgent(t.Context(), f.db, id, a.Agent)
+		check(t, err)
+		if got.Driver.State != state || got.Driver.Reason != reason {
+			t.Errorf("reads %+v, not %s %s", got.Driver, state, reason)
+		}
+	}
+	reads("live", "output_unusable")
+	check(t, errors.Join(os.Remove(dir+"/until-cancel"), os.Remove(dir+"/fails-prompt")))
+	f.stopAgent(t, id, a.Agent)
+	f.ended(t, id, a.Agent)
+	reads("stopped", "")
+	a.Run, err = f.m.ResumeAgent(t.Context(), f.s, AgentResume{Device: "device", Key: "again", Box: id, Agent: a.Agent, Run: a.Run})
+	check(t, err)
+	f.ready(t, id, a.Agent)
+	third := f.sendsAgy(t, a, "Three.")
+	until(t, "the next message", func() bool { return f.appSays(t, "device")[third].Outcome == "delivered" })
+	if got := agyHeard(t, dir); !slices.Equal(got, []string{"One.", "Three."}) {
+		t.Errorf("heard %q", got)
 	}
 }

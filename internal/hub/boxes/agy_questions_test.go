@@ -11,7 +11,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
-const agyAsks = `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + thread1 + `","update":{"sessionUpdate":"tool_call_update","toolCallId":"which","name":"ask_question","status":"pending"}}}` + "\n"
+const agyAsking = `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + thread1 + `","update":{"sessionUpdate":"tool_call_update","toolCallId":"which","name":"ask_question","status":"pending"}}}` + "\n"
 
 // holdFrom holds a message for an agent of Antigravity's. Its text is its key too.
 func (p *codexPeer) holdFrom(t *testing.T, source, text string) (w input) {
@@ -77,7 +77,7 @@ func TestAgyQuestion(t *testing.T) {
 	hold("device", "first")
 	hold("device", "early, from the user")
 	hold("agent:boss", "early, from the starter")
-	if w := turn("first", agyAsks); answers(w) != "" {
+	if w := turn("first", agyAsking); answers(w) != "" {
 		t.Error("the first prompt answers something")
 	}
 	reads("blocked")
@@ -94,7 +94,7 @@ func TestAgyQuestion(t *testing.T) {
 	hold("agent:boss", "Blue")
 	hold("device", "Green")
 	// It is asked again, so what waited for the first answer isn't one.
-	if w := turn("Blue", agyAsks); answers(w) != "which" {
+	if w := turn("Blue", agyAsking); answers(w) != "which" {
 		t.Error("the starter's isn't an answer")
 	}
 	reads("blocked")

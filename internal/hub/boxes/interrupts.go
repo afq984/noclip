@@ -200,6 +200,9 @@ const unconfirmed = `SELECT r.hub_id,r.request_key FROM box_requests r INDEXED B
 const cancels = `SELECT r.hub_id,r.request_key FROM box_requests r INDEXED BY box_request_job JOIN box_inputs i USING(box,source,request_key)
 	WHERE r.box=?1 AND i.instance=?2 AND i.process=?3 AND r.job=?5 AND r.turn=?4 AND r.kind='interrupt'`
 
+// lateCancelled is the fault of an agent that crossedCancel suspended. Its output is whole.
+const lateCancelled = "late_cancel"
+
 // crossedCancel suspends an agent of Antigravity's if its turn ended by itself while an Interrupt of
 // it was written. A cancel names no turn, so this one could still end a later one.
 func crossedCancel(ctx context.Context, c *sql.Conn, k child, turn string) error {
@@ -213,7 +216,7 @@ func crossedCancel(ctx context.Context, c *sql.Conn, k child, turn string) error
 	} else if err != nil {
 		return err
 	}
-	return saveRange(ctx, c, k, "fault", streamRange{Stream: "stdout", Start: at, End: &at, Code: "late_cancel"})
+	return saveRange(ctx, c, k, "fault", streamRange{Stream: "stdout", Start: at, End: &at, Code: lateCancelled})
 }
 
 // tellAll gives some messages a new version for what a turn's result says of them:

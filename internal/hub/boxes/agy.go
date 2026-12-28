@@ -1,10 +1,12 @@
 package boxes
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
@@ -13,12 +15,20 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
+// The modes that an Antigravity agent can be saved in: with agyAsks it asks for what its settings
+// don't allow, and noclip refuses that. With agyFullAccess it asks for nothing.
+const agyAsks, agyFullAccess = "default", "fullAccess"
+
+// agyModes are what one can be started in, the default first.
+var agyModes = []string{agyAsks}
+
 func agyCodec() codec {
 	return codec{
 		line: agy.LineVersion, text: agy.PromptText, decode: agy.DecodeRead, suspends: agy.Suspends, stderr: agy.Stderr,
 		payload: agy.PayloadVersion, assigns: true, first: "handshake", last: "session",
 		view: &stepView, began: agyBegan, launch: (*router).startAgy, step: (*router).agyStep, match: matchAgy,
-		earlyRefusal: true, offsetRefusal: true, opens: true, dispatch: agyTakesNext, modes: []string{"default", "fullAccess"},
+		earlyRefusal: true, offsetRefusal: true, opens: true, dispatch: agyTakesNext,
+		modes: []string{agyAsks, agyFullAccess}, noAsk: agyFullAccess,
 		refuse: func(id string, p permission) (inputLine, error) { return agyLine(agy.RefuseLine(id, p.request)) },
 		interrupt: func(w input, session, _ string) (inputLine, error) {
 			return agyLine(agy.InterruptLine(claude.LineID(w.Box, w.Source, w.Key), session))
@@ -27,11 +37,10 @@ func agyCodec() codec {
 	}
 }
 
-// Only tests offer starts. New agents always keep permission checks.
-// On Resume planStart copies the original run's mode, even after an update.
+// Only tests offer starts. On Resume planStart copies the original run's mode, even after an update.
 func (r *router) startAgy(ctx context.Context, i startIntent, _ registryScan, msg messaging, in startIn) (start, error) {
 	if r.local.id != launch.HostID || i.Kind != "agent" || i.Harness != "agy" || in.folder == "" ||
-		i.Operation != "create" && i.Operation != "resume" || i.Requested.Mode != "" || i.Requested.Model != "" || i.Requested.Effort != "" {
+		i.Operation != "create" && i.Operation != "resume" || i.Requested.Mode != "" && !slices.Contains(agyModes, i.Requested.Mode) || i.Requested.Model != "" || i.Requested.Effort != "" {
 		return start{}, agy.ErrInput
 	}
 	return r.issueStart(ctx, i, func(s *start) (client.Command, error) {
@@ -42,15 +51,15 @@ func (r *router) startAgy(ctx context.Context, i startIntent, _ registryScan, ms
 		in.addTo(s)
 		if s.Operation == "create" {
 			s.begunBy()
-			s.Resolved = startChoices{Folder: in.folder, Mode: "default", Model: "default"}
+			s.Resolved = startChoices{Folder: in.folder, Mode: cmp.Or(i.Requested.Mode, agyModes[0]), Model: "default"}
 		}
 		if s.Resolved.Folder != in.folder {
 			return client.Command{}, agy.ErrInput
 		}
 		with := agy.Start{Folder: in.folder, Session: s.Session, Programs: msg.programs(s.Box)}
 		switch s.Resolved.Mode {
-		case "default": // never skip permissions for existing agents
-		case "fullAccess":
+		case agyAsks:
+		case agyFullAccess:
 			with.SkipPermissions = true
 		default:
 			return client.Command{}, agy.ErrInput

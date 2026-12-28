@@ -74,7 +74,7 @@ func TestAgyNotices(t *testing.T) {
 	turn(starter, "", `error":{"code":-1,"message":"no credit"}`, "ended its turn with an error: x. The error"+last+"no credit")
 
 	const question = "ended its turn with a question, which your next message to it answers: x. The question" + last + "Which color?\n> - [1] Blue"
-	asks, answered := agyAsks+agySays("", "\nWhich color?\n- [1] Blue"), strings.Replace(agyAsks, "pending", "completed", 1)
+	asks, answered := agyAsking+agySays("", "\nWhich color?\n- [1] Blue"), strings.Replace(agyAsking, "pending", "completed", 1)
 	turn(starter, agySays("step-15", "I'll ask.")+asks, ends, question)
 	turn(starter, answered+agySays("step-17", "One more.")+asks, ends, question)
 	turn(user, answered+agySays("step-19", "Done."), ends, "ended its turn: x. Its last message"+last+"Done.")
