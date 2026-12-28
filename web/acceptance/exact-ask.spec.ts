@@ -314,3 +314,29 @@ test("line numbers of a held file and change stay whole", async ({ page }) => {
   await expect(card.locator(".dl:not(.h)")).toHaveCount(12);
   expect(await heights()).toHaveLength(1);
 });
+
+test("a held file's line isn't indented as the one before it was", async ({
+  page,
+}) => {
+  await open(page, "bash");
+  const text = page.getByTestId("ask-card").locator(".dl-text");
+  const held = (content: string) =>
+    page.evaluate((content) => {
+      window.__mockHub!.patchAsk({
+        tool: { name: "Write", kind: "write" },
+        input: { path: "a.txt", content: { text: content } },
+      });
+    }, content);
+  const hangs = () =>
+    text.evaluate((el: HTMLElement) =>
+      ["--indent", "--tabs", "--stop"].map((name) =>
+        el.style.getPropertyValue(name),
+      ),
+    );
+  await held("\t\t  indented\n");
+  await expect(text).toHaveText("\t\t  indented", { useInnerText: false });
+  expect(await hangs()).toEqual(["2", "2", "var(--tab)"]);
+  await held("flush\n");
+  await expect(text).toHaveText("flush");
+  expect(await hangs()).toEqual(["0", "0", ""]);
+});
