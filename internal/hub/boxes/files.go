@@ -121,7 +121,7 @@ func copyFile(from, to string, size int64) (err error) {
 		return err
 	}
 	defer os.Remove(out.Name())
-	n, err := io.Copy(out, in)
+	n, err := io.Copy(out, io.LimitReader(in, size+1)) // no more, however it has grown
 	if err == nil && n != size {
 		err = fmt.Errorf("attached file: %d bytes stored, %d recorded", n, size)
 	}

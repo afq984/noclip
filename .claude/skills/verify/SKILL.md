@@ -13,8 +13,11 @@ realistic size. It doesn't replace them.
 and network. To try some alone, after pairing, by name or as a file of your own:
 
 ```sh
-bazel test //web/verify:verify_test --test_arg=--step=quote --test_arg=--step=/path/to/own.mjs
+bazel test --nocache_test_results //web/verify:verify_test --test_arg=--step=quote --test_arg=--step=/path/to/own.mjs
 ```
+
+Without `--nocache_test_results`, Bazel says "(cached) PASSED" after you've edited a file of your
+own, which it doesn't know of.
 
 Screenshots and the hub's log are in `bazel-testlogs/web/verify/verify_test/`, under
 `test.outputs` of each shard (of the first one with `--step`). A file of your own has to be

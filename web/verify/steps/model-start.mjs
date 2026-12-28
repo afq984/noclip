@@ -50,8 +50,12 @@ export default async ({ page, url, until, asked }) => {
   await until("the record doesn't say it", () => record()?.model === model.name && record()?.effort === effort, 30_000);
   is("an unlisted model", (await start("m2", { model: "no-such-model" })).code, "not_supported");
   is("an unlisted effort", (await start("m3", { effort: "no-such" })).code, "not_supported");
-  await until("it didn't ask for anything", () => asked.length > before, 30_000);
+  // Its own answer: the record is idle before its turn begins, too, and the stand-in notes a request
+  // before it answers it.
+  await page.goto(page.url().replace(/[^/]+$/, made.agent));
+  await until("the new agent didn't answer", () => page.getByTestId("transcript").getByText("Done: Say otter.").count(), 30_000);
   await until("the first turn didn't end", () => record().status !== "working" && record().driver.state === "live", 30_000);
+  if (asked.length === before) throw Error("it didn't ask for anything");
   if (!chosen(asked.at(-1))) throw Error(`it asked for ${JSON.stringify(asked.at(-1))}`);
 
   const run = record().driver.run, ref = record().box;
@@ -61,7 +65,6 @@ export default async ({ page, url, until, asked }) => {
   await until("the next run has another model or effort", () => record().driver.run !== run && record().model === model.name && record().effort === effort, 30_000);
 
   // One that it starts gets the model, and not the effort.
-  await page.goto(page.url().replace(/[^/]+$/, made.agent));
   const known = new Set(agents.keys());
   await page.getByTestId("composer-input").fill(`@do [["Bash",{"command":"echo Say heron. | noclip-msg start --name helper"}]]`);
   await page.getByTestId("composer-send").last().click();

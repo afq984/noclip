@@ -1,24 +1,33 @@
 // Goes back to the first message again and again while an agent writes, and says, where question 1 isn't seen, whether
 // it's missing from what the app holds or only wasn't on screen at that moment. Three devices do it at once where the
-// runner can pair more (`device`), as each round is mostly waiting.
+// runner can pair more (`device`), as each round is mostly waiting; only the first keeps the agent writing. A round
+// counts as one during the writing when words came in the course of it, and half of them have to.
 export default async ({ page, url, out, sessions, questions, continueHere, until, device }) => {
   const rounds = 18, bad = [];
-  let begun = 0, offline = 0, blinks = 0;
+  let begun = 0, offline = 0, blinks = 0, writing = 0;
   await continueHere(page, url, sessions.small, questions.small);
   const agent = page.url();
-  const tab = async (page) => {
+  const tab = async (page, sends) => {
     const log = page.getByTestId("transcript"), field = page.getByTestId("composer-input");
     const held = () => page.evaluate(() => {
       const ev = document.querySelector("hub-transcript").model.page?.events ?? [];
       const q = ev.filter((e) => /^Q\d{5}:/.test(e.text ?? "")).map((e) => Number(e.text.slice(1, 6)));
       return { first: q[0], count: q.length, gaps: q.filter((n, i) => i && n !== q[i - 1] + 1) };
     });
+    // The words of the newest answer, and which message it answers.
+    // It is at the end, which the log has to be at to show them.
+    const written = () => log.evaluate(async (l) => {
+      l.scrollTop = l.scrollHeight; for (let i = 0; i < 2; i++) await new Promise((d) => requestAnimationFrame(d));
+      const asks = l.textContent.split("Count slowly.");
+      return `${asks.length} ${asks.at(-1).match(/word\d+/g)?.length ?? 0}`;
+    });
     const button = page.getByRole("button", { name: /^(Load earlier messages|Try again)$/ });
     while (begun < rounds) {
       const round = ++begun;
       await page.reload(); await field.waitFor();
       await until("no questions", async () => (await held()).count, 15_000);
-      if (await page.getByTestId("composer-stop").count() === 0) { await field.fill("Count slowly. @slow 12"); await page.getByTestId("composer-send").last().click(); }
+      if (sends && await page.getByTestId("composer-stop").count() === 0) { await field.fill("Count slowly. @slow 12"); await page.getByTestId("composer-send").last().click(); }
+      const atStart = await written();
       await until("the button never goes", async () => {
         await log.evaluate((l) => { l.scrollTop = 0; });
         if (await button.count()) await button.evaluate((b) => b.click()).catch(() => {});
@@ -39,6 +48,7 @@ export default async ({ page, url, out, sessions, questions, continueHere, until
         return { q: [...l.querySelectorAll(".msg-user")].map((r) => /^Q(\d{5}):/.exec(r.innerText)?.[1]).filter(Boolean).slice(0, 3), top: l.scrollTop };
       });
       const one = await seen(), has = await held();
+      if (await written() !== atStart) writing++;
       // `held` has only the pages the model keeps itself: the screen decides.
       if (Number(one.q[0]) !== 1) {
         await page.waitForTimeout(500); bad.push({ round, one, has, later: await seen(), laterHas: await held() });
@@ -50,12 +60,13 @@ export default async ({ page, url, out, sessions, questions, continueHere, until
   try {
     for (const other of others) await other.goto(agent);
     // All of them end before anything is closed.
-    const ended = await Promise.allSettled([page, ...others].map(tab));
+    const ended = await Promise.allSettled([page, ...others].map((p, i) => tab(p, !i)));
     const failed = ended.find((one) => one.status === "rejected");
     if (failed) throw failed.reason;
   } finally {
     for (const other of others) await other.context().close();
   }
-  console.log(`      ${begun} rounds, ${bad.length} without question 1, ${offline} looks before it was connected, ${blinks} where the button only blinked: ${JSON.stringify(bad)}`);
+  console.log(`      ${begun} rounds, ${writing} with words coming, ${bad.length} without question 1, ${offline} looks before it was connected, ${blinks} where the button only blinked: ${JSON.stringify(bad)}`);
   if (bad.length) throw Error("question 1 wasn't there");
+  if (writing * 2 < begun) throw Error(`the agent wrote during ${writing} of ${begun} rounds only`);
 };

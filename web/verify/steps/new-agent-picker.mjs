@@ -2,13 +2,14 @@
 // before any agent has run there's no list and the usual model starts; afterwards a picked model and
 // level stay over a reload, reach Claude Code, and the next New agent has the usual one again.
 //
-// The first part needs a hub where no agent has run: that is what `fresh` asks of the runner. Where one
-// has, the first part is left out, and it says so.
+// The first part needs a hub where no agent has run: that is what `fresh` asks of the runner. A runner
+// that has seen to it says `freshHub`, and the part has to happen. Elsewhere, where an agent has run, it
+// is left out, and it says so.
 import path from "node:path";
 
 export const fresh = true;
 
-export default async ({ page, url, out, until, asked }) => {
+export default async ({ page, url, out, until, asked, freshHub }) => {
   const screen = page.getByTestId("new-agent");
   const button = screen.getByTestId("model-button");
   const picker = page.getByRole("dialog", { name: "Model" });
@@ -41,6 +42,7 @@ export default async ({ page, url, out, until, asked }) => {
   await says("Usual model");
   await button.click();
   await rows.first().waitFor();
+  if (freshHub && (await rows.count()) !== 1) throw Error("a list is known before any agent ran");
   if ((await rows.count()) === 1) {
     await picker.getByText("Other models show here once an agent has run in this place.").waitFor();
     if (await levels.count()) throw Error("effort levels without a list");

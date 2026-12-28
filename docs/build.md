@@ -181,7 +181,8 @@ for isolation details, stub behaviour, verified findings, and fixture limitation
 `bazel test //web/verify:verify_test` runs the built hub, a host agent, the pinned Codex and
 Claude Code and a real browser against a stand-in for both model APIs, through the built-in
 steps of `.claude/skills/verify/steps.mjs` and those in `web/verify/steps` (`--test_arg=--step=NAME`
-or `=FILE` tries some alone). It needs `/usr/bin/bwrap`, util-linux's `unshare`,
+or `=FILE` tries some alone, with `--nocache_test_results`, as Bazel doesn't see a change to a
+file of your own). It needs `/usr/bin/bwrap`, util-linux's `unshare`,
 `mount` and `setsid`, iproute2's `ip`, unprivileged user, mount and network namespaces with
 overlayfs, and the kernel's dummy network interface (the browser reports itself offline with
 only loopback). noclip starts Codex from `/usr/bin/codex`, so the test puts the pinned one

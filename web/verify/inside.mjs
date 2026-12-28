@@ -102,10 +102,11 @@ for (const step of args.step) {
 const mine = chosen.length ? [{ mib: Number(args.mib ?? (chosen.some((name) => parts[0].steps.includes(name)) ? parts[0].mib : 1)), goOn: true, steps: chosen }]
   : shards > 1 ? [parts[shard]] : parts;
 const goOn = { name: "go on with the short conversation", run: ({ page, url, sessions }) => continueHere(page, url, sessions.small) };
-// Fresh steps go before anything runs an agent.
-const todo = [all.get("pair"), ...mine.flatMap((p) => {
-  const own = p.steps.map((name) => all.get(name));
-  return [...own.filter((s) => s.fresh), ...(p.goOn ? [goOn] : []), ...own.filter((s) => !s.fresh)];
+// Fresh steps go before anything runs an agent: before every other part, where one hub runs several.
+const fresh = mine.flatMap((p) => p.steps).map((name) => all.get(name)).filter((s) => s.fresh);
+const todo = [all.get("pair"), ...fresh, ...mine.flatMap((p) => {
+  const own = p.steps.map((name) => all.get(name)).filter((s) => !s.fresh);
+  return [...(p.goOn ? [goOn] : []), ...own];
 })];
 const mib = Math.max(...mine.map((p) => p.mib));
 
@@ -183,7 +184,9 @@ try {
   page.on("pageerror", (error) => errors.push(String(error)));
   /** What every step gets. `questions` is the number of each made-up conversation's last one. */
   const context = { page, url: `http://127.0.0.1:${front.port}`, sessions, out, questions: { big, small }, send, until, continueHere,
-    reach: front.reach, asked: api.asked, codex: api.codex, stage };
+    reach: front.reach, asked: api.asked, codex: api.codex, stage,
+    // Steps that ask for a `fresh` hub get one.
+    freshHub: true };
   /** The page of another paired device: a tab of this one would share what the hub allows a device. */
   context.device = async () => {
     const other = await (await browser.newContext({ viewport: desk, deviceScaleFactor: 1.5, serviceWorkers: "allow" })).newPage();
