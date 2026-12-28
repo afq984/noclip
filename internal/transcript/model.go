@@ -125,8 +125,9 @@ type Source struct {
 }
 
 // From names the agent that wrote the whole of a message. It is empty where
-// only part is an agent's, or where the hub can't tell.
+// the hub can't tell who did, and Mixed if prompts of several senders may be in it.
 type From struct {
+	Mixed bool   `json:"mixed,omitempty"`
 	Agent string `json:"agent,omitempty"`
 	Name  string `json:"name,omitempty"`
 	// Event says that the message is noclip's notice about Agent, and what

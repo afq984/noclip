@@ -287,7 +287,7 @@ func TestKilledReplyOneChunkBehind(t *testing.T) {
 	*now = r.NextRead()
 	u := refresh(t, r)
 	if u.Whole || len(u.Entries) != 2 || u.Entries[0].Writing || u.Entries[0].Events[0].Text.Text != "before-end" ||
-		u.Entries[0].Events[1].Notice.Code != "cut" || u.Entries[1].Events[0].Text.Text != "before-endafter-end" ||
+		u.Entries[0].Events[1].Notice.Code != "cut-off" || u.Entries[1].Events[0].Text.Text != "before-endafter-end" ||
 		u.Entries[1].Events[1].Notice.Code != "live-text" || r.NextRead().IsZero() {
 		t.Fatal("expected saved prefix and complete live text after exit", u)
 	}

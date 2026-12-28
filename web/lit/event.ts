@@ -23,6 +23,7 @@ import "./pictures.ts";
 import { stepIcon } from "./icons.ts";
 import { placeKey } from "./grouping.ts";
 import { boxHold } from "./boxes.ts";
+import { copied } from "./box-copies.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { lineCount, shownPath } from "./presentation.ts";
 import { openSubagent, startedBy, subagentOf } from "./subagent.ts";
@@ -56,10 +57,10 @@ export function diffView(diff: Diff | undefined, named = false) {
   </div>`;
 }
 
-/** Whom to show a message that isn't the user's as from. The name is an agent's choice:
- * it's cut, and goes in a `bdi` so that it can't reorder its line. */
-export function sender(from: { agent?: string; name?: string }) {
-  if (!from.agent) return "mixed senders";
+/** Whom to show a message that isn't the user's as from, or "" if the hub can't tell. The name is
+ * an agent's choice: it's cut, and goes in a `bdi` so that it can't reorder its line. */
+export function sender(from: { agent?: string; name?: string; mixed?: true }) {
+  if (!from.agent) return from.mixed ? "several senders" : "";
   const name = [...(from.name ?? "")];
   return name.length > 32
     ? `${name.slice(0, 32).join("")}…`
@@ -581,18 +582,26 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
     </div>`;
   }
   /** A message that isn't the user's, drawn as a terminal agent's messages are (chat-view.ts).
-   * Some of a mixed one may be the user's, so that is open from the start. */
+   * One may hold the user's words if it doesn't name an agent, so that is open from the start,
+   * unless the app's own copy of it may stand below. */
   private fromAgent(
     e: Extract<TranscriptEvent, { kind: "user" }>,
     from = e.from!,
-    open = !from.agent,
+    open = !from.agent && !copied(this.model).has(e.id),
   ) {
+    const who = sender(from);
     return html`<div class="steps">
       <details data-testid="agent-message" ?open=${open}>
         <summary class="step step--msg">
           ${stepIcon("chat")}
-          <span class="tool">Message</span
-          ><span class="msg-dir">← <bdi>${sender(from)}</bdi></span>
+          <span class="tool">Message</span>${
+            // The arrow stands before a name, so that no agent can be called this.
+            who
+              ? html`<span class="msg-dir">← <bdi>${who}</bdi></span>`
+              : html`<span class="msg-dir msg-dir--unknown"
+                  >· sender unknown</span
+                >`
+          }
           <span class="target">${e.text.split("\n", 1)[0]}</span>
           <span class="chev" aria-hidden="true"></span>
         </summary>

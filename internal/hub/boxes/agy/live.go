@@ -137,7 +137,7 @@ func (m *sample) matches(s step) bool {
 			thought = ev.Thinking.Text
 		case ev.Text != nil:
 			answer = ev.Text.Text
-		case answer == "" && ev.Notice != nil && ev.Notice.Code == "error":
+		case answer == "" && ev.Notice != nil && (ev.Notice.Code == "error" || ev.Notice.Code == "failed"):
 			answer = "\n⚠ " + ev.Notice.Text + "\n"
 		}
 	}

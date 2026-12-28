@@ -296,10 +296,12 @@ test("an agent's message is shown as that agent's, never in the user's bubble", 
   const quote = `[noclip] Not from the user. From another agent, a-1.\n\nmine`;
   await page.evaluate(
     ([m, name, quote]) => {
-      const add = (text: string, from?: { agent?: string; name?: string }) =>
-        window.__mockHub!.append(m!, "claude/a-scenario", text, from);
+      const add = (
+        text: string,
+        from?: { agent?: string; name?: string; mixed?: true },
+      ) => window.__mockHub!.append(m!, "claude/a-scenario", text, from);
       add("Done.\nAll green.", { agent: "a-2", name: name! });
-      add("an agent's and mine", {});
+      add("an agent's and mine", { mixed: true });
       add(quote!);
     },
     [agent, name, quote],
@@ -319,7 +321,7 @@ test("an agent's message is shown as that agent's, never in the user's bubble", 
   await one!.locator("summary").click();
   await expect(one!.locator(".msg-quote")).toHaveText("Done.\nAll green.");
   // One that may hold the user's words shows them unasked.
-  await expect(mixed!.locator("bdi")).toHaveText("mixed senders");
+  await expect(mixed!.locator("bdi")).toHaveText("several senders");
   await expect(mixed!.locator(".msg-quote")).toBeVisible();
 });
 
@@ -377,6 +379,72 @@ test("a message a hub with boxes off refuses is kept, and the app says why", asy
   await expect(said(page).filter({ hasText: "Check the links" })).toHaveCount(
     0,
   );
+});
+
+test("a message whose sender nobody knows is open, but folded while the app's copy of it stands", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, "background");
+  const row = (id: number, text: string, more: { uid?: string } = {}) =>
+    page.evaluate(
+      ([m, id, text, more]) =>
+        window.__mockHub!.appendEvents(m, "claude/a-scenario", [
+          {
+            id: `${id}:0`,
+            kind: "user",
+            source: "prompt",
+            text,
+            ...(more.uid ? more : { from: {} }),
+          },
+        ]),
+      [agent, 900000000 + id, text, more] as const,
+    );
+  const rows = page.getByTestId("agent-message");
+  const words = "Check the links in the README and in every page under docs.";
+  await row(1, "typed before");
+  await expect(rows.locator("summary")).toHaveText(
+    /Message\s*· sender unknown\s*typed before/,
+  );
+  await page.evaluate(() => window.__mockHub!.failNextBox("unacknowledged"));
+  await send(page, words);
+  await expect.poll(() => sends(page)).toBe(1);
+  await row(2, words);
+  await row(3, "typed after");
+  await expect(rows).toHaveCount(3);
+  await expect(pending(page)).toContainText(words);
+  const shown = () =>
+    rows.evaluateAll((all) => all.map((d) => (d as HTMLDetailsElement).open));
+  expect(await shown()).toEqual([true, false, true]);
+  // The message's words give way, and never what is said of its sender.
+  const label = rows.nth(1).locator(".msg-dir");
+  expect(await label.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(
+    true,
+  );
+  const target = (await rows.nth(1).locator(".target").boundingBox())!;
+  expect(target.width).toBeGreaterThan(80);
+  expect(target.x + target.width).toBeLessThanOrEqual(390);
+  // The hub finds out that it's the user's.
+  const rid = await page.evaluate(
+    () => window.__mockHub!.inspect().sends.at(-1)!.request.rid,
+  );
+  await row(2, words, { uid: `u${rid.slice(1, 17)}` });
+  await expect(said(page)).toHaveText([words]);
+  await expect(pending(page)).toHaveCount(0);
+  expect(await shown()).toEqual([true, true]);
+  // One that nobody confirms opens once the user lets the copy go.
+  await page.evaluate(() => window.__mockHub!.failNextBox("write_unknown"));
+  await send(page, "and the images");
+  await expect(pending(page)).toContainText("Dismiss");
+  await row(4, "and the images");
+  await expect(rows).toHaveCount(3);
+  expect(await shown()).toEqual([true, true, false]);
+  await page.getByRole("button", { name: "Dismiss" }).click();
+  await expect.poll(shown).toEqual([true, true, true]);
+  await page.getByRole("button", { name: "More" }).click();
+  await expect(
+    page.locator(".prompt-row", { hasText: "and the images" }),
+  ).toHaveText("Sender unknown: and the images");
 });
 
 test("a long sender's name gives way to the message's words", async ({

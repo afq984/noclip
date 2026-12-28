@@ -45,6 +45,8 @@ const (
 	lookFor   = 2 * time.Minute  // for a row that's missing
 	maxRetry  = time.Minute      // between reads that fail
 	glances   = 2 * time.Second  // between looks whether the file of an ended host agent grew
+	// For a file that has a text as soon as it comes.
+	liveApart = 100 * time.Millisecond
 )
 
 // clock is time, so that a test can move it.
@@ -167,7 +169,7 @@ func (m *Manager) Converse(box, agent string) (*Reader, error) {
 			return nil, errStale
 		}
 		ctx, stop := context.WithCancel(m.ctx)
-		v = &openView{viewKey: k, c: c, wake: make(chan struct{}, 1), stop: stop, view: unbound.newView(c, k, "", ""), nameSubagents: unbound.nameSubagents,
+		v = &openView{viewKey: k, c: c, wake: make(chan struct{}, 1), stop: stop, view: unbound.newView(c, k, "", "", ""), nameSubagents: unbound.nameSubagents,
 			blank: conv.Reading, readers: map[*Reader]bool{}}
 		open := c.open[box]
 		if !open {
@@ -453,6 +455,7 @@ type viewState struct {
 	open    bool
 	stale   bool // read the record again
 	session string
+	run     string // as recorded
 	user    string // the box user's home
 	begun   bool   // the session must have a file
 	dead    string // a run whose frames are another session's
@@ -483,8 +486,7 @@ type viewState struct {
 func (s *viewState) glanced(now time.Time) time.Time {
 	if !s.reading && !now.Before(s.glance) {
 		s.glance = now.Add(glances)
-		size := s.fileSize()
-		s.want = s.want || size != s.size
+		s.want = s.want || s.hooks.fileFirst || s.fileSize() != s.size
 	}
 	return s.glance
 }
@@ -495,19 +497,35 @@ func (s *viewState) fileSize() int64 {
 	return size
 }
 
+// nextLook is when to look again though nothing happens, or zero.
+func (s *viewState) nextLook() time.Time {
+	at := s.look
+	if v, ok := s.v.target(s).(interface{ NextRead() time.Time }); ok {
+		if next := v.NextRead(); at.IsZero() || !next.IsZero() && next.Before(at) {
+			at = next
+		}
+	}
+	return at
+}
+
 // due is when the next read should start, if one should.
 func (s *viewState) due(now time.Time) (at time.Time, ok bool) {
+	look := s.nextLook()
 	switch {
 	case s.want || s.added && s.fresh >= readAfter:
 		at = now
 	case s.added:
 		at = s.began.Add(inTurn)
-	case !s.look.IsZero():
-		at = s.look
+	case !look.IsZero():
+		at = look
 	default:
 		return at, false
 	}
-	if rest := s.ended.Add(max(readApart, readRest*s.took, s.retry)); !s.ended.IsZero() && rest.After(at) {
+	wait := max(readApart, readRest*s.took, s.retry)
+	if s.hooks.fileFirst {
+		wait = min(max(liveApart, readRest*s.took, s.retry), glances)
+	}
+	if rest := s.ended.Add(wait); !s.ended.IsZero() && rest.After(at) {
 		at = rest
 	}
 	return at, true
@@ -539,7 +557,7 @@ func (v *openView) run(ctx context.Context, open bool) {
 		alone, idle := len(v.readers) == 0, v.idle
 		v.mu.Unlock()
 		var glance time.Time
-		if s.home != "" && s.open && !alone {
+		if (s.home != "" || s.hooks.fileFirst) && s.open && !alone {
 			glance = s.glanced(now)
 		}
 		at, due := s.due(now)
@@ -577,7 +595,8 @@ func (v *openView) run(ctx context.Context, open bool) {
 	}
 }
 
-// target is the View that takes what's new. The caller holds mu.
+// target is the View that takes what's new. The caller holds mu, or is the view's goroutine,
+// which alone changes it.
 func (v *openView) target(s *viewState) view {
 	if s.next != nil {
 		return s.next
@@ -588,7 +607,7 @@ func (v *openView) target(s *viewState) view {
 // A View started over doesn't know which rows are still to come, so the file is
 // read once more a little later.
 func (s *viewState) startOver() {
-	s.next = s.hooks.newView(s.v.c, s.v.viewKey, s.user, s.session)
+	s.next = s.hooks.newView(s.v.c, s.v.viewKey, s.user, s.session, s.run)
 	s.want, s.again = true, true
 }
 
@@ -613,6 +632,9 @@ func (v *openView) take(ctx context.Context, s *viewState) {
 			if s.stale && s.session == "" {
 				v.look(ctx, s) // a session can get its ID as it starts
 				s.stale = true // if the run is over, that's to be seen after its frames too
+			} else if s.hooks.fileFirst && e.run != s.run { // the first of a new run, or what was left of the last
+				v.look(ctx, s)
+				s.stale = true
 			}
 			action := s.hooks.frame(e.live)
 			switch {
@@ -637,12 +659,14 @@ func (v *openView) take(ctx context.Context, s *viewState) {
 				s.limited = s.limited && !action.over
 			}
 		case evLost:
+			s.stale = true // the new one has to know if the run is over
 			s.startOver()
 		case evEnded:
 			s.stale, s.want, s.limited = true, true, false
 			v.target(s).Ended(e.run) // not under mu, which the live loop takes
 		case evChanged:
 			s.stale = true
+			s.want = s.want || s.hooks.fileFirst // no frame tells of a turn's end
 		case evFiled:
 			s.want = true
 		case evOpened:
@@ -657,7 +681,7 @@ func (v *openView) take(ctx context.Context, s *viewState) {
 		return
 	}
 	if !s.limited && v.target(s).Held() > viewLive {
-		s.limited = true
+		s.limited, s.stale = !s.hooks.fileFirst, true
 		s.startOver() // without them
 	}
 	v.mu.Lock()
@@ -685,14 +709,17 @@ func (v *openView) look(ctx context.Context, s *viewState) {
 		}
 		return
 	}
+	run := s.run
 	if was := s.session; got.session != was {
-		s.session, s.user, s.path = got.session, got.user, ""
+		s.session, s.run, s.user, s.path = got.session, got.run, got.user, ""
 		if hooks := codecs[got.harness].view; hooks != nil {
 			s.hooks = hooks
 		}
 		if was != "" || s.hooks.bind {
 			s.startOver()
 		}
+	} else if s.run = got.run; s.run != run && s.hooks.fileFirst {
+		s.startOver()
 	}
 	s.begun = got.begun
 	s.want = s.want || s.home != "" && got.home == "" // it was resumed, and nobody looks any more
@@ -717,7 +744,7 @@ func (v *openView) start(ctx context.Context, s *viewState, done chan<- readDone
 	into := v.target(s)
 	v.mu.Unlock()
 	c, box, session, opening := v.c, v.box, s.session, s.opening
-	if s.home != "" {
+	if s.home != "" && !s.hooks.fileFirst {
 		s.size = s.fileSize()
 	}
 	s.reading, s.want, s.opening, s.added, s.fresh, s.look, s.began = true, false, false, false, 0, time.Time{}, c.clock.Now()

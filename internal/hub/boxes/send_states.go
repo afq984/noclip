@@ -27,7 +27,8 @@ type SendState struct {
 	Outcome string `json:"outcome,omitempty"`
 	Reason  string `json:"reason,omitempty"`
 	// PromptUID is the uid of the event that shows a saved message in the
-	// conversation.
+	// conversation. One that answered Antigravity's question has none: the
+	// question shows it.
 	PromptUID string   `json:"promptUid,omitempty"`
 	Receipt   []string `json:"receipt,omitempty"`
 	// By names the device whose answer was first, only in the reply to a later one.
@@ -145,8 +146,10 @@ var receipts = []string{"acknowledged", "started", "refused", "cancelled", "disc
 const saidStarted, saidRefused = 1 << 1, 1 << 2
 
 // sentReceipts is what the harness said of a request r. An ID it only lists as
-// in a turn is no receipt. A turn's result that names the message which opened it is.
-const sentReceipts = `((SELECT coalesce(sum(DISTINCT ` + receiptBit + `),0) ` + receiptEvents + `)+(coalesce(` + cancelled + `,0)))`
+// in a turn is no receipt. A turn's result that names the message which opened it is, and so is
+// that message's row in Antigravity's file, or the end of the question it answers.
+const sentReceipts = `((SELECT coalesce(sum(DISTINCT ` + receiptBit + `),0) ` + receiptEvents + `)|coalesce(` + cancelled + `,0)
+	|2*EXISTS (SELECT 1 FROM agy_prompts a WHERE a.box=r.box AND a.hub_id=r.hub_id AND (a.line IS NOT NULL OR a.call=a.answer)))`
 
 // cancelled says of an Interrupt r of Antigravity's, whose input is i, whether it ended the turn that
 // it names, or is NULL while that goes on and if it wasn't written. It gets no answer of its own.
@@ -206,7 +209,9 @@ const hitLines = `(SELECT group_concat(s.correlation,' ' ORDER BY s.end_offset) 
 	AND s.decision='applied' AND s.matched_hub_id IS NOT NULL AND instr(CAST(s.payload AS TEXT),'"state":"started"')>0)`
 
 const sendStates = `SELECT m.rid,m.kind,m.version,m.at,coalesce(m.reason,''),coalesce(r.state,''),coalesce(i.outcome,''),
-	` + sentReceipts + `,` + runGoing + ` AND (r.kind IS NOT 'answer' OR ` + turnGoing + `),coalesce(r.line_id,''),r.kind IS 'interrupt' AND (` + tookLate + ` OR i.outcome NOT IN ('pending','notWritten') AND ` + cancelled + ` IS 0),
+	` + sentReceipts + `,` + runGoing + ` AND (r.kind IS NOT 'answer' OR ` + turnGoing + `),
+	CASE WHEN EXISTS (SELECT 1 FROM agy_prompts a WHERE a.box=r.box AND a.hub_id=r.hub_id AND a.answer IS NOT NULL) THEN '' ELSE coalesce(r.line_id,'') END,
+	r.kind IS 'interrupt' AND (` + tookLate + ` OR i.outcome NOT IN ('pending','notWritten') AND ` + cancelled + ` IS 0),
 	CASE WHEN r.kind='interrupt' AND ` + tookLate + ` THEN coalesce(` + hitLines + `,'') ELSE '' END
 	FROM box_sends m LEFT JOIN box_requests r ON r.box=m.box AND r.hub_id=m.hub_id
 	LEFT JOIN box_inputs i ON i.box=r.box AND i.source=r.source AND i.request_key=r.request_key

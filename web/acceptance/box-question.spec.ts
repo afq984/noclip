@@ -65,6 +65,32 @@ for (const [device, viewport, touch] of [
     });
   });
 
+test("a question that ended the turn is answered by the next message", async ({
+  page,
+}) => {
+  await page.goto(
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-working",
+  );
+  await field(page).fill("Before it asked");
+  await send(page).click();
+  const early = page.getByTestId("pending-message");
+  await expect(early).toContainText("Waiting · goes in at a safe point");
+  await page.evaluate(() =>
+    window.__mockHub!.boxScene("a-scenario", { status: "blocked", turn: "" }),
+  );
+  await expect(page.locator(".conv-header .meta")).toContainText(
+    "Has a question",
+  );
+  await expect(card(page)).toHaveCount(0);
+  await expect(early).toContainText(
+    "Waiting · goes in once the question is answered",
+  );
+  await expect(hint(page)).toHaveCount(0);
+  await field(page).fill("Blue");
+  await expect(hint(page)).toHaveText("Answers the question");
+  await expect(send(page)).toHaveAccessibleName("Send");
+});
+
 test("the line above the field goes once the question's row shows the answer", async ({
   page,
 }) => {

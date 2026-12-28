@@ -6,9 +6,11 @@ import { html, nothing } from "lit";
 import { boxDropped, boxRecoveryText } from "../shared/recovery.ts";
 import type { Agent, TranscriptEvent } from "../shared/protocol.ts";
 import type { BoxMessage } from "./box-send.ts";
+import { shows } from "./box-copies.ts";
 import { boxHold, talksTo } from "./boxes.ts";
 import { heldFor } from "./catch-up.ts";
 import { clears } from "./clear.ts";
+import { endedAsking } from "./driver-word.ts";
 import { commandOf } from "./commands.ts";
 import { goesInMidTurn } from "./harness.ts";
 import type { HubStore } from "./model.ts";
@@ -70,6 +72,8 @@ function trouble(model: HubStore, m: BoxMessage): Trouble | undefined {
 /** How a message waits for its turn. Where each gets a turn of its own, the first of those that
  * wait says when that is, and how to have it go at once. */
 export function waiting(model: HubStore, a: Agent | undefined, rid: string) {
+  if (a && endedAsking(a))
+    return "Waiting · goes in once the question is answered";
   if (goesInMidTurn(model, a)) return "Waiting · goes in at a safe point";
   const first = model.boxSends.of(a).find((m) => m.state?.state === "queued");
   return first && first.rid !== rid
@@ -110,9 +114,8 @@ export function boxPending(
   events: TranscriptEvent[],
 ) {
   const wrong = trouble(model, m);
-  const echo = m.state?.promptUid;
   // The conversation can show it before the agent says it has started on it.
-  if (!wrong && echo && events.some((e) => e.uid === echo)) return nothing;
+  if (!wrong && shows(events, m)) return nothing;
   const sends = model.boxSends;
   const a = model.agent!;
   // As it will look once it's in, so that nothing jumps.

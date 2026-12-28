@@ -42,6 +42,9 @@ while read -r line; do
 	*'"method":"session/prompt"'*)
 		step=prompt
 		[ ! -e asks ] || ask 1
+		call() { printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"%s","update":{"sessionUpdate":"%s","toolCallId":"which","name":"ask_question","status":"%s"}}}\n' "$(cat session)" "$1" "$2"; }
+		if [ -e open ]; then rm open; call tool_call_update completed; fi
+		if [ -e question ]; then mv question open; call tool_call in_progress; call tool_call_update pending; fi
 		[ ! -e die ] || { printf '{"jsonrpc":'; kill -9 $$; }
 		answer='"result":{"stopReason":"end_turn"}'
 		if [ -e until-cancel ]; then
@@ -319,13 +322,13 @@ func TestAgyStartChoices(t *testing.T) {
 	a, _ := f.agyAgent(t, "opens-the-host", thread1)
 	f.ready(t, id, a.Agent)
 	r := f.opened(t, id)
-	for i, asked := range []startChoices{{Mode: "fullAccess"}, {Mode: "default"}, {Model: "vast-9"}, {Effort: "high"}, {}} {
+	for i, asked := range []startChoices{{Mode: "fullAccess"}, {Model: "vast-9"}, {Effort: "high"}, {Mode: "default"}, {}} {
 		dir := t.TempDir()
-		check(t, os.WriteFile(dir+"/session", []byte(thread2), 0600))
+		check(t, os.WriteFile(dir+"/session", []byte(thread2[:len(thread2)-1]+fmt.Sprint(i)), 0600))
 		agent := fmt.Sprint("a", i)
 		_, err := r.startAgy(t.Context(), startIntent{Source: "device", Key: agent, Kind: "agent", Agent: agent, Harness: "agy",
 			Operation: "create", Requested: asked}, nil, messaging{f.s.RunKey, f.s.DataHome}, startIn{folder: dir})
-		if asked == (startChoices{}) {
+		if asked.Mode != "fullAccess" && asked.Model+asked.Effort == "" {
 			check(t, err)
 			f.ready(t, id, agent)
 		} else if _, ran := os.Stat(dir + "/args"); !errors.Is(err, agy.ErrInput) || !os.IsNotExist(ran) || count(t, f.db, "agent_starts") != 1 {

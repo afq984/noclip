@@ -71,7 +71,7 @@ func TestMigrationGoldenPermissionsAndLock(t *testing.T) {
 		// Exclude only objects owned by the extension tables. Even
 		// a box-prefixed index or trigger on a base table must fail here.
 		rows, e := db.Query(`SELECT type||':'||name||':'||COALESCE(sql,'') FROM sqlite_master
-			WHERE tbl_name NOT IN ` + boxTables + ` AND tbl_name NOT IN ('notify_questions','notify_turns','elsewhere_said','run_starts','send_files','agent_models','agent_choices','agent_moves','agent_clears','agent_names','agent_commands','send_comments','send_comments_said','agent_starts','harness_models','agy_prompts','turn_models') ORDER BY type,name`)
+			WHERE tbl_name NOT IN ` + boxTables + ` AND tbl_name NOT IN ('notify_questions','notify_turns','elsewhere_said','run_starts','send_files','agent_models','agent_choices','agent_moves','agent_clears','agent_names','agent_commands','send_comments','send_comments_said','agent_starts','harness_models','agy_prompts','turn_models','agy_questions') ORDER BY type,name`)
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -554,14 +554,15 @@ func TestAgyPromptExtension(t *testing.T) {
 		t.Fatal(err)
 	}
 	storetest.PopulateBoxes(t, s.DB)
-	execSQL(t, s.DB, `INSERT INTO agy_prompts VALUES('b',1,NULL,'step-1',NULL,'s','trajectory','turn',0,'key','line');
+	execSQL(t, s.DB, `INSERT INTO agy_prompts VALUES('b',1,NULL,'step-1',NULL,'s','trajectory','turn',0,'key','line',-1);
 		INSERT INTO agy_prompts(box,hub_id,answer) VALUES('b',3,'ask')`)
 	for _, q := range []string{
 		"UPDATE agy_prompts SET box='c'",
 		"UPDATE agy_prompts SET turn=NULL WHERE hub_id=1",
 		"UPDATE agy_prompts SET answer='ask' WHERE hub_id=1",
 		"UPDATE agy_prompts SET call='tool' WHERE hub_id=1",
-		"INSERT INTO agy_prompts VALUES('b',2,NULL,NULL,'tool','s','trajectory','other',0,'key2','line2')",
+		"INSERT INTO agy_prompts VALUES('b',2,NULL,NULL,'tool','s','trajectory','other',0,'key2','line2',NULL)",
+		"UPDATE agy_prompts SET above=-2",
 	} {
 		if _, err := s.DB.Exec(q); err == nil {
 			t.Error("accepted", q)

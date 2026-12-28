@@ -6,8 +6,14 @@ import { readFileSync } from "node:fs";
 import { setImmediate } from "node:timers/promises";
 import { MockHub } from "../shared/mockhub.ts";
 import type { Fixtures } from "../shared/mockhub.ts";
-import type { BoxSend, ClientMessage } from "../shared/protocol.ts";
+import type {
+  BoxSend,
+  BoxSendState,
+  ClientMessage,
+  TranscriptEvent,
+} from "../shared/protocol.ts";
 import type { SavedBoxSends } from "./box-send.ts";
+import { copied } from "./box-copies.ts";
 import { HubStore } from "./model.ts";
 import { boxHold, boxNote, conversationBoxNote } from "./boxes.ts";
 import { composerLine } from "./composer-line.ts";
@@ -632,6 +638,75 @@ test("a message the conversation already shows goes once the agent starts on it"
   await settle();
   startedOn(app, uid);
   assert.equal(app.model.boxSends.all.length, 0);
+});
+
+test("the first row of unknown sender after a message may be it while its copy stands", async (t) => {
+  const hub = boxHub("working");
+  const storage = new Map<string, unknown>();
+  let app = await run(t, hub, storage);
+  type User = Extract<TranscriptEvent, { kind: "user" }>;
+  const row = async (id: number, from?: User["from"], uid?: string) => {
+    hub.appendEvents("box:b-scenario", "claude/a-scenario", [
+      {
+        id: `${900000000 + id}:0`,
+        kind: "user",
+        source: "prompt",
+        text: "One.",
+        ...(from ? { from } : {}),
+        ...(uid ? { uid } : {}),
+      },
+    ]);
+    await settle();
+  };
+  const rows = () =>
+    [...copied(app.model)].map((id) => Number(id.split(":")[0]) % 10);
+  await row(1, {});
+  hub.boxes.failNext("waiting");
+  await app.model.compose("One.");
+  await settle();
+  await app.model.compose("Two.");
+  await settle();
+  await row(2, { agent: "a-2" });
+  await row(3, { mixed: true });
+  await row(4, {});
+  await row(5, {});
+  const [m, second] = app.model.boxSends.all;
+  assert.equal(m!.state?.state, "queued");
+  assert.deepEqual(rows(), []); // the agent can't have it yet
+  const says = (rid: string, state: object) => {
+    app.model.boxSends.receive(app.model, {
+      t: "box.send.state",
+      rid,
+      version: (app.model.boxSends.all.at(-1)!.state?.version ?? 0) + 1,
+      at: Date.now(),
+      promptUid: `uid-${rid}`,
+      ...state,
+    } as BoxSendState);
+  };
+  says(m!.rid, { state: "sending" });
+  assert.deepEqual(rows(), [4]);
+  // Each message has a row of its own, also in the next run of the app.
+  const two = second!.rid;
+  says(two, { state: "sending" });
+  assert.deepEqual(rows(), [4, 5]);
+  app.model.dispose();
+  app = await run(t, hub, storage);
+  assert.deepEqual(rows(), [4, 5]);
+  // Once the hub knows a message's own row, no other is held to be it.
+  await row(4, undefined, `uid-${m!.rid}`);
+  assert.deepEqual(rows(), [5]);
+  for (const [outcome, may] of [
+    ["unknown", [5]],
+    ["unconfirmed", [5]],
+    ["refused", []],
+    ["cancelled", []],
+  ] as const) {
+    says(two, { state: "done", outcome });
+    assert.deepEqual(rows(), may, outcome);
+  }
+  says(two, { state: "done", outcome: "unconfirmed" });
+  app.model.boxSends.dismiss(app.model, app.model.boxSends.all.at(-1)!);
+  assert.deepEqual(rows(), []);
 });
 
 test("with boxes off the message is kept, and the app says why it can't go", async (t) => {

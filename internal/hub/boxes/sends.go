@@ -456,7 +456,11 @@ func (r records) admit(ctx context.Context, s boxSend, open bool, limits sendLim
 				return err
 			}
 			if n >= limits.PerAgent {
-				return sendError("queue_full")
+				if ok, err := awaits(ctx, c, k, s.Device); err != nil {
+					return err
+				} else if !ok {
+					return sendError("queue_full")
+				}
 			}
 		}
 		// The message's own faults come before the target's, blocks after.

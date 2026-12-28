@@ -1,10 +1,12 @@
 package boxes
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
@@ -13,12 +15,20 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
+// The modes that an Antigravity agent can be saved in: with agyAsks it asks for what its settings
+// don't allow, and noclip refuses that. With agyFullAccess it asks for nothing.
+const agyAsks, agyFullAccess = "default", "fullAccess"
+
+// agyModes are what one can be started in, the default first.
+var agyModes = []string{agyAsks}
+
 func agyCodec() codec {
 	return codec{
 		line: agy.LineVersion, text: agy.PromptText, decode: agy.DecodeRead, suspends: agy.Suspends, stderr: agy.Stderr,
 		payload: agy.PayloadVersion, assigns: true, first: "handshake", last: "session",
-		launch: (*router).startAgy, step: (*router).agyStep, match: matchAgy,
-		earlyRefusal: true, offsetRefusal: true, opens: true, dispatch: agyTakesNext, modes: []string{"default", "fullAccess"},
+		view: &stepView, began: agyBegan, launch: (*router).startAgy, step: (*router).agyStep, match: matchAgy,
+		earlyRefusal: true, offsetRefusal: true, opens: true, dispatch: agyTakesNext,
+		modes: []string{agyAsks, agyFullAccess}, noAsk: agyFullAccess,
 		refuse: func(id string, p permission) (inputLine, error) { return agyLine(agy.RefuseLine(id, p.request)) },
 		interrupt: func(w input, session, _ string) (inputLine, error) {
 			return agyLine(agy.InterruptLine(claude.LineID(w.Box, w.Source, w.Key), session))
@@ -27,11 +37,10 @@ func agyCodec() codec {
 	}
 }
 
-// Only tests offer starts. New agents always keep permission checks.
-// On Resume planStart copies the original run's mode, even after an update.
+// Only tests offer starts. On Resume planStart copies the original run's mode, even after an update.
 func (r *router) startAgy(ctx context.Context, i startIntent, _ registryScan, msg messaging, in startIn) (start, error) {
 	if r.local.id != launch.HostID || i.Kind != "agent" || i.Harness != "agy" || in.folder == "" ||
-		i.Operation != "create" && i.Operation != "resume" || i.Requested.Mode != "" || i.Requested.Model != "" || i.Requested.Effort != "" {
+		i.Operation != "create" && i.Operation != "resume" || i.Requested.Mode != "" && !slices.Contains(agyModes, i.Requested.Mode) || i.Requested.Model != "" || i.Requested.Effort != "" {
 		return start{}, agy.ErrInput
 	}
 	return r.issueStart(ctx, i, func(s *start) (client.Command, error) {
@@ -42,15 +51,15 @@ func (r *router) startAgy(ctx context.Context, i startIntent, _ registryScan, ms
 		in.addTo(s)
 		if s.Operation == "create" {
 			s.begunBy()
-			s.Resolved = startChoices{Folder: in.folder, Mode: "default", Model: "default"}
+			s.Resolved = startChoices{Folder: in.folder, Mode: cmp.Or(i.Requested.Mode, agyModes[0]), Model: "default"}
 		}
 		if s.Resolved.Folder != in.folder {
 			return client.Command{}, agy.ErrInput
 		}
 		with := agy.Start{Folder: in.folder, Session: s.Session, Programs: msg.programs(s.Box)}
 		switch s.Resolved.Mode {
-		case "default": // never skip permissions for existing agents
-		case "fullAccess":
+		case agyAsks:
+		case agyFullAccess:
 			with.SkipPermissions = true
 		default:
 			return client.Command{}, agy.ErrInput
@@ -67,14 +76,31 @@ func agyLine(l adapter.Line, err error) (inputLine, error) {
 	return inputLine{LineID: l.ID, LineVersion: agy.LineVersion, Body: l.Bytes}, err
 }
 
-// agyTakesNext makes the oldest message on hold the next prompt, if no turn is open. Antigravity
+// agyAsked keeps the question that a turn ended with, or that it has none, as the payload p of its
+// result says.
+func agyAsked(ctx context.Context, c *sql.Conn, k child, p []byte) error {
+	var asked struct{ Question string }
+	if err := json.Unmarshal(p, &asked); err != nil {
+		return err
+	}
+	_, err := c.ExecContext(ctx, "DELETE FROM agy_questions WHERE box=? AND job=?", k.Box, k.Job)
+	if err != nil || asked.Question == "" {
+		return err
+	}
+	return changeOne(ctx, c, "INSERT INTO agy_questions(box,job,call,since) SELECT id,?,?,last_request_id FROM boxes WHERE id=?",
+		k.Job, asked.Question, k.Box)
+}
+
+// agyTakesNext makes the next message on hold the next prompt, if no turn is open. Antigravity
 // doesn't say that it took one, so the turn opens in the transaction that saves the write. Only the
 // answer to the prompt ends it.
-func agyTakesNext(ctx context.Context, c *sql.Conn, _ *gate, w *input, turn string) (bool, error) {
+func agyTakesNext(ctx context.Context, c *sql.Conn, g *gate, w *input, turn string) (bool, error) {
 	var ok bool
 	var session string
-	if err := c.QueryRowContext(ctx, `SELECT `+oldestHeld+`,(SELECT session FROM box_starts WHERE box=?1 AND job=?5)`,
-		w.Box, w.Instance, w.Process, w.HubID, w.Job, w.Source).Scan(&ok, &session); err != nil || !ok || turn != "" {
+	var call sql.NullString // of the question that it answers
+	if err := c.QueryRowContext(ctx, `SELECT `+isNext+`,(SELECT session FROM box_starts WHERE box=?1 AND job=?5),
+		(SELECT call FROM agy_questions WHERE box=?1 AND job=?5)`,
+		w.Box, w.Instance, w.Process, w.HubID, w.Job, w.Source).Scan(&ok, &session, &call); err != nil || !ok || turn != "" {
 		return false, err
 	}
 	line, err := agyLine(agy.PromptLine(w.LineID, session, w.heldText()))
@@ -84,7 +110,7 @@ func agyTakesNext(ctx context.Context, c *sql.Conn, _ *gate, w *input, turn stri
 	if err := sendAs(ctx, c, w, line); err != nil {
 		return false, err
 	}
-	if err := changeOne(ctx, c, "INSERT INTO agy_prompts(box,hub_id) VALUES(?,?)", w.Box, w.HubID); err != nil {
+	if err := changeOne(ctx, c, "INSERT INTO agy_prompts(box,hub_id,answer,above) VALUES(?,?,?,?)", w.Box, w.HubID, call, g.above); err != nil {
 		return false, err
 	}
 	return true, changeOne(ctx, c, "UPDATE box_drivers SET turn=? WHERE box=? AND job=? AND disposition='live' AND turn IS NULL",

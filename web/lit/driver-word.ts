@@ -17,6 +17,11 @@ export const lostTrack = ({ driver: d }: Pick<Agent, "driver">) =>
     d?.state === "initializing" ||
     d?.state === "live") &&
   !!(d.reason || d.loss);
+/** Its last turn ended with a question, and the next message answers it. A question within a turn
+ * has a card instead (`questions`). */
+export const endedAsking = (
+  a: Pick<Agent, "box" | "status" | "turn" | "questions">,
+) => !!a.box && a.status === "blocked" && !a.turn && !a.questions?.length;
 /** What a box or host agent's driver says beyond its status (api.md §2.9): the word, and the
  * driver's own line under it, if it has one. A stopped or failed agent's status is "unknown". */
 export function driverShown(

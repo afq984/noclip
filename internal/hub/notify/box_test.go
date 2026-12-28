@@ -133,6 +133,14 @@ func TestBoxAgentNeedsYou(t *testing.T) {
 	if n := r.after(0, again) + r.after(20*time.Second, again); n != 1 {
 		t.Fatal("a new blocked period:", n)
 	}
+	// A question that ended its turn has no ID. The answer to it can end with another.
+	for turn := int64(1); turn < 3; turn++ {
+		asked := boxAgent("a-1", "blocked")
+		asked.CompletionSeq = turn
+		if n := r.after(0, asked) + r.after(20*time.Second, asked) + r.after(time.Minute, asked); n != 1 {
+			t.Fatal("a turn that ended with a question:", n)
+		}
+	}
 }
 
 // A question nobody was told of is pushed after a restart, one that had already
@@ -318,6 +326,85 @@ func TestBoxFinished(t *testing.T) {
 	}
 	if p := r.n.payload(rest, "finished", false, 0, nil, time.Now()); p["body"] != "1 command still running · web" || p["type"] != "finished" {
 		t.Fatal(p)
+	}
+}
+
+// asks is a box agent whose n-th turn ended with a question.
+func asks(term string, n int) hub.Agent {
+	a := boxAgent(term, "blocked")
+	a.CompletionSeq = int64(n)
+	return a
+}
+
+// A turn that ends with a question has one push, for the question.
+func TestBoxTurnEndedWithAQuestion(t *testing.T) {
+	for _, answered := range []time.Duration{10 * time.Second, time.Minute} { // before its push and after
+		r := newBoxRig(t)
+		r.after(0, done("a-1", 0))
+		r.after(time.Second, working("a-1", 1))
+		r.turns = boxes.Turns{Last: "asked", User: true}
+		n, want := r.after(2*time.Minute, asks("a-1", 1))+r.after(answered, asks("a-1", 1)), 0
+		if answered > r.n.NeedsDelay {
+			want = 1
+		}
+		if n != want {
+			t.Fatal("asked:", n)
+		}
+		n = r.after(time.Second, working("a-1", 2)) + r.after(30*time.Second, working("a-1", 2))
+		r.turns = boxes.Turns{Last: "done", User: true}
+		if n += r.after(time.Second, done("a-1", 2)) + r.after(20*time.Second, done("a-1", 2)); n != 0 {
+			t.Fatal("answered, and done in under a minute:", n)
+		}
+		if n := r.turn(3, time.Minute, true); n != 1 {
+			t.Fatal("the next turn:", n)
+		}
+	}
+
+	// No look saw it wait for the answer.
+	r := newBoxRig(t)
+	r.after(0, done("a-1", 0))
+	r.after(time.Second, working("a-1", 1))
+	r.turns = boxes.Turns{Last: "asked", User: true}
+	if n := r.after(2*time.Minute, working("a-1", 2)) + r.after(30*time.Second, working("a-1", 2)); n != 0 {
+		t.Fatal("answered between two looks:", n)
+	}
+}
+
+// What was due before a turn that ends with a question stays due if others started that turn.
+func TestBoxQuestionAfterATurn(t *testing.T) {
+	for _, last := range []string{"done", "failed"} {
+		for _, user := range []bool{false, true} {
+			r := newBoxRig(t)
+			r.after(0, done("a-1", 0))
+			r.after(time.Second, working("a-1", 1))
+			r.turns = boxes.Turns{Last: last, User: true}
+			r.after(2*time.Minute, done("a-1", 1))
+			r.after(time.Second, working("a-1", 2))
+			r.turns = boxes.Turns{Last: "asked", User: user}
+			n, want := r.after(time.Second, asks("a-1", 2))+r.after(30*time.Second, asks("a-1", 2)), 2
+			if user {
+				want = 1
+			}
+			if n != want {
+				t.Errorf("%s, then asked by the user's %v: %d", last, user, n)
+			}
+		}
+	}
+
+	// One that waited for the agents below it goes with the question.
+	r := newBoxRig(t)
+	r.after(0, done("a-1", 0))
+	r.after(time.Second, working("a-1", 1))
+	r.after(2*time.Minute, done("a-1", 1), child("working"))
+	r.after(time.Second, working("a-1", 2))
+	r.turns = boxes.Turns{Last: "asked"}
+	if n := r.after(time.Second, asks("a-1", 2)) + r.after(30*time.Second, asks("a-1", 2)); n != 1 {
+		t.Error("asked after one that waited:", n)
+	}
+	r.after(time.Second, working("a-1", 3))
+	r.turns = boxes.Turns{Last: "done", User: true}
+	if n := r.after(time.Second, done("a-1", 3)) + r.after(30*time.Second, done("a-1", 3)); n != 0 {
+		t.Error("the answer's short turn:", n)
 	}
 }
 

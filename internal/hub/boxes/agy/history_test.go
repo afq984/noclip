@@ -68,6 +68,27 @@ func TestWAL(t *testing.T) {
 	}
 }
 
+func TestEnd(t *testing.T) {
+	s, db := database(t)
+	ends := func(want int64, bad bool) {
+		t.Helper()
+		if got, err := s.End(t.Context()); (err != nil) != bad || !bad && got != want {
+			t.Fatal(got, err)
+		}
+	}
+	ends(-1, false)
+	execSQL(t, db, "PRAGMA user_version=1") // file exists, still no tables
+	ends(-1, false)
+	fixture(t, db, "schema")
+	ends(-1, false)
+	fixture(t, db, "steps")
+	ends(25, false)
+	execSQL(t, db, "PRAGMA journal_mode=DELETE; PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE")
+	ends(0, true)
+	s.Session = id(9)
+	ends(-1, false)
+}
+
 func TestSchema(t *testing.T) {
 	s, db := database(t)
 	check := func(want error) {

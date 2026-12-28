@@ -12,6 +12,11 @@ reports interrupted, and `max_tokens`, `max_turn_requests` and `refusal` report 
 Completed describes the protocol turn. A provider failure can appear only in a
 message chunk followed by `end_turn`. An unfamiliar reason suspends dispatch.
 EOF leaves an unanswered prompt unresolved.
+`ask_question` ends the turn, and the next prompt is the answer, whatever it says.
+A result's `question` is the call that is still open. The updates of the call say so:
+`pending` until the next prompt, then `completed`. A new process has none open.
+`Said` has the last message before each result, or the question's choices.
+A failed result has `error`, in noclip's words where the protocol gives only a reason.
 
 Serialize prompts. A cancel names the entire session. Send it at most once while
 the prompt is open. After its `cancelled` reply, the next prompt can proceed
@@ -72,8 +77,8 @@ show live text below its row with a notice. A later match removes both
 by refreshing the page. A tool update or exit revisits an unfinished
 command even after polling stops. `Held` lets
 the hub count this and standalone updates against its live memory limit.
-A new reader after restart starts from SQLite. Persisting supplements
-and reattaching to the output stream are hub work.
+A new reader after restart starts from SQLite. Supplements aren't kept: once no
+page is open, or after a restart or a Resume, only what the file has is shown.
 
 Pass a prompt line and evidence from its own stdout to `Source.Resolve`
 on first output and recheck it at the result. Supply confirmed links
@@ -81,7 +86,15 @@ in `Reader.Links` by user step, removing a link on an ambiguous result.
 Walk back from the output in at most 32 batches, matching the turn ID.
 For numbered output also check the following 63 steps for overlap.
 A missing or ambiguous prompt stays unnamed. The hub maps line IDs
-to senders.
+to senders. It does all this in `boxes/agylinks.go`, for the two prompts written last: with
+each new step or call until the row is found, at the result, and after a restart. `End`, read
+just before a prompt is written, is below its row, whatever late output leads to.
+
+In the hub, `boxes/agyview.go` has one reader for each run. Frames wait there for the
+next read, so nothing waits for the file. Every page is served from a copy of the last
+4 MiB of steps. `views.go` reads as `NextRead` asks, after each change of the agent's record
+(a prompt's result is one), and every two seconds while someone looks. If too many frames
+wait or some are dropped, a new reader starts from the file.
 
 ## Recordings
 

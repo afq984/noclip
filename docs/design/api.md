@@ -1272,13 +1272,17 @@ first state on. The app hides its own copy once the conversation shows an event 
 
 - **`promptUid`** is the `uid` of the event that shows a text message in the conversation, for the app to hide its own
   copy by. Every state of a message that was saved to be sent has it, `queued` included; one refused at once, `none`,
-  an Interrupt and an answer have none. A message that the harness joined with others has its own event too. But the hub
+  an Interrupt and an answer have none, nor has a message that Antigravity takes as the answer to its question, once
+  it's written: the question shows it. A message that the harness joined with others has its own event too. But the hub
   can't always tell joined messages apart, and then only the last one's `uid` is there ("Conversations" below). So the
   app also drops its copy once `receipt` has `started`. The hub tells that at least 300 ms after it learned it, behind
   the conversation's own updates, which usually show the message by then.
 - **`rid`** is `b` and 64 random lowercase hex digits, made at the tap and saved, with the whole message, before it is
   posted. A terminal's is 8–64 bytes, so the two never meet: `send.query` and `send.cancel` take either, and answer a
   box `rid` with `box.send.state`. Any other form on `box.send`, or `send.verify` of a box `rid`, is an error.
+- **While Antigravity's question waits** for the next message, only one that the user or the agent's starter wrote since
+  it was asked goes. All else waits, in its order, until a turn ends without a question. For that one there is room
+  behind a full queue. A Resume leaves no question open.
 - **`run`** is `driver.run` as the app saw it at the tap: `aim: {run}` on a prompt, `aim: {run, turn}` on an Interrupt,
   `aim: {run, question}` on an answer. `agent.stop` and `agent.resume` carry it too. Nothing is ever moved to a later
   run.
@@ -1401,6 +1405,7 @@ that isn't `done`: held, being written, or written with no word from the agent y
 | Written, no receipt yet | `sending` |
 | Its run ended with no receipt | `done`, unconfirmed |
 | The harness acknowledged it | `done`, delivered |
+| The hub found its row in Antigravity's file, or the question it answers has ended | `done`, delivered, with the receipt `started` |
 | The harness refused it after the write | `done`, failed |
 | The harness took an Interrupt after the result of the turn it names | `done`, failed · turn_changed |
 | Antigravity's result of that turn says "cancelled"; anything else | `done`, delivered; failed · turn_changed |
@@ -1449,7 +1454,7 @@ diagnostic, attribution or capability a box supplies routes a request, names a t
 | `startedBy` | The saved start's starter: the ID of the agent in the same box that started this one. Left out when the user did, as for every agent so far. |
 | `conv.key`, `cwd` | The saved start: the session and folder noclip chose. Only after a `/clear` is the session the one that Claude Code went on in, and `conv.key` changes while the agent runs. `cwd` is sent with the box's or host's home written `~` (`~` itself, or `~/…`); what is saved is the full path. |
 | `turn` | A handle the hub mints from the job and the position where it committed the turn's opening, never the harness's UUID. Not listed while the driver is `initializing`. The Interrupt checks it again after waiting to write. |
-| `status` | The first that holds: `unknown` unless the driver is live and followed (no `driver.reason`), or with `outcome: "unknown"`; `blocked` while it has an open question; `working` while a committed turn is open; else `idle`. A suspended agent keeps its `turn` and questions. |
+| `status` | The first that holds: `unknown` unless the driver is live and followed (no `driver.reason`), or with `outcome: "unknown"`; `blocked` while it has an open question, or no turn and its last one ended with a question (Antigravity's: it isn't in `questions`, and the next message answers it); `working` while a committed turn is open; else `idle`. A suspended agent keeps its `turn` and questions. |
 | `since`, `asOf` | The hub's clock, when it committed the fact. Kept in memory: after a restart they are the time of the last row in the session's file, once that is read, but none for an agent at work. One that waits for an answer has its oldest question's. Left out while the hub doesn't know them, and the app then shows no time or duration. |
 | `driver.startedAt` | The hub's clock, in ms, when it accepted the start or Resume that made `driver.run`. It is saved, so it is the same on every device and after a restart. Left out for a run started before the hub saved it. |
 | `completionSeq` | The hub's count of committed results. A turn of Claude Code's own in which the model wasn't asked, as it tells of work a stopped run left, isn't counted. |
@@ -1834,27 +1839,31 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
   asks again, after 1 s, then twice as long each time, up to 30 s. The others it doesn't repeat.
 - **No agent messages (`channel`, `peerChat`, `chat.peerRefs`).** The box writes its own transcript, so an ID in it proves
   nothing.
-- **`from` says a message isn't all the user's:** `from?: { agent?: string; name?: string; event?: string }` on a `user` event. What one
+- **`from` says a message isn't all the user's:** `from?: { agent?: string; name?: string; event?: string; mixed?: true }` on a `user` event. What one
   agent sends another, or starts one with, is a prompt like the user's own in Claude Code's file. noclip puts a line above
   it that begins `[noclip] ` and says that the message is every line that starts with `>`, and marks every line of the
   agent's text with `> `, so that nothing in it reads as noclip's or the user's. The hub marks the event from its records
   of who sent each prompt. A text with a line that begins `[noclip] ` it marks whatever the records say, unless it is
   exactly what the user sent. `agent` and `name` are there when the whole row is one agent's: `name` is what noclip's line called the agent
-  when it was said, so a later rename leaves it, and `text` is what the agent wrote, without that line and the marks. It is empty on a row the hub can't tell about. Without `from` the message is the user's.
+  when it was said, so a later rename leaves it, and `text` is what the agent wrote, without that line and the marks. It is empty on a row the hub can't tell about, and has `mixed` where that row stands for several prompts. Without `from` the message is the user's.
   - **With `event` the row is noclip's notice** about `agent`, which this one started: `ended`, `interrupted`, `error`,
     `stopped`, `cut_off` (it stopped in the middle of its work), `failed` (it didn't start) or `unknown` (nobody can tell
     whether it did). `text` is what that agent said, without noclip's line and marks: its last message, its error, or what
     a failed start printed. It is empty when there's nothing of that. See agent-messages.md, "The notice".
     `undelivered` says that a message this agent sent to `agent`, which may also be its starter, wasn't delivered. `text`
     is the start of that message.
+  - **Antigravity's file doesn't say which rows noclip sent.** The hub finds a message's row by the first step or tool
+    call that the process tells of after the write, or finds it when the turn ends. Until then `from` is empty, and it
+    stays so on a row that a terminal wrote and on one that got no reply. The `uid` changes to `promptUid` with it.
+    The app folds the first such row after a message of its own that it still shows a copy of, and only that long.
 - **One event for each prompt.** Claude Code joins the prompts that wait when a turn ends into one row. The hub gives
   each an event of its own, in the order sent, with its own `text`, `more` and `from`. Their `id`s are the row's first
   number and then 0, 1, 2 and so on. Each has the `uid` that it would have in a row of its own, so the one that
   `promptUid` names, live and from the file. If another event has that `uid` already, it has none: no `uid` is there
   twice.
   - The hub does this if its records know every prompt of the row, the row has exactly one text for each, and there are at
-    most 48. Otherwise the row is one event with every line and the last prompt's `uid`, and an empty `from` if any of it
-    may not be the user's. A row with Claude Code's tags for a paste in it stays whole too, and so does one of more than
+    most 48. Otherwise the row is one event with every line and the last prompt's `uid`, and a `from` with
+    only `mixed` if any of it may not be the user's. A row with Claude Code's tags for a paste in it stays whole too, and so does one of more than
     1 MiB. Nothing else that the texts say changes where it is split or whom a part is from.
   - Only a new page (`reset`) ever has fewer events for a row. While the records can't be read, a row that was split
     stays split.
@@ -2137,7 +2146,8 @@ ends, also while turns that others started follow it; another message of the use
 that turn ends. One that only an agent's message or a background task started waits while any agent
 this one started, directly or further down, works, and one push covers all that waited; an agent
 that waits for an answer doesn't hold it. An Interrupt or Stop sends none, also for what was still
-waiting, and nor does a box that stops while a push is held back.
+waiting, and nor does a box that stops while a push is held back. Nor does a turn that ends with a
+question, also not once it's answered: that one's push is `needs_you`.
 `error`, under the Errors setting: an error result, or a run that ended inside a turn while its box
 kept running. The first reads "‹name› hit an error", as the agent still takes messages; one whose
 process has ended reads "‹name› stopped with an error". It doesn't wait for turns that others start.

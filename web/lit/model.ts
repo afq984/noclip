@@ -42,6 +42,7 @@ import {
   type ChangePlace,
 } from "./state.ts";
 import { takesModel, asksPicker } from "./composer-line.ts";
+import { endedAsking } from "./driver-word.ts";
 import { Commands, goesAlone, isCommand } from "./commands.ts";
 import {
   commentsOf,
@@ -721,7 +722,7 @@ export class HubStore extends HubState {
             this.terminalInput
           ? "Type"
           : this.agent?.status === "working" ||
-              this.agent?.status === "blocked" ||
+              (this.agent?.status === "blocked" && !endedAsking(this.agent)) ||
               // A starting box agent takes a message, which waits until it's ready.
               this.agent?.driver?.state === "starting" ||
               this.agent?.driver?.state === "initializing"

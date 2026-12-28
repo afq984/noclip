@@ -21,6 +21,8 @@ type codec struct {
 	unready  func(state []byte) string // why it didn't get ready, in noclip's words, or ""; nil: it never knows
 	payload  int                       // the version of an observation's payload
 	turnEnd  string                    // what is in each frame that ends a turn, maybe a subagent's, and in no other; "": only decode tells
+	// began is told all that comes within a turn, or is nil.
+	began func(ctx context.Context, c *sql.Conn, k child, turn string, live []claude.Live) error
 	// Whether the user and other agents can start, resume and write to its agents. Those of
 	// another are left by a later version of the hub, and only read, listed and ended.
 	offered       bool
@@ -119,7 +121,7 @@ func init() {
 		},
 		"codex": {
 			line: codex.LineVersion, text: codex.PromptText, decode: codex.DecodeRead, suspends: codex.Suspends, stderr: codex.Stderr, unready: codex.Unready,
-			payload: codex.PayloadVersion, turnEnd: codex.TurnEnd, offered: true, view: &threadView, modes: []string{"default"}, noAsk: "default",
+			payload: codex.PayloadVersion, turnEnd: codex.TurnEnd, offered: true, view: &threadView, modes: []string{codexFullAccess}, noAsk: codexFullAccess,
 			first: "handshake", last: "thread", step: (*router).codexStep, assigns: true, receipt: codexReceipt,
 			launch: func(r *router, ctx context.Context, i startIntent, _ registryScan, msg messaging, in startIn) (start, error) {
 				return r.startCodex(ctx, i, msg, in)

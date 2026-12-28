@@ -129,7 +129,8 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 	var plans bool        // and that it is in plan mode
 	var r run
 	var resume, lost, asks, stopped bool
-	var told bool // something was said in its session
+	var asked bool // a question ended its last turn, and the next message answers it
+	var told bool  // something was said in its session
 	a := hub.Agent{M: "box:" + box, Term: agent, Box: &hub.BoxRef{Box: box, Agent: agent}, Status: "unknown"}
 	if err := db.DB.QueryRowContext(ctx, `SELECT d.job,d.harness,d.disposition,`+ShownName+`,
 		d.name,coalesce((SELECT by FROM agent_names n WHERE n.box=d.box AND n.agent=d.agent),''),coalesce(s.starter,''),coalesce(s.session,''),
@@ -141,6 +142,7 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 		`+turnOpened+`,
 		EXISTS (SELECT 1 FROM box_events q INDEXED BY box_event_turn WHERE q.box=p.box AND q.instance=p.instance
 			AND q.process=p.process AND q.turn=d.turn AND `+openQuestion+`),
+		EXISTS (SELECT 1 FROM agy_questions q WHERE q.box=d.box AND q.job=d.job),
 		d.completions,(SELECT home FROM boxes WHERE id=d.box),
 		CASE WHEN d.disposition='ended' AND p.startup<>'ready' THEN p.adapter_state END,
 		CASE WHEN d.disposition='live' AND json_valid(CAST(p.adapter_state AS TEXT))
@@ -161,7 +163,7 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 		LEFT JOIN box_processes p USING(box,instance,process)
 		WHERE d.box=? AND d.agent=?`, box, agent).Scan(&job, &harness, &r.disposition, &a.Name,
 		&started, &by, &starter, &session, &a.Cwd, &r.outcome, &r.startup,
-		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &a.CompletionSeq, &home, &saved, &background, &plans, &r.unread, &stopped, &told, &operation, &begun); err != nil {
+		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &asked, &a.CompletionSeq, &home, &saved, &background, &plans, &r.unread, &stopped, &told, &operation, &begun); err != nil {
 		return hub.Agent{}, err
 	}
 	a.Kind, a.HarnessName = harness, cmp.Or(report(harness).Name, harness)
@@ -230,7 +232,7 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 	}
 	if a.Driver.State == "live" && a.Driver.Reason == "" && !lost { // else what it does can't be told
 		switch {
-		case asks:
+		case asks || asked && turn == "":
 			a.Status = "blocked"
 		case turn != "":
 			a.Status = "working"
@@ -285,7 +287,7 @@ func (r run) driver() (state, reason string) {
 			switch {
 			case r.moved || r.fault == "reset" || r.fault == "session_change":
 				return "stopped", "session_moved"
-			case r.unread:
+			case r.unread && r.fault != lateCancelled: // which stops it at the end of a turn
 				return "stopped", "output_lost"
 			}
 			return "stopped", ""

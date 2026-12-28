@@ -16,10 +16,14 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
 )
 
+// codexFullAccess is the mode of every Codex agent, by the word it's saved as: on the host, the
+// only place for one, it asks for nothing (start.codex).
+const codexFullAccess = "default"
+
 // startCodex starts a Codex agent, as startClaude does. The live loop then takes it
 // through its steps. No other program can have its thread open: Codex sees to that.
 func (r *router) startCodex(ctx context.Context, i startIntent, msg messaging, in startIn) (start, error) {
-	if i.Kind != "agent" || i.Harness != "codex" || i.Requested.Mode != "" && i.Requested.Mode != "default" {
+	if i.Kind != "agent" || i.Harness != "codex" || i.Requested.Mode != "" && i.Requested.Mode != codexFullAccess {
 		return start{}, codex.ErrInput
 	}
 	return r.issueStart(ctx, i, func(s *start) (client.Command, error) {
@@ -30,7 +34,7 @@ func (r *router) startCodex(ctx context.Context, i startIntent, msg messaging, i
 		in.addTo(s)
 		if s.Operation != "resume" { // else planStart copied the origin's
 			s.begunBy()
-			s.Resolved = startChoices{Mode: "default", Model: cmp.Or(s.Requested.Model, "default"),
+			s.Resolved = startChoices{Mode: codexFullAccess, Model: cmp.Or(s.Requested.Model, "default"),
 				Folder: cmp.Or(in.folder, inHome(home, s.Requested.Folder))}
 		}
 		with := s.codex()
@@ -132,7 +136,7 @@ func endedTurns(ctx context.Context, c *sql.Conn, k child, events []event) (map[
 func takesNext(ctx context.Context, c *sql.Conn, w input, turn string) (ok bool, err error) {
 	var barred bool
 	var state []byte
-	err = c.QueryRowContext(ctx, `SELECT `+oldestHeld+` AND coalesce((SELECT EXISTS (SELECT 1 FROM box_events e INDEXED BY box_event_match
+	err = c.QueryRowContext(ctx, `SELECT `+isNext+` AND coalesce((SELECT EXISTS (SELECT 1 FROM box_events e INDEXED BY box_event_match
 				WHERE e.box=r.box AND e.matched_hub_id=r.hub_id AND e.kind='receipt' AND e.decision='applied')
 			FROM box_inputs i JOIN box_requests r USING(box,source,request_key)
 			WHERE i.box=?1 AND i.instance=?2 AND i.process=?3 AND r.kind='message' ORDER BY i.input_id DESC LIMIT 1),1),

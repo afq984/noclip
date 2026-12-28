@@ -181,6 +181,7 @@ isn't saved isn't counted. The count is in memory, so a new hub starts anew.
 | `event` | What noclip's line says | What stands under it |
 |---|---|---|
 | `ended` | ended its turn | Its last message, up to 16 KiB. The line says how much there was. |
+| `ended` | ended its turn with a question, which your next message to it answers | The question and its choices |
 | `interrupted` | was interrupted | Nothing |
 | `error` | ended its turn with an error | The error |
 | `stopped` | has stopped | Nothing |
@@ -208,6 +209,10 @@ tell what became of it.
 - **Not for a turn that only the user wrote in.** If the starter wrote in it too, or nobody did, as when a command in the
   background ended, the notice comes. That an agent stopped is always told. An answer to the agent's question changes
   nothing here: the starter isn't told of it, and hears of the turn's end as it would without.
+- **Antigravity's question ends the turn,** and the next message is the answer, whatever it says. So the starter hears of
+  the question at once, if the turn's end would be told. If the user answers instead, the starter hears of the end of
+  the turn that follows too. What an agent writes after its turn, when a command in the background ended, makes no
+  notice: Antigravity marks no end of that.
 - **While the agent's own agents work, its turn's end isn't told.** Claude Code goes on by itself when they end. The notice
   comes at the first turn's end with none left, with that turn's message, also if only the user wrote in that one. Nothing is
   stored for this: the hub finds in the run's records that an earlier turn is still to be told of. An interrupted or

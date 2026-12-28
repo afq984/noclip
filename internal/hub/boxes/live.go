@@ -84,6 +84,7 @@ type liveAgent struct {
 	changed        bool   // since the last pass
 	stopAsked      bool   // the user stopped it
 	turn           bool   // it had one open as the pass began
+	unlinked       string // Antigravity's messages whose rows are to be looked for
 	models         int64  // what the hub has to ask of its models: modelsUnknown, modelsKnown, or what it uses
 }
 
@@ -104,7 +105,8 @@ func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
 		s.harness,coalesce(s.mode,''),coalesce(s.folder,''),coalesce(s.session,''),
 		EXISTS (SELECT 1 FROM box_drivers d WHERE d.box=s.box AND d.agent=s.agent AND d.job=s.job AND d.turn IS NOT NULL),
 		CASE WHEN EXISTS (SELECT 1 FROM box_stream_ranges f WHERE (f.box,f.instance,f.process)=(s.box,s.instance,s.process) AND f.kind='fault')
-			THEN 0 ELSE coalesce((SELECT min(due,1)*since FROM agent_models m WHERE m.box=s.box AND m.agent=s.agent AND m.job=s.job),-1) END
+			THEN 0 ELSE coalesce((SELECT min(due,1)*since FROM agent_models m WHERE m.box=s.box AND m.agent=s.agent AND m.job=s.job),-1) END,
+		`+unlinked+`
 		FROM `+starts+` s JOIN box_processes p USING(box,instance,process)
 		WHERE s.box=? AND s.instance=? AND s.kind='agent' AND s.outcome='started' AND p.forget_state='kept'
 		ORDER BY s.process`, r.local.id, r.client.Instance())
@@ -114,7 +116,7 @@ func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
 	defer rows.Close()
 	for rows.Next() {
 		a := new(liveAgent)
-		if err := rows.Scan(&a.Agent, &a.Run, &a.ID, &a.Process, &a.input, &a.startup, &a.step, &a.writing, &a.stopAsked, &a.harness, &a.mode, &a.folder, &a.session, &a.turn, &a.models); err != nil {
+		if err := rows.Scan(&a.Agent, &a.Run, &a.ID, &a.Process, &a.input, &a.startup, &a.step, &a.writing, &a.stopAsked, &a.harness, &a.mode, &a.folder, &a.session, &a.turn, &a.models, &a.unlinked); err != nil {
 			return nil, err
 		}
 		a.AgentRun.Box, a.child.Box, a.Instance, a.Job = r.local.id, r.local.id, r.client.Instance(), a.Run
@@ -137,9 +139,10 @@ type liveLoop struct {
 	last   map[string]string // each run's input and start-up, and an open turn that no frame tells of
 	busy   int32             // 1 while its agents write
 	news   chan error        // nil unless a wait is under way
-	stuck  sync.Map          // messages whose failure is logged, by number
+	stuck  sync.Map          // messages whose failure is logged, by number, and looks for a row that failed
 	owed   map[string]bool   // runs that may still be owed a refusal
 	asked  sync.Map          // by run, what of its models it was asked for
+	linked sync.Map          // by run, the last unlinked, all of it looked for
 	stops  map[string]*stopping
 	left   map[string]leftOpen // runs whose process is gone and output isn't
 	others others              // programs in the sessions of the host's agents
@@ -196,6 +199,8 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 		if a.turn && codecs[a.harness].opens { // which no frame tells of
 			last[a.Run] += " turn"
 		}
+		last[a.Run] += " " + a.unlinked // once found, its sender and its conversation hear of it
+		x.link(ctx, a)
 		a.changed = x.last[a.Run] != last[a.Run]
 		if _, seen := x.last[a.Run]; !seen {
 			x.owed[a.Run] = true // an earlier hub may have saved a request and not answered it

@@ -2,9 +2,13 @@ package agy
 
 import (
 	"bytes"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/afq984/noclip/internal/transcript"
 )
 
 func readStep(t *testing.T, s Source, idx int64) record {
@@ -29,7 +33,7 @@ func TestRecordedSteps(t *testing.T) {
 			t.Errorf("step %d: %+v", r.idx, got)
 		}
 		for _, ev := range got.Events {
-			if n := ev.Notice; n != nil && n.Code != "system" && n.Code != "cut" && n.Code != "error" {
+			if n := ev.Notice; n != nil && n.Code != "system" && n.Code != "cut-off" && n.Code != "interrupted" && n.Code != "failed" {
 				t.Errorf("%d: %+v", r.idx, n)
 			}
 		}
@@ -53,21 +57,21 @@ func TestRecordedSteps(t *testing.T) {
 	if stepAt(7).Events[0].Boundary.Type != "compaction" || !strings.HasPrefix(stepAt(11).Events[0].Notice.Text, "[Notice]") {
 		t.Fatal("missing boundary or system notice")
 	}
-	if n := stepAt(18).Events[0].Notice; !strings.HasPrefix(n.Text, "agent executor error") || len(n.Text) > 250 {
+	if n := stepAt(18).Events[0].Notice; n.Code != "failed" || !strings.HasPrefix(n.Text, "agent executor error") || len(n.Text) > 250 {
 		t.Fatal(n)
 	}
 	cut := stepAt(14).Events
-	if cut[0].Text.Text != "cancel-cut" || cut[1].Notice.Code != "cut" || cut[2].Notice.Text != "context canceled by user" {
+	if len(cut) != 2 || cut[0].Text.Text != "cancel-cut" || cut[1].Notice.Code != "interrupted" {
 		t.Fatal(cut)
 	}
-	if stepAt(22).Events[1].Notice.Code != "cut" {
+	if stepAt(22).Events[1].Notice.Code != "cut-off" {
 		t.Fatal("resumed after kill")
 	}
 	fixture(t, db, "partial", "killed")
 	for _, idx := range []int64{14, 22} {
 		r := readStep(t, s, idx)
 		live, dead := r.decode(true), r.decode(false)
-		if !live.Writing || !live.active || dead.active || dead.Writing || dead.Events[1].Notice.Code != "cut" || live.Events[0].Text.Text != dead.Events[0].Text.Text {
+		if !live.Writing || !live.active || dead.active || dead.Writing || dead.Events[1].Notice.Code != "cut-off" || live.Events[0].Text.Text != dead.Events[0].Text.Text {
 			t.Fatal(live, dead)
 		}
 	}
@@ -96,6 +100,45 @@ func TestTools(t *testing.T) {
 		got := readStep(t, s, 2).decode(true)
 		if got.active || len(got.Events) != 2 || got.Events[1].Result.CallID != call.CallID || !strings.HasSuffix(got.Events[1].Result.Text, tc.output) {
 			t.Fatal(got)
+		}
+		answers := got.Events[1].Result.Answers
+		if tc.first != "question" && answers != nil || tc.first == "question" && !slices.Equal(answers, []transcript.QA{{Question: "Which color?", Answer: "same-input"}}) {
+			t.Error(tc.first, answers)
+		}
+	}
+}
+
+// Tools that failed, made from a question that was answered.
+func TestFailedTool(t *testing.T) {
+	s, _ := database(t, "schema", "answered")
+	answered := readStep(t, s, 2)
+	head, _, ok := bytes.Cut(answered.body, []byte{0xe2, 0x08}) // field 140, the output
+	if !ok {
+		t.Fatal("no output")
+	}
+	for _, tc := range []struct{ printed, why, text string }{{"x", "no", "x"}, {"", "no", "no"}, {"", interrupted, ""}} {
+		r, n := answered, byte(len(tc.printed))
+		r.status, r.detail = 7, append([]byte{18, byte(len(tc.why))}, tc.why...)
+		r.body = append(append(bytes.Clone(head), 0xe2, 0x08, n+4, 18, n+2, 10, n), tc.printed...)
+		r.body[4] = 7 // the status again
+		got := r.decode(true).Events
+		if len(got) < 2 || got[1].Result == nil || got[1].Result.Status != "error" || got[1].Result.Text != tc.text || got[1].Result.Answers != nil {
+			t.Errorf("%+v: %+v", tc, got)
+		}
+	}
+}
+
+// What a request asked for, as 1.6.4 sent it.
+func TestReadRefused(t *testing.T) {
+	const call = `"params":{"toolCall":{"toolCallId":"a","kind":"%s","title":"make"}}}`
+	for kind, what := range map[string]string{"execute": "command", "edit": "files", "delete": "files", "move": "files", "read": "access", "": "access"} {
+		if id, r := ReadRefused(fmt.Appendf(nil, `{`+call, kind)); id != "a" || r != (Refused{what, "make"}) {
+			t.Error(kind, id, r)
+		}
+	}
+	for _, other := range []string{fmt.Sprintf(`{"foreign":true,`+call, "execute"), `{"paramsPreview":"{"}`, `{`} {
+		if id, _ := ReadRefused([]byte(other)); id != "" {
+			t.Error(other, id)
 		}
 	}
 }

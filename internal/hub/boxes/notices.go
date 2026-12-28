@@ -193,14 +193,15 @@ func leaveOut(ctx context.Context, c *sql.Conn, w input) error {
 }
 
 // noticeDue says whether a notice is due for the turn whose result is at ?4, or
-// for one before it whose end wasn't told because subagents were at work, and
+// for one before it whose end wasn't told because subagents were at work, or that
+// ended with a question, which this one's message answers, and
 // whether the user or an agent wrote in any of them. None is due for a turn that
 // only the user wrote in.
 const noticeDue = `SELECT coalesce(max(due),0),coalesce(max(asked),0) FROM (
 	SELECT count(r.hub_id)=0 OR max(instr(r.source,':'))>0 AS due,max(r.source NOT GLOB 'noclip:*') AS asked
 	FROM box_events e LEFT JOIN box_requests r ON r.box=e.box AND r.hub_id=e.matched_hub_id
 	WHERE e.box=?1 AND e.instance=?2 AND e.process=?3 AND e.stream='stdout' AND e.decision='applied' AND e.turn IS NOT NULL
-	AND (e.kind IN ('turn','listed') OR e.kind='receipt' AND json_extract(CAST(e.payload AS TEXT),'$.state')='started')
+	AND (e.kind IN ('turn','listed') OR e.kind='result' AND e.matched_hub_id IS NOT NULL OR e.kind='receipt' AND json_extract(CAST(e.payload AS TEXT),'$.state')='started')
 	AND e.end_offset>` + lastBound + `
 	GROUP BY e.turn)`
 
@@ -209,6 +210,7 @@ const noticeDue = `SELECT coalesce(max(due),0),coalesce(max(asked),0) FROM (
 const lastBound = `coalesce((SELECT end_offset FROM box_events
 		WHERE box=?1 AND instance=?2 AND process=?3 AND stream='stdout' AND kind='result' AND decision='applied' AND end_offset<?4
 		AND (coalesce(json_extract(CAST(payload AS TEXT),'$.agents'),0)=0 OR json_extract(CAST(payload AS TEXT),'$.terminal') GLOB 'aborted*')
+		AND json_extract(CAST(payload AS TEXT),'$.question') IS NULL
 		ORDER BY end_offset DESC LIMIT 1),0)`
 
 // turnEnded tells of a turn that ended with the event e. While subagents work,
@@ -216,9 +218,10 @@ const lastBound = `coalesce((SELECT end_offset FROM box_events
 // An interrupted agent may not go on, so its starter hears at once.
 func (b *decodedBatch) turnEnded(ctx context.Context, c *sql.Conn, k child, e event) error {
 	var p struct {
-		Error            any // Claude Code's says whether there was one, Codex's which
+		Error            any    // Claude Code's says whether there was one, the others' which
+		Question         string // Antigravity's, which ended the turn
 		Empty            bool
-		Terminal, Status string // Claude Code's, Codex's
+		Terminal, Status string // Claude Code's, the others'
 		Agents, Commands int
 	}
 	if err := json.Unmarshal(e.Payload, &p); err != nil {
@@ -278,6 +281,9 @@ func (b *decodedBatch) turnEnded(ctx context.Context, c *sql.Conn, k child, e ev
 		n.said, n.size = b.said[e.End].Text, b.said[e.End].Bytes
 	case n.said == "" && p.Status == "": // of a Codex turn an older hub may have read the message, and not kept it
 		n.what += " without a message"
+	}
+	if p.Question != "" && n.event == "ended" {
+		n.what, n.saidIs = "ended its turn with a question, which your next message to it answers", "The question"
 	}
 	if p.Commands == 1 {
 		n.what += ", with 1 command still running"
