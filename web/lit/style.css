@@ -2838,6 +2838,8 @@ hub-ask > .ask[data-collapsed="false"] {
 }
 .new-composer > .att-tray {
   flex-basis: 100%;
+  /* The words as close under the files as in a conversation. */
+  margin-bottom: calc(-1 * var(--space-2));
 }
 .composer .attach {
   grid-area: attach;
