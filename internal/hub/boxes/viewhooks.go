@@ -15,11 +15,15 @@ import (
 // A view may need the session ID before it can take even its first live frame.
 // Until then the unbound view holds frames for harnesses that can move sessions.
 type viewHooks struct {
-	newView             func(*convs, viewKey, string, string) view
+	newView             func(c *convs, k viewKey, user, session, run string) view
 	allowed             func(box string) bool
 	find                func(home, session string) (string, error)
 	frame               func(claude.Live) frameAction
 	bind, nameSubagents bool
+	// fileFirst says that the file has a text as soon as it comes live, and can change without
+	// a frame or a new size. So the view is of one run, and is read often: as its NextRead says,
+	// and every two seconds while someone looks. Frames can go, as nothing is lost with them.
+	fileFirst bool
 }
 
 type frameAction struct {
@@ -31,7 +35,7 @@ type viewSources struct {
 }
 
 var unbound = viewHooks{
-	newView:       func(*convs, viewKey, string, string) view { return claude.NewView() },
+	newView:       func(*convs, viewKey, string, string, string) view { return claude.NewView() },
 	allowed:       func(string) bool { return true },
 	find:          rows.Find,
 	nameSubagents: true,
@@ -46,7 +50,7 @@ var unbound = viewHooks{
 }
 
 var threadView = viewHooks{
-	newView: func(c *convs, k viewKey, user, session string) view {
+	newView: func(c *convs, k viewKey, user, session, _ string) view {
 		short := HomeShort(user)
 		return &codexView{codex.NewView(user, session), func(ctx context.Context) ([]codex.Asked, *transcript.Notice, error) {
 			asked, top, err := c.said(ctx, k)
