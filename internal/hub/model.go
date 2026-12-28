@@ -209,10 +209,23 @@ type Driver struct {
 	// UserStopped says that the user's Stop, of the agent or of its box, ended
 	// this run, or the one whose outcome still reads "unknown" after a Resume.
 	UserStopped bool `json:"userStopped,omitempty"`
+	// CutOff describes an automatic stop. Never use the diagnostic as a status or notification.
+	CutOff          string        `json:"cutOff,omitempty"`
+	BadLine         *BadLine      `json:"badLine,omitempty"`
+	ClosedQuestions []BoxQuestion `json:"closedQuestions,omitempty"`
+	CheckingResume  bool          `json:"checkingResume,omitempty"`
+	MissingRecord   bool          `json:"missingRecord,omitempty"`
 	// Error is the harness's last lines from a start that failed: its words, to show as text only.
 	// Where noclip knows the reason, Error is noclip's sentence and Original the harness's lines.
 	Error    string `json:"error,omitempty"`
 	Original string `json:"original,omitempty"`
+}
+
+type BadLine struct {
+	Bytes  int    `json:"bytes"`
+	Kind   string `json:"kind"`
+	Prefix string `json:"prefix"`
+	More   bool   `json:"more,omitempty"`
 }
 
 // Ended reports whether the run is over: nothing about it changes before the next one.

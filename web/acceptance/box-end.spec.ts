@@ -143,3 +143,45 @@ for (const [reason, sentence] of [
       page.getByTestId("conversation").locator("header"),
     ).toContainText("Stopped");
   });
+
+test("noclip cuts off an agent and checks the record before Resume", async ({
+  page,
+}) => {
+  await open(page, "box-agent-models");
+  const d = {
+    run: "j-scenario",
+    cutOff: "protocol",
+    badLine: {
+      kind: "invalid",
+      prefix: "\x1b<img>" + "x".repeat(500),
+      bytes: 700,
+      more: true,
+    },
+  };
+  const cut = page.getByTestId("cut-off");
+  const resume = page.getByRole("button", { name: "Resume", exact: true });
+  await scene(page, { status: "unknown", driver: { ...d, state: "stopping" } });
+  await expect(cut).toContainText("noclip is stopping this agent");
+  await expect(resume).toHaveCount(0);
+  await scene(page, {
+    driver: { ...d, state: "stopped", checkingResume: true },
+  });
+  await expect(again(page)).toHaveCount(0);
+  await expect(resume).toHaveCount(0);
+  await scene(page, { driver: { ...d, state: "stopped", resume: true } });
+  await expect(resume).toBeVisible();
+  await expect(page.getByTestId("outcome-unknown")).toHaveCount(0);
+  await cut.getByText("Show the line").click();
+  await expect(cut.locator("pre")).toContainText("\\u001b<img>");
+  await expect(cut.locator("img")).toHaveCount(0);
+  expect(
+    await cut.locator("pre").evaluate((el) => el.scrollWidth <= el.clientWidth),
+  ).toBe(true);
+  await scene(page, {
+    driver: { ...d, state: "stopped", missingRecord: true },
+  });
+  await expect(resume).toHaveCount(0);
+  await expect(again(page)).toBeVisible();
+  await scene(page, { driver: { run: "second", state: "live" } });
+  await expect(cut).toHaveCount(0);
+});

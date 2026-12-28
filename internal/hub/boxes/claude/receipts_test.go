@@ -402,7 +402,7 @@ func TestControlSummary(t *testing.T) {
 		}
 	}
 	for frame, want := range map[string]string{
-		`{"type":"control_response","response":{"request_id":"r","error":7}}`:                    `{"invalid":["error"]}`,
+		`{"type":"control_response","response":{"subtype":"error","request_id":"r","error":7}}`:  `{"invalid":["error"],"subtype":"error"}`,
 		`{"type":"control_response","response":{"subtype":"error","request_id":"r","error":""}}`: `{"error":"","subtype":"error"}`,
 	} {
 		if o, _ := Decode(Input{Session: session, Stdout: frames(frame)}); string(o.Observations[0].Payload) != want {
@@ -692,6 +692,15 @@ func TestPermissionRequest(t *testing.T) {
 		if want := `{"decision_reason":"why","tool_name":"` + c.tool + `"}`; c.kind == "permission" &&
 			(x.Question != a || (x.Turn != "") != c.turn || string(x.Payload) != want) {
 			t.Errorf("%+v: %+v %s", c, x, x.Payload)
+		}
+	}
+}
+
+func TestBrokenControl(t *testing.T) {
+	for _, raw := range []string{`{"type":"control_response","response":null}`, `{"type":"control_response","response":{"request_id":"r","error":7}}`, `{"type":"control_cancel_request"}`} {
+		o, err := Decode(Input{Session: session, Stdout: frames(raw)})
+		if err != nil || len(o.Observations) != 1 || o.Observations[0].Kind != "fault" {
+			t.Errorf("%s: %+v %v", raw, o, err)
 		}
 	}
 }

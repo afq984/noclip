@@ -224,7 +224,9 @@ func TestAgyNeighbours(t *testing.T) {
 	check(t, os.WriteFile(dir+"/go-session", nil, 0600))
 	f.ready(t, id, a.Agent)
 	w := sendAgy(t, f, f.childOf(t, id, a.Agent), thread1)
-	f.ended(t, id, a.Agent)
+	if got := f.ended(t, id, a.Agent); got.CutOff != "protocol" || got.UserStopped || got.BadLine == nil {
+		t.Fatal(got)
+	}
 	d, err := f.loadDriver(t.Context(), id, a.Agent)
 	if err != nil || d.ResumeTurn != w.LineID {
 		t.Fatal(d, err)

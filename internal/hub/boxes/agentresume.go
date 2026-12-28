@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"time"
 
@@ -69,6 +70,15 @@ func (m *Manager) ResumeAgent(ctx context.Context, all Setup, q AgentResume) (st
 	case !a.Driver.Resume:
 		return "", AgentState(a.Driver.State)
 	}
+	if a.Driver.CutOff != "" {
+		found, err := m.HasRecord(ctx, q.Box, q.Agent, q.Run)
+		if err != nil {
+			return "", err
+		}
+		if !found {
+			return "", Refusal("record_missing")
+		}
+	}
 	intent := startIntent{Source: q.Device, Key: q.Key, Kind: "agent", Agent: q.Agent, Operation: "resume",
 		ExpectedJob: q.Run, AcceptIncompleteScan: q.AcceptIncompleteScan}
 	var folder, mode string // the folder in full, which a.Cwd isn't
@@ -112,6 +122,41 @@ func (m *Manager) ResumeAgent(ctx context.Context, all Setup, q AgentResume) (st
 	}
 	started, err := m.launch(ctx, open, intent, scanForStart, messaging{s.RunKey, s.DataHome}, in)
 	return started.Run, refusedSession(err)
+}
+
+// HasRecord checks a stopped agent's actual session before offering Resume.
+// A missing record must never silently turn a Resume into a fresh start.
+func (m *Manager) HasRecord(ctx context.Context, box, agent, run string) (bool, error) {
+	v, err := m.viewRecord(ctx, viewKey{box, agent})
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if v.run != run || !v.exited {
+		return false, AgentState("run_changed")
+	}
+	if v.home != "" {
+		find := codecs[v.harness].view.find
+		if find == nil {
+			return false, nil
+		}
+		path, err := find(v.home, v.session)
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		info, err := os.Stat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return err == nil && info.Mode().IsRegular() && info.Size() > 0, err
+	}
+	part, err := m.readSession(ctx, box, v.session, 0, 1)
+	return part.Size > 0, err
 }
 
 // scanForStart looks whether a session that a start would open is open already.

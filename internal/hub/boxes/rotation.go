@@ -157,6 +157,20 @@ func (r *router) readBox(ctx context.Context, known []child, prev outputPass, co
 		pass.More = pass.More || got.More
 		full = full || got.Stdout.Full || got.Stderr.Full
 	}
+	for _, k := range known {
+		got, p := pass.seen[k], pass.status[k]
+		if got.automatic || !got.Capped {
+			continue
+		}
+		if p.Stdout.End-got.savedOut < unreadLimit-max(0, p.Stderr.End-got.savedErr) {
+			continue
+		}
+		if err := r.limitUnread(ctx, k); err != nil {
+			return outputPass{}, err
+		}
+		got.automatic = true
+		pass.seen[k] = got
+	}
 	if full && r.setUnreadAside(ctx, known, pass) {
 		pass.More = true
 		pass.Stalled = nil
@@ -175,6 +189,26 @@ func (r *router) readBox(ctx context.Context, known []child, prev outputPass, co
 		}
 	}
 	return pass, nil
+}
+
+// A suspended agent must not consume the shared journal indefinitely.
+// Use the watched ends and committed positions, not the transient read cursor.
+const unreadLimit = 64 << 20
+
+func (r *router) limitUnread(ctx context.Context, k child) error {
+	return r.local.db.Tx(ctx, func(c *sql.Conn) error {
+		result, err := c.ExecContext(ctx, `UPDATE box_stream_ranges SET reason='auto:limit:'||substr(reason,1,900)
+			WHERE box=? AND instance=? AND process=? AND kind='fault' AND reason NOT GLOB 'auto:*'
+   `, k.Box, k.Instance, k.Process)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err != nil || n == 0 {
+			return err
+		}
+		return markClosing(ctx, c, k)
+	})
 }
 
 // Recovery can still run user-directed cleanup. Recheck the exact

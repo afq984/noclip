@@ -115,7 +115,7 @@ func (r *router) setAside(ctx context.Context, k child, what string, cause error
 		}
 		reason := unfollowed + ": " + cause.Error()
 		done, err := c.ExecContext(ctx, `UPDATE box_stream_ranges SET reason=?
-			WHERE box=? AND instance=? AND process=? AND stream='stdout' AND kind='fault' AND reason NOT GLOB ?`,
+			WHERE box=? AND instance=? AND process=? AND stream='stdout' AND kind='fault' AND reason NOT GLOB ? AND reason NOT GLOB 'auto:*'`,
 			reason[:min(len(reason), 1000)], k.Box, k.Instance, k.Process, unfollowed+": *")
 		if err != nil {
 			return err

@@ -126,7 +126,9 @@ func (d *outputDriver) apply(e event) string {
 		return "no_driver"
 	case !d.live:
 		return "driver_inactive"
-	case !d.claimed, e.Kind == "session" && e.Correlation == d.taken:
+	case !d.claimed:
+		return "driver_session"
+	case e.Kind == "session" && e.Correlation == d.taken:
 		return "session_change"
 	case e.Kind == "control_ok" || e.Kind == "control_error":
 		if e.Kind == "control_ok" && !d.origin {

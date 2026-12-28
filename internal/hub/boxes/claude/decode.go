@@ -187,6 +187,16 @@ func (d *decoder) frame(start, end int64, f fields, raw []byte) bool {
 	case "stream_event", "assistant", "user", "system", "result":
 		d.out.Live = append(d.out.Live, Live{End: end, Type: typ, Frame: raw})
 	case "control_response", "control_request", "control_cancel_request":
+		if typ == "control_response" {
+			var response fields
+			if json.Unmarshal(f["response"], &response) != nil || response.str("request_id") == "" || response.str("subtype") == "" {
+				d.fault(start, end, "malformed")
+				return false
+			}
+		} else if f.str("request_id") == "" {
+			d.fault(start, end, "malformed")
+			return false
+		}
 		d.controlFrame(end, typ, f)
 	case "command_lifecycle", "conversation_reset":
 	default:

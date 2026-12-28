@@ -248,7 +248,7 @@ func TestOutputStartupBeforeFault(t *testing.T) {
 		p.restart(t)
 		p.decisions(t, p.k, fmt.Sprintf("applied%d,refused0", w.HubID))
 		p.faultAt(t, int64(len(reply)), int64(len(data)), "malformed")
-		p.status(t, p.k, "ready/open")
+		p.status(t, p.k, "ready/closing")
 
 		// Supply the release target only if this job reached readiness.
 		// Use the resumed job for the next split.
@@ -271,7 +271,7 @@ func TestOutputStartupWithSessionMove(t *testing.T) {
 	data := reply + sessionFrame(secondLine)
 	p.feed(t, data)
 	p.restart(t)
-	p.status(t, p.k, "ready/open")
+	p.status(t, p.k, "ready/closing")
 	p.faultAt(t, int64(len(reply)), int64(len(data)), "session_change")
 	p.decisions(t, p.k, "applied1,refused0,refused0,refused0")
 	p.driverTurn(t, "")
@@ -354,18 +354,16 @@ func TestOutputRead(t *testing.T) {
 	p.save = nil // production commit
 	admit(p.r)
 	data := startedFrame + streamMore + resetFrame + resultFrame + streamText
-	n := int64(len(data))
 	ch := p.run(t)
 	p.reply(t, "stdout", 0, 0, data, false)
 	p.reply(t, "stderr", 0, 0, "xy", false)
-	p.reply(t, "stdout", n, n, "", true)
-	p.reply(t, "stderr", 2, 2, "z", false)
-	p.reply(t, "stderr", 3, 3, "", true)
-	drained(t, ch, n, 3)
+	if got := receive(t, ch); got.err != nil || !got.Capped {
+		t.Fatal(got)
+	}
 	p.driverTurn(t, secondLine)
-	p.decisions(t, p.k, "applied0,recorded0,refused0,refused0")
-	if !reflect.DeepEqual(p.live, []string{streamMore, resultFrame, streamText}) {
-		t.Fatal("lost live frames or published early")
+	p.decisions(t, p.k, "applied0,recorded0,refused0")
+	if !reflect.DeepEqual(p.live, []string{streamMore}) {
+		t.Fatal(p.live)
 	}
 	_, done, err := p.r.begin(t.Context(), true)
 	check(t, err)
@@ -582,7 +580,7 @@ func TestOutputLaterMove(t *testing.T) {
 
 func TestOutputRefusedReady(t *testing.T) {
 	for _, tc := range []struct{ edit, code string }{
-		{"resume_job=job", "resume_conflict"}, {"session=NULL", "session_change"}, {"disposition='ended'", "driver_inactive"},
+		{"resume_job=job", "resume_conflict"}, {"session=NULL", "driver_session"}, {"disposition='ended'", "driver_inactive"},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
 			p := newOutputPeer(t)
@@ -689,36 +687,29 @@ func TestOutputInactiveReader(t *testing.T) {
 	p.exec(t, "UPDATE box_drivers SET disposition='unknown'")
 	p.reply(t, "stderr", 0, 0, "1", false)
 	n := int64(len(startedFrame))
-	p.reply(t, "stdout", n, n, "", false)
-	p.reply(t, "stderr", 1, 1, "", false)
 	check(t, receive(t, ch).err)
 	p.faultAt(t, 0, n, "driver_inactive")
 	p.restart(t)
-	ch = p.run(t)
-	p.reply(t, "stdout", n, n, resultFrame, false)
-	p.reply(t, "stderr", 1, 1, "2", false)
-	n += int64(len(resultFrame))
-	p.reply(t, "stdout", n, n, "", true)
-	p.reply(t, "stderr", 2, 2, "", true)
-	drained(t, ch, n, 2)
-	p.decisions(t, p.k, "refused0,refused0,refused0")
+	if got, err := p.r.readOutput(t.Context(), p.k, 0, p.save, nil); err != nil || !got.Capped {
+		t.Fatal(got)
+	}
+	p.decisions(t, p.k, "refused0,refused0")
 	p.driverTurn(t, "")
 }
 
 // The decoder can see an oversized line after a frame the router refuses.
-// Stalling there must not strand complete frames between the two.
+// Only the first fault counts.
 func TestOutputStallAfterCut(t *testing.T) {
 	p := newOutputPeer(t)
 	data := resetFrame + startedFrame + streamText
 	x := outputReader{k: p.k, commit: p.commit, in: claude.Input{Harness: "claude", Session: firstLine, Stdout: append([]byte(data), make([]byte, claude.MaxLine)...)},
 		publish: func(l claude.Live) { p.live = append(p.live, string(l.Frame)) }}
 	check(t, x.consume(t.Context(), p.r.local, nil))
-	if !x.Stdout.Stalled || !reflect.DeepEqual(p.live, []string{streamText}) || p.point(t, p.k).Stdout != int64(len(data)) {
-		t.Fatal("stranded safe suffix")
+	if !x.Stdout.Stalled || len(p.live) != 0 || p.point(t, p.k).Stdout != int64(len(resetFrame)) {
+		t.Fatal("used suffix after reset")
 	}
 	p.faultAt(t, 0, int64(len(resetFrame)), "reset")
-	p.decisions(t, p.k, "refused0,refused0,recorded0")
-	p.feed(t, resultFrame)
+	p.decisions(t, p.k, "refused0")
 	p.driverTurn(t, "")
 }
 func TestOutputClaimAfterTurn(t *testing.T) {

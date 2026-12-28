@@ -131,3 +131,35 @@ func TestResumeAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAutomaticResume(t *testing.T) {
+	f := hostFleet(t)
+	f.s.Host.RunKey = []byte("key")
+	cli := filepath.Join(f.s.Home, ".local/bin/claude")
+	check(t, os.MkdirAll(filepath.Dir(cli), 0700))
+	script := "#!/bin/sh\nset -- " + t.TempDir() + "\nexport PATH=/usr/bin:/bin\n" + answers
+	check(t, os.WriteFile(cli, []byte(script+"echo broken\n"+idles), 0700))
+	ctx := t.Context()
+	a, err := f.m.StartAgent(ctx, f.s, AgentStart{Device: "dev_phone", Key: "new", Box: launch.HostID, Harness: "claude"})
+	check(t, err)
+	if d := f.ended(t, launch.HostID, a.Agent); d.CutOff != "protocol" || !d.Resume {
+		t.Fatal(d)
+	}
+	q := AgentResume{Device: "dev_phone", Key: "resume", Box: launch.HostID, Agent: a.Agent, Run: a.Run}
+	if _, err = f.m.ResumeAgent(ctx, f.s, q); !errors.Is(err, Refusal("record_missing")) {
+		t.Fatalf("missing record: %v", err)
+	}
+	v, err := f.m.viewRecord(ctx, viewKey{launch.HostID, a.Agent})
+	check(t, err)
+	path := filepath.Join(f.s.Home, ".claude/projects/-tmp", v.session+".jsonl")
+	check(t, os.MkdirAll(filepath.Dir(path), 0700))
+	check(t, os.WriteFile(path, []byte("{}\n"), 0600))
+	check(t, os.WriteFile(cli, []byte(script+idles), 0700))
+	next, err := f.m.ResumeAgent(ctx, f.s, q)
+	check(t, err)
+	f.ready(t, launch.HostID, a.Agent)
+	if d := f.driverOf(t, launch.HostID, a.Agent); d.Run != next || d.CutOff != "" || d.BadLine != nil {
+		t.Fatal(d)
+	}
+	f.stopAgent(t, launch.HostID, a.Agent)
+}

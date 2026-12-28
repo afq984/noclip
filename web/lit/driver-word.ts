@@ -5,7 +5,9 @@ import type { Agent } from "../shared/protocol.ts";
  * cut off is shown as stopped (api.md §2.9, `userStopped`). Of an agent noclip has lost track of,
  * `userStopped` says nothing: that was an earlier run's Stop, and it waits for the user now. */
 export const lostOutcome = (a: Pick<Agent, "outcome" | "driver">) =>
-  a.outcome === "unknown" && (!a.driver?.userStopped || lostTrack(a));
+  a.driver?.cutOff
+    ? a.driver.state === "stopped"
+    : a.outcome === "unknown" && (!a.driver?.userStopped || lostTrack(a));
 /** The user stopped it before it was ready: no failure to tell them of. With an outcome,
  * `userStopped` is about that turn's run instead, and a failure since is one. */
 export const stoppedUnready = (a: Pick<Agent, "outcome" | "driver">) =>
@@ -23,6 +25,28 @@ export function driverShown(
   a: Agent,
 ): { word: string; line?: string } | undefined {
   const d = a.driver;
+  if (
+    d?.cutOff &&
+    (d.state === "stopped" || d.state === "stopping" || d.state === "failed")
+  ) {
+    const line =
+      d.cutOff === "protocol"
+        ? "noclip couldn't read its output"
+        : d.cutOff === "session"
+          ? "Switched to another conversation"
+          : d.cutOff === "limit"
+            ? "noclip fell behind its output"
+            : undefined;
+    return {
+      word:
+        d.state === "stopped"
+          ? "Cut off"
+          : d.state === "failed"
+            ? "Couldn't start"
+            : "Stopping…",
+      ...(line ? { line } : {}),
+    };
+  }
   switch (d?.state) {
     case "failed":
       if (stoppedUnready(a)) return { word: "Stopped" };

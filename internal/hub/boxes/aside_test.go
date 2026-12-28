@@ -225,11 +225,12 @@ func TestOneAgentsLostReleaseIsItsOwn(t *testing.T) {
 			_, err := f.db.DB.Exec(`CREATE TRIGGER broken BEFORE ` + when + ` BEGIN SELECT RAISE(ABORT,'this one is broken'); END`)
 			check(t, err)
 			check(t, os.WriteFile(broken+"/go", nil, 0600))
-			until(t, "the broken one to be set aside", func() bool {
+			until(t, "failed release", func() bool {
 				var n int
-				check(t, f.db.DB.QueryRow("SELECT count(*) FROM box_stream_ranges WHERE reason GLOB 'unfollowed: *'").Scan(&n))
+				check(t, f.db.DB.QueryRow("SELECT count(*) FROM box_stream_ranges f JOIN box_processes p USING(box,instance,process) WHERE reason GLOB 'auto:*' AND p.exit_code IS NOT NULL").Scan(&n))
 				return n == 1
 			})
+			time.Sleep(asideAfter + 500*time.Millisecond)
 			opened := f.opened(t, id)
 			check(t, os.WriteFile(healthy+"/go", nil, 0600))
 			until(t, "the healthy one, beside it", func() bool { return heardFrom(f, "healthy", "2") })

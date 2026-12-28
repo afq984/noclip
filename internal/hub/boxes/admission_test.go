@@ -410,7 +410,6 @@ func TestAdmissionStall(t *testing.T) {
 			stuck := wire.Process{Number: 1, Exit: new(0), Stdout: wire.Stream{End: 1, Full: true}}
 			if capped {
 				p.feed(t, "stray\n")
-				p.feed(t, string(bytes.Repeat([]byte(resultFrame), 1200)))
 				stuck.Exit = nil
 				stuck.Stdout = wire.Stream{End: 6 + 1200*int64(len(resultFrame))}
 			}
@@ -418,6 +417,9 @@ func TestAdmissionStall(t *testing.T) {
 			frames := recoveryFrames(t, p.l, p.b)
 			healthy := wire.Process{Number: 2}
 			x := p.opens(t, ctx, frames, func(q recoveryFrame) wire.Reply {
+				if capped && q.Op == "close" && q.Process == 1 {
+					return wire.Reply{}
+				}
 				if q.Op == "read" && q.Process == 1 && q.Stream == "stdout" {
 					if capped {
 						t.Fatal("reread capped stream")

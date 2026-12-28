@@ -26,7 +26,8 @@ type readProgress struct {
 	Stdout, Stderr     streamProgress
 	savedOut, savedErr int64 // committed offsets, excluding any read-ahead
 	More, Partial      bool
-	Capped             bool
+	Capped             bool // no further reads on either pipe
+	automatic          bool // closing because of the fault
 	Failed             bool // the visit ended in an error of the agent's own
 }
 
@@ -111,11 +112,12 @@ func (s *streamProgress) read(ctx context.Context, b *client.Box, process int, s
 // available end. A later visit starts from both durable positions.
 type outputReader struct {
 	readProgress
-	k       child
-	scratch []byte
-	in      claude.Input
-	commit  commitOutput
-	publish func(claude.Live)
+	k           child
+	goodThrough int64 // absolute end of publishable stdout
+	scratch     []byte
+	in          claude.Input
+	commit      commitOutput
+	publish     func(claude.Live)
 }
 
 // readOutput drains both pipes, including after exit and during recovery.
@@ -181,9 +183,13 @@ func (x *outputReader) feed(out client.Output) []byte {
 
 func (x *outputReader) checkCap(ctx context.Context, l localRecords) error {
 	k := x.k
-	err := l.db.DB.QueryRowContext(ctx, `SELECT suspended_bytes=? FROM box_processes WHERE box=? AND instance=? AND process=?`,
-		suspendedLimit, k.Box, k.Instance, k.Process).Scan(&x.Capped)
-	x.Stdout.Stalled = x.Stdout.Stalled || x.Capped
+	err := l.db.DB.QueryRowContext(ctx, `SELECT count(*)>0,coalesce(max(reason GLOB 'auto:*'),0),
+ coalesce(min(start_offset) FILTER(WHERE stream='stdout'),?)
+ FROM box_stream_ranges WHERE box=? AND instance=? AND process=? AND kind='fault'`,
+		int64(math.MaxInt64), k.Box, k.Instance, k.Process).Scan(&x.Capped, &x.automatic, &x.goodThrough)
+	if x.Capped {
+		x.Stdout.Stalled, x.Stderr.Stalled = true, true
+	}
 	return err
 }
 
@@ -193,14 +199,7 @@ func (x *outputReader) drain(ctx context.Context, r *router, unchanged int64) er
 	if err := x.checkCap(ctx, r.local); err != nil {
 		return err
 	}
-	var aside bool
-	if err := r.local.db.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM box_stream_ranges
-		WHERE box=? AND instance=? AND process=? AND kind='fault' AND reason GLOB ?)`,
-		x.k.Box, x.k.Instance, x.k.Process, unfollowed+": *").Scan(&aside); err != nil {
-		return err
-	}
-	if aside {
-		x.Stdout.Stalled, x.Stderr.Stalled = true, true
+	if x.Capped {
 		return nil
 	}
 	for round := 1; ; round++ {
@@ -223,6 +222,9 @@ func (x *outputReader) drain(ctx context.Context, r *router, unchanged int64) er
 		before := c.Stdout
 		if err := x.consume(ctx, r.local, faults); err != nil {
 			return err
+		}
+		if x.Capped {
+			return nil
 		}
 		if len(line) != 0 && !x.Stdout.Stalled {
 			x.in.Stdout = line
@@ -280,7 +282,7 @@ func (x *outputReader) consume(ctx context.Context, l localRecords, faults []str
 			return errStale
 		}
 		for _, item := range d.Live {
-			if item.End <= p.Stdout {
+			if item.End <= p.Stdout && item.End <= x.goodThrough {
 				item.Frame = bytes.Clone(item.Frame)
 				x.publish(item)
 			}

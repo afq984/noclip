@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -70,6 +71,38 @@ func saveRange(ctx context.Context, c *sql.Conn, k child, kind string, span stre
 		WHERE box=? AND instance=? AND process=? AND job=? AND start_id=?
 		ON CONFLICT DO UPDATE SET code=code WHERE kind='fault'`,
 		span.Stream, kind, span.Start, span.End, span.Code, span.Reason, k.Box, k.Instance, k.Process, k.Job, k.ID)
+}
+
+// Treat only known protocol faults as fatal. A bad saved checkpoint or
+// a failure of the hub itself must not take down otherwise healthy agents.
+func protocolFault(code string) bool {
+	switch code {
+	case "malformed", "oversized", "truncated", "gap", "reset", "session_change",
+		"turn_conflict", "duplicate_reply", "unmatched_reply", "stop_reason", "advertisement", "no_resume", "no_append":
+		return true
+	}
+	return false
+}
+
+// The private range reason is bounded to 4096 bytes. Keep an exact prefix
+// even for non-UTF8 output. A gap has no known line beginning.
+func faultNote(f streamRange, in claude.Input) string {
+	reason := "auto:protocol"
+	if f.Code == "session_change" || f.Code == "reset" {
+		reason = "auto:session"
+	}
+	at := f.Start - in.Checkpoint.Stdout
+	if f.Stream != "stdout" || f.Code == "gap" || at < 0 || at >= int64(len(in.Stdout)) {
+		return reason
+	}
+	line, _, _ := bytes.Cut(in.Stdout[at:], []byte("\n"))
+	kind := "unexpected"
+	if f.Code == "oversized" {
+		kind = "oversized"
+	} else if !json.Valid(line) {
+		kind = "invalid"
+	}
+	return fmt.Sprintf("%s:%s:%d:%s", reason, kind, len(line), base64.StdEncoding.EncodeToString(line[:min(len(line), 3000)]))
 }
 
 // logFault logs a stream's first fault. The log is kept and passed on, and a
@@ -183,15 +216,14 @@ func (r records) saveObservation(ctx context.Context, k child, old checkpoint, o
 		for _, fault := range faults {
 			if batch != nil {
 				logFault(ctx, c, k, fault, batch.in)
+				if safe && protocolFault(fault.Code) {
+					fault.Reason = faultNote(fault, batch.in)
+					if err := markClosing(ctx, c, k); err != nil {
+						return err
+					}
+				}
 			}
 			if err := saveRange(ctx, c, k, "fault", fault); err != nil {
-				return err
-			}
-		}
-		// A bad reply while opening a session cannot be recovered by a later frame.
-		if len(faults) != 0 && batch != nil && codecs[batch.in.Harness].match != nil {
-			if _, err := c.ExecContext(ctx, `UPDATE box_processes SET startup='failed',input_state=CASE WHEN input_state='open' THEN 'closing' ELSE input_state END
-				WHERE box=? AND instance=? AND process=? AND startup='waiting'`, k.Box, k.Instance, k.Process); err != nil {
 				return err
 			}
 		}

@@ -189,10 +189,10 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 		o.Kind, o.Question, o.Turn = "withdrawn", serverID(p.RequestID), p.TurnID
 	case foreign:
 		return true
-	case strings.HasPrefix(f.Method, "turn/") && (len(p.Turn.ID) > maxID || len(p.TurnID) > maxID):
+	case f.Method == "turn/diff/updated" && len(p.TurnID) > maxID:
 		return false
 	case f.Method == "turn/started" || f.Method == "turn/completed":
-		if err != nil || p.ThreadID == "" || p.Turn.ID == "" {
+		if err != nil || p.ThreadID == "" || p.Turn.ID == "" || len(p.Turn.ID) > maxID {
 			return false
 		}
 		o.Kind, o.Turn = "turn", p.Turn.ID

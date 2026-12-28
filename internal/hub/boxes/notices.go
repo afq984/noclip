@@ -301,7 +301,9 @@ func runEnded(ctx context.Context, c *sql.Conn, k startKey) error {
 	var harness string
 	var state []byte
 	if err := c.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM box_requests WHERE box=?1 AND source=?3 AND request_key=?4),
-		p.startup='ready',s.operation='resume',s.harness,p.adapter_state,d.turn IS NOT NULL
+		p.startup='ready',s.operation='resume',s.harness,p.adapter_state,d.turn IS NOT NULL OR EXISTS (
+            SELECT 1 FROM box_stream_ranges f WHERE (f.box,f.instance,f.process)=(p.box,p.instance,p.process)
+            AND f.kind='fault' AND f.reason GLOB 'auto:*')
 		FROM box_drivers d JOIN `+starts+` s USING(box,job) JOIN box_processes p USING(box,instance,process)
 		WHERE d.box=?1 AND d.job=?2`, k.Box, k.Job, noclipSource+n.agent, noticeKey+cutOff+"/"+k.Job).
 		Scan(&told, &ready, &resumed, &harness, &state, &working); err != nil || told {

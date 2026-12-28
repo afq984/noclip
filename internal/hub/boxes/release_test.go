@@ -52,6 +52,15 @@ func (p *releasePeer) confirm(t *testing.T, proc wire.Process) outputPass {
 	t.Helper()
 	c := p.point(t, p.k)
 	proc.Stdout.End, proc.Stderr.End = c.Stdout, c.Stderr
+	if count(t, p.db, "box_stream_ranges WHERE kind='fault'") > 0 {
+		proc.Number = p.k.Process
+		ch := p.pass(t, outputPass{}, p.k)
+		if p.watch == nil {
+			p.watch = startPeer(t, p.l, p.b.Instance)
+		}
+		listed(t, p.watch, proc)
+		return finishPass(t, ch, false)
+	}
 	ch := p.visit(t, outputPass{}, proc)
 	p.reply(t, "stdout", c.Stdout, c.Stdout, "", proc.Stdout.EOF)
 	p.reply(t, "stderr", c.Stderr, c.Stderr, "", proc.Stderr.EOF)
@@ -825,14 +834,12 @@ func TestReleaseWaitsForTurn(t *testing.T) {
 		return result
 	}
 
-	read := p.run(t)
-	p.wantRead(t, "stdout", 4, 4)
+	unlock, err := p.r.readTurn(t.Context(), p.k.Process)
+	check(t, err)
 	first := contend()
 	p.state(t, "0/0/00/00/kept")
-	check(t, wire.Write(p.c, wire.Reply{First: 4, EOF: true}))
-	p.reply(t, "stderr", 0, 0, "", true)
-	drained(t, read, 4, 0)
-
+	unlock()
+	p.c = startPeer(t, p.l, p.b.Instance)
 	inputFrame(t, p.c, "forget", p.k, 0, nil)
 	second := contend()
 	p.state(t, "0/0/11/10/pending")

@@ -107,6 +107,12 @@ func (l localRecords) prepareRelease(ctx context.Context, c *sql.Conn, k child, 
 		return err
 	}
 	watch := pass.status[k]
+	if got.Capped {
+		// A stopped reader never does a final empty read. Watch may already
+		// prove the committed position is the end.
+		got.Stdout.EOF = watch.Stdout.EOF && !watch.Stdout.Gap && watch.Stdout.End == out
+		got.Stderr.EOF = watch.Stderr.EOF && !watch.Stderr.Gap && watch.Stderr.End == diag
+	}
 	lostOut, err := recordLoss(ctx, c, k, "stdout", out, got.Stdout, watch.Stdout, discard, pass.cut, l.keptNote(k, "stdout", out, watch.Stdout.End))
 	if err != nil {
 		return err

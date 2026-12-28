@@ -550,6 +550,11 @@ export interface SourcePlaces { from: [number, number]; to?: [number, number] }
 export interface CommentLimits { bytes: number; count: number; selection?: boolean }
 /** The hub's process for a box agent's session. */
 export interface Driver {
+  cutOff?: string;
+  badLine?: { kind: string; prefix: string; bytes: number; more?: boolean };
+  checkingResume?: boolean;
+  missingRecord?: boolean;
+  closedQuestions?: BoxQuestion[];
   /**
    * starting: reserved, with no process yet. initializing: a process the hub
    * holds prompts for until the harness is ready. failed: the latest attempt
@@ -1067,7 +1072,7 @@ export type ErrorCode =
   | "chat_unavailable" | "chat_off" | "agent_gone" | "codex_daemon" | "queue_full"
   | "bad_body" | "bad_type" | "bad_attachment" | "storage_full" | "too_many_files" | "cid_conflict"
   | "box_unavailable" | "box_failed" | "outcome_unknown" | "agent_state" | "loss_changed"
-  | "not_supported" | "harness_refused" | "agent_starting" | "busy" | "session_held" | "scan_incomplete" | "scan_failed"
+  | "not_supported" | "harness_refused" | "agent_starting" | "busy" | "session_held" | "scan_incomplete" | "scan_failed" | "record_missing"
   /** The agent was saved in a mode that this version of the hub doesn't know. */
   | "mode_unknown"
   /** The hub no longer has one of an agent.start's files, or it is another device's. */

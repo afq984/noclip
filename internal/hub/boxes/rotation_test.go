@@ -285,10 +285,8 @@ func TestRotationQuantum(t *testing.T) {
 	p.reply(t, "stderr", 0, 0, "", false)
 	p.reply(t, "stdout", 8*n+1, 8*n, "", true)
 	p.reply(t, "stderr", 0, 0, "", false)
-	p.reply(t, "stdout", 8*n+1, 8*n+1, "", true)
-	p.reply(t, "stderr", 0, 0, "", false)
-	if !finishPass(t, ch, false).seen[p.k].Stdout.EOF {
-		t.Fatal("missed EOF")
+	if !finishPass(t, ch, false).seen[p.k].Capped {
+		t.Fatal("missed truncation")
 	}
 }
 
@@ -530,5 +528,29 @@ func TestRotationWatchGap(t *testing.T) {
 		AND start_offset=? AND end_offset IS NULL FROM box_stream_ranges`, n).Scan(&fault))
 	if !fault || !got.seen[p.k].Stdout.Stalled || p.point(t, p.k).Stdout != n {
 		t.Fatal("watch gap did not stall stdout at the committed prefix")
+	}
+}
+
+func TestUnreadLimit(t *testing.T) {
+	p := readyPeer(t)
+	p.exec(t, "UPDATE box_processes SET adapter_version=90, adapter_state=x'61'")
+	s := wire.Process{Number: p.k.Process, Stdout: wire.Stream{End: 1}}
+	ch := p.visit(t, outputPass{}, s)
+	p.reply(t, "stdout", 0, 0, "x", false)
+	p.reply(t, "stderr", 0, 0, "", false)
+	prev := finishPass(t, ch, false)
+	for _, n := range []int64{unreadLimit - 2, unreadLimit - 1} {
+		s.Stderr.End = n
+		ch = p.visit(t, prev, s)
+		prev = finishPass(t, ch, false)
+		a, err := readAgent(t.Context(), p.db, p.b.ID, firstLine)
+		check(t, err)
+		if n < unreadLimit-1 {
+			if a.Driver.CutOff != "" || a.Driver.Reason != "output_unusable" {
+				t.Fatal(a.Driver)
+			}
+		} else if a.Driver.CutOff != "limit" || a.Driver.State != "stopping" || a.Driver.UserStopped {
+			t.Fatal(a.Driver)
+		}
 	}
 }

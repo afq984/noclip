@@ -198,3 +198,45 @@ func TestFaultedAgentStillOpen(t *testing.T) {
 		t.Fatalf("saved %q of held", got)
 	}
 }
+
+func TestAutomaticStop(t *testing.T) {
+	old := stopGrace
+	stopGrace = 150 * time.Millisecond
+	t.Cleanup(func() { stopGrace = old })
+	f := liveFleet(t, 1)
+	id := f.ids[0]
+	dir := f.agent(t, id, "bad", `trap '' TERM; echo '{"type":"future","extra":true}'; wait go; echo broken; echo later; while needed; do sleep .03; done`)
+	f.ready(t, id, "bad")
+	check(t, os.WriteFile(dir+"/go", nil, 0600))
+	d := f.ended(t, id, "bad")
+	if d.CutOff != "protocol" || d.UserStopped || d.BadLine == nil || d.BadLine.Prefix != "broken" || !d.Resume {
+		t.Fatalf("%+v line %+v", d, d.BadLine)
+	}
+}
+
+func TestAutomaticCodex(t *testing.T) {
+	withCodex(t)
+	f := liveFleet(t, 1)
+	id := f.ids[0]
+	f.codexAgent(t, id, "x", map[string]string{"thread": thread1, "says-thread": codexTurn(thread1, "one", "inProgress") + "broken\n"})
+	d := f.ended(t, id, "x")
+	if d.CutOff != "protocol" || d.UserStopped || d.BadLine == nil || d.BadLine.Prefix != "broken" {
+		t.Fatalf("%+v line %+v", d, d.BadLine)
+	}
+}
+
+func TestAutomaticQuestion(t *testing.T) {
+	f := liveFleet(t, 1)
+	id := f.ids[0]
+	askLine := strings.Replace(ask(requestID(1), "AskUserQuestion", `,"requires_user_interaction":true`), `"input":{}`, `"input":`+twoQuestions, 1)
+	dir := f.agent(t, id, "q", "printf '%s' '"+startedFrame+"'; "+askLine+"wait go; echo broken; "+idles)
+	until(t, "open question", func() bool {
+		a, err := readAgent(t.Context(), f.db, id, "q")
+		return err == nil && len(a.Questions) == 1
+	})
+	check(t, os.WriteFile(dir+"/go", nil, 0600))
+	d := f.ended(t, id, "q")
+	if d.CutOff != "protocol" || len(d.ClosedQuestions) != 1 || len(d.ClosedQuestions[0].Parts) != 2 {
+		t.Fatal(d)
+	}
+}

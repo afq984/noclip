@@ -1043,7 +1043,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                     ? () => (this.agentStop = a.box)
                     : undefined,
                 )
-              : lostOutcome(a)
+              : lostOutcome(a) && !a.driver?.cutOff
                 ? html`<div
                     class=${`outcome-card ${turnWaitsForBox(m, a) ? "outcome-card--quiet" : ""}`}
                     data-testid="outcome-unknown"
