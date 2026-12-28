@@ -8,6 +8,10 @@ description: Check a change to noclip end to end before calling it done - the hu
 The Bazel tests use small made-up data and stand-ins for most parts. This runs the whole of it at
 realistic size. It doesn't replace them.
 
+`bazel test //web/verify:verify_test`, part of `bazel test //...`, runs the built-in steps of
+`steps.mjs` on this computer, shut off from its user services and network. The command below runs
+them on the test account, with real user units; it also runs steps of your own (`--step`).
+
 ```sh
 node .claude/skills/verify/verify.mjs
 ```

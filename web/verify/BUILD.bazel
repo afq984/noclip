@@ -1,0 +1,51 @@
+load("@aspect_rules_js//js:defs.bzl", "js_test")
+
+_codex = [
+    "@codex_cli_linux_amd64//:bin/codex",
+    "@codex_cli_linux_amd64//:bin/codex-code-mode-host",
+    "@codex_cli_linux_amd64//:bin/codex-exec-server",
+    "@codex_cli_linux_amd64//:codex-package.json",
+    "@codex_cli_linux_amd64//:codex-path/rg",
+    "@codex_cli_linux_amd64//:codex-resources/bwrap",
+]
+
+# The hub, the app in a real browser and real harnesses, end to end (inside.mjs, shut off by
+# jail.mjs). Each shard is
+# a part of the steps, with its own hub.
+js_test(
+    name = "verify_test",
+    size = "medium",
+    data = [
+        "home.sh",
+        "inside.mjs",
+        "systemctl.sh",
+        "//.claude/skills/verify:steps",
+        "//cmd/noclip",
+        "//web:node_modules/@playwright/test",
+        "//web/lit:dist",
+        "@chromium_linux_amd64//:chrome",
+        "@chromium_linux_amd64//:files",
+        "@claude_code_newer_linux_amd64//:claude",
+    ] + _codex,
+    entry_point = "jail.mjs",
+    env = {
+        "JS_BINARY__PATCH_NODE_FS": "0",
+        "NOCLIP_BIN": "$(rootpath //cmd/noclip)",
+        "NOCLIP_CHROMIUM_BIN": "$(rootpath @chromium_linux_amd64//:chrome)",
+        "NOCLIP_CLAUDE": "$(rootpath @claude_code_newer_linux_amd64//:claude)",
+        "NOCLIP_CODEX": "$(rootpath @codex_cli_linux_amd64//:bin/codex)",
+        "NOCLIP_WEB_DIST": "$(rootpath //web/lit:dist)",
+    },
+    expand_env = True,
+    no_copy_to_bin = [
+        "@chromium_linux_amd64//:files",
+        "@claude_code_newer_linux_amd64//:claude",
+    ] + _codex,
+    shard_count = 3,
+    # Nothing but the stand-in can be reached. The browser and the agents use more than one CPU.
+    tags = [
+        "block-network",
+        "browser",
+        "cpu:2",
+    ],
+)

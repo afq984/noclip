@@ -176,6 +176,20 @@ ANSI screen, CLI debug log, bounded stub log, phone frames and hub log under
 `test.outputs/TestRealAgent…/`. See [integrations.md](design/integrations.md#real-agent-test-harness)
 for isolation details, stub behaviour, verified findings, and fixture limitations.
 
+## The end-to-end test
+
+`bazel test //web/verify:verify_test` runs the built hub, a host agent, the pinned Codex and
+Claude Code and a real browser against a stand-in for both model APIs, through the built-in
+steps of `.claude/skills/verify/steps.mjs`. It needs `/usr/bin/bwrap`, util-linux's `unshare`,
+`mount` and `setsid`, iproute2's `ip`, unprivileged user, mount and network namespaces with
+overlayfs, and the kernel's dummy network interface (the browser reports itself offline with
+only loopback). noclip starts Codex from `/usr/bin/codex`, so the test puts the pinned one
+there for itself; Codex needn't be installed. It runs as the user who runs
+Bazel, so it starts inside a namespace where that user's home, runtime folder and buses are
+absent and `systemctl` is a stand-in; it fails before starting anything if they are not. Each
+of its three parts is a shard. Real user units, linger, setup, update and going back are not
+covered: the verify skill's trials on a test account do those.
+
 ## Pins and caches
 
 Pins: [Bazel 9.3.1](https://bazel.build/release), rules_go 0.65.0, Gazelle 0.54.0
