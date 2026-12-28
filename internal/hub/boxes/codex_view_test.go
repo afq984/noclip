@@ -15,6 +15,7 @@ import (
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
+	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
@@ -187,12 +188,74 @@ func TestCodexConversation(t *testing.T) {
 	page()("unread")
 }
 
+// That Codex didn't use the settings of a new agent's folder stands above the conversation, also
+// for who comes later and after a Resume, which says it again. What only a Resume says isn't shown.
+func TestCodexLeftOut(t *testing.T) {
+	withCodex(t)
+	f := hostFleet(t)
+	f.paired(t, "dev_phone")
+	f.hear()
+	const id = launch.HostID
+	warning := func(folder string) string {
+		return `{"method":"configWarning","params":{"summary":"Off until the project is trusted.\n    1. ` + folder + `/.codex\n       Do this."}}` + "\n"
+	}
+	for i, thread := range []string{thread1, thread2} {
+		path := filepath.Join(f.s.Home, ".codex/sessions/2026/12/26/rollout-2026-12-26T00-00-00-"+thread+".jsonl")
+		check(t, os.MkdirAll(filepath.Dir(path), 0700))
+		check(t, os.WriteFile(path, []byte(`{"type":"session_meta","payload":{"id":"`+thread+`"}}
+{"type":"response_item","payload":{"type":"message","id":"m1","role":"assistant","content":[{"type":"output_text","text":"So."}]}}
+`), 0600))
+		files := map[string]string{"thread": thread, "says-prompt": codexTurn(thread, "one", "inProgress") + codexTurn(thread, "one", "completed")}
+		if i == 0 {
+			files["says-handshake"] = warning(f.s.Home+"/website") + warning("/elsewhere")
+		}
+		dir := codexIntent(t, "x", files).Requested.Folder
+		a, err := f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "dev_phone", Key: thread, Box: id, Harness: "codex", Folder: dir, Name: "helper",
+			Message: StartMessage{RID: testRID(i), Text: "Look."}})
+		check(t, err)
+		f.ready(t, id, a.Agent)
+		until(t, "a turn", func() bool { return f.appSays(t, "dev_phone")[testRID(i)].Outcome == "delivered" })
+		is := func(when string) {
+			t.Helper()
+			r, err := f.m.Converse(id, a.Agent)
+			check(t, err)
+			defer r.Close()
+			var u conv.Update
+			until(t, "a page", func() bool { u = r.Next(); return u.Whole && len(u.Entries) > 0 })
+			var tops []*transcript.LeftOut
+			for _, e := range u.Entries {
+				if n := e.Events[0].Notice; n != nil {
+					tops = append(tops, n.LeftOut)
+				}
+			}
+			if i == 0 && (len(tops) != 1 || u.Entries[0].Events[0].Notice == nil || !slices.Equal(tops[0].Folders, []string{"~/website/.codex"})) || i == 1 && len(tops) != 0 || !u.FromStart {
+				t.Errorf("agent %d, %s: %+v in %d entries", i, when, tops, len(u.Entries))
+			}
+		}
+		is("live")
+		check(t, os.WriteFile(dir+"/says-handshake", []byte(warning(f.s.Home+"/again")), 0600))
+		check(t, f.m.StopAgent(t.Context(), AgentStop{Device: "dev_phone", Key: "stop/" + a.Run, Box: id, Agent: a.Agent, Run: a.Run}))
+		f.ended(t, id, a.Agent)
+		is("stopped")
+		_, err = f.m.ResumeAgent(t.Context(), f.s, AgentResume{Device: "dev_phone", Key: "again" + thread, Box: id, Agent: a.Agent, Run: a.Run})
+		check(t, err)
+		f.ready(t, id, a.Agent)
+		is("resumed")
+		if _, top, err := f.m.saidOf(t.Context(), viewKey{id, a.Agent}); err != nil || (top != nil) != (i == 0) {
+			t.Errorf("agent %d after a Resume: %+v (%v)", i, top, err)
+		}
+	}
+	if n := count(t, f.db, "box_events WHERE kind='leftOut' AND decision='applied'"); n != 4 {
+		t.Error(n, "are saved")
+	}
+}
+
 // The first message can begin before the view was told that the thread has an ID by now. If the
 // agent is gone by then, no more comes of it, and the page says so.
 func TestViewsCodexBegins(t *testing.T) {
 	for exited, want := range map[bool]string{false: "text:All do", true: "text:All do|notice"} {
 		w := newWorld(t)
-		w.m.convs.asked = func(context.Context, viewKey) ([]codex.Asked, error) { return nil, nil }
+		w.m.convs.said = func(context.Context, viewKey) ([]codex.Asked, *transcript.Notice, error) { return nil, nil, nil }
 		a := w.agent("b", "x")
 		k := viewKey{"b", "x"}
 		is := func(got viewRecord) {

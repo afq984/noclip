@@ -30,13 +30,8 @@ const word = (text: string) =>
     ? text
     : `'${text.replace(/['\\]/g, "'\\$&'")}'`;
 
-/** What goes on with the session in a terminal, from the folder the agent ran in: `program`, the
- * harness's own command, takes the session's ID. */
-export function terminalCommand(
-  cwd: string,
-  program: readonly string[],
-  session: string,
-) {
+/** A command for a terminal on noclip's computer, from this folder. */
+function terminalCommand(cwd: string, words: readonly string[]) {
   const folder = shownFolder(cwd);
   // The `~` stays outside the quotes, or the shell takes it for a name.
   const dir =
@@ -45,8 +40,24 @@ export function terminalCommand(
       : folder.startsWith("~/")
         ? `~/${word(folder.slice(2))}`
         : word(folder);
-  return `cd ${dir} && ${[...program, session].map(word).join(" ")}`;
+  return `cd ${dir} && ${words.map(word).join(" ")}`;
 }
+
+/** The command with Copy, or nothing where none can be written. */
+export function commandToCopy(cwd: string, words: readonly string[]) {
+  // Pasted into a terminal, a control character in a folder's name could run something else.
+  if (/\p{Cc}/u.test(cwd)) return;
+  const command = terminalCommand(cwd, words);
+  return html`<div class="terminal-command">
+    <code>${command}</code>
+    <hub-copy
+      .text=${command}
+      within=".terminal-command"
+      look="btn btn-quiet"
+    ></hub-copy>
+  </div>`;
+}
+export const noCommand = "noclip can’t write a command for this folder’s name.";
 
 /** "Continue in a terminal": the command once the agent has ended, and until then the Stop. Two
  * writers in one session lose messages, so there is no command while the agent may run. */
@@ -72,14 +83,12 @@ export class HubTerminalSheet extends SheetElement {
     if (!this.shown()) this.close();
   }
   private command(a: Agent) {
-    // Pasted into a terminal, a control character in a folder's name could run something else.
-    if (/\p{Cc}/u.test(a.cwd ?? ""))
-      return html`<p>noclip can’t write a command for this folder’s name.</p>`;
-    const command = terminalCommand(
-      a.cwd ?? "",
-      reportOf(this.model, a.kind)!.terminal!,
+    // What takes the session up is the harness's own command, with the session's ID after it.
+    const command = commandToCopy(a.cwd ?? "", [
+      ...reportOf(this.model, a.kind)!.terminal!,
       sessionOf(a)!,
-    );
+    ]);
+    if (!command) return html`<p>${noCommand}</p>`;
     // Offline the command stays: with noclip itself down, a terminal is the way on. Another
     // device may have resumed the agent since the list last came.
     return html`${
@@ -91,14 +100,7 @@ export class HubTerminalSheet extends SheetElement {
             </p>`
       }
       <p>Run this on the computer noclip runs on:</p>
-      <div class="terminal-command">
-        <code>${command}</code>
-        <hub-copy
-          .text=${command}
-          within=".terminal-command"
-          look="btn btn-quiet"
-        ></hub-copy>
-      </div>
+      ${command}
       <p>
         To come back, end it in the terminal, then press Resume here. Never use
         both at once: messages get lost.

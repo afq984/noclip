@@ -7,6 +7,7 @@ import (
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
+	"github.com/afq984/noclip/internal/transcript"
 	rows "github.com/afq984/noclip/internal/transcript/claude"
 	threads "github.com/afq984/noclip/internal/transcript/codex"
 )
@@ -26,7 +27,7 @@ type frameAction struct {
 }
 
 type viewSources struct {
-	asked func(context.Context, viewKey) ([]codex.Asked, error)
+	said func(context.Context, viewKey) ([]codex.Asked, *transcript.Notice, error)
 }
 
 var unbound = viewHooks{
@@ -46,8 +47,15 @@ var unbound = viewHooks{
 
 var threadView = viewHooks{
 	newView: func(c *convs, k viewKey, user, session string) view {
-		return &codexView{codex.NewView(user, session), func(ctx context.Context) ([]codex.Asked, error) {
-			return c.asked(ctx, k)
+		short := HomeShort(user)
+		return &codexView{codex.NewView(user, session), func(ctx context.Context) ([]codex.Asked, *transcript.Notice, error) {
+			asked, top, err := c.said(ctx, k)
+			if top != nil {
+				for i, folder := range top.LeftOut.Folders {
+					top.LeftOut.Folders[i] = short(folder)
+				}
+			}
+			return asked, top, err
 		}}
 	},
 	allowed: func(box string) bool { return box == launch.HostID },

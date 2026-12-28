@@ -97,6 +97,13 @@ export interface Asked {
   folder?: string;
   reason?: string;
 }
+/** Whose settings a harness doesn't use, and how the user can change that: `command` run in the
+ * agent's folder asks for it, and `answer` is the choice there that trusts the folder. */
+export interface LeftOut {
+  folders: string[];
+  command: string[];
+  answer: string;
+}
 /** What a notice of noclip's says happened to an agent: its turn ended, was interrupted or
  * ended with an error; it stopped between turns, or in the middle of its work; it didn't start,
  * or nobody can tell whether it did. `undelivered`: a message to it from the agent whose
@@ -170,9 +177,13 @@ type EventBody =
          * keep it: it's here only while someone reads the conversation. The text says so. */
         | "cut-off"
         /** The user's Interrupt ended the turn here. */
-        | "interrupted";
+        | "interrupted"
+        /** The agent uses no settings of `leftOut.folders`, as the user hasn't trusted them. The
+         * text is the harness's own. */
+        | "left-out";
       target?: string;
       asked?: Asked;
+      leftOut?: LeftOut;
     } & Clip)
   | { kind: "boundary"; type: "compaction" | "rewound" }
   | { kind: "unknown"; type: string };
