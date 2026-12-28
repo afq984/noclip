@@ -1194,7 +1194,8 @@ stays cut in its row, with all of it below:
 | other / MCP | `‹name›` + first argument | arguments as key: value, then result |
 
 The end of a row says what the step did, told by what it carries and never by the harness. A change shows what it added
-and took away over all its files, a new file only `+120`. A to-do list's row reads "To do" and the item in progress, with
+and took away over all its files, a new file only `+120`; a shut row that names one file of
+several says "and 1 more" after it. A to-do list's row reads "To do" and the item in progress, with
 `1 of 3 done` at its end, where the call carries the whole list. A reply of one line has no count.
 
 A failed step shows `✕ exit 1`, `failed` or `denied` in the error token and stays folded. One that the user's

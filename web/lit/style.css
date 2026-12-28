@@ -1441,7 +1441,7 @@ hub-new-agent {
   border-radius: var(--radius-md);
 }
 /* Two fonts on one line: the margin centres them, as a baseline would hold them at the top. */
-.step > :is(.tool, .target) {
+.step > :is(.tool, .target, .target-others) {
   align-self: baseline;
   margin-top: calc((var(--step-h) - var(--leading-ui)) / 2);
 }
@@ -1487,6 +1487,15 @@ hub-new-agent {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* How many more files a change has stands right after the one named, and stays whole. */
+.step .target:has(+ .target-others) {
+  flex: 0 1 auto;
+}
+.step .target-others {
+  flex: 1 0 auto;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
 }
 /* What a to-do list's row names is words, not a command or a path. */
 .step .target--words {

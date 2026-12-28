@@ -742,13 +742,14 @@ for (const size of sizes) {
       command: undefined,
       diff: { files: files.map(hunk) },
     });
+    const long = `web/lit/${"deep/".repeat(30)}a.ts`;
     const events = [
       { kind: "text", id: "0:0", text: "Looking." },
       call(1, {}),
       reply(1, { lines: 3, text: "web\nweb/lit\ninternal/hub" }),
       call(2, edit("web/a.ts", ["web/a.ts"])),
       reply(2, {}),
-      call(3, edit("web/a.ts", ["web/a.ts", "web/b.ts"])),
+      call(3, edit(long, [long, "web/b.ts"])),
       reply(3, {}),
       call(4, edit("web/c.ts", ["web/c.ts"])),
       reply(4, { status: "error", text: "String to replace not found." }),
@@ -766,6 +767,17 @@ for (const size of sizes) {
     await expect(steps).toHaveCount(6);
     const row = (i: number) => steps.nth(i).getByTestId("tool-toggle");
     const body = (i: number) => steps.nth(i).getByTestId("tool-body");
+
+    // Of two files a shut row names one, however long its path, and says there's another.
+    const others = row(2).locator(".target-others");
+    await expect(others).toHaveText("and 1 more");
+    await expect(others).toBeInViewport({ ratio: 1 });
+    await expect(row(1).locator(".target-others")).toHaveCount(0);
+    const name = (await row(2).locator(".target").boundingBox())!;
+    const said = (await others.boundingBox())!;
+    const sums = (await row(2).locator(".chip").boundingBox())!;
+    expect(said.x).toBeGreaterThanOrEqual(name.x + name.width);
+    expect(sums.x).toBeGreaterThanOrEqual(said.x + said.width);
 
     const before = (await row(0).boundingBox())!;
     await row(0).click();
@@ -805,6 +817,7 @@ for (const size of sizes) {
     await expect(body(1).locator(".diff-file")).toHaveCount(0);
     await expect(body(1).locator(".tool-result")).toBeHidden();
     await expect(body(2).locator(".diff-file")).toHaveCount(2);
+    await expect(others).toHaveCount(0);
     await expect(body(3)).toContainText("String to replace not found.");
     await expect(body(4)).toHaveText(/^\s*No output\.\s*$/, {
       useInnerText: true,

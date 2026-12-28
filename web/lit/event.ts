@@ -829,6 +829,13 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
             !!r.diff ||
             !!r.answers?.length);
         const openFile = this.openStepFile(e);
+        // A shut row names one file: of a change over several, how many more is said after it.
+        // Opened, each file is named above its lines.
+        const others =
+          e.path && !this.expanded
+            ? new Set((e.diff ?? r?.diff)?.files.map((file) => file.path))
+                .size - 1
+            : 0;
         const conversation =
           e.tool === "task"
             ? this.conversation(
@@ -884,10 +891,10 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
                 : e.path
                   ? // Cut at its start, so that the name shows.
                     html`<span class="target target--path" title=${e.path}
-                      ><bdi dir="ltr"
-                        >${shownPath(e.path, this.model.agent?.cwd)}</bdi
-                      ></span
-                    >`
+                        ><bdi dir="ltr"
+                          >${shownPath(e.path, this.model.agent?.cwd)}</bdi
+                        ></span
+                      >${others > 0 ? html`<span class="target-others">and ${others} more</span>` : nothing}`
                   : html`<span
                       class=${`target ${doing === undefined ? "" : "target--words"} ${cut ? "target--cut" : ""}`}
                       >${row}</span
