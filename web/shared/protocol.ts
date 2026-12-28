@@ -718,6 +718,9 @@ export interface Agent extends ChatAgent {
   };
   /** Box agents only; absent in the preview's older fixtures. */
   driver?: Driver;
+  /** Latest and first consecutive login rejections, in hub milliseconds. Absent on Host. */
+  loginRejectedAt?: number;
+  loginRejectedSince?: number;
   /** A box agent's open turn: the hub's own handle, new for every turn. Interrupt names it. */
   turn?: string;
   /** A box agent's open questions, oldest first. Box agents never carry `ask`. */

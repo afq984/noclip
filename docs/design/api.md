@@ -1178,6 +1178,10 @@ resolver, so private names may be visible.
   - History then lists the conversation once, as the host agent's. A row that can go on, and that no terminal runs now, carries
     `continue: {box: "host"}`, or `{why: "host_off"}` while host agents are off: a Claude Code conversation of this
     computer's that no agent has. Other rows carry no `continue`.
+- **Login rejection.** For a box agent whose latest turn ended in an authentication failure,
+  `loginRejectedAt` and `loginRejectedSince` are the hub times in milliseconds of the latest and first
+  consecutive rejections. They are absent on Host and clear on a subsequent non-rejected turn.
+  A retry within a turn, a local command or an empty notification leaves them alone.
 - **agent.resume** never sends a prompt again. After `scan_incomplete`, the user may accept the incomplete scan. On the
   host the new run gets the environment the hub has now, and starts in the folder the agent ran in, under the same rules
   as `agent.start` then and there. A folder that is gone, or is now a link, is refused as `agent.start` refuses one, with

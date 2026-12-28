@@ -327,6 +327,7 @@ func TestDeleteTransaction(t *testing.T) {
 		"run_starts":       "?,'a',1",
 		"agent_choices":    "?,'one','model',1,'x',1",
 		"agent_clears":     "?,1",
+		"login_rejections": "?,'one',1,2",
 		"agent_names":      "?,'one','name','user'",
 		"agent_commands":   "?,'one','[]'",
 		"agent_moves":      "?,'a',1,'s','before',1,0",

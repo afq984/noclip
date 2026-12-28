@@ -541,3 +541,38 @@ func TestAgentsEmptyTurn(t *testing.T) {
 		t.Fatal(asJSON(a))
 	}
 }
+
+func TestAgentsLoginRejected(t *testing.T) {
+	p := newOutputPeer(t)
+	p.exec(t, "UPDATE box_processes SET startup='ready'")
+	agent := func() hub.Agent {
+		agents, bad, err := Agents(t.Context(), p.db, p.b.ID, untold)
+		check(t, errors.Join(bad, err))
+		return agents[0]
+	}
+	const rejected = `{"type":"result","subtype":"success","is_error":true,"terminal_reason":"api_error","api_error_status":401}` + "\n"
+	p.feed(t, startedFrame)
+	in, d := p.decode(t, rejected, "")
+	check(t, p.commit(t.Context(), p.k, in, d))
+	a := agent()
+	if a.LoginRejectedAt == 0 || a.LoginRejectedAt != a.LoginRejectedSince || a.Status != "idle" {
+		t.Fatal(string(asJSON(a)))
+	}
+	p.restart(t)
+	check(t, p.commit(t.Context(), p.k, in, d))
+	if agent().LoginRejectedAt != a.LoginRejectedAt {
+		t.Fatal("replay changed rejection time")
+	}
+	p.feed(t, startedFrame+`{"type":"result","num_turns":0,"origin":{"kind":"task-notification"}}`+"\n")
+	if agent().LoginRejectedAt != a.LoginRejectedAt {
+		t.Fatal("an empty background turn cleared a rejection")
+	}
+	p.feed(t, startedFrame+rejected)
+	if b := agent(); b.LoginRejectedSince != a.LoginRejectedAt || b.LoginRejectedAt < a.LoginRejectedAt || b.CompletionSeq != 2 {
+		t.Fatal(string(asJSON(b)))
+	}
+	p.feed(t, startedFrame+resultFrame)
+	if b := agent(); b.LoginRejectedAt != 0 || b.LoginRejectedSince != 0 {
+		t.Fatal(string(asJSON(b)))
+	}
+}
