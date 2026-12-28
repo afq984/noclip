@@ -31,9 +31,9 @@ test("Copy says so once the browser has confirmed it, and keeps its width", asyn
     }),
   );
   await open(page, code);
-  const button = page.getByRole("button", { name: "Copy" });
-  const said = page.locator("hub-copy [role=status]");
-  const shown = page.locator("hub-copy [data-shown]");
+  const button = page.getByRole("button", { name: "Copy", exact: true });
+  const said = page.locator(".code-wrap hub-copy [role=status]");
+  const shown = page.locator(".code-wrap hub-copy [data-shown]");
   const { width } = (await button.boundingBox())!;
   const at = (await shown.boundingBox())!;
   const lang = (await page
@@ -64,10 +64,10 @@ test("Where the browser refuses, Copy says so and selects the code", async ({
     Object.defineProperty(navigator, "clipboard", { value: undefined }),
   );
   await open(page, code);
-  const button = page.getByRole("button", { name: "Copy" });
+  const button = page.getByRole("button", { name: "Copy", exact: true });
   const { width } = (await button.boundingBox())!;
   await button.click();
-  await expect(page.locator("hub-copy [data-shown]")).toHaveText(
+  await expect(page.locator(".code-wrap hub-copy [data-shown]")).toHaveText(
     "Couldn’t copy",
   );
   expect((await button.boundingBox())!.width).toBe(width);

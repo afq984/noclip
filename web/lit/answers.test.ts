@@ -1,0 +1,61 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { TranscriptEvent } from "../shared/protocol.ts";
+import { answers, type Answer } from "./answers.ts";
+
+let next = 0;
+const id = () => `${next++}:0` as const;
+const asked = (mid = false): TranscriptEvent => ({
+  id: id(),
+  kind: "user",
+  source: "prompt",
+  text: "Do it.",
+  ...(mid ? { mid: true } : {}),
+});
+const said = (text: string, writing = false): TranscriptEvent => ({
+  id: id(),
+  kind: "text",
+  text,
+  ts: "2026-01-02T03:04:05Z",
+  ...(writing ? { more: { bytes: 9, lines: 1, h: text, writing } } : {}),
+});
+const step = (): TranscriptEvent => ({ id: id(), kind: "thinking", text: "" });
+const texts = (a: Answer) => a.parts.map((p) => p.text).join("+");
+const found = (events: TranscriptEvent[]) =>
+  [...answers(events).byID.values()].map(texts);
+
+test("a turn's answer is its last run of text, also when steps follow it", () => {
+  assert.deepEqual(
+    found([
+      asked(),
+      said("first"),
+      step(),
+      said("one"),
+      said("two"),
+      step(),
+      asked(),
+      step(),
+      said("last"),
+    ]),
+    ["one+two", "last"],
+  );
+  assert.deepEqual(found([asked(), step()]), []);
+});
+
+test("a message taken mid-turn starts no turn", () => {
+  assert.deepEqual(
+    found([asked(), said("remark"), asked(true), step(), said("answer")]),
+    ["answer"],
+  );
+});
+
+test("the last turn's answer is told apart, as that turn may still run", () => {
+  const two = answers([asked(), said("one"), asked(), said("two")]);
+  assert.equal(texts(two.tail!), "two");
+  // A turn with no text yet has none, and the one before is not the last one's.
+  assert.equal(
+    answers([asked(), said("one"), asked(), step()]).tail,
+    undefined,
+  );
+  assert.deepEqual(found([asked(), said("half", true)]), []);
+});
