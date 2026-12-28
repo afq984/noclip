@@ -1,7 +1,7 @@
 {"id":"0:0","kind":"user","source":"prompt","text":"@slowbash:sleep_2;echo_A","ts":"2026-12-20T15:10:40.48Z"}
 {"callId":"toolu_0","command":{"text":"sleep 2;echo A"},"id":"669:0","kind":"call","name":"Bash","title":"sleep 2;echo A","tool":"exec","ts":"2026-12-20T15:10:40.515Z"}
 {"callId":"toolu_0","id":"1884:0","kind":"result","lines":1,"status":"ok","text":"A","ts":"2026-12-20T15:10:42.551Z"}
-{"id":"2654:0","kind":"user","source":"prompt","text":"second prompt","ts":"2026-12-20T15:10:41.253Z"}
+{"id":"2654:0","kind":"user","mid":true,"source":"prompt","text":"second prompt","ts":"2026-12-20T15:10:41.253Z"}
 {"id":"3709:0","kind":"text","text":"after tool: A | with text: separate conversation turn. Address the message above as you continue this turn.","ts":"2026-12-20T15:10:42.568Z"}
 {"id":"4927:0","kind":"user","source":"prompt","text":"@slow:2","ts":"2026-12-20T11:37:47.687Z"}
 {"id":"5579:0","kind":"text","text":"slow start more more more more more more more","ts":"2026-12-20T11:37:49.817Z"}

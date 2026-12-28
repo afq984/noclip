@@ -1834,6 +1834,9 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
   asks again, after 1 s, then twice as long each time, up to 30 s. The others it doesn't repeat.
 - **No agent messages (`channel`, `peerChat`, `chat.peerRefs`).** The box writes its own transcript, so an ID in it proves
   nothing.
+- **`mid?: true`** on a `user` event: the harness took the message while a turn ran, so it starts no turn. Claude Code's
+  file says so (a `queued_command` attachment). Codex's rows don't, and Antigravity takes a message only between turns,
+  so neither marks any. Without it the message counts as one that starts a turn.
 - **`from` says a message isn't all the user's:** `from?: { agent?: string; name?: string; event?: string }` on a `user` event. What one
   agent sends another, or starts one with, is a prompt like the user's own in Claude Code's file. noclip puts a line above
   it that begins `[noclip] ` and says that the message is every line that starts with `>`, and marks every line of the
