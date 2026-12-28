@@ -14,6 +14,9 @@ type Entry struct {
 	Events []transcript.Event
 	// Writing says that the harness is still writing this entry's text.
 	Writing bool
+	// Apart says that there may be others between this one and the next, which the receiver isn't
+	// told of. It's for who has that part of the conversation.
+	Apart bool
 }
 
 // State is what the hub has of a conversation.
