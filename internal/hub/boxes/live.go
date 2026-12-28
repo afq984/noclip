@@ -78,6 +78,7 @@ type liveAgent struct {
 	folder         string // the one it was started in
 	session        string
 	input, startup string // as saved
+	mode           string // as saved with its start
 	step           string // the step of its start to send it now, or ""
 	writing        bool   // a write is under way
 	changed        bool   // since the last pass
@@ -100,7 +101,7 @@ func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
 		EXISTS (SELECT 1 FROM box_inputs i WHERE (i.box,i.instance,i.process)=(s.box,s.instance,s.process) AND i.outcome='pending'),
 		CASE WHEN p.input_state='open' THEN 0 -- a stop closes the input as it is saved, and all the run's messages are looked through for it
 			ELSE EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.job=s.job AND r.kind='stop') END,
-		s.harness,coalesce(s.folder,''),coalesce(s.session,''),
+		s.harness,coalesce(s.mode,''),coalesce(s.folder,''),coalesce(s.session,''),
 		EXISTS (SELECT 1 FROM box_drivers d WHERE d.box=s.box AND d.agent=s.agent AND d.job=s.job AND d.turn IS NOT NULL),
 		CASE WHEN EXISTS (SELECT 1 FROM box_stream_ranges f WHERE (f.box,f.instance,f.process)=(s.box,s.instance,s.process) AND f.kind='fault')
 			THEN 0 ELSE coalesce((SELECT min(due,1)*since FROM agent_models m WHERE m.box=s.box AND m.agent=s.agent AND m.job=s.job),-1) END
@@ -113,7 +114,7 @@ func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
 	defer rows.Close()
 	for rows.Next() {
 		a := new(liveAgent)
-		if err := rows.Scan(&a.Agent, &a.Run, &a.ID, &a.Process, &a.input, &a.startup, &a.step, &a.writing, &a.stopAsked, &a.harness, &a.folder, &a.session, &a.turn, &a.models); err != nil {
+		if err := rows.Scan(&a.Agent, &a.Run, &a.ID, &a.Process, &a.input, &a.startup, &a.step, &a.writing, &a.stopAsked, &a.harness, &a.mode, &a.folder, &a.session, &a.turn, &a.models); err != nil {
 			return nil, err
 		}
 		a.AgentRun.Box, a.child.Box, a.Instance, a.Job = r.local.id, r.local.id, r.client.Instance(), a.Run
@@ -329,6 +330,14 @@ func (x *liveLoop) tend(ctx context.Context, a *liveAgent, was wire.Process, pas
 			return err
 		}
 		a.input = "closing"
+	}
+	// The next step can say what the agent may do, and is this version's.
+	if a.step != "" && a.input == "open" && !exited && !keepsTo(a.harness, a.mode) {
+		log.Printf("box %s: agent %s not started: mode %q isn't known", x.local.id, a.Agent, a.mode)
+		if err := (records{x.local.db}).refuseMode(ctx, a.child); err != nil {
+			return err
+		}
+		a.input, a.changed = "closing", true
 	}
 	// A write an earlier hub left goes before a refusal the agent is owed: part of
 	// it may be in the pipe, and a process has one open write at a time. The pass

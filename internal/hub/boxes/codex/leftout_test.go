@@ -42,6 +42,8 @@ func TestLeftOut(t *testing.T) {
 	}{
 		{"one", untrusted("/w"), []string{"/w/.codex"}},
 		{"a repository and a folder in it", untrusted("/w x", "/w x/2. sub"), []string{"/w x/.codex", "/w x/2. sub/.codex"}},
+		{"a long one", untrusted("/" + strings.Repeat("w", 5000)), []string{"/" + strings.Repeat("w", 5000) + "/.codex"}},
+		{"one that's too long", untrusted("/" + strings.Repeat("w", 9000)), []string{"/" + strings.Repeat("w", 9000) + "/.codex"}},
 		{"one of them marked", untrusted("!/w", "/w/sub"), []string{"/w/sub/.codex"}},
 		{"the other marked", untrusted("/w", "!/w/sub"), []string{"/w/.codex"}},
 		{"all marked", untrusted("!/w", "!/w/sub"), nil},
@@ -58,7 +60,11 @@ func TestLeftOut(t *testing.T) {
 			if err := json.Unmarshal(o.Payload, &n); err != nil || o.Kind != "leftOut" || o.End == 0 {
 				t.Fatalf("%s: %+v (%v)", c.name, o, err)
 			}
-			if n.Code != "left-out" || n.Text != strings.TrimSpace(c.text) || !slices.Equal(n.LeftOut.Folders, c.folders) ||
+			want := strings.TrimSpace(c.text)
+			if len(want) > maxWarning {
+				want = want[:maxWarning] + "…"
+			}
+			if n.Code != "left-out" || n.Text != want || !slices.Equal(n.LeftOut.Folders, c.folders) ||
 				!slices.Equal(n.LeftOut.Command, []string{"codex"}) || n.LeftOut.Answer != "Trust and continue" {
 				t.Errorf("%s: says %+v, %+v", c.name, n, n.LeftOut)
 			}

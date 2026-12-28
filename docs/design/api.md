@@ -970,8 +970,8 @@ or `agent.resume` on the host that the hub's host refused to start it for.
 - **Keys.** The app saves `key` (1–64 of `a-zA-Z0-9_-`) before it sends; it belongs to the paired device. The same key
   and choices return the same box or agent, a failed one included. Different choices get `rid_conflict`. In a box,
   `agent.start` and `agent.resume` share one scope of keys and `agent.stop` has its own. A repeat is answered from what
-  was saved, before the current run is looked at. `scan_failed`, `scan_incomplete` and `session_held` save nothing, so the
-  same key may be sent again.
+  was saved, before the current run is looked at. `scan_failed`, `scan_incomplete`, `session_held` and `mode_unknown` save nothing, so
+  the same key may be sent again.
 - **The stream is the truth.** `ok` and `err` aren't replayed after a reconnect; snapshots and deltas show the state.
   With no reply, the app may resend any request that has a `key` or `rid`, and `agent.discard`, unchanged, but not an
   Interrupt. It never
@@ -1083,7 +1083,7 @@ resolver, so private names may be visible.
 | `agent.start{key,box,harness,folder?,mode?,model?,effort?,name?,message?,session?,acceptIncompleteScan?}` | `ok{box,agent,run}` once saved, before the harness is ready | `box_unavailable` (also while recovering), `not_supported`, `rid_conflict`, `outcome_unknown`; with `session` also `session_taken`, `agent_state` (`session_move`), `session_held`, `scan_failed`, `scan_incomplete` | The same agent, even a failed one; a new try needs a new key. | driver starting, initializing, then live, failed or unconfirmed |
 | `agent.stop{key,box,run}` | `ok` once saved; not proof of exit | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the current one) | Same key: `ok`. A new key once it's stopping: `agent_state`. | stopping, then stopped, stopping with a `loss`, or unconfirmed (exit_unknown) |
 | `agent.endLeft{box,commands}`, `box` as `{box,agent}`; `commands` as in the agent's `left`, at most 64 | `ok` once signalled, or gone already | `not_found`, `bad_request`, `box_unavailable`, `outcome_unknown` | Ends nothing else: a command is named by run, PID and start. | the record's `left` |
-| `agent.resume{key,box,run,acceptIncompleteScan?}`, `run` from `driver.run` | `ok{run}` once saved, the new run | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the latest; else not offered, or `session_move`), `not_supported` (a harness that this hub can't start), `session_held`, `scan_failed`, `scan_incomplete`, `rid_conflict`; on the host `bad_request` for its folder | The same attempt. | driver starting; `outcome` stays until it is live |
+| `agent.resume{key,box,run,acceptIncompleteScan?}`, `run` from `driver.run` | `ok{run}` once saved, the new run | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the latest; else not offered, or `session_move`), `not_supported` (a harness that this hub can't start), `session_held`, `scan_failed`, `scan_incomplete`, `mode_unknown`, `rid_conflict`; on the host `bad_request` for its folder | The same attempt. | driver starting; `outcome` stays until it is live |
 | `agent.models{box}` | `ok{models,value?,effort?}` | `box_unavailable`, `agent_state` (the driver's state, or its `reason`), `not_supported`, `outcome_unknown` (no answer in 5 s) | Asks again. | the record's `model` and `effort` |
 | `agent.commands{box}` | `ok{commands}`, empty until the harness has said any | `box_unavailable` (only while boxes are off) | Reads again. | none |
 | `agent.configure{key,box,run,model?,effort?}`, at least one of the two | `ok{value?,effort?}`: what holds then, or with `modelNextTurn` from the next turn on | `box_unavailable`, `agent_state` (as `agent.models`, or `run_changed`), `not_supported` (not in the list), `harness_refused` with the harness's sentence in `msg`, `rid_conflict`, `outcome_unknown` (no answer in 5 s) | Changes nothing again, and says what holds now. After `outcome_unknown` a new key is harmless. With `modelNextTurn` the key isn't remembered: it picks the same again, also over a later pick. | the record's `model` and `effort` |
@@ -1226,6 +1226,9 @@ longer lists `unconfirmed`), never an internal error.
   lift it.
 - `scan_failed`: the hub couldn't scan for another process on the session, and nothing can be accepted. `scan_incomplete`:
   the scan ran in part, and the user may accept it.
+- `mode_unknown`: a later version of the hub saved the agent in a mode that this one doesn't know, and what this one
+  does by default may go further. So it starts nothing in that mode: a start that the later version left half done fails
+  `init_failed`, with the reason in `driver.error`, and the agent can't start another of its harness.
 
 Behind these, in `internal/hub/boxes`: a hold needs a bound, live driver (`inputs.go:268–306`); ready needs the
 Initialize written and answered (`inputs.go:377–416`); Resume's target moves only for a ready driver (`starts.go:350–355`);

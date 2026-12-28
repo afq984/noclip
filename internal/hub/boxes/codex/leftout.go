@@ -10,6 +10,9 @@ import (
 
 var numbered = regexp.MustCompile(`^ *[0-9]+\. (/.*)$`)
 
+// maxWarning is how much of its words is kept. Long folder names fit, and it's saved with each start.
+const maxWarning = 16 << 10
+
 // leftOut is a warning that Codex uses no settings of the folders it works in, as the user hasn't
 // trusted them: a notice in Codex's words. It's nil for any other warning, and where the user
 // marked them as untrusted, as Codex's terminal then doesn't ask again.
@@ -29,6 +32,10 @@ func leftOut(params json.RawMessage) *transcript.Notice {
 	if len(folders) == 0 {
 		return nil
 	}
-	return &transcript.Notice{Code: "left-out", Clip: transcript.Clip{Text: clip(strings.TrimSpace(p.Summary))},
+	text := strings.TrimSpace(p.Summary)
+	if len(text) > maxWarning {
+		text = head(text, maxWarning) + "…"
+	}
+	return &transcript.Notice{Code: "left-out", Clip: transcript.Clip{Text: text},
 		LeftOut: &transcript.LeftOut{Folders: folders, Command: []string{"codex"}, Answer: "Trust and continue"}}
 }

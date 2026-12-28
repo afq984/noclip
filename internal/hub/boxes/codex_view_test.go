@@ -199,17 +199,24 @@ func TestCodexLeftOut(t *testing.T) {
 	warning := func(folder string) string {
 		return `{"method":"configWarning","params":{"summary":"Off until the project is trusted.\n    1. ` + folder + `/.codex\n       Do this."}}` + "\n"
 	}
-	for i, thread := range []string{thread1, thread2} {
+	for i, thread := range []string{thread1, thread2, "019f0000-0000-7000-8000-000000000003"} {
 		path := filepath.Join(f.s.Home, ".codex/sessions/2026/12/26/rollout-2026-12-26T00-00-00-"+thread+".jsonl")
 		check(t, os.MkdirAll(filepath.Dir(path), 0700))
 		check(t, os.WriteFile(path, []byte(`{"type":"session_meta","payload":{"id":"`+thread+`"}}
 {"type":"response_item","payload":{"type":"message","id":"m1","role":"assistant","content":[{"type":"output_text","text":"So."}]}}
 `), 0600))
 		files := map[string]string{"thread": thread, "says-prompt": codexTurn(thread, "one", "inProgress") + codexTurn(thread, "one", "completed")}
-		if i == 0 {
-			files["says-handshake"] = warning(f.s.Home+"/website") + warning("/elsewhere")
+		switch i { // a line break in a folder's name can make it name another
+		case 0:
+			files["says-handshake"] = warning(f.s.Home+`/website/.codex\n    2. `+f.s.Home+`/website/o`) + warning(f.s.Home)
+		case 2:
+			files["says-handshake"] = warning("/elsewhere")
 		}
-		dir := codexIntent(t, "x", files).Requested.Folder
+		dir := filepath.Join(f.s.Home, "website/of", thread)
+		check(t, os.MkdirAll(dir, 0700))
+		for name, text := range files {
+			check(t, os.WriteFile(filepath.Join(dir, name), []byte(text), 0600))
+		}
 		a, err := f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "dev_phone", Key: thread, Box: id, Harness: "codex", Folder: dir, Name: "helper",
 			Message: StartMessage{RID: testRID(i), Text: "Look."}})
 		check(t, err)
@@ -228,7 +235,7 @@ func TestCodexLeftOut(t *testing.T) {
 					tops = append(tops, n.LeftOut)
 				}
 			}
-			if i == 0 && (len(tops) != 1 || u.Entries[0].Events[0].Notice == nil || !slices.Equal(tops[0].Folders, []string{"~/website/.codex"})) || i == 1 && len(tops) != 0 || !u.FromStart {
+			if i == 0 && (len(tops) != 1 || u.Entries[0].Events[0].Notice == nil || !slices.Equal(tops[0].Folders, []string{"~/website/.codex"})) || i != 0 && len(tops) != 0 || !u.FromStart {
 				t.Errorf("agent %d, %s: %+v in %d entries", i, when, tops, len(u.Entries))
 			}
 		}
@@ -245,7 +252,7 @@ func TestCodexLeftOut(t *testing.T) {
 			t.Errorf("agent %d after a Resume: %+v (%v)", i, top, err)
 		}
 	}
-	if n := count(t, f.db, "box_events WHERE kind='leftOut' AND decision='applied'"); n != 4 {
+	if n := count(t, f.db, "box_events WHERE kind='leftOut' AND decision='applied'"); n != 6 {
 		t.Error(n, "are saved")
 	}
 }

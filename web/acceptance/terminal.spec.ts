@@ -194,13 +194,15 @@ test("offline a running agent gets no command and no Stop", async ({
   await expect(command(page)).toHaveCount(0);
 });
 
-test("a folder name with a control character gets no command", async ({
-  page,
-}) => {
-  await open(page, { cwd: "~/a\u001b[201~b", driver: ended });
-  await ask(page);
-  await expect(sheet(page)).toContainText(
-    "noclip can’t write a command for this folder’s name.",
-  );
-  await expect(command(page)).toHaveCount(0);
-});
+for (const [what, cwd] of [
+  ["a control character", "~/a\u001b[201~b"],
+  ["one that turns the text's direction", "~/a\u202eb"],
+] as const)
+  test(`a folder name with ${what} gets no command`, async ({ page }) => {
+    await open(page, { cwd, driver: ended });
+    await ask(page);
+    await expect(sheet(page)).toContainText(
+      "noclip can’t write a command for this folder’s name.",
+    );
+    await expect(command(page)).toHaveCount(0);
+  });

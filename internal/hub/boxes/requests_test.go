@@ -27,7 +27,7 @@ func (f *fixture) claude(t *testing.T, b box, agent string, id uint64) child {
 	// Repeat the same job and line IDs in different boxes.
 	s.Job = "job-" + agent
 	s.Session, s.Starter, s.StockVersion, s.SnapshotPolicy = agent, "owner", 1, "default"
-	s.Resolved = startChoices{Folder: "/work", Mode: "auto", Model: "default"}
+	s.Resolved = startChoices{Folder: "/work", Mode: ClaudeModes[0], Model: "default"}
 	check(t, f.saveStart(t.Context(), s, s.Pending))
 	check(t, f.settleStart(t.Context(), s.startKey, "started", int(id)))
 	return child{s.startKey, int(id)}

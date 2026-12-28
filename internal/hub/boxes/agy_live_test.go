@@ -10,7 +10,6 @@ import (
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
-	"github.com/afq984/noclip/internal/hub/boxes/agy"
 	"github.com/afq984/noclip/internal/msgwire"
 )
 
@@ -340,7 +339,7 @@ func TestAgySavedMode(t *testing.T) {
 			f.opened(t, id)
 			next, err := f.m.ResumeAgent(ctx, f.s, AgentResume{Device: "device", Key: "again", Box: id, Agent: a.Agent, Run: a.Run})
 			if mode == "unknown" {
-				if !errors.Is(err, agy.ErrInput) || next != "" || count(t, f.db, "agent_starts") != 1 {
+				if !errors.Is(err, Refusal("mode_unknown")) || next != "" || count(t, f.db, "agent_starts") != 1 {
 					t.Fatal("unrecognized mode", next, err)
 				}
 				if _, err := os.Stat(dir + "/args"); !os.IsNotExist(err) {

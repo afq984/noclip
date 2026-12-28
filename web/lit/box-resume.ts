@@ -61,6 +61,8 @@ function refusal(
   }
   if (reply.code === "scan_failed")
     return "Can’t resume: noclip couldn’t check what else uses this session.";
+  if (reply.code === "mode_unknown")
+    return "Can’t resume: a newer version of noclip set this agent’s permissions, and this version doesn’t know them. Update noclip first.";
   if (reply.code === "scan_incomplete")
     return "noclip couldn’t check every program. If it’s still open somewhere, messages can get lost.";
   if (reply.code === "box_unavailable") {
