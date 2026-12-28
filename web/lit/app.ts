@@ -94,6 +94,7 @@ import { consumePushOpen } from "../client/index.ts";
 import { Connection } from "./connection.ts";
 import "./pairing.ts";
 import { echoCovered, identity, HubStore } from "./model.ts";
+import { trouble as boxTrouble } from "./box-send-view.ts";
 import { recallStep, spoken } from "./recall.ts";
 import type { Recalled } from "./recall.ts";
 import type { HubTranscript } from "./transcript.ts";
@@ -819,15 +820,21 @@ export class HubApp extends SignalWatcher(LitElement) {
     if (!atDesk() || m.chat.route) return;
     const field = e.target as HTMLTextAreaElement,
       events = m.page?.events ?? [];
+    // A message that failed wasn't said: it has Edit on its line, and no place in the order.
     const said = spoken(events, [
       ...m.sends.flatMap((p) =>
-        p.request.kind === "text" && !echoCovered(p, m.page)
+        p.request.kind === "text" &&
+        !(p.result?.state === "done" && p.result.outcome !== "delivered") &&
+        !echoCovered(p, m.page)
           ? [p.request.payload.text]
           : [],
       ),
       ...m.boxSends.of(m.agent).flatMap((x) => {
         const echo = x.state?.promptUid;
-        return echo && events.some((got) => got.uid === echo) ? [] : [x.text];
+        return boxTrouble(m, x) ||
+          (echo && events.some((got) => got.uid === echo))
+          ? []
+          : [x.text];
       }),
     ]);
     const draft = m.draftKey,
@@ -851,7 +858,15 @@ export class HubApp extends SignalWatcher(LitElement) {
     const clip = said.at(-1 - back);
     if (back < 0 || !clip) put("");
     else if (!clip.more) put(clip.text);
-    else void m.wholeText(clip.more.h).then(put, () => {});
+    else {
+      // Nor over what was typed meanwhile, though it's gone again.
+      let typed = false;
+      field.addEventListener("input", () => (typed = true), { once: true });
+      void m.wholeText(clip.more.h).then(
+        (text) => typed || put(text),
+        () => {},
+      );
+    }
   }
   private commandKey(
     e: KeyboardEvent,
@@ -1039,6 +1054,10 @@ export class HubApp extends SignalWatcher(LitElement) {
       !m.chat.route &&
       this.composerFocused &&
       this.commandsOff !== m.draftKey &&
+      // Nor over a message brought back, which would take the arrows that go on from it.
+      !(
+        this.recalled?.draft === m.draftKey && this.recalled.text === m.draft
+      ) &&
       open !== "answer"
         ? menuRows(m.commands.of(a), m.draft)
         : [];

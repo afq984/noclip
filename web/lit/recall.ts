@@ -48,6 +48,8 @@ export function recallStep(
       was.text === field.value &&
       field.selectionStart === end &&
       field.selectionEnd === end;
-  if (standing) return up ? Math.min(was.back + 1, count - 1) : was.back - 1;
+  // Down stops at the empty field.
+  if (standing)
+    return up ? Math.min(was.back + 1, count - 1) : Math.max(was.back - 1, -1);
   return up && !field.value && count ? 0 : undefined;
 }

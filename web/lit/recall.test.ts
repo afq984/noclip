@@ -44,6 +44,10 @@ test("Up and Down step through, only while the field stands as brought back", ()
   assert.equal(recallStep(false, field(""), undefined, "d", 2), undefined);
   assert.equal(recallStep(true, field("two"), was, "d", 2), 1);
   assert.equal(recallStep(false, field("two"), was, "d", 2), -1);
+  // At the empty field Down stays, and Up is at the newest again.
+  const empty = { ...was, back: -1, text: "" };
+  assert.equal(recallStep(false, field(""), empty, "d", 2), -1);
+  assert.equal(recallStep(true, field(""), empty, "d", 2), 0);
   // At the oldest it stays.
   assert.equal(recallStep(true, field("two"), { ...was, back: 1 }, "d", 2), 1);
   // Edited, the cursor moved, another conversation, or words of its own.

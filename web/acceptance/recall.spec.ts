@@ -122,3 +122,81 @@ test("a host agent's too, also while it's on its way", async ({ page }) => {
   await field.press("ArrowUp");
   await expect(field).toHaveValue("Run it again.");
 });
+
+test("Down at the empty field goes no further", async ({ page }) => {
+  await opened(page, turns);
+  const field = page.getByTestId("composer-input");
+  for (const key of ["ArrowUp", "ArrowDown", "ArrowDown", "ArrowDown"])
+    await field.press(key);
+  await expect(field).toHaveValue("");
+  await field.press("ArrowUp");
+  await expect(field).toHaveValue(two);
+});
+
+test("a cut message doesn't arrive after what was typed", async ({ page }) => {
+  await opened(page, [
+    {
+      ...said("1:0", "A long message."),
+      more: { bytes: whole.length, lines: 1, h: "long" },
+    } as TranscriptEvent,
+    answered("2:0"),
+  ]);
+  const field = page.getByTestId("composer-input");
+  // In one go, so that all of it happens before the whole text comes.
+  await field.evaluate((el: HTMLTextAreaElement) => {
+    el.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }),
+    );
+    for (const value of ["typed", ""]) {
+      el.value = value;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  });
+  await expect(field).toHaveValue("");
+  // Asked for again, it comes.
+  await field.press("ArrowUp");
+  await expect(field).toHaveValue(whole);
+});
+
+const hosted = "/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed";
+async function send(page: Page, text: string) {
+  const field = page.getByTestId("composer-input");
+  await field.fill(text);
+  await field.press("Enter");
+  await expect(field).toHaveValue("");
+}
+
+test("a message that failed doesn't come back", async ({ page }) => {
+  await page.goto(hosted);
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await expect(page.locator(".opening-page")).toHaveCount(0);
+  await page.evaluate(() => window.__mockHub!.failNextBox("harness_refused"));
+  await send(page, "Refused.");
+  await expect(page.getByTestId("transcript")).toContainText(
+    "The agent dropped it",
+  );
+  await send(page, "Taken.");
+  const field = page.getByTestId("composer-input");
+  await field.press("ArrowUp");
+  await expect(field).toHaveValue("Taken.");
+  await field.press("ArrowUp");
+  await expect(field).not.toHaveValue("Refused.");
+});
+
+test("a command brought back doesn't take the arrows", async ({ page }) => {
+  await page.goto(hosted);
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await expect(page.locator(".opening-page")).toHaveCount(0);
+  await send(page, "Before it.");
+  const field = page.getByTestId("composer-input");
+  // Sent as words, not picked from the menu.
+  await field.fill("/compact");
+  await expect(page.locator("#command-menu")).toBeVisible();
+  await field.press("Enter");
+  await expect(field).toHaveValue("");
+  await field.press("ArrowUp");
+  await expect(field).toHaveValue("/compact");
+  await expect(page.locator("#command-menu")).toHaveCount(0);
+  await field.press("ArrowUp");
+  await expect(field).toHaveValue("Before it.");
+});

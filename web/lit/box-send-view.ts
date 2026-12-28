@@ -21,7 +21,7 @@ const twice = "Sending it again could deliver it twice.";
  * the agent merely ended or was stopped. */
 type Trouble = { why: string; risky?: boolean; fault?: boolean };
 
-function trouble(model: HubStore, m: BoxMessage): Trouble | undefined {
+export function trouble(model: HubStore, m: BoxMessage): Trouble | undefined {
   if (m.elsewhere)
     return m.posted
       ? {

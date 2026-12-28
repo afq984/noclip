@@ -746,7 +746,8 @@ on a phone held sideways, which has no room for it. With
 and an Enter that only finishes a composed character never does. The same holds for every agent, and
 on New agent. At a desk, ↑ in the empty field brings back the last message the user sent in this
 conversation, ↑ again the one before it, and ↓ leads back to the empty field. Once the words are
-edited or the cursor moved, the arrows move the cursor. The composer is a card: the field on top, and attach, a quiet state line and a round icon Send
+edited or the cursor moved, the arrows move the cursor. A message that failed isn't among them,
+and a command brought back opens no command menu. The composer is a card: the field on top, and attach, a quiet state line and a round icon Send
 below it (44 px on touch, 32 px with a mouse).
 The arrow means Send and Queue (Queue still sends; the hub holds it), the tray Hold and the
 terminal Type; the word is visually hidden and the title includes the key that sends. Every state except
