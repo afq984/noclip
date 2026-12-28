@@ -97,6 +97,49 @@ func TestActivityOnce(tst *testing.T) {
 	}
 }
 
+// A review and a compact as Codex 0.180.0 and 0.177.3 file them. The user sees the command that
+// began a review, and its text once.
+func TestCommandRows(tst *testing.T) {
+	entered := func(target string) string {
+		return `{"type":"event_msg","payload":{"type":"item_completed","turn_id":"t","item":{"type":"EnteredReviewMode","id":"e",` + target + `}}}`
+	}
+	said := func(role, text, kind, more string) string {
+		return `{"type":"response_item","payload":{"type":"message","role":"` + role + `","content":[{"type":"` + map[string]string{"user": "input", "assistant": "output"}[role] + `_text","text":"` + text +
+			`"}],"internal_chat_message_metadata_passthrough":{"turn_id":"t","content_item_kinds":["` + kind + `"]}},"metadata":{"client_authored":false` + more + `}}`
+	}
+	const told = `<user_action>\n  <context>User initiated a review task`
+	for row, want := range map[string]string{
+		entered(`"target":{"type":"uncommittedChanges"},"user_facing_hint":"current changes"`):                             "command /review",
+		entered(`"target":{"type":"custom","instructions":"look at f only"},"user_facing_hint":"look at f only"`):          "command /review look at f only",
+		entered(`"target":{"type":"baseBranch","branch":"main"},"user_facing_hint":"changes against 'main'"`):              "command /review changes against 'main'",
+		`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"ExitedReviewMode","review_output":null}}}`: "",
+		said("user", told+`. Here's the full review output`, "unknown", ""):                                                "",
+		said("user", told+`, but was interrupted.</context>`, "unknown", ""):                                               "",
+		said("user", `What does <user_action> mean?`, "user.text", ""):                                                     "prompt What does <user_action> mean?",
+		said("assistant", "A summary", "unknown", `,"compaction_output":true`):                                             "",
+		said("assistant", "An answer", "unknown", `,"compaction_output":false`):                                            "An answer",
+	} {
+		v, err := t.Decode([]byte(row))
+		if err != nil {
+			tst.Fatal(err)
+		}
+		got := ""
+		for _, e := range Parse(v, t.Context{}) {
+			switch {
+			case e.User != nil:
+				got += e.User.Source + " " + e.User.Text
+			case e.Text != nil:
+				got += e.Text.Text
+			default:
+				got += string(e.Kind)
+			}
+		}
+		if got != want {
+			tst.Errorf("%s is %q, want %q", row, got, want)
+		}
+	}
+}
+
 func TestSubagentPairingWithoutHistory(tst *testing.T) {
 	started, _ := t.Decode([]byte(`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"SubAgentActivity","id":"item-1","kind":"started","agent_thread_id":"child"}}}`))
 	completed, _ := t.Decode([]byte(`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"SubAgentActivity","id":"item-2","kind":"completed","agent_thread_id":"child"}}}`))
