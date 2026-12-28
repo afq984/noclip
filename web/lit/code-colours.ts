@@ -6,15 +6,17 @@ export type CodePart = { kind?: Kind; text: string };
 
 const words = (list: string) =>
   `(?<![\\w$.-])(?:${list.replaceAll(" ", "|")})(?![\\w$-])`;
-const quoted = String.raw`"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'`;
+// A quote after a backslash opens nothing: tried from each escaped one, a line that closes none
+// would take very long.
+const quoted = String.raw`(?<!\\)(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')`;
 const rule = (comment: string, string: string, keyword: string, flags = "g") =>
   new RegExp(`(${comment})|(${string})|(${keyword})`, flags);
 
 // A "//" in an address isn't a comment, nor is a "#" inside a word. A "/*" after a backslash is
 // part of a pattern.
 const slashes = String.raw`(?<!:)\/\/.*|(?<!\\)\/\*[\s\S]*?(?:\*\/|$)`;
-// A string that may run over lines and isn't closed goes to the end: looking for its end again
-// from each quote after it would take very long in a big file.
+// A string that may run over lines and isn't closed goes to the end, also past a last "\":
+// looking for its end again from each quote after it would take very long in a big file.
 const hash = String.raw`(?<!\S)#.*`;
 
 const rules: [RegExp, RegExp][] = [
@@ -22,7 +24,7 @@ const rules: [RegExp, RegExp][] = [
     /^(?:[cm]?[jt]sx?|javascript|typescript|go|golang|java|kotlin|kt|swift|php|c|h|cpp|cs)$/,
     rule(
       slashes,
-      quoted + "|`(?:\\\\[\\s\\S]|[^`\\\\])*(?:`|$)",
+      quoted + "|`(?:\\\\[\\s\\S]|[^`\\\\])*(?:`|\\\\?$)",
       words(
         "abstract as async await break case catch chan class const continue debugger declare default defer delete do else enum export extends false final finally for from fun func function go goto guard if implements import in instanceof interface let map namespace new nil null of override package private protected public range readonly return satisfies select static struct super switch this throw true try type typeof undefined val var void while yield",
       ),
@@ -33,7 +35,7 @@ const rules: [RegExp, RegExp][] = [
     /^(?:rs|rust)$/,
     rule(
       slashes,
-      String.raw`"(?:\\[\s\S]|[^"\\])*(?:"|$)|'(?:\\.|[^'\\\n])'`,
+      String.raw`"(?:\\[\s\S]|[^"\\])*(?:"|\\?$)|'(?:\\.|[^'\\\n])'`,
       words(
         "as async await break const continue crate dyn else enum false fn for if impl in let loop match mod move mut pub ref return self static struct super trait true type unsafe use where while",
       ),
@@ -54,7 +56,7 @@ const rules: [RegExp, RegExp][] = [
     rule(
       hash,
       // A quote after a backslash opens nothing.
-      String.raw`(?<!\\)(?:"(?:\\[\s\S]|[^"\\])*(?:"|$)|'[^']*')`,
+      String.raw`(?<!\\)(?:"(?:\\[\s\S]|[^"\\])*(?:"|\\?$)|'[^']*')`,
       words(
         "case do done elif else esac export fi for function if in local return set then until while",
       ),

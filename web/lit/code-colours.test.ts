@@ -69,6 +69,23 @@ test("Hostile code ends in time", () => {
   assert.ok(user + system < 5_000_000);
 });
 
+test("A string left open ends in time, however it ends", () => {
+  const start = process.cpuUsage();
+  // A template full of escaped backticks, over several lines, and a lone "\\" at its end; the
+  // same of a double quote where a string may run over lines.
+  for (const [quote, name] of [
+    ["`", "a.ts"],
+    ['"', "a.rs"],
+    ['"', "a.sh"],
+  ] as const) {
+    const line = `\\${quote}`.repeat(400);
+    const lines = [quote, ...Array.from({ length: 300 }, () => line), "\\"];
+    codeLines(lines, name);
+  }
+  const { user, system } = process.cpuUsage(start);
+  assert.ok(user + system < 2_000_000, `${(user + system) / 1e6} s`);
+});
+
 /** Each coloured line of a file: its number, then what's coloured of it. */
 const filed = (text: string, name: string) =>
   codeLines(text.split("\n"), name).flatMap((parts, i) => {
