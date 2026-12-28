@@ -285,13 +285,17 @@ export class Connection {
   }
   /** Before pairing, says what it would delete, unless the hub here is the data's. */
   async foresee() {
+    // If the hub can't be asked, or what names the data's hub can't be read, the sentence is
+    // still true. Pairing reads them again, and says what's wrong.
     const owner =
-      (await this.store.storage.get<string>("hub")) ??
-      (await credentials.load())?.hubId ??
+      (await this.store.storage.get<string>("hub").catch(() => undefined)) ??
+      (await credentials.load().catch(() => undefined))?.hubId ??
       "";
-    // If the hub can't be asked, the sentence is still true.
     const meta = await readMeta().catch(() => undefined);
-    const lost = meta?.hubId === owner ? "" : await this.store.storage.unsent();
+    const lost =
+      meta?.hubId === owner
+        ? ""
+        : await this.store.storage.unsent().catch(() => "");
     this.lossState.set(lost && `Pairing with a different hub deletes ${lost}.`);
   }
   async pair(code: string, name: string) {
