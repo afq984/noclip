@@ -1313,6 +1313,21 @@ hub-new-agent {
 .conv-title .meta > .beside {
   flex: 0 1000000 auto; /* all of it before how full the context is, not a fraction of a pixel */
   min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  height: var(--leading-xs);
+  overflow: hidden;
+}
+/* Where not even "· 2 subag…" fits, nothing of it shows: the words then wrap to a second line,
+   out of sight, below this one of no width. */
+.beside::before {
+  content: "";
+  height: 100%;
+}
+.beside > span {
+  flex: 1 1 5.5em;
+  max-width: max-content;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -1337,7 +1352,7 @@ hub-new-agent {
     clip: rect(0 0 0 0);
   }
 }
-.beside > * + * {
+.beside > span > * + * {
   margin-left: var(--space-1);
 }
 .conv-title .meta > .managed {

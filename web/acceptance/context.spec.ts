@@ -85,7 +85,7 @@ test("an open ⋯ keeps its rows where they are", async ({ page }) => {
 
 // The widest state the header shows as a rule, with counts to give way beside it.
 const widest = {
-  status: "working",
+  status: "working" as const,
   turnStartedAt: 1794016800000 - 3_599_000, // by the mock hub's clock
   background: { agents: 2, commands: 1 },
 };
@@ -129,3 +129,35 @@ for (const [width, short] of [
       }
     });
   });
+
+test.describe("counts on a 320 px phone", () => {
+  test.use({
+    viewport: { width: 320, height: 640 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  test("they show cut where enough fits, else nothing of them", async ({
+    page,
+  }) => {
+    await open(page, full(200_000));
+    const counts = header(page).locator(".beside > span");
+    // Whether any of the words is inside the line they belong to.
+    const seen = () =>
+      counts.evaluate(
+        (el) =>
+          el.getBoundingClientRect().top <
+          el.parentElement!.getBoundingClientRect().bottom - 1,
+      );
+    // A short state leaves them room, cut.
+    await tell(page, {
+      ...full(200_000),
+      background: { agents: 2, commands: 1 },
+    });
+    await expect(counts).toContainText("2 subagents");
+    expect(await seen()).toBe(true);
+    // The widest leaves only a stub.
+    await tell(page, { ...full(200_000), ...widest });
+    await expect(header(page)).toContainText("Working · 59m");
+    expect(await seen()).toBe(false);
+  });
+});
