@@ -195,11 +195,20 @@ const publishFile = `
 set -e
 exec 2>&1
 umask 077
-for dir in "$1" "$2"; do
-    test ! -L "$dir"
-    mkdir -p "$dir"
-    cd -P "$dir"
-done
+enter() {
+    test ! -L "$1"
+    mkdir -p "$1"
+    cd -P "$1"
+}
+enter "$1"
+# Sweep only while no writer holds the directory. Take a shared
+# lock before creating a temporary file and keep it through rename.
+exec 3<.
+if flock -xn 3; then
+    find -P . -mindepth 2 -maxdepth 2 -path './blb_*/.part-*' -type f -delete 2>/dev/null || :
+fi
+flock -s 3
+enter "$2"
 trap 'exit 1' TERM
 trap 'if test -n "$tmp"; then rm -f "$tmp"; fi' EXIT
 tmp=$(mktemp .part-XXXXXXXX)

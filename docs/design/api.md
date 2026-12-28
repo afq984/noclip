@@ -1652,7 +1652,9 @@ file, `messageBytes` a message, `storeBytes` in all, and `perMessage` files. Wit
 - A box advertising `attach` runs a short `/bin/sh` script in its home over a separate,
   instance-checked connection. The script reads the exact byte count into a private temporary file,
   checks the length, syncs the file, replaces `$HOME/.noclip-attached/<blob>/<clean basename>`
-  and syncs its directories before replying `ok`. A hard kill can leave a temporary file.
+  and syncs its directories before replying `ok`. A hard stop can leave a temporary file.
+  The next attachment with no other copy in progress removes such files across all uploads
+  in that box. The script uses `flock` on the attachment directory and `find` without following links.
   A fresh send replaces a changed copy with the original. If copying takes too long the whole
   message is refused with `copy_timeout`, leaving time to record that answer.
 - Before copying, the hub checks the uploads and the request. It checks again when recording the message.

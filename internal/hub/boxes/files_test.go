@@ -610,17 +610,21 @@ func TestFilesWithoutAttach(t *testing.T) {
 // the middle of a copy and interrupt the shell before it can publish.
 func TestPublishFileTerm(t *testing.T) {
 	home := t.TempDir()
-	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", publishFile, "copy", attachedDir, "id", "a", "5")
+	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", publishFile, "copy", attachedDir, "blb_aaaaaaaaaaaaaaaa", "a", "5")
 	cmd.Dir = home
 	in, err := cmd.StdinPipe()
 	check(t, err)
 	defer in.Close()
 	check(t, cmd.Start())
-	dir := filepath.Join(home, attachedDir, "id")
+	dir := filepath.Join(home, attachedDir, "blb_aaaaaaaaaaaaaaaa")
 	until(t, "temporary file", func() bool {
 		files, err := os.ReadDir(dir)
 		return err == nil && len(files) == 1
 	})
+	publishAnother(t, home)
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 1 {
+		t.Fatal("active temporary file removed", files, err)
+	}
 	check(t, cmd.Process.Signal(syscall.SIGTERM))
 	check(t, in.Close())
 	if err := cmd.Wait(); err == nil {
@@ -628,5 +632,38 @@ func TestPublishFileTerm(t *testing.T) {
 	}
 	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
 		t.Fatal(files, err)
+	}
+}
+
+func publishAnother(t *testing.T, home string) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", publishFile, "copy", attachedDir, "blb_bbbbbbbbbbbbbbbb", "next", "1")
+	cmd.Dir = home
+	cmd.Stdin = strings.NewReader("x")
+	if out, err := cmd.Output(); err != nil || string(out) != "ok\n" {
+		t.Fatal(string(out), err)
+	}
+}
+
+func TestPublishFileLeftover(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, attachedDir)
+	dir := filepath.Join(root, "blb_aaaaaaaaaaaaaaaa")
+	check(t, os.MkdirAll(dir, 0700))
+	outside := t.TempDir()
+	check(t, os.Symlink(outside, filepath.Join(root, "blb_cccccccccccccccc")))
+	stale := filepath.Join(dir, ".part-leftover")
+	keep := []string{filepath.Join(dir, "notes.md"), filepath.Join(outside, ".part-other")}
+	for _, p := range append(keep, stale) {
+		check(t, os.WriteFile(p, []byte("x"), 0600))
+	}
+	publishAnother(t, home)
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatal("leftover", err)
+	}
+	for _, p := range keep {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
