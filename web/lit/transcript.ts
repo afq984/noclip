@@ -659,7 +659,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         Earlier messages load when you’re connected again.
       </div>`;
     const refusal = m.earlierRefusal;
-    return html`${refusal ? html`<div class="chat-edge" role="alert">${refusal}</div>` : nothing}<button
+    return html`${refusal ? html`<div class="chat-edge" role="alert">Couldn’t load earlier messages. ${refusal}</div>` : nothing}<button
         class="load-earlier"
         @click=${() => m.earlier()}
       >

@@ -137,7 +137,7 @@ test("while it's stopping, the turn's Stop goes too and nothing is sent", async 
   await page.evaluate(() => window.__mockHub!.holdBoxRequests(false));
   await expect(page.getByTestId("resume")).toBeVisible();
   // What was typed stays, and Resume's line is the one of any ended agent.
-  await expect(composer(page)).toHaveText("Can't send: the agent is stopped");
+  await expect(composer(page)).toHaveText("Resume the agent to send");
   await expect(page.getByTestId("composer-input")).toHaveValue(
     "and another thing",
   );

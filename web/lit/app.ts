@@ -56,6 +56,7 @@ import {
 import "./new-box.ts";
 import "./new-agent.ts";
 import { newAgent, shownFolder, newDraft } from "./agent-start.ts";
+import { reportOf } from "./harness.ts";
 import {
   resumeOffered,
   composerLine,
@@ -1688,7 +1689,9 @@ export class HubApp extends SignalWatcher(LitElement) {
     const m = this.hub;
     // A box's folder is written from its home, as where it was chosen.
     const cwd = a?.cwd && box ? shownFolder(a.cwd) : a?.cwd;
-    const rest = `· ${a?.kind ?? "History"}${cwd ? ` · ${cwd}` : ""}`;
+    // By the name the hub reports for its harness, where it does.
+    const program = a ? (reportOf(m, a.kind)?.name ?? a.kind) : "History";
+    const rest = `· ${program}${cwd ? ` · ${cwd}` : ""}`;
     if (!box)
       return html`<span class="where"
         >${a ? "·" : ""}
@@ -1743,8 +1746,8 @@ export class HubApp extends SignalWatcher(LitElement) {
       <div class="empty">
         <h2>Pick an agent</h2>
         <p>
-          ${needWords(needs.length)}. Alt+N opens the next one; Alt+↑ and Alt+↓
-          move through the list.
+          ${needs.length ? needWords(needs.length) : "No agent needs you now"}.
+          Alt+↑ and Alt+↓ move through the list.
         </p>
         ${
           needs[0]
@@ -1924,11 +1927,21 @@ export class HubApp extends SignalWatcher(LitElement) {
           : html`<div class="empty">
               <span class="empty-mark">◷</span>
               <h2>
-                ${m.history.length ? "No past conversations" : "No conversations yet"}
+                ${
+                  searching
+                    ? `Nothing found for “${this.query.trim()}”`
+                    : m.history.length
+                      ? "No past conversations"
+                      : "No conversations yet"
+                }
               </h2>
-              <p>
-                ${m.history.length ? "Search also finds the agents in your list." : "They appear once the hub has seen an agent."}
-              </p>
+              ${
+                searching
+                  ? nothing
+                  : html`<p>
+                      ${m.history.length ? "Search also finds the agents in your list." : "They appear once the hub has seen an agent."}
+                    </p>`
+              }
               ${this.connection.mock ? html`<small>The mock hub has no saved history.</small>` : nothing}
             </div>`
       }

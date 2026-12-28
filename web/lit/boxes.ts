@@ -421,9 +421,11 @@ export function boxHold(model: HubStore, a: Agent) {
   // A starting or initializing agent takes a message too: it waits for the agent.
   const ended = {
     stopping: "Can't send: the agent is stopping",
-    stopped: talksTo(a)
-      ? "Can't send: the agent is stopped"
-      : `Can't resume ${a.harnessName} with this version of noclip`,
+    stopped: !talksTo(a)
+      ? `Can't resume ${a.harnessName} with this version of noclip`
+      : a.driver.resume
+        ? "Resume the agent to send"
+        : "Can't send: the agent is stopped",
     failed: "Can't send: the agent didn't start",
     unconfirmed: "Can't send: noclip can't tell what became of this agent",
     starting: "",

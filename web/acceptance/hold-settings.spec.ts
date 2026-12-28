@@ -9,7 +9,6 @@ test("Settings shows available Hold defaults in order and disables them offline"
     "Notifications",
     "Approvals",
     "Display on this device",
-    "Saved on this device",
     "Machines",
     "Devices",
   ]);

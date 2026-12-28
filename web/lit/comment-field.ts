@@ -15,7 +15,7 @@ type Owner = { m: string; term: string };
 /** The one comment whose field is open in a view of a file or a change: what's typed there is
  * kept as it comes, and the field comes up again after the app has gone. */
 export class CommentField implements ReactiveController {
-  writing: { c: Comment; owner: Owner } | undefined;
+  writing: { c: Comment; owner: Owner; fresh?: boolean } | undefined;
   /** The comment whose field takes the cursor as it comes up. */
   focusOn = "";
 
@@ -53,7 +53,8 @@ export class CommentField implements ReactiveController {
     if (!owner) return;
     this.finish();
     this.focusOn = c.id;
-    this.set({ c, owner: { m: owner.m, term: owner.term } });
+    const fresh = !commentsOf(this.model(), owner).some((x) => x.id === c.id);
+    this.set({ c, owner: { m: owner.m, term: owner.term }, fresh });
   }
 
   /** What's in the field is kept as it's typed, the field still open. */
@@ -64,6 +65,22 @@ export class CommentField implements ReactiveController {
       ...this.writing!.c,
       open: true,
     });
+  }
+
+  /** Whether `id` is in the field, wasn't kept before it came up and has nothing written: a new
+   * comment that is called off, not deleted. */
+  blank(id: string) {
+    const writing = this.writing;
+    return (
+      writing?.c.id === id && !!writing.fresh && !boxText(writing.c.text).trim()
+    );
+  }
+
+  /** What `c`'s card is drawn from, of its words. Of the open field only which button it has: the
+   * words it has already. */
+  drawnAs(c: Comment) {
+    if (c.id !== this.writing?.c.id) return c.text;
+    return this.blank(c.id) ? "new" : "open";
   }
 
   private keep({ c: { open, ...c }, owner }: NonNullable<typeof this.writing>) {

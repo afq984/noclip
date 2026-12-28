@@ -754,6 +754,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
       done: () => this.field.finish(),
       remove: () => this.field.discard(c.id),
       edit: () => this.field.open(c),
+      blank: this.field.blank(c.id),
     });
   }
 
@@ -1064,15 +1065,14 @@ export class HubFileView extends SignalWatcher(LitElement) {
     return this.shown.lines;
   }
 
-  /** What the cards in a text are drawn from. Not the words in the open field: it has them
-   * already. */
+  /** What the cards in a text are drawn from. */
   private drawn(placed: readonly { c: Comment; at: Range | undefined }[]) {
     const open = this.field.writing?.c.id;
     return [
       placed.some(({ c }) => c.id === open) ? open : "",
       ...placed.map(
         ({ c, at }) =>
-          `${c.id} ${at?.from} ${at?.to} ${!!c.selection} ${c.id === open ? "" : c.text}`,
+          `${c.id} ${at?.from} ${at?.to} ${!!c.selection} ${this.field.drawnAs(c)}`,
       ),
     ].join("\n");
   }

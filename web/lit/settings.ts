@@ -31,6 +31,13 @@ export class HubSettings extends SignalWatcher(LitElement) {
     // What only concerns agents in a terminal is left out while there's no machine for them:
     // chat with them, word of a machine that's gone, and held approvals. Host agents have none.
     const terminals = machines.length > 0;
+    const drafts = new Set([
+        ...Object.keys(m.drafts).filter((key) => m.drafts[key]),
+        ...m.boxFiles.keys,
+      ]).size,
+      held =
+        m.pending.filter((p) => p.state === "held" && !p.dismissed).length +
+        m.boxSends.unsent;
     return html`<div class="settings">
       <h2 class="section-heading">Notifications</h2>
       <div class="set-group">
@@ -153,21 +160,15 @@ export class HubSettings extends SignalWatcher(LitElement) {
             : "Ctrl / ⌘ + Enter sends. Enter starts a new line."
         }
       </p>
-      <h2 class="section-heading">Saved on this device</h2>
-      <p>
-        ${
-          new Set([
-            ...Object.keys(m.drafts).filter((key) => m.drafts[key]),
-            ...m.boxFiles.keys,
-          ]).size
-        }
-        drafts ·
-        ${
-          m.pending.filter((p) => p.state === "held" && !p.dismissed).length +
-          m.boxSends.unsent
-        }
-        held messages
-      </p>
+      ${
+        drafts || held
+          ? html`<h2 class="section-heading">Saved on this device</h2>
+              <p>
+                ${drafts} ${drafts === 1 ? "draft" : "drafts"} · ${held} held
+                ${held === 1 ? "message" : "messages"}
+              </p>`
+          : nothing
+      }
       ${
         machines.length
           ? html`<h2 class="section-heading">Machines</h2>

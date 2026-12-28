@@ -47,6 +47,8 @@ export type CardActions = {
   done(): void;
   remove(): void;
   edit(): void;
+  /** It's a new comment with nothing written: there's nothing to delete. */
+  blank: boolean;
 };
 
 const fit = (field: HTMLTextAreaElement) => {
@@ -155,7 +157,7 @@ export function commentCard(
     ></textarea>
     <div class="comment-actions">
       <button type="button" class="btn btn-quiet" @click=${actions.remove}>
-        Delete
+        ${actions.blank ? "Cancel" : "Delete"}
       </button>
       <button type="button" class="btn btn-primary" @click=${actions.done}>
         Add comment

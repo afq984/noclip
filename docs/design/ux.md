@@ -311,8 +311,8 @@ opened now.", with "This conversation can't be opened now." on the page of one. 
 is named as its row is, and has no Screen.
 
 **States.** Loading: skeletons, or the last list cached in IndexedDB. Offline: cached list plus
-"Search needs the hub". Empty: "No conversations yet. They appear once the hub has seen an agent."
-"Load older" at the end. An ended conversation opens read-only with "Ended 14:10" in place of the
+"Search needs the hub". Empty: "No conversations yet. They appear once the hub has seen an agent.";
+a search without a hit: "Nothing found for “…”". "Load older" at the end. An ended conversation opens read-only with "Ended 14:10" in place of the
 composer; if its machine is unreachable (never a conversation that's read from this computer's files,
 which is only read only): "devbox is unreachable · showing a saved copy" above the
 composer's place, on one line that cuts the machine's name (with nothing saved, "devbox isn't
