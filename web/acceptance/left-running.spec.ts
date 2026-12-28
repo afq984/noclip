@@ -275,9 +275,9 @@ for (const size of [
       const rows = sheet(page).locator("li"),
         full = sheet(page).locator(".left-full");
       for (const [n, words] of [
-        "npm run dev In /home/someone/shop Process 1",
-        "npm run dev In /home/someone/blog Process 2",
-        "npm run dev Process 3",
+        "Process 1 in /home/someone/shop npm run dev",
+        "Process 2 in /home/someone/blog npm run dev",
+        "Process 3 npm run dev",
       ].entries()) {
         await rows.nth(n).getByRole("button", { name: "npm run dev" }).click();
         await expect(full).toHaveText(words);
