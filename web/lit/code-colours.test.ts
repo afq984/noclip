@@ -126,12 +126,32 @@ test("A file of an unknown kind stays plain, as does a very long line", () => {
   assert.deepEqual(filed("if a return", "notes.txt"), []);
   assert.deepEqual(filed("if a return", "README"), []);
   assert.deepEqual(filed(`if ${"x".repeat(2_000)}\nif`, "a.ts"), [[2, "k if"]]);
+  // What it opens and closes counts for the lines after it.
+  const long = "x".repeat(2_100);
+  assert.deepEqual(filed(`/* one\n${long} */\nreturn true`, "a.ts"), [
+    [1, "c /* one"],
+    [3, "k return", "k true"],
+  ]);
+  assert.deepEqual(filed(`${long} /*\nif\n*/ if`, "a.ts"), [
+    [2, "c if"],
+    [3, "c */", "k if"],
+  ]);
 });
 
 test("A hostile file ends in time", () => {
   const start = process.cpuUsage();
   for (const name of ["a.ts", "a.rs", "a.py", "a.sh", "a.yaml", "a.sql"])
-    for (const text of ['"\\', "'\\", '\\"', "`", "/*", '"""', "if-", "#"])
+    for (const text of [
+      '"\\',
+      "'\\",
+      '\\"',
+      "`",
+      "/*",
+      '"""',
+      "if-",
+      "if ",
+      "#",
+    ])
       for (const line of [1_000, Infinity]) {
         const long = text.repeat(1_000_000 / text.length);
         const lines =

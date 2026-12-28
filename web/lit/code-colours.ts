@@ -126,14 +126,13 @@ export function codeLines(
   const rule = ruleFor(name.slice(name.lastIndexOf(".") + 1));
   const found: (CodePart[] | undefined)[] = [];
   if (!rule) return found;
-  const text = lines
-    .map((line) => (line.length > MAX_COLOURED_LINE ? "" : line))
-    .join("\n");
+  // A long line is read with the rest, for what it opens and closes, and left plain.
+  const text = lines.join("\n");
   let at = 0,
     parts: CodePart[] = [],
     coloured = false;
   const end = () => {
-    if (coloured) found[at] = parts;
+    if (coloured && lines[at]!.length <= MAX_COLOURED_LINE) found[at] = parts;
     at++;
     parts = [];
     coloured = false;
