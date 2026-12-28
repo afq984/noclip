@@ -396,3 +396,138 @@ test.describe("on a phone", () => {
     }
   });
 });
+
+/** Has the agent present a change of 2,000 added lines, in two hunks of which the second begins
+ * with row 401, and opens it. */
+async function presented(page: Page) {
+  await page.goto(idle);
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  await page.evaluate(() => {
+    const added = (from: number, to: number) =>
+      Array.from({ length: to - from + 1 }, (_, i) => `+line ${from + i}`);
+    const { change } = window.__mockHub!.presentChange("host", {
+      title: "Many lines",
+      files: [
+        {
+          path: "keys.go",
+          op: "add",
+          added: 2_000,
+          removed: 0,
+          hunks: [
+            { old: [0, 0], new: [1, 400], lines: added(1, 400) },
+            { old: [0, 0], new: [401, 1_600], lines: added(401, 2_000) },
+          ],
+        },
+      ],
+    });
+    document.querySelector("hub-transcript")!.model.openChange({
+      box: "host",
+      change,
+      revision: 1,
+      title: "Many lines",
+    });
+  });
+}
+
+const change = (page: Page) =>
+  page.getByRole("dialog", { name: "Change viewer" });
+const changed = (page: Page, line: number) =>
+  change(page).locator(`.change-line[data-from="${line}"]`);
+const gutter = (page: Page, line: number) =>
+  changed(page, line).locator("[role=button]");
+const rowDrawn = (page: Page, line: number) =>
+  changed(page, line).evaluate((el) =>
+    el.checkVisibility({ contentVisibilityAuto: true }),
+  );
+const centre = (page: Page, line: number) =>
+  changed(page, line).evaluate((el) => el.scrollIntoView({ block: "center" }));
+
+test("a large change's rows are drawn as they come near, and comments go across blocks", async ({
+  page,
+}) => {
+  await presented(page);
+  await expect(changed(page, 1)).toBeInViewport();
+  expect(await rowDrawn(page, 1_500)).toBe(false);
+
+  await centre(page, 601);
+  await expect.poll(() => rowDrawn(page, 601)).toBe(true);
+  const from = (await gutter(page, 599).boundingBox())!,
+    to = (await gutter(page, 602).boundingBox())!;
+  await page.mouse.move(from.x + 4, from.y + 4);
+  await page.mouse.down();
+  await page.mouse.move(to.x + 4, to.y + 4);
+  await page.mouse.up();
+  const field = change(page).getByRole("textbox", {
+    name: "Comment on lines 599–602",
+  });
+  await expect(field).toBeFocused();
+  await writes(page, "hub-change-view", ".change-line");
+  await page.keyboard.type("Across.", { delay: 20 });
+  await expect(field).toHaveValue("Across.");
+  expect(await written(page)).toBe(0);
+  await expect(change(page).locator(".change-line[data-marked]")).toHaveCount(
+    4,
+  );
+  await expect(change(page).locator(".range-line")).toHaveAttribute(
+    "data-on",
+    "599-602",
+  );
+  await field.press("Enter");
+
+  // Selected words of lines in two blocks.
+  await page.evaluate(() => getSelection()!.removeAllRanges());
+  const words = async (line: number) =>
+    (await changed(page, line).locator(".file-line-text").boundingBox())!;
+  const start = await words(799),
+    end = await words(802);
+  await centre(page, 801);
+  await expect.poll(() => rowDrawn(page, 801)).toBe(true);
+  const [a, b] = [await words(799), await words(802)];
+  expect(start.height).toBe(a.height);
+  expect(end.height).toBe(b.height);
+  await page.mouse.move(a.x + 12, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + 30, b.y + b.height / 2, { steps: 4 });
+  await page.mouse.up();
+  await change(page)
+    .getByRole("button", { name: "Comment", exact: true })
+    .click();
+  await expect(
+    change(page).getByRole("textbox", { name: "Comment on lines 799–802" }),
+  ).toBeFocused();
+  await page.keyboard.press("Escape");
+
+  await gutter(page, 801).focus();
+  await page.keyboard.press("ArrowUp");
+  await expect(gutter(page, 800)).toBeFocused();
+
+  // A comment's card far from what's drawn is brought into view from the list of comments.
+  await change(page).getByRole("button", { name: "Close change" }).click();
+  await page.getByTestId("comment-chip").click();
+  await page
+    .getByRole("dialog", { name: "Comments" })
+    .getByText("Across.")
+    .click();
+  await expect(
+    change(page).locator(".comment-added", { hasText: "Across." }),
+  ).toBeInViewport();
+});
+
+test.describe("on a phone, a large change", () => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  });
+
+  test("parts a hunk that begins a block from the lines before it", async ({
+    page,
+  }) => {
+    await presented(page);
+    await expect(changed(page, 1)).toBeInViewport();
+    await expect(change(page).locator(".change-hunk").nth(1)).toHaveCSS(
+      "border-top-width",
+      "1px",
+    );
+  });
+});

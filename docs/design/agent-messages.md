@@ -25,10 +25,10 @@ bytes of a socket's address.
 ## One request, one answer
 
 A connection carries one request and one answer, each a JSON object on one line, ending in a newline. A request is at
-most 128 KiB, which holds any 16 KiB text however JSON escapes it, and an answer at most 256 KiB. The hub gives a
-connection 10 s. The command waits 15 s for the answer and reads nothing after its first line.
+most 1.5 MiB, which holds a 1 MiB diff and any 16 KiB text however JSON escapes it, and an answer at most 256 KiB.
+The hub gives a connection 10 s. The command waits 15 s for the answer and reads nothing after its first line.
 
-Every request has `v` (1), `op` and `token`. `start` and `send` also have `key`, at most 64 bytes, which the command
+Every request has `v` (1), `op` and `token`. `start`, `send` and `present` also have `key`, at most 64 bytes, which the command
 makes afresh for each invocation and repeats on every retry of it.
 
 ### `start`
@@ -66,6 +66,27 @@ makes afresh for each invocation and repeats on every retry of it.
 - `to` is an agent's ID, or `starter`.
 - `agent` and `name` in the answer are the receiver's. `name` may be empty.
 - `ok` means the message is saved.
+
+### `present`
+
+Shows the user a change (api.md, "Presented changes"). **The hub doesn't take it yet**, and the command's usage text
+doesn't name it.
+
+`noclip-msg present --title T [--change c7]` with a diff on standard input, or `… OLD NEW` for two files, whose diff
+the command makes with `diff -u`, so that the hub opens nothing of the agent's.
+
+```json
+{"v":1,"op":"present","token":"j-4f1c.9Qm","key":"GEZDGNBVGY3TQOJQGEZA","title":"Answer 400 for an empty path","change":"c7","diff":"LS0tIGEKKysrIGIK…"}
+```
+
+```json
+{"ok":true,"change":"c7","revision":2,"files":1,"added":3,"removed":1}
+```
+
+- `diff` is the diff's bytes (base64 in JSON), at most 1 MiB.
+- `title` is one line of at most 200 code points. `change` adds a revision to that change, whose title stays where
+  `title` is left out.
+- `same: true` says that the diff is that of the latest revision, `revision`: nothing was made.
 
 ### `list`
 
