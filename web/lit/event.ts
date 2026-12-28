@@ -1,6 +1,6 @@
 import "./comment-list.ts";
 import "./attachments.ts";
-import { ownWords } from "./own-words.ts";
+import { filedMessage, saidByUser } from "./own-fold.ts";
 import { errorMessage, firstLine, ownReport, reportHeading } from "./report.ts";
 import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
@@ -118,6 +118,9 @@ const planning = "EnterPlanMode";
 const asWritten = (text: string) => html`<p class="as-written">${text}</p>`;
 type Result = Extract<TranscriptEvent, { kind: "result" }>;
 const wentWrong = (r: Result) => r.status === "error" || r.status === "denied";
+/** How much a cut text holds, as the button that asks for it says. */
+const leftOut = (more: { lines: number; bytes: number }) =>
+  `${lineCount(more.lines)} · ${Math.ceil(more.bytes / 1024)} KB`;
 /** How much a result says: its lines, or that it's a picture, which has none. */
 const size = (r: Result) =>
   r.lines || !r.images?.length
@@ -359,7 +362,7 @@ export class HubEvent extends SignalWatcher(LitElement) {
     return html`<pre class="code">
 ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)} ⋯\n${more.tail}` : ""}</pre>
       ${full?.diff ? diffView(full.diff) : nothing}
-      ${more && (!full || (full.loaded ?? 0) < (full.total ?? 0)) ? html`<button class="btn btn-quiet more" ?disabled=${!this.model.online} @click=${() => this.model.fetchMore(more.h)}>Show more · ${lineCount(more.lines)} · ${Math.ceil(more.bytes / 1024)} KB</button>` : nothing}`;
+      ${more && (!full || (full.loaded ?? 0) < (full.total ?? 0)) ? html`<button class="btn btn-quiet more" ?disabled=${!this.model.online} @click=${() => this.model.fetchMore(more.h)}>Show more · ${leftOut(more)}</button>` : nothing}`;
   }
   /** A result's pictures, where the hub has an address for them. Without one they are only
    * counted, at the result's top. */
@@ -395,16 +398,22 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
               ?disabled=${!this.model.online}
               @click=${() => this.model.fetchMore(more.h)}
             >
-              Show more · ${lineCount(more.lines)} ·
-              ${Math.ceil(more.bytes / 1024)} KB
+              Show more · ${leftOut(more)}
             </button>`
           : nothing,
     };
   }
   /** The user's own words, inside their bubble. */
   private saidByUser(clip: Clip) {
-    const { text, button } = this.whole(clip);
-    return html`${ownWords(text)}${button}`;
+    const { text, button } = this.whole(clip),
+      more = clip.more,
+      unread = more && !this.model.fetched.get(more.h) ? more : undefined;
+    const message = filedMessage(this.model, this.event);
+    return saidByUser(this.model, text, message, {
+      button,
+      size: unread && leftOut(unread),
+      ask: unread && (() => this.model.fetchMore(unread.h)),
+    });
   }
   /** Text that may be clipped, formatted as an agent's. */
   private prose(clip: Clip, draw: (text: string) => unknown = markdown) {

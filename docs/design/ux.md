@@ -311,8 +311,8 @@ opened now.", with "This conversation can't be opened now." on the page of one. 
 is named as its row is, and has no Screen.
 
 **States.** Loading: skeletons, or the last list cached in IndexedDB. Offline: cached list plus
-"Search needs the hub". Empty: "No conversations yet. They appear once the hub has seen an agent."
-"Load older" at the end. An ended conversation opens read-only with "Ended 14:10" in place of the
+"Search needs the hub". Empty: "No conversations yet. They appear once the hub has seen an agent.";
+a search without a hit: "Nothing found for “…”". "Load older" at the end. An ended conversation opens read-only with "Ended 14:10" in place of the
 composer; if its machine is unreachable (never a conversation that's read from this computer's files,
 which is only read only): "devbox is unreachable · showing a saved copy" above the
 composer's place, on one line that cuts the machine's name (with nothing saved, "devbox isn't
@@ -1161,7 +1161,7 @@ The coordinator parses Claude Code and Codex into one record model; the client n
 
 | Record | Rendering |
 |---|---|
-| User prompt | a bubble on the right, no You label; as typed, with only text between single backticks on one line shown as code, which copies with its backticks, and lines that begin with `> ` drawn as quotes |
+| User prompt | a bubble on the right, no You label; as typed, with only text between single backticks on one line shown as code, which copies with its backticks, and lines that begin with `> ` drawn as quotes. One over about 14 lines is folded to 12 with "Show all" below them, and stays open once opened, also while it waits or after it failed, when what stands under the bubble stays in sight. Opening it keeps the text on screen where it is. Of one the hub cut, the head and end stand in the bubble and "Show all" asks for the rest too |
 | Assistant text | Markdown renders through `web/lit/markdown.ts`, adapted from Collie under MIT. Lists keep their levels. Code wraps, tables scroll sideways. Code has Copy: "Copied" for 2 s once the browser confirms, else "Couldn’t copy" with the code selected. |
 | Tool step | one folded row (§7.2) |
 | Thinking | folded "Thinking · 12s" with a greyed first line; redacted: "Thinking (hidden)"; setting Hidden drops it |

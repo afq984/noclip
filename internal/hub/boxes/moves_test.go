@@ -537,7 +537,13 @@ func clearIntoTaken(t *testing.T, ended bool) {
 		f.ended(t, id, "b")
 	}
 	check(t, os.WriteFile(a+"/go", nil, 0600))
-	until(t, "a's fault", func() bool { return f.driverOf(t, id, "a").Reason == "session_moved" })
+	until(t, "changed session", func() bool {
+		d := f.driverOf(t, id, "a")
+		return d.Reason == "session_moved" || d.CutOff != ""
+	})
+	if d := f.driverOf(t, id, "a"); d.State != "live" || d.CutOff != "" {
+		t.Fatalf("expected suspension: %+v", d)
+	}
 	if !ended {
 		check(t, os.WriteFile(b+"/go", nil, 0600))
 		until(t, "b to go on", func() bool {
@@ -548,7 +554,7 @@ func clearIntoTaken(t *testing.T, ended bool) {
 		t.Error("the box was opened again")
 	}
 	f.stopAgent(t, id, "a")
-	if d := f.ended(t, id, "a"); d.State != "stopped" || d.Reason != "session_moved" {
+	if d := f.ended(t, id, "a"); d.State != "stopped" || d.Reason != "session_moved" || d.CutOff != "" || !d.UserStopped {
 		t.Errorf("a: %+v", d)
 	}
 	if d := f.driverOf(t, id, "b"); !ended && d.State != "live" || d.Reason != "" {

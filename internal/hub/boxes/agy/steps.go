@@ -172,7 +172,11 @@ func (r record) decode(running bool) step {
 		if text == "" {
 			return bad("damaged-row")
 		}
-		add(notice("failed", text))
+		code := "failed"
+		if strings.HasPrefix(text, "API error (attempt ") {
+			code = "error" // It tries again.
+		}
+		add(notice(code, text))
 	case 23:
 		if p.at(30) == nil {
 			return bad("damaged-row")

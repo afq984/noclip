@@ -178,7 +178,7 @@ func TestAgySenders(t *testing.T) {
 	is(10, "user")
 	ends()
 
-	// The same words twice, the first time to no reply. Nobody knows of that one.
+	// The same words twice, the first time to no reply. That one is found when its turn is over.
 	f.sendsAgy(t, a, "continue")
 	opens(12)
 	ends()
@@ -187,10 +187,10 @@ func TestAgySenders(t *testing.T) {
 	file.says(14, 8, "going")
 	say(t, dir, agyChunk(thread1, 14, "going"))
 	is(13, "user")
-	is(12, "unknown")
+	is(12, "user")
 	ends()
 
-	// Nor once it's answered after all, while the next one waits for its first word.
+	// A late word on it says nothing of the next one, which waits for its first.
 	f.sendsAgy(t, a, "more")
 	opens(15)
 	file.turn -= 2
@@ -198,7 +198,7 @@ func TestAgySenders(t *testing.T) {
 	file.turn += 2
 	say(t, dir, agyChunk(thread1, 16, "late"))
 	f.quiet(id, a.Agent)
-	is(12, "unknown")
+	is(15, "unknown")
 	file.says(17, 8, "more")
 	say(t, dir, agyChunk(thread1, 17, "more"))
 	is(15, "user")
@@ -218,7 +218,7 @@ func TestAgySenders(t *testing.T) {
 	opens(19)
 	file.says(20, 8, "yes")
 	say(t, dir, agyChunk(thread1, 20, "yes"))
-	for idx, want := range map[int64]string{0: "user", 2: "unknown", 3: boss.Agent, 5: "user", 7: "user", 10: "user", 12: "unknown", 13: "user", 15: "user", 18: "unknown", 19: "user"} {
+	for idx, want := range map[int64]string{0: "user", 2: "unknown", 3: boss.Agent, 5: "user", 7: "user", 10: "user", 12: "user", 13: "user", 15: "user", 18: "unknown", 19: "user"} {
 		is(idx, want)
 	}
 }
@@ -255,6 +255,99 @@ func TestAgySendersOneAfterTheOther(t *testing.T) {
 	}
 }
 
+// A turn that ended without a word or a call leads to no row. Its message is the only one that came
+// since it was written, and before the next.
+func TestAgySendersWithoutAWord(t *testing.T) {
+	const id = launch.HostID
+	f := toldFleet(t)
+	boss, _ := f.agyAgent(t, "boss", thread2)
+	a, dir := f.agyAgent(t, "one", thread1)
+	f.ready(t, id, boss.Agent)
+	f.ready(t, id, a.Agent)
+	file := newAgySteps(t, f.s.Home, thread1, "WAL")
+	page := f.page(t, a.Agent)
+	idx, sent := 0, 0
+	row := func(text string) { t.Helper(); file.turn++; file.asks(idx, text); idx++ }
+	// sends waits until the message is written, from the user or the boss.
+	sends := func(from, text string) string {
+		t.Helper()
+		if from == "user" {
+			f.sendsAgy(t, a, text)
+		} else {
+			_, err := f.m.SaveAgentRequest(t.Context(), f.s, AgentRequest{Box: id, Agent: boss.Agent, Run: boss.Run, Key: text, To: a.Agent, Text: text}, func() error { return nil })
+			check(t, err)
+		}
+		sent++
+		until(t, "the message", func() bool { return len(agyHeard(t, dir)) == sent })
+		return agyHeard(t, dir)[sent-1]
+	}
+	ends := func() { t.Helper(); f.endsAgy(t, a, dir); f.quiet(id, a.Agent) }
+
+	// What the file had before the second one isn't known, so neither can be told from a terminal's.
+	first := sends("user", "First.")
+	f.sendsAgy(t, a, "Second.")
+	f.exec(t, "CREATE TEMP TRIGGER blind AFTER INSERT ON main.agy_prompts BEGIN UPDATE agy_prompts SET above=NULL WHERE hub_id=new.hub_id; END")
+	row(first)
+	f.endsAgy(t, a, dir)
+	sent++
+	until(t, "the second", func() bool { return len(agyHeard(t, dir)) == sent })
+	f.exec(t, "DROP TRIGGER blind")
+	f.quiet(id, a.Agent)
+	row("Second.")
+	ends()
+
+	// An error, whose step names no turn, and an Interrupt before the first word.
+	row(sends("user", "One."))
+	file.put(idx, 17, 3, "", proto(24, proto(3, proto(1, "Ended")+proto(2, "Error 429"))))
+	file.exec("UPDATE steps SET metadata=? WHERE idx=?", []byte(proto(35, fmt.Sprintf("%032d", idx))), idx)
+	idx++
+	say(t, dir, agyChunk(thread1, idx-1, "\n⚠ agent executor error: Error 429\n"))
+	ends()
+	page.from(t, 2, "user")
+	row(sends(boss.Agent, "Two."))
+	ends()
+	page.from(t, 4, boss.Agent)
+
+	// The next one is written in the pass that sees the end.
+	three := sends("user", "Three.")
+	f.sendsAgy(t, a, "Four.")
+	row(three)
+	f.endsAgy(t, a, dir)
+	sent++
+	until(t, "the fourth", func() bool { return len(agyHeard(t, dir)) == sent })
+	row("Four.")
+	page.from(t, 5, "user")
+	ends()
+	page.from(t, 6, "user")
+
+	// A terminal wrote too: beside it, with the same words, or instead of it.
+	row(sends("user", "Five."))
+	row("Five.")
+	ends()
+	sends("user", "Six.")
+	row("in a terminal")
+	ends()
+	row(sends("user", "Seven."))
+	ends()
+	page.from(t, 10, "user")
+
+	// All that came was a late word on the one before.
+	row(sends(boss.Agent, "Eight."))
+	file.turn--
+	file.says(idx, 3, "late")
+	file.turn++
+	say(t, dir, agyChunk(thread1, idx, "late"))
+	until(t, "the late word", func() bool {
+		return count(t, f.db, fmt.Sprintf("agy_prompts WHERE line IS NULL AND message='step-%d'", idx)) == 1
+	})
+	ends()
+	page.from(t, 11, boss.Agent)
+	page.from(t, 10, "user")
+	for _, n := range []int64{0, 1, 7, 8, 9} {
+		page.from(t, n, "unknown")
+	}
+}
+
 // A late word on a message that got no answer says nothing of the next one.
 func TestAgySendersLateWord(t *testing.T) {
 	const id = launch.HostID
@@ -288,12 +381,12 @@ func TestAgySendersLateWord(t *testing.T) {
 			return count(t, f.db, fmt.Sprintf("agy_prompts WHERE line IS NULL AND message='step-%d'", row+1)) == 1
 		})
 		f.quiet(id, a.Agent)
-		page.from(t, int64(row), "unknown")
+		page.from(t, int64(row), "user")
 		page.from(t, int64(row+2), "unknown")
 		file.says(row+3, 3, "answer")
 		say(t, dir, agyChunk(thread1, row+3, "answer"))
 		page.from(t, int64(row+2), second)
-		page.from(t, int64(row), "unknown")
+		page.from(t, int64(row), "user")
 		if uid := page.have[int64(row+3)*4096].Events[0].UID; rid != "" && f.appSays(t, "device")[rid].PromptUID != uid {
 			t.Error("the app doesn't find its message")
 		}

@@ -174,13 +174,12 @@ function row(
     ${end ? html`<p class="change-note">No newline at end of file</p>` : nothing}`;
 }
 
-/** What a part of the diff with these cards is drawn from. Not the words in the open field, the
- * comment `writing`: it has them already. */
-const drawnFrom = (cards: readonly Card[], writing: string | undefined) =>
+/** What a part of the diff with these cards is drawn from, `words` being what it takes of each
+ * comment's. */
+const drawnFrom = (cards: readonly Card[], words: (c: Comment) => string) =>
   cards
     .map(
-      ({ c, at }) =>
-        `${c.id} ${at.from} ${at.to} ${!!c.selection} ${c.id === writing ? "open" : c.text}`,
+      ({ c, at }) => `${c.id} ${at.from} ${at.to} ${!!c.selection} ${words(c)}`,
     )
     .join("\n");
 
@@ -206,7 +205,7 @@ function body(
   stop: boolean,
   cards: readonly Card[],
   card: (card: Card) => unknown,
-  writing: string | undefined,
+  words: (c: Comment) => string,
 ) {
   const { file, rows, heads, first, digits } = section;
   const parts = colours(section);
@@ -221,7 +220,7 @@ function body(
       const tabbed = stop && !from;
       // What this block is drawn from, and no more, so that the rest stay as they are.
       return guard(
-        [rows, from, commentable, tabbed, drawnFrom(own, writing)],
+        [rows, from, commentable, tabbed, drawnFrom(own, words)],
         () =>
           html`<div
             class="line-block"
@@ -648,6 +647,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
         done: () => this.field.finish(),
         remove: () => this.field.discard(c.id),
         edit: () => this.field.open(c),
+        blank: this.field.blank(c.id),
       },
     );
   }
@@ -809,7 +809,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
         (a, b) => a.at.to - b.at.to,
       ),
       commentable = !!this.owner,
-      writing = this.field.writing?.c.id;
+      words = (c: Comment) => this.field.drawnAs(c);
     // Tab has one stop among the numbers: in the first file that's open and has lines.
     const stop = sections(this.content).find(
       (section) => section.rows.length && !this.folded.has(section.file),
@@ -839,12 +839,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
           ${
             open
               ? guard(
-                  [
-                    file,
-                    commentable,
-                    drawnFrom(own, writing),
-                    section === stop,
-                  ],
+                  [file, commentable, drawnFrom(own, words), section === stop],
                   () =>
                     body(
                       section,
@@ -852,7 +847,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
                       section === stop,
                       own,
                       (p) => this.card(p),
-                      writing,
+                      words,
                     ),
                 )
               : nothing

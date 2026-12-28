@@ -233,7 +233,9 @@ func TestAgyNeighbours(t *testing.T) {
 	check(t, os.WriteFile(dir+"/go-session", nil, 0600))
 	f.ready(t, id, a.Agent)
 	w := sendAgy(t, f, f.childOf(t, id, a.Agent), thread1)
-	f.ended(t, id, a.Agent)
+	if got := f.ended(t, id, a.Agent); got.CutOff != "" || got.UserStopped || got.Reason != "output_lost" {
+		t.Fatal(got)
+	}
 	d, err := f.loadDriver(t.Context(), id, a.Agent)
 	if err != nil || d.ResumeTurn != w.LineID {
 		t.Fatal(d, err)
@@ -258,12 +260,24 @@ func TestAgyResume(t *testing.T) {
 	ctx, f := t.Context(), agyFleet(t)
 	a, dir := f.agyAgent(t, "original", thread1, "die")
 	f.ready(t, id, a.Agent)
+	// A collision and a reply naming the wrong session both need Stop.
+	stopMismatch := func(name, reason string) {
+		until(t, "session mismatch", func() bool {
+			d := f.driverOf(t, id, name)
+			return d.State == "initializing" && d.Reason == reason && d.CutOff == ""
+		})
+		f.stopAgent(t, id, name)
+	}
 	dup, _ := f.agyAgent(t, "collision", thread1)
+	stopMismatch(dup.Agent, "session_moved")
 	if d := f.ended(t, id, dup.Agent); d.State != "failed" {
 		t.Fatal(d)
 	}
 	w := sendAgy(t, f, f.childOf(t, id, a.Agent), thread1)
 	f.ended(t, id, a.Agent)
+	record := filepath.Join(f.s.Home, ".gemini/antigravity-cli/conversations", thread1+".db")
+	check(t, os.MkdirAll(filepath.Dir(record), 0700))
+	check(t, os.WriteFile(record, []byte("stand-in"), 0600))
 	run := a.Run
 	for _, failure := range []string{"limited", "fails-session", "wrong", ""} {
 		session := thread1
@@ -278,6 +292,9 @@ func TestAgyResume(t *testing.T) {
 		if failure == "" {
 			f.ready(t, id, a.Agent)
 		} else {
+			if failure == "wrong" {
+				stopMismatch(a.Agent, "output_unusable")
+			}
 			f.ended(t, id, a.Agent)
 			if failure != "wrong" {
 				check(t, os.Remove(dir+"/"+failure))
@@ -404,4 +421,13 @@ func TestAgySavedMode(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAgyFutureStopReason(t *testing.T) {
+	f := agyFleet(t)
+	check(t, os.WriteFile(filepath.Join(f.s.Home, ".local/bin/agy"), []byte(strings.Replace(fakeAgy, "end_turn", "budget_reached", 1)), 0700))
+	a, _ := f.agyAgent(t, "future", thread1)
+	f.ready(t, launch.HostID, a.Agent)
+	sendAgy(t, f, f.childOf(t, launch.HostID, a.Agent), thread1)
+	suspendedTurn(t, f, launch.HostID, a.Agent)
 }

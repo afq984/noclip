@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
@@ -72,6 +74,37 @@ func saveRange(ctx context.Context, c *sql.Conn, k child, kind string, span stre
 		span.Stream, kind, span.Start, span.End, span.Code, span.Reason, k.Box, k.Instance, k.Process, k.Job, k.ID)
 }
 
+// A Stop already saved owns the end, including any last words written
+// after TERM. A final partial line at EOF is evidence of an end, never
+// a reason to claim we caused it.
+const canCutOff = `EXISTS (SELECT 1 FROM box_processes WHERE box=?1 AND instance=?2 AND process=?3
+ AND input_state='open' AND exit_code IS NULL AND exit_unknown=0)`
+
+// A decoder's "malformed" includes fields it doesn't understand. Only
+// reject the line itself here, independently of the harness schema.
+// Failed startup requirements are separate.
+func cutoffNote(f streamRange, in claude.Input) string {
+	switch f.Code {
+	case "no_resume", "no_append", "malformed", "oversized":
+	default:
+		return ""
+	}
+	at := f.Start - in.Checkpoint.Stdout
+	if f.Stream != "stdout" || at < 0 || at >= int64(len(in.Stdout)) {
+		return ""
+	}
+	line, _, _ := bytes.Cut(in.Stdout[at:], []byte("\n"))
+	kind := "unexpected"
+	if f.Code == "oversized" {
+		kind = "oversized"
+	} else if !utf8.Valid(line) || !json.Valid(line) {
+		kind = "invalid"
+	} else if f.Code == "malformed" && bytes.TrimSpace(line)[0] == '{' {
+		return ""
+	}
+	return fmt.Sprintf("auto:protocol:%s:%d:%s", kind, len(line), base64.StdEncoding.EncodeToString(line[:min(len(line), 3000)]))
+}
+
 // logFault logs a stream's first fault. The log is kept and passed on, and a
 // faulted line of stream-json is often a message or a tool's output, so text is
 // logged only where it reads as something printed instead, as why a process
@@ -131,19 +164,17 @@ func (r records) saveObservation(ctx context.Context, k child, old checkpoint, o
 		if err != nil {
 			return err
 		}
-		var safe bool
-		if err := c.QueryRowContext(ctx, `SELECT `+noFault, k.Box, k.Instance, k.Process).Scan(&safe); err != nil {
+		var safe, open bool
+		if err := c.QueryRowContext(ctx, `SELECT `+noFault+`, `+canCutOff, k.Box, k.Instance, k.Process).Scan(&safe, &open); err != nil {
 			return err
 		}
 		fresh := reflect.DeepEqual(current, old)
 		if batch != nil {
-			if err := batch.prepare(ctx, c, k, current, fresh, safe, &to, &out); err != nil {
-				return err
+			if !safe && fresh && progress {
+				return errStale
 			}
-			if to.Stdout > old.Stdout && (!safe || len(batch.faults) != 0) {
-				if err := batch.bound(ctx, c, k, fresh, safe, &to, &out); err != nil {
-					return err
-				}
+			if err := batch.prepare(ctx, c, k, current, fresh, &to, &out); err != nil {
+				return err
 			}
 			faults = append(faults, batch.faults...)
 		}
@@ -183,15 +214,14 @@ func (r records) saveObservation(ctx context.Context, k child, old checkpoint, o
 		for _, fault := range faults {
 			if batch != nil {
 				logFault(ctx, c, k, fault, batch.in)
+				if note := cutoffNote(fault, batch.in); safe && open && note != "" {
+					fault.Reason = note
+					if err := markClosing(ctx, c, k); err != nil {
+						return err
+					}
+				}
 			}
 			if err := saveRange(ctx, c, k, "fault", fault); err != nil {
-				return err
-			}
-		}
-		// A bad reply while opening a session cannot be recovered by a later frame.
-		if len(faults) != 0 && batch != nil && codecs[batch.in.Harness].match != nil {
-			if _, err := c.ExecContext(ctx, `UPDATE box_processes SET startup='failed',input_state=CASE WHEN input_state='open' THEN 'closing' ELSE input_state END
-				WHERE box=? AND instance=? AND process=? AND startup='waiting'`, k.Box, k.Instance, k.Process); err != nil {
 				return err
 			}
 		}
@@ -269,7 +299,7 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 				return err
 			}
 		}
-		if e.End > limit && (limit >= 0 || decision == "applied" || batch != nil && batch.refused[e.End]) {
+		if e.End > limit && (limit >= 0 || decision == "applied") {
 			decision = "refused"
 		}
 		if err := changeOne(ctx, c, `INSERT INTO box_events(box,instance,process,stream,end_offset,ordinal,kind,turn,question,

@@ -124,7 +124,7 @@ func DecodeRead(in adapter.Input) (adapter.Output, error) {
 			n, code = len(b), "truncated"
 		}
 		end := start + int64(n)
-		if code == "truncated" || !s.frame(&out, b[:n], end) {
+		if len(bytes.TrimSpace(b[:n])) != 0 && (code == "truncated" || !s.frame(&out, b[:n], end)) {
 			out.Observations = append(out.Observations, adapter.Observation{End: end, Kind: "fault", Payload: payload(object{"code": code, "start": start})})
 		}
 		out.Stdout += int64(n)
@@ -185,11 +185,27 @@ type SessionUpdate struct {
 
 func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 	var f frame
-	if !utf8.Valid(raw) || json.Unmarshal(raw, &f) != nil || f.JSONRPC != "2.0" {
+	if !utf8.Valid(raw) || json.Unmarshal(raw, &f) != nil || bytes.TrimSpace(raw)[0] != '{' {
+		return false
+	}
+	f.ID, f.Result = adapter.Optional(f.ID), adapter.Optional(f.Result)
+	f.Method, f.Error = adapter.Optional(f.Method), adapter.Optional(f.Error)
+	hasAnswer := f.Error != nil || f.Result != nil
+	if !hasAnswer && f.ID == nil && (f.Method == nil || f.JSONRPC != "2.0") {
+		out.Live = append(out.Live, adapter.Live{End: end, Frame: raw, Unrecognized: true})
+		return true
+	}
+	if f.JSONRPC != "2.0" {
 		return false
 	}
 	o := adapter.Observation{End: end}
 	if f.Method == nil {
+		if hasAnswer != (f.ID != nil) {
+			// We cannot match this response safely. Do not acknowledge a request.
+			o.Kind, o.Payload = "fault", payload(object{"code": "unmatched_reply"})
+			out.Observations = append(out.Observations, o)
+			return true
+		}
 		return s.reply(out, f, o)
 	}
 	var method string
@@ -304,12 +320,16 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 			o.Ordinal++
 		case "session/prompt":
 			var r struct{ StopReason string }
-			if json.Unmarshal(f.Result, &r) != nil || r.StopReason == "" {
+			if json.Unmarshal(f.Result, &r) != nil {
 				return false
 			}
 			switch r.StopReason {
 			case "end_turn":
 				p["status"] = "completed"
+				// A turn that an error stopped ends so too. Only its last message says that.
+				if why, failed := strings.CutPrefix(string(s.Said), "⚠ agent executor error: "); failed {
+					p["subtype"], p["status"], p["error"] = "error", "failed", clip(strings.TrimSpace(why))
+				}
 			case "cancelled":
 				p["status"] = "interrupted"
 			case "max_tokens", "max_turn_requests", "refusal":

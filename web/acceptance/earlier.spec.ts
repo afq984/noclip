@@ -83,7 +83,9 @@ for (const [url, code, words] of [
   }) => {
     await open(page, url, { refuse: code });
     await press(page);
-    await expect(log(page).getByRole("alert")).toHaveText(words);
+    await expect(log(page).getByRole("alert")).toHaveText(
+      `Couldn’t load earlier messages. ${words}`,
+    );
     // Said once, there: no banner besides.
     await expect(page.getByText(words)).toHaveCount(1);
     await long(page, { refuse: "" });

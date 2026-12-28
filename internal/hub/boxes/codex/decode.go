@@ -113,7 +113,7 @@ func DecodeRead(in adapter.Input) (adapter.Output, error) {
 			n, code = len(b), "truncated"
 		}
 		end := start + int64(n)
-		if code == "truncated" || !s.frame(&out, b[:n], end) {
+		if len(bytes.TrimSpace(b[:n])) != 0 && (code == "truncated" || !s.frame(&out, b[:n], end)) {
 			out.Observations = append(out.Observations, adapter.Observation{Kind: "fault", End: end, Payload: payload(object{"code": code, "start": start})})
 		}
 		out.Stdout += int64(n)
@@ -144,8 +144,8 @@ func clip(s string) string { return head(s, 4096) }
 func head(s string, most int) string { return strings.ToValidUTF8(s[:min(len(s), most)], "") }
 
 type turn struct {
-	ID, Status string
-	Error      struct{ Message string }
+	ID            string
+	Status, Error json.RawMessage
 }
 
 type frame struct {
@@ -162,11 +162,23 @@ type frame struct {
 // before trying to interpret a client correlation ID.
 func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 	var f frame
-	if !utf8.Valid(raw) || json.Unmarshal(raw, &f) != nil {
+	if !utf8.Valid(raw) || json.Unmarshal(raw, &f) != nil || bytes.TrimSpace(raw)[0] != '{' {
 		return false
 	}
+	f.ID, f.Result = adapter.Optional(f.ID), adapter.Optional(f.Result)
 	o := adapter.Observation{End: end, Payload: json.RawMessage("{}")}
 	if f.Method == "" {
+		hasAnswer := f.Error != nil || f.Result != nil
+		if !hasAnswer && f.ID == nil {
+			out.Live = append(out.Live, adapter.Live{End: end, Frame: raw, Unrecognized: true})
+			return true
+		}
+		if hasAnswer != (f.ID != nil) {
+			// We cannot match this response safely. Do not acknowledge a request.
+			o.Kind, o.Payload = "fault", payload(object{"code": "unmatched_reply"})
+			out.Observations = append(out.Observations, o)
+			return true
+		}
 		return s.reply(out, f, o)
 	}
 	if f.Result != nil || f.Error != nil {
@@ -189,20 +201,25 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 		o.Kind, o.Question, o.Turn = "withdrawn", serverID(p.RequestID), p.TurnID
 	case foreign:
 		return true
-	case strings.HasPrefix(f.Method, "turn/") && (len(p.Turn.ID) > maxID || len(p.TurnID) > maxID):
+	case f.Method == "turn/diff/updated" && len(p.TurnID) > maxID:
 		return false
 	case f.Method == "turn/started" || f.Method == "turn/completed":
-		if err != nil || p.ThreadID == "" || p.Turn.ID == "" {
+		if err != nil || p.ThreadID == "" || p.Turn.ID == "" || len(p.Turn.ID) > maxID {
 			return false
 		}
 		o.Kind, o.Turn = "turn", p.Turn.ID
 		if f.Method == "turn/completed" {
 			// Unknown statuses stop the reader. Guessing an end could release held input.
-			if p.Turn.Status != "completed" && p.Turn.Status != "interrupted" && p.Turn.Status != "failed" {
-				return false
+			var status string
+			if json.Unmarshal(p.Turn.Status, &status) != nil || (status != "completed" && status != "interrupted" && status != "failed") {
+				o.Kind, o.Payload = "fault", payload(object{"code": "stop_reason"})
+				out.Observations = append(out.Observations, o)
+				return true
 			}
 			o.Kind = "result"
-			o.Payload = payload(object{"status": p.Turn.Status, "error": clip(p.Turn.Error.Message)})
+			var detail struct{ Message string }
+			_ = json.Unmarshal(p.Turn.Error, &detail)
+			o.Payload = payload(object{"status": status, "error": clip(detail.Message)})
 			if s.SaidBytes > 0 {
 				if out.Said == nil {
 					out.Said = make(map[int64]adapter.Said)

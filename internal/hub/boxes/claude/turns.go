@@ -152,13 +152,11 @@ func (d *decoder) turnFrame(start, end int64, typ string, f fields) (took, ok bo
 		if at, err := time.Parse(time.RFC3339, f.str("timestamp")); err == nil {
 			d.ClearedAt = at.UnixMilli()
 		}
-		d.observe(end, "reset", d.turnKey(), "", prompt, map[string]any{"trigger": clip(f.str("trigger"), 64)})
+		next := f.str("new_conversation_id")
+		d.observe(end, "reset", d.turnKey(), "", prompt, map[string]any{"trigger": clip(f.str("trigger"), 64), "changed": validUUID(next) && next != d.Session})
 	case typ == "result":
-		var isError any = false
-		if raw, given := f["is_error"]; given {
-			json.Unmarshal(raw, &isError)
-		}
-		if _, flag := isError.(bool); !flag {
+		var isError bool
+		if raw, given := f["is_error"]; given && json.Unmarshal(raw, &isError) != nil {
 			d.fault(start, end, "malformed")
 			return true, false
 		}
@@ -168,7 +166,7 @@ func (d *decoder) turnFrame(start, end int64, typ string, f fields) (took, ok bo
 		// of its own in which the model wasn't asked.
 		var origin struct{ Kind string }
 		json.Unmarshal(f["origin"], &origin)
-		if string(f["num_turns"]) == "0" && origin.Kind == "task-notification" && isError == false {
+		if string(f["num_turns"]) == "0" && origin.Kind == "task-notification" && !isError {
 			fields["empty"] = true
 		}
 		if name := f.str("local_command"); name != "" { // no model was asked: Claude Code did what the message says
@@ -232,13 +230,15 @@ func (d *decoder) turnKey() string {
 // or output that can't be decoded. Every observation of that frame is refused.
 func Suspends(o Observation) (string, bool) {
 	var p struct {
-		Own, Moved    bool
-		Code, Trigger string
+		Own, Moved, Changed bool
+		Code, Trigger       string
 	}
 	json.Unmarshal(o.Payload, &p)
 	switch {
-	case o.Kind == "reset" && p.Trigger != "clear":
+	case o.Kind == "reset" && p.Changed && p.Trigger != "clear":
 		return "reset", true
+	case o.Kind == "session" && o.Correlation == "":
+		return "unknown_session", true
 	case o.Kind == "session" && !p.Own && !p.Moved:
 		return "session_change", true
 	case o.Kind == "fault":

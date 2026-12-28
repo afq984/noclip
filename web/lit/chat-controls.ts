@@ -136,6 +136,25 @@ function leave(event: MouseEvent) {
   } else button.blur();
 }
 
+/** A file that can't be sent comes into view in its row, once for each thing said of it: the
+ * words under the field ask to remove it. */
+function inView(chip: Element | undefined, said: string) {
+  if (!(chip instanceof HTMLElement)) return;
+  if (!said) return void delete chip.dataset.refused;
+  if (chip.dataset.refused === said) return;
+  chip.dataset.refused = said;
+  // Once it's in the page and laid out. Only the row moves.
+  queueMicrotask(() => {
+    const row = chip.parentElement;
+    if (!row) return;
+    const own = chip.getBoundingClientRect(),
+      seen = row.getBoundingClientRect();
+    if (own.right > seen.right)
+      row.scrollLeft += Math.min(own.right - seen.right, own.left - seen.left);
+    else if (own.left < seen.left) row.scrollLeft -= seen.left - own.left;
+  });
+}
+
 function tray(
   chips: Chip[],
   testid: string,
@@ -148,6 +167,9 @@ function tray(
       return html`<div
         class=${`att ${chip.failed ? "att--error" : ""}`}
         data-testid=${`${testid}-chip`}
+        ${ref((element) =>
+          inView(element, chip.failed ? `${chip.name} ${chip.said}` : ""),
+        )}
       >
         ${
           chip.image && chip.file

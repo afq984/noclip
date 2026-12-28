@@ -246,10 +246,13 @@ export const steps = [
     await new Promise((done) => setTimeout(done, 1500));
     await page.getByTestId("composer-stop").last().click();
     await until("the turn isn't interrupted", inOrder("Interrupt me.", "word0", "Interrupted"), 20_000);
+    // Nothing but the error comes back, and the message still has its sender.
+    await say("Break off. @fail");
+    await until("the page doesn't say that an error ended the turn", inOrder("Break off.", "Stopped by an error"), 30_000);
     await send(page, "Say shrew.");
     await page.reload();
     await until("after a reload the conversation isn't as it was", inOrder("Ask it", "run_command", "fox\nfinished", "Say fox.", "Ask me", "Which color?",
-      "Done: A1: Green, please.", "Interrupt me.", "Interrupted", "Say shrew.", "Done: Say shrew."));
+      "Done: A1: Green, please.", "Interrupt me.", "Interrupted", "Break off.", "Stopped by an error", "Say shrew.", "Done: Say shrew."));
     if (/unknown|USER_REQUEST|Started by/.test(await words())) throw Error(`something of its file isn't understood: ${await words()}`);
   }]] : []),
   ["subagents and a command are listed until they end, and a subagent's conversation opens", async ({ page, url, out }) => {

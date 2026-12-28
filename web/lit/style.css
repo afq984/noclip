@@ -801,7 +801,7 @@ hub-new-agent {
   grid-area: 1 / 1;
   align-self: end;
 }
-.start-notes:has(+ .att-tray) .start-why--box {
+.start-notes:has(+ .composer > .att-tray) .start-why--box {
   grid-row: 1 / span 2;
 }
 /* The places rest on the message, within reach of the thumb that types it. */
@@ -926,10 +926,15 @@ hub-new-agent {
 .start-notes:has(> [role="alert"]) :is(.host-note, .start-why) {
   visibility: hidden;
 }
+/* The hidden note sets the height. Even a long folder name scrolls within it. */
 .start-notes > .box-notice[role="alert"] {
   grid-area: 1 / 1;
-  align-self: center;
+  contain: size;
+  align-content: safe center;
   margin: 0 var(--space-1) var(--space-2);
+}
+.places-notes > .start-refused,
+.start-notes > .box-notice[role="alert"] {
   color: var(--danger);
   max-height: 25dvh;
   overflow: auto;
@@ -1417,6 +1422,20 @@ hub-new-agent {
 .msg-user:first-child {
   margin-top: 0;
 }
+hub-own-words,
+.own-fold,
+.own-fold-words {
+  display: block;
+}
+.own-fold--shut {
+  max-height: 12lh;
+  overflow: clip;
+}
+/* "Show all" and "Show more" stand under the words, at their edge. */
+.msg-user .more {
+  margin-bottom: calc(-1 * var(--space-2));
+  padding-inline: 0;
+}
 .msg-user + .msg-meta {
   justify-content: flex-end;
 }
@@ -1735,7 +1754,8 @@ div.step--said:hover {
   border-left: 2px solid var(--border);
 }
 /* Their words stand where the report's do. */
-:is(.report, .turn-failed) > .btn-quiet {
+:is(.report, .turn-failed) > .btn-quiet,
+.turn-failed summary.btn-quiet {
   padding-inline: 0;
   margin-right: var(--space-4);
 }
@@ -2778,9 +2798,9 @@ hub-ask > .ask[data-collapsed="false"] {
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
 }
-/* The commands that "/" opens, above the message field and shaped like it. A row is as
-   high as two headings, so whatever stands there the height cuts one in the middle of a line, which
-   says that there are more. */
+/* The commands that "/" opens, above the message field and shaped like it. While there are more
+   below, the list fades out at its end (commands.ts marks it). Where all rows are two lines, each
+   as high as two headings, the height cuts one in the middle. */
 .command-menu {
   max-height: min(17.625rem, var(--app-height, 100dvh) / 2);
   margin-top: var(--space-2);
@@ -2791,6 +2811,19 @@ hub-ask > .ask[data-collapsed="false"] {
   border-radius: var(--radius-2xl);
   background: var(--bg-card);
   box-shadow: var(--shadow-1);
+}
+.command-menu::-webkit-scrollbar-track {
+  margin-block: var(--radius-lg);
+}
+.command-menu--more::after {
+  content: "";
+  display: block;
+  position: sticky;
+  bottom: calc(-1 * var(--space-1));
+  height: 2rem;
+  margin-top: -2rem;
+  background: linear-gradient(transparent, var(--bg-card));
+  pointer-events: none;
 }
 .command-head {
   /* Its text and the rows' stand where the field's does. */
@@ -2805,8 +2838,8 @@ hub-ask > .ask[data-collapsed="false"] {
   justify-content: center;
   width: 100%;
   height: 3rem;
-  /* The heading above a row comes into sight with it. */
-  scroll-margin-top: 1.5rem;
+  /* The heading above a row comes into sight with it, and the row clear of the fade below. */
+  scroll-margin-block: 1.5rem 2rem;
   padding: 0 13px;
   border: 0;
   border-radius: var(--radius-lg);
@@ -2840,6 +2873,11 @@ hub-ask > .ask[data-collapsed="false"] {
 .command-row small:empty {
   display: none;
 }
+@media (pointer: fine) {
+  .command-row:has(small:empty) {
+    height: var(--row-fine);
+  }
+}
 .command-row:hover {
   background: var(--bg-hover);
 }
@@ -2867,7 +2905,10 @@ hub-ask > .ask[data-collapsed="false"] {
   cursor: text;
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr) auto;
-  grid-template-areas: "field field field field" "attach model hint send";
+  grid-template-areas:
+    "files files files files"
+    "field field field field"
+    "attach model hint send";
   align-items: center;
   margin-top: var(--space-2);
   padding: var(--space-1) var(--space-2) var(--space-2);
@@ -2877,6 +2918,17 @@ hub-ask > .ask[data-collapsed="false"] {
   box-shadow: var(--shadow-1);
 }
 
+/* The files that go with the message stand above its words, in a row that scrolls. */
+.composer > .att-tray {
+  grid-area: files;
+  min-width: 0;
+  padding-inline: var(--space-2);
+}
+.new-composer > .att-tray {
+  flex-basis: 100%;
+  /* The words as close under the files as in a conversation. */
+  margin-bottom: calc(-1 * var(--space-2));
+}
 .composer .attach {
   grid-area: attach;
 }
@@ -3290,6 +3342,7 @@ body > .empty {
   font-weight: var(--weight-strong);
 }
 .empty p {
+  text-wrap: balance;
   margin-top: var(--space-1);
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
@@ -4373,7 +4426,10 @@ summary {
   min-height: var(--target);
   /* What goes under the first line stands under its words, not under the icon. */
   --icon: calc(14px + var(--space-2));
-  padding-left: var(--icon);
+  /* A button is a finger high, its text less: what wraps under the name stands this much into
+   * its height, so that the two read as one notice. */
+  --tuck: var(--space-3);
+  padding: calc(var(--tuck) - 4px) 0 calc(var(--tuck) - 4px) var(--icon);
   font-size: var(--text-md);
   line-height: var(--leading-ui);
   color: var(--text-muted);
@@ -4381,8 +4437,12 @@ summary {
 .agent-notice-line > .step-icon {
   margin: 0 var(--space-1) 0 calc(-1 * var(--icon));
 }
+.agent-notice-line > span:not(.step-icon) {
+  padding-block: 4px;
+}
 .agent-notice-line button {
   min-height: var(--target);
+  margin-block: calc(-1 * (var(--tuck) - 4px));
   padding: 0;
   border: 0;
   background: transparent;
@@ -4394,6 +4454,9 @@ summary {
   .agent-notice-line button {
     min-height: var(--row-fine);
   }
+  .agent-notice-line {
+    --tuck: 4px;
+  }
 }
 /* What doesn't fit beside the name wraps under it: the name is cut only if it's longer than a
  * whole line. */
@@ -4403,13 +4466,22 @@ summary {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A short name is made wide enough to tap on its left, over the icon, so that the words after it
+ * stay a space away. Its height lies over the top of what wraps under it. */
 .agent-notice-line button.agent-notice-name {
+  --reach: calc(var(--target) - var(--space-2));
+  position: relative;
+  z-index: 1;
   min-width: var(--target);
+  max-width: calc(100% + var(--reach));
+  margin-left: calc(-1 * var(--reach));
+  padding-left: var(--reach);
   text-align: left;
   color: var(--accent-text);
 }
 @media (pointer: fine) {
   .agent-notice-line button.agent-notice-name {
+    --reach: calc(var(--row-fine) - var(--space-2));
     min-width: var(--row-fine);
   }
 }
@@ -5097,7 +5169,7 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   width: var(--media-max);
   max-width: 100%;
 }
-.message-text:not(:empty) + hub-sent-files {
+:is(.message-text:not(:empty), hub-own-words) + hub-sent-files {
   margin-top: var(--space-2);
 }
 
@@ -5333,7 +5405,13 @@ hub-sent-files:has(.file, .thumb + .thumb) {
 }
 /* A host agent's chip says why in a sentence, which isn't to be cut. */
 .att-tray--files .att--error {
-  max-width: 340px;
+  /* No wider than its row, so that Remove stays in sight: the name gives way. */
+  max-width: min(340px, 100%);
+  height: auto;
+  min-height: max(var(--target), 40px);
+}
+.att-tray--files .att--error .att-text small {
+  white-space: normal;
 }
 .att--error .att-text small {
   color: var(--danger);
@@ -6584,12 +6662,12 @@ hub-sent-comments .comment-row > span {
   white-space: pre-wrap;
 }
 :is(
-  .message-text:not(:empty) + hub-sent-comments,
+  :is(.message-text:not(:empty), hub-own-words) + hub-sent-comments,
   .comment-row + .comment-row
 ) {
   border-top: 1px solid var(--border-strong);
 }
-.message-text:not(:empty) + hub-sent-comments {
+:is(.message-text:not(:empty), hub-own-words) + hub-sent-comments {
   margin-top: var(--space-2);
 }
 /* Its words stand where the comments' do. */

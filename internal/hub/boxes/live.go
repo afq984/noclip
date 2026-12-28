@@ -28,12 +28,11 @@ type AgentRun struct{ Box, Agent, Run string }
 //
 // They cover open boxes only. OnChange tells of a box that opened before its
 // first event, and nothing from before it closed comes later. What was read in
-// between isn't told, so read records and conversations again then. An agent
-// whose output is faulted isn't released, so it gets no Ended when it exits:
-// Changed comes, and its record says so.
+// between isn't told, so read records and conversations again then. Ended follows release even if a fault
+// prevented the hub from reading the last of the output.
 type AgentEvents struct {
 	Live    func(AgentRun, claude.Live) // one new frame, the receiver's to keep
-	Ended   func(AgentRun)              // its process is gone, and all its frames were given
+	Ended   func(AgentRun)              // its process is gone, and no more frames will come
 	Changed func(AgentRun)              // read its record again; seldom more than once a pass
 	// Elsewhere says that another program has the session of a host's agent, or
 	// had it and the agent gets no message yet, or with nil that neither is so.
@@ -82,7 +81,7 @@ type liveAgent struct {
 	step           string // the step of its start to send it now, or ""
 	writing        bool   // a write is under way
 	changed        bool   // since the last pass
-	stopAsked      bool   // the user stopped it
+	stopAsked      bool   // user Stop or automatic close after an output fault
 	turn           bool   // it had one open as the pass began
 	unlinked       string // Antigravity's messages whose rows are to be looked for
 	models         int64  // what the hub has to ask of its models: modelsUnknown, modelsKnown, or what it uses
@@ -101,7 +100,9 @@ func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
 				AND e.kind='control_ok' AND e.decision='applied') THEN 'last' ELSE '' END,
 		EXISTS (SELECT 1 FROM box_inputs i WHERE (i.box,i.instance,i.process)=(s.box,s.instance,s.process) AND i.outcome='pending'),
 		CASE WHEN p.input_state='open' THEN 0 -- a stop closes the input as it is saved, and all the run's messages are looked through for it
-			ELSE EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.job=s.job AND r.kind='stop') END,
+			ELSE EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.job=s.job AND r.kind='stop')
+            OR EXISTS (SELECT 1 FROM box_stream_ranges f WHERE (f.box,f.instance,f.process)=(s.box,s.instance,s.process)
+                AND f.kind='fault' AND f.reason GLOB 'auto:*') END,
 		s.harness,coalesce(s.mode,''),coalesce(s.folder,''),coalesce(s.session,''),
 		EXISTS (SELECT 1 FROM box_drivers d WHERE d.box=s.box AND d.agent=s.agent AND d.job=s.job AND d.turn IS NOT NULL),
 		CASE WHEN EXISTS (SELECT 1 FROM box_stream_ranges f WHERE (f.box,f.instance,f.process)=(s.box,s.instance,s.process) AND f.kind='fault')
@@ -333,6 +334,10 @@ func (x *liveLoop) tend(ctx context.Context, a *liveAgent, was wire.Process, pas
 	}
 	exited := p.Exit != nil || p.ExitUnknown
 	a.changed = a.changed || exited && was.Exit == nil && !was.ExitUnknown
+	// This pass can have committed the cutoff after liveAgents ran.
+	if pass.seen[a.child].automatic && a.input == "open" {
+		a.input, a.changed, a.stopAsked = "closing", true, true
+	}
 	if a.input == "open" && p.Stopped && !exited {
 		if err := x.local.db.Tx(ctx, func(c *sql.Conn) error { return markClosing(ctx, c, a.child) }); err != nil {
 			return err
@@ -383,7 +388,7 @@ func (x *liveLoop) tend(ctx context.Context, a *liveAgent, was wire.Process, pas
 			}
 		})
 	// With both ended nothing more can come. Else it is waited for a while.
-	case exited && (got.Stdout.EOF && got.Stderr.EOF || x.readToItsEnd(a, p, got)):
+	case exited && (got.Capped || got.Stdout.EOF && got.Stderr.EOF || x.readToItsEnd(a, p, got)):
 		pass.cut = x.left[a.Run].cut
 		call, cancel := context.WithTimeout(ctx, callTimeout)
 		defer cancel()

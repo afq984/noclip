@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -127,6 +128,36 @@ func (s Source) Resolve(ctx context.Context, line, message, call string) (Link, 
 		}
 	}
 	return Link{}, nil
+}
+
+// Prompt is a message in the file, which noclip or a terminal wrote. Its Link has no Line.
+type Prompt struct {
+	Link
+	Text string // "" if it can't be read
+}
+
+// Prompts are the messages above a step, or none if too much came since.
+func (s Source) Prompts(ctx context.Context, above int64) (all []Prompt, err error) {
+	ctx, cancel := context.WithTimeout(ctx, readFor)
+	defer cancel()
+	b, err := s.copy(ctx, above+1, endStep)
+	if errors.Is(err, ErrNotReady) || err == nil && !b.top {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	for _, raw := range b.rows {
+		if raw.kind != 14 {
+			continue
+		}
+		row := raw.decode(s.Running)
+		p := Prompt{Link: Link{Idx: raw.idx, Trajectory: b.trajectory, Turn: row.turn, Key: row.key}}
+		if u := row.Events[0].User; u != nil {
+			p.Text = u.Text
+		}
+		all = append(all, p)
+	}
+	return all, nil
 }
 
 func (s step) matchesOutput(n int64, keyed bool, call string) bool {

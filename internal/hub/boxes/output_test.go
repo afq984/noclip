@@ -1,7 +1,6 @@
 package boxes
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -16,7 +15,7 @@ import (
 const (
 	startedFrame = `{"type":"command_lifecycle","state":"started","command_uuid":"` + secondLine + `"}` + "\n"
 	resultFrame  = `{"type":"result","subtype":"success"}` + "\n"
-	resetFrame   = `{"type":"conversation_reset"}` + "\n"
+	resetFrame   = `{"type":"conversation_reset","new_conversation_id":"` + secondLine + `"}` + "\n"
 )
 
 func sessionFrame(id string) string {
@@ -103,9 +102,10 @@ func TestOutputBoundary(t *testing.T) {
 			p.decisions(t, p.k, expected)
 			_, _, err = p.saveLine(ctx, p.k, message("late"), blocks(), func() (inputLine, error) { return encoded(firstLine) })
 			refused(t, "write after fault", err)
-			p.feed(t, resultFrame)
+			later, decoded := p.decode(t, resultFrame, "")
+			refused(t, "read after fault", p.commit(t.Context(), p.k, later, decoded))
 			p.driverTurn(t, secondLine)
-			p.decisions(t, p.k, expected+",refused0")
+			p.decisions(t, p.k, expected)
 			p.faultAt(t, before.Stdout+int64(len(lead)), end, tc.code)
 			other := p.claude(t, p.b, secondLine, 2)
 			p.hold(t, other, "unaffected", firstLine)
@@ -164,11 +164,12 @@ func TestOutputConflict(t *testing.T) {
 			// Even with the conflict gone, replay cannot change the decisions.
 			p.exec(t, "UPDATE box_drivers SET turn=NULL,disposition='live' WHERE job=?", original.Job)
 			check(t, save())
-			p.feed(t, resultFrame)
+			later, decoded := p.decode(t, resultFrame, "")
+			refused(t, "read after fault", p.commit(t.Context(), p.k, later, decoded))
 			p.driverTurn(t, "")
-			p.decisions(t, p.k, "recorded0,refused0,refused0,refused0,refused0")
-			if c := p.point(t, p.k); c.Stdout != end+int64(len(resultFrame)) {
-				t.Fatal("stalled after refusal")
+			p.decisions(t, p.k, "recorded0,refused0,refused0,refused0")
+			if c := p.point(t, p.k); c.Stdout != end {
+				t.Fatal("advanced after refusal")
 			}
 		})
 	}
@@ -248,7 +249,7 @@ func TestOutputStartupBeforeFault(t *testing.T) {
 		p.restart(t)
 		p.decisions(t, p.k, fmt.Sprintf("applied%d,refused0", w.HubID))
 		p.faultAt(t, int64(len(reply)), int64(len(data)), "malformed")
-		p.status(t, p.k, "ready/open")
+		p.status(t, p.k, "ready/closing")
 
 		// Supply the release target only if this job reached readiness.
 		// Use the resumed job for the next split.
@@ -354,18 +355,16 @@ func TestOutputRead(t *testing.T) {
 	p.save = nil // production commit
 	admit(p.r)
 	data := startedFrame + streamMore + resetFrame + resultFrame + streamText
-	n := int64(len(data))
 	ch := p.run(t)
 	p.reply(t, "stdout", 0, 0, data, false)
 	p.reply(t, "stderr", 0, 0, "xy", false)
-	p.reply(t, "stdout", n, n, "", true)
-	p.reply(t, "stderr", 2, 2, "z", false)
-	p.reply(t, "stderr", 3, 3, "", true)
-	drained(t, ch, n, 3)
+	if got := receive(t, ch); got.err != nil || !got.Capped {
+		t.Fatal(got)
+	}
 	p.driverTurn(t, secondLine)
-	p.decisions(t, p.k, "applied0,recorded0,refused0,refused0")
-	if !reflect.DeepEqual(p.live, []string{streamMore, resultFrame, streamText}) {
-		t.Fatal("lost live frames or published early")
+	p.decisions(t, p.k, "applied0,recorded0,refused0")
+	if !reflect.DeepEqual(p.live, []string{streamMore}) {
+		t.Fatal(p.live)
 	}
 	_, done, err := p.r.begin(t.Context(), true)
 	check(t, err)
@@ -542,47 +541,9 @@ func TestOutputCheckpoint(t *testing.T) {
 	check(t, p.commit(t.Context(), p.k, in, d))
 	p.driverTurn(t, "")
 }
-func TestOutputLaterMove(t *testing.T) {
-	for _, tc := range []struct{ kind, line string }{
-		{"reset", resetFrame}, {"session", sessionFrame(secondLine)}, {"own", sessionFrame(firstLine)}, {"clear", clearFrame + sessionFrame(secondLine)},
-	} {
-		t.Run(tc.kind, func(t *testing.T) {
-			p := newOutputPeer(t)
-			ctx := t.Context()
-			p.feed(t, "broken\n")
-			// An unrelated fault doesn't reserve the entire box.
-			attach := startIntent{Kind: "agent", Harness: "claude", Agent: "another", Source: "d", Key: "attach", Operation: "attach", RequestedSession: secondLine}
-			proposed := p.plan(t, p.b, attach, 2)
-			proposed.Starter, proposed.StockVersion, proposed.SnapshotPolicy = "original", 1, "off"
-			proposed.Resolved = startChoices{Folder: "/work", Mode: "auto", Model: "default"}
-			save := func() error { return p.saveStart(ctx, proposed, proposed.Pending) }
-			p.feed(t, tc.line)
-			p.restart(t)
-			p.faultAt(t, 0, 7, "malformed")
-			p.driverTurn(t, "")
-			var moved bool
-			check(t, p.db.DB.QueryRow("SELECT bad_move FROM box_processes").Scan(&moved))
-			if moved != (tc.kind != "own") {
-				t.Error("saved as moved:", moved)
-			}
-			if tc.kind == "own" {
-				// The refused session still matches the original claim.
-				p.decisions(t, p.k, "refused0,refused0,refused0,recorded0")
-			} else {
-				if err := save(); !errors.Is(err, errSessionMove) {
-					t.Fatalf("missed move %v", err)
-				}
-				p.exit(t, start{startKey: p.k.startKey}, p.k.Process)
-			}
-			check(t, save())
-			check(t, p.settleStart(ctx, proposed.startKey, "notStarted", 0))
-		})
-	}
-}
-
 func TestOutputRefusedReady(t *testing.T) {
 	for _, tc := range []struct{ edit, code string }{
-		{"resume_job=job", "resume_conflict"}, {"session=NULL", "session_change"}, {"disposition='ended'", "driver_inactive"},
+		{"resume_job=job", "resume_conflict"}, {"session=NULL", "driver_session"}, {"disposition='ended'", "driver_inactive"},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
 			p := newOutputPeer(t)
@@ -599,9 +560,10 @@ func TestOutputRefusedReady(t *testing.T) {
 			p.status(t, p.k, "waiting/open")
 			p.exec(t, "UPDATE box_drivers SET disposition='live',session=?,resume_job=NULL", firstLine)
 			p.restart(t)
-			p.feed(t, startedFrame)
+			later, decoded := p.decode(t, startedFrame, "")
+			refused(t, "read after fault", p.commit(t.Context(), p.k, later, decoded))
 			p.driverTurn(t, "")
-			p.decisions(t, p.k, "recorded0,refused1,refused0,recorded0")
+			p.decisions(t, p.k, "recorded0,refused1")
 			p.status(t, p.k, "waiting/open")
 		})
 	}
@@ -624,8 +586,9 @@ func TestOutputFrameRollback(t *testing.T) {
 	p.decisions(t, p.k, "applied0,recorded0,applied0,refused0,refused0,refused0")
 	p.restart(t)
 	check(t, p.commit(ctx, p.k, in, d))
-	p.feed(t, resultFrame)
-	p.decisions(t, p.k, "applied0,recorded0,applied0,refused0,refused0,refused0,refused0")
+	later, decoded := p.decode(t, resultFrame, "")
+	refused(t, "read after fault", p.commit(t.Context(), p.k, later, decoded))
+	p.decisions(t, p.k, "applied0,recorded0,applied0,refused0,refused0,refused0")
 	p.driverTurn(t, "")
 }
 
@@ -638,9 +601,10 @@ func TestOutputStaleQuestion(t *testing.T) {
 	p.feed(t, line+resultFrame)
 	p.faultAt(t, start, start+int64(len(line)), "turn_conflict")
 	p.restart(t)
-	p.feed(t, resultFrame)
+	later, decoded := p.decode(t, resultFrame, "")
+	refused(t, "read after fault", p.commit(t.Context(), p.k, later, decoded))
 	p.driverTurn(t, "other")
-	p.decisions(t, p.k, "applied0,recorded0,refused0,refused0")
+	p.decisions(t, p.k, "applied0,recorded0,refused0")
 }
 
 func TestOutputStaleResult(t *testing.T) {
@@ -650,9 +614,10 @@ func TestOutputStaleResult(t *testing.T) {
 	start := p.point(t, p.k).Stdout
 	p.feed(t, resultFrame+startedFrame)
 	p.faultAt(t, start, start+int64(len(resultFrame)), "turn_conflict")
-	p.feed(t, startedFrame)
+	later, decoded := p.decode(t, startedFrame, "")
+	refused(t, "read after fault", p.commit(t.Context(), p.k, later, decoded))
 	p.driverTurn(t, "other")
-	p.decisions(t, p.k, "applied0,recorded0,refused0,refused0,recorded0")
+	p.decisions(t, p.k, "applied0,recorded0,refused0")
 }
 
 func TestOutputRace(t *testing.T) {
@@ -689,36 +654,29 @@ func TestOutputInactiveReader(t *testing.T) {
 	p.exec(t, "UPDATE box_drivers SET disposition='unknown'")
 	p.reply(t, "stderr", 0, 0, "1", false)
 	n := int64(len(startedFrame))
-	p.reply(t, "stdout", n, n, "", false)
-	p.reply(t, "stderr", 1, 1, "", false)
 	check(t, receive(t, ch).err)
 	p.faultAt(t, 0, n, "driver_inactive")
 	p.restart(t)
-	ch = p.run(t)
-	p.reply(t, "stdout", n, n, resultFrame, false)
-	p.reply(t, "stderr", 1, 1, "2", false)
-	n += int64(len(resultFrame))
-	p.reply(t, "stdout", n, n, "", true)
-	p.reply(t, "stderr", 2, 2, "", true)
-	drained(t, ch, n, 2)
-	p.decisions(t, p.k, "refused0,refused0,refused0")
+	if got, err := p.r.readOutput(t.Context(), p.k, 0, p.save, nil); err != nil || !got.Capped {
+		t.Fatal(got)
+	}
+	p.decisions(t, p.k, "refused0,refused0")
 	p.driverTurn(t, "")
 }
 
 // The decoder can see an oversized line after a frame the router refuses.
-// Stalling there must not strand complete frames between the two.
+// Only the first fault counts.
 func TestOutputStallAfterCut(t *testing.T) {
 	p := newOutputPeer(t)
 	data := resetFrame + startedFrame + streamText
 	x := outputReader{k: p.k, commit: p.commit, in: claude.Input{Harness: "claude", Session: firstLine, Stdout: append([]byte(data), make([]byte, claude.MaxLine)...)},
 		publish: func(l claude.Live) { p.live = append(p.live, string(l.Frame)) }}
 	check(t, x.consume(t.Context(), p.r.local, nil))
-	if !x.Stdout.Stalled || !reflect.DeepEqual(p.live, []string{streamText}) || p.point(t, p.k).Stdout != int64(len(data)) {
-		t.Fatal("stranded safe suffix")
+	if !x.Stdout.Stalled || len(p.live) != 0 || p.point(t, p.k).Stdout != int64(len(resetFrame)) {
+		t.Fatal("used suffix after reset")
 	}
 	p.faultAt(t, 0, int64(len(resetFrame)), "reset")
-	p.decisions(t, p.k, "refused0,refused0,recorded0")
-	p.feed(t, resultFrame)
+	p.decisions(t, p.k, "refused0")
 	p.driverTurn(t, "")
 }
 func TestOutputClaimAfterTurn(t *testing.T) {
@@ -749,9 +707,10 @@ func TestOutputClaimAfterTurn(t *testing.T) {
 	// result to the earlier turn.
 	p.exit(t, start{startKey: holder.startKey}, holder.Process)
 	check(t, save())
-	p.feed(t, resultFrame)
+	later, decoded := p.decode(t, resultFrame, "")
+	refused(t, "read after fault", p.commit(t.Context(), p.k, later, decoded))
 	p.driverTurn(t, secondLine)
-	p.decisions(t, p.k, "applied0,recorded0,refused0,refused0,refused0")
+	p.decisions(t, p.k, "applied0,recorded0,refused0,refused0")
 }
 
 func TestOutputSessionEvidence(t *testing.T) {
@@ -763,78 +722,8 @@ func TestOutputSessionEvidence(t *testing.T) {
 	p.driverTurn(t, "")
 	p.faultAt(t, 0, d.Stdout, "session_change")
 	p.decisions(t, p.k, "refused0,refused0,refused0")
-	p.feed(t, resultFrame)
+	later, decoded := p.decode(t, resultFrame, "")
+	refused(t, "read after fault", p.commit(t.Context(), p.k, later, decoded))
 	p.driverTurn(t, "")
-	p.decisions(t, p.k, "refused0,refused0,refused0,refused0")
-}
-
-func TestOutputSuspendedBatch(t *testing.T) {
-	p := newOutputPeer(t)
-	p.feed(t, startedFrame+"broken\n")
-	p.restart(t)
-	ctx := t.Context()
-	in, err := p.r.local.outputStart(ctx, p.k)
-	check(t, err)
-	original := in.Checkpoint.Stdout
-	const count = 1000
-	// Group the whole move, including its listed ID. The unrelated
-	// receipt stays recorded and the result still has no effect.
-	in.Stdout = []byte(strings.Repeat("bad\n", count) + resetFrame + sessionFrame(secondLine) + startedFrame + resultFrame)
-	in.Stderr = []byte("xy")
-	commits := 0
-	x := outputReader{k: p.k, in: in, publish: func(claude.Live) {}}
-	x.commit = func(ctx context.Context, k child, in claude.Input, d claude.Output, spans ...streamRange) error {
-		commits++
-		if commits > 1 {
-			t.Fatalf("suspended read required another commit at %d", in.Checkpoint.Stdout)
-		}
-		return p.commit(ctx, k, in, d, spans...)
-	}
-	check(t, x.consume(ctx, p.r.local, nil))
-	p.restart(t)
-	if c := p.point(t, p.k); commits != 1 || c.Stdout != original+int64(len(in.Stdout)) || c.Stderr != 2 {
-		t.Fatalf("got %d commits at %d/%d", commits, c.Stdout, c.Stderr)
-	}
-	p.faultAt(t, int64(len(startedFrame)), original, "malformed")
-	p.driverTurn(t, secondLine)
-	p.decisions(t, p.k, "applied0,recorded0,refused0,recorded0,refused0")
-	p.runAt(t, original, original+int64(len(in.Stdout)-len(startedFrame+resultFrame)), count+2, "malformed", true)
-	// A later reset at a checkpoint cannot authorize a shorter replay
-	// of another read. Only the first suspension made such a cut.
-	extended, more := p.decode(t, resetFrame+startedFrame, "")
-	p.feed(t, resetFrame)
-	refused(t, "uncommitted suffix", p.commit(ctx, p.k, extended, more))
-	p.driverTurn(t, secondLine)
-}
-
-func TestOutputBatchReplay(t *testing.T) {
-	p := newOutputPeer(t)
-	ctx, k := t.Context(), p.k
-	p.feed(t, startedFrame)
-	old := p.point(t, k)
-	check(t, p.observe(ctx, k, old, prefix{}, prefix{}, old.decoder, streamRange{Stream: "stderr", Code: "gap"}))
-	// Stderr already suspended this child. The first stdout fault must
-	// still get its own range, even in a batch with later faults.
-	const bad = "bad\n"
-	data := bad + resetFrame + bad + resultFrame + "cut"
-	in, d := p.decode(t, data, "")
-	save := func() error { return p.commit(ctx, k, in, d) }
-	p.exec(t, `CREATE TRIGGER skip_cut BEFORE UPDATE OF bad_count ON box_processes
-		WHEN NEW.bad_count=4
-		BEGIN SELECT RAISE(IGNORE); END`)
-	refused(t, "missing truncated frame", save())
-	p.progress(t, k, old, 2)
-	p.exec(t, "DROP TRIGGER skip_cut")
-	check(t, save())
-	p.restart(t)
-	p.faultAt(t, old.Stdout, old.Stdout+int64(len(bad)), "malformed")
-	p.progress(t, k, checkpoint{old.Stdout + int64(len(data)), 0, decoder{d.Version, d.State}}, 3)
-	check(t, save())
-	p.runAt(t, old.Stdout, old.Stdout+int64(len(data)), 4, "malformed", true)
-	d.Observations[0].Payload = []byte(`{"code":"truncated"}`)
-	refused(t, "changed grouped fact", save())
-	p.decisions(t, k, "applied0,recorded0,refused0")
-	p.driverTurn(t, secondLine)
-	_, _, err := p.saveLine(ctx, k, message("late"), blocks(), func() (inputLine, error) { return encoded(firstLine) })
-	refused(t, "hold after replay", err)
+	p.decisions(t, p.k, "refused0,refused0,refused0")
 }

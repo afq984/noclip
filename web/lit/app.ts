@@ -57,6 +57,7 @@ import {
 import "./new-box.ts";
 import "./new-agent.ts";
 import { newAgent, shownFolder, newDraft } from "./agent-start.ts";
+import { reportOf } from "./harness.ts";
 import {
   resumeOffered,
   composerLine,
@@ -518,7 +519,7 @@ export class HubApp extends SignalWatcher(LitElement) {
   private composerControl(target: EventTarget | null) {
     return (
       target instanceof Element &&
-      !!target.closest("button, textarea, input, a, label, select")
+      !!target.closest("button, textarea, input, a, label, select, .att")
     );
   }
   private navigate(path: string) {
@@ -1052,7 +1053,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                     ? () => (this.agentStop = a.box)
                     : undefined,
                 )
-              : lostOutcome(a)
+              : lostOutcome(a) && !a.driver?.cutOff
                 ? html`<div
                     class=${`outcome-card ${turnWaitsForBox(m, a) ? "outcome-card--quiet" : ""}`}
                     data-testid="outcome-unknown"
@@ -1120,7 +1121,6 @@ export class HubApp extends SignalWatcher(LitElement) {
             : nothing
         }
         ${fileNotice ? html`<p class="start-why" role="status">${fileNotice}</p>` : nothing}
-        ${attachmentTray(m, (chip) => (this.commentsFor = { a, chip }))}
         ${line?.show === "resume" && line.above ? refusalNote(line.above) : nothing}
         <span class="sr-only" aria-live="polite"
           >${rows.length ? `${rows.length} command${rows.length === 1 ? "" : "s"}` : ""}</span
@@ -1176,6 +1176,7 @@ export class HubApp extends SignalWatcher(LitElement) {
               );
           }}
         >
+          ${attachmentTray(m, (chip) => (this.commentsFor = { a, chip }))}
           ${attachButton(m)}${
             model
               ? agentModelButton(a, () => m.picking.set(`${a.m}/${a.term}`))
@@ -1696,18 +1697,19 @@ export class HubApp extends SignalWatcher(LitElement) {
     const m = this.hub;
     // A box's folder is written from its home, as where it was chosen.
     const cwd = a?.cwd && box ? shownFolder(a.cwd) : a?.cwd;
-    const rest = `· ${a?.kind ?? "History"}${cwd ? ` · ${cwd}` : ""}`;
-    if (!box)
+    // By the name the hub reports for its harness, where it does.
+    const program = a ? (reportOf(m, a.kind)?.name ?? a.kind) : "History";
+    const rest = `· ${program}${cwd ? ` · ${cwd}` : ""}`;
+    if (!box) {
+      // An old conversation from a terminal of this computer, or else its machine.
+      const place =
+        !a && m.machine === "local"
+          ? "Terminal"
+          : placeName(m, m.machine ?? "");
       return html`<span class="where"
-        >${a ? "·" : ""}
-        ${
-          // An old conversation from a terminal of this computer.
-          !a && m.machine === "local"
-            ? "Terminal"
-            : placeName(m, m.machine ?? "")
-        }
-        ${rest}</span
+        >${a ? "·" : ""} ${place} ${a || place ? rest : rest.slice(2)}</span
       >`;
+    }
     // In parts, so that a long label or path is cut and the box's state never is.
     return html`<span class="where where--box"
       ><span class="where-label">· ${boxName(box)}</span>
@@ -1751,8 +1753,8 @@ export class HubApp extends SignalWatcher(LitElement) {
       <div class="empty">
         <h2>Pick an agent</h2>
         <p>
-          ${needWords(needs.length)}. Alt+N opens the next one; Alt+↑ and Alt+↓
-          move through the list.
+          ${needs.length ? needWords(needs.length) : "No agent needs you now"}.
+          Alt+↑ and Alt+↓ move through the list.
         </p>
         ${
           needs[0]
@@ -1887,8 +1889,10 @@ export class HubApp extends SignalWatcher(LitElement) {
   }
   private historyView() {
     const m = this.hub;
-    // What's in the list of agents anyway isn't repeated here, except to a search.
-    const searching = this.query.trim() !== "";
+    // What's in the list of agents anyway isn't repeated here, except to a search. What's on
+    // screen goes by the search that was answered, not by what's typed since.
+    const searched = m.historyFor.trim(),
+      searching = searched !== "";
     const rows = searching
       ? m.history
       : m.history.filter((row) => !this.inList(row));
@@ -1907,7 +1911,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         .value=${this.query}
         @input=${(e: Event) => {
           this.query = (e.target as HTMLInputElement).value;
-          m.send({ t: "history.query", id: m.id(), q: this.query });
+          m.searchHistory(this.query);
         }}
       />
       ${!m.online ? html`<p>Search needs the hub.</p>` : nothing}
@@ -1929,16 +1933,30 @@ export class HubApp extends SignalWatcher(LitElement) {
           ? html`<div class="history-rows">
               ${rows.map((row) => this.pastRow(row, away))}
             </div>`
-          : html`<div class="empty">
-              <span class="empty-mark">◷</span>
-              <h2>
-                ${m.history.length ? "No past conversations" : "No conversations yet"}
-              </h2>
-              <p>
-                ${m.history.length ? "Search also finds the agents in your list." : "They appear once the hub has seen an agent."}
-              </p>
-              ${this.connection.mock ? html`<small>The mock hub has no saved history.</small>` : nothing}
-            </div>`
+          : // Offline nothing can be searched: only the line above says so, also of a search
+            // that found nothing before.
+            !m.online && (this.query.trim() || searching)
+            ? nothing
+            : html`<div class="empty">
+                <span class="empty-mark">◷</span>
+                <h2>
+                  ${
+                    searching
+                      ? `Nothing found for “${searched}”`
+                      : m.history.length
+                        ? "No past conversations"
+                        : "No conversations yet"
+                  }
+                </h2>
+                ${
+                  searching
+                    ? nothing
+                    : html`<p>
+                        ${m.history.length ? "Search also finds the agents in your list." : "They appear once the hub has seen an agent."}
+                      </p>`
+                }
+                ${this.connection.mock ? html`<small>The mock hub has no saved history.</small>` : nothing}
+              </div>`
       }
     </div>`;
   }

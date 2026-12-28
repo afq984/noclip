@@ -9,8 +9,9 @@ The hub opens a turn at the prompt write using the line UUID. There is no receip
 Match a result to that UUID before closing the turn. An RPC error fails the turn.
 Results preserve the exact stop reason. `end_turn` reports completed, `cancelled`
 reports interrupted, and `max_tokens`, `max_turn_requests` and `refusal` report failed.
-Completed describes the protocol turn. A provider failure can appear only in a
-message chunk followed by `end_turn`. An unfamiliar reason suspends dispatch.
+A turn that an error stopped also has `end_turn`, and says the error only as its last
+message, which starts with `⚠ agent executor error: `: it reports failed, with those words.
+An unfamiliar reason suspends dispatch.
 EOF leaves an unanswered prompt unresolved.
 `ask_question` ends the turn, and the next prompt is the answer, whatever it says.
 A result's `question` is the call that is still open. The updates of the call say so:
@@ -65,7 +66,9 @@ after draining the process. `Refresh` returns changes for `conv.Pages.Take`.
 Use `Before` and `Entry` for earlier pages and text fetches in that generation.
 
 The SQLite step supplies the text and status. A keyed chunk wakes the
-reader even after a result. Reads are at least 100 ms apart. Unfinished
+reader even after a result. Antigravity asks the model again after some errors, up to
+eight times in two and a half minutes, with a row for each. Those are `error` notices, and
+the one that ends the turn is `failed`. Reads are at least 100 ms apart. Unfinished
 steps get another look every half second for up to two minutes without
 new frames. Each read has a five-second deadline. Transactions copy at
 most 64 steps, stopping after 4 MiB. A row over 8 MiB gets a notice.
@@ -89,6 +92,9 @@ A missing or ambiguous prompt stays unnamed. The hub maps line IDs
 to senders. It does all this in `boxes/agylinks.go`, for the two prompts written last: with
 each new step or call until the row is found, at the result, and after a restart. `End`, read
 just before a prompt is written, is below its row, whatever late output leads to.
+A turn can end with nothing that leads to its prompt: an error, or an Interrupt before the
+first word. Its prompt is then the only user step after that `End` and not after the next
+prompt's, if it has the words that were sent. `Prompts` gives these steps.
 
 In the hub, `boxes/agyview.go` has one reader for each run. Frames wait there for the
 next read, so nothing waits for the file. Every page is served from a copy of the last

@@ -148,6 +148,14 @@ export class HubState {
   set pending(value: Pending[]) {
     this._pending.set(value);
   }
+  private _historyFor = new Signal.State("");
+  /** What was searched for where `history` was answered: "" for all of it. */
+  get historyFor() {
+    return this._historyFor.get();
+  }
+  set historyFor(value: string) {
+    this._historyFor.set(value);
+  }
   private _history = new Signal.State<HistoryRow[]>([]);
   get history() {
     return this._history.get();

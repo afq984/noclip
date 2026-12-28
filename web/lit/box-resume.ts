@@ -47,6 +47,8 @@ function refusal(
 ) {
   const { why, folder } = reply.detail ?? {};
   // Any live process of the harness on it, which may be the user's own: none in the list.
+  if (reply.code === "record_missing")
+    return "Can't resume: the agent's own record of this conversation is gone. Start a new agent instead.";
   if (reply.code === "session_held") {
     const held = model.agents.find(
       (a) => a.box?.box === box && a.box.agent === agent,

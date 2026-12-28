@@ -361,10 +361,11 @@ for (const size of sizes) {
   }) => {
     const page = await opened(newPage, size);
     await page.goto("/a/sandbox-2/unknown?mock=1");
-    const said = (await page
+    const message = page
       .locator("hub-transcript [role=status]")
-      .first()
-      .boundingBox())!;
+      .filter({ hasText: "sandbox-2 isn't connected" });
+    await expect(message).toBeVisible();
+    const said = (await message.boundingBox())!;
     const field = (await page.locator(".composer").boundingBox())!;
     expect(said.x).toBeCloseTo(field.x, 0);
   });

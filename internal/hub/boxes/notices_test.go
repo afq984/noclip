@@ -815,12 +815,11 @@ func TestNoticeAfterFault(t *testing.T) {
 	p.claude(t, p.b, secondLine, 2)
 	p.exec(t, "UPDATE box_starts SET starter='"+secondLine+"' WHERE agent='"+firstLine+"'")
 	p.exec(t, "UPDATE box_processes SET startup='ready'")
-	p.feed(t, startedFrame+resetFrame)
-	p.feed(t, resultFrame)
+	p.feed(t, startedFrame+resetFrame+resultFrame)
 	var results, notices int
 	check(t, p.db.DB.QueryRow(`SELECT (SELECT count(*) FROM box_events WHERE kind='result' AND decision='refused'),
 		(SELECT count(*) FROM box_requests WHERE request_key GLOB 'notice/*')`).Scan(&results, &notices))
-	if results != 1 || notices != 0 {
+	if results != 0 || notices != 0 {
 		t.Fatal(results, "refused results,", notices, "notices")
 	}
 }

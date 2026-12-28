@@ -3,9 +3,12 @@ package boxes
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/afq984/noclip/internal/box/launch"
@@ -123,6 +126,7 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 	var job, harness, session, starter, turn, home, started, by string
 	var opened int64
 	var operation string
+	var note string
 	var begun int64
 	var saved []byte      // the decoder's state, of an attempt that ended unready
 	var background []byte // and what a live one counts in the background
@@ -158,12 +162,19 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 			OR EXISTS (SELECT 1 FROM box_inputs i JOIN box_requests q USING(box,source,request_key)
 				JOIN box_starts o USING(box,instance,process)
 				WHERE i.box=d.box AND o.agent=d.agent AND q.kind='message' AND i.outcome<>'notWritten'),coalesce(s.operation,''),
-		coalesce((SELECT at FROM run_starts WHERE box=d.box AND job=d.job),0)
+		coalesce((SELECT at FROM run_starts WHERE box=d.box AND job=d.job),0),
+		coalesce((SELECT reason FROM box_stream_ranges f
+			WHERE (f.box,f.instance,f.process)=(p.box,p.instance,p.process)
+			AND f.kind='fault' AND f.reason GLOB 'auto:*' LIMIT 1),
+			CASE WHEN p.startup IS NOT 'ready' AND d.resume_job IS NOT NULL THEN
+				(SELECT f.reason FROM box_starts z JOIN box_stream_ranges f USING(box,instance,process)
+				WHERE z.box=d.box AND z.job=d.resume_job AND f.kind='fault' AND f.reason GLOB 'auto:*' LIMIT 1)
+			END,'')
 		FROM box_drivers d JOIN `+starts+` s USING(box,job)
 		LEFT JOIN box_processes p USING(box,instance,process)
 		WHERE d.box=? AND d.agent=?`, box, agent).Scan(&job, &harness, &r.disposition, &a.Name,
 		&started, &by, &starter, &session, &a.Cwd, &r.outcome, &r.startup,
-		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &asked, &a.CompletionSeq, &home, &saved, &background, &plans, &r.unread, &stopped, &told, &operation, &begun); err != nil {
+		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &asked, &a.CompletionSeq, &home, &saved, &background, &plans, &r.unread, &stopped, &told, &operation, &begun, &note); err != nil {
 		return hub.Agent{}, err
 	}
 	a.Kind, a.HarnessName = harness, cmp.Or(report(harness).Name, harness)
@@ -181,6 +192,12 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 	}
 	a.Driver = &hub.Driver{Run: job, StartedAt: begun, Resume: resume && r.disposition == "ended" && startsIn(box, harness), UserStopped: stopped}
 	a.Driver.State, a.Driver.Reason = r.driver()
+	if note != "" {
+		automaticStop(a.Driver, note)
+		if a.Driver.State == "stopped" {
+			a.Outcome = "unknown"
+		}
+	}
 	// What became of its turn can't be told of an agent that is followed no
 	// further: the app has it wait for the user, who can Stop it.
 	switch a.Driver.Reason {
@@ -221,13 +238,16 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 	if lost {
 		a.Outcome = "unknown"
 	}
-	if asks && r.disposition == "live" { // a suspended agent keeps them
+	if asks && (r.disposition == "live" || note != "") { // a suspended agent keeps them
 		var err error
 		if a.Questions, a.MoreQuestions, err = readQuestions(ctx, db, box, job); err != nil {
 			return hub.Agent{}, err
 		}
 	}
-	if turn != "" && a.Driver.State != "initializing" { // which takes no Interrupt
+	if note != "" {
+		a.Driver.ClosedQuestions, a.Questions, a.MoreQuestions = a.Questions, nil, 0
+	}
+	if turn != "" && a.Driver.State != "initializing" && note == "" { // which takes no Interrupt
 		a.Turn = turnHandle(job, opened)
 	}
 	if a.Driver.State == "live" && a.Driver.Reason == "" && !lost { // else what it does can't be told
@@ -271,6 +291,21 @@ var liveness = map[string]string{"starting": "pending", "initializing": "pending
 type run struct {
 	disposition, outcome, startup, input, fault string
 	exited, exitUnknown, moved, unread          bool // unread: output given up after a fault
+}
+
+func automaticStop(d *hub.Driver, note string) {
+	parts := strings.SplitN(note, ":", 5)
+	d.CutOff = parts[1]
+	d.UserStopped = false
+	if d.CutOff != "protocol" || len(parts) != 5 {
+		return
+	}
+	line, err := base64.StdEncoding.DecodeString(parts[4])
+	n, bad := strconv.Atoi(parts[3])
+	if err != nil || bad != nil {
+		return
+	}
+	d.BadLine = &hub.BadLine{Bytes: n, Kind: parts[2], Prefix: strings.ToValidUTF8(string(line[:min(len(line), 512)]), "�"), More: n > 512}
 }
 
 // driver is the attempt's state and reason, in api.md §2.9's words.

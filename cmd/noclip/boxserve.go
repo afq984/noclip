@@ -30,6 +30,7 @@ type hubBoxes struct {
 	hostAgents bool               // the user turned the host on
 	files      *boxes.Attachments // what messages to host agents may carry
 	mu         sync.Mutex
+	records    sync.Map       // [box, run] -> pending, found or missing
 	manager    *boxes.Manager // nil while boxes are off
 	closed     bool
 	runKey     []byte           // set before serving
@@ -392,6 +393,9 @@ func (h *hubBoxes) resume(serving hubServing) func(context.Context, boxes.AgentR
 			return "", fmt.Errorf("%w: %w", boxes.ErrUnknown, err)
 		}
 		run, err := m.ResumeAgent(ctx, setup, q)
+		if errors.Is(err, boxes.Refusal("record_missing")) {
+			h.records.Store([2]string{q.Box, q.Run}, "missing")
+		}
 		h.read(q.Box)
 		return run, err
 	}
@@ -456,10 +460,43 @@ func (h *hubBoxes) close() {
 	}
 }
 
+// A box can be offline. Never hold up publication for a session file read.
+// Retry inconclusive checks on the next list refresh. Resume checks again.
+func (h *hubBoxes) checkRecord(box, agent string, d *hub.Driver) {
+	run := d.Run
+	key := [2]string{box, run}
+	if v, loaded := h.records.LoadOrStore(key, "pending"); loaded {
+		d.Resume, d.MissingRecord, d.CheckingResume = v == "found", v == "missing", v == "pending"
+		return
+	}
+	go func() {
+		h.mu.Lock()
+		m, closed := h.manager, h.closed
+		h.mu.Unlock()
+		if m == nil || closed {
+			h.records.Delete(key)
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		found, err := m.HasRecord(ctx, box, agent, run)
+		if err != nil {
+			h.records.Delete(key)
+			return
+		}
+		status := "missing"
+		if found {
+			status = "found"
+		}
+		h.records.Store(key, status)
+		h.read(box)
+	}()
+}
+
 // tellBox is how the app's list is told of a box, with its agents as the records
 // have them, and of its agents alone. One reading at a time, so that an older one
 // never replaces a newer.
-func tellBox(db *store.Store, registry *state.Registry) (box func(hub.Box), agents func(box string)) {
+func tellBox(db *store.Store, registry *state.Registry, owner ...*hubBoxes) (box func(hub.Box), agents func(box string)) {
 	var turn sync.Mutex
 	logged := map[string]string{} // by box, the damaged records already named
 	read := func(box string) {
@@ -471,6 +508,21 @@ func tellBox(db *store.Store, registry *state.Registry) (box func(hub.Box), agen
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "noclip: box %s: its agents can't be listed: %v\n", box, err)
 			return
+		}
+		for i, a := range agents {
+			if a.Driver == nil || !a.Driver.Ended() || a.Driver.CutOff == "" {
+				continue
+			}
+			d := *a.Driver
+			agents[i].Driver = &d
+			if !d.Resume && !d.CheckingResume {
+				d.MissingRecord = d.State == "stopped"
+				continue
+			}
+			d.Resume, d.CheckingResume = false, true
+			if len(owner) > 0 {
+				owner[0].checkRecord(box, a.Term, &d)
+			}
 		}
 		registry.BoxAgents(box, agents)
 	}

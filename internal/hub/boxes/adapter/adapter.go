@@ -92,3 +92,12 @@ func UID(id string) string {
 	sum := sha256.Sum256([]byte(id))
 	return fmt.Sprintf("%x", sum[:8])
 }
+
+// Optional treats an explicit JSON null like an omitted field, as
+// encoding/json already does for pointer fields.
+func Optional(raw json.RawMessage) json.RawMessage {
+	if string(raw) == "null" {
+		return nil
+	}
+	return raw
+}

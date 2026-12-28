@@ -48,7 +48,7 @@ var errReleaseWaiting = errors.New("waiting for exit, input settlement or confir
 
 // A fault can precede the last consumed byte. An open pipe can grow
 // beyond every observed end, even after the child has exited.
-func recordLoss(ctx context.Context, c *sql.Conn, k child, stream string, saved int64, got streamProgress, watch wire.Stream, discard, cut bool, kept string) (bool, error) {
+func recordLoss(ctx context.Context, c *sql.Conn, k child, stream string, saved int64, got streamProgress, watch wire.Stream, discard, cut bool) (bool, error) {
 	if got.End < saved || got.EOF && got.End != saved {
 		return false, errStale
 	}
@@ -79,9 +79,8 @@ func recordLoss(ctx context.Context, c *sql.Conn, k child, stream string, saved 
 	} else if watch.EOF && !watch.Gap && watch.End >= saved {
 		span.End = &watch.End
 	}
-	span.Reason = kept[:min(len(kept), 4096)]
 	// The fault's own line was logged when it was found (observations.go).
-	log.Printf("box %s: process %d: gave up %s from byte %d, %s %s", k.Box, k.Process, stream, span.Start, amount(span, watch), span.Reason)
+	log.Printf("box %s: process %d: gave up %s from byte %d, %s", k.Box, k.Process, stream, span.Start, amount(span, watch))
 	return true, saveRange(ctx, c, k, "loss", span)
 }
 
@@ -107,11 +106,17 @@ func (l localRecords) prepareRelease(ctx context.Context, c *sql.Conn, k child, 
 		return err
 	}
 	watch := pass.status[k]
-	lostOut, err := recordLoss(ctx, c, k, "stdout", out, got.Stdout, watch.Stdout, discard, pass.cut, l.keptNote(k, "stdout", out, watch.Stdout.End))
+	if got.Capped {
+		// A stopped reader never does a final empty read. Watch may already
+		// prove the committed position is the end.
+		got.Stdout.EOF = watch.Stdout.EOF && !watch.Stdout.Gap && watch.Stdout.End == out
+		got.Stderr.EOF = watch.Stderr.EOF && !watch.Stderr.Gap && watch.Stderr.End == diag
+	}
+	lostOut, err := recordLoss(ctx, c, k, "stdout", out, got.Stdout, watch.Stdout, discard, pass.cut)
 	if err != nil {
 		return err
 	}
-	lostErr, err := recordLoss(ctx, c, k, "stderr", diag, got.Stderr, watch.Stderr, discard, pass.cut, l.keptNote(k, "stderr", diag, watch.Stderr.End))
+	lostErr, err := recordLoss(ctx, c, k, "stderr", diag, got.Stderr, watch.Stderr, discard, pass.cut)
 	if err != nil {
 		return err
 	}
@@ -126,7 +131,7 @@ func (l localRecords) prepareRelease(ctx context.Context, c *sql.Conn, k child, 
 	return nil
 }
 
-// Pass an empty pass to recover a pending forget. Only explicit user
+// Pass an empty pass to recover a pending forget. Only an authorized
 // discard may abandon a stream. Serialize through the last reply with
 // readers and other approvals, including retries after a lost commit.
 func (r *router) release(ctx context.Context, k child, pass outputPass, discard bool) (err error) {
@@ -154,11 +159,6 @@ func (r *router) release(ctx context.Context, k child, pass outputPass, discard 
 		}
 	}()
 	args := []any{k.Box, k.Instance, k.Process, k.Job, k.ID, r.local.runtime}
-	if discard {
-		if err := r.keepUnread(ctx, k, pass); err != nil {
-			return err
-		}
-	}
 	if err := (records{r.local.db}).steersLeft(ctx, k.Box, k.Instance, k.Job); err != nil {
 		return err
 	}

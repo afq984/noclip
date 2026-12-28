@@ -1,6 +1,7 @@
 /** The commands an agent's harness takes, and the menu of them that "/" opens (api.md §2.9,
  * "Commands"). */
 import { html } from "lit";
+import { ref } from "lit/directives/ref.js";
 import { Signal } from "signal-polyfill";
 import type { Agent, AgentCommand, BoxRef } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
@@ -140,6 +141,24 @@ function commandName(name: string) {
         >`;
 }
 
+/** Marks the menu while more lies below what it shows, which fades it out there (style.css). */
+const fade = (menu: Element) =>
+  menu.classList.toggle(
+    "command-menu--more",
+    menu.scrollTop + menu.clientHeight < menu.scrollHeight - 1,
+  );
+/** One for every menu, made with the first: there is none where there is no screen. */
+let resized: ResizeObserver | undefined;
+/** After each draw, once the rows are laid out, and as the screen gives it more or less room. */
+const measured = (menu: Element | undefined) => {
+  if (!menu) return;
+  resized ??= new ResizeObserver((menus) =>
+    menus.forEach(({ target }) => fade(target)),
+  );
+  resized.observe(menu);
+  queueMicrotask(() => fade(menu));
+};
+
 export function commandMenu(
   rows: MenuRow[],
   {
@@ -171,6 +190,8 @@ export function commandMenu(
     role="listbox"
     aria-label="Commands"
     @mousedown=${(e: Event) => e.preventDefault()}
+    @scroll=${(e: Event) => fade(e.currentTarget as Element)}
+    ${ref((menu) => measured(menu))}
   >
     ${rows.map(
       (row, i) =>

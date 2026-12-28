@@ -211,18 +211,8 @@ func TestLiveFaultFirst(t *testing.T) {
 		check(t, f.db.DB.QueryRow("SELECT count(*)>0 FROM box_stream_ranges WHERE kind='fault'").Scan(&found))
 		return found
 	})
-	f.quiet(id, "a")
-	if got := f.run(t, id, "a"); got != "waiting open - kept live" {
-		t.Fatal("reads", got)
-	}
-	f.m.mu.Lock()
-	wake := f.m.wakes[id]
-	f.m.mu.Unlock()
-	for range 100 {
-		if len(wake) != 0 {
-			t.Fatal("it wakes itself for nothing")
-		}
-		time.Sleep(2 * time.Millisecond)
+	if d := f.ended(t, id, "a"); d.State != "failed" || d.CutOff != "protocol" || d.Resume || d.UserStopped || d.BadLine == nil || d.BadLine.Prefix != "nonsense" {
+		t.Fatalf("unready: %+v", d)
 	}
 }
 

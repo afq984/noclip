@@ -176,10 +176,9 @@ func TestReadExit(t *testing.T) {
 	p.reply(t, "stderr", 0, 0, "1", false)
 	p.reply(t, "stdout", 1, 0, "", true)
 	p.reply(t, "stderr", 1, 1, "2", false)
-	p.reply(t, "stdout", 1, 1, "", true)
-	p.reply(t, "stderr", 2, 2, "3", false)
-	p.reply(t, "stderr", 3, 3, "", true)
-	drained(t, ch, 1, 3)
+	if got := receive(t, ch); got.err != nil || !got.Capped {
+		t.Fatalf("fault: %+v", got)
+	}
 	var fault bool
 	check(t, p.db.DB.QueryRow(`SELECT code='truncated' AND start_offset=0 AND end_offset=1 AND stream='stdout'
 		FROM box_stream_ranges WHERE kind='fault'`).Scan(&fault))
@@ -369,10 +368,10 @@ func TestReadProtocol(t *testing.T) {
 }
 
 // Observe can stop at a refused effect even when Decode read farther.
-// Frame two must be decoded again with the state saved for frame one.
+// Frame two must never be applied or published after a session change.
 func TestReadShortCommit(t *testing.T) {
 	p := newOutputPeer(t)
-	const reset = `{"type":"conversation_reset"}` + "\n"
+	const reset = resetFrame
 	n := int64(len(reset))
 	end := n + int64(len(streamText))
 	calls := 0
@@ -381,26 +380,15 @@ func TestReadShortCommit(t *testing.T) {
 		if !in.StderrEOF || in.StdoutEOF {
 			return errors.New("wrong stream ended")
 		}
-		switch calls {
-		case 1:
-			if len(d.Live) != 1 || d.Stdout != end {
-				return errors.New("missing read-ahead")
-			}
-		case 2:
-			if in.Checkpoint.Stdout != n || in.Version == 0 || string(in.Stdout) != streamText || len(p.live) != 0 {
-				return errors.New("crossed the committed boundary")
-			}
+		if d.Stdout != end {
+			return errors.New("missing read-ahead")
 		}
 		return p.commit(ctx, k, in, d, spans...)
 	}
 	ch := p.run(t)
 	p.reply(t, "stdout", 0, 0, reset+streamText, false)
 	p.reply(t, "stderr", 0, 0, "", true)
-	p.reply(t, "stdout", end, end, streamMore, false)
-	end += int64(len(streamMore))
-	p.reply(t, "stdout", end, end, "", true)
-	drained(t, ch, end, 0)
-	if calls != 3 || !reflect.DeepEqual(p.live, []string{streamText, streamMore}) {
+	if got := receive(t, ch); got.err != nil || !got.Capped || got.savedOut != n || calls != 1 || len(p.live) != 0 {
 		t.Fatalf("commits %d, live %q", calls, p.live)
 	}
 	p.decisions(t, p.k, "refused0")
@@ -431,20 +419,19 @@ func TestReadGap(t *testing.T) {
 				p.reply(t, safe, 0, 0, data, false)
 			}
 			n := int64(len(data))
-			p.reply(t, safe, n, n, data, false)
-			p.reply(t, safe, 2*n, 2*n, "", true)
+
 			got := receive(t, ch)
 			check(t, got.err)
 			bad, good := got.Stdout, got.Stderr
 			if failed == "stderr" {
 				bad, good = good, bad
 			}
-			if bad != (streamProgress{Stalled: true}) || good != (streamProgress{End: 2 * n, EOF: true}) {
+			if bad != (streamProgress{Stalled: true, first: tc.reply.First}) || good != (streamProgress{End: n, Stalled: true}) {
 				t.Fatalf("gap result %+v", got)
 			}
 			var fault bool
 			check(t, p.db.DB.QueryRow(`SELECT stream=? AND kind='fault' AND start_offset=0 AND code='gap'
-				AND coalesce(end_offset,-1)=? AND reason='' FROM box_stream_ranges`, failed, tc.end).Scan(&fault))
+				AND coalesce(end_offset,-1)=? AND reason NOT GLOB 'auto:*' FROM box_stream_ranges`, failed, tc.end).Scan(&fault))
 			if !fault {
 				t.Fatal("incorrect gap")
 			}
@@ -464,14 +451,13 @@ func TestReadState(t *testing.T) {
 	ch := p.run(t)
 	p.reply(t, "stdout", 0, 0, streamText, false)
 	p.reply(t, "stderr", 0, 0, "x", false)
-	p.reply(t, "stderr", 1, 1, "y", false)
-	p.reply(t, "stderr", 2, 2, "", true)
+
 	got := receive(t, ch)
 	check(t, got.err)
-	if !got.Stdout.Stalled || got.Stdout.EOF || !got.Stderr.EOF || len(p.live) != 0 {
+	if !got.Stdout.Stalled || got.Stdout.EOF || !got.Stderr.Stalled || len(p.live) != 0 {
 		t.Fatalf("bad state %+v", got)
 	}
-	p.progress(t, p.k, checkpoint{0, 2, decoder{90, []byte("a")}}, 0)
+	p.progress(t, p.k, checkpoint{0, 1, decoder{90, []byte("a")}}, 0)
 	var code string
 	check(t, p.db.DB.QueryRow("SELECT code FROM box_stream_ranges WHERE stream='stdout' AND start_offset=0").Scan(&code))
 	if code != "state" {
@@ -580,8 +566,9 @@ func TestReadFinalSuffix(t *testing.T) {
 	p.reply(t, "stdout", 0, 0, part, false)
 	p.reply(t, "stderr", 0, 0, "", true)
 	p.reply(t, "stdout", n, 0, "", true)
-	p.reply(t, "stdout", n, n, "", true)
-	drained(t, ch, n, 0)
+	if got := receive(t, ch); got.err != nil || !got.Capped {
+		t.Fatalf("fault: %+v", got)
+	}
 	p.decisions(t, p.k, "refused0")
 }
 

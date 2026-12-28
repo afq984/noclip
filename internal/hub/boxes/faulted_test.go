@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"log"
 	"os"
-	"path/filepath"
+
 	"strings"
 	"sync"
 	"testing"
@@ -56,7 +56,7 @@ func endFaulted(t *testing.T, grace time.Duration, agents []faultedAgent, ready,
 	}
 	acted(f, dirs)
 	for _, a := range agents {
-		// One has 34 MB to be read and saved before it counts as stopped.
+		// One has a full line to be read before it counts as stopped.
 		within(t, 2*time.Minute, a.name+" to be stopped", func() bool {
 			got, err := readAgent(t.Context(), f.db, id, a.name)
 			check(t, err)
@@ -110,48 +110,6 @@ func TestFaultedAgentEnds(t *testing.T) {
 	}
 }
 
-// keptOutput is what the file that an agent's record of lost stdout names holds.
-func keptOutput(t *testing.T, f *fleet, agent string) string {
-	t.Helper()
-	var reason string
-	check(t, f.db.DB.QueryRow(`SELECT r.reason FROM box_stream_ranges r JOIN box_starts s USING(box,instance,process)
-		WHERE r.box=? AND s.agent=? AND r.stream='stdout' AND r.kind='loss'`, f.ids[0], agent).Scan(&reason))
-	pattern, ok := strings.CutPrefix(reason, "kept in ")
-	if !ok {
-		t.Fatal(agent, ": the record says ", reason)
-	}
-	pattern, _, _ = strings.Cut(pattern, ";")
-	paths, err := filepath.Glob(pattern)
-	check(t, err)
-	var all []byte
-	for _, path := range paths {
-		b, err := os.ReadFile(path)
-		check(t, err)
-		all = append(all, b...)
-	}
-	return string(all)
-}
-
-// An agent whose unread output can't be saved isn't released until it can be.
-func TestFaultedAgentNotReleasedUnsaved(t *testing.T) {
-	f, _ := endFaulted(t, time.Second, []faultedAgent{{"crash", `head -c 34000000 /dev/zero | tr '\0' x; echo; echo boom; exit 1`, "output_lost"}},
-		func(f *fleet, _ map[string]string) {
-			check(t, os.WriteFile(f.db.LostDir(), nil, 0600)) // no folder can be made there
-		}, func(f *fleet, _ map[string]string) {
-			until(t, "the exit", func() bool { return strings.HasSuffix(f.run(t, f.ids[0], "crash"), " 1 kept live") })
-			until(t, "the refusal", func() bool {
-				return strings.Contains(log.Writer().(*logged).String(), "not released, as its unread stdout can't be saved")
-			})
-			if got := f.run(t, f.ids[0], "crash"); !strings.HasSuffix(got, " 1 kept live") {
-				t.Fatal("released with its output unsaved:", got)
-			}
-			check(t, os.Remove(f.db.LostDir()))
-		})
-	if got := keptOutput(t, f, "crash"); !strings.HasSuffix(got, "x\nboom\n") {
-		t.Fatalf("saved %d bytes", len(got))
-	}
-}
-
 // A message an ended agent was written never reads as not sent, though its
 // receipt may be among what wasn't read. A Stop ends one that hangs on half a
 // line too.
@@ -189,12 +147,91 @@ func TestFaultedAgentStillOpen(t *testing.T) {
 		t.Fatal(state, outcome)
 	}
 	wantLogged(t, said, "(oversized)")
-	// What wasn't read is saved, and its record says where: all that follows a
-	// line too long, and a half line that something holds open.
-	if got := keptOutput(t, f, "sent"); len(got) < 34000000 || !strings.HasSuffix(got, `"command_uuid":"x"}`+"\n") {
-		t.Fatalf("saved %d bytes of sent", len(got))
+
+}
+
+func TestAutomaticStop(t *testing.T) {
+	old := stopGrace
+	stopGrace = 150 * time.Millisecond
+	t.Cleanup(func() { stopGrace = old })
+	f := liveFleet(t, 1)
+	id := f.ids[0]
+	dir := f.agent(t, id, "bad", `trap '' TERM; echo '{"type":"future","extra":true}'; wait go; echo broken; echo later; while needed; do sleep .03; done`)
+	f.ready(t, id, "bad")
+	check(t, os.WriteFile(dir+"/go", nil, 0600))
+	d := f.ended(t, id, "bad")
+	if d.CutOff != "protocol" || d.UserStopped || d.BadLine == nil || d.BadLine.Prefix != "broken" || !d.Resume {
+		t.Fatalf("%+v line %+v", d, d.BadLine)
 	}
-	if got := keptOutput(t, f, "held"); got != `{"type":"assist` {
-		t.Fatalf("saved %q of held", got)
+}
+
+func TestAutomaticCodex(t *testing.T) {
+	withCodex(t)
+	f := liveFleet(t, 1)
+	id := f.ids[0]
+	f.codexAgent(t, id, "x", map[string]string{"thread": thread1, "says-thread": codexTurn(thread1, "one", "inProgress") + "broken\n"})
+	d := f.ended(t, id, "x")
+	if d.CutOff != "protocol" || d.UserStopped || d.BadLine == nil || d.BadLine.Prefix != "broken" {
+		t.Fatalf("%+v line %+v", d, d.BadLine)
 	}
+}
+
+func TestAutomaticQuestion(t *testing.T) {
+	f := liveFleet(t, 1)
+	id := f.ids[0]
+	askLine := strings.Replace(ask(requestID(1), "AskUserQuestion", `,"requires_user_interaction":true`), `"input":{}`, `"input":`+twoQuestions, 1)
+	dir := f.agent(t, id, "q", "printf '%s' '"+startedFrame+"'; "+askLine+"wait go; echo broken; "+idles)
+	until(t, "open question", func() bool {
+		a, err := readAgent(t.Context(), f.db, id, "q")
+		return err == nil && len(a.Questions) == 1
+	})
+	check(t, os.WriteFile(dir+"/go", nil, 0600))
+	d := f.ended(t, id, "q")
+	if d.CutOff != "protocol" || len(d.ClosedQuestions) != 1 || len(d.ClosedQuestions[0].Parts) != 2 {
+		t.Fatal(d)
+	}
+}
+
+// The hub opens an older checkpoint after the box has already retired
+// the acknowledged output. The discrepancy belongs to the hub.
+func TestOlderOutputCheckpoint(t *testing.T) {
+	f := liveFleet(t, 1)
+	id := f.ids[0]
+	for _, name := range []string{"a", "b", "c"} {
+		f.agent(t, id, name, `say 1; say 2; `+idles)
+		f.ready(t, id, name)
+		until(t, "second message", func() bool { return heardFrom(f, name, "2") })
+	}
+	f.m.Bar()
+	if !f.m.Close() {
+		t.Fatal("hub didn't close")
+	}
+	f.m = nil
+	f.exec(t, `UPDATE box_processes SET stdout_consumed=0,adapter_version=NULL,adapter_state=NULL WHERE box=?`, id)
+	f.hub(t)
+	f.opened(t, id)
+	for _, name := range []string{"a", "b", "c"} {
+		until(t, "gap", func() bool { d := f.driverOf(t, id, name); return d.CutOff != "" || d.Reason == "stalled" })
+		if d := f.driverOf(t, id, name); d.State != "live" || d.CutOff != "" {
+			t.Errorf("%s: %+v", name, d)
+		}
+	}
+}
+
+func TestCodexFutureStatus(t *testing.T) {
+	withCodex(t)
+	f := liveFleet(t, 1)
+	id := f.ids[0]
+	f.codexAgent(t, id, "future", map[string]string{"thread": thread1, "says-thread": codexTurn(thread1, "one", "inProgress") + codexTurn(thread1, "one", "budgetReached")})
+	suspendedTurn(t, f, id, "future")
+}
+
+func suspendedTurn(t *testing.T, f *fleet, id, name string) {
+	t.Helper()
+	until(t, "unknown turn outcome", func() bool { d := f.driverOf(t, id, name); return d.CutOff != "" || d.Reason == "output_unusable" })
+	if d := f.driverOf(t, id, name); d.State != "live" || d.CutOff != "" || f.turnOf(t, id, name) == "" {
+		t.Fatalf("%+v", d)
+	}
+	f.stopAgent(t, id, name)
+	f.ended(t, id, name)
 }

@@ -367,6 +367,31 @@ test.describe("desk", () => {
     await expect(added(page)).toHaveText("kept");
   });
 
+  test("a new comment with nothing written is called off, not deleted", async ({
+    page,
+  }) => {
+    await open(page);
+    await file(page);
+    await number(page, 4).click();
+    const action = (name: string) =>
+      view(page).getByRole("button", { name, exact: true });
+    await expect(action("Cancel")).toBeVisible();
+    await expect(action("Delete")).toHaveCount(0);
+    await writing(page).fill("kept");
+    await expect(action("Delete")).toBeVisible();
+    // Still new while its field is up, whatever was in it meanwhile.
+    await writing(page).fill(" ");
+    await expect(action("Cancel")).toBeVisible();
+    await writing(page).fill("kept");
+    await view(page).getByRole("button", { name: "Add comment" }).click();
+    // One that was added before is deleted, also when its words are gone.
+    await added(page).click();
+    await writing(page).fill("");
+    await expect(action("Delete")).toBeVisible();
+    await action("Delete").click();
+    await expect(added(page)).toHaveCount(0);
+  });
+
   test("a comment made from a subagent's page goes to its agent", async ({
     page,
   }) => {

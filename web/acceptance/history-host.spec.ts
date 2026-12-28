@@ -241,7 +241,7 @@ test("an old conversation that's open says nothing when the link drops", async (
   await expect(page.getByText(/unreachable|saved copy/)).toHaveCount(0);
 });
 
-test("an agent that ends while its screen is up leaves the transcript", async ({
+test("an agent that ends while its screen is up offers Agents and History", async ({
   page,
 }) => {
   await page.goto("/a/local/claude?mock=1");
@@ -249,5 +249,9 @@ test("an agent that ends while its screen is up leaves the transcript", async ({
   await expect(page.locator("hub-screen")).toBeVisible();
   await page.evaluate(() => window.__mockHub!.removeAgent("local", "claude"));
   await expect(page.locator("hub-screen")).toHaveCount(0);
-  await expect(page.locator("hub-transcript")).toBeVisible();
+  const pane = page.getByTestId("conversation");
+  await expect(pane).toContainText("This agent isn't here any more.");
+  await expect(pane.getByRole("button", { name: "Agents" })).toBeVisible();
+  await expect(pane.getByRole("button", { name: "History" })).toBeVisible();
+  await expect(pane.locator(".spinner")).toHaveCount(0);
 });

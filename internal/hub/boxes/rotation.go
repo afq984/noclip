@@ -3,9 +3,11 @@ package boxes
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"slices"
 	"time"
 
+	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/wire"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
@@ -157,6 +159,22 @@ func (r *router) readBox(ctx context.Context, known []child, prev outputPass, co
 		pass.More = pass.More || got.More
 		full = full || got.Stdout.Full || got.Stderr.Full
 	}
+	for _, k := range known {
+		got, p := pass.seen[k], pass.status[k]
+		if got.automatic || !got.Capped {
+			continue
+		}
+		over := r.overLimit(ctx, k, &got, p)
+		pass.seen[k] = got
+		if !over {
+			continue
+		}
+		if err := r.limitUnread(ctx, k); err != nil {
+			return outputPass{}, err
+		}
+		got.automatic = true
+		pass.seen[k] = got
+	}
 	if full && r.setUnreadAside(ctx, known, pass) {
 		pass.More = true
 		pass.Stalled = nil
@@ -175,6 +193,67 @@ func (r *router) readBox(ctx context.Context, known []child, prev outputPass, co
 		}
 	}
 	return pass, nil
+}
+
+// A suspended agent must not consume the shared journal indefinitely.
+// Gaps and emergency acknowledgements can outrun the saved offsets.
+// Keep those offsets intact for admission and loss accounting.
+const unreadLimit = 64 << 20
+
+func (r *router) overLimit(ctx context.Context, k child, got *readProgress, p wire.Process) bool {
+	first := func(name string, stream streamProgress, saved int64) int64 {
+		if to, ok := r.dropped.Load(agentFailure{k, name}); ok {
+			saved = max(saved, to.(int64))
+		}
+		return max(saved, stream.first)
+	}
+	full := func() bool {
+		out := max(0, p.Stdout.End-first("stdout", got.Stdout, got.savedOut))
+		diag := max(0, p.Stderr.End-first("stderr", got.Stderr, got.savedErr))
+		return out >= unreadLimit-diag
+	}
+	if !full() {
+		return false
+	}
+	if !got.restored {
+		return true
+	}
+	// A restored suspension skipped both reads. Ask at the watched ends
+	// without acknowledging anything. In doubt leave the agent suspended.
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	confirm := func(name string, end int64, stream *streamProgress) bool {
+		if end == 0 {
+			return true
+		}
+		out, err := r.client.Read(ctx, k.Process, name, end, 0)
+		if gap, ok := errors.AsType[*client.GapError](err); ok {
+			stream.first = gap.First
+			return true
+		}
+		stream.first = out.First
+		return err == nil
+	}
+	if !confirm("stdout", p.Stdout.End, &got.Stdout) || !confirm("stderr", p.Stderr.End, &got.Stderr) {
+		return false
+	}
+	got.restored = false
+	return full()
+}
+
+func (r *router) limitUnread(ctx context.Context, k child) error {
+	return r.local.db.Tx(ctx, func(c *sql.Conn) error {
+		result, err := c.ExecContext(ctx, `UPDATE box_stream_ranges SET reason='auto:limit:'||substr(reason,1,900)
+			WHERE box=? AND instance=? AND process=? AND kind='fault' AND reason NOT GLOB 'auto:*' AND `+canCutOff, k.Box, k.Instance, k.Process)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err != nil || n == 0 {
+			return err
+		}
+		return markClosing(ctx, c, k)
+	})
 }
 
 // Recovery can still run user-directed cleanup. Recheck the exact
@@ -196,4 +275,32 @@ func (p outputPass) cleanup(ctx context.Context, k child, action func(context.Co
 		return err
 	}
 	return action(ctx, k)
+}
+
+// Several suspended agents below the individual limit can fill the shared
+// journal. Only after a durable fault, acknowledge through the watched ends.
+// Leave the saved offsets alone so release accounts for the entire loss.
+func (r *router) setUnreadAside(ctx context.Context, known []child, pass outputPass) (made bool) {
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	for _, k := range known {
+		if !pass.seen[k].Capped {
+			continue
+		}
+		p := pass.status[k]
+		for _, s := range []struct {
+			name string
+			end  int64
+		}{{"stdout", p.Stdout.End}, {"stderr", p.Stderr.End}} {
+			stream := agentFailure{k, s.name}
+			if to, ok := r.dropped.Load(stream); s.end == 0 || ok && to.(int64) >= s.end {
+				continue
+			}
+			if _, err := r.client.Read(ctx, k.Process, s.name, s.end, s.end); err == nil {
+				r.dropped.Store(stream, s.end)
+				made = true
+			}
+		}
+	}
+	return made
 }

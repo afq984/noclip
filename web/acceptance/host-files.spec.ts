@@ -298,6 +298,80 @@ test("a file that can't be sent says why and holds Send", async ({ page }) => {
   }
 });
 
+test("the files stand in the message field, and a refused one comes into view", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await ready(page);
+  await field(page).fill("Look at these.");
+  await input(page).setInputFiles([
+    notes("the first long name of notes.md"),
+    notes("the second long name of notes.md"),
+    { name: "a.zip", mimeType: "application/zip", buffer: Buffer.alloc(4) },
+  ]);
+  const form = page.locator("form.composer");
+  await expect(form.getByTestId("file-chip")).toHaveCount(3);
+  // Above the words, and clear of the field's edges.
+  const [whole, first, words] = await Promise.all(
+    [form, chips(page).first(), field(page)].map(
+      async (one) => (await one.boundingBox())!,
+    ),
+  );
+  expect(first!.y).toBeGreaterThan(whole!.y);
+  expect(first!.y + first!.height).toBeLessThanOrEqual(words!.y);
+  await expect(chips(page).last()).toContainText("Can't send .zip files");
+  await expect(chips(page).last()).toBeInViewport({ ratio: 1 });
+  // A tap on a chip isn't one on the field.
+  await field(page).blur();
+  await chips(page).last().locator("small").click();
+  await expect(field(page)).not.toBeFocused();
+  // Scrolled away from, it isn't brought back by what's typed.
+  const row = page.getByTestId("file-tray");
+  await row.evaluate((row) => (row.scrollLeft = 0));
+  await field(page).fill("Look at these two.");
+  await expect(chips(page).last()).not.toBeInViewport({ ratio: 1 });
+});
+
+test("a refused file with a long name keeps its reason and Remove on a narrow phone", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await ready(page);
+  await input(page).setInputFiles([
+    notes(),
+    notes("two.md"),
+    {
+      name: "Review notes 2026-12-28 signed copy of the whole thing.zip",
+      mimeType: "application/zip",
+      buffer: Buffer.alloc(4),
+    },
+  ]);
+  const chip = chips(page).last();
+  const remove = chip.getByRole("button", { name: /^Remove / });
+  const seen = async () => {
+    await expect(remove).toBeInViewport();
+    // Within its row from side to side.
+    const [row, button] = await Promise.all(
+      [page.getByTestId("file-tray"), remove].map(
+        async (one) => (await one.boundingBox())!,
+      ),
+    );
+    expect(button.x).toBeGreaterThanOrEqual(row.x);
+    expect(button.x + button.width).toBeLessThanOrEqual(row.x + row.width);
+    await expect(chip.locator("small")).toBeInViewport({ ratio: 1 });
+    expect(
+      await chip
+        .locator("small")
+        .evaluate((e) => e.scrollWidth <= e.clientWidth),
+    ).toBe(true);
+  };
+  await seen();
+  // With the keyboard up.
+  await field(page).focus();
+  await page.setViewportSize({ width: 320, height: 305 });
+  await seen();
+});
+
 test("too much for one message, and too many files", async ({ page }) => {
   await ready(page);
   await page.evaluate(() =>

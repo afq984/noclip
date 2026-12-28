@@ -228,6 +228,15 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
       boxOffer(selected, !!m.boxSupport?.off)?.press === "start"
         ? selected
         : undefined;
+    const refusal =
+      !stopped && start.refusal
+        ? startRefused(m, start.refusal, (place) =>
+            start.choose(m, { place, typed: place }),
+          )
+        : nothing;
+    // The box home warning has a path and can offer a button. It needs
+    // more room than the note above the message without moving a place.
+    const abovePlaces = start.refusal?.detail?.why === "box_home";
     const note = selected && this.placeNote(selected);
     const room = new Set(
       harnesses.flatMap(({ harness, label }) =>
@@ -279,6 +288,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
       >
         <div class="places-list" role="group" aria-labelledby="where">
           <div class="places-notes">
+            ${abovePlaces ? refusal : nothing}
             ${
               start.filesLeft
                 ? html`<p class="box-notice" role="status">
@@ -341,13 +351,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
       <div class="dock">
         <div class="dock-inner">
           <div class="start-notes">
-            ${
-              !stopped && start.refusal
-                ? startRefused(m, start.refusal, (place) =>
-                    start.choose(m, { place, typed: place }),
-                  )
-                : nothing
-            }
+            ${abovePlaces ? nothing : refusal}
             <p class="host-note" aria-live="polite">
               ${
                 // Reserve room for the notes so a tap doesn't move the places.
@@ -422,7 +426,6 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
                 : nothing
             }
           </div>
-          ${tray}
           <form
             class="composer new-composer"
             @submit=${(event: Event) => {
@@ -430,6 +433,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
               this.submit();
             }}
           >
+            ${tray}
             <textarea
               class="field"
               aria-label="Message"

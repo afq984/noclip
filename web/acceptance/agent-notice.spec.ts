@@ -1,5 +1,5 @@
 import { test, expect } from "../shared/browser-test.ts";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 // noclip's notice of an agent that this one started (api.md §2.9, `from.event`).
 
@@ -97,6 +97,53 @@ test.describe("on a phone", () => {
     await expect(report.locator("strong")).toHaveText("Done");
     await fold.click();
     await expect(ended!).not.toContainText("green");
+  });
+
+  test("a name and what happened to it read as one block", async ({ page }) => {
+    await open(page);
+    await tell(page, [
+      {
+        event: "ended",
+        text: "Everything is as it should be, nothing was changed.",
+        name: "Codex: review the adapter",
+      },
+      { event: "failed", name: "s" },
+    ]);
+    const [long, short] = await rows(page).all();
+    // The box of the letters themselves, not of what holds them.
+    const letters = (words: Locator) =>
+      words.evaluate((e) => {
+        const range = document.createRange();
+        range.selectNodeContents(e);
+        const { left, right, top, bottom } = range.getBoundingClientRect();
+        return { left, right, top, bottom };
+      });
+    // Too long to share the line: what happened stands close below, on one edge.
+    const fold = long!.locator("[aria-expanded]");
+    const name = await letters(long!.locator(".agent-notice-name bdi"));
+    const what = await letters(fold.locator("> span").first());
+    expect(what.top - name.bottom).toBeGreaterThanOrEqual(0);
+    expect(what.top - name.bottom).toBeLessThanOrEqual(12);
+    expect(Math.abs(what.left - name.left)).toBeLessThanOrEqual(1);
+    // Each still takes its own tap: the name opens the agent, the words unfold.
+    const under = ({ left, right, top, bottom }: typeof name) =>
+      page.evaluate(
+        ([x, y]) =>
+          document.elementFromPoint(x!, y!)!.closest("button")!.className,
+        [(left + right) / 2, (top + bottom) / 2],
+      );
+    expect(await under(name)).toBe("agent-notice-name");
+    expect(await under(what)).toBe("agent-notice-fold");
+    // A short name has its words a space away, and can still be tapped.
+    const s = await letters(short!.locator(".agent-notice-name bdi"));
+    const after = await letters(short!.getByText("didn't start"));
+    expect(Math.abs(after.top - s.top)).toBeLessThanOrEqual(1);
+    expect(after.left - s.right).toBeGreaterThan(0);
+    expect(after.left - s.right).toBeLessThanOrEqual(8);
+    const target = await short!.getByRole("button").boundingBox();
+    expect(target!.width).toBeGreaterThanOrEqual(44);
+    expect(target!.height).toBeGreaterThanOrEqual(44);
+    expect(await under(s)).toBe("agent-notice-name");
   });
 
   test("a tap on the name opens the agent, if it's in the list", async ({

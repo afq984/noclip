@@ -1,7 +1,7 @@
 import "./comment-list.ts";
 import { boxMachine } from "../shared/box-address.ts";
 import "./attachments.ts";
-import { ownWords } from "./own-words.ts";
+import { carryOpen, saidByUser } from "./own-fold.ts";
 import { html, nothing } from "lit";
 import { boxDropped, boxRecoveryText } from "../shared/recovery.ts";
 import type { Agent, TranscriptEvent } from "../shared/protocol.ts";
@@ -114,13 +114,16 @@ export function boxPending(
   events: TranscriptEvent[],
 ) {
   const wrong = trouble(model, m);
+  const echo = m.state?.promptUid,
+    message = `send:${m.rid}`;
+  if (echo) carryOpen(model, message, (e) => e.uid === echo);
   // The conversation can show it before the agent says it has started on it.
   if (!wrong && shows(events, m)) return nothing;
   const sends = model.boxSends;
   const a = model.agent!;
   // As it will look once it's in, so that nothing jumps.
   const said = html`<div class="msg-user pending">
-    ${ownWords(m.text)}${
+    ${saidByUser(model, m.text, message)}${
       m.comments
         ? html`<hub-sent-comments
             .model=${model}

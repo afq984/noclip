@@ -162,13 +162,10 @@ func TestOddUpdates(t *testing.T) {
 func TestFaults(t *testing.T) {
 	good := rpc("session/prompt", 9, `"result":{"stopReason":"end_turn"}`)
 	for _, bad := range []string{
-		"bad\n", "\xff\n", `{"jsonrpc":"2.0","method":"future","id":null}` + "\n",
+		"bad\n", "\xff\n",
 		rpc("initialize", 1, `"result":{"protocolVersion":2}`),
 		rpc("session/new", 2, `"result":{}`),
-		rpc("session/prompt", 3, `"result":null`),
-		strings.Replace(good, `"result"`, `"method":null,"result"`, 1),
 		strings.Replace(good, `"result"`, `"method":"","result"`, 1),
-		rpc("session/prompt", 5, `"result":{"stopReason":"cancelled"},"error":null`),
 		rpc("session/prompt", 6, `"error":{}`),
 		strings.Replace(good, id(9), "bad", 1),
 	} {
@@ -208,6 +205,25 @@ func TestLimitedOrRefusedPrompt(t *testing.T) {
 		if o.Kind != "result" || o.Correlation != id(4) || o.Turn != id(4) ||
 			json.Unmarshal(o.Payload, &p) != nil || p.StopReason != reason || p.Status != "failed" {
 			t.Errorf("%s: got %s %s", reason, o.Kind, o.Payload)
+		}
+	}
+}
+
+// A model's error, as 1.6.4 told of one. Words before the last message don't count.
+func TestEndedByError(t *testing.T) {
+	says := func(step, text string) string {
+		return update(session, `{"sessionUpdate":"agent_message_chunk","messageId":"`+step+`","content":{"type":"text","text":"`+text+`"}}`)
+	}
+	const failed = "\\n⚠ agent executor error: Error 429, Message: No more.\\n"
+	for frames, want := range map[string]string{
+		says("step-1", "I'll look.") + says("step-3", failed):  "failed Error 429, Message: No more.",
+		says("step-1", failed) + says("step-3", "It's there."): "completed ",
+		says("step-1", "It said:"+failed):                      "completed ",
+	} {
+		out := replay(t, session, []byte(frames+rpc("session/prompt", 4, `"result":{"stopReason":"end_turn"}`)))
+		var p struct{ Status, Error string }
+		if len(out.Observations) != 1 || json.Unmarshal(out.Observations[0].Payload, &p) != nil || p.Status+" "+p.Error != want {
+			t.Errorf("%+v, want %q", p, want)
 		}
 	}
 }
@@ -308,5 +324,21 @@ func TestOpenQuestion(t *testing.T) {
 				t.Error(tc.name, len(out.Observations), len(kept.Questions), err)
 			}
 		}
+	}
+}
+
+func TestOptionalFields(t *testing.T) {
+	missing := replay(t, session, []byte(rpc("session/prompt", 3, `"result":null`)))
+	if len(missing.Observations) != 1 {
+		t.Fatal(missing)
+	}
+	if code, _ := Suspends(missing.Observations[0]); code != "unmatched_reply" {
+		t.Fatal(code)
+	}
+	raw := rpc("session/prompt", 1, `"method":null,"result":{"stopReason":"end_turn"},"error":null`) + rpc("session/prompt", 2, `"result":null,"error":{"code":1,"message":"x"}`) +
+		`{"jsonrpc":"2.0","method":"future","id":null,"error":null}` + "\n"
+	out := replay(t, session, []byte(raw))
+	if len(out.Observations) != 2 || out.Observations[0].Kind != "result" || out.Observations[1].Kind != "result" || len(out.Live) != 1 {
+		t.Fatal(out.Observations)
 	}
 }

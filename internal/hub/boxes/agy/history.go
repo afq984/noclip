@@ -47,6 +47,18 @@ func (s Source) path() string {
 	return filepath.Join(s.Home, ".gemini/antigravity-cli/conversations", s.Session+".db")
 }
 
+// HasRecord checks for the conversation without opening the database.
+func (s Source) HasRecord() (bool, error) {
+	if !directory(s.Home) || !uuid.MatchString(s.Session) {
+		return false, ErrInput
+	}
+	info, err := os.Stat(s.path())
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	return err == nil && info.Mode().IsRegular() && info.Size() > 0, err
+}
+
 func (s Source) open() (*sql.DB, error) {
 	if !directory(s.Home) || !uuid.MatchString(s.Session) {
 		return nil, ErrInput

@@ -1181,18 +1181,23 @@ resolver, so private names may be visible.
   `why: "missing"` for the link. A conversation is saved from its first message on: where none was written to any run of
   the agent, the new run makes the session again under the same ID. Where one was written and not read, the first
   Resume fails `init_failed` with Claude Code's `No conversation found …`, and the next one does the same.
-- **An agent that ended with faulted output** is `stopped`, with Resume offered as usual: at once when both its outputs
-  have ended, else 10 to 30 s after its process is gone and what the box holds by then is read. What is given up is
-  recorded as a loss. The hub's log
-  has the stream, the kind of fault, where it is and the amount, and no conversation text: a line's own text, cut to 500
-  bytes, only where it isn't JSON, and only what stands before any `{` or `[`, as a crash message. A message whose
-  receipt was in it reads `unconfirmed`, never as not sent. `driver.reason`:
-  - `output_lost`: the app says "Part of its output may be missing."
-  - `session_moved`, after a change of session that no `/clear` explains: once stopped the app says "It switched to
-    another conversation, which noclip doesn't show. Resume returns to this one."
-- **Output that can't be read** while the agent runs. `driver.loss` says so, on an agent whose driver stays `stopping`.
-  Discarding it is after the first trial (council session 033), so `agent.discard` is refused `not_supported`. Stopping
-  the box ends the agent (`boxes/records.go:321–332`, not tested here), and `driverNote` says so.
+- **Automatic stop.** The hub saves the fault and closes input for an oversized line or a complete line
+  that isn't a UTF-8 JSON object. It skips blank lines and unknown notices. An object it cannot interpret safely
+  for a turn, request or reply suspends the agent, as does an unexpected session change.
+  A partial final line at EOF or output after a saved Stop never turns the end into an automatic stop.
+  A gap, an invalid offset, an uncertain match to the hub's records or an unfamiliar turn outcome
+  suspends the agent with Stop available. The hub never assumes a turn ended from an unknown status.
+  It uses the Stop signal timers. `driver.cutOff` is `protocol`
+  or `limit` when a suspended agent has 64 MiB unread still in the box across both pipes.
+  The run reports stopping, then stopped or failed if it never became ready. It never sets `userStopped`.
+  An idle agent cut off after readiness also needs attention. `closedQuestions` holds the last open prompts for
+  display. A held message comes back refused as `agent_gone`. A missing receipt still means unconfirmed.
+- For a protocol line, `driver.badLine` has `kind` (invalid, oversized or unexpected), `bytes` observed so far,
+  `prefix` (first 512 bytes as text), and `more` if longer. A gap has no line. Treat the text as untrusted.
+  Show it on request in the conversation only. The hub keeps the fault even after a new run is ready.
+- Cutoffs require explicit Resume. While checking for the agent's transcript, `checkingResume` is true.
+  A missing record gives `missingRecord` and no Resume. Recheck at Resume and refuse `record_missing` if gone.
+  A transcript may omit the last work. The app offers a new start when no run was ready or no record remains.
 
 **Driver states** (`driver`, sentences in `driverNote`). The box is checked first. A change that overtakes a request is
 refused `agent_state` with the state the hub then has (a closed input reads `stopping` or `stopped`, a process the box no

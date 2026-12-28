@@ -133,7 +133,9 @@ func decode(in Input, readAhead bool) (Output, error) {
 			break // wait for the rest of the line
 		}
 		if n == 0 && len(rest) < MaxLine { // cut off where the stream ended
-			d.fault(start, start+int64(len(rest)), "truncated")
+			if len(bytes.TrimSpace(rest)) != 0 {
+				d.fault(start, start+int64(len(rest)), "truncated")
+			}
 			d.out.Stdout = int64(len(in.Stdout))
 			break
 		}
@@ -143,8 +145,11 @@ func decode(in Input, readAhead bool) (Output, error) {
 		}
 		pos += n
 		d.out.Stdout = int64(pos)
+		if len(bytes.TrimSpace(rest[:n])) == 0 {
+			continue
+		}
 		var f fields
-		if !utf8.Valid(rest[:n]) || json.Unmarshal(rest[:n], &f) != nil || f.str("type") == "" {
+		if !utf8.Valid(rest[:n]) || json.Unmarshal(rest[:n], &f) != nil || f == nil {
 			d.fault(start, start+int64(n), "malformed")
 		} else if d.frame(start, start+int64(n), f, rest[:n]) {
 			continue
@@ -187,6 +192,19 @@ func (d *decoder) frame(start, end int64, f fields, raw []byte) bool {
 	case "stream_event", "assistant", "user", "system", "result":
 		d.out.Live = append(d.out.Live, Live{End: end, Type: typ, Frame: raw})
 	case "control_response", "control_request", "control_cancel_request":
+		if typ == "control_response" {
+			var response fields
+			if json.Unmarshal(f["response"], &response) != nil || response.str("request_id") == "" || response.str("subtype") == "" {
+				d.fault(start, end, "unmatched_reply")
+				return false
+			}
+		} else if f.str("request_id") == "" {
+			if typ == "control_cancel_request" {
+				return true
+			}
+			d.fault(start, end, "unmatched_reply")
+			return false
+		}
 		d.controlFrame(end, typ, f)
 	case "command_lifecycle", "conversation_reset":
 	default:

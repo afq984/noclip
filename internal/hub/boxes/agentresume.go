@@ -7,9 +7,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"time"
 
+	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub/boxes/agy"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
@@ -69,6 +72,15 @@ func (m *Manager) ResumeAgent(ctx context.Context, all Setup, q AgentResume) (st
 	case !a.Driver.Resume:
 		return "", AgentState(a.Driver.State)
 	}
+	if a.Driver.CutOff != "" {
+		found, err := m.HasRecord(ctx, q.Box, q.Agent, q.Run)
+		if err != nil {
+			return "", err
+		}
+		if !found {
+			return "", Refusal("record_missing")
+		}
+	}
 	intent := startIntent{Source: q.Device, Key: q.Key, Kind: "agent", Agent: q.Agent, Operation: "resume",
 		ExpectedJob: q.Run, AcceptIncompleteScan: q.AcceptIncompleteScan}
 	var folder, mode string // the folder in full, which a.Cwd isn't
@@ -112,6 +124,49 @@ func (m *Manager) ResumeAgent(ctx context.Context, all Setup, q AgentResume) (st
 	}
 	started, err := m.launch(ctx, open, intent, scanForStart, messaging{s.RunKey, s.DataHome}, in)
 	return started.Run, refusedSession(err)
+}
+
+// HasRecord checks a stopped agent's actual session before offering Resume.
+// A missing record must never silently turn a Resume into a fresh start.
+func (m *Manager) HasRecord(ctx context.Context, box, agent, run string) (bool, error) {
+	// A failed Resume may have no session of its own. Check the last
+	// ready run, which still owns the conversation.
+	var home, harness, session string
+	err := m.store.DB.QueryRowContext(ctx, `SELECT b.home,d.harness,coalesce(s.session,'')
+		FROM box_drivers d JOIN boxes b ON b.id=d.box JOIN box_starts s ON s.box=d.box AND s.job=d.resume_job
+		WHERE d.box=? AND d.agent=? AND d.job=? AND d.disposition='ended'`, box, agent, run).Scan(&home, &harness, &session)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, AgentState("run_changed")
+	}
+	if err != nil || session == "" {
+		return false, err
+	}
+	if box == launch.HostID {
+		if harness == "agy" {
+			return (agy.Source{Home: home, Session: session}).HasRecord()
+		}
+		view := codecs[harness].view
+		if view == nil || view.find == nil {
+			return false, nil
+		}
+		path, err := view.find(home, session)
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		info, err := os.Stat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return err == nil && info.Mode().IsRegular() && info.Size() > 0, err
+	}
+	if harness != "claude" {
+		return false, nil
+	}
+	part, err := m.readSession(ctx, box, session, 0, 1)
+	return part.Size > 0, err
 }
 
 // scanForStart looks whether a session that a start would open is open already.
