@@ -2009,10 +2009,18 @@ test("a refused folder is named, and a box's home offers its box", async ({
   const start = screen.getByRole("button", { name: "Start", exact: true });
   await screen.locator(".place", { hasText: "Box api" }).first().click();
   await field.fill("Tidy up");
+  const rowTop = () =>
+    screen
+      .locator(".place", { hasText: "Box api" })
+      .first()
+      .evaluate((el) => el.getBoundingClientRect().top);
+  const top = await rowTop();
   await page.evaluate(() => window.__mockHub!.failNextBox("folder"));
   await start.click();
   await expect(screen.getByRole("alert")).toHaveText(/^\s*No such folder: ~/);
-  await expect(screen.locator('[role="alert"] + .new-composer')).toBeVisible();
+  expect(await rowTop()).toBe(top);
+  await expect(screen.locator('.start-notes [role="alert"]')).toBeVisible();
+  await expect(screen.locator(".host-note")).toBeHidden();
   // Nothing was saved: the text and the choices stay.
   await expect(field).toHaveValue("Tidy up");
   await expect(start).toBeEnabled();

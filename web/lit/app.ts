@@ -1426,12 +1426,14 @@ export class HubApp extends SignalWatcher(LitElement) {
           <h2>
             ${m.online && m.authenticated ? "This agent isn't here any more." : "Can't reach the hub."}
           </h2>
-          <button class="btn btn-primary" @click=${() => this.navigate("/")}>
-            Agents
-          </button>
-          <button class="btn" @click=${() => this.navigate("/history")}>
-            History
-          </button>
+          <div class="agent-exits">
+            <button class="btn btn-primary" @click=${() => this.navigate("/")}>
+              Agents
+            </button>
+            <button class="btn" @click=${() => this.navigate("/history")}>
+              History
+            </button>
+          </div>
         </div>
       </section>`;
     return html`<section

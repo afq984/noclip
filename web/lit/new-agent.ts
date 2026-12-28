@@ -341,6 +341,13 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
       <div class="dock">
         <div class="dock-inner">
           <div class="start-notes">
+            ${
+              start.refusal
+                ? startRefused(m, start.refusal, (place) =>
+                    start.choose(m, { place, typed: place }),
+                  )
+                : nothing
+            }
             <p class="host-note" aria-live="polite">
               ${
                 // Reserve room for the notes so a tap doesn't move the places.
@@ -416,13 +423,6 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
             }
           </div>
           ${tray}
-          ${
-            start.refusal
-              ? startRefused(m, start.refusal, (place) =>
-                  start.choose(m, { place, typed: place }),
-                )
-              : nothing
-          }
           <form
             class="composer new-composer"
             @submit=${(event: Event) => {

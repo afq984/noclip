@@ -890,8 +890,13 @@ hub-new-agent {
   top: 0;
   background: var(--bg-content);
 }
-.new-agent .dock-inner > .box-notice[role="alert"] {
-  margin: 0 var(--space-2) var(--space-2);
+.start-notes:has(> [role="alert"]) :is(.host-note, .start-why) {
+  visibility: hidden;
+}
+.start-notes > .box-notice[role="alert"] {
+  grid-area: 1 / 1;
+  align-self: center;
+  margin: 0 var(--space-1) var(--space-2);
   color: var(--danger);
   max-height: 25dvh;
   overflow: auto;
@@ -3198,6 +3203,11 @@ body > .empty {
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   color: var(--text-muted);
+}
+.agent-exits {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-2);
 }
 .empty .btn {
   margin-top: var(--space-4);
