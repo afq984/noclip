@@ -251,7 +251,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
   @state() private accessor content: ChangeContent | undefined;
   /** Why there's nothing to show, and whether asking again may help. */
   @state() private accessor refused:
-    { words: string; again: boolean } | undefined;
+    { words: string; again: boolean; gone?: true } | undefined;
   /** The list of files is open, to jump from, or that of the revisions. */
   @state() private accessor listing: "" | "files" | "revisions" = "";
   /** The newest revision there was as this change was opened: a later one is news. */
@@ -408,7 +408,11 @@ export class HubChangeView extends SignalWatcher(LitElement) {
       const code = reply.t === "err" ? reply.code : "";
       this.refused =
         code === "not_found"
-          ? { words: "This change isn't here anymore.", again: false }
+          ? {
+              words: "This change isn't here anymore.",
+              again: false,
+              gone: true,
+            }
           : code === "not_supported"
             ? { words: "noclip can't show changes here.", again: false }
             : { words: "The change couldn't be loaded.", again: true };
@@ -754,6 +758,17 @@ export class HubChangeView extends SignalWatcher(LitElement) {
   }
 
   private stage() {
+    const { revision } = this.place!,
+      latest = this.latest();
+    // A later revision is known of: only this one may be gone, where the hub keeps
+    // no earlier ones.
+    if (this.refused?.gone && latest > revision)
+      return html`<div class="file-center">
+        <p role="status">Revision ${revision} isn't here anymore.</p>
+        <button class="btn" @click=${() => this.choose(latest)}>
+          Show revision ${latest}
+        </button>
+      </div>`;
     if (this.refused)
       return html`<div class="file-center">
         <p role="status">${this.refused.words}</p>
