@@ -171,3 +171,31 @@ test("Code shows its comments, strings and keywords", async ({ newPage }) => {
   await expect(prose.locator(".code-comment")).toHaveText(["// <img src=x>"]);
   await expect(prose.locator("img")).toHaveCount(0);
 });
+
+test("a wide phone table keeps short headers and times together", async ({
+  newPage,
+}) => {
+  const { prose, page } = await answer(
+    newPage,
+    sizes[1]!,
+    [
+      "Test suite | Last run | Typical time | Previous run | Peak memory | Result | Test count | Longest test | Slowest run | First run",
+      Array(10).fill("---").join(" | "),
+      Array(10).fill("34.2 s").join(" | "),
+    ].join("\n"),
+  );
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const cells = prose.locator("th,td");
+    await expect(cells).toHaveCount(20);
+    expect(
+      await cells.evaluateAll((cells) =>
+        cells.every((cell) => {
+          const range = document.createRange();
+          range.selectNodeContents(cell);
+          return range.getClientRects().length === 1;
+        }),
+      ),
+    ).toBe(true);
+  }
+});

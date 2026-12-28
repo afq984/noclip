@@ -4145,10 +4145,14 @@ table {
   /* Unlike "anywhere", a column is never narrower than its longest word. */
   overflow-wrap: break-word;
 }
-/* On a phone, four columns or more in its width would be one word wide each. */
+/* On phones let the cells limit their own width. A cap on the whole table splits even short times. */
 table:has(th:nth-child(4)) {
   width: max-content;
-  max-width: max(100%, 40rem);
+}
+@media (min-width: 900px) {
+  table:has(th:nth-child(4)) {
+    max-width: max(100%, 40rem);
+  }
 }
 /* Lines between the rows are enough. A long path breaks, else it would take the other columns' room. */
 th,
