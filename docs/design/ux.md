@@ -1168,9 +1168,10 @@ The coordinator parses Claude Code and Codex into one record model; the client n
 |---|---|
 | User prompt | a bubble on the right, no You label; as typed, with only text between single backticks on one line shown as code, which copies with its backticks, and lines that begin with `> ` drawn as quotes. One over about 14 lines is folded to 12 with "Show all" below them, and stays open once opened, also while it waits or after it failed, when what stands under the bubble stays in sight. Opening it keeps the text on screen where it is. Of one the hub cut, the head and end stand in the bubble and "Show all" asks for the rest too |
 | Assistant text | Markdown renders through `web/lit/markdown.ts`, adapted from Collie under MIT. Lists keep their levels. Code wraps, tables scroll sideways. Code has Copy: "Copied" for 2 s once the browser confirms, else "Couldn’t copy" with the code selected. |
-| Copy and time of an answer | under the text a finished turn's answer ends with, the time and then Copy, "14:02  Copy" ("3 Dec 14:02" from an earlier day; "Copy" alone where the record has no time). The answer is the turn's last run of text, also when steps follow it. A turn that runs or waits for the user has none, and a message taken mid-turn starts no turn. Copy gives the Markdown as written. An answer that begins where the loaded messages do, with more before them, may be a part of one: its line has a button "Load the rest to copy" in place of Copy, which reads the next earlier messages at each press until the start is there |
+| Copy and time of an answer | under the text a finished turn's answer ends with, the time and then Copy, "14:02  Copy" ("3 Dec 14:02" from an earlier day; "Copy" alone where the record has no time). It copies all the agent's text that stands directly above it on screen: the answer, the turn's last run of text also when steps follow it, and in a folded turn the longer texts that then stand next to it. A turn that runs or waits for the user has none, and a message taken mid-turn starts no turn. Copy gives the Markdown as written. An answer that begins where the loaded messages do, with more before them, may be a part of one: its line has a button "Load the rest to copy" in place of Copy, which reads the next earlier messages at each press until the start is there |
 | Copy of the user's message | a small button beside the bubble, in the free room on its left, which makes it no taller: always there on a phone, with a mouse on hover or keyboard focus. The words as typed, without the files and comments sent with them |
 | Copy of a text the hub cut | all of it is read first, and never a part copied: "Copying…", then "Copied", or "Couldn’t copy". A browser that refuses the write only because the read took too long leaves "Copy", and the next press has the text at once |
+| A finished turn | folds to what was said (below) |
 | Tool step | one folded row (§7.2) |
 | Thinking | folded "Thinking · 12s" with a greyed first line; redacted: "Thinking (hidden)"; setting Hidden drops it |
 | Subagent (Claude `Task`/`Agent`) | card "Agent · Explore — Find the auth flow · 14 steps · 2m" (§7.3) |
@@ -1185,6 +1186,26 @@ The coordinator parses Claude Code and Codex into one record model; the client n
 
 Codex mapping: `exec_command` → Bash, `apply_patch` → Edit, reasoning summary → Thinking,
 `update_plan` → Plan, MCP → generic tool.
+
+**A finished turn folds.** Under the message that began it stands "Worked for 4m 12s · 14 steps · 1
+failed ›", a step's row with a rule under it. Steps, thinking and remarks of up to 300 characters
+with no heading, list, table or code block are out of sight. The answer, every longer text,
+messages, notices about other agents, questions with their answers, plans, presented changes,
+refused requests, "Context compacted" and what still runs stay. A press opens everything in its
+place, and another closes it.
+
+- Not folded: what would hide fewer than three rows (a group, a single step and a remark are one
+  each), a turn that ended with an error, by Stop or cut off, and a turn without any text.
+- A message sent during a turn starts a stretch with its own line.
+- The time runs from the message to the last record, less the waits for an answer. Only the agents
+  in a box or on the host have it: elsewhere, and where a time is missing, "Worked · 14 steps".
+  Of a turn whose beginning isn't loaded, "Worked" alone.
+- A turn that had ended when the conversation was opened is folded. One that ends while it's on
+  screen stays open until the conversation is opened again or the user sends. What was opened or
+  closed by hand stays as it was left. Nothing folds by itself while someone reads.
+- The reader's place is kept by a row in sight; the line stands for one that has folded. A jump to
+  a hidden row opens its turn. Opening a conversation reads at most one earlier page to fill the
+  screen.
 
 ### 7.2 Tool steps
 

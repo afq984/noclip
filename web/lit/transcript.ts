@@ -14,11 +14,13 @@ import type { HubStore, Pending } from "./model.ts";
 import { echoCovered, transcriptRange } from "./model.ts";
 import "./event.ts";
 import { blocks } from "./blocks.ts";
+import { folds, foldView, noFolds } from "./fold.ts";
+import type { FoldLine, Folds, FoldView } from "./fold.ts";
 import { clearedAbove } from "./clear-view.ts";
 import { placeKey } from "./grouping.ts";
 import { inputNotice } from "./input-notice.ts";
 import { asOf, time } from "./presentation.ts";
-import { subagentOf } from "./subagent.ts";
+import { startedBy, subagentOf } from "./subagent.ts";
 import { subagentEmpty, subagentWorking } from "./subagent-view.ts";
 import { taskLine } from "./task-line.ts";
 import { leftLine } from "./left-line.ts";
@@ -157,6 +159,10 @@ function pendingView(p: Pending, model: HubStore) {
   </article>`;
 }
 
+/** When the latest of these was written. */
+const newest = (events: TranscriptEvent[]) =>
+  events.reduce((at, e) => Math.max(at, (e.ts && Date.parse(e.ts)) || 0), 0);
+
 /** One line: a long machine name is cut, the words after it aren't. */
 export function awayLine([name, wrong]: [string, string], rest = "") {
   return html`<span class="away-line" role="status"
@@ -168,6 +174,8 @@ type Kept = {
   places: Map<string, ScrollPosition>;
   rows: Map<string, { anchor: TranscriptAnchor; places: Place[] }>;
   heights: Map<string, Map<string, number>>;
+  /** What the reader has seen and chosen of each conversation's turns. */
+  views: Map<string, FoldView>;
 };
 const keptPlaces = new WeakMap<HubStore, Kept>();
 /** Where the places of a reader who isn't at the end are kept over a reload. */
@@ -178,6 +186,7 @@ function startPlaces() {
     places: new Map(),
     rows: new Map(),
     heights: new Map(),
+    views: new Map(),
   };
   try {
     for (const [key, position, rows] of JSON.parse(
@@ -232,6 +241,8 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     { key: string; position: ScrollPosition | HistoryAnchor } | undefined;
   private frame = 0;
   private turnList: Turn[] = [];
+  /** What of the turns on screen is folded. */
+  private folds: Folds = noFolds;
   private positions: number[] = [0];
   private heights = new Map<string, number>();
   private start = 0;
@@ -570,6 +581,18 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         return true;
       }
     }
+    // None of them is drawn: a folded turn's line stands for its rows.
+    for (const at of this.places.length ? this.places : [anchor]) {
+      const line = this.folds.standsFor.get(at.id.replace(/^steps:/, ""));
+      const element =
+        line && elements.find((e) => e.dataset.eventId === line.id);
+      if (!element) continue;
+      log.scrollTop +=
+        element.getBoundingClientRect().top -
+        log.getBoundingClientRect().top -
+        at.offset;
+      return true;
+    }
     return false;
   }
   /** A box's page can replace the one on screen and begin below what the reader is at, which is
@@ -708,6 +731,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     // `toggle` doesn't bubble.
     this.addEventListener("toggle", this.toggled, true);
     this.addEventListener("hub-hold", this.hold);
+    this.addEventListener("hub-fold", this.fold);
   }
   /** Keeps what the reader opens or closes: a folded group by each of its rows, since a page
    * may start in the middle of one. */
@@ -724,6 +748,67 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         details.open,
       );
   };
+  private get view() {
+    let view = this.kept.views.get(this.scrollKey);
+    if (!view) this.kept.views.set(this.scrollKey, (view = foldView()));
+    return view;
+  }
+  /** Opens or closes a turn, at its line's press. */
+  private fold = async (event: Event) => {
+    const { keys, open } = (event as CustomEvent<FoldLine>).detail;
+    this.hold();
+    this.setFold(keys, !open);
+    await this.updateComplete;
+    await Promise.all(
+      [...this.querySelectorAll("hub-event")].map((row) => row.updateComplete),
+    );
+    this.seeEnd();
+  };
+  /** Where what was opened or closed still ends in sight, nothing has scrolled to say so: the
+   * end is followed again, and no button offers to go there. */
+  private seeEnd() {
+    const log = this.log;
+    if (!log?.clientHeight || this.following) return;
+    if (log.scrollHeight - log.clientHeight - log.scrollTop > 1) return;
+    this.following = true;
+    this.scrollPositions.set(this.scrollKey, "end");
+    this.rememberAnchor();
+  }
+  private setFold(keys: string[], open: boolean) {
+    for (const key of keys) this.view.chosen.set(key, open);
+    this.requestUpdate();
+  }
+  /** The turns of these events that are folded now. */
+  private readFolds(
+    events: TranscriptEvent[],
+    slots?: ReturnType<typeof transcriptChats>,
+  ) {
+    const m = this.model,
+      view = this.view,
+      agent = m.agent,
+      sub = subagentOf(m);
+    // Of one with nothing in it yet, whatever ends from now on is new.
+    if (view.since === undefined && m.answeredOpen)
+      view.since = events.length ? newest(events) : Date.now();
+    const last = Date.parse(events.at(-1)?.ts ?? "");
+    // A turn that started after the last record is a later one, whose message isn't here yet.
+    const running = sub
+      ? !!sub.task
+      : (agent?.status === "working" || agent?.status === "blocked") &&
+        !(agent.turnStartedAt && agent.turnStartedAt > last);
+    const tasks = agent?.background?.tasks ?? [];
+    return folds(events, view, {
+      running,
+      runs: (call) => {
+        const id = startedBy(m, call);
+        return tasks.some((task) => task.call === call || task.id === id);
+      },
+      thinkingHidden: m.thinkingHidden,
+      earlier: !!this.shown && !this.shown.fromStart,
+      timed: !!m.page && isBoxTarget(m.page.m),
+      cards: slots?.cards,
+    });
+  }
   /** Something is about to grow under the reader's finger: the end is no longer followed, so
    * that the rows in sight stay. */
   private hold = () => {
@@ -849,11 +934,13 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     });
   }
   async jumpTo(id: string) {
+    const line = this.folds.standsFor.get(this.placeOf(id));
+    if (line) this.setFold(line.keys, true);
     if (this.seek) {
       this.seek = undefined;
       this.requestUpdate();
-      await this.updateComplete;
     }
+    await this.updateComplete;
     this.following = false;
     this.anchor = undefined;
     this.showTurn((e) => e.id === id);
@@ -875,6 +962,14 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       this.anchor = undefined;
       this.places = [];
       this.seek = undefined;
+      // Opening a conversation again folds what has ended; what was chosen by hand stays.
+      const view = this.kept.views.get(key);
+      if (view) {
+        view.since = undefined;
+        view.live.clear();
+        view.filled = false;
+      }
+      this.folds = noFolds;
       this.lastTop = 0;
       this.seenTop = -1;
       const { heights } = this.kept;
@@ -931,13 +1026,27 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       events.length > 150 &&
       this.model.chat.filter === "all" &&
       !this.model.chat.on;
-    if (events !== this.groupedEvents || virtual !== this.groupedVirtual) {
+    const folded = this.folds.hidden.size;
+    this.folds = events
+      ? this.readFolds(
+          events,
+          this.model.chat.on && this.model.chat.filter !== "log"
+            ? transcriptChats(this.model, events, this.model.chat.conversation)
+            : undefined,
+        )
+      : noFolds;
+    if (
+      events !== this.groupedEvents ||
+      virtual !== this.groupedVirtual ||
+      // Heights not measured yet are reckoned by what's drawn.
+      (virtual && folded !== this.folds.hidden.size)
+    ) {
       this.groupedEvents = events;
       this.groupedVirtual = virtual;
       const oldTurns = this.turnList;
       const first = oldTurns[this.start]?.id;
       const last = oldTurns[this.end - 1]?.id;
-      this.turnList = virtual ? turns(events!) : [];
+      this.turnList = virtual ? turns(events!, this.folds) : [];
       if (!this.turnList.length) this.start = this.end = 0;
       const previous = new Map(oldTurns.map((turn) => [turn.id, turn]));
       for (const turn of this.turnList) {
@@ -959,7 +1068,12 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       this.positions = offsets(this.turnList, this.heights);
       const back = this.restoringScroll?.position;
       if (first === undefined && typeof back === "number") {
-        const at = indexAt(this.positions, back);
+        // By the reader's row where it's known: folded turns aren't as high as they were.
+        const row = this.kept.rows.get(key)?.anchor.id.replace(/^steps:/, "");
+        const held = this.turnList.findIndex((turn) =>
+          turn.events.some((e) => placeKey(e) === row),
+        );
+        const at = held >= 0 ? held : indexAt(this.positions, back);
         this.start = Math.max(0, at - 4);
         this.end = Math.min(this.turnList.length, at + 16);
       }
@@ -994,6 +1108,13 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     this.previousEvents = events;
     this.previousPage = chat ? undefined : this.model.page;
     this.previousPending = sent;
+    // Sending jumps to the end, so what has ended folds now.
+    if (pendingChanged && !navigation && events) {
+      const view = this.view;
+      view.since = newest(events);
+      view.live.clear();
+      this.requestUpdate();
+    }
     if (this.toTop && this.log) this.log.scrollTop = 0;
     this.toTop = false;
     this.readOn();
@@ -1069,6 +1190,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         this.onScroll();
       }
       this.restoreFilterAnchor();
+      this.fillOnce();
       this.updateQuestion();
       if (typeof location !== "undefined") {
         const msg = new URLSearchParams(location.search).get("msg");
@@ -1116,6 +1238,23 @@ export class HubTranscript extends SignalWatcher(LitElement) {
           this.latest();
       });
     }
+  }
+  /** Folded turns may not fill the screen: one earlier page is read for that, and no more. */
+  private fillOnce() {
+    const log = this.log,
+      view = this.view,
+      page = this.model.page;
+    if (
+      view.filled ||
+      !log?.clientHeight ||
+      !page ||
+      page.fromStart ||
+      !this.model.canReadEarlier
+    )
+      return;
+    view.filled = true;
+    if (this.folds.hidden.size && log.scrollHeight <= log.clientHeight + 1)
+      this.model.earlier();
   }
   private renderHistory() {
     const m = this.model;
@@ -1319,7 +1458,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
                 (turn) => turn.id,
                 (turn) =>
                   html`<div class="virtual-turn" data-turn=${turn.id}>
-                    ${blocks(turn.events, m, slots, events, !!page && !page.fromStart)}
+                    ${blocks(turn.events, m, slots, events, !!page && !page.fromStart, this.folds)}
                   </div>`,
               )}
               ${spacer(Math.max(0, total - (this.positions[this.end] ?? total)))}
@@ -1330,6 +1469,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
               slots,
               events,
               !!page && !page.fromStart,
+              this.folds,
             )
       }
       ${repeat(

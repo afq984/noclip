@@ -1659,6 +1659,23 @@ hub-own-words,
 .step[aria-expanded="true"] .chev {
   transform: rotate(90deg);
 }
+/* The line a finished turn's steps and remarks stand behind: a step's row, its words at the
+   text's edge, and a rule under it across the column. */
+.worked {
+  flex: none;
+  margin-bottom: calc(var(--space-2) - var(--conv-gap));
+  border-bottom: 1px solid var(--border-subtle);
+}
+.worked-line {
+  width: calc(100% + 2 * var(--space-2));
+  margin-inline: calc(-1 * var(--space-2));
+}
+.worked-words {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .step .tool {
   flex: none;
   color: var(--text-muted);

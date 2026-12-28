@@ -2663,6 +2663,7 @@ export async function createMockTransport(): Promise<Transport> {
   if (scenario === "midturn") hub.pageRows = 2;
   if (scenario === "scroll-paged") hub.pageRows = 1400;
   if (scenario === "scroll-threshold") hub.pageRows = 100;
+  if (scenario === "fold-paged") hub.pageRows = 40;
   // An agent with a conversation that takes many pages to read back: the host's working one,
   // or a terminal's.
   if (scenario === "long-host") {

@@ -373,6 +373,11 @@ export class HubStore extends HubState {
   get canReadEarlier() {
     return this.online && !!this.opened?.answered && !this.earlierPending;
   }
+  /** Whether the hub has answered the opening of the conversation on screen: what was there
+   * before may be kept from an earlier one. */
+  get answeredOpen() {
+    return !!this.opened?.answered;
+  }
   /** The boxes whose stopped agents this page has shown unasked (showsStopped). */
   readonly stoppedKeptOpen = new Set<string>();
   /** What the reader has opened, by `uid`, to stay open when a page replaces another. */

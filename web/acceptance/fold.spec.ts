@@ -1,0 +1,267 @@
+import { test, expect } from "../shared/browser-test.ts";
+import claude from "../shared/fixtures/claude.json" with { type: "json" };
+import type { Page } from "@playwright/test";
+import type { TranscriptEvent } from "../shared/protocol.ts";
+
+// A finished turn folds to what was said: docs/design/ux.md §7.1.
+
+test.use({
+  permissions: ["clipboard-read", "clipboard-write"],
+  viewport: { width: 1280, height: 800 },
+});
+
+/** Events in the order made, each `s` seconds into an hour. */
+function writer(first = 1) {
+  let n = first;
+  const id = () => `${n++}:0` as const;
+  const ts = (s: number) =>
+    new Date(Date.UTC(2026, 0, 2, 3, 0, s)).toISOString();
+  const asked = (s: number, text: string, mid = false): TranscriptEvent => ({
+    id: id(),
+    kind: "user",
+    source: "prompt",
+    text,
+    ts: ts(s),
+    ...(mid ? { mid: true } : {}),
+  });
+  const said = (s: number, text: string): TranscriptEvent => ({
+    id: id(),
+    kind: "text",
+    text,
+    ts: ts(s),
+  });
+  const ran = (s: number, text: string, status: "ok" | "error" = "ok") => {
+    const callId = `c${n}`;
+    return [
+      {
+        id: id(),
+        kind: "call",
+        callId,
+        name: "Bash",
+        tool: "exec",
+        title: text,
+        command: { text },
+        ts: ts(s),
+      },
+      {
+        id: id(),
+        kind: "result",
+        callId,
+        status,
+        text: "out",
+        lines: 1,
+        ts: ts(s + 1),
+      },
+    ] satisfies TranscriptEvent[];
+  };
+  const chose = (s: number, took: number) => {
+    const callId = `q${n}`;
+    return [
+      {
+        id: id(),
+        kind: "call",
+        callId,
+        name: "AskUserQuestion",
+        tool: "question",
+        title: "Which one?",
+        questions: [
+          {
+            question: "Which one?",
+            options: [{ label: "The first" }, { label: "The second" }],
+          },
+        ],
+        ts: ts(s),
+      },
+      {
+        id: id(),
+        kind: "result",
+        callId,
+        status: "ok",
+        text: "",
+        lines: 0,
+        answers: [{ question: "Which one?", answer: "The first" }],
+        ts: ts(s + took),
+      },
+    ] satisfies TranscriptEvent[];
+  };
+  return { asked, said, ran, chose };
+}
+
+const report = "## What was wrong\n\nThe refill added a token per call.";
+function fixed(first = 1) {
+  const { asked, said, ran } = writer(first);
+  return [
+    asked(0, "Fix the refill."),
+    said(1, "I'll look at the bucket first."),
+    ...ran(2, "cat bucket.go"),
+    ...ran(4, "go test ./...", "error"),
+    said(8, report),
+    said(9, "Now the fix."),
+    ...ran(10, "go test ./..."),
+    said(252, "Done."),
+  ];
+}
+
+async function opened(page: Page, events: TranscriptEvent[], scenario = "") {
+  await page.route("**/fixtures/claude.json", (route) =>
+    route.fulfill({
+      json: { ...claude, events, more: false, fromStart: true },
+    }),
+  );
+  await page.goto(`/a/local/claude?mock=1${scenario}`);
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+}
+const lines = (page: Page) => page.locator(".worked-line");
+const steps = (page: Page) => page.getByTestId("tool-toggle");
+const prose = (page: Page, text: string) =>
+  page.getByTestId("transcript").getByText(text, { exact: true });
+const copied = async (page: Page) => {
+  const line = page.locator(".said-line").last();
+  await line.getByRole("button", { name: "Copy answer" }).click();
+  await expect(line.getByRole("status")).toHaveText("Copied");
+  return page.evaluate(() => navigator.clipboard.readText());
+};
+const away = async (page: Page) => {
+  await page.getByRole("button", { name: /^live / }).click();
+  await expect(page).toHaveURL(/\/a\/local\/live/);
+  await page.getByRole("button", { name: /^claude / }).click();
+  await expect(page).toHaveURL(/\/a\/local\/claude/);
+};
+
+test("a finished turn folds to its report and answer, and opens in place", async ({
+  page,
+}) => {
+  await opened(page, fixed());
+  const [line] = [lines(page)];
+  await expect(line).toHaveText("Worked · 3 steps · 1 failed");
+  await expect(line).toHaveAttribute("aria-expanded", "false");
+  await expect(steps(page)).toHaveCount(0);
+  await expect(prose(page, "Now the fix.")).toHaveCount(0);
+  await expect(prose(page, "What was wrong")).toBeVisible();
+  // Copy takes what stands above it: folded, the report too.
+  expect(await copied(page)).toBe(`${report}\n\nDone.`);
+  const at = (await line.boundingBox())!.y;
+  await line.click();
+  await expect(line).toHaveAttribute("aria-expanded", "true");
+  await expect(steps(page)).toHaveCount(3);
+  await expect(prose(page, "Now the fix.")).toBeVisible();
+  expect((await line.boundingBox())!.y).toBeCloseTo(at, 0);
+  // All of it still ends in sight.
+  await expect(page.getByTestId("jump-latest")).toHaveCount(0);
+  await expect(
+    page.getByRole("status").filter({ hasText: "Copied" }),
+  ).toHaveCount(0);
+  expect(await copied(page)).toBe("Done.");
+  // Opened by hand, it stays open when the conversation is opened again.
+  await away(page);
+  await expect(line).toHaveAttribute("aria-expanded", "true");
+  await line.click();
+  await expect(steps(page)).toHaveCount(0);
+});
+
+test("a turn that ends on screen stays open until a message is sent", async ({
+  page,
+}) => {
+  const { asked, said } = writer();
+  await opened(page, [asked(0, "Hello."), said(1, "Hello to you.")]);
+  await page.evaluate((events) => {
+    window.__mockHub!.setStatus("local", "claude", "working");
+    window.__mockHub!.appendEvents("local", "claude/fixture", events);
+  }, fixed(20));
+  await expect(steps(page)).toHaveCount(3);
+  await expect(lines(page)).toHaveCount(0);
+  await page.evaluate(() =>
+    window.__mockHub!.setStatus("local", "claude", "done"),
+  );
+  await expect(lines(page)).toHaveAttribute("aria-expanded", "true");
+  await expect(steps(page)).toHaveCount(3);
+  await page.locator(".composer textarea").fill("And the docs?");
+  await page.keyboard.press("Enter");
+  await expect(lines(page)).toHaveAttribute("aria-expanded", "false");
+  await expect(steps(page)).toHaveCount(0);
+});
+
+test("a question and a message sent during the turn stay in sight", async ({
+  page,
+}) => {
+  const { asked, said, ran, chose } = writer();
+  await opened(page, [
+    asked(0, "Make it faster."),
+    said(1, "Looking."),
+    ...ran(2, "cat a.go"),
+    ...chose(4, 60),
+    ...ran(70, "go build"),
+    said(72, "Building."),
+    asked(80, "Leave the tests alone.", true),
+    said(81, "Right."),
+    ...ran(82, "cat b.go"),
+    said(84, "Reading on."),
+    ...ran(85, "go vet"),
+    said(90, "Done."),
+  ]);
+  await expect(lines(page)).toHaveText([
+    "Worked · 2 steps",
+    "Worked · 2 steps",
+  ]);
+  await expect(page.getByText("Which one?").first()).toBeVisible();
+  await expect(prose(page, "Leave the tests alone.")).toBeVisible();
+  await expect(prose(page, "Building.")).toHaveCount(0);
+});
+
+test("a host agent's line says how long it worked", async ({ page }) => {
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await expect(page.getByTestId("transcript")).toBeVisible();
+  // The page is here, with nothing in it.
+  await expect(page.locator(".opening-page")).toHaveCount(0);
+  await page.evaluate(
+    (events) =>
+      window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", events),
+    // Newer than anything there, as what has just been written is.
+    fixed(900).map((e) => ({ ...e, ts: e.ts!.replace("2026", "2030") })),
+  );
+  await expect(lines(page).last()).toHaveText(
+    "Worked for 4m 12s · 3 steps · 1 failed",
+  );
+  // It ended while the conversation was on screen, which had nothing in it when opened.
+  await expect(lines(page).last()).toHaveAttribute("aria-expanded", "true");
+});
+
+test("older messages that arrive leave what's read where it was", async ({
+  page,
+}) => {
+  const events: TranscriptEvent[] = [];
+  for (let turn = 0; turn < 30; turn++)
+    events.push(
+      ...fixed(turn * 20 + 1).map((e) =>
+        e.kind === "user" ? { ...e, text: `Fix number ${turn}.` } : e,
+      ),
+    );
+  // Pages of 40 events, the first of which begins inside a turn.
+  await opened(page, events, "&scenario=fold-paged");
+  // The turn the page begins in says no numbers, as they'd be a part.
+  await expect(lines(page).first()).toHaveText("Worked");
+  const before = await page.locator(".msg-user").count();
+  // To the top, which reads the earlier messages: where the first one stood before they came.
+  const was = await page.getByTestId("transcript").evaluate((log) => {
+    log.scrollTop = 0;
+    const first = log.querySelector(".msg-user")!;
+    return {
+      text: first.textContent!.trim(),
+      y: first.getBoundingClientRect().y,
+    };
+  });
+  await expect
+    .poll(() => page.locator(".msg-user").count())
+    .toBeGreaterThan(before);
+  await expect
+    .poll(async () => {
+      const now = page.locator(".msg-user", { hasText: was.text });
+      return Math.abs((await now.boundingBox())!.y - was.y);
+    })
+    .toBeLessThanOrEqual(1);
+  // And its beginning there, the turn that had none says its numbers.
+  await expect(
+    page.getByText("Worked · 3 steps · 1 failed").first(),
+  ).toBeVisible();
+});

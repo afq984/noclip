@@ -1,5 +1,6 @@
 import { expect, test } from "../shared/browser-test.ts";
 import type { Locator, Page } from "../shared/browser-test.ts";
+import { unfold } from "../shared/folded.ts";
 import claude from "../shared/fixtures/claude.json" with { type: "json" };
 import type { TranscriptEvent } from "../shared/protocol.ts";
 
@@ -294,6 +295,7 @@ test("a picture that was read is said to be one, not no lines", async ({
     r.fulfill({ json: { ...claude, events } }),
   );
   await page.goto("/a/local/claude?mock=1");
+  await unfold(page);
   await expect(page.locator(".tool-toggle .chip")).toHaveText([
     "picture",
     "2 pictures",
@@ -679,6 +681,7 @@ test("a step's row ends with what it did, told by what it carries", async ({
     r.fulfill({ json: { ...claude, events } }),
   );
   await page.goto("/a/local/claude?mock=1");
+  await unfold(page);
   const rows = page.locator(".tool-toggle");
   await expect(rows).toHaveText([
     /^\s*apply_patch\s*step\s*\+5 −1\s*$/,
@@ -836,6 +839,7 @@ test("of a change's or a to-do list's one-line reply, only the tool's word that 
     },
     { replies: [...taken, ...said] },
   );
+  await unfold(page);
   const rows = page.getByTestId("tool-toggle");
   await expect(rows).toHaveCount(taken.length + said.length);
   for (const row of await rows.all()) await row.click();
