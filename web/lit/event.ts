@@ -41,38 +41,44 @@ export function diffView(diff: Diff | undefined, named = false) {
         ${file.hunks?.map((h) => {
           let old = h.old[0],
             next = h.new[0];
-          return html`<div class="dl h">
-              <span>@@ −${h.old.join(",")} +${h.new.join(",")} @@</span>
-            </div>
-            ${guard([h], () => {
-              const lines = h.lines ?? [],
-                parts = hunkLines(
-                  lines.map((line) => ({
-                    mark: line[0] ?? " ",
-                    text: line.slice(1),
-                  })),
-                  file.moveTo ?? file.path,
-                );
-              return lines.map((line, i) => {
-                const sign = line[0],
-                  add = sign === "+",
-                  del = sign === "-",
-                  text = line.slice(1);
-                return html`<div class=${`dl ${add ? "a" : del ? "d" : ""}`}>
-                  <span class="n">${add ? "" : old++}</span
-                  ><span class="n">${del ? "" : next++}</span
-                  ><span class="s">${del ? "−" : sign}</span>${
-                    parts[i]
-                      ? html`<span
-                          class="dl-text"
-                          ${hung(text)}
-                          ${filled(parts[i])}
-                        ></span>`
-                      : html`<span class="dl-text" ${hung(text)}>${text}</span>`
-                  }
-                </div>`;
-              });
-            })}`;
+          // A change as asked for doesn't say where it goes, and is left unnumbered, as in an
+          // approval (exact-ask.ts). A side that starts at 0 has no lines to number.
+          return html`${
+            old || next
+              ? html`<div class="dl h">
+                  <span>@@ −${h.old.join(",")} +${h.new.join(",")} @@</span>
+                </div>`
+              : nothing
+          }
+          ${guard([h], () => {
+            const lines = h.lines ?? [],
+              parts = hunkLines(
+                lines.map((line) => ({
+                  mark: line[0] ?? " ",
+                  text: line.slice(1),
+                })),
+                file.moveTo ?? file.path,
+              );
+            return lines.map((line, i) => {
+              const sign = line[0],
+                add = sign === "+",
+                del = sign === "-",
+                text = line.slice(1);
+              return html`<div class=${`dl ${add ? "a" : del ? "d" : ""}`}>
+                <span class="n">${add || !old ? "" : old++}</span
+                ><span class="n">${del || !next ? "" : next++}</span
+                ><span class="s">${del ? "−" : sign}</span>${
+                  parts[i]
+                    ? html`<span
+                        class="dl-text"
+                        ${hung(text)}
+                        ${filled(parts[i])}
+                      ></span>`
+                    : html`<span class="dl-text" ${hung(text)}>${text}</span>`
+                }
+              </div>`;
+            });
+          })}`;
         })}`,
     )}
   </div>`;

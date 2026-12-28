@@ -872,6 +872,49 @@ test("an opened search shows its query with the spaces it ran with", async ({
   }
 });
 
+test("a change that doesn't say where it goes is left unnumbered", async ({
+  page,
+}) => {
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await expect(page.getByTestId("transcript")).toBeVisible();
+  await page.evaluate(() => {
+    // As the hub reports a Write before its result: all of the file, at no place.
+    window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [
+      {
+        id: "900:0",
+        kind: "call",
+        callId: "c1",
+        name: "Write",
+        tool: "edit",
+        title: "new.txt",
+        path: "new.txt",
+        diff: {
+          files: [
+            {
+              path: "new.txt",
+              op: "write",
+              added: 120,
+              removed: 0,
+              hunks: [
+                {
+                  old: [0, 0],
+                  new: [0, 0],
+                  lines: Array.from({ length: 120 }, (_, i) => `+line ${i}`),
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ]);
+  });
+  await page.getByTestId("tool-toggle").click();
+  await expect(page.locator(".dl:not(.h)")).toHaveCount(120);
+  await expect(page.locator(".dl.h")).toHaveCount(0);
+  expect((await page.locator(".dl .n").allTextContents()).join("")).toBe("");
+});
+
 for (const size of sizes) {
   test(`an opened step says what it was asked once, in one panel as wide as the text, ${size.name}`, async ({
     newPage,
