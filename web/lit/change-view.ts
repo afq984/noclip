@@ -29,6 +29,7 @@ import {
   type ChangeHunk,
   type ChangeRow,
 } from "./change-rows.ts";
+import { fitted, hung } from "./code-lines.ts";
 import {
   commentBar,
   commentCard,
@@ -123,7 +124,6 @@ type Card = Placed & { sent?: number };
  * has its line number is the stop for the keyboard. */
 function row(line: ChangeRow, number: number | undefined, first: boolean) {
   const { mark, old, new: next, text, end } = line;
-  const space = /^[ \t]*/.exec(text)![0];
   const cell = (side: "old" | "new", value: number | undefined) => {
     const stop = number !== undefined && (side === "old") === (mark === "-");
     return html`<span
@@ -143,17 +143,7 @@ function row(line: ChangeRow, number: number | undefined, first: boolean) {
         class="change-sign"
         ?data-gutter=${number !== undefined}
         >${mark === "-" ? "−" : mark}</span
-      ><span
-        class="file-line-text"
-        ${ref((element) => {
-          if (!(element instanceof HTMLElement) || !space) return;
-          const tabs = space.split("\t").length - 1;
-          if (tabs) element.style.setProperty("--stop", "var(--tab)");
-          element.style.setProperty("--tabs", String(tabs));
-          element.style.setProperty("--indent", String(space.length - tabs));
-        })}
-        >${text}</span
-      >
+      ><span class="file-line-text" ${hung(text)}>${text}</span>
     </div>
     ${end ? html`<p class="change-note">No newline at end of file</p>` : nothing}`;
 }
@@ -193,13 +183,7 @@ function body(
   writing: string | undefined,
 ) {
   const { file, rows, heads, first, digits } = section;
-  return html`<div
-    class="change-body"
-    ${ref((element) => {
-      if (element instanceof HTMLElement)
-        element.style.setProperty("--digits", `${digits}ch`);
-    })}
-  >
+  return html`<div class="change-body" ${fitted(digits)}>
     ${changeNotes(file).map((note) => html`<p class="change-note">${note}</p>`)}
     ${Array.from({ length: Math.ceil(rows.length / blockLines) }, (_, i) => {
       const from = i * blockLines,

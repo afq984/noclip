@@ -1,5 +1,7 @@
 import { stepIcon } from "./icons.ts";
 import { html, nothing } from "lit";
+import { guard } from "lit/directives/guard.js";
+import { digitsOf, fitted, hung } from "./code-lines.ts";
 import type { Ask, AskDetail, FileDiff } from "../shared/protocol.ts";
 import { lineCount } from "./presentation.ts";
 
@@ -125,7 +127,10 @@ function fileDiff(
   multiEdit = false,
   bare = false,
 ) {
-  return html`<div class=${`diff ${clip} ${bare ? "clip--bare" : ""}`}>
+  return html`<div
+    class=${`diff ${clip} ${bare ? "clip--bare" : ""}`}
+    ${fitted(digitsOf(file.hunks ?? []))}
+  >
     ${
       bare
         ? nothing
@@ -142,18 +147,21 @@ function fileDiff(
       let old = hunk.old[0],
         next = hunk.new[0];
       return html`${multiEdit ? html`<div class="diff-gap">Edit ${index + 1} of ${file.hunks?.length}${old > 0 ? ` · line ${old}` : ""}</div>` : nothing}
-      ${hunk.lines.map((line) => {
-        const sign = line[0] ?? " ";
-        const before = sign === "+" || old <= 0 ? "" : old++;
-        const after = sign === "-" || next <= 0 ? "" : next++;
-        return html`<div
-          class=${`dl ${sign === "+" ? "a" : sign === "-" ? "d" : "c"}`}
-        >
-          <span class="n">${before}</span><span class="n">${after}</span
-          ><span class="s">${sign === "-" ? "−" : sign}</span
-          ><span>${line.slice(1)}</span>
-        </div>`;
-      })}`;
+      ${guard([hunk], () =>
+        hunk.lines.map((line) => {
+          const sign = line[0] ?? " ",
+            text = line.slice(1);
+          const before = sign === "+" || old <= 0 ? "" : old++;
+          const after = sign === "-" || next <= 0 ? "" : next++;
+          return html`<div
+            class=${`dl ${sign === "+" ? "a" : sign === "-" ? "d" : "c"}`}
+          >
+            <span class="n">${before}</span><span class="n">${after}</span
+            ><span class="s">${sign === "-" ? "−" : sign}</span
+            ><span class="dl-text" ${hung(text)}>${text}</span>
+          </div>`;
+        }),
+      )}`;
     })}
   </div>`;
 }
@@ -200,7 +208,7 @@ export function exactSubject(
     case "write": {
       const text = exactText(i.content?.text);
       count = logicalLines(text);
-      body = html`<div class=${`diff ${clip}`}>
+      body = html`<div class=${`diff ${clip}`} ${fitted(String(count).length)}>
         <div class="diff-file">
           <span class="path">${i.path}</span
           ><span class="chip"
@@ -208,11 +216,14 @@ export function exactSubject(
             ${lineCount(ask.lines ?? count)}</span
           >
         </div>
-        ${(text ? text.replace(/\n$/, "").split("\n") : []).map(
-          (line, index) =>
-            html`<div class="dl dl--code c">
-              <span class="n">${index + 1}</span><span>${line}</span>
-            </div>`,
+        ${guard([text], () =>
+          (text ? text.replace(/\n$/, "").split("\n") : []).map(
+            (line, index) =>
+              html`<div class="dl dl--code c">
+                <span class="n">${index + 1}</span
+                ><span class="dl-text" ${hung(line)}>${line}</span>
+              </div>`,
+          ),
         )}
       </div>`;
       break;

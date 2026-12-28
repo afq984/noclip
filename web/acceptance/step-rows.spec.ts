@@ -525,3 +525,99 @@ for (const size of sizes) {
     expect(seen.every((line) => line.apart && line.before)).toBe(true);
   });
 }
+
+for (const size of sizes) {
+  test(`a change's columns fit its lines, which wrap as in a file, ${size.name}`, async ({
+    newPage,
+  }) => {
+    const page = await opened(newPage, size);
+    await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+    const long = "name := value + ".repeat(20);
+    await page.evaluate((long) => {
+      const change = (at: number, id: number) => [
+        {
+          id: `${id}:0`,
+          kind: "call" as const,
+          callId: `c${id}`,
+          name: "Edit",
+          tool: "edit" as const,
+          title: "a.go",
+          path: "a.go",
+          diff: {
+            files: [
+              {
+                path: "a.go",
+                op: "modify" as const,
+                added: 2,
+                removed: 0,
+                hunks: [
+                  {
+                    old: [at, 0] as [number, number],
+                    new: [at, 2] as [number, number],
+                    lines: [`+\t\t${long}`, `+    ${long}`],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+        {
+          id: `${id + 1}:0`,
+          kind: "result" as const,
+          callId: `c${id}`,
+          status: "ok" as const,
+          lines: 1,
+          text: "ok",
+        },
+      ];
+      window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [
+        ...change(5, 900),
+        ...change(1200, 902),
+      ]);
+    }, long);
+    for (const step of await page.getByTestId("tool-toggle").all())
+      await step.click();
+    const lines = page.locator(".dl:not(.h)");
+    await expect(lines).toHaveCount(4);
+    /** In widths of one character, from where the code's column starts: where each line's text
+     * begins, and where its second row does. And where the column starts, from the line's. */
+    const seen = await lines.evaluateAll((all) =>
+      all.map((line) => {
+        const text = line.lastElementChild!;
+        const node = [...text.childNodes].find(
+          (n) => n.nodeType === Node.TEXT_NODE && n.textContent,
+        )!;
+        const box = (i: number) => {
+          const range = document.createRange();
+          range.setStart(node, i);
+          range.setEnd(node, i + 1);
+          return range.getBoundingClientRect();
+        };
+        const words = node.textContent!,
+          begins = words.search(/\S/),
+          first = box(begins);
+        let i = begins;
+        while (box(i).top < first.bottom - 1 || !/\S/.test(words[i]!)) i++;
+        const column = text.getBoundingClientRect().left,
+          ch = first.width;
+        return {
+          column: column - line.getBoundingClientRect().left,
+          begins: Math.round((first.left - column) / ch),
+          wraps: Math.round((box(i).left - column) / ch),
+        };
+      }),
+    );
+    // Two tabs, then four spaces, each wrapped rest further in than its line.
+    const tab = size.touch ? 2 : 4;
+    for (const at of [0, 2]) {
+      expect(seen[at]).toMatchObject({
+        begins: 2 * tab,
+        wraps: size.touch ? 6 : 12,
+      });
+      expect(seen[at + 1]).toMatchObject({ begins: 4, wraps: 6 });
+    }
+    // Columns for one digit are narrower than those for four.
+    expect(seen[0]!.column).toBeLessThan(seen[2]!.column);
+  });
+}

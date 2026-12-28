@@ -18,6 +18,8 @@ import { textMarkdown } from "./chat-markdown.ts";
 import { beginsCleared } from "./clear.ts";
 import { clearedLine } from "./clear-view.ts";
 import { openAgentFile, inBox } from "./host-file.ts";
+import { guard } from "lit/directives/guard.js";
+import { digitsOf, fitted, hung } from "./code-lines.ts";
 import "./pictures.ts";
 import { stepIcon } from "./icons.ts";
 import { placeKey } from "./grouping.ts";
@@ -28,7 +30,8 @@ import { openSubagent, startedBy, subagentOf } from "./subagent.ts";
 import { boxMachine, isBoxTarget } from "../shared/box-address.ts";
 export function diffView(diff: Diff | undefined, named = false) {
   if (!diff) return nothing;
-  return html`<div data-testid="diff" class="diff">
+  const digits = digitsOf(diff.files.flatMap((file) => file.hunks ?? []));
+  return html`<div data-testid="diff" class="diff" ${fitted(digits)}>
     ${diff.files.map(
       (file) =>
         html` ${named && diff.files.length === 1 ? nothing : html`<div class="diff-file"><span class="path">${file.path}${file.moveTo ? ` → ${file.moveTo}` : ""}</span><span class="add">+${file.added}</span><span class="del">−${file.removed}</span></div>`}
@@ -38,17 +41,20 @@ export function diffView(diff: Diff | undefined, named = false) {
           return html`<div class="dl h">
               <span>@@ −${h.old.join(",")} +${h.new.join(",")} @@</span>
             </div>
-            ${(h.lines ?? []).map((line) => {
-              const sign = line[0],
-                add = sign === "+",
-                del = sign === "-";
-              return html`<div class=${`dl ${add ? "a" : del ? "d" : ""}`}>
-                <span class="n">${add ? "" : old++}</span
-                ><span class="n">${del ? "" : next++}</span
-                ><span class="s">${del ? "−" : sign}</span
-                ><span>${line.slice(1)}</span>
-              </div>`;
-            })}`;
+            ${guard([h], () =>
+              (h.lines ?? []).map((line) => {
+                const sign = line[0],
+                  add = sign === "+",
+                  del = sign === "-",
+                  text = line.slice(1);
+                return html`<div class=${`dl ${add ? "a" : del ? "d" : ""}`}>
+                  <span class="n">${add ? "" : old++}</span
+                  ><span class="n">${del ? "" : next++}</span
+                  ><span class="s">${del ? "−" : sign}</span
+                  ><span class="dl-text" ${hung(text)}>${text}</span>
+                </div>`;
+              }),
+            )}`;
         })}`,
     )}
   </div>`;

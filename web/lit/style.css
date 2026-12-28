@@ -1736,9 +1736,10 @@ div.step--said:hover {
 }
 .dl {
   display: grid;
-  /* A number has room for four digits; a longer one takes more, and none is broken. */
+  /* Each number column is as wide as the change's highest line number (code-lines.ts). */
+  --tab: 4;
   grid-template-columns:
-    repeat(2, minmax(calc(4ch + var(--space-1)), max-content))
+    repeat(2, calc(var(--digits, 4ch) + 2 * var(--space-1)))
     2ch minmax(0, 1fr);
   font: var(--text-sm) / var(--leading-sm) var(--font-mono);
 }
@@ -1749,7 +1750,7 @@ div.step--said:hover {
 .dl .n {
   color: var(--text-muted);
   text-align: right;
-  padding-right: var(--space-1);
+  padding-inline: var(--space-1);
   font-variant-numeric: tabular-nums;
   user-select: none;
   white-space: nowrap;
@@ -5761,8 +5762,9 @@ button.change-past[aria-current="true"] {
 .change-line--del .change-sign {
   color: var(--diff-del-sign);
 }
-/* Long lines wrap, two characters further in than their line. Where it begins with tabs, to the
-   next tab stop: they're counted from where the wrapped rest begins. */
+/* Long lines of a change wrap, two characters further in than their line. Where it begins with
+   tabs, to the next tab stop: they're counted from where the wrapped rest begins. */
+.dl .dl-text,
 .change-line .file-line-text {
   --hang: round(
     up,
@@ -5818,6 +5820,9 @@ button.change-past[aria-current="true"] {
 }
 /* A phone has one column of numbers, the new one or a removed line's old one, and no @@ line. */
 @media (max-width: 899px) {
+  .dl {
+    --tab: 2;
+  }
   .change-line {
     --tab: 2;
     grid-template-columns: var(--number) var(--sign, 2ch) minmax(0, 1fr);
@@ -6734,9 +6739,7 @@ hub-chat-message {
 .xs-code {
   tab-size: 4;
 }
-.xs .dl--code {
-  grid-template-columns: calc(4ch + var(--space-2)) minmax(0, 1fr);
-}
+
 .xs-url {
   font: var(--text-sm) / var(--leading-sm) var(--font-mono);
   overflow-wrap: anywhere;
@@ -6758,7 +6761,9 @@ hub-chat-message {
   min-height: 32px;
 }
 .dl--code {
-  grid-template-columns: calc(4ch + var(--space-2)) minmax(0, 1fr);
+  grid-template-columns:
+    calc(var(--digits, 4ch) + var(--space-1) + var(--space-2))
+    minmax(0, 1fr);
 }
 .dl--code .n {
   padding-right: var(--space-2);

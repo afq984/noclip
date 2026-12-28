@@ -154,9 +154,10 @@ text starts.
   on touch, 32 px under `pointer: fine`. Three or more fold to "3 steps 2 commands, 1 read" under a
   picture of layers, with "1 failed" as a grey chip. Expanded: a description, a 13/20 mono panel
   with "⋯ 1,164 lines ⋯" where elided, and **Show all · 212 lines · 9 KB** (44 px).
-- **Diff:** old number, new number, sign, code (13/20 mono); a number has room for four digits and never
-  breaks; added rows green-3, removed red-3; the
-  hunk header spans the width; lines wrap; no file header when the step names the file.
+- **Diff:** old number, new number, sign, code (13/20 mono); the number columns are as wide as the
+  change's highest line number, and a number never breaks; added rows green-3, removed red-3; the
+  hunk header spans the width; lines wrap, two characters further in than they begin, and tabs are
+  4 wide, 2 on a phone, as in the file view; no file header when the step names the file.
 - **Links:** underlined, in the link colour. A web link ends in a small "↗", since it opens outside
   noclip; a file link has none. A path in code marks keeps its code font and ground.
 - **Pictures from an agent:** up to 240 px high and 480 wide, radius 6, with a 1 px edge drawn over the
