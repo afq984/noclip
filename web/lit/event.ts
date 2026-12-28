@@ -117,10 +117,10 @@ const planning = "EnterPlanMode";
 const asWritten = (text: string) => html`<p class="as-written">${text}</p>`;
 type Result = Extract<TranscriptEvent, { kind: "result" }>;
 const wentWrong = (r: Result) => r.status === "error" || r.status === "denied";
-/** How much a result says: its lines, or that it's a picture, which has none. */
 /** How much a cut text holds, as the button that asks for it says. */
 const leftOut = (more: { lines: number; bytes: number }) =>
   `${lineCount(more.lines)} · ${Math.ceil(more.bytes / 1024)} KB`;
+/** How much a result says: its lines, or that it's a picture, which has none. */
 const size = (r: Result) =>
   r.lines || !r.images?.length
     ? lineCount(r.lines)
