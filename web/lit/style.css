@@ -6626,6 +6626,16 @@ hub-sent-comments .text-button {
   font-weight: var(--weight-strong);
   color: var(--text-muted);
 }
+/* A fast first page needs no loading indicator. */
+.opening-page {
+  animation: wait-for-page 300ms;
+}
+@keyframes wait-for-page {
+  from,
+  to {
+    visibility: hidden;
+  }
+}
 .chat-edge .spinner {
   width: 14px;
   height: 14px;
