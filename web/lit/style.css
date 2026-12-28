@@ -757,7 +757,7 @@ hub-new-agent {
   grid-area: 1 / 1;
 }
 .start-why {
-  grid-row: 2;
+  grid-area: 2 / 1;
   margin: 0 var(--space-1);
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
@@ -893,23 +893,42 @@ hub-new-agent {
 .start-notes:has(> [role="alert"]) :is(.host-note, .start-why) {
   visibility: hidden;
 }
-/* The hidden note sets the height. Even a long folder name scrolls within it. */
+/* Share the space already reserved for the place and any file guidance. */
 .start-notes > .box-notice[role="alert"] {
   grid-area: 1 / 1;
   contain: size;
   align-content: safe center;
   margin: 0 var(--space-1) var(--space-2);
 }
-.places-notes > .start-refused,
+.start-notes:has(> .start-why) > .box-notice[role="alert"] {
+  grid-area: 1 / 1 / span 2;
+}
+.places-notes > .box-notice[role="alert"],
 .start-notes > .box-notice[role="alert"] {
   color: var(--danger);
-  max-height: 25dvh;
   overflow: auto;
+}
+.places-notes > .box-notice[role="alert"] {
+  max-height: 40dvh;
 }
 .start-stalled p,
 .start-refused p {
   margin: 0 0 var(--space-2);
   overflow-wrap: anywhere;
+}
+@media (max-height: 480px) {
+  .places-notes > .start-refused {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    margin: 0;
+  }
+  .start-refused p {
+    margin: 0;
+  }
+  .start-refused p:first-child {
+    grid-column: 1 / -1;
+  }
 }
 /* The notes share a row as high as the tallest. */
 .host-note > span {

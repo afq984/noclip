@@ -24,7 +24,7 @@ import { asksPicker } from "./composer-line.ts";
 import "./folder-sheet.ts";
 import { icon } from "./icons.ts";
 import { modelButton, unnamedModel } from "./model-picker.ts";
-import { startRefused } from "./start-refused.ts";
+import { startRefused, type Refusal } from "./start-refused.ts";
 import { reportOf } from "./harness.ts";
 import type { HubStore } from "./model.ts";
 import { atDesk, cameByItself, enterToSend } from "./enter.ts";
@@ -51,7 +51,18 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
   private ticked = "";
   /** How much of the list lay from the top of the screenful to its end, before a render. */
   private rest: number | undefined;
-  private resized = new ResizeObserver(() => this.reveal());
+  @state() private accessor longRefusal: Refusal | undefined;
+  private resized = new ResizeObserver(() => {
+    this.reveal();
+    this.fitRefusal();
+  });
+  // If the words outgrow the space above the message, use the sticky
+  // notices above the places for this refusal, even after a resize.
+  private fitRefusal() {
+    const line = this.querySelector('.start-notes [role="alert"]');
+    if (line && line.scrollHeight > line.clientHeight)
+      this.longRefusal = this.model.agentStart.refusal;
+  }
   protected firstUpdated() {
     this.querySelector("textarea")?.focus();
     // With a keyboard up there's room for few places.
@@ -90,6 +101,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     }
     if (ticked !== this.ticked) this.reveal();
     this.ticked = ticked;
+    this.fitRefusal();
   }
   disconnectedCallback() {
     super.disconnectedCallback();
@@ -236,7 +248,9 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
         : nothing;
     // The box home warning has a path and can offer a button. It needs
     // more room than the note above the message without moving a place.
-    const abovePlaces = start.refusal?.detail?.why === "box_home";
+    const abovePlaces =
+      start.refusal?.detail?.why === "box_home" ||
+      this.longRefusal === start.refusal;
     const note = selected && this.placeNote(selected);
     const room = new Set(
       harnesses.flatMap(({ harness, label }) =>

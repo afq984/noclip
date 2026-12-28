@@ -2111,6 +2111,22 @@ test("a typed folder can be corrected, and stays listed after leaving", async ({
   await expect(screen.getByRole("alert")).toContainText("Can't use this path");
 });
 
+test("the box home warning shows Use box with little height", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 390 });
+  await boot(page);
+  await page.getByRole("button", { name: "New agent" }).click();
+  const screen = page.getByTestId("new-agent");
+  await screen.locator(".place", { hasText: "Box api" }).first().click();
+  await screen.getByRole("textbox", { name: "Message" }).fill("go");
+  await page.evaluate(() => window.__mockHub!.failNextBox("box_home"));
+  await screen.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(
+    screen.getByRole("button", { name: /^Use box / }),
+  ).toBeInViewport({ ratio: 1 });
+});
+
 test("a long refused path leaves the places where they were", async ({
   page,
 }) => {
@@ -2126,6 +2142,7 @@ test("a long refused path leaves the places where they were", async ({
   const alert = screen.getByRole("alert");
   await expect(alert).toContainText(path);
   await expect(alert).toBeInViewport({ ratio: 1 });
+  expect(await alert.evaluate((e) => e.scrollHeight - e.clientHeight)).toBe(0);
   expect(await place.boundingBox()).toEqual(before);
 });
 

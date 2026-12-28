@@ -186,7 +186,53 @@ for (const [where, size] of [
   ["on a phone", { width: 390, height: 844 }],
   ["on a narrow phone", { width: 320, height: 640 }],
   ["at a desk", { width: 1100, height: 720 }],
-] as const)
+] as const) {
+  test(`${where} a refused start shows every line without moving the places`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    await open(page);
+    await field(page).fill("Read this.");
+    const rows = () =>
+      screen(page)
+        .locator(".place")
+        .evaluateAll((places) =>
+          places.map((e) => e.getBoundingClientRect().top),
+        );
+    const alert = screen(page).getByRole("alert");
+    for (const file of [false, true]) {
+      if (file) await attach(page);
+      const before = await rows();
+      await page.evaluate((file) => {
+        if (file) window.__mockHub!.loseBlobs();
+        else window.__mockHub!.failNextBox("folder");
+      }, file);
+      await start(page).click();
+      await expect(alert).toContainText(
+        file ? "Attach it again." : "No such folder:",
+      );
+      await expect(alert).toBeInViewport({ ratio: 1 });
+      // The box can fit while the end of the sentence is clipped.
+      expect(
+        await alert.evaluate((e) => {
+          const text = document.createRange();
+          text.selectNodeContents(e);
+          const box = e.getBoundingClientRect();
+          return [...text.getClientRects()].every(
+            (r) =>
+              r.top >= box.top &&
+              r.bottom <= box.bottom &&
+              r.left >= box.left &&
+              r.right <= box.right,
+          );
+        }),
+      ).toBe(true);
+      expect(await rows()).toEqual(before);
+      await place(page, "Host ·").click();
+      await expect(alert).toHaveCount(0);
+      expect(await rows()).toEqual(before);
+    }
+  });
   test(`${where} the files' notes move no place, and Start keeps its edge`, async ({
     page,
   }) => {
@@ -245,6 +291,7 @@ for (const [where, size] of [
     );
     expect(await at()).toEqual(bare);
   });
+}
 
 test.describe("with a finger", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
