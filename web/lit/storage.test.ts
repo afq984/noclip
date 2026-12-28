@@ -121,6 +121,8 @@ function database(t: { after: (fn: () => void) => void }) {
           throw new DOMException("The connection is closing.");
         const tx = {
           oncomplete: undefined as (() => void) | undefined,
+          onabort: undefined as (() => void) | undefined,
+          abort: () => tx.onabort?.(),
           objectStore: () => ({
             put(value: unknown, key: string) {
               const done = () => {
@@ -219,6 +221,17 @@ test("several values are rewritten from what all of them held", async (t) => {
   }));
   assert.equal(done, true);
   assert.deepEqual([await storage.get("a"), await storage.get("b")], [2, 1]);
+});
+
+test("a write that throws on the way answers false, and throws no further", async (t) => {
+  database(t);
+  const storage = new LocalData();
+  const full = () => {
+    throw new DOMException("No room.", "UnknownError");
+  };
+  assert.equal(await storage.update("a", full), false);
+  assert.match(storage.warning, /Couldn't save/);
+  assert.equal(await storage.rewrite(["a", "b"], full), false);
 });
 
 test("a draft of only files is unsent too", async () => {

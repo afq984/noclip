@@ -352,9 +352,9 @@ export class LocalData {
   /** Stores what `change` makes of what is stored, in one transaction, so that another tab's
    * write comes before it or after it. Else as `set`. */
   update<T>(key: string, change: (stored: T | undefined) => T, limit?: number) {
-    return this.write((store) => {
+    return this.write((store, step) => {
       const read = store.get(key);
-      read.onsuccess = () => store.put(change(read.result), key);
+      read.onsuccess = step(() => store.put(change(read.result), key));
     }, limit);
   }
   /** As `update`, of several values at once: `change` is given what is stored under `keys`, and
@@ -363,22 +363,27 @@ export class LocalData {
     keys: string[],
     change: (stored: Record<string, unknown>) => Record<string, unknown>,
   ) {
-    return this.write((store) => {
+    return this.write((store, step) => {
       const stored: Record<string, unknown> = {};
       let left = keys.length;
       for (const key of keys) {
         const read = store.get(key);
-        read.onsuccess = () => {
+        read.onsuccess = step(() => {
           stored[key] = read.result;
           if (--left) return;
           for (const [at, value] of Object.entries(change(stored)))
             store.put(value, at);
-        };
+        });
       }
     });
   }
+  /** `step` makes a callback of the work's: what it throws aborts the write, which then answers
+   * false. Thrown out of the callback it would abort too, and be an error of the page's. */
   private write(
-    work: (store: IDBObjectStore) => void,
+    work: (
+      store: IDBObjectStore,
+      step: (does: () => void) => () => void,
+    ) => void,
     limit?: number,
   ): Promise<boolean> {
     const written = this.using(
@@ -386,7 +391,13 @@ export class LocalData {
       (db) =>
         new Promise<boolean>((resolve) => {
           const tx = db.transaction("data", "readwrite");
-          work(tx.objectStore("data"));
+          work(tx.objectStore("data"), (does) => () => {
+            try {
+              does();
+            } catch {
+              tx.abort();
+            }
+          });
           tx.oncomplete = () => {
             if (this.warning === unsaved) this.warning = "";
             resolve(true);
