@@ -5,13 +5,19 @@ package boxes
 // it only while the named turn is open in all that the agent has written by then.
 // The turn can still end in the milliseconds that the line takes, and a prompt that
 // waits in Claude Code start. Codex's line names the turn, and ends no other.
+// Antigravity's names none and gets no answer: the turn's result says what became
+// of it, and unless that is "cancelled", the agent gets no more prompts.
 
 import (
 	"bytes"
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"time"
+
+	"github.com/afq984/noclip/internal/hub/boxes/agy"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
 // interruptWait is how long an Interrupt waits for another write, and for the hub
@@ -25,6 +31,7 @@ const interruptRead = 300 * time.Millisecond
 
 // interruptAgain is how long another Interrupt of the same turn is refused after
 // one that Claude Code took. The turn is ending, so it could only end the next.
+// Antigravity gets no second one for a turn, however long that goes on.
 const interruptAgain = 10 * time.Second
 
 // atOnce saves an Interrupt, or the answer a, together with its write, and returns
@@ -105,35 +112,48 @@ func (r *router) readUp(ctx context.Context, k child) (done func(), err error) {
 // unread looks at what the agent has written and the hub hasn't read: whether a
 // turn ended in it, and whether that is all of it, up to the end of a frame.
 func (r *router) unread(ctx context.Context, k child, enough time.Time) (ended, whole bool, err error) {
-	p, err := position(ctx, r.local.db.DB, k)
+	in, err := r.local.outputStart(ctx, k)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, true, nil // the agent is gone, which the records say
 	}
 	if err != nil {
 		return false, false, err
 	}
-	var harness string
-	if err := r.local.db.DB.QueryRowContext(ctx, "SELECT harness FROM box_starts WHERE box=? AND job=?", k.Box, k.Job).Scan(&harness); err != nil {
-		return false, false, err
-	}
-	turnEnd := []byte(codecs[harness].turnEnd)
-	var last []byte
-	for at := p.Stdout; ; {
-		out, err := r.client.Read(ctx, k.Process, "stdout", at, p.Stdout)
+	turnEnd := []byte(codecs[in.Harness].turnEnd)
+	for saved, at := in.Checkpoint.Stdout, in.Checkpoint.Stdout; ; {
+		out, err := r.client.Read(ctx, k.Process, "stdout", at, saved)
 		if err != nil {
 			return false, false, err
 		}
-		last = append(last[max(0, len(last)-len(turnEnd)):], out.Data...) // it may be cut in two
+		in.Stdout = append(in.Stdout, out.Data...)
 		at += int64(len(out.Data))
+		var ended bool
+		if len(turnEnd) == 0 {
+			ended = endsTurn(&in)
+		} else {
+			ended = bytes.Contains(in.Stdout, turnEnd)
+			in.Stdout = in.Stdout[max(0, len(in.Stdout)-len(turnEnd)):] // it may be cut in two
+		}
 		switch {
-		case bytes.Contains(last, turnEnd):
+		case ended:
 			return true, false, nil
 		case len(out.Data) < 64<<10: // all there was
-			return false, len(last) == 0 || last[len(last)-1] == '\n', nil
+			return false, len(in.Stdout) == 0 || in.Stdout[len(in.Stdout)-1] == '\n', nil
 		case time.Now().After(enough):
 			return false, false, nil
 		}
 	}
+}
+
+// endsTurn decodes the whole frames of in, keeps what is left, and says whether one of them ended
+// a turn. It says so in doubt too. The end of a turn is one frame, so the checkpoint can stay.
+func endsTurn(in *claude.Input) bool {
+	d, err := codecs[in.Harness].decode(*in)
+	if err != nil || len(d.Faults) > 0 {
+		return true
+	}
+	in.Stdout = in.Stdout[d.Stdout:]
+	return slices.ContainsFunc(d.Observations, func(o claude.Observation) bool { return o.Kind == "result" || o.Kind == "fault" })
 }
 
 // turnOver looks once more, right before the write, whether the turn of a saved
@@ -175,6 +195,26 @@ const hitters = `SELECT r.hub_id,r.request_key FROM box_events c INDEXED BY box_
 const unconfirmed = `SELECT r.hub_id,r.request_key FROM box_requests r INDEXED BY box_question_claim JOIN box_inputs i USING(box,source,request_key)
 	WHERE r.box=?1 AND i.instance=?2 AND i.process=?3 AND r.job=?5 AND r.turn=?4 AND r.claimed=1
 	AND NOT EXISTS (SELECT 1 FROM box_events e INDEXED BY box_event_match WHERE e.box=r.box AND e.matched_hub_id=r.hub_id)`
+
+// cancels are the Interrupts of a turn of Antigravity's, which its result answers.
+const cancels = `SELECT r.hub_id,r.request_key FROM box_requests r INDEXED BY box_request_job JOIN box_inputs i USING(box,source,request_key)
+	WHERE r.box=?1 AND i.instance=?2 AND i.process=?3 AND r.job=?5 AND r.turn=?4 AND r.kind='interrupt'`
+
+// crossedCancel suspends an agent of Antigravity's if its turn ended by itself while an Interrupt of
+// it was written. A cancel names no turn, so this one could still end a later one.
+func crossedCancel(ctx context.Context, c *sql.Conn, k child, turn string) error {
+	var at int64
+	err := c.QueryRowContext(ctx, `SELECT t.end_offset FROM box_events t INDEXED BY box_event_turn
+		WHERE t.box=?1 AND t.instance=?2 AND t.process=?3 AND t.turn=?4 AND t.kind='result' AND t.decision='applied'
+		AND CAST(t.payload AS TEXT)->>'stopReason' IS NOT 'cancelled' AND EXISTS (`+cancels+` AND i.outcome='written')`,
+		k.Box, k.Instance, k.Process, turn, k.Job).Scan(&at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return saveRange(ctx, c, k, "fault", streamRange{Stream: "stdout", Start: at, End: &at, Code: "late_cancel"})
+}
 
 // tellAll gives some messages a new version for what a turn's result says of them:
 // the Interrupts that ended this turn in place of the one they name, as only its
@@ -252,7 +292,7 @@ func (r records) admitAtOnce(ctx context.Context, s boxSend, a *reply, open, slo
 			if err := c.QueryRowContext(ctx, `SELECT coalesce(d.turn,''),p.startup='ready',s.harness,coalesce(s.session,''),`+turnOpened+`,
 				EXISTS (SELECT 1 FROM box_requests r JOIN box_sends m USING(box,hub_id) JOIN box_inputs i USING(box,source,request_key)
 					WHERE r.box=d.box AND r.job=d.job AND r.kind='interrupt' AND r.turn=d.turn AND i.outcome<>'notWritten'
-					AND m.at BETWEEN ?3 AND ?5 AND NOT `+sentReceipts+`&?4)
+					AND (m.at BETWEEN ?3 AND ?5 OR r.line_version='`+agy.LineVersion+`') AND NOT `+sentReceipts+`&?4)
 				FROM box_drivers d JOIN box_starts s USING(box,job) JOIN box_processes p USING(box,instance,process)
 				WHERE d.box=?1 AND d.job=?2`, k.Box, k.Job, now.Add(-interruptAgain).UnixMilli(), saidRefused, now.UnixMilli()).
 				Scan(&w.Turn, &ready, &harness, &session, &opened, &ending); err != nil {

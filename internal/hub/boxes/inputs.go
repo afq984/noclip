@@ -14,6 +14,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/wire"
+	"github.com/afq984/noclip/internal/hub/boxes/agy"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
 )
 
@@ -670,6 +671,11 @@ func (r records) finishInput(ctx context.Context, w input, outcome client.Outcom
 				return err
 			}
 			return settleSteer(ctx, c, w.child, w.HubID)
+		}
+		if outcome == client.Written && saved.Kind == "interrupt" && saved.LineVersion == agy.LineVersion {
+			if err := crossedCancel(ctx, c, w.child, w.Turn); err != nil {
+				return err
+			}
 		}
 		if err := changeOne(ctx, c, `UPDATE box_requests SET body=NULL,claimed=CASE WHEN ? THEN 0 ELSE claimed END
 			WHERE box=? AND source=? AND request_key=? AND job=? AND state='dispatched'`,

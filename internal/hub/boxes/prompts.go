@@ -169,6 +169,19 @@ func (r *router) dispatchPrompt(ctx context.Context, w input, eligible eligibili
 	})
 }
 
+// oldestHeld says that a message is the oldest on hold, with nothing before it that may still
+// be written: hub ID ?4 of source ?6, to box ?1's process ?3 of instance ?2, whose job is ?5.
+const oldestHeld = `?4=(SELECT min(hub_id) FROM box_requests INDEXED BY box_request_held WHERE box=?1 AND job=?5 AND state='held')
+	AND NOT EXISTS (SELECT 1 FROM devices WHERE id=?6 AND revoked_at IS NOT NULL)
+	AND NOT EXISTS (SELECT 1 FROM box_inputs WHERE box=?1 AND instance=?2 AND process=?3 AND outcome='pending')`
+
+// sendAs makes line what a message on hold is sent as.
+func sendAs(ctx context.Context, c *sql.Conn, w *input, line inputLine) error {
+	w.inputLine, w.LineBytes = line, len(line.Body)
+	return changeOne(ctx, c, "UPDATE box_requests SET body=?,line_version=?,line_bytes=? WHERE box=? AND hub_id=? AND state='held'",
+		w.Body, w.LineVersion, w.LineBytes, w.Box, w.HubID)
+}
+
 // Read the head and its history on the allocating connection. A missing
 // or foreign input must fail the scan, never silently return queue space.
 func (g *gate) mayDispatch(ctx context.Context, c *sql.Conn, w input, turn string) (bool, error) {
