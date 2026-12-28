@@ -1,5 +1,6 @@
 import { LitElement, html, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+import { Directive, directive, type ElementPart } from "lit/directive.js";
 import { guard } from "lit/directives/guard.js";
 import { repeat } from "lit/directives/repeat.js";
 import { SignalWatcher } from "@lit-labs/signals";
@@ -13,6 +14,7 @@ import {
 import type { CommentSelection } from "../shared/protocol.ts";
 import { uuid4 } from "../shared/uuid.ts";
 import { fileSize } from "./attachments.ts";
+import { codeLines, type CodePart } from "./code-colours.ts";
 import {
   commentBar,
   commentCard,
@@ -109,6 +111,30 @@ const indented = (space: string) =>
           );
       })
     : nothing;
+/** Puts a line's coloured parts into its element, without a template for each: a long file has
+ * tens of thousands. Only when they change: a selection or a marked word holds on to the text
+ * that's there. */
+class Filled extends Directive {
+  private parts: readonly CodePart[] | undefined;
+  render(_parts: readonly CodePart[]) {
+    return nothing;
+  }
+  update({ element }: ElementPart, [parts]: [readonly CodePart[]]) {
+    if (parts === this.parts) return nothing;
+    this.parts = parts;
+    element.replaceChildren(
+      ...parts.map(({ kind, text }) => {
+        if (!kind) return text;
+        const span = document.createElement("span");
+        span.className = `code-${kind}`;
+        span.textContent = text;
+        return span;
+      }),
+    );
+    return nothing;
+  }
+}
+const filled = directive(Filled);
 /** A part of a Markdown file that a comment can go on: what stands for it in the parsed text, and
  * its lines of the file. */
 type Part = { node: object; from: number; to: number; kind: MdPart };
@@ -190,7 +216,14 @@ export class HubFileView extends SignalWatcher(LitElement) {
     () => this.owner,
   );
   /** The text that's on screen: its lines, decoded once, and when it came. */
-  private shown: { from: unknown; lines: string[]; at: number } | undefined;
+  private shown:
+    | {
+        from: unknown;
+        lines: string[];
+        at: number;
+        colours?: ReturnType<typeof codeLines>;
+      }
+    | undefined;
   private width = deskWidth();
   private widthChanged = () => this.requestUpdate();
   private picking = new LinePicking(this, {
@@ -918,6 +951,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
     if (link.comment) this.scrollTarget = `comment-${link.comment}`;
     else if (start && start <= total) this.scrollTarget = `L${start}`;
     const commentable = !!this.owner;
+    const colours = (this.shown!.colours ??= codeLines(lines, name));
     const first = start && start <= total ? start : from + 1;
     return html`${
         missingLine
@@ -972,6 +1006,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
             return guard(
               [
                 lines,
+                colours,
                 top,
                 bottom,
                 named && `${start}-${end}`,
@@ -995,6 +1030,8 @@ export class HubFileView extends SignalWatcher(LitElement) {
                 >
                   ${lines.slice(top - 1, bottom).map((line, i) => {
                     const number = top + i;
+                    const indent = indented(/^[ \t]*/.exec(line)![0]);
+                    const parts = colours[number - 1];
                     return html`<div
                         id=${`L${number}`}
                         class=${number >= start && number <= end ? "file-line file-line--selected" : "file-line"}
@@ -1009,11 +1046,17 @@ export class HubFileView extends SignalWatcher(LitElement) {
                           aria-hidden=${ifDefined(commentable ? undefined : "true")}
                           >${number}</span
                         >
-                        <span
-                          class="file-line-text"
-                          ${indented(/^[ \t]*/.exec(line)![0])}
-                          >${line}</span
-                        >
+                        ${
+                          parts
+                            ? html`<span
+                                class="file-line-text"
+                                ${indent}
+                                ${filled(parts)}
+                              ></span>`
+                            : html`<span class="file-line-text" ${indent}
+                                >${line}</span
+                              >`
+                        }
                       </div>
                       ${repeat(
                         cards.filter(({ at }) => at!.to === number),

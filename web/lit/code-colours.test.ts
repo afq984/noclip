@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { codeParts } from "./code-colours.ts";
+import { codeLines, codeParts } from "./code-colours.ts";
 
 /** The coloured parts, each with the first letter of its kind. */
 const found = (text: string, lang: string) => {
@@ -67,4 +67,64 @@ test("Hostile code ends in time", () => {
   // The processor's time, not the clock's: a busy machine says nothing of the code.
   const { user, system } = process.cpuUsage(start);
   assert.ok(user + system < 5_000_000);
+});
+
+/** Each coloured line of a file: its number, then what's coloured of it. */
+const filed = (text: string, name: string) =>
+  codeLines(text.split("\n"), name).flatMap((parts, i) => {
+    if (!parts) return [];
+    assert.equal(parts.map((part) => part.text).join(""), text.split("\n")[i]);
+    const kinds = parts.flatMap((part) =>
+      part.kind ? [`${part.kind[0]} ${part.text}`] : [],
+    );
+    return [[i + 1, ...kinds]];
+  });
+
+test("A file's comments and strings keep their colour from line to line", () => {
+  assert.deepEqual(
+    filed("/* one\n\n  two */\nx = `a\nb` // c\nplain", "a/b.test.ts"),
+    [
+      [1, "c /* one"],
+      [3, "c   two */"],
+      [4, "s `a"],
+      [5, "s b`", "c // c"],
+    ],
+  );
+  assert.deepEqual(filed('echo "a\nif b"\nexit', "run.sh"), [
+    [1, 's "a'],
+    [2, 's if b"'],
+  ]);
+  assert.deepEqual(filed('"""\nif\n"""', "a.py"), [
+    [1, 's """'],
+    [2, "s if"],
+    [3, 's """'],
+  ]);
+  assert.deepEqual(filed("FROM a\n# b", "Dockerfile"), [[2, "c # b"]]);
+  // Neither a pattern's "/*" nor an escaped quote opens anything.
+  assert.deepEqual(filed("s.replace(/\\/*$/, p)\nif", "a.js"), [[2, "k if"]]);
+  assert.deepEqual(filed("echo don\\'t\nexit 'a'", "a.sh"), [[2, "s 'a'"]]);
+});
+
+test("A file of an unknown kind stays plain, as does a very long line", () => {
+  assert.deepEqual(filed("if a return", "notes.txt"), []);
+  assert.deepEqual(filed("if a return", "README"), []);
+  assert.deepEqual(filed(`if ${"x".repeat(2_000)}\nif`, "a.ts"), [[2, "k if"]]);
+});
+
+test("A hostile file ends in time", () => {
+  const start = process.cpuUsage();
+  for (const name of ["a.ts", "a.rs", "a.py", "a.sh", "a.yaml", "a.sql"])
+    for (const text of ['"\\', "'\\", '\\"', "`", "/*", '"""', "if-", "#"])
+      for (const line of [1_000, Infinity]) {
+        const long = text.repeat(1_000_000 / text.length);
+        const lines =
+          line === Infinity
+            ? [long]
+            : Array.from({ length: 1_000 }, () =>
+                text.repeat(line / text.length),
+              );
+        codeLines(lines, name);
+      }
+  const { user, system } = process.cpuUsage(start);
+  assert.ok(user + system < 30_000_000, `${(user + system) / 1e6} s`);
 });

@@ -1645,8 +1645,8 @@ const charAt = (at: ReturnType<typeof row>, n: number) =>
     let left = n;
     for (let node = walk.nextNode(); node; node = walk.nextNode()) {
       const data = node as Text;
-      // Not the markup's own spaces and line breaks.
-      if (!data.data.trim()) continue;
+      // Not the markup's own spaces and line breaks: in a line of a file, all of them are its own.
+      if (!data.data.trim() && !el.closest(".file-line-text")) continue;
       if (left < data.length) {
         const range = document.createRange();
         range.setStart(data, left);
@@ -1691,6 +1691,42 @@ const sentComments = async (page: Page) =>
 
 test.describe("selected text at a desk", () => {
   test.use({ viewport: { width: 1106, height: 723 } });
+
+  test("a file's lines are coloured, and their words are selected and marked as plain ones are", async ({
+    page,
+  }) => {
+    await open(page);
+    await give(page, [
+      "package serve",
+      "/* Serves the site.",
+      "   Read only: if asked. */",
+      'func get() string { return "a b" }',
+    ]);
+    await file(page);
+    // A comment over two lines has its colour on both, and nothing in it is a keyword.
+    await expect(view(page).locator(".code-comment")).toHaveText([
+      "/* Serves the site.",
+      "   Read only: if asked. */",
+    ]);
+    await expect(row(page, 3).locator(".code-keyword")).toHaveCount(0);
+    await expect(row(page, 4).locator(".code-string")).toHaveText('"a b"');
+    await expect(code_(page, 4)).toHaveText(
+      'func get() string { return "a b" }',
+    );
+    // From a keyword into a string: parts of three elements.
+    await drag(page, [code_(page, 4), 20], [code_(page, 4), 29]);
+    await button(page).click();
+    await writing(page).fill("which?");
+    await writing(page).press("Enter");
+    await expect(onWhat(page)).toHaveText('Line 4:21 “return "a”');
+    await page.mouse.move(0, 0);
+    expect(await underlined(page)).toEqual(['return "a']);
+    // A comment on another line draws the lines' block again, and the marked words are still
+    // in the text that's there.
+    await number(page, 1).click();
+    await expect(writing(page)).toBeFocused();
+    expect(await underlined(page)).toEqual(['return "a']);
+  });
 
   async function openWords(page: Page) {
     await open(page);

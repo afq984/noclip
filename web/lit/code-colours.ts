@@ -1,4 +1,5 @@
-/** Comments, strings and keywords in a code block: enough to find one's way, with no library. */
+/** Comments, strings and keywords in a code block or a file: enough to find one's way, with no
+ * library. */
 
 type Kind = "comment" | "string" | "keyword";
 export type CodePart = { kind?: Kind; text: string };
@@ -9,8 +10,11 @@ const quoted = String.raw`"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'`;
 const rule = (comment: string, string: string, keyword: string, flags = "g") =>
   new RegExp(`(${comment})|(${string})|(${keyword})`, flags);
 
-// A "//" in an address isn't a comment, nor is a "#" inside a word.
-const slashes = String.raw`(?<!:)\/\/.*|\/\*[\s\S]*?(?:\*\/|$)`;
+// A "//" in an address isn't a comment, nor is a "#" inside a word. A "/*" after a backslash is
+// part of a pattern.
+const slashes = String.raw`(?<!:)\/\/.*|(?<!\\)\/\*[\s\S]*?(?:\*\/|$)`;
+// A string that may run over lines and isn't closed goes to the end: looking for its end again
+// from each quote after it would take very long in a big file.
 const hash = String.raw`(?<!\S)#.*`;
 
 const rules: [RegExp, RegExp][] = [
@@ -29,7 +33,7 @@ const rules: [RegExp, RegExp][] = [
     /^(?:rs|rust)$/,
     rule(
       slashes,
-      String.raw`"(?:\\[\s\S]|[^"\\])*"|'(?:\\.|[^'\\\n])'`,
+      String.raw`"(?:\\[\s\S]|[^"\\])*(?:"|$)|'(?:\\.|[^'\\\n])'`,
       words(
         "as async await break const continue crate dyn else enum false fn for if impl in let loop match mod move mut pub ref return self static struct super trait true type unsafe use where while",
       ),
@@ -49,7 +53,8 @@ const rules: [RegExp, RegExp][] = [
     /^(?:sh|bash|zsh|fish|shell|console)$/,
     rule(
       hash,
-      String.raw`"(?:\\[\s\S]|[^"\\])*"|'[^']*'`,
+      // A quote after a backslash opens nothing.
+      String.raw`(?<!\\)(?:"(?:\\[\s\S]|[^"\\])*(?:"|$)|'[^']*')`,
       words(
         "case do done elif else esac export fi for function if in local return set then until while",
       ),
@@ -72,13 +77,16 @@ const rules: [RegExp, RegExp][] = [
 
 // Longer code is mostly output or a whole file, and isn't worth its many elements.
 const MAX_COLOURED = 20_000;
+/** A longer line of a file is minified code or data: it stays plain. */
+const MAX_COLOURED_LINE = 2_000;
 
-export function codeParts(text: string, lang: string): CodePart[] {
-  const known = rules.find(([names]) => names.test(lang.toLowerCase()));
-  if (!known || text.length > MAX_COLOURED) return [{ text }];
+const ruleFor = (lang: string) =>
+  rules.find(([names]) => names.test(lang.toLowerCase()))?.[1];
+
+function split(text: string, rule: RegExp): CodePart[] {
   const parts: CodePart[] = [];
   let last = 0;
-  for (const m of text.matchAll(known[1])) {
+  for (const m of text.matchAll(rule)) {
     if (!m[0]) continue;
     if (m.index > last) parts.push({ text: text.slice(last, m.index) });
     parts.push({
@@ -89,4 +97,41 @@ export function codeParts(text: string, lang: string): CodePart[] {
   }
   if (last < text.length) parts.push({ text: text.slice(last) });
   return parts;
+}
+
+export function codeParts(text: string, lang: string): CodePart[] {
+  const rule = ruleFor(lang);
+  return rule && text.length <= MAX_COLOURED ? split(text, rule) : [{ text }];
+}
+
+/** A file's lines in parts, by their index: only those with something to colour. The file's name
+ * says its language. A comment or a string is followed from line to line. */
+export function codeLines(
+  lines: readonly string[],
+  name: string,
+): (CodePart[] | undefined)[] {
+  const rule = ruleFor(name.slice(name.lastIndexOf(".") + 1));
+  const found: (CodePart[] | undefined)[] = [];
+  if (!rule) return found;
+  const text = lines
+    .map((line) => (line.length > MAX_COLOURED_LINE ? "" : line))
+    .join("\n");
+  let at = 0,
+    parts: CodePart[] = [],
+    coloured = false;
+  const end = () => {
+    if (coloured) found[at] = parts;
+    at++;
+    parts = [];
+    coloured = false;
+  };
+  for (const { kind, text: run } of split(text, rule))
+    run.split("\n").forEach((piece, i) => {
+      if (i) end();
+      if (!piece) return;
+      parts.push(kind ? { kind, text: piece } : { text: piece });
+      coloured ||= !!kind;
+    });
+  end();
+  return found;
 }
