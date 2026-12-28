@@ -574,7 +574,7 @@ for (const size of sizes) {
       window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [
         ...change(5, 900),
         ...change(1200, 902),
-      ]);
+      ] as TranscriptEvent[]);
     }, long);
     for (const step of await page.getByTestId("tool-toggle").all())
       await step.click();
