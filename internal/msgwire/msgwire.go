@@ -14,10 +14,13 @@ const Version = 1
 
 // Limits, in bytes.
 const (
-	MaxText = 16 << 10 // as for the user's own messages
-	MaxName = 64       // as at agent.start
-	// MaxRequest holds any text of MaxText, however JSON escapes it.
-	MaxRequest = 128 << 10
+	MaxText  = 16 << 10 // as for the user's own messages
+	MaxName  = 64       // as at agent.start
+	MaxDiff  = 1 << 20  // a presented change's diff
+	MaxTitle = 200      // its title, one line, in code points
+	// MaxRequest holds a diff of MaxDiff, which goes as base64, or any text of
+	// MaxText however JSON escapes it.
+	MaxRequest = 1536 << 10
 	MaxAnswer  = 256 << 10
 )
 
@@ -33,7 +36,7 @@ const BadToken = "token"
 // Request is one line to the hub.
 type Request struct {
 	V     int    `json:"v"`
-	Op    string `json:"op"` // start, send, rename or list
+	Op    string `json:"op"` // start, send, rename, list or present
 	Token string `json:"token"`
 	Key   string `json:"key,omitempty"`
 	To    string `json:"to,omitempty"` // send: an agent's ID, or "starter"; rename: an ID, or "" for itself
@@ -43,18 +46,32 @@ type Request struct {
 	Folder  string `json:"folder,omitempty"`
 	Model   string `json:"model,omitempty"`
 	Text    string `json:"text,omitempty"`
+	// Title, Change and Diff are present's. Change is the ID of the change that
+	// gets a new revision, or "" for a new change, which needs a Title. Diff is
+	// bytes, so that it arrives as it was made.
+	Title  string `json:"title,omitempty"`
+	Change string `json:"change,omitempty"`
+	Diff   []byte `json:"diff,omitempty"`
 }
 
 // Answer is the hub's one line back.
 type Answer struct {
 	OK bool `json:"ok"`
 	// Agent and Name are the new agent, or the message's receiver.
-	Agent   string  `json:"agent,omitempty"`
-	Name    string  `json:"name,omitempty"`
-	Agents  []Agent `json:"agents,omitempty"` // list
-	More    int     `json:"more,omitempty"`   // list: how many were left out
-	Error   string  `json:"error,omitempty"`
-	Message string  `json:"message,omitempty"` // for the agent to act on
+	Agent  string  `json:"agent,omitempty"`
+	Name   string  `json:"name,omitempty"`
+	Agents []Agent `json:"agents,omitempty"` // list
+	More   int     `json:"more,omitempty"`   // list: how many were left out
+	// Change and the rest are what present made. With Same, the diff is that of
+	// the latest revision, which Revision names: nothing was made.
+	Change   string `json:"change,omitempty"`
+	Revision int    `json:"revision,omitempty"`
+	Files    int    `json:"files,omitempty"`
+	Added    int    `json:"added,omitempty"`
+	Removed  int    `json:"removed,omitempty"`
+	Same     bool   `json:"same,omitempty"`
+	Error    string `json:"error,omitempty"`
+	Message  string `json:"message,omitempty"` // for the agent to act on
 }
 
 // Agent is one the caller started.

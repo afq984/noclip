@@ -5,6 +5,7 @@ import {
   commentCount,
   commentName,
   inQuotes,
+  removedRange,
   type Comment,
 } from "./comments.ts";
 import { enterToSend } from "./enter.ts";
@@ -56,12 +57,31 @@ const fit = (field: HTMLTextAreaElement) => {
 /** What a comment on selected text says above its words: by the lines the text has now, where
  * the view shows numbers. */
 function selected(c: Comment, at: Range | undefined, numbers?: true) {
+  // A change's lines don't move, and `at` counts its rows, not their numbers.
+  if (c.change) at = undefined;
+  const removed = removedRange(c);
+  if (removed) return `${removed} ${commentName(c).words}`;
   const { endLine, ...rest } = c;
   const now = at
     ? { ...rest, line: at.from, ...(at.to > at.from ? { endLine: at.to } : {}) }
     : c;
   const { place, plural, words, alone } = commentName(now);
   return numbers ? `${plural ? "Lines" : "Line"} ${place} ${words}` : alone;
+}
+
+/** A comment that has gone with a message, where its lines are: it isn't changed any more. */
+export function sentCard(c: Comment, on: string, sent: string, at: Range) {
+  return html`<div
+    class="comment comment--sent"
+    data-comment
+    data-selection=${ifDefined(c.selection && JSON.stringify(c.selection))}
+    data-first=${at.from}
+    data-last=${at.to}
+    id=${`comment-${c.id}`}
+  >
+    <small>${c.selection ? selected(c, at, true) : on} · Sent ${sent}</small>
+    <p>${c.text}</p>
+  </div>`;
 }
 
 /** `names` is what it's on now, and `at` its lines where the text has them, which a line is
