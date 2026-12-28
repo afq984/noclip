@@ -1,6 +1,7 @@
 package boxes
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
 )
 
@@ -564,5 +566,97 @@ func TestCodexCommandsCut(t *testing.T) {
 	}
 	if n := count(t, f.db, "box_stream_ranges WHERE kind='fault'"); n != 0 {
 		t.Error(n, "faults")
+	}
+}
+
+// The app gets at most maxList of a list, with all that the agent has now. The hub refuses a skill
+// that went also where the app wasn't told of it.
+func TestCodexLongList(t *testing.T) {
+	p := newCodexPeer(t, "create", "")
+	p.paired(t, "device")
+	p.exec(t, "UPDATE box_processes SET startup='ready'")
+	p.writes(t, p.k, threadReply(thread1), `{"id":"skills/list/0:`+firstLine+`","result":{"data":`+tidySkill+"}}\n")
+	var old, now []codex.SlashCommand
+	for i := range 5000 {
+		old = append(old, codex.SlashCommand{Name: fmt.Sprintf("gone-%04d", i), Path: "/s"})
+	}
+	for i := range 50 {
+		now = append(now, codex.SlashCommand{Name: fmt.Sprint("now-", i), Path: "/s", Own: true, Files: true, Description: strings.Repeat("d", 200)})
+	}
+	now = append(now, codex.Commands()...)
+	b, err := json.Marshal(codex.KeepGone(old, now))
+	check(t, err)
+	p.exec(t, "UPDATE codex_lists SET list=?", string(b))
+
+	list, err := (&Manager{store: p.db}).AgentCommands(t.Context(), p.b.ID, "x")
+	check(t, err)
+	b, err = json.Marshal(list)
+	check(t, err)
+	if len(b) > 64<<10 || len(b) < 63<<10 {
+		t.Errorf("the app gets %d bytes", len(b))
+	}
+	for i, c := range now {
+		if list[i].Name != c.Name || list[i].Gone || list[i].Description != c.Description {
+			t.Fatalf("%d is %+v, not %s", i, list[i], c.Name)
+		}
+	}
+	if c := list[len(now)]; c.Name != "gone-0000" || !c.Gone {
+		t.Errorf("the first that has gone is %+v", c)
+	}
+	const unsaid = "gone-4999"
+	if slices.ContainsFunc(list, func(c claude.SlashCommand) bool { return c.Name == unsaid }) {
+		t.Fatal("the app gets all")
+	}
+	p.holdFor(t, p.k, "x", "/"+unsaid+" now")
+	heads, err := p.holdHeads(t.Context(), p.b)
+	check(t, err)
+	if reason, err := codecs["codex"].turnsDown(t.Context(), p.db.DB, &heads[0]); err != nil || reason != noSkill {
+		t.Errorf("one that the app wasn't told of is turned down with %q (%v)", reason, err)
+	}
+	if w, send, err := p.dispatchHeld(t.Context(), heads[0]); err != nil || send {
+		t.Errorf("it goes as %s (%v)", w.Body, err)
+	}
+}
+
+// What the agent has now can be too much by itself.
+func TestCutList(t *testing.T) {
+	size := func(list []claude.SlashCommand) int {
+		b, err := json.Marshal(list)
+		check(t, err)
+		return len(b)
+	}
+	of := func(n, name int) (list []claude.SlashCommand) {
+		for i := range n {
+			list = append(list, claude.SlashCommand{Name: fmt.Sprintf("%0*d", name, i), Description: strings.Repeat("d", 200), Own: true, Files: true})
+		}
+		return append(list, claude.SlashCommand{Name: "compact", Description: "D"}, claude.SlashCommand{Name: "went", Gone: true})
+	}
+	// Each of these is one byte below, at and above the limit without what has gone.
+	for over := -1; over <= 1; over++ {
+		list := of(100, 8)
+		list = list[:len(list)-1]
+		list[0].Hint = strings.Repeat("h", maxList+over-size(list)-len(`"hint":"",`))
+		if size(list) != maxList+over {
+			t.Fatal(size(list))
+		}
+		got := cutList(slices.Clone(list))
+		if cut := got[99].Description == ""; len(got) != 101 || size(got) > maxList || cut != (over > 0) || got[98].Description == "" {
+			t.Errorf("%d over: %d entries, %d bytes, cut %v", over, len(got), size(got), cut)
+		}
+	}
+	// One that has gone fits to the byte, or isn't there.
+	for over := range 2 {
+		list := of(100, 8)
+		list[0].Hint = strings.Repeat("h", maxList+over-size(list)-len(`"hint":"",`))
+		if got := cutList(slices.Clone(list)); len(got) != 102-over || size(got) > maxList || got[99].Description == "" {
+			t.Errorf("one that has gone, %d over: %d entries, %d bytes", over, len(got), size(got))
+		}
+	}
+	if got := cutList(of(198, 128)); len(got) != 200-1 || size(got) > maxList || got[0].Description == "" || got[197].Description != "" || got[198].Description != "D" {
+		t.Errorf("long names: %d entries, %d bytes", len(got), size(got))
+	}
+	list := of(198, 1000)
+	if got := cutList(list); size(got) > maxList || len(got) < 50 || got[len(got)-1].Name != "compact" {
+		t.Errorf("no room for all: %d entries, %d bytes, the last %q", len(got), size(got), got[len(got)-1].Name)
 	}
 }

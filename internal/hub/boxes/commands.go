@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
@@ -62,7 +63,47 @@ func (m *Manager) AgentCommands(ctx context.Context, box, agent string) (list []
 		b, _ := json.Marshal(usual())
 		err = json.Unmarshal(b, &list)
 	}
-	return list, err
+	return cutList(list), err
+}
+
+// maxList is the most that the app gets of an agent's commands, as JSON.
+const maxList = 64 << 10
+
+// cutList cuts a list to maxList. Of the skills that have gone the last to go stay: the app can say
+// so while the user types, and the hub refuses the others when they come. Should what the agent has
+// now be too much by itself, skills lose their descriptions, and then go, each from the end.
+func cutList(list []claude.SlashCommand) []claude.SlashCommand {
+	size := func(c claude.SlashCommand) int {
+		b, _ := json.Marshal(c)
+		return len(b) + len(",")
+	}
+	skill := func(c claude.SlashCommand) bool { return !c.Gone && (c.Own || c.Files) }
+	room := maxList - len("[")
+	for _, c := range list {
+		if !c.Gone {
+			room -= size(c)
+		}
+	}
+	for i := len(list) - 1; i >= 0 && room < 0; i-- {
+		if c := &list[i]; skill(*c) {
+			room += size(*c)
+			c.Description = ""
+			room -= size(*c)
+		}
+	}
+	for i := len(list) - 1; i >= 0 && room < 0; i-- {
+		if skill(list[i]) {
+			room += size(list[i])
+			list = slices.Delete(list, i, i+1)
+		}
+	}
+	return slices.DeleteFunc(list, func(c claude.SlashCommand) bool {
+		if !c.Gone {
+			return false
+		}
+		room -= size(c)
+		return room < 0
+	})
 }
 
 // commandBegan saves which command of the user's began a turn, if a receipt says so.

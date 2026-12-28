@@ -1545,8 +1545,8 @@ takes is Claude Code's to say, for each agent: they depend on its folder, its ve
 - **What else an entry says:** `files`: the draft's files and comments go with it, though it isn't the user's own.
   `bare`: it takes no words, and the hub refuses a message that has some, `takes_no_words`. `alone`: it has a turn of its
   own, after the open one, and that takes no message: the agent has `turnAlone` meanwhile. `gone`: a skill that the agent
-  had and hasn't any more. It isn't for the menu: the hub refuses a message that begins with it, `skill_gone`. Only Codex's
-  entries have any of these.
+  had and hasn't any more. It isn't for the menu: the hub refuses a message that begins with it, `skill_gone`,
+  also if there was no room to list it. Only Codex's entries have any of these.
 - **Codex** has no commands in its protocol: the hub makes them, `compact` and `review`, and lists each of its skills
   ([adapter](adapter-codex.md), "Commands").
 - **In the conversation** the message has its `text` as typed, "/name words", with one space between the two. An MCP
@@ -1911,7 +1911,7 @@ don't fit a box agent, whose real IDs alone come to more; these figures are this
 |---|---|
 | `label`, `folder`, `model` and `effort`, `name` | 64, 256, 128, 64 B; no control character (Unicode's Cc); a longer one is refused |
 | The list of `agent.models` | 32 KiB; a `value` or an effort 128 B, a `name` 64 B, a `description` 256 B; what doesn't fit is left out |
-| The list of `agent.commands` | 64 KiB; a `name` or alias 256 B, 8 aliases, a `hint` 128 B, a `description` 200 B; entries that don't fit are left out from the end |
+| The list of `agent.commands` | 64 KiB; a `name` or alias 256 B, 8 aliases, a `hint` 128 B, a `description` 200 B; entries that don't fit are left out from the end. Of Codex's list first the skills that have gone, the longest gone first; then skills lose their `description`; `compact` and `review` stay |
 | One item of `questions`, its header and options included | 1,024 B. Over that, the options' descriptions go first, then the questions' text, the longest first; headers and labels stay while they fit. Where those of all don't, questions are left out from the end, counted in `moreParts`. Marked `clipped` |
 | `questions` of one agent | 3,072 B; the rest are only counted in `moreQuestions` |
 | `background.tasks` of one agent | 3,072 B; one that Claude Code lists is then only counted in `agents` or `commands`, and a subagent that the turn waits for not at all, which `unlisted` says |
