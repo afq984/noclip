@@ -1183,9 +1183,10 @@ Codex mapping: `exec_command` → Bash, `apply_patch` → Edit, reasoning summar
 One row each: a small picture of the kind of step, `Verb target … chip`, and at the end the arrow that
 opens it, always drawn. The word says what the picture shows. A path is cut at its start (whole on
 expand). Opened, the row has the whole path or command, and nothing below says it again: a file of a
-change is named there only where the row doesn't name it or there are several, and a reply of one
-line below a change or a to-do list that was taken isn't shown. A command too long to be sent whole
-stays cut in its row, with all of it below:
+change is named there only where the row doesn't name it or there are several. Below a change or a
+to-do list, "ok" and a tool's own sentence that it took it aren't shown; any other reply is. A search's
+query stands below as it ran where the row's title isn't the same to the space. A command too long to
+be sent whole stays cut in its row, with all of it below:
 
 | Tool | Row | Expanded |
 |---|---|---|
@@ -1201,6 +1202,9 @@ The end of a row says what the step did, told by what it carries and never by th
 and took away over all its files, a new file only `+120`; a shut row that names one file of
 several says "and 1 more" after it. A to-do list's row reads "To do" and the item in progress, with
 `1 of 3 done` at its end, where the call carries the whole list. A reply of one line has no count.
+The change counted and shown is the one the result says was made, where it says; else the one asked
+for, without line numbers where it doesn't say where it goes. In a to-do list each item's state is a
+mark, and the word shows for a dropped or blocked one, whose mark is a pending one's.
 
 A failed step shows `✕ exit 1`, `failed` or `denied` in the error token and stays folded. One that the user's
 Interrupt ended shows `stopped` like any other outcome, and doesn't count as failed.

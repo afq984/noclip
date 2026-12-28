@@ -636,6 +636,7 @@ test("a step's row ends with what it did, told by what it carries", async ({
     { title: "Fix the race", status: "in_progress" },
     { title: "Run it 50 times", status: "pending" },
     { title: "Rewrite it all", status: "dropped" },
+    { title: "Ship it", status: "blocked" },
   ];
   const steps = [
     // Two files: the sums.
@@ -682,7 +683,7 @@ test("a step's row ends with what it did, told by what it carries", async ({
   await expect(rows).toHaveText([
     /^\s*apply_patch\s*step\s*\+5 −1\s*$/,
     /^\s*Write\s*step\s*\+120\s*$/,
-    /^\s*To do\s*Fix the race\s*1 of 3 done\s*$/,
+    /^\s*To do\s*Fix the race\s*1 of 4 done\s*$/,
     /^\s*Bash\s*step\s*$/,
     /^\s*Bash\s*step\s*$/,
     /^\s*Bash\s*step\s*2 lines\s*$/,
@@ -691,15 +692,19 @@ test("a step's row ends with what it did, told by what it carries", async ({
   // The list is what was asked: the tool's reply that it took it says nothing.
   await rows.nth(2).click();
   await expect(page.getByTestId("tool-body").nth(2)).toHaveText(
-    /^\s*✓ Read the test\s+done\s+→ Fix the race\s+in progress\s+○ Run it 50 times\s+pending\s+○ Rewrite it all dropped\s*$/,
+    /^\s*✓ Read the test\s+done\s+→ Fix the race\s+in progress\s+○ Run it 50 times\s+pending\s+○ Rewrite it all dropped\s+○ Ship it blocked\s*$/,
     { useInnerText: true },
   );
-  // The words are a screen reader's, but "dropped": its mark is a pending item's.
+  // The words are a screen reader's, but where the mark is a pending item's.
   const items = page.getByTestId("tool-body").nth(2).locator("li");
-  await expect(items.locator("small:not(.sr-only)")).toHaveText(["dropped"]);
+  await expect(items.locator("small:not(.sr-only)")).toHaveText([
+    "dropped",
+    "blocked",
+  ]);
   await expect(items.locator('[aria-hidden="true"]')).toHaveText([
     "✓",
     "→",
+    "○",
     "○",
     "○",
   ]);

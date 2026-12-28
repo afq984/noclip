@@ -187,15 +187,16 @@ function done(plan: Plan) {
   return `${kept.filter((p) => p.status === "done").length} of ${kept.length} done`;
 }
 
-/** A to-do item: its state is a mark for the eye and a word for a screen reader. A dropped one
- * has the mark of a pending one, so its word is shown. */
+/** A to-do item: its state is a mark for the eye and a word for a screen reader. A dropped or
+ * blocked one has the mark of a pending one, so its word is shown. */
 const planItem = (p: Plan[number]) =>
   html`<li>
     <span aria-hidden="true"
       >${p.status === "done" ? "✓" : p.status === "in_progress" ? "→" : "○"}</span
     >
     ${p.title}
-    <small class=${p.status === "dropped" ? "" : "sr-only"}
+    <small
+      class=${p.status === "dropped" || p.status === "blocked" ? "" : "sr-only"}
       >${p.status.replaceAll("_", " ")}</small
     >
   </li>`;
