@@ -67,6 +67,10 @@ func TestAgyQuestion(t *testing.T) {
 		if a, err := readAgent(ctx, p.db, p.b.ID, "x"); err != nil || a.Status != want || len(a.Questions) != 0 {
 			t.Errorf("reads %q (%v), not %q", a.Status, err, want)
 		}
+		last := map[string]string{"blocked": "asked", "idle": "done"}[want]
+		if turns, err := ReadTurns(ctx, p.db, p.b.ID, p.k.Job, 1); err != nil || turns.Last != last {
+			t.Errorf("its last turn reads %q (%v), not %q", turns.Last, err, last)
+		}
 	}
 	answers := func(w input) (call string) {
 		t.Helper()
@@ -196,6 +200,11 @@ func TestAgyQuestionRoom(t *testing.T) {
 	if !room("device") || !room("agent:boss") || room("agent:other") || room("noclip:x") {
 		t.Error("room for the wrong ones")
 	}
+	p.exec(t, "UPDATE box_drivers SET turn='t'")
+	if room("device") {
+		t.Error("room though the answer's turn is open")
+	}
+	p.exec(t, "UPDATE box_drivers SET turn=NULL")
 	p.holdFor(t, p.k, "x", "Blue.")
 	if room("device") || !room("agent:boss") {
 		t.Error("room for a second answer")

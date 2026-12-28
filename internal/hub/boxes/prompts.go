@@ -182,10 +182,11 @@ func mayAnswer(source string) string {
 	return `(instr(` + source + `,':')=0 OR ` + source + ` IS '` + agentSource + `'||(SELECT starter FROM agent_starts WHERE box=q.box AND job=q.job))`
 }
 
-// awaits says that a run waits for the answer to a question, and that source may give it and has none
-// on hold yet. So there's room for that one behind a full queue.
+// awaits says that a run waits for the answer to a question, which no open turn took yet, and that
+// source may give it and has none on hold. So there's room for that one behind a full queue.
 func awaits(ctx context.Context, c *sql.Conn, k child, source string) (ok bool, err error) {
 	return ok, c.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM agy_questions q WHERE q.box=?1 AND q.job=?2 AND `+mayAnswer("?3")+`
+		AND EXISTS (SELECT 1 FROM box_drivers d WHERE d.box=q.box AND d.job=q.job AND d.turn IS NULL)
 		AND NOT EXISTS (SELECT 1 FROM box_requests h INDEXED BY box_request_held
 			WHERE h.box=?1 AND h.job=?2 AND h.state='held' AND h.source=?3 AND h.hub_id>q.since))`, k.Box, k.Job, source).Scan(&ok)
 }

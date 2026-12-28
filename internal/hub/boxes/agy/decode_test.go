@@ -280,7 +280,7 @@ func TestOpenQuestion(t *testing.T) {
 	const asks = `"sessionUpdate":"tool_call","name":"ask_question","status":"in_progress","toolCallId":`
 	long := strings.Repeat("é", 200)
 	var many strings.Builder
-	for i := range 300 {
+	for i := range maxQuestions + 1 {
 		many.WriteString(call(asks + `"` + strconv.Itoa(i) + long + `"`))
 	}
 	for _, tc := range []struct{ name, frames, want string }{
@@ -303,8 +303,9 @@ func TestOpenQuestion(t *testing.T) {
 					t.Errorf("%s: %q (%v)", tc.name, p.Question, err)
 				}
 			}
-			if len(out.Observations) != 2 || len(out.State) > adapter.MaxState {
-				t.Error(tc.name, len(out.Observations), len(out.State))
+			var kept struct{ Questions []string }
+			if err := json.Unmarshal(out.State, &kept); err != nil || len(out.Observations) != 2 || len(kept.Questions) > maxQuestions {
+				t.Error(tc.name, len(out.Observations), len(kept.Questions), err)
 			}
 		}
 	}

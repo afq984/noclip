@@ -2118,7 +2118,8 @@ ends, also while turns that others started follow it; another message of the use
 that turn ends. One that only an agent's message or a background task started waits while any agent
 this one started, directly or further down, works, and one push covers all that waited; an agent
 that waits for an answer doesn't hold it. An Interrupt or Stop sends none, also for what was still
-waiting, and nor does a box that stops while a push is held back.
+waiting, and nor does a box that stops while a push is held back. Nor does a turn that ends with a
+question, also not once it's answered: that one's push is `needs_you`.
 `error`, under the Errors setting: an error result, or a run that ended inside a turn while its box
 kept running. The first reads "‹name› hit an error", as the agent still takes messages; one whose
 process has ended reads "‹name› stopped with an error". It doesn't wait for turns that others start.

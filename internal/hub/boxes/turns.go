@@ -17,8 +17,9 @@ type Turns struct {
 	Succeeded bool
 	// OpenUser says that the run's open turn has taken in a message of the user's.
 	OpenUser bool
-	// Last is how the run's latest ended turn did: "done", "failed", or
-	// "interrupted" when the user's Interrupt or Stop ended it. "done" if it has none.
+	// Last is how the run's latest ended turn did: "done", "failed",
+	// "interrupted" when the user's Interrupt or Stop ended it, or "asked" when
+	// it ended with a question. "done" if it has none.
 	Last string
 	// Stopped says that the run was asked to stop, or to interrupt a turn that
 	// has no result.
@@ -46,14 +47,16 @@ func tookUsers(turn string) string {
 // latestResults reads a run's results from the end of its output, so that the
 // cost is that of the results asked for, however long the run. An Interrupt that
 // the harness took after the turn it names had ended is that of the turn it did
-// end, as hitTurn says. Claude Code's results have a subtype, and Codex's a status.
+// end, as hitTurn says. Claude Code's results have a subtype, the others' a status.
+// One of Antigravity's names the question that the turn ended with.
 var latestResults = `SELECT
 		coalesce(CAST(e.payload AS TEXT)->>'subtype'='success' AND NOT CAST(e.payload AS TEXT)->>'error',
 			CAST(e.payload AS TEXT)->>'status'='completed',0),
 		coalesce(CAST(e.payload AS TEXT)->>'stopReason'='cancelled',
 		EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.job=s.job AND r.kind='interrupt'
 			AND CASE WHEN ` + tookLate + ` THEN ` + hitTurn + `=e.turn ELSE r.turn=e.turn END)),
-		` + tookUsers("e.turn") + `
+		` + tookUsers("e.turn") + `,
+		coalesce(CAST(e.payload AS TEXT)->>'question','')<>''
 	FROM box_starts s CROSS JOIN box_events e ON e.box=s.box AND e.instance=s.instance AND e.process=s.process AND e.stream='stdout'
 	WHERE s.box=? AND s.job=? AND e.kind='result' AND e.decision='applied'
 	ORDER BY e.end_offset DESC, e.ordinal DESC LIMIT ?`
@@ -84,8 +87,8 @@ func ReadTurns(ctx context.Context, db *store.Store, box, job string, n int64) (
 	}
 	defer rows.Close()
 	for i := int64(0); rows.Next(); i++ {
-		var ok, interrupted, user bool
-		if err := rows.Scan(&ok, &interrupted, &user); err != nil {
+		var ok, interrupted, user, asked bool
+		if err := rows.Scan(&ok, &interrupted, &user, &asked); err != nil {
 			return t, err
 		}
 		if i == 0 {
@@ -94,6 +97,8 @@ func ReadTurns(ctx context.Context, db *store.Store, box, job string, n int64) (
 				t.Last = "interrupted"
 			case !ok:
 				t.Last = "failed"
+			case asked:
+				t.Last = "asked"
 			}
 		}
 		t.User = t.User || user && i < n

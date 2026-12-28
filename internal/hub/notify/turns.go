@@ -31,7 +31,8 @@ const finishedFloor = time.Minute
 // a background task started waits until every agent this one started, directly
 // or further down, is done, and one push then covers all that waited. Turns that
 // others start don't hold back the end of the user's turn, or an error. After an
-// error, a turn that fails is silent until one succeeds or the user writes.
+// error, a turn that fails is silent until one succeeds or the user writes. One
+// that ends with a question isn't finished: the question has a push of its own.
 func (n *Manager) boxTurns(ctx context.Context, now time.Time, a hub.Agent, agents []hub.Agent, badge int, resolved closing) error {
 	var r turnRow
 	last := n.looked[a.M+"/"+a.Term]
@@ -49,6 +50,8 @@ func (n *Manager) boxTurns(ctx context.Context, now time.Time, a hub.Agent, agen
 		return err
 	}
 	old := r
+	// What is pushed however the turns that follow go, unless the user's.
+	stands := func() bool { return r.due == "failed" || r.due == "done" && r.user }
 	if a.CompletionSeq > r.seen {
 		if r.began == 0 { // a turn that no look saw open is at most as long as the time since the last
 			r.began = last
@@ -62,8 +65,9 @@ func (n *Manager) boxTurns(ctx context.Context, now time.Time, a hub.Agent, agen
 		}
 		r.seen, r.turn = a.CompletionSeq, ""
 		switch {
-		case t.Last == "interrupted": // the user did that
+		case t.Last == "interrupted", t.Last == "asked" && (t.User || !stands()): // the user did that, or is asked
 			r.due, r.user, r.began, r.settled = "", false, 0, 0
+		case t.Last == "asked": // what others started doesn't hold back what stands
 		case t.Last == "failed" && r.told:
 		case t.Last == "done" && !t.User && r.due != "" && r.user: // the user's turn ended before this one
 		case t.Last == "failed" && r.due == "failed" && !t.User:
@@ -71,8 +75,6 @@ func (n *Manager) boxTurns(ctx context.Context, now time.Time, a hub.Agent, agen
 			r.due, r.user, r.settled = t.Last, r.user || t.User, 0
 		}
 	}
-	// What is pushed however the turns that follow go, unless the user's.
-	stands := func() bool { return r.due == "failed" || r.due == "done" && r.user }
 	switch {
 	case a.Turn != "":
 		r.turn = a.Turn
