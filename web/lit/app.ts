@@ -1925,8 +1925,9 @@ export class HubApp extends SignalWatcher(LitElement) {
           ? html`<div class="history-rows">
               ${rows.map((row) => this.pastRow(row, away))}
             </div>`
-          : // Offline nothing can be searched: only the line above says so.
-            !m.online && this.query.trim()
+          : // Offline nothing can be searched: only the line above says so, also of a search
+            // that found nothing before.
+            !m.online && (this.query.trim() || searching)
             ? nothing
             : html`<div class="empty">
                 <span class="empty-mark">◷</span>

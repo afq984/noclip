@@ -78,6 +78,53 @@ test("History says nothing was found only of the search that was answered", asyn
   await expect(nothing).toHaveText("Nothing found for “other”");
 });
 
+test("History searches for the words without their blanks, and offline shows no old miss", async ({
+  page,
+}) => {
+  await page.goto("/history?mock=1");
+  const search = page.locator("#history-search");
+  const nothing = page.getByRole("heading", { name: /^Nothing found/ });
+  await expect(page.getByText("No conversations yet")).toBeVisible();
+  // What's asked of the hub, and what the app still waits for.
+  await page.evaluate(() => {
+    const { hub } = document.querySelector("hub-app") as unknown as {
+      hub: { send(message: { t: string; q?: string }): void };
+    };
+    const send = hub.send.bind(hub),
+      asked: (string | undefined)[] = [];
+    hub.send = (message) => {
+      if (message.t === "history.query") asked.push(message.q);
+      send(message);
+    };
+    Object.assign(window, { asked });
+  });
+  const asked = () =>
+    page.evaluate(() => (window as unknown as { asked: unknown[] }).asked);
+  await search.fill("  zz  ");
+  await expect(nothing).toHaveText("Nothing found for “zz”");
+  expect((await asked()).at(-1)).toBe("zz");
+  await search.fill("   ");
+  await expect(page.getByText("No conversations yet")).toBeVisible();
+  await search.fill("zz");
+  await expect(nothing).toBeVisible();
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await search.fill("");
+  await expect(page.getByText("Search needs the hub.")).toBeVisible();
+  await expect(page.locator(".history-page .empty")).toHaveCount(0);
+  // Offline nothing is asked, so nothing is waited for.
+  for (const words of ["o", "ot", "oth"]) await search.fill(words);
+  expect(
+    await page.evaluate(
+      () =>
+        (
+          document.querySelector("hub-app") as unknown as {
+            hub: { historyAsked: Map<string, string> };
+          }
+        ).hub.historyAsked.size,
+    ),
+  ).toBe(0);
+});
+
 test("no dot stands alone before the line under a name", async ({ page }) => {
   await page.goto("/a/box:host/gone?mock=1&scenario=box-host-mixed");
   await expect(page.locator(".where")).toBeVisible();

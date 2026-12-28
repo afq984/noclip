@@ -908,6 +908,7 @@ export class HubStore extends HubState {
           this.screenAgent = undefined;
           this.opened = undefined;
           this.opening.clear();
+          this.historyAsked.clear();
           this.tasks.offline();
           this.before.set(undefined);
           this.stopPeerChat();
@@ -928,12 +929,15 @@ export class HubStore extends HubState {
   /** What stands in History's search field, and what each request not yet answered asked for. */
   private historySearch = "";
   private historyAsked = new Map<string, string>();
-  /** Asks for History's rows: those with the words `q`, by default the ones in its field. */
+  /** Asks for History's rows: those with the words `q`, by default the ones in its field.
+   * Offline nothing is asked; the words wait for the hub. */
   searchHistory(q = this.historySearch) {
     this.historySearch = q;
-    const id = this.id();
-    this.historyAsked.set(id, q);
-    this.send({ t: "history.query", id, ...(q ? { q } : {}) });
+    if (!this.online) return;
+    const id = this.id(),
+      words = q.trim();
+    this.historyAsked.set(id, words);
+    this.send({ t: "history.query", id, ...(words ? { q: words } : {}) });
   }
   /** What this app has asked of boxes and not yet seen answered. */
   readonly boxAsks = new BoxAsks();
@@ -1461,6 +1465,7 @@ export class HubStore extends HubState {
 
       case "err":
         if (m.re) {
+          this.historyAsked.delete(m.re);
           const asked = this.before.get();
           if (asked && !asked.refused && m.re === asked.re) {
             // Said at the button, unless the page it was asked of has been replaced since.
