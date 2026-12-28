@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -29,11 +30,12 @@ type Box struct {
 	ctl, watch, starter *line
 	startOpen           Pending // a start with no settled outcome, guarded by starter's turn
 
-	mu       sync.Mutex // guards the fields below
-	instance string
-	closed   bool
-	conns    map[net.Conn]bool // every open socket, from dial on
-	writers  map[int]*writer
+	mu        sync.Mutex // guards the fields below
+	instance  string
+	canAttach bool
+	closed    bool
+	conns     map[net.Conn]bool // every open socket, from dial on
+	writers   map[int]*writer
 }
 
 // New returns a client for the box socket at path. Pass the instance recorded
@@ -225,6 +227,9 @@ func (b *Box) dial(ctx context.Context) (net.Conn, error) {
 		}
 		b.mu.Lock()
 		want := b.instance
+		if want == "" || want == h.Instance {
+			b.canAttach = slices.Contains(h.Can, wire.CanAttach)
+		}
 		if want == "" {
 			b.instance = h.Instance
 		}
@@ -706,6 +711,11 @@ type Command struct {
 	Dir  string
 }
 
+func (cmd Command) validUTF8() bool {
+	bad := func(s string) bool { return !utf8.ValidString(s) }
+	return utf8.ValidString(cmd.Dir) && !slices.ContainsFunc(cmd.Args, bad) && !slices.ContainsFunc(cmd.Env, bad)
+}
+
 // Pending is a start that may have reached the box. Record it, with the job,
 // before the start is sent.
 type Pending struct {
@@ -800,10 +810,8 @@ func (b *Box) start(ctx context.Context, id uint64, cmd Command, save func(Pendi
 	if id == 0 {
 		return 0, none, errors.New("box start: ID 0")
 	}
-	for _, s := range append(append([]string{cmd.Dir}, cmd.Args...), cmd.Env...) {
-		if !utf8.ValidString(s) {
-			return 0, none, errors.New("box start: invalid UTF-8")
-		}
+	if !cmd.validUTF8() {
+		return 0, none, errors.New("box start: invalid UTF-8")
 	}
 	if err := acquire(ctx, b.starter.turn); err != nil {
 		return 0, none, err
