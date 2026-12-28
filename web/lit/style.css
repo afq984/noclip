@@ -2043,20 +2043,39 @@ button.task-row {
   scrollbar-width: none;
 }
 /* Open, it stands on the message field's ground, with its line and corners. Everything in it starts
-   at one edge, where the words of a message start: 16 px in. The line is a shadow: inside a border,
-   on a scaled screen, a sliver of what scrolls shows below the actions. */
+   at one edge, where the words of a message start: 16 px in. */
 .ask[data-collapsed="false"] {
-  margin: calc(var(--space-2) + 1px) 1px 1px;
+  margin-top: var(--space-2);
   padding: 0 var(--space-4);
+  border: 1px solid var(--border);
   border-radius: var(--radius-2xl);
   background: var(--bg-card);
-  box-shadow:
-    0 0 0 1px var(--border),
-    var(--shadow-1);
+  box-shadow: var(--shadow-1);
 }
-@media (forced-colors: active) {
-  .ask[data-collapsed="false"] {
-    outline: 1px solid;
+/* On a scaled screen a sliver of what scrolls shows above the head and below the actions, on the
+   edge where the card cuts it off. The card's edges between its corners are drawn once more, over
+   it. */
+hub-ask:has(> .ask[data-collapsed="false"]:not([data-state="changed"])) {
+  position: relative;
+
+  &:has(> .ask:first-child)::before,
+  &::after {
+    content: "";
+    position: absolute;
+    z-index: 2;
+    left: var(--radius-2xl);
+    right: var(--radius-2xl);
+    height: 4px;
+    background: var(--bg-card);
+    pointer-events: none;
+  }
+  &::before {
+    top: var(--space-2);
+    border-top: 1px solid var(--border);
+  }
+  &::after {
+    bottom: 0;
+    border-bottom: 1px solid var(--border);
   }
 }
 /* When the conversation runs short, only the Ask card gives way: the dock shrinks to what is
@@ -2099,7 +2118,7 @@ hub-ask > .ask[data-collapsed="false"] {
   min-height: calc(2 * var(--target) + var(--space-5));
 }
 .dock-inner > hub-ask:has(> .ask[data-collapsed="false"]) {
-  min-height: calc(2 * var(--target) + var(--space-5) + var(--space-2) + 2px);
+  min-height: calc(2 * var(--target) + var(--space-5) + var(--space-2));
 }
 .conversation:has(hub-screen) .conversation-body {
   min-height: min-content;
@@ -2612,7 +2631,7 @@ hub-ask > .ask[data-collapsed="false"] {
 }
 .ask[data-collapsed="false"][data-state="changed"] {
   outline: 2px solid var(--attention-border);
-  outline-offset: -1px;
+  outline-offset: -2px;
 }
 .spinner {
   width: 16px;

@@ -41,26 +41,19 @@ async function open(page: Page, what?: typeof question | typeof plan) {
     );
   await expect(page.getByTestId("ask-card")).toBeVisible();
 }
-/** The ground, the line, the corners, the shadow and the sides. A line is a border, or a shadow
- * as wide outside the box. */
 const look = (page: Page, selector: string) =>
   page.locator(selector).evaluate((el) => {
     const s = getComputedStyle(el);
     const { left, right } = el.getBoundingClientRect();
-    const drawn = s.borderTopWidth === "0px";
-    const line = `${s.borderTopColor} 0px 0px 0px 1px, `;
-    const shadow = drawn
-      ? s.boxShadow.replace(/^(.+?\)) 0px 0px 0px 1px, /, "")
-      : s.boxShadow;
-    return {
-      ground: s.backgroundColor,
-      line: drawn
-        ? s.boxShadow.slice(0, s.boxShadow.length - shadow.length)
-        : line,
-      corners: s.borderTopLeftRadius,
-      shadow,
-      sides: drawn ? [left - 1, right + 1] : [left, right],
-    };
+    return [
+      s.backgroundColor,
+      s.borderTopColor,
+      s.borderTopWidth,
+      s.borderTopLeftRadius,
+      s.boxShadow,
+      left,
+      right,
+    ];
   });
 
 for (const width of [320, 390, 1106])
@@ -137,7 +130,7 @@ for (const [deviceScaleFactor, height] of [
   [1.75, 800],
   [2.625, 723],
 ] as const)
-  test(`no sliver of it shows below the actions, screen scale ${deviceScaleFactor}`, async ({
+  test(`no sliver of it shows at its edges, screen scale ${deviceScaleFactor}`, async ({
     newPage,
   }) => {
     const page = await newPage({
@@ -149,19 +142,19 @@ for (const [deviceScaleFactor, height] of [
       parts: [...question.parts, ...question.parts],
     });
     const card = page.getByTestId("ask-card");
-    /** The last pixels above the card's line, left of its buttons. */
-    const clip = async () => {
+    /** The card's last pixels and its line: above its head, or below its actions, clear of words. */
+    const clip = async (edge: "top" | "bottom") => {
       const box = (await card.boundingBox())!;
       return {
-        x: box.x + 16,
-        y: Math.floor(box.y + box.height) - 8,
-        width: 100,
+        x: box.x + (edge === "top" ? 150 : 17),
+        y: edge === "top" ? box.y - 1 : box.y + box.height - 7,
+        width: 200,
         height: 8,
       };
     };
     const blank = await page.context().newPage();
     /** The largest difference in brightness within a row of the screen's pixels, of 255. */
-    const contrast = async () =>
+    const contrast = async (edge: "top" | "bottom") =>
       blank.evaluate(
         async (data) => {
           const image = new Image();
@@ -183,9 +176,9 @@ for (const [deviceScaleFactor, height] of [
             }),
           );
         },
-        (await page.screenshot({ clip: await clip() })).toString("base64"),
+        (await page.screenshot({ clip: await clip(edge) })).toString("base64"),
       );
-    for (let top = 1; top < 60; top += 3) {
+    for (let top = 0; top < 126; top += 3) {
       await card.evaluate(
         (el, top) =>
           new Promise((done) => {
@@ -194,6 +187,7 @@ for (const [deviceScaleFactor, height] of [
           }),
         top,
       );
-      expect(await contrast(), `${top}`).toBeLessThan(8);
+      for (const edge of ["top", "bottom"] as const)
+        expect(await contrast(edge), `${edge}, ${top}`).toBeLessThan(8);
     }
   });
