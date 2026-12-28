@@ -1401,7 +1401,8 @@ test("the chat switch shows the reported state after five seconds without an upd
   await expect(toggle).toHaveAttribute("aria-disabled", "false");
 });
 
-for (const width of [360, 1280]) {
+// At a desk ⋯ is a menu, which has no close button.
+for (const width of [360, 800]) {
   test(`the close button shares the chat sheet title row at ${width}px`, async ({
     page,
   }) => {
@@ -1432,8 +1433,15 @@ test("sheets without a chat title retain their close button layout", async ({
   const oldSheet = page.getByRole("dialog", { name: "Conversation" });
   const oldClose = oldSheet.getByRole("button", { name: "Close dialog" });
   await expect(oldSheet.locator(".chat-sheet-head")).toHaveCount(0);
-  await expect(oldClose).toHaveCSS("float", "right");
-  await expect(oldClose).toHaveCSS("position", "static");
+  const [sheetBox, closeBox] = [
+    (await oldSheet.boundingBox())!,
+    (await oldClose.boundingBox())!,
+  ];
+  // In the corner: its mark ends where the text does.
+  expect(closeBox.x + closeBox.width).toBeCloseTo(
+    sheetBox.x + sheetBox.width - 13,
+    0,
+  );
   await oldClose.click();
 
   await page.goto("/?mock=1");
@@ -1672,7 +1680,7 @@ test("chat chrome follows the touch and desktop measurements", async ({
         .toBeGreaterThanOrEqual(touch ? 44 : 32);
       await page.getByTestId("chat-switch").click();
       await expect(page.getByTestId("filter-all")).toHaveCount(0);
-      await page.getByRole("button", { name: "Close dialog" }).click();
+      await page.keyboard.press("Escape");
       await page.evaluate(() =>
         window.__mockHub!.setStatus("local", "builder", "idle"),
       );

@@ -3847,6 +3847,7 @@ p {
 .prompt-row {
   display: block;
   width: 100%;
+  padding-block: var(--space-2);
   text-align: left;
   margin-block: var(--space-2);
 }
@@ -4360,6 +4361,18 @@ hub-screen {
   margin-inline: calc(-1 * var(--space-2) - 1px);
   padding-inline: var(--space-2);
   text-align: left;
+}
+:is(.sheet-name, .sheet-changes, .sheet-end) > .btn {
+  color: var(--text);
+}
+:is(.sheet-name, .sheet-changes, .sheet-end) > .btn:disabled {
+  background: transparent;
+  color: var(--text-faint);
+}
+:is(.sheet-name, .sheet-changes, .sheet-end) > .btn svg {
+  width: 18px;
+  height: 18px;
+  color: var(--text-muted);
 }
 .chat-sheet:has(.chat-sheet-head) .sheet-end {
   bottom: calc(-1 * max(24px, env(safe-area-inset-bottom)));
@@ -7306,6 +7319,148 @@ hub-chat-message {
   .chat-sheet:has(.chat-sheet-head) {
     padding-bottom: var(--space-4);
     border-radius: var(--radius-lg);
+  }
+}
+
+/* However many prompts there are, they scroll by themselves, and the rows below stay in reach. */
+.sheet-backdrop--menu > .sheet {
+  display: flex;
+  flex-direction: column;
+  outline: none;
+
+  & > * {
+    flex: none;
+  }
+  & > .sheet-prompts {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    min-height: calc(3 * var(--target));
+  }
+  & .sheet-prompts > :not(.prompt-list) {
+    flex: none;
+  }
+  & .prompt-list {
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  /* A row grows with its prompt, up to three lines. */
+  & .prompt-row > span {
+    display: -webkit-box;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+  }
+  & .sheet-name {
+    padding-right: var(--target);
+  }
+  &:not(:has(.chat-sheet-head)) .sheet-close {
+    position: absolute;
+    top: var(--space-5);
+    right: var(--space-5);
+  }
+}
+/* At a desk ⋯ opens a menu under itself (app.ts says where), and nothing is dimmed. Its rows have
+   one height and one edge. A press beside it closes it, and so does Escape. */
+@media (min-width: 900px) {
+  .sheet-backdrop--menu {
+    background: transparent;
+  }
+  .sheet-backdrop--menu > .sheet {
+    position: absolute;
+    top: calc(var(--menu-top) + var(--space-1));
+    right: var(--menu-right);
+    width: 320px;
+    max-height: calc(100dvh - var(--menu-top) - var(--space-5));
+    padding: var(--space-2);
+
+    & > :is(.sheet-close, .sheet-handle) {
+      display: none;
+    }
+    & :is(.prompt-row, .switch-row--plain),
+    & :is(.sheet-changes, .sheet-end) > .btn {
+      width: 100%;
+      min-height: var(--row-fine);
+      margin: 0;
+      padding: var(--space-1) var(--space-2);
+      border: 0;
+      border-radius: var(--radius-sm);
+      font-size: var(--text-md);
+      font-weight: var(--weight-normal);
+      line-height: var(--leading-ui);
+    }
+    & :is(.prompt-row, .switch-row) {
+      background: transparent;
+    }
+    & :is(.prompt-row, .switch-row):hover {
+      background: var(--bg-hover);
+    }
+    & .prompt-row > span {
+      -webkit-line-clamp: 2;
+    }
+    & .sheet-name {
+      margin: 0;
+      padding: 0 0 0 var(--space-2);
+    }
+    & .sheet-name bdi {
+      padding-block: var(--space-1);
+      font-size: var(--text-md);
+      line-height: var(--leading-ui);
+    }
+    & .sheet-name .btn {
+      align-self: flex-start;
+      min-height: var(--row-fine);
+      margin: 0;
+      padding: 0 var(--space-2);
+      font-weight: var(--weight-normal);
+    }
+    & .chat-sheet-head {
+      padding-left: var(--space-2);
+    }
+    & .sheet-changes {
+      margin: 0;
+      padding: 0;
+      border: 0;
+    }
+    & .sheet-prompts {
+      margin: var(--space-2) calc(-1 * var(--space-2));
+      padding: var(--space-2);
+      border-block: 1px solid var(--border-subtle);
+    }
+    & .sheet-context {
+      margin: 0;
+      padding: 0 var(--space-2) var(--space-2);
+    }
+    & .sheet-prompts:not(:is(.sheet-name, .sheet-context, .switch-row) ~ *) {
+      margin-top: calc(-1 * var(--space-2));
+      border-top: 0;
+    }
+    & :is(.switch-row, .manager-row) {
+      padding: var(--space-2);
+      border-radius: var(--radius-sm);
+    }
+    & .sheet-prompts h2 {
+      min-height: 0;
+      padding: var(--space-1) var(--space-2);
+      color: var(--text-muted);
+      font-size: var(--text-sm);
+      line-height: var(--leading-sm);
+    }
+    & .sheet-none {
+      margin: 0;
+      padding: var(--space-1) var(--space-2);
+    }
+    & .sheet-end {
+      bottom: calc(-1 * var(--space-2));
+      margin: var(--space-2) calc(-1 * var(--space-2)) calc(-1 * var(--space-2));
+      padding: var(--space-2);
+    }
+  }
+  .conv-header .icon-btn[aria-expanded="true"] {
+    background: var(--bg-active);
+    color: var(--text);
   }
 }
 

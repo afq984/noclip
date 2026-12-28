@@ -324,7 +324,7 @@ for (const size of sizes)
           .getByTestId("manager-select")
           .locator("option")
           .evaluateAll((all) => all.map((o) => (o as HTMLOptionElement).value));
-        await page.getByRole("button", { name: "Close dialog" }).click();
+        await page.keyboard.press("Escape");
         return values;
       };
       await boot(page, "/a/local/api-review");
@@ -484,24 +484,27 @@ for (const size of sizes)
     }) => {
       await boot(page, "/a/local/api-claude");
       await page.getByRole("button", { name: "More", exact: true }).click();
+      await expect(page.getByTestId("hold-switch")).toHaveCount(0);
+      const close = page.getByRole("button", { name: "Close dialog" });
+      // At a desk it's a menu, which has none.
+      if (!phone) return void (await expect(close).toBeHidden());
       const middle = async (locator: ReturnType<Page["locator"]>) => {
         const r = (await locator.first().boundingBox())!;
         return r.y + r.height / 2;
       };
       expect(
         Math.abs(
-          (await middle(page.getByRole("button", { name: "Close dialog" }))) -
+          (await middle(close)) -
             // The agent's name and Rename stand above the prompts.
             (await middle(page.locator(".sheet-name .btn"))),
         ),
       ).toBeLessThanOrEqual(2);
       expect(
         Math.abs(
-          (await middle(page.getByRole("button", { name: "Close dialog" }))) -
+          (await middle(close)) -
             (await middle(page.locator(".sheet-name bdi"))),
         ),
       ).toBeLessThanOrEqual(2);
-      await expect(page.getByTestId("hold-switch")).toHaveCount(0);
     });
 
     test("Back after a reload still finds the visible need", async ({
