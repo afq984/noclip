@@ -173,7 +173,8 @@ func splitContent(s string) []string {
 	if s == "" {
 		return nil
 	}
-	return strings.Split(s, "\n")
+	// A final newline ends the last line and begins none.
+	return strings.Split(strings.TrimSuffix(s, "\n"), "\n")
 }
 func questions(v *Value) []Question {
 	items := v.Get("questions").List()
