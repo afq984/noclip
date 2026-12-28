@@ -257,7 +257,15 @@ func TestCodexStarts(t *testing.T) {
 	_, err = r.startCodex(t.Context(), i, msg, startIn{})
 	check(t, err)
 	f.m.Wake(id)
-	if d := f.ended(t, id, "y"); d.State != "failed" || d.CutOff != "session" || d.UserStopped || codexSent(t, i.Requested.Folder) != "initialize initialized thread/resume" {
+	until(t, "changed session", func() bool {
+		d := f.driverOf(t, id, "y")
+		return d.Reason == "session_moved" || d.CutOff != ""
+	})
+	if d := f.driverOf(t, id, "y"); d.State != "initializing" || d.CutOff != "" {
+		t.Fatalf("expected suspension: %+v", d)
+	}
+	f.stopAgent(t, id, "y")
+	if d := f.ended(t, id, "y"); d.State != "failed" || d.CutOff != "" || !d.UserStopped || codexSent(t, i.Requested.Folder) != "initialize initialized thread/resume" {
 		t.Errorf("%+v, was sent %s", d, codexSent(t, i.Requested.Folder))
 	}
 	if got := codexAsked(t, i.Requested.Folder, 2); got.Model != "" || got.ThreadID != thread2 || got.Cwd != i.Requested.Folder {

@@ -82,12 +82,9 @@ const canCutOff = `EXISTS (SELECT 1 FROM box_processes WHERE box=?1 AND instance
 
 // A decoder's "malformed" includes fields it doesn't understand. Only
 // reject the line itself here, independently of the harness schema.
-// A definite session change and failed startup requirements are separate.
+// Failed startup requirements are separate.
 func cutoffNote(f streamRange, in claude.Input) string {
-	reason := "auto:protocol"
 	switch f.Code {
-	case "session_change":
-		reason = "auto:session"
 	case "no_resume", "no_append", "malformed", "oversized":
 	default:
 		return ""
@@ -105,7 +102,7 @@ func cutoffNote(f streamRange, in claude.Input) string {
 	} else if f.Code == "malformed" && bytes.TrimSpace(line)[0] == '{' {
 		return ""
 	}
-	return fmt.Sprintf("%s:%s:%d:%s", reason, kind, len(line), base64.StdEncoding.EncodeToString(line[:min(len(line), 3000)]))
+	return fmt.Sprintf("auto:protocol:%s:%d:%s", kind, len(line), base64.StdEncoding.EncodeToString(line[:min(len(line), 3000)]))
 }
 
 // logFault logs a stream's first fault. The log is kept and passed on, and a

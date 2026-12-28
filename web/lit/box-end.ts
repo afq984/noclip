@@ -117,11 +117,9 @@ function cutOff(model: HubStore, a: Agent, d: NonNullable<Agent["driver"]>) {
   const why =
     d.cutOff === "protocol"
       ? "it couldn't read the agent's output"
-      : d.cutOff === "session"
-        ? "the agent switched to another conversation"
-        : d.cutOff === "limit"
-          ? "it fell too far behind the agent's output"
-          : "";
+      : d.cutOff === "limit"
+        ? "it fell too far behind the agent's output"
+        : "";
   const line = d.cutOff === "protocol" ? d.badLine : undefined;
   const next = d.checkingResume
     ? "Checking if it can be resumed…"
@@ -129,9 +127,7 @@ function cutOff(model: HubStore, a: Agent, d: NonNullable<Agent["driver"]>) {
       ? "Its own record of this conversation is gone, so it can't go on from here."
       : !d.resume
         ? ""
-        : d.cutOff === "session"
-          ? "Resume returns to this conversation."
-          : "Resume starts it again in this conversation.";
+        : "Resume starts it again in this conversation.";
   return html`<section class="start-failed turn-failed" data-testid="cut-off">
     <p class="start-failed-head">${head}${why ? ": " + why : ""}.</p>
     ${

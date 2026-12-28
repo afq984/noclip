@@ -272,7 +272,7 @@ func TestOutputStartupWithSessionMove(t *testing.T) {
 	data := reply + sessionFrame(secondLine)
 	p.feed(t, data)
 	p.restart(t)
-	p.status(t, p.k, "ready/closing")
+	p.status(t, p.k, "ready/open")
 	p.faultAt(t, int64(len(reply)), int64(len(data)), "session_change")
 	p.decisions(t, p.k, "applied1,refused0,refused0,refused0")
 	p.driverTurn(t, "")

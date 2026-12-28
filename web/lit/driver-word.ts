@@ -32,11 +32,9 @@ export function driverShown(
     const line =
       d.cutOff === "protocol"
         ? "noclip couldn't read its output"
-        : d.cutOff === "session"
-          ? "Switched to another conversation"
-          : d.cutOff === "limit"
-            ? "noclip fell behind its output"
-            : undefined;
+        : d.cutOff === "limit"
+          ? "noclip fell behind its output"
+          : undefined;
     return {
       word:
         d.state === "stopped"
