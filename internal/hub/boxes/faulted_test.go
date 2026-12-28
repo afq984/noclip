@@ -217,3 +217,21 @@ func TestOlderOutputCheckpoint(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexFutureStatus(t *testing.T) {
+	withCodex(t)
+	f := liveFleet(t, 1)
+	id := f.ids[0]
+	f.codexAgent(t, id, "future", map[string]string{"thread": thread1, "says-thread": codexTurn(thread1, "one", "inProgress") + codexTurn(thread1, "one", "budgetReached")})
+	suspendedTurn(t, f, id, "future")
+}
+
+func suspendedTurn(t *testing.T, f *fleet, id, name string) {
+	t.Helper()
+	until(t, "unknown turn outcome", func() bool { d := f.driverOf(t, id, name); return d.CutOff != "" || d.Reason == "output_unusable" })
+	if d := f.driverOf(t, id, name); d.State != "live" || d.CutOff != "" || f.turnOf(t, id, name) == "" {
+		t.Fatalf("%+v", d)
+	}
+	f.stopAgent(t, id, name)
+	f.ended(t, id, name)
+}

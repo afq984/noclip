@@ -28,12 +28,11 @@ type AgentRun struct{ Box, Agent, Run string }
 //
 // They cover open boxes only. OnChange tells of a box that opened before its
 // first event, and nothing from before it closed comes later. What was read in
-// between isn't told, so read records and conversations again then. An agent
-// whose output is faulted isn't released, so it gets no Ended when it exits:
-// Changed comes, and its record says so.
+// between isn't told, so read records and conversations again then. Ended follows release even if a fault
+// prevented the hub from reading the last of the output.
 type AgentEvents struct {
 	Live    func(AgentRun, claude.Live) // one new frame, the receiver's to keep
-	Ended   func(AgentRun)              // its process is gone, and all its frames were given
+	Ended   func(AgentRun)              // its process is gone, and no more frames will come
 	Changed func(AgentRun)              // read its record again; seldom more than once a pass
 	// Elsewhere says that another program has the session of a host's agent, or
 	// had it and the agent gets no message yet, or with nil that neither is so.

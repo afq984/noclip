@@ -155,13 +155,10 @@ func TestOddUpdates(t *testing.T) {
 func TestFaults(t *testing.T) {
 	good := rpc("session/prompt", 9, `"result":{"stopReason":"end_turn"}`)
 	for _, bad := range []string{
-		"bad\n", "\xff\n", `{"jsonrpc":"2.0","method":"future","id":null}` + "\n",
+		"bad\n", "\xff\n",
 		rpc("initialize", 1, `"result":{"protocolVersion":2}`),
 		rpc("session/new", 2, `"result":{}`),
-		rpc("session/prompt", 3, `"result":null`),
-		strings.Replace(good, `"result"`, `"method":null,"result"`, 1),
 		strings.Replace(good, `"result"`, `"method":"","result"`, 1),
-		rpc("session/prompt", 5, `"result":{"stopReason":"cancelled"},"error":null`),
 		rpc("session/prompt", 6, `"error":{}`),
 		strings.Replace(good, id(9), "bad", 1),
 	} {
@@ -262,5 +259,21 @@ func TestErrorData(t *testing.T) {
 				t.Errorf("%s: missing or oversized data preview", method)
 			}
 		}
+	}
+}
+
+func TestOptionalFields(t *testing.T) {
+	missing := replay(t, session, []byte(rpc("session/prompt", 3, `"result":null`)))
+	if len(missing.Observations) != 1 {
+		t.Fatal(missing)
+	}
+	if code, _ := Suspends(missing.Observations[0]); code != "unmatched_reply" {
+		t.Fatal(code)
+	}
+	raw := rpc("session/prompt", 1, `"method":null,"result":{"stopReason":"end_turn"},"error":null`) + rpc("session/prompt", 2, `"result":null,"error":{"code":1,"message":"x"}`) +
+		`{"jsonrpc":"2.0","method":"future","id":null,"error":null}` + "\n"
+	out := replay(t, session, []byte(raw))
+	if len(out.Observations) != 2 || out.Observations[0].Kind != "result" || out.Observations[1].Kind != "result" || len(out.Live) != 1 {
+		t.Fatal(out.Observations)
 	}
 }

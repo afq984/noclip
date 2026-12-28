@@ -275,7 +275,7 @@ func TestCommandAndLines(t *testing.T) {
 
 func TestMalformedRepliesNeverAcknowledge(t *testing.T) {
 	for _, raw := range []string{
-		`{}`, `null`, `{"method":"x","id":null}`,
+		`{}`, `null`,
 		`{"id":"future:bad","result":{}}`,
 		`{"id":":` + id(1) + `","result":{}}`,
 		`{"id":"thread/start:` + id(1) + `","result":{}}`,
@@ -479,5 +479,28 @@ func TestModels(t *testing.T) {
 		strings.TrimSuffix(strings.Repeat(`{"model":"m"},`, 200), ",") + "]}}\n")})
 	if n := bytes.Count(many.Observations[0].Payload, []byte(`"value"`)); n != maxListed {
 		t.Error("keeps", n)
+	}
+}
+
+func TestOptionalFields(t *testing.T) {
+	for raw, want := range map[string]string{
+		`{"method":"future","params":{},"result":null}`:                                                                 "",
+		`{"method":"future","id":null}`:                                                                                 "",
+		`{"id":"initialize:` + id(1) + `","result":null,"error":{"code":-1,"message":"x"}}`:                             "control",
+		`{"id":null,"error":{"code":-32700,"message":"x"}}`:                                                             "unmatched_reply",
+		`{"id":"turn/interrupt:` + id(1) + `","result":null}`:                                                           "unmatched_reply",
+		`{"method":"turn/completed","params":{"threadId":"` + thread + `","turn":{"id":"t","status":"budgetReached"}}}`: "stop_reason",
+	} {
+		out := decode(t, adapter.Input{Session: thread, Stdout: []byte(raw + "\n")})
+		got := ""
+		for _, o := range out.Observations {
+			got = o.Kind
+			if code, ok := Suspends(o); ok {
+				got = code
+			}
+		}
+		if got != want {
+			t.Errorf("%s: %q, want %q", raw, got, want)
+		}
 	}
 }

@@ -190,11 +190,11 @@ func (d *decoder) frame(start, end int64, f fields, raw []byte) bool {
 		if typ == "control_response" {
 			var response fields
 			if json.Unmarshal(f["response"], &response) != nil || response.str("request_id") == "" || response.str("subtype") == "" {
-				d.fault(start, end, "malformed")
+				d.fault(start, end, "unmatched_reply")
 				return false
 			}
 		} else if f.str("request_id") == "" {
-			d.fault(start, end, "malformed")
+			d.fault(start, end, "unmatched_reply")
 			return false
 		}
 		d.controlFrame(end, typ, f)

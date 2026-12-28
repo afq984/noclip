@@ -1181,9 +1181,12 @@ resolver, so private names may be visible.
   `why: "missing"` for the link. A conversation is saved from its first message on: where none was written to any run of
   the agent, the new run makes the session again under the same ID. Where one was written and not read, the first
   Resume fails `init_failed` with Claude Code's `No conversation found …`, and the next one does the same.
-- **Automatic stop.** At the first unreadable protocol frame or gap, the hub saves the fault and closes input.
+- **Automatic stop.** At the first unreadable protocol frame the hub saves the fault and closes input.
+  A partial final line at EOF or output after a saved Stop never turns the end into an automatic stop.
+  A gap, an invalid offset, an uncertain match to the hub's records or an unfamiliar turn outcome
+  suspends the agent with Stop available. The hub never assumes a turn ended from an unknown status.
   It uses the Stop signal timers. `driver.cutOff` is `protocol`, `session` for an unexpected conversation change,
-  or `limit` when an agent suspended by a fault of the hub reaches 64 MiB unread across both pipes.
+  or `limit` when a suspended agent reaches 64 MiB unread across both pipes.
   The run reports stopping, then stopped or failed if it never became ready. It never sets `userStopped`.
   An idle agent cut off after readiness also needs attention. `closedQuestions` holds the last open prompts for
   display. A held message comes back refused as `agent_gone`. A missing receipt still means unconfirmed.

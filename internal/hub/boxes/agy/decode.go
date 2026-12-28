@@ -138,8 +138,17 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 	if !utf8.Valid(raw) || json.Unmarshal(raw, &f) != nil || f.JSONRPC != "2.0" {
 		return false
 	}
+	f.ID, f.Result = adapter.Optional(f.ID), adapter.Optional(f.Result)
+	f.Method, f.Error = adapter.Optional(f.Method), adapter.Optional(f.Error)
 	o := adapter.Observation{End: end}
 	if f.Method == nil {
+		hasAnswer := f.Error != nil || f.Result != nil
+		if hasAnswer != (f.ID != nil) {
+			// We cannot match this response safely. Do not acknowledge a request.
+			o.Kind, o.Payload = "fault", payload(object{"code": "unmatched_reply"})
+			out.Observations = append(out.Observations, o)
+			return true
+		}
 		return s.reply(out, f, o)
 	}
 	var method string
@@ -248,7 +257,7 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 			o.Ordinal++
 		case "session/prompt":
 			var r struct{ StopReason string }
-			if json.Unmarshal(f.Result, &r) != nil || r.StopReason == "" {
+			if json.Unmarshal(f.Result, &r) != nil {
 				return false
 			}
 			switch r.StopReason {

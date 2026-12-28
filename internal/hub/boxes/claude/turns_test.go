@@ -287,11 +287,11 @@ func TestCleared(t *testing.T) {
 		"saved between the two":     {[]string{reset, "", init(other)}, other, ""},
 		"with a turn's end between": {[]string{reset, `{"type":"result"}`, init(other)}, other, ""},
 		"but the same session":      {[]string{reset, init(session), init(other)}, "", "session_change"},
-		"and a damaged one":         {[]string{reset, init("x")}, "", "session_change"},
+		"and a damaged one":         {[]string{reset, init("x")}, "", "unknown_session"},
 		"twice":                     {[]string{reset, reset, init(other)}, other, ""},
-		"then a reset of its own":   {[]string{reset, `{"type":"conversation_reset","trigger":"else"}`}, "", "reset"},
+		"then a reset of its own":   {[]string{reset, `{"type":"conversation_reset","trigger":"else"}`}, "", ""},
 		"and too much to advertise": {[]string{reset, strings.Replace(init(other), `"}`, `","model":"`+strings.Repeat("m", maxAdvert)+`"}`, 1)}, "", "session_change"},
-		"after a reset of its own":  {[]string{`{"type":"conversation_reset","trigger":"else"}`, init(other)}, "", "reset session_change"},
+		"after a reset of its own":  {[]string{`{"type":"conversation_reset","trigger":"else"}`, init(other)}, "", "session_change"},
 		"without the reset":         {[]string{init(other)}, "", "session_change"},
 		"and nothing more yet":      {[]string{reset}, "", ""},
 	} {
@@ -327,7 +327,7 @@ func TestCleared(t *testing.T) {
 // naming another session, however their other fields look.
 func TestSessionMoves(t *testing.T) {
 	for name, frame := range map[string]string{
-		"reset":           `{"type":"conversation_reset","state":{"value":1},"trigger":[],"user_message_uuid":7}`,
+		"reset":           `{"type":"conversation_reset","new_conversation_id":"` + LineID("a", "b", "c") + `","state":{"value":1},"trigger":[],"user_message_uuid":7}`,
 		"another session": `{"type":"system","subtype":"init","state":{"value":1},"capabilities":"x","session_id":"` + LineID("a", "b", "c") + `"}`,
 		"a broken ID":     `{"type":"system","subtype":"init","session_id":{"id":1}}`,
 	} {
@@ -338,7 +338,7 @@ func TestSessionMoves(t *testing.T) {
 				codes = append(codes, code)
 			}
 		}
-		if want := map[bool]string{true: "reset", false: "session_change"}[name == "reset"]; !slices.Equal(codes, []string{want}) {
+		if want := map[string]string{"reset": "reset", "another session": "session_change", "a broken ID": "unknown_session"}[name]; !slices.Equal(codes, []string{want}) {
 			t.Errorf("%s: %q %v", name, codes, o.Observations)
 		}
 	}
@@ -383,7 +383,7 @@ func TestAdvertisement(t *testing.T) {
 		return `{"type":"system","subtype":"status","permissionMode":"` + mode + `"}`
 	}
 	for frame, code := range map[string]string{init(huge): "advertisement", status(strings.Repeat("p", maxAdvert)): "advertisement",
-		withSession(LineID("a", "b", "c")): "session_change", withSession("x"): "session_change"} {
+		withSession(LineID("a", "b", "c")): "session_change", withSession("x"): "unknown_session"} {
 		c := Checkpoint{Stdout: first + o.Stdout, Version: o.Version, State: o.State}
 		big, _ := Decode(Input{Checkpoint: c, Stdout: frames(frame, `{"type":"stream_event"}`)})
 		var codes []string
@@ -469,12 +469,12 @@ func TestTurnStateChecks(t *testing.T) {
 	}
 }
 
-// A result's error flag is a boolean or absent; anything else is a fault that
+// A result's error flag is a boolean or absent (including null); anything else is a fault that
 // ends the call and leaves the turn open.
 func TestResultFlag(t *testing.T) {
 	open := `{"type":"command_lifecycle","command_uuid":"` + session + `","state":"started"}`
 	for flag, want := range map[string]string{`,"is_error":true`: `true`, `,"is_error":false`: `false`, ``: `false`,
-		`,"is_error":"true"`: "", `,"is_error":1`: "", `,"is_error":{}`: "", `,"is_error":null`: ""} {
+		`,"is_error":"true"`: "", `,"is_error":1`: "", `,"is_error":{}`: "", `,"is_error":null`: "false"} {
 		for _, lead := range []string{open, ""} {
 			result := `{"type":"result","subtype":"error_during_execution"` + flag + `}`
 			out := frames(result, `{"type":"stream_event"}`)
@@ -492,6 +492,27 @@ func TestResultFlag(t *testing.T) {
 			case want != "" && (!strings.Contains(string(last.Payload), `"error":`+want+`,`) || st.Turn != nil || len(o.Live) != 2 ||
 				last.Kind != map[bool]string{true: "result", false: "startup"}[lead != ""]):
 				t.Errorf("flag %q after %q: %+v", flag, lead, last)
+			}
+		}
+	}
+}
+
+func TestOptionalFields(t *testing.T) {
+	for _, raw := range []string{
+		`{"type":"conversation_reset"}`,
+		`{"type":"conversation_reset","trigger":"rewind"}`,
+		`{"type":"conversation_reset","new_conversation_id":"` + session + `"}`,
+		`{"type":"result","is_error":null}`,
+		`{"type":"control_response","response":{"request_id":"a"}}`,
+		`{"type":"control_response","response":{"subtype":"success"}}`,
+	} {
+		out, err := Decode(Input{Session: session, Stdout: frames(raw)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range out.Observations {
+			if code, stop := Suspends(o); stop && code != "unmatched_reply" {
+				t.Errorf("%s: %s", raw, code)
 			}
 		}
 	}

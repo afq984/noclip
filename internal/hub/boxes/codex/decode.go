@@ -165,8 +165,16 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 	if !utf8.Valid(raw) || json.Unmarshal(raw, &f) != nil {
 		return false
 	}
+	f.ID, f.Result = adapter.Optional(f.ID), adapter.Optional(f.Result)
 	o := adapter.Observation{End: end, Payload: json.RawMessage("{}")}
 	if f.Method == "" {
+		hasAnswer := f.Error != nil || f.Result != nil
+		if hasAnswer != (f.ID != nil) {
+			// We cannot match this response safely. Do not acknowledge a request.
+			o.Kind, o.Payload = "fault", payload(object{"code": "unmatched_reply"})
+			out.Observations = append(out.Observations, o)
+			return true
+		}
 		return s.reply(out, f, o)
 	}
 	if f.Result != nil || f.Error != nil {
@@ -199,7 +207,9 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 		if f.Method == "turn/completed" {
 			// Unknown statuses stop the reader. Guessing an end could release held input.
 			if p.Turn.Status != "completed" && p.Turn.Status != "interrupted" && p.Turn.Status != "failed" {
-				return false
+				o.Kind, o.Payload = "fault", payload(object{"code": "stop_reason"})
+				out.Observations = append(out.Observations, o)
+				return true
 			}
 			o.Kind = "result"
 			o.Payload = payload(object{"status": p.Turn.Status, "error": clip(p.Turn.Error.Message)})

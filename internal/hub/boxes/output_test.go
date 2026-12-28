@@ -15,7 +15,7 @@ import (
 const (
 	startedFrame = `{"type":"command_lifecycle","state":"started","command_uuid":"` + secondLine + `"}` + "\n"
 	resultFrame  = `{"type":"result","subtype":"success"}` + "\n"
-	resetFrame   = `{"type":"conversation_reset"}` + "\n"
+	resetFrame   = `{"type":"conversation_reset","new_conversation_id":"` + secondLine + `"}` + "\n"
 )
 
 func sessionFrame(id string) string {

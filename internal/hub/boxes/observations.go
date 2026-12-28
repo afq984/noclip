@@ -84,7 +84,7 @@ const canCutOff = `EXISTS (SELECT 1 FROM box_processes WHERE box=?1 AND instance
 func protocolFault(code string) bool {
 	switch code {
 	case "malformed", "oversized", "reset", "session_change",
-		"stop_reason", "advertisement", "no_resume", "no_append":
+		"advertisement", "no_resume", "no_append":
 		return true
 	}
 	return false

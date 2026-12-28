@@ -224,7 +224,7 @@ func TestAgyNeighbours(t *testing.T) {
 	check(t, os.WriteFile(dir+"/go-session", nil, 0600))
 	f.ready(t, id, a.Agent)
 	w := sendAgy(t, f, f.childOf(t, id, a.Agent), thread1)
-	if got := f.ended(t, id, a.Agent); got.CutOff != "protocol" || got.UserStopped || got.BadLine == nil {
+	if got := f.ended(t, id, a.Agent); got.CutOff != "" || got.UserStopped || got.Reason != "output_lost" {
 		t.Fatal(got)
 	}
 	d, err := f.loadDriver(t.Context(), id, a.Agent)
@@ -399,4 +399,13 @@ func TestAgySavedMode(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAgyFutureStopReason(t *testing.T) {
+	f := agyFleet(t)
+	check(t, os.WriteFile(filepath.Join(f.s.Home, ".local/bin/agy"), []byte(strings.Replace(fakeAgy, "end_turn", "budget_reached", 1)), 0700))
+	a, _ := f.agyAgent(t, "future", thread1)
+	f.ready(t, launch.HostID, a.Agent)
+	sendAgy(t, f, f.childOf(t, launch.HostID, a.Agent), thread1)
+	suspendedTurn(t, f, launch.HostID, a.Agent)
 }

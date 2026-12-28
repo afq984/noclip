@@ -371,7 +371,7 @@ func TestReadProtocol(t *testing.T) {
 // Frame two must never be applied or published after a session change.
 func TestReadShortCommit(t *testing.T) {
 	p := newOutputPeer(t)
-	const reset = `{"type":"conversation_reset"}` + "\n"
+	const reset = resetFrame
 	n := int64(len(reset))
 	end := n + int64(len(streamText))
 	calls := 0
