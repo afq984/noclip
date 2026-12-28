@@ -68,6 +68,33 @@ for (const size of sizes) {
     await expect(
       prose.getByRole("checkbox", { name: "Open" }),
     ).not.toBeChecked();
+    // Drawn by the app: the browser's own, switched off, is grey all over. A done one is filled
+    // and has its tick, an open one has only an edge.
+    const [done, open] = await Promise.all(
+      ["Done", "Open"].map((name) =>
+        prose.getByRole("checkbox", { name }).evaluate((element) => {
+          const style = getComputedStyle(element);
+          return {
+            appearance: style.appearance,
+            filled: style.backgroundColor !== "rgba(0, 0, 0, 0)",
+            tick: style.backgroundImage.startsWith("url("),
+            edge: parseFloat(style.borderTopWidth),
+          };
+        }),
+      ),
+    );
+    expect(done).toEqual({
+      appearance: "none",
+      filled: true,
+      tick: true,
+      edge: 0,
+    });
+    expect(open).toEqual({
+      appearance: "none",
+      filled: false,
+      tick: false,
+      edge: 1,
+    });
     await expect(prose).not.toContainText("[");
   });
 
