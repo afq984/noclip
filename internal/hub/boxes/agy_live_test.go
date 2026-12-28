@@ -44,6 +44,11 @@ while read -r line; do
 		[ ! -e asks ] || ask 1
 		[ ! -e die ] || { printf '{"jsonrpc":'; kill -9 $$; }
 		answer='"result":{"stopReason":"end_turn"}'
+		if [ -e until-cancel ]; then
+			read -r line || exit 0
+			printf '%s\n' "$line" >>in
+			case "$line" in *'"method":"session/cancel"'*) answer='"result":{"stopReason":"cancelled"}' ;; esac
+		fi
 		;;
 	*) continue;;
 	esac

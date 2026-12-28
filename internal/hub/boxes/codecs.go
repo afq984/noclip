@@ -20,7 +20,7 @@ type codec struct {
 	stderr   func(state []byte) []byte // the end of what the process printed
 	unready  func(state []byte) string // why it didn't get ready, in noclip's words, or ""; nil: it never knows
 	payload  int                       // the version of an observation's payload
-	turnEnd  string                    // what is in each frame that ends a turn, maybe a subagent's, and in no other
+	turnEnd  string                    // what is in each frame that ends a turn, maybe a subagent's, and in no other; "": only decode tells
 	// Whether the user and other agents can start, resume and write to its agents. Those of
 	// another are left by a later version of the hub, and only read, listed and ended.
 	offered       bool

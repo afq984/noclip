@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/afq984/noclip/internal/agentwire"
+	"github.com/afq984/noclip/internal/hub/boxes/agy"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/store"
 )
@@ -145,7 +146,13 @@ const saidStarted, saidRefused = 1 << 1, 1 << 2
 
 // sentReceipts is what the harness said of a request r. An ID it only lists as
 // in a turn is no receipt. A turn's result that names the message which opened it is.
-const sentReceipts = `(SELECT coalesce(sum(DISTINCT ` + receiptBit + `),0) ` + receiptEvents + `)`
+const sentReceipts = `((SELECT coalesce(sum(DISTINCT ` + receiptBit + `),0) ` + receiptEvents + `)+(coalesce(` + cancelled + `,0)))`
+
+// cancelled says of an Interrupt r of Antigravity's, whose input is i, whether it ended the turn that
+// it names, or is NULL while that goes on. It gets no answer of its own.
+const cancelled = `CASE WHEN r.kind='interrupt' AND r.line_version='` + agy.LineVersion + `' THEN (SELECT CAST(t.payload AS TEXT)->>'stopReason' IS 'cancelled'
+	FROM box_events t INDEXED BY box_event_turn WHERE t.box=i.box AND t.instance=i.instance AND t.process=i.process
+	AND t.turn=r.turn AND t.kind='result' AND t.decision='applied') END`
 
 const receiptBit = `CASE e.kind||' '||CASE WHEN json_valid(CAST(e.payload AS TEXT))
 		THEN coalesce(CAST(e.payload AS TEXT)->>'state',CAST(e.payload AS TEXT)->>'list','') ELSE '' END
@@ -199,7 +206,7 @@ const hitLines = `(SELECT group_concat(s.correlation,' ' ORDER BY s.end_offset) 
 	AND s.decision='applied' AND s.matched_hub_id IS NOT NULL AND instr(CAST(s.payload AS TEXT),'"state":"started"')>0)`
 
 const sendStates = `SELECT m.rid,m.kind,m.version,m.at,coalesce(m.reason,''),coalesce(r.state,''),coalesce(i.outcome,''),
-	` + sentReceipts + `,` + runGoing + ` AND (r.kind IS NOT 'answer' OR ` + turnGoing + `),coalesce(r.line_id,''),r.kind IS 'interrupt' AND ` + tookLate + `,
+	` + sentReceipts + `,` + runGoing + ` AND (r.kind IS NOT 'answer' OR ` + turnGoing + `),coalesce(r.line_id,''),r.kind IS 'interrupt' AND (` + tookLate + ` OR i.outcome NOT IN ('pending','notWritten') AND ` + cancelled + ` IS 0),
 	CASE WHEN r.kind='interrupt' AND ` + tookLate + ` THEN coalesce(` + hitLines + `,'') ELSE '' END
 	FROM box_sends m LEFT JOIN box_requests r ON r.box=m.box AND r.hub_id=m.hub_id
 	LEFT JOIN box_inputs i ON i.box=r.box AND i.source=r.source AND i.request_key=r.request_key
@@ -261,7 +268,7 @@ func readSends(ctx context.Context, db *store.Store, query string, args ...any) 
 			s.Reason = "" // which would say it twice
 		}
 		if late {
-			s.Outcome, s.Reason = "failed", "turn_changed"
+			s.State, s.Outcome, s.Reason = "done", "failed", "turn_changed"
 		}
 		if s.Kind == "answer" { // its state says all that the harness said
 			s.Kind, s.Receipt = "ask", nil

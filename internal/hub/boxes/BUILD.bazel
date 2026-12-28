@@ -122,6 +122,7 @@ go_test(
         "agentstart_cut_test.go",
         "agentstart_test.go",
         "agentstop_test.go",
+        "agy_interrupt_test.go",
         "agy_kill_test.go",
         "agy_live_test.go",
         "agy_prompts_test.go",

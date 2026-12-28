@@ -20,6 +20,9 @@ func agyCodec() codec {
 		launch: (*router).startAgy, step: (*router).agyStep, match: matchAgy,
 		earlyRefusal: true, offsetRefusal: true, opens: true, dispatch: agyTakesNext, modes: []string{"default", "fullAccess"},
 		refuse: func(id string, p permission) (inputLine, error) { return agyLine(agy.RefuseLine(id, p.request)) },
+		interrupt: func(w input, session, _ string) (inputLine, error) {
+			return agyLine(agy.InterruptLine(claude.LineID(w.Box, w.Source, w.Key), session))
+		},
 		// Stop closes stdin. There is no safe second cancel on this protocol.
 	}
 }

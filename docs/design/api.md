@@ -1298,6 +1298,8 @@ first state on. The app hides its own copy once the conversation shows an event 
   after the agent took one, another of the same turn is refused `turn_changed`: the turn is ending, so a second one could
   only end the next. An agent in plan mode stays in it, and "go ahead" brings its next plan: only an approval, below, ends
   plan mode.
+  Antigravity says nothing of an Interrupt but in the turn's result, so it reads `sending` until then, and a turn gets
+  only one.
 - **An answer:** `kind: "ask"`, with a question's `id` as `aim.question`. `payload` is `{answers}`, one `{q, picks, text?}`
   for each part of the question, as for a terminal's: `q` is the part's place, `picks` are the options' places, more than
   one only where `multiple` says so, and `text` is the user's own words. Or it is `{text}`, one reply to the whole
@@ -1323,6 +1325,9 @@ first state on. The app hides its own copy once the conversation shows an event 
   ended instead. The Interrupt then reads failed · `turn_changed`, and that turn's own result says that it was interrupted.
   The message isn't lost: it stays in the conversation, marked as interrupted by the user, and the model reads it with the
   next message, but doesn't answer it before.
+  Antigravity gets the next message only after the turn's result. If that says anything but "cancelled" after an
+  Interrupt was written, the Interrupt may still end the next turn. So the agent is suspended, `output_unusable`, and
+  goes on after a Stop and a Resume.
 - **`hit`** on the Interrupt's state names what it ended then: the `promptUid` of each message in that turn, also another
   device's or agent's, but only the last 4. It comes with a later `version` than `turn_changed`, as only that turn's result says that it was
   interrupted. The app can offer to go on. Without `hit`, no message was hit, or that result isn't in yet, or the user
@@ -1398,6 +1403,7 @@ that isn't `done`: held, being written, or written with no word from the agent y
 | The harness acknowledged it | `done`, delivered |
 | The harness refused it after the write | `done`, failed |
 | The harness took an Interrupt after the result of the turn it names | `done`, failed · turn_changed |
+| Antigravity's result of that turn says "cancelled"; anything else | `done`, delivered; failed · turn_changed |
 | The harness took the answer | `done`, delivered |
 | The harness withdrew the question before it read the answer | `done`, failed · question_gone |
 | The question's turn ended, and the harness said nothing of the answer | `done`, unconfirmed |
