@@ -74,7 +74,7 @@ func DecodeRead(in adapter.Input) (adapter.Output, error) {
 			n, code = len(b), "truncated"
 		}
 		end := start + int64(n)
-		if code == "truncated" || !s.frame(&out, b[:n], end) {
+		if len(bytes.TrimSpace(b[:n])) != 0 && (code == "truncated" || !s.frame(&out, b[:n], end)) {
 			out.Observations = append(out.Observations, adapter.Observation{End: end, Kind: "fault", Payload: payload(object{"code": code, "start": start})})
 		}
 		out.Stdout += int64(n)

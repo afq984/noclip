@@ -1182,12 +1182,12 @@ resolver, so private names may be visible.
   the agent, the new run makes the session again under the same ID. Where one was written and not read, the first
   Resume fails `init_failed` with Claude Code's `No conversation found …`, and the next one does the same.
 - **Automatic stop.** The hub saves the fault and closes input for an oversized line or a complete line
-  that isn't a UTF-8 JSON object. It skips unknown notices. An object it cannot interpret safely
-  for a turn, request or reply suspends the agent, as does an unfamiliar reset with a new session ID.
+  that isn't a UTF-8 JSON object. It skips blank lines and unknown notices. An object it cannot interpret safely
+  for a turn, request or reply suspends the agent, as does an unexpected session change.
   A partial final line at EOF or output after a saved Stop never turns the end into an automatic stop.
   A gap, an invalid offset, an uncertain match to the hub's records or an unfamiliar turn outcome
   suspends the agent with Stop available. The hub never assumes a turn ended from an unknown status.
-  It uses the Stop signal timers. `driver.cutOff` is `protocol`, `session` for an unexpected conversation change,
+  It uses the Stop signal timers. `driver.cutOff` is `protocol`
   or `limit` when a suspended agent has 64 MiB unread still in the box across both pipes.
   The run reports stopping, then stopped or failed if it never became ready. It never sets `userStopped`.
   An idle agent cut off after readiness also needs attention. `closedQuestions` holds the last open prompts for

@@ -133,7 +133,9 @@ func decode(in Input, readAhead bool) (Output, error) {
 			break // wait for the rest of the line
 		}
 		if n == 0 && len(rest) < MaxLine { // cut off where the stream ended
-			d.fault(start, start+int64(len(rest)), "truncated")
+			if len(bytes.TrimSpace(rest)) != 0 {
+				d.fault(start, start+int64(len(rest)), "truncated")
+			}
 			d.out.Stdout = int64(len(in.Stdout))
 			break
 		}
@@ -143,6 +145,9 @@ func decode(in Input, readAhead bool) (Output, error) {
 		}
 		pos += n
 		d.out.Stdout = int64(pos)
+		if len(bytes.TrimSpace(rest[:n])) == 0 {
+			continue
+		}
 		var f fields
 		if !utf8.Valid(rest[:n]) || json.Unmarshal(rest[:n], &f) != nil || f == nil {
 			d.fault(start, start+int64(n), "malformed")

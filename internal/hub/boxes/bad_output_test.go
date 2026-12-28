@@ -36,7 +36,7 @@ func TestUnreadableLine(t *testing.T) {
 	type example struct{ line, want string }
 	for _, h := range []string{"claude", "codex", "agy"} {
 		cases := []example{
-			{"not JSON", "stop"}, {`[]`, "stop"}, {`null`, "stop"}, {`{"unfinished":`, "stop"},
+			{" \t\r", "pass"}, {"", "pass"}, {"not JSON", "stop"}, {`[]`, "stop"}, {`null`, "stop"}, {`{"unfinished":`, "stop"},
 			{`{"notice":"update available"}`, "pass"},
 		}
 		switch h {
