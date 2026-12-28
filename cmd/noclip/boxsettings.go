@@ -320,12 +320,17 @@ func (h hubServing) hostSetup() (boxes.Setup, error) {
 	// The launcher makes its own folders: only the program and the settings
 	// are the hub's to put there.
 	s.Republish = func(_ string, want launch.Settings, _ boxes.SaveFolder) error {
+		// The app may show this beside an agent's folder: what failed is said, and where.
+		failed := func(what, dir string, err error) error {
+			return unready(fmt.Errorf("the host's %s in %s: %w", what, boxes.HomeShort(s.Home)(dir), err))
+		}
+		programs, settings := filepath.Join(s.DataHome, "noclip"), filepath.Join(s.ConfigHome, "noclip/host")
 		if err := installMsgProgram(s.DataHome, embeddedMsg); err != nil {
-			return unready(err)
+			return failed("program can't be installed", programs, err)
 		}
 		installed, err := installBoxProgram(s.DataHome, embeddedBox)
 		if err != nil {
-			return unready(err)
+			return failed("program can't be installed", programs, err)
 		}
 		if installed != want.Program {
 			return errors.New("box program changed")
@@ -336,11 +341,11 @@ func (h hubServing) hostSetup() (boxes.Setup, error) {
 		}
 		dir, err := openPrivate(s.ConfigHome, "noclip", "host")
 		if err != nil {
-			return unready(err)
+			return failed("settings can't be written", settings, err)
 		}
 		defer unix.Close(dir)
 		if err := publish(dir, dir, "settings.json", data, 0600, 0); err != nil {
-			return unready(err)
+			return failed("settings can't be written", settings, err)
 		}
 		return nil
 	}
