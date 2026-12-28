@@ -361,6 +361,8 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
   private leftOut(e: Clip, { folders, command, answer }: LeftOut) {
     const agent = this.model.agent;
     const name = agent?.harnessName ?? "The agent";
+    // Unknown until the list has come: a command for another folder would have the user trust that.
+    const cwd = agent?.cwd;
     return html`<details class="left-out" ?open=${this.opened}>
       <summary class="boundary">
         ${name} doesn’t use this folder’s own settings until you trust it.
@@ -376,11 +378,22 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
                 >`,
           )}
           can start programs without asking, so ${name} wants you to trust the
-          folder first. If you want them, run this on the computer noclip runs
-          on, and choose “${answer}”:
+          folder
+          first.${
+            cwd
+              ? ` If you want them, run this on the computer noclip runs on, and choose “${answer}”:`
+              : nothing
+          }
         </p>
-        ${commandToCopy(agent?.cwd ?? "", command) ?? html`<p>${noCommand}</p>`}
-        <p>New agents here then load them, this one after Stop and Resume.</p>
+        ${
+          cwd
+            ? html`${commandToCopy(cwd, command) ?? html`<p>${noCommand}</p>`}
+                <p>
+                  New agents here then load them, this one after Stop and
+                  Resume.
+                </p>`
+            : nothing
+        }
         ${this.originalButton()}
         ${this.original ? this.prose(e, asWritten) : nothing}
       </div>

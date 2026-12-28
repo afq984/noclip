@@ -84,6 +84,12 @@ test("the line says how to trust the folder", async ({ page, context }) => {
   await expect(more).toContainText(
     "noclip can’t write a command for this folder’s name.",
   );
+  // While the agent's folder isn't known, no other is named: the user would trust that one.
+  await at("");
+  await expect(more).toContainText("wants you to trust the folder first.");
+  await expect(more).not.toContainText("choose");
+  await expect(more).not.toContainText("noclip can’t");
+  await expect(more.locator(".terminal-command")).toHaveCount(0);
 });
 
 test("the line comes once for a folder, and stays where it came", async ({
