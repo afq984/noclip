@@ -160,6 +160,41 @@ test("a saved Create names every login even after the hub changes its offers", a
   await expect(sheet.getByLabel("Name")).toBeEnabled();
 });
 
+test("a lost file keeps the places still with a folder warning for every harness", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const all = ["claude", "codex", "agy"];
+  const list = [host(...all), web(...all)];
+  await newAgent(page, list);
+  await offer(
+    page,
+    [claude, codex, agy].map((h) => ({ ...h, folderPrograms: true })),
+  );
+  await boxes(page, list);
+  await expect(screen(page).locator(".host-note > span:visible")).toContainText(
+    "hooks and MCP servers",
+  );
+  await screen(page)
+    .locator('[data-testid="attach"] + input[type=file]')
+    .setInputFiles({
+      name: "notes.md",
+      mimeType: "text/markdown",
+      buffer: Buffer.from("# Notes\n"),
+    });
+  const chip = screen(page).getByTestId("file-chip");
+  await expect(chip).toContainText("8 B");
+  await field(page).fill("Read this.");
+  const before = await lie(page);
+  await page.evaluate(() => window.__mockHub!.loseBlobs());
+  await start(page).click();
+  await expect(chip).toContainText("Not uploaded · attach it again");
+  expect(await lie(page)).toEqual(before);
+  await place(page, "Host ·").click();
+  await expect(screen(page).getByRole("alert")).toHaveCount(0);
+  expect(await lie(page)).toEqual(before);
+});
+
 test("the harness refusal comes before Start box, files and the box description", async ({
   page,
 }) => {

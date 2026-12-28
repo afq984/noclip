@@ -2946,6 +2946,7 @@ hub-ask > .ask[data-collapsed="false"] {
 }
 .new-composer > .att-tray {
   flex-basis: 100%;
+  container-type: inline-size;
   /* The words as close under the files as in a conversation. */
   margin-bottom: calc(-1 * var(--space-2));
 }
@@ -5432,6 +5433,13 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   max-width: min(340px, 100%);
   height: auto;
   min-height: max(var(--target), 40px);
+}
+/* On a narrow New agent form the lost-file message wraps. Leave room
+   for the name and both lines before Start, so the places stay put. */
+@container (max-width: 18rem) {
+  .new-composer .att {
+    min-height: calc(3 * var(--leading-xs) + 2px);
+  }
 }
 .att-tray--files .att--error .att-text small {
   white-space: normal;
