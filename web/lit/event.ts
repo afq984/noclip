@@ -765,7 +765,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
             who
               ? html`<span class="msg-dir">← <bdi>${who}</bdi></span>`
               : html`<span class="msg-dir msg-dir--unknown"
-                  >· sender unknown</span
+                  >sender unknown</span
                 >`
           }
           <span class="target">${e.text.split("\n", 1)[0]}</span>

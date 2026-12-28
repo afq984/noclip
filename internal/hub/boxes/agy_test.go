@@ -99,11 +99,7 @@ func TestAgySteps(t *testing.T) {
 				p.writes(t, p.k, reply+reply)
 				want = "duplicate_reply"
 			}
-			if bad == "no_append" {
-				p.status(t, p.k, "failed/closing")
-			} else {
-				p.status(t, p.k, "waiting/open")
-			}
+			p.status(t, p.k, "failed/closing")
 			p.reads(t, p.k, "", "", want)
 		})
 	}

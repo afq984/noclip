@@ -416,7 +416,7 @@ test("a message whose sender nobody knows is open, but folded while the app's co
   const words = "Check the links in the README and in every page under docs.";
   await row(1, "typed before");
   await expect(rows.locator("summary")).toHaveText(
-    /Message\s*· sender unknown\s*typed before/,
+    /^\s*Message\s*sender unknown\s*typed before\s*$/,
   );
   await page.evaluate(() => window.__mockHub!.failNextBox("unacknowledged"));
   await send(page, words);

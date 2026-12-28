@@ -260,16 +260,7 @@ func TestAgyResume(t *testing.T) {
 	ctx, f := t.Context(), agyFleet(t)
 	a, dir := f.agyAgent(t, "original", thread1, "die")
 	f.ready(t, id, a.Agent)
-	// A collision and a reply naming the wrong session both need Stop.
-	stopMismatch := func(name, reason string) {
-		until(t, "session mismatch", func() bool {
-			d := f.driverOf(t, id, name)
-			return d.State == "initializing" && d.Reason == reason && d.CutOff == ""
-		})
-		f.stopAgent(t, id, name)
-	}
 	dup, _ := f.agyAgent(t, "collision", thread1)
-	stopMismatch(dup.Agent, "session_moved")
 	if d := f.ended(t, id, dup.Agent); d.State != "failed" {
 		t.Fatal(d)
 	}
@@ -292,9 +283,6 @@ func TestAgyResume(t *testing.T) {
 		if failure == "" {
 			f.ready(t, id, a.Agent)
 		} else {
-			if failure == "wrong" {
-				stopMismatch(a.Agent, "output_unusable")
-			}
 			f.ended(t, id, a.Agent)
 			if failure != "wrong" {
 				check(t, os.Remove(dir+"/"+failure))

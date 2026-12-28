@@ -76,6 +76,33 @@ func TestAgentLeavesCommandBehind(t *testing.T) {
 	}
 }
 
+// A command left behind writes plain text only after the hub saw its
+// agent exit. The agent's own output is complete and it ended by itself.
+func TestPlainTextAfterExit(t *testing.T) {
+	f := liveFleet(t, 1)
+	id := f.ids[0]
+	dir := f.agent(t, id, "a", `wait go; say 1
+		/usr/bin/setsid sh -c 'while [ ! -e "$0/write" ]; do [ -d "$0" ] || exit; sleep .02; done; echo log' "$dir" &
+		exit 0`)
+	f.ready(t, id, "a")
+	check(t, os.WriteFile(dir+"/go", nil, 0600))
+	until(t, "saved exit", func() bool { return f.driverOf(t, id, "a").State == "stopping" })
+	check(t, os.WriteFile(dir+"/write", nil, 0600))
+	d := f.ended(t, id, "a")
+	if d.CutOff != "" || d.UserStopped || !d.Resume {
+		t.Fatal(d)
+	}
+	wrote, err := os.ReadFile(dir + "/out")
+	check(t, err)
+	var saved, fault int
+	check(t, f.db.DB.QueryRow(`SELECT p.stdout_consumed, f.start_offset
+		FROM box_processes p JOIN box_stream_ranges f USING(box,instance,process)
+		WHERE f.kind='fault' AND f.stream='stdout' AND f.code='malformed'`).Scan(&saved, &fault))
+	if saved < len(wrote) || fault != len(wrote) {
+		t.Fatalf("agent wrote %d, saved %d, fault at %d", len(wrote), saved, fault)
+	}
+}
+
 // Resume isn't offered while an ended agent's output is waited for, by this hub
 // or by the next one. After that it works, though the command it left runs on.
 func TestResumeBesideCommandLeftBehind(t *testing.T) {

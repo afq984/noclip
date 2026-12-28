@@ -1861,8 +1861,9 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
     `undelivered` says that a message this agent sent to `agent`, which may also be its starter, wasn't delivered. `text`
     is the start of that message.
   - **Antigravity's file doesn't say which rows noclip sent.** The hub finds a message's row by the first step or tool
-    call that the process tells of after the write, or finds it when the turn ends. Until then `from` is empty, and it
-    stays so on a row that a terminal wrote and on one that got no reply. The `uid` changes to `promptUid` with it.
+    call that the process tells of after the write, or finds it when the turn ends. If a turn ended without any, as at
+    an error, the row is the only one that came between this write and the next, with the words that were sent. Until
+    then `from` is empty, and it stays so on a row that a terminal wrote. The `uid` changes to `promptUid` with it.
     The app folds the first such row after a message of its own that it still shows a copy of, and only that long.
 - **One event for each prompt.** Claude Code joins the prompts that wait when a turn ends into one row. The hub gives
   each an event of its own, in the order sent, with its own `text`, `more` and `from`. Their `id`s are the row's first

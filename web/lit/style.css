@@ -5265,6 +5265,9 @@ hub-sent-files:has(.file, .thumb + .thumb) {
 .step--msg .target {
   font: inherit;
 }
+.step--msg + .step-content {
+  padding-block: var(--space-2);
+}
 .step--msg .msg-dir {
   /* It names a sender, who chose the name: it gives way, and leaves the words room. */
   flex: 0 1 auto;
