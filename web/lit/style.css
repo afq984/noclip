@@ -756,6 +756,14 @@ hub-new-agent {
 .new-agent .dock-inner {
   flex-shrink: 0;
 }
+/* The ticked place keeps its row above the keyboard (new-agent.ts scrolls to it): an agent would
+   start in the wrong project. Where there isn't room for both, Start goes before it. */
+:root[data-keyboard] .new-agent > .places {
+  min-height: clamp(0px, var(--app-height) - 12rem, 3.5rem);
+}
+:root[data-keyboard] .new-agent:has(.att-tray) > .places {
+  min-height: clamp(0px, var(--app-height) - 15.25rem, 3.5rem);
+}
 .new-agent .new-composer {
   position: sticky;
   bottom: 0;
@@ -2980,15 +2988,37 @@ hub-ask > .ask[data-collapsed="false"] {
   width: 100%;
   field-sizing: content;
 }
-/* With little left above a phone's keyboard, the words scroll in fewer lines, two at the least,
-   so that the file row, the field and the button below it all stay in sight. */
+/* With little left above a phone's keyboard, the words scroll in fewer lines, so that the file
+   row, the field and the button below it all stay in sight: two lines at the least, and one on a
+   phone held sideways. --kept is the height of what else is on the screen. */
+:root[data-keyboard] .composer {
+  margin-top: clamp(0px, var(--app-height) - 10rem, var(--space-2));
+}
 :root[data-keyboard] .composer .field {
-  max-height: clamp(
-    calc(2 * var(--leading-input) + 2 * 10px),
-    var(--app-height) - 14rem,
-    calc(6 * var(--leading-input) + 2 * 10px)
+  --line-pad: calc(2 * 10px);
+  --kept: 14rem;
+  max-height: max(
+    clamp(
+      var(--leading-input) + var(--line-pad),
+      var(--app-height) - 7.5rem,
+      2 * var(--leading-input) + var(--line-pad)
+    ),
+    min(
+      6 * var(--leading-input) + var(--line-pad),
+      var(--app-height) - var(--kept)
+    )
   );
   overflow-y: auto !important;
+}
+/* On New agent the row of the ticked place is kept too. */
+:root[data-keyboard] .new-composer .field {
+  --kept: 11.75rem;
+}
+:root[data-keyboard] .new-composer:has(.att-tray) .field {
+  --kept: 15rem;
+}
+:root[data-keyboard] .composer.new-composer {
+  row-gap: var(--space-1);
 }
 .composer .field::placeholder,
 .answer::placeholder {
