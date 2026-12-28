@@ -4314,7 +4314,10 @@ summary {
   min-height: var(--target);
   /* What goes under the first line stands under its words, not under the icon. */
   --icon: calc(14px + var(--space-2));
-  padding-left: var(--icon);
+  /* A button is a finger high, its text less: what wraps under the name stands this much into
+   * its height, so that the two read as one notice. */
+  --tuck: var(--space-3);
+  padding: calc(var(--tuck) - 4px) 0 calc(var(--tuck) - 4px) var(--icon);
   font-size: var(--text-md);
   line-height: var(--leading-ui);
   color: var(--text-muted);
@@ -4322,8 +4325,12 @@ summary {
 .agent-notice-line > .step-icon {
   margin: 0 var(--space-1) 0 calc(-1 * var(--icon));
 }
+.agent-notice-line > span:not(.step-icon) {
+  padding-block: 4px;
+}
 .agent-notice-line button {
   min-height: var(--target);
+  margin-block: calc(-1 * (var(--tuck) - 4px));
   padding: 0;
   border: 0;
   background: transparent;
@@ -4335,6 +4342,9 @@ summary {
   .agent-notice-line button {
     min-height: var(--row-fine);
   }
+  .agent-notice-line {
+    --tuck: 4px;
+  }
 }
 /* What doesn't fit beside the name wraps under it: the name is cut only if it's longer than a
  * whole line. */
@@ -4344,13 +4354,22 @@ summary {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A short name is made wide enough to tap on its left, over the icon, so that the words after it
+ * stay a space away. Its height lies over the top of what wraps under it. */
 .agent-notice-line button.agent-notice-name {
+  --reach: calc(var(--target) - var(--space-2));
+  position: relative;
+  z-index: 1;
   min-width: var(--target);
+  max-width: calc(100% + var(--reach));
+  margin-left: calc(-1 * var(--reach));
+  padding-left: var(--reach);
   text-align: left;
   color: var(--accent-text);
 }
 @media (pointer: fine) {
   .agent-notice-line button.agent-notice-name {
+    --reach: calc(var(--row-fine) - var(--space-2));
     min-width: var(--row-fine);
   }
 }
