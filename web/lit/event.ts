@@ -149,12 +149,15 @@ function counts(diff: Diff) {
     >${added ? html`<span class="add">+${added}</span>` : nothing}${added && removed ? " " : nothing}${removed ? html`<span class="del">−${removed}</span>` : nothing}</span
   >`;
 }
+/** What the tool may add to its word that it changed or wrote a file. */
+const current =
+  " (file state is current in your context — no need to Read it back)";
 /** Whether a one-line reply says no more than that a change or a to-do list was taken, in the
  * words a tool has for that. Any other may be the only place that says what went amiss. */
 function acknowledges(reply: string, path = "") {
   const text = reply.trim();
   if (
-    /^(?:ok)?\.?$/i.test(text) ||
+    /^(?:ok\.?)?$/i.test(text) ||
     // What the tools for a plan and for a to-do list say.
     text === "Plan updated" ||
     text ===
@@ -162,15 +165,13 @@ function acknowledges(reply: string, path = "") {
   )
     return true;
   // What a tool says of a file it changed or wrote.
-  return [
-    `The file ${path} has been updated successfully.`,
-    `The file ${path} has been updated. All occurrences were successfully replaced.`,
-    `File created successfully at: ${path}`,
-  ].some(
-    (said) =>
-      !!path &&
-      text.startsWith(said) &&
-      /^(?: \(file state is current[^()]*\))?$/.test(text.slice(said.length)),
+  return (
+    !!path &&
+    [
+      `The file ${path} has been updated successfully.`,
+      `The file ${path} has been updated. All occurrences were successfully replaced.`,
+      `File created successfully at: ${path}`,
+    ].some((said) => text === said || text === said + current)
   );
 }
 /** Whether `words` say only what a step's row does. The hub makes a step's title of its command,

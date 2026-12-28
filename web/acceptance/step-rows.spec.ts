@@ -779,12 +779,15 @@ test("of a change's or a to-do list's one-line reply, only the tool's word that 
     "The file /w/a.go has been updated successfully.",
     "The file /w/a.go has been updated. All occurrences were successfully replaced.",
     "File created successfully at: /w/a.go (file state is current in your context — no need to Read it back)",
+    "The file /w/a.go has been updated successfully. (file state is current in your context — no need to Read it back)",
     "Plan updated",
     "Todos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable",
   ];
   const said = [
     "warning: CRLF will be replaced by LF in a.go",
     "The file /w/a.go has been updated successfully. (note: it had been changed on disk)",
+    "The file /w/a.go has been updated successfully. (file state is current but the formatter failed)",
+    ".",
     "invalid status",
   ];
   await page.evaluate(
