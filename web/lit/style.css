@@ -639,6 +639,31 @@ hub-agents .pane-header .reload {
 .row--attention .row-line2 {
   color: var(--text);
 }
+/* A phone's second line for a row with nothing else to say; at a desk such a row stays short. A
+   long path keeps its end, the folder's own name. */
+.row-folder {
+  display: none;
+  grid-column: 2 / 4;
+  font-size: var(--text-sm);
+  line-height: var(--leading-xs);
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+@media (max-width: 899px) and (pointer: coarse) {
+  .row-folder {
+    display: block;
+  }
+}
+/* A list too narrow for the state's word beside the name has it on that line. */
+@container (max-width: 319px) {
+  .row-line2--word ~ .row-folder {
+    display: none;
+  }
+}
 .row .flags {
   color: var(--text-muted);
   font-size: var(--text-sm);

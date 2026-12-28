@@ -15,7 +15,7 @@ import { ifDefined } from "lit/directives/if-defined.js";
 import { repeat } from "lit/directives/repeat.js";
 import { agentHasNeed, badge } from "./chat-view.ts";
 import { icon } from "./icons.ts";
-import { newAgent, picks } from "./agent-start.ts";
+import { shownFolder, newAgent, picks } from "./agent-start.ts";
 import { asStopping } from "./agent-stop.ts";
 import { subagentOf } from "./subagent.ts";
 import { canStartAgents, firstAgent, firstAgentButton } from "./new-agent.ts";
@@ -304,7 +304,17 @@ export class HubAgents extends SignalWatcher(LitElement) {
         class=${`row-state ${catchUp || a.status === "blocked" || a.chatQuestion || (unknown && !turnWaitsForBox(m, a)) ? "row-state--attention" : ""}`}
         ><span class="row-word">${word}${age ? " · " : ""}</span>${age}</span
       >
-      ${compact ? nothing : this.line2(a, word, rest)}
+      ${compact ? nothing : this.line2(a, word, rest)}${
+        // On a phone the folder stands where there's nothing else to say, so that every row has
+        // its two lines and the names are evenly apart (style.css shows it there only).
+        (compact || !rest.length) && (a.cwd || a.box)
+          ? html`<span class="row-folder"
+              ><bdi dir="ltr"
+                >${a.box ? shownFolder(a.cwd ?? "") : a.cwd}</bdi
+              ></span
+            >`
+          : nothing
+      }
     </button>`;
   }
 
