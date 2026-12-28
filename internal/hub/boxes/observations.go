@@ -12,6 +12,7 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
@@ -79,34 +80,30 @@ func saveRange(ctx context.Context, c *sql.Conn, k child, kind string, span stre
 const canCutOff = `EXISTS (SELECT 1 FROM box_processes WHERE box=?1 AND instance=?2 AND process=?3
  AND input_state='open' AND exit_code IS NULL AND exit_unknown=0)`
 
-// Treat only known protocol faults as fatal. A bad saved checkpoint or
-// a failure of the hub itself must not take down otherwise healthy agents.
-func protocolFault(code string) bool {
-	switch code {
-	case "malformed", "oversized", "reset", "session_change",
-		"advertisement", "no_resume", "no_append":
-		return true
-	}
-	return false
-}
-
-// The private range reason is bounded to 4096 bytes. Keep an exact prefix
-// even for non-UTF8 output.
-func faultNote(f streamRange, in claude.Input) string {
+// A decoder's "malformed" includes fields it doesn't understand. Only
+// reject the line itself here, independently of the harness schema.
+// A definite session change and failed startup requirements are separate.
+func cutoffNote(f streamRange, in claude.Input) string {
 	reason := "auto:protocol"
-	if f.Code == "session_change" || f.Code == "reset" {
+	switch f.Code {
+	case "session_change":
 		reason = "auto:session"
+	case "no_resume", "no_append", "malformed", "oversized":
+	default:
+		return ""
 	}
 	at := f.Start - in.Checkpoint.Stdout
 	if f.Stream != "stdout" || at < 0 || at >= int64(len(in.Stdout)) {
-		return reason
+		return ""
 	}
 	line, _, _ := bytes.Cut(in.Stdout[at:], []byte("\n"))
 	kind := "unexpected"
 	if f.Code == "oversized" {
 		kind = "oversized"
-	} else if !json.Valid(line) {
+	} else if !utf8.Valid(line) || !json.Valid(line) {
 		kind = "invalid"
+	} else if f.Code == "malformed" && bytes.TrimSpace(line)[0] == '{' {
+		return ""
 	}
 	return fmt.Sprintf("%s:%s:%d:%s", reason, kind, len(line), base64.StdEncoding.EncodeToString(line[:min(len(line), 3000)]))
 }
@@ -220,8 +217,8 @@ func (r records) saveObservation(ctx context.Context, k child, old checkpoint, o
 		for _, fault := range faults {
 			if batch != nil {
 				logFault(ctx, c, k, fault, batch.in)
-				if safe && open && protocolFault(fault.Code) {
-					fault.Reason = faultNote(fault, batch.in)
+				if note := cutoffNote(fault, batch.in); safe && open && note != "" {
+					fault.Reason = note
 					if err := markClosing(ctx, c, k); err != nil {
 						return err
 					}

@@ -697,7 +697,11 @@ func TestPermissionRequest(t *testing.T) {
 }
 
 func TestBrokenControl(t *testing.T) {
-	for _, raw := range []string{`{"type":"control_response","response":null}`, `{"type":"control_response","response":{"request_id":"r","error":7}}`, `{"type":"control_cancel_request"}`} {
+	o, err := Decode(Input{Session: session, Stdout: frames(`{"type":"control_cancel_request"}`)})
+	if err != nil || len(o.Observations) != 0 {
+		t.Errorf("unrecognized cancellation: %+v %v", o, err)
+	}
+	for _, raw := range []string{`{"type":"control_response","response":null}`, `{"type":"control_response","response":{"request_id":"r","error":7}}`} {
 		o, err := Decode(Input{Session: session, Stdout: frames(raw)})
 		if err != nil || len(o.Observations) != 1 || o.Observations[0].Kind != "fault" {
 			t.Errorf("%s: %+v %v", raw, o, err)

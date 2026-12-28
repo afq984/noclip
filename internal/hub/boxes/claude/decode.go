@@ -144,7 +144,7 @@ func decode(in Input, readAhead bool) (Output, error) {
 		pos += n
 		d.out.Stdout = int64(pos)
 		var f fields
-		if !utf8.Valid(rest[:n]) || json.Unmarshal(rest[:n], &f) != nil || f.str("type") == "" {
+		if !utf8.Valid(rest[:n]) || json.Unmarshal(rest[:n], &f) != nil || f == nil {
 			d.fault(start, start+int64(n), "malformed")
 		} else if d.frame(start, start+int64(n), f, rest[:n]) {
 			continue
@@ -194,6 +194,9 @@ func (d *decoder) frame(start, end int64, f fields, raw []byte) bool {
 				return false
 			}
 		} else if f.str("request_id") == "" {
+			if typ == "control_cancel_request" {
+				return true
+			}
 			d.fault(start, end, "unmatched_reply")
 			return false
 		}

@@ -135,14 +135,21 @@ type SessionUpdate struct {
 
 func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 	var f frame
-	if !utf8.Valid(raw) || json.Unmarshal(raw, &f) != nil || f.JSONRPC != "2.0" {
+	if !utf8.Valid(raw) || json.Unmarshal(raw, &f) != nil || bytes.TrimSpace(raw)[0] != '{' {
 		return false
 	}
 	f.ID, f.Result = adapter.Optional(f.ID), adapter.Optional(f.Result)
 	f.Method, f.Error = adapter.Optional(f.Method), adapter.Optional(f.Error)
+	hasAnswer := f.Error != nil || f.Result != nil
+	if !hasAnswer && f.ID == nil && (f.Method == nil || f.JSONRPC != "2.0") {
+		out.Live = append(out.Live, adapter.Live{End: end, Frame: raw, Unrecognized: true})
+		return true
+	}
+	if f.JSONRPC != "2.0" {
+		return false
+	}
 	o := adapter.Observation{End: end}
 	if f.Method == nil {
-		hasAnswer := f.Error != nil || f.Result != nil
 		if hasAnswer != (f.ID != nil) {
 			// We cannot match this response safely. Do not acknowledge a request.
 			o.Kind, o.Payload = "fault", payload(object{"code": "unmatched_reply"})

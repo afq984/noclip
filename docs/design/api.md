@@ -1181,7 +1181,9 @@ resolver, so private names may be visible.
   `why: "missing"` for the link. A conversation is saved from its first message on: where none was written to any run of
   the agent, the new run makes the session again under the same ID. Where one was written and not read, the first
   Resume fails `init_failed` with Claude Code's `No conversation found …`, and the next one does the same.
-- **Automatic stop.** At the first unreadable protocol frame the hub saves the fault and closes input.
+- **Automatic stop.** The hub saves the fault and closes input for an oversized line or a complete line
+  that isn't a UTF-8 JSON object. It skips unknown notices. An object it cannot interpret safely
+  for a turn, request or reply suspends the agent, as does an unfamiliar reset with a new session ID.
   A partial final line at EOF or output after a saved Stop never turns the end into an automatic stop.
   A gap, an invalid offset, an uncertain match to the hub's records or an unfamiliar turn outcome
   suspends the agent with Stop available. The hub never assumes a turn ended from an unknown status.

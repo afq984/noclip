@@ -275,7 +275,7 @@ func TestCommandAndLines(t *testing.T) {
 
 func TestMalformedRepliesNeverAcknowledge(t *testing.T) {
 	for _, raw := range []string{
-		`{}`, `null`,
+		`null`,
 		`{"id":"future:bad","result":{}}`,
 		`{"id":":` + id(1) + `","result":{}}`,
 		`{"id":"thread/start:` + id(1) + `","result":{}}`,
