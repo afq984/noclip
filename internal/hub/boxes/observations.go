@@ -73,11 +73,17 @@ func saveRange(ctx context.Context, c *sql.Conn, k child, kind string, span stre
 		span.Stream, kind, span.Start, span.End, span.Code, span.Reason, k.Box, k.Instance, k.Process, k.Job, k.ID)
 }
 
+// A Stop already saved owns the end, including any last words written
+// after TERM. A final partial line at EOF is evidence of an end, never
+// a reason to claim we caused it.
+const canCutOff = `EXISTS (SELECT 1 FROM box_processes WHERE box=?1 AND instance=?2 AND process=?3
+ AND input_state='open' AND exit_code IS NULL AND exit_unknown=0)`
+
 // Treat only known protocol faults as fatal. A bad saved checkpoint or
 // a failure of the hub itself must not take down otherwise healthy agents.
 func protocolFault(code string) bool {
 	switch code {
-	case "malformed", "oversized", "truncated", "gap", "reset", "session_change",
+	case "malformed", "oversized", "gap", "reset", "session_change",
 		"turn_conflict", "duplicate_reply", "unmatched_reply", "stop_reason", "advertisement", "no_resume", "no_append":
 		return true
 	}
@@ -164,8 +170,8 @@ func (r records) saveObservation(ctx context.Context, k child, old checkpoint, o
 		if err != nil {
 			return err
 		}
-		var safe bool
-		if err := c.QueryRowContext(ctx, `SELECT `+noFault, k.Box, k.Instance, k.Process).Scan(&safe); err != nil {
+		var safe, open bool
+		if err := c.QueryRowContext(ctx, `SELECT `+noFault+`, `+canCutOff, k.Box, k.Instance, k.Process).Scan(&safe, &open); err != nil {
 			return err
 		}
 		fresh := reflect.DeepEqual(current, old)
@@ -214,7 +220,7 @@ func (r records) saveObservation(ctx context.Context, k child, old checkpoint, o
 		for _, fault := range faults {
 			if batch != nil {
 				logFault(ctx, c, k, fault, batch.in)
-				if safe && protocolFault(fault.Code) {
+				if safe && open && protocolFault(fault.Code) {
 					fault.Reason = faultNote(fault, batch.in)
 					if err := markClosing(ctx, c, k); err != nil {
 						return err

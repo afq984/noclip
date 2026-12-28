@@ -54,6 +54,9 @@ func TestAgentStoppedByUser(t *testing.T) {
 		script        string
 		stop, stopped bool
 	}{
+		"half":     {`printf '{"type":'; wait quit`, true, true},
+		"lastword": {`trap 'echo Terminated; exit 0' TERM; wait quit`, true, true},
+		"cutline":  {`wait go; printf '{"type":'; kill -9 $$`, false, false},
 		"idle":     {idles + "exit 0", true, true},
 		"deaf":     {"wait quit", true, true}, // it takes the Stop's signal
 		"itself":   {"wait go; exit 0", false, false},
@@ -83,7 +86,7 @@ func TestAgentStoppedByUser(t *testing.T) {
 	all := func() {
 		t.Helper()
 		for name, a := range agents {
-			if d := f.ended(t, id, name); d.UserStopped != a.stopped {
+			if d := f.ended(t, id, name); d.UserStopped != a.stopped || d.CutOff != "" {
 				t.Errorf("%s reads %+v; its run: %s", name, d, f.run(t, id, name))
 			}
 		}

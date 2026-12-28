@@ -198,7 +198,7 @@ const unreadLimit = 64 << 20
 func (r *router) limitUnread(ctx context.Context, k child) error {
 	return r.local.db.Tx(ctx, func(c *sql.Conn) error {
 		result, err := c.ExecContext(ctx, `UPDATE box_stream_ranges SET reason='auto:limit:'||substr(reason,1,900)
-			WHERE box=? AND instance=? AND process=? AND kind='fault' AND reason NOT GLOB 'auto:*'`, k.Box, k.Instance, k.Process)
+			WHERE box=? AND instance=? AND process=? AND kind='fault' AND reason NOT GLOB 'auto:*' AND `+canCutOff, k.Box, k.Instance, k.Process)
 		if err != nil {
 			return err
 		}
