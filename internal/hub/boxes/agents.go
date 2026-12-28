@@ -254,12 +254,21 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 		a.Turn = turnHandle(job, opened)
 	}
 	if full != nil && a.Driver.Reason == "" { // a Resume goes on with the same context
-		var c hub.Context
+		var c struct {
+			hub.Context
+			At int64 // Codex's: where its output said so
+		}
 		if err := json.Unmarshal(full, &c); err != nil {
 			return hub.Agent{}, err
 		}
-		if c.Used > 0 && c.Limit > 0 {
-			a.Context = &c
+		picked := false
+		if report(harness).ModelNextTurn {
+			if err := db.DB.QueryRowContext(ctx, pickedSince, box, agent, job, c.At).Scan(&picked); err != nil {
+				return hub.Agent{}, err
+			}
+		}
+		if c.Used > 0 && c.Limit > 0 && !picked {
+			a.Context = &c.Context
 		}
 	}
 	if a.Driver.State == "live" && a.Driver.Reason == "" && !lost { // else what it does can't be told

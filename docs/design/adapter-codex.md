@@ -54,6 +54,20 @@ names then holds from the next turn. A model alone keeps the old effort, even on
   the conversation: with one of the 12 that 0.180.0 lists (**measured**). The list doesn't say which. The page then has
   "Context compacted".
 
+**How full the context is** (`context` in [api.md](api.md) §2.9) Codex says after each step, in
+`thread/tokenUsage/updated`: `last.totalTokens`, of the latest request and its answer, and `modelContextWindow`. The
+decoder's state keeps the last one of the agent's own thread; a subagent has another. After a turn has begun with another
+model or effort it isn't shown until Codex counts again, as Codex doesn't say which model a count is of. Codex doesn't
+say where it compacts by itself, so `limit` is the window that it reports. **Measured** with 0.180.0, against a stand-in
+for its provider, for each of the 15 models it lists and one that it doesn't know; after an update these can be checked
+again:
+
+- It compacted before the next request once the last count was at 94 to 95% of the reported window: not yet at 94.2%, and
+  always at 94.8%.
+- It counts right after `thread/resume` too, and after a compaction, with an estimate of its own.
+- **Limit:** with `model_auto_compact_token_limit` in the user's settings it compacts there and still reports the whole
+  window. The app then shows too low a percentage.
+
 ## What is saved
 
 - **The start's details** (folder, model, operation and so on) are in `agent_starts`, as `box_starts` has columns for

@@ -199,6 +199,56 @@ func TestTurnModels(t *testing.T) {
 	p.shows(t, "Plain 1.0")
 }
 
+// How full the context is stands through a pick that waits, and is gone once a turn uses the
+// pick, until the harness counts again.
+func TestTurnModelContext(t *testing.T) {
+	p := newTurnPeer(t, "")
+	shows := func(when, want string) {
+		t.Helper()
+		a, err := readAgent(t.Context(), p.db, p.b.ID, "x")
+		check(t, err)
+		got := ""
+		if a.Context != nil {
+			got = fmt.Sprintf("%d of %d", a.Context.Used, a.Context.Limit)
+		}
+		if got != want {
+			t.Errorf("%s: shows %q, want %q", when, got, want)
+		}
+	}
+	counts := func(used, window int) {
+		t.Helper()
+		p.writes(t, p.k, fmt.Sprintf(`{"method":"thread/tokenUsage/updated","params":{"threadId":%q,"turnId":"turn","tokenUsage":{"last":{"totalTokens":%d},"modelContextWindow":%d}}}`+"\n",
+			thread1, used, window))
+	}
+	shows("at first", "")
+	turn := p.begins(t, p.sends(t, ""))
+	counts(30000, 258400)
+	shows("counted", "30000 of 258400")
+	p.ends(t, turn)
+	turn = p.begins(t, p.sends(t, ""))
+	shows("the next turn", "30000 of 258400")
+	p.ends(t, turn)
+
+	check(t, p.pick(t, "wide", ""))
+	w := p.sends(t, "wide medium")
+	shows("a pick waits", "30000 of 258400")
+	turn = p.begins(t, w)
+	shows("it is used", "")
+	counts(31000, 475000)
+	shows("counted again", "31000 of 475000")
+	p.ends(t, turn)
+	p.ends(t, p.begins(t, p.sends(t, "")))
+	shows("after it", "31000 of 475000")
+
+	p.resumed(t, "wide", `"medium"`)
+	shows("resumed", "")
+	counts(31000, 475000)
+	shows("resumed and counted", "31000 of 475000")
+
+	p.exec(t, "UPDATE box_processes SET bad_move=1 WHERE process=?", p.k.Process)
+	shows("no longer followed", "")
+}
+
 // To pick what's in use takes the pick back, unless a message with it is on its way.
 func TestTurnModelTakenBack(t *testing.T) {
 	p := newTurnPeer(t, "")

@@ -40,8 +40,16 @@ type state struct {
 	Steered string `json:",omitempty"`
 	Heard   string `json:",omitempty"`
 	Ended   string `json:",omitempty"`
+	// Context is how full the thread's context is, as Codex counted last.
+	Context count `json:"context,omitzero"`
 	// Open says that Codex didn't go on with the thread, as another Codex had it open.
 	Open bool `json:",omitempty"`
+}
+
+// count is Codex's count of the context, and where on stdout it was.
+type count struct {
+	adapter.Context
+	At int64 `json:"at"`
 }
 
 // BetweenSteps says whether a message put into the open turn now cuts off nothing that the
@@ -253,6 +261,7 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 	case f.Method == "thread/tokenUsage/updated":
 		// Codex counts once a step's tools have ended, and right before it asks the model again.
 		s.Worked, s.Between = false, s.Between || s.Worked
+		s.Context, out.Recounted = counted(f.Params, end), true
 	case f.Method == "configWarning":
 		if n := leftOut(f.Params); n != nil {
 			o.Kind, o.Payload = "leftOut", payload(n)
@@ -275,6 +284,21 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 		out.Observations = append(out.Observations, o)
 	}
 	return true
+}
+
+// counted reads such a count, which is of the latest request and its answer. There is none
+// without the model's window, which Codex may leave out.
+func counted(params json.RawMessage, end int64) count {
+	var p struct {
+		TokenUsage struct {
+			Last               struct{ TotalTokens int64 }
+			ModelContextWindow int64
+		}
+	}
+	if u := &p.TokenUsage; json.Unmarshal(params, &p) == nil && u.Last.TotalTokens > 0 && u.ModelContextWindow > 0 {
+		return count{adapter.Context{Used: u.Last.TotalTokens, Limit: u.ModelContextWindow}, end}
+	}
+	return count{}
 }
 
 // hear keeps a finished item if it is a message of the agent's, and each one's ID as soon

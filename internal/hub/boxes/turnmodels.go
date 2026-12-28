@@ -141,6 +141,13 @@ func turnBegan(ctx context.Context, c *sql.Conn, k child, request int64, turn st
 	return tookBoth(ctx, c, k, request, use)
 }
 
+// pickedSince says whether an agent's process has begun to use a pick after a place in its
+// output. What it said before of its context was of another model, or maybe only of another
+// effort.
+const pickedSince = `SELECT count(*)>0 FROM box_events e INDEXED BY box_event_match JOIN box_starts s USING(box,instance,process)
+	WHERE e.box=?1 AND e.matched_hub_id=(SELECT c.request FROM agent_choices c WHERE c.box=?1 AND c.agent=?2 AND c.kind='model' ORDER BY c.took DESC LIMIT 1)
+	AND s.job=?3 AND e.kind='receipt' AND e.end_offset>?4`
+
 // goesWith is the effort that another model gets where only that is picked: the one that the user
 // picked last, if it has that, or its own default. One without a default goes on with the effort in
 // use. "" says that the user has to pick one.

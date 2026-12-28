@@ -419,6 +419,43 @@ func TestLastMessage(t *testing.T) {
 	}
 }
 
+// The latest count of the agent's own thread stands, if it has both numbers.
+func TestContext(t *testing.T) {
+	counts := func(in, usage string) string {
+		return `{"method":"thread/tokenUsage/updated","params":{"threadId":"` + in + `","turnId":"t","tokenUsage":` + usage + `}}` + "\n"
+	}
+	first := counts(thread, `{"total":{"totalTokens":90000},"last":{"totalTokens":30000,"inputTokens":29000},"modelContextWindow":258400}`)
+	for name, c := range map[string]struct{ says, want string }{
+		"first":       {first, "30000/258400"},
+		"next":        {first + counts(thread, `{"last":{"totalTokens":5631},"modelContextWindow":475000}`), "5631/475000"},
+		"a subagent":  {first + counts(id(2), `{"last":{"totalTokens":5631},"modelContextWindow":475000}`), "30000/258400"},
+		"no window":   {first + counts(thread, `{"last":{"totalTokens":5631},"modelContextWindow":null}`), "0/0"},
+		"no tokens":   {first + counts(thread, `{"last":{"totalTokens":0},"modelContextWindow":258400}`), "0/0"},
+		"damaged":     {first + counts(thread, `{"last":7,"modelContextWindow":258400}`), "0/0"},
+		"turn's end":  {first + `{"method":"turn/completed","params":{"threadId":"` + thread + `","turn":{"id":"t","status":"completed"}}}` + "\n", "30000/258400"},
+		"not counted": {`{"method":"turn/started","params":{"threadId":"` + thread + `","turn":{"id":"t"}}}` + "\n", "0/0"},
+	} {
+		at := adapter.Checkpoint{Version: 1, State: []byte(`{"Thread":"` + thread + `","Tail":null}`)}
+		var saved state
+		var place int64
+		for line := range strings.Lines(c.says) {
+			out := decode(t, adapter.Input{Checkpoint: at, Stdout: []byte(line)})
+			at.Stdout, at.State, saved = at.Stdout+out.Stdout, out.State, state{}
+			if err := json.Unmarshal(at.State, &saved); err != nil {
+				t.Fatal(err)
+			}
+			if own := strings.Contains(line, "tokenUsage") && strings.Contains(line, thread); out.Recounted != own {
+				t.Errorf("%s: news is %v after %s", name, out.Recounted, line)
+			} else if own && saved.Context.Used > 0 {
+				place = at.Stdout
+			}
+		}
+		if got := fmt.Sprintf("%d/%d", saved.Context.Used, saved.Context.Limit); got != c.want || saved.Context.Used > 0 && saved.Context.At != place {
+			t.Errorf("%s: %s at %d, want %s at %d", name, got, saved.Context.At, c.want, place)
+		}
+	}
+}
+
 // A start says what its thread uses, and a prompt can name what the thread is to use from then on.
 func TestThreadUses(t *testing.T) {
 	for said, want := range map[string]string{

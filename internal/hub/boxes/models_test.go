@@ -209,6 +209,15 @@ func TestContextUnknown(t *testing.T) {
 	f.hub(t)
 	check(t, f.m.SetRunning(t.Context(), id, f.s, true))
 	f.full(t, id, "a", "40000 of 167000")
+
+	// What the records have isn't asked again.
+	f.hub(t)
+	check(t, f.m.SetRunning(t.Context(), id, f.s, true))
+	f.prompt(t, f.opened(t, id), "a", "@50000")
+	f.full(t, id, "a", "50000 of 167000")
+	if got := subtypes(t, dir); !slices.Equal(got, append(want, "get_context_usage")) {
+		t.Error("was asked", got)
+	}
 }
 
 // What couldn't be asked, as another write stood in the way, is asked again.
