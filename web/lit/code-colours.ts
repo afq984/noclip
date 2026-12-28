@@ -182,6 +182,8 @@ export function hunkLines(
   name: string,
 ): (CodePart[] | undefined)[] {
   const found: (CodePart[] | undefined)[] = rows.map(() => undefined);
+  // A tool's patch can hold two lines in one entry: the lines read would no longer be the rows'.
+  if (rows.some(({ text }) => text.includes("\n"))) return found;
   // The old side first: an unchanged line stands as the new file has it.
   for (const other of ["+", "-"]) {
     const at = rows.flatMap(({ mark }, i) =>

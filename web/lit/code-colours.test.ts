@@ -200,6 +200,18 @@ test("A hunk's two sides are each followed by themselves, and nothing open at it
     ['end \\\\"'],
   ]);
   assert.deepEqual(coloured("+s = `a \\`", "a.ts"), [[]]);
+  // An entry that holds a line break would put every later line's colours on the wrong one: the
+  // whole hunk stays plain.
+  assert.deepEqual(
+    hunkLines(
+      [
+        { mark: "+", text: "one\nreturn true" },
+        { mark: " ", text: "if x" },
+      ],
+      "a.ts",
+    ),
+    [undefined, undefined],
+  );
   // A line that says a file ends with no newline is none of its lines.
   assert.deepEqual(
     coloured("-if\n\\ No newline at end of file\n+for", "a.ts"),

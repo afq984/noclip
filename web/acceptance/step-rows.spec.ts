@@ -779,12 +779,15 @@ test("of a change's or a to-do list's one-line reply, only the tool's word that 
     "The file /w/a.go has been updated successfully.",
     "The file /w/a.go has been updated. All occurrences were successfully replaced.",
     "File created successfully at: /w/a.go (file state is current in your context — no need to Read it back)",
+    "The file /w/a.go has been updated successfully. (file state is current in your context — no need to Read it back)",
     "Plan updated",
     "Todos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable",
   ];
   const said = [
     "warning: CRLF will be replaced by LF in a.go",
     "The file /w/a.go has been updated successfully. (note: it had been changed on disk)",
+    "The file /w/a.go has been updated successfully. (file state is current but the formatter failed)",
+    ".",
     "invalid status",
   ];
   await page.evaluate(
@@ -948,6 +951,141 @@ test("a command that runs on in the background isn't said to have no output", as
     /^\s*No result so far\.\s*$/,
     { useInnerText: true },
   );
+});
+
+test("a change's line that holds a line break leaves the page standing, with all its text", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await expect(page.getByTestId("transcript")).toBeVisible();
+  await page.evaluate(() => {
+    window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [
+      {
+        id: "900:0",
+        kind: "call",
+        callId: "c1",
+        name: "Edit",
+        tool: "edit",
+        title: "a.ts",
+        path: "a.ts",
+        diff: {
+          files: [
+            {
+              path: "a.ts",
+              op: "modify",
+              added: 2,
+              removed: 0,
+              hunks: [
+                {
+                  old: [1, 1],
+                  new: [1, 3],
+                  lines: ["+one\nreturn true", "+const two = 2", " three"],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      { id: "901:0", kind: "text", text: "Done." },
+    ]);
+  });
+  // Drawn also while its row is shut.
+  await expect(page.getByText("Done.")).toBeVisible();
+  await page.getByTestId("tool-toggle").click();
+  await expect(page.locator(".dl:not(.h) .dl-text")).toHaveText(
+    ["one\nreturn true", "const two = 2", "three"],
+    { useInnerText: true },
+  );
+  expect(errors).toEqual([]);
+});
+
+for (const width of [320, 390, 1150])
+  test(`a shut row of a change over many files keeps its path and its sums inside, at ${width} px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 700 });
+    await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+    await expect(page.getByTestId("transcript")).toBeVisible();
+    await page.evaluate(() => {
+      const files = Array.from({ length: 12 }, (_, i) => ({
+        path: `internal/hub/boxes/adapter/long_name_${i}.go`,
+        op: "modify" as const,
+        added: 1234,
+        removed: 1234,
+      }));
+      window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [
+        {
+          id: "900:0",
+          kind: "call",
+          callId: "c1",
+          name: "apply_patch",
+          tool: "edit",
+          title: files[0]!.path,
+          path: files[0]!.path,
+          diff: { files },
+        },
+      ]);
+    });
+    const row = page.getByTestId("tool-toggle");
+    await expect(row.locator(".target-others")).toHaveText("and 11 more");
+    const box = (await row.boundingBox())!;
+    for (const part of [".target", ".target-others", ".chip", ".chev"]) {
+      const at = (await row.locator(part).boundingBox())!;
+      expect(at.x, part).toBeGreaterThanOrEqual(box.x);
+      expect(at.x + at.width, part).toBeLessThanOrEqual(box.x + box.width);
+    }
+    // Enough of the path to tell the file by.
+    expect((await row.locator(".target").boundingBox())!.width).toBeGreaterThan(
+      70,
+    );
+    expect(await row.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    // Where it all fits, it's one line.
+    if (width === 1150) expect(box.height).toBeLessThanOrEqual(44);
+  });
+
+test("a step that ended with no output says so, also under what it was asked", async ({
+  page,
+}) => {
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await expect(page.getByTestId("transcript")).toBeVisible();
+  await page.evaluate(() => {
+    const call = {
+      kind: "call" as const,
+      name: "Bash",
+      tool: "exec" as const,
+      title: "Make the folder",
+      command: { text: "mkdir -p out" },
+    };
+    window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [
+      { ...call, id: "900:0", callId: "c1" },
+      {
+        id: "901:0",
+        kind: "result",
+        callId: "c1",
+        status: "ok",
+        lines: 0,
+        text: "",
+      },
+      { id: "902:0", kind: "text", text: "And once more." },
+      { ...call, id: "903:0", callId: "c2" },
+    ]);
+  });
+  for (const row of await page.getByTestId("tool-toggle").all())
+    await row.click();
+  const bodies = page.getByTestId("tool-body");
+  await expect(bodies.nth(0)).toHaveText(
+    /^\s*Make the folder\s*No output\.\s*$/,
+    { useInnerText: true },
+  );
+  // The one still running has no more than what it was asked.
+  await expect(bodies.nth(1)).toHaveText(/^\s*Make the folder\s*$/, {
+    useInnerText: true,
+  });
 });
 
 for (const size of sizes) {

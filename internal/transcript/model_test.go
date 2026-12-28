@@ -115,3 +115,25 @@ func TestReadLine(t *testing.T) {
 		}
 	}
 }
+
+// A content's final newline ends its last line; it isn't a line more.
+func TestFinalNewline(t *testing.T) {
+	for _, tc := range []struct {
+		name, input    string
+		added, removed int
+	}{
+		{"Write", `{"file_path":"a","content":"one\ntwo\nthree\n"}`, 3, 0},
+		{"Write", `{"file_path":"a","content":"one\n\n"}`, 2, 0},
+		{"Edit", `{"file_path":"a","old_string":"one\n","new_string":"two\nthree\n"}`, 2, 1},
+		{"Edit", `{"file_path":"a","old_string":"one","new_string":""}`, 0, 1},
+	} {
+		v, err := Decode([]byte(tc.input))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := Tool("toolu_1", tc.name, v).Diff.Files[0]
+		if f.Added != tc.added || f.Removed != tc.removed || len(f.Hunks[0].Lines) != tc.added+tc.removed {
+			t.Errorf("%s %s: +%d −%d %q", tc.name, tc.input, f.Added, f.Removed, f.Hunks[0].Lines)
+		}
+	}
+}

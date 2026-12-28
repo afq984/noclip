@@ -404,7 +404,8 @@ counts its values.
 - **Claude `Edit`.** The proposed diff is one hunk, `Old/New = [0,0]`: every `old_string` line as
   `-`, then every `new_string` line as `+`. With `replace_all:true`, set `ReplaceAll`; the applied
   diff in the result shows every occurrence.
-- **Claude `Write`.** `op:"write"`, every line `+`.
+- **Claude `Write`.** `op:"write"`, every line `+`. A final newline, here and in `Edit`, ends the
+  last line and is no line of its own.
 - **Claude `MultiEdit`.** No proposed diff; the result's `structuredPatch` still gives the applied
   diff.
 - **Codex.** Diffs come only from `FileChange` (§2.3).

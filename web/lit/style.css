@@ -1504,11 +1504,38 @@ hub-new-agent {
   white-space: nowrap;
 }
 /* How many more files a change has stands right after the one named, and stays whole. */
-.step .target:has(+ .target-others) {
-  flex: 0 1 auto;
+/* A shut row of a change over several files says how many more. Where that and the sums leave the
+   path too little, they go to a line under it; the arrow stays on the first. */
+.step:has(> .target-others) {
+  position: relative;
+  flex-wrap: wrap;
+  align-items: baseline;
+  align-content: center;
+  row-gap: 0;
+  padding-block: calc((var(--step-h) - var(--leading-ui)) / 2);
+  padding-inline-end: calc(2 * var(--space-2) + 14px);
+}
+.step:has(> .target-others) > :is(.tool, .target, .target-others) {
+  margin-top: 0;
+}
+.step:has(> .target-others) > .step-icon {
+  align-self: flex-start;
+  height: var(--leading-ui);
+}
+.step:has(> .target-others) > .target {
+  flex: 1 1 12ch;
+  max-width: max-content;
+}
+.step:has(> .target-others) > .chip {
+  margin-inline-start: auto;
+}
+.step:has(> .target-others) > .chev {
+  position: absolute;
+  inset-inline-end: var(--space-2);
+  top: calc((var(--step-h) - 14px) / 2);
 }
 .step .target-others {
-  flex: 1 0 auto;
+  flex: none;
   color: var(--text-muted);
   font-size: var(--text-sm);
 }
