@@ -152,3 +152,89 @@ test("Show all on a folded message the hub cut asks for the rest of it too", asy
   await expect(said).toContainText("the middle of it");
   await expect(said.getByRole("button")).toHaveCount(0);
 });
+
+test("wide words that fill the screen are folded however few they are", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto(idle);
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await expect(page.getByTestId("transcript")).toBeVisible();
+  // Fourteen lines of twenty, under 300 characters, each of which wraps.
+  await page.evaluate(() =>
+    window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [
+      {
+        id: "900:0",
+        kind: "user",
+        source: "prompt",
+        text: Array(14).fill("W".repeat(20)).join("\n"),
+      },
+    ]),
+  );
+  await expect(page.getByRole("button", { name: "Show all" })).toBeVisible();
+});
+
+const opening = "The same words open both reports. ".repeat(40);
+
+test("opening one message leaves another that begins alike folded", async ({
+  page,
+}) => {
+  await page.goto(idle);
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await expect(page.getByTestId("transcript")).toBeVisible();
+  await page.evaluate(
+    (texts) =>
+      window.__mockHub!.appendEvents(
+        "box:host",
+        "claude/a-2-idle",
+        texts.map((text, i) => ({
+          id: `${900 + i}:0`,
+          kind: "user",
+          source: "prompt",
+          text,
+        })),
+      ),
+    ["first", "second"].map((end) => `${opening}\n${report}\n${end}`),
+  );
+  const said = page.locator(".msg-user");
+  await said.first().getByRole("button", { name: "Show all" }).click();
+  // Drawn anew, as when the conversation is come back to.
+  await page.evaluate(() => history.pushState(null, "", "/?mock=1"));
+  await page.evaluate(() => dispatchEvent(new PopStateEvent("popstate")));
+  await page.goBack();
+  await expect(said.last()).toContainText("second");
+  await expect(said.first().getByRole("button")).toHaveCount(0);
+  await expect(
+    said.last().getByRole("button", { name: "Show all" }),
+  ).toBeVisible();
+});
+
+test("opened while it waited, a message stays open in the conversation", async ({
+  page,
+}) => {
+  await page.goto(idle);
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  const field = page.getByTestId("composer-input");
+  await expect(field).toBeVisible();
+  await page.evaluate(() => window.__mockHub!.failNextBox("unacknowledged"));
+  await field.fill(report);
+  await page.getByTestId("composer-send").click();
+  const waiting = page.getByTestId("pending-message");
+  await waiting.getByRole("button", { name: "Show all" }).click();
+  await page.evaluate((text) => {
+    const { rid } = window.__mockHub!.inspect().sends[0]!.request;
+    window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [
+      {
+        id: "900:0",
+        uid: `u${rid.slice(1, 17)}`,
+        kind: "user",
+        source: "prompt",
+        text,
+      },
+    ]);
+  }, report);
+  await expect(waiting).toHaveCount(0);
+  const filed = page.locator(".msg-user");
+  await expect(filed).toContainText("Line 40 of it.");
+  await expect(filed.getByRole("button")).toHaveCount(0);
+});

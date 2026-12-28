@@ -1,7 +1,8 @@
 import { html, LitElement, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { ownWords } from "./own-words.ts";
-import type { HubStore } from "./model.ts";
+import { conversationID, type HubStore } from "./model.ts";
+import type { TranscriptEvent } from "../shared/protocol.ts";
 
 /** Lines a long message is folded to (style.css), and how many more it takes to be worth a
  * press. */
@@ -16,32 +17,61 @@ export type Cut = {
   ask?: (() => void) | undefined;
 };
 
+/** Whether the words may stand in more lines than are shown whole, at any width: reckoned at
+ * eight characters a line, fewer than the narrowest bubble holds of wide ones. */
+const mayFill = (text: string) => {
+  let lines = 0;
+  for (const line of text.split("\n")) {
+    lines += Math.ceil(line.length / 8) || 1;
+    if (lines > shown + spare) return true;
+  }
+  return false;
+};
+
+/** Which message of the conversation on screen this is, to say whether it was opened. */
+export const filedMessage = (
+  model: HubStore,
+  e: Pick<TranscriptEvent, "id" | "uid">,
+) => {
+  const page = model.page!;
+  return `${conversationID(page.m, page.key)}|${e.uid || e.id}`;
+};
+
+/** A message opened while it waited stays open once the conversation shows it: `is` tells which
+ * event that is. */
+export const carryOpen = (
+  model: HubStore,
+  waiting: string,
+  is: (e: TranscriptEvent) => boolean,
+) => {
+  if (!model.unfolded.has(`message:${waiting}`)) return;
+  const filed = model.page?.events.find(is);
+  if (filed) model.unfold("message", filedMessage(model, filed), true);
+};
+
 /** The user's own words, inside their bubble. A long message stands folded until "Show all", and
- * stays open from then on. Of one the hub cut, "Show all" asks for the rest too, and is the one
- * button while folded. */
+ * stays open from then on: `message` says which one it is. Of one the hub cut, "Show all" asks for
+ * the rest too, and is the one button while folded. */
 export const saidByUser = (
   model: HubStore,
   text: string,
-  head = text,
+  message: string,
   cut?: Cut,
 ) =>
-  // Too little to fill the lines anywhere.
-  text.length < 300 && text.split("\n").length <= shown + spare
-    ? html`${ownWords(text)}${cut?.button}`
-    : html`<hub-own-words
+  mayFill(text)
+    ? html`<hub-own-words
         .model=${model}
         .text=${text}
-        .head=${head}
+        .message=${message}
         .cut=${cut}
-      ></hub-own-words>`;
+      ></hub-own-words>`
+    : html`${ownWords(text)}${cut?.button}`;
 
 @customElement("hub-own-words")
 export class HubOwnWords extends LitElement {
   @property({ attribute: false }) accessor model!: HubStore;
   @property({ attribute: false }) accessor text = "";
-  /** How the message begins: the same before it's in the conversation and after, and before and
-   * after the rest of it has come. */
-  @property({ attribute: false }) accessor head = "";
+  @property({ attribute: false }) accessor message = "";
   @property({ attribute: false }) accessor cut: Cut | undefined;
   @state() private accessor long = false;
   private size = new ResizeObserver(([words]) => {
@@ -60,13 +90,10 @@ export class HubOwnWords extends LitElement {
   protected updated() {
     this.size.observe(this.querySelector(".own-fold-words")!);
   }
-  private get key() {
-    return this.head.slice(0, 1000);
-  }
   private open() {
     // What's being read stays where it is, also at the end of the conversation.
     this.dispatchEvent(new Event("hub-hold", { bubbles: true }));
-    this.model.unfold("message", this.key, true);
+    this.model.unfold("message", this.message, true);
     this.cut?.ask?.();
     this.requestUpdate();
     void this.updateComplete.then(() =>
@@ -76,7 +103,8 @@ export class HubOwnWords extends LitElement {
     );
   }
   protected render() {
-    const shut = this.long && !this.model.unfolded.has(`message:${this.key}`);
+    const shut =
+      this.long && !this.model.unfolded.has(`message:${this.message}`);
     return html`<div
         class=${`own-fold ${shut ? "own-fold--shut" : ""}`}
         tabindex="-1"

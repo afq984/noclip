@@ -1,6 +1,6 @@
 import "./comment-list.ts";
 import "./attachments.ts";
-import { saidByUser } from "./own-fold.ts";
+import { filedMessage, saidByUser } from "./own-fold.ts";
 import { errorMessage, firstLine, ownReport, reportHeading } from "./report.ts";
 import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
@@ -407,7 +407,8 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
     const { text, button } = this.whole(clip),
       more = clip.more,
       unread = more && !this.model.fetched.get(more.h) ? more : undefined;
-    return saidByUser(this.model, text, clip.text, {
+    const message = filedMessage(this.model, this.event);
+    return saidByUser(this.model, text, message, {
       button,
       size: unread && leftOut(unread),
       ask: unread && (() => this.model.fetchMore(unread.h)),

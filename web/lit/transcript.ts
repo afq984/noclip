@@ -1,4 +1,4 @@
-import { saidByUser } from "./own-fold.ts";
+import { carryOpen, saidByUser } from "./own-fold.ts";
 import type { ChatFilter, ChatMessage, ChatSlot } from "../shared/chat.ts";
 import { chatBlock, chatTimeline, transcriptChats } from "./chat-view.ts";
 import "./age.ts";
@@ -120,7 +120,9 @@ function pendingView(p: Pending, model: HubStore) {
     data-rid=${p.request.rid}
     data-state=${p.state}
   >
-    <div class="msg-user pending">${saidByUser(model, p.label)}</div>
+    <div class="msg-user pending">
+      ${saidByUser(model, p.label, `pending:${p.request.rid}`)}
+    </div>
     <div class="msg-meta">
       ${p.state === "sending" ? html`<span class="spinner" aria-hidden="true"></span>` : nothing}
       ${p.state === "held" ? "◷ Held on this device" : p.state === "queued" ? (model.agent?.box ? `◷ Waiting · goes in ${goesInMidTurn(model, model.agent) ? "at a safe point" : "after this turn"}` : "◷ Queued · sends when the turn ends") : p.state === "done" ? (p.result?.state === "done" && p.result.outcome === "delivered" ? `✓ ${model.agent?.box ? "Taken by the agent" : "Sent"} ${time(p.result.at)}` : "Delivery receipt") : "Sending…"}
@@ -1327,7 +1329,12 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       ${repeat(
         m.sends
           .filter((p) => p.request.kind === "text" || p.request.kind === "raw")
-          .filter((p) => !echoCovered(p, page)),
+          .filter((p) => {
+            const { echo } = p;
+            if (echo)
+              carryOpen(m, `pending:${p.request.rid}`, (e) => e.id === echo);
+            return !echoCovered(p, page);
+          }),
         // Keyed: a row keeps its own Cancel, so the next one up is a different button.
         (p) => p.request.rid,
         (p) => pendingView(p, m),
