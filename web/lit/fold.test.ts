@@ -208,3 +208,37 @@ test("a length of time", () => {
     "1h 5m",
   ]);
 });
+
+test("a turn that ended badly stays as a whole, also before a message sent during it", () => {
+  const notice = (n: number, code: string): TranscriptEvent =>
+    ({ id: `${n}:0`, kind: "notice", code, text: "" }) as TranscriptEvent;
+  const halves = [
+    asked(0),
+    said(1),
+    ...ran(2, "a"),
+    said(4),
+    ...ran(5, "b"),
+    asked(10, true),
+    said(11),
+    ...ran(12, "c"),
+    said(14),
+    ...ran(15, "d"),
+    said(17),
+  ];
+  assert.equal(lines(read(halves)).length, 2);
+  for (const code of ["failed", "interrupted", "cut-off", "cut", "error"])
+    assert.deepEqual(lines(read([...halves, notice(18, code)])), [], code);
+  // An error of one step, which the agent went on from, is a failed step's.
+  const went = [...halves.slice(0, 4), notice(30, "error"), ...halves.slice(4)];
+  assert.equal(lines(read(went)).length, 2);
+});
+
+test("a remark that names a file which opens stays in sight", () => {
+  const linked = {
+    ...said(1, "Read [report](report.pdf)"),
+    links: [{}],
+  } as TranscriptEvent;
+  const events = [asked(0), linked, ...ran(2, "a"), ...ran(4, "b"), said(9)];
+  events.push(...ran(10, "c"), said(12));
+  assert.equal(read(events).hidden.has(linked.id), false);
+});

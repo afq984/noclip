@@ -1191,11 +1191,13 @@ Codex mapping: `exec_command` → Bash, `apply_patch` → Edit, reasoning summar
 failed ›", a step's row with a rule under it. Steps, thinking and remarks of up to 300 characters
 with no heading, list, table or code block are out of sight. The answer, every longer text,
 messages, notices about other agents, questions with their answers, plans, presented changes,
-refused requests, "Context compacted" and what still runs stay. A press opens everything in its
+refused requests, "Context compacted", a remark that names a file which can be opened, and what
+still runs stay. A press opens everything in its
 place, and another closes it.
 
 - Not folded: what would hide fewer than three rows (a group, a single step and a remark are one
-  each), a turn that ended with an error, by Stop or cut off, and a turn without any text.
+  each), a turn that ended with an error, by Stop or cut off (as a whole, also the part before a
+  message sent during it), and a turn without any text.
 - A message sent during a turn starts a stretch with its own line.
 - The time runs from the message to the last record, less the waits for an answer. Only the agents
   in a box or on the host have it: elsewhere, and where a time is missing, "Worked · 14 steps".

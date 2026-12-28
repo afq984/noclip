@@ -948,6 +948,9 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     const item = [
       ...this.querySelectorAll<HTMLElement>("[data-event-id]"),
     ].find((el) => el.dataset.eventId === this.placeOf(id));
+    // A row in a group of steps that's closed: the group opens too.
+    const group = item?.closest<HTMLDetailsElement>("details.folded-steps");
+    if (group) group.open = true;
     if (item && this.log) {
       this.log.scrollTop +=
         item.getBoundingClientRect().top -
@@ -1253,8 +1256,9 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     )
       return;
     view.filled = true;
+    // One page and no more: a long turn's steps mustn't be read back to their start unasked.
     if (this.folds.hidden.size && log.scrollHeight <= log.clientHeight + 1)
-      this.model.earlier();
+      this.model.earlier(0);
   }
   private renderHistory() {
     const m = this.model;

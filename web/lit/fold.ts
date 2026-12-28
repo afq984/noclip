@@ -50,10 +50,13 @@ function once<E extends object, T>(of: (event: E) => T) {
   };
 }
 
-/** A short remark on the way: up to 300 characters, with no heading, list, table or code. */
+/** A short remark on the way: up to 300 characters, with no heading, list, table or code, and no
+ * file it names that can be opened. */
 export const remark = once(
   (e: Extract<TranscriptEvent, { kind: "text" }>) =>
     !e.more &&
+    !e.links?.length &&
+    !e.boxLinks?.length &&
     e.text.length <= 300 &&
     parseMarkdown(e.text).every(
       (block) => !["heading", "list", "table", "code"].includes(block.kind),
@@ -181,9 +184,29 @@ function split(events: readonly TranscriptEvent[]): Stretch[] {
     now.push(e);
   }
   close();
-  for (const t of turns) for (const s of t.of) s.said = t.said;
+  // A turn that ended badly stays as a whole, also the part before a message sent during it.
+  for (const t of turns) {
+    const broken = t.of.some((s) => s.broken) || endsBadly(t.of);
+    for (const s of t.of) {
+      s.said = t.said;
+      s.broken = broken;
+    }
+  }
   for (const s of turns.at(-1)!.of) s.tail = true;
   return found;
+}
+
+/** A "cut" or an "error" notice ends a turn only where the agent did nothing after: an error
+ * of a step it went on from is a failed step's. */
+function endsBadly(turn: Stretch[]) {
+  const last = turn
+    .flatMap((s) => s.events)
+    .findLast((e) =>
+      e.kind === "notice"
+        ? e.code === "cut" || e.code === "error"
+        : ["text", "call", "result", "thinking"].includes(e.kind),
+    );
+  return last?.kind === "notice";
 }
 
 /** What the reader of a conversation has seen and chosen of its turns. */

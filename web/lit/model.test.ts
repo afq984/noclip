@@ -2964,6 +2964,42 @@ test("a refusal of an earlier page says nothing once that page is replaced", asy
   assert.equal(model.error, "");
 });
 
+test("a read with no follow-ups stops at a page of nothing but steps", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.enableChat(false);
+  hub.replayChatTranscript([{ id: "300:0", kind: "text", text: "Tail" }], [], {
+    start: 300,
+  });
+  const model = new HubStore();
+  const transport = hub.transport();
+  const send = transport.send.bind(transport);
+  model.route = "/a/local/builder";
+  let asked = 0;
+  transport.send = (q) => {
+    if (q.t !== "conv.before") return send(q);
+    asked++;
+    // Every page holds one step, and more stands before it.
+    transport.emit({
+      ...model.page!,
+      t: "conv.page",
+      re: q.id,
+      start: `fixture:next:${300 - asked}`,
+      fromStart: false,
+      events: [{ id: `${300 - asked}:0`, kind: "thinking", text: "" }],
+    });
+  };
+  t.after(() => model.dispose());
+  await model.start(new Session(transport, mockAuth, model.resume));
+  await settle();
+  model.earlier(0);
+  await settle();
+  assert.equal(asked, 1);
+  assert.equal(model.readingEarlier, false);
+  model.earlier();
+  await settle();
+  assert.equal(asked, 6);
+});
+
 test("a box's text that can't be fetched says why, as its conversation would", () => {
   const model = new HubStore();
   model.fetching.set("f1", { handle: "h", m: "box:host", key: "k" });

@@ -290,3 +290,29 @@ test("older messages that arrive leave what's read where it was", async ({
     page.getByText("Worked · 3 steps · 1 failed").first(),
   ).toBeVisible();
 });
+
+test("a jump to a step in a group opens the turn and the group", async ({
+  page,
+}) => {
+  const { asked, said, ran } = writer();
+  const events = [
+    asked(0, "Fix it."),
+    said(1, "Looking."),
+    ...ran(2, "cat a.go"),
+    ...ran(4, "go build"),
+    ...ran(6, "go vet"),
+    said(8, "Checking."),
+    ...ran(9, "cat b.go"),
+    said(10, "Done."),
+  ];
+  const middle = events.filter((e) => e.kind === "call")[1]!;
+  await opened(page, events);
+  await expect(lines(page)).toHaveAttribute("aria-expanded", "false");
+  await page.evaluate(
+    (id) => document.querySelector("hub-transcript")!.jumpTo(id),
+    middle.id,
+  );
+  await expect(lines(page)).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByText("go build")).toBeInViewport();
+  await expect(page.getByText("go build")).toBeVisible();
+});

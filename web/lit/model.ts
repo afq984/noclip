@@ -2750,7 +2750,9 @@ export class HubStore extends HubState {
   }
   /** Reads what is before the page on screen, unless that is on its way. A page with only
    * steps is followed at once by the one before it, five of them at most. */
-  earlier() {
+  /** Reads the messages before those loaded. A reply that holds only steps is followed by up to
+   * `more` further reads. */
+  earlier(more = 4) {
     if (this.chat.filter === "chat") {
       void this.chat.loadHistory(true);
       return;
@@ -2761,7 +2763,7 @@ export class HubStore extends HubState {
     }
     const page = this.page;
     if (page && this.online && !page.fromStart && !this.earlierPending)
-      this.askEarlier(page, 4);
+      this.askEarlier(page, more);
   }
   private askEarlier(page: Page, left: number) {
     const id = this.id();

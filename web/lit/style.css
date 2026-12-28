@@ -1669,6 +1669,9 @@ hub-own-words,
 .worked-line {
   width: calc(100% + 2 * var(--space-2));
   margin-inline: calc(-1 * var(--space-2));
+  /* Its words aren't what was said: a quote across a turn passes them by. */
+  -webkit-user-select: none;
+  user-select: none;
 }
 .worked-words {
   min-width: 0;
