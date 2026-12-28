@@ -99,7 +99,11 @@ func TestAgySteps(t *testing.T) {
 				p.writes(t, p.k, reply+reply)
 				want = "duplicate_reply"
 			}
-			p.status(t, p.k, "failed/closing")
+			if bad == "no_append" {
+				p.status(t, p.k, "failed/closing")
+			} else {
+				p.status(t, p.k, "waiting/open")
+			}
 			p.reads(t, p.k, "", "", want)
 		})
 	}
@@ -196,6 +200,13 @@ func TestAgyResult(t *testing.T) {
 				return
 			}
 			p.reads(t, p.k, thread1, w.LineID, want)
+			if how == "wrong" {
+				a, err := readAgent(t.Context(), p.db, p.b.ID, "x")
+				check(t, err)
+				if a.Driver.CutOff != "" || a.Driver.State != "live" {
+					t.Fatal(a.Driver)
+				}
+			}
 			in, err := p.l.outputStart(t.Context(), p.k)
 			check(t, err)
 			in.Stdout = []byte(acpReply("session/prompt", w.LineID, `{"stopReason":"end_turn"}`))

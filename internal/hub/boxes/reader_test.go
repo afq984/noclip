@@ -431,7 +431,7 @@ func TestReadGap(t *testing.T) {
 			}
 			var fault bool
 			check(t, p.db.DB.QueryRow(`SELECT stream=? AND kind='fault' AND start_offset=0 AND code='gap'
-				AND coalesce(end_offset,-1)=? AND reason='auto:protocol' FROM box_stream_ranges`, failed, tc.end).Scan(&fault))
+				AND coalesce(end_offset,-1)=? AND reason NOT GLOB 'auto:*' FROM box_stream_ranges`, failed, tc.end).Scan(&fault))
 			if !fault {
 				t.Fatal("incorrect gap")
 			}

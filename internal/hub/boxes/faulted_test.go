@@ -191,3 +191,29 @@ func TestAutomaticQuestion(t *testing.T) {
 		t.Fatal(d)
 	}
 }
+
+// The hub opens an older checkpoint after the box has already retired
+// the acknowledged output. The discrepancy belongs to the hub.
+func TestOlderOutputCheckpoint(t *testing.T) {
+	f := liveFleet(t, 1)
+	id := f.ids[0]
+	for _, name := range []string{"a", "b", "c"} {
+		f.agent(t, id, name, `say 1; say 2; `+idles)
+		f.ready(t, id, name)
+		until(t, "second message", func() bool { return heardFrom(f, name, "2") })
+	}
+	f.m.Bar()
+	if !f.m.Close() {
+		t.Fatal("hub didn't close")
+	}
+	f.m = nil
+	f.exec(t, `UPDATE box_processes SET stdout_consumed=0,adapter_version=NULL,adapter_state=NULL WHERE box=?`, id)
+	f.hub(t)
+	f.opened(t, id)
+	for _, name := range []string{"a", "b", "c"} {
+		until(t, "gap", func() bool { d := f.driverOf(t, id, name); return d.CutOff != "" || d.Reason == "stalled" })
+		if d := f.driverOf(t, id, name); d.State != "live" || d.CutOff != "" {
+			t.Errorf("%s: %+v", name, d)
+		}
+	}
+}

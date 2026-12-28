@@ -83,22 +83,22 @@ const canCutOff = `EXISTS (SELECT 1 FROM box_processes WHERE box=?1 AND instance
 // a failure of the hub itself must not take down otherwise healthy agents.
 func protocolFault(code string) bool {
 	switch code {
-	case "malformed", "oversized", "gap", "reset", "session_change",
-		"turn_conflict", "duplicate_reply", "unmatched_reply", "stop_reason", "advertisement", "no_resume", "no_append":
+	case "malformed", "oversized", "reset", "session_change",
+		"stop_reason", "advertisement", "no_resume", "no_append":
 		return true
 	}
 	return false
 }
 
 // The private range reason is bounded to 4096 bytes. Keep an exact prefix
-// even for non-UTF8 output. A gap has no known line beginning.
+// even for non-UTF8 output.
 func faultNote(f streamRange, in claude.Input) string {
 	reason := "auto:protocol"
 	if f.Code == "session_change" || f.Code == "reset" {
 		reason = "auto:session"
 	}
 	at := f.Start - in.Checkpoint.Stdout
-	if f.Stream != "stdout" || f.Code == "gap" || at < 0 || at >= int64(len(in.Stdout)) {
+	if f.Stream != "stdout" || at < 0 || at >= int64(len(in.Stdout)) {
 		return reason
 	}
 	line, _, _ := bytes.Cut(in.Stdout[at:], []byte("\n"))
