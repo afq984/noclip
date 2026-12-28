@@ -950,6 +950,55 @@ test("a command that runs on in the background isn't said to have no output", as
   );
 });
 
+test("a change's line that holds a line break leaves the page standing, with all its text", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await expect(page.getByTestId("transcript")).toBeVisible();
+  await page.evaluate(() => {
+    window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [
+      {
+        id: "900:0",
+        kind: "call",
+        callId: "c1",
+        name: "Edit",
+        tool: "edit",
+        title: "a.ts",
+        path: "a.ts",
+        diff: {
+          files: [
+            {
+              path: "a.ts",
+              op: "modify",
+              added: 2,
+              removed: 0,
+              hunks: [
+                {
+                  old: [1, 1],
+                  new: [1, 3],
+                  lines: ["+one\nreturn true", "+const two = 2", " three"],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      { id: "901:0", kind: "text", text: "Done." },
+    ]);
+  });
+  // Drawn also while its row is shut.
+  await expect(page.getByText("Done.")).toBeVisible();
+  await page.getByTestId("tool-toggle").click();
+  await expect(page.locator(".dl:not(.h) .dl-text")).toHaveText(
+    ["one\nreturn true", "const two = 2", "three"],
+    { useInnerText: true },
+  );
+  expect(errors).toEqual([]);
+});
+
 for (const size of sizes) {
   test(`an opened step says what it was asked once, in one panel as wide as the text, ${size.name}`, async ({
     newPage,
