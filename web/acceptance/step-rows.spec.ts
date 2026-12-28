@@ -688,3 +688,120 @@ test("a step's row ends with what it did, told by what it carries", async ({
     /^\s*Edit\s*step\s*failed\s*$/,
   ]);
 });
+
+for (const size of sizes) {
+  test(`an opened step says what it was asked once, in one panel as wide as the text, ${size.name}`, async ({
+    newPage,
+  }) => {
+    const page = await opened(newPage, size);
+    const script = `set -e\nfor d in web web/lit internal/hub; do\n  echo "$d"\ndone`;
+    const hunk = (path: string) => ({
+      path,
+      op: "modify" as const,
+      added: 1,
+      removed: 1,
+      hunks: [
+        {
+          old: [1, 1] as [number, number],
+          new: [1, 1] as [number, number],
+          lines: ["-a", "+b"],
+        },
+      ],
+    });
+    const call = (id: number, rest: object) => ({
+      kind: "call",
+      id: `${3 * id}:0`,
+      callId: `c${id}`,
+      name: "Bash",
+      tool: "exec",
+      title: script.split("\n").join(" "),
+      command: { text: script },
+      ...rest,
+    });
+    const reply = (id: number, rest: object) => ({
+      kind: "result",
+      id: `${3 * id + 1}:0`,
+      callId: `c${id}`,
+      status: "ok",
+      lines: 1,
+      text: "ok",
+      ...rest,
+    });
+    const edit = (path: string, files: string[]) => ({
+      name: "Edit",
+      tool: "edit",
+      title: path,
+      path,
+      command: undefined,
+      diff: { files: files.map(hunk) },
+    });
+    const events = [
+      { kind: "text", id: "0:0", text: "Looking." },
+      call(1, {}),
+      reply(1, { lines: 3, text: "web\nweb/lit\ninternal/hub" }),
+      call(2, edit("web/a.ts", ["web/a.ts"])),
+      reply(2, {}),
+      call(3, edit("web/a.ts", ["web/a.ts", "web/b.ts"])),
+      reply(3, {}),
+      call(4, edit("web/c.ts", ["web/c.ts"])),
+      reply(4, { status: "error", text: "String to replace not found." }),
+      call(5, {}),
+      reply(5, { lines: 0, text: "" }),
+      call(6, {}),
+    ] as TranscriptEvent[];
+    await page.route("**/fixtures/claude.json", (r) =>
+      r.fulfill({ json: { ...claude, events } }),
+    );
+    await page.goto("/a/local/claude?mock=1");
+    // Three or more steps in a row fold: opened first.
+    await page.locator(".step--summary").click();
+    const steps = page.locator(".tool-step");
+    await expect(steps).toHaveCount(6);
+    const row = (i: number) => steps.nth(i).getByTestId("tool-toggle");
+    const body = (i: number) => steps.nth(i).getByTestId("tool-body");
+
+    const before = (await row(0).boundingBox())!;
+    await row(0).click();
+    // The row has all the command's lines, and nothing below says it again.
+    await expect(row(0).locator(".target")).toHaveText(script, {
+      useInnerText: true,
+    });
+    await expect(body(0)).toHaveText(/^\s*web\s*web\/lit\s*internal\/hub\s*$/, {
+      useInnerText: true,
+    });
+    const after = (await row(0).boundingBox())!;
+    expect([after.x, after.y]).toEqual([before.x, before.y]);
+    // One panel from the column's left edge to its right.
+    const column = (await page
+      .locator('[data-kind="text"]')
+      .first()
+      .boundingBox())!;
+    const panel = (await body(0).boundingBox())!;
+    expect([panel.x, panel.x + panel.width]).toEqual([
+      column.x,
+      column.x + column.width,
+    ]);
+    // Words selected in the row stay selected, and the row open.
+    const target = (await row(0).locator(".target").boundingBox())!;
+    await page.mouse.move(target.x + 1, target.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(target.x + 40, target.y + 8, { steps: 4 });
+    await page.mouse.up();
+    expect(await page.evaluate(() => String(getSelection()))).toBe("set -e");
+    await expect(row(0)).toHaveAttribute("aria-expanded", "true");
+    await page.evaluate(() => getSelection()!.removeAllRanges());
+    await row(0).click();
+    await expect(row(0)).toHaveAttribute("aria-expanded", "false");
+
+    // One file is named in the row, two are each named above their lines.
+    for (const i of [1, 2, 3, 4, 5]) await row(i).click();
+    await expect(body(1).locator(".diff-file")).toHaveCount(0);
+    await expect(body(1).locator(".tool-result")).toBeHidden();
+    await expect(body(2).locator(".diff-file")).toHaveCount(2);
+    await expect(body(3)).toContainText("String to replace not found.");
+    await expect(body(4)).toHaveText(/^\s*No output\.\s*$/, {
+      useInnerText: true,
+    });
+    await expect(body(5)).toHaveText(/^\s*No result so far\.\s*$/);
+  });
+}

@@ -1178,11 +1178,14 @@ Codex mapping: `exec_command` → Bash, `apply_patch` → Edit, reasoning summar
 
 One row each: a small picture of the kind of step, `Verb target … chip`, and at the end the arrow that
 opens it, always drawn. The word says what the picture shows. A path is cut at its start (whole on
-expand):
+expand). Opened, the row has the whole path or command, and nothing below says it again: a file of a
+change is named there only where the row doesn't name it or there are several, and a reply of one
+line below a change that succeeded isn't shown. A command too long to be sent whole stays cut in its
+row, with all of it below:
 
 | Tool | Row | Expanded |
 |---|---|---|
-| Bash, exec | `$ go test ./auth/...` · `exit 1` / `12 lines` | description, command (6 lines, then more), output head and tail 20 lines each around "⋯ 1,164 lines ⋯ Show all (48 KB)" |
+| Bash, exec | `$ go test ./auth/...` · `exit 1` / `12 lines` | output head and tail 20 lines each around "⋯ 1,164 lines ⋯ Show all (48 KB)" |
 | Read | `Read auth.go` · `212 lines` | head, loaded on demand |
 | Edit, apply_patch | `Edit auth.go` · `+4 −2` | server hunks; lines wrap with ↪; ± in gutter and colour |
 | Write | `Write new.go` · `+120` | first 40 lines, then more |

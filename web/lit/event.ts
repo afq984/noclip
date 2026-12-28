@@ -125,6 +125,19 @@ function counts(diff: Diff) {
     >${added ? html`<span class="add">+${added}</span>` : nothing}${added && removed ? " " : nothing}${removed ? html`<span class="del">−${removed}</span>` : nothing}</span
   >`;
 }
+/** Whether `words` say only what a step's row does. The hub makes a step's title of its command,
+ * path or query, on one line and cut if long. */
+function repeats(words: string, row: string) {
+  const line = (s: string) => s.trim().split(/\s+/).join(" ");
+  return line(row).startsWith(line(words).replace(/(…|\.\.\.)$/, ""));
+}
+/** Whether a step's row, which says `row`, names the one file of a change: then the row has its
+ * counts too, and the file has no line of its own above the diff. */
+const sole = ({ files }: Diff, row: string) => {
+  const [file, second] = files;
+  if (!file || second || file.moveTo) return false;
+  return row === file.path || row.endsWith(`/${file.path}`);
+};
 type Plan = NonNullable<Extract<TranscriptEvent, { kind: "call" }>["plan"]>;
 /** How far a to-do list is, without what was dropped from it. */
 function done(plan: Plan) {
@@ -141,7 +154,10 @@ export class HubEvent extends SignalWatcher(LitElement) {
   @property({ type: Boolean }) accessor orphan = false;
   /** The tool of a result that stands apart from its call. */
   @property({ attribute: false }) accessor callName = "";
-  @property() accessor commandPrefix = "";
+  /** What the row of the step says, that this result is shown under. */
+  @property() accessor row = "";
+  /** A reply that says no more than that a change was made. */
+  @property({ type: Boolean }) accessor quiet = false;
   @state() accessor expanded = false;
   /** A report or an error as it was recorded, with what the harness wrote around it. */
   @state() private accessor original = false;
@@ -288,9 +304,9 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
         : nothing,
     );
   }
-  private fullDiff(diff: Diff | undefined) {
+  private fullDiff(diff: Diff | undefined, row = "") {
     const more = diff?.files.find((file) => file.more)?.more;
-    return html`${diffView(diff)}${more ? this.clip({ text: "", more }) : nothing}`;
+    return html`${diffView(diff, !!diff && sole(diff, row))}${more ? this.clip({ text: "", more }) : nothing}`;
   }
   /** Text that may be clipped, formatted as an agent's: its head and end until all of it is
    * asked for. */
@@ -775,23 +791,63 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
         // The row says it: the path, of which the title may be the last part.
         const named =
           !!e.path && (e.title === e.path || e.path.endsWith(`/${e.title}`));
+        // Opened, the row has the whole of what it names, and nothing below says it again.
+        const doing = e.plan?.length
+          ? (e.plan.find((p) => p.status === "in_progress")?.title ?? "")
+          : undefined;
+        const row = e.path ?? doing ?? e.command?.text ?? e.title;
+        // Of a command that is clipped, the row has only the beginning, on its one line.
+        const cut = !e.path && !!e.command?.more;
         const titled =
           !!e.title &&
-          e.title !== e.command?.text &&
+          e.title !== e.name &&
           !named &&
           !e.agent?.desc &&
-          e.name !== planning;
+          e.name !== planning &&
+          !repeats(e.title, row);
+        const command = e.command && (cut || e.path) ? e.command : undefined;
+        const searched =
+          e.query && !repeats(e.query, row)
+            ? `Search: ${e.query} ${e.where ?? ""}`
+            : e.query && e.where
+              ? `in ${e.where}`
+              : "";
+        const url = e.url && !repeats(e.url, row) ? e.url : "";
+        const desc =
+          e.agent?.desc && !repeats(e.agent.desc, row) ? e.agent.desc : "";
         const r = this.result;
+        const quiet =
+          r?.status === "ok" && !!(e.diff || r.diff) && r.lines <= 1 && !r.more;
+        const replied =
+          !!r &&
+          ((!quiet && !!(r.text || r.more)) ||
+            !!r.images?.some((picture) => picture.url) ||
+            !!r.diff ||
+            !!r.answers?.length);
+        const openFile = this.openStepFile(e);
+        const conversation =
+          e.tool === "task"
+            ? this.conversation(
+                startedBy(this.model, e.callId, this.result?.agentId),
+              )
+            : nothing;
+        const shows =
+          titled ||
+          !!(command || searched || url || desc || e.diff || e.agent?.prompt) ||
+          !!e.plan?.length;
         const nothingYet =
-          !titled &&
-          !(e.command || e.query || e.url || e.diff || e.agent || e.plan) &&
+          !shows &&
+          !replied &&
           e.tool !== "task" &&
           // A picture without an address isn't there yet.
-          (!r ||
-            (!!r.images?.length &&
-              !r.images.some((picture) => picture.url) &&
-              !this.stepPicture(e) &&
-              !(r.text || r.more || r.diff || r.answers?.length)));
+          (!r || (!!r.images?.length && !this.stepPicture(e)));
+        // A step must not open onto nothing.
+        const silent =
+          !shows &&
+          !replied &&
+          !nothingYet &&
+          openFile === nothing &&
+          conversation === nothing;
         body = html` <div
           class=${e.tool === "task" ? "subagent-card" : "tool-step"}
           data-testid=${e.tool === "task" ? "subagent" : nothing}
@@ -800,7 +856,18 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
             class="step tool-toggle"
             data-testid="tool-toggle"
             aria-expanded=${this.expanded ? "true" : "false"}
-            @click=${() => {
+            @click=${(event: MouseEvent) => {
+              // Words selected in an open row are there to be copied: the press that ends
+              // selecting them doesn't close it.
+              const selected = getSelection();
+              if (
+                this.expanded &&
+                event.detail &&
+                selected &&
+                !selected.isCollapsed &&
+                (event.currentTarget as Element).contains(selected.anchorNode)
+              )
+                return;
               this.expanded = !this.expanded;
               this.model.unfold("tool", e.uid, this.expanded);
             }}
@@ -818,8 +885,8 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
                       ></span
                     >`
                   : html`<span
-                      class=${`target ${e.plan?.length ? "target--words" : ""}`}
-                      >${e.plan?.length ? (e.plan.find((p) => p.status === "in_progress")?.title ?? "") : (e.command?.text ?? e.title)}</span
+                      class=${`target ${doing === undefined ? "" : "target--words"} ${cut ? "target--cut" : ""}`}
+                      >${row}</span
                     >`
             }
             ${this.rowEnd(e)}
@@ -831,26 +898,23 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
             ?hidden=${!this.expanded}
           >
             ${titled ? html`<p class="desc">${e.title}</p>` : nothing}
-            ${this.openStepFile(e)}
-            ${e.command && (!this.result || e.command.more) ? this.clip(e.command) : nothing}
-            ${e.query ? html`<p>Search: ${e.query} ${e.where ?? ""}</p>` : nothing}
-            ${e.url ? html`<p>${e.url}</p>` : nothing} ${this.fullDiff(e.diff)}
+            ${openFile === nothing ? nothing : html`<div class="step-files">${openFile}</div>`}
+            ${command ? this.clip(command) : nothing}
+            ${searched ? html`<p>${searched}</p>` : nothing}
+            ${url ? html`<p>${url}</p>` : nothing}
+            ${e.diff ? this.fullDiff(e.diff, row) : nothing}
+            ${desc ? html`<p>${desc}</p>` : nothing}
+            ${e.agent?.prompt ? this.clip(e.agent.prompt) : nothing}
+            ${conversation}
             ${
-              e.agent
-                ? html`${e.agent.desc ? html`<p>${e.agent.desc}</p>` : nothing}
-                  ${e.agent.prompt ? this.clip(e.agent.prompt) : nothing}`
-                : nothing
-            }
-            ${e.tool === "task" ? this.conversation(startedBy(this.model, e.callId, this.result?.agentId)) : nothing}
-            ${
-              e.plan
+              e.plan?.length
                 ? html`<ul class="plan">
                     ${e.plan.map((p) => html`<li>${p.status === "done" ? "✓" : p.status === "in_progress" ? "→" : "○"} ${p.title} <small>${p.status.replaceAll("_", " ")}</small></li>`)}
                   </ul>`
                 : nothing
             }
-            ${nothingYet ? html`<p>No result so far.</p>` : nothing}
-            ${this.result ? html`<hub-event .event=${this.result as TranscriptEvent} .commandPrefix=${e.command?.text ?? ""} .model=${this.model}></hub-event>` : nothing}
+            ${nothingYet ? html`<p>No result so far.</p>` : silent ? html`<p>No output.</p>` : nothing}
+            ${this.result ? html`<hub-event ?hidden=${!replied} .event=${this.result as TranscriptEvent} .row=${row} .quiet=${quiet} .model=${this.model}></hub-event>` : nothing}
           </div>
         </div>`;
         break;
@@ -863,7 +927,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
             >${{ ok: "✓", running: "◐", stopped: "■" }[e.status as string] ?? "✕"}
             ${e.status}${e.exit !== undefined ? ` · exit ${e.exit}` : ""} ·
             ${size(e)}</small
-          >${e.text || e.more ? this.clip(this.commandPrefix ? { ...e, text: `$ ${this.commandPrefix}\n${e.text}` } : e) : nothing}${this.pictures(e)}${this.fullDiff(e.diff)}${e.answers?.map((a) => html`<p>${a.question ? `${a.question}: ` : ""}${a.answer}</p>`)}
+          >${!this.quiet && (e.text || e.more) ? this.clip(e) : nothing}${this.pictures(e)}${this.fullDiff(e.diff, this.row)}${e.answers?.map((a) => html`<p>${a.question ? `${a.question}: ` : ""}${a.answer}</p>`)}
         </div>`;
         body = this.orphan
           ? html`<details ?open=${this.opened}>

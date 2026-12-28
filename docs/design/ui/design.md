@@ -152,8 +152,11 @@ text starts.
   stroke and in the row's own colour), tool word, target (mono 12 px on the word's baseline, ellipsis), a chip on the right ("✕ exit
   1" in danger, "+4 −1", "212 lines", "waiting for you"), and the arrow, always drawn at the end; 44 px
   on touch, 32 px under `pointer: fine`. Three or more fold to "3 steps 2 commands, 1 read" under a
-  picture of layers, with "1 failed" as a grey chip. Expanded: a description, a 13/20 mono panel
-  with "⋯ 1,164 lines ⋯" where elided, and **Show all · 212 lines · 9 KB** (44 px).
+  picture of layers, with "1 failed" as a grey chip. Expanded: the row has the whole path or command,
+  on several lines if needed, to be selected and copied, and stays where it was pressed. Below it one
+  panel from the column's left edge to its right, its parts set apart by a thin line: a 13/20 mono
+  text with "⋯ 1,164 lines ⋯" where elided, and **Show all · 212 lines · 9 KB** (44 px). Nothing in
+  it repeats the row.
 - **Diff:** old number, new number, sign, code (13/20 mono); the number columns are as wide as the
   change's highest line number, and a number never breaks; added rows green-3, removed red-3; the
   hunk header spans the width; lines wrap, two characters further in than they begin, and tabs are

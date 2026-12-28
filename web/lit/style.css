@@ -1499,24 +1499,38 @@ hub-new-agent {
   direction: rtl;
   text-align: left;
 }
-/* Opened, the row has the whole path. */
+/* Opened, a step's row has the whole of its path or command, to be selected and copied. A
+   clipped command stays on its line: the panel below has it. */
+:is(.tool-step, .subagent-card)
+  > .step[aria-expanded="true"]
+  .target:not(.target--cut) {
+  margin-bottom: calc((var(--step-h) - var(--leading-ui)) / 2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  cursor: text;
+}
 .step[aria-expanded="true"] .target--path {
   direction: ltr;
-  margin-bottom: calc((var(--step-h) - var(--leading-ui)) / 2);
-  white-space: normal;
-  overflow-wrap: anywhere;
 }
-/* What stands beside a path of several lines stays on its first. */
-.step[aria-expanded="true"]:has(.target--path) {
+/* What stands beside words of several lines stays on their first. */
+:is(.tool-step, .subagent-card)
+  > .step[aria-expanded="true"]:has(.target:not(.target--cut)) {
   align-items: flex-start;
 }
-.step[aria-expanded="true"]:has(.target--path) > .step-icon {
+:is(.tool-step, .subagent-card)
+  > .step[aria-expanded="true"]:has(.target:not(.target--cut))
+  > .step-icon {
   height: var(--step-h);
 }
-.step[aria-expanded="true"]:has(.target--path) > .chip {
+:is(.tool-step, .subagent-card)
+  > .step[aria-expanded="true"]:has(.target:not(.target--cut))
+  > .chip {
   align-self: baseline;
 }
-.step[aria-expanded="true"]:has(.target--path) > .chev {
+:is(.tool-step, .subagent-card)
+  > .step[aria-expanded="true"]:has(.target:not(.target--cut))
+  > .chev {
   margin-top: calc((var(--step-h) - 14px) / 2);
 }
 /* A plan in the conversation is something to read: its words, not a tool's name and output. */
@@ -1683,6 +1697,60 @@ div.step--said:hover {
   color: var(--text-muted);
   margin-bottom: var(--space-2);
 }
+/* An opened step: one panel under its row, from the column's left edge to its right. Its parts
+   are set apart by a thin line. */
+:is(.tool-step, .subagent-card) > .step-body {
+  margin: 0 var(--space-2) var(--space-2);
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-content);
+}
+:is(.tool-step, .subagent-card) > .step-body :is(.code, .diff) {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+:is(.tool-step, .subagent-card) > .step-body :is(p, .step-files, ul.plan) {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+}
+/* Its items have marks of their own. */
+:is(.tool-step, .subagent-card) > .step-body ul.plan {
+  list-style: none;
+}
+:is(.tool-step, .subagent-card) > .step-body .more {
+  padding-inline: var(--space-3);
+}
+:is(.tool-step, .subagent-card) > .step-body > button {
+  padding-inline: var(--space-3);
+}
+/* Its button stands on its own line, its words where the panel's other text does. */
+:is(.tool-step, .subagent-card) > .step-body > .step-files {
+  padding-block: 0;
+}
+:is(.tool-step, .subagent-card) > .step-body > .step-files > .btn {
+  padding-inline: 0;
+}
+:is(.tool-step, .subagent-card)
+  > .step-body
+  :is(hub-step-picture, hub-picture) {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+}
+:is(.tool-step, .subagent-card) > .step-body [data-kind="result"] {
+  margin: 0;
+}
+:is(.tool-step, .subagent-card) > .step-body > * + *,
+:is(.tool-step, .subagent-card) > .step-body .tool-result > * + * {
+  border-top: 1px solid var(--border-subtle);
+}
+/* What asks for the rest of a text stands with it. */
+:is(.tool-step, .subagent-card) > .step-body .code + .more {
+  border-top: 0;
+}
 .code {
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
@@ -1763,6 +1831,9 @@ div.step--said:hover {
 .dl .s {
   text-align: center;
   user-select: none;
+}
+.dl .dl-text {
+  padding-right: var(--space-2);
 }
 .dl.a {
   background: var(--diff-add-bg);
