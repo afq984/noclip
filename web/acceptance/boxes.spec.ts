@@ -2494,3 +2494,21 @@ test.describe("Delete box at a desk", () => {
     await expect(group.nth(1)).toContainText("Setup failed");
   });
 });
+
+test("an old agent link offers exits only after the list arrives", async ({
+  page,
+}) => {
+  await boot(page, "/a/local/no-longer-here");
+  const pane = page.getByTestId("conversation");
+  const gone = pane.getByText("This agent isn't here any more.");
+  await expect(gone).toBeVisible();
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await expect(gone).toHaveCount(0);
+  await expect(pane).toContainText("Can't reach the hub.");
+  await page.evaluate(() => window.__mockHub!.online(true));
+  await pane.getByRole("button", { name: "History", exact: true }).click();
+  await expect(page).toHaveURL(/\/history/);
+  await page.goBack();
+  await pane.getByRole("button", { name: "Agents", exact: true }).click();
+  await expect(page).toHaveURL(/\/(\?.*)?$/);
+});

@@ -1413,6 +1413,27 @@ export class HubApp extends SignalWatcher(LitElement) {
       sub = subagentOf(m),
       box = boxOf(m, a),
       note = box ? conversationBoxNote(m, box) : "";
+    if (
+      !a &&
+      m.route.startsWith("/a/") &&
+      (m.ready || (!m.online && m.lostLong))
+    )
+      return html`<section
+        class="conversation conv-pane"
+        data-testid="conversation"
+      >
+        <div class="empty">
+          <h2>
+            ${m.online && m.authenticated ? "This agent isn't here any more." : "Can't reach the hub."}
+          </h2>
+          <button class="btn btn-primary" @click=${() => this.navigate("/")}>
+            Agents
+          </button>
+          <button class="btn" @click=${() => this.navigate("/history")}>
+            History
+          </button>
+        </div>
+      </section>`;
     return html`<section
       class="conversation conv-pane"
       data-testid="conversation"
