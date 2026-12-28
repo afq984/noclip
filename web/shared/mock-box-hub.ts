@@ -157,6 +157,16 @@ const commands: AgentCommand[] = [
   { name: "usage", description: "Show session cost, plan usage, and what's contributing to your limits", aliases: ["cost", "stats"] },
 ];
 
+const codexCommands: AgentCommand[] = [
+  { name: "tidy", description: "Tidy the folder you name, and say what moved.", own: true, files: true },
+  { name: "release-notes", description: "Write release notes from the commits since the last tag.", own: true, files: true },
+  { name: "compact", description: "Shorten the conversation so far, to free up context.", bare: true, alone: true },
+  { name: "review", hint: "[what to look at]", description: "Review the uncommitted changes, or what you name.", alone: true },
+  { name: "imagegen", description: "Generate or edit images for websites, games, and more", files: true },
+  { name: "skill-creator", description: "Create or update a skill", files: true },
+  { name: "sweep", gone: true, own: true, files: true },
+];
+
 /** What `ask.fetch` has of the questions that the list cuts. */
 const longPlan = [{ header: "Plan", multiSelect: false, options: [], question: ["# Add a dark theme", "",
   "1. Read the colours from style.css.",
@@ -231,7 +241,8 @@ export class MockBoxes {
       models: true, midTurn: true, commands: ["clear", "new", "reset", "compact", "model", "effort"],
       terminal: ["claude", "--resume"], continues: true,
     },
-    { kind: "codex", name: "Codex", agents: false, places: ["host"], models: true, modelNextTurn: true, asSet: true, midTurn: true, terminal: ["codex", "resume"] },
+    { kind: "codex", name: "Codex", agents: false, places: ["host"], models: true, modelNextTurn: true, asSet: true, midTurn: true,
+      commands: ["compact", "review"], bare: ["compact"], alone: ["compact", "review"], terminalOnly: ["clear", "diff", "goal", "init", "new", "status"], terminal: ["codex", "resume"] },
   ];
   private host: BoxHost;
   private keys = new Map<string, { sig: string; box: string; agent?: string; run?: string }>();
@@ -516,7 +527,7 @@ export class MockBoxes {
         const report = this.harnesses?.find((h) => h.kind === a.kind);
         // A harness that reports no commands has none to list.
         const takes = (!report || report.commands) && (this.ready.has(a.term) || a.driver?.state === "live");
-        return ok({ commands: takes ? this.commands : [] });
+        return ok({ commands: !takes ? [] : a.kind === "codex" ? codexCommands : this.commands });
       }
       case "agent.models":
       case "agent.configure": return this.models(device, r);

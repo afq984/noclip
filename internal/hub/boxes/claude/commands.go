@@ -15,6 +15,10 @@ type SlashCommand struct {
 	Description string   `json:"description,omitempty"`
 	Aliases     []string `json:"aliases,omitempty"` // names that do the same
 	Own         bool     `json:"own,omitempty"`     // not one of Claude Code's
+	Files       bool     `json:"files,omitempty"`   // the user's files and comments go with it, though not their own
+	Bare        bool     `json:"bare,omitempty"`    // it takes no words
+	Alone       bool     `json:"alone,omitempty"`   // it has a turn of its own, which takes no message
+	Gone        bool     `json:"gone,omitempty"`    // the agent had it, and hasn't any more
 }
 
 // UnmarshalJSON also takes a name alone, which is all that an earlier hub saved.

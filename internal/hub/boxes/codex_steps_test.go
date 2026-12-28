@@ -28,7 +28,7 @@ import (
 // words), or waits for a go before the answer (later), after it (then) or after what it says (until), before what
 // ends it. The step of its second prompt is prompt2, and so on, and that of a message put
 // into a turn is steer, which it may take after its answer (takes). What its thread uses, after a
-// comma, is in uses.
+// comma, is in uses, and the data of its list of skills in skills. A review's turn is review.
 const fakeCodex = `#!/bin/sh
 printf '%s\n' "$*" >args; env >env
 waits() { while [ -e $1-$step ] && [ ! -e go-$step ]; do [ -d "/proc/$PPID" ] && [ -d "$PWD" ] || exit 9; sleep .02; done; }
@@ -36,6 +36,9 @@ while read -r line; do
 	printf '%s\n' "$line" >>in
 	case $line in
 	*'"method":"initialize"'*) step=handshake; answer='"result":{}';;
+	*'"method":"thread/compact/start"'*) step=compact; answer='"result":{}';;
+	*'"method":"review/start"'*) step=review; answer='"result":{"turn":{"id":"review","status":"inProgress"}}';;
+	*'"method":"skills/list"'*) step=skills; answer="\"result\":{\"data\":$([ ! -e skills ] && echo [] || cat skills)}";;
 	*'"method":"thread/'*) step=thread; answer="\"result\":{\"thread\":{\"id\":\"$(cat thread)\"}$([ ! -e uses ] || cat uses)}";;
 	*'"method":"turn/start"'*) n=$((n+1)); step=prompt${n#1}; answer="\"result\":{\"turn\":{\"id\":\"$(echo one two three four | cut -d' ' -f$n)\",\"status\":\"inProgress\"}}";;
 	*'"method":"turn/steer"'*) s=$((s+1)); step=steer${s#1}; turn=${line#*'"expectedTurnId":"'}; turn=${turn%%\"*}; answer="\"result\":{\"turnId\":\"$turn\"}";;
@@ -110,8 +113,8 @@ func (f *fleet) codexAgent(t *testing.T, id, name string, files map[string]strin
 	return i.Requested.Folder
 }
 
-// codexSent are the methods that an agent was sent, in order, without the question for
-// its models, and for a refusal the request that it answers.
+// codexSent are the methods that an agent was sent, in order, without the questions for
+// its models and skills, and for a refusal the request that it answers.
 func codexSent(t *testing.T, dir string) string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(dir, "in"))
@@ -129,7 +132,7 @@ func codexSent(t *testing.T, dir string) string {
 		if said.Error.Code == -32601 {
 			said.Method = "refuses:" + string(said.ID)
 		}
-		if said.Method == "model/list" { // with each thread, see TestCodexModels
+		if said.Method == "model/list" || said.Method == "skills/list" { // with each thread, see TestCodexModels and TestCodexCommands
 			continue
 		}
 		all = append(all, said.Method)
@@ -163,7 +166,9 @@ func codexAsked(t *testing.T, dir string, n int) (p threadParams) {
 	data, err := os.ReadFile(filepath.Join(dir, "in"))
 	check(t, err)
 	said := struct{ Params any }{&p}
-	lines := slices.DeleteFunc(strings.Split(string(data), "\n"), func(line string) bool { return strings.Contains(line, `"model/list"`) })
+	lines := slices.DeleteFunc(strings.Split(string(data), "\n"), func(line string) bool {
+		return strings.Contains(line, `"model/list"`) || strings.Contains(line, `"skills/list"`)
+	})
 	check(t, json.Unmarshal([]byte(lines[n]), &said))
 	return p
 }
@@ -508,8 +513,9 @@ func stepLine(step string) (inputLine, error) {
 	line, err := codex.InitializeLine(firstLine)
 	if step == "thread" {
 		line, err = codex.ThreadLine(secondLine, codex.Start{Folder: "/work"})
+		skills, _ := codex.SkillsLine(firstLine, "/work", 0)
 		list, _ := codex.ModelsLine(firstLine)
-		line.Bytes = append(line.Bytes, list.Bytes...)
+		line.Bytes = slices.Concat(line.Bytes, skills.Bytes, list.Bytes)
 	}
 	return inputLine{LineID: line.ID, LineVersion: codex.LineVersion, Body: line.Bytes}, err
 }

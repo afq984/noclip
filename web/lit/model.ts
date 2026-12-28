@@ -41,7 +41,7 @@ import {
   type BoxSupport,
   type ChangePlace,
 } from "./state.ts";
-import { takesModel, asksPicker } from "./composer-line.ts";
+import { takesModel, asksPicker, commandTrouble } from "./composer-line.ts";
 import { endedAsking } from "./driver-word.ts";
 import { Commands, goesAlone, isCommand } from "./commands.ts";
 import {
@@ -2307,6 +2307,14 @@ export class HubStore extends HubState {
       !preserveDraft &&
       text === this.draft &&
       !goesAlone(text, commands);
+    // The line under the field says why.
+    if (
+      a &&
+      !preserveDraft &&
+      this.boxAnswers.mode(a, text) !== "answer" &&
+      commandTrouble(this, a, text)?.off
+    )
+      return;
     const files = whole ? this.boxFiles.of(this.draftKey) : [];
     const written = whole ? commentsOf(this, a) : [];
     if (files.length && (!takesFiles(this, a) || tooManyFiles(this, files)))

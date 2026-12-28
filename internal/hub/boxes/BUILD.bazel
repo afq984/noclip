@@ -138,6 +138,7 @@ go_test(
         "bothways_test.go",
         "changed_test.go",
         "claude_test.go",
+        "codex_commands_test.go",
         "codex_controls_test.go",
         "codex_messages_test.go",
         "codex_models_test.go",

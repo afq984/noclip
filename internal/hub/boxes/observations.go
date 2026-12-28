@@ -322,6 +322,9 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 				if err := settleSteer(ctx, c, k, uint64(match.Int64)); err != nil {
 					return err
 				}
+				if err := commandBegan(ctx, c, k, e); err != nil {
+					return err
+				}
 				if err := turnBegan(ctx, c, k, match.Int64, e.Turn); err != nil {
 					return err
 				}

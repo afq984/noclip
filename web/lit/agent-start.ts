@@ -1,7 +1,7 @@
 import { boxReason, startsItself } from "../shared/box-status.ts";
 import { startTakesFiles, tooManyFiles } from "./box-files.ts";
 import { boxName } from "./boxes.ts";
-import { isCommand, named as commandsOf } from "./commands.ts";
+import { cannotRun, isCommand, reported } from "./commands.ts";
 import { reportOf, reports } from "./harness.ts";
 import { Signal } from "signal-polyfill";
 import { boxMachine, boxRid } from "../shared/box-address.ts";
@@ -634,18 +634,31 @@ export class AgentStart {
     }
     this.saveDraft(model);
   }
+  /** What's wrong with a first message that names a command. `off`: it can't be one. */
+  commandTrouble(model: HubStore, text: string) {
+    const report = reportOf(model, this.pick(model)?.harness);
+    if (!report) return;
+    return cannotRun(
+      text.trim(),
+      reported(report),
+      report.terminalOnly,
+      report.name,
+      true,
+    );
+  }
   /** Whether Start can be pressed with what's typed. */
   ready(model: HubStore, text: string) {
     const place = this.place(model);
     const box = takingBoxes(model).find((b) => b.box === place?.box);
     const pick = this.pick(model);
-    const commands = commandsOf(reportOf(model, pick?.harness)?.commands);
+    const commands = reported(reportOf(model, pick?.harness));
     // Undefined while one is still being uploaded, or can't be.
     const files = model.boxFiles.ready(newDraft);
     return (
       this.read.get() &&
       !!files &&
       !tooManyFiles(model, files) &&
+      !this.commandTrouble(model, text)?.off &&
       // Files go to the host, and not with a command: none is left behind.
       (!files.length ||
         (startTakesFiles(model) && !isCommand(text.trim(), commands))) &&

@@ -841,6 +841,20 @@ reports any command of the harness's, none is one: what begins with "/" and a wo
 message, and the line beside Send says "noclip can't run Codex's commands yet. This goes as a
 message." (with the harness's name).
 
+**What can't run is said before Send**, and the line is never cut. Where it can only be meant as the command, Send is
+off and the text stays:
+- a command that only the harness's terminal has, alone: "Codex's /diff doesn't work in noclip."; `/clear` and `/new`:
+  "Codex's /clear doesn't work in noclip yet. Start a new agent instead."
+- words after one that takes none: "Codex's /compact takes no words. Remove them to compact."
+- a skill that has gone: "Codex no longer has the skill /tidy."
+With words, a terminal's command can be a sentence: it goes, and the line says "This goes as a message: Codex's /status
+doesn't work in noclip." Any other "/word" goes without a remark. What the hub refuses all the same reads "Not sent:
+Codex no longer has the skill /tidy." or "Not sent: Codex's /compact takes no words." New agent says the same of a first
+message, with Start off.
+
+**A command with a turn of its own** (Codex's `/compact` and `/review`) "goes in after this turn", and so does each message
+while one waits or runs. After `/compact` the page has "Context compacted" in its place, or the command and why it failed.
+
 "Your commands" are all that aren't the harness's: also a plugin's ("plugin:name") and an MCP
 server's ("server:prompt (MCP)", which a message begins with in full, spaces and all). Where one
 comes from is in its name, so a name too long for its row is cut in the middle and keeps both ends.

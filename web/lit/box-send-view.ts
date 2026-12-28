@@ -11,8 +11,8 @@ import { boxHold, talksTo } from "./boxes.ts";
 import { heldFor } from "./catch-up.ts";
 import { clears } from "./clear.ts";
 import { endedAsking } from "./driver-word.ts";
-import { commandOf } from "./commands.ts";
-import { goesInMidTurn } from "./harness.ts";
+import { commandOf, commandRefused } from "./commands.ts";
+import { goesInMidTurn, reportOf } from "./harness.ts";
 import type { HubStore } from "./model.ts";
 import { time } from "./presentation.ts";
 
@@ -43,6 +43,12 @@ function trouble(model: HubStore, m: BoxMessage): Trouble | undefined {
     return { why: "Not sent: too much for one message.", fault: true };
   const s = m.state;
   if (!s) return;
+  const refused = commandRefused(
+    s.state === "done" ? s.reason : undefined,
+    m.text,
+    model.agent?.harnessName ?? "the agent",
+  );
+  if (refused) return { why: refused, fault: true };
   // The line stands under the message itself, so that it's kept needs no saying.
   const why = boxRecoveryText(s).replace(/ Your text is kept\.$/, "");
   // After the user's own Stop there's no reason to give: they know it.
@@ -74,7 +80,11 @@ function trouble(model: HubStore, m: BoxMessage): Trouble | undefined {
 export function waiting(model: HubStore, a: Agent | undefined, rid: string) {
   if (a && endedAsking(a))
     return "Waiting · goes in once the question is answered";
-  if (goesInMidTurn(model, a)) return "Waiting · goes in at a safe point";
+  const sends = model.boxSends;
+  if (reportOf(model, a?.kind)?.midTurn)
+    return goesInMidTurn(model, a) && !sends.aloneWaits(model, a, rid)
+      ? "Waiting · goes in at a safe point"
+      : "Waiting · goes in after this turn";
   const first = model.boxSends.of(a).find((m) => m.state?.state === "queued");
   return first && first.rid !== rid
     ? "Waiting"

@@ -130,6 +130,7 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 	var begun int64
 	var saved []byte      // the decoder's state, of an attempt that ended unready
 	var background []byte // and what a live one counts in the background
+	var alone bool        // and that its turn is a command's
 	var plans bool        // and that it is in plan mode
 	var r run
 	var resume, lost, asks, stopped bool
@@ -169,12 +170,13 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 			CASE WHEN p.startup IS NOT 'ready' AND d.resume_job IS NOT NULL THEN
 				(SELECT f.reason FROM box_starts z JOIN box_stream_ranges f USING(box,instance,process)
 				WHERE z.box=d.box AND z.job=d.resume_job AND f.kind='fault' AND f.reason GLOB 'auto:*' LIMIT 1)
-			END,'')
+			END,''),
+		EXISTS (SELECT 1 FROM codex_commands c WHERE c.box=d.box AND c.agent=d.agent AND c.turn=d.turn)
 		FROM box_drivers d JOIN `+starts+` s USING(box,job)
 		LEFT JOIN box_processes p USING(box,instance,process)
 		WHERE d.box=? AND d.agent=?`, box, agent).Scan(&job, &harness, &r.disposition, &a.Name,
 		&started, &by, &starter, &session, &a.Cwd, &r.outcome, &r.startup,
-		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &asked, &a.CompletionSeq, &home, &saved, &background, &plans, &r.unread, &stopped, &told, &operation, &begun, &note); err != nil {
+		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &asked, &a.CompletionSeq, &home, &saved, &background, &plans, &r.unread, &stopped, &told, &operation, &begun, &note, &alone); err != nil {
 		return hub.Agent{}, err
 	}
 	a.Kind, a.HarnessName = harness, cmp.Or(report(harness).Name, harness)
@@ -248,7 +250,7 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 		a.Driver.ClosedQuestions, a.Questions, a.MoreQuestions = a.Questions, nil, 0
 	}
 	if turn != "" && a.Driver.State != "initializing" && note == "" { // which takes no Interrupt
-		a.Turn = turnHandle(job, opened)
+		a.Turn, a.TurnAlone = turnHandle(job, opened), alone
 	}
 	if a.Driver.State == "live" && a.Driver.Reason == "" && !lost { // else what it does can't be told
 		switch {

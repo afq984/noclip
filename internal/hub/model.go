@@ -245,6 +245,8 @@ type Agent struct {
 	StartedBy string `json:"startedBy,omitempty"`
 	Outcome   string `json:"outcome,omitempty"` // "unknown": the turn has no result
 	Turn      string `json:"turn,omitempty"`    // a box agent's open turn, the hub's own handle
+	// TurnAlone says that the open turn takes no message, as while Codex compacts: each waits for its end.
+	TurnAlone bool `json:"turnAlone,omitempty"`
 	// A box agent's open questions, oldest first, and how many more are open than are shown.
 	Questions     []BoxQuestion `json:"questions,omitempty"`
 	MoreQuestions int           `json:"moreQuestions,omitempty"`

@@ -350,6 +350,10 @@ func (r *router) ask(k child, q request, to string) (input, error) {
 	if err != nil {
 		return input{}, err
 	}
+	return r.askLine(k, q, line, to)
+}
+
+func (r *router) askLine(k child, q request, line inputLine, to string) (input, error) {
 	sum := sha256.Sum256(line.Body)
 	w := input{child: k, request: q, inputLine: line, LineBytes: len(line.Body), digest: sum[:]}
 	type result struct {

@@ -309,7 +309,7 @@ func TestHeldText(t *testing.T) {
 			t.Errorf("%s: %q reads %q", harness, line.Body, got)
 		}
 	}
-	line, err := codexLine(codex.PromptLine(firstLine, thread1, text, "", ""))
+	line, err := codexLine(codex.PromptLine(firstLine, thread1, text, nil, "", ""))
 	check(t, err)
 	if got := line.heldText(); got != text {
 		t.Errorf("%q reads %q", line.Body, got)
@@ -327,7 +327,7 @@ func TestClears(t *testing.T) {
 		check(t, err)
 		return line
 	}
-	sent, err := codexLine(codex.PromptLine(firstLine, thread1, "/clear", "", ""))
+	sent, err := codexLine(codex.PromptLine(firstLine, thread1, "/clear", nil, "", ""))
 	check(t, err)
 	for _, x := range []struct {
 		line inputLine
@@ -340,7 +340,7 @@ func TestClears(t *testing.T) {
 }
 
 // What the user attaches to a message for a Codex agent is named under the words, as for a
-// Claude Code agent. It has no list of commands.
+// Claude Code agent. It has Codex's own commands, though it has listed none.
 func TestCodexFiles(t *testing.T) {
 	withCodex(t)
 	f := newPlayers(t)
@@ -364,7 +364,7 @@ func TestCodexFiles(t *testing.T) {
 			t.Errorf("heard %q, want %q", heard[i], want)
 		}
 	}
-	if list, err := f.m.AgentCommands(t.Context(), launch.HostID, a.Agent); err != nil || list == nil || len(list) != 0 {
+	if list, err := f.m.AgentCommands(t.Context(), launch.HostID, a.Agent); err != nil || len(list) != 2 || list[0].Name != "compact" || !list[0].Bare || list[1].Name != "review" {
 		t.Error("it has the commands", list, err)
 	}
 }

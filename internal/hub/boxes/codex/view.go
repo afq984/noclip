@@ -58,8 +58,8 @@ type View struct {
 	moves     []move           // when something was withdrawn, the last at the end
 	keep      int              // about how many bytes of rows
 	unsure    int64            // where the file ended when its last prompt was held back
-	asked     []Asked          // by Codex, of noclip
-	top       *transcript.Notice
+	said      Said             // by Codex to noclip
+	reviewing bool             // the reviewer writes, in a form that isn't for the user
 }
 
 // shift says that from the row at off on, the ID of a row is (offset+1)*spread + by. A live
@@ -130,6 +130,17 @@ func (v *View) Live(_ any, l adapter.Live) bool {
 	defer v.mu.Unlock()
 	if l.Type == "turn/completed" {
 		v.giveUp()
+		return false
+	}
+	// What a review says is filed and told once more as it ends. Before that is only the reviewer's
+	// prompt and draft, which the file doesn't have as the conversation's.
+	switch p.Item.Type {
+	case "enteredReviewMode":
+		v.reviewing = true
+	case "exitedReviewMode":
+		v.reviewing = false
+	}
+	if v.reviewing {
 		return false
 	}
 	if l.Type == "item/started" {
@@ -222,7 +233,7 @@ func (v *View) cut() {
 // giveUp ends the turn.
 func (v *View) giveUp() {
 	v.cut()
-	v.prompt, v.taken = "", 0
+	v.prompt, v.taken, v.reviewing = "", 0, false
 	for _, m := range v.items {
 		m.over = true
 	}
@@ -275,9 +286,8 @@ func (v *View) off(id int64) (int64, bool) {
 
 // Refresh reads the end of the file again. It reports whether to look again though nothing
 // new happens: a live message waits for its row, or a prompt for the row that names it.
-// After an error everything stands. asked is all that Codex asked in this conversation, and top
-// what it said before that began, or nil.
-func (v *View) Refresh(ctx context.Context, asked []Asked, top *transcript.Notice) (waiting, unfinished bool, err error) {
+// After an error everything stands.
+func (v *View) Refresh(ctx context.Context, said Said) (waiting, unfinished bool, err error) {
 	v.reading.Lock()
 	defer v.reading.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, readFor)
@@ -323,18 +333,18 @@ func (v *View) Refresh(ctx context.Context, asked []Asked, top *transcript.Notic
 	if n := len(rows); n > 0 && rows[n-1].Writing && v.unsure != h.end {
 		rows, v.unsure, unfinished = rows[:n-1], h.end, true
 	}
-	v.file, v.asked, v.top = h, asked, top
-	v.merge(v.begun(withAsked(rows, asked), fromStart), fromStart, was.end, over)
+	v.file, v.said = h, said
+	v.merge(v.begun(said.with(rows), fromStart), fromStart, was.end, over)
 	return slices.ContainsFunc(v.items, func(m *item) bool { return m.off < 0 && !m.Writing && !m.cut }), unfinished, nil
 }
 
 // begun has the notice for the top above rows that go back to the conversation's start. It takes
 // the place of the file's first line, which has the thread's own details and shows nothing.
 func (v *View) begun(rows []conv.Entry, fromStart bool) []conv.Entry {
-	if v.top == nil || !fromStart {
+	if v.said.Top == nil || !fromStart {
 		return rows
 	}
-	return slices.Insert(rows, 0, conv.Entry{ID: 1, Events: []transcript.Event{{UID: v.top.Code, Kind: "notice", Notice: v.top}}})
+	return slices.Insert(rows, 0, conv.Entry{ID: 1, Events: []transcript.Event{{UID: v.said.Top.Code, Kind: "notice", Notice: v.said.Top}}})
 }
 
 // merge puts the last rows of the file, which had ended at end before, in place of those it
@@ -655,7 +665,7 @@ func (v *View) Older(ctx context.Context, gen string, id int64) ([]conv.Entry, b
 	if gen != v.gen {
 		return nil, false, ErrGone
 	}
-	entries = v.begun(withAsked(entries, v.asked), fromStart && err == nil)
+	entries = v.begun(v.said.with(entries), fromStart && err == nil)
 	for i, e := range entries {
 		e.ID = v.id(e.ID - 1)
 		entries[i] = shown(e)
@@ -677,7 +687,7 @@ func (v *View) OlderEntry(ctx context.Context, gen string, id int64) (conv.Entry
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	e = withAsked([]conv.Entry{e}, v.asked)[0]
+	e = v.said.with([]conv.Entry{e})[0]
 	e.ID = id
 	return shown(e), nil
 }

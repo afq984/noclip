@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-const Version = "codex7"
+const Version = "codex8"
 
 var hookWrapper = regexp.MustCompile(`(?s)^<hook_prompt(?:[[:space:]]+([^>]*))?>(.*)</hook_prompt>$`)
 var hookRunID = regexp.MustCompile(`(?:^|[[:space:]])hook_run_id[[:space:]]*=`)
@@ -33,6 +33,9 @@ func Parse(v *t.Value, ctx t.Context) (got []t.Event) {
 		switch sub := p.Get("type").String(); sub {
 		case "message":
 			role := p.Get("role").String()
+			if v.Get("metadata", "compaction_output").Bool() {
+				break // the summary for the model, of which "compacted" tells
+			}
 			var pieces []string
 			blockType := "output_text"
 			if role == "user" {
@@ -41,6 +44,7 @@ func Parse(v *t.Value, ctx t.Context) (got []t.Event) {
 			content := p.Get("content").List()
 			kinds := p.Get("internal_chat_message_metadata_passthrough", "content_item_kinds").List()
 			theirs := func(kind *t.Value) bool { return !ownKinds[kind.String()] }
+			typed := v.Get("metadata", "client_authored").Bool() || slices.ContainsFunc(kinds, func(kind *t.Value) bool { return kind.String() == "user.text" })
 			all := len(kinds) > 0 && !slices.ContainsFunc(kinds, theirs)
 			for i, b := range content {
 				own := role == "user" && (all || len(kinds) == len(content) && !theirs(kinds[i]))
@@ -51,7 +55,7 @@ func Parse(v *t.Value, ctx t.Context) (got []t.Event) {
 			text := strings.Join(pieces, "\n")
 			if len(kinds) == 1 && kinds[0].String() == "multi_agent.subagent_notification" {
 				out = []t.Event{{Kind: "notice", Notice: &t.Notice{Code: "task-notification", Clip: t.Clip{Text: reportOf(text)}}}}
-			} else if role == "user" && !strings.HasPrefix(strings.TrimSpace(text), "<environment_context>") {
+			} else if role == "user" && !strings.HasPrefix(strings.TrimSpace(text), "<environment_context>") && (typed || !reviewed.MatchString(text)) {
 				u := &t.UserMsg{Source: "prompt", Clip: t.Clip{Text: text}}
 				for _, b := range p.Get("content").List() {
 					if b.Get("type").String() == "input_image" {
@@ -170,6 +174,9 @@ func Parse(v *t.Value, ctx t.Context) (got []t.Event) {
 			case "UserMessage", "AgentMessage", "Reasoning", "HookPrompt":
 			case "McpToolCall", "ImageView": // the call and its output have rows of their own
 			case "ContextCompaction": // "compacted" says so
+			case "EnteredReviewMode":
+				out = []t.Event{{Kind: "user", User: &t.UserMsg{Source: "command", Clip: t.Clip{Text: reviewOf(item)}}}}
+			case "ExitedReviewMode": // the agent's message after it has the same text
 			default:
 				out = []t.Event{{Kind: "unknown", Unknown: &t.Unknown{Type: "codex:item/" + typ}}}
 			}
@@ -192,6 +199,22 @@ var ownKinds = map[string]bool{
 	"images.resize_notice":               true,
 	"images.wrapper":                     true, // the name and the path around a picture
 	"skills.selected_skill_instructions": true, // after the message that names the skill
+}
+
+// reviewed is what Codex tells the model of a review, in the user's name. The user can have typed
+// the same, and that is shown.
+var reviewed = regexp.MustCompile(`^\s*<user_action>\s*<context>User initiated a review task`)
+
+// reviewOf is the command that began a review, as one types it.
+func reviewOf(item *t.Value) string {
+	target := item.Get("target")
+	switch target.Get("type").String() {
+	case "uncommittedChanges":
+		return "/review"
+	case "custom":
+		return strings.TrimSpace("/review " + target.Get("instructions").String())
+	}
+	return strings.TrimSpace("/review " + item.Get("user_facing_hint").String())
 }
 
 // reportOf is what a subagent said last, or else its state, from Codex's note about it.
