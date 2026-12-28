@@ -429,10 +429,14 @@ func projectEvent(ctx context.Context, c *sql.Conn, k child, e event) error {
 }
 
 // recordLoginResult runs with the applied result. Replaying output cannot
-// move its time forward. A background notification isn't a new attempt.
+// move its time forward. A background notification isn't a new attempt. Only
+// a turn without an error says that the login is taken again: one that found
+// no network, an overloaded API or an Interrupt says nothing about it.
 func recordLoginResult(ctx context.Context, c *sql.Conn, k child, payload []byte) error {
 	var result struct {
 		Reason  string
+		Subtype string
+		Error   bool
 		Empty   bool
 		Command string
 	}
@@ -444,6 +448,9 @@ func recordLoginResult(ctx context.Context, c *sql.Conn, k child, payload []byte
 		SELECT box,agent,?4,?4 FROM box_starts WHERE box=?1 AND instance=?2 AND process=?3
 		ON CONFLICT(box,agent) DO UPDATE SET last_at=excluded.last_at`, k.Box, k.Instance, k.Process, time.Now().UnixMilli())
 		return err
+	}
+	if result.Error || result.Subtype != "success" {
+		return nil
 	}
 	_, err := c.ExecContext(ctx, `DELETE FROM login_rejections WHERE box=?1 AND agent=
 		(SELECT agent FROM box_starts WHERE box=?1 AND instance=?2 AND process=?3)`, k.Box, k.Instance, k.Process)

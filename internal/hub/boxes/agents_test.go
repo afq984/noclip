@@ -571,6 +571,18 @@ func TestAgentsLoginRejected(t *testing.T) {
 	if b := agent(); b.LoginRejectedSince != a.LoginRejectedAt || b.LoginRejectedAt < a.LoginRejectedAt || b.CompletionSeq != 2 {
 		t.Fatal(string(asJSON(b)))
 	}
+	// Turns that say nothing about the login leave the line.
+	last := agent().LoginRejectedAt
+	for _, other := range []string{
+		`{"type":"result","subtype":"success","is_error":true,"terminal_reason":"api_error","api_error_status":null}`,
+		`{"type":"result","subtype":"success","is_error":true,"terminal_reason":"api_error","api_error_status":529}`,
+		`{"type":"result","subtype":"error_during_execution","is_error":false,"terminal_reason":"aborted_streaming"}`,
+	} {
+		p.feed(t, startedFrame+other+"\n")
+		if b := agent(); b.LoginRejectedAt != last {
+			t.Fatal("cleared by", other, string(asJSON(b)))
+		}
+	}
 	p.feed(t, startedFrame+resultFrame)
 	if b := agent(); b.LoginRejectedAt != 0 || b.LoginRejectedSince != 0 {
 		t.Fatal(string(asJSON(b)))
