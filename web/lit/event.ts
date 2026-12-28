@@ -156,7 +156,7 @@ export class HubEvent extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor callName = "";
   /** What the row of the step says, that this result is shown under. */
   @property() accessor row = "";
-  /** A reply that says no more than that a change was made. */
+  /** A reply that says no more than that a change was made, or a to-do list taken. */
   @property({ type: Boolean }) accessor quiet = false;
   @state() accessor expanded = false;
   /** A report or an error as it was recorded, with what the harness wrote around it. */
@@ -816,8 +816,12 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
         const desc =
           e.agent?.desc && !repeats(e.agent.desc, row) ? e.agent.desc : "";
         const r = this.result;
+        // The call of a to-do list carries the whole of it, as a change's does its lines.
         const quiet =
-          r?.status === "ok" && !!(e.diff || r.diff) && r.lines <= 1 && !r.more;
+          r?.status === "ok" &&
+          !!(e.diff || r.diff || e.plan?.length) &&
+          r.lines <= 1 &&
+          !r.more;
         const replied =
           !!r &&
           ((!quiet && !!(r.text || r.more)) ||

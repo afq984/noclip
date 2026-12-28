@@ -658,7 +658,8 @@ test("a step's row ends with what it did, told by what it carries", async ({
       callId: `c${i}`,
       tool: "other",
       name,
-      title: "step",
+      // As the hub titles a to-do call: with nothing.
+      title: plan ? "" : "step",
       ...(diff ? { diff } : {}),
       ...(plan ? { plan } : {}),
     },
@@ -687,6 +688,12 @@ test("a step's row ends with what it did, told by what it carries", async ({
     /^\s*Bash\s*step\s*2 lines\s*$/,
     /^\s*Edit\s*step\s*failed\s*$/,
   ]);
+  // The list is what was asked: the tool's reply that it took it says nothing.
+  await rows.nth(2).click();
+  await expect(page.getByTestId("tool-body").nth(2)).toHaveText(
+    /^\s*✓ Read the test done\s+→ Fix the race in progress\s+○ Run it 50 times pending\s+○ Rewrite it all dropped\s*$/,
+    { useInnerText: true },
+  );
 });
 
 for (const size of sizes) {
