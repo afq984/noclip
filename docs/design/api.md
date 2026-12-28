@@ -1545,7 +1545,7 @@ takes is Claude Code's to say, for each agent: they depend on its folder, its ve
 - **From where:** Claude Code's answer to `initialize` has the list, and `commands_changed` the whole new one, within
   seconds after a file of a command or skill came or went, also while the agent is idle. Where there was no folder for
   them yet as the agent started, it comes with one of the next turns (**measured** with both). `/clear` changes
-  nothing. Both are saved in `agent_commands`, one row for each agent, in the step that saves the frame
+  nothing. Both are saved in `agent_commands` (Codex's in `codex_lists`), one row for each agent, in the step that saves the frame
   (`internal/hub/boxes/commands.go`). An agent that runs since before an update of the hub that brought this has its
   commands' names alone, without `own`, until its list changes or its next run.
 - **Not all are of use in the app.** Claude Code also lists some that change only its own screen, such as `color` and

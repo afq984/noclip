@@ -13,11 +13,13 @@ import (
 // saveCommands saves which commands an agent's harness takes, as payload says.
 func saveCommands(ctx context.Context, c *sql.Conn, k child, payload []byte) error {
 	var harness, had string
-	if err := c.QueryRowContext(ctx, `SELECT s.harness,coalesce(a.list,'[]') FROM box_starts s LEFT JOIN agent_commands a USING(box,agent)
+	if err := c.QueryRowContext(ctx, `SELECT s.harness,coalesce(a.list,'[]') FROM box_starts s LEFT JOIN codex_lists a USING(box,agent)
 		WHERE s.box=? AND s.job=?`, k.Box, k.Job).Scan(&harness, &had); err != nil {
 		return err
 	}
+	table := "agent_commands"
 	if harness == "codex" {
+		table = "codex_lists"
 		var old []codex.SlashCommand
 		var now struct {
 			Commands []codex.SlashCommand `json:"commands"`
@@ -28,7 +30,7 @@ func saveCommands(ctx context.Context, c *sql.Conn, k child, payload []byte) err
 		now.Commands = codex.KeepGone(old, now.Commands)
 		payload, _ = json.Marshal(now)
 	}
-	err := changeOne(ctx, c, `INSERT OR REPLACE INTO agent_commands(box,agent,list)
+	err := changeOne(ctx, c, `INSERT OR REPLACE INTO `+table+`(box,agent,list)
 		SELECT box,agent,coalesce(CAST(?3 AS TEXT)->'commands','[]') FROM box_starts WHERE box=?1 AND job=?2`, k.Box, k.Job, payload)
 	if err != nil || harness != "codex" {
 		return err
@@ -44,11 +46,12 @@ func saveCommands(ctx context.Context, c *sql.Conn, k child, payload []byte) err
 // such agent runs any more, this can go, with SlashCommand's UnmarshalJSON.
 func (m *Manager) AgentCommands(ctx context.Context, box, agent string) (list []claude.SlashCommand, err error) {
 	var harness, said string
-	err = m.store.DB.QueryRowContext(ctx, `SELECT d.harness,coalesce(c.list,
+	err = m.store.DB.QueryRowContext(ctx, `SELECT d.harness,coalesce(x.list,c.list,
 		(SELECT CAST(e.payload AS TEXT)->'commands' FROM box_requests r
 			JOIN box_events e INDEXED BY box_event_match ON e.box=r.box AND e.matched_hub_id=r.hub_id
 			WHERE r.box=d.box AND r.source='hub' AND r.request_key='init:'||d.job AND e.kind='control_ok'), '[]')
-		FROM box_drivers d LEFT JOIN agent_commands c USING(box,agent) WHERE d.box=? AND d.agent=?`, box, agent).Scan(&harness, &said)
+		FROM box_drivers d LEFT JOIN agent_commands c USING(box,agent) LEFT JOIN codex_lists x USING(box,agent)
+		WHERE d.box=? AND d.agent=?`, box, agent).Scan(&harness, &said)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNoAgent
 	}

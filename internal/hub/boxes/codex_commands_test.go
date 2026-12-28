@@ -339,7 +339,7 @@ func TestCodexCommandLines(t *testing.T) {
 	}
 	taken(w)
 	hold("/sew on")
-	p.exec(t, "UPDATE agent_commands SET list='[]'")
+	p.exec(t, "UPDATE codex_lists SET list='[]'")
 	turnedDown("a skill that noclip has nothing of any more", "skill_gone")
 
 	// Codex can't say what it has now: what noclip had isn't used, nor is a late answer.
@@ -405,6 +405,12 @@ func TestCodexCommands(t *testing.T) {
 		t.Errorf("goes without its skill: %s", lines[len(lines)-1])
 	}
 	list, err := f.m.AgentCommands(t.Context(), id, a.Agent)
+	// A hub from before Codex's commands offers what is here.
+	var old int
+	check(t, f.db.DB.QueryRow("SELECT count(*) FROM agent_commands WHERE box=? AND agent=?", id, a.Agent).Scan(&old))
+	if old != 0 {
+		t.Error("an older hub offers Codex's commands")
+	}
 	var names []string
 	for _, c := range list {
 		names = append(names, c.Name)

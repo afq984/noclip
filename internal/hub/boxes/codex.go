@@ -385,7 +385,7 @@ func skillOf(ctx context.Context, c rowReader, box, job, name string) (path stri
 	var state []byte
 	err = c.QueryRowContext(ctx, `SELECT p.adapter_state,coalesce(e.value->>'path',''),coalesce(e.value->>'gone',0)
 		FROM box_starts s LEFT JOIN box_processes p USING(box,instance,process)
-		LEFT JOIN agent_commands a ON a.box=s.box AND a.agent=s.agent
+		LEFT JOIN codex_lists a ON a.box=s.box AND a.agent=s.agent
 		LEFT JOIN json_each(a.list) e ON e.value->>'name'=?3 AND e.value->>'path'<>''
 		WHERE s.box=?1 AND s.job=?2`, box, job, name).Scan(&state, &path, &gone)
 	listed, _ = codex.Lists(state)

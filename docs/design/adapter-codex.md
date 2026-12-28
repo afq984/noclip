@@ -122,7 +122,9 @@ begins anew with the message (**measured** for a command with 0.177.3 and 0.180.
 - **The list** is `skills/list`, asked for before the thread, and again at each `skills/changed`. Until it's there, a message
   that may name a skill waits. The question's ID has the number of changes before it, so an answer from before the last one
   counts for nothing. A Codex that answers with an error is asked three times. Then none of its skills is used until the
-  next change, as Codex would say nothing of one that's gone. The hub keeps the names of skills that went.
+  next change, as Codex would say nothing of one that's gone. The hub keeps the names of skills
+  that went. All this is in `codex_lists`, not in `agent_commands`: a hub from before this would offer the commands there, and
+  send them as text.
 - **A held message** that begins as a command has a line version of its own (`noclip-codex-slash/1` or `noclip-codex-skill/1`). A hub from before this
   doesn't know it: it leaves the message on hold, and those behind it, until the user takes it back.
 - **Going back a version while a command is under way:** the older hub doesn't know the answer, so all that's sent later

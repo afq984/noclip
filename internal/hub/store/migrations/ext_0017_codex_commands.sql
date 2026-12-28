@@ -8,3 +8,12 @@ CREATE TABLE codex_commands (
   command TEXT NOT NULL,
   PRIMARY KEY (box, agent, turn)
 ) STRICT, WITHOUT ROWID;
+
+-- What agent_commands is for other harnesses, with where each skill is, and those that went. A hub
+-- from before this offers what agent_commands has, but would send a Codex command as plain text.
+CREATE TABLE codex_lists (
+  box   TEXT NOT NULL,
+  agent TEXT NOT NULL,
+  list  TEXT NOT NULL,
+  PRIMARY KEY (box, agent)
+) STRICT, WITHOUT ROWID;
