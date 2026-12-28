@@ -224,7 +224,7 @@ func TestUnknownStopReason(t *testing.T) {
 }
 
 func TestKnownUpdates(t *testing.T) {
-	for _, kind := range []string{"usage_update", "available_commands_update", "config_option_update", "user_message_chunk"} {
+	for _, kind := range []string{"usage_update", "available_commands_update", "config_option_update", "session_info_update", "user_message_chunk"} {
 		raw := update(session, `{"sessionUpdate":"`+kind+`","content":{"type":"text","text":"echo"}}`)
 		out := replay(t, session, []byte(raw))
 		if len(out.Observations) != 0 || len(out.Live) != 1 || out.Live[0].Unrecognized || out.Live[0].Type != kind {
