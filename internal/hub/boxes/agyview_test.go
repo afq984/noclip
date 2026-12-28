@@ -17,6 +17,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub/boxes/agy"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
@@ -350,6 +351,7 @@ func TestAgyOneHangs(t *testing.T) {
 func TestViewsAgy(t *testing.T) {
 	w, home := newWorld(t), t.TempDir()
 	a, k := w.agent("b", "x"), viewKey{"b", "x"}
+	w.m.convs.links = func(context.Context, string, string) (map[int64]agy.Link, error) { return nil, nil }
 	is := func(run string, exited bool) {
 		w.mu.Lock()
 		defer w.mu.Unlock()

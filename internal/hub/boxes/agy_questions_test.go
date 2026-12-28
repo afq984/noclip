@@ -179,6 +179,62 @@ func TestAgyQuestionLive(t *testing.T) {
 	status("idle")
 }
 
+// A version that hides Antigravity can run in between, as after an update and a way back: it reads
+// on and sends nothing, and the next one goes on where the first left off.
+func TestAgyQuestionHiddenBetween(t *testing.T) {
+	const id = launch.HostID
+	f := agyFleet(t)
+	a, dir := f.agyAgent(t, "one", thread1, "question", "wait-prompt")
+	f.ready(t, id, a.Agent)
+	first := f.sendsAgy(t, a, "One.")
+	until(t, "the prompt", func() bool { return len(agyHeard(t, dir)) == 1 })
+	second := f.sendsAgy(t, a, "Two.")
+	updated := func(offered bool) {
+		t.Helper()
+		closeAgyHub(t, f)
+		offerAgy(offered)
+		f.hub(t)
+		f.opened(t, id)
+		f.ready(t, id, a.Agent)
+	}
+	send := func(text string) SendState {
+		t.Helper()
+		got, err := f.m.Send(t.Context(), Send{Device: "device", RID: randomRID(), Box: id, Agent: a.Agent, Run: a.Run, Kind: "text", Text: text}, 1<<10, 10)
+		check(t, err)
+		return got
+	}
+	blocked := func() bool {
+		got, err := readAgent(t.Context(), f.db, id, a.Agent)
+		check(t, err)
+		return got.Status == "blocked"
+	}
+	says := func(rid, state string) {
+		t.Helper()
+		if got := f.appSays(t, "device")[rid]; got.State != state {
+			t.Errorf("the app hears %+v, not %s", got, state)
+		}
+	}
+	updated(false)
+	check(t, os.WriteFile(dir+"/go-prompt", nil, 0600))
+	until(t, "the question", blocked)
+	says(first, "done")
+	says(second, "queued")
+	if got := send("Red."); got.Reason != "not_supported" {
+		t.Errorf("a hidden agent takes an answer: %+v", got)
+	}
+	updated(true)
+	if !blocked() {
+		t.Error("the question is gone")
+	}
+	says(second, "queued")
+	answer := send("Blue.").RID
+	until(t, "the message that waited", func() bool { return f.appSays(t, "device")[second].Outcome == "delivered" })
+	says(answer, "done")
+	if got := agyHeard(t, dir); !slices.Equal(got, []string{"One.", "Blue.", "Two."}) {
+		t.Errorf("heard %q", got)
+	}
+}
+
 // Room for an answer is for one, and only while the question waits.
 func TestAgyQuestionRoom(t *testing.T) {
 	p := newAgyPeer(t)
