@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1558,11 +1559,11 @@ func TestHandshake(t *testing.T) {
 	hellos := append([]wire.Hello(nil), r.hellos...)
 	r.mu.Unlock()
 	// The first connection meets the box; the rest expect its instance.
-	if len(hellos) != 2 || hellos[0] != (wire.Hello{Version: wire.Version}) {
+	if len(hellos) != 2 || !reflect.DeepEqual(hellos[0], wire.Hello{Version: wire.Version}) {
 		t.Fatal(hellos)
 	}
 	for _, h := range hellos[1:] {
-		if h != (wire.Hello{Version: wire.Version, Instance: b.Instance()}) {
+		if !reflect.DeepEqual(h, wire.Hello{Version: wire.Version, Instance: b.Instance()}) {
 			t.Fatal(hellos)
 		}
 	}

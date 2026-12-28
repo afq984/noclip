@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"reflect"
 	"testing"
 	"time"
 
@@ -32,7 +33,7 @@ func startPeer(t *testing.T, l *net.UnixListener, instance string) net.Conn {
 	check(t, wire.Write(c, h))
 	var hello wire.Hello
 	check(t, wire.Read(c, &hello))
-	if hello != h {
+	if !reflect.DeepEqual(hello, h) {
 		t.Fatalf("start handshake %+v, want %+v", hello, h)
 	}
 	return c

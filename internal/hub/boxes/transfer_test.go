@@ -3,6 +3,7 @@ package boxes
 import (
 	"context"
 	"net"
+	"reflect"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -26,7 +27,7 @@ func filePeer(t *testing.T, ctx context.Context, m *Manager, b box, l *net.UnixL
 	var got wire.Hello
 	check(t, wire.Read(peer, &got))
 	s := <-result
-	if s == nil || got != h || s.instance != b.Instance {
+	if s == nil || !reflect.DeepEqual(got, h) || s.instance != b.Instance {
 		t.Fatal(s, got)
 	}
 	t.Cleanup(s.close)

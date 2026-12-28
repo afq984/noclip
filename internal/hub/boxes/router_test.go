@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"reflect"
 	"testing"
 	"time"
 
@@ -133,7 +134,7 @@ func watchPeer(t *testing.T, r *router, l *net.UnixListener, instance string, co
 	check(t, wire.Read(c, &hello))
 	var req wire.Request
 	check(t, wire.Read(c, &req))
-	if hello != h || req.Op != "list" {
+	if !reflect.DeepEqual(hello, h) || req.Op != "list" {
 		t.Fatalf("wrong watch hello or request: %+v, %+v", hello, req)
 	}
 	check(t, wire.Write(c, wire.Reply{Counter: counter, Processes: []wire.Process{{Number: 7}}}))
