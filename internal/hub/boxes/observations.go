@@ -225,6 +225,13 @@ func (r records) saveObservation(ctx context.Context, k child, old checkpoint, o
 				return err
 			}
 		}
+		// A bad reply while opening a session cannot be recovered by a later frame.
+		if len(faults) != 0 && batch != nil && codecs[batch.in.Harness].match != nil {
+			if _, err := c.ExecContext(ctx, `UPDATE box_processes SET startup='failed',input_state=CASE WHEN input_state='open' THEN 'closing' ELSE input_state END
+				WHERE box=? AND instance=? AND process=? AND startup='waiting'`, k.Box, k.Instance, k.Process); err != nil {
+				return err
+			}
+		}
 		if !progress {
 			return nil
 		}
