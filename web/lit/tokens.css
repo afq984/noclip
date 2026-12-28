@@ -75,6 +75,8 @@
   --bg-app: var(--zinc-25); /* page, docks [background] */
   --bg-content: var(--zinc-25); /* transcript [background] */
   --bg-card: var(--white); /* composer, cards, sheets [card] */
+  --bg-over: var(--bg-content); /* a button that lies over text */
+  --border-over: var(--border);
   --bg-sidebar: var(
     --zinc-50
   ); /* agent list [sidebar; data-app-sidebar's dark card is #000] */
@@ -257,6 +259,15 @@
     --bg-app: light-dark(var(--zinc-25), var(--black));
     --bg-content: light-dark(var(--zinc-25), var(--black));
     --bg-card: light-dark(var(--white), var(--raised-dark));
+    /* In the dark a step above all that can be under it, the user's messages too. */
+    --bg-over: light-dark(
+      var(--zinc-25),
+      color-mix(in srgb, var(--neutral-950) 84%, var(--white))
+    );
+    --border-over: light-dark(
+      var(--zinc-200),
+      color-mix(in srgb, var(--white) 24%, transparent)
+    );
     --bg-sidebar: light-dark(var(--zinc-50), var(--black));
     --bg-subtle: light-dark(
       color-mix(in srgb, var(--zinc-200) 55%, var(--zinc-100)),

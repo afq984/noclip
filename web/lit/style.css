@@ -253,10 +253,10 @@ kbd {
 
 /* A button that lies over text keeps a solid ground under the tint. */
 .app-shell :is(.jump-latest, .latest):hover {
-  background: linear-gradient(var(--bg-hover) 0 0) var(--bg-content);
+  background: linear-gradient(var(--bg-hover) 0 0) var(--bg-over);
 }
 .app-shell :is(.jump-latest, .latest):active {
-  background: linear-gradient(var(--bg-active) 0 0) var(--bg-content);
+  background: linear-gradient(var(--bg-active) 0 0) var(--bg-over);
 }
 
 /* ---------- status marks: shape first, word second, colour third ---------- */
@@ -4211,7 +4211,9 @@ hub-event:has([data-kind="agent-notice"])
   max-width: 100%;
 }
 .jump-latest {
+  border-color: var(--border-over);
   border-radius: var(--radius-full);
+  background: var(--bg-over);
   box-shadow: var(--shadow-2);
   font-size: var(--text-sm);
 }

@@ -104,7 +104,8 @@ a mouse, their marks 16 px; the first mark and the last stand where the rows' co
 at every width, with a scroll bar or without. The margin is 12 px up to a room of 400 px, grows evenly
 to 48 px at 832, and from there the column keeps its 736 px and stands in the middle.
 
-Text fades out over 12 px under the header and above the field, clear of the scroll bar.
+Text fades out over 12 px under the header and above the field, clear of the scroll bar. "↓ Latest"
+lies over it on `--bg-over`, in the dark lighter than the text's ground and the user's messages.
 
 **Transcript blocks.** Blocks sit 16 px apart, 12 with a mouse; paragraphs, lists, code and tables
 12; turns 24. Rows of the agent's work that follow each other touch, and their arrows stand where the
