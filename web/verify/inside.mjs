@@ -102,7 +102,9 @@ async function relay(to) {
     for (const socket of [near, far]) {
       open.add(socket);
       socket.on("error", () => {});
-      socket.on("close", () => { open.delete(socket); near.destroy(); far.destroy(); });
+      // The hub's side closing ends the browser's, which still gets what hasn't been passed on: a
+      // destroy would cut it off.
+      socket.on("close", () => { open.delete(socket); if (socket === near) far.destroy(); else near.end(); });
     }
     near.pipe(far).pipe(near);
   });
