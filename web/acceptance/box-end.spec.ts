@@ -222,3 +222,46 @@ test("noclip cuts off an agent and checks the record before Resume", async ({
   await scene(page, { driver: { run: "second", state: "live" } });
   await expect(cut).toHaveCount(0);
 });
+
+test("a box login rejection follows the agent report, never the error text", async ({
+  page,
+}) => {
+  await open(page, "box-agent-models");
+  const line = page.getByTestId("login-rejected");
+  await page.evaluate(() => {
+    window.__mockHub!.patchBox("b-scenario", { label: "work" });
+    window.__mockHub!.appendEvents("box:b-scenario", "claude/a-scenario", [
+      {
+        id: "900:0",
+        kind: "text",
+        text: "Failed to authenticate. API Error: 401",
+      },
+    ]);
+  });
+  await expect(transcript(page)).toContainText("API Error: 401");
+  await expect(line).toHaveCount(0);
+  await page.evaluate(() =>
+    window.__mockHub!.patchAgent("box:b-scenario", "a-scenario", {
+      loginRejectedAt: 123,
+      loginRejectedSince: 123,
+    }),
+  );
+  await expect(line).toHaveText("Box work's Claude Code login was rejected.");
+  await expect(transcript(page)).toContainText("API Error: 401");
+  await page.evaluate(() =>
+    window.__mockHub!.patchAgent("box:b-scenario", "a-scenario", {
+      loginRejectedAt: 0,
+      loginRejectedSince: 0,
+    }),
+  );
+  await expect(line).toHaveCount(0);
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await page.evaluate(() =>
+    window.__mockHub!.patchAgent("box:host", "a-2-idle", {
+      loginRejectedAt: 123,
+      loginRejectedSince: 123,
+    }),
+  );
+  await expect(line).toHaveCount(0);
+});

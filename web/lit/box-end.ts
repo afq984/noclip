@@ -2,6 +2,8 @@ import { html, nothing } from "lit";
 import { driverNote } from "../shared/box-status.ts";
 import type { Agent } from "../shared/protocol.ts";
 import { homeRelative, newAgent, newDraft } from "./agent-start.ts";
+import { boxOf } from "./boxes.ts";
+import { reportOf } from "./harness.ts";
 import { startTakesFiles } from "./box-files.ts";
 import type { HubStore } from "./model.ts";
 import { canStartAgents } from "./new-agent.ts";
@@ -182,4 +184,17 @@ export function closedQuestions(m: HubStore) {
         </div>
       </div>`,
   );
+}
+
+/** The hub reports the last turn's rejection, even after reconnecting. */
+export function loginNotice(model: HubStore) {
+  const a = model.agent;
+  if (!a?.loginRejectedAt) return nothing;
+  const box = boxOf(model, a);
+  if (!box || box.kind === "host") return nothing;
+  const name = reportOf(model, a.kind)?.name ?? a.harnessName;
+  if (!name) return nothing;
+  return html`<p class="system-note" data-testid="login-rejected" role="status">
+    Box ${box.label}'s ${name} login was rejected.
+  </p>`;
 }
