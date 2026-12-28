@@ -107,16 +107,12 @@ func (x *liveLoop) byAgent(ctx context.Context, found []wire.Left) (map[string]*
 func (x *liveLoop) tellLeft(agents map[string]*hub.LeftRunning) {
 	was := x.ran.agents
 	// When a command started is worked out from the clock, which wavers: the
-	// first answer stays. So does its folder, which a reader may have open,
-	// as long as the row says the same command.
+	// first answer stays.
 	for agent, l := range agents {
 		if old := was[agent]; old != nil {
 			for i, c := range l.Commands {
 				if j := slices.IndexFunc(old.Commands, func(o hub.LeftCommand) bool { return o.PID == c.PID && o.Start == c.Start }); j >= 0 {
 					l.Commands[i].Since = old.Commands[j].Since
-					if old.Commands[j].Command == c.Command {
-						l.Commands[i].Folder = old.Commands[j].Folder
-					}
 				}
 			}
 		}

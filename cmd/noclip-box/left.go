@@ -157,26 +157,29 @@ func takesCommand(arg string) bool {
 	return len(arg) > 1 && arg[0] == '-' && arg[1] != '-' && strings.HasSuffix(arg, "c")
 }
 
-// command is what a row shows, and so what End on it ends, and the process
+// command is what a row shows, and so what End on it ends, and the processes
 // whose folder the row says. A shell given -c, such as the one a harness starts
 // commands through, says less than what runs under it: the row names that, all
 // of it, as End ends all.
-func command(all []proc, root proc) (string, int) {
+func command(all []proc, root proc) (string, []int) {
 	args := argv(root.pid)
-	s, pid := strings.Join(args, " "), root.pid
+	s, shown := strings.Join(args, " "), []int{root.pid}
 	switch filepath.Base(args[0]) {
 	case "sh", "bash", "dash", "zsh", "fish":
 		if slices.ContainsFunc(args[1:], takesCommand) {
 			var under []string
-			only := 0
+			var pids []int
 			for _, p := range all {
 				if p.parent == root.pid {
-					under, only = append(under, strings.Join(argv(p.pid), " ")), p.pid
+					under, pids = append(under, strings.Join(argv(p.pid), " ")), append(pids, p.pid)
 				}
+			}
+			if len(under) > 0 {
+				shown = pids
 			}
 			switch n := len(under); {
 			case n == 1:
-				s, pid = under[0], only
+				s = under[0]
 			case n > 1:
 				// The count first: it stays when the rest is cut. Not "commands", which
 				// is what the app counts rows as.
@@ -189,14 +192,21 @@ func command(all []proc, root proc) (string, int) {
 		_, n := utf8.DecodeLastRuneInString(s)
 		s = s[:len(s)-n]
 	}
-	return s, pid
+	return s, shown
 }
 
-// folder is where the process runs, the end of it if it is long, or "" if that
-// can't be read.
-func folder(pid int) string {
-	s, err := os.Readlink("/proc/" + strconv.Itoa(pid) + "/cwd")
-	if err != nil {
+// folder is where the processes run, the end of it if it is long, or "" if they
+// aren't all in one or it can't be read.
+func folder(pids []int) string {
+	cwd := func(pid int) string {
+		s, err := os.Readlink("/proc/" + strconv.Itoa(pid) + "/cwd")
+		if err != nil {
+			return ""
+		}
+		return s
+	}
+	s := cwd(pids[0])
+	if slices.ContainsFunc(pids[1:], func(pid int) bool { return cwd(pid) != s }) {
 		return ""
 	}
 	s = strings.ToValidUTF8(s, "\uFFFD")

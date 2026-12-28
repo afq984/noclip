@@ -108,8 +108,8 @@ type Left struct {
 
 // LeftRow is a process whose parent isn't left too. PID and Start name it.
 // Since is when it started, in Unix milliseconds. Command may hold secrets.
-// Folder is where the process that Command shows runs; a box from before it
-// sends none.
+// Folder is where the processes that Command shows run, "" where they aren't all
+// in one; a box from before it sends none.
 type LeftRow struct {
 	PID     int    `json:"pid"`
 	Start   uint64 `json:"start"`

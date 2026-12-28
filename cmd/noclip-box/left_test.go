@@ -240,20 +240,12 @@ func TestShellRow(t *testing.T) {
 	}
 }
 
-// A row says the folder of the process whose command it shows, its end if that
-// is long.
-func TestLeftFolder(t *testing.T) {
-	top, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	long := filepath.Join(top, strings.Repeat("é", 100), strings.Repeat("o", 100), "web")
-	if err := os.MkdirAll(long, 0700); err != nil {
-		t.Fatal(err)
-	}
-	// The shell stays where it was, and its command runs elsewhere.
-	c := exec.Command("/bin/sh", "-c", `(cd "$1" && exec sleep 303); true`, "sh", long)
-	c.Dir = top
+// leftRow is the row of a shell that runs script in dir, once it says command
+// under a fake cgroup of an ended run.
+func leftRow(t *testing.T, dir, script, command string, arg ...string) wire.LeftRow {
+	t.Helper()
+	c := exec.Command("/bin/sh", append([]string{"-c", script, "sh"}, arg...)...)
+	c.Dir = dir
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
@@ -277,19 +269,44 @@ func TestLeftFolder(t *testing.T) {
 			t.Fatal(err)
 		}
 		reply := b.left(wire.Request{Op: "left"})
-		if len(reply.Left) == 1 && len(reply.Left[0].Rows) == 1 && reply.Left[0].Rows[0].Command == "sleep 303" {
-			got := reply.Left[0].Rows[0].Folder
-			if !strings.HasPrefix(got, "…") || !strings.HasSuffix(got, "o/web") || !strings.HasSuffix(long, strings.TrimPrefix(got, "…")) ||
-				len(got) > maxLeftFolder || !utf8.ValidString(got) {
-				t.Errorf("%d bytes: %q", len(got), got)
-			}
-			break
+		if len(reply.Left) == 1 && len(reply.Left[0].Rows) == 1 && reply.Left[0].Rows[0].Command == command {
+			return reply.Left[0].Rows[0]
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("%+v", reply)
+			t.Fatalf("%s: %+v", script, reply)
 		}
 	}
-	if got := folder(os.Getpid()); !filepath.IsAbs(got) && !strings.HasPrefix(got, "…") {
+}
+
+// A row says the folder of the process whose command it shows, its end if that
+// is long, and of several only one that they all share.
+func TestLeftFolder(t *testing.T) {
+	top, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := filepath.Join(top, strings.Repeat("é", 100), strings.Repeat("o", 100), "web")
+	a, other := filepath.Join(top, "a"), filepath.Join(top, "b")
+	for _, dir := range []string{long, a, other} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The shell stays where it was, and its command runs elsewhere.
+	got := leftRow(t, top, `(cd "$1" && exec sleep 303); true`, "sleep 303", long).Folder
+	if !strings.HasPrefix(got, "…") || !strings.HasSuffix(got, "o/web") || !strings.HasSuffix(long, strings.TrimPrefix(got, "…")) ||
+		len(got) > maxLeftFolder || !utf8.ValidString(got) {
+		t.Errorf("%d bytes: %q", len(got), got)
+	}
+	// Two commands at once: the shell's own folder is where neither runs.
+	together := "2 together: sleep 304, sleep 304"
+	for second, want := range map[string]string{a: a, other: ""} {
+		script := `(cd "$1" && exec sleep 304) & (cd "$2" && exec sleep 304) & wait`
+		if got := leftRow(t, top, script, together, a, second).Folder; got != want {
+			t.Errorf("in %s and %s: %q", a, second, got)
+		}
+	}
+	if got := folder([]int{os.Getpid()}); !filepath.IsAbs(got) && !strings.HasPrefix(got, "…") {
 		t.Errorf("this process's: %q", got)
 	}
 }

@@ -36,21 +36,22 @@ func TestLeftRunning(t *testing.T) {
 	var last *hub.LeftRunning
 	x.m.agents.Left = func(_, _ string, now *hub.LeftRunning) { told, last = told+1, now }
 	x.tellLeft(agents)
-	// The clock wavers; the start of the same process is the same. Its folder is
-	// the one first said, while the command is.
-	found[0].Rows[1].Since, found[0].Rows[1].Folder = 901, "/"
+	// The clock wavers; the start of the same process is the same.
+	found[0].Rows[1].Since = 901
 	again, err := x.byAgent(t.Context(), found)
 	check(t, err)
 	x.tellLeft(again)
-	if told != 1 || last.Commands[0].Folder != "/srv" {
+	if told != 1 {
 		t.Fatal("told", told, last)
 	}
-	found[0].Rows[1].Command, found[0].Rows[1].Folder = "a2", "/srv/web"
-	other, err := x.byAgent(t.Context(), found)
+	// The folder is the last one, also where the row says the same command: a
+	// shell's next child may run it elsewhere.
+	found[0].Rows[1].Folder = "/srv/web"
+	moved, err := x.byAgent(t.Context(), found)
 	check(t, err)
-	x.tellLeft(other)
-	if told != 2 || last.Commands[0].Folder != "/srv/web" {
-		t.Fatal("another command", told, last)
+	x.tellLeft(moved)
+	if told != 2 || last.Commands[0].Folder != "/srv/web" || last.Commands[0].Since != 900 {
+		t.Fatal("moved", told, last)
 	}
 	// All ended is an empty list; a box that can't say leaves nothing.
 	for range 2 {
