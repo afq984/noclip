@@ -150,6 +150,16 @@ pre,
   }
 }
 
+/* What stands on a card, a sheet or the message field takes its ground and its line from there. */
+.sheet,
+.ask,
+.composer,
+.set-group,
+.comment--writing {
+  --bg-content: var(--bg-raised);
+  --border-strong: var(--border-raised);
+}
+
 /* ---------- buttons ---------- */
 .btn {
   display: inline-flex;
@@ -3252,6 +3262,10 @@ textarea {
   background: var(--bg-content);
   font-size: var(--text-input);
   line-height: var(--leading-prose);
+}
+/* On a sheet nothing but its line says where a field is. */
+.sheet :is(input, textarea, select) {
+  border-color: var(--border-strong);
 }
 /* A field with the cursor in it has a darker line, whatever put the cursor there and whatever
    line the field has at rest. A tick box or radio has the ring, as buttons do. */

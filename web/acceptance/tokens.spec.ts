@@ -57,6 +57,9 @@ const pairs: [text: string, surface: string[]][] = [
   ["--code-string", ["--bg-content"]],
   ["--text", ["--bg-content", "--bg-subtle", "--bg-active"]],
   ["--text", ["--bg-over", "--bg-active"]],
+  ["--text-muted", ["--bg-raised"]],
+  ["--accent-text", ["--bg-raised"]],
+  ["--danger", ["--bg-raised"]],
   ["--on-accent", ["--accent"]],
 ];
 for (const colorScheme of ["light", "dark"] as const)
@@ -230,4 +233,26 @@ test("in the dark a button over text stands out from what is under it", async ({
         ),
       ),
     ).toBeGreaterThan(1.2);
+});
+
+test("in the dark what stands on a card is lighter than the card, never a hole", async ({
+  newPage,
+}) => {
+  const page = await newPage({ colorScheme: "dark" });
+  const ground = (selector: string) =>
+    page
+      .locator(selector)
+      .first()
+      .evaluate((el) => getComputedStyle(el).backgroundColor);
+  const lighter = async (on: string, card: string) =>
+    expect(
+      luminance(await paint(page, [await ground(on)])),
+      on,
+    ).toBeGreaterThan(luminance(await paint(page, [await ground(card)])));
+  await page.goto("/?mock=1&scenario=box-host-mixed");
+  await page.getByRole("button", { name: "New box" }).click();
+  await lighter(".sheet input", ".sheet");
+  await lighter(".sheet .btn:not(.btn-quiet, .sheet-close)", ".sheet");
+  await page.goto("/a/devbox/permission?mock=1&scenario=exact-bash");
+  await lighter(".ask .xs-code", ".ask");
 });

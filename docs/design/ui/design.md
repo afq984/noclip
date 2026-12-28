@@ -23,6 +23,9 @@ noclip's own CSS. T3 Code builds on Tailwind CSS v4's palette, type scale and 4 
   the sidebar zinc-50 (raised neutral-950), cards and the composer white (raised neutral-950), and
   the user's messages sit on a zinc-200/100 mix. One blue primary marks Send, links and focus.
   Amber still appears only where an agent needs you, red only for harm.
+- **On a card:** buttons, fields and code on a sheet, a card or the message field stand on
+  `--bg-raised`, in the dark a step lighter than the card; the page's black would look like a hole. A
+  field there has `--border-raised`, which can be seen in both themes.
 - **Dark mode:** each semantic colour holds both values in `light-dark()`. It follows the system
   unless `data-theme` is set on the root.
 - **Type:** T3 Code's stacks, led by Inter (Inter Variable), self-hosted in the app's assets and
