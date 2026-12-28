@@ -26,6 +26,7 @@ type agyView struct {
 	run     string
 	reading sync.Mutex // held while reader is used, and taken before mu
 	reader  *agy.Reader
+	links   func(context.Context) (map[int64]agy.Link, error) // the hub's own messages, or nil
 
 	mu     sync.Mutex
 	frames []claude.Live // that reader hasn't had
@@ -102,6 +103,13 @@ func (v *agyView) Refresh(ctx context.Context, _ rangeReader) (waiting, unfinish
 	}
 	if end {
 		v.reader.Ended()
+	}
+	if v.links != nil {
+		links, err := v.links(ctx)
+		if err != nil {
+			return false, false, err
+		}
+		v.reader.Links = links
 	}
 	u, err := v.reader.Refresh(ctx)
 	if err == nil && u.Gen == "" { // it has nothing to show yet, and says so by its state

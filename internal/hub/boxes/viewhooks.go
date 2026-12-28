@@ -5,6 +5,7 @@ import (
 	"context"
 
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub/boxes/agy"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
 	"github.com/afq984/noclip/internal/transcript"
@@ -31,7 +32,8 @@ type frameAction struct {
 }
 
 type viewSources struct {
-	said func(context.Context, viewKey) ([]codex.Asked, *transcript.Notice, error)
+	links func(ctx context.Context, box, session string) (map[int64]agy.Link, error)
+	said  func(context.Context, viewKey) ([]codex.Asked, *transcript.Notice, error)
 }
 
 var unbound = viewHooks{
@@ -75,7 +77,11 @@ var threadView = viewHooks{
 }
 
 var stepView = viewHooks{
-	newView:   func(_ *convs, _ viewKey, user, session, run string) view { return newAgyView(user, session, run) },
+	newView: func(c *convs, k viewKey, user, session, run string) view {
+		v := newAgyView(user, session, run)
+		v.links = func(ctx context.Context) (map[int64]agy.Link, error) { return c.links(ctx, k.box, session) }
+		return v
+	},
 	allowed:   func(box string) bool { return box == launch.HostID },
 	bind:      true,
 	fileFirst: true,

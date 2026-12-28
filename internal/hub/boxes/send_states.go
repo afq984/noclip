@@ -146,8 +146,10 @@ var receipts = []string{"acknowledged", "started", "refused", "cancelled", "disc
 const saidStarted, saidRefused = 1 << 1, 1 << 2
 
 // sentReceipts is what the harness said of a request r. An ID it only lists as
-// in a turn is no receipt. A turn's result that names the message which opened it is.
-const sentReceipts = `((SELECT coalesce(sum(DISTINCT ` + receiptBit + `),0) ` + receiptEvents + `)+(coalesce(` + cancelled + `,0)))`
+// in a turn is no receipt. A turn's result that names the message which opened it is, and so is
+// that message's row in Antigravity's file, or the end of the question it answers.
+const sentReceipts = `((SELECT coalesce(sum(DISTINCT ` + receiptBit + `),0) ` + receiptEvents + `)|coalesce(` + cancelled + `,0)
+	|2*EXISTS (SELECT 1 FROM agy_prompts a WHERE a.box=r.box AND a.hub_id=r.hub_id AND (a.line IS NOT NULL OR a.call=a.answer)))`
 
 // cancelled says of an Interrupt r of Antigravity's, whose input is i, whether it ended the turn that
 // it names, or is NULL while that goes on and if it wasn't written. It gets no answer of its own.

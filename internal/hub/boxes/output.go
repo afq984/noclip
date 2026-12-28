@@ -24,6 +24,7 @@ type decodedBatch struct {
 	moved   string     // the session that the run goes on in, from the batch's last frame
 	named   string     // the session of a run that had none yet
 	said    map[int64]adapter.Said
+	live    []claude.Live
 
 	used, runStart int64
 	digest         []byte
@@ -37,7 +38,7 @@ func (l localRecords) commitOutput(ctx context.Context, k child, in claude.Input
 	}
 	start := in.Checkpoint
 	old := checkpoint{start.Stdout, start.Stderr, decoder{start.Version, start.State}}
-	b := decodedBatch{in: in, runtime: l.runtime, unasked: l.bound, moved: d.Moved, said: d.Said}
+	b := decodedBatch{in: in, runtime: l.runtime, unasked: l.bound, moved: d.Moved, said: d.Said, live: d.Live}
 	for _, f := range d.Faults {
 		b.faults = append(b.faults, streamRange{Stream: f.Stream, Start: f.Offset, Code: f.Code})
 	}
@@ -209,6 +210,11 @@ func (b *decodedBatch) prepare(ctx context.Context, c *sql.Conn, k child, curren
 			return err
 		}
 	case safe:
+		if codec.began != nil && driver.turn != "" {
+			if err := codec.began(ctx, c, k, driver.turn, b.live); err != nil {
+				return err
+			}
+		}
 		initial, before := driver.turn, driver.turn
 		seen := map[string]bool{}
 		for i, e := range out.Events {

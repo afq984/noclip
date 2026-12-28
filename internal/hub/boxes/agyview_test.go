@@ -29,6 +29,7 @@ echo $$ >pid
 touch says
 tail -n +1 -s .02 --pid=$$ -f says &
 while read -r line; do
+	printf '%s\n' "$line" >>in
 	id=${line#*\"id\":\"}; id=${id%%\"*}
 	case "$line" in
 	*'"method":"initialize"'*) answer='` + acpCaps + `';;
@@ -44,6 +45,7 @@ type agySteps struct {
 	t    *testing.T
 	db   *sql.DB
 	path string
+	turn int // of what is put next
 }
 
 func newAgySteps(t *testing.T, home, session, journal string) *agySteps {
@@ -54,7 +56,7 @@ func newAgySteps(t *testing.T, home, session, journal string) *agySteps {
 	check(t, err)
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { db.Close() })
-	s := &agySteps{t, db, path}
+	s := &agySteps{t: t, db: db, path: path, turn: 1}
 	s.exec("PRAGMA journal_mode=" + journal)
 	s.exec("CREATE TABLE trajectory_meta (trajectory_id text PRIMARY KEY, cascade_id text)")
 	s.exec(`CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer, status integer, metadata blob,
@@ -80,7 +82,7 @@ func proto[T int | string](field uint64, v T) string {
 
 func (s *agySteps) put(idx, kind, status int, meta, body string) {
 	s.t.Helper()
-	meta += proto(12, "40000000-0000-4000-8000-000000000001") + proto(35, fmt.Sprintf("%032d", idx))
+	meta += proto(12, fmt.Sprintf("40000000-0000-4000-8000-%012d", s.turn)) + proto(35, fmt.Sprintf("%032d", idx))
 	s.exec("INSERT OR REPLACE INTO steps(idx,step_type,status,metadata,step_payload) VALUES(?,?,?,?,?)",
 		idx, kind, status, []byte(meta), []byte(proto(1, kind)+proto(4, status)+body))
 }

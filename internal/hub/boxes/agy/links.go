@@ -3,10 +3,12 @@ package agy
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
 
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
@@ -16,6 +18,38 @@ import (
 type Link struct {
 	Idx                         int64
 	Trajectory, Turn, Key, Line string
+}
+
+// Evidence is what a process told of its work: the ID of a message or of a call, for Resolve, and
+// a question that took its answer.
+type Evidence struct{ Message, Call, Answered string }
+
+// Began takes the first of each from a process's frames. Of a call only the start counts, as an
+// update can be of an earlier turn's.
+func Began(live []adapter.Live) (e Evidence) {
+	for _, l := range live {
+		var f struct{ Params SessionUpdate }
+		switch l.Type {
+		case "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update":
+			if l.Unrecognized || json.Unmarshal(l.Frame, &f) != nil {
+				continue
+			}
+		}
+		u := f.Params.Update
+		_, step := stepNumber(u.MessageID)
+		none := e.Message == "" && e.Call == ""
+		switch {
+		case l.Type == "tool_call_update":
+			if e.Answered == "" && u.Name == "ask_question" && u.Status == "completed" {
+				e.Answered = short(u.ToolCallID)
+			}
+		case l.Type == "tool_call" && none && len(u.ToolCallID) <= 256:
+			e.Call = u.ToolCallID
+		case step && none:
+			e.Message = u.MessageID
+		}
+	}
+	return e
 }
 
 func stepNumber(message string) (int64, bool) {

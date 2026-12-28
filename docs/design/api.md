@@ -1405,6 +1405,7 @@ that isn't `done`: held, being written, or written with no word from the agent y
 | Written, no receipt yet | `sending` |
 | Its run ended with no receipt | `done`, unconfirmed |
 | The harness acknowledged it | `done`, delivered |
+| The hub found its row in Antigravity's file, or the question it answers has ended | `done`, delivered, with the receipt `started` |
 | The harness refused it after the write | `done`, failed |
 | The harness took an Interrupt after the result of the turn it names | `done`, failed · turn_changed |
 | Antigravity's result of that turn says "cancelled"; anything else | `done`, delivered; failed · turn_changed |
@@ -1823,6 +1824,9 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
     a failed start printed. It is empty when there's nothing of that. See agent-messages.md, "The notice".
     `undelivered` says that a message this agent sent to `agent`, which may also be its starter, wasn't delivered. `text`
     is the start of that message.
+  - **Antigravity's file doesn't say which rows noclip sent.** The hub finds a message's row by the first step or tool
+    call that the process tells of after the write, or finds it when the turn ends. Until then `from` is empty, and it
+    stays so on a row that a terminal wrote and on one that got no reply. The `uid` changes to `promptUid` with it.
 - **One event for each prompt.** Claude Code joins the prompts that wait when a turn ends into one row. The hub gives
   each an event of its own, in the order sent, with its own `text`, `more` and `from`. Their `id`s are the row's first
   number and then 0, 1, 2 and so on. Each has the `uid` that it would have in a row of its own, so the one that

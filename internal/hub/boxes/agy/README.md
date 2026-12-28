@@ -86,7 +86,8 @@ in `Reader.Links` by user step, removing a link on an ambiguous result.
 Walk back from the output in at most 32 batches, matching the turn ID.
 For numbered output also check the following 63 steps for overlap.
 A missing or ambiguous prompt stays unnamed. The hub maps line IDs
-to senders.
+to senders. It does all this in `boxes/agylinks.go`, for the prompt written last: with
+each new step or call until the row is found, at the result, and after a restart.
 
 In the hub, `boxes/agyview.go` has one reader for each run. Frames wait there for the
 next read, so nothing waits for the file. Every page is served from a copy of the last
