@@ -534,7 +534,7 @@ func TestPublishFile(t *testing.T) {
 			if err != nil || string(out) != "ok\n" {
 				t.Fatal(string(out), err)
 			}
-		} else if err == nil || len(out) != 0 {
+		} else if err == nil || string(out) != "short attachment\n" {
 			t.Fatal(string(out), err)
 		}
 		entries, err := os.ReadDir(dir)
