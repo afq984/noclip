@@ -321,7 +321,7 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 			}
 		}
 		if decision == "applied" && promptResult {
-			if err := errors.Join(tellAll(ctx, c, k, e.Turn, cancels), crossedCancel(ctx, c, k, e.Turn)); err != nil {
+			if err := errors.Join(tellAll(ctx, c, k, e.Turn, cancels), crossedCancel(ctx, c, k, e.Turn), agyAsked(ctx, c, k, e.Payload)); err != nil {
 				return err
 			}
 		}

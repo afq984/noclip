@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -260,6 +261,44 @@ func TestErrorData(t *testing.T) {
 				}
 			} else if p.Data != nil || len(p.DataPreview) > 4096 || !bytes.Contains(p.DataPreview, []byte("head")) {
 				t.Errorf("%s: missing or oversized data preview", method)
+			}
+		}
+	}
+}
+
+// A result names the question that is still open, however long ago it was asked.
+func TestOpenQuestion(t *testing.T) {
+	call := func(update string) string {
+		return `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + session + `","update":{` + update + `}}}` + "\n"
+	}
+	const asks = `"sessionUpdate":"tool_call","name":"ask_question","status":"in_progress","toolCallId":`
+	long := strings.Repeat("é", 200)
+	var many strings.Builder
+	for i := range 300 {
+		many.WriteString(call(asks + `"` + strconv.Itoa(i) + long + `"`))
+	}
+	for _, tc := range []struct{ name, frames, want string }{
+		{"none", call(`"sessionUpdate":"tool_call","name":"run_command","status":"in_progress","toolCallId":"a"`), ""},
+		{"asked", call(asks + `"a"`), "a"},
+		{"failed", call(asks+`"a"`) + call(`"sessionUpdate":"tool_call_update","status":"failed","toolCallId":"a"`), ""},
+		{"answered", call(asks+`"a"`) + call(`"sessionUpdate":"tool_call_update","status":"completed","toolCallId":"a"`), ""},
+		{"still open", call(asks+`"a"`) + call(`"sessionUpdate":"tool_call_update","toolCallId":"a"`), "a"},
+		{"another's end", call(asks+`"a"`) + call(asks+`"b"`) + call(`"sessionUpdate":"tool_call_update","status":"completed","toolCallId":"a"`), "b"},
+		{"long", call(asks + `"` + long + `"`), long[:256]},
+		{"many", many.String(), "0" + long[:254]},
+		{"another session's", strings.Replace(call(asks+`"a"`), session, id(9), 1), ""},
+	} {
+		for _, end := range []string{`"result":{"stopReason":"end_turn"}`, `"error":{"code":-1,"message":"failed"}`} {
+			result := rpc("session/prompt", 4, end)
+			out := replay(t, session, []byte(tc.frames+result+result))
+			for _, o := range out.Observations {
+				var p struct{ Question string }
+				if err := json.Unmarshal(o.Payload, &p); err != nil || p.Question != tc.want {
+					t.Errorf("%s: %q (%v)", tc.name, p.Question, err)
+				}
+			}
+			if len(out.Observations) != 2 || len(out.State) > adapter.MaxState {
+				t.Error(tc.name, len(out.Observations), len(out.State))
 			}
 		}
 	}

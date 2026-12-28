@@ -169,9 +169,30 @@ func (r *router) dispatchPrompt(ctx context.Context, w input, eligible eligibili
 	})
 }
 
-// oldestHeld says that a message is the oldest on hold, with nothing before it that may still
+// nextHeld is the hub ID of a job's next message on hold: the oldest, but while a question waits
+// for the next prompt, the oldest that may answer it.
+func nextHeld(box, job string) string {
+	return `(SELECT min(h.hub_id) FROM box_requests h INDEXED BY box_request_held WHERE h.box=` + box + ` AND h.job=` + job + ` AND h.state='held'
+		AND NOT EXISTS (SELECT 1 FROM agy_questions q WHERE q.box=h.box AND q.job=h.job AND NOT (h.hub_id>q.since AND ` + mayAnswer("h.source") + `)))`
+}
+
+// mayAnswer says that a message from source may answer the question q: the user's, or that of the
+// agent that started this one.
+func mayAnswer(source string) string {
+	return `(instr(` + source + `,':')=0 OR ` + source + ` IS '` + agentSource + `'||(SELECT starter FROM agent_starts WHERE box=q.box AND job=q.job))`
+}
+
+// awaits says that a run waits for the answer to a question, and that source may give it and has none
+// on hold yet. So there's room for that one behind a full queue.
+func awaits(ctx context.Context, c *sql.Conn, k child, source string) (ok bool, err error) {
+	return ok, c.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM agy_questions q WHERE q.box=?1 AND q.job=?2 AND `+mayAnswer("?3")+`
+		AND NOT EXISTS (SELECT 1 FROM box_requests h INDEXED BY box_request_held
+			WHERE h.box=?1 AND h.job=?2 AND h.state='held' AND h.source=?3 AND h.hub_id>q.since))`, k.Box, k.Job, source).Scan(&ok)
+}
+
+// isNext says that a message is the next on hold, with nothing before it that may still
 // be written: hub ID ?4 of source ?6, to box ?1's process ?3 of instance ?2, whose job is ?5.
-const oldestHeld = `?4=(SELECT min(hub_id) FROM box_requests INDEXED BY box_request_held WHERE box=?1 AND job=?5 AND state='held')
+var isNext = `?4 IS ` + nextHeld("?1", "?5") + `
 	AND NOT EXISTS (SELECT 1 FROM devices WHERE id=?6 AND revoked_at IS NOT NULL)
 	AND NOT EXISTS (SELECT 1 FROM box_inputs WHERE box=?1 AND instance=?2 AND process=?3 AND outcome='pending')`
 

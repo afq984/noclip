@@ -42,6 +42,9 @@ while read -r line; do
 	*'"method":"session/prompt"'*)
 		step=prompt
 		[ ! -e asks ] || ask 1
+		call() { printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"%s","update":{"sessionUpdate":"%s","toolCallId":"which","name":"ask_question","status":"%s"}}}\n' "$(cat session)" "$1" "$2"; }
+		if [ -e open ]; then rm open; call tool_call_update completed; fi
+		if [ -e question ]; then mv question open; call tool_call in_progress; call tool_call_update pending; fi
 		[ ! -e die ] || { printf '{"jsonrpc":'; kill -9 $$; }
 		answer='"result":{"stopReason":"end_turn"}'
 		if [ -e until-cancel ]; then

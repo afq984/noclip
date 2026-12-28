@@ -12,6 +12,9 @@ reports interrupted, and `max_tokens`, `max_turn_requests` and `refusal` report 
 Completed describes the protocol turn. A provider failure can appear only in a
 message chunk followed by `end_turn`. An unfamiliar reason suspends dispatch.
 EOF leaves an unanswered prompt unresolved.
+`ask_question` ends the turn, and the next prompt is the answer, whatever it says.
+A result's `question` is the call that is still open. The updates of the call say so:
+`pending` until the next prompt, then `completed`. A new process has none open.
 
 Serialize prompts. A cancel names the entire session. Send it at most once while
 the prompt is open. After its `cancelled` reply, the next prompt can proceed

@@ -132,7 +132,7 @@ func endedTurns(ctx context.Context, c *sql.Conn, k child, events []event) (map[
 func takesNext(ctx context.Context, c *sql.Conn, w input, turn string) (ok bool, err error) {
 	var barred bool
 	var state []byte
-	err = c.QueryRowContext(ctx, `SELECT `+oldestHeld+` AND coalesce((SELECT EXISTS (SELECT 1 FROM box_events e INDEXED BY box_event_match
+	err = c.QueryRowContext(ctx, `SELECT `+isNext+` AND coalesce((SELECT EXISTS (SELECT 1 FROM box_events e INDEXED BY box_event_match
 				WHERE e.box=r.box AND e.matched_hub_id=r.hub_id AND e.kind='receipt' AND e.decision='applied')
 			FROM box_inputs i JOIN box_requests r USING(box,source,request_key)
 			WHERE i.box=?1 AND i.instance=?2 AND i.process=?3 AND r.kind='message' ORDER BY i.input_id DESC LIMIT 1),1),

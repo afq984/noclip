@@ -1272,13 +1272,17 @@ first state on. The app hides its own copy once the conversation shows an event 
 
 - **`promptUid`** is the `uid` of the event that shows a text message in the conversation, for the app to hide its own
   copy by. Every state of a message that was saved to be sent has it, `queued` included; one refused at once, `none`,
-  an Interrupt and an answer have none. A message that the harness joined with others has its own event too. But the hub
+  an Interrupt and an answer have none, nor has a message that Antigravity takes as the answer to its question, once
+  it's written: the question shows it. A message that the harness joined with others has its own event too. But the hub
   can't always tell joined messages apart, and then only the last one's `uid` is there ("Conversations" below). So the
   app also drops its copy once `receipt` has `started`. The hub tells that at least 300 ms after it learned it, behind
   the conversation's own updates, which usually show the message by then.
 - **`rid`** is `b` and 64 random lowercase hex digits, made at the tap and saved, with the whole message, before it is
   posted. A terminal's is 8–64 bytes, so the two never meet: `send.query` and `send.cancel` take either, and answer a
   box `rid` with `box.send.state`. Any other form on `box.send`, or `send.verify` of a box `rid`, is an error.
+- **While Antigravity's question waits** for the next message, only one that the user or the agent's starter wrote since
+  it was asked goes. All else waits, in its order, until a turn ends without a question. For that one there is room
+  behind a full queue. A Resume leaves no question open.
 - **`run`** is `driver.run` as the app saw it at the tap: `aim: {run}` on a prompt, `aim: {run, turn}` on an Interrupt,
   `aim: {run, question}` on an answer. `agent.stop` and `agent.resume` carry it too. Nothing is ever moved to a later
   run.
@@ -1449,7 +1453,7 @@ diagnostic, attribution or capability a box supplies routes a request, names a t
 | `startedBy` | The saved start's starter: the ID of the agent in the same box that started this one. Left out when the user did, as for every agent so far. |
 | `conv.key`, `cwd` | The saved start: the session and folder noclip chose. Only after a `/clear` is the session the one that Claude Code went on in, and `conv.key` changes while the agent runs. `cwd` is sent with the box's or host's home written `~` (`~` itself, or `~/…`); what is saved is the full path. |
 | `turn` | A handle the hub mints from the job and the position where it committed the turn's opening, never the harness's UUID. Not listed while the driver is `initializing`. The Interrupt checks it again after waiting to write. |
-| `status` | The first that holds: `unknown` unless the driver is live and followed (no `driver.reason`), or with `outcome: "unknown"`; `blocked` while it has an open question; `working` while a committed turn is open; else `idle`. A suspended agent keeps its `turn` and questions. |
+| `status` | The first that holds: `unknown` unless the driver is live and followed (no `driver.reason`), or with `outcome: "unknown"`; `blocked` while it has an open question, or no turn and its last one ended with a question (Antigravity's: it isn't in `questions`, and the next message answers it); `working` while a committed turn is open; else `idle`. A suspended agent keeps its `turn` and questions. |
 | `since`, `asOf` | The hub's clock, when it committed the fact. Kept in memory: after a restart they are the time of the last row in the session's file, once that is read, but none for an agent at work. One that waits for an answer has its oldest question's. Left out while the hub doesn't know them, and the app then shows no time or duration. |
 | `driver.startedAt` | The hub's clock, in ms, when it accepted the start or Resume that made `driver.run`. It is saved, so it is the same on every device and after a restart. Left out for a run started before the hub saved it. |
 | `completionSeq` | The hub's count of committed results. A turn of Claude Code's own in which the model wasn't asked, as it tells of work a stopped run left, isn't counted. |

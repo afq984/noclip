@@ -113,8 +113,8 @@ func TestRecordedReads(t *testing.T) {
 				if n < 0 {
 					n, status, reason = -n, "interrupted", "cancelled"
 				}
-				var p struct{ Status, StopReason string }
-				if json.Unmarshal(o.Payload, &p) != nil || p.Status != status || p.StopReason != reason || o.Turn != id(n) || o.Correlation != o.Turn {
+				var p struct{ Status, StopReason, Question string }
+				if json.Unmarshal(o.Payload, &p) != nil || (p.Question != "") != (tc.name == "new" && n == 6) || p.Status != status || p.StopReason != reason || o.Turn != id(n) || o.Correlation != o.Turn {
 					t.Fatal(o)
 				}
 			}

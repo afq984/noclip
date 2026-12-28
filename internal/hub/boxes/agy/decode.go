@@ -3,6 +3,7 @@ package agy
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -16,8 +17,28 @@ const (
 )
 
 type state struct {
-	Session string
-	Tail    []byte
+	Session   string
+	Questions []string `json:",omitempty"` // calls of ask_question that no prompt has answered
+	Tail      []byte
+}
+
+// maxQuestions bounds what the state keeps. One question ends the turn already.
+const maxQuestions = 16
+
+// asks notes where a question stands. The turn ends with it open, and the next prompt is the
+// answer, whatever it says.
+func (s *state) asks(u SessionUpdate) {
+	id := strings.ToValidUTF8(u.Update.ToolCallID[:min(len(u.Update.ToolCallID), 256)], "")
+	open := slices.Contains(s.Questions, id)
+	if !open && u.Update.Name != "ask_question" {
+		return
+	}
+	switch done := u.Update.Status == "completed" || u.Update.Status == "failed"; {
+	case done:
+		s.Questions = slices.DeleteFunc(s.Questions, func(q string) bool { return q == id })
+	case !open && len(s.Questions) < maxQuestions:
+		s.Questions = append(s.Questions, id)
+	}
 }
 
 func Stderr(saved []byte) []byte {
@@ -185,6 +206,9 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 				content.Type != "text" || content.Text == nil
 		case "tool_call", "tool_call_update":
 			live.Unrecognized = err != nil || u.ToolCallID == ""
+			if !live.Unrecognized {
+				s.asks(p)
+			}
 		}
 	}
 	// Refuse foreign requests too, without displaying another session as ours.
@@ -267,6 +291,9 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 	}
 	if method == "session/prompt" && o.Kind != "fault" {
 		o.Kind, o.Turn = "result", o.Correlation
+		if len(s.Questions) > 0 {
+			p["question"] = s.Questions[0]
+		}
 	}
 	if o.Kind == "control" {
 		// A matching UUID alone does not identify which step was answered.

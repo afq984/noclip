@@ -27,7 +27,8 @@ type SendState struct {
 	Outcome string `json:"outcome,omitempty"`
 	Reason  string `json:"reason,omitempty"`
 	// PromptUID is the uid of the event that shows a saved message in the
-	// conversation.
+	// conversation. One that answered Antigravity's question has none: the
+	// question shows it.
 	PromptUID string   `json:"promptUid,omitempty"`
 	Receipt   []string `json:"receipt,omitempty"`
 	// By names the device whose answer was first, only in the reply to a later one.
@@ -206,7 +207,9 @@ const hitLines = `(SELECT group_concat(s.correlation,' ' ORDER BY s.end_offset) 
 	AND s.decision='applied' AND s.matched_hub_id IS NOT NULL AND instr(CAST(s.payload AS TEXT),'"state":"started"')>0)`
 
 const sendStates = `SELECT m.rid,m.kind,m.version,m.at,coalesce(m.reason,''),coalesce(r.state,''),coalesce(i.outcome,''),
-	` + sentReceipts + `,` + runGoing + ` AND (r.kind IS NOT 'answer' OR ` + turnGoing + `),coalesce(r.line_id,''),r.kind IS 'interrupt' AND (` + tookLate + ` OR i.outcome NOT IN ('pending','notWritten') AND ` + cancelled + ` IS 0),
+	` + sentReceipts + `,` + runGoing + ` AND (r.kind IS NOT 'answer' OR ` + turnGoing + `),
+	CASE WHEN EXISTS (SELECT 1 FROM agy_prompts a WHERE a.box=r.box AND a.hub_id=r.hub_id AND a.answer IS NOT NULL) THEN '' ELSE coalesce(r.line_id,'') END,
+	r.kind IS 'interrupt' AND (` + tookLate + ` OR i.outcome NOT IN ('pending','notWritten') AND ` + cancelled + ` IS 0),
 	CASE WHEN r.kind='interrupt' AND ` + tookLate + ` THEN coalesce(` + hitLines + `,'') ELSE '' END
 	FROM box_sends m LEFT JOIN box_requests r ON r.box=m.box AND r.hub_id=m.hub_id
 	LEFT JOIN box_inputs i ON i.box=r.box AND i.source=r.source AND i.request_key=r.request_key

@@ -67,14 +67,31 @@ func agyLine(l adapter.Line, err error) (inputLine, error) {
 	return inputLine{LineID: l.ID, LineVersion: agy.LineVersion, Body: l.Bytes}, err
 }
 
-// agyTakesNext makes the oldest message on hold the next prompt, if no turn is open. Antigravity
+// agyAsked keeps the question that a turn ended with, or that it has none, as the payload p of its
+// result says.
+func agyAsked(ctx context.Context, c *sql.Conn, k child, p []byte) error {
+	var asked struct{ Question string }
+	if err := json.Unmarshal(p, &asked); err != nil {
+		return err
+	}
+	_, err := c.ExecContext(ctx, "DELETE FROM agy_questions WHERE box=? AND job=?", k.Box, k.Job)
+	if err != nil || asked.Question == "" {
+		return err
+	}
+	return changeOne(ctx, c, "INSERT INTO agy_questions(box,job,call,since) SELECT id,?,?,last_request_id FROM boxes WHERE id=?",
+		k.Job, asked.Question, k.Box)
+}
+
+// agyTakesNext makes the next message on hold the next prompt, if no turn is open. Antigravity
 // doesn't say that it took one, so the turn opens in the transaction that saves the write. Only the
 // answer to the prompt ends it.
 func agyTakesNext(ctx context.Context, c *sql.Conn, _ *gate, w *input, turn string) (bool, error) {
 	var ok bool
 	var session string
-	if err := c.QueryRowContext(ctx, `SELECT `+oldestHeld+`,(SELECT session FROM box_starts WHERE box=?1 AND job=?5)`,
-		w.Box, w.Instance, w.Process, w.HubID, w.Job, w.Source).Scan(&ok, &session); err != nil || !ok || turn != "" {
+	var call sql.NullString // of the question that it answers
+	if err := c.QueryRowContext(ctx, `SELECT `+isNext+`,(SELECT session FROM box_starts WHERE box=?1 AND job=?5),
+		(SELECT call FROM agy_questions WHERE box=?1 AND job=?5)`,
+		w.Box, w.Instance, w.Process, w.HubID, w.Job, w.Source).Scan(&ok, &session, &call); err != nil || !ok || turn != "" {
 		return false, err
 	}
 	line, err := agyLine(agy.PromptLine(w.LineID, session, w.heldText()))
@@ -84,7 +101,7 @@ func agyTakesNext(ctx context.Context, c *sql.Conn, _ *gate, w *input, turn stri
 	if err := sendAs(ctx, c, w, line); err != nil {
 		return false, err
 	}
-	if err := changeOne(ctx, c, "INSERT INTO agy_prompts(box,hub_id) VALUES(?,?)", w.Box, w.HubID); err != nil {
+	if err := changeOne(ctx, c, "INSERT INTO agy_prompts(box,hub_id,answer) VALUES(?,?,?)", w.Box, w.HubID, call); err != nil {
 		return false, err
 	}
 	return true, changeOne(ctx, c, "UPDATE box_drivers SET turn=? WHERE box=? AND job=? AND disposition='live' AND turn IS NULL",
