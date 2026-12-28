@@ -99,16 +99,22 @@ export class HubLeftSheet extends SheetElement {
         </div>
         ${
           full
-            ? html`<p class="left-full">
-                <bdi><code>${c.command}</code></bdi
-                ><br />${
-                  c.folder
-                    ? html`In <bdi><code>${c.folder}</code></bdi
-                        ><br />`
-                    : nothing
-                }Process
-                ${c.pid}
-              </p>`
+            ? html`<div class="left-full">
+                <p class="left-full-command">
+                  <bdi><code>${c.command}</code></bdi>
+                </p>
+                <p class="left-folder">
+                  ${
+                    c.folder
+                      ? html`<span>In </span
+                          ><span class="left-folder-path"
+                            ><bdi dir="ltr"><code>${c.folder}</code></bdi></span
+                          >`
+                      : nothing
+                  }
+                </p>
+                <p>Process ${c.pid}</p>
+              </div>`
             : nothing
         }`;
     };

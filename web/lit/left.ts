@@ -164,7 +164,14 @@ export class LeftEnds {
     if (!a.left) return view.open ? view.order : [];
     const listed = a.left.commands;
     const now = new Map(listed.map((c) => [rowId(c), c]));
-    if (view.open) return view.order.map((c) => now.get(rowId(c)) ?? c);
+    // Each keeps what was last said of it: a row that ends doesn't go back to what it said when
+    // the list opened.
+    if (view.open) {
+      view.order.forEach(
+        (c, i) => (view.order[i] = now.get(rowId(c)) ?? view.order[i]!),
+      );
+      return view.order;
+    }
     const gone = [...view.pressed.values()]
       .map((p) => p.row)
       .filter((c) => !now.has(rowId(c)));
