@@ -2041,7 +2041,16 @@ button.task-row {
   /* No scroll bar: one that came with a longer card would move Send sideways. The fades say that
      there is more. */
   scrollbar-width: none;
-  padding: 0 var(--space-1) var(--space-1);
+}
+/* Open, it stands on the message field's ground, with its line and corners. Everything in it starts
+   at one edge, where the words of a message start: 16 px in. */
+.ask[data-collapsed="false"] {
+  margin-top: var(--space-2);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-2xl);
+  background: var(--bg-card);
+  box-shadow: var(--shadow-1);
 }
 /* When the conversation runs short, only the Ask card gives way: the dock shrinks to what is
    left after the Screen's footer and one terminal line and the composer at its actual height,
@@ -2082,6 +2091,9 @@ hub-ask > .ask {
 hub-ask > .ask[data-collapsed="false"] {
   min-height: calc(2 * var(--target) + var(--space-5));
 }
+.dock-inner > hub-ask:has(> .ask[data-collapsed="false"]) {
+  min-height: calc(2 * var(--target) + var(--space-5) + var(--space-2));
+}
 .conversation:has(hub-screen) .conversation-body {
   min-height: min-content;
 }
@@ -2101,15 +2113,23 @@ hub-ask > .ask[data-collapsed="false"] {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  width: 100%;
+  width: calc(100% + 2 * var(--space-4));
   min-height: var(--target);
-  padding: 0;
+  margin: 0 calc(-1 * var(--space-4));
+  padding: 0 var(--space-4);
   border: 0;
-  background: var(--bg-app);
+  background: var(--bg-card);
+  /* Under a scaled screen a sliver of what scrolls would show beside the card's line. */
+  box-shadow: 0 -2px 0 var(--bg-card);
   text-align: left;
   color: var(--text);
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
+}
+/* The card cuts off what stands out of it, a ring too. */
+.ask-head:focus-visible {
+  outline-offset: -4px;
+  border-radius: var(--radius-2xl);
 }
 /* A card that scrolls fades the edge that has more behind it, as T3 Code's question panel does
    (ScrollArea scrollFade, 1.5 rem). The fade sits under the pinned head and over the actions, so
@@ -2125,11 +2145,11 @@ hub-ask > .ask[data-collapsed="false"] {
 }
 .ask[data-tight="false"][data-fade-top="true"] .ask-head::after {
   top: 100%;
-  background: linear-gradient(var(--bg-app), transparent);
+  background: linear-gradient(var(--bg-card), transparent);
 }
 .ask[data-fade-bottom="true"] .ask-actions::before {
   bottom: 100%;
-  background: linear-gradient(transparent, var(--bg-app));
+  background: linear-gradient(transparent, var(--bg-card));
 }
 .ask[data-tight="true"][data-fade-top="true"] {
   mask-image: linear-gradient(transparent, #000 1.5rem);
@@ -2173,9 +2193,11 @@ hub-ask > .ask[data-collapsed="false"] {
 }
 .ask[data-collapsed="true"] .ask-head {
   position: static;
-  padding: 0 var(--space-2) 0 var(--space-3);
+  box-shadow: none;
+  width: 100%;
+  margin: 0;
   border: 1px solid var(--attention-border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-2xl);
   background: var(--attention-bg);
 }
 .ask[data-collapsed="true"][data-state="changed"] .ask-head {
@@ -2218,7 +2240,7 @@ hub-ask > .ask[data-collapsed="false"] {
 .options {
   display: grid;
   gap: var(--space-0);
-  margin: var(--space-2) calc(-1 * var(--space-1)) 0;
+  margin: var(--space-2) calc(-1 * var(--space-2)) 0;
 }
 .opt {
   --radio: 16px;
@@ -2233,7 +2255,7 @@ hub-ask > .ask[data-collapsed="false"] {
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: color-mix(in srgb, var(--text) 75%, transparent);
+  color: var(--text);
   cursor: pointer;
 }
 @media (pointer: coarse) {
@@ -2302,7 +2324,6 @@ hub-ask > .ask[data-collapsed="false"] {
 }
 .opt:has(input:checked) {
   background: var(--bg-selected);
-  color: var(--text);
 }
 .opt .label {
   font-size: var(--text-md);
@@ -2404,13 +2425,15 @@ hub-ask > .ask[data-collapsed="false"] {
 }
 .ask[data-collapsed="false"] .ask-actions {
   position: sticky;
-  bottom: -4px;
+  bottom: 0;
   z-index: 1;
-  margin: 8px -4px -4px;
-  padding: 8px 4px 4px;
+  margin: var(--space-2) calc(-1 * var(--space-4)) 0;
+  /* A quiet button's words start 4 px into it, and so at the card's edge. */
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
   min-height: 61px;
   border-top: 1px solid var(--border-subtle);
-  background: var(--bg-app);
+  background: var(--bg-card);
+  box-shadow: 0 2px 0 var(--bg-card);
 }
 /* The hint stands where the count of answers does. It is drawn for a mouse, as keycaps are; on
    touch it is only announced, and the count stays. */
@@ -2451,7 +2474,7 @@ hub-ask > .ask[data-collapsed="false"] {
   height: 16px;
   border: 1px solid var(--border);
   border-radius: 999px;
-  background: var(--bg-app);
+  background: var(--bg-card);
   color: var(--text-muted);
   pointer-events: none;
 }
@@ -2496,12 +2519,17 @@ hub-ask > .ask[data-collapsed="false"] {
 @media (max-width: 380px) {
   .ask-actions .btn-primary {
     min-width: 88px;
-    padding: 0 var(--space-2);
+    padding: 0 calc(var(--space-1) + var(--space-0));
   }
   .ask .ask-actions .count {
     margin-right: 0;
   }
+  /* The gaps between the quiet buttons go to the words of "Answer at the terminal". */
+  .ask .ask-actions .btn-quiet:not(:first-of-type) {
+    margin-left: calc(-1 * var(--space-1));
+  }
   .ask .ask-actions .ask-release {
+    margin-right: calc(-1 * var(--space-1));
     padding: 0;
   }
   /* An empty spacer still costs a gap. */
@@ -2525,7 +2553,7 @@ hub-ask > .ask[data-collapsed="false"] {
   .ask .ask-actions:has(.ask-release) :is(.count, .ask-hint:not(:empty)) {
     position: absolute;
     top: var(--space-1);
-    right: var(--space-1);
+    right: var(--space-2);
     margin: 0;
   }
 }
@@ -2571,13 +2599,10 @@ hub-ask > .ask[data-collapsed="false"] {
 .ask[data-state="sending"] .opt:not(:has(input:checked)),
 .ask[data-state="held"] .opt:not(:has(input:checked)) {
   color: var(--text-muted);
-  background: var(--bg-app);
 }
 .ask[data-collapsed="false"][data-state="changed"] {
   outline: 2px solid var(--attention-border);
   outline-offset: -2px;
-  border-radius: var(--radius-md);
-  padding-inline: var(--space-3);
 }
 .spinner {
   width: 16px;
@@ -6852,6 +6877,9 @@ hub-chat-message {
   line-height: var(--leading-sm);
   color: var(--text-muted);
 }
+.ask .prov {
+  margin-top: var(--space-1);
+}
 .prov b {
   color: var(--text);
   font-weight: var(--weight-strong);
@@ -6883,14 +6911,7 @@ hub-chat-message {
 
 /* ---------- exact questions: header chip, descriptions, multi-select, previews ---------- */
 .qchip {
-  display: inline-flex;
-  align-items: center;
-  height: 20px;
-  margin-right: var(--space-2);
-  padding: 0 var(--space-2);
-  vertical-align: 2px;
-  border-radius: var(--radius-full);
-  background: var(--bg-subtle);
+  display: block;
   color: var(--text-muted);
   font-size: var(--text-xs);
   line-height: var(--leading-xs);
@@ -6984,7 +7005,6 @@ hub-chat-message {
 .ask[data-state="unknown"] .opt {
   cursor: default;
   color: var(--text-muted);
-  background: var(--bg-app);
 }
 .ask[data-collapsed="true"][data-state="unknown"] .ask-head {
   border-color: var(--border);

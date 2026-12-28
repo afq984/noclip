@@ -209,6 +209,10 @@ text starts.
 
 **Ask card (`.ask`).**
 
+- **A card like the composer's:** the same ground, line, 16 px corners and soft shadow, 8 px above it.
+  Everything in it starts 16 px in, where a message's words start: ▲, the header, the question, the
+  subject, the radios and the first action's word. Send stands 8 px from the right and bottom, over
+  the composer's own Send. A question, a permission and a plan look alike.
 - **Collapsible.** The head row is the toggle in both states: a 44 px full-width button
   (`aria-expanded`) with ▲, the kind, "waiting 3m" and a chevron (down = hide, up = show), pinned
   while the card scrolls. Collapsed, the card is only that row as an amber-tinted bar: ▲, the short
@@ -219,12 +223,13 @@ text starts.
   it to expanded. Expanded height is capped at 55 dvh.
 - **Layout, top to bottom:**
   - the head row;
+  - an exact question's header ("Generator"), muted, on a line of its own;
   - the question (14/23, weight 600);
   - the subject, in a mono panel capped at 30 dvh;
   - a **radiogroup** of options;
   - the actions.
-- **Options:** T3 Code's question rows, with no box: a 16 px radio (18 px on touch), the label at
-  14 px medium, a description at 11 px muted, "Default" on the TUI default, and the TUI's own key as
+- **Options:** T3 Code's question rows, with no box of their own: a 16 px radio (18 px on touch), the
+  label at 14 px medium in the full text colour, a description at 11 px muted, "Default" on the TUI default, and the TUI's own key as
   a keycap at the right edge (1/2/3, or y/p/n). Rows are 32 px with a mouse and 44 px on touch. All
   options look alike, and *No* is never red.
 - **Selection:**
