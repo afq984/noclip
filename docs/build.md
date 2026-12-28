@@ -180,14 +180,14 @@ for isolation details, stub behaviour, verified findings, and fixture limitation
 
 `bazel test //web/verify:verify_test` runs the built hub, a host agent, the pinned Codex and
 Claude Code and a real browser against a stand-in for both model APIs, through the built-in
-steps of `.claude/skills/verify/steps.mjs`. It needs `/usr/bin/bwrap`, util-linux's `unshare`,
+steps of `.claude/skills/verify/steps.mjs` and those in `web/verify/steps`. It needs `/usr/bin/bwrap`, util-linux's `unshare`,
 `mount` and `setsid`, iproute2's `ip`, unprivileged user, mount and network namespaces with
 overlayfs, and the kernel's dummy network interface (the browser reports itself offline with
 only loopback). noclip starts Codex from `/usr/bin/codex`, so the test puts the pinned one
 there for itself; Codex needn't be installed. It runs as the user who runs
 Bazel, so it starts inside a namespace where that user's home, runtime folder and buses are
 absent and `systemctl` is a stand-in; it fails before starting anything if they are not. Each
-of its three parts is a shard. Real user units, linger, setup, update and going back are not
+of its parts is a shard. Real user units, linger, setup, update and going back are not
 covered: the verify skill's trials on a test account do those.
 
 ## Pins and caches

@@ -9,8 +9,11 @@ The Bazel tests use small made-up data and stand-ins for most parts. This runs t
 realistic size. It doesn't replace them.
 
 `bazel test //web/verify:verify_test`, part of `bazel test //...`, runs the built-in steps of
-`steps.mjs` on this computer, shut off from its user services and network. The command below runs
-them on the test account, with real user units; it also runs steps of your own (`--step`).
+`steps.mjs` and the steps in `web/verify/steps` on this computer, shut off from its user services
+and network.
+
+The command below runs the built-in steps on the test account, with real user units; it also
+takes `--step`.
 
 ```sh
 node .claude/skills/verify/verify.mjs

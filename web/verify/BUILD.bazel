@@ -26,7 +26,7 @@ js_test(
         "@chromium_linux_amd64//:chrome",
         "@chromium_linux_amd64//:files",
         "@claude_code_newer_linux_amd64//:claude",
-    ] + _codex,
+    ] + _codex + glob(["steps/*.mjs"]),
     entry_point = "jail.mjs",
     env = {
         "JS_BINARY__PATCH_NODE_FS": "0",
@@ -41,7 +41,7 @@ js_test(
         "@chromium_linux_amd64//:files",
         "@claude_code_newer_linux_amd64//:claude",
     ] + _codex,
-    shard_count = 3,
+    shard_count = 7,
     # Nothing but the stand-in can be reached. The browser and the agents use more than one CPU.
     tags = [
         "block-network",
