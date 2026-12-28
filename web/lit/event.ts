@@ -344,16 +344,38 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
     const more = diff?.files.find((file) => file.more)?.more;
     return html`${diffView(diff, !!diff && sole(diff, row))}${more ? this.clip({ text: "", more }) : nothing}`;
   }
-  /** Text that may be clipped, formatted as an agent's: its head and end until all of it is
-   * asked for. */
-  private prose(clip: Clip, draw: (text: string) => unknown = markdown) {
+  /** A clipped text as it stands: its head and end until all of it is asked for, and the button
+   * that asks. */
+  private whole(clip: Clip) {
     const more = clip.more,
       full = more && this.model.fetched.get(more.h);
-    const text =
-      full?.text ??
-      `${clip.text}${more?.tail ? `\n\n⋯ ${lineCount(more.lines)} ⋯\n\n${more.tail}` : ""}`;
+    return {
+      text:
+        full?.text ??
+        `${clip.text}${more?.tail ? `\n\n⋯ ${lineCount(more.lines)} ⋯\n\n${more.tail}` : ""}`,
+      button:
+        more && (!full || (full.loaded ?? 0) < (full.total ?? 0))
+          ? html`<button
+              class="btn btn-quiet more"
+              ?disabled=${!this.model.online}
+              @click=${() => this.model.fetchMore(more.h)}
+            >
+              Show more · ${lineCount(more.lines)} ·
+              ${Math.ceil(more.bytes / 1024)} KB
+            </button>`
+          : nothing,
+    };
+  }
+  /** The user's own words, inside their bubble. */
+  private saidByUser(clip: Clip) {
+    const { text, button } = this.whole(clip);
+    return html`${ownWords(text)}${button}`;
+  }
+  /** Text that may be clipped, formatted as an agent's. */
+  private prose(clip: Clip, draw: (text: string) => unknown = markdown) {
+    const { text, button } = this.whole(clip);
     return html`<div class="prose">${draw(text)}</div>
-      ${more && (!full || (full.loaded ?? 0) < (full.total ?? 0)) ? html`<button class="btn btn-quiet more" ?disabled=${!this.model.online} @click=${() => this.model.fetchMore(more.h)}>Show more · ${lineCount(more.lines)} · ${Math.ceil(more.bytes / 1024)} KB</button>` : nothing}`;
+      ${button}`;
   }
   /** What a subagent said at its end: one row, and all of it under that. Drawn as Markdown a text
    * can lose something, as a line that reads like a link's address: the original has it. */
@@ -603,8 +625,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
       }
       ${
         said
-          ? html`<div class="msg-user">${ownWords(said.text)}</div>
-              ${said.more ? this.clip(said) : nothing}`
+          ? html`<div class="msg-user">${this.saidByUser(said)}</div>`
           : nothing
       }
     </div>`;
@@ -820,32 +841,31 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
         // What was sent through noclip comes with its files. A picture pasted in a terminal is
         // only known in words.
         body = html`<div class="msg-user">
-            ${ownWords(e.text)}${
-              e.comments?.length
-                ? html`<hub-sent-comments
-                    .model=${this.model}
-                    .comments=${e.comments}
-                    .machine=${this.model.machine ?? ""}
-                  ></hub-sent-comments>`
-                : nothing
-            }${
-              e.files?.length
-                ? html`<hub-sent-files
-                    .files=${e.files}
-                    .model=${this.model}
-                    .online=${this.model.online}
-                    .at=${e.ts ? Date.parse(e.ts) : undefined}
-                  ></hub-sent-files>`
-                : e.images?.map(
-                    (i) =>
-                      html`<span class="image-stub"
-                        >Image · ${i.media} · ${Math.ceil(i.bytes / 1024)}
-                        KB</span
-                      >`,
-                  )
-            }
-          </div>
-          ${e.more ? this.clip(e) : nothing}`;
+          ${this.saidByUser(e)}${
+            e.comments?.length
+              ? html`<hub-sent-comments
+                  .model=${this.model}
+                  .comments=${e.comments}
+                  .machine=${this.model.machine ?? ""}
+                ></hub-sent-comments>`
+              : nothing
+          }${
+            e.files?.length
+              ? html`<hub-sent-files
+                  .files=${e.files}
+                  .model=${this.model}
+                  .online=${this.model.online}
+                  .at=${e.ts ? Date.parse(e.ts) : undefined}
+                ></hub-sent-files>`
+              : e.images?.map(
+                  (i) =>
+                    html`<span class="image-stub"
+                      >Image · ${i.media} · ${Math.ceil(i.bytes / 1024)}
+                      KB</span
+                    >`,
+                )
+          }
+        </div>`;
         break;
       case "text":
         body = this.prose(e, (text) => this.agentText(e, text));
