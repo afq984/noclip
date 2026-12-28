@@ -1465,7 +1465,9 @@ export class HubStore extends HubState {
             this.fetched = new Map(this.fetched).set(request.handle, {
               diff: m.diff,
             });
-          else
+          // Only what goes on from where the text here ends is added: a part asked for twice
+          // comes twice.
+          else if (m.offset === (prior?.loaded ?? 0))
             this.fetched = new Map(this.fetched).set(request.handle, {
               text: (m.offset ? (prior?.text ?? "") : "") + m.text,
               total: m.total,
