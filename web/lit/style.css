@@ -325,7 +325,7 @@ kbd {
   }
   /* The tint of a pointer or a press comes at once and goes softly. A filled button has none: its
      colour says whether it can be pressed, and that shows at once. */
-  :where(button:not(.btn-primary, .send), a, [role="button"]) {
+  :where(button:not(.btn-primary, .primary, .send), a, [role="button"]) {
     transition: background-color var(--dur-in) ease-out;
   }
   :where(button, a, [role="button"]):is(:hover, :active) {
@@ -2043,14 +2043,21 @@ button.task-row {
   scrollbar-width: none;
 }
 /* Open, it stands on the message field's ground, with its line and corners. Everything in it starts
-   at one edge, where the words of a message start: 16 px in. */
+   at one edge, where the words of a message start: 16 px in. The line is a shadow: inside a border,
+   on a scaled screen, a sliver of what scrolls shows below the actions. */
 .ask[data-collapsed="false"] {
-  margin-top: var(--space-2);
+  margin: calc(var(--space-2) + 1px) 1px 1px;
   padding: 0 var(--space-4);
-  border: 1px solid var(--border);
   border-radius: var(--radius-2xl);
   background: var(--bg-card);
-  box-shadow: var(--shadow-1);
+  box-shadow:
+    0 0 0 1px var(--border),
+    var(--shadow-1);
+}
+@media (forced-colors: active) {
+  .ask[data-collapsed="false"] {
+    outline: 1px solid;
+  }
 }
 /* When the conversation runs short, only the Ask card gives way: the dock shrinks to what is
    left after the Screen's footer and one terminal line and the composer at its actual height,
@@ -2092,7 +2099,7 @@ hub-ask > .ask[data-collapsed="false"] {
   min-height: calc(2 * var(--target) + var(--space-5));
 }
 .dock-inner > hub-ask:has(> .ask[data-collapsed="false"]) {
-  min-height: calc(2 * var(--target) + var(--space-5) + var(--space-2));
+  min-height: calc(2 * var(--target) + var(--space-5) + var(--space-2) + 2px);
 }
 .conversation:has(hub-screen) .conversation-body {
   min-height: min-content;
@@ -2119,8 +2126,6 @@ hub-ask > .ask[data-collapsed="false"] {
   padding: 0 var(--space-4);
   border: 0;
   background: var(--bg-card);
-  /* Under a scaled screen a sliver of what scrolls would show beside the card's line. */
-  box-shadow: 0 -2px 0 var(--bg-card);
   text-align: left;
   color: var(--text);
   font-size: var(--text-sm);
@@ -2193,7 +2198,6 @@ hub-ask > .ask[data-collapsed="false"] {
 }
 .ask[data-collapsed="true"] .ask-head {
   position: static;
-  box-shadow: none;
   width: 100%;
   margin: 0;
   border: 1px solid var(--attention-border);
@@ -2433,7 +2437,6 @@ hub-ask > .ask[data-collapsed="false"] {
   min-height: 61px;
   border-top: 1px solid var(--border-subtle);
   background: var(--bg-card);
-  box-shadow: 0 2px 0 var(--bg-card);
 }
 /* The hint stands where the count of answers does. It is drawn for a mouse, as keycaps are; on
    touch it is only announced, and the count stays. */
@@ -2519,22 +2522,29 @@ hub-ask > .ask[data-collapsed="false"] {
 @media (max-width: 380px) {
   .ask-actions .btn-primary {
     min-width: 88px;
-    padding: 0 calc(var(--space-1) + var(--space-0));
+    padding: 0 var(--space-2);
   }
   .ask .ask-actions .count {
     margin-right: 0;
   }
-  /* The gaps between the quiet buttons go to the words of "Answer at the terminal". */
-  .ask .ask-actions .btn-quiet:not(:first-of-type) {
-    margin-left: calc(-1 * var(--space-1));
-  }
   .ask .ask-actions .ask-release {
-    margin-right: calc(-1 * var(--space-1));
     padding: 0;
   }
   /* An empty spacer still costs a gap. */
   .ask .ask-actions .spacer {
     margin-left: calc(-1 * var(--space-1));
+  }
+}
+/* On the narrowest the gaps go to the words of "Answer at the terminal". */
+@media (max-width: 340px) {
+  .ask-actions .btn-primary {
+    padding: 0 calc(var(--space-1) + var(--space-0));
+  }
+  .ask .ask-actions .btn-quiet:not(:first-of-type) {
+    margin-left: calc(-1 * var(--space-1));
+  }
+  .ask .ask-actions .ask-release {
+    margin-right: calc(-1 * var(--space-1));
   }
 }
 /* On a phone a count of answers, "Answer at the terminal" and Send don't fit one line: the count,
@@ -2602,7 +2612,7 @@ hub-ask > .ask[data-collapsed="false"] {
 }
 .ask[data-collapsed="false"][data-state="changed"] {
   outline: 2px solid var(--attention-border);
-  outline-offset: -2px;
+  outline-offset: -1px;
 }
 .spinner {
   width: 16px;

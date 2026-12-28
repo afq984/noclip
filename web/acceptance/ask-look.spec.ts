@@ -41,19 +41,26 @@ async function open(page: Page, what?: typeof question | typeof plan) {
     );
   await expect(page.getByTestId("ask-card")).toBeVisible();
 }
+/** The ground, the line, the corners, the shadow and the sides. A line is a border, or a shadow
+ * as wide outside the box. */
 const look = (page: Page, selector: string) =>
   page.locator(selector).evaluate((el) => {
     const s = getComputedStyle(el);
     const { left, right } = el.getBoundingClientRect();
-    return [
-      s.backgroundColor,
-      s.borderTopColor,
-      s.borderTopWidth,
-      s.borderTopLeftRadius,
-      s.boxShadow,
-      left,
-      right,
-    ];
+    const drawn = s.borderTopWidth === "0px";
+    const line = `${s.borderTopColor} 0px 0px 0px 1px, `;
+    const shadow = drawn
+      ? s.boxShadow.replace(/^(.+?\)) 0px 0px 0px 1px, /, "")
+      : s.boxShadow;
+    return {
+      ground: s.backgroundColor,
+      line: drawn
+        ? s.boxShadow.slice(0, s.boxShadow.length - shadow.length)
+        : line,
+      corners: s.borderTopLeftRadius,
+      shadow,
+      sides: drawn ? [left - 1, right + 1] : [left, right],
+    };
   });
 
 for (const width of [320, 390, 1106])
@@ -123,3 +130,70 @@ test("nothing that scrolls in the card shows beside its head and its actions", a
     ).toEqual([true, true, true, true]);
   }
 });
+
+for (const [deviceScaleFactor, height] of [
+  [1.1, 727],
+  [1.5, 723],
+  [1.75, 800],
+  [2.625, 723],
+] as const)
+  test(`no sliver of it shows below the actions, screen scale ${deviceScaleFactor}`, async ({
+    newPage,
+  }) => {
+    const page = await newPage({
+      viewport: { width: 1106, height },
+      deviceScaleFactor,
+    });
+    await open(page, {
+      ...question,
+      parts: [...question.parts, ...question.parts],
+    });
+    const card = page.getByTestId("ask-card");
+    /** The last pixels above the card's line, left of its buttons. */
+    const clip = async () => {
+      const box = (await card.boundingBox())!;
+      return {
+        x: box.x + 16,
+        y: Math.floor(box.y + box.height) - 8,
+        width: 100,
+        height: 8,
+      };
+    };
+    const blank = await page.context().newPage();
+    /** The largest difference in brightness within a row of the screen's pixels, of 255. */
+    const contrast = async () =>
+      blank.evaluate(
+        async (data) => {
+          const image = new Image();
+          image.src = `data:image/png;base64,${data}`;
+          await image.decode();
+          const canvas = document.createElement("canvas");
+          const { width, height } = Object.assign(canvas, {
+            width: image.width,
+            height: image.height,
+          });
+          const context = canvas.getContext("2d")!;
+          context.drawImage(image, 0, 0);
+          return Math.max(
+            ...Array.from({ length: height }, (_, y) => {
+              const row = context
+                .getImageData(0, y, width, 1)
+                .data.filter((_, i) => i % 4 === 0);
+              return Math.max(...row) - Math.min(...row);
+            }),
+          );
+        },
+        (await page.screenshot({ clip: await clip() })).toString("base64"),
+      );
+    for (let top = 1; top < 60; top += 3) {
+      await card.evaluate(
+        (el, top) =>
+          new Promise((done) => {
+            el.scrollTop = top;
+            requestAnimationFrame(() => requestAnimationFrame(done));
+          }),
+        top,
+      );
+      expect(await contrast(), `${top}`).toBeLessThan(8);
+    }
+  });
