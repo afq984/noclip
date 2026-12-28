@@ -522,7 +522,11 @@ func TestAgyViewKeeps(t *testing.T) {
 		u, next := v.Since(count)
 		out := ""
 		for _, e := range u.Entries {
-			out += e.Events[0].Text.Text[:2] + " "
+			out += e.Events[0].Text.Text[:2]
+			if e.Apart {
+				out += "|"
+			}
+			out += " "
 			e.Events[0].Text.Text = "the reader's own"
 		}
 		return out, u.Whole, next
@@ -542,7 +546,7 @@ func TestAgyViewKeeps(t *testing.T) {
 	is("nothing new", quick, "", false)
 	// An older one is for those who have it, and leaves no gap for the others.
 	v.merge(conv.Update{Entries: []conv.Entry{textStep(3, "z1")}})
-	quick = is("an older one", quick, "z1 ", false)
+	quick = is("an older one", quick, "z1| ", false)
 	is("a new reader", 0, "a1 b2 c1 ", true)
 	if got, top, ok := v.Before("one", 11*4096); len(got) != 1 || top || !ok {
 		t.Error("before", got, top, ok)

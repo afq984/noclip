@@ -37,7 +37,7 @@ type agyView struct {
 	next   time.Time     // when it wants to read again
 
 	gen       string
-	fromStart bool // the first of items that isn't alone is the conversation's first
+	fromStart bool // the first of items that isn't Apart is the conversation's first
 	items     []agyItem
 	count     int64 // of the changes
 	left      int64 // who has seen fewer gets everything
@@ -47,9 +47,6 @@ type agyItem struct {
 	conv.Entry
 	size    int
 	changed int64
-	// alone says that the steps between it and the next aren't kept. It's an older one that
-	// changed, for those who have that part of the conversation.
-	alone bool
 }
 
 func newAgyView(home, session, run string) *agyView {
@@ -140,14 +137,15 @@ func (v *agyView) merge(u conv.Update) {
 	if u.Whole {
 		v.gen, v.fromStart, v.items, v.left = u.Gen, u.FromStart, nil, v.count
 	}
-	first := slices.IndexFunc(v.items, func(m agyItem) bool { return !m.alone })
+	first := slices.IndexFunc(v.items, func(m agyItem) bool { return !m.Apart })
 	var from int64
 	if first >= 0 && !v.fromStart {
 		from = v.items[first].ID
 	}
 	for _, e := range u.Entries {
 		b, _ := json.Marshal(e.Events)
-		m := agyItem{Entry: e, size: len(b), changed: v.count, alone: e.ID < from}
+		e.Apart = e.ID < from // an older one that changed
+		m := agyItem{Entry: e, size: len(b), changed: v.count}
 		i, had := v.find(e.ID)
 		if had {
 			v.items[i] = m
@@ -162,7 +160,7 @@ func (v *agyView) merge(u conv.Update) {
 	}
 	for _, m := range v.items[:n] {
 		v.left = max(v.left, m.changed)
-		v.fromStart = v.fromStart && m.alone
+		v.fromStart = v.fromStart && m.Apart
 	}
 	v.items = slices.Delete(v.items, 0, n)
 }
@@ -186,7 +184,7 @@ func (v *agyView) Since(count int64) (conv.Update, int64) {
 		u.State = conv.Empty
 	}
 	for _, m := range v.items {
-		if u.Whole && !m.alone || !u.Whole && m.changed > count {
+		if u.Whole && !m.Apart || !u.Whole && m.changed > count {
 			u.Entries = append(u.Entries, m.copied())
 		}
 	}
@@ -197,7 +195,7 @@ func (v *agyView) Before(gen string, id int64) (out []conv.Entry, fromStart, ok 
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	for _, m := range v.items {
-		if m.ID < id && !m.alone {
+		if m.ID < id && !m.Apart {
 			out = append(out, m.copied())
 		}
 	}
@@ -208,7 +206,7 @@ func (v *agyView) Entry(gen string, id int64) (conv.Entry, bool) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	i, ok := v.find(id)
-	if !ok || v.items[i].alone || gen != v.gen {
+	if !ok || v.items[i].Apart || gen != v.gen {
 		return conv.Entry{}, false // the file may have a newer one
 	}
 	return v.items[i].copied(), true
@@ -228,7 +226,7 @@ func (v *agyView) use(f func() error) error {
 func (v *agyView) Older(ctx context.Context, gen string, id int64, _ rangeReader) (out []conv.Entry, fromStart bool, err error) {
 	if id == 0 { // before all that is kept
 		v.mu.Lock()
-		if i := slices.IndexFunc(v.items, func(m agyItem) bool { return !m.alone }); i >= 0 {
+		if i := slices.IndexFunc(v.items, func(m agyItem) bool { return !m.Apart }); i >= 0 {
 			id = v.items[i].ID
 		}
 		v.mu.Unlock()

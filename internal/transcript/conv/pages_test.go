@@ -446,6 +446,21 @@ func TestPagesSendWhatIsFiledAboveTheFirst(t *testing.T) {
 	}
 }
 
+// An older entry that changed goes to a page that reaches back to it. Any other would end up
+// with a gap below it, also one with all that the hub held.
+func TestPagesLeaveOutWhatIsApart(t *testing.T) {
+	apart := entry(3, said("changed"))
+	apart.Apart = true
+	for first, want := range map[int64]int{500: 1, 3: 2} {
+		p := &Pages{Key: "agy/a"}
+		p.Take(Update{Gen: testGen, Whole: true, Entries: []Entry{entry(first, said("first")), entry(501, said("last"))}}, live, "opened", testEnvelope)
+		got := p.Take(Update{Gen: testGen, Entries: []Entry{apart, entry(502, said("new"))}}, live, "", testEnvelope)
+		if len(got) != 1 || len(got[0].Events) != want || got[0].Start.Off != first || p.first != first {
+			t.Errorf("a page from %d on: %+v, first %d", first, got, p.first)
+		}
+	}
+}
+
 // A new agent's page is empty, and its first messages are then its first.
 func TestPagesCountFromTheFirstMessageAfterAnEmptyPage(t *testing.T) {
 	p := &Pages{Key: "claude/a"}

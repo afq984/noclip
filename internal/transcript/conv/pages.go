@@ -75,7 +75,7 @@ func (p *Pages) Take(u Update, live Liveness, reason string, envelope int) []Rep
 	}
 	for _, e := range u.Entries {
 		// The app lacks what is between an older entry and its first one.
-		if e.ID < p.first && !p.top {
+		if e.ID < p.first && (!p.top || e.Apart) {
 			continue
 		}
 		events := p.preview(e)
