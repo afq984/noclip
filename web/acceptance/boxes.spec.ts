@@ -1743,6 +1743,56 @@ for (const size of sizes)
     await expect(field).toHaveValue("");
   });
 
+test("the first agent starts in ~/work of the only box, ticked once the box is ready", async ({
+  page,
+}) => {
+  await page.goto("/?mock=1&scenario=box-host");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  const box = (id: string, phase: string) =>
+    page.evaluate(
+      ([box, phase]) =>
+        window.__mockHub!.upsert(
+          [],
+          [{ box, label: box, harnesses: ["claude"], phase } as never],
+        ),
+      [id, phase],
+    );
+  await box("api", "starting");
+  await page.getByRole("button", { name: "New agent" }).click();
+  const screen = page.getByTestId("new-agent");
+  const row = screen.locator(".place", { hasText: "Box api" });
+  await expect(row).toContainText("~/work");
+  const ticked = screen.locator(".place[aria-pressed=true]");
+  await expect(ticked).toHaveCount(0);
+  const before = await row.boundingBox();
+  await box("api", "running");
+  await expect(ticked).toHaveText(/work\s*Box api ·\s*~\/work/);
+  expect(await row.boundingBox()).toEqual(before);
+  // It stays ticked when that's no longer the only box, or the box stops.
+  await box("web", "running");
+  await box("api", "stopped");
+  await expect(row).toContainText("Stopped");
+  await expect(ticked).toContainText("Box api");
+  await box("api", "running");
+  await page.evaluate(() => {
+    const store = document.querySelector<
+      HTMLElement & { model: { askRequest(m: { t: string }): unknown } }
+    >("hub-file-view")!.model;
+    const ask = store.askRequest.bind(store);
+    store.askRequest = (m) => {
+      if (m.t === "agent.start") Object.assign(window, { asked: m });
+      return ask(m);
+    };
+  });
+  await screen.getByRole("textbox", { name: "Message" }).fill("Begin");
+  await screen.getByRole("button", { name: "Start", exact: true }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as unknown as { asked?: object }).asked),
+    )
+    .toMatchObject({ box: "api", folder: "work" });
+});
+
 test("New agent explains the selected box and keeps Host distinct", async ({
   page,
 }) => {
@@ -1751,14 +1801,13 @@ test("New agent explains the selected box and keeps Host distinct", async ({
   await page.evaluate(() =>
     window.__mockHub!.upsert(
       [],
-      [
-        {
-          box: "b-work",
-          label: "work",
-          harnesses: ["claude"],
-          phase: "running",
-        },
-      ],
+      // Of two, none is ticked by itself.
+      ["work", "other"].map((label) => ({
+        box: `b-${label}`,
+        label,
+        harnesses: ["claude"],
+        phase: "running",
+      })),
     ),
   );
   await page.getByRole("button", { name: "New agent" }).click();

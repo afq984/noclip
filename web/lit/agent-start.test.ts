@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { firstWords, notThere, takesAgents } from "./agent-start.ts";
+import {
+  firstPlace,
+  firstWords,
+  notThere,
+  recentPlaces,
+  takesAgents,
+} from "./agent-start.ts";
 import type { Box } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
 
@@ -171,4 +177,71 @@ test("why a start can't be made, and only what would work instead", () => {
     ),
     "Host doesn't have Codex. Pick Claude Code.",
   );
+});
+
+const placed = (boxes: Partial<Box>[], agents: object[] = [], more = {}) =>
+  ({
+    ready: true,
+    boxSupport: {
+      harnesses: [
+        { kind: "claude", name: "Claude Code", places: ["host", "box"] },
+      ],
+    },
+    boxes: boxes.map((b) => ({
+      phase: "running",
+      harnesses: ["claude"],
+      ...b,
+    })),
+    agents,
+    ...more,
+  }) as unknown as HubStore;
+const hosted: Partial<Box> = { box: "host", kind: "host" };
+const ran = (term: string, box: string, cwd: string, more = {}) => ({
+  term,
+  cwd,
+  box: { box },
+  ...more,
+});
+
+test("a box where the user has started nothing offers ~/work, and the host its home", () => {
+  const offered = (...given: Parameters<typeof placed>) =>
+    recentPlaces(placed(...given)).map((p) => `${p.box}:${p.folder}`);
+  const boxes = [hosted, { box: "api" }, { box: "web" }];
+  assert.deepEqual(offered(boxes), ["host:", "api:work", "web:work"]);
+  // What another agent started, or noclip itself, is nobody's choice of folder.
+  assert.deepEqual(
+    offered(boxes, [
+      ran("1", "api", "~/src"),
+      ran("2", "web", "~/a", { startedBy: "a-1" }),
+      ran("3", "web", "~/b", { managed: true }),
+    ]),
+    ["api:src", "host:", "web:work"],
+  );
+  // An agent that ran in the home keeps it.
+  assert.deepEqual(offered([{ box: "api" }], [ran("1", "api", "~")]), ["api:"]);
+  // The four newest leave out the box's own folders: it still offers its last.
+  assert.deepEqual(
+    offered(boxes, [
+      ran("1", "api", "~/old"),
+      ran("2", "api", "~/last"),
+      ...[3, 4, 5, 6].map((n) => ran(`${n}`, "host", `~/h${n}`)),
+    ]),
+    ["host:h6", "host:h5", "host:h4", "host:h3", "api:last", "web:work"],
+  );
+});
+
+test("only a first agent's only box is ticked by itself", () => {
+  const api = { box: "api" };
+  assert.deepEqual(firstPlace(placed([hosted, api])), {
+    box: "api",
+    folder: "work",
+  });
+  for (const [why, model] of Object.entries({
+    "only the host": placed([hosted]),
+    "two boxes": placed([api, { box: "web" }]),
+    "a stopped box": placed([{ ...api, phase: "stopped" }]),
+    "an agent on the host": placed([hosted, api], [ran("1", "host", "~/s")]),
+    "not read yet": placed([api], [], { ready: false }),
+  }))
+    assert.equal(firstPlace(model), undefined, why);
 });

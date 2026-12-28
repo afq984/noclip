@@ -668,8 +668,10 @@ agents, and box tools come later.
 
 **+** in the list's header, or Alt+A, opens "New agent": an empty conversation that says where its
 agent will start. At a desk its × leads back to the screen it was opened over. It's there where the hub can start an agent in the host or in a box. The places are
-the folders of the agents the user started, newest first, then the home of each place with none, and
-the first time none is ticked. Beside **Start** are the choice of harness, once there are two, the
+the folders of the last four agents the user started, newest first, then one for each place with none
+among them: Host's home, and in a box the folder its last agent ran in, or `~/work` where the user has
+started none. The hub makes that folder as the agent starts. The first time none is ticked, unless the
+user has started no agent yet and has just one box, which takes agents: then its folder is. Beside **Start** are the choice of harness, once there are two, the
 last picked first, and the model button. A harness whose report has no `models` has no button there but
 "Model as set in" and its name. One whose report has `asSet` shows the same until the place has its list;
 then there is the button, which says those words until another model is picked, and they are the list's
