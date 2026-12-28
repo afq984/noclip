@@ -102,7 +102,7 @@ type SlashCommand struct {
 func KeepGone(old, now []SlashCommand) []SlashCommand {
 	gone := 0
 	for _, c := range old {
-		if c.Path != "" && gone < maxSkills && !slices.ContainsFunc(now, func(n SlashCommand) bool { return n.Name == c.Name }) {
+		if c.Path != "" && gone < maxGone && !slices.ContainsFunc(now, func(n SlashCommand) bool { return n.Name == c.Name }) {
 			now = append(now, SlashCommand{Name: c.Name, Path: c.Path, Gone: true})
 			gone++
 		}
@@ -135,6 +135,10 @@ var TerminalOnly = strings.Fields(`agents approve apps archive btw cd clear conf
 	subagents theme title tui usage vim voice warnings worktree`)
 
 const maxSkills = 200
+
+// maxGone is far more than go while a draft is open. The longest gone are forgotten first, and the
+// name of one is a plain word again.
+const maxGone = 5000
 
 // commands has the user's skills and the folder's first, then Codex's own. Of two with one name the
 // first counts, and Codex's commands before any skill, as in its terminal.

@@ -169,8 +169,14 @@ func TestKeepGone(t *testing.T) {
 	if list = KeepGone([]SlashCommand{a}, many); len(list) != maxSkills+1 || !list[maxSkills].Gone {
 		t.Errorf("%d, %+v", len(list), list[len(list)-1])
 	}
-	if list = KeepGone(many, []SlashCommand{a, b}); len(list) != maxSkills+2 || len(KeepGone(list, []SlashCommand{{Name: Review}})) != maxSkills+1 {
-		t.Errorf("%d", len(list))
+	// The longest gone are the first to be forgotten.
+	many = many[:0]
+	for i := range maxGone {
+		many = append(many, SlashCommand{Name: fmt.Sprint("s", i), Path: "/s"})
+	}
+	list = KeepGone(KeepGone(many, []SlashCommand{a}), nil)
+	if len(list) != maxGone || list[0].Name != "a" || list[maxGone-1].Name != fmt.Sprint("s", maxGone-2) {
+		t.Errorf("%d, %+v", len(list), list[len(list)-1])
 	}
 }
 

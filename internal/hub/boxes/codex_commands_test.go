@@ -342,6 +342,18 @@ func TestCodexCommandLines(t *testing.T) {
 	p.exec(t, "UPDATE codex_lists SET list='[]'")
 	turnedDown("a skill that noclip has nothing of any more", "skill_gone")
 
+	// One that the app may still offer in an open draft is no plain text, however many came and went.
+	p.writes(t, p.k, changed)
+	lists(tidySkill)
+	p.writes(t, p.k, changed)
+	lists(full)
+	p.writes(t, p.k, changed)
+	lists(mends)
+	p.writes(t, p.k, changed)
+	lists("[]")
+	hold("/tidy up")
+	turnedDown("a skill that went before the message came", "skill_gone")
+
 	// Codex can't say what it has now: what noclip had isn't used, nor is a late answer.
 	p.writes(t, p.k, changed)
 	lists(tidySkill)
