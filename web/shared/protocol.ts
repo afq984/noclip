@@ -400,6 +400,8 @@ export interface BoxHarness {
   midTurn?: true;
   /** What an agent takes as commands before `agent.commands` has any of it. Absent: nothing is one. */
   commands?: string[];
+  /** Commands that only the harness's own terminal has: no agent takes them. `commands` and what the agent lists go before. */
+  terminalOnly?: string[];
   /** The program and its arguments that go on with an agent's `sessionId` in a terminal, before the session's ID. */
   terminal?: string[];
   /** A conversation of the host's that noclip didn't start can go on here, where its row says so. */
@@ -609,6 +611,14 @@ export interface AgentCommand {
   /** Not one of the harness's: the user's, the project's, a plugin's or an MCP server's. One
    * named "clear" stands in the place of the harness's. */
   own?: true;
+  /** The draft's files and comments go with it, though it isn't `own`. */
+  files?: true;
+  /** It takes no words: with some, the hub refuses the message (`takes_no_words`). */
+  bare?: true;
+  /** It has a turn of its own, after the open one, which takes no message. */
+  alone?: true;
+  /** A skill that the agent had and hasn't any more. The hub refuses a message that begins with it (`skill_gone`). */
+  gone?: true;
 }
 /** One subagent or command that runs in the background. */
 export interface BackgroundTask {
@@ -709,6 +719,8 @@ export interface Agent extends ChatAgent {
   driver?: Driver;
   /** A box agent's open turn: the hub's own handle, new for every turn. Interrupt names it. */
   turn?: string;
+  /** The open turn takes no message, as while Codex compacts: each waits for its end. */
+  turnAlone?: true;
   /** A box agent's open questions, oldest first. Box agents never carry `ask`. */
   questions?: BoxQuestion[];
   /** How many more are open than `questions` shows. */
@@ -936,6 +948,8 @@ export type Reason =
   | "box_unavailable"
   /** A box send's run was replaced; or, after its write was committed, the box says nothing was written. */
   | "run_changed" | "not_written"
+  /** A box agent's command: words follow it, and it takes none; or it's a skill that has gone. */
+  | "takes_no_words" | "skill_gone"
   | "turn_changed"
   /** An answer to a box agent: the question was withdrawn or its turn is over; or another answer was first. */
   | "question_gone" | "question_answered";

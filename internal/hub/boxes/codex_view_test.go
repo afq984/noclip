@@ -248,8 +248,8 @@ func TestCodexLeftOut(t *testing.T) {
 		check(t, err)
 		f.ready(t, id, a.Agent)
 		is("resumed")
-		if _, top, err := f.m.saidOf(t.Context(), viewKey{id, a.Agent}); err != nil || (top != nil) != (i == 0) {
-			t.Errorf("agent %d after a Resume: %+v (%v)", i, top, err)
+		if said, err := f.m.saidOf(t.Context(), viewKey{id, a.Agent}); err != nil || (said.Top != nil) != (i == 0) {
+			t.Errorf("agent %d after a Resume: %+v (%v)", i, said.Top, err)
 		}
 	}
 	if n := count(t, f.db, "box_events WHERE kind='leftOut' AND decision='applied'"); n != 6 {
@@ -262,7 +262,7 @@ func TestCodexLeftOut(t *testing.T) {
 func TestViewsCodexBegins(t *testing.T) {
 	for exited, want := range map[bool]string{false: "text:All do", true: "text:All do|notice"} {
 		w := newWorld(t)
-		w.m.convs.said = func(context.Context, viewKey) ([]codex.Asked, *transcript.Notice, error) { return nil, nil, nil }
+		w.m.convs.said = func(context.Context, viewKey) (codex.Said, error) { return codex.Said{}, nil }
 		a := w.agent("b", "x")
 		k := viewKey{"b", "x"}
 		is := func(got viewRecord) {

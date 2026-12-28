@@ -40,6 +40,21 @@ type state struct {
 	Steered string `json:",omitempty"`
 	Heard   string `json:",omitempty"`
 	Ended   string `json:",omitempty"`
+	// Compacts is the user's /compact that Codex has accepted and not begun. Its answer doesn't
+	// name the turn, which is the one whose first item compacts. First is that of the last turn:
+	// its type, once there is one.
+	Compacts string `json:",omitempty"`
+	First    string `json:",omitempty"`
+	Turn     string `json:",omitempty"`
+	// Alone is the open turn if that is a compact or a review. It takes no message. Inner is the
+	// turn that Codex says it began within a review, and whose end it doesn't tell.
+	Alone   string `json:",omitempty"`
+	Reviews bool   `json:",omitempty"`
+	Inner   string `json:",omitempty"`
+	// Listed says that Codex has answered which skills there are, and hasn't said since that they
+	// changed, as it did so many times.
+	Listed  bool `json:",omitempty"`
+	Changes int  `json:",omitempty"`
 	// Open says that Codex didn't go on with the thread, as another Codex had it open.
 	Open bool `json:",omitempty"`
 }
@@ -48,7 +63,7 @@ type state struct {
 // model writes.
 func BetweenSteps(saved []byte) bool {
 	var s state
-	return json.Unmarshal(saved, &s) == nil && s.Between
+	return json.Unmarshal(saved, &s) == nil && s.Between && s.Alone == ""
 }
 
 // Stderr is the end of what the process printed for people, and why it refused a step of
@@ -195,7 +210,18 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 		if err != nil || p.ThreadID == "" || p.Turn.ID == "" {
 			return false
 		}
+		// Only the first within a review. Any other is a turn that noclip knows nothing of.
+		if s.Reviews && p.Turn.ID != s.Alone && (f.Method == "turn/started" && s.Inner == "" || p.Turn.ID == s.Inner) {
+			s.Inner = strings.Clone(p.Turn.ID)
+			return true
+		}
 		o.Kind, o.Turn = "turn", p.Turn.ID
+		if f.Method == "turn/started" {
+			s.Turn, s.First = strings.Clone(o.Turn), ""
+		} else if s.Compacts != "" && s.Turn == o.Turn && s.First == "" { // ended before it did anything
+			out.Observations = append(out.Observations, s.compacts(end))
+			o.Ordinal = 1
+		}
 		if f.Method == "turn/completed" {
 			// Unknown statuses stop the reader. Guessing an end could release held input.
 			if p.Turn.Status != "completed" && p.Turn.Status != "interrupted" && p.Turn.Status != "failed" {
@@ -214,10 +240,13 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 		s.Worked, s.Between = false, false
 		if o.Kind == "result" {
 			s.Ended = strings.Clone(o.Turn)
+			if s.Alone == o.Turn {
+				s.Alone, s.Inner, s.Reviews = "", "", false
+			}
 			// What a turn hasn't taken by its end it never does.
 			if s.Steered != "" {
 				out.Observations = append(out.Observations, adapter.Observation{Kind: "untaken", Correlation: s.Steered, Turn: o.Turn, End: end, Payload: json.RawMessage("{}")})
-				s.Steered, o.Ordinal = "", 1
+				s.Steered, o.Ordinal = "", o.Ordinal+1
 			}
 		}
 	case f.Method == "item/started", f.Method == "item/completed", f.Method == "item/agentMessage/delta",
@@ -232,10 +261,15 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 			if taken := s.begin(f.Params); taken != "" {
 				o.Kind, o.Correlation, o.Turn = "receipt", taken, p.TurnID
 			}
+			if s.Compacts != "" && s.Turn != "" && s.Turn == p.TurnID && s.First == compaction {
+				o = s.compacts(end)
+			}
 		}
 	case f.Method == "thread/tokenUsage/updated":
 		// Codex counts once a step's tools have ended, and right before it asks the model again.
 		s.Worked, s.Between = false, s.Between || s.Worked
+	case f.Method == "skills/changed":
+		s.Listed, s.Changes = false, s.Changes+1
 	case f.Method == "configWarning":
 		if n := leftOut(f.Params); n != nil {
 			o.Kind, o.Payload = "leftOut", payload(n)
@@ -288,6 +322,9 @@ func (s *state) begin(params json.RawMessage) (taken string) {
 	if json.Unmarshal(params, &p) != nil {
 		return ""
 	}
+	if s.First == "" {
+		s.First = strings.Clone(head(p.Item.Type, 64))
+	}
 	switch p.Item.Type {
 	case "userMessage":
 		if len(p.Item.ClientID) > maxID {
@@ -335,7 +372,7 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 		Model, ReasoningEffort any
 	}
 	switch method {
-	case "initialize", "turn/interrupt", "thread/start", "thread/resume", "turn/start", steer:
+	case "initialize", "turn/interrupt", "thread/start", "thread/resume", "turn/start", steer, reviewStart:
 		if f.Result != nil && (f.Result[0] != '{' || json.Unmarshal(f.Result, &result) != nil) {
 			return false
 		}
@@ -373,12 +410,30 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 			s.Steered = strings.Clone(key)
 			return true
 		}
-	case "turn/start":
+	case skillsList:
+		s.Listed = true // also if Codex can't say it: no message waits for that
+		if list, ok := commands(f.Result); ok {
+			o.Kind, o.Payload = "commands", payload(object{"commands": list})
+		}
+	case compactStart:
+		if f.Error == nil {
+			if s.Compacts = strings.Clone(key); s.First != compaction {
+				return true
+			}
+			o = s.compacts(o.End) // it had begun before Codex answered
+			break
+		}
+		o.Kind = "declined"
+	case "turn/start", reviewStart:
 		o.Kind = "declined"
 		if f.Result != nil {
 			o.Kind, o.Turn = "receipt", result.Turn.ID
 			if o.Turn == "" || len(o.Turn) > maxID {
 				return false
+			}
+			if method == reviewStart {
+				s.Reviews = true
+				s.Alone, s.Inner, o.Payload = strings.Clone(o.Turn), "", payload(object{"command": Review})
 			}
 		}
 	}

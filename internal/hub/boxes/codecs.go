@@ -32,12 +32,15 @@ type codec struct {
 	assigns       bool                                                           // the harness assigns the session
 	receipt       func(adapter.Observation) []byte                               // the harness can open a turn at a receipt
 	opens         bool                                                           // the write of a prompt opens its turn: nothing that comes says so
+	commands      func() []codex.SlashCommand                                    // what an agent takes that has listed none; nil: nothing
 	view          *viewHooks
 	launch        func(*router, context.Context, startIntent, registryScan, messaging, startIn) (start, error)
 	modes         []string // those that an agent of it can be saved in
 	noAsk         string   // the resolved mode that can start another harness
 	dispatch      func(context.Context, *sql.Conn, *gate, *input, string) (bool, error)
+	turnsDown     func(context.Context, *sql.DB, *input) (reason string, err error) // why a held message can't go at all, or ""; nil: each can
 	interrupt     func(input, string, string) (inputLine, error)
+	inner         func(state []byte, turn string) (names string, told bool) // what an Interrupt of the open turn names, and whether the harness has said it; nil: that turn
 	stop          func(input, claude.Checkpoint, string, string) (inputLine, bool, error)
 	refuse        func(string, permission) (inputLine, error)
 }
@@ -126,15 +129,20 @@ func init() {
 			},
 			dispatch: func(ctx context.Context, c *sql.Conn, _ *gate, w *input, turn string) (bool, error) {
 				ok, err := takesNext(ctx, c, *w, turn)
-				if ok {
-					err = encodeHeld(ctx, c, w, turn)
+				if err != nil || !ok {
+					return false, err
 				}
-				return ok, err
+				return encodeHeld(ctx, c, w, turn)
 			},
-			interrupt: codexInterrupt,
-			stop: func(w input, _ claude.Checkpoint, session, turn string) (inputLine, bool, error) {
-				line, err := codexInterrupt(w, session, turn)
-				return line, err == nil, nil // without a turn, just close the input
+			turnsDown: func(ctx context.Context, db *sql.DB, w *input) (string, error) {
+				_, _, reason, err := codexSkill(ctx, db, w)
+				return reason, err
+			},
+			interrupt: codexInterrupt, inner: codex.OpenTurn, commands: codex.Commands,
+			stop: func(w input, p claude.Checkpoint, session, turn string) (inputLine, bool, error) {
+				names, told := codex.OpenTurn(p.State, turn)
+				line, err := codexInterrupt(w, session, names)
+				return line, err == nil && told, nil // without a turn that can be named, just close the input
 			},
 			refuse: func(id string, p permission) (inputLine, error) {
 				return codexLine(codex.RefuseLine(id, p.request, p.method))

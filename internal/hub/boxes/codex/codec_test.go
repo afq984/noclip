@@ -43,13 +43,13 @@ func TestStdio(t *testing.T) {
 	start := Start{Folder: "/home/test/project", Instructions: "Fixture instructions."}
 	line(InitializeLine(id(1)))
 	line(ThreadLine(id(2), start))
-	line(PromptLine(id(3), thread, "First", "", ""))
-	line(PromptLine(id(4), thread, "Second", "", ""))
+	line(PromptLine(id(3), thread, "First", nil, "", ""))
+	line(PromptLine(id(4), thread, "Second", nil, "", ""))
 	line(InterruptLine(id(5), thread, "10000000-0000-4000-8000-000000000004"))
 	start.Thread = thread
 	line(InitializeLine(id(1)))
 	line(ThreadLine(id(2), start))
-	line(PromptLine(id(6), thread, "Third", "", ""))
+	line(PromptLine(id(6), thread, "Third", nil, "", ""))
 	line(RefuseLine(id(7), "0", "item/commandExecution/requestApproval"))
 	var requests, first, second bytes.Buffer
 	stdout := &first
@@ -260,11 +260,11 @@ func TestCommandAndLines(t *testing.T) {
 	if _, err := InterruptLine(id(1), thread, ""); err == nil {
 		t.Fatal("missing turn")
 	}
-	if _, err := PromptLine(id(1), thread, "\xff", "", ""); err == nil {
+	if _, err := PromptLine(id(1), thread, "\xff", nil, "", ""); err == nil {
 		t.Fatal("invalid UTF-8")
 	}
 	text := "line one\n\"line two\" & <三>"
-	line, err := PromptLine(id(1), thread, text, "", "")
+	line, err := PromptLine(id(1), thread, text, nil, "", "")
 	var msg struct {
 		Params struct{ Input []struct{ Text string } }
 	}
@@ -435,7 +435,7 @@ func TestThreadUses(t *testing.T) {
 		}
 	}
 	for want, use := range map[string][2]string{`{}`: {}, `{"model":"big"}`: {"big", ""}, `{"effort":"low","model":"big"}`: {"big", "low"}} {
-		line, err := PromptLine(id(1), thread, "x", use[0], use[1])
+		line, err := PromptLine(id(1), thread, "x", nil, use[0], use[1])
 		var said struct {
 			Method string
 			Params map[string]any

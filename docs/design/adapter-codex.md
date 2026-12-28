@@ -101,7 +101,35 @@ It is between two steps until the model begins a message, a thought or a tool. C
 a call, so a message that comes in the middle of one goes in too. That call is dropped and doesn't run, and the model
 begins anew with the message (**measured** for a command with 0.177.3 and 0.180.0).
 
-What Claude Code makes of a message that begins with a slash (`/clear`, `/model`) isn't Codex's: it gets the text.
+**Commands.** The protocol has no slash commands, but requests that do what some of the terminal's do. All of this is
+**measured** with 0.177.3 and 0.180.0. The hub makes them from the first word of a message of the user's
+(`internal/hub/boxes/codex/commands.go`); what another agent sends never begins with one.
+
+- **`/compact`** is `thread/compact/start`, a turn of its own. The answer is empty and names no turn, and Codex takes no
+  words with it, so the hub refuses a message that has some (`takes_no_words`). It's taken when a turn begins whose first
+  item is `contextCompaction`, or that ends without an item.
+- **`/review`** is `review/start`, also a turn of its own: with words a `custom` target with them, else
+  `uncommittedChanges`. Codex then begins a second turn within it, in the same thread, whose end it never tells. An
+  Interrupt has to name that inner turn: Codex refuses the outer one's name. Until Codex has named it, the hub waits up to
+  1 s and then answers `busy`. Any other turn that begins meanwhile is still a conflict, and suspends the agent.
+- **Both break off an open turn**, so they wait for its end, and Codex refuses each message while they run, so all that
+  comes later waits too. The hub keeps which turns they began (`codex_commands`): the file doesn't say it.
+- **A skill** goes along with the message as a second input, `{type: "skill", name, path}`, into the open turn as well.
+  If its file is gone, Codex says nothing and takes the text alone. So the hub looks the name up as the message goes, and
+  refuses one whose skill has gone (`skill_gone`). The name decides: a skill whose file moved is used from there.
+- **The list** is `skills/list`, asked for before the thread, and again at each `skills/changed`. Until it's there, a message
+  that may name a skill waits. A Codex that answers with an error has no skills. The hub keeps the names of skills that went.
+- **A held message** that begins as a command has a line version of its own (`noclip-codex-slash/1`). A hub from before this
+  doesn't know it: it leaves the message on hold, and those behind it, until the user takes it back.
+- **Going back a version during a review:** the older hub takes the inner turn for a conflict and suspends the agent. Stop
+  and Resume help.
+- **In the file** a compact is a `compacted` row, also one of Codex's own, with the last turn's ID. Its summary is filed as
+  if the agent had said it, with `compaction_output`, and isn't shown. One that failed leaves only the end of its turn, so
+  the hub shows the command above that. A review is `EnteredReviewMode` with what was asked. The reviewer works in a thread
+  of its own, with its own file.
+- **Left out:** `/clear` and `/new` need another thread in the same process. A goal has Codex go on by itself without end
+  (74 turns in 2.5 s with a model that answers at once). A shell command runs outside the sandbox. The names that only the
+  terminal has are in `TerminalOnly`, from the menu of 0.180.0.
 
 **Accepted isn't taken.** Codex answers a `turn/steer` at once and takes the message as it asks the model again, which it
 says by beginning an item with the message's `clientId`. With an Interrupt in between it often never does (**measured**,

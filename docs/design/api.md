@@ -938,7 +938,7 @@ Types: `web/shared/protocol.ts`. One status per box: `web/shared/box-status.ts`.
 they start (`places`, left out where none can), whether a start names a model (`models`), whether a live agent's can
 be changed from its next turn on (`modelNextTurn`, "Models" below), whether a start that names none has that of the
 harness's settings (`asSet`), whether a message goes in during a turn (`midTurn`), which words are commands
-(`commands`), how a session goes on in a terminal (`terminal`), and whether an older conversation can go on here
+(`commands`), which only the harness's own terminal has (`terminalOnly`), how a session goes on in a terminal (`terminal`), and whether an older conversation can go on here
 (`continues`). The app follows this and never the harness's name: what isn't there isn't offered. Of a harness whose
 agents the hub can't start only the name is there. A hub from before `places`, as after going back a version, sends
 none of these: the app then takes a harness whose agents it can start to start wherever a box lists it, with a model
@@ -1393,6 +1393,7 @@ that isn't `done`: held, being written, or written with no word from the agent y
 |---|---|
 | Held | `queued` at `queuePos`, counted from 1 |
 | Cancelled; or before the write the run ended or the agent was suspended: nothing was sent | `done`, cancelled; refused · agent_gone or agent_suspended |
+| Codex's `/compact` with words, or its skill has gone: nothing was sent | `done`, refused · takes_no_words or skill_gone |
 | The write is committed | `sending` |
 | The box says nothing of a message was written | `queued` again, before any later one. If its run takes no more input, `done`, refused · agent_gone or agent_suspended. After three cut writes in a row, `done`, refused · not_written |
 | The turn ended while its Interrupt was being saved: nothing was sent | `done`, refused · turn_changed |
@@ -1518,7 +1519,7 @@ waits for the user (`internal/hub/boxes/models.go`).
 takes is Claude Code's to say, for each agent: they depend on its folder, its version and the user's own files.
 
 - **`agent.commands`** gets what Claude Code said last, from the hub's records, whatever state the agent is in. An entry
-  is `{name, hint?, description?, aliases?, own?}`, in Claude Code's order: the user's and the project's own first. What
+  is `{name, hint?, description?, aliases?, own?, files?, bare?, alone?, gone?}`, in Claude Code's order: the user's and the project's own first. What
   an entry lacks is left out, and one without a usable `name` isn't listed. A `name` can have a space: an MCP server's
   prompt is "server:prompt (MCP)", and a message begins with all of that (**measured** with 2.1.358).
 - **When to ask:** each time the list is to be shown, for instance as the user types "/". There is no event for a change,
@@ -1527,6 +1528,13 @@ takes is Claude Code's to say, for each agent: they depend on its folder, its ve
 - **`own: true`** is one that isn't Claude Code's: of the user's, the project's, a plugin's ("plugin:name") or an MCP
   server's. One of the first two takes the place of Claude Code's own
   with the same name, `clear` too (measured with 2.1.332 and 2.1.358). Then what the app says of `/clear` doesn't hold.
+- **What else an entry says:** `files`: the draft's files and comments go with it, though it isn't the user's own.
+  `bare`: it takes no words, and the hub refuses a message that has some, `takes_no_words`. `alone`: it has a turn of its
+  own, after the open one, and that takes no message: the agent has `turnAlone` meanwhile. `gone`: a skill that the agent
+  had and hasn't any more. It isn't for the menu: the hub refuses a message that begins with it, `skill_gone`. Only Codex's
+  entries have any of these.
+- **Codex** has no commands in its protocol: the hub makes them, `compact` and `review`, and lists each of its skills
+  ([adapter](adapter-codex.md), "Commands").
 - **In the conversation** the message has its `text` as typed, "/name words", with one space between the two. An MCP
   server's prompt has its long name there, "/mcp__server__prompt", as Claude Code files no other, and a command
   that Claude Code runs itself the name that it goes by: "/usage" for "/cost". Only these have the `source` `command`.

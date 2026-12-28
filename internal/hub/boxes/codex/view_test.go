@@ -24,6 +24,7 @@ type page struct {
 	whole   bool // the last update replaced something
 	asked   []Asked
 	top     *transcript.Notice
+	begun   map[string]Begun
 	same    int64
 }
 
@@ -46,7 +47,7 @@ func (p *page) file(rows ...string) {
 
 func (p *page) read() (waiting, unfinished bool) {
 	p.t.Helper()
-	waiting, unfinished, err := p.v.Refresh(p.t.Context(), p.asked, p.top)
+	waiting, unfinished, err := p.v.Refresh(p.t.Context(), Said{Asked: p.asked, Top: p.top, Begun: p.begun})
 	if err != nil {
 		p.t.Fatal(err)
 	}
