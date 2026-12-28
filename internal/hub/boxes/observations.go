@@ -253,7 +253,7 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 			if match.Valid {
 				decision = "applied"
 			}
-		case e.Kind == "turn" || e.Kind == "session" || e.Kind == "question" || e.Kind == "result" || e.Kind == "commands" || e.Kind == "models":
+		case e.Kind == "turn" || e.Kind == "session" || e.Kind == "question" || e.Kind == "result" || e.Kind == "commands" || e.Kind == "models" || e.Kind == "leftOut":
 			decision = "applied"
 		case e.Kind == "answer" || e.Kind == "withdrawn":
 			if e.Turn == "" || e.Question == "" {
@@ -317,6 +317,11 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 		}
 		if decision == "applied" && e.Kind == "session" && batch != nil && report(batch.in.Harness).ModelNextTurn {
 			if err := sessionUses(ctx, c, k, e.Payload); err != nil {
+				return err
+			}
+		}
+		if decision == "applied" && promptResult {
+			if err := errors.Join(tellAll(ctx, c, k, e.Turn, cancels), crossedCancel(ctx, c, k, e.Turn)); err != nil {
 				return err
 			}
 		}

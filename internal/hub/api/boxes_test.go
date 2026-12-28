@@ -536,6 +536,7 @@ func TestResumeAgentAnswers(t *testing.T) {
 		{boxes.Refusal("session_held"), `{"code":"session_held","t":"err"}`},
 		{boxes.Refusal("scan_incomplete"), `{"code":"scan_incomplete","t":"err"}`},
 		{fmt.Errorf("%w: cut", boxes.Refusal("scan_failed")), `{"code":"scan_failed","t":"err"}`},
+		{fmt.Errorf("%w: %w: x", boxes.ErrNotOpen, boxes.Refusal("mode_unknown")), `{"code":"mode_unknown","t":"err"}`},
 		{&boxes.FolderError{Why: "missing", Folder: "~/w"}, `{"code":"bad_request","detail":{"folder":"~/w","reason":"folder","why":"missing"},"t":"err"}`},
 		{BoxesOff("the hub listens on TCP"), `{"code":"box_unavailable","detail":{"reason":"failed"},"t":"err"}`},
 		{boxes.ErrKeyReused, `{"code":"rid_conflict","t":"err"}`},

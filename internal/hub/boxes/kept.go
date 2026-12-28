@@ -24,6 +24,7 @@ import (
 var (
 	keptPiece int64 = 16 << 20 // the size of one file
 	keptTotal int64 = 4 << 30  // of all of them; the hub deletes none but a long stream's middle
+	syncKept        = (*os.File).Sync
 )
 
 const keptLast = 2 // the pieces kept beside a stream's first
@@ -198,6 +199,9 @@ func (r *router) setUnreadAside(ctx context.Context, known []child, pass outputP
 // saved is how much the hub has used, where they begin. With confirm it lets the
 // box drop each part once it's on disk. It returns how many bytes it added.
 func (r *router) keep(ctx context.Context, k child, stream string, saved, end int64, confirm bool) (added int64, err error) {
+	if saved >= end {
+		return 0, nil
+	}
 	prefix := r.local.keptPrefix(k, stream)
 	pieces, total, err := kept(prefix)
 	if err != nil {
@@ -205,30 +209,52 @@ func (r *router) keep(ctx context.Context, k child, stream string, saved, end in
 	}
 	at := saved
 	if n := len(pieces); n != 0 {
-		at = max(at, pieces[n-1].at+pieces[n-1].size)
-	}
-	if at >= end {
-		return 0, nil
+		// A previous save may have stopped before syncing the file or folder.
+		last := pieces[n-1]
+		if err := syncPath(piecePath(prefix, last.at)); err != nil {
+			return 0, err
+		}
+		at = max(at, last.at+last.size)
 	}
 	dir := filepath.Dir(prefix)
+	if at >= end {
+		return 0, syncPath(dir)
+	}
+	if confirm && len(pieces) != 0 { // an earlier save may have left the name unsynced
+		if err := syncPath(dir); err != nil {
+			return 0, err
+		}
+	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return added, err
 	}
 	var f *os.File
+	var synced int64
+	syncFile := func() error {
+		// A second sync can succeed after losing the writes. Make the
+		// next pass read them from the box again.
+		if err := syncKept(f); err != nil {
+			return errors.Join(err, f.Truncate(synced))
+		}
+		return nil
+	}
 	// With confirm a part must be on disk before the box drops it. Else a file is
 	// synced once, before it's closed, and nothing is given up until all are.
 	done := func() error {
-		if confirm {
-			return f.Close()
+		var err error
+		if !confirm {
+			err = syncFile()
 		}
-		return errors.Join(f.Sync(), f.Close())
+		err = errors.Join(err, f.Close())
+		f = nil
+		return err
 	}
 	defer func() {
 		if f != nil {
 			err = errors.Join(err, done())
 		}
-		if err == nil {
-			err = syncDir(dir)
+		if err == nil && !confirm {
+			err = syncPath(dir)
 		}
 	}()
 	for at < end {
@@ -269,14 +295,16 @@ func (r *router) keep(ctx context.Context, k child, stream string, saved, end in
 			if f, err = os.OpenFile(piecePath(prefix, pieces[len(pieces)-1].at), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0600); err != nil {
 				return added, err
 			}
+			synced = pieces[len(pieces)-1].size
 		}
 		if _, err := f.Write(o.Data); err != nil {
 			return added, err
 		}
 		if confirm {
-			if err := f.Sync(); err != nil {
+			if err := syncFile(); err != nil {
 				return added, err
 			}
+			synced += size
 		}
 		pieces[len(pieces)-1].size += size
 		total, at, added = total+size, at+size, added+size
@@ -287,6 +315,11 @@ func (r *router) keep(ctx context.Context, k child, stream string, saved, end in
 			total -= pieces[1].size
 			pieces = slices.Delete(pieces, 1, 2)
 		}
+		if confirm && !fits { // the next read gives up the start of a new file
+			if err := syncPath(dir); err != nil {
+				return added, err
+			}
+		}
 	}
 	if confirm {
 		if _, err := r.client.Read(ctx, k.Process, stream, at, at); err != nil {
@@ -296,10 +329,10 @@ func (r *router) keep(ctx context.Context, k child, stream string, saved, end in
 	return added, nil
 }
 
-func syncDir(dir string) error {
-	f, err := os.Open(dir)
+func syncPath(path string) error {
+	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
-	return errors.Join(f.Sync(), f.Close())
+	return errors.Join(syncKept(f), f.Close())
 }

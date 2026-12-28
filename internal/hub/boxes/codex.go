@@ -132,10 +132,7 @@ func endedTurns(ctx context.Context, c *sql.Conn, k child, events []event) (map[
 func takesNext(ctx context.Context, c *sql.Conn, w input, turn string) (ok bool, err error) {
 	var barred bool
 	var state []byte
-	err = c.QueryRowContext(ctx, `SELECT ?4=(SELECT min(hub_id) FROM box_requests INDEXED BY box_request_held WHERE box=?1 AND job=?5 AND state='held')
-		AND NOT EXISTS (SELECT 1 FROM devices WHERE id=?6 AND revoked_at IS NOT NULL)
-		AND NOT EXISTS (SELECT 1 FROM box_inputs WHERE box=?1 AND instance=?2 AND process=?3 AND outcome='pending')
-		AND coalesce((SELECT EXISTS (SELECT 1 FROM box_events e INDEXED BY box_event_match
+	err = c.QueryRowContext(ctx, `SELECT `+oldestHeld+` AND coalesce((SELECT EXISTS (SELECT 1 FROM box_events e INDEXED BY box_event_match
 				WHERE e.box=r.box AND e.matched_hub_id=r.hub_id AND e.kind='receipt' AND e.decision='applied')
 			FROM box_inputs i JOIN box_requests r USING(box,source,request_key)
 			WHERE i.box=?1 AND i.instance=?2 AND i.process=?3 AND r.kind='message' ORDER BY i.input_id DESC LIMIT 1),1),
@@ -169,9 +166,7 @@ func encodeHeld(ctx context.Context, c *sql.Conn, w *input, turn string) error {
 	if err != nil {
 		return err
 	}
-	w.inputLine, w.LineBytes = line, len(line.Body)
-	return changeOne(ctx, c, "UPDATE box_requests SET body=?,line_version=?,line_bytes=? WHERE box=? AND hub_id=? AND state='held'",
-		w.Body, w.LineVersion, w.LineBytes, w.Box, w.HubID)
+	return sendAs(ctx, c, w, line)
 }
 
 // settleSteer does what Codex said of a message put into its open turn, once that and the

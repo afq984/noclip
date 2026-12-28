@@ -18,8 +18,11 @@ func agyCodec() codec {
 		line: agy.LineVersion, text: agy.PromptText, decode: agy.DecodeRead, suspends: agy.Suspends, stderr: agy.Stderr,
 		payload: agy.PayloadVersion, assigns: true, first: "handshake", last: "session",
 		launch: (*router).startAgy, step: (*router).agyStep, match: matchAgy,
-		earlyRefusal: true, offsetRefusal: true,
+		earlyRefusal: true, offsetRefusal: true, opens: true, dispatch: agyTakesNext, modes: []string{"default", "fullAccess"},
 		refuse: func(id string, p permission) (inputLine, error) { return agyLine(agy.RefuseLine(id, p.request)) },
+		interrupt: func(w input, session, _ string) (inputLine, error) {
+			return agyLine(agy.InterruptLine(claude.LineID(w.Box, w.Source, w.Key), session))
+		},
 		// Stop closes stdin. There is no safe second cancel on this protocol.
 	}
 }
@@ -62,6 +65,30 @@ func (r *router) startAgy(ctx context.Context, i startIntent, _ registryScan, ms
 
 func agyLine(l adapter.Line, err error) (inputLine, error) {
 	return inputLine{LineID: l.ID, LineVersion: agy.LineVersion, Body: l.Bytes}, err
+}
+
+// agyTakesNext makes the oldest message on hold the next prompt, if no turn is open. Antigravity
+// doesn't say that it took one, so the turn opens in the transaction that saves the write. Only the
+// answer to the prompt ends it.
+func agyTakesNext(ctx context.Context, c *sql.Conn, _ *gate, w *input, turn string) (bool, error) {
+	var ok bool
+	var session string
+	if err := c.QueryRowContext(ctx, `SELECT `+oldestHeld+`,(SELECT session FROM box_starts WHERE box=?1 AND job=?5)`,
+		w.Box, w.Instance, w.Process, w.HubID, w.Job, w.Source).Scan(&ok, &session); err != nil || !ok || turn != "" {
+		return false, err
+	}
+	line, err := agyLine(agy.PromptLine(w.LineID, session, w.heldText()))
+	if err != nil {
+		return false, err
+	}
+	if err := sendAs(ctx, c, w, line); err != nil {
+		return false, err
+	}
+	if err := changeOne(ctx, c, "INSERT INTO agy_prompts(box,hub_id) VALUES(?,?)", w.Box, w.HubID); err != nil {
+		return false, err
+	}
+	return true, changeOne(ctx, c, "UPDATE box_drivers SET turn=? WHERE box=? AND job=? AND disposition='live' AND turn IS NULL",
+		w.LineID, w.Box, w.Job)
 }
 
 func (r *router) agyStep(ctx context.Context, k child, kind string) (input, error) {

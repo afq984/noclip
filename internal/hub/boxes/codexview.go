@@ -2,27 +2,39 @@ package boxes
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
+	"strings"
 
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
+	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
 // codexView is a Codex agent's conversation on the host, whose files the hub reads itself.
 type codexView struct {
 	*codex.View
-	asked func(context.Context) ([]codex.Asked, error)
+	said func(context.Context) ([]codex.Asked, *transcript.Notice, error)
 }
 
 func (v *codexView) Refresh(ctx context.Context, _ rangeReader) (waiting, unfinished bool, err error) {
-	asked, err := v.asked(ctx) // first, so that the file has what asked
+	asked, top, err := v.said(ctx) // first, so that the file has what asked
 	if err == nil {
-		waiting, unfinished, err = v.View.Refresh(ctx, asked)
+		waiting, unfinished, err = v.View.Refresh(ctx, asked, top)
 	}
 	return waiting, unfinished, viewError(err)
+}
+
+// saidOf is what a Codex agent said to noclip that its conversation shows.
+func (m *Manager) saidOf(ctx context.Context, k viewKey) (asked []codex.Asked, top *transcript.Notice, err error) {
+	if asked, err = m.askedOf(ctx, k); err == nil {
+		top, err = m.leftOutOf(ctx, k)
+	}
+	return asked, top, err
 }
 
 // askedOf is all that a Codex agent asked and noclip refused, in the order asked.
@@ -46,6 +58,31 @@ func (m *Manager) askedOf(ctx context.Context, k viewKey) (all []codex.Asked, er
 		all = append(all, a)
 	}
 	return all, rows.Err()
+}
+
+// leftOutOf says that Codex didn't use the settings of a new agent's folder, or is nil. A Resume
+// says nothing of its own.
+func (m *Manager) leftOutOf(ctx context.Context, k viewKey) (n *transcript.Notice, err error) {
+	var payload []byte
+	var folder string
+	err = m.store.DB.QueryRowContext(ctx, `SELECT e.payload,coalesce(s.folder,'') FROM `+starts+` s JOIN box_events e INDEXED BY box_event_turn USING(box,instance,process)
+		WHERE s.box=? AND s.agent=? AND s.harness='codex' AND s.operation='create' AND e.kind='leftOut' AND e.decision='applied'
+		ORDER BY e.end_offset LIMIT 1`, k.box, k.agent).Scan(&payload, &folder)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	} else if err != nil || json.Unmarshal(payload, &n) != nil || n == nil || n.LeftOut == nil {
+		return nil, err
+	}
+	// Codex reads the settings of the agent's folder and of those above it. A line break in a
+	// folder's name can make its warning seem to name another.
+	n.LeftOut.Folders = slices.DeleteFunc(n.LeftOut.Folders, func(named string) bool {
+		of, ok := strings.CutSuffix(named, "/.codex")
+		return !ok || of != folder && !strings.HasPrefix(folder, of+"/")
+	})
+	if len(n.LeftOut.Folders) == 0 {
+		return nil, nil
+	}
+	return n, nil
 }
 
 func (v *codexView) Older(ctx context.Context, gen string, id int64, _ rangeReader) ([]conv.Entry, bool, error) {

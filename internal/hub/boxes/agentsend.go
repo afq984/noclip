@@ -251,7 +251,7 @@ func (m *Manager) saveAgentStart(ctx context.Context, s Setup, q AgentRequest, r
 		return "", ErrNotOffered
 	}
 	other := q.Harness != "" && q.Harness != harness
-	if other && (!codecs[harness].offered || mode == "" || mode != codecs[harness].noAsk) {
+	if !keepsTo(harness, mode) || other && (!codecs[harness].offered || mode == "" || mode != codecs[harness].noAsk) {
 		return "", ErrNotOffered
 	}
 	if other || len(report(harness).Modes) == 0 {
