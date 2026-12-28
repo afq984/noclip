@@ -168,10 +168,13 @@ func TestSendComments(t *testing.T) {
 	}
 	boxed := f.owner(t, f.made, "boxed")
 	q.Box, q.Agent, q.Run, q.RID = f.made, boxed.Agent, boxed.Run, randomRID()
-	if s := say(q); s.Reason != "not_supported" {
-		t.Fatal("a box took attachments", s)
+	if s := say(q); s.Reason != "" {
+		t.Fatal(s)
 	}
-	q.RID, q.Blocks = randomRID(), nil
+	if got := f.heard(t, boxed, id); got != want+filepath.Join(f.s.Home, attachedDir, id, "notes.md") {
+		t.Fatal(got)
+	}
+	q.RID, q.Blocks, q.Text = randomRID(), nil, "without a file"
 	if s := say(q); s.Reason != "" {
 		t.Fatal(s)
 	}
@@ -182,7 +185,7 @@ func TestSendComments(t *testing.T) {
 	if _, err := f.m.Send(t.Context(), q, 1<<10, 8); err == nil || err.Error() != "rid_conflict" {
 		t.Fatal("different comments on replay", err)
 	}
-	if got := f.heard(t, boxed, "Comment: why"); got != strings.TrimSuffix(want, "\n\n"+attachedNote+"\n> ") {
+	if got := f.heard(t, boxed, q.Text); got != withComments(q.Text, comments) {
 		t.Fatal(got)
 	}
 }
