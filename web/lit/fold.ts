@@ -225,6 +225,8 @@ export type Folds = {
   hidden: Set<string>;
   /** The line that stands for each of them, by the reader's key of the event. */
   standsFor: Map<string, FoldLine>;
+  /** Whether the last turn here ran while on screen and is over. */
+  ended: boolean;
 };
 
 export const noFolds: Folds = {
@@ -232,6 +234,7 @@ export const noFolds: Folds = {
   below: new Map(),
   hidden: new Set(),
   standsFor: new Map(),
+  ended: false,
 };
 
 export function lasted(ms: number) {
@@ -266,6 +269,7 @@ export function folds(
     below: new Map(),
     hidden: new Set(),
     standsFor: new Map(),
+    ended: false,
   };
   for (const s of stretches(events)) {
     const keys = [...(s.opens ? [s.opens] : []), s.events.at(-1)!].map(
@@ -275,6 +279,7 @@ export function folds(
       for (const key of keys) view.live.add(key);
       continue;
     }
+    if (s.tail && keys.some((key) => view.live.has(key))) found.ended = true;
     if (!s.said || s.broken || s.unanswered.some((c) => !now.runs(c.callId)))
       continue;
     const still = new Set(
@@ -293,10 +298,18 @@ export function folds(
         : rows(s, hides, now.thinkingHidden)) < 3
     )
       continue;
-    const open =
-      keys.map((key) => view.chosen.get(key)).find((c) => c !== undefined) ??
+    const chosen = keys
+      .map((key) => view.chosen.get(key))
+      .find((c) => c !== undefined);
+    // A turn that ended on screen stands as it did, with no line: one coming in above its answer
+    // would push down what's being read.
+    if (
+      chosen === undefined &&
       (keys.some((key) => view.live.has(key)) ||
-        (view.since !== undefined && s.last > view.since));
+        (view.since !== undefined && s.last > view.since))
+    )
+      continue;
+    const open = chosen ?? false;
     // What's counted of a turn whose beginning isn't loaded would be a part.
     const partly = !s.opens && now.earlier;
     const line: FoldLine = {

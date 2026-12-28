@@ -138,17 +138,18 @@ test("what still runs stays in sight, and the turn that runs isn't folded", () =
   assert.deepEqual(lines(read(long(), { running: true })), []);
 });
 
-test("a turn that ends on screen stays open, until the conversation is opened again", () => {
+test("a turn that ends on screen gets no line until the conversation is opened again", () => {
   const events = long();
   const view = foldView();
   read(events, { running: true }, view);
-  assert.equal(read(events, {}, view).below.size, 1);
+  assert.deepEqual(lines(read(events, {}, view)), []);
   assert.equal(read(events, {}, view).hidden.size, 0);
   // One that ended before the conversation was opened, or since.
   const later = foldView();
   later.since = Date.parse(ts(9));
   assert.ok(read(events, {}, later).hidden.size > 0);
   later.since = Date.parse(ts(8));
+  assert.deepEqual(lines(read(events, {}, later)), []);
   assert.equal(read(events, {}, later).hidden.size, 0);
   // Chosen by hand, it stays as chosen.
   const [line] = read(events).below.values();

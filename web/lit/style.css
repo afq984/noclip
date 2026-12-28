@@ -2110,6 +2110,12 @@ div.step--said:hover {
   line-height: var(--leading-sm);
   color: var(--accent-text);
 }
+/* Where "Working" stood, once a turn has ended on screen: with the Copy line now above, this keeps
+ * the text where it is. */
+.ended-room {
+  flex: none;
+  height: calc(var(--conv-gap) - var(--space-1));
+}
 .working-text {
   flex: 1;
   min-width: 0;

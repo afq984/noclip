@@ -1383,7 +1383,9 @@ export class HubTranscript extends SignalWatcher(LitElement) {
               : nothing
           }
         </div>`
-      : nothing;
+      : this.folds.ended
+        ? html`<div class="ended-room"></div>`
+        : nothing;
   }
   private renderTranscript() {
     const m = this.model,

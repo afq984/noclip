@@ -1201,8 +1201,9 @@ place, and another closes it.
   in a box or on the host have it: elsewhere, and where a time is missing, "Worked · 14 steps".
   Of a turn whose beginning isn't loaded, "Worked" alone.
 - A turn that had ended when the conversation was opened is folded. One that ends while it's on
-  screen stays open until the conversation is opened again or the user sends. What was opened or
-  closed by hand stays as it was left. Nothing folds by itself while someone reads.
+  screen stands as it did while it ran, with its Copy line at the end and no line above, so nothing
+  moves as it ends; it folds when the user sends or the conversation is opened again. What was
+  opened or closed by hand stays as it was left. Nothing folds by itself while someone reads.
 - The reader's place is kept by a row in sight; the line stands for one that has folded. A jump to
   a hidden row opens its turn. Opening a conversation reads at most one earlier page to fill the
   screen.

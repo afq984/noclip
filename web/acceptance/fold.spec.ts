@@ -159,27 +159,47 @@ test("a finished turn folds to its report and answer, and opens in place", async
   await expect(steps(page)).toHaveCount(0);
 });
 
-test("a turn that ends on screen stays open until a message is sent", async ({
-  page,
-}) => {
-  const { asked, said } = writer();
-  await opened(page, [asked(0, "Hello."), said(1, "Hello to you.")]);
-  await page.evaluate((events) => {
-    window.__mockHub!.setStatus("local", "claude", "working");
-    window.__mockHub!.appendEvents("local", "claude/fixture", events);
-  }, fixed(20));
-  await expect(steps(page)).toHaveCount(3);
-  await expect(lines(page)).toHaveCount(0);
-  await page.evaluate(() =>
-    window.__mockHub!.setStatus("local", "claude", "done"),
-  );
-  await expect(lines(page)).toHaveAttribute("aria-expanded", "true");
-  await expect(steps(page)).toHaveCount(3);
-  await page.locator(".composer textarea").fill("And the docs?");
-  await page.keyboard.press("Enter");
-  await expect(lines(page)).toHaveAttribute("aria-expanded", "false");
-  await expect(steps(page)).toHaveCount(0);
-});
+for (const [filled, before] of [
+  ["short", 0],
+  ["long", 8],
+] as const)
+  test(`a turn that ends on screen moves nothing, and folds at the next message: ${filled}`, async ({
+    page,
+  }) => {
+    const { asked, said } = writer();
+    await opened(page, [
+      ...Array.from({ length: before }, (_, turn) =>
+        fixed(turn * 20 + 100),
+      ).flat(),
+      asked(0, "Hello."),
+      said(1, "Hello to you."),
+    ]);
+    await page.evaluate((events) => {
+      window.__mockHub!.setStatus("local", "claude", "working");
+      window.__mockHub!.appendEvents("local", "claude/fixture", events);
+    }, fixed(20));
+    await expect(prose(page, "Done.").last()).toBeVisible();
+    await expect(page.locator(".working-row")).toBeVisible();
+    const stands = () =>
+      prose(page, "Done.")
+        .last()
+        .evaluate((e) => e.getBoundingClientRect().y);
+    const was = await stands();
+    const folded = await lines(page).count();
+    await page.evaluate(() =>
+      window.__mockHub!.setStatus("local", "claude", "done"),
+    );
+    await expect(page.locator(".working-row")).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Copy answer" }).last(),
+    ).toBeVisible();
+    expect(await stands()).toBeCloseTo(was, 0);
+    await expect(lines(page)).toHaveCount(folded);
+    await page.locator(".composer textarea").fill("And the docs?");
+    await page.keyboard.press("Enter");
+    await expect(lines(page)).toHaveCount(folded + 1);
+    await expect(lines(page).last()).toHaveAttribute("aria-expanded", "false");
+  });
 
 test("a question and a message sent during the turn stay in sight", async ({
   page,
@@ -220,11 +240,16 @@ test("a host agent's line says how long it worked", async ({ page }) => {
     // Newer than anything there, as what has just been written is.
     fixed(900).map((e) => ({ ...e, ts: e.ts!.replace("2026", "2030") })),
   );
+  // It ended while the conversation was on screen, which had nothing in it when opened.
+  await expect(steps(page)).toHaveCount(3);
+  await expect(lines(page)).toHaveCount(0);
+  await page.getByRole("button", { name: /a-6-working/ }).click();
+  await expect(page).toHaveURL(/a-6-working/);
+  await page.getByRole("button", { name: /a-2-idle/ }).click();
   await expect(lines(page).last()).toHaveText(
     "Worked for 4m 12s · 3 steps · 1 failed",
   );
-  // It ended while the conversation was on screen, which had nothing in it when opened.
-  await expect(lines(page).last()).toHaveAttribute("aria-expanded", "true");
+  await expect(lines(page).last()).toHaveAttribute("aria-expanded", "false");
 });
 
 test("older messages that arrive leave what's read where it was", async ({
