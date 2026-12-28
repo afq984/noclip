@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-const Version = "codex7"
+const Version = "codex8"
 
 var hookWrapper = regexp.MustCompile(`(?s)^<hook_prompt(?:[[:space:]]+([^>]*))?>(.*)</hook_prompt>$`)
 var hookRunID = regexp.MustCompile(`(?:^|[[:space:]])hook_run_id[[:space:]]*=`)
