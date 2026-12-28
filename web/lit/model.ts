@@ -1618,7 +1618,7 @@ export class HubStore extends HubState {
     const key =
       p.request.kind === "text" ? p.request.aim.conv : p.transcript?.key;
     if (!key) {
-      // Nowhere to put it back: keep it in the send log, refused, with Edit retained text.
+      // Nowhere to put it back: keep it in the send log, refused, with Edit.
       this.updatePending(p, {
         state: "done",
         result: {

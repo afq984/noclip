@@ -911,7 +911,7 @@ written in, below anything typed since, and says so in the composer's hint line 
 edit, the next send or any change of conversation, and only while that composer is on screen: if the
 composer goes while the note is up (the conversation ends), or was never there, the page's banner says it; if that conversation is
 gone it stays in the send log, refused, with the page's banner. The two verification refusals are the exception: the message may already have been
-delivered, so its text stays in the send log with Edit retained text rather than returning on its
+delivered, so its text stays in the send log with Edit rather than returning on its
 own.
 
 With noclip open in two tabs, neither loses the other's (New agent's draft aside, §4.8): a write

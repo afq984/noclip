@@ -149,7 +149,7 @@ function pendingView(p: Pending, model: HubStore) {
             }
             ${reason === "conversation_moved" ? html`<button data-testid="send-anyway" data-once @click=${() => model.retry(p)}>Send anyway</button>` : nothing}
             <button class="text-button" @click=${() => model.edit(p)}>
-              Edit retained text
+              Edit
             </button>
           </div>`
         : nothing
