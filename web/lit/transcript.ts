@@ -6,6 +6,7 @@ import { SignalWatcher } from "@lit-labs/signals";
 import { canSendAgain, recoveryText } from "../shared/recovery.ts";
 import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+import { keyed } from "lit/directives/keyed.js";
 import { ref } from "lit/directives/ref.js";
 import { repeat } from "lit/directives/repeat.js";
 import type { Page, TranscriptEvent } from "../shared/protocol.ts";
@@ -1190,10 +1191,11 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   private renderTurn() {
     const m = this.model,
       since = m.agent?.turnStartedAt ?? m.agent?.since;
-    // The hub lists no output line for a box's or the host's agent, so nothing is said of its
-    // output: the text growing above may be it.
-    const line =
-      m.agent?.line2?.text ?? (m.agent?.box ? "" : "Waiting for output");
+    // A box's or the host's agent gets the time alone: what it does and writes stands right above.
+    // The list's row keeps its line, where nothing else says it.
+    const line = m.agent?.box
+      ? ""
+      : (m.agent?.line2?.text ?? "Waiting for output");
     const age =
       m.agent?.box && m.agent.stale
         ? asOf(m.agent)
@@ -1276,11 +1278,29 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     const slots = transcriptChats(m, events, rows);
     const pending = chat ? [...slots.pending, ...m.chat.localPending] : [];
     const sub = page && !events.length ? subagentOf(m) : undefined;
+    const opening = !page && !waiting && !unstarted && !cannot && !m.refusal;
+    // Terminal Stop lives in the working row. Keep it available on a slow connection.
+    const loading =
+      opening && !own
+        ? keyed(
+            m.route,
+            html`<div class="opening-page">
+              <div
+                class="chat-edge"
+                role="status"
+                aria-label="Loading conversation"
+              >
+                <span class="spinner" aria-hidden="true"></span>
+              </div>
+              ${agent && !agent.box && !isBoxTarget(agent.m) ? this.renderTurn() : nothing}
+            </div>`,
+          )
+        : nothing;
     return html`<div class="col">
       ${sub ? subagentEmpty(m, sub) : nothing}
       ${page && !page.fromStart ? this.renderEarlier() : nothing}
       ${clearedAbove(m, page)}
-      ${unstarted ? nothing : waiting ? (own && agent.transcript !== false ? nothing : html`<p class="skeleton" role="status">${agent.transcript !== false ? "No conversation yet." : agent.box ? `This version of noclip can't show conversations with ${agent.harnessName}. This one is kept, and shows again after an update.` : "Transcript unavailable for this agent. Use Screen to see its output."}</p>`) : !page && (!own || cannot || m.refusal) ? html`<div class="skeleton">${cannot ?? m.refusal ?? "Loading conversation…"}</div>` : nothing}
+      ${unstarted ? nothing : waiting ? (own && agent.transcript !== false ? nothing : html`<p class="skeleton" role="status">${agent.transcript !== false ? "No conversation yet." : agent.box ? `This version of noclip can't show conversations with ${agent.harnessName}. This one is kept, and shows again after an update.` : "Transcript unavailable for this agent. Use Screen to see its output."}</p>`) : !page && (cannot || m.refusal) ? html`<div class="skeleton">${cannot ?? m.refusal}</div>` : loading}
       ${
         this.turnList.length
           ? html`
@@ -1311,7 +1331,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         (row) => boxPending(m, row, events),
       )}
       ${m.agent?.answered ? html`<div class="receipt" role="status" aria-live="polite" data-testid="ask-receipt"><span class="ok">✓</span><span>${receiptLead(m.receipt(m.agent.answered))} · ${time(m.agent.answered.at)}</span></div>` : nothing}
-      ${this.renderWorking()}
+      ${opening ? nothing : this.renderWorking()}
       ${page?.liveness.reason === "limited" && m.online && !m.refusal ? html`<p class="skeleton" role="status">Live text is held back until the turn ends.</p>` : nothing}
       ${chat && !m.chat.tailReady && m.online ? this.loadingChat() : nothing}
       ${

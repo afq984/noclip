@@ -292,8 +292,8 @@ test.describe("at a desk", () => {
     const row = transcript(page).getByText("Look around").first();
     await row.click();
     await expect(transcript(page)).toContainText("Do it.");
-    // In its row, which may be cut, and once below.
-    await expect(transcript(page).getByText("Look around")).toHaveCount(2);
+    // In its row, and not again below it.
+    await expect(transcript(page).getByText("Look around")).toHaveCount(1);
     // Until the hub tells which one it is, there's nothing to open.
     await expect(opens).toHaveCount(0);
     await runs(page, [{ ...links, call: "c900001" }]);

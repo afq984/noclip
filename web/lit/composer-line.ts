@@ -176,6 +176,16 @@ function howItGoes(
         : afterTurn;
 }
 
+/** Whether an ended box or host agent can be resumed now. */
+export function resumeOffered(model: HubStore, a: Agent) {
+  const box = boxOf(model, a);
+  return (
+    !!a.driver?.resume &&
+    takesAgents(model, box) &&
+    !(box && model.boxAsks.pending(box) === "delete")
+  );
+}
+
 /**
  * The one line under the composer's field, and its button if it has one. Several can be true at
  * once; the first of these is shown:
@@ -228,7 +238,7 @@ export function composerLine(
   const box = boxOf(model, a);
   // The header already says Deleting… and the box takes no more actions.
   if (box && model.boxAsks.pending(box) === "delete") return;
-  if (a.driver?.resume && takesAgents(model, box)) {
+  if (resumeOffered(model, a)) {
     const resume = model.boxResumes.of(a);
     const trouble = resume?.trouble;
     // A refusal is long: it stands above the field, and the line keeps to what's short. "Resume

@@ -71,10 +71,16 @@ func offerAgy(on bool) {
 	codecs["agy"] = codec
 }
 
+// hidesAgy is a hub that offers no Antigravity agents. It comes before the fleet.
+func hidesAgy(t *testing.T) {
+	t.Helper()
+	offerAgy(false)
+	t.Cleanup(func() { offerAgy(true) })
+}
+
 func agyFleet(t *testing.T) *fleet {
 	t.Helper()
-	offerAgy(true)
-	t.Cleanup(func() { offerAgy(false) })
+	t.Cleanup(func() { offerAgy(true) }) // a test may hide it
 	f := hostFleet(t)
 	f.s.Host.RunKey = []byte("stand-in")
 	f.paired(t, "device")
@@ -137,7 +143,7 @@ func TestAgyHost(t *testing.T) {
 		check(t, err)
 		return string(b)
 	}
-	if read("args") != "acp --stdio\n" || !strings.Contains(read("env"), msgwire.TokenEnv+"=") ||
+	if read("args") != "acp --stdio --dangerously-skip-permissions\n" || !strings.Contains(read("env"), msgwire.TokenEnv+"=") ||
 		strings.Count(read("in"), "Started by owner") != 1 || strings.Contains(read("in"), "elicitation") {
 		t.Fatal("wrong command or instructions")
 	}
@@ -292,8 +298,6 @@ func TestAgyResume(t *testing.T) {
 
 // No model can be named for one, so naming one is refused as such, and not left for it to judge.
 func TestAgyModel(t *testing.T) {
-	offerAgy(true)
-	t.Cleanup(func() { offerAgy(false) })
 	f := newPlayers(t)
 	f.hasAgy(t)
 	dir := t.TempDir()
@@ -322,13 +326,13 @@ func TestAgyStartChoices(t *testing.T) {
 	a, _ := f.agyAgent(t, "opens-the-host", thread1)
 	f.ready(t, id, a.Agent)
 	r := f.opened(t, id)
-	for i, asked := range []startChoices{{Mode: "fullAccess"}, {Model: "vast-9"}, {Effort: "high"}, {Mode: "default"}, {}} {
+	for i, asked := range []startChoices{{Mode: "default"}, {Model: "vast-9"}, {Effort: "high"}, {Mode: "fullAccess"}, {}} {
 		dir := t.TempDir()
 		check(t, os.WriteFile(dir+"/session", []byte(thread2[:len(thread2)-1]+fmt.Sprint(i)), 0600))
 		agent := fmt.Sprint("a", i)
 		_, err := r.startAgy(t.Context(), startIntent{Source: "device", Key: agent, Kind: "agent", Agent: agent, Harness: "agy",
 			Operation: "create", Requested: asked}, nil, messaging{f.s.RunKey, f.s.DataHome}, startIn{folder: dir})
-		if asked.Mode != "fullAccess" && asked.Model+asked.Effort == "" {
+		if asked.Mode != "default" && asked.Model+asked.Effort == "" {
 			check(t, err)
 			f.ready(t, id, agent)
 		} else if _, ran := os.Stat(dir + "/args"); !errors.Is(err, agy.ErrInput) || !os.IsNotExist(ran) || count(t, f.db, "agent_starts") != 1 {
@@ -337,8 +341,8 @@ func TestAgyStartChoices(t *testing.T) {
 	}
 }
 
-// Only a later hub can have saved fullAccess. Simulate its record, then
-// reopen the store and check both the command and the next run's record.
+// A new agent has full access. One that an earlier hub saved as "default" never gains it: simulate
+// its record, then reopen the store and check both the command and the next run's record.
 func TestAgySavedMode(t *testing.T) {
 	const id = launch.HostID
 	for _, mode := range []string{"default", "fullAccess", "unknown"} {
@@ -352,20 +356,25 @@ func TestAgySavedMode(t *testing.T) {
 				check(t, f.db.DB.QueryRow("SELECT mode FROM agent_starts WHERE box=? AND job=?", id, run).Scan(&got))
 				return got
 			}
-			if got := saved(a.Run); got != "default" {
-				t.Fatal("new agent saved as", got)
+			ran := func() string {
+				t.Helper()
+				b, err := os.ReadFile(dir + "/args")
+				check(t, err)
+				return string(b)
 			}
-			_, err := f.m.StartAgent(ctx, f.s, AgentStart{Device: "device", Key: "new", Box: id, Harness: "agy", Folder: dir, Mode: "fullAccess"})
+			const full = "acp --stdio --dangerously-skip-permissions\n"
+			if got := saved(a.Run); got != "fullAccess" || ran() != full {
+				t.Fatalf("new agent saved as %s, run with %q", got, ran())
+			}
+			_, err := f.m.StartAgent(ctx, f.s, AgentStart{Device: "device", Key: "new", Box: id, Harness: "agy", Folder: dir, Mode: "default"})
 			if !errors.Is(err, ErrNotOffered) {
-				t.Fatal("explicit full access", err)
+				t.Fatal("one that asks", err)
 			}
 			f.stopAgent(t, id, a.Agent)
 			f.ended(t, id, a.Agent)
 			closeAgyHub(t, f)
 			check(t, os.Remove(dir+"/args"))
-			if mode != "default" {
-				f.exec(t, "UPDATE agent_starts SET mode=? WHERE box=? AND job=?", mode, id, a.Run)
-			}
+			f.exec(t, "UPDATE agent_starts SET mode=? WHERE box=? AND job=?", mode, id, a.Run)
 			f.hub(t)
 			f.opened(t, id)
 			next, err := f.m.ResumeAgent(ctx, f.s, AgentResume{Device: "device", Key: "again", Box: id, Agent: a.Agent, Run: a.Run})
@@ -386,14 +395,12 @@ func TestAgySavedMode(t *testing.T) {
 			}
 			check(t, err)
 			f.ready(t, id, a.Agent)
-			want := "acp --stdio"
+			want := "acp --stdio\n"
 			if mode == "fullAccess" {
-				want += " --dangerously-skip-permissions"
+				want = full
 			}
-			args, err := os.ReadFile(dir + "/args")
-			check(t, err)
-			if got := saved(next); got != mode || string(args) != want+"\n" {
-				t.Fatalf("resumed %s as %s with %q", mode, got, args)
+			if got := saved(next); got != mode || ran() != want {
+				t.Fatalf("resumed %s as %s with %q", mode, got, ran())
 			}
 		})
 	}

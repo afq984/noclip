@@ -173,9 +173,10 @@ test.describe("at a desk", () => {
       .evaluateAll((texts) =>
         texts.slice(0, 2).map((el) => {
           const range = document.createRange();
-          const node = [...el.childNodes].find(
-            (n) => n.nodeType === 3 && n.textContent,
-          )!;
+          // The first that's more than space: a colour parts the text.
+          const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          let node = walk.nextNode()!;
+          while (!/\S/.test(node.textContent!)) node = walk.nextNode()!;
           const at = node.textContent!.search(/\S/);
           range.setStart(node, at);
           range.setEnd(node, at + 1);
@@ -1140,4 +1141,63 @@ test("sent comments come also where their change is asked for again as they load
     (window as unknown as { release(): void }).release(),
   );
   await expect(view(page).locator(".comment--sent")).toHaveCount(1);
+});
+
+test("a change's lines are coloured, each side of it followed by itself", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1106, height: 723 });
+  await page.goto(agent);
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  const goFile: FileDiff = {
+    path: "serve.go",
+    op: "modify",
+    added: 2,
+    removed: 2,
+    hunks: [
+      {
+        old: [1, 3],
+        new: [1, 3],
+        lines: [
+          "-/* Serves a page,",
+          '-   if "asked". */',
+          "+// Serves a page.",
+          '+var name = "if"',
+          " return",
+        ],
+      },
+    ],
+  };
+  await page.evaluate((file) => {
+    const { change } = window.__mockHub!.presentChange("host", {
+      title: "Colours",
+      files: [file],
+    });
+    document.querySelector("hub-transcript")!.model.openChange({
+      box: "host",
+      change,
+      revision: 1,
+      title: "Colours",
+    });
+  }, goFile);
+  const rows = view(page).locator(".change-line");
+  await expect(rows).toHaveCount(5);
+  await expect(view(page).locator(".code-comment")).toHaveText([
+    "/* Serves a page,",
+    '   if "asked". */',
+    "// Serves a page.",
+  ]);
+  // The comment that the removed lines are in isn't open in the added ones.
+  await expect(view(page).locator(".code-keyword")).toHaveText([
+    "var",
+    "return",
+  ]);
+  await expect(view(page).locator(".code-string")).toHaveText(['"if"']);
+  await expect(rows.locator(".file-line-text")).toHaveText([
+    "/* Serves a page,",
+    '   if "asked". */',
+    "// Serves a page.",
+    'var name = "if"',
+    "return",
+  ]);
 });

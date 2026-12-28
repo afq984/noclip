@@ -96,7 +96,7 @@ export function rowSays(a: Agent, driven: { line?: string } | undefined) {
     (driven
       ? (driven.line ?? a.line2?.text)
       : (a.line2?.text ??
-        (a.status === "unknown"
+        (a.status === "unknown" && !lostOutcome(a)
           ? "Status unknown"
           : // Said of a terminal agent that has had output before: a start
             // isn't trouble. A box's agent with no line says nothing.

@@ -115,7 +115,7 @@ test("a conversation that isn't stored says that its machine is away", async ({
     "devbox isn't connected, so this can't be opened now.",
   );
   // The first attempt to connect is not yet a machine that is away.
-  await expect(transcript.getByText("Loading conversation…")).toBeVisible();
+  await expect(transcript.locator(".opening-page .spinner")).toBeVisible();
   await away(page, "down");
   await expect(line).toBeVisible();
   // The page says it, so no banner does as well.
@@ -202,7 +202,7 @@ for (const kind of ["agy", "claude", "codex"] as const) {
     );
     await expect(page.locator(".conv-title")).toContainText("Idle");
     await expect(empty).toBeVisible();
-    await expect(transcript.getByText("Loading conversation…")).toHaveCount(0);
+    await expect(transcript.locator(".opening-page .spinner")).toHaveCount(0);
     await expect(page.getByText("This agent ended.")).toHaveCount(0);
     if (kind === "agy") {
       await page.getByTestId("view-screen").click();
@@ -778,3 +778,33 @@ for (const state of ["exited", "none"] as const)
       await expect(footer).toContainText("Ended conversation");
     else await expect(footer).not.toContainText("Ended");
   });
+
+test("opening a working agent delays the spinner and terminal Stop together", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await boot(page);
+  await page.evaluate(() => {
+    window.__mockHub!.holdPageReplies("conv.page", true);
+    window.__mockHub!.setStatus("local", "claude", "working");
+  });
+  await page
+    .locator('[data-testid="machine-group"] [data-agent="local/claude"]')
+    .first()
+    .click();
+  const transcript = page.getByTestId("transcript");
+  await expect(transcript).toBeVisible();
+  await expect(transcript).not.toContainText("Loading conversation");
+  const row = transcript.locator(".working-row");
+  const opening = transcript.locator(".opening-page");
+  await expect(opening).toHaveCSS("animation-name", "wait-for-page");
+  await expect(opening).toHaveCSS("animation-duration", "0.3s");
+  await expect(opening.getByTestId("stop")).toBeVisible();
+  const spinner = opening.locator(".spinner");
+  await expect(spinner).toBeVisible();
+  await page.evaluate(() =>
+    window.__mockHub!.holdPageReplies("conv.page", false),
+  );
+  await expect(row).toBeVisible();
+  await expect(spinner).toHaveCount(0);
+});

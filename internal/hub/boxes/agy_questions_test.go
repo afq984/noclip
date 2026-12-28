@@ -29,8 +29,6 @@ func (p *codexPeer) holdFrom(t *testing.T, source, text string) (w input) {
 // starter wrote since, and all else waits, in its order, until a turn ends without one.
 func TestAgyQuestion(t *testing.T) {
 	p := newAgyPeer(t)
-	offerAgy(true)
-	t.Cleanup(func() { offerAgy(false) })
 	p.paired(t, "device")
 	check(t, p.claim(t, p.k.startKey, thread1))
 	p.exec(t, "UPDATE box_processes SET startup='ready'")

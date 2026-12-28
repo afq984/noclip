@@ -55,7 +55,7 @@ func TestCodexBetweenAgents(t *testing.T) {
 		t.Errorf("heard %q", got)
 	}
 	if text := codexAsked(t, dir, 2).DeveloperInstructions; !strings.HasPrefix(text, "Started by "+f.boss.Agent+" in noclip.") ||
-		!strings.Contains(text, "starts an agent like you, or with `--harness claude` a Claude Code agent, and") {
+		!strings.Contains(text, "starts an agent like you, or with `--harness claude` a Claude Code agent, or with `--harness agy` an Antigravity agent, and") {
 		t.Errorf("is told %q", text)
 	}
 
@@ -89,7 +89,7 @@ func TestCodexBetweenAgents(t *testing.T) {
 	}
 
 	in := f.owner(t, f.made, "in a box")
-	for what, a := range map[string]msgwire.Answer{"in a box": start(in, f.made, "codex", ""), "an unknown one": start(f.boss, launch.HostID, "agy", ""),
+	for what, a := range map[string]msgwire.Answer{"in a box": start(in, f.made, "codex", ""), "an unknown one": start(f.boss, launch.HostID, "vi", ""),
 		"none": start(x, launch.HostID, "Codex", dir)} {
 		if a.Error != "bad_request" || !strings.Contains(a.Message, "harness") {
 			t.Errorf("%s: %+v", what, a)
@@ -131,12 +131,10 @@ func TestStockTextHarness(t *testing.T) {
 	}
 }
 
-// One of Antigravity's that asks before it does things can't start an agent that doesn't, and isn't
-// told how. Its own kind is started in its mode, if one can be started in that at all.
+// One of Antigravity's that asks before it does things, as an earlier version started them, can't
+// start one that doesn't, of any kind, and isn't told how.
 func TestAgyBetweenAgents(t *testing.T) {
 	withCodex(t)
-	offerAgy(true)
-	t.Cleanup(func() { offerAgy(false) })
 	f := newPlayers(t)
 	f.hasAgy(t)
 	begin := func(who StartedAgent, harness, thread string) (msgwire.Answer, string) {
@@ -167,26 +165,22 @@ func TestAgyBetweenAgents(t *testing.T) {
 		t.Fatal(a)
 	}
 	f.ready(t, launch.HostID, a.Agent)
-	asks := StartedAgent{Agent: a.Agent, Run: f.childOf(t, launch.HostID, a.Agent).Job}
-	if mode(asks.Agent) != agyAsks || told(dir) {
-		t.Errorf("one that asks: mode %q, told of others: %v", mode(asks.Agent), told(dir))
+	one := StartedAgent{Agent: a.Agent, Run: f.childOf(t, launch.HostID, a.Agent).Job}
+	if mode(one.Agent) != agyFullAccess || !told(dir) {
+		t.Errorf("mode %q, told of others: %v", mode(one.Agent), told(dir))
 	}
-	for _, harness := range []string{"claude", "codex"} {
-		if a, _ := begin(asks, harness, thread2); a.Error != "bad_request" {
-			t.Errorf("one that asks starts %s: %+v", harness, a)
-		}
+	if a, _ := begin(one, "", thread2); !a.OK || mode(a.Agent) != agyFullAccess {
+		t.Errorf("starts its own kind: %+v", a)
 	}
-	if a, _ := begin(asks, "", thread2); !a.OK || mode(a.Agent) != agyAsks {
-		t.Errorf("one that asks starts its own kind: %+v", a)
+	if a, _ := begin(one, "claude", thread2); !a.OK || mode(a.Agent) != claude.ModeNoAsk {
+		t.Errorf("starts Claude Code: %+v", a)
 	}
 
-	f.exec(t, "UPDATE agent_starts SET mode=? WHERE job=?", agyFullAccess, asks.Run)
-	if a, _ := begin(asks, "", thread2); a.Error != "bad_request" {
-		t.Errorf("in a mode that none can be started in: %+v", a)
-	}
-	c, _ := begin(asks, "claude", thread2)
-	if !c.OK || mode(c.Agent) != claude.ModeNoAsk {
-		t.Errorf("one with full access starts Claude Code: %+v", c)
+	f.exec(t, "UPDATE agent_starts SET mode=? WHERE job=?", agyAsks, one.Run)
+	for _, harness := range []string{"", "agy", "claude", "codex"} {
+		if a, _ := begin(one, harness, thread2); a.Error != "bad_request" {
+			t.Errorf("one that asks starts %q: %+v", harness, a)
+		}
 	}
 	for mode, want := range map[string]bool{agyAsks: false, agyFullAccess: true} {
 		s := start{startKey: startKey{Box: launch.HostID}, startIntent: startIntent{Harness: "agy"}, Resolved: startChoices{Mode: mode}, Starter: "owner", StockVersion: 2}

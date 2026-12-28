@@ -25,8 +25,6 @@ type agyInterruptPeer struct {
 
 func newAgyInterruptPeer(t *testing.T) *agyInterruptPeer {
 	t.Helper()
-	offerAgy(true)
-	t.Cleanup(func() { offerAgy(false) })
 	m, f := manager(t)
 	b, l := f.peer(t, m)
 	r := getRouter(t, m, b)

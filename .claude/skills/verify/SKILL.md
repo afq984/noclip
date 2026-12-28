@@ -25,7 +25,8 @@ Read the screenshots of what you changed: a step that passes says nothing about 
 
 - Builds `//cmd/noclip`, `//web/lit:dist` and the pinned Claude Code and Chromium.
 - Runs the hub and the host agents on the test account, in a new folder and units made for the run,
-  against a stand-in for Claude's API and Codex's (`standin.mjs`). No login and no real key.
+  against a stand-in for Claude's API and Codex's (`standin.mjs`). No login and no real key. The Bazel test
+  has Antigravity too.
   Settings and a proxy point both at the stand-in; the network itself isn't cut off.
 - Makes a 190 MiB conversation as a terminal would have left it (`conversation.mjs`; `--mib N` for
   another size), and a 3 MiB one.

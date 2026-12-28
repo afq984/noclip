@@ -224,7 +224,7 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 			live.Type = clip(u.SessionUpdate)
 		}
 		switch u.SessionUpdate {
-		case "usage_update", "available_commands_update", "config_option_update":
+		case "usage_update", "available_commands_update", "config_option_update", "session_info_update": // the last has the title
 			live.Unrecognized = err != nil
 		case "agent_message_chunk", "agent_thought_chunk", "user_message_chunk":
 			var content struct {

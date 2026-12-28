@@ -57,6 +57,7 @@ import "./new-box.ts";
 import "./new-agent.ts";
 import { newAgent, shownFolder, newDraft } from "./agent-start.ts";
 import {
+  resumeOffered,
   composerLine,
   sendHint,
   saysOnlyWhen,
@@ -1049,8 +1050,15 @@ export class HubApp extends SignalWatcher(LitElement) {
                     data-testid="outcome-unknown"
                   >
                     <p>
-                      <b>Outcome unknown.</b> No result reported. Nothing was
-                      re-sent.
+                      <b>Cut off while it was working.</b> Some of the work may
+                      be
+                      done.${
+                        // Said only where there's a Resume to press: a box's is by the
+                        // message field.
+                        !isBoxTarget(a.m) || resumeOffered(m, a)
+                          ? " Resume to go on."
+                          : ""
+                      }
                     </p>
                     ${
                       // Not sent for a box's agent yet (api.md §2.9, agent.resume).
@@ -1405,6 +1413,29 @@ export class HubApp extends SignalWatcher(LitElement) {
       sub = subagentOf(m),
       box = boxOf(m, a),
       note = box ? conversationBoxNote(m, box) : "";
+    if (
+      !a &&
+      m.route.startsWith("/a/") &&
+      (m.ready || (!m.online && m.lostLong))
+    )
+      return html`<section
+        class="conversation conv-pane"
+        data-testid="conversation"
+      >
+        <div class="empty">
+          <h2>
+            ${m.online && m.authenticated ? "This agent isn't here any more." : "Can't reach the hub."}
+          </h2>
+          <div class="agent-exits">
+            <button class="btn btn-primary" @click=${() => this.navigate("/")}>
+              Agents
+            </button>
+            <button class="btn" @click=${() => this.navigate("/history")}>
+              History
+            </button>
+          </div>
+        </div>
+      </section>`;
     return html`<section
       class="conversation conv-pane"
       data-testid="conversation"

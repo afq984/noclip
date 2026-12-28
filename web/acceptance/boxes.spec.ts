@@ -60,7 +60,7 @@ for (const size of sizes)
         "data-agent",
         "local/web-docs",
       );
-      await expect(needs.nth(0)).toContainText("Outcome unknown");
+      await expect(needs.nth(0)).toContainText("Cut off");
       await expect(needs.nth(0)).toContainText("Box web · Last seen");
       await expect(needs.nth(1)).toContainText(
         "Box api · Which site generator",
@@ -230,7 +230,7 @@ for (const size of sizes)
       await expect(field).toHaveValue("");
     });
 
-    test("a reply arrives after a delay; Resume leaves the outcome unknown", async ({
+    test("a reply arrives after a delay; Resume leaves what was cut off unknown", async ({
       page,
     }) => {
       await boot(page, "/a/local/web-claude");
@@ -249,7 +249,7 @@ for (const size of sizes)
       await open(page, "web-docs");
       const card = page.getByTestId("outcome-unknown");
       await expect(card.locator("p")).toHaveText(
-        "Outcome unknown. No result reported. Nothing was re-sent.",
+        "Cut off while it was working. Some of the work may be done. Resume to go on.",
       );
       if (phone)
         expect(
@@ -258,9 +258,9 @@ for (const size of sizes)
             return el.getBoundingClientRect().height <= 3 * line + 0.5;
           }),
         ).toBe(true);
-      await expect(meta).toContainText("Outcome unknown");
+      await expect(meta).toContainText("Cut off");
       await expect(page.locator("main > p.sr-only[role=status]")).toHaveText(
-        "docs: Outcome unknown",
+        "docs: Cut off",
       );
       await page.getByTestId("composer-input").fill("Carry on");
       await expect(page.getByTestId("composer-send")).toBeDisabled();
@@ -1069,7 +1069,7 @@ test("only a box that waits is orange, and a stopped box's agents aren't in Need
     ).toHaveCount(inNeeds ? 1 : 0);
     // The agent's own words are orange only while it waits.
     const state = groups.nth(i).locator(".row-state");
-    await expect(state).toContainText("Outcome unknown");
+    await expect(state).toContainText("Cut off");
     const tone = await state.evaluate((e) => getComputedStyle(e).color);
     const stopped = [
       "Stopping…",
@@ -1560,6 +1560,25 @@ test("an agent with no times shows no duration", async ({ page }) => {
   await expect(page.locator(".working-text")).toHaveText("Working");
 });
 
+test("the host agent's working row says the time alone, and its row in the list keeps its line", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1106, height: 800 });
+  await page.goto("/a/box:host/a-6-working?mock=1&scenario=box-host-mixed");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await page.evaluate(() =>
+    window.__mockHub!.patchAgent("box:host", "a-6-working", {
+      line2: { src: "step", text: "Running go test ./..." },
+    }),
+  );
+  await expect(
+    page.getByTestId("agent-row").filter({ hasText: "Running go test" }),
+  ).toHaveCount(1);
+  await expect(page.locator(".working-text")).toHaveText(
+    /^Working · (\d+[hms] ?)+$/,
+  );
+});
+
 // app-boxes-buttons-ux.md §2: New box.
 const newBox = (page: Page) => page.getByRole("button", { name: "New box" });
 /** Opens the sheet and waits until it takes presses. */
@@ -1990,9 +2009,18 @@ test("a refused folder is named, and a box's home offers its box", async ({
   const start = screen.getByRole("button", { name: "Start", exact: true });
   await screen.locator(".place", { hasText: "Box api" }).first().click();
   await field.fill("Tidy up");
+  const rowTop = () =>
+    screen
+      .locator(".place", { hasText: "Box api" })
+      .first()
+      .evaluate((el) => el.getBoundingClientRect().top);
+  const top = await rowTop();
   await page.evaluate(() => window.__mockHub!.failNextBox("folder"));
   await start.click();
   await expect(screen.getByRole("alert")).toHaveText(/^\s*No such folder: ~/);
+  expect(await rowTop()).toBe(top);
+  await expect(screen.locator('.start-notes [role="alert"]')).toBeVisible();
+  await expect(screen.locator(".host-note")).toBeHidden();
   // Nothing was saved: the text and the choices stay.
   await expect(field).toHaveValue("Tidy up");
   await expect(start).toBeEnabled();
@@ -2007,6 +2035,17 @@ test("a refused folder is named, and a box's home offers its box", async ({
   await expect(screen.getByRole("button", { pressed: true })).toContainText(
     "~/src/web",
   );
+  await page.evaluate(() => window.__mockHub!.failNextBox("folder"));
+  await start.click();
+  await expect(refused).toBeVisible();
+  await page.evaluate(
+    (id) => window.__mockHub!.patchBox(id, { phase: "stopped" }),
+    boxIDs.api,
+  );
+  await expect(
+    screen.getByRole("button", { name: "Start box", exact: true }),
+  ).toBeVisible();
+  await expect(refused).toHaveCount(0);
   await expect(field).toHaveValue("Tidy up");
 });
 
@@ -2240,6 +2279,48 @@ test("an agent that couldn't start says so in the list, its header and aloud", a
   await expect(row).not.toContainText("Status unknown");
 });
 
+test("Cut off, Stopped and Couldn't start each have a mark of their own", async ({
+  page,
+}) => {
+  // Wide enough for the list beside the conversation.
+  await page.setViewportSize({ width: 1150, height: 800 });
+  const card = page.getByTestId("outcome-unknown");
+  for (const [scenario, word, mark] of [
+    ["agent-outcome-unknown", "Cut off", "unknown"],
+    ["agent-ended", "Stopped", "ended"],
+    ["agent-failed", "Couldn't start", "error"],
+  ] as const) {
+    await page.goto(
+      `/a/box:b-scenario/a-scenario?mock=1&scenario=box-${scenario}`,
+    );
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+    const header = page.getByTestId("conversation").locator("header");
+    await expect(header.locator(".meta")).toContainText(word);
+    await expect(header.locator(".mark")).toHaveClass(`mark mark--${mark}`);
+    // The one in Needs you, or in its box's group.
+    const listed = page.locator(
+      '[data-testid="agent-row"][data-agent="box:b-scenario/a-scenario"]',
+    );
+    await expect(listed.first()).toBeVisible();
+    for (const row of await listed.all()) {
+      await expect(row.locator(".row-state")).toContainText(word);
+      await expect(row.locator(".mark")).toHaveClass(`mark mark--${mark}`);
+      await expect(row).not.toContainText("Status unknown");
+    }
+  }
+  // With its box stopped there's no Resume here, so the card doesn't say to press it.
+  await page.goto(
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-outcome-unknown",
+  );
+  await expect(card).toHaveText(/Resume to go on\./);
+  await page.evaluate(() =>
+    window.__mockHub!.patchBox("b-scenario", { phase: "stopped" }),
+  );
+  await expect(card).toHaveText(
+    "Cut off while it was working. Some of the work may be done.",
+  );
+});
+
 test("a box agent's working row says nothing of output the hub lists none for", async ({
   page,
 }) => {
@@ -2432,4 +2513,22 @@ test.describe("Delete box at a desk", () => {
     expect(new URL(page.url()).pathname).toEqual("/");
     await expect(group.nth(1)).toContainText("Setup failed");
   });
+});
+
+test("an old agent link offers exits only after the list arrives", async ({
+  page,
+}) => {
+  await boot(page, "/a/local/no-longer-here");
+  const pane = page.getByTestId("conversation");
+  const gone = pane.getByText("This agent isn't here any more.");
+  await expect(gone).toBeVisible();
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await expect(gone).toHaveCount(0);
+  await expect(pane).toContainText("Can't reach the hub.");
+  await page.evaluate(() => window.__mockHub!.online(true));
+  await pane.getByRole("button", { name: "History", exact: true }).click();
+  await expect(page).toHaveURL(/\/history/);
+  await page.goBack();
+  await pane.getByRole("button", { name: "Agents", exact: true }).click();
+  await expect(page).toHaveURL(/\/(\?.*)?$/);
 });

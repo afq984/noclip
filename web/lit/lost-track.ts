@@ -1,7 +1,7 @@
 import { html, nothing } from "lit";
 import type { Agent } from "../shared/protocol.ts";
 
-/** Above the field, in the place of "Outcome unknown", while an agent that noclip has lost track
+/** Above the field, in the place of "Cut off", while an agent that noclip has lost track
  * of runs. `stop` opens the sheet that ⋯ opens, and isn't there where the agent can't be
  * stopped. */
 export const lostTrackCard = (a: Agent, stop: (() => void) | undefined) =>

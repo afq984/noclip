@@ -94,8 +94,6 @@ func TestAgyPrompts(t *testing.T) {
 // write goes again, and opens its turn anew.
 func TestAgyDispatch(t *testing.T) {
 	p := newAgyPeer(t)
-	offerAgy(true)
-	t.Cleanup(func() { offerAgy(false) })
 	p.paired(t, "device")
 	check(t, p.claim(t, p.k.startKey, thread1))
 	p.exec(t, "UPDATE box_processes SET startup='ready'")

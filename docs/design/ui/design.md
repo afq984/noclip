@@ -152,10 +152,15 @@ text starts.
   stroke and in the row's own colour), tool word, target (mono 12 px on the word's baseline, ellipsis), a chip on the right ("✕ exit
   1" in danger, "+4 −1", "212 lines", "waiting for you"), and the arrow, always drawn at the end; 44 px
   on touch, 32 px under `pointer: fine`. Three or more fold to "3 steps 2 commands, 1 read" under a
-  picture of layers, with "1 failed" as a grey chip. Expanded: a description, a 13/20 mono panel
-  with "⋯ 1,164 lines ⋯" where elided, and **Show all · 212 lines · 9 KB** (44 px).
-- **Diff:** old number, new number, sign, code (13/20 mono); added rows green-3, removed red-3; the
-  hunk header spans the width; lines wrap; no file header when the step names the file.
+  picture of layers, with "1 failed" as a grey chip. Expanded: the row has the whole path or command,
+  on several lines if needed, to be selected and copied, and stays where it was pressed. Below it one
+  panel from the column's left edge to its right, its parts set apart by a thin line: a 13/20 mono
+  text with "⋯ 1,164 lines ⋯" where elided, and **Show all · 212 lines · 9 KB** (44 px). Nothing in
+  it repeats the row.
+- **Diff:** old number, new number, sign, code (13/20 mono); the number columns are as wide as the
+  change's highest line number, and a number never breaks; added rows green-3, removed red-3; the
+  hunk header spans the width; lines wrap, two characters further in than they begin, and tabs are
+  4 wide, 2 on a phone, as in the file view; no file header when the step names the file.
 - **Links:** underlined, in the link colour. A web link ends in a small "↗", since it opens outside
   noclip; a file link has none. A path in code marks keeps its code font and ground.
 - **Pictures from an agent:** up to 240 px high and 480 wide, radius 6, with a 1 px edge drawn over the
@@ -203,7 +208,8 @@ text starts.
 - **Thinking:** a step row with an italic first line and the duration, or "(hidden)".
 - **Working row:** "◐ Working · 1m 12s · ‹activity›" (ellipsis) with a quiet **■ Stop** at its right
   end, 44 px tall, only while the agent works and the hub is reachable. Stop sends Esc (loose aim),
-  with no confirm; it reads "Stopping…" until the status changes.
+  with no confirm; it reads "Stopping…" until the status changes. For a box's or the host's agent
+  it says only "◐ Working · 1m 12s".
 
 **Ask card (`.ask`).**
 

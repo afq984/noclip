@@ -344,11 +344,11 @@ func TestCodexOnHost(t *testing.T) {
 func TestCodexStartRefused(t *testing.T) {
 	t.Run("not offered", func(t *testing.T) {
 		leavesCodex(t)
-		codexRefused(t, []string{"claude"}, map[string]func(*AgentStart){"a hub that doesn't offer it": func(*AgentStart) {}})
+		codexRefused(t, []string{"claude", "agy"}, map[string]func(*AgentStart){"a hub that doesn't offer it": func(*AgentStart) {}})
 	})
 	t.Run("offered", func(t *testing.T) {
 		withCodex(t)
-		codexRefused(t, []string{"claude", "codex"}, map[string]func(*AgentStart){
+		codexRefused(t, []string{"claude", "codex", "agy"}, map[string]func(*AgentStart){
 			"a box":          func(q *AgentStart) { q.Box = "" },
 			"a mode":         func(q *AgentStart) { q.Mode = ClaudeModes[0] },
 			"a model":        func(q *AgentStart) { q.Model = "default" },

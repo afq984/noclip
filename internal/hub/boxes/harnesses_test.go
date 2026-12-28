@@ -41,6 +41,7 @@ func TestHarnesses(t *testing.T) {
 }
 
 func TestAgyHidden(t *testing.T) {
+	hidesAgy(t)
 	b, err := json.Marshal(report("agy"))
 	check(t, err)
 	if string(b) != `{"kind":"agy","name":"Antigravity","agents":false}` {

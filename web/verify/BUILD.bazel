@@ -23,6 +23,7 @@ js_test(
         "//cmd/noclip",
         "//web:node_modules/@playwright/test",
         "//web/lit:dist",
+        "@agy_cli_linux_amd64//:antigravity",
         "@chromium_linux_amd64//:chrome",
         "@chromium_linux_amd64//:files",
         "@claude_code_newer_linux_amd64//:claude",
@@ -30,6 +31,7 @@ js_test(
     entry_point = "jail.mjs",
     env = {
         "JS_BINARY__PATCH_NODE_FS": "0",
+        "NOCLIP_AGY": "$(rootpath @agy_cli_linux_amd64//:antigravity)",
         "NOCLIP_BIN": "$(rootpath //cmd/noclip)",
         "NOCLIP_CHROMIUM_BIN": "$(rootpath @chromium_linux_amd64//:chrome)",
         "NOCLIP_CLAUDE": "$(rootpath @claude_code_newer_linux_amd64//:claude)",
@@ -38,6 +40,7 @@ js_test(
     },
     expand_env = True,
     no_copy_to_bin = [
+        "@agy_cli_linux_amd64//:antigravity",
         "@chromium_linux_amd64//:files",
         "@claude_code_newer_linux_amd64//:claude",
     ] + _codex,

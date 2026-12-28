@@ -22,23 +22,26 @@ export const lostTrack = ({ driver: d }: Pick<Agent, "driver">) =>
 export const endedAsking = (
   a: Pick<Agent, "box" | "status" | "turn" | "questions">,
 ) => !!a.box && a.status === "blocked" && !a.turn && !a.questions?.length;
-/** What a box or host agent's driver says beyond its status (api.md §2.9): the word, and the
- * driver's own line under it, if it has one. A stopped or failed agent's status is "unknown". */
+/** What a box or host agent's driver says beyond its status (api.md §2.9): the word, the
+ * driver's own line under it, if it has one, and the word's own mark, if it has one. A stopped or
+ * failed agent's status is "unknown". */
 export function driverShown(
   a: Agent,
-): { word: string; line?: string } | undefined {
+): { word: string; line?: string; mark?: "error" | "ended" } | undefined {
   const d = a.driver;
+  const stopped = { word: "Stopped", mark: "ended" } as const;
   switch (d?.state) {
     case "failed":
-      if (stoppedUnready(a)) return { word: "Stopped" };
+      if (stoppedUnready(a)) return stopped;
       // The harness wrote `error`: it's shown as text, and decides nothing.
       return {
         word: "Couldn't start",
+        mark: "error",
         line: d.error?.split("\n").find((l) => l.trim()) ?? driverNote(d),
       };
     case "stopped":
       // A turn cut off without a result is the thing to know.
-      return lostOutcome(a) ? undefined : { word: "Stopped" };
+      return lostOutcome(a) ? undefined : stopped;
     case "stopping":
       return d.loss || d.reason
         ? { word: "Stopping…", line: driverNote(d) }

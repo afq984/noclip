@@ -48,6 +48,8 @@ Wireframes use 40 columns and example names such as `api-refactor`, `devbox`, an
 | `unknown` | ◌ dashed ring | Unknown | no |
 | *(hub)* pane gone | – dash | Ended | no |
 
+- **Ends** of a box's or host agent have marks of their own: "Couldn't start" the ✕, "Stopped" the
+  dash, and "Cut off" (§4.7) the dashed ring, with its word orange while it's in *Needs you*.
 - **Unseen** ■ follows the name when an agent settled (`done` or `idle`) after this device last
   opened it *(collie)*. herdr 0.9 may report a finished agent as `idle`, so unseen comes from the
   hub's settle time against the device's read marker, never from a literal `done`.
@@ -546,7 +548,7 @@ that nothing was stopped and why, until the user types, sends or leaves, the age
 changes, or 30 s have passed. Back closes whatever lies over the screen it leaves.
 One the user stopped in the middle of work, by this or by stopping its box or the host
 (`driver.userStopped`), reads "Stopped" in grey and goes with the other stopped ones: its
-conversation ends with "Stopped while it was working.". "Outcome unknown" is for one that ended by
+conversation ends with "Stopped while it was working.". "Cut off" is for one that ended by
 itself. A Resume of it that fails still says so. One stopped before it was ready reads "Stopped"
 too, with "Stopped before it was ready." where a failed start says why.
 
@@ -573,7 +575,7 @@ can't check it." A hub with no boxes says nothing of them in the list.
 │ Agents                         + ⟲ ⚙ │
 ├──────────────────────────────────────┤
 │ NEEDS YOU · 2                        │
-│ ◌ docs          Outcome unknown · 6m │
+│ ◌ docs                  Cut off · 6m │
 │   Box web · Last seen: Edit docs/ge… │
 │ ▲ claude         Has a question · 3m │
 │   Box api · Which site generator…    │
@@ -584,7 +586,7 @@ can't check it." A hub with no boxes says nothing of them in the list.
 │   Managed by claude · Reading auth…  │
 │ ▣ web                                │
 │ ○ claude ✎                 Idle · 3m │
-│ ◌ docs          Outcome unknown · 6m │
+│ ◌ docs                  Cut off · 6m │
 │ ▣ data                    Recovering │
 │ ◐ etl          Working · as of 09:56 │
 │ ▣ infra              Needs a restart │
@@ -599,18 +601,19 @@ can't check it." A hub with no boxes says nothing of them in the list.
 | Box or agent state | Heading note | Rows | Composer |
 |---|---|---|---|
 | Starting | Starting… | none yet | — |
-| Stopped | Stopped | unfinished turns read "Stopped" where the user stopped it, else "Outcome unknown" | disabled: "Can't send yet: box sandbox · Stopped" |
+| Stopped | Stopped | unfinished turns read "Stopped" where the user stopped it, else "Cut off" | disabled: "Can't send yet: box sandbox · Stopped" |
 | Running, recovering | Recovering | as of the last contact (§2.2), in the conversation too | disabled: "Can't send yet: box data · Recovering" |
 | Running, needs a restart | Needs a restart | as of the last contact, under **Stop…**. The box keeps running, and stopping it can lose turns in progress: its sheet says so | disabled, as above |
-| Outcome unknown | — | ◌ "Outcome unknown", in *Needs you*; only in its box's group, in grey, while the box is stopping, stopped or starting | disabled until Resume |
+| Cut off | — | ◌ "Cut off", in *Needs you*; only in its box's group, in grey, while the box is stopping, stopped or starting | disabled until Resume |
 | Lost track: noclip follows the agent no further, though it may still run (`driver.reason` of a live or initializing one) | — | "Lost track", in *Needs you* where the hub gives it an unknown outcome; line 2 "Stop it, then Resume", or "then try again" if it never became ready | disabled: "Can't send: stop the agent first" |
 
 **Conversation.** Header line 2: status · Box ‹label› · harness · folder, with the box's state in
 brackets while it can't take work. An agent whose driver ended without a turn result reads
-"Outcome unknown" in the header, the list and the screen reader's status alike. Its card says
-only what is known, in one short line: "**Outcome unknown.** No result reported. Nothing was
-re-sent." The work may have finished before its report was lost, so the card doesn't say it
-stopped. The last thing seen is in the transcript just above, and on the list's second line.
+"Cut off" in the header, the list and the screen reader's status alike. Its card says: "**Cut off
+while it was working.** Some of the work may be done. Resume to go on." The last sentence is left
+out where Resume isn't offered. The work may have finished before its report was lost, so the card
+says no more of what was done. The last thing seen is in the transcript just above, and on the
+list's second line.
 **Resume** starts the harness on the same session and clears the card; it doesn't settle that
 turn, which stays unknown. Nothing is replayed and no outcome is inferred.
 
@@ -626,18 +629,19 @@ stopped neither card shows.
 ```
 ┌──────────────────────────────────────┐
 │ ‹ docs                               │
-│   ◌ Outcome unknown · Box web · cla… │
+│   ◌ Cut off · Box web · claude · ~/… │
 ├──────────────────────────────────────┤
 │ You · 09:54                          │
 │ ▌Write a getting-started page.       │
 │ Writing the page now.                │
 │ › Edit docs/getting-started.md       │
 ├──────────────────────────────────────┤
-│ Outcome unknown. No result reported. │
-│ Nothing was re-sent.        [Resume] │
+│ Cut off while it was working. Some   │
+│ of the work may be done. Resume to   │
+│ go on.                               │
 ├──────────────────────────────────────┤
 │ [Message docs…]                  [↑] │
-│ Resume the agent to send             │
+│ Resume the agent to send    [Resume] │
 └──────────────────────────────────────┘
 ```
 
@@ -1178,19 +1182,32 @@ Codex mapping: `exec_command` → Bash, `apply_patch` → Edit, reasoning summar
 
 One row each: a small picture of the kind of step, `Verb target … chip`, and at the end the arrow that
 opens it, always drawn. The word says what the picture shows. A path is cut at its start (whole on
-expand):
+expand). Opened, the row has the whole path or command, and nothing below says it again: a file of a
+change is named there only where the row doesn't name it or there are several. Below a change or a
+to-do list, "ok" and a tool's own sentence that it took it aren't shown; any other reply is. A search's
+query stands below as it ran where the row's title isn't the same to the space. A command too long to
+be sent whole stays cut in its row, with all of it below:
 
 | Tool | Row | Expanded |
 |---|---|---|
-| Bash, exec | `$ go test ./auth/...` · `exit 1` / `12 lines` | description, command (6 lines, then more), output head and tail 20 lines each around "⋯ 1,164 lines ⋯ Show all (48 KB)" |
+| Bash, exec | `$ go test ./auth/...` · `exit 1` / `12 lines` | a description the row doesn't say, output head and tail 20 lines each around "⋯ 1,164 lines ⋯ Show all (48 KB)" |
 | Read | `Read auth.go` · `212 lines` | head, loaded on demand |
 | Edit, apply_patch | `Edit auth.go` · `+4 −2` | server hunks; lines wrap with ↪; ± in gutter and colour |
-| Write | `Write new.go` · `120 lines` | first 40 lines, then more |
+| Write | `Write new.go` · `+120` | first 40 lines, then more |
 | Grep, Glob | `Grep "ErrTimeout"` · `7 matches` | matches |
 | WebFetch, WebSearch | `Fetch example.com` | result text |
 | other / MCP | `‹name›` + first argument | arguments as key: value, then result |
 
-A failed step shows `✕ exit 1`, `failed · 20 lines` or `denied` in the error token and stays folded. One that the user's
+The end of a row says what the step did, told by what it carries and never by the harness. A change shows what it added
+and took away over all its files, a new file only `+120`; a shut row that names one file of
+several says "and 1 more" after it. A to-do list's row reads "To do" and the item in progress, with
+`1 of 3 done` at its end, where the call carries the whole list. A reply of one line has no count.
+The change counted and shown is the one the result says was made, where it says; else the one asked
+for, without line numbers where it doesn't say where it goes. In a to-do list each item's state is a
+mark, and the word shows for a dropped or blocked one, whose mark is a pending one's. An opened step
+that ended with nothing to show says "No output.", also under what it was asked.
+
+A failed step shows `✕ exit 1`, `failed` or `denied` in the error token and stays folded. One that the user's
 Interrupt ended shows `stopped` like any other outcome, and doesn't count as failed.
 Three or more consecutive steps fold into "5 steps 3 commands, 2 edits … 1 failed ›" *(collie)*. The
 count of failures is grey, since failed tries are normal in an agent's work, and is never cut.
@@ -1219,6 +1236,8 @@ stays open after it finishes so nothing jumps.
   `msg`, else the running step), plus `· 3/7` from a Todo list and a hairline bar from `progress`.
   The timer ticks on the client from `turnStartedAt` (no bytes). After 3 min with no new records:
   `◐ Working · no output for 3m`. Reduced motion: the mark is still, the timer still ticks.
+  In the conversation of a box's or the host's agent the row reads only `◐ Working · 1m 12s`: its
+  steps and words stand right above. The agent's row in the list keeps its line 2.
 
 Stop sits at the right of the live working row, only while working and online. It sends Escape
 with the loose conversation aim, without confirmation. Ignore taps for 600 ms after appearance.

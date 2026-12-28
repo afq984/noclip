@@ -19,6 +19,9 @@ import { textMarkdown } from "./chat-markdown.ts";
 import { beginsCleared } from "./clear.ts";
 import { clearedLine } from "./clear-view.ts";
 import { openAgentFile, inBox } from "./host-file.ts";
+import { guard } from "lit/directives/guard.js";
+import { hunkLines } from "./code-colours.ts";
+import { filled, fitted, digitsOf, hung } from "./code-lines.ts";
 import "./pictures.ts";
 import { stepIcon } from "./icons.ts";
 import { placeKey } from "./grouping.ts";
@@ -31,27 +34,52 @@ import { commandToCopy, noCommand } from "./terminal-sheet.ts";
 import { boxMachine, isBoxTarget } from "../shared/box-address.ts";
 export function diffView(diff: Diff | undefined, named = false) {
   if (!diff) return nothing;
-  return html`<div data-testid="diff" class="diff">
+  const digits = digitsOf(diff.files.flatMap((file) => file.hunks ?? []));
+  return html`<div data-testid="diff" class="diff" ${fitted(digits)}>
     ${diff.files.map(
       (file) =>
         html` ${named && diff.files.length === 1 ? nothing : html`<div class="diff-file"><span class="path">${file.path}${file.moveTo ? ` → ${file.moveTo}` : ""}</span><span class="add">+${file.added}</span><span class="del">−${file.removed}</span></div>`}
         ${file.hunks?.map((h) => {
           let old = h.old[0],
             next = h.new[0];
-          return html`<div class="dl h">
-              <span>@@ −${h.old.join(",")} +${h.new.join(",")} @@</span>
-            </div>
-            ${(h.lines ?? []).map((line) => {
+          // A change as asked for doesn't say where it goes, and is left unnumbered, as in an
+          // approval (exact-ask.ts). A side that starts at 0 has no lines to number.
+          return html`${
+            old || next
+              ? html`<div class="dl h">
+                  <span>@@ −${h.old.join(",")} +${h.new.join(",")} @@</span>
+                </div>`
+              : nothing
+          }
+          ${guard([h], () => {
+            const lines = h.lines ?? [],
+              parts = hunkLines(
+                lines.map((line) => ({
+                  mark: line[0] ?? " ",
+                  text: line.slice(1),
+                })),
+                file.moveTo ?? file.path,
+              );
+            return lines.map((line, i) => {
               const sign = line[0],
                 add = sign === "+",
-                del = sign === "-";
+                del = sign === "-",
+                text = line.slice(1);
               return html`<div class=${`dl ${add ? "a" : del ? "d" : ""}`}>
-                <span class="n">${add ? "" : old++}</span
-                ><span class="n">${del ? "" : next++}</span
-                ><span class="s">${del ? "−" : sign}</span
-                ><span>${line.slice(1)}</span>
+                <span class="n">${add || !old ? "" : old++}</span
+                ><span class="n">${del || !next ? "" : next++}</span
+                ><span class="s">${del ? "−" : sign}</span>${
+                  parts[i]
+                    ? html`<span
+                        class="dl-text"
+                        ${hung(text)}
+                        ${filled(parts[i])}
+                      ></span>`
+                    : html`<span class="dl-text" ${hung(text)}>${text}</span>`
+                }
               </div>`;
-            })}`;
+            });
+          })}`;
         })}`,
     )}
   </div>`;
@@ -97,13 +125,94 @@ const size = (r: Result) =>
     : r.images.length > 1
       ? `${r.images.length} pictures`
       : "picture";
-/** What came of a step, at the end of its row. Never by its colour alone. */
+/** What came of a step, at the end of its row. Never by its colour alone. Nothing of a reply of
+ * one line, which says no more than that there was one. */
 const outcome = (r: Result) =>
   r.exit
     ? `✕ exit ${r.exit}`
     : r.status === "denied" || r.status === "stopped"
       ? r.status
-      : `${r.status === "error" ? "failed · " : ""}${size(r)}`;
+      : r.status === "error"
+        ? "failed"
+        : r.lines > 1 || r.images?.length
+          ? size(r)
+          : "";
+/** What a change added and took away, over all its files. */
+function counts(diff: Diff) {
+  let added = 0,
+    removed = 0;
+  for (const file of diff.files) {
+    added += file.added;
+    removed += file.removed;
+  }
+  if (!added && !removed) return nothing;
+  return html`<span class="chip"
+    >${added ? html`<span class="add">+${added}</span>` : nothing}${added && removed ? " " : nothing}${removed ? html`<span class="del">−${removed}</span>` : nothing}</span
+  >`;
+}
+/** What the tool may add to its word that it changed or wrote a file. */
+const current =
+  " (file state is current in your context — no need to Read it back)";
+/** Whether a one-line reply says no more than that a change or a to-do list was taken, in the
+ * words a tool has for that. Any other may be the only place that says what went amiss. */
+function acknowledges(reply: string, path = "") {
+  const text = reply.trim();
+  if (
+    /^(?:ok\.?)?$/i.test(text) ||
+    // What the tools for a plan and for a to-do list say.
+    text === "Plan updated" ||
+    text ===
+      "Todos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable"
+  )
+    return true;
+  // What a tool says of a file it changed or wrote.
+  return (
+    !!path &&
+    [
+      `The file ${path} has been updated successfully.`,
+      `The file ${path} has been updated. All occurrences were successfully replaced.`,
+      `File created successfully at: ${path}`,
+    ].some((said) => text === said || text === said + current)
+  );
+}
+/** Whether `words` say only what a step's row does. The hub makes a step's title of its command,
+ * path or query, on one line and cut if long. */
+function repeats(words: string, row: string) {
+  const line = (s: string) => s.trim().split(/\s+/).join(" ");
+  return line(row).startsWith(line(words).replace(/(…|\.\.\.)$/, ""));
+}
+/** Whether a step's row, which says `row`, names the one file of a change: then the row has its
+ * counts too, and the file has no line of its own above the diff. */
+const sole = ({ files }: Diff, row: string) => {
+  const [file, second] = files;
+  if (!file || second || file.moveTo) return false;
+  return row === file.path || row.endsWith(`/${file.path}`);
+};
+type Plan = NonNullable<Extract<TranscriptEvent, { kind: "call" }>["plan"]>;
+/** How far a to-do list is, without what was dropped from it. */
+function done(plan: Plan) {
+  const kept = plan.filter((p) => p.status !== "dropped");
+  return `${kept.filter((p) => p.status === "done").length} of ${kept.length} done`;
+}
+
+/** A to-do item: its state is a mark for the eye and a word for a screen reader. A dropped or
+ * blocked one has the mark of a pending one, so its word is shown. */
+const planItem = (p: Plan[number]) =>
+  html`<li>
+    <span aria-hidden="true"
+      >${p.status === "done" ? "✓" : p.status === "in_progress" ? "→" : "○"}</span
+    >
+    ${p.title}
+    <small
+      class=${p.status === "dropped" || p.status === "blocked" ? "" : "sr-only"}
+      >${p.status.replaceAll("_", " ")}</small
+    >
+  </li>`;
+
+/** A path or a command that wraps after a "/" before it breaks a name. Nothing of it is in what
+ * is copied. */
+const breakable = (text: string) =>
+  text.split(/(?<=\/)/).map((part, i) => (i ? html`<wbr />${part}` : part));
 
 @customElement("hub-event")
 export class HubEvent extends SignalWatcher(LitElement) {
@@ -114,7 +223,10 @@ export class HubEvent extends SignalWatcher(LitElement) {
   @property({ type: Boolean }) accessor orphan = false;
   /** The tool of a result that stands apart from its call. */
   @property({ attribute: false }) accessor callName = "";
-  @property() accessor commandPrefix = "";
+  /** What the row of the step says, that this result is shown under. */
+  @property() accessor row = "";
+  /** A reply that says no more than that a change was made, or a to-do list taken. */
+  @property({ type: Boolean }) accessor quiet = false;
   @state() accessor expanded = false;
   /** A report or an error as it was recorded, with what the harness wrote around it. */
   @state() private accessor original = false;
@@ -208,6 +320,30 @@ export class HubEvent extends SignalWatcher(LitElement) {
         Open file</button
       >${picture ? html`<hub-picture .model=${this.model} .machine=${machine} .link=${{ path, target: path, width: picture.width, height: picture.height }} .since=${since} step></hub-picture>` : nothing}`;
   }
+  /** At the end of a step's row: that it went wrong, or what it did, told by what the events
+   * carry and never by the harness. */
+  private rowEnd(e: Extract<TranscriptEvent, { kind: "call" }>) {
+    const r = this.result;
+    if (r && (wentWrong(r) || r.exit || r.status === "stopped"))
+      return html`<span class=${`chip ${wentWrong(r) ? "chip--danger" : ""}`}
+        >${outcome(r)}</span
+      >`;
+    // The change that was made, where the result says it: the call has only what was asked for,
+    // which says nothing of how many places matched or of what a written file held before.
+    const diff = r?.diff ?? e.diff;
+    if (diff) return counts(diff);
+    if (e.plan?.length) return html`<span class="chip">${done(e.plan)}</span>`;
+    const words = r
+      ? outcome(r)
+      : this.model.agent?.ask?.callId === e.callId
+        ? "waiting for you"
+        : "";
+    return words
+      ? html`<span class=${`chip ${r ? "" : "chip--attention"}`}
+          >${words}</span
+        >`
+      : nothing;
+  }
   private stepPicture(e: Extract<TranscriptEvent, { kind: "call" }>) {
     return (
       this.model.boxSupport?.filesOut &&
@@ -239,20 +375,42 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
         : nothing,
     );
   }
-  private fullDiff(diff: Diff | undefined) {
+  private fullDiff(diff: Diff | undefined, row = "") {
     const more = diff?.files.find((file) => file.more)?.more;
-    return html`${diffView(diff)}${more ? this.clip({ text: "", more }) : nothing}`;
+    return html`${diffView(diff, !!diff && sole(diff, row))}${more ? this.clip({ text: "", more }) : nothing}`;
   }
-  /** Text that may be clipped, formatted as an agent's: its head and end until all of it is
-   * asked for. */
-  private prose(clip: Clip, draw: (text: string) => unknown = markdown) {
+  /** A clipped text as it stands: its head and end until all of it is asked for, and the button
+   * that asks. */
+  private whole(clip: Clip) {
     const more = clip.more,
       full = more && this.model.fetched.get(more.h);
-    const text =
-      full?.text ??
-      `${clip.text}${more?.tail ? `\n\n⋯ ${lineCount(more.lines)} ⋯\n\n${more.tail}` : ""}`;
+    return {
+      text:
+        full?.text ??
+        `${clip.text}${more?.tail ? `\n\n⋯ ${lineCount(more.lines)} ⋯\n\n${more.tail}` : ""}`,
+      button:
+        more && (!full || (full.loaded ?? 0) < (full.total ?? 0))
+          ? html`<button
+              class="btn btn-quiet more"
+              ?disabled=${!this.model.online}
+              @click=${() => this.model.fetchMore(more.h)}
+            >
+              Show more · ${lineCount(more.lines)} ·
+              ${Math.ceil(more.bytes / 1024)} KB
+            </button>`
+          : nothing,
+    };
+  }
+  /** The user's own words, inside their bubble. */
+  private saidByUser(clip: Clip) {
+    const { text, button } = this.whole(clip);
+    return html`${ownWords(text)}${button}`;
+  }
+  /** Text that may be clipped, formatted as an agent's. */
+  private prose(clip: Clip, draw: (text: string) => unknown = markdown) {
+    const { text, button } = this.whole(clip);
     return html`<div class="prose">${draw(text)}</div>
-      ${more && (!full || (full.loaded ?? 0) < (full.total ?? 0)) ? html`<button class="btn btn-quiet more" ?disabled=${!this.model.online} @click=${() => this.model.fetchMore(more.h)}>Show more · ${lineCount(more.lines)} · ${Math.ceil(more.bytes / 1024)} KB</button>` : nothing}`;
+      ${button}`;
   }
   /** What a subagent said at its end: one row, and all of it under that. Drawn as Markdown a text
    * can lose something, as a line that reads like a link's address: the original has it. */
@@ -502,8 +660,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
       }
       ${
         said
-          ? html`<div class="msg-user">${ownWords(said.text)}</div>
-              ${said.more ? this.clip(said) : nothing}`
+          ? html`<div class="msg-user">${this.saidByUser(said)}</div>`
           : nothing
       }
     </div>`;
@@ -727,32 +884,31 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
         // What was sent through noclip comes with its files. A picture pasted in a terminal is
         // only known in words.
         body = html`<div class="msg-user">
-            ${ownWords(e.text)}${
-              e.comments?.length
-                ? html`<hub-sent-comments
-                    .model=${this.model}
-                    .comments=${e.comments}
-                    .machine=${this.model.machine ?? ""}
-                  ></hub-sent-comments>`
-                : nothing
-            }${
-              e.files?.length
-                ? html`<hub-sent-files
-                    .files=${e.files}
-                    .model=${this.model}
-                    .online=${this.model.online}
-                    .at=${e.ts ? Date.parse(e.ts) : undefined}
-                  ></hub-sent-files>`
-                : e.images?.map(
-                    (i) =>
-                      html`<span class="image-stub"
-                        >Image · ${i.media} · ${Math.ceil(i.bytes / 1024)}
-                        KB</span
-                      >`,
-                  )
-            }
-          </div>
-          ${e.more ? this.clip(e) : nothing}`;
+          ${this.saidByUser(e)}${
+            e.comments?.length
+              ? html`<hub-sent-comments
+                  .model=${this.model}
+                  .comments=${e.comments}
+                  .machine=${this.model.machine ?? ""}
+                ></hub-sent-comments>`
+              : nothing
+          }${
+            e.files?.length
+              ? html`<hub-sent-files
+                  .files=${e.files}
+                  .model=${this.model}
+                  .online=${this.model.online}
+                  .at=${e.ts ? Date.parse(e.ts) : undefined}
+                ></hub-sent-files>`
+              : e.images?.map(
+                  (i) =>
+                    html`<span class="image-stub"
+                      >Image · ${i.media} · ${Math.ceil(i.bytes / 1024)}
+                      KB</span
+                    >`,
+                )
+          }
+        </div>`;
         break;
       case "text":
         body = this.prose(e, (text) => this.agentText(e, text));
@@ -789,23 +945,86 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
         // The row says it: the path, of which the title may be the last part.
         const named =
           !!e.path && (e.title === e.path || e.path.endsWith(`/${e.title}`));
+        // Opened, the row has the whole of what it names, and nothing below says it again.
+        const doing = e.plan?.length
+          ? (e.plan.find((p) => p.status === "in_progress")?.title ?? "")
+          : undefined;
+        const row = e.path ?? doing ?? e.command?.text ?? e.title;
+        // Of a command that is clipped, the row has only the beginning, on its one line.
+        const cut = !e.path && !!e.command?.more;
         const titled =
           !!e.title &&
-          e.title !== e.command?.text &&
+          e.title !== e.name &&
           !named &&
           !e.agent?.desc &&
-          e.name !== planning;
+          e.name !== planning &&
+          !repeats(e.title, row) &&
+          !(e.query && repeats(e.title, e.query));
+        const command = e.command && (cut || e.path) ? e.command : undefined;
+        // As it ran, spaces and all: the row has a title made of it, on one line.
+        const searched =
+          e.query && !row.startsWith(e.query)
+            ? `Search: ${e.query} ${e.where ?? ""}`
+            : e.query && e.where
+              ? `in ${e.where}`
+              : "";
+        const url = e.url && !repeats(e.url, row) ? e.url : "";
+        const desc =
+          e.agent?.desc && !repeats(e.agent.desc, row) ? e.agent.desc : "";
         const r = this.result;
+        // The call of a to-do list carries the whole of it, as a change's does its lines.
+        const quiet =
+          r?.status === "ok" &&
+          !!(e.diff || r.diff || e.plan?.length) &&
+          r.lines <= 1 &&
+          !r.more &&
+          acknowledges(r.text, e.path);
+        const replied =
+          !!r &&
+          ((!quiet && !!(r.text || r.more)) ||
+            !!r.images?.some((picture) => picture.url) ||
+            !!r.diff ||
+            !!r.answers?.length);
+        const openFile = this.openStepFile(e);
+        // Opened, what the row names may run over lines.
+        const wraps = (text: string) =>
+          this.expanded && !cut ? breakable(text) : text;
+        // A shut row names one file: of a change over several, how many more is said after it.
+        // Opened, each file is named above its lines.
+        const others =
+          e.path && !this.expanded
+            ? new Set((r?.diff ?? e.diff)?.files.map((file) => file.path))
+                .size - 1
+            : 0;
+        const conversation =
+          e.tool === "task"
+            ? this.conversation(
+                startedBy(this.model, e.callId, this.result?.agentId),
+              )
+            : nothing;
+        const shows =
+          titled ||
+          !!(command || searched || url || desc || e.diff || e.agent?.prompt) ||
+          !!e.plan?.length;
         const nothingYet =
-          !titled &&
-          !(e.command || e.query || e.url || e.diff || e.agent || e.plan) &&
+          !shows &&
+          !replied &&
           e.tool !== "task" &&
-          // A picture without an address isn't there yet.
+          // A picture without an address isn't there yet, and what runs on in the background has
+          // none of its result.
           (!r ||
-            (!!r.images?.length &&
-              !r.images.some((picture) => picture.url) &&
-              !this.stepPicture(e) &&
-              !(r.text || r.more || r.diff || r.answers?.length)));
+            r.status === "running" ||
+            (!!r.images?.length && !this.stepPicture(e)));
+        // A step must not open onto nothing. One that ended with nothing to show says so also
+        // under what it was asked, or it reads as one still running. A change's lines and a list
+        // say what was done.
+        const ended = !!r && r.status !== "running" && !r.images?.length;
+        const silent =
+          !replied &&
+          !nothingYet &&
+          conversation === nothing &&
+          ((!shows && openFile === nothing) ||
+            (ended && !e.diff && !e.plan?.length && !e.agent?.prompt));
         body = html` <div
           class=${e.tool === "task" ? "subagent-card" : "tool-step"}
           data-testid=${e.tool === "task" ? "subagent" : nothing}
@@ -814,28 +1033,40 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
             class="step tool-toggle"
             data-testid="tool-toggle"
             aria-expanded=${this.expanded ? "true" : "false"}
-            @click=${() => {
+            @click=${(event: MouseEvent) => {
+              // Words selected in an open row are there to be copied: the press that ends
+              // selecting them doesn't close it.
+              const selected = getSelection();
+              if (
+                this.expanded &&
+                event.detail &&
+                selected &&
+                !selected.isCollapsed &&
+                (event.currentTarget as Element).contains(selected.anchorNode)
+              )
+                return;
               this.expanded = !this.expanded;
               this.model.unfold("tool", e.uid, this.expanded);
             }}
           >
             ${stepIcon(e.name === planning ? "plan" : e.tool)}<span class="tool"
-              >${e.tool === "task" ? `Agent · ${e.agent?.type ?? "Subagent"}` : e.name === planning ? "Started planning" : e.name}</span
+              >${e.tool === "task" ? `Agent · ${e.agent?.type ?? "Subagent"}` : e.name === planning ? "Started planning" : e.plan?.length ? "To do" : e.name}</span
             >${
               e.name === planning
                 ? nothing
                 : e.path
                   ? // Cut at its start, so that the name shows.
                     html`<span class="target target--path" title=${e.path}
-                      ><bdi dir="ltr"
-                        >${shownPath(e.path, this.model.agent?.cwd)}</bdi
-                      ></span
-                    >`
-                  : html`<span class="target"
-                      >${e.command?.text ?? e.title}</span
+                        ><bdi dir="ltr"
+                          >${wraps(shownPath(e.path, this.model.agent?.cwd))}</bdi
+                        ></span
+                      >${others > 0 ? html`<span class="target-others">and ${others} more</span>` : nothing}`
+                  : html`<span
+                      class=${`target ${doing === undefined ? "" : "target--words"} ${cut ? "target--cut" : ""}`}
+                      >${wraps(row)}</span
                     >`
             }
-            ${this.result ? html`<span class=${`chip ${wentWrong(this.result) ? "chip--danger" : ""}`}>${outcome(this.result)}</span>` : e.diff ? html`<span class="chip"><span class="add">+${e.diff.files.reduce((n, f) => n + f.added, 0)}</span> <span class="del">−${e.diff.files.reduce((n, f) => n + f.removed, 0)}</span></span>` : this.model.agent?.ask?.callId === e.callId ? html`<span class="chip chip--attention">waiting for you</span>` : nothing}
+            ${this.rowEnd(e)}
             <span class="chev" aria-hidden="true"></span>
           </button>
           <div
@@ -844,26 +1075,23 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
             ?hidden=${!this.expanded}
           >
             ${titled ? html`<p class="desc">${e.title}</p>` : nothing}
-            ${this.openStepFile(e)}
-            ${e.command && (!this.result || e.command.more) ? this.clip(e.command) : nothing}
-            ${e.query ? html`<p>Search: ${e.query} ${e.where ?? ""}</p>` : nothing}
-            ${e.url ? html`<p>${e.url}</p>` : nothing} ${this.fullDiff(e.diff)}
+            ${openFile === nothing ? nothing : html`<div class="step-files">${openFile}</div>`}
+            ${command ? this.clip(command) : nothing}
+            ${searched ? html`<p class="searched">${searched}</p>` : nothing}
+            ${url ? html`<p>${url}</p>` : nothing}
+            ${e.diff && !r?.diff ? this.fullDiff(e.diff, row) : nothing}
+            ${desc ? html`<p>${desc}</p>` : nothing}
+            ${e.agent?.prompt ? this.clip(e.agent.prompt) : nothing}
+            ${conversation}
             ${
-              e.agent
-                ? html`${e.agent.desc ? html`<p>${e.agent.desc}</p>` : nothing}
-                  ${e.agent.prompt ? this.clip(e.agent.prompt) : nothing}`
-                : nothing
-            }
-            ${e.tool === "task" ? this.conversation(startedBy(this.model, e.callId, this.result?.agentId)) : nothing}
-            ${
-              e.plan
+              e.plan?.length
                 ? html`<ul class="plan">
-                    ${e.plan.map((p) => html`<li>${p.status === "done" ? "✓" : p.status === "in_progress" ? "→" : "○"} ${p.title} <small>${p.status.replaceAll("_", " ")}</small></li>`)}
+                    ${e.plan.map(planItem)}
                   </ul>`
                 : nothing
             }
-            ${nothingYet ? html`<p>No result so far.</p>` : nothing}
-            ${this.result ? html`<hub-event .event=${this.result as TranscriptEvent} .commandPrefix=${e.command?.text ?? ""} .model=${this.model}></hub-event>` : nothing}
+            ${nothingYet ? html`<p>No result so far.</p>` : silent ? html`<p>No output.</p>` : nothing}
+            ${this.result ? html`<hub-event ?hidden=${!replied} .event=${this.result as TranscriptEvent} .row=${row} .quiet=${quiet} .model=${this.model}></hub-event>` : nothing}
           </div>
         </div>`;
         break;
@@ -876,7 +1104,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
             >${{ ok: "✓", running: "◐", stopped: "■" }[e.status as string] ?? "✕"}
             ${e.status}${e.exit !== undefined ? ` · exit ${e.exit}` : ""} ·
             ${size(e)}</small
-          >${e.text || e.more ? this.clip(this.commandPrefix ? { ...e, text: `$ ${this.commandPrefix}\n${e.text}` } : e) : nothing}${this.pictures(e)}${this.fullDiff(e.diff)}${e.answers?.map((a) => html`<p>${a.question ? `${a.question}: ` : ""}${a.answer}</p>`)}
+          >${!this.quiet && (e.text || e.more) ? this.clip(e) : nothing}${this.pictures(e)}${this.fullDiff(e.diff, this.row)}${e.answers?.map((a) => html`<p>${a.question ? `${a.question}: ` : ""}${a.answer}</p>`)}
         </div>`;
         body = this.orphan
           ? html`<details ?open=${this.opened}>

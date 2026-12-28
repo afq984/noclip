@@ -291,7 +291,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
       }}
     >
       <span
-        class=${`mark mark--${catchUp ? "blocked" : unknown ? "unknown" : state}`}
+        class=${`mark mark--${catchUp ? "blocked" : (driven?.mark ?? (unknown ? "unknown" : state))}`}
         aria-hidden="true"
       ></span>
       <span class="row-name"

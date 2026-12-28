@@ -697,7 +697,7 @@ const rowFacts = (page: Page) =>
       }),
   );
 const stateWord =
-  /Needs approval|Has a question|Outcome unknown|Working|Idle|Done|Waiting|Unknown/;
+  /Needs approval|Has a question|Cut off|Working|Idle|Done|Waiting|Unknown/;
 test.describe("the desktop list gives the name line 1", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
   for (const online of [true, false])

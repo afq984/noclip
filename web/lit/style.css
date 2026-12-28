@@ -890,6 +890,17 @@ hub-new-agent {
   top: 0;
   background: var(--bg-content);
 }
+.start-notes:has(> [role="alert"]) :is(.host-note, .start-why) {
+  visibility: hidden;
+}
+.start-notes > .box-notice[role="alert"] {
+  grid-area: 1 / 1;
+  align-self: center;
+  margin: 0 var(--space-1) var(--space-2);
+  color: var(--danger);
+  max-height: 25dvh;
+  overflow: auto;
+}
 .start-stalled p,
 .start-refused p {
   margin: 0 0 var(--space-2);
@@ -1225,6 +1236,10 @@ hub-new-agent {
   width: 10px;
   height: 10px;
 }
+/* The bar is its own height at either size. */
+.conv-title .meta .mark--ended {
+  height: 2px;
+}
 .segmented {
   display: none;
   padding: var(--space-0);
@@ -1441,7 +1456,7 @@ hub-new-agent {
   border-radius: var(--radius-md);
 }
 /* Two fonts on one line: the margin centres them, as a baseline would hold them at the top. */
-.step > :is(.tool, .target) {
+.step > :is(.tool, .target, .target-others) {
   align-self: baseline;
   margin-top: calc((var(--step-h) - var(--leading-ui)) / 2);
 }
@@ -1488,30 +1503,85 @@ hub-new-agent {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* How many more files a change has stands right after the one named, and stays whole. */
+/* A shut row of a change over several files says how many more. Where that and the sums leave the
+   path too little, they go to a line under it; the arrow stays on the first. */
+.step:has(> .target-others) {
+  position: relative;
+  flex-wrap: wrap;
+  align-items: baseline;
+  align-content: center;
+  row-gap: 0;
+  padding-block: calc((var(--step-h) - var(--leading-ui)) / 2);
+  padding-inline-end: calc(2 * var(--space-2) + 14px);
+}
+.step:has(> .target-others) > :is(.tool, .target, .target-others) {
+  margin-top: 0;
+}
+.step:has(> .target-others) > .step-icon {
+  align-self: flex-start;
+  height: var(--leading-ui);
+}
+.step:has(> .target-others) > .target {
+  flex: 1 1 12ch;
+  max-width: max-content;
+}
+.step:has(> .target-others) > .chip {
+  margin-inline-start: auto;
+}
+.step:has(> .target-others) > .chev {
+  position: absolute;
+  inset-inline-end: var(--space-2);
+  top: calc((var(--step-h) - 14px) / 2);
+}
+.step .target-others {
+  flex: none;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+/* What a to-do list's row names is words, not a command or a path. */
+.step .target--words {
+  font-family: var(--font-sans);
+  font-size: var(--text-md);
+}
 /* The ellipsis stands where the text starts to be cut; the path itself still reads left to
    right, in its <bdi>. */
 .step .target--path {
   direction: rtl;
   text-align: left;
 }
-/* Opened, the row has the whole path. */
+/* Opened, a step's row has the whole of its path or command, to be selected and copied. A
+   clipped command stays on its line: the panel below has it. */
+:is(.tool-step, .subagent-card)
+  > .step[aria-expanded="true"]
+  .target:not(.target--cut) {
+  margin-bottom: calc((var(--step-h) - var(--leading-ui)) / 2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  cursor: text;
+}
 .step[aria-expanded="true"] .target--path {
   direction: ltr;
-  margin-bottom: calc((var(--step-h) - var(--leading-ui)) / 2);
-  white-space: normal;
-  overflow-wrap: anywhere;
 }
-/* What stands beside a path of several lines stays on its first. */
-.step[aria-expanded="true"]:has(.target--path) {
+/* What stands beside words of several lines stays on their first. */
+:is(.tool-step, .subagent-card)
+  > .step[aria-expanded="true"]:has(.target:not(.target--cut)) {
   align-items: flex-start;
 }
-.step[aria-expanded="true"]:has(.target--path) > .step-icon {
+:is(.tool-step, .subagent-card)
+  > .step[aria-expanded="true"]:has(.target:not(.target--cut))
+  > .step-icon {
   height: var(--step-h);
 }
-.step[aria-expanded="true"]:has(.target--path) > .chip {
+:is(.tool-step, .subagent-card)
+  > .step[aria-expanded="true"]:has(.target:not(.target--cut))
+  > .chip {
   align-self: baseline;
 }
-.step[aria-expanded="true"]:has(.target--path) > .chev {
+:is(.tool-step, .subagent-card)
+  > .step[aria-expanded="true"]:has(.target:not(.target--cut))
+  > .chev {
   margin-top: calc((var(--step-h) - 14px) / 2);
 }
 /* A plan in the conversation is something to read: its words, not a tool's name and output. */
@@ -1678,6 +1748,67 @@ div.step--said:hover {
   color: var(--text-muted);
   margin-bottom: var(--space-2);
 }
+/* An opened step: one panel under its row, from the column's left edge to its right. Its parts
+   are set apart by a thin line. */
+:is(.tool-step, .subagent-card) > .step-body {
+  margin: 0 var(--space-2) var(--space-2);
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-content);
+}
+:is(.tool-step, .subagent-card) > .step-body :is(.code, .diff) {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+:is(.tool-step, .subagent-card) > .step-body :is(p, ul.plan) {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+}
+/* A query as it ran: two spaces in it are two. */
+.step-body .searched {
+  white-space: pre-wrap;
+}
+/* Its items have marks of their own. */
+:is(.tool-step, .subagent-card) > .step-body ul.plan {
+  list-style: none;
+}
+:is(.tool-step, .subagent-card) > .step-body .more {
+  padding-inline: var(--space-3);
+}
+:is(.tool-step, .subagent-card) > .step-body > button {
+  padding-inline: var(--space-3);
+}
+/* Its button stands on its own line, as high as it is, its words where the panel's other text
+   does. */
+:is(.tool-step, .subagent-card) > .step-body > .step-files {
+  display: flex;
+  margin: 0;
+  padding: 0 var(--space-3);
+}
+:is(.tool-step, .subagent-card) > .step-body > .step-files > .btn {
+  padding-inline: 0;
+}
+:is(.tool-step, .subagent-card)
+  > .step-body
+  :is(hub-step-picture, hub-picture) {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+}
+:is(.tool-step, .subagent-card) > .step-body [data-kind="result"] {
+  margin: 0;
+}
+:is(.tool-step, .subagent-card) > .step-body > * + *,
+:is(.tool-step, .subagent-card) > .step-body .tool-result > * + * {
+  border-top: 1px solid var(--border-subtle);
+}
+/* What asks for the rest of a text stands with it. */
+:is(.tool-step, .subagent-card) > .step-body .code + .more {
+  border-top: 0;
+}
 .code {
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
@@ -1736,7 +1867,11 @@ div.step--said:hover {
 }
 .dl {
   display: grid;
-  grid-template-columns: 3ch 3ch 2ch minmax(0, 1fr);
+  /* Each number column is as wide as the change's highest line number (code-lines.ts). */
+  --tab: 4;
+  grid-template-columns:
+    repeat(2, calc(var(--digits, 4ch) + 2 * var(--space-1)))
+    3ch minmax(0, 1fr);
   font: var(--text-sm) / var(--leading-sm) var(--font-mono);
 }
 .dl > span {
@@ -1746,13 +1881,17 @@ div.step--said:hover {
 .dl .n {
   color: var(--text-muted);
   text-align: right;
-  padding-right: var(--space-1);
+  padding-inline: var(--space-1);
   font-variant-numeric: tabular-nums;
   user-select: none;
+  white-space: nowrap;
 }
 .dl .s {
   text-align: center;
   user-select: none;
+}
+.dl .dl-text {
+  padding-right: var(--space-2);
 }
 .dl.a {
   background: var(--diff-add-bg);
@@ -3123,6 +3262,11 @@ body > .empty {
   line-height: var(--leading-sm);
   color: var(--text-muted);
 }
+.agent-exits {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-2);
+}
 .empty .btn {
   margin-top: var(--space-4);
 }
@@ -4038,6 +4182,13 @@ hub-copy > button > :not([data-shown]) {
 .code-keyword {
   color: var(--code-keyword);
 }
+/* On a removed line's ground, the darkest, the two paler colours need a little of the text's. */
+:is(.dl.d, .change-line--del) .code-comment {
+  color: color-mix(in srgb, var(--text-muted) 85%, var(--text));
+}
+:is(.dl.d, .change-line--del) .code-string {
+  color: color-mix(in srgb, var(--code-string) 85%, var(--text));
+}
 blockquote {
   margin: var(--space-3) 0;
   padding-left: var(--space-3);
@@ -4052,10 +4203,14 @@ table {
   /* Unlike "anywhere", a column is never narrower than its longest word. */
   overflow-wrap: break-word;
 }
-/* On a phone, four columns or more in its width would be one word wide each. */
+/* On phones let the cells limit their own width. A cap on the whole table splits even short times. */
 table:has(th:nth-child(4)) {
   width: max-content;
-  max-width: max(100%, 40rem);
+}
+@media (min-width: 900px) {
+  table:has(th:nth-child(4)) {
+    max-width: max(100%, 40rem);
+  }
 }
 /* Lines between the rows are enough. A long path breaks, else it would take the other columns' room. */
 th,
@@ -4274,6 +4429,17 @@ hub-event:has([data-kind="agent-notice"])
 .not-sent > span:first-child {
   margin-right: 6px;
 }
+@media (max-width: 899px) {
+  .pending-message .not-sent {
+    row-gap: 0;
+  }
+  .not-sent > span:first-child {
+    flex-basis: 100%;
+  }
+  .not-sent > span:first-child + span {
+    display: none;
+  }
+}
 .not-sent--fault {
   color: var(--danger);
 }
@@ -4444,7 +4610,8 @@ h3 {
     display: none;
   }
 }
-details[open] > summary.step {
+/* Not under an opened group of steps: its rows stand like any others. */
+details[open] > summary.step:not(.step--summary) {
   border-bottom: 1px solid var(--border-subtle);
 }
 .row-state {
@@ -5825,8 +5992,9 @@ button.change-past[aria-current="true"] {
 .change-line--del .change-sign {
   color: var(--diff-del-sign);
 }
-/* Long lines wrap, two characters further in than their line. Where it begins with tabs, to the
-   next tab stop: they're counted from where the wrapped rest begins. */
+/* Long lines of a change wrap, two characters further in than their line. Where it begins with
+   tabs, to the next tab stop: they're counted from where the wrapped rest begins. */
+.dl .dl-text,
 .change-line .file-line-text {
   --hang: round(
     up,
@@ -5882,6 +6050,9 @@ button.change-past[aria-current="true"] {
 }
 /* A phone has one column of numbers, the new one or a removed line's old one, and no @@ line. */
 @media (max-width: 899px) {
+  .dl {
+    --tab: 2;
+  }
   .change-line {
     --tab: 2;
     grid-template-columns: var(--number) var(--sign, 2ch) minmax(0, 1fr);
@@ -6532,6 +6703,17 @@ hub-sent-comments .text-button {
   font-weight: var(--weight-strong);
   color: var(--text-muted);
 }
+/* A fast first page needs no loading indicator. */
+.opening-page {
+  /* Keep the delay under reduced motion too. Only visibility changes. */
+  animation: wait-for-page 300ms !important;
+}
+@keyframes wait-for-page {
+  from,
+  to {
+    visibility: hidden;
+  }
+}
 .chat-edge .spinner {
   width: 14px;
   height: 14px;
@@ -6798,12 +6980,7 @@ hub-chat-message {
 .xs-code {
   tab-size: 4;
 }
-.xs .dl {
-  grid-template-columns: 4ch 4ch 2ch minmax(0, 1fr);
-}
-.xs .dl--code {
-  grid-template-columns: 4ch minmax(0, 1fr);
-}
+
 .xs-url {
   font: var(--text-sm) / var(--leading-sm) var(--font-mono);
   overflow-wrap: anywhere;
@@ -6825,7 +7002,9 @@ hub-chat-message {
   min-height: 32px;
 }
 .dl--code {
-  grid-template-columns: 4ch minmax(0, 1fr);
+  grid-template-columns:
+    calc(var(--digits, 4ch) + var(--space-1) + var(--space-2))
+    minmax(0, 1fr);
 }
 .dl--code .n {
   padding-right: var(--space-2);

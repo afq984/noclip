@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const Version = "claude13"
+const Version = "claude14"
 
 // PlanSaid goes before the user's words about a plan that they send back from the
 // app. Claude Code hands them to the model as the tool's error, which doesn't say

@@ -1,4 +1,4 @@
-// The end to end test: the hub and web app of this checkout, the pinned Claude Code, Codex and
+// The end to end test: the hub and web app of this checkout, the pinned Claude Code, Codex, Antigravity and
 // Chromium, a stand-in for their APIs, and the steps of .claude/skills/verify/steps.mjs in the
 // browser, against a long made-up conversation. A stand-in for systemctl runs the host agents
 // (systemctl.sh). jail.mjs starts this where nothing of the user's can be reached; screenshots
@@ -17,7 +17,7 @@ import { continueHere, send, steps, until } from "../../.claude/skills/verify/st
 
 const here = import.meta.dirname;
 const { NOCLIP_ROOT: root, NOCLIP_OUT: out, NOCLIP_REAL_HOME: realHome, NOCLIP_REAL_UID: uid, NOCLIP_BIN: noclip,
-  NOCLIP_CLAUDE: claude, NOCLIP_CODEX: codexBin, NOCLIP_CHROMIUM_BIN: chrome, NOCLIP_WEB_DIST: dist } = process.env;
+  NOCLIP_CLAUDE: claude, NOCLIP_AGY: agy, NOCLIP_CODEX: codexBin, NOCLIP_CHROMIUM_BIN: chrome, NOCLIP_WEB_DIST: dist } = process.env;
 
 // Before anything is started: nothing of the user's may be in reach.
 async function reached() {
@@ -30,7 +30,7 @@ async function reached() {
   });
   for (const socket of [`/run/user/${uid}/bus`, `/run/user/${uid}/systemd/private`, "/run/dbus/system_bus_socket", "/run/systemd/private"])
     if (await connects(socket)) wrong.push(`${socket} can be reached`);
-  for (const folder of [`/run/user/${uid}`, `${realHome}/.config`, `${realHome}/.local`, `${realHome}/.claude`, `${realHome}/.codex`, `${realHome}/.ssh`])
+  for (const folder of [`/run/user/${uid}`, `${realHome}/.config`, `${realHome}/.local`, `${realHome}/.claude`, `${realHome}/.codex`, `${realHome}/.gemini`, `${realHome}/.ssh`])
     if (fs.existsSync(folder)) wrong.push(`${folder} is there`);
   const ours = fs.readFileSync(path.join(here, "systemctl.sh"), "utf8");
   for (const folder of ["/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]) {
@@ -59,7 +59,8 @@ const parts = [
   { mib: 1, steps: ["back to the first message, while the agent writes", "a new agent runs a command",
     "subagents and a command are listed until they end, and a subagent's conversation opens"] },
   // New agent offers the "work" folder once an agent has been there.
-  { mib: 1, first: true, steps: ["a Codex agent and a Claude Code agent start each other, and hear the last message"] },
+  { mib: 1, first: true, steps: ["a Codex agent and a Claude Code agent start each other, and hear the last message",
+    "an Antigravity agent starts another, asks, is answered and interrupted, and goes on"] },
 ];
 const unplaced = steps.map(([name]) => name).filter((name) => name !== "pair" && !parts.some((p) => p.steps.includes(name)));
 const unknown = parts.flatMap((p) => p.steps).filter((name) => !steps.some(([step]) => step === name));
@@ -117,7 +118,7 @@ const port = await freePort();
 const front = await relay(port);
 const sessions = { big: randomUUID(), small: randomUUID() };
 const env = process.env;
-const [big, small] = execFileSync("bash", [path.join(here, "home.sh"), home, path.join(stage, "web"), claude, process.execPath,
+const [big, small] = execFileSync("bash", [path.join(here, "home.sh"), home, path.join(stage, "web"), claude, agy, process.execPath,
   path.join(here, "../../.claude/skills/verify/conversation.mjs"), String(api.address().port), `127.0.0.1:${port}`,
   String(front.port), String(mib), sessions.big, sessions.small], { encoding: "utf8" }).trim().split(" ").map(Number);
 

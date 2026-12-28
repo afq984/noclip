@@ -36,7 +36,7 @@ offset. Decode `params` of `session/update` into `SessionUpdate`.
   a turn by arrival time.
 - Join `tool_call` and `tool_call_update` by `toolCallId`. A daemon may finish and
   cause more text after the prompt result, with no second result.
-- Usage, command lists, config options and user echoes stay live as known
+- Usage, command lists, config options, titles and user echoes stay live as known
   updates. Skip them in the conversation. Other updates, non-text chunks,
   malformed display updates and unfamiliar notifications stay live with
   `Unrecognized` set. Show one notice per kind. They settle nothing.
