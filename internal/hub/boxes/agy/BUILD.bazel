@@ -17,6 +17,7 @@ go_library(
         "//internal/box/client",
         "//internal/box/harness",
         "//internal/hub/boxes/adapter",
+        "//internal/msgwire",
         "//internal/transcript",
         "//internal/transcript/conv",
         "@org_modernc_sqlite//:sqlite",

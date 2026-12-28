@@ -8,6 +8,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
+	"github.com/afq984/noclip/internal/msgwire"
+	"github.com/afq984/noclip/internal/transcript"
 )
 
 const (
@@ -19,7 +21,27 @@ const (
 type state struct {
 	Session   string
 	Questions []string `json:",omitempty"` // calls of ask_question that no prompt has answered
+	// Said is the start of the last message since the last result, of SaidBytes in all. Step is its ID.
+	Step      string `json:",omitempty"`
+	Said      []byte `json:",omitempty"`
+	SaidBytes int    `json:",omitempty"`
 	Tail      []byte
+}
+
+// short bounds an ID that the state keeps.
+func short(id string) string { return strings.ToValidUTF8(id[:min(len(id), 256)], "") }
+
+// says adds a chunk to the message that it continues, or begins one. Only a question's choices
+// come without an ID, all in one chunk.
+func (s *state) says(id, text string) {
+	if id = short(id); id == "" || id != s.Step {
+		s.Step, s.Said, s.SaidBytes = id, nil, 0
+		text = strings.TrimLeft(text, "\n")
+	}
+	if len(s.Said) == s.SaidBytes { // else its start is full
+		s.Said = append(s.Said, transcript.Head(text, msgwire.MaxText-len(s.Said))...)
+	}
+	s.SaidBytes += len(text)
 }
 
 // maxQuestions bounds what the state keeps. One question ends the turn already.
@@ -28,7 +50,7 @@ const maxQuestions = 16
 // asks notes where a question stands. The turn ends with it open, and the next prompt is the
 // answer, whatever it says.
 func (s *state) asks(u SessionUpdate) {
-	id := strings.ToValidUTF8(u.Update.ToolCallID[:min(len(u.Update.ToolCallID), 256)], "")
+	id := short(u.Update.ToolCallID)
 	open := slices.Contains(s.Questions, id)
 	if !open && u.Update.Name != "ask_question" {
 		return
@@ -59,6 +81,13 @@ func Suspends(o adapter.Observation) (string, bool) {
 func payload(v object) json.RawMessage {
 	b, _ := json.Marshal(v)
 	return b
+}
+
+// stopWords are noclip's, as the protocol has only the reason.
+var stopWords = map[string]string{
+	"max_tokens":        "Its answer got too long for the model.",
+	"max_turn_requests": "The turn took more requests to the model than Antigravity allows.",
+	"refusal":           "The model refused to go on.",
 }
 
 // DecodeRead leaves incomplete lines in the journal. Neither EOF nor a
@@ -204,6 +233,9 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 			}
 			live.Unrecognized = err != nil || json.Unmarshal(u.Content, &content) != nil ||
 				content.Type != "text" || content.Text == nil
+			if !live.Unrecognized && u.SessionUpdate == "agent_message_chunk" {
+				s.says(u.MessageID, *content.Text)
+			}
 		case "tool_call", "tool_call_update":
 			live.Unrecognized = err != nil || u.ToolCallID == ""
 			if !live.Unrecognized {
@@ -243,7 +275,7 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 			detail(p, "data", e.Data, 4096)
 		}
 		if method == "session/prompt" {
-			p["status"] = "failed"
+			p["status"], p["error"] = "failed", p["message"]
 		}
 	} else {
 		switch method {
@@ -281,7 +313,7 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 			case "cancelled":
 				p["status"] = "interrupted"
 			case "max_tokens", "max_turn_requests", "refusal":
-				p["status"] = "failed"
+				p["subtype"], p["status"], p["error"] = "error", "failed", stopWords[r.StopReason]
 			default:
 				o.Kind = "fault"
 				p = object{"code": "stop_reason"}
@@ -294,6 +326,13 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 		if len(s.Questions) > 0 {
 			p["question"] = s.Questions[0]
 		}
+		if len(bytes.TrimSpace(s.Said)) > 0 {
+			if out.Said == nil {
+				out.Said = make(map[int64]adapter.Said)
+			}
+			out.Said[o.End] = adapter.Said{Text: string(s.Said), Bytes: s.SaidBytes}
+		}
+		s.Step, s.Said, s.SaidBytes = "", nil, 0
 	}
 	if o.Kind == "control" {
 		// A matching UUID alone does not identify which step was answered.

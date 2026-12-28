@@ -13,6 +13,18 @@ import (
 
 const agyAsks = `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + thread1 + `","update":{"sessionUpdate":"tool_call_update","toolCallId":"which","name":"ask_question","status":"pending"}}}` + "\n"
 
+// holdFrom holds a message for an agent of Antigravity's. Its text is its key too.
+func (p *codexPeer) holdFrom(t *testing.T, source, text string) (w input) {
+	t.Helper()
+	w = input{State: "held", child: p.k, request: request{Source: source, Key: text, Kind: "message"}, digest: promptDigest([]promptBlock{{Kind: "text", Data: []byte(text)}})}
+	var err error
+	w.inputLine, err = heldLine("agy", claude.LineID(p.k.Box, source, text), text)
+	check(t, err)
+	w.LineBytes = len(w.Body)
+	check(t, p.db.Tx(t.Context(), func(c *sql.Conn) error { return insertRequest(t.Context(), c, &w) }))
+	return w
+}
+
 // The next prompt answers a question that a turn ended with. So it is what the user or the agent's
 // starter wrote since, and all else waits, in its order, until a turn ends without one.
 func TestAgyQuestion(t *testing.T) {
@@ -26,12 +38,7 @@ func TestAgyQuestion(t *testing.T) {
 	ctx := t.Context()
 	hold := func(source, text string) {
 		t.Helper()
-		w := input{State: "held", child: p.k, request: request{Source: source, Key: text, Kind: "message"}, digest: promptDigest([]promptBlock{{Kind: "text", Data: []byte(text)}})}
-		var err error
-		w.inputLine, err = heldLine("agy", claude.LineID(p.k.Box, source, text), text)
-		check(t, err)
-		w.LineBytes = len(w.Body)
-		check(t, p.db.Tx(ctx, func(c *sql.Conn) error { return insertRequest(ctx, c, &w) }))
+		p.holdFrom(t, source, text)
 	}
 	next := func(want string) (w input) {
 		t.Helper()

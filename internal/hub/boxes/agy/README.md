@@ -15,6 +15,8 @@ EOF leaves an unanswered prompt unresolved.
 `ask_question` ends the turn, and the next prompt is the answer, whatever it says.
 A result's `question` is the call that is still open. The updates of the call say so:
 `pending` until the next prompt, then `completed`. A new process has none open.
+`Said` has the last message before each result, or the question's choices.
+A failed result has `error`, in noclip's words where the protocol gives only a reason.
 
 Serialize prompts. A cancel names the entire session. Send it at most once while
 the prompt is open. After its `cancelled` reply, the next prompt can proceed

@@ -32,6 +32,12 @@ func replay(t *testing.T, s string, b []byte) adapter.Output {
 		pieces.Observations = append(pieces.Observations, part.Observations...)
 		pieces.Live = append(pieces.Live, part.Live...)
 		pieces.Faults = append(pieces.Faults, part.Faults...)
+		for end, said := range part.Said {
+			if pieces.Said == nil {
+				pieces.Said = make(map[int64]adapter.Said)
+			}
+			pieces.Said[end] = said
+		}
 	}
 	pieces.Stdout, pieces.Version, pieces.State = cp.Stdout, cp.Version, cp.State
 	if !reflect.DeepEqual(pieces, whole) || whole.Stdout != int64(len(b)) || len(whole.Faults) != 0 {
