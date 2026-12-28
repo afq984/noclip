@@ -94,13 +94,13 @@ export const test = base.extend<{
         await Promise.all(watchers);
         for (const ctx of [context, ...extraContexts]) {
           for (const worker of ctx.serviceWorkers()) {
-            const found = await worker.evaluate(
-              () =>
-                globalThis as unknown as {
-                  cspViolations: string[];
-                  errors: string[];
-                },
-            );
+            const found = await worker.evaluate(() => {
+              const { cspViolations, errors } = globalThis as unknown as {
+                cspViolations: string[];
+                errors: string[];
+              };
+              return { cspViolations, errors };
+            });
             violations.push(...found.cspViolations);
             errors.push(...found.errors);
           }
