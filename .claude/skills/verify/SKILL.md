@@ -9,8 +9,22 @@ The Bazel tests use small made-up data and stand-ins for most parts. This runs t
 realistic size. It doesn't replace them.
 
 `bazel test //web/verify:verify_test`, part of `bazel test //...`, runs the built-in steps of
-`steps.mjs` on this computer, shut off from its user services and network. The command below runs
-them on the test account, with real user units; it also runs steps of your own (`--step`).
+`steps.mjs` and the steps in `web/verify/steps` on this computer, shut off from its user services
+and network. To try some alone, after pairing, by name or as a file of your own:
+
+```sh
+bazel test --nocache_test_results //web/verify:verify_test --test_arg=--step=quote --test_arg=--step=/path/to/own.mjs
+```
+
+Without `--nocache_test_results`, Bazel says "(cached) PASSED" after you've edited a file of your
+own, which it doesn't know of.
+
+Screenshots and the hub's log are in `bazel-testlogs/web/verify/verify_test/`, under
+`test.outputs` of each shard (of the first one with `--step`). A file of your own has to be
+outside `/tmp`, which the test doesn't see.
+
+The command below runs the built-in steps on the test account, with real user units; it also
+takes `--step`.
 
 ```sh
 node .claude/skills/verify/verify.mjs

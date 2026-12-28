@@ -1,6 +1,6 @@
-// The end to end test: the hub and web app of this checkout, the pinned Claude Code, Codex, Antigravity and
-// Chromium, a stand-in for their APIs, and the steps of .claude/skills/verify/steps.mjs in the
-// browser, against a long made-up conversation. A stand-in for systemctl runs the host agents
+// The end to end test: the hub and web app of this checkout, the pinned Claude Code, Codex, Antigravity
+// and Chromium, a stand-in for their APIs, and the steps of .claude/skills/verify/steps.mjs and of
+// steps/ in the browser, against a long made-up conversation. A stand-in for systemctl runs the host agents
 // (systemctl.sh). jail.mjs starts this where nothing of the user's can be reached; screenshots
 // and the logs are in the test's outputs.
 // Not shown by it: real systemd units, linger, setup, update and going back, and the real APIs.
@@ -11,6 +11,8 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
 import { chromium } from "@playwright/test";
 import { standin } from "../../.claude/skills/verify/standin.mjs";
 import { continueHere, send, steps, until } from "../../.claude/skills/verify/steps.mjs";
@@ -51,26 +53,62 @@ if (wrong.length) {
   process.exit(1);
 }
 
+// Every step: the built-in ones, and one for each file of steps/, by the file's name. `fresh` asks
+// for a hub where no agent has run, and `minutes` is how long it may take where that isn't two.
+const all = new Map(steps.map(([name, run]) => [name, { name, run }]));
+async function load(file) {
+  const { default: run, fresh, minutes, boxes } = await import(pathToFileURL(file));
+  const name = path.basename(file, ".mjs");
+  if (boxes) throw Error(`${name} needs boxes, which only the trial on a test account has`);
+  return { name, run, fresh, minutes };
+}
+for (const file of fs.readdirSync(path.join(here, "steps")).sort()) {
+  const step = await load(path.join(here, "steps", file));
+  all.set(step.name, step);
+}
 // What each shard runs, after pairing. A step stands in one of them: a new one that doesn't
-// fails the test. Only the first makes the long conversation; the others' is short.
+// fails the test. Only the first makes the long conversation; the others' is short. `goOn`: the
+// steps begin after an agent has been in the "work" folder, as New agent offers it only then.
 const parts = [
   { mib: 190, steps: ["continue the long conversation", "send in it", "load earlier, five pages", "reload",
     "Reload, in the app: draft and page back, without the hub, and into a newer build", "phone width, in the long conversation"] },
   { mib: 1, steps: ["back to the first message, while the agent writes", "a new agent runs a command",
     "subagents and a command are listed until they end, and a subagent's conversation opens"] },
-  // New agent offers the "work" folder once an agent has been there.
-  { mib: 1, first: true, steps: ["a Codex agent and a Claude Code agent start each other, and hear the last message",
+  { mib: 1, goOn: true, steps: ["a Codex agent and a Claude Code agent start each other, and hear the last message",
     "an Antigravity agent starts another, asks, is answered and interrupted, and goes on"] },
+  { mib: 1, goOn: true, steps: ["first-message", "quote", "comments"] },
+  { mib: 1, goOn: true, steps: ["reports", "pictures"] },
+  { mib: 1, goOn: true, steps: ["new-agent-picker", "model-start", "commands", "file-links", "interrupted"] },
+  { mib: 1, goOn: true, steps: ["clear"] },
 ];
-const unplaced = steps.map(([name]) => name).filter((name) => name !== "pair" && !parts.some((p) => p.steps.includes(name)));
-const unknown = parts.flatMap((p) => p.steps).filter((name) => !steps.some(([step]) => step === name));
+const placed = parts.flatMap((p) => p.steps);
+const unplaced = [...all.keys()].filter((name) => name !== "pair" && !placed.includes(name));
+const unknown = placed.filter((name) => !all.has(name));
 if (unplaced.length || unknown.length) throw Error(`no shard runs ${unplaced.join(", ")}; there is no step ${unknown.join(", ")}`);
 const shards = Number(process.env.TEST_TOTAL_SHARDS), shard = Number(process.env.TEST_SHARD_INDEX);
 if (shards > 1 && shards !== parts.length) throw Error(`shard_count is ${shards}, and there are ${parts.length} parts`);
-const mine = shards > 1 ? [parts[shard]] : parts;
-const goOn = ["go on with the short conversation", ({ page, url, sessions }) => continueHere(page, url, sessions.small)];
-const todo = [steps.find(([name]) => name === "pair"), ...mine.flatMap((p) => [...(p.first ? [goOn] : []),
-  ...p.steps.map((name) => steps.find(([step]) => step === name))])];
+// `--step NAME` or `--step FILE`, any number of them: those alone, in that order, after pairing.
+const { values: args } = parseArgs({ options: { step: { type: "string", multiple: true, default: [] }, mib: { type: "string" } } });
+if (args.step.length && shard > 0) process.exit(0);
+const chosen = [];
+for (const step of args.step) {
+  if (step.endsWith(".mjs")) {
+    const own = await load(step);
+    all.set(own.name, own);
+    chosen.push(own.name);
+  } else if (all.has(step)) chosen.push(step);
+  else throw Error(`there is no step ${step}; there are: ${[...all.keys()].join(", ")}`);
+}
+// The long conversation is made for the steps that are about it.
+const mine = chosen.length ? [{ mib: Number(args.mib ?? (chosen.some((name) => parts[0].steps.includes(name)) ? parts[0].mib : 1)), goOn: true, steps: chosen }]
+  : shards > 1 ? [parts[shard]] : parts;
+const goOn = { name: "go on with the short conversation", run: ({ page, url, sessions }) => continueHere(page, url, sessions.small) };
+// Fresh steps go before anything runs an agent: before every other part, where one hub runs several.
+const fresh = mine.flatMap((p) => p.steps).map((name) => all.get(name)).filter((s) => s.fresh);
+const todo = [all.get("pair"), ...fresh, ...mine.flatMap((p) => {
+  const own = p.steps.map((name) => all.get(name)).filter((s) => !s.fresh);
+  return [...(p.goOn ? [goOn] : []), ...own];
+})];
 const mib = Math.max(...mine.map((p) => p.mib));
 
 const home = process.env.HOME, stage = path.join(root, "stage"), units = process.env.NOCLIP_UNITS;
@@ -103,7 +141,9 @@ async function relay(to) {
     for (const socket of [near, far]) {
       open.add(socket);
       socket.on("error", () => {});
-      socket.on("close", () => { open.delete(socket); near.destroy(); far.destroy(); });
+      // The hub's side closing ends the browser's, which still gets what hasn't been passed on: a
+      // destroy would cut it off.
+      socket.on("close", () => { open.delete(socket); if (socket === near) far.destroy(); else near.end(); });
     }
     near.pipe(far).pipe(near);
   });
@@ -145,19 +185,30 @@ try {
   page.on("pageerror", (error) => errors.push(String(error)));
   /** What every step gets. `questions` is the number of each made-up conversation's last one. */
   const context = { page, url: `http://127.0.0.1:${front.port}`, sessions, out, questions: { big, small }, send, until, continueHere,
-    reach: front.reach, asked: api.asked, codex: api.codex, stage };
+    reach: front.reach, asked: api.asked, codex: api.codex, stage,
+    // Steps that ask for a `fresh` hub get one.
+    freshHub: true };
+  /** The page of another paired device: a tab of this one would share what the hub allows a device. */
+  context.device = async () => {
+    const other = await (await browser.newContext({ viewport: desk, deviceScaleFactor: 1.5, serviceWorkers: "allow" })).newPage();
+    other.setDefaultTimeout(15_000);
+    other.on("pageerror", (error) => errors.push(String(error)));
+    const code = JSON.parse(execFileSync(noclip, ["pair"], { env, encoding: "utf8" }).split("\n")[0]).code;
+    await all.get("pair").run({ page: other, url: context.url, code });
+    return other;
+  };
   failed = 0;
-  for (const [name, step] of todo) {
+  for (const { name, run, minutes = 2 } of todo) {
     const from = Date.now();
     const shot = path.join(out, `${name.replace(/\W+/g, "-")}.png`);
     let timer;
     // A step on a page that froze would never end.
-    const late = new Promise((_, fail) => { timer = setTimeout(() => { stuck = true; fail(Error("not done after 120s")); }, 120_000); });
+    const late = new Promise((_, fail) => { timer = setTimeout(() => { stuck = true; fail(Error(`not done after ${minutes * 60}s`)); }, minutes * 60_000); });
     try {
       errors.length = 0;
       front.reach(true);
       // Every step begins at a desk's size, whatever the last one left.
-      await Promise.race([page.setViewportSize(desk).then(() => step({ ...context, code })), late]);
+      await Promise.race([page.setViewportSize(desk).then(() => run({ ...context, code })), late]);
       if (errors.length) throw Error(`page error: ${errors[0]}`);
       console.log(`ok    ${name} (${((Date.now() - from) / 1000).toFixed(1)}s)`);
     } catch (error) {

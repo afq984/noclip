@@ -307,6 +307,21 @@ func TestFilesFurtherBack(t *testing.T) {
 	}
 }
 
+// A stored upload that lost its end makes no copy for an agent.
+func TestCopyShortUpload(t *testing.T) {
+	f := newPlayers(t)
+	copies := t.TempDir()
+	a := Attachments{f.db.BlobDir(), copies, blob.DefaultLimits()}
+	id := f.upload(t, "dev_phone", "a.png", "whole")
+	check(t, os.Truncate(filepath.Join(a.Blobs, id), 3))
+	if err := a.copy(t.Context(), f.db.DB, "dev_phone", []string{id}); err == nil {
+		t.Error("a short copy was taken")
+	}
+	if left, err := os.ReadDir(filepath.Join(copies, id)); err != nil || len(left) != 0 {
+		t.Error(left, err)
+	}
+}
+
 // A hub that takes no files, and a box, refuse a message with them.
 func TestSendFilesNotTaken(t *testing.T) {
 	f := newPlayers(t)
