@@ -1310,14 +1310,18 @@ hub-new-agent {
 }
 /* What runs beside the turn gives way only once the location is gone. */
 .conv-title .meta > .beside {
-  flex: 0 1 auto;
+  flex: 0 1000000 auto; /* all of it before how full the context is, not a fraction of a pixel */
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* The place, the folder and the counts give way before it does. */
+/* The place, the folder and the counts give way before it does: it is cut last, where the state
+   leaves it no room. */
 .conv-title .meta > .context-near {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .beside > * + * {
   margin-left: var(--space-1);
