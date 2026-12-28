@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -97,14 +98,16 @@ func (a Attachments) copy(ctx context.Context, db *sql.DB, device string, ids []
 		if !ok {
 			continue // the save says so
 		}
-		if err := copyFile(filepath.Join(a.Blobs, id), a.path(f)); err != nil {
+		if err := copyFile(filepath.Join(a.Blobs, id), a.path(f), f.Bytes); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func copyFile(from, to string) (err error) {
+// copyFile copies an upload of size bytes; a file that has another size by now
+// makes no copy.
+func copyFile(from, to string, size int64) (err error) {
 	in, err := os.Open(from)
 	if err != nil {
 		return err
@@ -118,7 +121,10 @@ func copyFile(from, to string) (err error) {
 		return err
 	}
 	defer os.Remove(out.Name())
-	_, err = io.Copy(out, in)
+	n, err := io.Copy(out, in)
+	if err == nil && n != size {
+		err = fmt.Errorf("attached file: %d bytes stored, %d recorded", n, size)
+	}
 	if err = errors.Join(err, out.Sync(), out.Close()); err != nil {
 		return err
 	}
