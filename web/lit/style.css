@@ -1829,7 +1829,7 @@ div.step--said:hover {
   --tab: 4;
   grid-template-columns:
     repeat(2, calc(var(--digits, 4ch) + 2 * var(--space-1)))
-    2ch minmax(0, 1fr);
+    3ch minmax(0, 1fr);
   font: var(--text-sm) / var(--leading-sm) var(--font-mono);
 }
 .dl > span {
