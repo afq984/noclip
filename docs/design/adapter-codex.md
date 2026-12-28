@@ -187,7 +187,8 @@ The conversation of a new agent then begins with a notice `left-out` ([transcrip
 comes from Codex's `configWarning` that project-local config is disabled until the project is trusted, which Codex sends
 before it answers `thread/start` or `thread/resume`, also for a `.codex` folder with nothing in it. The adapter knows it
 by these words, and reads the folders from its numbered lines. It doesn't name one that the user marked as untrusted, as
-Codex's terminal doesn't ask about that again. The record is an event `leftOut` of the process, and the view puts it in the
+Codex's terminal doesn't ask about that again. The hub leaves out what isn't the agent's folder or one above it: a line
+break in a folder's name can make the warning seem to name another. The record is an event `leftOut` of the process, and the view puts it in the
 place of the file's first line, which shows nothing. Only a new agent's counts, not what a Resume says. Once the user has
 chosen "Trust and continue" in Codex's terminal, new agents there and a Resume load the settings; an agent that runs
 doesn't (**measured**, 0.177.3 and 0.180.0).

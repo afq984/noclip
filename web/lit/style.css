@@ -4044,6 +4044,8 @@ summary {
 }
 .left-out-more code {
   overflow-wrap: anywhere;
+  /* A folder's name can't turn the direction of the words around it. */
+  unicode-bidi: isolate;
 }
 .left-out-more > .terminal-command {
   align-self: stretch;

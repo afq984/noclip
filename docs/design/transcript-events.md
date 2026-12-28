@@ -179,8 +179,8 @@ after its text: the harness doesn't keep that, so it's there only as long as the
 what the agent asked and noclip couldn't pass on; the text is its words, which are only cut for a command. Of
 `left-out`, which stands above the conversation, `leftOut` has the folders whose settings the harness doesn't use until
 the user trusts them, the command that asks for that in a terminal, and the choice there that trusts them; the text is
-the harness's own warning, uncut. The client shows it for each folder in one conversation only. The client renders an
-origin notice as a collapsed **System** step. Its target is `task notification` for `task-notification` and
+the harness's own warning, whole up to 16 KiB, else with "…" at its end. The client shows it for each folder in one
+conversation only. The client renders an origin notice as a collapsed **System** step. Its target is `task notification` for `task-notification` and
 the origin kind for `non-human-origin`. The step body holds the notice text.
 
 ### 1.3 Client rules

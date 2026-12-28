@@ -79,11 +79,16 @@ test("the line says how to trust the folder", async ({ page, context }) => {
   await expect(more.locator(".as-written")).toHaveCount(0);
   await more.getByRole("button", { name: "Show original" }).click();
   expect(await more.locator(".as-written").innerText()).toBe(warning);
-  await at("~/w\nx");
-  await expect(more.locator(".terminal-command")).toHaveCount(0);
-  await expect(more).toContainText(
-    "noclip can’t write a command for this folder’s name.",
-  );
+  // Nor for a name that would show another command than the one that's copied.
+  for (const cwd of ["~/w\nx", "~/w\u202ex"]) {
+    await at("~/w");
+    await expect(more.locator(".terminal-command")).toHaveCount(1);
+    await at(cwd);
+    await expect(more.locator(".terminal-command")).toHaveCount(0);
+    await expect(more).toContainText(
+      "noclip can’t write a command for this folder’s name.",
+    );
+  }
   // While the agent's folder isn't known, no other is named: the user would trust that one.
   await at("");
   await expect(more).toContainText("wants you to trust the folder first.");

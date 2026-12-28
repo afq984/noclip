@@ -45,8 +45,9 @@ function terminalCommand(cwd: string, words: readonly string[]) {
 
 /** The command with Copy, or nothing where none can be written. */
 export function commandToCopy(cwd: string, words: readonly string[]) {
-  // Pasted into a terminal, a control character in a folder's name could run something else.
-  if (/\p{Cc}/u.test(cwd)) return;
+  // Pasted into a terminal, a control character in a folder's name could run something else, and
+  // one that turns the direction of the text shows a command other than the one that's copied.
+  if (/[\p{Cc}\p{Bidi_Control}]/u.test(cwd)) return;
   const command = terminalCommand(cwd, words);
   return html`<div class="terminal-command">
     <code>${command}</code>

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
+	"strings"
 
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
@@ -62,13 +64,23 @@ func (m *Manager) askedOf(ctx context.Context, k viewKey) (all []codex.Asked, er
 // says nothing of its own.
 func (m *Manager) leftOutOf(ctx context.Context, k viewKey) (n *transcript.Notice, err error) {
 	var payload []byte
-	err = m.store.DB.QueryRowContext(ctx, `SELECT e.payload FROM `+starts+` s JOIN box_events e INDEXED BY box_event_turn USING(box,instance,process)
+	var folder string
+	err = m.store.DB.QueryRowContext(ctx, `SELECT e.payload,coalesce(s.folder,'') FROM `+starts+` s JOIN box_events e INDEXED BY box_event_turn USING(box,instance,process)
 		WHERE s.box=? AND s.agent=? AND s.harness='codex' AND s.operation='create' AND e.kind='leftOut' AND e.decision='applied'
-		ORDER BY e.end_offset LIMIT 1`, k.box, k.agent).Scan(&payload)
+		ORDER BY e.end_offset LIMIT 1`, k.box, k.agent).Scan(&payload, &folder)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	} else if err != nil || json.Unmarshal(payload, &n) != nil || n == nil || n.LeftOut == nil {
 		return nil, err
+	}
+	// Codex reads the settings of the agent's folder and of those above it. A line break in a
+	// folder's name can make its warning seem to name another.
+	n.LeftOut.Folders = slices.DeleteFunc(n.LeftOut.Folders, func(named string) bool {
+		of, ok := strings.CutSuffix(named, "/.codex")
+		return !ok || of != folder && !strings.HasPrefix(folder, of+"/")
+	})
+	if len(n.LeftOut.Folders) == 0 {
+		return nil, nil
 	}
 	return n, nil
 }
