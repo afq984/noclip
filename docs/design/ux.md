@@ -739,7 +739,8 @@ words or files gets none of it.
 
 The field grows from 1 to 6 lines and then scrolls; 16 px text on touch so iOS doesn't zoom. Where
 a phone's keyboard leaves little room it shows fewer, two at the least and one on a phone held
-sideways, so that Send and Start stay in sight; New agent keeps the ticked place in sight too. With
+sideways, so that Send and Start stay in sight. New agent keeps the ticked place in sight too, except
+on a phone held sideways, which has no room for it. With
 `enterkeyhint="enter"` the soft keyboard's return inserts a newline and only [Send] sends. At a desk
 (a mouse or trackpad) Enter sends and Shift+Enter makes a new line. Ctrl/⌘+Enter sends everywhere,
 and an Enter that only finishes a composed character never does. The same holds for every agent, and
