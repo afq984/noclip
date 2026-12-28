@@ -259,6 +259,8 @@ type Agent struct {
 	NextModel *ModelUse `json:"nextModel,omitempty"`
 	// Background is a box agent's work beside its main turn; nil when none is known.
 	Background *BoxBackground `json:"background,omitempty"`
+	// Context is how full a box agent's context is; nil when its harness hasn't said.
+	Context *Context `json:"context,omitempty"`
 	// Elsewhere says that another program has a live host agent's session, or wrote in it.
 	Elsewhere *BoxElsewhere `json:"elsewhere,omitempty"`
 	// Left is what ended runs of a host agent left running; empty once all that
@@ -329,6 +331,12 @@ type BoxTask struct {
 	Description string `json:"description,omitempty"`
 	StartedAt   int64  `json:"startedAt,omitempty"` // 0 when unknown
 	Call        string `json:"call,omitempty"`      // the tool use that started a subagent the turn waits for
+}
+
+// Context is in tokens. At Limit the harness compacts by itself, or as near to that as it says.
+type Context struct {
+	Used  int64 `json:"used"`
+	Limit int64 `json:"limit"`
 }
 
 // BoxElsewhere is another program in the session of a host agent, which gets no

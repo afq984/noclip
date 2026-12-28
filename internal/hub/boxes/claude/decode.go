@@ -41,6 +41,7 @@ type state struct {
 	turnState
 	controlState
 	Background   *Background `json:"background,omitempty"`
+	Context      fill        `json:"context,omitzero"`
 	Unrecognized int64       `json:"unrecognized,omitempty"`
 	StderrBytes  int64       `json:"stderrBytes,omitempty"`
 	StderrTail   []byte      `json:"stderrTail,omitempty"`
@@ -174,6 +175,9 @@ func decode(in Input, readAhead bool) (Output, error) {
 // It reports false on a frame that ends a single batch.
 func (d *decoder) frame(start, end int64, f fields, raw []byte) bool {
 	typ := f.str("type")
+	if d.measure(end, typ, f) {
+		d.out.Recounted = true
+	}
 	took, ok := d.turnFrame(start, end, typ, f)
 	if d.out.Moved != "" {
 		d.out.Live = append(d.out.Live, Live{End: end, Type: NowIn, Frame: raw})

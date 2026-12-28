@@ -85,6 +85,7 @@ type liveAgent struct {
 	turn           bool   // it had one open as the pass began
 	unlinked       string // Antigravity's messages whose rows are to be looked for
 	models         int64  // what the hub has to ask of its models: modelsUnknown, modelsKnown, or what it uses
+	limit          int64  // 0, or the hub has to ask how full its context is: another number each time
 }
 
 func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
@@ -107,6 +108,10 @@ func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
 		EXISTS (SELECT 1 FROM box_drivers d WHERE d.box=s.box AND d.agent=s.agent AND d.job=s.job AND d.turn IS NOT NULL),
 		CASE WHEN EXISTS (SELECT 1 FROM box_stream_ranges f WHERE (f.box,f.instance,f.process)=(s.box,s.instance,s.process) AND f.kind='fault')
 			THEN 0 ELSE coalesce((SELECT min(due,1)*since FROM agent_models m WHERE m.box=s.box AND m.agent=s.agent AND m.job=s.job),-1) END,
+		CASE WHEN s.harness<>'claude' OR EXISTS (SELECT 1 FROM box_stream_ranges f WHERE (f.box,f.instance,f.process)=(s.box,s.instance,s.process) AND f.kind='fault')
+			OR NOT json_valid(CAST(p.adapter_state AS TEXT)) THEN 0
+			ELSE coalesce((SELECT coalesce(c->>'since',0)+1 FROM (SELECT CAST(p.adapter_state AS TEXT)->'$.context' AS c)
+				WHERE c->>'used'>0 AND c->>'limit' IS NULL),0) END,
 		`+unlinked+`
 		FROM `+starts+` s JOIN box_processes p USING(box,instance,process)
 		WHERE s.box=? AND s.instance=? AND s.kind='agent' AND s.outcome='started' AND p.forget_state='kept'
@@ -117,7 +122,7 @@ func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
 	defer rows.Close()
 	for rows.Next() {
 		a := new(liveAgent)
-		if err := rows.Scan(&a.Agent, &a.Run, &a.ID, &a.Process, &a.input, &a.startup, &a.step, &a.writing, &a.stopAsked, &a.harness, &a.mode, &a.folder, &a.session, &a.turn, &a.models, &a.unlinked); err != nil {
+		if err := rows.Scan(&a.Agent, &a.Run, &a.ID, &a.Process, &a.input, &a.startup, &a.step, &a.writing, &a.stopAsked, &a.harness, &a.mode, &a.folder, &a.session, &a.turn, &a.models, &a.limit, &a.unlinked); err != nil {
 			return nil, err
 		}
 		a.AgentRun.Box, a.child.Box, a.Instance, a.Job = r.local.id, r.local.id, r.client.Instance(), a.Run
@@ -142,7 +147,7 @@ type liveLoop struct {
 	news   chan error        // nil unless a wait is under way
 	stuck  sync.Map          // messages whose failure is logged, by number, and looks for a row that failed
 	owed   map[string]bool   // runs that may still be owed a refusal
-	asked  sync.Map          // by run, what of its models it was asked for
+	asked  sync.Map          // by run and kind, the change after which it was asked last
 	linked sync.Map          // by run, the last unlinked, all of it looked for
 	stops  map[string]*stopping
 	left   map[string]leftOpen // runs whose process is gone and output isn't
@@ -361,9 +366,14 @@ func (x *liveLoop) tend(ctx context.Context, a *liveAgent, was wire.Process, pas
 			return err
 		}
 	}
-	if a.models != modelsKnown && a.input == "open" && a.startup == "ready" && !exited && !a.writing {
-		if err := x.askModels(ctx, a); err != nil {
-			return err
+	if a.input == "open" && a.startup == "ready" && !exited && !a.writing {
+		if a.models != modelsKnown {
+			if err := x.askModels(ctx, a); err != nil {
+				return err
+			}
+		}
+		if a.limit != 0 && x.toAsk(a, "context", a.limit) {
+			x.askBeside(ctx, a, "context", a.limit)
 		}
 	}
 	if a.writing && !x.tended(a.Process) { // by an earlier hub

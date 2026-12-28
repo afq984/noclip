@@ -220,7 +220,7 @@ an offending frame.
 | Frame | Observations | Forwarded live only |
 |---|---|---|
 | `control_response` naming an open question | `answer`, with the question's turn, request and tool use IDs; the question is no longer open | |
-| Any other `control_response` | `control`: request ID, success or error, and a small summary (below): for `initialize`, the models it offers, the commands it takes, account kind and session state; for `list_models` the same list; for `get_settings`, the model and effort `applied`, and none of the user's settings; for an Interrupt, the counts of its `cancelled` and `still_queued` lists; for a withdrawal, its `cancelled` boolean. Never the whole body, which grows with the box's skills and plugins | |
+| Any other `control_response` | `control`: request ID, success or error, and a small summary (below): for `initialize`, the models it offers, the commands it takes, account kind and session state; for `list_models` the same list; for `get_settings`, the model and effort `applied`, and none of the user's settings; for `get_context_usage` nothing, as the state keeps its figures ("How full the context is"); for an Interrupt, the counts of its `cancelled` and `still_queued` lists; for a withdrawal, its `cancelled` boolean. Never the whole body, which grows with the box's skills and plugins | |
 | The same reply's `cancelled` and `still_queued` lists | One `listed` per entry, in order: its UUID and which list | |
 | `system`/`init`, once per turn | `turn` if it opens one (none open); `session` with its session ID; one `listed` per entry of `user_message_uuids`, in order, with the turn and its ordinal. Its capability flags (such as `msg_lifecycle_v1`, `interrupt_cancel_queued_v1`), model, mode and version go to the state as this process's latest advertisement | |
 | `command_lifecycle` | `turn` if a `started` opens one; a `receipt` for every frame, keyed by its `command_uuid` (its `uuid` names the frame), with its state, its `session_id` and the open turn if any | |
@@ -277,6 +277,33 @@ an offending frame.
 - **Measured:** these frames, in the orders described here, on every probe; the installed CLI matched on the fresh-home
   and busy-agent probes. The account kind comes from the `initialize` reply; the capability flags only from
   `system/init`.
+
+### How full the context is
+
+The state keeps it for `context` in [api.md](api.md) §2.9:
+
+- **What it has** is the tokens of the latest request of the main conversation, cached ones included, and of its answer.
+  They are in the `assistant` frame's `usage`, and `message_delta` then has the whole answer's. A frame with a
+  `parent_tool_use_id` is a subagent's and doesn't count, nor does `result.usage`, which adds up all requests of a turn.
+- **Where it is full** Claude Code says only when asked, with `get_context_usage`. With `"detail":"summary"` it doesn't
+  have the API count tokens. The hub asks once there is something in the context, and again after what may have changed
+  the answer: another model, or a command such as `/model` or `/config`, which its `result` names in `local_command`.
+  A setting changed in a file meanwhile is noticed only then. The limit is `autoCompactThreshold`, or `maxTokens` while
+  `isAutoCompactEnabled` is false.
+- **It is forgotten** with a `compact_boundary` or a `/clear`, and if the answer names another model than before, until
+  the next request. An older Claude Code that doesn't know the question shows nothing.
+
+**Measured** with 2.1.332, 2.1.355 and 2.1.358, which did the same, against a stand-in for the API. After an update
+these can be checked again:
+
+- The answer to `get_context_usage` takes about 10 ms and has 16 to 30 KB, and no request goes out for it. It has a
+  threshold of 167,000 for a window of 200,000, of 267,000 for one of 300,000 that a setting asks for, and of 967,000
+  for one of 1,000,000.
+- Claude Code compacted before the next request once the last one and its answer had reached the threshold: at 167,602
+  and at 983,703, and not at about 964,000. `totalTokens` in the answer, which `/context` shows, leaves the last
+  answer out, so it is lower than `used` by that.
+- Two of the older models with a window of 200,000 have the threshold too, but Claude Code compacted only once the API
+  said that the prompt was too long. They read 100% too early.
 
 ### Turns
 

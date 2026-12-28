@@ -73,14 +73,17 @@ func readApplied(raw json.RawMessage) Applied {
 }
 
 // ModelLine asks what Claude Code offers ("models") or what it uses ("settings"):
-// the answer has a Model for each entry, or an Applied. Or it has Claude Code use
-// another "model", from its next step on, or "effort", from the next turn on.
+// the answer has a Model for each entry, or an Applied. Or how full the "context" is,
+// in short, for which Claude Code doesn't ask the API to count. Or it has Claude Code
+// use another "model", from its next step on, or "effort", from the next turn on.
 func ModelLine(id, kind, to string) (Line, error) {
 	switch {
 	case kind == "models" && to == "":
 		return control(id, object{"subtype": "list_models"})
 	case kind == "settings" && to == "":
 		return control(id, object{"subtype": "get_settings"})
+	case kind == "context" && to == "":
+		return control(id, object{"subtype": "get_context_usage", "detail": "summary"})
 	case kind == "model" && Word(to):
 		return control(id, object{"subtype": "set_model", "model": to})
 	case kind == "effort" && Word(to):

@@ -131,6 +131,7 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 	var saved []byte      // the decoder's state, of an attempt that ended unready
 	var background []byte // and what a live one counts in the background
 	var plans bool        // and that it is in plan mode
+	var full []byte       // how full its context is, or was as it ended
 	var r run
 	var resume, lost, asks, stopped bool
 	var asked bool // a question ended its last turn, and the next message answers it
@@ -153,6 +154,8 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 			THEN json_extract(CAST(p.adapter_state AS TEXT),'$.background') END,
 		CASE WHEN d.disposition='live' AND json_valid(CAST(p.adapter_state AS TEXT))
 			THEN coalesce(json_extract(CAST(p.adapter_state AS TEXT),'$.init.mode')='plan',0) ELSE 0 END,
+		CASE WHEN p.startup='ready' AND json_valid(CAST(p.adapter_state AS TEXT))
+			THEN json_extract(CAST(p.adapter_state AS TEXT),'$.context') END,
 		EXISTS (SELECT 1 FROM box_stream_ranges l WHERE l.box=p.box AND l.instance=p.instance
 			AND l.process=p.process AND l.kind='loss' AND (l.code IN ('unused','cut') OR EXISTS (SELECT 1 FROM box_stream_ranges f
 				WHERE f.box=l.box AND f.instance=l.instance AND f.process=l.process AND f.stream=l.stream AND f.kind='fault'))),
@@ -174,7 +177,7 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 		LEFT JOIN box_processes p USING(box,instance,process)
 		WHERE d.box=? AND d.agent=?`, box, agent).Scan(&job, &harness, &r.disposition, &a.Name,
 		&started, &by, &starter, &session, &a.Cwd, &r.outcome, &r.startup,
-		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &asked, &a.CompletionSeq, &home, &saved, &background, &plans, &r.unread, &stopped, &told, &operation, &begun, &note); err != nil {
+		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &asked, &a.CompletionSeq, &home, &saved, &background, &plans, &full, &r.unread, &stopped, &told, &operation, &begun, &note); err != nil {
 		return hub.Agent{}, err
 	}
 	a.Kind, a.HarnessName = harness, cmp.Or(report(harness).Name, harness)
@@ -249,6 +252,15 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 	}
 	if turn != "" && a.Driver.State != "initializing" && note == "" { // which takes no Interrupt
 		a.Turn = turnHandle(job, opened)
+	}
+	if full != nil && a.Driver.Reason == "" { // a Resume goes on with the same context
+		var c hub.Context
+		if err := json.Unmarshal(full, &c); err != nil {
+			return hub.Agent{}, err
+		}
+		if c.Used > 0 && c.Limit > 0 {
+			a.Context = &c
+		}
 	}
 	if a.Driver.State == "live" && a.Driver.Reason == "" && !lost { // else what it does can't be told
 		switch {

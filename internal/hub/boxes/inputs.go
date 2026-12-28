@@ -481,7 +481,7 @@ func allocate(ctx context.Context, c *sql.Conn, w *input, send *bool, hold bool,
 // anyTurn says that a kind of request isn't tied to the open turn.
 func anyTurn(kind string) bool {
 	switch kind {
-	case "refuse", "models", "settings", "model", "effort":
+	case "refuse", "models", "settings", "context", "model", "effort":
 		return true
 	}
 	return false
