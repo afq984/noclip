@@ -3240,6 +3240,7 @@ body > .empty {
   font-weight: var(--weight-strong);
 }
 .empty p {
+  text-wrap: balance;
   margin-top: var(--space-1);
   font-size: var(--text-sm);
   line-height: var(--leading-sm);

@@ -37,6 +37,53 @@ test("a search of History without a hit says what it looked for", async ({
   await expect(page.getByText(/Search also finds/)).toHaveCount(0);
 });
 
+test("History says nothing was found only of the search that was answered", async ({
+  page,
+}) => {
+  await page.goto("/history?mock=1");
+  const search = page.locator("#history-search");
+  const nothing = page.getByRole("heading", { name: /^Nothing found/ });
+  await expect(page.getByText("No conversations yet")).toBeVisible();
+  // The hub's answers wait until let through.
+  await page.evaluate(() => {
+    const { hub } = document.querySelector("hub-app") as unknown as {
+      hub: { send(message: { t: string }): void };
+    };
+    const send = hub.send.bind(hub),
+      held: { t: string }[] = [];
+    hub.send = (message) =>
+      message.t === "history.query" ? void held.push(message) : send(message);
+    Object.assign(window, {
+      answer: () => held.splice(0).forEach((message) => send(message)),
+    });
+  });
+  const answer = () =>
+    page.evaluate(() => (window as unknown as { answer(): void }).answer());
+  await search.fill("zz");
+  await expect(nothing).toHaveCount(0);
+  await answer();
+  await expect(nothing).toHaveText("Nothing found for “zz”");
+  await search.fill("zzq");
+  await expect(nothing).toHaveText("Nothing found for “zz”");
+  await answer();
+  await expect(nothing).toHaveText("Nothing found for “zzq”");
+  // Offline nobody searches, and only that is said.
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await search.fill("other");
+  await expect(page.getByText("Search needs the hub.")).toBeVisible();
+  await expect(page.locator(".history-page .empty")).toHaveCount(0);
+  // Back online, the field's words are searched for.
+  await page.evaluate(() => window.__mockHub!.online(true));
+  await answer();
+  await expect(nothing).toHaveText("Nothing found for “other”");
+});
+
+test("no dot stands alone before the line under a name", async ({ page }) => {
+  await page.goto("/a/box:host/gone?mock=1&scenario=box-host-mixed");
+  await expect(page.locator(".where")).toBeVisible();
+  await expect(page.locator(".where")).toHaveText(/^\s*History/);
+});
+
 test("the start page says who waits, and how to get about the list", async ({
   page,
 }) => {

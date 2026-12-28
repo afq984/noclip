@@ -239,6 +239,8 @@ export function composerLine(
   if (resumeOffered(model, a)) {
     const resume = model.boxResumes.of(a);
     const trouble = resume?.trouble;
+    // While it's under way the button says so, and the line doesn't ask for what was just pressed.
+    if (resume?.waiting) hint = "";
     // A refusal is long: it stands above the field, and the line keeps to what's short. "Resume
     // anyway" has nothing to say beside it.
     if (trouble?.code)
@@ -248,7 +250,11 @@ export function composerLine(
         above: trouble.text,
         resume,
       } as const;
-    return { show: "resume", text: trouble?.text ?? hint, resume } as const;
+    return {
+      show: "resume",
+      text: resume?.waiting ? "" : (trouble?.text ?? hint),
+      resume,
+    } as const;
   }
   // The host starts itself; a box is the user's to start, in its sheet.
   const off = !!model.boxSupport?.off;

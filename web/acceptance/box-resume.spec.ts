@@ -227,7 +227,8 @@ test("agent_state is no error: the app waits for the list", async ({
   await resume(page).click();
   await expect(resume(page)).toHaveText("Resuming…");
   await expect(resume(page)).toHaveAttribute("aria-disabled", "true");
-  await expect(hint(page)).toHaveText("Resume the agent to send");
+  // The button says it's under way: nothing asks for it to be pressed.
+  await expect(hint(page)).toHaveText("");
   await resume(page).click({ force: true });
   expect(await asked(page)).toEqual([]);
   // The list never changed: it's offered again, with nothing said.

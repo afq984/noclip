@@ -925,6 +925,16 @@ export class HubStore extends HubState {
   send(message: ClientMessage) {
     if (this.online) this.transport?.send(message);
   }
+  /** What stands in History's search field, and what each request not yet answered asked for. */
+  private historySearch = "";
+  private historyAsked = new Map<string, string>();
+  /** Asks for History's rows: those with the words `q`, by default the ones in its field. */
+  searchHistory(q = this.historySearch) {
+    this.historySearch = q;
+    const id = this.id();
+    this.historyAsked.set(id, q);
+    this.send({ t: "history.query", id, ...(q ? { q } : {}) });
+  }
   /** What this app has asked of boxes and not yet seen answered. */
   readonly boxAsks = new BoxAsks();
   readonly tasks = new TaskLists();
@@ -1439,6 +1449,8 @@ export class HubStore extends HubState {
       }
       case "history.page":
         this.history = m.rows;
+        this.historyFor = this.historyAsked.get(m.re) ?? "";
+        this.historyAsked.delete(m.re);
         break;
       case "devices":
         this.devices = m.devices;
@@ -1923,8 +1935,7 @@ export class HubStore extends HubState {
     }
     // Also an agent with no conversation: a start that failed may have none.
     this.seeResults();
-    if (this.route === "/history")
-      this.send({ t: "history.query", id: this.id() });
+    if (this.route === "/history") this.searchHistory();
     else if (this.route.startsWith("/c/") && m && this.key && this.online)
       void this.continues.look(this, m, this.key);
     if (this.route === "/settings") {
@@ -2026,6 +2037,7 @@ export class HubStore extends HubState {
     this.stoppedKeptOpen.clear();
     this.fetched = new Map();
     this.history = [];
+    this.historyFor = "";
     this.devices = [];
     this.rules = undefined;
     this.error = "";

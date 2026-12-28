@@ -1692,17 +1692,16 @@ export class HubApp extends SignalWatcher(LitElement) {
     // By the name the hub reports for its harness, where it does.
     const program = a ? (reportOf(m, a.kind)?.name ?? a.kind) : "History";
     const rest = `· ${program}${cwd ? ` · ${cwd}` : ""}`;
-    if (!box)
+    if (!box) {
+      // An old conversation from a terminal of this computer, or else its machine.
+      const place =
+        !a && m.machine === "local"
+          ? "Terminal"
+          : placeName(m, m.machine ?? "");
       return html`<span class="where"
-        >${a ? "·" : ""}
-        ${
-          // An old conversation from a terminal of this computer.
-          !a && m.machine === "local"
-            ? "Terminal"
-            : placeName(m, m.machine ?? "")
-        }
-        ${rest}</span
+        >${a ? "·" : ""} ${place} ${a || place ? rest : rest.slice(2)}</span
       >`;
+    }
     // In parts, so that a long label or path is cut and the box's state never is.
     return html`<span class="where where--box"
       ><span class="where-label">· ${boxName(box)}</span>
@@ -1882,8 +1881,10 @@ export class HubApp extends SignalWatcher(LitElement) {
   }
   private historyView() {
     const m = this.hub;
-    // What's in the list of agents anyway isn't repeated here, except to a search.
-    const searching = this.query.trim() !== "";
+    // What's in the list of agents anyway isn't repeated here, except to a search. What's on
+    // screen goes by the search that was answered, not by what's typed since.
+    const searched = m.historyFor.trim(),
+      searching = searched !== "";
     const rows = searching
       ? m.history
       : m.history.filter((row) => !this.inList(row));
@@ -1902,7 +1903,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         .value=${this.query}
         @input=${(e: Event) => {
           this.query = (e.target as HTMLInputElement).value;
-          m.send({ t: "history.query", id: m.id(), q: this.query });
+          m.searchHistory(this.query);
         }}
       />
       ${!m.online ? html`<p>Search needs the hub.</p>` : nothing}
@@ -1924,26 +1925,29 @@ export class HubApp extends SignalWatcher(LitElement) {
           ? html`<div class="history-rows">
               ${rows.map((row) => this.pastRow(row, away))}
             </div>`
-          : html`<div class="empty">
-              <span class="empty-mark">◷</span>
-              <h2>
+          : // Offline nothing can be searched: only the line above says so.
+            !m.online && this.query.trim()
+            ? nothing
+            : html`<div class="empty">
+                <span class="empty-mark">◷</span>
+                <h2>
+                  ${
+                    searching
+                      ? `Nothing found for “${searched}”`
+                      : m.history.length
+                        ? "No past conversations"
+                        : "No conversations yet"
+                  }
+                </h2>
                 ${
                   searching
-                    ? `Nothing found for “${this.query.trim()}”`
-                    : m.history.length
-                      ? "No past conversations"
-                      : "No conversations yet"
+                    ? nothing
+                    : html`<p>
+                        ${m.history.length ? "Search also finds the agents in your list." : "They appear once the hub has seen an agent."}
+                      </p>`
                 }
-              </h2>
-              ${
-                searching
-                  ? nothing
-                  : html`<p>
-                      ${m.history.length ? "Search also finds the agents in your list." : "They appear once the hub has seen an agent."}
-                    </p>`
-              }
-              ${this.connection.mock ? html`<small>The mock hub has no saved history.</small>` : nothing}
-            </div>`
+                ${this.connection.mock ? html`<small>The mock hub has no saved history.</small>` : nothing}
+              </div>`
       }
     </div>`;
   }
