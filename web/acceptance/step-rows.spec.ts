@@ -763,6 +763,77 @@ test("a change's row and panel show what was done, where the result says it", as
   await expect(page.getByTestId("diff")).toHaveCount(1);
 });
 
+test("of a change's or a to-do list's one-line reply, only the tool's word that it took it is left out", async ({
+  page,
+}) => {
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await expect(page.getByTestId("transcript")).toBeVisible();
+  const taken = [
+    "ok",
+    "The file /w/a.go has been updated successfully.",
+    "The file /w/a.go has been updated. All occurrences were successfully replaced.",
+    "File created successfully at: /w/a.go (file state is current in your context — no need to Read it back)",
+    "Plan updated",
+    "Todos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable",
+  ];
+  const said = [
+    "warning: CRLF will be replaced by LF in a.go",
+    "The file /w/a.go has been updated successfully. (note: it had been changed on disk)",
+    "invalid status",
+  ];
+  await page.evaluate(
+    ({ replies }) => {
+      window.__mockHub!.appendEvents(
+        "box:host",
+        "claude/a-2-idle",
+        replies.flatMap((text, i) => [
+          {
+            id: `${900 + 3 * i}:0`,
+            kind: "call" as const,
+            callId: `c${i}`,
+            name: "Edit",
+            tool: "edit" as const,
+            title: "a.go",
+            ...(text === "invalid status"
+              ? {
+                  plan: [{ title: "Run it", status: "pending" as const }],
+                }
+              : {
+                  path: "/w/a.go",
+                  diff: {
+                    files: [
+                      {
+                        path: "/w/a.go",
+                        op: "modify" as const,
+                        added: 1,
+                        removed: 0,
+                      },
+                    ],
+                  },
+                }),
+          },
+          {
+            id: `${901 + 3 * i}:0`,
+            kind: "result" as const,
+            callId: `c${i}`,
+            status: "ok" as const,
+            lines: 1,
+            text,
+          },
+          // Words between them, or the rows are folded into one.
+          { id: `${902 + 3 * i}:0`, kind: "text" as const, text: "Next." },
+        ]),
+      );
+    },
+    { replies: [...taken, ...said] },
+  );
+  const rows = page.getByTestId("tool-toggle");
+  await expect(rows).toHaveCount(taken.length + said.length);
+  for (const row of await rows.all()) await row.click();
+  await expect(page.locator(".tool-result:visible pre")).toHaveText(said);
+});
+
 for (const size of sizes) {
   test(`an opened step says what it was asked once, in one panel as wide as the text, ${size.name}`, async ({
     newPage,
