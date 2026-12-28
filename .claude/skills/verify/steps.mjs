@@ -345,11 +345,13 @@ export const steps = [
     await page.goto(`${url}/c/local/${session}/a00000000000000`);
     await until("a missing subagent isn't said to be gone", () => says("conversation isn’t there anymore"));
     await page.goto(`${url}/history`);
-    await page.getByRole("searchbox").fill("Look at every link");
-    const rows = page.locator(".history-row");
-    await until("History's search finds nothing, not even the agent that asked", () => rows.filter({ hasText: "Run them" }).count());
-    const found = await rows.allInnerTexts();
-    if (found.some((row) => row.trim().startsWith("Look at every link"))) throw Error(`History lists the subagent: ${found}`);
+    // The agent is in the list, so History has its row only as the answer to a search.
+    const search = page.getByRole("searchbox");
+    await search.fill("Run them");
+    await until("History's search doesn't find the agent that asked", () => page.locator(".history-row", { hasText: "Run them" }).count());
+    // The subagent would be found by its task, which is no part of a name or a folder.
+    await search.fill("Look at every link");
+    await until("History lists the subagent, or its search has no answer", () => page.getByText("Nothing found for “Look at every link”").count());
   }],
   ["Reload, in the app: draft and page back, without the hub, and into a newer build", async ({ page, url, sessions, questions, stage, reach }) => {
     await continueHere(page, url, sessions.big);
