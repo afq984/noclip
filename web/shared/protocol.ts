@@ -694,6 +694,11 @@ export interface Agent extends ChatAgent {
    * subagent, too, that is neither listed nor counted, as there was no room.
    */
   background?: { agents?: number; commands?: number; tasks?: BackgroundTask[]; unlisted?: true };
+  /** How full the agent's own context is, in tokens: `used` of `limit`, which is where its harness
+   * compacts by itself if it says so, and else the window. `used` can be a little above it. Only
+   * where the harness reports both; absent once that no longer holds, as after a compaction, a
+   * /clear, another model or a new run, until reported again. A stopped agent keeps its last. */
+  context?: { used: number; limit: number };
   /**
    * Another program has a live host agent's session, or had it.
    * `open`: the program has the session now. `written`: it's gone, and only it wrote.

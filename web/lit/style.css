@@ -1315,6 +1315,10 @@ hub-new-agent {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* The place, the folder and the counts give way before it does. */
+.conv-title .meta > .context-near {
+  flex: none;
+}
 .beside > * + * {
   margin-left: var(--space-1);
 }
@@ -4329,6 +4333,21 @@ hub-screen {
   overflow-wrap: anywhere;
   line-height: var(--leading-lg);
   font-weight: var(--weight-strong);
+}
+/* How full its context is: under the name, which it belongs to, so the name's own margin gives
+ * way. It wraps before "·" and nowhere inside what follows. */
+.sheet-name:has(+ .sheet-context) {
+  margin-bottom: var(--space-1);
+}
+.sheet p.sheet-context {
+  margin: 0 0 var(--space-5);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.sheet-context > span {
+  white-space: nowrap;
 }
 .sheet-name .btn {
   margin-block: calc((var(--leading-lg) - var(--target)) / 2);

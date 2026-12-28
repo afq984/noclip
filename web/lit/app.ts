@@ -109,6 +109,8 @@ import { inputNotice } from "./input-notice.ts";
 import { HubAsk } from "./ask.ts";
 import {
   backgroundCounts,
+  contextSays,
+  contextNear,
   boxHold,
   boxName,
   boxOf,
@@ -641,6 +643,7 @@ export class HubApp extends SignalWatcher(LitElement) {
   }
   protected willUpdate(changed: PropertyValues<this>) {
     if (changed.get("promptsOpen") || changed.get("healthOpen")) sheetGone();
+    if (!this.promptsOpen) this.heldContext = undefined;
     if (this.beside !== this.wasBeside) {
       this.wasBeside = this.beside;
       this.held = this.openerPlace();
@@ -1665,12 +1668,14 @@ export class HubApp extends SignalWatcher(LitElement) {
       state = shownStatus(m, a),
       { since: _, turnStartedAt: __, ...untimed } = a;
     // Only an open turn is timed.
-    // In one element, which is cut with "…" where the header is too narrow for them.
-    const beside = [
-      ...(a.mode === "plan" ? ["Plan mode"] : []),
-      ...(all ? backgroundCounts(a) : []),
-    ];
-    return html`${status(state === a.status ? a : { ...untimed, status: state }, m.now)}${beside.length ? html`<span class="beside">${beside.map((part) => html`<span>· ${part}</span>`)}</span>` : nothing}`;
+    // In one element, which is cut with "…" where the header is too narrow for them. How full
+    // the context is stands after it, and isn't cut.
+    const near = all ? contextNear(a) : [],
+      beside = [
+        ...(a.mode === "plan" ? ["Plan mode"] : []),
+        ...(all ? backgroundCounts(a) : []),
+      ];
+    return html`${status(state === a.status ? a : { ...untimed, status: state }, m.now)}${beside.length ? html`<span class="beside">${beside.map((part) => html`<span>· ${part}</span>`)}</span>` : nothing}${near.map((part) => html`<span class="context-near">· ${part}</span>`)}`;
   }
   /** What a subagent does, as far as that's known, and whose it is. Its agent waiting for the
    * user comes first: on a phone nothing else here says so. */
@@ -2225,6 +2230,7 @@ export class HubApp extends SignalWatcher(LitElement) {
           ${icon("close")}
         </button>
         ${!this.healthOpen && m.agent?.box ? this.nameRow(m.agent) : nothing}
+        ${this.healthOpen ? nothing : this.contextRow()}
         ${
           this.healthOpen
             ? html`<h2>Connection</h2>
@@ -2354,6 +2360,22 @@ export class HubApp extends SignalWatcher(LitElement) {
         Changes
       </button>
     </div>`;
+  }
+  private heldContext:
+    { of: string; says: ReturnType<typeof contextSays> } | undefined;
+  /** How full its context is, under the name. While ⋯ is open only its words change: a line
+   * that came or went would move the rows under a finger or a pointer. */
+  private contextRow() {
+    const a = this.hub.agent;
+    if (!this.promptsOpen || !a) return nothing;
+    const of = `${a.m}/${a.term}`,
+      now = contextSays(a);
+    if (this.heldContext?.of !== of) this.heldContext = { of, says: now };
+    else if (this.heldContext.says && now) this.heldContext.says = now;
+    const says = this.heldContext.says;
+    return says
+      ? html`<p class="sheet-context">${says[0]} <span>${says[1]}</span></p>`
+      : nothing;
   }
   /** The whole name of an agent that noclip started, which the header may cut, and Rename. */
   private nameRow(a: Agent) {
