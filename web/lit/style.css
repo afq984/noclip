@@ -1520,6 +1520,9 @@ hub-own-words,
   margin-bottom: calc(-1 * var(--conv-gap));
   font-variant-numeric: tabular-nums;
 }
+.msg-meta.said-line > button {
+  padding: 0;
+}
 .msg-meta.said-line hub-copy > button {
   display: inline-flex;
   align-items: center;
@@ -1539,10 +1542,12 @@ hub-own-words,
   height: 14px;
 }
 .msg-meta.said-line hub-copy > button,
+.msg-meta.said-line > button,
 .own-copy > button {
   color: var(--text-muted);
 }
 .msg-meta.said-line hub-copy > button:hover,
+.msg-meta.said-line > button:hover,
 .own-copy > button:hover {
   background: transparent;
   color: var(--text);

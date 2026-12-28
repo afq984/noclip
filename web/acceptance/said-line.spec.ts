@@ -206,14 +206,13 @@ test("an answer that may have begun before what's loaded has no Copy until it's 
   // A page of two events: the answer's last two, and two more at each read back.
   await page.goto("/a/local/claude?mock=1&scenario=midturn");
   const line = page.locator(".said-line"),
-    earlier = page.getByRole("button", { name: "Load earlier messages" });
-  await expect(line).toContainText("Load earlier messages to copy");
+    rest = line.getByRole("button", { name: "Load the rest to copy" });
+  await expect(rest).toBeVisible();
   await expect(line.locator("time")).toHaveCount(1);
-  await expect(line.getByRole("button")).toHaveCount(0);
-  await earlier.click();
+  await expect(line.getByRole("button")).toHaveCount(1);
+  await rest.click();
   await expect(page.getByText("Two.")).toBeVisible();
-  await expect(line).toContainText("Load earlier messages to copy");
-  await earlier.click();
+  await rest.click();
   await expect(page.getByText("Count.")).toBeVisible();
   await line.getByRole("button", { name: "Copy answer" }).click();
   await expect(line.getByRole("status")).toHaveText("Copied");
