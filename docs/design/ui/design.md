@@ -78,6 +78,32 @@ Settings; below it *Needs you*, then the machine groups. All ten fixture rows fi
   A cursor that's in the field stays there as a file opens. Escape closes the file after whatever
   is in front of it: a menu, a sheet, a picture, an open
   comment. The conversation's text wraps anew; the link that was pressed stays where it is.
+- A step that presented a change has a card below it: the title, then the number of files and the
+  counts. It ends its group of steps, so the card is never folded away, and stands 8 px from the
+  rows around it. While its change is open the frame is blue. Once a later revision has a card, the
+  earlier one is a grey line, "‹title› · Revision 1", which still opens; a deleted change's cards are
+  grey lines, "‹title› · Deleted", that don't. A long title is cut, never what stands behind it.
+  Where nothing was added or removed there are no counts, here or in the view.
+- A change an agent presented (api.md, "Presented changes") stands where a file does, over the
+  screen on a phone. Its head has the title, the revision, the number of files, which lists them to
+  jump to one, and the counts. All files are on one page, each under a grey head that stays at the
+  top while one is in the file, and folds it. Old and new lines are in one column at every width,
+  with both numbers at a desk and one on a phone, where the `@@` lines are left out too. Lines wrap,
+  the rest two characters further in. Neither numbers nor the `+` and `−` are part of a selection.
+  Where there are more, the head's revision lists them all. One presented while an earlier one is
+  read leaves it as it is, with "Revision 2 is here" and **Show** in the head.
+- Its lines and selected words take comments as a file's do, removed ones too, which count in the old file: "Removed
+  line 37", "Line 36 to removed line 38", with selected text its column, "Removed line 32:21". Away
+  from the change, in the list and in the message, the place names it too, "keys.go:50 · ‹title› ·
+  revision 1", with any words on a line of their own; a message that has no title to go by says
+  "revision 1 of a change". A range stays in its file. The comments are of the
+  revision they were made on, and wait in the same chip as those on files, whose line says
+  "Revision 2" while all are of one. Once sent they stay at their lines on that revision, with no
+  frame and a grey line at the side, "Sent 14:20".
+- A host agent's ⋯ has **Changes**: a sheet with its presented changes, the newest first, each with
+  its title, latest revision, time, size and how many comments on it aren't sent, and **Delete…**,
+  which asks first and says that those go too. Its last line says how much of the agent's room is
+  used.
 - Transcript, Ask card and composer share one centred `--measure-conversation` (736 px) column, so
   reading and answering line up.
 - Settings is a 560 px dialog. The health word sits in the list header, and strips span the
@@ -311,5 +337,9 @@ The mockups use [tokens.css](mockups/tokens.css). The Lit app uses
 | Conversation header, dock, composer, keypad | [app.ts](../../../web/lit/app.ts) |
 | Working row and Stop | [transcript.ts](../../../web/lit/transcript.ts) |
 | Message text, tool steps, diffs | [event.ts](../../../web/lit/event.ts) and [transcript.ts](../../../web/lit/transcript.ts) |
+| A presented change | [change-view.ts](../../../web/lit/change-view.ts) |
+| Its card in the conversation | [change-card.ts](../../../web/lit/change-card.ts) |
+| Comments on its lines | [change-comments.ts](../../../web/lit/change-comments.ts) |
+| The list of changes | [changes-sheet.ts](../../../web/lit/changes-sheet.ts) |
 | Ask card and options | [ask.ts](../../../web/lit/ask.ts) |
 | Screen, footer, and Keys | [screen.ts](../../../web/lit/screen.ts) |

@@ -2,6 +2,7 @@ import { chatFixture } from "./mock-chat.ts";
 import { boxFixtures, simulateBoxes } from "./mock-boxes.ts";
 import { boxPreview } from "./preview.ts";
 import { MockFiles } from "./mock-files.ts";
+import { MockChanges, type Presented } from "./mock-changes.ts";
 import { MockLong, type LongControl } from "./mock-long.ts";
 import { MockBoxes, type BoxFailure } from "./mock-box-hub.ts";
 import { boxStatus as fileBoxStatus } from "./box-status.ts";
@@ -261,6 +262,7 @@ export class MockHub {
   readonly fixtures: Fixtures;
   readonly boxes: MockBoxes;
   readonly attach = new MockFiles();
+  readonly changes = new MockChanges();
   /**
    * The hub process restarts: a new epoch and an empty delta journal. Sends and
    * their versions, boxes, agents and keys stay. Every client is disconnected.
@@ -279,6 +281,22 @@ export class MockHub {
       c.life++;
       c.setOnline(false);
     }
+  }
+  /** An agent of `box` presents a change. Named by `agent`, the call that did so comes into its
+   * conversation too. */
+  presentChange(box: string, presented: Presented) {
+    const change = this.changes.present(box, presented, this.clock);
+    const a = this.agents.find((a) => a.m === boxMachine(box) && a.box?.agent === presented.agent);
+    const page = a?.conv && this.pages.get(`${a.m}/${a.conv.key}`);
+    if (page) {
+      const off = Math.max(0, ...page.events.map((e) => Number(e.id.split(":")[0]))) + 1000;
+      const callId = `present-${off}`;
+      this.pushEvents(a.m, page.key, [
+        { id: `${off}:0`, kind: "call", callId, name: "Bash", tool: "exec", title: "noclip-msg present" },
+        { id: `${off}:1`, kind: "result", callId, status: "ok", lines: 1, text: "Presented.", presented: change },
+      ]);
+    }
+    return change;
   }
   /** Called after a send is delivered or an agent is resumed (no send). The
    * mock's delivered outcome is simulated: only a harness acknowledgement
@@ -1153,7 +1171,8 @@ export class MockHub {
           ...[...this.sends.values()].filter((r) => r.device === c.device && isBoxTarget(r.request.m))
             .map((r) => r.state.version)), ...(this.boxes.off ? { off: this.boxes.off } : {}),
           ...(this.attach.limits && this.boxes.boxes.some((b) => b.kind === "host") ? { attach: this.attach.limits } : {}),
-          ...(this.comments ? { comments: this.comments } : {}) } } : {}),
+          ...(this.comments ? { comments: this.comments } : {}),
+          ...(this.changes.offered && this.boxes.boxes.some((b) => b.kind === "host") ? { changes: true } : {}) } } : {}),
       });
       return;
     }
@@ -1168,7 +1187,8 @@ export class MockHub {
         || (q.kind === "text" || q.kind === "interrupt") && !q.aim.run
         // As the hub checks selected text (internal/hub/boxes/comments.go).
         || q.kind === "text" && "comments" in q.payload
-          && (q.payload.comments as LineComment[]).some((c) => c.selection && badSelection(c))) { err("bad_request"); return; }
+          && (q.payload.comments as LineComment[]).some((c) => (c.selection && badSelection(c))
+            || (c.change && (!this.changes.offered || c.change.marks.length !== c.lines.length || !/^[ +-]*$/.test(c.change.marks))))) { err("bad_request"); return; }
       // Nothing is saved, and the same message can be posted again, as the hub answers.
       if (this.boxes.off) { this.emit(c, { t: "err", re, code: "box_unavailable", msg: "box_unavailable", retry: true }); return; }
       // Queued and reported like any send, under the box address.
@@ -1181,7 +1201,10 @@ export class MockHub {
       const wait = !this.sends.has(`${c.device}/${q.rid}`)
         && this.boxes.notNow(this.agents.find((a) => agentID(a) === agentID(send)), send, full);
       if (wait) { this.emit(c, { t: "err", re, code: wait, msg: wait, retry: true }); return; }
+      const first = !this.sends.has(`${c.device}/${q.rid}`);
       this.accept(c, send);
+      const comments = (q.payload as { comments?: LineComment[] }).comments;
+      if (first && comments) this.changes.sent(box, agent, comments, this.clock);
       return;
     }
     if (q.t === "elsewhere.fetch" || q.t === "elsewhere.dismiss") {
@@ -1235,6 +1258,25 @@ export class MockHub {
           approvalDefaults: this.approvalDefaults,
         });
         this.emit(c, { t: "ok", re: q.id });
+        break;
+      }
+      case "change.list": {
+        if (!this.changes.offered) { err("not_supported"); break; }
+        this.emit(c, { t: "change.listed", re: q.id, ...this.changes.list(q.box, q.agent) });
+        break;
+      }
+      case "change.delete": {
+        if (!this.changes.offered) { err("not_supported"); break; }
+        if (this.changes.delete(q.box, q.change)) this.emit(c, { t: "ok", re: q.id });
+        else err("not_found");
+        break;
+      }
+      case "change.open": {
+        if (!this.changes.offered) { err("not_supported"); break; }
+        void this.changes.open(q.box, q.change, q.revision).then((at) => {
+          if (at) this.emit(c, { t: "change.content", re: q.id, ...at });
+          else err("not_found");
+        });
         break;
       }
       case "ask.fetch": {
@@ -2490,6 +2532,12 @@ export interface MockControl {
   offerComments(limits: CommentLimits | false): void;
   /** The hub no longer has what was uploaded. */
   loseBlobs(): void;
+  /** An agent of `box` presents a change. */
+  presentChange(box: string, presented: Presented): ReturnType<MockChanges["present"]>;
+  /** Whether the next welcome says that the hub does changes. */
+  offerChanges(offered: boolean): void;
+  /** Keeps the latest revision of a change only. */
+  forgetEarlier(box: string, change: string): void;
   /** Changes a box agent as the hub would on seeing something. */
   patchBox(id: string, patch: Partial<Box>): void;
   boxScene(term: string, change: Partial<Agent>): void;
@@ -2692,6 +2740,9 @@ export async function createMockTransport(): Promise<Transport> {
     offerAttach: (limits) => hub.attach.offer(limits),
     offerComments: (limits) => (hub.comments = limits || null),
     loseBlobs: () => hub.attach.lose(),
+    presentChange: (box, presented) => hub.presentChange(box, presented),
+    offerChanges: (offered) => (hub.changes.offered = offered),
+    forgetEarlier: (box, change) => hub.changes.forgetEarlier(box, change),
     setSubagent: (key, events, subagent, cleared) => hub.setSubagent(key, events, subagent, cleared),
     clear: (term) => hub.clear(term),
     terminalSaid: (said) => (hub.boxes.said = said),

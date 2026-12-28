@@ -14,6 +14,7 @@ type Failure =
   | "session_held"
   | "scan_failed"
   | "scan_incomplete"
+  | "mode_unknown"
   | "start_unknown"
   | "folder";
 const fail = (page: Page, how: Failure) =>
@@ -124,6 +125,10 @@ for (const [how, words] of [
   [
     "scan_failed",
     "Can’t resume: noclip couldn’t check what else uses this session.",
+  ],
+  [
+    "mode_unknown",
+    "Can’t resume: a newer version of noclip set this agent’s permissions, and this version doesn’t know them. Update noclip first.",
   ],
   ["folder", "Can’t resume: the folder ~ is gone."],
 ] as const)

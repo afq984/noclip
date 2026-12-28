@@ -12,7 +12,7 @@ export type BoxReply =
   | Omit<Extract<HubMessage, { t: "err" }>, "re">;
 export type BoxFailure =
   | "incomplete" | "pending_install" | "no_login" | "start_failed" | "start_unconfirmed"
-  | "stop_unconfirmed" | "session_held" | "scan_incomplete" | "stop_lost" | "box_unavailable" | "session_taken"
+  | "stop_unconfirmed" | "session_held" | "scan_incomplete" | "stop_lost" | "box_unavailable" | "session_taken" | "mode_unknown"
   | "init_failed" | "init_silent" | "scan_failed" | "not_folder" | "no_access" | "box_home"
   | "setup" | "partial_login" | "check_failed" | "unit_active" | "settings_changed" | "incompatible" | "cancelled" | "folder" | "start_unknown"
   | "busy" | "unacknowledged" | "write_unknown" | "not_written" | "harness_refused" | "waiting" | "turn_ending"
@@ -873,7 +873,7 @@ export class MockBoxes {
     // The folder is checked again, and then the session (api.md §2.9).
     const folder = this.refusedFolder(a.cwd);
     if (folder) return folder;
-    const failure = this.take("session_held", "scan_failed")
+    const failure = this.take("session_held", "scan_failed", "mode_unknown")
       ?? (q.acceptIncompleteScan ? undefined : this.take("scan_incomplete"));
     if (failure) return fail(failure);
     const run = `j-mock${++this.n}`;

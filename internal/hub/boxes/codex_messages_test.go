@@ -104,6 +104,11 @@ func TestCodexBetweenAgents(t *testing.T) {
 	if a := start(f.boss, launch.HostID, "codex", dir); a.Error != "bad_request" {
 		t.Errorf("from a stricter mode: %+v", a)
 	}
+	// Nor what one of its own would have in this version, if a later one saved its mode.
+	f.exec(t, "UPDATE agent_starts SET mode='stricter' WHERE job=?", x.Run)
+	if a := start(x, launch.HostID, "", dir); a.Error != "bad_request" {
+		t.Errorf("one of its own from a mode that isn't known: %+v", a)
+	}
 }
 
 // An agent is told of the other harness only where it can start both.

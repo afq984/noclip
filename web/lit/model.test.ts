@@ -3613,6 +3613,14 @@ test("New agent takes input after the pairing's end, with no load of the app ane
   assert.equal((storage.get("newForm") as { text: string }).text, "typed");
 });
 
+test("after the pairing's end, what an agent left out is said again", async (t) => {
+  const { model } = await creator(t, codexHost());
+  model.leftOut.shown(model.storage, ["~/w/.x"], "one");
+  assert.equal(model.leftOut.shows(["~/w/.x"], "two"), false);
+  model.clearLocal();
+  assert.equal(model.leftOut.shows(["~/w/.x"], "two"), true);
+});
+
 test("an older app's start moves past a draft that's already here, whose words stay", async (t) => {
   browser(t);
   const storage = new Map<string, unknown>([

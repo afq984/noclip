@@ -253,7 +253,7 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 			if match.Valid {
 				decision = "applied"
 			}
-		case e.Kind == "turn" || e.Kind == "session" || e.Kind == "question" || e.Kind == "result" || e.Kind == "commands" || e.Kind == "models":
+		case e.Kind == "turn" || e.Kind == "session" || e.Kind == "question" || e.Kind == "result" || e.Kind == "commands" || e.Kind == "models" || e.Kind == "leftOut":
 			decision = "applied"
 		case e.Kind == "answer" || e.Kind == "withdrawn":
 			if e.Turn == "" || e.Question == "" {

@@ -492,6 +492,21 @@ func markClosing(ctx context.Context, c *sql.Conn, k child) error {
 		WHERE box=? AND instance=? AND process=?`, k.Box, k.Instance, k.Process)
 }
 
+// refuseMode ends a start in a mode that this version of the hub doesn't know.
+func (r records) refuseMode(ctx context.Context, k child) error {
+	return r.db.Tx(ctx, func(c *sql.Conn) error {
+		var at int64
+		if err := c.QueryRowContext(ctx, "SELECT stdout_consumed FROM box_processes WHERE box=? AND instance=? AND process=?",
+			k.Box, k.Instance, k.Process).Scan(&at); err != nil {
+			return err
+		}
+		if err := saveRange(ctx, c, k, "fault", streamRange{Stream: "stdout", Start: at, End: &at, Code: modeUnknown}); err != nil {
+			return err
+		}
+		return markClosing(ctx, c, k)
+	})
+}
+
 // Either the pipe outcome or the matched control response may arrive last.
 // A matched error ends the wait even if the write is still pending.
 func checkStartup(ctx context.Context, c *sql.Conn, k child) error {

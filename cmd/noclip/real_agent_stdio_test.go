@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
 	"github.com/afq984/noclip/internal/testherdr"
+	"github.com/afq984/noclip/internal/transcript"
 )
 
 //go:embed testdata/codex-stdio.txt
@@ -227,8 +229,8 @@ func checkStdio(t *testing.T, bin string) {
 }
 
 // The hub's own lines start and resume an agent in a folder that its user never trusted. Codex
-// then saves nothing of that folder and doesn't run what its settings name, and the turns still
-// have the whole access. In a folder that the user trusted the settings count.
+// then saves nothing of that folder and doesn't run what its settings name, which the hub hears,
+// and the turns still have the whole access. In a folder that the user trusted the settings count.
 func TestRealCodexUntrusted(t *testing.T) { checkUntrusted(t, os.Getenv("NOCLIP_CODEX_BIN")) }
 
 // Opt in as with TestInstalledCodexStdio.
@@ -257,7 +259,15 @@ func checkUntrusted(t *testing.T, bin string) {
 				stub.replies = append(stub.replies, responsesReply{items: []rpcObject{responsesFunction("exec_command", "write", rpcObject{"cmd": "echo x >> " + outside})}},
 					responsesReply{text: "Done."})
 				stub.mu.Unlock()
-				s.Thread = codexTurn(t, bin, env, s)
+				var said []byte
+				s.Thread, said = codexTurn(t, bin, env, s)
+				want := []string{folder + "/.codex"}
+				if folder == trusted {
+					want = nil
+				}
+				if got := leftOut(t, said); !slices.Equal(got, want) {
+					t.Errorf("%s: leaves out %q, want %q", name, got, want)
+				}
 				if _, err := os.Stat(ran); (err == nil) != (folder == trusted) {
 					t.Errorf("%s: its settings' program: %v", name, err)
 				} else if err == nil {
@@ -277,9 +287,28 @@ func checkUntrusted(t *testing.T, bin string) {
 	run(m, "")
 }
 
-// codexTurn starts or resumes a thread with the hub's lines, takes one turn in it and ends.
-// Codex may ask nothing.
-func codexTurn(t *testing.T, bin string, env []string, s codex.Start) (thread string) {
+// leftOut is whose settings Codex says that it doesn't use, as the hub reads it.
+func leftOut(t *testing.T, stdout []byte) (folders []string) {
+	t.Helper()
+	out, err := codex.DecodeRead(adapter.Input{Stdout: stdout, StdoutEOF: true})
+	if err != nil || len(out.Faults) != 0 || out.Stdout != int64(len(stdout)) {
+		t.Fatal(out.Faults, err)
+	}
+	for _, o := range out.Observations {
+		var n transcript.Notice
+		if o.Kind != "leftOut" {
+			continue
+		} else if err := json.Unmarshal(o.Payload, &n); err != nil {
+			t.Fatal(err)
+		}
+		folders = append(folders, n.LeftOut.Folders...)
+	}
+	return folders
+}
+
+// codexTurn starts or resumes a thread with the hub's lines, takes one turn in it and ends. It
+// also returns all that Codex said, which may ask nothing.
+func codexTurn(t *testing.T, bin string, env []string, s codex.Start) (thread string, stdout []byte) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -319,6 +348,7 @@ func codexTurn(t *testing.T, bin string, env []string, s codex.Start) (thread st
 			t.Fatal(err)
 		}
 		for scan.Scan() {
+			stdout = append(append(stdout, scan.Bytes()...), '\n')
 			v = said{}
 			if err := json.Unmarshal(scan.Bytes(), &v); err != nil {
 				t.Fatal(err)
@@ -349,7 +379,7 @@ func codexTurn(t *testing.T, bin string, env []string, s codex.Start) (thread st
 	if err := cmd.Wait(); err != nil {
 		t.Fatal(err)
 	}
-	return began.Thread.ID
+	return began.Thread.ID, stdout
 }
 
 // Keep only the fields used in these exchanges. No machine identifiers,

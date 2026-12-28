@@ -31,11 +31,19 @@ export interface Diff {
 export interface FileDiff {
   path: string;
   moveTo?: string;
-  op: "modify" | "add" | "delete" | "move" | "write";
+  /** "copy", as "move", has `moveTo`. */
+  op: "modify" | "add" | "delete" | "move" | "copy" | "write";
   added: number;
   removed: number;
   hunks?: { old: [number, number]; new: [number, number]; lines: string[] }[];
   more?: More;
+  /** These five are of a presented change's files (api.md, "Presented changes"). */
+  binary?: true;
+  /** As git writes them, such as "100755". Both where the mode changed. */
+  oldMode?: string;
+  newMode?: string;
+  oldNoNewline?: true;
+  newNoNewline?: true;
 }
 export interface Question {
   header?: string;
@@ -97,6 +105,13 @@ export interface Asked {
   folder?: string;
   reason?: string;
 }
+/** Whose settings a harness doesn't use, and how the user can change that: `command` run in the
+ * agent's folder asks for it, and `answer` is the choice there that trusts the folder. */
+export interface LeftOut {
+  folders: string[];
+  command: string[];
+  answer: string;
+}
 /** What a notice of noclip's says happened to an agent: its turn ended, was interrupted or
  * ended with an error; it stopped between turns, or in the middle of its work; it didn't start,
  * or nobody can tell whether it did. `undelivered`: a message to it from the agent whose
@@ -132,6 +147,9 @@ type EventBody =
       lines: number;
       exit?: number;
       diff?: Diff;
+      /** The call presented a change: a card stands below its step. */
+      /** `deleted`: the user deleted the change. */
+      presented?: ChangeRevision & { change: string; deleted?: true };
       created?: boolean;
       images?: ImageStub[];
       answers?: { question: string; answer: string }[];
@@ -170,9 +188,13 @@ type EventBody =
          * keep it: it's here only while someone reads the conversation. The text says so. */
         | "cut-off"
         /** The user's Interrupt ended the turn here. */
-        | "interrupted";
+        | "interrupted"
+        /** The agent uses no settings of `leftOut.folders`, as the user hasn't trusted them. The
+         * text is the harness's own. */
+        | "left-out";
       target?: string;
       asked?: Asked;
+      leftOut?: LeftOut;
     } & Clip)
   | { kind: "boundary"; type: "compaction" | "rewound" }
   | { kind: "unknown"; type: string };
@@ -459,6 +481,48 @@ export interface LineComment {
   text: string;
   /** The words commented on, where not the whole lines. Offer it only with `CommentLimits.selection`. */
   selection?: CommentSelection;
+  /** A comment on a presented change, not on a file: `path` is the diff's. Only where
+   * `welcome.boxes.changes` is true. */
+  change?: CommentOnChange;
+}
+export interface CommentOnChange {
+  id: string;
+  revision: number;
+  /** One of " ", "+" and "-" for each of `lines`, which are without it. */
+  marks: string;
+  /** `line` counts in the old file: it's a removed line. */
+  old?: true;
+  /** The same of `endLine`, which is then given even if it isn't past `line`. */
+  endOld?: true;
+}
+export interface ChangeRevision {
+  revision: number;
+  title: string;
+  /** Unix ms. */
+  at: number;
+  files: number;
+  added: number;
+  removed: number;
+}
+/** A change as `change.list` has it. */
+export interface ChangeSummary {
+  change: string;
+  /** Of all its revisions' diffs. */
+  bytes: number;
+  /** The newest first. */
+  revisions: ChangeRevision[];
+}
+/** What `change.content`'s `content` serves: a revision, which never changes. */
+export interface ChangeContent {
+  title: string;
+  at: number;
+  files: FileDiff[];
+}
+/** What `change.content`'s `comments` serves: the sent comments on a change, the oldest first. */
+export interface SentChangeComment {
+  at: number;
+  agent: string;
+  comment: LineComment;
 }
 /** Selected text in a comment's lines. `from` is the first character's place in the first line,
  * counted from 0 in code points, `to` the place after the last one in the last line. */
@@ -1004,6 +1068,8 @@ export type ErrorCode =
   | "bad_body" | "bad_type" | "bad_attachment" | "storage_full" | "too_many_files" | "cid_conflict"
   | "box_unavailable" | "box_failed" | "outcome_unknown" | "agent_state" | "loss_changed"
   | "not_supported" | "harness_refused" | "agent_starting" | "busy" | "session_held" | "scan_incomplete" | "scan_failed"
+  /** The agent was saved in a mode that this version of the hub doesn't know. */
+  | "mode_unknown"
   /** The hub no longer has one of an agent.start's files, or it is another device's. */
   | "file_gone"
   /** The session is an agent's already; `detail.box` and `detail.agent` name it. */
@@ -1044,6 +1110,10 @@ export type ClientMessage =
    * time. `not_found` if `said` isn't the current one, `internal` if the words can't be read.
    */
   | { t: "elsewhere.fetch" | "elsewhere.dismiss"; id: string; box: string; agent: string; said: string }
+  /** Presented changes: api.md §2.9. */
+  | { t: "change.list"; id: string; box: string; agent: string }
+  | { t: "change.open"; id: string; box: string; change: string; revision: number }
+  | { t: "change.delete"; id: string; box: string; change: string }
   | { t: "approvals.set"; id: string; m: string; term: string; hold: boolean | null }
   | { t: "approvals.default.set"; id: string; kind: string; hold: boolean }
   | ChatRequest
@@ -1233,6 +1303,11 @@ export type BoxSend = {
     }
 );
 export type HubMessage =
+  /** `more`: how many older changes didn't fit. `used` and `limit`: the bytes of the agent's
+   * room for changes. */
+  | { t: "change.listed"; re: string; changes: ChangeSummary[]; more?: number; used: number; limit: number }
+  /** Both are addresses to GET: `content` serves a ChangeContent, `comments` SentChangeComment[]. */
+  | { t: "change.content"; re: string; content: string; comments: string }
   | AskDetail
   | ElsewhereWords
   | ChatReply
@@ -1261,6 +1336,8 @@ export type HubMessage =
         attach?: AttachLimits;
         /** Host agents take comments on lines, and so do boxes with filesOut. Absent: offer no way to write one. */
         comments?: CommentLimits;
+        /** Host agents present changes, and take comments on them. */
+        changes?: boolean;
       };
     }
   | { t: "pong"; re?: string; now: number }

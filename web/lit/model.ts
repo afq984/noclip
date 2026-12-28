@@ -34,7 +34,13 @@ import {
   tooManyFiles,
   type SavedBoxFiles,
 } from "./box-files.ts";
-import { fileOf, HubState, type BoxSupport } from "./state.ts";
+import {
+  changeOf,
+  fileOf,
+  HubState,
+  type BoxSupport,
+  type ChangePlace,
+} from "./state.ts";
 import { takesModel, asksPicker } from "./composer-line.ts";
 import { Commands, goesAlone, isCommand } from "./commands.ts";
 import {
@@ -73,6 +79,7 @@ import { Continues } from "./box-continue.ts";
 import { CatchUps } from "./catch-up.ts";
 import { sessionOf } from "./harness.ts";
 import { TerminalWords } from "./terminal-words.ts";
+import { LeftOut } from "./left-out.ts";
 
 export const identity = (a: { m: string; term: string }) => `${a.m}/${a.term}`;
 /** How long an emptied `background` is still shown: a harness empties its list just before the
@@ -574,11 +581,12 @@ export class HubStore extends HubState {
   private persistTimer: ReturnType<typeof setTimeout> | undefined;
   private flushing = false;
   private pop = () => {
-    const over = this.file;
+    const over = this.over;
     this.file = fileOf(history.state);
-    this.closingFile = false;
-    // Only a file over the screen came or went: the screen under it stays as it was.
-    if ((over || this.file) && location.pathname === this.route) return;
+    this.change = changeOf(history.state);
+    this.closingOver = false;
+    // Only what stands over the screen came or went: the screen under it stays as it was.
+    if ((over || this.over) && location.pathname === this.route) return;
     this.entryVersion++;
     this.agentStops.quiet();
     this.contextKey = undefined;
@@ -806,6 +814,7 @@ export class HubStore extends HubState {
       answers,
       terminalWords,
       files,
+      leftOut,
     ] = await Promise.all([
       this.storage.get<Record<string, string>>("drafts"),
       this.storage.get<Pending[]>("pending"),
@@ -832,6 +841,7 @@ export class HubStore extends HubState {
         "terminalWords",
       ),
       this.storage.get<SavedBoxFiles>("boxFiles"),
+      this.storage.get<Record<string, string>>("leftOut"),
     ]);
     this.device = device;
     this.drafts = this.storage.draftJournal() ?? drafts ?? {};
@@ -865,6 +875,7 @@ export class HubStore extends HubState {
       this.dropDraft(newAgent);
     // Before the messages: one restored as taken may carry the words.
     this.terminalWords.restore(terminalWords);
+    this.leftOut.restore(leftOut);
     this.boxResumes.restore(this, resumes);
     this.boxSends.restore(this, boxSends);
     this.boxAnswers.restore(this, answers);
@@ -919,6 +930,7 @@ export class HubStore extends HubState {
   readonly continues = new Continues();
   readonly catchUps = new CatchUps();
   readonly terminalWords = new TerminalWords();
+  readonly leftOut = new LeftOut();
   readonly agentStops = new AgentStops();
   readonly leftEnds = new LeftEnds();
   readonly boxSends = new BoxSends();
@@ -1713,29 +1725,39 @@ export class HubStore extends HubState {
     this.opened = undefined;
     this.openRoute();
   }
-  private closingFile = false;
+  private closingOver = false;
   /** Shows a file over the screen, in a history entry of its own. */
   openFile(file: FilePlace) {
-    history[this.file ? "replaceState" : "pushState"](
-      { ...history.state, file },
+    this.openOver({ file });
+  }
+  /** Shows a presented change there. */
+  openChange(change: ChangePlace) {
+    this.openOver({ change });
+  }
+  /** One thing at a time is there: another takes its entry. */
+  private openOver(what: { file?: FilePlace; change?: ChangePlace }) {
+    history[this.over ? "replaceState" : "pushState"](
+      { ...history.state, file: what.file, change: what.change },
       "",
       location.href,
     );
-    this.file = file;
+    this.file = what.file;
+    this.change = what.change;
   }
-  closeFile() {
+  /** Closes the file or the change. */
+  closeOver() {
     // Back happens a moment later. A second press until then would go back twice.
-    if (!this.file || this.closingFile) return;
-    this.closingFile = true;
+    if (!this.over || this.closingOver) return;
+    this.closingOver = true;
     history.back();
   }
   /** `replace` is for a screen that has become another: Back doesn't return to it. */
   navigate(path: string, replace = false) {
-    // With a file open, its entry becomes the new screen's: Back goes to what was under it.
-    // The agent already on screen only has the file to close.
-    const over = !!this.file;
-    if (over && path === this.route) return this.closeFile();
-    this.file = undefined;
+    // With a file or a change open, its entry becomes the new screen's: Back goes to what was
+    // under it. The agent already on screen only has that to close.
+    const over = this.over;
+    if (over && path === this.route) return this.closeOver();
+    this.file = this.change = undefined;
     this.entryVersion++;
     this.agentStops.quiet();
     this.contextKey = undefined;
@@ -2009,6 +2031,7 @@ export class HubStore extends HubState {
     this.continues.reset();
     this.catchUps.reset();
     this.terminalWords.reset();
+    this.leftOut.restore(undefined);
     this.agentStops.reset();
   }
   setDraft(text: string) {

@@ -5,11 +5,12 @@ import { errorMessage, firstLine, ownReport, reportHeading } from "./report.ts";
 import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { SignalWatcher } from "@lit-labs/signals";
-import type { HubStore } from "./model.ts";
+import { conversationID, type HubStore } from "./model.ts";
 import type {
   Asked,
   Clip,
   Diff,
+  LeftOut,
   NoticeEvent,
   TranscriptEvent,
 } from "../shared/protocol.ts";
@@ -25,6 +26,7 @@ import { boxHold } from "./boxes.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { lineCount, shownPath } from "./presentation.ts";
 import { openSubagent, startedBy, subagentOf } from "./subagent.ts";
+import { commandToCopy, noCommand } from "./terminal-sheet.ts";
 import { boxMachine, isBoxTarget } from "../shared/box-address.ts";
 export function diffView(diff: Diff | undefined, named = false) {
   if (!diff) return nothing;
@@ -340,6 +342,62 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
         </p>
       </div>
     </div>`;
+  }
+  /** The conversation this event is in. */
+  private get conversationID() {
+    return conversationID(this.model.machine ?? "", this.model.key ?? "");
+  }
+  protected updated() {
+    const e = this.event;
+    if (e.kind === "notice" && e.leftOut)
+      this.model.leftOut.shown(
+        this.model.storage,
+        e.leftOut.folders,
+        this.conversationID,
+      );
+  }
+  /** Settings of a folder that the agent doesn't use, as the user hasn't trusted them, and how to
+   * do that in a terminal. */
+  private leftOut(e: Clip, { folders, command, answer }: LeftOut) {
+    const agent = this.model.agent;
+    const name = agent?.harnessName ?? "The agent";
+    // Unknown until the list has come: a command for another folder would have the user trust that.
+    const cwd = agent?.cwd;
+    return html`<details class="left-out" ?open=${this.opened}>
+      <summary class="boundary">
+        ${name} doesn’t use this folder’s own settings until you trust it.
+        <span class="left-out-open">Details</span>
+      </summary>
+      <div class="left-out-more">
+        <p>
+          Settings in
+          ${folders.map(
+            (folder, i) =>
+              html`${i ? (i === folders.length - 1 ? " and " : ", ") : nothing}<code
+                  >${folder}</code
+                >`,
+          )}
+          can start programs without asking, so ${name} wants you to trust the
+          folder
+          first.${
+            cwd
+              ? ` If you want them, run this on the computer noclip runs on, and choose “${answer}”:`
+              : nothing
+          }
+        </p>
+        ${
+          cwd
+            ? html`${commandToCopy(cwd, command) ?? html`<p>${noCommand}</p>`}
+                <p>
+                  New agents here then load them, this one after Stop and
+                  Resume.
+                </p>`
+            : nothing
+        }
+        ${this.originalButton()}
+        ${this.original ? this.prose(e, asWritten) : nothing}
+      </div>
+    </details>`;
   }
   /** Whether the user can still answer in a message. A secret doesn't belong in one, and a
    * subagent doesn't get it. */
@@ -665,6 +723,7 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
                 ? html`<hub-sent-comments
                     .model=${this.model}
                     .comments=${e.comments}
+                    .model=${this.model}
                     .machine=${this.model.machine ?? ""}
                   ></hub-sent-comments>`
                 : nothing
@@ -834,6 +893,12 @@ ${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)
         }
         if (e.asked) {
           body = this.refused(e, e.asked);
+          break;
+        }
+        if (e.leftOut) {
+          if (!this.model.leftOut.shows(e.leftOut.folders, this.conversationID))
+            return nothing;
+          body = this.leftOut(e, e.leftOut);
           break;
         }
         // Said as what it is to the reader; the code is the harness's word.

@@ -117,6 +117,9 @@ import "./keyboard.ts";
 import { atDesk, cameByItself, enterToSend } from "./enter.ts";
 import { lostOutcome, lostTrack } from "./driver-word.ts";
 import "./quote-button.ts";
+import "./change-view.ts";
+import "./changes-sheet.ts";
+import type { ChangePlace } from "./state.ts";
 import { lostTrackCard } from "./lost-track.ts";
 
 /** Why the hub wouldn't go on with a conversation, above the field at full width. */
@@ -154,6 +157,9 @@ export class HubApp extends SignalWatcher(LitElement) {
   @state() accessor healthOpen = false;
   @state() accessor promptsOpen = false;
   @state() accessor boxSheet = "";
+  /** Whose changes are listed in a sheet. */
+  @state() private accessor changesOf:
+    { box: string; agent: string } | undefined;
   /** The agent Rename was pressed for. */
   @state() accessor renaming: { m: string; term: string } | undefined;
   /** The box and agent "Stop agent…" was pressed for. */
@@ -178,11 +184,12 @@ export class HubApp extends SignalWatcher(LitElement) {
   private fileShown: FileSelection | undefined;
   private width = deskWidth();
   private widthChanged = () => this.requestUpdate();
-  /** At a desk a file stands beside the conversation it was opened from, which stays usable. */
+  /** At a desk a file or a change stands beside the conversation it was opened from, which stays
+   * usable. */
   private get beside() {
-    const { file, route } = this.hub;
+    const { over, route } = this.hub;
     return (
-      !!file &&
+      over &&
       this.width.matches &&
       (route.startsWith("/a/") || route.startsWith("/c/"))
     );
@@ -327,7 +334,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       this.promptsOpen = false;
       return;
     }
-    if (this.hub.file && !this.beside) return;
+    if (this.hub.over && !this.beside) return;
     // What lies on top closes first: a sheet, then the words of a search.
     if (
       e.key === "Escape" &&
@@ -513,6 +520,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.feedbackPlaceholder = false;
     this.promptsOpen = false;
     this.boxSheet = "";
+    this.changesOf = undefined;
     this.renaming = undefined;
     this.agentStop = undefined;
     this.terminalFor = undefined;
@@ -554,7 +562,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       once: true,
     });
     // A file beside the page has an entry of its own on top, and leaves with it.
-    history.go(this.hub.file ? -2 : -1);
+    history.go(this.hub.over ? -2 : -1);
   }
   private leaving = false;
   /** Settings or History: beside the list at a desk, in the conversation's place, and a whole
@@ -1378,7 +1386,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       data-testid="back-agents"
       class="icon-btn back"
       aria-label=${beside ? `Back to Agents${needs ? `, ${needWords(needs, shown ? "other " : "")}` : ""}` : sub ? "Close subagent" : "Back to Agents"}
-      @click=${() => (beside ? m.closeFile() : sub ? this.leavePage() : this.navigate("/"))}
+      @click=${() => (beside ? m.closeOver() : sub ? this.leavePage() : this.navigate("/"))}
     >
       ${icon("back")}${needs ? html`<span class="back-count">${needs}</span>` : nothing}
     </button>`;
@@ -1413,7 +1421,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         this.fileShown = event.detail;
         this.hub.openFile(event.detail.link);
       }}
-      .inert=${!!m.file && !this.beside}
+      .inert=${m.over && !this.beside}
     >
       <header class="conv-header">
         ${this.backButton()}
@@ -2083,7 +2091,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       );
       if (conversation) conversation.inert = false;
       field()?.focus({ preventScroll: true });
-      this.hub.closeFile();
+      this.hub.closeOver();
     } else {
       // From a subagent's page, whose words go to its agent.
       this.navigate(`/a/${to.m}/${to.term}`);
@@ -2105,6 +2113,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         this.fileShown = event.detail;
         this.hub.openFile(event.detail.link);
       }}
+      @chat-change=${(event: CustomEvent<ChangePlace>) => this.hub.openChange(event.detail)}
       @close=${() => (this.commentsFor = undefined)}
     ></hub-comments-sheet>`;
   }
@@ -2182,7 +2191,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                 >
                   Resync
                 </button>`
-            : html`${chatSwitch(m)}
+            : html`${chatSwitch(m)}${this.changesRow()}
                 <section class="sheet-prompts">
                   <h2>Jump to prompt</h2>
                   ${
@@ -2261,6 +2270,29 @@ export class HubApp extends SignalWatcher(LitElement) {
                 ${this.sheetEnd()}`
         }
       </section>
+    </div>`;
+  }
+  /** A host agent's presented changes, listed in a sheet of their own. */
+  private changesRow() {
+    const m = this.hub,
+      a = m.agent;
+    if (!a?.box || !m.boxSupport?.changes || boxOf(m, a)?.kind !== "host")
+      return nothing;
+    return html`<div class="sheet-changes">
+      <button
+        type="button"
+        class="btn btn-quiet"
+        @click=${() => {
+          this.promptsOpen = false;
+          // The sheet gives the focus back to where it was as it opened.
+          this.querySelector<HTMLElement>(
+            '.conv-header [aria-label="More"]',
+          )?.focus();
+          this.changesOf = { box: a.box!.box, agent: a.box!.agent };
+        }}
+      >
+        Changes
+      </button>
     </div>`;
   }
   /** The whole name of an agent that noclip started, which the header may cut, and Rename. */
@@ -2450,7 +2482,7 @@ export class HubApp extends SignalWatcher(LitElement) {
           }
         </div>
       </main>
-      ${this.renaming ? html`<hub-rename-sheet .model=${m} .m=${this.renaming.m} .term=${this.renaming.term} @close=${() => (this.renaming = undefined)}></hub-rename-sheet>` : nothing}${this.agentStop ? html`<hub-agent-stop-sheet .model=${m} .box=${this.agentStop.box} .agent=${this.agentStop.agent} .resume=${!!this.agentStop.resume} @close=${() => (this.agentStop = undefined)}></hub-agent-stop-sheet>` : nothing}${m.agent?.box && m.leftEnds.of(m.agent).open ? html`<hub-left-sheet .model=${m} .m=${m.agent.m} .term=${m.agent.term} @close=${() => m.leftEnds.close(m.agent!)}></hub-left-sheet>` : nothing}${this.terminalFor ? html`<hub-terminal-sheet .model=${m} .box=${this.terminalFor.box} .agent=${this.terminalFor.agent} @close=${() => (this.terminalFor = undefined)}></hub-terminal-sheet>` : nothing}${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.newBox ? html`<hub-new-box .model=${m} @close=${() => (this.newBox = false)}></hub-new-box>` : nothing}${this.sheets()}${this.modelPicker()}${this.commentsSheet()}<hub-chat-viewer
+      ${this.renaming ? html`<hub-rename-sheet .model=${m} .m=${this.renaming.m} .term=${this.renaming.term} @close=${() => (this.renaming = undefined)}></hub-rename-sheet>` : nothing}${this.agentStop ? html`<hub-agent-stop-sheet .model=${m} .box=${this.agentStop.box} .agent=${this.agentStop.agent} .resume=${!!this.agentStop.resume} @close=${() => (this.agentStop = undefined)}></hub-agent-stop-sheet>` : nothing}${this.changesOf ? html`<hub-changes-sheet .model=${m} .box=${this.changesOf.box} .agent=${this.changesOf.agent} @close=${() => (this.changesOf = undefined)}></hub-changes-sheet>` : nothing}${m.agent?.box && m.leftEnds.of(m.agent).open ? html`<hub-left-sheet .model=${m} .m=${m.agent.m} .term=${m.agent.term} @close=${() => m.leftEnds.close(m.agent!)}></hub-left-sheet>` : nothing}${this.terminalFor ? html`<hub-terminal-sheet .model=${m} .box=${this.terminalFor.box} .agent=${this.terminalFor.agent} @close=${() => (this.terminalFor = undefined)}></hub-terminal-sheet>` : nothing}${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.newBox ? html`<hub-new-box .model=${m} @close=${() => (this.newBox = false)}></hub-new-box>` : nothing}${this.sheets()}${this.modelPicker()}${this.commentsSheet()}<hub-chat-viewer
         .selection=${this.media}
         .model=${m}
         @close=${() => (this.media = undefined)}
@@ -2458,10 +2490,17 @@ export class HubApp extends SignalWatcher(LitElement) {
       ><hub-file-view
         .model=${m}
         .selection=${this.fileSelection()}
-        @close=${() => m.closeFile()}
+        @close=${() => m.closeOver()}
         @write-message=${(event: CustomEvent<{ m: string; term: string }>) =>
           void this.write(event.detail)}
-      ></hub-file-view>`;
+      ></hub-file-view
+      ><hub-change-view
+        .model=${m}
+        .place=${m.change}
+        @close=${() => m.closeOver()}
+        @write-message=${(event: CustomEvent<{ m: string; term: string }>) =>
+          void this.write(event.detail)}
+      ></hub-change-view>`;
   }
 }
 
