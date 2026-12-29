@@ -130,3 +130,25 @@ func TestConflictingMetadata(t *testing.T) {
 		}
 	}
 }
+
+func TestNames(t *testing.T) {
+	for _, tail := range []string{"new file mode 100644", "old mode 100644\nnew mode 100755", "Binary files a/a b/x and b/a b/x differ"} {
+		files, err := Parse([]byte("diff --git a/a b/x b/a b/x\n" + tail))
+		if err != nil || len(files) != 1 || files[0].Path != "a b/x" {
+			t.Error(files, err)
+		}
+	}
+	for _, raw := range []string{
+		"diff --git a/n\n--- a b/n\n--- a\nnew file mode 100644",
+		"diff --git a/a b/a\n--- a/a\n+++ b/n\n@@ -1 +1 @@\n-a\n+b",
+		"diff --git a/a b/x b/y\nnew file mode 100644",
+		"Binary files x and y and z differ",
+		"--- x\n+++ \xff\n@@ -1 +1 @@\n-a\n+b",
+		"--- x\n+++ \"bad\n@@ -1 +1 @@\n-a\n+b",
+		"--- x\n+++ n\n--- a\n+++ b\n@@ -1 +1 @@\n-a\n+b",
+	} {
+		if files, err := Parse([]byte(raw)); err == nil {
+			t.Errorf("accepted %q as %+v", raw, files)
+		}
+	}
+}

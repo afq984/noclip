@@ -97,7 +97,7 @@ func (p *patch) hunks(f *transcript.FileDiff) error {
 			if left < 0 || right < 0 || before && f.OldNoNewline || after && f.NewNoNewline {
 				return malformed
 			}
-			h.Lines = append(h.Lines, line)
+			h.Lines = append(h.Lines, strings.ToValidUTF8(line, "�"))
 			if strings.HasPrefix(p.rest, "\\") {
 				if p.pop() != `\ No newline at end of file` {
 					return malformed

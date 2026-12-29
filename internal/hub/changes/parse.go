@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/msgwire"
 	"github.com/afq984/noclip/internal/transcript"
@@ -18,7 +19,7 @@ func Parse(raw []byte) ([]transcript.FileDiff, error) {
 	if len(raw) > msgwire.MaxDiff {
 		return nil, errors.New("diff over 1 MiB: present the change in parts")
 	}
-	p := patch{rest: strings.ToValidUTF8(string(raw), "�")}
+	p := patch{rest: string(raw)}
 	var files []transcript.FileDiff
 	for p.rest != "" {
 		line := p.pop()
@@ -35,11 +36,11 @@ func Parse(raw []byte) ([]transcript.FileDiff, error) {
 		case strings.HasPrefix(line, "Binary files "):
 			names, ok := strings.CutSuffix(line[len("Binary files "):], " differ")
 			old, next, pair := strings.Cut(names, " and ")
-			if !ok || !pair {
+			if !ok || !pair || strings.Contains(next, " and ") {
 				return nil, malformed
 			}
 			f.Binary = true
-			err = labels(&f, old, next, false)
+			err = labels(&f, name(old), name(next), false)
 		case strings.HasPrefix(line, "diff --cc "), strings.HasPrefix(line, "diff --combined "), strings.HasPrefix(line, "@@@"):
 			return nil, errors.New("combined diffs are not supported: present a diff against one parent")
 		default:
@@ -71,9 +72,14 @@ var timestamp = regexp.MustCompile("\\t(?:[0-9]{4}-[0-9]{2}-[0-9]{2} .*)?$")
 
 func name(s string) string {
 	if strings.HasPrefix(s, `"`) {
-		if v, err := strconv.Unquote(s); err == nil {
-			return strings.ToValidUTF8(v, "�")
+		v, err := strconv.Unquote(s)
+		if err != nil {
+			return ""
 		}
+		s = v
+	}
+	if !utf8.ValidString(s) || strings.ContainsRune(s, 0) {
+		return ""
 	}
 	return s
 }
@@ -145,7 +151,10 @@ func (p *patch) git(f *transcript.FileDiff, pair string) error {
 		case strings.HasPrefix(line, "index "), strings.HasPrefix(line, "similarity index "), strings.HasPrefix(line, "dissimilarity index "):
 			continue
 		case strings.HasPrefix(line, "--- "):
-			return p.unified(f, line[4:], true)
+			if err := p.unified(f, line[4:], true); err != nil {
+				return err
+			}
+			return checkPair(pair, f)
 		case strings.HasPrefix(line, "rename from "), strings.HasPrefix(line, "copy from "):
 			action, from, _ := strings.Cut(line, " from ")
 			to, ok := strings.CutPrefix(p.pop(), action+" to ")
@@ -187,18 +196,36 @@ func (p *patch) git(f *transcript.FileDiff, pair string) error {
 		}
 	}
 	if f.MoveTo != "" {
-		return nil
+		return checkPair(pair, f)
 	}
 	mid := len(pair) / 2
-	if pair[mid] != ' ' || f.Op == "" && !f.Binary && f.OldMode == "" {
+	if len(pair)%2 == 0 || pair[mid] != ' ' || f.Op == "" && !f.Binary && f.OldMode == "" {
 		return malformed
 	}
 	f.Path = strings.TrimPrefix(name(pair[:mid]), "a/")
-	if f.Path != strings.TrimPrefix(name(pair[mid+1:]), "b/") {
-		return malformed
-	}
 	if f.Op == "" {
 		f.Op = "modify"
+	}
+	return checkPair(pair, f)
+}
+
+// Cross-check the header even when later lines give explicit labels.
+// jj prints embedded newlines literally, which can create false headers.
+func checkPair(pair string, f *transcript.FileDiff) error {
+	old, next := "a/"+f.Path, "b/"+f.Path
+	if f.MoveTo != "" {
+		next = "b/" + f.MoveTo
+	}
+	if strings.HasPrefix(pair, `"`) {
+		quoted, err := strconv.QuotedPrefix(pair)
+		if err != nil || name(quoted) != old {
+			return malformed
+		}
+		old = quoted
+	}
+	right, ok := strings.CutPrefix(pair, old+" ")
+	if !ok || name(right) != next {
+		return malformed
 	}
 	return nil
 }
