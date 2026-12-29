@@ -84,6 +84,7 @@ go_test(
         "pages_test.go",
         "pictures_test.go",
         "resume_test.go",
+        "steps_test.go",
         "verification_test.go",
     ],
     data = [
@@ -103,6 +104,8 @@ go_test(
         "//internal/hub/auth",
         "//internal/hub/blob",
         "//internal/hub/boxes",
+        "//internal/hub/boxes/agy",
+        "//internal/hub/boxes/agy/agytest",
         "//internal/hub/boxes/claude",
         "//internal/hub/changes",
         "//internal/hub/channel",

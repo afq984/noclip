@@ -132,6 +132,29 @@ func TestOlderActive(t *testing.T) {
 	}
 }
 
+// A command above the page that was left alone is looked at once more as its process ends.
+func TestInUse(t *testing.T) {
+	s, db := database(t, "schema", "background")
+	appendRows(t, db, 6, 103)
+	s.Running = false
+	r, now := reader(s)
+	r.InUse(true)
+	u := refresh(t, r)
+	older, _, err := r.Before(t.Context(), u.Gen, u.Entries[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(2 * lookFor)
+	if got := refresh(t, r); len(got.Entries) != 0 {
+		t.Fatal(got)
+	}
+	*now = now.Add(time.Second)
+	r.InUse(false)
+	if got := refresh(t, r); len(got.Entries) != 1 || got.Entries[0].ID != older[1].ID || got.Entries[0].Events[1].Result == nil {
+		t.Fatal(got)
+	}
+}
+
 func TestBoundedWatch(t *testing.T) {
 	s, _ := database(t, "schema", "question")
 	r, now := reader(s)

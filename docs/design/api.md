@@ -586,14 +586,14 @@ Ask = {"id":"dlg_7kq2…","hash":"9f1c…","exact":"77ab…","kind":"permission"
 - **`open`:** a row's says that `conv.open` of `m` and `key` would give the conversation now: the machine is linked,
   or the hub reads it itself. `"open":true` in the query asks for only those.
 - **What the hub adds** to what it has seen in terminals, with no writes:
-  - Host agents' conversations (`m` is `box:host`, Claude Code and Codex), from the hub's records, `live` while the agent runs
+  - Host agents' conversations (`m` is `box:host`), from the hub's records, `live` while the agent runs
     and then `term` is its ID. Other boxes' aren't listed. One also seen in a terminal is that one row: the
     terminal's while it runs there, else the host agent's. With boxes off, host agents' conversations aren't listed as this computer's.
   - The agents that the user removed from the list (`agent.remove`), of boxes too and of every harness: `m` and `term` name the
     agent as in `agents.snapshot`, and `lastSeenAt` is its age there. `key` is its conversation's, or `""` if it has none, as
     one that never started. A conversation that has a host agent's row has no second one.
-  - This computer's Claude Code and Codex conversations from their files (`~/.claude/projects`,
-    `~/.codex/sessions`), with `local` linked or not. A conversation also seen in a terminal is one row, under that
+  - This computer's conversations of Claude Code, Codex and Antigravity from their files (`~/.claude/projects`,
+    `~/.codex/sessions`, `~/.gemini/antigravity-cli/conversations`), with `local` linked or not. A conversation also seen in a terminal is one row, under that
     sighting's key (of a rewound Codex session's, the one that runs, or was last seen), with what the link says of it;
     one from its file only has `term` empty and isn't `live`. `lastSeenAt` is the later of the sighting and when the
     file was last written, `title` the first thing the user wrote in it, and a file with
@@ -1970,6 +1970,11 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
   what it was started as; `nested` if another subagent started it. Without a file the page is empty and its `stream.gen`
   is `""`: it's about to be written, or gone.
   Its first `user` event is the task, and every other is the agent's, too, never the user's.
+- **An old conversation of Antigravity's** (`m` is `local`, the key `agy/<session>`) comes in this way too, as it's a
+  database and no file of rows. The hub reads it itself, with `local` linked or not, and looks for changes once a
+  second. `liveness` is `none` with the reason `unwatched`. If it can't be read the refusal is `coordinator`, as for others
+  of this computer's, and the page still comes once it can. A step that wasn't finished shows as running while a terminal
+  has the conversation open, and also after one that was killed.
 - **Only for the conversation this connection has open:** a `conv.before` or `conv.fetch` for another one, or for a page
   that was replaced, is `not_found`.
 - **Refusals of `conv.open`:** `not_found`; `queue_full` when eight conversations are being read; `box_unavailable` with

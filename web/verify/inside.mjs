@@ -74,7 +74,7 @@ const parts = [
   { mib: 1, steps: ["back to the first message, while the agent writes", "a new agent runs a command",
     "subagents and a command are listed until they end, and a subagent's conversation opens"] },
   { mib: 1, goOn: true, steps: ["a Codex agent and a Claude Code agent start each other, and hear the last message",
-    "an Antigravity agent starts another, asks, is answered and interrupted, and goes on", "model-agy"] },
+    "an Antigravity agent starts another, asks, is answered and interrupted, and goes on", "model-agy", "history-agy"] },
   { mib: 1, goOn: true, steps: ["first-message", "quote", "comments"] },
   { mib: 1, goOn: true, steps: ["reports", "pictures"] },
   { mib: 1, goOn: true, steps: ["new-agent-picker", "model-start", "commands", "file-links", "interrupted"] },

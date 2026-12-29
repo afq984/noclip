@@ -76,6 +76,13 @@ steps get another look every half second for up to two minutes without
 new frames. Each read has a five-second deadline. Transactions copy at
 most 64 steps, stopping after 4 MiB. A row over 8 MiB gets a notice.
 
+For a conversation that no process of the hub's has, as an old one in History, set
+`Source.Others`. Call `InUse` with what `Source.File` says before each `Refresh`, and
+`Refresh` when the file changed too. `Source.Head` gives its title and folder without a
+reader. A subagent has a conversation of its own, in the same folder. The first step there is
+its task, a message of type 101 as Antigravity's own are, and none is the user's (type 14):
+seen with 1.6.4 and a stand-in for the model.
+
 Compare stdout with steps until the first successful check. Defer comparison
 only while a step is being written. Retry a failed read quietly.
 After repeated failures, an unreadable row or a mismatch,

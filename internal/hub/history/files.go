@@ -6,6 +6,8 @@ import (
 	"cmp"
 	"context"
 	"io"
+	"path/filepath"
+	"strings"
 
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
@@ -39,26 +41,8 @@ func (c *Computer) startFolder(path string) string {
 	if known {
 		return folder
 	}
-	f, err := jsonl.OpenRegular(path)
-	if err != nil {
+	if folder, known = c.firstFolder(path); !known {
 		return ""
-	}
-	defer f.Close()
-	head := &io.LimitedReader{R: f, N: headBytes}
-	r := bufio.NewReaderSize(head, 64<<10)
-	for folder == "" {
-		line, err := r.ReadBytes('\n')
-		if err != nil {
-			if head.N > 0 {
-				return "" // not there yet: look again next time
-			}
-			break
-		}
-		if len(line) <= headRow {
-			if v, err := transcript.Decode(bytes.TrimSpace(line)); err == nil {
-				folder = cmp.Or(v.Get("cwd").String(), v.Get("payload", "cwd").String())
-			}
-		}
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -67,4 +51,31 @@ func (c *Computer) startFolder(path string) string {
 	}
 	c.folders[path] = folder
 	return folder
+}
+
+// firstFolder is startFolder without what it remembers. It isn't known while the file has yet to say it.
+func (c *Computer) firstFolder(path string) (folder string, known bool) {
+	if session, ok := strings.CutSuffix(filepath.Base(path), ".db"); ok {
+		head, err := c.stepsHead(Session{Key: "agy/" + session})
+		return head.Cwd, err == nil
+	}
+	f, err := jsonl.OpenRegular(path)
+	if err != nil {
+		return "", false
+	}
+	defer f.Close()
+	head := &io.LimitedReader{R: f, N: headBytes}
+	r := bufio.NewReaderSize(head, 64<<10)
+	for folder == "" {
+		line, err := r.ReadBytes('\n')
+		if err != nil {
+			return "", head.N <= 0 // look again next time
+		}
+		if len(line) <= headRow {
+			if v, err := transcript.Decode(bytes.TrimSpace(line)); err == nil {
+				folder = cmp.Or(v.Get("cwd").String(), v.Get("payload", "cwd").String())
+			}
+		}
+	}
+	return folder, true
 }

@@ -21,6 +21,7 @@ type Conversations interface {
 	Home() string
 	Sessions() []history.Session
 	Head(history.Session) (history.Head, bool)
+	Converse(key string) (*history.Steps, error)
 }
 
 type historyRow struct {
