@@ -890,7 +890,7 @@ handshake is needed.
 | `--die-with-parent` | the launcher's parent is systemd | bubblewrap's parent is pasta, so the box ends when pasta does (measured, above) |
 | The launcher refuses | its message goes to the journal, exit 1 | the same: pasta passes the journal stream through, and exits 1 |
 | The journal-output check | | unchanged: descriptors 1 and 2 and `$JOURNAL_STREAM` reach the launcher as they were (measured, above). pasta's own warnings go to the journal too |
-| Logout | | unchanged: pasta is one more process in the unit (**guess**, until `TestLogout` reruns) |
+| Logout | | unchanged in a separate trial with and without linger |
 | Limits | | pasta's memory and tasks count against the box's unit. Its size is unmeasured, since its `/proc` is hidden |
 
 #### The rules
@@ -1132,8 +1132,7 @@ must fail it:
   - it connects to a `127.0.0.1` listener the test opens, expecting `ECONNREFUSED`, and resolves a public name with
     `getent`, through the box's resolver file, which names only the forwarder, and the host's resolver; resolved's
     socket isn't in the box. That needs the internet; the live tests run only when asked.
-- **`TestLogout`** (live), both cases rerun: five processes in the box's control group, not four.
-- **Logout** itself: unchanged (**guess**, until it reruns).
+- **Logout** was checked separately with and without linger. The box had five processes in its control group.
 - **`docs/build.md`:** `/usr/bin/pasta` and `/usr/bin/nft` join the launcher's needs, and `/dev/net/tun` the gate's.
 
 #### Size
@@ -1280,7 +1279,7 @@ box must first show the mounts it was given. The probes:
 - With the launcher: pasta outside, the network stage that loads the rules, the private step and bubblewrap inside.
   Nothing in the box can change the rules, and the box ends when pasta does, during setup or after it (What is tested
   where). Under the real unit, pasta as the main process keeps the stop clean, and logout behaves as before: the box
-  ends without linger and keeps running with it (`TestUnit`, `TestLogout`).
+  ends without linger and keeps running with it (checked separately outside this repository).
 - In those probes: the rules keep a box off the host's other addresses, the LAN and the tailnet, in a stand-in host
   for IPv4 and IPv6; abstract sockets stay out; a forwarder to a public resolver keeps local and tailnet names out,
   where the host's resolver and the LAN's answer them; neighbour discovery must be accepted before the prefix rejects.
@@ -1315,7 +1314,7 @@ the hub.
 | Killing the box process ends every process in the box, one that left its group and session included | `internal/box/escape` (`TestKillBoxProcess`) |
 | Stopping a box ends its processes and keeps its home; it starts again as a new instance | `internal/box/escape` (`TestStopKeepsHome`) |
 | The unit in the user's own service manager: the handshake, pasta as its main process with bubblewrap below, its limits on the unit and its control group, journal output, the network from inside the box, and stop | `internal/box/live` (`TestUnit`), live |
-| Logout with and without linger | External live trial (`TestLogout`) |
+| Logout with and without linger | Checked outside this repository |
 | Host mounts made after a box starts, or between the launcher's last check and its exec, never reach it; the step can't be skipped, and the inner stage run by hand refuses | `internal/box/escape` (`TestPropagation`), `internal/box/launch` (`TestMountBeforeExec`), `cmd/noclip` (`TestBoxStartNamespace`, `TestBoxLaunchByHand`) |
 | The handoff: the box process gets null, the journal, null and its own listening socket on 0 to 3, with descriptor 3 free or taken and standard descriptors closed on entry | `internal/box/launch` (`TestHandoff`) |
 | Login copies | `internal/box/creds` (`TestCommand*`), through the box program and the client's attach in a bubblewrap command of its own; not yet through the launcher |

@@ -229,8 +229,8 @@ for isolation details, stub behaviour, verified findings, and fixture limitation
 `bazel test //web/verify:verify_test` runs the built hub, a host agent, the pinned Claude Code,
 Codex and Antigravity and a real browser against a stand-in for their model APIs, through the built-in
 steps of `.claude/skills/verify/steps.mjs` and those in `web/verify/steps` (`--test_arg=--step=NAME`
-or `=FILE` tries some alone, with `--nocache_test_results`, as Bazel doesn't see a change to a
-file of your own). It needs `/usr/bin/bwrap`, util-linux's `unshare`,
+or `=FILE` tries some alone). Put your file outside `/tmp`, which the test cannot see, and use
+`--nocache_test_results` because Bazel does not track edits to that file. It needs `/usr/bin/bwrap`, util-linux's `unshare`,
 `mount` and `setsid`, iproute2's `ip`, unprivileged user, mount and network namespaces with
 overlayfs, and the kernel's dummy network interface (the browser reports itself offline with
 only loopback). noclip starts Codex from `/usr/bin/codex`, so the test puts the pinned one
@@ -239,6 +239,10 @@ Bazel, so it starts inside a namespace where that user's home, runtime folder an
 absent and `systemctl` is a stand-in; it fails before starting anything if they are not. Each
 of its parts is a shard. `//web/verify:systemctl_test` tests the stand-in. See the [verify skill](../.claude/skills/verify/SKILL.md)
 for a focused run. This test omits real user units, linger, setup, updates and rollbacks.
+
+The manual `TestUnit` in `//internal/box/live:live_test` requires a systemd user session
+on an account where noclip is not installed. It starts a real unit and needs journal
+access, DNS and an internet connection. See [the box tests](design/boxes.md).
 
 ## Pins and caches
 

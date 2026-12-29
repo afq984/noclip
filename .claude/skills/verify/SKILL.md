@@ -21,7 +21,8 @@ from `steps.mjs`. Repeat the argument to run several in order after pairing.
 bazel test //web/verify:verify_test --test_arg=--step=quote --test_output=errors
 ```
 
-For a new interaction, write a self-contained module like this one in a temporary folder.
+For a new interaction, write a self-contained module like this one in a folder
+outside `/tmp`, which the test cannot see.
 
 ```js
 export default async function check({ page }) {
@@ -40,6 +41,9 @@ bazel test //web/verify:verify_test --nocache_test_results \
 Use Playwright locators and check the visible result of each action. See
 `web/verify/inside.mjs` for the step context, including a second paired device
 (`device`), simulated outages (`reach`) and the output folder (`out`).
+The top of `standin.mjs` explains how to trigger tool calls and delays with
+`@do`, `@slow` and `@wait`, and what `asked` and `codex` record. See `steps.mjs`
+for `send`, `until` and `continueHere`.
 To keep a step, put it in `web/verify/steps` and add its name to a shard in
 `parts` in `inside.mjs`. Run the full target again. Inspect screenshots and logs
 in the shard outputs under `bazel-testlogs/web/verify/verify_test/`.
