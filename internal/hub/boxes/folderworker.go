@@ -26,16 +26,16 @@ const (
 // FolderBrowser owns slots independent of file previews. A worker still
 // stuck after a kill keeps its folder reservation but frees its active slot.
 type FolderBrowser struct {
-	db            *store.Store
-	current       roots
-	mu            sync.Mutex
-	active        int
-	paths         map[string]context.CancelFunc
-	opened, links map[folderID]bool
-	closed        bool
-	stopping      sync.WaitGroup
-	kill          func(*os.Process) error
-	move          func([]int) error
+	db              *store.Store
+	current         roots
+	mu              sync.Mutex
+	active          int
+	paths           map[string]context.CancelFunc
+	opened, lookups map[folderID]bool
+	closed          bool
+	stopping        sync.WaitGroup
+	kill            func(*os.Process) error
+	move            func([]int) error
 }
 
 func NewFolderBrowser(db *store.Store, home, data, config, state string) *FolderBrowser {
@@ -44,7 +44,7 @@ func NewFolderBrowser(db *store.Store, home, data, config, state string) *Folder
 	}
 	return &FolderBrowser{
 		db: db, current: roots{Home: home, DataHome: data, ConfigHome: config, StateDir: state},
-		paths: map[string]context.CancelFunc{}, opened: map[folderID]bool{}, links: map[folderID]bool{},
+		paths: map[string]context.CancelFunc{}, opened: map[folderID]bool{}, lookups: map[folderID]bool{},
 		kill: (*os.Process).Kill, move: launch.MoveAway,
 	}
 }
@@ -60,7 +60,7 @@ func (b *FolderBrowser) Close() {
 	b.stopping.Wait()
 }
 
-type folderGrant struct{ OK, SkipLinks bool }
+type folderGrant struct{ OK, SkipLookups bool }
 
 type folderJob struct {
 	Request FolderRequest
@@ -68,11 +68,11 @@ type folderJob struct {
 }
 
 type folderReply struct {
-	ID        *folderID
-	Page      FolderPage
-	Refused   *FolderError
-	Failure   string
-	LinksSlow bool
+	ID          *folderID
+	Page        FolderPage
+	Refused     *FolderError
+	Failure     string
+	LookupsSlow bool
 }
 
 // FolderWorker runs in a fresh copy of noclip, with only pipes to the
@@ -92,7 +92,7 @@ func FolderWorker() {
 		return grant
 	})
 	reply.Page = page
-	reply.LinksSlow = page.linksSlow
+	reply.LookupsSlow = page.lookupsSlow
 	if err != nil && !errors.As(err, &reply.Refused) {
 		reply.Failure = err.Error()
 	}
@@ -130,7 +130,7 @@ func (b *FolderBrowser) run(ctx context.Context, q FolderRequest, path string, s
 	if err == nil && reply.ID != nil {
 		id := *reply.ID
 		b.mu.Lock()
-		grant := folderGrant{OK: !b.opened[id], SkipLinks: b.links[id]}
+		grant := folderGrant{OK: !b.opened[id], SkipLookups: b.lookups[id]}
 		if grant.OK {
 			b.opened[id] = true
 		}
@@ -140,16 +140,16 @@ func (b *FolderBrowser) run(ctx context.Context, q FolderRequest, path string, s
 			err = in.Decode(&reply)
 		}
 		if grant.OK {
-			if reply.LinksSlow {
-				// The read itself finished. Until the link lookup exits, further
-				// listings can return ordinary folders and creation can proceed.
+			if reply.LookupsSlow {
+				// The read itself finished. Until the lookup exits, further
+				// listings can return ordinary entries and creation can proceed.
 				b.mu.Lock()
 				delete(b.paths, path)
 				delete(b.opened, id)
-				b.links[id] = true
+				b.lookups[id] = true
 				b.mu.Unlock()
 				partial <- reply.Page
-				defer func() { b.mu.Lock(); delete(b.links, id); b.mu.Unlock() }()
+				defer func() { b.mu.Lock(); delete(b.lookups, id); b.mu.Unlock() }()
 			} else {
 				defer func() { b.mu.Lock(); delete(b.opened, id); b.mu.Unlock() }()
 			}
@@ -170,7 +170,7 @@ func (b *FolderBrowser) Do(ctx context.Context, q FolderRequest) (FolderPage, er
 	ctx, cancel := context.WithTimeout(ctx, folderTimeout)
 	defer cancel()
 	b.mu.Lock()
-	if b.closed || b.paths[path] != nil || b.active >= folderWorkers || len(b.paths)+len(b.links) >= folderProcesses {
+	if b.closed || b.paths[path] != nil || b.active >= folderWorkers || len(b.paths)+len(b.lookups) >= folderProcesses {
 		b.mu.Unlock()
 		return refuse("busy")
 	}
@@ -187,7 +187,7 @@ func (b *FolderBrowser) Do(ctx context.Context, q FolderRequest) (FolderPage, er
 		defer close(done)
 		var err error
 		reply, err = b.run(ctx, q, path, started, partial)
-		if !reply.LinksSlow {
+		if !reply.LookupsSlow {
 			b.mu.Lock()
 			delete(b.paths, path)
 			b.mu.Unlock()

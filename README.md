@@ -20,8 +20,8 @@ noclip is early software for one user, and you build it from source.
   Antigravity, and pick the model and effort for Claude Code and Codex.
 - **Files:** attach pictures and text files, open the files an agent names, and comment on their lines.
 - **Boxes:** create, start, stop and delete them from the app.
-- **Host only:** agents can start and message other agents, and present a diff for you to comment on. You can continue an
-  earlier Claude Code conversation from the same computer.
+- **Host only:** agents can start and message other agents, and present a diff for you to comment on. You can browse
+  folders from a conversation, and continue an earlier Claude Code conversation from the same computer.
 - **Notifications:** Web Push when an agent needs you or finishes. The tests don't cover delivery to real phones.
 
 ## What doesn't work yet
@@ -31,7 +31,8 @@ noclip is early software for one user, and you build it from source.
 - Agents in a box starting or messaging each other, or presenting changes.
 - Approvals: every agent noclip starts acts without asking first.
 - Answering a question that Codex asks through its interface: noclip shows it, but declines it.
-- A terminal in the app, a file browser, and viewing PDFs or rendered HTML.
+- Browsing a box's files. You can open the ones an agent names.
+- A terminal in the app, and viewing PDFs or rendered HTML.
 - More than one user, starting agents on other computers, and hubs on anything but Linux x86-64.
 
 [docs/decisions.md](docs/decisions.md) says what noclip is meant to become.

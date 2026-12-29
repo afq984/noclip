@@ -10,6 +10,7 @@ import {
   type FileContents,
   type FilePlace,
 } from "../shared/chat.ts";
+import { boxMachine } from "../shared/box-address.ts";
 import type { CommentSelection } from "../shared/protocol.ts";
 import { uuid4 } from "../shared/uuid.ts";
 import { fileSize } from "./attachments.ts";
@@ -154,6 +155,8 @@ const previewStart = (total: number, line: number) =>
 export class HubFileView extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor selection: FileSelection | undefined;
   @property({ attribute: false }) accessor model!: HubStore;
+  /** It lies on a folder, which closing it goes back to. */
+  @property({ type: Boolean }) accessor back = false;
   @state() private accessor result: Opened | undefined;
   /** A text's bytes, where they are fetched apart from the answer. */
   @state() private accessor fetched: Uint8Array | undefined;
@@ -339,6 +342,15 @@ export class HubFileView extends SignalWatcher(LitElement) {
           before?.trigger?.focus();
       }
     }
+    // A link that turns out to lead to a folder opens that folder.
+    const link = this.selection?.link;
+    if (
+      changed.has("result") &&
+      this.result?.file.error === "folder" &&
+      link &&
+      this.browsable(link.machine)
+    )
+      this.openFolder(link.path, true);
     // With the connection gone, what failed is asked again when it's back.
     if (this.failed && !this.model.online) {
       this.failed = false;
@@ -519,6 +531,17 @@ export class HubFileView extends SignalWatcher(LitElement) {
 
   private close() {
     this.dispatchEvent(new Event("close"));
+  }
+
+  /** Whether the file's folder can be browsed: one of the host, where the hub lists files. */
+  private browsable(machine: string) {
+    return !!this.model.boxSupport?.browse && machine === boxMachine("host");
+  }
+
+  private openFolder(folder: string, replace: boolean) {
+    this.dispatchEvent(
+      new CustomEvent("open-folder", { detail: { folder, replace } }),
+    );
   }
 
   private key(event: KeyboardEvent) {
@@ -866,6 +889,9 @@ export class HubFileView extends SignalWatcher(LitElement) {
             </p>`,
           );
       }
+      // It's about to be a folder's listing.
+      if (file.error === "folder" && this.browsable(link.machine))
+        return this.spinner();
       const reason =
         file.error === "gone"
           ? `There's no file here now: ${attachmentName(shownPath(link.path))}`
@@ -1261,9 +1287,28 @@ export class HubFileView extends SignalWatcher(LitElement) {
     const prefix = inBox(link.machine)
       ? placeName(this.model, link.machine)
       : "";
-    const directory =
-      (prefix ? prefix + " · " : "") +
-      attachmentName(shownPath(link.path.slice(0, slash) || "/"));
+    const folder = link.path.slice(0, slash) || "/";
+    const shown = attachmentName(shownPath(folder));
+    // A long one loses its start, so that the folder's own name stays. It isn't a <button>:
+    // that stays whole, and where the line is too short all of it gives way to "…".
+    const cut = html`<bdi dir="ltr">${shown}</bdi>`;
+    const directory = html`${prefix ? `${prefix} · ` : ""}${
+      this.browsable(link.machine)
+        ? html`<span
+            class="file-path file-folder"
+            role="button"
+            tabindex="0"
+            aria-label=${`Browse ${shown}`}
+            @click=${() => this.openFolder(folder, false)}
+            @keydown=${(event: KeyboardEvent) => {
+              if (event.key !== "Enter" && event.key !== " ") return;
+              event.preventDefault();
+              this.openFolder(folder, false);
+            }}
+            >${cut}</span
+          >`
+        : html`<span class="file-path">${cut}</span>`
+    }`;
     const file = this.result?.file;
     const download = this.result?.download;
     const seen =
@@ -1313,10 +1358,10 @@ export class HubFileView extends SignalWatcher(LitElement) {
         <header class="viewer-bar">
           <button
             class="icon-btn viewer-close"
-            aria-label="Close file"
+            aria-label=${this.back ? "Back to the folder" : "Close file"}
             @click=${this.close}
           >
-            ${icon("close")}
+            ${icon(this.back ? "back" : "close")}
           </button>
           <span class="viewer-details" title=${attachmentName(link.path)}>
             <b>${name}</b>${
@@ -1331,7 +1376,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
                       · modified ${dayOrTime(file.modified)} ·
                       ${directory}</small
                     >`
-                  : prefix
+                  : prefix || this.browsable(link.machine)
                     ? html`<small>${directory}</small>`
                     : nothing
             }

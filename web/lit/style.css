@@ -8324,3 +8324,71 @@ hub-folder-list {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ---------- files (files-view.ts) ---------- */
+/* The path stands under the head, so there's nothing above it for rows to show through. */
+.viewer--files .viewer-stage {
+  /* From a row's edge to its mark: the marks stand under the head's ✕ and ↻, whose buttons are
+     --target wide, and the names under the title. */
+  --mark-in: calc(var(--target) / 2 - 0.625rem);
+  padding: 0 var(--space-1) var(--space-4);
+}
+.viewer--files .folder-line {
+  margin-inline: calc(-1 * var(--space-1));
+  padding: var(--space-1);
+  background: var(--bg-content);
+}
+.viewer--files .folder-path {
+  padding-left: calc(var(--mark-in) - var(--space-1));
+}
+.viewer--files .folder-row {
+  padding-inline: var(--mark-in);
+}
+.viewer--files .folder-row > svg:first-child {
+  margin-right: calc(var(--target) / 2 - 2px - var(--space-3));
+}
+.viewer--files .folder-note {
+  padding-left: calc(var(--target) + var(--space-2));
+}
+.viewer--files .folder-body > .folder-wrong {
+  padding-inline: var(--mark-in);
+}
+.folder-meta {
+  flex: none;
+  margin-left: auto;
+  padding-left: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+/* A file's folder, in its head: the rest of the line stays whole, and a long path loses its
+   start. */
+.viewer--file .viewer-details small:has(.file-path) {
+  display: flex;
+  align-items: baseline;
+  column-gap: 0.25em;
+}
+.file-path {
+  min-width: 0;
+  overflow: hidden;
+  direction: rtl;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Where it opens, a finger gets more than the line's height of it. */
+.viewer--file .viewer-details small:has(.file-folder) {
+  margin-block: calc(-1 * var(--space-2));
+  padding-block: var(--space-2);
+  overflow: clip;
+}
+.file-folder {
+  margin-block: calc(-1 * var(--space-2));
+  padding-block: var(--space-2);
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--border);
+  text-underline-offset: 0.2em;
+}
+.file-folder:hover {
+  color: var(--text);
+}

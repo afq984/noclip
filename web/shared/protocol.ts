@@ -528,10 +528,18 @@ export interface ChangeRevision {
 export type PresentedChange =
   | (ChangeRevision & { change: string; deleted?: never })
   | { change: string; revision: number; deleted: true };
-/** A row of `folder.listed`: a folder, or with `to` a link to one, which leads there. */
+/** A row of `folder.listed`: a folder, or with `to` a link to one, which leads there. With
+ * `files` asked, also a `file`, or with `to` a link to one, or a link that leads nowhere, which is
+ * `dead`. A file has `size` in bytes and `modified` in Unix milliseconds (both of the file that a
+ * link leads to), unless the filesystem didn't answer in time. A page can have no rows and still
+ * a `next`. */
 export interface FolderRow {
   name: string;
   to?: string;
+  file?: true;
+  size?: number;
+  modified?: number;
+  dead?: true;
 }
 /** A change as `change.list` has it. */
 export interface ChangeSummary {
@@ -1172,9 +1180,10 @@ export type ClientMessage =
    * The folders in a folder, only where `welcome.boxes.folders` is true, and of the host alone:
    * `box` is the host's. `folder` is as a start takes it: "" is home, else relative to home or
    * absolute. `hidden` also lists those whose names start with ".". `after` is the `next` of the
-   * rows the app has.
+   * rows the app has. With `files`, only where `welcome.boxes.browse` is true, files are listed too,
+   * after the folders.
    */
-  | { t: "folder.list"; id: string; box: string; folder: string; hidden?: boolean; after?: string }
+  | { t: "folder.list"; id: string; box: string; folder: string; hidden?: boolean; after?: string; files?: boolean }
   /** One new folder named `name` in `folder`. It replaces nothing. */
   | { t: "folder.create"; id: string; box: string; folder: string; name: string }
   | { t: "approvals.set"; id: string; m: string; term: string; hold: boolean | null }
@@ -1378,11 +1387,12 @@ export type HubMessage =
    * elsewhere. `rows` are folders and links to folders, sorted, 200 at a time: `next` is there if
    * more follow. `total` counts all the rows there are to show and `hidden` those held back. `left`
    * counts folders whose names a start can't take. With `cut` the hub stopped at its safety limit,
-   * and there is no `total`.
+   * and there is no `total`. `path`, with `files`, is the real folder as an absolute path, which
+   * `file.open` takes with a row's `name` after it.
    */
   | {
       t: "folder.listed"; re: string; folder: string; from?: string; rows: FolderRow[];
-      total?: number; hidden: number; left: number; next?: string; cut?: true;
+      total?: number; hidden: number; left: number; next?: string; cut?: true; path?: string;
     }
   | { t: "folder.created"; re: string; folder: string }
   /** Both are addresses to GET: `content` serves a ChangeContent, `comments` SentChangeComment[]. */
@@ -1422,6 +1432,8 @@ export type HubMessage =
         changes?: boolean;
         /** The hub lists and creates the host's folders: `folder.list`, `folder.create`. */
         folders?: boolean;
+        /** The hub lists the files in them too, to browse: `folder.list` with `files`. */
+        browse?: boolean;
       };
     }
   | { t: "pong"; re?: string; now: number }

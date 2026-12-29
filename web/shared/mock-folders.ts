@@ -3,7 +3,8 @@ import type { ErrorCode, FolderRow, HubMessage } from "./protocol.ts";
 
 type Listed = Omit<Extract<HubMessage, { t: "folder.listed" }>, "t" | "re">;
 type Why = NonNullable<NonNullable<Extract<HubMessage, { t: "err" }>["detail"]>["why"]>;
-export type FolderRefusal = { why: Why; folder: string; box?: string; boxFolder?: string };
+/** `later`: it's for the next request that asks for rows after some. */
+export type FolderRefusal = { why: Why; folder: string; box?: string; boxFolder?: string; later?: true };
 /** What the host has, as paths with the home as `~`. */
 export type Folders = {
   folders: string[];
@@ -13,19 +14,30 @@ export type Folders = {
   left?: Record<string, number>;
   /** Folders too large to list whole. */
   cut?: string[];
+  /** Files whose size and time the filesystem doesn't answer with. */
+  unread?: string[];
+  /** Folders whose first page has no rows, and more after it. */
+  slowStart?: string[];
+  /** Folders whose pages have no rows and always the same `next`, as a broken hub's might. */
+  stuck?: string[];
 };
 export const folderCode: Partial<Record<Why, ErrorCode>> = { busy: "busy" };
 
 const sample: Folders = {
   folders: ["~", "~/blog", "~/d", "~/d/noclip", "~/d/noclip/web", "~/d/notes", "~/Documents",
     "~/.cache", "~/.config", "~/.ssh", "~/s", "~/src", "/", "/data", "/data/ref"],
-  files: ["~/d/notes.md"],
+  files: ["~/d/notes.md", "~/d/noclip/go.mod", "~/d/noclip/README.md"],
   links: { "~/ref": "/data/ref" },
 };
 const under = (folder: string, name: string) => (folder === "/" ? `/${name}` : `${folder}/${name}`);
+/** The home as the mock host has it, and when each of its files was changed. */
+export const mockHome = "/home/me";
+const changed = Date.UTC(2026, 11, 28, 9, 54);
+
 /** As the hub reads a folder that's asked for: one "~/" in front is the home. */
 const shown = (asked: string) => {
-  if (!asked || asked === "~") return "~";
+  if (!asked || asked === "~" || asked === mockHome) return "~";
+  if (asked.startsWith(`${mockHome}/`)) return `~${asked.slice(mockHome.length)}`;
   if (asked.startsWith("/")) return asked;
   return `~/${asked.startsWith("~/") ? asked.slice(2) : asked}`;
 };
@@ -33,6 +45,8 @@ const shown = (asked: string) => {
 export class MockFolders {
   /** Whether the next welcome says that the hub lists and creates folders. */
   offered = true;
+  /** And that it lists files too, to browse. */
+  browses = true;
   /** Rows to a page. */
   page = 200;
   private has: Folders = structuredClone(sample);
@@ -65,16 +79,45 @@ export class MockFolders {
       if (inside(path)) rows.push({ name: path.slice(prefix.length), to });
     return rows.sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }));
   }
-  list(asked: string, hidden: boolean, after?: string): Listed | FolderRefusal {
-    const refused = this.refusals.shift();
+  /** A folder's rows with its files: folders and links to them first, then all else. */
+  private all(folder: string) {
+    const prefix = under(folder, "");
+    const inside = (path: string) =>
+      path.startsWith(prefix) && path.length > prefix.length && !path.slice(prefix.length).includes("/");
+    const folders: FolderRow[] = this.names(folder).filter((row) => {
+      const to = row.to;
+      return to === undefined || this.has.folders.includes(to);
+    });
+    const file = (path: string) => ({
+      file: true as const,
+      ...(this.has.unread?.includes(path) ? {} : { size: path.length * 100, modified: changed }),
+    });
+    const rest: FolderRow[] = (this.has.files ?? []).filter(inside)
+      .map((path) => ({ name: path.slice(prefix.length), ...file(path) }));
+    for (const [path, to] of Object.entries(this.has.links ?? {}))
+      if (inside(path) && !this.has.folders.includes(to))
+        rest.push({ name: path.slice(prefix.length), ...(this.has.files?.includes(to) ? { to, ...file(to) } : { dead: true }) });
+    rest.sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }));
+    return [...folders, ...rest];
+  }
+  private refused(after?: string) {
+    const at = this.refusals.findIndex((r) => !r.later || after !== undefined);
+    return at < 0 ? undefined : this.refusals.splice(at, 1)[0];
+  }
+  list(asked: string, hidden: boolean, after?: string, files = false): Listed | FolderRefusal {
+    const refused = this.refused(after);
     if (refused) return refused;
     const real = this.real(asked);
     if ("why" in real) return real;
     const { folder } = real;
-    const all = this.names(folder);
+    if (this.has.stuck?.includes(folder))
+      return { folder, rows: [], hidden: 0, left: 0, next: "\0stuck", ...(files ? { path: folder.replace(/^~/, mockHome) } : {}) };
+    const all = files ? this.all(folder) : this.names(folder);
     const rows = hidden ? all : all.filter((row) => !row.name.startsWith("."));
-    const at = after === undefined ? 0 : rows.findIndex((row) => row.name === after) + 1;
-    const page = rows.slice(at, at + this.page);
+    const slow = after === undefined && !!this.has.slowStart?.includes(folder);
+    const gap = "\0first";
+    const at = after === undefined || after === gap ? 0 : rows.findIndex((row) => row.name === after) + 1;
+    const page = slow ? [] : rows.slice(at, at + this.page);
     const cut = this.has.cut?.includes(folder);
     return {
       folder,
@@ -83,11 +126,12 @@ export class MockFolders {
       ...(cut ? { cut: true as const } : { total: rows.length }),
       hidden: all.length - rows.length,
       left: this.has.left?.[folder] ?? 0,
-      ...(at + page.length < rows.length ? { next: page.at(-1)!.name } : {}),
+      ...(slow ? { next: gap } : at + page.length < rows.length ? { next: page.at(-1)!.name } : {}),
+      ...(files ? { path: folder.replace(/^~/, mockHome) } : {}),
     };
   }
   create(asked: string, name: string): { made: string } | FolderRefusal {
-    const refused = this.refusals.shift();
+    const refused = this.refused();
     if (refused) return refused;
     const real = this.real(asked);
     if ("why" in real) return real;

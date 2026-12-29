@@ -233,13 +233,12 @@ func (paths folderRoots) boxFolders() ([]boxFolder, error) {
 	return all, nil
 }
 
-// Check the opened folder and walk up by descriptor. The starting
-// agent policy above applies only to box folders. The picker also keeps
-// the hub's own data, settings and state private.
-func (paths folderRoots) check(fd int, real string, refusal *FolderError) error {
+type privateFolders []boxFolder
+
+func (paths folderRoots) private() (privateFolders, error) {
 	protected, err := paths.boxFolders()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, p := range paths {
 		for _, path := range []string{filepath.Join(p.DataHome, "noclip"), filepath.Join(p.ConfigHome, "noclip"), p.StateDir} {
@@ -248,11 +247,18 @@ func (paths folderRoots) check(fd int, real string, refusal *FolderError) error 
 				continue
 			}
 			if err != nil {
-				return err
+				return nil, err
 			}
 			protected = append(protected, boxFolder{info: info})
 		}
 	}
+	return protected, nil
+}
+
+// Check the opened folder and walk up by descriptor. The starting
+// agent policy above applies only to box folders. The picker also keeps
+// the hub's own data, settings and state private.
+func (protected privateFolders) check(fd int, real string, refusal *FolderError) error {
 	at, err := openPath(fd, ".")
 	if err != nil {
 		return err
