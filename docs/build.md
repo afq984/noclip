@@ -82,6 +82,48 @@ herdr discovery fails.
 Normal coordinator methods run without `--debug`. A non-default herdr session can be set
 with root-level `coordinator_args = ["--herdr-session", "work"]` in noclip.toml.
 
+### Settings, state and devices
+
+`serve` reads `$XDG_CONFIG_HOME/noclip/noclip.toml` (`--config`). It keeps its state in
+`$XDG_STATE_HOME/noclip` (`--state`) and its admin socket at
+`$XDG_RUNTIME_DIR/noclip/admin.sock` (`--admin`). Besides the settings above:
+
+- `assets` is the folder with the built web app. `--assets` overrides it.
+- `host_agents = true` lets agents run on the host itself, outside every box.
+- `push_subject` is a `mailto:` or `https:` address. Web Push needs it.
+
+`noclip pair` prints JSON with the `url` to open and an 8-character `code`, valid for 10
+minutes. `noclip devices list` lists the paired devices, and `noclip devices revoke ID`
+revokes one. All three need a running hub.
+
+### Agents in herdr
+
+The hub can also show agents that run in [herdr](https://herdr.dev) panes, on its own computer
+and on others it reaches over SSH. This is separate from Host and boxes. It needs the herdr
+TUI on each machine, installed separately. `herdr-core` (`hc`) isn't supported. The tests pin
+the herdr version in `MODULE.bazel`. Other machines need `/bin/sh`, basic Unix utilities and an
+SSH login. They can be Linux x86_64 or arm64; the arm64 coordinator is only cross-built and
+ELF-checked.
+
+The hub finds machines as described above and runs a coordinator on each. With the agents'
+hooks installed, agents on one machine can also message each other, and the user where the
+agent's chat is on. Install the hooks on each machine whose agents use this:
+
+```sh
+noclip integrations install --claude --dry-run
+noclip integrations install --claude
+```
+
+`--codex` and `--agy` do the same for Codex and Antigravity. `noclip integrations status` and
+`noclip integrations uninstall` take the same options. For Antigravity, turn its terminal
+sandbox off, as it hides the socket that the hooks use. `noclip agents manage PANE --by PANE`
+links two panes for `noclip msg`. What gets installed is in [channel.md](design/channel.md),
+[channel-v2.md](design/channel-v2.md) and [channel-agy.md](design/channel-agy.md).
+
+Known limits are listed at the end of [integrations.md](design/integrations.md). Besides those,
+messages don't go through Codex's shared app-server daemon, and Antigravity has no chat with the
+user and no held approvals.
+
 ### Host resolver for boxes
 
 Boxes support a readable regular file at `/etc/resolv.conf` or a symbolic link
