@@ -801,7 +801,8 @@ hub-agents .pane-header .reload {
   }
 }
 .box-act:disabled,
-.box-sheet-act:disabled {
+.box-sheet-act:disabled,
+.sheet-acts > .btn:disabled {
   color: var(--text-muted);
   cursor: default;
 }
