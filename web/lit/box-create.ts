@@ -156,13 +156,15 @@ export class BoxCreate {
       this.record.set(undefined);
       void model.storage.set("boxCreate", undefined);
       this.before = undefined;
+      // The folders come off the form, and stay off on whatever hub comes next: what New box
+      // then shows is what it sends.
       this.form.set({
         label: record.label,
         picked: record.harnesses,
-        mounts: record.bindMounts,
+        mounts: [],
       });
       this.said.set(
-        "Couldn't create the box: the hub can't bind-mount folders now. Create box again makes it without them.",
+        "This hub can't bind-mount folders. If the box isn't in the list, Create box makes it without them.",
       );
       return;
     }

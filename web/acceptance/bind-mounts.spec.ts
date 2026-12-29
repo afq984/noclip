@@ -419,10 +419,32 @@ for (const size of sizes) {
         window.__mockHub!.online(true);
       });
       await expect(sheet.getByRole("alert")).toHaveText(
-        "Couldn't create the box: the hub can't bind-mount folders now. Create box again makes it without them.",
+        "This hub can't bind-mount folders. If the box isn't in the list, Create box makes it without them.",
       );
       await expect(sheet.getByLabel("Name")).toHaveValue("api");
       await expect(sheet).not.toContainText("Creating…");
+      // Back at a hub that mounts folders, the words still hold: none is listed, none is sent.
+      await page.evaluate(() => {
+        // What was held for the hub before is gone with it.
+        window.__mockHub!.holdBoxRequests(true);
+        window.__mockHub!.holdBoxRequests(false);
+        window.__mockHub!.offerBindMounts(true);
+        window.__mockHub!.online(false);
+        window.__mockHub!.online(true);
+      });
+      await expect(
+        sheet.getByRole("button", { name: "Add folder…" }),
+      ).toBeEnabled();
+      await expect(mounts(sheet)).toHaveCount(0);
+      await apart(page);
+      await sheet.getByRole("button", { name: "Create box" }).click();
+      await expect(sheet).toHaveCount(0);
+      const group = page.getByTestId("box-group").filter({ hasText: "api" });
+      await apart(page);
+      await group.getByRole("button", { name: "Box api actions" }).click();
+      await expect(
+        page.getByRole("button", { name: "Bind-mounted folders · None" }),
+      ).toBeVisible();
     });
 
     test("the browser's Back drops the folder that New box was looking at", async ({
