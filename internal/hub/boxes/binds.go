@@ -75,6 +75,10 @@ func newBinds(ctx context.Context, s Setup, q CreateRequest) (list []launch.Bind
 		if err != nil {
 			return nil, err
 		}
+		// Given twice, the order would say which access it gets.
+		if slices.ContainsFunc(list, func(o launch.Bind) bool { return o.Path == got.Path }) {
+			return nil, &FolderError{Why: "twice", Folder: b.Path}
+		}
 		if list, err = withBind(list, launch.Bind{Path: got.Path, Write: b.Write, Keys: got.Keys}, s.Home, b.Path); err != nil {
 			return nil, err
 		}
@@ -123,9 +127,10 @@ func (m *Manager) editBindMounts(ctx context.Context, s Setup, id string, edit f
 	return nil
 }
 
-// bindRows is b's list as the app shows it, with the home as ~.
-func bindRows(b box) []hub.BindMount {
-	rows, short := bindStates(b), HomeShort(b.Home)
+// bindRows is b's list as the app shows it, with the home as ~. invocation is
+// systemd's ID of the unit's run, as the hub last saw it, or "".
+func bindRows(b box, invocation string) []hub.BindMount {
+	rows, short := bindStates(b, invocation), HomeShort(b.Home)
 	for i := range rows {
 		rows[i].Path = short(rows[i].Path)
 	}
@@ -134,7 +139,7 @@ func bindRows(b box) []hub.BindMount {
 
 // bindStates is b's list with its paths in full. With the box running, the
 // report of its start says what it has.
-func bindStates(b box) []hub.BindMount {
+func bindStates(b box, invocation string) []hub.BindMount {
 	rows := []hub.BindMount{}
 	list, err := launch.ReadBindMounts(b.ConfigHome, b.ID)
 	if err != nil {
@@ -147,7 +152,7 @@ func bindStates(b box) []hub.BindMount {
 	if b.Phase != "running" {
 		return rows
 	}
-	report, err := launch.ReadBindReport(b.RuntimeDir, b.ID)
+	report, err := runReport(b.RuntimeDir, b.ID, invocation)
 	if err != nil {
 		log.Printf("box %s: what it has bind-mounted can't be read: %v", b.ID, err)
 	}
@@ -178,6 +183,26 @@ func bindStates(b box) []hub.BindMount {
 	return rows
 }
 
+// runReport is the launcher's report of the unit's run invocation. A report
+// that another run left says nothing of this one: an error.
+func runReport(runtime, id, invocation string) (launch.BindReport, error) {
+	r, err := launch.ReadBindReport(runtime, id)
+	if err == nil && (r.Mounts != nil || r.Error != "") && r.Invocation != invocation {
+		err = errors.New("the report is of another start")
+	}
+	if err != nil {
+		return launch.BindReport{}, err
+	}
+	return r, nil
+}
+
+// invocation is systemd's ID of box id's unit run, as the hub last asked it.
+func (m *Manager) invocation(id string) string {
+	v, _ := m.invocations.Load(id)
+	s, _ := v.(string)
+	return s
+}
+
 // bindWhy is the app's word for why a start left a folder out.
 func bindWhy(why string) string {
 	switch why {
@@ -193,8 +218,8 @@ func bindWhy(why string) string {
 
 // bindLine names box id's bind mounts to an agent that starts in it, which
 // finds the rest out by itself. It is "" for a box without any.
-func bindLine(runtime, id string) string {
-	report, err := launch.ReadBindReport(runtime, id)
+func bindLine(runtime, id, invocation string) string {
+	report, err := runReport(runtime, id, invocation)
 	if err != nil {
 		log.Printf("box %s: what it has bind-mounted can't be read: %v", id, err)
 		return ""
@@ -237,10 +262,10 @@ func leftOut(why string) string {
 // bindsReach is reaches for what box id has bind-mounted: a path that the hub
 // has come to protect since the box started, and that one of them holds or
 // lies in. It compares names only, as a look at such a folder might hang.
-func bindsReach(s Setup, id string) (reason string, err error) {
-	report, err := launch.ReadBindReport(s.RuntimeDir, id)
+func bindsReach(s Setup, id, invocation string) (reason string, err error) {
+	report, err := runReport(s.RuntimeDir, id, invocation)
 	if err != nil {
-		return "check_failed", err
+		return "", nil // what the box has is unknown, and nothing is said of it
 	}
 	exempt := launch.BindExemptions(s.ConfigHome, s.DataHome)
 	for _, p := range slices.Concat(s.Settings.Protect, []string{s.Settings.State}) {

@@ -26,7 +26,7 @@ func TestBindMountList(t *testing.T) {
 		t.Helper()
 		b, err := u.load(ctx, u.id)
 		check(t, err)
-		if got := bindRows(b); len(got) != len(want) || len(want) > 0 && !reflect.DeepEqual(got, want) {
+		if got := bindRows(b, ""); len(got) != len(want) || len(want) > 0 && !reflect.DeepEqual(got, want) {
 			t.Errorf("got %+v, want %+v", got, want)
 		}
 	}
@@ -71,7 +71,7 @@ func TestBindMountList(t *testing.T) {
 	b, err := u.load(ctx, u.id)
 	check(t, err)
 	b.Home = s.Home
-	if got := bindRows(b); len(got) != 3 || got[2].Path != "~/code" {
+	if got := bindRows(b, ""); len(got) != 3 || got[2].Path != "~/code" {
 		t.Errorf("under the home: %+v", got)
 	}
 	check(t, u.m.RemoveBindMount(ctx, s, u.id, "~/code"))
@@ -171,6 +171,13 @@ func TestBindMountsOfNewBox(t *testing.T) {
 	if check(t, err); again.ID != made.ID {
 		t.Error("a retry made another box", again.ID)
 	}
+	// One folder twice would have its access settled by the order.
+	twice := q
+	twice.Key, twice.BindMounts = "twice", []launch.Bind{{Path: "~/code", Write: true}, {Path: s.Home + "/code"}}
+	_, err = u.m.Create(t.Context(), twice, s)
+	if refused := (*FolderError)(nil); !errors.As(err, &refused) || refused.Why != "twice" || refused.Folder != s.Home+"/code" {
+		t.Error("twice:", err)
+	}
 	for _, other := range [][]launch.Bind{nil, {{Path: "~/code"}}, {{Path: "~/code", Write: true}, {Path: "~/code/in"}}} {
 		q.BindMounts = other
 		if _, err := u.m.Create(t.Context(), q, s); !errors.Is(err, ErrKeyReused) {
@@ -184,10 +191,10 @@ func TestBindMountsOfNewBox(t *testing.T) {
 func TestBindMountsOfRunningBox(t *testing.T) {
 	runtime, home := t.TempDir(), t.TempDir()
 	const id = "b-one"
-	if line := bindLine(runtime, id); line != "" {
+	if line := bindLine(runtime, id, ""); line != "" {
 		t.Error("no mounts:", line)
 	}
-	report := launch.BindReport{Mounts: []launch.BindMount{
+	report := launch.BindReport{Invocation: "this", Mounts: []launch.BindMount{
 		{Bind: launch.Bind{Path: "/home/me/a"}, Given: true},
 		{Bind: launch.Bind{Path: "/home/me/b", Write: true}, Given: true},
 		{Bind: launch.Bind{Path: "/home/me/c"}, Why: launch.FolderMissing},
@@ -199,8 +206,12 @@ func TestBindMountsOfRunningBox(t *testing.T) {
 	check(t, os.WriteFile(path, data, 0600))
 	want := " Bind mounts of the user's folders: /host/home/me/a (read-only), /host/home/me/b (read-write)." +
 		" Not mounted this time: /home/me/c (it isn't there)."
-	if line := bindLine(runtime, id); line != want {
+	if line := bindLine(runtime, id, "this"); line != want {
 		t.Errorf("%q, want %q", line, want)
+	}
+	// A report that another run of the unit left says nothing of this one.
+	if line := bindLine(runtime, id, "next"); line != "" {
+		t.Errorf("another run's report: %q", line)
 	}
 	s := Setup{RuntimeDir: runtime, ConfigHome: home + "/config", DataHome: home + "/data",
 		Settings: launch.Settings{State: home + "/state"}}
@@ -209,8 +220,11 @@ func TestBindMountsOfRunningBox(t *testing.T) {
 		home + "/config/systemd": false,
 	} {
 		s.Settings.Protect = []string{protected}
-		if reason, err := bindsReach(s, id); (err != nil) != reached || reached && reason != "settings_changed" {
+		if reason, err := bindsReach(s, id, "this"); (err != nil) != reached || reached && reason != "settings_changed" {
 			t.Errorf("%s: %q, %v", protected, reason, err)
+		}
+		if reason, err := bindsReach(s, id, "next"); err != nil || reason != "" {
+			t.Errorf("%s, another run: %q, %v", protected, reason, err)
 		}
 	}
 }

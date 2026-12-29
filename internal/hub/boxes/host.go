@@ -135,14 +135,14 @@ func published(configHome, id string, want launch.Settings) (same bool, err erro
 }
 
 // check is reaches for a box. The host has no mounts to reach anything by.
-func (s Setup) check(id string) (reason string, err error) {
+func (s Setup) check(id, invocation string) (reason string, err error) {
 	if s.Unboxed {
 		return "", nil
 	}
 	if reason, err = reaches(s); err != nil {
 		return reason, err
 	}
-	return bindsReach(s, id)
+	return bindsReach(s, id, invocation)
 }
 
 // startHost starts the host for an agent.start, as the app has no Start for it,

@@ -49,6 +49,11 @@ func (m *Manager) changed(id string, now *found) {
 		}
 		return
 	}
+	if b.Phase == "running" && b.BindMounts != nil {
+		if rec, err := (records{m.store}).load(m.ctx, id); err == nil {
+			b.BindMounts = bindRows(rec, m.invocation(id))
+		}
+	}
 	if b.Phase == "running" {
 		if b.Reason == "incompatible" {
 			b.Router = "restart"

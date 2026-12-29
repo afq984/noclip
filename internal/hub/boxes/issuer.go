@@ -138,7 +138,11 @@ func (r *router) issueStart(ctx context.Context, intent startIntent, prepare fun
 		return s, err
 	}
 	key, revision := s.startKey, s.Revision
-	s.mounts = bindLine(r.local.runtime, r.local.id)
+	if r.invocations != nil { // a test's router may have none
+		invocation, _ := r.invocations.Load(r.local.id)
+		known, _ := invocation.(string)
+		s.mounts = bindLine(r.local.runtime, r.local.id, known)
+	}
 	cmd, err := prepare(&s)
 	if err != nil {
 		return start{}, err

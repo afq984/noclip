@@ -186,8 +186,8 @@ func ReadBindMounts(configHome, id string) ([]Bind, error) {
 func (s *setup) binds(c Config) (ms []mount) {
 	report := BindReport{Invocation: os.Getenv("INVOCATION_ID"), Mounts: []BindMount{}, Error: c.BindMountsError}
 	path := BindReportPath(c.Runtime, c.ID)
+	os.Remove(path) // an earlier start's, which a failed write must not leave
 	if len(c.BindMounts) == 0 && c.BindMountsError == "" {
-		os.Remove(path) // a report of an earlier start
 		return nil
 	}
 	if c.BindMountsError != "" {

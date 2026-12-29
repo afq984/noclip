@@ -1084,7 +1084,7 @@ it only checks and saves nothing. `remove` answers `ok`, also if the folder isn'
 `bad_request` with `detail{reason: "folder", why, folder, what?}`, `why` as in the folder picker below or `too_long`
 (over 256 bytes), `too_many` (32), `holds` (`what`: `noclip`, `box`, `system`, `keys`) or `nested` (`what`: the listed
 folder that it lies in or holds). `box.create` takes `bindMounts: [{path, write?}]`: if one is refused, no box is
-made and `detail.folder` is that `path` as sent. Each box in the list that can have bind mounts has `bindMounts`, `[]` with none:
+made and `detail.folder` is that `path` as sent. The same folder twice is refused (`why: "twice"`). Each box in the list that can have bind mounts has `bindMounts`, `[]` with none:
 `{path, write?, state?, why?, keys?}`. No `state` is as listed; a running box also has `next` (from its next start),
 `removed` (until then), `out` (left out of this start, `why`: `gone`, `link`, `no_access`, `protected`, `failed`) and
 `unknown` (the hub can't tell).

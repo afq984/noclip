@@ -32,33 +32,35 @@ type Manager struct {
 	naming    sync.Map // box → the lock StartAgent holds
 	asking    sync.Map // box/agent → the lock SaveAgentRequest holds
 	bound     loopBound
-	failing   sync.Map     // agentFailure → when; a reopened box goes on from it
-	files     *Attachments // TakeFiles
-	requests  map[string][]*unitRequest
-	actions   sync.WaitGroup
-	grace     context.Context
-	abandon   context.CancelFunc
-	mu        sync.Mutex
-	once      sync.Once
-	ctx       context.Context
-	cancel    context.CancelFunc
-	runtime   string
-	dir, lock int
-	store     *store.Store
-	routers   map[string]*router
-	output    chan struct{}
-	joined    bool                     // Close saw every box call return
-	wakes     map[string]chan struct{} // under mu, one for each supervisor
-	telling   sync.Mutex
-	tell      func(hub.Box)
-	agents    AgentEvents
-	convs     *convs
-	busy      atomic.Int32      // boxes whose agents are writing
-	found     map[string]*found // under telling
-	transfers fileSlots
-	probes    fileSlots
-	looks     looks  // for the files that agents' texts name
-	latest    string // under telling, the latest list of models when modelsChanged last looked
+	failing   sync.Map // agentFailure → when; a reopened box goes on from it
+	// invocations is each box's unit run, as handshake last had it.
+	invocations sync.Map
+	files       *Attachments // TakeFiles
+	requests    map[string][]*unitRequest
+	actions     sync.WaitGroup
+	grace       context.Context
+	abandon     context.CancelFunc
+	mu          sync.Mutex
+	once        sync.Once
+	ctx         context.Context
+	cancel      context.CancelFunc
+	runtime     string
+	dir, lock   int
+	store       *store.Store
+	routers     map[string]*router
+	output      chan struct{}
+	joined      bool                     // Close saw every box call return
+	wakes       map[string]chan struct{} // under mu, one for each supervisor
+	telling     sync.Mutex
+	tell        func(hub.Box)
+	agents      AgentEvents
+	convs       *convs
+	busy        atomic.Int32      // boxes whose agents are writing
+	found       map[string]*found // under telling
+	transfers   fileSlots
+	probes      fileSlots
+	looks       looks  // for the files that agents' texts name
+	latest      string // under telling, the latest list of models when modelsChanged last looked
 }
 
 // Open the trusted root itself, then stay on its mount. Never open a
@@ -552,7 +554,7 @@ func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) (
 				} else if err != nil && ctx.Err() == nil {
 					why = "check_failed"
 				} else if err == nil {
-					if reason, unsafe := s.check(id); unsafe != nil {
+					if reason, unsafe := s.check(id, unit); unsafe != nil {
 						why, err = reason, unsafe
 					}
 				}
@@ -629,6 +631,7 @@ func (m *Manager) stopUnit(ctx context.Context, s Setup, id string) error {
 }
 
 func (m *Manager) handshake(ctx context.Context, r records, b box, s Setup, want launch.Settings, unit string) (exited bool, err error) {
+	m.invocations.Store(b.ID, unit)
 	owner, err := m.router(ctx, b.ID)
 	var snap client.Snapshot
 	if err == nil {
@@ -732,7 +735,7 @@ func (m *Manager) router(ctx context.Context, id string) (*router, error) {
 		recovering: make(chan struct{}), startSlot: make(chan struct{}, 1),
 		active:  make(map[chan struct{}]struct{}),
 		writers: make(map[int]*inputSlot), holds: make(map[int]*inputSlot),
-		readers: make(map[int]chan struct{}), gates: make(map[int]*gate), pool: m.output, waiting: make(chan struct{}, 1), failing: &m.failing,
+		readers: make(map[int]chan struct{}), gates: make(map[int]*gate), pool: m.output, waiting: make(chan struct{}, 1), failing: &m.failing, invocations: &m.invocations,
 	}
 	m.routers[id] = r
 	return r, nil
@@ -797,32 +800,33 @@ func (m *Manager) Close() (joined bool) {
 }
 
 type router struct {
-	home       string
-	uploads    *fileSlots
-	copying    sync.Mutex // held for a copy of logins into the box
-	local      localRecords
-	client     *client.Box
-	socket     int
-	ctx        context.Context
-	cancel     context.CancelFunc
-	mu         sync.Mutex
-	recovering chan struct{} // wake on start completion, clear on admission
-	epoch      uint64        // every pause invalidates unfinished admission
-	sending    int           // Initializes between their save and their write
-	active     map[chan struct{}]struct{}
-	prior      []chan struct{} // registrations in flight when admission closed
-	startSlot  chan struct{}
-	writers    map[int]*inputSlot
-	holds      map[int]*inputSlot
-	readers    map[int]chan struct{}
-	failing    *sync.Map     // the manager's
-	dropped    sync.Map      // a stream → how far it was dropped unsaved
-	gates      map[int]*gate // kept until the router goes
-	pool       chan struct{}
-	waiting    chan struct{}
-	workers    sync.WaitGroup
-	joined     sync.Once
-	shut       context.CancelFunc // under mu, ends the live loop
+	home        string
+	uploads     *fileSlots
+	copying     sync.Mutex // held for a copy of logins into the box
+	local       localRecords
+	client      *client.Box
+	socket      int
+	ctx         context.Context
+	cancel      context.CancelFunc
+	mu          sync.Mutex
+	recovering  chan struct{} // wake on start completion, clear on admission
+	epoch       uint64        // every pause invalidates unfinished admission
+	sending     int           // Initializes between their save and their write
+	active      map[chan struct{}]struct{}
+	prior       []chan struct{} // registrations in flight when admission closed
+	startSlot   chan struct{}
+	writers     map[int]*inputSlot
+	holds       map[int]*inputSlot
+	readers     map[int]chan struct{}
+	failing     *sync.Map     // the manager's
+	invocations *sync.Map     // the manager's
+	dropped     sync.Map      // a stream → how far it was dropped unsaved
+	gates       map[int]*gate // kept until the router goes
+	pool        chan struct{}
+	waiting     chan struct{}
+	workers     sync.WaitGroup
+	joined      sync.Once
+	shut        context.CancelFunc // under mu, ends the live loop
 }
 
 func (r *router) stop() {
