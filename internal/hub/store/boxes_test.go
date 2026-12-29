@@ -523,3 +523,45 @@ func TestHostBoxRules(t *testing.T) {
 		}
 	}
 }
+
+// Install on a base-only database, then remove a box through a connection
+// that knows nothing of this extension. No explicit cleanup on downgrade.
+func TestPresentedChangesRollback(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.InstallBoxes(); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"a", "b"} {
+		execSQL(t, s.DB, createBox, id)
+		execSQL(t, s.DB, "INSERT INTO presented_changes(box,number) VALUES(?,1)", id)
+		execSQL(t, s.DB, `INSERT INTO change_revisions(box,number,revision,agent,run,harness,request_key,digest,title,at,files,added,removed,bytes,parser)
+		 VALUES(?,1,1,'a','r','codex','k',zeroblob(32),'t',1,1,1,0,3,1)`, id)
+		execSQL(t, s.DB, "INSERT INTO change_diffs VALUES(last_insert_rowid(),x'010203')")
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = openBase(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execSQL(t, s.DB, "DELETE FROM boxes WHERE id='a'")
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = OpenWithBoxes(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, table := range []string{"presented_changes", "change_revisions", "change_diffs"} {
+		var n int
+		if err := s.DB.QueryRow("SELECT count(*) FROM " + table).Scan(&n); err != nil || n != 1 {
+			t.Fatal(table, n, err)
+		}
+	}
+}

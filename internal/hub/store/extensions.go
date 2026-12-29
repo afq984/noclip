@@ -27,6 +27,7 @@ var extensions = []struct{ marker, file string }{
 	{"agy_questions", "migrations/ext_0017_agy_questions.sql"},
 	{"agy_prompts_above", "migrations/ext_0018_agy_prompts_above.sql"},
 	{"agy_prompts_words", "migrations/ext_0019_agy_prompts_words.sql"},
+	{"presented_changes", "migrations/ext_0023_presented_changes.sql"},
 }
 
 func (s *Store) migrateExtensions() error {
