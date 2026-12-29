@@ -71,7 +71,7 @@ func TestMigrationGoldenPermissionsAndLock(t *testing.T) {
 		// Exclude only objects owned by the extension tables. Even
 		// a box-prefixed index or trigger on a base table must fail here.
 		rows, e := db.Query(`SELECT type||':'||name||':'||COALESCE(sql,'') FROM sqlite_master
-			WHERE tbl_name NOT IN ` + boxTables + ` AND tbl_name NOT IN ('notify_questions','notify_turns','elsewhere_said','run_starts','send_files','agent_models','agent_choices','agent_moves','agent_clears','agent_names','agent_commands','send_comments','send_comments_said','agent_starts','harness_models','agy_prompts','turn_models','agy_questions','login_rejections','login_copies','codex_commands','codex_lists','presented_changes','change_revisions','change_diffs') ORDER BY type,name`)
+			WHERE tbl_name NOT IN ` + boxTables + ` AND tbl_name NOT IN ('notify_questions','notify_turns','elsewhere_said','run_starts','send_files','agent_models','agent_choices','agent_moves','agent_clears','agent_names','agent_commands','send_comments','send_comments_said','agent_starts','harness_models','agy_prompts','turn_models','agy_questions','login_rejections','login_copies','codex_commands','codex_lists','presented_changes','change_revisions','change_diffs','bind_asks') ORDER BY type,name`)
 		if e != nil {
 			t.Fatal(e)
 		}

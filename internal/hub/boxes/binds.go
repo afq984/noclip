@@ -97,7 +97,7 @@ func (m *Manager) editBindMounts(ctx context.Context, s Setup, id string, edit f
 	if !disposable.MatchString(id) || s.Unboxed || s.NoBoxes {
 		return errStale
 	}
-	r, done, err := m.acquire(ctx, s, CreateRequest{}, id, nil)
+	r, done, err := m.takeTurn(ctx, s, CreateRequest{}, id, nil, false)
 	if err != nil {
 		return err
 	}

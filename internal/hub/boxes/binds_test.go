@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/box/wire"
 	"github.com/afq984/noclip/internal/hub"
 )
 
@@ -159,8 +160,23 @@ func TestBindMountsOfNewBox(t *testing.T) {
 		t.Fatal("a refused folder left a box")
 	}
 	q.BindMounts = []launch.Bind{{Path: "~/code", Write: true}}
-	_, err = u.m.Create(t.Context(), q, s)
+	made, err := u.m.Create(t.Context(), q, s)
 	check(t, err)
+
+	// The key is for that request: the same one finds the box, whatever was
+	// edited since, and any other mounts are another request.
+	check(t, u.m.RemoveBindMount(t.Context(), s, made.ID, "~/code"))
+	s.Publish = func(string, launch.Settings, bool) error { return nil }
+	again, err := u.m.Create(t.Context(), q, s)
+	if check(t, err); again.ID != made.ID {
+		t.Error("a retry made another box", again.ID)
+	}
+	for _, other := range [][]launch.Bind{nil, {{Path: "~/code"}}, {{Path: "~/code", Write: true}, {Path: "~/code/in"}}} {
+		q.BindMounts = other
+		if _, err := u.m.Create(t.Context(), q, s); !errors.Is(err, ErrKeyReused) {
+			t.Errorf("%+v under the same key: %v", other, err)
+		}
+	}
 }
 
 // An agent is told its box's mounts at its start, and a box whose mounts the
@@ -197,4 +213,21 @@ func TestBindMountsOfRunningBox(t *testing.T) {
 			t.Errorf("%s: %q, %v", protected, reason, err)
 		}
 	}
+}
+
+// Editing a box's bind mounts waits for a start and doesn't cancel it.
+func TestBindMountsDuringStart(t *testing.T) {
+	u := testUnit(t)
+	l, c, start := u.handshake(t, "one")
+	edit := attempt(func() error { return u.m.RemoveBindMount(t.Context(), u.s, u.id, "/work") })
+	until(t, "the edit waits", func() bool {
+		u.m.mu.Lock()
+		defer u.m.mu.Unlock()
+		return len(u.m.requests[u.id]) == 2
+	})
+	check(t, wire.Write(c, wire.Reply{Counter: 1}))
+	check(t, receive(t, start))
+	check(t, receive(t, edit))
+	u.want(t, u.id, "running", 1, 1, testInstance("one"))
+	check(t, l.Close())
 }

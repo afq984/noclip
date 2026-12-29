@@ -182,7 +182,7 @@ type unitRequest struct {
 // Under m.mu, order requests before even looking up the creation key.
 // Stop cancels every earlier start and opening. Later starts wait for that stop.
 // A start cancels only openings, and its supervisor then opens the box again.
-func (m *Manager) enqueue(id string, start context.CancelCauseFunc) (<-chan struct{}, func()) {
+func (m *Manager) enqueue(id string, start context.CancelCauseFunc, interrupts bool) (<-chan struct{}, func()) {
 	if id == "" {
 		return nil, m.actions.Done
 	}
@@ -191,7 +191,7 @@ func (m *Manager) enqueue(id string, start context.CancelCauseFunc) (<-chan stru
 		why = errStarted
 	}
 	for _, prior := range q {
-		if prior.start != nil {
+		if interrupts && prior.start != nil {
 			prior.start(why)
 		}
 	}
@@ -218,6 +218,12 @@ func (m *Manager) enqueue(id string, start context.CancelCauseFunc) (<-chan stru
 
 // The original device and key identify one box even before it has an ID.
 func (m *Manager) acquire(ctx context.Context, s Setup, q CreateRequest, id string, start context.CancelCauseFunc) (records, func(), error) {
+	return m.takeTurn(ctx, s, q, id, start, true)
+}
+
+// takeTurn is acquire. One that doesn't interrupt is no start or stop: it waits
+// behind those that came before, and cancels none.
+func (m *Manager) takeTurn(ctx context.Context, s Setup, q CreateRequest, id string, start context.CancelCauseFunc, interrupts bool) (records, func(), error) {
 	m.mu.Lock()
 	r := records{m.store}
 	if r.db == nil || m.ctx.Err() != nil || ctx.Err() != nil || s.RuntimeDir != m.runtime {
@@ -225,7 +231,7 @@ func (m *Manager) acquire(ctx context.Context, s Setup, q CreateRequest, id stri
 		return r, nil, cmp.Or(ctx.Err(), errStale)
 	}
 	m.actions.Add(1)
-	turn, finish := m.enqueue(id, start)
+	turn, finish := m.enqueue(id, start, interrupts)
 	m.mu.Unlock()
 	var held bool
 	defer func() {

@@ -212,11 +212,12 @@ func TestServeHost(t *testing.T) {
 	s.config("unix:" + s.root + "/web.sock")
 	configured, err := os.ReadFile(s.root + "/cfg/noclip/noclip.toml")
 	createCheck(t, err)
-	off, folders := false, false // what the app was last offered
+	off, folders, binds := false, false, false // what the app was last offered
 	list := func() []hub.Box {
 		welcome, snapshot := s.app(t)
 		off = strings.Contains(string(welcome["boxes"]), `"off"`)
 		folders = strings.Contains(string(welcome["boxes"]), `"folders":true`)
+		binds = strings.Contains(string(welcome["boxes"]), `"bindMounts":true`)
 		var all []hub.Box
 		if raw := snapshot["boxes"]; raw != nil {
 			createCheck(t, json.Unmarshal(raw, &all))
@@ -255,6 +256,9 @@ func TestServeHost(t *testing.T) {
 		}
 		if !folders {
 			t.Fatal("Host lacks the folder picker")
+		}
+		if binds != strings.HasPrefix(listen, "unix:") { // on TCP, container boxes are off
+			t.Fatal(listen, ": bind mounts offered:", binds)
 		}
 		if strings.HasPrefix(listen, "unix:") {
 			p := s.phone(t)

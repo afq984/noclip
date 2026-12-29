@@ -679,7 +679,9 @@ func run() error {
 			if host.usable() {
 				picker := boxes.NewFolderBrowser(db, os.Getenv("HOME"), xdg("XDG_DATA_HOME", ".local/share"), xdg("XDG_CONFIG_HOME", ".config"), *dir)
 				web.handler.Boxes.Folders = picker
-				web.handler.Boxes.Bind, web.handler.Boxes.Unbind = host.bind(serving, picker), host.unbind(serving)
+				if off == nil { // the host alone has no box to mount anything into
+					web.handler.Boxes.Bind, web.handler.Boxes.Unbind = host.bind(serving, picker), host.unbind(serving)
+				}
 			}
 			web.handler.Boxes.Picture = host.picture
 			if computer, ok := web.handler.Local.(*history.Computer); ok {

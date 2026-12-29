@@ -170,11 +170,21 @@ func (r records) reserveBox(ctx context.Context, q CreateRequest, paths roots, n
 	names := append([]string{}, q.Harnesses...)
 	slices.Sort(names)
 	data, _ := json.Marshal(slices.Compact(names))
+	asked := askedBinds(q.BindMounts)
 next:
 	for attempt := 0; ; attempt++ {
 		b, err := scanBox(r.db.DB.QueryRowContext(ctx, selectBox+" WHERE b.create_device=? AND b.create_key=?", q.Device, q.Key))
 		if err == nil && (b.initialLabel != q.Label || b.initialHarnesses != string(data)) {
 			return box{}, false, ErrKeyReused
+		}
+		if err == nil {
+			// As first asked, whatever the list has been edited to since.
+			var had string
+			err = r.db.DB.QueryRowContext(ctx, "SELECT coalesce((SELECT asked FROM bind_asks WHERE box=?),'')", b.ID).Scan(&had)
+			if err == nil && had != asked {
+				return box{}, false, ErrKeyReused
+			}
+			return b, false, err
 		}
 		if err != sql.ErrNoRows {
 			return b, false, err
@@ -200,7 +210,13 @@ next:
 				return box{}, false, err
 			}
 		}
-		err = r.db.Tx(ctx, func(c *sql.Conn) error { return insertBox(ctx, c, b, q) })
+		err = r.db.Tx(ctx, func(c *sql.Conn) error {
+			if err := insertBox(ctx, c, b, q); err != nil || asked == "" {
+				return err
+			}
+			_, err := c.ExecContext(ctx, "INSERT INTO bind_asks(box,asked) VALUES(?,?)", b.ID, asked)
+			return err
+		})
 		if err == nil {
 			return b, true, nil
 		}
@@ -208,6 +224,20 @@ next:
 			return box{}, false, err
 		}
 	}
+}
+
+// askedBinds is the bind mounts that a creation names, in no order, or "".
+func askedBinds(mounts []launch.Bind) string {
+	if len(mounts) == 0 {
+		return ""
+	}
+	asked := make([]string, len(mounts))
+	for i, m := range mounts {
+		one, _ := json.Marshal(launch.Bind{Path: m.Path, Write: m.Write})
+		asked[i] = string(one)
+	}
+	slices.Sort(asked)
+	return "[" + strings.Join(asked, ",") + "]"
 }
 
 func insertBox(ctx context.Context, c *sql.Conn, b box, q CreateRequest) error {
@@ -455,7 +485,7 @@ func (r records) remove(ctx context.Context, b box, stopped bool) error {
 			return err
 		}
 		for _, table := range []string{"box_sends", "run_starts", "agent_models", "agent_choices", "agent_moves", "agent_clears",
-			"agent_names", "agent_commands", "send_comments", "send_files", "elsewhere_said", "harness_models", "turn_models", "login_rejections", "login_copies", "codex_commands", "codex_lists"} {
+			"agent_names", "agent_commands", "send_comments", "send_files", "elsewhere_said", "harness_models", "turn_models", "login_rejections", "login_copies", "codex_commands", "codex_lists", "bind_asks"} {
 			if _, err := c.ExecContext(ctx, "DELETE FROM "+table+" WHERE box=?", b.ID); err != nil {
 				return err
 			}
