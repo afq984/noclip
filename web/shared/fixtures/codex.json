@@ -1,5 +1,5 @@
 {
-  "cursor": "c3:c2eca742:0123456789abcdef:codex8:1402:23473b36",
+  "cursor": "c3:c2eca742:0123456789abcdef:codex9:1402:23473b36",
   "events": [
     {
       "callId": "exec1",
@@ -148,6 +148,6 @@
   "stream": {
     "gen": "0123456789abcdef",
     "key": "codex/fixture",
-    "pv": "codex8"
+    "pv": "codex9"
   }
 }
