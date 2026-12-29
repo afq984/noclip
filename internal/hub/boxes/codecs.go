@@ -9,6 +9,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
+	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
 // codec is how the hub reads what the agents of a harness write.
@@ -36,15 +37,19 @@ type codec struct {
 	opens         bool                                                           // the write of a prompt opens its turn: nothing that comes says so
 	commands      func() []codex.SlashCommand                                    // what an agent takes that has listed none; nil: nothing
 	view          *viewHooks
-	launch        func(*router, context.Context, startIntent, registryScan, messaging, startIn) (start, error)
-	modes         []string // those that an agent of it can be saved in
-	noAsk         string   // the resolved mode that can start another harness
-	dispatch      func(context.Context, *sql.Conn, *gate, *input, string) (bool, error)
-	turnsDown     func(context.Context, *sql.DB, *input) (reason string, err error) // why a held message can't go at all, or ""; nil: each can
-	interrupt     func(input, string, string) (inputLine, error)
-	inner         func(state []byte, turn string) (names string, told bool) // what an Interrupt of the open turn names, and whether the harness has said it; nil: that turn
-	stop          func(input, claude.Checkpoint, string, string) (inputLine, bool, error)
-	refuse        func(string, permission) (inputLine, error)
+	// doing is what a frame says that the agent does, for its line in the list.
+	doing func(l claude.Live, folder string) claude.Activity
+	// recent is the end of a session's file on the host, or nil for Claude Code's, which can be in a box.
+	recent    func(ctx context.Context, home, session string) ([]conv.Entry, error)
+	launch    func(*router, context.Context, startIntent, registryScan, messaging, startIn) (start, error)
+	modes     []string // those that an agent of it can be saved in
+	noAsk     string   // the resolved mode that can start another harness
+	dispatch  func(context.Context, *sql.Conn, *gate, *input, string) (bool, error)
+	turnsDown func(context.Context, *sql.DB, *input) (reason string, err error) // why a held message can't go at all, or ""; nil: each can
+	interrupt func(input, string, string) (inputLine, error)
+	inner     func(state []byte, turn string) (names string, told bool) // what an Interrupt of the open turn names, and whether the harness has said it; nil: that turn
+	stop      func(input, claude.Checkpoint, string, string) (inputLine, bool, error)
+	refuse    func(string, permission) (inputLine, error)
 }
 
 // modeUnknown is the code of a start that was refused because of its mode.
@@ -99,7 +104,7 @@ func init() {
 		"agy": agyCodec(),
 		"claude": {
 			line: claude.LineVersion, text: claude.LineText, decode: claude.DecodeRead, suspends: claude.Suspends, stderr: claude.Stderr,
-			payload: claude.PayloadVersion, turnEnd: claudeTurnEnd, offered: true, view: &unbound, modes: ClaudeModes, noAsk: claude.ModeNoAsk,
+			payload: claude.PayloadVersion, turnEnd: claudeTurnEnd, offered: true, view: &unbound, doing: claude.ActivityOf, modes: ClaudeModes, noAsk: claude.ModeNoAsk,
 			first: "initialize", last: "initialize", step: func(r *router, ctx context.Context, k child, _ string) (input, error) {
 				return r.initialize(ctx, k)
 			},
@@ -124,7 +129,7 @@ func init() {
 		},
 		"codex": {
 			line: codex.LineVersion, text: codex.PromptText, decode: codex.DecodeRead, suspends: codex.Suspends, stderr: codex.Stderr, unready: codex.Unready,
-			payload: codex.PayloadVersion, turnEnd: codex.TurnEnd, offered: true, view: &threadView, modes: []string{codexFullAccess}, noAsk: codexFullAccess,
+			payload: codex.PayloadVersion, turnEnd: codex.TurnEnd, offered: true, view: &threadView, doing: codex.ActivityOf, recent: codex.Recent, modes: []string{codexFullAccess}, noAsk: codexFullAccess,
 			first: "handshake", last: "thread", step: (*router).codexStep, assigns: true, receipt: codexReceipt,
 			launch: func(r *router, ctx context.Context, i startIntent, _ registryScan, msg messaging, in startIn) (start, error) {
 				return r.startCodex(ctx, i, msg, in)

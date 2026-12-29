@@ -1,9 +1,13 @@
 package boxes
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
+	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
@@ -27,4 +31,84 @@ func TestLiveActivity(t *testing.T) {
 		defer f.mu.Unlock()
 		return slices.Equal(got, want)
 	})
+}
+
+// doing collects what the host's agents are told to be doing.
+func (f *fleet) doing() (are func(t *testing.T, what string, want ...claude.Activity)) {
+	var got []claude.Activity
+	f.events.Store(&AgentEvents{Activity: func(_ AgentRun, a claude.Activity) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		got = append(got, a)
+	}})
+	return func(t *testing.T, what string, want ...claude.Activity) {
+		t.Helper()
+		until(t, what, func() bool {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			return slices.Equal(got, want)
+		})
+	}
+}
+
+// recalled is what a new hub reads of the only agent there is, and when it was.
+func (f *fleet) recalled(t *testing.T) (what claude.Activity, at int64) {
+	t.Helper()
+	told := 0
+	f.m.recall(func(_ AgentRun, a claude.Activity, then int64, _ map[string]int64) { what, at, told = a, then, told+1 })
+	if told != 1 {
+		t.Error("told", told, "times")
+	}
+	return what, at
+}
+
+func TestCodexActivity(t *testing.T) {
+	withCodex(t)
+	f := hostFleet(t)
+	f.paired(t, "dev_phone")
+	are := f.doing()
+	dir := codexIntent(t, "x", map[string]string{"thread": thread1, "says-prompt": codexTurn(thread1, "one", "inProgress") +
+		codexItem("started", "one", `{"type":"commandExecution","id":"c","command":"/bin/bash -lc 'make test'","commandActions":[{"type":"unknown","command":"make test"}]}`) +
+		codexItem("completed", "one", `{"type":"agentMessage","id":"m","text":"All done.\nMore."}`) + codexTurn(thread1, "one", "completed")}).Requested.Folder
+	a, err := f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "dev_phone", Key: "one", Box: launch.HostID, Harness: "codex", Folder: dir, Name: "helper"})
+	check(t, err)
+	f.ready(t, launch.HostID, a.Agent)
+	f.message(t, "dev_phone", launch.HostID, a.Agent, "Look.")
+	are(t, "a turn", claude.Activity{Step: "make test"}, claude.Activity{Done: true}, claude.Activity{Reply: "All done."}, claude.Activity{Done: true})
+
+	path := filepath.Join(f.s.Home, ".codex/sessions/2026/12/26/rollout-2026-12-26T00-00-00-"+thread1+".jsonl")
+	check(t, os.MkdirAll(filepath.Dir(path), 0700))
+	row := func(at, rest string) string {
+		return `{"timestamp":"2026-12-26T00:0` + at + `:00Z","type":` + rest + "}\n"
+	}
+	check(t, os.WriteFile(path, []byte(row("1", `"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Look."}]}`)+
+		row("2", `"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"I'll look."}]}`)+
+		row("3", `"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"c","changes":{"`+dir+`/a.go":{"type":"delete"}}}}`)), 0600))
+	what, at := f.recalled(t)
+	if want := (claude.Activity{Step: "Edit a.go", Reply: "I'll look."}); what != want || at != time.Date(2026, 12, 26, 0, 3, 0, 0, time.UTC).UnixMilli() {
+		t.Error("recalled", what, at)
+	}
+}
+
+func TestAgyActivity(t *testing.T) {
+	f := toldFleet(t)
+	are := f.doing()
+	a, dir := f.agyAgent(t, "one", thread1)
+	f.ready(t, launch.HostID, a.Agent)
+	w := f.promptAgy(t, a.Agent, thread1, "one")
+	say(t, dir, agyChunk(thread1, 1, "I'll lo")+agyChunk(thread1, 1, "ok.")+
+		agyUpdate(thread1, "tool_call", `"toolCallId":"c","name":"read_file","rawInput":{"Path":"`+dir+`/docs/a.md"},"status":"in_progress"`))
+	are(t, "a step", claude.Activity{Step: "Read docs/a.md"})
+	say(t, dir, agyChunk(thread1, 3, "All ")+agyChunk(thread1, 3, "done.\nMore.")+acpReply("session/prompt", w.LineID, `{"stopReason":"end_turn"}`))
+	are(t, "its end", claude.Activity{Step: "Read docs/a.md"}, claude.Activity{Reply: "All done."}, claude.Activity{Done: true})
+
+	file := newAgySteps(t, f.s.Home, thread1, "WAL")
+	at := func(n int) string { return proto(1, proto(1, 1798000000+n)) }
+	file.put(0, 14, 3, at(0), proto(19, proto(2, "Look.")))
+	file.put(1, 15, 3, at(1), proto(20, proto(1, "I'll look.")))
+	file.put(2, 132, 2, at(2)+proto(4, proto(1, "c")+proto(2, "run_command")+proto(3, `{"CommandLine":"make"}`)), proto(140, ""))
+	what, when := f.recalled(t)
+	if want := (claude.Activity{Step: "make", Reply: "I'll look."}); what != want || when != 1798000002000 {
+		t.Error("recalled", what, when)
+	}
 }

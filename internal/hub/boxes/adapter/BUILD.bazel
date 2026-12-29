@@ -1,8 +1,19 @@
-load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "adapter",
-    srcs = ["adapter.go"],
+    srcs = [
+        "activity.go",
+        "adapter.go",
+    ],
     importpath = "github.com/afq984/noclip/internal/hub/boxes/adapter",
     visibility = ["//:__subpackages__"],
+    deps = ["//internal/transcript"],
+)
+
+go_test(
+    name = "adapter_test",
+    srcs = ["activity_test.go"],
+    embed = [":adapter"],
+    deps = ["//internal/transcript"],
 )

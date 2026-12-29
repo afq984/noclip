@@ -28,6 +28,7 @@ type (
 	Fault       = adapter.Fault
 	Live        = adapter.Live
 	Output      = adapter.Output
+	Activity    = adapter.Activity
 )
 
 // NowIn is the type of the Live item after which the frames are another session's.

@@ -16,7 +16,9 @@ import (
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/transcript"
 	rows "github.com/afq984/noclip/internal/transcript/claude"
 	"github.com/afq984/noclip/internal/transcript/jsonl"
 )
@@ -29,8 +31,8 @@ const (
 // remembered is an agent that the hub found as it is.
 type remembered struct {
 	AgentRun
-	session, folder, home string
-	tries                 int
+	harness, session, folder, home string
+	tries                          int
 }
 
 // Recalled takes what a session's file says of an agent's run: what it did last,
@@ -92,10 +94,10 @@ func (m *Manager) recallBox(left []remembered, tell Recalled) {
 }
 
 func (m *Manager) toRecall(ctx context.Context) (out []remembered, err error) {
-	rows, err := m.store.DB.QueryContext(ctx, `SELECT d.box,d.agent,d.job,s.session,coalesce(s.folder,''),b.home
-		FROM box_drivers d JOIN box_starts s USING(box,job) JOIN boxes b ON b.id=d.box
+	rows, err := m.store.DB.QueryContext(ctx, `SELECT d.box,d.agent,d.job,d.harness,s.session,coalesce(s.folder,''),b.home
+		FROM box_drivers d JOIN `+starts+` s USING(box,job) JOIN boxes b ON b.id=d.box
 		LEFT JOIN box_processes p USING(box,instance,process)
-		WHERE d.harness='claude' AND s.session<>''
+		WHERE s.session<>''
 		AND NOT (s.operation='attach' AND d.disposition='ended' AND coalesce(p.startup,'')<>'ready')
 		ORDER BY d.agent DESC`) // the newest, which the user looks for, first
 	if err != nil {
@@ -104,10 +106,12 @@ func (m *Manager) toRecall(ctx context.Context) (out []remembered, err error) {
 	defer rows.Close()
 	for rows.Next() {
 		var a remembered
-		if err := rows.Scan(&a.Box, &a.Agent, &a.Run, &a.session, &a.folder, &a.home); err != nil {
+		if err := rows.Scan(&a.Box, &a.Agent, &a.Run, &a.harness, &a.session, &a.folder, &a.home); err != nil {
 			return nil, err
 		}
-		out = append(out, a)
+		if c := codecs[a.harness]; c.offered && (c.recent == nil || a.Box == launch.HostID) {
+			out = append(out, a)
+		}
 	}
 	return out, rows.Err()
 }
@@ -146,6 +150,15 @@ func (m *Manager) lastOf(ctx context.Context, a remembered) (what claude.Activit
 
 // last reads the file, in r if the agent is a box's.
 func (a remembered) last(ctx context.Context, r *router) (claude.Activity, time.Time, map[string]time.Time, error) {
+	if recent := codecs[a.harness].recent; recent != nil {
+		entries, err := recent(ctx, a.home, a.session)
+		var events []transcript.Event
+		for _, e := range entries {
+			events = append(events, e.Events...)
+		}
+		what, at, calls := adapter.Last(events, a.folder)
+		return what, at, calls, viewError(err)
+	}
 	return claude.Last(ctx, a.folder, func(off, n int64) (claude.Range, error) {
 		if r == nil {
 			return fileRange(a.home, a.session, off, n)

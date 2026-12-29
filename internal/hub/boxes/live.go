@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/afq984/noclip/internal/box/wire"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/transcript"
 )
 
 // AgentRun is one run of a box's agent. Run is what the app has as driver.run,
@@ -38,7 +40,8 @@ type AgentEvents struct {
 	// had it and the agent gets no message yet, or with nil that neither is so.
 	// Changed comes after it, and also when only the records have something new.
 	Elsewhere func(AgentRun, *hub.BoxElsewhere)
-	// Activity is what a new frame says the agent is doing, when it says it.
+	// Activity is what a new frame says the agent is doing, when it says it, or
+	// what it had written as its turn ended.
 	Activity func(AgentRun, claude.Activity)
 	// Recalled is told what an agent that the hub found as it is did last, from
 	// the end of its session's file. Once for each, at most, and for agents of
@@ -215,7 +218,8 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 		}
 	}
 	x.last = last
-	models := false // whether an agent answered, maybe with the models it offers
+	models := false            // whether an agent answered, maybe with the models it offers
+	said := map[child]string{} // the last message of each turn that ended, where no frame has it
 	commit := func(ctx context.Context, k child, in claude.Input, d claude.Output, faults ...streamRange) error {
 		busy = 1
 		by[k].changed = by[k].changed || d.Recounted || len(d.Observations)+len(d.Faults)+len(faults) > 0
@@ -223,13 +227,17 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 			x.owed[by[k].Run] = x.owed[by[k].Run] || o.Kind == "permission"
 			models = models || o.Kind == "control" || o.Kind == "models"
 		}
-		return x.local.commitOutput(ctx, k, in, d, faults...)
+		err := x.local.commitOutput(ctx, k, in, d, faults...)
+		if err == nil && len(d.Said) > 0 {
+			said[k] = d.Said[slices.Max(slices.Collect(maps.Keys(d.Said)))].Text
+		}
+		return err
 	}
-	before := pass.status
+	before, tell := pass.status, x.m.agents.Activity
 	*pass, err = x.readBox(ctx, kids, *pass, commit, func(k child, l claude.Live) {
 		x.m.convs.live(by[k].AgentRun, l) // before Changed
-		if tell := x.m.agents.Activity; tell != nil && by[k].harness == "claude" {
-			if a := claude.ActivityOf(l, by[k].folder); a != (claude.Activity{}) {
+		if tell != nil {
+			if a := codecs[by[k].harness].doing(l, by[k].folder); a != (claude.Activity{}) {
 				tell(by[k].AgentRun, a)
 			}
 		}
@@ -237,6 +245,12 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 			x.m.agents.Live(by[k].AgentRun, l)
 		}
 	})
+	for k, text := range said {
+		if line := transcript.FirstLine(text); tell != nil && line != "" {
+			tell(by[k].AgentRun, claude.Activity{Reply: line})
+			tell(by[k].AgentRun, claude.Activity{Done: true})
+		}
+	}
 	if models {
 		x.beside.Go(func() { x.m.modelsChanged(x.local.id) }) // the loop mustn't wait for who is told
 	}

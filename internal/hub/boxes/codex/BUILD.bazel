@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "codex",
     srcs = [
+        "activity.go",
         "asked.go",
         "commands.go",
         "decode.go",
@@ -29,6 +30,7 @@ go_library(
 go_test(
     name = "codex_test",
     srcs = [
+        "activity_test.go",
         "asked_test.go",
         "codec_test.go",
         "commands_test.go",

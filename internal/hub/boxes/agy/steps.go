@@ -2,6 +2,7 @@ package agy
 
 import (
 	"cmp"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	t "github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
@@ -223,6 +225,37 @@ func (r record) decode(running bool) step {
 	return s
 }
 
+// ActivityOf is the tool that l says the agent has begun to use. folder is as for Activity.Take.
+// What the agent wrote comes in pieces, and with the turn's end whole (Output.Said).
+func ActivityOf(l adapter.Live, folder string) (a adapter.Activity) {
+	if l.Type != "tool_call" || l.Unrecognized {
+		return a
+	}
+	var f struct {
+		Params struct {
+			Update struct {
+				ToolCallID, Name string
+				RawInput         json.RawMessage
+			}
+		}
+	}
+	if json.Unmarshal(l.Frame, &f) != nil {
+		return a
+	}
+	u := f.Params.Update
+	if c := call(u.ToolCallID, u.Name, u.RawInput); c != nil {
+		a.Take(t.Event{Call: c}, folder)
+	}
+	return a
+}
+
+// Recent is the end of a session's file.
+func Recent(ctx context.Context, home, session string) ([]conv.Entry, error) {
+	r := NewReader(Source{Home: home, Session: session})
+	u, err := r.Refresh(ctx)
+	return u.Entries, cmp.Or(err, r.Failed())
+}
+
 // call is one of a tool, or nil for what isn't. The app's symbol for it goes by Tool.
 func call(id, name string, args []byte) *t.ToolCall {
 	if id == "" || len(id) > 256 || name == "" || len(name) > 256 || !utf8.Valid(args) || !json.Valid(args) {
@@ -239,9 +272,7 @@ func call(id, name string, args []byte) *t.ToolCall {
 	}
 	// What a row says of it. The rest stays in Title, for who opens the row.
 	var a struct{ CommandLine, Path, Query, Domain, Prompt, Role, TypeName, Message, Action, TaskID string }
-	if json.Unmarshal(args, &a) != nil {
-		return c
-	}
+	json.Unmarshal(args, &a) // It's JSON. An argument of another type is as if it weren't there.
 	switch name {
 	case "run_command":
 		if a.CommandLine != "" {

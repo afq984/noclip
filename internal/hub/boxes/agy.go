@@ -27,7 +27,7 @@ func agyCodec() codec {
 	return codec{
 		line: agy.LineVersion, text: agy.PromptText, decode: agy.DecodeRead, suspends: agy.Suspends, stderr: agy.Stderr,
 		payload: agy.PayloadVersion, offered: true, assigns: true, first: "handshake", last: "session",
-		view: &stepView, began: agyBegan, launch: (*router).startAgy, step: (*router).agyStep, match: matchAgy,
+		view: &stepView, doing: agy.ActivityOf, recent: agy.Recent, began: agyBegan, launch: (*router).startAgy, step: (*router).agyStep, match: matchAgy,
 		earlyRefusal: true, offsetRefusal: true, opens: true, dispatch: agyTakesNext,
 		modes: []string{agyAsks, agyFullAccess}, noAsk: agyFullAccess,
 		refuse: func(id string, p permission) (inputLine, error) { return agyLine(agy.RefuseLine(id, p.request)) },

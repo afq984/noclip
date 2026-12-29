@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/transcript"
 )
 
@@ -112,6 +113,7 @@ func TestTools(t *testing.T) {
 func TestCallsAreSaidInWords(t *testing.T) {
 	for _, tc := range []struct{ name, args, want string }{
 		{"run_command", `{"CommandLine":"make test","WaitMsBeforeAsync":500,"toolSummary":"Tests"}`, "exec|Command||make test|"},
+		{"run_command", `{"Action":{},"CommandLine":"make","Path":7}`, "exec|Command||make|"},
 		{"read_file", `{"EndLine":20,"Path":"/w/a.go","StartLine":3}`, `other|Read|/w/a.go||{"EndLine":20,"Path":"/w/a.go","StartLine":3}`},
 		{"write_file", `{"Content":"x","Path":"/w/b"}`, `other|Write|/w/b||{"Content":"x","Path":"/w/b"}`},
 		{"edit_file", `{"Edits":[],"Path":"/w/c"}`, `other|Edit|/w/c||{"Edits":[],"Path":"/w/c"}`},
@@ -136,6 +138,26 @@ func TestCallsAreSaidInWords(t *testing.T) {
 	}
 	if c := call("id", "invoke_subagent", []byte(`{"Prompt":"Look at a.go","Role":"Reviewer"}`)); c.Agent.Prompt.Text != "Look at a.go" {
 		t.Error(c.Agent)
+	}
+}
+
+func TestActivityOf(t *testing.T) {
+	frame := func(rest string) []byte { return []byte(`{"params":{"update":{"toolCallId":"c",` + rest + `}}}`) }
+	for _, tc := range []struct {
+		l    adapter.Live
+		want string
+	}{
+		{adapter.Live{Type: "tool_call", Frame: frame(`"name":"run_command","rawInput":{"CommandLine":"make test\necho"}`)}, "make test"},
+		{adapter.Live{Type: "tool_call", Frame: frame(`"name":"edit_file","rawInput":{"Path":"/w/docs/a.md"}`)}, "Edit docs/a.md"},
+		{adapter.Live{Type: "tool_call", Frame: frame(`"name":"search_web","rawInput":{"query":"bazel"}`)}, "Web search bazel"},
+		{adapter.Live{Type: "tool_call", Frame: frame(`"name":"new_tool"`)}, ""},
+		{adapter.Live{Type: "tool_call", Unrecognized: true, Frame: frame(`"name":"new_tool","rawInput":{}`)}, ""},
+		{adapter.Live{Type: "tool_call_update", Frame: frame(`"name":"run_command","rawInput":{"CommandLine":"make"}`)}, ""},
+		{adapter.Live{Type: "agent_message_chunk", Frame: frame(`"content":{"type":"text","text":"All"}`)}, ""},
+	} {
+		if got := ActivityOf(tc.l, "/w"); got != (adapter.Activity{Step: tc.want}) {
+			t.Errorf("%s gives %+v, want %q", tc.l.Frame, got, tc.want)
+		}
 	}
 }
 
