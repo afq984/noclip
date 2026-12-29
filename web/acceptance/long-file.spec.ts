@@ -25,7 +25,7 @@ async function far(
   at: number,
   line: (i: number) => string,
 ) {
-  const path = `/home/wh/website/${name}`;
+  const path = `/home/jo/website/${name}`;
   await page.goto(idle);
   await expect(page.getByTestId("app-ready")).toBeVisible();
   await expect(page.getByTestId("composer-input")).toBeVisible();
@@ -276,7 +276,7 @@ test("a long Markdown file's text is drawn in blocks, and a letter typed writes 
         id: "901:0",
         kind: "text",
         text: "The [whole](notes.md).",
-        links: [{ target: "notes.md", path: "/home/wh/website/notes.md" }],
+        links: [{ target: "notes.md", path: "/home/jo/website/notes.md" }],
         ts: "2026-11-07T12:00:00Z",
       },
     ]),
@@ -345,7 +345,7 @@ test.describe("on a phone", () => {
           id: "901:0",
           kind: "text",
           text: "The [whole](notes.md).",
-          links: [{ target: "notes.md", path: "/home/wh/website/notes.md" }],
+          links: [{ target: "notes.md", path: "/home/jo/website/notes.md" }],
           ts: "2026-11-07T12:00:00Z",
         },
       ]),

@@ -18,6 +18,12 @@ where they create dummy and veth interfaces.
 The box network rules' test (`//internal/box/netrules`) runs iproute2's `/usr/bin/ip`,
 `/usr/bin/nft` (nftables) and `/usr/bin/nsenter` in unprivileged user and network
 namespaces, where it creates dummy and veth interfaces.
+The Codex settings test builds local repositories, submodules and worktrees with
+`/usr/bin/git` (including `git worktree add --orphan`). The box DNS test uses
+`/usr/bin/getent` from glibc to check name service lookups. The two-file presentation
+test uses GNU diffutils (`diff`). The default suite needs neither jj nor an installed
+Codex. Checks named `TestInstalledCodex…` require an explicit test selection and
+`/usr/bin/codex`.
 The gate also needs OpenSSH (`sshd`, `ssh`, `ssh-keygen`).
 Browser tests also need fonts that the system's fontconfig can find, at least a
 sans-serif and a monospace face. The app ships its interface font only; code and
@@ -231,8 +237,8 @@ only loopback). noclip starts Codex from `/usr/bin/codex`, so the test puts the 
 there for itself; Codex needn't be installed. It runs as the user who runs
 Bazel, so it starts inside a namespace where that user's home, runtime folder and buses are
 absent and `systemctl` is a stand-in; it fails before starting anything if they are not. Each
-of its parts is a shard. `//web/verify:systemctl_test` tests the stand-in. Real user units, linger, setup, update and going back are not
-covered: the verify skill's trials on a test account do those.
+of its parts is a shard. `//web/verify:systemctl_test` tests the stand-in. See the [verify skill](../.claude/skills/verify/SKILL.md)
+for a focused run. This test omits real user units, linger, setup, updates and rollbacks.
 
 ## Pins and caches
 

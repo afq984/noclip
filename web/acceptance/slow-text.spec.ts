@@ -4,7 +4,7 @@ import type { TranscriptEvent } from "../shared/protocol.ts";
 
 // A text file too large for the answer to file.open is fetched by the address it gives.
 const idle = "/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed";
-const root = "/home/wh/website";
+const root = "/home/jo/website";
 const main = `${root}/src/main.go`;
 const notes = `${root}/notes.md`;
 const at = 1794016800000;

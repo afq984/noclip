@@ -5,7 +5,7 @@ import type { TranscriptEvent } from "../shared/protocol.ts";
 
 // Comments on lines of a host agent's file (api.md, "Comments on lines").
 const idle = "/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed";
-const path = "/home/wh/website/serve.go";
+const path = "/home/jo/website/serve.go";
 const code = Array.from({ length: 30 }, (_, i) =>
   i % 7 === 6 ? "}" : `line ${i + 1}`,
 );
@@ -1076,7 +1076,7 @@ test.describe("phone", () => {
   });
 });
 
-const notes = "/home/wh/website/notes.md";
+const notes = "/home/jo/website/notes.md";
 const prose = [
   "# Plan", // 1
   "",

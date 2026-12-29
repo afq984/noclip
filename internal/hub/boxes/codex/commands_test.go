@@ -14,7 +14,7 @@ func TestSlash(t *testing.T) {
 	for text, want := range map[string]string{
 		"/compact": "compact compact||", "/compact ": "compact compact||", "/compact the API": " compact|the API",
 		"/review": "review review|", "/review the\n tests ": "review review|the\n tests", "/reviews": " reviews|",
-		"/tidy\tup": " tidy|up", "/ship:it now": " ship:it|now", "/home/wh": "", "/home/wh is full": "", "/": "", "/ review": "", "a /review": "", " /review": "", "review": "",
+		"/tidy\tup": " tidy|up", "/ship:it now": " ship:it|now", "/home/jo": "", "/home/jo is full": "", "/": "", "/ review": "", "a /review": "", " /review": "", "review": "",
 	} {
 		name, rest, ok := Slash(text)
 		got := ""

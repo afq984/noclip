@@ -279,7 +279,7 @@ test.describe("a comment's field", () => {
     await page.evaluate(
       ({ body, changed }) => {
         const hub = window.__mockHub!;
-        const path = "/home/wh/website/serve.go";
+        const path = "/home/jo/website/serve.go";
         const size = body.length;
         const said = "2026-11-07T12:00:00Z";
         const modified = changed ? Date.parse(said) + 60_000 : 1;

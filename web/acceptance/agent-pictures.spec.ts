@@ -5,7 +5,7 @@ import type { TextLink, TranscriptEvent } from "../shared/protocol.ts";
 
 // A host agent's pictures in its conversation (api.md §2.9): in an answer, and in a step.
 const idle = "/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed";
-const root = "/home/wh/website";
+const root = "/home/jo/website";
 const at = 1794016800000;
 
 /** A real picture of one colour. */

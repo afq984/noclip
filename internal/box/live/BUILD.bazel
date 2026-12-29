@@ -13,8 +13,7 @@ go_test(
         "NOCLIP_BOX_BIN": "$(rootpath //cmd/noclip-box)",
         "NOCLIP_BOX_UNIT": "$(rootpath //internal/box/launch:noclip-box@.service)",
     },  # keep
-    # It starts units in the user's own service manager and logs in to test
-    # accounts, so it runs only when asked, outside the sandbox.
+    # This test starts a unit in the user’s own service manager.
     tags = [
         "local",
         "manual",
@@ -22,6 +21,5 @@ go_test(
     deps = [
         "//internal/box/client",
         "//internal/box/launch",
-        "//internal/box/wire",
     ],
 )

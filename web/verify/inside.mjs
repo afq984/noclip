@@ -4,7 +4,6 @@
 // (systemctl.sh). jail.mjs starts this where nothing of the user's can be reached; screenshots
 // and the logs are in the test's outputs.
 // Not shown by it: real systemd units, linger, setup, update and going back, and the real APIs.
-// Steps of your own (`--step`) run through verify.mjs, on the test account.
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -59,7 +58,7 @@ const all = new Map(steps.map(([name, run]) => [name, { name, run }]));
 async function load(file) {
   const { default: run, fresh, minutes, boxes } = await import(pathToFileURL(file));
   const name = path.basename(file, ".mjs");
-  if (boxes) throw Error(`${name} needs boxes, which only the trial on a test account has`);
+  if (boxes) throw Error(`${name} needs boxes, unavailable in this test`);
   return { name, run, fresh, minutes };
 }
 for (const file of fs.readdirSync(path.join(here, "steps")).sort()) {

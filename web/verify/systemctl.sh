@@ -2,8 +2,6 @@
 # Stands for `systemctl --user` in the test, for the one unit a hub with the host alone uses:
 # noclip-host.service runs `noclip host start` in a session of its own, and a stop ends that
 # session. Anything else is refused and noted, and fails the test: nothing is ever passed on.
-# What a real unit does besides (its file, cgroup, limits, restart) isn't here: the trials on a
-# test account try that.
 state=${NOCLIP_UNITS:-}
 for unit; do :; done
 refuse() {

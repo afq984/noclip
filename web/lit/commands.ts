@@ -36,7 +36,7 @@ export const reported = (
     ...(report.alone?.includes(name) && { alone: true }),
   })) ?? none;
 
-/** A message that would be a command, as "/compact", and no path, as "/home/wh". */
+/** A message that would be a command, as "/compact", and no path, as "/home/jo". */
 export const slashWord = (text: string) =>
   /^\/[A-Za-z][\w:-]*(\s|$)/.test(text);
 

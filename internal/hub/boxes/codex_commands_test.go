@@ -219,7 +219,7 @@ func TestCodexCommandLines(t *testing.T) {
 	}
 	message("behind it", "Behind")
 	// None of these is a command.
-	for _, text := range []string{"/diff", "/home/wh/tidy", "/reviews", "Please /compact"} {
+	for _, text := range []string{"/diff", "/home/jo/tidy", "/reviews", "Please /compact"} {
 		hold(text)
 		message(text, text)
 	}

@@ -1315,27 +1315,21 @@ the hub.
 | Killing the box process ends every process in the box, one that left its group and session included | `internal/box/escape` (`TestKillBoxProcess`) |
 | Stopping a box ends its processes and keeps its home; it starts again as a new instance | `internal/box/escape` (`TestStopKeepsHome`) |
 | The unit in the user's own service manager: the handshake, pasta as its main process with bubblewrap below, its limits on the unit and its control group, journal output, the network from inside the box, and stop | `internal/box/live` (`TestUnit`), live |
-| Logout with and without linger, in two test accounts over ssh | `internal/box/live` (`TestLogout`), live |
+| Logout with and without linger | External live trial (`TestLogout`) |
 | Host mounts made after a box starts, or between the launcher's last check and its exec, never reach it; the step can't be skipped, and the inner stage run by hand refuses | `internal/box/escape` (`TestPropagation`), `internal/box/launch` (`TestMountBeforeExec`), `cmd/noclip` (`TestBoxStartNamespace`, `TestBoxLaunchByHand`) |
 | The handoff: the box process gets null, the journal, null and its own listening socket on 0 to 3, with descriptor 3 free or taken and standard descriptors closed on entry | `internal/box/launch` (`TestHandoff`) |
 | Login copies | `internal/box/creds` (`TestCommand*`), through the box program and the client's attach in a bubblewrap command of its own; not yet through the launcher |
 
-The live tests change the computer's state, so their target is tagged `manual` and runs only when asked:
+The live unit test changes the computer's state. It is tagged `manual` and requires a clean systemd
+user manager, a journal, DNS and outbound network access.
 
 ```
-bazel test //internal/box/live:live_test --test_output=streamed --test_env=XDG_RUNTIME_DIR \
-  --test_env=NOCLIP_LINGER_ACCOUNT=<account with linger> --test_env=NOCLIP_NO_LINGER_ACCOUNT=<account without>
+bazel test //internal/box/live:live_test --test_output=streamed --test_env=XDG_RUNTIME_DIR
 ```
 
-`TestUnit` installs the template in the runtime unit folder, with a drop-in that runs the built `noclip` and keeps the
-box's settings and folders in a temporary folder. `TestLogout` installs a box in each account as a user would. Each
-makes only what is absent, refusing paths of noclip's that exist, links included, and removes exactly what it made; a
-failed removal or anything left over fails the test. `TestLogout` records what it makes in the account, as
-`~/.noclip-live-<box ID>`, each path with its device and inode, and stops if a record can't be written. Its cleanup
-removes only a path that is still the one it made, and recursively only the folders it made for itself, such as the
-box's own runtime folder. A path counts as gone only if it doesn't exist; a lookup, read or removal that fails leaves
-the path, and the cleanup fails and keeps the record for a retry. Once the install has made its record, the test
-fails unless the cleanup succeeds.
+`TestUnit` installs the template in the runtime unit folder, with a drop-in that runs the built `noclip`
+and keeps the box's settings and folders in a temporary folder. It refuses existing noclip paths
+and removes what it created.
 
 ## Later
 

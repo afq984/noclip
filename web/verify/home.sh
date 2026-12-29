@@ -1,7 +1,7 @@
 #!/bin/bash
 # The home that the test's hub and host agents have: Claude Code, Codex and Antigravity pointed at the
 # stand-in, two made-up conversations and the hub's settings. Says the number of the last
-# question of each conversation. The trial on a test account makes its own (account.sh).
+# question of each conversation.
 # Usage: home.sh HOME ASSETS CLAUDE AGY NODE CONVERSATION_MJS API_PORT LISTEN PUBLIC_PORT BIG_MIB BIG_SESSION SMALL_SESSION
 set -eu
 umask 077

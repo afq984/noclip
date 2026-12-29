@@ -4,7 +4,7 @@ import type { TranscriptEvent } from "../shared/protocol.ts";
 
 // Paths in a host agent's text that open as files (api.md §2.9, "Files a host agent names").
 const idle = "/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed";
-const root = "/home/wh/website";
+const root = "/home/jo/website";
 const main = `${root}/src/main.go`;
 const png =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";

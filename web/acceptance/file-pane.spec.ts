@@ -5,7 +5,7 @@ import type { TranscriptEvent } from "../shared/protocol.ts";
 // At a desk a file stands beside the conversation it was opened from, which stays usable
 // (tasks/changes.md, "At a desk it opens beside the conversation").
 const idle = "/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed";
-const path = "/home/wh/website/serve.go";
+const path = "/home/jo/website/serve.go";
 const code = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`);
 
 const transcript = (page: Page) => page.getByTestId("transcript");

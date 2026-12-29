@@ -6,7 +6,7 @@ const agent = (name: string) =>
   `/a/box:host/${name}?mock=1&scenario=box-host-mixed`;
 const idle = agent("a-2-idle");
 const working = agent("a-6-working");
-const path = "/home/wh/website/serve.go";
+const path = "/home/jo/website/serve.go";
 const code = "one\ntwo\nthree\nfour\nfive\nsix\n";
 
 const field = (page: Page) => page.getByTestId("composer-input");

@@ -5,7 +5,7 @@ import type { TranscriptEvent } from "../shared/protocol.ts";
 
 // "Open file" in an opened Read, Edit or Write step of a host agent.
 const idle = "/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed";
-const root = "/home/wh/website";
+const root = "/home/jo/website";
 const at = 1794016800000;
 const lines = Array.from({ length: 200 }, (_, i) => `line ${i + 1}`);
 

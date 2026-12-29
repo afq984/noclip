@@ -1,6 +1,5 @@
 load("@aspect_rules_js//js:defs.bzl", "js_library")
 
-# What the end to end test (//web/verify) shares with the trial on a test account.
 js_library(
     name = "steps",
     srcs = [

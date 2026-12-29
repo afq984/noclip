@@ -242,11 +242,6 @@ func checkUntrusted(t *testing.T, bin string) {
 	run := prepareRealCodexLaunch(t, m, stub, func(t *testing.T, _ *testherdr.Machine, trusted string, env []string, _ string) {
 		settings := filepath.Join(m.Home, ".codex/config.toml")
 		repo := filepath.Join(m.Home, "a repo.with dots")
-		cmd := exec.Command("/usr/bin/jj", "git", "init", repo)
-		cmd.Env = env
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("jj git init: %s (%v)", out, err)
-		}
 		denied := filepath.Join(m.Home, "denied")
 		worktree := filepath.Join(m.Home, "linked tree")
 		git := func(args ...string) {
@@ -259,6 +254,7 @@ func checkUntrusted(t *testing.T, bin string) {
 		}
 		module := filepath.Join(m.Home, "module")
 		parent := filepath.Join(m.Home, "parent")
+		git("init", repo)
 		git("init", module)
 		git("-C", module, "-c", "user.name=Fixture", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-m", "fixture")
 		for _, dir := range []string{parent, denied} {

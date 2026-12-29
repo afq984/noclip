@@ -71,7 +71,7 @@ test("only the harness's own commands go without the draft's files and comments"
 test("a word after a slash reads as a command, and a path doesn't", () => {
   for (const text of ["/compact", "/srv:greet me", "/pr-review\nthis"])
     assert.equal(slashWord(text), true, text);
-  for (const text of ["/home/wh", "/", "/ now", "a /compact", "/tmp/x", "/2"])
+  for (const text of ["/home/jo", "/", "/ now", "a /compact", "/tmp/x", "/2"])
     assert.equal(slashWord(text), false, text);
 });
 
