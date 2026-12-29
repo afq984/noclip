@@ -150,6 +150,12 @@ export class HubFolderList extends SignalWatcher(LitElement) {
     if (this.hasUpdated) return;
     this.asked = this.start;
   }
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    // Closed: nothing that waits to be asked once more goes out.
+    this.creating++;
+    this.reading++;
+  }
   protected firstUpdated() {
     if (this.model.online) void this.read(this.start);
     else this.dropped = true;
@@ -213,7 +219,9 @@ export class HubFolderList extends SignalWatcher(LitElement) {
       const sought = this.sought;
       if (after === undefined && sought) {
         this.sought = undefined;
-        // It was made: one is taken into it, as after an answer that came.
+        // It was made: one is taken into it, as after an answer that came. It could be an older
+        // folder of the name, from a later page of rows or made by someone else; the user asked
+        // for the name, and sees what's in it.
         if (
           reply.folder === sought.folder &&
           rows.some((row) => row.name === sought.name && !row.to)
@@ -289,6 +297,31 @@ export class HubFolderList extends SignalWatcher(LitElement) {
       this.closeField();
       void this.read(outer);
       return;
+    }
+    // "no_access" says that nothing can be written here, or that the folder is closed to us by
+    // now: asking for its rows tells which.
+    if (why === "no_access") {
+      const rows = await this.model.askRequest({
+        t: "folder.list",
+        id: this.model.id(),
+        box: this.box,
+        folder: homeRelative(outer),
+      });
+      if (creating !== this.creating) return;
+      const also = rows?.t === "err" ? rows.detail?.why : undefined;
+      if (also === "no_access" || (also && outerRefusals.includes(also))) {
+        this.closeField();
+        this.reading++;
+        this.listed = undefined;
+        this.trouble = folderTrouble(
+          this.model,
+          rows,
+          outer,
+          false,
+          this.choosable,
+        );
+        return;
+      }
     }
     this.making = undefined;
     this.makeTrouble = folderTrouble(

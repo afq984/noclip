@@ -1049,6 +1049,11 @@ hub-new-agent {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.new-box-form .folder-use > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 /* Above the rows, which rest on the dock: a notice that comes or goes moves none of them. */
 .places-notes {
   position: sticky;

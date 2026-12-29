@@ -574,3 +574,59 @@ test("the root of a path can be pressed", async ({ page }) => {
   await path(page).getByRole("button", { name: "/", exact: true }).click();
   await expect(rows(page)).toHaveText(["data"]);
 });
+
+test("closing the picker while a busy hub is waited out makes no folder", async ({
+  page,
+}) => {
+  await open(page);
+  const sheet = await another(page);
+  await sheet.getByRole("button", { name: "New folder" }).click();
+  await sheet.getByLabel("Name", { exact: true }).fill("closed");
+  await page.evaluate(() =>
+    window.__mockHub!.refuseFolder({ why: "busy", folder: "~" }),
+  );
+  await sheet.getByRole("button", { name: "Create" }).click();
+  await apart(page);
+  await sheet.getByRole("button", { name: "Close dialog" }).click();
+  await expect(sheet).toHaveCount(0);
+  // Past the time at which it would have been asked again.
+  await page.waitForTimeout(2500);
+  await another(page);
+  await expect(rows(page)).toHaveCount(6);
+});
+
+test("no access leaves a folder that can be read usable, and no other", async ({
+  page,
+}) => {
+  await open(page);
+  const sheet = await another(page);
+  await sheet.getByRole("button", { name: "d", exact: true }).click();
+  await expect(rows(page)).toHaveText(["noclip", "notes"]);
+  await apart(page);
+  await sheet.getByRole("button", { name: "New folder" }).click();
+  await sheet.getByLabel("Name", { exact: true }).fill("x");
+  // Only writing is refused.
+  await page.evaluate(() =>
+    window.__mockHub!.refuseFolder({ why: "no_access", folder: "~/d" }),
+  );
+  await sheet.getByRole("button", { name: "Create" }).click();
+  await expect(sheet.getByRole("alert")).toHaveText(
+    "noclip can't create a folder here: no access.",
+  );
+  await expect(sheet.getByLabel("Name", { exact: true })).toHaveValue("x");
+  await expect(rows(page)).toHaveText(["noclip", "notes"]);
+  await expect(
+    sheet.getByRole("button", { name: "Use ~/d", exact: true }),
+  ).toBeEnabled();
+  // The folder is closed to reading too.
+  await page.evaluate(() => {
+    for (const _ of [1, 2])
+      window.__mockHub!.refuseFolder({ why: "no_access", folder: "~/d" });
+  });
+  await apart(page);
+  await sheet.getByRole("button", { name: "Create" }).click();
+  await expect(sheet.getByRole("alert")).toHaveText("No access to ~/d");
+  await expect(sheet.getByLabel("Name", { exact: true })).toHaveCount(0);
+  await expect(rows(page)).toHaveCount(0);
+  await expect(sheet.getByRole("button", { name: /^Use / })).toBeDisabled();
+});
