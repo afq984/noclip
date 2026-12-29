@@ -367,6 +367,7 @@ func main() {
 		boxes.FolderWorker()
 		return
 	}
+	last := os.Args[len(os.Args)-1] // the box's ID, of each of its launcher's stages
 	// `noclip box start` replaces this process with the box, before any of
 	// the hub's setup runs. It always reads the host's addresses and execs
 	// pasta, which runs the network stage, netStage, in the box's own user
@@ -375,9 +376,7 @@ func main() {
 	// mount namespace of its own: no settings are read and nothing is
 	// checked outside it. The box's DNS goes to the host's resolver.
 	if len(os.Args) > 1 && os.Args[1] == "box" {
-		err := launch.Start(netStage, netip.Addr{}, append([]string{boxStage}, os.Args[2:]...)...)
-		fmt.Fprintln(os.Stderr, "noclip box:", err)
-		os.Exit(1)
+		startFailed("box", last, launch.Start(netStage, netip.Addr{}, append([]string{boxStage}, os.Args[2:]...)...))
 	}
 	// The launcher's look at one bind mount's folder, by itself.
 	if len(os.Args) == 2 && os.Args[1] == launch.CheckStage {
@@ -388,8 +387,7 @@ func main() {
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == netStage {
-		fmt.Fprintln(os.Stderr, "noclip box:", launch.Network(os.Args[2:]))
-		os.Exit(1)
+		startFailed("box", last, launch.Network(os.Args[2:]))
 	}
 	if len(os.Args) > 1 && os.Args[1] == boxStage {
 		args, err := launch.Entered(os.Args[2:])
@@ -400,8 +398,7 @@ func main() {
 		if err == nil {
 			err = launch.Exec(c)
 		}
-		fmt.Fprintln(os.Stderr, "noclip box:", err)
-		os.Exit(1)
+		startFailed("box", last, err)
 	}
 	// `noclip host start` replaces this process with the host box, before any
 	// of the hub's setup runs. It takes no argument, so it can start no other.
@@ -410,16 +407,14 @@ func main() {
 		if len(os.Args) == 3 && os.Args[2] == "start" {
 			err = launch.HostReexec(hostStage)
 		}
-		fmt.Fprintln(os.Stderr, "noclip host:", err)
-		os.Exit(1)
+		startFailed("host", launch.HostID, err)
 	}
 	if len(os.Args) == 2 && os.Args[1] == hostStage {
 		c, err := hostConfig(os.Getenv)
 		if err == nil {
 			err = launch.Host(c)
 		}
-		fmt.Fprintln(os.Stderr, "noclip host:", err)
-		os.Exit(1)
+		startFailed("host", launch.HostID, err)
 	}
 	if len(os.Args) > 1 && os.Args[1] == "integrations" {
 		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

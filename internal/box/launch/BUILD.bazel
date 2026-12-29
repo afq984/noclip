@@ -10,6 +10,7 @@ go_library(
     srcs = [
         "binds.go",
         "exec.go",
+        "failure.go",
         "guard.go",
         "host.go",
         "launch.go",
@@ -37,6 +38,7 @@ go_test(
     name = "launch_test",
     srcs = [
         "binds_test.go",
+        "failure_test.go",
         "launch_test.go",
         "network_test.go",
         "private_test.go",

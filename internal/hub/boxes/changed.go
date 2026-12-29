@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
 )
 
@@ -16,6 +17,13 @@ type found struct {
 	Deletion *hub.Deletion
 	Reason   string
 	Agent    string // whom stalled and recovery_failed are about
+	Why      string // the launcher's error, of start_failed
+}
+
+// boxStartFailed is what a start finds that box b's launcher or box process ended.
+func boxStartFailed(b box) *found {
+	why := launch.WhyFailed(b.RuntimeDir, b.ID)
+	return &found{Reason: "start_failed", Why: strings.ReplaceAll(why, b.Home+"/", "~/")}
 }
 
 // OnChange sets who is told of a changed box. Set it once, before any box call.

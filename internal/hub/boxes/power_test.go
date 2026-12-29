@@ -206,6 +206,35 @@ func TestPowerStartFailed(t *testing.T) {
 	}
 	powerFailed(t, u.set(t.Context(), true), "box_failed", "start_failed")
 	wantTold(t, log, "starting  ", "stopped  start_failed")
+
+	// The launcher's words are the app's until the next start.
+	says := errors.New("the box's home " + u.s.Home + "/boxes/x:\nnot a directory")
+	why := func() string {
+		t.Helper()
+		b, err := u.view(t.Context(), u.id, u.m.found[u.id])
+		check(t, err)
+		return b.Why
+	}
+	if got := why(); got != "" {
+		t.Fatal(got)
+	}
+	failing := u.s.Unit
+	u.s.Unit = func(ctx context.Context, id, op string) (string, error) {
+		if op == "start" && says != nil {
+			launch.StartFailed(u.s.RuntimeDir, id, says)
+		}
+		return failing(ctx, id, op)
+	}
+	powerFailed(t, u.set(t.Context(), true), "box_failed", "start_failed")
+	if got := why(); got != "the box's home ~/boxes/x: not a directory" {
+		t.Fatal(got)
+	}
+	says = nil
+	powerFailed(t, u.set(t.Context(), true), "box_failed", "start_failed")
+	if got := why(); got != "" {
+		t.Fatal(got)
+	}
+	log.take()
 }
 
 // A stop that can't be confirmed is unknown, and no start happens past it.

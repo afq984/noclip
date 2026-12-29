@@ -415,6 +415,7 @@ type Box struct {
 	Router    string   `json:"router,omitempty"`
 	Reason    string   `json:"reason,omitempty"`
 	Agent     string   `json:"agent,omitempty"` // whom the reason is about
+	Why       string   `json:"why,omitempty"`   // the launcher's error, of start_failed
 	Created   int64    `json:"-"`               // boxes are listed in this order
 	Kind      string   `json:"kind,omitempty"`  // "host" for the host, absent on boxes
 	// ModelsOf is what a new agent of a harness can be started with here, as the

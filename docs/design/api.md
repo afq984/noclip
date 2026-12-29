@@ -1041,7 +1041,7 @@ Any start or stop can also fail `setup`, and a stop can end `outcome_unknown`.
 | `setup` | The hub can't set up or manage boxes on its host. A creation finds a folder it can't use, or a login file it can't copy (`detail.file`), before it saves a box. When the host refused something, `msg` says what. | Fix the host, then retry. |
 | `incomplete` | Creation stopped part way. `detail.file` names the login file it failed on, when known. | Create another box, with a new key. |
 | `pending_install` | Created, not installed. | Start, or repeat the creation. |
-| `start_failed` | The box was launched and didn't come up. | Start again. |
+| `start_failed` | The box was launched and didn't come up. `Box.why` says why, where noclip's own launcher failed. | Start again. |
 | `cancelled` (reply only) | A Stop overtook this start. | See the box's status. |
 | `exited` | The box is confirmed gone without a Stop, as after the computer restarts. | Start again, or Stop to dismiss it. |
 | `check_failed` | The hub couldn't check the box. It isn't known to have exited, or to be stopped. | Try again. |
@@ -1054,6 +1054,10 @@ Any start or stop can also fail `setup`, and a stop can end `outcome_unknown`.
 | `closed` | The hub won't serve this box, as when it can't read the box's record. Every request for it is refused but `box.stop`, which says `ok` once its unit is gone and changes no record: the box stays `closed`, and is never retired or deleted. Other boxes aren't affected. | Stop still works and ends its processes. The hub's log says why. |
 
 `Box.agent` names the agent that `stalled` or `recovery_failed` is about.
+
+`Box.why`, only with `start_failed`, is the launcher's own error as one plain line of at most 512 bytes, with the home as
+`~`. It is absent where the launcher went as far as it goes: what bubblewrap, pasta or the box's processes print is only
+in the unit's journal.
 
 `exited` is saved: a stopped box reads it until it starts again or the user stops it. A Stop that the hub's end cut off
 counts as the user's Stop. `start_failed`, `check_failed`, `unit_active` and `settings_changed` are the hub's memory of

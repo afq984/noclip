@@ -407,6 +407,8 @@ func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) (
 		case err == nil:
 		case context.Cause(ctx) == errStopped:
 			err, now = &Failure{"box_failed", "cancelled", err}, nil // the Stop has the last word
+		case why == "start_failed":
+			now, err = boxStartFailed(b), failure(on, why, err)
 		case why != "":
 			if why != "check_failed" || b.Launch != 0 || installed(b) {
 				now = &found{Reason: why}
@@ -526,6 +528,9 @@ func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) (
 					if err = r.starting(ctx, b); err == nil {
 						m.changed(id, &found{})
 						frozen, why = b.Desired, "start_unconfirmed"
+						if err := launch.ExpectStart(b.RuntimeDir, id); err != nil {
+							log.Printf("box %s: should its start fail, the app can't say why: %v", id, err)
+						}
 						s.Unit(ctx, id, "start")
 					}
 				} else if !installed(b) {
