@@ -241,6 +241,8 @@ type Agent struct {
 	// Session is the same of a Claude Code agent: an app from before SessionID gives
 	// claude --resume for any that has it.
 	Session string `json:"session,omitempty"`
+	// Removed says that the user removed an ended agent from the list. The app shows it in History.
+	Removed bool `json:"removed,omitempty"`
 	// StartedBy is the agent in the same box that started this one; empty means the user.
 	StartedBy string `json:"startedBy,omitempty"`
 	// Hub times in milliseconds of the latest and first consecutive login rejections.

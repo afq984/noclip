@@ -353,6 +353,17 @@ func (h *hubBoxes) rename(ctx context.Context, box, agent, name string) error {
 	return m.Rename(ctx, box, agent, name, boxes.ByUser)
 }
 
+// remove runs the app's agent.remove. It turns nothing on, either.
+func (h *hubBoxes) remove(ctx context.Context, box, agent, run string, removed bool) error {
+	h.mu.Lock()
+	m := h.manager
+	h.mu.Unlock()
+	if m == nil {
+		return boxes.ErrNotOpen
+	}
+	return m.SetRemoved(ctx, box, agent, run, removed)
+}
+
 // later reads a box's agents on a goroutine of its own, once for all that is
 // asked of the box meanwhile: the hub's live loop must not wait.
 func later(read func(box string)) func(boxes.AgentRun) {

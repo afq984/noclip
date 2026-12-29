@@ -362,6 +362,7 @@ func TestDeleteTransaction(t *testing.T) {
 		"codex_commands":   "?,'one','t','l','review'",
 		"codex_lists":      "?,'one','[]'",
 		"bind_asks":        "?,'[]'",
+		"agent_removals":   "?,'one','a'",
 		"turn_models":      "?,'one','big','',NULL,NULL,'',0,NULL,NULL",
 	}
 	// Whatever has a box's ID and doesn't go with its records has to be listed in remove.

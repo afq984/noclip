@@ -23,7 +23,7 @@ import (
 // session's file (state.Recalled).
 //
 // told is what the app has of an agent already (state.Registry.Get). A run it has as ended is taken
-// from there while the driver still says so, as none of its records can change
+// from there while the driver still says so, as only its name and whether it's removed can change
 // before the next run. An agent whose records can't be read stays as told has it,
 // stale unless it had ended, or is left out, and bad says which. err means that no list could be made.
 func Agents(ctx context.Context, db *store.Store, box string, told func(m, term string) (hub.Agent, bool, bool)) (out []hub.Agent, bad, err error) {
@@ -38,7 +38,7 @@ func Agents(ctx context.Context, db *store.Store, box string, told func(m, term 
 	for _, d := range drivers {
 		old, had, _ := told("box:"+box, d.agent)
 		old.Elsewhere = said[d.agent].app() // the only news there can be of an ended one
-		if had && d.disposition == "ended" && old.Driver.Ended() && old.Driver.Run == d.job {
+		if had && d.disposition == "ended" && old.Driver.Ended() && old.Driver.Run == d.job && old.Name == d.name && old.Removed == d.removed {
 			out = append(out, old)
 			continue
 		}
@@ -69,11 +69,15 @@ func Agents(ctx context.Context, db *store.Store, box string, told func(m, term 
 	return out, bad, nil
 }
 
-type boxDriver struct{ agent, job, disposition string }
+type boxDriver struct {
+	agent, job, disposition, name string
+	removed                       bool
+}
 
-// boxDrivers is which run each of box's agents has, and how far it got.
+// boxDrivers is which run each of box's agents has, how far it got, and what the user can change
+// of one that has ended.
 func boxDrivers(ctx context.Context, db *store.Store, box string) ([]boxDriver, error) {
-	rows, err := db.DB.QueryContext(ctx, "SELECT agent,job,disposition FROM box_drivers WHERE box=? ORDER BY agent", box)
+	rows, err := db.DB.QueryContext(ctx, "SELECT d.agent,d.job,d.disposition,"+ShownName+","+isRemoved+" FROM box_drivers d WHERE d.box=? ORDER BY d.agent", box)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +85,7 @@ func boxDrivers(ctx context.Context, db *store.Store, box string) ([]boxDriver, 
 	var out []boxDriver
 	for rows.Next() {
 		var d boxDriver
-		if err := rows.Scan(&d.agent, &d.job, &d.disposition); err != nil {
+		if err := rows.Scan(&d.agent, &d.job, &d.disposition, &d.name, &d.removed); err != nil {
 			return nil, err
 		}
 		out = append(out, d)
@@ -175,14 +179,15 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 				WHERE z.box=d.box AND z.job=d.resume_job AND f.kind='fault' AND f.reason GLOB 'auto:*' LIMIT 1)
 			END,''),
 		coalesce(lr.first_at,0),coalesce(lr.last_at,0),
-		EXISTS (SELECT 1 FROM codex_commands c WHERE c.box=d.box AND c.agent=d.agent AND c.turn=d.turn)
+		EXISTS (SELECT 1 FROM codex_commands c WHERE c.box=d.box AND c.agent=d.agent AND c.turn=d.turn),
+		`+isRemoved+`
 		FROM box_drivers d JOIN `+starts+` s USING(box,job)
 		LEFT JOIN box_processes p USING(box,instance,process)
 		LEFT JOIN login_rejections lr ON lr.box=d.box AND lr.agent=d.agent
 		WHERE d.box=? AND d.agent=?`, box, agent).Scan(&job, &harness, &r.disposition, &a.Name,
 		&started, &by, &starter, &session, &a.Cwd, &r.outcome, &r.startup,
 		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &asked, &a.CompletionSeq, &home, &saved, &background, &plans, &full, &r.unread, &stopped, &told, &operation, &begun, &note,
-		&a.LoginRejectedSince, &a.LoginRejectedAt, &alone); err != nil {
+		&a.LoginRejectedSince, &a.LoginRejectedAt, &alone, &a.Removed); err != nil {
 		return hub.Agent{}, err
 	}
 	a.Kind, a.HarnessName = harness, cmp.Or(report(harness).Name, harness)

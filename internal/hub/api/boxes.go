@@ -59,6 +59,8 @@ type Boxes struct {
 	Configure func(context.Context, boxes.AgentChoice) (boxes.AgentModels, error)
 	// Rename runs agent.rename for the user.
 	Rename func(ctx context.Context, box, agent, name string) error
+	// Remove runs agent.remove.
+	Remove func(ctx context.Context, box, agent, run string, removed bool) error
 	// Converse opens a box agent's conversation; without it there is none.
 	Converse func(box, agent string) (Conversation, error)
 	// Changed puts a box's agents in the app's list again, after a request changed
@@ -99,7 +101,7 @@ func (x *connection) boxRequest(id, t string, req map[string]json.RawMessage) {
 	switch {
 	case x.s.Boxes == nil:
 		x.err(id, "bad_request")
-	case t == "box.delete" && x.s.Boxes.Delete == nil || t == "agent.discard":
+	case t == "box.delete" && x.s.Boxes.Delete == nil || t == "agent.remove" && x.s.Boxes.Remove == nil || t == "agent.discard":
 		x.err(id, "not_supported")
 	case x.s.Boxes.Off != "":
 		x.reply(id, boxError("box_unavailable", "box_unavailable", map[string]string{"reason": "failed"}), 0)
@@ -133,6 +135,8 @@ func (x *connection) boxRequest(id, t string, req map[string]json.RawMessage) {
 		x.configureAgent(id, req)
 	case t == "agent.rename":
 		x.renameAgent(id, req)
+	case t == "agent.remove":
+		x.removeAgent(id, req)
 	default:
 		x.resumeAgent(id, req)
 	}
@@ -346,6 +350,26 @@ func (x *connection) renameAgent(id string, req map[string]json.RawMessage) {
 			default:
 				x.reply(id, x.s.refusedAgent("agent.rename", at.Box, at.Agent, err), 0)
 			}
+		}()
+	}
+}
+
+// removeAgent answers agent.remove, which takes an agent from the list or puts it back.
+func (x *connection) removeAgent(id string, req map[string]json.RawMessage) {
+	at, run := get[hub.BoxRef](req, "box"), get[string](req, "run")
+	removed, said := get[any](req, "removed").(bool)
+	switch _, listed := x.s.State.ListedBox(at.Box); {
+	case !listed:
+		x.reply(id, boxError("not_found", "not_found", nil), 0)
+	case !said || run == "":
+		x.err(id, "bad_request")
+	default:
+		go func() { // the change goes on when this connection drops
+			if err := x.s.Boxes.Remove(context.Background(), at.Box, at.Agent, run, removed); err != nil {
+				x.reply(id, x.s.refusedAgent("agent.remove", at.Box, at.Agent, err), 0)
+				return
+			}
+			x.reply(id, map[string]any{"t": "ok"}, 0)
 		}()
 	}
 }
@@ -713,6 +737,9 @@ func (s *Server) welcomeBoxes(ctx context.Context, device string, welcome map[st
 	}
 	if s.Boxes.Delete != nil && why == "" {
 		told["delete"] = true
+	}
+	if s.Boxes.Remove != nil {
+		told["remove"] = true
 	}
 	if s.Boxes.CopyLogin != nil && why == "" {
 		told["copyLogin"] = true

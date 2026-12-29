@@ -781,6 +781,60 @@ func TestRenameAgentAnswers(t *testing.T) {
 	}
 }
 
+// agent.remove says which run and whether it's removed. A hub that has it says so.
+func TestRemoveAgentAnswers(t *testing.T) {
+	f := newAPI(t)
+	f.s.State.Box(hub.Box{Box: "b-1", Phase: "stopped", Harnesses: []string{"claude"}})
+	var asked []string
+	var answer error
+	f.s.Boxes = &Boxes{Remove: func(_ context.Context, box, agent, run string, removed bool) error {
+		asked = append(asked, fmt.Sprint(box, " ", agent, " ", run, " ", removed))
+		return answer
+	}}
+	c, welcome := connectWelcome(t, f)
+	if get[map[string]json.RawMessage](welcome, "boxes")["remove"] == nil {
+		t.Error("not offered")
+	}
+	n := 0
+	ask := func(rest string) string {
+		t.Helper()
+		n++
+		var q map[string]any
+		check(t, json.Unmarshal([]byte(`{"t":"agent.remove","box":{"box":"b-1","agent":"a-1"},`+rest+`}`), &q))
+		q["id"] = fmt.Sprint(n)
+		send(t, c, q)
+		r := read(t, c)
+		delete(r, "re")
+		delete(r, "msg")
+		out, err := json.Marshal(r)
+		check(t, err)
+		return string(out)
+	}
+	for rest, want := range map[string]string{
+		`"run":"j"`:                  "bad_request",
+		`"run":"j","removed":"true"`: "bad_request",
+		`"removed":true`:             "bad_request",
+		`"run":"j","removed":true,"box":{"box":"b-9","agent":"a-1"}`: "not_found",
+	} {
+		if got := ask(rest); got != `{"code":"`+want+`","t":"err"}` || len(asked) != 0 {
+			t.Error(rest, got, asked)
+		}
+	}
+	for _, removed := range []string{"true", "false"} {
+		if got := ask(`"run":"j","removed":` + removed); got != `{"t":"ok"}` || asked[len(asked)-1] != "b-1 a-1 j "+removed {
+			t.Error(removed, got, asked)
+		}
+	}
+	answer = boxes.AgentState("run_changed")
+	if got := ask(`"run":"j","removed":true`); got != `{"code":"agent_state","detail":{"reason":"run_changed"},"t":"err"}` {
+		t.Error(got)
+	}
+	f.s.Boxes.Remove = nil
+	if got := ask(`"run":"j","removed":true`); got != `{"code":"not_supported","t":"err"}` {
+		t.Error(got)
+	}
+}
+
 func TestBoxDelete(t *testing.T) {
 	f := newAPI(t)
 	b := hub.Box{Box: "b-" + strings.Repeat("a", 26), Label: "work", Phase: "running"}

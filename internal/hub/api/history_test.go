@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/history"
@@ -442,5 +443,79 @@ func TestHistoryShowsAGivenName(t *testing.T) {
 	rows := get[[]historyRow](until(t, c, "history.page"), "rows")
 	if len(rows) != 1 || rows[0].Label != "Login work" {
 		t.Errorf("%+v", rows)
+	}
+}
+
+// Each agent that the user removed from the list has a row that names it, with a conversation or
+// without, and none has two. Those that are in the list have none for it, but a host agent's
+// conversation has its row as before.
+func TestHistoryOfRemovedAgents(t *testing.T) {
+	f := newAPI(t)
+	home := t.TempDir()
+	computer := history.New(home)
+	f.s.Local, f.s.Files, f.s.Boxes = computer, computer, &Boxes{}
+	check(t, f.s.Store.InstallBoxes())
+	exec := func(q string, args ...any) {
+		_, err := f.s.Store.DB.Exec(q, args...)
+		check(t, err)
+	}
+	exec(`DELETE FROM sightings`)
+	onDisk(t, home, 3, 30)
+	hostAgent(exec, home, sessionID(3))
+	agent := func(box, term, state, session string, since int64, removed bool) hub.Agent {
+		a := hub.Agent{M: "box:" + box, Term: term, Box: &hub.BoxRef{Box: box, Agent: term}, Kind: "agy", Name: "Name " + term, Cwd: "~/work",
+			Driver: &hub.Driver{Run: "j", State: state, StartedAt: 60000}, Since: since * 60000, Removed: removed}
+		if session != "" {
+			a.Conv = &hub.Conv{Key: session, Liveness: "exited"}
+		}
+		return a
+	}
+	f.s.State.Box(hub.Box{Box: launch.HostID, Phase: "running"})
+	f.s.State.Box(hub.Box{Box: "b-1", Phase: "stopped"})
+	f.s.State.BoxAgents(launch.HostID, []hub.Agent{
+		agent(launch.HostID, "a-1", "stopped", "claude/"+sessionID(3), 40, true),
+		agent(launch.HostID, "a-2", "stopped", "agy/"+sessionID(4), 20, true),
+		agent(launch.HostID, "a-3", "failed", "", 0, true),
+		agent(launch.HostID, "a-4", "failed", "", 0, true),
+		agent(launch.HostID, "a-5", "stopped", "agy/"+sessionID(5), 50, false),
+	})
+	f.s.State.BoxAgents("b-1", []hub.Agent{agent("b-1", "a-6", "stopped", "claude/"+sessionID(6), 25, true)})
+	c, _ := connectWelcome(t, f)
+	asked := 0
+	rows := func(q map[string]any) (out []string) {
+		t.Helper()
+		for next := "-"; next != ""; {
+			asked++
+			q["t"], q["id"] = "history.query", fmt.Sprint("h", asked)
+			if next != "-" {
+				q["before"] = next
+			}
+			send(t, c, q)
+			page := until(t, c, "history.page")
+			for _, r := range get[[]historyRow](page, "rows") {
+				if r.Live || r.Open != (r.Key != "") || r.EndedAt == nil || r.Continue != nil {
+					t.Errorf("%+v", r)
+				}
+				out = append(out, fmt.Sprintf("%s %s %s %s %s at=%d", r.M, r.Term, r.Key, r.Label, r.Cwd, r.LastSeenAt/60000))
+			}
+			next = get[string](page, "next")
+		}
+		return out
+	}
+	want := []string{
+		"box:host a-1 claude/" + sessionID(3) + " Helper ~/src at=30",
+		"box:b-1 a-6 claude/" + sessionID(6) + " Name a-6 ~/work at=25",
+		"box:host a-2 agy/" + sessionID(4) + " Name a-2 ~/work at=20",
+		"box:host a-3  Name a-3 ~/work at=1",
+		"box:host a-4  Name a-4 ~/work at=1",
+	}
+	if got := rows(map[string]any{}); !slices.Equal(got, want) {
+		t.Errorf("%q", got)
+	}
+	if got := rows(map[string]any{"limit": 1}); !slices.Equal(got, want) {
+		t.Errorf("one by one: %q", got)
+	}
+	if got := rows(map[string]any{"q": "name a-3"}); !slices.Equal(got, want[3:4]) {
+		t.Errorf("found: %q", got)
 	}
 }

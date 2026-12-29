@@ -579,7 +579,7 @@ Ask = {"id":"dlg_7kq2…","hash":"9f1c…","exact":"77ab…","kind":"permission"
   `{"t":"history.query","id","q"?,"m"?,"live"?,"kind"?,"open"?,"before"?:"<cursor>","limit"?:50}`
   returns `history.page{rows:[{m,key,kind,term,title,label,cwd,firstSeenAt,lastSeenAt,endedAt,live,open}],next}`.
   Pass the opaque `next` cursor unchanged as `before` to get the following page. An empty `next` marks the last page.
-  Rows are ordered by `last_seen_at DESC, machine, conv_key`. `q` is a case-insensitive `LIKE` over
+  Rows are ordered by `last_seen_at DESC, machine, conv_key`, and those without a key by `term`. `q` is a case-insensitive `LIKE` over
   title, label, cwd and key.
 - **`cwd`:** of this computer's and host agents' rows, the home is written `~`, as for agents; other machines' are as
   sighted. `q` finds a folder both ways.
@@ -589,6 +589,9 @@ Ask = {"id":"dlg_7kq2…","hash":"9f1c…","exact":"77ab…","kind":"permission"
   - Host agents' conversations (`m` is `box:host`, Claude Code and Codex), from the hub's records, `live` while the agent runs
     and then `term` is its ID. Other boxes' aren't listed. One also seen in a terminal is that one row: the
     terminal's while it runs there, else the host agent's. With boxes off, host agents' conversations aren't listed as this computer's.
+  - The agents that the user removed from the list (`agent.remove`), of boxes too and of every harness: `m` and `term` name the
+    agent as in `agents.snapshot`, and `lastSeenAt` is its age there. `key` is its conversation's, or `""` if it has none, as
+    one that never started. A conversation that has a host agent's row has no second one.
   - This computer's Claude Code and Codex conversations from their files (`~/.claude/projects`,
     `~/.codex/sessions`), with `local` linked or not. A conversation also seen in a terminal is one row, under that
     sighting's key (of a rewound Codex session's, the one that runs, or was last seen), with what the link says of it;
@@ -1119,6 +1122,7 @@ resolver, so private names may be visible.
 | `agent.commands{box}` | `ok{commands}`, empty until the harness has said any | `box_unavailable` (only while boxes are off) | Reads again. | none |
 | `agent.configure{key,box,run,model?,effort?}`, at least one of the two | `ok{value?,effort?}`: what holds then, or with `modelNextTurn` from the next turn on | `box_unavailable`, `agent_state` (as `agent.models`, or `run_changed`), `not_supported` (not in the list), `harness_refused` with the harness's sentence in `msg`, `rid_conflict`, `outcome_unknown` (no answer in 5 s) | Changes nothing again, and says what holds now. After `outcome_unknown` a new key is harmless. With `modelNextTurn` the key isn't remembered: it picks the same again, also over a later pick. | the record's `model` and `effort` |
 | `agent.rename{box,name}`, `box` as `{box,agent}`; `name` as at `agent.start`, or `""` | `ok` once saved | `not_found`, `bad_request` (no `name`, or one that can't be a name), `box_unavailable` | Changes nothing again. It has no `key`. | the record's `name` and `renamed` |
+| `agent.remove{box,run,removed}`, `run` from `driver.run`, `removed` true or false | `ok` once saved | `not_found`, `bad_request`, `not_supported`, `box_unavailable` (only while boxes are off), `agent_state` (`run_changed` when `run` isn't the latest; else the state of a driver that hasn't ended) | Changes nothing again. It has no `key`. | the record's `removed` |
 | `agent.discard{box,loss}`, after the trial | `ok` once recorded | `not_supported` in the trial; later `agent_state`, `loss_changed` | `ok` if that loss was discarded. | `driver.loss` is gone |
 
 - **Stopping a box** ends every process in it and keeps its home. A turn without a result becomes `outcome: "unknown"`,
@@ -1541,6 +1545,10 @@ waits for the user (`internal/hub/boxes/models.go`).
   `{value, name, description?, efforts?}`, in Claude Code's order. What an entry lacks, or has in a form that isn't
   known, is left out; one without a usable `value` isn't listed. `value` in the answer is the entry that stands for the model
   in use, and left out if none does. If several do, it's the one the user chose, otherwise the first.
+- **Removing from the list.** Where `welcome.boxes.remove` is true, `agent.remove` takes an agent that has ended from the
+  app's list, on every device, or puts it back. It's sent as before, with `removed: true`, and the app shows it in History
+  (§2.3) and not in the list; its page, Resume and the rest work as before. The mark is of the run that the user saw, so
+  another run, whoever starts it, stands in the list. Nothing is deleted. An older hub lists it again.
 - **Names.** `agent.rename` names an agent for the user, running or stopped, and `noclip-msg rename` lets an agent name
   itself and those it started ([Messages between agents](agent-messages.md)). The hub saves such a name beside the one
   from the start, which stays: an empty name from the user takes the given one away, and `renamed.was` shows again. A

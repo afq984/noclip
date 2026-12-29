@@ -49,15 +49,16 @@ type historyContinue struct {
 	Why string `json:"why,omitempty"`
 }
 
-// after orders the list: the latest first, then by machine and key.
+// after orders the list: the latest first, then by machine and key, and by agent those without one.
 func after(a, b historyRow) int {
-	return cmp.Or(cmp.Compare(b.LastSeenAt, a.LastSeenAt), cmp.Compare(a.M, b.M), cmp.Compare(a.Key, b.Key))
+	return cmp.Or(cmp.Compare(b.LastSeenAt, a.LastSeenAt), cmp.Compare(a.M, b.M), cmp.Compare(a.Key, b.Key), cmp.Compare(a.Term, b.Term))
 }
 
 type historyCursor struct {
 	At      *int64 `json:"at"`
 	Machine string `json:"m"`
 	Key     string `json:"key"`
+	Term    string `json:"term,omitempty"`
 }
 
 // historyQuery reads the sightings that req asks for. where narrows them
@@ -100,7 +101,7 @@ func historyQuery(req map[string]json.RawMessage, where ...string) (string, []an
 		}
 		if *before != "" {
 			var cursor historyCursor
-			if json.Unmarshal([]byte(*before), &cursor) != nil || cursor.At == nil || cursor.Machine == "" || cursor.Key == "" {
+			if json.Unmarshal([]byte(*before), &cursor) != nil || cursor.At == nil || cursor.Machine == "" || cursor.Key == "" && cursor.Term == "" {
 				return "", nil, 0, errBadHistoryQuery
 			}
 			// Keep the outer timestamp bound so SQLite seeks to the cursor.
@@ -156,7 +157,9 @@ func (x *connection) history(req map[string]json.RawMessage, id string) {
 	}
 	var hosts []historyRow
 	if shown {
-		hosts, err = x.hostRows()
+		if hosts, err = x.hostRows(); err == nil {
+			hosts = append(hosts, x.removedRows(hosts)...)
+		}
 	}
 	if err != nil {
 		x.err(id, "internal")
@@ -197,7 +200,7 @@ func (x *connection) history(req map[string]json.RawMessage, id string) {
 	if len(rows) > limit {
 		rows = rows[:limit]
 		last := rows[limit-1]
-		encoded, _ := json.Marshal(historyCursor{At: &last.LastSeenAt, Machine: last.M, Key: last.Key})
+		encoded, _ := json.Marshal(historyCursor{At: &last.LastSeenAt, Machine: last.M, Key: last.Key, Term: last.Term})
 		next = string(encoded)
 	}
 	for i := range rows {
@@ -319,6 +322,30 @@ func (x *connection) hostRows() (out []historyRow, err error) {
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// removedRows is the agents that the user removed from the list, but for those that hosts has. One
+// that never had a conversation has no key.
+func (x *connection) removedRows(hosts []historyRow) (out []historyRow) {
+	had := map[string]bool{}
+	for _, r := range hosts {
+		had[r.M+" "+r.Key] = true
+	}
+	for _, a := range x.s.State.All() {
+		if !a.Removed {
+			continue
+		}
+		at := max(a.Since, a.Driver.StartedAt)
+		r := historyRow{M: a.M, Kind: a.Kind, Term: a.Term, Label: a.Name, Cwd: a.Cwd, FirstSeenAt: a.Driver.StartedAt, LastSeenAt: at, EndedAt: &at}
+		if a.Conv != nil {
+			r.Key, r.Open = a.Conv.Key, true
+		}
+		if r.Key == "" || !had[r.M+" "+r.Key] {
+			had[r.M+" "+r.Key] = true
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // notLive is the host rows without those a terminal runs right now, which have
@@ -455,7 +482,7 @@ func (x *connection) pick(req map[string]json.RawMessage, rows []historyRow, ope
 			break
 		}
 		if m != "" && r.M != m || kind != "" && r.Kind != kind || live != nil && r.Live != *live || openOnly && !r.Open ||
-			cursor.At != nil && after(r, historyRow{M: cursor.Machine, Key: cursor.Key, LastSeenAt: *cursor.At}) <= 0 {
+			cursor.At != nil && after(r, historyRow{M: cursor.Machine, Key: cursor.Key, Term: cursor.Term, LastSeenAt: *cursor.At}) <= 0 {
 			continue
 		}
 		matches := func() bool {
