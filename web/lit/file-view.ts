@@ -772,7 +772,12 @@ export class HubFileView extends SignalWatcher(LitElement) {
     return html`<div class="file-center">${content}</div>`;
   }
 
+  /** What says that the file may not be as the link or comment left it. It stands under the
+   * head, where it's seen also as the file opens far down. */
+  private warning: string | undefined;
+
   private stage(link: FilePlace, name: string) {
+    this.warning = undefined;
     this.showsLines = false;
     this.parts = undefined;
     // What the file may have changed since.
@@ -824,12 +829,8 @@ export class HubFileView extends SignalWatcher(LitElement) {
       this.broken,
     );
     if (picture.show !== "none") {
+      if (picture.show === "changed") this.warning = `Changed since ${said}.`;
       return html`<div class="file-image">
-        ${
-          picture.show === "changed"
-            ? this.note(`Changed since ${said}.`)
-            : nothing
-        }
         <img
           src=${picture.url}
           alt=${name}
@@ -930,22 +931,14 @@ export class HubFileView extends SignalWatcher(LitElement) {
     const commentable = !!this.owner;
     const colours = (this.shown!.colours ??= codeLines(lines, name));
     const first = start && start <= total ? start : from + 1;
-    return html`${
-        missingLine
-          ? this.note(
-              `Line ${missingLine} is past the end of the file (${lineCount(lines.length)}). It may have changed since ${link.near ? "your comment" : sent}.`,
-            )
-          : link.since && file.modified > link.since && start
-            ? this.note(
-                `Changed since ${said}. Line ${start} may be a different one now.`,
-              )
-            : link.heading
-              ? this.note(
-                  `No heading “${attachmentName(link.heading)}” in the file now. It may have changed since the link was sent.`,
-                )
-              : nothing
-      }
-      ${total > maxPreviewLines ? this.lineLimitNote(from, to, total) : nothing}
+    this.warning = missingLine
+      ? `Line ${missingLine} is past the end of the file (${lineCount(lines.length)}). It may have changed since ${link.near ? "your comment" : sent}.`
+      : link.since && file.modified > link.since && start
+        ? `Changed since ${said}. Line ${start} may be a different one now.`
+        : link.heading
+          ? `No heading “${attachmentName(link.heading)}” in the file now. It may have changed since the link was sent.`
+          : undefined;
+    return html`${total > maxPreviewLines ? this.lineLimitNote(from, to, total) : nothing}
       ${placed
         .filter(({ at }) => !at)
         .map(({ c }) =>
@@ -1237,14 +1230,9 @@ export class HubFileView extends SignalWatcher(LitElement) {
       : guard([...key, this.drawn(placed)], () =>
           draw(found, 0, blocks.length, true),
         );
-    return html`${
-        heading && !anchor
-          ? this.note(
-              `No heading “${attachmentName(heading)}” in the file now. It may have changed since the link was sent.`,
-            )
-          : nothing
-      }
-      ${total > maxPreviewLines ? this.lineLimitNote(from, to, total) : nothing}
+    if (heading && !anchor)
+      this.warning = `No heading “${attachmentName(heading)}” in the file now. It may have changed since the link was sent.`;
+    return html`${total > maxPreviewLines ? this.lineLimitNote(from, to, total) : nothing}
       ${clippedTable ? this.note(`Table preview limited to ${count(MAX_MARKDOWN_TABLE_CELLS)} cells. Download for the rest.`) : nothing}
       <div class="prose" ?data-parts=${commentable || !!named}>
         ${placed
@@ -1320,54 +1308,58 @@ export class HubFileView extends SignalWatcher(LitElement) {
       aria-label="File viewer"
       @keydown=${this.key}
     >
-      <header class="viewer-bar">
-        <button
-          class="icon-btn viewer-close"
-          aria-label="Close file"
-          @click=${this.close}
-        >
-          ${icon("close")}
-        </button>
-        <span class="viewer-details" title=${attachmentName(link.path)}>
-          <b>${name}</b>${
-            seen
-              ? html`<small
-                  >${fileSize(seen.bytes)} · as the agent saw it ·
-                  ${directory}</small
-                >`
-              : file && !file.error
+      <div class="viewer-head">
+        <header class="viewer-bar">
+          <button
+            class="icon-btn viewer-close"
+            aria-label="Close file"
+            @click=${this.close}
+          >
+            ${icon("close")}
+          </button>
+          <span class="viewer-details" title=${attachmentName(link.path)}>
+            <b>${name}</b>${
+              seen
                 ? html`<small
-                    >${file.kind === "unknown_large" ? "Over 1 MiB" : fileSize(file.size)}
-                    · modified ${dayOrTime(file.modified)} · ${directory}</small
+                    >${fileSize(seen.bytes)} · as the agent saw it ·
+                    ${directory}</small
                   >`
-                : prefix
-                  ? html`<small>${directory}</small>`
-                  : nothing
-          }
-        </span>
-        ${
-          // What is downloaded is what is shown.
-          seen
-            ? html`<a
-                class="icon-btn"
-                href=${seen.url}
-                download=${pictureFileName(name, seen.media)}
-                aria-label="Download file"
-                >${icon("download")}</a
-              >`
-            : download
+                : file && !file.error
+                  ? html`<small
+                      >${file.kind === "unknown_large" ? "Over 1 MiB" : fileSize(file.size)}
+                      · modified ${dayOrTime(file.modified)} ·
+                      ${directory}</small
+                    >`
+                  : prefix
+                    ? html`<small>${directory}</small>`
+                    : nothing
+            }
+          </span>
+          ${
+            // What is downloaded is what is shown.
+            seen
               ? html`<a
                   class="icon-btn"
-                  href=${ifDefined(this.availableTicket?.url)}
-                  download=${inBox(link.machine) ? placeName(this.model, link.machine) + " - " + name : name}
+                  href=${seen.url}
+                  download=${pictureFileName(name, seen.media)}
                   aria-label="Download file"
-                  aria-disabled=${!this.availableTicket}
-                  @click=${this.checkDownload}
                   >${icon("download")}</a
                 >`
-              : nothing
-        }
-      </header>
+              : download
+                ? html`<a
+                    class="icon-btn"
+                    href=${ifDefined(this.availableTicket?.url)}
+                    download=${inBox(link.machine) ? placeName(this.model, link.machine) + " - " + name : name}
+                    aria-label="Download file"
+                    aria-disabled=${!this.availableTicket}
+                    @click=${this.checkDownload}
+                    >${icon("download")}</a
+                  >`
+                : nothing
+          }
+        </header>
+        ${this.warning ? this.note(this.warning) : nothing}
+      </div>
       <div class="viewer-stage">${blocked}${stage}</div>
       ${bar} ${this.selecting.button()}
     </section>`;

@@ -393,9 +393,24 @@ test("a file changed since the message says that the line may be another", async
   await named(page);
   await give(page, main, undefined, 1794016800000 + 60_000);
   await link(page, "the server").click();
-  await expect(view(page).getByRole("status")).toHaveText(
+  const note = view(page).getByRole("status");
+  await expect(note).toHaveText(
     "Changed since this message. Line 120 may be a different one now.",
   );
+  // The file opens far down, and the note is seen there: under the head, outside what scrolls,
+  // and still there further on.
+  await expect(view(page).locator("#L120")).toBeInViewport();
+  await expect(note).toBeInViewport({ ratio: 1 });
+  const bottom = async (of: typeof note) => {
+    const box = (await of.boundingBox())!;
+    return box.y + box.height;
+  };
+  const stage = view(page).locator(".viewer-stage");
+  expect((await stage.boundingBox())!.y).toBeGreaterThanOrEqual(
+    await bottom(note),
+  );
+  await stage.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await expect(note).toBeInViewport({ ratio: 1 });
   await view(page).getByRole("button", { name: "Close file" }).click();
   await give(page, main, undefined, 1794016800000 - 60_000);
   await link(page, "the server").click();

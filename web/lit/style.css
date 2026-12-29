@@ -6152,6 +6152,10 @@ hub-sent-files:has(.file, .thumb + .thumb) {
 .viewer--file .viewer-bar {
   border-bottom: 1px solid var(--border-subtle);
 }
+/* Where the lines meet the screen's edge, the note doesn't. */
+.viewer-head > .ask-note {
+  margin: var(--space-2) var(--space-4);
+}
 .viewer--file[data-box-wait] [download] {
   opacity: 0.5;
   cursor: default;
