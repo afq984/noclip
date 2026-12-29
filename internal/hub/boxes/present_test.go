@@ -2,6 +2,7 @@ package boxes
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -92,6 +93,38 @@ func TestPresentChange(t *testing.T) {
 			t.Fatal(table, n)
 		}
 	}
+}
+
+// An agent may go on with another's change, and is told whose the earlier
+// revisions are. One that took over a conversation goes on with its own.
+func TestPresentOnAnothersChange(t *testing.T) {
+	f := newTalkers(t)
+	first, second := f.owner(t, "host", "first"), f.owner(t, "host", "second")
+	q := msgwire.Request{Op: "present", Key: "k", Title: "Start page", Diff: []byte("--- a\n+++ b\n@@ -1 +1 @@\n-a\n+b\n")}
+	present := func(who StartedAgent, key, change string, rev int, others ...int) {
+		t.Helper()
+		q.Key, q.Change = key, change
+		for range 2 { // the same again gives the same
+			if a := f.request(t, "host", who, q); !a.OK || a.Revision != rev || !slices.Equal(a.Others, others) {
+				t.Fatalf("%+v", a)
+			}
+		}
+	}
+	present(first, "one", "", 1)
+	present(second, "one", "c1", 2, 1)
+	present(first, "two", "c1", 3, 2)
+	present(second, "two", "c1", 4, 1, 3)
+	present(second, "one", "c1", 2, 1) // sent again, it knows no later one
+	_, out, _ := f.command(t, second, string(q.Diff), "present", "--change", "c1")
+	if _, said, _ := strings.Cut(out, "\n"); said != "Revisions 1 and 3 are another agent's.\n" {
+		t.Fatal(out)
+	}
+	var session string
+	check(t, f.db.DB.QueryRow("SELECT session FROM box_drivers WHERE agent=?", second.Agent).Scan(&session))
+	// Its own had another conversation, as before a /clear.
+	_, err := f.db.DB.Exec("UPDATE change_revisions SET session=CASE agent WHEN ? THEN ? ELSE 'before' END", first.Agent, session)
+	check(t, err)
+	present(second, "three", "c1", 6)
 }
 
 func TestPresentedCards(t *testing.T) {

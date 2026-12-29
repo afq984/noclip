@@ -71,6 +71,7 @@ type Answer struct {
 	Files    int    `json:"files,omitempty"`
 	Added    int    `json:"added,omitempty"`
 	Removed  int    `json:"removed,omitempty"`
+	Others   []int  `json:"others,omitempty"` // earlier revisions that another agent presented
 	Error    string `json:"error,omitempty"`
 	Message  string `json:"message,omitempty"` // for the agent to act on
 }

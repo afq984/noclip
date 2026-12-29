@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -193,4 +194,34 @@ func reportPresented(w io.Writer, a msgwire.Answer) {
 	// The hub finds this line in the step's output, to put the card below it.
 	fmt.Fprintf(w, "Presented change %s, revision %d (%d %s, +%d \u2212%d). The user can open it under Changes. "+
 		"For a new version, present again with --change %s.\n", a.Change, a.Revision, a.Files, files, a.Added, a.Removed, a.Change)
+	switch len(a.Others) {
+	case 0:
+	case 1:
+		fmt.Fprintf(w, "Revision %d is another agent's.\n", a.Others[0])
+	default:
+		fmt.Fprintf(w, "Revisions %s are another agent's.\n", listed(a.Others))
+	}
+}
+
+// listed is at least two rising numbers in words: 1–3, 5 and 7.
+func listed(numbers []int) string {
+	var parts []string
+	for i := 0; i < len(numbers); {
+		end := i
+		for end+1 < len(numbers) && numbers[end+1] == numbers[end]+1 {
+			end++
+		}
+		if end < i+2 { // two in a row are named each
+			parts = append(parts, strconv.Itoa(numbers[i]))
+			i++
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%d–%d", numbers[i], numbers[end]))
+		i = end + 1
+	}
+	last := len(parts) - 1
+	if last == 0 {
+		return parts[0]
+	}
+	return strings.Join(parts[:last], ", ") + " and " + parts[last]
 }

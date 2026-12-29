@@ -68,7 +68,8 @@ func (x *msgServer) present(me asker, q msgwire.Request, line []byte) msgwire.An
 				return ErrKeyReused
 			}
 			a.Change = fmt.Sprintf("c%d", prior)
-			return nil
+			a.Others, err = changes.Others(ctx, c, x.box, me.agent, prior, a.Revision)
+			return err
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -107,7 +108,10 @@ func (x *msgServer) present(me asker, q msgwire.Request, line []byte) msgwire.An
 			number, a.Revision, q.Key, digest[:], q.Title, time.Now().UnixMilli(), a.Files, a.Added, a.Removed, len(q.Diff), source, x.box, me.run).Scan(&accepted); err != nil {
 			return err
 		}
-		_, err = c.ExecContext(ctx, "INSERT INTO change_diffs(accepted,diff) VALUES(?,?)", accepted, q.Diff)
+		if _, err = c.ExecContext(ctx, "INSERT INTO change_diffs(accepted,diff) VALUES(?,?)", accepted, q.Diff); err != nil {
+			return err
+		}
+		a.Others, err = changes.Others(ctx, c, x.box, me.agent, number, a.Revision)
 		return err
 	})
 	if errors.Is(err, ErrCallerGone) {
