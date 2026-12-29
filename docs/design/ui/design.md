@@ -30,8 +30,8 @@ noclip's own CSS. T3 Code builds on Tailwind CSS v4's palette, type scale and 4 
   unless `data-theme` is set on the root.
 - **Type:** T3 Code's stacks, led by Inter (Inter Variable), self-hosted in the app's assets and
   cached by the service worker with the shell, so it works offline and needs no CDN. A one-time
-  download such as the shell and its fonts matters less than the hub's live traffic (owner, review
-  comment C11, 2026-12-18); the fonts have their own budget (ux.md §8.1). Inter matches T3 Code, but
+  download such as the shell and its fonts matters less than the hub's live traffic (owner); the
+  fonts have their own budget (ux.md §8.1). Inter matches T3 Code, but
   the font is noclip's choice. Text is 14 px for
   prose and labels and 12 px for meta, and 16 px in fields on touch screens, since iOS zooms below
   16 px.

@@ -1185,13 +1185,15 @@ export class MockHub {
         settings: {
           delays: { needsYouS: 20 },
         },
-        ...(this.boxes.harnesses ? { boxes: { filesOut: true, harnesses: this.boxes.harnesses, sendVersion: Math.max(0,
+        ...(this.boxes.harnesses ? { boxes: { filesOut: true, ...(this.boxes.binds && !this.boxes.off ? { bindMounts: true } : {}),
+          harnesses: this.boxes.harnesses, sendVersion: Math.max(0,
           ...[...this.sends.values()].filter((r) => r.device === c.device && isBoxTarget(r.request.m))
             .map((r) => r.state.version)), ...(this.boxes.off ? { off: this.boxes.off } : {}),
           ...(this.attach.limits ? { attach: this.attach.limits } : {}),
           ...(this.comments ? { comments: this.comments } : {}),
           ...(this.changes.offered && this.boxes.boxes.some((b) => b.kind === "host") ? { changes: true } : {}),
-          ...(this.folders.offered && this.boxes.boxes.some((b) => b.kind === "host") ? { folders: true } : {}) } } : {}),
+          ...(this.folders.offered && this.boxes.boxes.some((b) => b.kind === "host")
+            ? { folders: true, ...(this.folders.browses ? { browse: true } : {}) } : {}) } } : {}),
       });
       return;
     }
@@ -1286,7 +1288,8 @@ export class MockHub {
         if (!this.boxes.boxes.some((b) => b.box === q.box && b.kind === "host")) { err("bad_request"); break; }
         const create = q.t === "folder.create" ? q : undefined;
         const made: ReturnType<MockFolders["list"]> | ReturnType<MockFolders["create"]> = q.t === "folder.create"
-          ? this.folders.create(q.folder, q.name) : this.folders.list(q.folder, !!q.hidden, q.after);
+          ? this.folders.create(q.folder, q.name)
+          : this.folders.list(q.folder, !!q.hidden, q.after, !!q.files && this.folders.browses);
         if (create && this.createLost && !("why" in made)) {
           this.createLost = false;
           setTimeout(() => { this.online(false); this.online(true); });
@@ -2593,6 +2596,12 @@ export interface MockControl {
   offerChanges(offered: boolean): void;
   /** Whether the next welcome says that the hub lists and creates folders. */
   offerFolders(offered: boolean): void;
+  /** Whether the next welcome says that the hub lists files too. */
+  offerBrowse(offered: boolean): void;
+  /** Whether the next welcome says that the hub mounts folders into boxes. */
+  offerBindMounts(offered: boolean): void;
+  /** The next request that names a folder to mount is refused with this. */
+  refuseMount(why: Parameters<MockBoxes["refuseMount"]>[0]): void;
   /** What the host has. */
   setFolders(has: Folders): void;
   /** Rows to a page of `folder.listed`. */
@@ -2810,6 +2819,9 @@ export async function createMockTransport(): Promise<Transport> {
     deleteChange: (box, change) => void hub.deleteChange(box, change),
     offerChanges: (offered) => (hub.changes.offered = offered),
     offerFolders: (offered) => (hub.folders.offered = offered),
+    offerBrowse: (offered) => (hub.folders.browses = offered),
+    offerBindMounts: (offered) => hub.boxes.offerBindMounts(offered),
+    refuseMount: (why) => hub.boxes.refuseMount(why),
     setFolders: (has) => hub.folders.set(has),
     folderPage: (rows) => (hub.folders.page = rows),
     refuseFolder: (refusal) => hub.folders.refuse(refusal),

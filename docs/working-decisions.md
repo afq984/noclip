@@ -4,6 +4,9 @@ Decisions that the owner hasn't confirmed. [decisions.md](decisions.md) holds th
 (see [how that file works](decisions.md#how-this-file-works)). Most of this file predates them. Where it conflicts with
 [decisions.md](decisions.md), decisions.md wins, and the entry here should be updated or removed.
 
+Most of what follows was written when noclip only watched agents in herdr panes, and holds for that part. Agents that
+noclip runs itself, on Host and in boxes, are in [boxes.md](design/boxes.md) and [api.md](design/api.md) §2.9.
+
 Key product and architecture decisions. The details live in `docs/design/`.
 
 ## Goal

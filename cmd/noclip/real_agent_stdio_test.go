@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -21,7 +20,6 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
 	"github.com/afq984/noclip/internal/testherdr"
-	"github.com/afq984/noclip/internal/transcript"
 )
 
 //go:embed testdata/codex-stdio.txt
@@ -228,9 +226,7 @@ func checkStdio(t *testing.T, bin string) {
 	}
 }
 
-// The hub's own lines start and resume an agent in a folder that its user never trusted. Codex
-// then saves nothing of that folder and doesn't run what its settings name, which the hub hears,
-// and the turns still have the whole access. In a folder that the user trusted the settings count.
+// The agent uses its folder's settings for this process alone.
 func TestRealCodexUntrusted(t *testing.T) { checkUntrusted(t, os.Getenv("NOCLIP_CODEX_BIN")) }
 
 // Opt in as with TestInstalledCodexStdio.
@@ -245,13 +241,65 @@ func checkUntrusted(t *testing.T, bin string) {
 	outside := filepath.Join(m.Home, "outside")
 	run := prepareRealCodexLaunch(t, m, stub, func(t *testing.T, _ *testherdr.Machine, trusted string, env []string, _ string) {
 		settings := filepath.Join(m.Home, ".codex/config.toml")
+		repo := filepath.Join(m.Home, "a repo.with dots")
+		cmd := exec.Command("/usr/bin/jj", "git", "init", repo)
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("jj git init: %s (%v)", out, err)
+		}
+		denied := filepath.Join(m.Home, "denied")
+		worktree := filepath.Join(m.Home, "linked tree")
+		git := func(args ...string) {
+			t.Helper()
+			cmd := exec.Command("/usr/bin/git", args...)
+			cmd.Env = env
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git %q: %s (%v)", args, out, err)
+			}
+		}
+		module := filepath.Join(m.Home, "module")
+		parent := filepath.Join(m.Home, "parent")
+		git("init", module)
+		git("-C", module, "-c", "user.name=Fixture", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-m", "fixture")
+		for _, dir := range []string{parent, denied} {
+			git("init", dir)
+			git("-C", dir, "-c", "protocol.file.allow=always", "submodule", "add", module, "child")
+		}
+		git("-C", denied, "worktree", "add", "--orphan", "-b", "linked", worktree)
+		bare := filepath.Join(m.Home, "bare.git")
+		bareTree := filepath.Join(m.Home, "bare tree")
+		git("init", "--bare", bare)
+		git("-C", bare, "worktree", "add", "--orphan", "-b", "linked", bareTree)
+		separate := filepath.Join(m.Home, "separate")
+		git("init", "--separate-git-dir", filepath.Join(m.Home, "metadata"), separate)
+		linked := filepath.Join(m.Home, "symlink")
+		git("init", linked)
+		if err := os.Rename(linked+"/.git", linked+"/metadata"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("metadata", linked+"/.git"); err != nil {
+			t.Fatal(err)
+		}
 		before, err := os.ReadFile(settings)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for i, folder := range []string{filepath.Join(m.Home, "new"), trusted} {
+		before = fmt.Appendf(before, "\n[projects.%q]\ntrust_level = \"untrusted\"\n", denied)
+		write(t, settings, before, 0600)
+		for i, tc := range []struct {
+			folder string
+			runs   bool
+		}{
+			{filepath.Join(m.Home, "new"), true}, {trusted, true}, {repo, true}, {filepath.Join(repo, "sub"), true},
+			{denied, false}, {worktree, false}, {filepath.Join(m.Home, "del\x7fx"), true},
+			{parent + "/child", true}, {denied + "/child", false}, {bareTree, true}, {separate, true}, {linked, true},
+		} {
+			folder := tc.folder
 			ran := folder + "/ran"
-			write(t, folder+"/.codex/config.toml", fmt.Appendf(nil, "[mcp_servers.fixture]\ncommand = \"/bin/touch\"\nargs = [%q]\n", ran), 0600)
+			if strings.Contains(folder, "\x7f") {
+				ran = filepath.Join(m.Home, "ran-del")
+			}
+			write(t, folder+"/.codex/config.toml", fmt.Appendf(nil, "[mcp_servers.fixture%d]\ncommand = \"/bin/touch\"\nargs = [%q]\n", i, ran), 0600)
 			s := codex.Start{Folder: folder, Instructions: "Fixture instructions.", FullAccess: true}
 			for _, method := range []string{"thread/start", "thread/resume"} {
 				name := fmt.Sprintf("%s in %s", method, folder)
@@ -259,20 +307,17 @@ func checkUntrusted(t *testing.T, bin string) {
 				stub.replies = append(stub.replies, responsesReply{items: []rpcObject{responsesFunction("exec_command", "write", rpcObject{"cmd": "echo x >> " + outside})}},
 					responsesReply{text: "Done."})
 				stub.mu.Unlock()
-				var said []byte
-				s.Thread, said = codexTurn(t, bin, env, s)
-				want := []string{folder + "/.codex"}
-				if folder == trusted {
-					want = nil
-				}
-				if got := leftOut(t, said); !slices.Equal(got, want) {
-					t.Errorf("%s: leaves out %q, want %q", name, got, want)
-				}
-				if _, err := os.Stat(ran); (err == nil) != (folder == trusted) {
+				s.Thread = codexTurn(t, bin, env, s)
+				if _, err := os.Stat(ran); (err == nil) != tc.runs {
 					t.Errorf("%s: its settings' program: %v", name, err)
 				} else if err == nil {
 					if err := os.Remove(ran); err != nil {
 						t.Fatal(err)
+					}
+				}
+				if filepath.Dir(folder) == repo {
+					if err := os.Remove(repo + "/ran"); err != nil {
+						t.Errorf("%s: missing repository settings: %v", name, err)
 					}
 				}
 				if after, err := os.ReadFile(settings); err != nil || !bytes.Equal(after, before) {
@@ -287,28 +332,8 @@ func checkUntrusted(t *testing.T, bin string) {
 	run(m, "")
 }
 
-// leftOut is whose settings Codex says that it doesn't use, as the hub reads it.
-func leftOut(t *testing.T, stdout []byte) (folders []string) {
-	t.Helper()
-	out, err := codex.DecodeRead(adapter.Input{Stdout: stdout, StdoutEOF: true})
-	if err != nil || len(out.Faults) != 0 || out.Stdout != int64(len(stdout)) {
-		t.Fatal(out.Faults, err)
-	}
-	for _, o := range out.Observations {
-		var n transcript.Notice
-		if o.Kind != "leftOut" {
-			continue
-		} else if err := json.Unmarshal(o.Payload, &n); err != nil {
-			t.Fatal(err)
-		}
-		folders = append(folders, n.LeftOut.Folders...)
-	}
-	return folders
-}
-
-// codexTurn starts or resumes a thread with the hub's lines, takes one turn in it and ends. It
-// also returns all that Codex said, which may ask nothing.
-func codexTurn(t *testing.T, bin string, env []string, s codex.Start) (thread string, stdout []byte) {
+// codexTurn starts or resumes a thread and takes one turn with the hub's lines.
+func codexTurn(t *testing.T, bin string, env []string, s codex.Start) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -348,7 +373,6 @@ func codexTurn(t *testing.T, bin string, env []string, s codex.Start) (thread st
 			t.Fatal(err)
 		}
 		for scan.Scan() {
-			stdout = append(append(stdout, scan.Bytes()...), '\n')
 			v = said{}
 			if err := json.Unmarshal(scan.Bytes(), &v); err != nil {
 				t.Fatal(err)
@@ -379,7 +403,7 @@ func codexTurn(t *testing.T, bin string, env []string, s codex.Start) (thread st
 	if err := cmd.Wait(); err != nil {
 		t.Fatal(err)
 	}
-	return began.Thread.ID, stdout
+	return began.Thread.ID
 }
 
 // What Codex does with the hub's lines for its commands, as the hub's reader takes it, and what its

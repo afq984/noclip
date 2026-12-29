@@ -190,7 +190,7 @@ test("with host agents off it says what turns them on", async ({ page }) => {
   await open(page, { why: "host_off" });
   await expect(page.locator(".ended")).toContainText("Read only");
   await expect(page.locator(".ended")).toContainText(
-    "To continue it here, turn on host agents in hub.toml.",
+    "To continue it here, turn on host agents in noclip.toml.",
   );
   await expect(button(page)).toHaveCount(0);
   await expect(field(page)).toHaveCount(0);

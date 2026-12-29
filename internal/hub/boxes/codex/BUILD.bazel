@@ -7,7 +7,6 @@ go_library(
         "commands.go",
         "decode.go",
         "history.go",
-        "leftout.go",
         "lines.go",
         "models.go",
         "view.go",
@@ -23,6 +22,7 @@ go_library(
         "//internal/transcript/codex",
         "//internal/transcript/conv",
         "//internal/transcript/jsonl",
+        "@com_github_pelletier_go_toml_v2//:go-toml",
     ],
 )
 
@@ -33,7 +33,6 @@ go_test(
         "codec_test.go",
         "commands_test.go",
         "history_test.go",
-        "leftout_test.go",
         "steer_test.go",
         "view_test.go",
     ],

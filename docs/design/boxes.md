@@ -547,7 +547,7 @@ the socket there. Within a box that is accepted, as is one agent reading another
 | The computer reboots | Every box stops. A box starts again when it is next used. |
 | A new `noclip-box` is installed | Nothing happens to a running box: it keeps its version, and the hub speaks it or says the box needs a restart. The user restarts a box when it suits them; turns in flight are lost then (a Claude Code turn killed mid-reply lost its prompt and partial reply on resume, in a probe of its structured interface). |
 
-**Measured,** with the test accounts `wh-test-linger` and `wh-test-no-linger` over `ssh …@localhost`: each started
+**Measured,** with two test accounts over ssh, one with linger and one without: each started
 `systemd-run --user --unit=noclip-lt-unit sleep 900`, logged out, and was checked 25 seconds later.
 
 - **Without linger** the unit was gone, and the user had no service manager.
@@ -757,7 +757,7 @@ the box if pasta ends.
      starts offline.
 6. **The host's network changing after a box starts.** The rules hold the host's prefixes from the box's start, and
    interface addresses can't name every private destination even then. The owner accepted rules fixed at a box's start
-   (The owner's answers); the second gap is in Not promised, as the council worded it.
+   (The owner's answers); the second gap is in Not promised.
 7. **A stage skipped.** `noclip box start` always execs pasta with the fixed flags; nothing it inherits skips that.
    The stages check each other:
    - The outer stage passes its process ID (which pasta keeps), its user and group IDs, and its network namespace's
@@ -1052,9 +1052,9 @@ parameter, defaulting to the host's.
   refuse; a host at a public address behind a router or a VPN it can reach, as the second Not promised line below
   says. That goes under Not promised too: "names the host's resolver answers, such as LAN and tailnet names".
 
-**Rules fixed at a box's start: accepted** by the owner. No restart notice is the council's choice (session 014), not
-the owner's. The promise: a box reaches only public internet
-addresses, never the host's own addresses as they were when the box started.
+**Rules fixed at a box's start: accepted** by the owner. The promise: a box reaches only
+public internet addresses, never the host's own addresses as they were when the box started. noclip doesn't say when a
+restart is due.
 - **Why:** the fixed private and special-purpose ranges always hold. What interface addresses can't show can't be
   enforced rootlessly where traffic leaves, either.
 - **Not promised:**
@@ -1379,6 +1379,6 @@ What box work relies on about each harness, and ideas for the box tools' layout.
   bound at `/etc` and the generated file over its `resolv.conf`; a rename over that file outside showed the new text
   inside). Port 53 still goes only to the forwarder, so that file's nameservers lead nowhere: the box's DNS stops,
   with no message. Restarting the box restores DNS on a supported layout, and ends its running agents. A resolver
-  entry of the box's own in `/etc` is in the backlog (session 019).
+  entry of the box's own in `/etc` would avoid this. It isn't built.
 - **Per-box settings** (credentials, network, CPU, memory, GPU access) come later. Until then every box gets the same
   defaults.

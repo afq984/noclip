@@ -38,6 +38,10 @@ import {
 import {
   changeOf,
   fileOf,
+  filesOf,
+  backOf,
+  depthOf,
+  type FilesPlace,
   HubState,
   type BoxSupport,
   type ChangePlace,
@@ -81,7 +85,6 @@ import { Continues } from "./box-continue.ts";
 import { CatchUps } from "./catch-up.ts";
 import { sessionOf } from "./harness.ts";
 import { TerminalWords } from "./terminal-words.ts";
-import { LeftOut } from "./left-out.ts";
 
 export const identity = (a: { m: string; term: string }) => `${a.m}/${a.term}`;
 /** How long an emptied `background` is still shown: a harness empties its list just before the
@@ -609,6 +612,8 @@ export class HubStore extends HubState {
     const over = this.over;
     this.file = fileOf(history.state);
     this.change = changeOf(history.state);
+    this.files = filesOf(history.state);
+    this.overBack = backOf(history.state);
     this.closingOver = false;
     // Only what stands over the screen came or went: the screen under it stays as it was.
     if ((over || this.over) && location.pathname === this.route) return;
@@ -839,7 +844,6 @@ export class HubStore extends HubState {
       answers,
       terminalWords,
       files,
-      leftOut,
     ] = await Promise.all([
       this.storage.get<Record<string, string>>("drafts"),
       this.storage.get<Pending[]>("pending"),
@@ -866,7 +870,6 @@ export class HubStore extends HubState {
         "terminalWords",
       ),
       this.storage.get<SavedBoxFiles>("boxFiles"),
-      this.storage.get<Record<string, string>>("leftOut"),
     ]);
     this.device = device;
     this.drafts = this.storage.draftJournal() ?? drafts ?? {};
@@ -900,7 +903,6 @@ export class HubStore extends HubState {
       this.dropDraft(newAgent);
     // Before the messages: one restored as taken may carry the words.
     this.terminalWords.restore(terminalWords);
-    this.leftOut.restore(leftOut);
     this.boxResumes.restore(this, resumes);
     this.boxSends.restore(this, boxSends);
     this.boxAnswers.restore(this, answers);
@@ -970,7 +972,6 @@ export class HubStore extends HubState {
   readonly continues = new Continues();
   readonly catchUps = new CatchUps();
   readonly terminalWords = new TerminalWords();
-  readonly leftOut = new LeftOut();
   readonly agentStops = new AgentStops();
   readonly leftEnds = new LeftEnds();
   readonly boxSends = new BoxSends();
@@ -1799,28 +1800,81 @@ export class HubStore extends HubState {
   private closingOver = false;
   /** Shows a file over the screen, in a history entry of its own. */
   openFile(file: FilePlace) {
-    this.openOver({ file });
+    this.openUpon({ file });
   }
   /** Shows a presented change there. */
   openChange(change: ChangePlace) {
-    this.openOver({ change });
+    this.openUpon({ change });
   }
-  /** One thing at a time is there: another takes its entry. */
-  private openOver(what: { file?: FilePlace; change?: ChangePlace }) {
-    history[this.over ? "replaceState" : "pushState"](
-      { ...history.state, file: what.file, change: what.change },
+  /** A folder that's browsed stays under what's opened: it lies on top, one step above the
+   * folder, and another that's opened takes its place. */
+  private openUpon(what: { file?: FilePlace; change?: ChangePlace }) {
+    const files = this.files;
+    if (!files) this.openOver(what);
+    else
+      this.openOver({ ...what, files, back: true }, !this.file && !this.change);
+  }
+  /** Browses a folder there. `step`: Back returns from it to what's there now. A folder gone to
+   * from a folder is always a step. */
+  openFiles(files: FilesPlace, step = false) {
+    this.openOver(
+      { files },
+      step || (!!this.files && !this.file && !this.change),
+    );
+  }
+  /** The folder that's browsed turned out to be another: a link led to it. */
+  foundFolder(folder: string) {
+    const files = this.files;
+    if (files && !this.file && !this.change && files.folder !== folder)
+      this.openOver({ files: { ...files, folder } });
+  }
+  /** One thing at a time is there: another takes its entry, or with `step` one on top of it. */
+  private openOver(
+    what: {
+      file?: FilePlace;
+      change?: ChangePlace;
+      files?: FilesPlace;
+      back?: boolean;
+    },
+    step = false,
+  ) {
+    const depth = this.over ? depthOf(history.state) : 0;
+    const push = !depth || step;
+    const { file, change, files, back } = what;
+    history[push ? "pushState" : "replaceState"](
+      {
+        ...history.state,
+        file,
+        change,
+        files,
+        back,
+        depth: push ? depth + 1 : depth,
+      },
       "",
       location.href,
     );
-    this.file = what.file;
-    this.change = what.change;
+    this.file = file;
+    this.change = change;
+    this.files = files;
+    this.overBack = !!back;
   }
-  /** Closes the file or the change. */
+  /** How many history entries what's over the screen has: none with nothing there. */
+  get overDepth() {
+    return this.over ? depthOf(history.state) : 0;
+  }
+  /** Closes all that's over the screen. */
   closeOver() {
+    this.goBack(this.overDepth);
+  }
+  /** Takes one step back there: from a file to its folder, or to the folder before. */
+  backOver() {
+    this.goBack(this.over ? 1 : 0);
+  }
+  private goBack(entries: number) {
     // Back happens a moment later. A second press until then would go back twice.
-    if (!this.over || this.closingOver) return;
+    if (!entries || this.closingOver) return;
     this.closingOver = true;
-    history.back();
+    history.go(-entries);
   }
   /** `replace` is for a screen that has become another: Back doesn't return to it. */
   navigate(path: string, replace = false) {
@@ -1828,7 +1882,7 @@ export class HubStore extends HubState {
     // under it. The agent already on screen only has that to close.
     const over = this.over;
     if (over && path === this.route) return this.closeOver();
-    this.file = this.change = undefined;
+    this.file = this.change = this.files = undefined;
     this.entryVersion++;
     this.agentStops.quiet();
     this.contextKey = undefined;
@@ -2104,7 +2158,6 @@ export class HubStore extends HubState {
     this.continues.reset();
     this.catchUps.reset();
     this.terminalWords.reset();
-    this.leftOut.restore(undefined);
     this.agentStops.reset();
   }
   setDraft(text: string) {

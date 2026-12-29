@@ -38,6 +38,11 @@ for (const e of examples)
     hub.boxes.boxes.splice(0, Infinity, ...(e.recorded ?? []).map(({ pendingInstall, ...box }) =>
       ({ ...box, ...(pendingInstall ? { reason: "pending_install" as const } : {}) })));
     hub.boxes.restart();
+    if (!e.unsupported) {
+      hub.boxes.offerBindMounts(true);
+      // The hub doesn't say what a box whose record it can't read has.
+      for (const box of hub.boxes.boxes) if (box.reason === "closed") delete box.bindMounts;
+    }
     const devices = ["phone", "tablet"].map((name) => {
       const transport = hub.transport(`dev_${name}`), got: HubMessage[] = [];
       transport.subscribe((m) => got.push(m));
@@ -54,7 +59,8 @@ for (const e of examples)
     await connect();
     const welcome = devices[0]!.got.find((m) => m.t === "welcome")!;
     const snapshot = devices[0]!.got.find((m) => m.t === "agents.snapshot")!;
-    assert.deepEqual(welcome.boxes, e.welcome && { harnesses, filesOut: true, comments: { bytes: 16384, count: 30, selection: true }, ...e.welcome });
+    assert.deepEqual(welcome.boxes, e.welcome && { harnesses, filesOut: true, comments: { bytes: 16384, count: 30, selection: true },
+      ...(e.welcome?.off ? {} : { bindMounts: true }), ...e.welcome });
     assert.deepEqual(snapshot.boxes, e.boxes);
     let restarted: Box[] | undefined;
     for (const step of e.send ?? []) {

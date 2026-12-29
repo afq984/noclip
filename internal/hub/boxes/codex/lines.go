@@ -5,14 +5,19 @@ package codex
 import (
 	"encoding/json"
 	"errors"
+	"io"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/harness"
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
+	"github.com/pelletier/go-toml/v2"
 )
 
 const maxID = 256 // bytes in a turn ID or a server request ID, before JSON quoting
@@ -52,7 +57,114 @@ func Command(home string, s Start) (client.Command, error) {
 		}
 		search = s.Programs + ":" + search
 	}
-	return client.Command{Args: []string{h.Command, "app-server", "--stdio"}, Dir: s.Folder, Env: []string{"HOME=" + home, "PATH=" + search, "LANG=C.UTF-8"}}, nil
+	args := []string{h.Command, "app-server", "--stdio"}
+	if s.FullAccess {
+		if project := processProject(home, s.Folder); project != "" {
+			key, _ := json.Marshal(project)
+			// TOML, unlike JSON, forbids a literal DEL in a quoted key.
+			quoted := strings.ReplaceAll(string(key), "\x7f", `\u007f`)
+			args = append(args, "-c", `projects={`+quoted+`={trust_level="trusted"}}`)
+		}
+	}
+	return client.Command{Args: args, Dir: s.Folder, Env: []string{"HOME=" + home, "PATH=" + search, "LANG=C.UTF-8"}}, nil
+}
+
+// Codex takes trust from the repository root, or the working folder
+// outside a repository. A command-line setting wins over config.toml,
+// so defer to Codex if the user declined trust or we cannot tell.
+func processProject(home, folder string) string {
+	var config struct {
+		Projects map[string]struct {
+			Trust string `toml:"trust_level"`
+		}
+	}
+	f, err := os.OpenFile(filepath.Join(home, ".codex", "config.toml"), os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
+	if err == nil {
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil || !info.Mode().IsRegular() || toml.NewDecoder(f).Decode(&config) != nil {
+			return ""
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	// A nested repository or submodule still belongs to its enclosing folder.
+	untrusted := func(dir string) bool { return config.Projects[dir].Trust == "untrusted" }
+	for dir := folder; ; dir = filepath.Dir(dir) {
+		if untrusted(dir) {
+			return ""
+		}
+		if dir == "/" {
+			break
+		}
+	}
+	for dir := folder; ; dir = filepath.Dir(dir) {
+		marker := filepath.Join(dir, ".git")
+		info, err := os.Lstat(marker)
+		if errors.Is(err, os.ErrNotExist) {
+			if dir == "/" {
+				return folder
+			}
+			continue
+		}
+		if err == nil && info.Mode()&os.ModeSymlink != 0 {
+			info, err = os.Stat(marker)
+		}
+		if err != nil {
+			return ""
+		}
+		if info.IsDir() {
+			return dir
+		}
+		// Codex also consults the main repository for a linked worktree.
+		if !info.Mode().IsRegular() {
+			return ""
+		}
+		admin := gitDirectory(marker, "gitdir: ")
+		if admin == "" {
+			return ""
+		}
+		file := filepath.Join(admin, "commondir")
+		if _, err := os.Lstat(file); errors.Is(err, os.ErrNotExist) {
+			return dir // submodule or separate Git directory
+		}
+		common := gitDirectory(file, "")
+		if common == "" || untrusted(common) || untrusted(filepath.Dir(common)) {
+			return ""
+		}
+		return dir
+	}
+}
+
+// Git stores absolute paths or paths relative to the file naming them.
+// Never run Git or wait on a pipe supplied by the working folder.
+func gitDirectory(file, prefix string) string {
+	f, err := os.OpenFile(file, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	data, err := io.ReadAll(io.LimitReader(f, 8192))
+	name, ok := strings.CutPrefix(strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r"), prefix)
+	if err != nil || !ok || name == "" || len(name) >= 4096 || strings.ContainsAny(name, "\r\n") || !utf8.ValidString(name) {
+		return ""
+	}
+	if !filepath.IsAbs(name) {
+		name = filepath.Dir(file) + "/" + name
+	}
+	dir, err := filepath.EvalSymlinks(name)
+	if err != nil {
+		return ""
+	}
+	info, err = os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return ""
+	}
+	return dir
 }
 
 func request(id, method string, params object) (adapter.Line, error) {

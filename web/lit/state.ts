@@ -28,6 +28,26 @@ export function fileOf(state: unknown): FilePlace | undefined {
     : undefined;
 }
 
+/** The host's folder that's browsed, as the app shows one, and whose files they are: the agent
+ * that its comments go to, or none. */
+export type FilesPlace = { folder: string; m: string; term: string };
+
+/** The folder that a history entry has over its screen, if it has one. */
+export function filesOf(state: unknown): FilesPlace | undefined {
+  const files = (state as { files?: Partial<FilesPlace> } | null)?.files;
+  return typeof files?.folder === "string" &&
+    typeof files.m === "string" &&
+    typeof files.term === "string"
+    ? (files as FilesPlace)
+    : undefined;
+}
+/** Whether what's over the screen lies on the folder under it. */
+export const backOf = (state: unknown) =>
+  !!(state as { back?: boolean } | null)?.back;
+/** How many history entries what's over the screen has taken. */
+export const depthOf = (state: unknown) =>
+  (state as { depth?: number } | null)?.depth ?? 1;
+
 /** A revision of a presented change (api.md, "Presented changes"), as the pane is asked for it.
  * `title` heads it until it's read. */
 export type ChangePlace = {
@@ -205,6 +225,26 @@ export class HubState {
   set change(value: ChangePlace | undefined) {
     this._change.set(value);
   }
+  private _files = new Signal.State<FilesPlace | undefined>(
+    typeof history === "undefined" ? undefined : filesOf(history.state),
+  );
+  /** The folder shown there, to browse. With a file, the file lies over it. */
+  get files() {
+    return this._files.get();
+  }
+  set files(value: FilesPlace | undefined) {
+    this._files.set(value);
+  }
+  private _overBack = new Signal.State(
+    typeof history === "undefined" ? false : backOf(history.state),
+  );
+  /** The file or change lies on that folder, so that what closes it goes back to it. */
+  get overBack() {
+    return this._overBack.get();
+  }
+  set overBack(value: boolean) {
+    this._overBack.set(value);
+  }
   private _deletedChanges = new Signal.State<ReadonlySet<string>>(new Set());
   /** The changes deleted here, as `box/change`: their cards say so before the hub does. */
   get deletedChanges() {
@@ -222,9 +262,9 @@ export class HubState {
   set goneElsewhere(value: ReadonlySet<string>) {
     this._goneElsewhere.set(value);
   }
-  /** A file or a change is over the screen, or beside the conversation. */
+  /** A file, a change or a folder is over the screen, or beside the conversation. */
   get over() {
-    return !!(this.file || this.change);
+    return !!(this.file || this.change || this.files);
   }
   private _terminalInput = new Signal.State(false);
   get terminalInput() {

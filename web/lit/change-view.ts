@@ -306,6 +306,8 @@ const sameRevision = (a: ChangePlace, b: ChangePlace | undefined) =>
 export class HubChangeView extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor place: ChangePlace | undefined;
   @property({ attribute: false }) accessor model!: HubStore;
+  /** It lies on a folder, which closing it goes back to. */
+  @property({ type: Boolean }) accessor back = false;
   @state() private accessor content: ChangeContent | undefined;
   @state() private accessor refused: Refused | undefined;
   /** Why the sent comments aren't here. */
@@ -1027,10 +1029,10 @@ export class HubChangeView extends SignalWatcher(LitElement) {
       <header class="viewer-bar">
         <button
           class="icon-btn viewer-close"
-          aria-label="Close change"
+          aria-label=${this.back ? "Back to the folder" : "Close change"}
           @click=${this.close}
         >
-          ${icon("close")}
+          ${icon(this.back ? "back" : "close")}
         </button>
         <span class="viewer-details" title=${title}>
           <b>${title}</b>

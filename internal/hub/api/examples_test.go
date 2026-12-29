@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"crypto/rand"
@@ -456,6 +455,9 @@ func TestSharedBoxExamples(t *testing.T) {
 			if !e.Unsupported {
 				f.s.Boxes = &Boxes{Off: e.Off, Create: boxHub.create, Power: boxHub.power, Start: boxHub.start, Stop: boxHub.stop, Resume: boxHub.resume}
 				f.s.Boxes.FileOut = new(boxes.Manager).ReadFile
+				// No example asks for one; with these, welcome offers bind mounts.
+				f.s.Boxes.Bind = func(context.Context, string, string, bool) (boxes.BindFolder, error) { return boxes.BindFolder{}, nil }
+				f.s.Boxes.Unbind = func(context.Context, string, string) error { return nil }
 			}
 			tabletDevice, tabletKey := hubtest.Pair(t, f.s.Auth, "Tablet")
 
@@ -509,12 +511,13 @@ func TestSharedBoxExamples(t *testing.T) {
 			if told, ok := want.(map[string]any); ok {
 				told["harnesses"] = shared.Harnesses
 				told["filesOut"] = true
+				if told["off"] == nil {
+					told["bindMounts"] = true
+				}
 				told["comments"] = map[string]any{"bytes": float64(boxes.CommentBytes), "count": float64(boxes.CommentCount), "selection": true}
 			}
 			same(t, "welcome.boxes", welcome["boxes"], want)
-			// A box without bind mounts says [], which the mock doesn't yet.
-			listed := json.RawMessage(bytes.ReplaceAll(snapshot["boxes"], []byte(`,"bindMounts":[]`), nil))
-			same(t, "boxes", listed, e.Boxes)
+			same(t, "boxes", snapshot["boxes"], e.Boxes)
 			replies := []boxReply{}
 			var after []hub.Box // the list after the last restart
 			for _, q := range e.Send {
@@ -579,9 +582,6 @@ func TestSharedBoxExamples(t *testing.T) {
 				t.Errorf("replies: got %s, want %s", raw(replies), raw(e.Replies))
 			}
 			for i := range after {
-				if len(after[i].BindMounts) == 0 {
-					after[i].BindMounts = nil
-				}
 				after[i].Box = name(after[i].Box)
 			}
 			if !reflect.DeepEqual(after, e.Restarted) {

@@ -2,13 +2,21 @@ import { Signal } from "signal-polyfill";
 import { boxReason } from "../shared/box-status.ts";
 import { couldnt } from "./box-asks.ts";
 import { reports } from "./harness.ts";
+import type { HubMessage } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
 import { pressLimit } from "./storage.ts";
 
+/** A folder to mount into the new box. `keys` says what the hub found in it. */
+export type NewMount = { path: string; write?: true; keys?: string[] };
 /** A Create as it's saved before it's sent, until the hub answers it (api.md §2.9). */
-export type Creating = { key: string; label: string; harnesses: string[] };
+export type Creating = {
+  key: string;
+  label: string;
+  harnesses: string[];
+  bindMounts?: NewMount[];
+};
 /** What's typed in the sheet. `picked` is unset until the user ticks or unticks. */
-type Form = { label: string; picked?: string[] };
+type Form = { label: string; picked?: string[]; mounts?: NewMount[] };
 
 /** New box (app-boxes-buttons-ux.md §2). One Create at a time, and one key for it until the hub
  * answers: asked again with that key, the hub makes no second box. */
@@ -16,6 +24,7 @@ export class BoxCreate {
   private record = new Signal.State<Creating | undefined>(undefined);
   private form = new Signal.State<Form>({ label: "" });
   private said = new Signal.State("");
+  private refused = new Signal.State<HubMessage | undefined>(undefined);
   private logins = new Signal.State(new Map<string, string[]>());
   private shown = new Signal.State(0);
   private sent = 0;
@@ -33,6 +42,35 @@ export class BoxCreate {
   }
   get failure() {
     return this.said.get();
+  }
+  /** The hub's refusal of a folder to mount. */
+  get folderRefusal() {
+    return this.refused.get();
+  }
+  get mounts(): NewMount[] {
+    return this.form.get().mounts ?? this.waiting?.bindMounts ?? [];
+  }
+  /** Adds a folder, or changes what one that's there may do. */
+  mount({ path, write, keys }: NewMount) {
+    const mount = {
+      path,
+      ...(write ? { write } : {}),
+      ...(keys ? { keys } : {}),
+    };
+    const mounts = this.mounts;
+    this.keepMounts(
+      mounts.some((m) => m.path === path)
+        ? mounts.map((m) => (m.path === path ? mount : m))
+        : [...mounts, mount],
+    );
+  }
+  unmount(path: string) {
+    this.keepMounts(this.mounts.filter((m) => m.path !== path));
+  }
+  private keepMounts(mounts: NewMount[]) {
+    this.refused.set(undefined);
+    this.said.set("");
+    this.form.set({ ...this.form.get(), mounts });
   }
   /** Counts the boxes of this app's that have shown up in the list: its sheet closes on one. */
   get appeared() {
@@ -82,9 +120,16 @@ export class BoxCreate {
     const harnesses = this.picked(model);
     if (this.saving || !model.online || this.waiting) return;
     if (!label || !harnesses.length) return;
-    const record = { key: crypto.randomUUID(), label, harnesses };
+    const mounts = model.boxSupport?.bindMounts ? this.mounts : [];
+    const record: Creating = {
+      key: crypto.randomUUID(),
+      label,
+      harnesses,
+      ...(mounts.length ? { bindMounts: mounts } : {}),
+    };
     this.before = new Set(model.boxes.map((b) => b.box));
     this.said.set("");
+    this.refused.set(undefined);
     // Saved before it shows as under way or is sent: a reload then loses nothing the app has
     // said it's doing, and however the answer is lost, the same key is asked again.
     const mine = this.sent;
@@ -105,11 +150,38 @@ export class BoxCreate {
     const record = this.waiting;
     const boxes = model.boxSupport;
     if (!record || !model.online || !boxes || boxes.off) return;
+    // A hub that doesn't know of bind mounts would make the box without the folders.
+    if (record.bindMounts && !boxes.bindMounts) {
+      this.sent++;
+      this.record.set(undefined);
+      void model.storage.set("boxCreate", undefined);
+      this.before = undefined;
+      // The folders come off the form, and stay off on whatever hub comes next: what New box
+      // then shows is what it sends.
+      this.form.set({
+        label: record.label,
+        picked: record.harnesses,
+        mounts: [],
+      });
+      this.said.set(
+        "This hub can't bind-mount folders. If the box isn't in the list, Create box makes it without them.",
+      );
+      return;
+    }
     const mine = ++this.sent;
+    const { bindMounts, ...asked } = record;
     const reply = await model.askRequest({
       t: "box.create",
       id: model.id(),
-      ...record,
+      ...asked,
+      ...(bindMounts
+        ? {
+            bindMounts: bindMounts.map(({ path, write }) => ({
+              path,
+              ...(write ? { write } : {}),
+            })),
+          }
+        : {}),
     });
     if (mine !== this.sent) return;
     if (!reply || (reply.t === "err" && reply.code === "outcome_unknown")) {
@@ -121,18 +193,30 @@ export class BoxCreate {
     }
     this.record.set(undefined);
     void model.storage.set("boxCreate", undefined);
-    // A creation that failed with its box saved is said by the box.
+    // A creation that failed with its box saved is said by the box. A refused folder made
+    // none: a box it names is the one the folder belongs to.
+    const folder =
+      reply.t === "err" && reply.detail?.reason === "folder"
+        ? reply.detail.folder
+        : undefined;
     const box =
       reply.t === "ok"
         ? reply.box
-        : reply.t === "err"
+        : reply.t === "err" && reply.detail?.reason !== "folder"
           ? reply.detail?.box
           : undefined;
     if (box === undefined) {
       this.before = undefined;
       // A later run's form is empty: what was asked for is back in the sheet.
-      this.form.set({ label: record.label, picked: record.harnesses });
-      if (reply.t === "err") this.said.set(couldnt("start", reply));
+      this.form.set({
+        label: record.label,
+        picked: record.harnesses,
+        mounts: this.form.get().mounts ?? record.bindMounts ?? [],
+      });
+      // Why a folder isn't taken is said where the folders are.
+      if (reply.t !== "err") return;
+      if (reply.detail?.reason === "folder") this.refused.set(reply);
+      else this.said.set(couldnt("start", reply));
       return;
     }
     this.form.set({ label: "" });
@@ -179,6 +263,7 @@ export class BoxCreate {
     this.record.set(undefined);
     this.form.set({ label: "" });
     this.said.set("");
+    this.refused.set(undefined);
     this.logins.set(new Map());
     this.before = this.made = undefined;
   }

@@ -828,8 +828,15 @@ hub-agents .pane-header .reload {
   max-width: 100%;
   white-space: normal;
 }
-.box-sheet-title + .copy-login {
-  margin-top: var(--space-4);
+/* What else a box's sheet opens, as rows above what it's for. */
+.box-sheet-title + .sheet-changes {
+  margin-top: var(--space-3);
+}
+.sheet .sheet-changes > p {
+  margin-block: 0 var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 /* What a sheet is for stands at its end, apart from the words: at the right at a desk, and across
    it on a phone. */
@@ -4991,38 +4998,6 @@ summary {
   margin-left: calc(-1 * var(--space-2));
   font-size: inherit;
 }
-/* The settings that the agent leaves out: a line, and how to change that under it. */
-.left-out > summary {
-  /* Tall enough for a finger, and not taking more room for that. */
-  margin-block: calc(-1 * var(--space-2));
-  padding-block: var(--space-2);
-  list-style: none;
-}
-.left-out > summary::-webkit-details-marker {
-  display: none;
-}
-.left-out-open {
-  color: var(--accent-text);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-.left-out-more {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-2);
-  margin-top: var(--space-2);
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
-}
-.left-out-more code {
-  overflow-wrap: anywhere;
-  /* A folder's name can't turn the direction of the words around it. */
-  unicode-bidi: isolate;
-}
-.left-out-more > .terminal-command {
-  align-self: stretch;
-}
 /* Why a box agent didn't start: a word in the error colour, then the harness's own. */
 .start-failed {
   display: flex;
@@ -8120,16 +8095,16 @@ hub-chat-message {
 /* ---------- another folder (folder-sheet.ts, folder-list.ts) ---------- */
 /* One height whatever folder it shows, so that the button stays where it is and the rows
    scroll. */
-.sheet:has(> .folder-sheet) {
+.sheet:has(> .folder-sheet, > hub-mount-picker) {
   display: flex;
   flex-direction: column;
   height: min(36rem, calc(var(--app-height, 100dvh) * 0.8));
   overflow: hidden;
 }
-.sheet:has(> .folder-sheet) > h2 {
+.sheet:has(> .folder-sheet, > hub-mount-picker) > h2 {
   margin: 0 0 var(--space-3);
 }
-.sheet:has(> .folder-sheet) > .sheet-close {
+.sheet:has(> .folder-sheet, > hub-mount-picker) > .sheet-close {
   position: absolute;
   top: var(--space-5);
   right: var(--space-5);
@@ -8355,4 +8330,218 @@ hub-folder-list {
   direction: rtl;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* ---------- bind mounts (bind-mounts.ts) ---------- */
+hub-mount-list {
+  display: block;
+}
+hub-mount-picker {
+  display: contents;
+}
+/* In black, not as an aside: it says what a box gets. */
+.mount-warning {
+  color: var(--text);
+}
+.sheet hub-mount-list > .mount-warning {
+  margin-block: var(--space-3);
+}
+.sheet .new-box-form hub-mount-list > .mount-warning {
+  margin-block: 0 var(--space-2);
+}
+.new-box-form > .folder-h {
+  margin: var(--space-1) 0 calc(-1 * var(--space-1));
+  padding: 0;
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+}
+/* What follows is said of the box, not of its folders. */
+.new-box-form > hub-mount-list {
+  margin-bottom: var(--space-2);
+}
+.mounts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* The folder, its access and ×; what's said of it goes under them. */
+.mount {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: var(--space-2);
+  padding-block: var(--space-1);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.mount-path {
+  overflow-wrap: anywhere;
+}
+.mount-write {
+  min-height: var(--target);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-content);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-input);
+}
+.mount-write:disabled {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  cursor: default;
+}
+.mount--removed .mount-path {
+  color: var(--text-muted);
+}
+.mount-keep {
+  grid-column: 2 / -1;
+  justify-self: end;
+  margin-right: calc(-1 * var(--space-3) - 1px);
+}
+/* Its mark, not its box, ends where the line does. */
+.mount-remove {
+  margin-right: calc((20px - var(--target)) / 2);
+}
+.mount-note {
+  grid-column: 1 / -1;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  overflow-wrap: anywhere;
+}
+.mount-wrong {
+  color: var(--danger);
+}
+/* Its words start where the sheet's do. */
+.mount-add {
+  margin: var(--space-1) 0 0 calc(-1 * var(--space-3) - 1px);
+}
+.sheet > hub-mount-list ~ .muted {
+  margin-block: var(--space-2) 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+/* In sight however many folders there are. What the keyboard goes to stops above it. */
+.sheet:has(> .mounts-foot) {
+  scroll-padding-bottom: 8.5rem;
+}
+.mounts-foot {
+  position: sticky;
+  bottom: calc(-1 * var(--space-5));
+  margin: var(--space-4) calc(-1 * var(--space-5)) calc(-1 * var(--space-5));
+  padding: var(--space-3) var(--space-5) var(--space-5);
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+}
+.mounts-foot > p {
+  margin-block: 0;
+}
+.mounts-foot > .box-sheet-act {
+  margin-top: var(--space-3);
+}
+.mount-choice {
+  display: flex;
+  gap: var(--space-5);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.mount-choice label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--target);
+}
+.mount-choice input {
+  margin: 0;
+}
+.folder-foot > .mount-warning {
+  margin-bottom: var(--space-2);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+.folder-foot > .mount-choice + .box-sheet-act {
+  margin-top: var(--space-2);
+}
+/* A box's line in the list: grey as the others, and it opens the folders. */
+.box-unmounted {
+  display: block;
+  padding: var(--space-1) 0;
+  border: 0;
+  background: transparent;
+  text-align: start;
+  cursor: pointer;
+}
+.box-unmounted:hover {
+  text-decoration: underline;
+}
+
+/* ---------- files (files-view.ts) ---------- */
+/* The path stands under the head, so there's nothing above it for rows to show through. */
+.viewer--files .viewer-stage {
+  /* From a row's edge to its mark: the marks stand under the head's ✕ and ↻, whose buttons are
+     --target wide, and the names under the title. */
+  --mark-in: calc(var(--target) / 2 - 0.625rem);
+  padding: 0 var(--space-1) var(--space-4);
+}
+.viewer--files .folder-line {
+  margin-inline: calc(-1 * var(--space-1));
+  padding: var(--space-1);
+  background: var(--bg-content);
+}
+.viewer--files .folder-path {
+  padding-left: calc(var(--mark-in) - var(--space-1));
+}
+.viewer--files .folder-row {
+  padding-inline: var(--mark-in);
+}
+.viewer--files .folder-row > svg:first-child {
+  margin-right: calc(var(--target) / 2 - 2px - var(--space-3));
+}
+.viewer--files .folder-note {
+  padding-left: calc(var(--target) + var(--space-2));
+}
+.viewer--files .folder-body > .folder-wrong {
+  padding-inline: var(--mark-in);
+}
+.folder-meta {
+  flex: none;
+  margin-left: auto;
+  padding-left: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+/* A file's folder, in its head: the rest of the line stays whole, and a long path loses its
+   start. */
+.viewer--file .viewer-details small:has(.file-path) {
+  display: flex;
+  align-items: baseline;
+  column-gap: 0.25em;
+}
+.file-path {
+  min-width: 0;
+  overflow: hidden;
+  direction: rtl;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Where it opens, a finger gets more than the line's height of it. */
+.viewer--file .viewer-details small:has(.file-folder) {
+  margin-block: calc(-1 * var(--space-2));
+  padding-block: var(--space-2);
+  overflow: clip;
+}
+.file-folder {
+  margin-block: calc(-1 * var(--space-2));
+  padding-block: var(--space-2);
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--border);
+  text-underline-offset: 0.2em;
+}
+.file-folder:hover {
+  color: var(--text);
 }

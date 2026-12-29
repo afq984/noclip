@@ -212,12 +212,13 @@ func TestServeHost(t *testing.T) {
 	s.config("unix:" + s.root + "/web.sock")
 	configured, err := os.ReadFile(s.root + "/cfg/noclip/noclip.toml")
 	createCheck(t, err)
-	off, folders, binds := false, false, false // what the app was last offered
+	off, folders, browse, binds := false, false, false, false // what the app was last offered
 	list := func() []hub.Box {
 		welcome, snapshot := s.app(t)
 		off = strings.Contains(string(welcome["boxes"]), `"off"`)
 		folders = strings.Contains(string(welcome["boxes"]), `"folders":true`)
 		binds = strings.Contains(string(welcome["boxes"]), `"bindMounts":true`)
+		browse = strings.Contains(string(welcome["boxes"]), `"browse":true`)
 		var all []hub.Box
 		if raw := snapshot["boxes"]; raw != nil {
 			createCheck(t, json.Unmarshal(raw, &all))
@@ -225,7 +226,7 @@ func TestServeHost(t *testing.T) {
 		return all
 	}
 	s.up()
-	if got := list(); len(got) != 0 || folders {
+	if got := list(); len(got) != 0 || folders || browse {
 		t.Fatal(got)
 	}
 	s.stop()
@@ -254,8 +255,8 @@ func TestServeHost(t *testing.T) {
 		if len(got) != 1 || got[0].Box != "host" || got[0].Kind != "host" || got[0].Label != "Host" || !slices.Equal(got[0].Harnesses, []string{"claude", "codex", "agy"}) {
 			t.Fatalf("%s: %+v", listen, got)
 		}
-		if !folders {
-			t.Fatal("Host lacks the folder picker")
+		if !folders || !browse {
+			t.Fatal("Host lacks the folder picker or file browser")
 		}
 		if binds != strings.HasPrefix(listen, "unix:") { // on TCP, container boxes are off
 			t.Fatal(listen, ": bind mounts offered:", binds)

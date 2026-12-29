@@ -541,3 +541,88 @@ func TestOptionalFields(t *testing.T) {
 		}
 	}
 }
+
+func TestHostFolderSettings(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "a.b \"quoted\" = {}")
+	sub := filepath.Join(root, "src")
+	for _, dir := range []string{filepath.Join(home, ".codex"), filepath.Join(root, ".git"), sub} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settings := filepath.Join(home, ".codex", "config.toml")
+	for _, threadID := range []string{"", thread} {
+		for _, tc := range []struct {
+			config string
+			want   bool
+		}{
+			{"", true},
+			{"[projects.'/elsewhere']\ntrust_level='untrusted'", true},
+			{"[projects.'" + root + "']\ntrust_level='untrusted'", false},
+			{"[projects.'" + sub + "']\ntrust_level='untrusted'", false},
+			{"[unreadable", false},
+		} {
+			if err := os.WriteFile(settings, []byte(tc.config), 0600); err != nil {
+				t.Fatal(err)
+			}
+			cmd, err := Command(home, Start{Folder: sub, Thread: threadID, FullAccess: true})
+			want := []string{"/usr/bin/codex", "app-server", "--stdio"}
+			if tc.want {
+				want = append(want, "-c", fmt.Sprintf(`projects={%q={trust_level="trusted"}}`, root))
+			}
+			if err != nil || !reflect.DeepEqual(cmd.Args, want) {
+				t.Errorf("%q: %q, %v", tc.config, cmd.Args, err)
+			}
+		}
+	}
+}
+
+func TestWorktreeTrust(t *testing.T) {
+	home := t.TempDir()
+	main := filepath.Join(home, "main")
+	admin := filepath.Join(main, ".git", "worktrees", "linked")
+	tree := filepath.Join(home, "linked")
+	sub := filepath.Join(tree, "src")
+	for _, dir := range []string{filepath.Join(home, ".codex"), admin, sub} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(file, text string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect := func(want string) {
+		t.Helper()
+		if got := processProject(home, sub); got != want {
+			t.Errorf("process trust for %q, want %q", got, want)
+		}
+	}
+	marker := filepath.Join(tree, ".git")
+	write(marker, "not a git directory\n")
+	expect("")
+	write(marker, "gitdir: ../main/.git/worktrees/linked\n")
+	expect(tree) // a separate Git directory has no commondir
+	common := filepath.Join(admin, "commondir")
+	write(common, "../../missing\n")
+	expect("")
+	write(common, "../..\n")
+	expect(tree)
+	settings := filepath.Join(home, ".codex", "config.toml")
+	for _, dir := range []string{main, main + "/.git", home, "/"} {
+		write(settings, "[projects.'"+dir+"']\ntrust_level='untrusted'\n")
+		expect("")
+	}
+	write(settings, "")
+	bare := filepath.Join(home, "bare.git")
+	if err := os.Mkdir(bare, 0700); err != nil {
+		t.Fatal(err)
+	}
+	write(common, bare+"\n")
+	expect(tree)
+	write(settings, "[projects.'"+bare+"']\ntrust_level='untrusted'\n")
+	expect("")
+}

@@ -5,6 +5,10 @@ import { test } from "node:test";
 
 const harnessName = /\b(claude|codex|agy|antigravity)\b/i;
 const allowedReferences: Record<string, string[]> = {
+  // The folders where these keep conversations beside their login, by the names the hub gives.
+  "bind-mounts.ts": [
+    "const talks = keys.some((k) => /(^|\\/)\\.(claude|gemini)$/.test(k));",
+  ],
   "chat-controls.ts": [
     "<code>noclip integrations install</code> on ${machine}. Codex",
     "? html`Not available for Codex in daemon mode: start it with",

@@ -19,6 +19,7 @@ import {
   newAgent,
   newDraft,
 } from "./agent-start.ts";
+import { mountLine } from "./bind-mounts.ts";
 import { startFiles, startFilesHint } from "./box-files.ts";
 import { boxName, boxNote, boxOffer, stoppedNote } from "./boxes.ts";
 import { dropOverlay, startAttach, startTray } from "./chat-controls.ts";
@@ -260,7 +261,19 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     const abovePlaces =
       start.refusal?.detail?.why === "box_home" ||
       this.longRefusal === start.refusal;
-    const note = selected && this.placeNote(selected);
+    const boxLine = (b: Box) =>
+      html`${icon("box")}<span
+          ><b>Box <bdi>${b.label}</bdi>.</b> ${
+            this.placeNote(b) ||
+            ["It has its own files and can use the internet.", mountLine(m, b)]
+              .filter(Boolean)
+              .join(" ")
+          }</span
+        >`;
+    // Room for the longer lines of the other boxes, so that a tap doesn't move the places.
+    const otherLines = m.boxes.filter(
+      (b) => b !== selected && b.kind !== "host" && mountLine(m, b),
+    );
     // One note for Host, and a longer one where a harness that can be picked runs what's in the
     // folder.
     const runsFolder = reports(m).filter(
@@ -411,13 +424,18 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
                   ? html`<span
                       class="box-note"
                       ?data-unsaid=${!!refused || !selected || !!stopped || !!why}
-                      >${icon("box")}<span
-                        ><b>Box <bdi>${selected?.label}</bdi>.</b>
-                        ${note || "It has its own files and can use the internet."}</span
-                      ></span
+                      >${
+                        selected
+                          ? boxLine(selected)
+                          : html`${icon("box")}<span
+                                >It has its own files and can use the
+                                internet.</span
+                              >`
+                      }</span
                     >`
                   : nothing
               }
+              ${otherLines.map((b) => html`<span data-unsaid>${boxLine(b)}</span>`)}
               ${
                 stopped
                   ? html`<span

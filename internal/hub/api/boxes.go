@@ -703,6 +703,7 @@ func (s *Server) welcomeBoxes(ctx context.Context, device string, welcome map[st
 	told := map[string]any{"harnesses": boxes.Harnesses(), "sendVersion": version}
 	if s.Boxes.Folders != nil {
 		told["folders"] = true
+		told["browse"] = true
 	}
 	if s.Boxes.Bind != nil && why == "" {
 		told["bindMounts"] = true

@@ -1,4 +1,5 @@
 import { copiesLogins, loginTrouble } from "./box-login.ts";
+import { mountable } from "./bind-mounts.ts";
 import { commentsOf } from "./comments.ts";
 import { LitElement, html, nothing } from "lit";
 import { mustCatchUp } from "./catch-up.ts";
@@ -9,6 +10,7 @@ import type { Agent, Box } from "../shared/protocol.ts";
 import { isQuiet } from "../shared/management.ts";
 import { boxStatus } from "../shared/box-status.ts";
 import { conversationID } from "./model.ts";
+import { attachmentName } from "../shared/chat.ts";
 import { asOf, bySince, statusWord, time } from "./presentation.ts";
 import { driverShown, lostOutcome } from "./driver-word.ts";
 import "./age.ts";
@@ -109,7 +111,8 @@ export class HubAgents extends SignalWatcher(LitElement) {
           // itself what it needs.
           m.boxSupport && !m.boxSupport.off && !m.boxes.length
           ? html`<p class="list-how">
-              To start one here, turn on host agents in hub.toml, or make a box.
+              To start one here, turn on host agents in noclip.toml, or make a
+              box.
             </p>`
           : nothing
     }`;
@@ -470,6 +473,9 @@ export class HubAgents extends SignalWatcher(LitElement) {
                 ? ""
                 : boxWhy(box, off);
             const failure = m.boxAsks.failure(box);
+            const unmounted = mountable(m, box)
+              ? box.bindMounts!.filter((x) => x.state === "out")
+              : [];
             const openSheet = () =>
               this.dispatchEvent(
                 new CustomEvent("box-sheet", {
@@ -501,7 +507,10 @@ export class HubAgents extends SignalWatcher(LitElement) {
                 ${
                   // The room is kept where a box offers nothing, so the words stay in one column.
                   (offer ||
-                    (!busy && (canDelete(m, box) || copiesLogins(m, box)))) &&
+                    (!busy &&
+                      (canDelete(m, box) ||
+                        copiesLogins(m, box) ||
+                        mountable(m, box)))) &&
                   !host
                     ? html`<button
                         class="icon-btn box-more"
@@ -554,6 +563,27 @@ export class HubAgents extends SignalWatcher(LitElement) {
                     : nothing
                 }
                 ${why ? html`<p class="box-notice">${why}</p>` : nothing}
+                ${
+                  unmounted.length
+                    ? html`<button
+                        type="button"
+                        class="box-notice box-unmounted"
+                        @click=${() =>
+                          this.dispatchEvent(
+                            new CustomEvent("box-sheet", {
+                              detail: { box: box.box, folders: true },
+                              bubbles: true,
+                            }),
+                          )}
+                      >
+                        ${
+                          unmounted.length > 1
+                            ? `Can't mount ${unmounted.length} folders`
+                            : `Can't mount ${attachmentName(unmounted[0]!.path)}`
+                        }
+                      </button>`
+                    : nothing
+                }
                 ${failure ? html`<p class="box-notice" role="status">${failure}</p>` : nothing}
                 ${[
                   ...new Set(

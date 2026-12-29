@@ -10,6 +10,7 @@ import { filterBar } from "./chat-view.ts";
 import type { MediaSelection } from "./viewer.ts";
 import "./viewer.ts";
 import { deskWidth, type FileSelection } from "./file-view.ts";
+import "./files-view.ts";
 import type {
   Agent,
   AgentRef,
@@ -180,6 +181,8 @@ export class HubApp extends SignalWatcher(LitElement) {
   @state() accessor boxSheet = "";
   /** The harness whose login the box's sheet is opened to copy. */
   @state() private accessor boxSheetCopy = "";
+  /** The box's sheet is opened at its bind-mounted folders. */
+  @state() private accessor boxSheetFolders = false;
   /** Whose changes are listed in a sheet. */
   @state() private accessor changesOf:
     { box: string; agent: string } | undefined;
@@ -587,7 +590,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       once: true,
     });
     // A file beside the page has an entry of its own on top, and leaves with it.
-    history.go(this.hub.over ? -2 : -1);
+    history.go(-1 - this.hub.overDepth);
   }
   private leaving = false;
   /** Settings or History: beside the list at a desk, in the conversation's place, and a whole
@@ -797,10 +800,14 @@ export class HubApp extends SignalWatcher(LitElement) {
   };
   private openBoxSheet = (event: Event) => {
     const detail = (
-      event as CustomEvent<string | { box: string; copy: string }>
+      event as CustomEvent<
+        string | { box: string; copy?: string; folders?: boolean }
+      >
     ).detail;
-    this.boxSheet = typeof detail === "string" ? detail : detail.box;
-    this.boxSheetCopy = typeof detail === "string" ? "" : detail.copy;
+    const asked = typeof detail === "string" ? { box: detail } : detail;
+    this.boxSheet = asked.box;
+    this.boxSheetCopy = asked.copy ?? "";
+    this.boxSheetFolders = !!asked.folders;
   };
   private get more() {
     return this.querySelector<HTMLElement>('.conv-header [aria-label="More"]');
@@ -1393,7 +1400,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                             type="button"
                             class="btn btn-quiet"
                             ?disabled=${line.show === "stop-box" && !m.online}
-                            @click=${() => ((this.boxSheetCopy = ""), (this.boxSheet = line.box))}
+                            @click=${() => ((this.boxSheetCopy = ""), (this.boxSheetFolders = false), (this.boxSheet = line.box))}
                           >
                             ${line.show === "start-box" ? "Start box…" : line.host ? "Stop host…" : "Stop box…"}
                           </button>`
@@ -1716,7 +1723,8 @@ export class HubApp extends SignalWatcher(LitElement) {
                   only${
                     this.hostOff()
                       ? html`<p>
-                          To continue it here, turn on host agents in hub.toml.
+                          To continue it here, turn on host agents in
+                          noclip.toml.
                         </p>`
                       : nothing
                   }
@@ -2398,7 +2406,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                 >
                   Resync
                 </button>`
-            : html`${chatSwitch(m)}${this.changesRow()}
+            : html`${chatSwitch(m)}${this.workRow()}
                 <section class="sheet-prompts">
                   <h2>Jump to prompt</h2>
                   ${
@@ -2482,22 +2490,46 @@ export class HubApp extends SignalWatcher(LitElement) {
     </div>`;
   }
   /** A host agent's presented changes, listed in a sheet of their own. */
-  private changesRow() {
+  /** What a host agent has worked on: the changes it presented, and its folder's files. */
+  private workRow() {
     const m = this.hub,
       a = m.agent;
-    if (!a?.box || !m.boxSupport?.changes || boxOf(m, a)?.kind !== "host")
-      return nothing;
+    if (!a?.box || boxOf(m, a)?.kind !== "host") return nothing;
+    const { changes, browse } = m.boxSupport ?? {};
+    if (!changes && !browse) return nothing;
     return html`<div class="sheet-changes">
-      <button
-        type="button"
-        class="btn btn-quiet"
-        @click=${() => {
-          this.closeMenu();
-          this.changesOf = { box: a.box!.box, agent: a.box!.agent };
-        }}
-      >
-        ${icon("diff")}Changes
-      </button>
+      ${
+        changes
+          ? html`<button
+              type="button"
+              class="btn btn-quiet"
+              @click=${() => {
+                this.closeMenu();
+                this.changesOf = { box: a.box!.box, agent: a.box!.agent };
+              }}
+            >
+              ${icon("diff")}Changes
+            </button>`
+          : nothing
+      }
+      ${
+        browse
+          ? html`<button
+              type="button"
+              class="btn btn-quiet"
+              @click=${() => {
+                this.closeMenu();
+                m.openFiles({
+                  folder: shownFolder(a.cwd ?? ""),
+                  m: a.m,
+                  term: a.term,
+                });
+              }}
+            >
+              ${icon("folder")}Files
+            </button>`
+          : nothing
+      }
     </div>`;
   }
   private heldContext:
@@ -2707,22 +2739,48 @@ export class HubApp extends SignalWatcher(LitElement) {
           }
         </div>
       </main>
-      ${this.renaming ? html`<hub-rename-sheet .model=${m} .m=${this.renaming.m} .term=${this.renaming.term} @close=${() => (this.renaming = undefined)}></hub-rename-sheet>` : nothing}${this.agentStop ? html`<hub-agent-stop-sheet .model=${m} .box=${this.agentStop.box} .agent=${this.agentStop.agent} .resume=${!!this.agentStop.resume} @close=${() => (this.agentStop = undefined)}></hub-agent-stop-sheet>` : nothing}${this.changesOf ? html`<hub-changes-sheet .model=${m} .box=${this.changesOf.box} .agent=${this.changesOf.agent} @close=${() => (this.changesOf = undefined)}></hub-changes-sheet>` : nothing}${m.agent?.box && m.leftEnds.of(m.agent).open ? html`<hub-left-sheet .model=${m} .m=${m.agent.m} .term=${m.agent.term} @close=${() => m.leftEnds.close(m.agent!)}></hub-left-sheet>` : nothing}${this.terminalFor ? html`<hub-terminal-sheet .model=${m} .box=${this.terminalFor.box} .agent=${this.terminalFor.agent} @close=${() => (this.terminalFor = undefined)}></hub-terminal-sheet>` : nothing}${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} .copy=${this.boxSheetCopy} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.newBox ? html`<hub-new-box .model=${m} @close=${() => (this.newBox = false)}></hub-new-box>` : nothing}${this.sheets()}${this.modelPicker()}${this.commentsSheet()}<hub-chat-viewer
+      ${this.renaming ? html`<hub-rename-sheet .model=${m} .m=${this.renaming.m} .term=${this.renaming.term} @close=${() => (this.renaming = undefined)}></hub-rename-sheet>` : nothing}${this.agentStop ? html`<hub-agent-stop-sheet .model=${m} .box=${this.agentStop.box} .agent=${this.agentStop.agent} .resume=${!!this.agentStop.resume} @close=${() => (this.agentStop = undefined)}></hub-agent-stop-sheet>` : nothing}${this.changesOf ? html`<hub-changes-sheet .model=${m} .box=${this.changesOf.box} .agent=${this.changesOf.agent} @close=${() => (this.changesOf = undefined)}></hub-changes-sheet>` : nothing}${m.agent?.box && m.leftEnds.of(m.agent).open ? html`<hub-left-sheet .model=${m} .m=${m.agent.m} .term=${m.agent.term} @close=${() => m.leftEnds.close(m.agent!)}></hub-left-sheet>` : nothing}${this.terminalFor ? html`<hub-terminal-sheet .model=${m} .box=${this.terminalFor.box} .agent=${this.terminalFor.agent} @close=${() => (this.terminalFor = undefined)}></hub-terminal-sheet>` : nothing}${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} .copy=${this.boxSheetCopy} .folders=${this.boxSheetFolders} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.newBox ? html`<hub-new-box .model=${m} @close=${() => (this.newBox = false)}></hub-new-box>` : nothing}${this.sheets()}${this.modelPicker()}${this.commentsSheet()}<hub-chat-viewer
         .selection=${this.media}
         .model=${m}
         @close=${() => (this.media = undefined)}
       ></hub-chat-viewer
+      ><hub-files-view
+        .model=${m}
+        .place=${m.files}
+        .covered=${!!m.file || !!m.change}
+        @close=${() => m.closeOver()}
+        @chat-file=${(event: CustomEvent<FileSelection>) => {
+          this.fileShown = event.detail;
+          m.openFile(event.detail.link);
+        }}
+      ></hub-files-view
       ><hub-file-view
         .model=${m}
         .selection=${this.fileSelection()}
-        @close=${() => m.closeOver()}
+        .back=${m.overBack}
+        @close=${() => (m.overBack ? m.backOver() : m.closeOver())}
+        @open-folder=${(
+          event: CustomEvent<{ folder: string; replace: boolean }>,
+        ) => {
+          // Its comments go to the agent on screen.
+          const a = m.agent ?? subagentOf(m)?.agent;
+          m.openFiles(
+            {
+              folder: shownFolder(event.detail.folder),
+              m: a?.m ?? "",
+              term: a?.term ?? "",
+            },
+            !event.detail.replace,
+          );
+        }}
         @write-message=${(event: CustomEvent<{ m: string; term: string }>) =>
           void this.write(event.detail)}
       ></hub-file-view
       ><hub-change-view
         .model=${m}
         .place=${m.change}
-        @close=${() => m.closeOver()}
+        .back=${m.overBack}
+        @close=${() => (m.overBack ? m.backOver() : m.closeOver())}
         @write-message=${(event: CustomEvent<{ m: string; term: string }>) =>
           void this.write(event.detail)}
       ></hub-change-view>`;

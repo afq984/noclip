@@ -333,11 +333,6 @@ for (const [name, file, words] of [
     "There's no file here now: ~/website/src/main.go",
   ],
   [
-    "a folder",
-    { error: "folder" },
-    "This is a folder. noclip can't show folders yet.",
-  ],
-  [
     "a file that may not be read",
     { error: "denied" },
     "noclip can't read this file: permission denied",

@@ -4,8 +4,10 @@ import { SignalWatcher } from "@lit-labs/signals";
 import { attachmentName } from "../shared/chat.ts";
 import type { FolderRow, HubMessage } from "../shared/protocol.ts";
 import { homeRelative, shownFolder } from "./agent-start.ts";
+import { fileSize } from "./attachments.ts";
 import { icon } from "./icons.ts";
 import type { HubStore } from "./model.ts";
+import { dayOrTime } from "./presentation.ts";
 
 /** A folder is written here as the hub lists it: "~", "~/d" or "/data". */
 const under = (folder: string, name: string) =>
@@ -31,6 +33,8 @@ type Listed = {
   left: number;
   next?: string;
   cut?: true;
+  /** With files listed, the folder as `file.open` takes it. */
+  path?: string;
 };
 /** Why a folder couldn't be read or made, in words, and whether asking again may help. */
 export type Trouble = { words: string; again?: boolean; boxHome?: boolean };
@@ -107,9 +111,10 @@ export function folderTrouble(
   }
 }
 
-/** One folder of the host at a time: its path, and the folders in it. It goes into them, up its
- * path or to a typed one, and makes a new folder. Says `at` with the folder that's shown and read
- * whole, or none, and `moved` once the user has gone anywhere. */
+/** One folder of the host at a time: its path, and the folders in it, with `browse` the files too.
+ * It goes into them, up its path or to a typed one, and makes a new folder. Says `at` with the
+ * folder that's shown and read whole, or none, `moved` once the user has gone anywhere, `went`
+ * with where to, and `file` with the path of a file that was pressed. */
 @customElement("hub-folder-list")
 export class HubFolderList extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor model!: HubStore;
@@ -118,6 +123,8 @@ export class HubFolderList extends SignalWatcher(LitElement) {
   /** The folder it opens on. */
   @property() accessor start = "~";
   @property({ attribute: false }) accessor choosable: string[] = [];
+  /** Files are listed, and what stands around the list has "New folder". */
+  @property({ type: Boolean }) accessor browse = false;
   @state() private accessor asked = "~";
   @state() private accessor listed: Listed | undefined;
   @state() private accessor trouble: Trouble | undefined;
@@ -137,6 +144,8 @@ export class HubFolderList extends SignalWatcher(LitElement) {
   private sought: { folder: string; name: string } | undefined;
   private showHidden = false;
   private reading = 0;
+  /** As many rows as the folder that's being read is to have, once it's read. */
+  private keep = 0;
   private creating = 0;
   private dropped = false;
   private said: string | undefined;
@@ -160,6 +169,31 @@ export class HubFolderList extends SignalWatcher(LitElement) {
     if (this.model.online) void this.read(this.start);
     else this.dropped = true;
   }
+  /** The folder that's shown, or being read. */
+  get folder() {
+    return this.asked;
+  }
+  /** Shows another folder, which history brought back, with as many rows as it had there. */
+  show(folder: string, rows = 0) {
+    if (folder === this.asked) return;
+    this.closeField();
+    void this.read(folder, undefined, rows);
+  }
+  /** Reads the folder that's shown anew; its rows stay until the answer is there. */
+  reload() {
+    this.reread(this.asked);
+  }
+  /** Reads `folder` anew. If it's the one that's shown, as many rows as it has come again. */
+  private reread(folder: string) {
+    const shown = this.listed?.folder === folder ? this.listed.rows.length : 0;
+    void this.read(folder, undefined, shown);
+  }
+  /** Opens the field for a new folder, or closes it. */
+  newFolder() {
+    const open = this.name !== undefined;
+    this.closeField();
+    if (!open) this.name = "";
+  }
   /** Closes the field that's open, and reports whether there was one. */
   closeField() {
     const open = this.typed !== undefined || this.name !== undefined;
@@ -177,31 +211,74 @@ export class HubFolderList extends SignalWatcher(LitElement) {
     this.focused = this.contains(document.activeElement);
     this.moved();
     void this.read(folder);
+    this.dispatchEvent(new CustomEvent("went", { detail: folder }));
   }
-  /** Reads `folder`, or with `after` the next rows of the one that's shown. */
+  private ask(folder: string, after?: string) {
+    return this.model.askRequest({
+      t: "folder.list",
+      id: this.model.id(),
+      box: this.box,
+      folder: homeRelative(folder),
+      ...(this.browse ? { files: true } : {}),
+      ...(this.showHidden ? { hidden: true } : {}),
+      ...(after === undefined ? {} : { after }),
+    });
+  }
+  /** Reads `folder`, or with `after` the next rows of the one that's shown. `keep`: as many
+   * rows as that are read, and if it's the folder that's shown they stay until then. */
   private async read(
     folder: string,
     after?: string,
+    keep = 0,
     once = false,
   ): Promise<void> {
     const reading = ++this.reading;
     if (after === undefined) {
+      this.keep = keep;
       this.asked = folder;
-      this.listed = undefined;
+      if (!keep || this.listed?.folder !== folder) this.listed = undefined;
       this.trouble = this.moreTrouble = undefined;
       this.moreAsked = false;
     } else {
       this.moreAsked = true;
       this.moreTrouble = undefined;
     }
-    const reply = await this.model.askRequest({
-      t: "folder.list",
-      id: this.model.id(),
-      box: this.box,
-      folder: homeRelative(folder),
-      ...(this.showHidden ? { hidden: true } : {}),
-      ...(after === undefined ? {} : { after }),
-    });
+    let reply = await this.ask(folder, after);
+    /** Why the pages that were to follow the first didn't all come. */
+    let short: Trouble | undefined;
+    // A page can have no rows and more after it. And with `keep`, as many rows as there were
+    // are read, or the place among them is lost.
+    while (
+      reading === this.reading &&
+      reply?.t === "folder.listed" &&
+      reply.next !== undefined &&
+      reply.rows.length < Math.max(keep, 1)
+    ) {
+      let more = await this.ask(folder, reply.next);
+      if (more?.t === "err" && more.detail?.why === "busy") {
+        await new Promise((done) => setTimeout(done, 2000));
+        if (reading !== this.reading) return;
+        more = await this.ask(folder, reply.next);
+      }
+      if (more?.t !== "folder.listed") {
+        // Lost with the connection: it's read again once there is one.
+        if (!more && !this.model.online) reply = undefined;
+        else
+          short = folderTrouble(
+            this.model,
+            more,
+            folder,
+            false,
+            this.choosable,
+          );
+        break;
+      }
+      if (more.folder !== reply.folder) break;
+      // A hub that doesn't move on would be asked without end.
+      const stuck = more.next === reply.next;
+      reply = { ...more, rows: [...reply.rows, ...more.rows] };
+      if (stuck) delete reply.next;
+    }
     if (reading !== this.reading) return;
     // Without a connection nothing is said of it: it's asked again once there is one.
     if (!reply && !this.model.online) return;
@@ -210,6 +287,20 @@ export class HubFolderList extends SignalWatcher(LitElement) {
       if (after !== undefined && reply.folder !== this.listed!.folder)
         return this.read(folder);
       const { t: _, re: __, from: ___, rows, ...rest } = reply;
+      // Rows that are there stay until all of them have come again.
+      if (
+        short &&
+        after === undefined &&
+        this.listed?.folder === reply.folder &&
+        this.listed.rows.length > rows.length
+      ) {
+        this.moreTrouble = short;
+        this.moreAsked = false;
+        // Not all of the folder has come, so nothing is told of a new one in it by this.
+        this.sought = undefined;
+        return;
+      }
+      this.moreTrouble = short;
       this.listed = {
         ...rest,
         rows: after === undefined ? rows : [...this.listed!.rows, ...rows],
@@ -224,7 +315,10 @@ export class HubFolderList extends SignalWatcher(LitElement) {
         // for the name, and sees what's in it.
         if (
           reply.folder === sought.folder &&
-          rows.some((row) => row.name === sought.name && !row.to)
+          rows.some(
+            (row) =>
+              row.name === sought.name && !row.to && !row.file && !row.dead,
+          )
         )
           this.go(under(sought.folder, sought.name));
       }
@@ -239,7 +333,7 @@ export class HubFolderList extends SignalWatcher(LitElement) {
     );
     if (!once && reply?.t === "err" && reply.detail?.why === "busy") {
       await new Promise((done) => setTimeout(done, 2000));
-      if (reading === this.reading) await this.read(folder, after, true);
+      if (reading === this.reading) await this.read(folder, after, keep, true);
       return;
     }
     this.moreAsked = false;
@@ -247,6 +341,7 @@ export class HubFolderList extends SignalWatcher(LitElement) {
     else {
       if (reply?.t === "err" && reply.detail?.folder)
         this.asked = reply.detail.folder;
+      this.listed = undefined;
       this.trouble = trouble;
     }
   }
@@ -280,7 +375,7 @@ export class HubFolderList extends SignalWatcher(LitElement) {
     if (creating !== this.creating) {
       // Given up, and made all the same: the rows show what is there.
       if (reply?.t === "folder.created" && this.listed?.folder === outer)
-        void this.read(outer);
+        this.reload();
       return;
     }
     if (reply?.t === "folder.created") return this.go(reply.folder);
@@ -295,18 +390,13 @@ export class HubFolderList extends SignalWatcher(LitElement) {
     // What's wrong is the folder around it, which is read again to say so.
     if (why && outerRefusals.includes(why)) {
       this.closeField();
-      void this.read(outer);
+      this.reread(outer);
       return;
     }
     // "no_access" says that nothing can be written here, or that the folder is closed to us by
     // now: asking for its rows tells which.
     if (why === "no_access") {
-      const rows = await this.model.askRequest({
-        t: "folder.list",
-        id: this.model.id(),
-        box: this.box,
-        folder: homeRelative(outer),
-      });
+      const rows = await this.ask(outer);
       if (creating !== this.creating) return;
       const also = rows?.t === "err" ? rows.detail?.why : undefined;
       if (also === "no_access" || (also && outerRefusals.includes(also))) {
@@ -339,7 +429,7 @@ export class HubFolderList extends SignalWatcher(LitElement) {
     this.creating++;
     this.making = undefined;
     this.sought = fresh ? { folder, name } : undefined;
-    void this.read(folder);
+    this.reread(folder);
   }
   protected updated(changed: Map<PropertyKey, unknown>) {
     if (!this.model.online) {
@@ -348,7 +438,8 @@ export class HubFolderList extends SignalWatcher(LitElement) {
       this.dropped = false;
       this.moreAsked = false;
       if (this.making) this.lost();
-      else if (!this.listed && !this.trouble) void this.read(this.asked);
+      else if (!this.listed && !this.trouble)
+        void this.read(this.asked, undefined, this.keep);
     }
     // A field is what the user asked for, so it takes the focus and the keyboard.
     const field = this.querySelector<HTMLInputElement>("input");
@@ -365,13 +456,14 @@ export class HubFolderList extends SignalWatcher(LitElement) {
         this.querySelector<HTMLElement>(".folder-row, .folder-type")?.focus();
     }
     const usable = this.listed?.folder;
+    const rows = this.listed?.rows.length ?? 0;
     const boxHome = !!this.trouble?.boxHome || !!this.makeTrouble?.boxHome;
-    const said = JSON.stringify([usable, this.asked, boxHome]);
+    const said = JSON.stringify([usable, this.asked, boxHome, rows]);
     if (said === this.said) return;
     this.said = said;
     this.dispatchEvent(
       new CustomEvent("at", {
-        detail: { folder: usable, asked: this.asked, boxHome },
+        detail: { folder: usable, asked: this.asked, boxHome, rows },
       }),
     );
   }
@@ -421,7 +513,7 @@ export class HubFolderList extends SignalWatcher(LitElement) {
         })}
       </nav>
       ${
-        this.listed
+        this.listed && !this.browse
           ? html`<button
               type="button"
               class="icon-button folder-new"
@@ -429,11 +521,7 @@ export class HubFolderList extends SignalWatcher(LitElement) {
               title="New folder"
               ?disabled=${!online}
               aria-expanded=${this.name !== undefined}
-              @click=${() => {
-                const open = this.name !== undefined;
-                this.closeField();
-                if (!open) this.name = "";
-              }}
+              @click=${() => this.newFolder()}
             >
               ${icon("folder-plus")}
             </button>`
@@ -514,30 +602,59 @@ export class HubFolderList extends SignalWatcher(LitElement) {
       }
     </form>`;
   }
+  private row(listed: Listed, row: FolderRow, online: boolean) {
+    const name = html`<span class="folder-name"
+      ><bdi>${attachmentName(row.name)}</bdi></span
+    >`;
+    const to = row.to
+      ? html`<span class="folder-to"
+          >→ <bdi>${attachmentName(row.to)}</bdi></span
+        >`
+      : nothing;
+    // A link that leads nowhere.
+    if (row.dead)
+      return html`<button type="button" class="folder-row" disabled>
+        ${icon("file")}${name}<span class="folder-meta">broken link</span>
+      </button>`;
+    if (!row.file)
+      return html`<button
+        type="button"
+        class="folder-row"
+        ?disabled=${!online}
+        @click=${() => this.go(under(listed.folder, row.name))}
+      >
+        ${icon("folder")}${name}${to}${icon("chev-right")}
+      </button>`;
+    // Neither is there where the filesystem didn't answer in time.
+    const meta = [
+      row.size === undefined ? "" : fileSize(row.size),
+      row.modified === undefined ? "" : dayOrTime(row.modified),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    return html`<button
+      type="button"
+      class="folder-row folder-file"
+      ?disabled=${!online}
+      @click=${(event: Event) =>
+        this.dispatchEvent(
+          new CustomEvent("file", {
+            detail: {
+              path: under(listed.path!, row.name),
+              trigger: event.currentTarget,
+            },
+          }),
+        )}
+    >
+      ${icon("file")}${name}${to}${
+        meta ? html`<span class="folder-meta">${meta}</span>` : nothing
+      }
+    </button>`;
+  }
   private rows(listed: Listed, online: boolean) {
     const count = (n: number) => n.toLocaleString("en");
     return html`<ul class="folder-rows">
-        ${listed.rows.map(
-          (row) =>
-            html`<li>
-              <button
-                type="button"
-                class="folder-row"
-                ?disabled=${!online}
-                @click=${() => this.go(under(listed.folder, row.name))}
-              >
-                ${icon("folder")}<span class="folder-name"
-                  ><bdi>${attachmentName(row.name)}</bdi></span
-                >${
-                  row.to
-                    ? html`<span class="folder-to"
-                        >→ <bdi>${attachmentName(row.to)}</bdi></span
-                      >`
-                    : nothing
-                }${icon("chev-right")}
-              </button>
-            </li>`,
-        )}
+        ${listed.rows.map((row) => html`<li>${this.row(listed, row, online)}</li>`)}
       </ul>
       ${
         listed.next !== undefined
@@ -597,7 +714,9 @@ export class HubFolderList extends SignalWatcher(LitElement) {
       }
       ${
         !listed.rows.length && listed.next === undefined && !listed.cut
-          ? html`<p class="folder-note">No folders here.</p>`
+          ? html`<p class="folder-note">
+              ${this.browse ? "Empty folder" : "No folders here."}
+            </p>`
           : nothing
       }`;
   }
@@ -625,7 +744,8 @@ export class HubFolderList extends SignalWatcher(LitElement) {
                           type="button"
                           class="text-button"
                           ?disabled=${!online}
-                          @click=${() => void this.read(this.asked)}
+                          @click=${() =>
+                            void this.read(this.asked, undefined, this.keep)}
                         >
                           Try again
                         </button>`

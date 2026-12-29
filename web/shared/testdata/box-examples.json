@@ -8,7 +8,7 @@
       "bare": ["compact"],
       "alone": ["compact", "review"],
       "terminalOnly": ["agents", "approve", "apps", "archive", "btw", "cd", "clear", "config", "copy", "daemon", "debug-config", "delete", "diff", "exit", "experimental", "export", "fast", "feedback", "fork", "goal", "hooks", "ide", "import", "init", "keymap", "logout", "mcp", "memories", "mention", "new", "permissions", "persistent", "personality", "pets", "plan", "plugins", "ps", "pwd", "quit", "raw", "rc", "recap", "rename", "resume", "side", "skills", "status", "statusline", "stop", "subagents", "theme", "title", "tui", "usage", "vim", "voice", "warnings", "worktree"],
-      "terminal": ["codex", "resume"] },
+      "terminal": ["codex", "resume"], "folderPrograms": true },
     { "kind": "agy", "name": "Antigravity", "agents": false, "modes": ["fullAccess"], "places": ["host"], "folderPrograms": true, "files": true }
   ],
   "examples": [
@@ -21,7 +21,7 @@
       "off": "boxes can reach /usr/bin/true",
       "recorded": [{ "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }],
       "welcome": { "sendVersion": 0, "off": "boxes can reach /usr/bin/true" },
-      "boxes": [{ "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }]
+      "boxes": [{ "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped", "bindMounts": [] }]
     },
     {
       "name": "a restarted hub says what it knows of each box",
@@ -35,12 +35,12 @@
       ],
       "welcome": { "sendVersion": 0 },
       "boxes": [
-        { "box": "b-1", "label": "cut off", "harnesses": ["claude"], "phase": "creating", "reason": "incomplete" },
-        { "box": "b-2", "label": "half made", "harnesses": ["codex"], "phase": "stopped", "reason": "pending_install" },
-        { "box": "b-3", "label": "idle", "harnesses": ["claude", "codex"], "phase": "stopped" },
-        { "box": "b-4", "label": "coming up", "harnesses": [], "phase": "starting", "reason": "start_unconfirmed" },
-        { "box": "b-5", "label": "going down", "harnesses": ["claude"], "phase": "stopping", "reason": "stop_unconfirmed" },
-        { "box": "b-6", "label": "up", "harnesses": ["claude"], "phase": "running", "router": "recovering" }
+        { "box": "b-1", "label": "cut off", "harnesses": ["claude"], "phase": "creating", "reason": "incomplete", "bindMounts": [] },
+        { "box": "b-2", "label": "half made", "harnesses": ["codex"], "phase": "stopped", "reason": "pending_install", "bindMounts": [] },
+        { "box": "b-3", "label": "idle", "harnesses": ["claude", "codex"], "phase": "stopped", "bindMounts": [] },
+        { "box": "b-4", "label": "coming up", "harnesses": [], "phase": "starting", "reason": "start_unconfirmed", "bindMounts": [] },
+        { "box": "b-5", "label": "going down", "harnesses": ["claude"], "phase": "stopping", "reason": "stop_unconfirmed", "bindMounts": [] },
+        { "box": "b-6", "label": "up", "harnesses": ["claude"], "phase": "running", "router": "recovering", "bindMounts": [] }
       ]
     },
     {
@@ -118,7 +118,7 @@
     {
       "name": "a creation that fails part way stays, through a restart",
       "welcome": { "sendVersion": 0 },
-      "restarted": [{ "box": "#1", "label": "work", "harnesses": ["claude"], "phase": "creating", "reason": "incomplete" }],
+      "restarted": [{ "box": "#1", "label": "work", "harnesses": ["claude"], "phase": "creating", "reason": "incomplete", "bindMounts": [] }],
       "send": [
         { "fail": "incomplete" },
         { "t": "box.create", "id": "1", "key": "k1", "label": "work", "harnesses": ["claude"] },
@@ -134,7 +134,7 @@
     {
       "name": "a box that wasn't installed is installed by the same key, after a restart",
       "welcome": { "sendVersion": 0 },
-      "restarted": [{ "box": "#1", "label": "work", "harnesses": ["claude"], "phase": "stopped", "reason": "pending_install" }],
+      "restarted": [{ "box": "#1", "label": "work", "harnesses": ["claude"], "phase": "stopped", "reason": "pending_install", "bindMounts": [] }],
       "send": [
         { "fail": "pending_install" },
         { "t": "box.create", "id": "1", "key": "k1", "label": "work", "harnesses": ["claude"] },
@@ -205,7 +205,7 @@
       ],
       "welcome": { "sendVersion": 0 },
       "boxes": [
-        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }
+        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped", "bindMounts": [] }
       ],
       "send": [
         { "t": "box.start", "id": "1", "box": "b-1" },
@@ -229,7 +229,7 @@
       ],
       "welcome": { "sendVersion": 0 },
       "boxes": [
-        { "box": "b-1", "label": "cut off", "harnesses": ["claude"], "phase": "creating", "reason": "incomplete" },
+        { "box": "b-1", "label": "cut off", "harnesses": ["claude"], "phase": "creating", "reason": "incomplete", "bindMounts": [] },
         { "box": "b-2", "label": "damaged", "harnesses": [], "phase": "stopped", "reason": "closed" }
       ],
       "send": [
@@ -259,8 +259,8 @@
       ],
       "welcome": { "sendVersion": 0 },
       "boxes": [
-        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" },
-        { "box": "b-2", "label": "cut off", "harnesses": ["claude"], "phase": "creating", "reason": "incomplete" }
+        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped", "bindMounts": [] },
+        { "box": "b-2", "label": "cut off", "harnesses": ["claude"], "phase": "creating", "reason": "incomplete", "bindMounts": [] }
       ],
       "send": [
         { "t": "agent.start", "id": "1", "key": "k1", "box": "b-9", "harness": "claude" },
@@ -289,7 +289,7 @@
       "name": "an agent.stop for no agent is refused",
       "recorded": [{ "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }],
       "welcome": { "sendVersion": 0 },
-      "boxes": [{ "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }],
+      "boxes": [{ "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped", "bindMounts": [] }],
       "send": [
         { "t": "agent.stop", "id": "1", "key": "k1", "box": { "box": "b-1", "agent": "a-9" }, "run": "j-9" },
         { "t": "agent.stop", "id": "2", "key": "k1", "box": { "box": "b-9", "agent": "a-9" }, "run": "j-9" }
@@ -300,11 +300,11 @@
       "name": "a box that exited says so after a restart, until a Stop",
       "recorded": [{ "box": "b-1", "label": "cut off", "harnesses": ["claude"], "phase": "stopped", "reason": "exited" }],
       "welcome": { "sendVersion": 0 },
-      "boxes": [{ "box": "b-1", "label": "cut off", "harnesses": ["claude"], "phase": "stopped", "reason": "exited" }],
+      "boxes": [{ "box": "b-1", "label": "cut off", "harnesses": ["claude"], "phase": "stopped", "reason": "exited", "bindMounts": [] }],
       "send": [{ "t": "box.stop", "id": "1", "box": "b-1" }, { "restart": true }],
       "replies": [{ "re": "1", "t": "ok" }],
       "upserts": ["b-1 stopped"],
-      "restarted": [{ "box": "b-1", "label": "cut off", "harnesses": ["claude"], "phase": "stopped" }]
+      "restarted": [{ "box": "b-1", "label": "cut off", "harnesses": ["claude"], "phase": "stopped", "bindMounts": [] }]
     },
     {
       "name": "a start that fails says so, and the next one tries again",
@@ -313,7 +313,7 @@
       ],
       "welcome": { "sendVersion": 0 },
       "boxes": [
-        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }
+        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped", "bindMounts": [] }
       ],
       "send": [
         { "fail": "start_failed" },
@@ -335,7 +335,7 @@
       ],
       "welcome": { "sendVersion": 0 },
       "boxes": [
-        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }
+        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped", "bindMounts": [] }
       ],
       "send": [
         { "fail": "start_unconfirmed" },
@@ -349,7 +349,7 @@
       ],
       "upserts": ["b-1 starting", "b-1 starting start_unconfirmed", "b-1 starting", "b-1 running"],
       "restarted": [
-        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "starting", "reason": "start_unconfirmed" }
+        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "starting", "reason": "start_unconfirmed", "bindMounts": [] }
       ]
     },
     {
@@ -359,7 +359,7 @@
       ],
       "welcome": { "sendVersion": 0 },
       "boxes": [
-        { "box": "b-6", "label": "up", "harnesses": ["claude"], "phase": "running", "router": "recovering" }
+        { "box": "b-6", "label": "up", "harnesses": ["claude"], "phase": "running", "router": "recovering", "bindMounts": [] }
       ],
       "send": [
         { "fail": "stop_unconfirmed" },
@@ -382,7 +382,7 @@
       ],
       "welcome": { "sendVersion": 0 },
       "boxes": [
-        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }
+        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped", "bindMounts": [] }
       ],
       "send": [
         { "fail": "check_failed" },
@@ -407,7 +407,7 @@
       ],
       "welcome": { "sendVersion": 0 },
       "boxes": [
-        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }
+        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped", "bindMounts": [] }
       ],
       "send": [
         { "fail": "unit_active" },
@@ -429,7 +429,7 @@
       ],
       "welcome": { "sendVersion": 0 },
       "boxes": [
-        { "box": "b-6", "label": "up", "harnesses": ["claude"], "phase": "running", "router": "recovering" }
+        { "box": "b-6", "label": "up", "harnesses": ["claude"], "phase": "running", "router": "recovering", "bindMounts": [] }
       ],
       "send": [
         { "t": "box.start", "id": "1", "box": "b-6" },
@@ -451,7 +451,7 @@
       ],
       "welcome": { "sendVersion": 0 },
       "boxes": [
-        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }
+        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped", "bindMounts": [] }
       ],
       "send": [
         { "fail": "incompatible" },
@@ -473,7 +473,7 @@
       ],
       "welcome": { "sendVersion": 0 },
       "boxes": [
-        { "box": "b-2", "label": "half made", "harnesses": ["claude"], "phase": "stopped", "reason": "pending_install" }
+        { "box": "b-2", "label": "half made", "harnesses": ["claude"], "phase": "stopped", "reason": "pending_install", "bindMounts": [] }
       ],
       "send": [
         { "fail": "pending_install" },
@@ -493,7 +493,7 @@
       ],
       "welcome": { "sendVersion": 0 },
       "boxes": [
-        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped" }
+        { "box": "b-1", "label": "one", "harnesses": ["claude"], "phase": "stopped", "bindMounts": [] }
       ],
       "send": [
         { "fail": "setup" },

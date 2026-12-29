@@ -105,13 +105,6 @@ export interface Asked {
   folder?: string;
   reason?: string;
 }
-/** Whose settings a harness doesn't use, and how the user can change that: `command` run in the
- * agent's folder asks for it, and `answer` is the choice there that trusts the folder. */
-export interface LeftOut {
-  folders: string[];
-  command: string[];
-  answer: string;
-}
 /** What a notice of noclip's says happened to an agent: its turn ended, was interrupted or
  * ended with an error; it stopped between turns, or in the middle of its work; it didn't start,
  * or nobody can tell whether it did. `undelivered`: a message to it from the agent whose
@@ -194,12 +187,10 @@ type EventBody =
          * the agent did nothing after. */
         | "cut"
         | "error"
-        /** The agent uses no settings of `leftOut.folders`, as the user hasn't trusted them. The
-         * text is the harness's own. */
+        /** Older hubs asked for trust in a terminal. Ignore that notice. */
         | "left-out";
       target?: string;
       asked?: Asked;
-      leftOut?: LeftOut;
     } & Clip)
   | { kind: "boundary"; type: "compaction" | "rewound" }
   | { kind: "unknown"; type: string };
@@ -339,7 +330,27 @@ export type BoxReason =
  * before it can take one.
  */
 export type LoginCopy = "copied" | "none" | "failed" | "unknown" | "restart";
+/** A folder of the host that a box has bind-mounted, or is to have. Home is `~`. */
+export interface BindMount {
+  path: string;
+  /** Read-write; left out is read-only. */
+  write?: true;
+  /**
+   * Left out where the box has it as listed, or is stopped. A running box's: "next", from its next
+   * start (also where only `write` changed); "removed", mounted until the box stops; "out", left
+   * out of this start, for `why`; "unknown", the hub can't tell.
+   */
+  state?: "next" | "removed" | "out" | "unknown";
+  why?: "gone" | "link" | "no_access" | "protected" | "failed";
+  /** Known places of login keys that it is, holds or lies in. */
+  keys?: string[];
+}
 export interface Box {
+  /**
+   * The box's bind-mounted folders, one for each that's chosen or still mounted. Absent where a
+   * box can't have any.
+   */
+  bindMounts?: BindMount[];
   /** This running box program accepts attachments. */
   filesIn?: boolean;
   deletion?: { why: string; left: string[] };
@@ -429,7 +440,7 @@ export interface BoxHarness {
   terminalOnly?: string[];
   /** The program and its arguments that go on with an agent's `sessionId` in a terminal, before the session's ID. */
   terminal?: string[];
-  /** An agent runs the folder's own hooks and MCP servers, and nobody is asked: New agent says so for the host. */
+  /** An agent can run programs from the folder without asking. New agent says so for Host. */
   folderPrograms?: true;
   /** A conversation of the host's that noclip didn't start can go on here, where its row says so. */
   continues?: true;
@@ -537,10 +548,18 @@ export interface ChangeRevision {
 export type PresentedChange =
   | (ChangeRevision & { change: string; deleted?: never })
   | { change: string; revision: number; deleted: true };
-/** A row of `folder.listed`: a folder, or with `to` a link to one, which leads there. */
+/** A row of `folder.listed`: a folder, or with `to` a link to one, which leads there. With
+ * `files` asked, also a `file`, or with `to` a link to one, or a link that leads nowhere, which is
+ * `dead`. A file has `size` in bytes and `modified` in Unix milliseconds (both of the file that a
+ * link leads to), unless the filesystem didn't answer in time. A page can have no rows and still
+ * a `next`. */
 export interface FolderRow {
   name: string;
   to?: string;
+  file?: true;
+  size?: number;
+  modified?: number;
+  dead?: true;
 }
 /** A change as `change.list` has it. */
 export interface ChangeSummary {
@@ -1181,9 +1200,10 @@ export type ClientMessage =
    * The folders in a folder, only where `welcome.boxes.folders` is true, and of the host alone:
    * `box` is the host's. `folder` is as a start takes it: "" is home, else relative to home or
    * absolute. `hidden` also lists those whose names start with ".". `after` is the `next` of the
-   * rows the app has.
+   * rows the app has. With `files`, only where `welcome.boxes.browse` is true, files are listed too,
+   * after the folders.
    */
-  | { t: "folder.list"; id: string; box: string; folder: string; hidden?: boolean; after?: string }
+  | { t: "folder.list"; id: string; box: string; folder: string; hidden?: boolean; after?: string; files?: boolean }
   /** One new folder named `name` in `folder`. It replaces nothing. */
   | { t: "folder.create"; id: string; box: string; folder: string; name: string }
   | { t: "approvals.set"; id: string; m: string; term: string; hold: boolean | null }
@@ -1192,7 +1212,21 @@ export type ClientMessage =
   | ({ t: "agent.manage"; id: string } & AgentRef &
       ({ managed: true; by: AgentRef } | { managed: false; by?: never }))
   /** Box messages: api.md §2.9. `key` is saved by the app before it sends. */
-  | { t: "box.create"; id: string; key: string; label: string; harnesses: string[] }
+  | {
+      t: "box.create";
+      id: string;
+      key: string;
+      label: string;
+      harnesses: string[];
+      bindMounts?: { path: string; write?: true }[];
+    }
+  /**
+   * Gives a box a folder from its next start, or sets `write` of one it has. Without `box` it only
+   * checks the folder. The answer is `ok` with `path`, links followed, and `keys`.
+   */
+  | { t: "box.bindMounts.add"; id: string; box?: string; path: string; write?: true }
+  /** Also `ok` for a folder that isn't there. */
+  | { t: "box.bindMounts.remove"; id: string; box: string; path: string }
   | { t: "box.start" | "box.stop"; id: string; box: string }
   /** Copies the logins of these harnesses from Host into a running box, replacing its. */
   | { t: "box.copyLogin"; id: string; box: string; harnesses: string[] }
@@ -1387,11 +1421,12 @@ export type HubMessage =
    * elsewhere. `rows` are folders and links to folders, sorted, 200 at a time: `next` is there if
    * more follow. `total` counts all the rows there are to show and `hidden` those held back. `left`
    * counts folders whose names a start can't take. With `cut` the hub stopped at its safety limit,
-   * and there is no `total`.
+   * and there is no `total`. `path`, with `files`, is the real folder as an absolute path, which
+   * `file.open` takes with a row's `name` after it.
    */
   | {
       t: "folder.listed"; re: string; folder: string; from?: string; rows: FolderRow[];
-      total?: number; hidden: number; left: number; next?: string; cut?: true;
+      total?: number; hidden: number; left: number; next?: string; cut?: true; path?: string;
     }
   | { t: "folder.created"; re: string; folder: string }
   /** Both are addresses to GET: `content` serves a ChangeContent, `comments` SentChangeComment[]. */
@@ -1431,6 +1466,10 @@ export type HubMessage =
         changes?: boolean;
         /** The hub lists and creates the host's folders: `folder.list`, `folder.create`. */
         folders?: boolean;
+        /** The hub lists the files in them too, to browse: `folder.list` with `files`. */
+        browse?: boolean;
+        /** Boxes can have folders of the host bind-mounted. */
+        bindMounts?: boolean;
       };
     }
   | { t: "pong"; re?: string; now: number }
@@ -1450,8 +1489,18 @@ export type HubMessage =
         /** With reason "folder": what is wrong with it. */
         why?:
           | "missing" | "not_folder" | "no_access" | "box_home"
-          /* Of `folder.list` and `folder.create` alone. */
-          | "noclip_home" | "busy" | "slow" | "exists" | "bad_name" | "full";
+          /* Of the folder picker and of bind mounts. */
+          | "noclip_home" | "busy" | "slow"
+          /* Of `folder.create` alone. */
+          | "exists" | "bad_name" | "full"
+          /* Of a bind mount alone. */
+          | "holds" | "nested" | "too_many" | "too_long";
+        /**
+         * With "holds": what the folder holds, or lies in, that no box can have: "noclip",
+         * "box", "system" or "keys". With "nested": the folder on the list that lies in this
+         * one, or holds it, the home as `~`.
+         */
+        what?: string;
         /** The folder as the hub resolved it, the home as `~`. */
         folder?: string;
         /** What was typed, when a link led elsewhere. */
@@ -1474,6 +1523,8 @@ export type HubMessage =
       t: "ok"; re: string; box?: string; agent?: string; run?: string; noLogin?: string[];
       logins?: Record<string, LoginCopy>;
       models?: ModelChoice[]; value?: string; effort?: string; commands?: AgentCommand[];
+      /** To box.bindMounts.add: the folder as the hub has it, and the login keys known in it. */
+      path?: string; keys?: string[];
     }
   | {
       t: "agents.snapshot";

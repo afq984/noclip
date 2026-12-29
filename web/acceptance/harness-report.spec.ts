@@ -24,6 +24,7 @@ const codex: BoxHarness = {
   modes: ["bypassPermissions"],
   places: ["host"],
   terminal: ["codex", "resume"],
+  folderPrograms: true,
 };
 const agy: BoxHarness = {
   kind: "agy",
@@ -345,7 +346,7 @@ for (const size of [
       const before = await lie(page);
       for (const [name, words] of [
         ["Antigravity", runs],
-        ["Codex", can],
+        ["Codex", runs],
         ["Claude Code", runs],
         ["Antigravity", runs],
       ] as const) {

@@ -302,12 +302,6 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 		s.Context, out.Recounted = counted(f.Params, end), true
 	case f.Method == "skills/changed":
 		s.Listed, s.Changes, s.Unsaid = false, s.Changes+1, 0
-	case f.Method == "configWarning":
-		if n := leftOut(f.Params); n != nil {
-			o.Kind, o.Payload = "leftOut", payload(n)
-		} else {
-			live.Unrecognized = true
-		}
 	default:
 		live.Unrecognized = true
 	}

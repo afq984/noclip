@@ -384,17 +384,8 @@ func (v *View) Refresh(ctx context.Context, said Said) (waiting, unfinished bool
 		rows, v.unsure, unfinished = rows[:n-1], h.end, true
 	}
 	v.file, v.said = h, said
-	v.merge(v.begun(said.with(rows), fromStart), fromStart, was.end, over)
+	v.merge(said.with(rows), fromStart, was.end, over)
 	return slices.ContainsFunc(v.items, func(m *item) bool { return m.off < 0 && !m.Writing && !m.cut || m.held() }), unfinished, nil
-}
-
-// begun has the notice for the top above rows that go back to the conversation's start. It takes
-// the place of the file's first line, which has the thread's own details and shows nothing.
-func (v *View) begun(rows []conv.Entry, fromStart bool) []conv.Entry {
-	if v.said.Top == nil || !fromStart {
-		return rows
-	}
-	return slices.Insert(rows, 0, conv.Entry{ID: 1, Events: []transcript.Event{{UID: v.said.Top.Code, Kind: "notice", Notice: v.said.Top}}})
 }
 
 // merge puts the last rows of the file, which had ended at end before, in place of those it
@@ -721,7 +712,7 @@ func (v *View) Older(ctx context.Context, gen string, id int64) ([]conv.Entry, b
 	if gen != v.gen {
 		return nil, false, ErrGone
 	}
-	entries = v.begun(v.said.with(entries), fromStart && err == nil)
+	entries = v.said.with(entries)
 	for i, e := range entries {
 		e.ID = v.id(e.ID - 1)
 		entries[i] = shown(e)

@@ -5,6 +5,7 @@ import type {
   Agent, AgentCommand, AskQuestion, Box, BoxHarness, BoxQuestion, BoxReason, ClientMessage, ElsewhereWords, ErrorCode, HubMessage, ModelChoice, Reason,
   Send,
 } from "./protocol.ts";
+import { shownFolder } from "./mock-folders.ts";
 
 /** The mock hub's box messages (docs/design/api.md §2.9). Nothing here runs. */
 export type BoxReply =
@@ -30,7 +31,7 @@ export interface BoxHost {
   resumed(agent: Agent): void;
 }
 type Request = Extract<ClientMessage,
-  { t: "box.create" | "box.start" | "box.stop" | "agent.start" | "agent.stop" | "agent.resume" | "agent.models" | "agent.commands" | "agent.configure" | "agent.rename" }>;
+  { t: "box.create" | "box.start" | "box.stop" | "box.bindMounts.add" | "box.bindMounts.remove" | "agent.start" | "agent.stop" | "agent.resume" | "agent.models" | "agent.commands" | "agent.configure" | "agent.rename" }>;
 /** `undated`: the agent carries no times. */
 type Scene = { box: Pick<Box, "phase" | "router" | "reason" | "agent">; agent?: Partial<Agent>; undated?: boolean };
 
@@ -184,6 +185,22 @@ const wholeQuestions: Record<string, AskQuestion[]> = {
   ],
 };
 
+type BindMounts = NonNullable<Box["bindMounts"]>;
+/** Where the mock host keeps login keys. */
+const keyPlaces = ["~/.ssh", "~/.claude"];
+function keysIn(path: string) {
+  const inside = keyPlaces.filter((place) => path === "~" || place.startsWith(`${path}/`));
+  if (inside.length) return inside;
+  return keyPlaces.filter((place) => path === place || path.startsWith(`${place}/`));
+}
+/** Whether one of two folders, the home as `~`, lies in the other. */
+const nests = (a: string, b: string) => a !== b && (a.startsWith(`${b}/`) || b.startsWith(`${a}/`));
+const mounted = (asked: string, write?: true): BindMounts[number] => {
+  const path = shownFolder(asked);
+  const keys = keysIn(path);
+  return { path, ...(write ? { write } : {}), ...(keys.length ? { keys } : {}) };
+};
+
 const fail = (code: ErrorCode, detail?: Extract<BoxReply, { t: "err" }>["detail"]): BoxReply =>
   ({ t: "err", code, msg: code, ...(detail ? { detail } : {}) });
 const ok = (result: Omit<Extract<HubMessage, { t: "ok" }>, "re" | "t"> = {}): BoxReply => ({ t: "ok", ...result });
@@ -242,7 +259,7 @@ export class MockBoxes {
       terminal: ["claude", "--resume"], folderPrograms: true, continues: true,
     },
     { kind: "codex", name: "Codex", agents: false, places: ["host"], models: true, modelNextTurn: true, asSet: true, midTurn: true, files: true,
-      commands: ["compact", "review"], bare: ["compact"], alone: ["compact", "review"], terminalOnly: ["clear", "diff", "goal", "init", "new", "status"], terminal: ["codex", "resume"] },
+      commands: ["compact", "review"], bare: ["compact"], alone: ["compact", "review"], terminalOnly: ["clear", "diff", "goal", "init", "new", "status"], terminal: ["codex", "resume"], folderPrograms: true },
   ];
   private host: BoxHost;
   private keys = new Map<string, { sig: string; box: string; agent?: string; run?: string }>();
@@ -293,6 +310,59 @@ export class MockBoxes {
   readonly stopKeys: string[] = [];
   /** Why boxes are off, when they are. */
   off?: string;
+  /** Whether the hub offers bind mounts. */
+  binds = false;
+  /** Folders added to a running box, which it doesn't have before it starts again. */
+  private notYet = new WeakSet<NonNullable<Box["bindMounts"]>[number]>();
+  private mountRefusals: NonNullable<Extract<BoxReply, { t: "err" }>["detail"]>[] = [];
+  offerBindMounts(offered: boolean) {
+    this.binds = offered;
+    for (const box of this.boxes) {
+      if (box.kind === "host") continue;
+      if (offered) box.bindMounts ??= [];
+      else delete box.bindMounts;
+      this.host.boxChanged(box);
+    }
+  }
+  /** The next request that names a folder to mount is refused with this. */
+  refuseMount(why: Omit<NonNullable<Extract<BoxReply, { t: "err" }>["detail"]>, "reason">) {
+    this.mountRefusals.push({ reason: "folder", ...why });
+  }
+  private bindMount(q: Extract<Request, { t: "box.bindMounts.add" | "box.bindMounts.remove" }>): BoxReply {
+    if (!this.binds) return fail("not_supported");
+    if (q.t === "box.bindMounts.add") {
+      const refused = this.mountRefusals.shift();
+      if (refused) return fail("bad_request", { folder: shownFolder(q.path), ...refused });
+    }
+    // Without a box the folder is only looked at.
+    if (q.t === "box.bindMounts.add" && q.box === undefined) {
+      const { path, keys } = mounted(q.path);
+      return ok({ path, ...(keys ? { keys } : {}) });
+    }
+    const box = this.boxes.find((b) => b.box === q.box);
+    if (!box?.bindMounts) return fail("not_found");
+    const path = shownFolder(q.path);
+    const up = box.phase === "running";
+    const old = box.bindMounts.find((m) => m.path === path);
+    let mounts = box.bindMounts;
+    const other = q.t === "box.bindMounts.add" && mounts.find((m) => m.state !== "removed" && nests(m.path, path));
+    if (other) return fail("bad_request", { reason: "folder", why: "nested", folder: path, what: other.path });
+    if (q.t === "box.bindMounts.remove") {
+      // What a running box has stays until it stops.
+      mounts = up && old && !this.notYet.has(old) && old.state !== "out"
+        ? mounts.map((m) => (m === old ? { ...m, state: "removed" as const } : m))
+        : mounts.filter((m) => m !== old);
+    } else {
+      const next: BindMounts[number] = mounted(q.path, q.write);
+      const kept = old?.state === "removed" && !!old.write === !!q.write;
+      if (up && !kept) next.state = "next";
+      if (up && (!old || this.notYet.has(old))) this.notYet.add(next);
+      mounts = old ? mounts.map((m) => (m === old ? next : m)) : [...mounts, next];
+    }
+    box.bindMounts = mounts;
+    this.host.boxChanged(box);
+    return q.t === "box.bindMounts.add" ? ok({ path }) : ok();
+  }
   load(name: keyof typeof boxScenarios | "old-hub" | "off" | "off-recorded" | "host" | "host-failed" | "host-mixed") {
     // The host's agents in the order they were started: at work, and ended in each way.
     if (name === "host-mixed") {
@@ -378,6 +448,11 @@ export class MockBoxes {
     if (startsItself(box)) this.set(box, "running");
   }
   private set(box: Box, phase: Box["phase"], reason?: BoxReason) {
+    // A start mounts what's listed, and a stop ends what was.
+    if (box.bindMounts && box.phase !== phase && (phase === "running" || phase === "stopped"))
+      box.bindMounts = box.bindMounts
+        .filter((m) => m.state !== "removed")
+        .map(({ state, why, ...m }) => (state === "out" ? { ...m, state, ...(why ? { why } : {}) } : m));
     if (box.kind !== "host" && box.phase !== phase) {
       if (phase === "running") box.filesIn = true;
       else delete box.filesIn;
@@ -512,7 +587,7 @@ export class MockBoxes {
     return this.take("unacknowledged", "write_unknown", "not_written", "harness_refused", "waiting", "turn_ending");
   }
   handle(device: string, q: ClientMessage): BoxReply | undefined {
-    if (!/^(box\.(create|start|stop|delete)|agent\.(start|stop|resume|discard|models|commands|configure|rename))$/.test(q.t)) return;
+    if (!/^(box\.(create|start|stop|delete|bindMounts\.add|bindMounts\.remove)|agent\.(start|stop|resume|discard|models|commands|configure|rename))$/.test(q.t)) return;
     // An older hub doesn't know the message.
     if (!this.harnesses) return fail("bad_request");
     // After the first trial.
@@ -524,6 +599,8 @@ export class MockBoxes {
       case "box.create": return this.create(device, r);
       case "box.start":
       case "box.stop": return this.power(r.box, r.t === "box.start");
+      case "box.bindMounts.add":
+      case "box.bindMounts.remove": return this.bindMount(r);
       case "agent.start": return this.start(device, r);
       case "agent.commands": {
         const a = this.host.agents().find((a) => a.box?.box === r.box.box && a.box.agent === r.box.agent);
@@ -544,7 +621,7 @@ export class MockBoxes {
     if (!q.label || size(q.label) > boxLimits.label || control.test(q.label) || !harnesses.every((h) => this.harnesses!.some((known) => known.kind === h)))
       return fail("bad_request");
     const key = `${device}/create/${q.key}`;
-    const sig = JSON.stringify([q.label, harnesses]);
+    const sig = JSON.stringify([q.label, harnesses, q.bindMounts ?? []]);
     const old = this.keys.get(key);
     if (old && old.sig !== sig) return fail("rid_conflict");
     let box = this.boxes.find((b) => b.box === old?.box);
@@ -554,7 +631,16 @@ export class MockBoxes {
       const unsupported = this.harnesses!.find((h) => harnesses.includes(h.kind) && !startsIn(h, "box"));
       if (unsupported) return { t: "err", code: "box_failed", msg: `the hub can't start ${unsupported.name} in a box`, detail: { reason: "setup" } };
       if (this.take("setup")) return fail("box_failed", { reason: "setup" });
-      box = { box: `b-mock${++this.n}`, label: q.label, harnesses, phase: "creating" };
+      // A refused folder makes no box.
+      const paths = (q.bindMounts ?? []).map((m) => shownFolder(m.path));
+      const inner = paths.findIndex((a, i) => paths.slice(0, i).some((b) => nests(a, b)));
+      const refused = q.bindMounts?.length
+        ? (this.mountRefusals.shift() ?? (inner < 0 ? undefined : { reason: "folder", why: "nested" as const,
+            folder: paths[inner]!, what: paths.slice(0, inner).find((b) => nests(paths[inner]!, b))! }))
+        : undefined;
+      if (refused) return fail("bad_request", refused);
+      box = { box: `b-mock${++this.n}`, label: q.label, harnesses, phase: "creating",
+        ...(this.binds ? { bindMounts: (q.bindMounts ?? []).map((m) => mounted(m.path, m.write)) } : {}) };
       this.keys.set(key, { sig, box: box.box });
       this.boxes.push(box);
       this.host.boxChanged(box);
