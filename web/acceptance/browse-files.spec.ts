@@ -321,3 +321,31 @@ test("a hub that lists no files offers none", async ({ page }) => {
     0,
   );
 });
+
+for (const { name, ...viewport } of sizes)
+  test(`${name}: the rows stand under the head's own marks and title`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await open(page);
+    await browse(page);
+    await expect(row(page, "todo.md")).toBeVisible();
+    const box = async (selector: string) =>
+      (await files(page).locator(selector).first().boundingBox())!;
+    const middle = async (selector: string) => {
+      const { x, width } = await box(selector);
+      return x + width / 2;
+    };
+    expect(await middle(".folder-row svg")).toBeCloseTo(
+      await middle(".viewer-close svg"),
+      0,
+    );
+    expect(await middle(".folder-type svg")).toBeCloseTo(
+      await middle(".viewer-bar > .icon-btn:last-child svg"),
+      0,
+    );
+    expect((await box(".folder-name")).x).toBeCloseTo(
+      (await box(".viewer-details b")).x,
+      0,
+    );
+  });

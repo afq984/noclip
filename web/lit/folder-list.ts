@@ -564,7 +564,7 @@ export class HubFolderList extends SignalWatcher(LitElement) {
       : nothing;
     // A link that leads nowhere.
     if (row.dead)
-      return html`<button type="button" class="folder-row folder-dead" disabled>
+      return html`<button type="button" class="folder-row" disabled>
         ${icon("file")}${name}
       </button>`;
     if (!row.file)
