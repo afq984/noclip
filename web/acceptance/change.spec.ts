@@ -1883,6 +1883,70 @@ test("a deleted change takes other agents' waiting comments too, and leaves sent
   ).toHaveCount(0);
 });
 
+test.describe("a message with comments on a change, at a hub that offers none", () => {
+  test.use({ viewport: { width: 1106, height: 723 } });
+  const refused = "Not sent: this hub can't take comments on changes.";
+  /** Comments on a line and writes the message, not yet sent. */
+  async function written(page: Page) {
+    await ready(page);
+    await show(page, await kept(page));
+    await gutter(page, "orders/handler.go", "line 33").click();
+    await field(page, "line 33").fill("Why?");
+    await add(page);
+    await page.getByTestId("composer-input").fill("See this.");
+    await record(page);
+  }
+  /** The next connection is to an older hub. */
+  const olderHub = (page: Page) =>
+    page.evaluate(() => {
+      window.__mockHub!.offerChanges(false);
+      window.__mockHub!.online(false);
+      window.__mockHub!.online(true);
+    });
+
+  test("doesn't go: written while the connection was away", async ({
+    page,
+  }) => {
+    await written(page);
+    await page.evaluate(() => window.__mockHub!.online(false));
+    await page.getByTestId("composer-send").click();
+    await expect(page.getByTestId("pending-message")).toContainText(
+      "See this.",
+    );
+    await olderHub(page);
+    await expect(page.getByTestId("send-refusal")).toContainText(refused);
+    await expect(page.getByTestId("pending-message")).toContainText("Why?");
+    expect(await sent(page)).toEqual([]);
+    // Edit gives the words and the comment back.
+    await page.getByRole("button", { name: "Edit" }).click();
+    await expect(page.getByTestId("composer-input")).toHaveValue("See this.");
+    await expect(chip(page)).toContainText("1 comment");
+  });
+
+  test("isn't tried again: one that the hub couldn't take yet", async ({
+    page,
+  }) => {
+    await written(page);
+    await page.evaluate(() => {
+      const store = document.querySelector("hub-transcript")!.model;
+      const ask = store.askRequest.bind(store);
+      // The hub with changes says "not now" to the first try.
+      store.askRequest = async (message) => {
+        if (message.t !== "box.send") return ask(message);
+        (window as unknown as { sent: unknown[] }).sent.push(message.payload);
+        return { t: "err", re: message.id, code: "busy", retry: true, msg: "" };
+      };
+    });
+    await page.getByTestId("composer-send").click();
+    await expect.poll(async () => (await sent(page)).length).toBe(1);
+    await olderHub(page);
+    await expect(page.getByTestId("send-refusal")).toContainText(refused);
+    // Past the time of the next try.
+    await page.waitForTimeout(6000);
+    expect(await sent(page)).toHaveLength(1);
+  });
+});
+
 test("a hub that stops offering changes leaves waiting comments, and nothing to send them with", async ({
   page,
 }) => {

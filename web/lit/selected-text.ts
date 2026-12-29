@@ -1,4 +1,5 @@
 import type { CommentSelection } from "../shared/protocol.ts";
+import { written } from "./code-lines.ts";
 import { rowsInRange } from "./line-blocks.ts";
 import type { Range as Lines } from "./line-picking.ts";
 import { sourcePlace } from "./source-place.ts";
@@ -36,8 +37,9 @@ function read(row: Element): Read {
       continue;
     }
     const data = node as Text;
+    const source = written(data);
     for (let i = 0; i < data.length; i++) {
-      const unit = data.data[i]!;
+      const unit = source[i]!;
       if (!code && /\s/.test(unit)) {
         space = !!text;
         continue;
@@ -232,7 +234,7 @@ export function wordsInText(block: Element, selected: string): Range[] {
   const walk = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
   for (let node = walk.nextNode(); node; node = walk.nextNode()) {
     nodes.push({ node: node as Text, from: text.length });
-    text += (node as Text).data;
+    text += written(node as Text);
   }
   const at = text.indexOf(selected);
   if (!selected || at < 0 || text.indexOf(selected, at + 1) >= 0) return [];

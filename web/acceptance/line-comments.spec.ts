@@ -702,6 +702,51 @@ test.describe("desk", () => {
       .toEqual([words]);
   });
 
+  test("words from a line of very many marks are sent as the file has them", async ({
+    page,
+  }) => {
+    await open(page);
+    const words = "a\u202edcb";
+    await page.evaluate(
+      ({ to, text }) => {
+        const bytes = new TextEncoder().encode(text);
+        window.__mockHub!.setFile(to, {
+          kind: "text",
+          size: bytes.length,
+          modified: 1,
+          data: btoa(String.fromCharCode(...bytes)),
+        });
+      },
+      { to: path, text: `${words}${"\u200f".repeat(600)}\n` },
+    );
+    await file(page);
+    await record(page);
+    await code_(page, 1).evaluate((line) => {
+      const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+      const places: [Node, number][] = [];
+      while (walk.nextNode() && places.length < 5)
+        for (let i = 0; i < (walk.currentNode as Text).length; i++)
+          places.push([walk.currentNode, i]);
+      const range = document.createRange();
+      range.setStart(...places[0]!);
+      range.setEnd(places[4]![0], places[4]![1] + 1);
+      getSelection()!.removeAllRanges();
+      getSelection()!.addRange(range);
+    });
+    // The line shows signs, its marks being too many to name each.
+    expect(await selectedNow(page)).toBe("a\ufffddcb");
+    await page.mouse.up();
+    await button(page).click();
+    await writing(page).fill("backwards?");
+    await writing(page).press("Enter");
+    await close(page);
+    await send(page).click();
+    await expect.poll(() => sent(page)).toHaveLength(1);
+    expect(await sentComments(page)).toMatchObject([
+      { selection: { text: words, from: 0, to: 5 } },
+    ]);
+  });
+
   test("a hub that takes no comments offers none", async ({ page }) => {
     await open(page);
     await page.evaluate(() => window.__mockHub!.offerComments(false));

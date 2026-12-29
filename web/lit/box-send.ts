@@ -515,6 +515,11 @@ export class BoxSends {
     let next = Infinity;
     for (const m of this.all) {
       if (m.state || m.first || m.rejected || m.elsewhere) continue;
+      if (this.refused(model, m)) {
+        this.change(m.rid, { rejected: "no_changes" });
+        void this.save(model);
+        continue;
+      }
       const agent = `${m.box}/${m.agent}`;
       if (agents.has(agent)) continue;
       agents.add(agent);
@@ -537,6 +542,12 @@ export class BoxSends {
     }
     if (next < Infinity)
       this.timer = setTimeout(() => this.pump(model), next - Date.now());
+  }
+  /** A comment on a change goes only to a hub that has offered changes: an older one passes the
+   * anchor over and takes it for a comment on the file of that path. Asked in `pump`, which runs
+   * only after a welcome, and a `post` under way stops at the next one. */
+  private refused(model: HubStore, m: BoxMessage) {
+    return !model.boxSupport?.changes && m.comments?.some((c) => c.change);
   }
   private async post(model: HubStore, rid: string) {
     const m = this.find(rid)!;

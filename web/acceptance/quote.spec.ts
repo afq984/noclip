@@ -68,6 +68,25 @@ const settled = (page: Page) =>
 test.describe("at a desk", () => {
   test.use({ viewport: { width: 1106, height: 723 } });
 
+  test("a line of code with very many marks isn't offered: a quote would have signs for them", async ({
+    page,
+  }) => {
+    await open(page);
+    await say(
+      page,
+      answer(
+        `Look:\n\n\`\`\`\nfew a\u202edcb\nmany a\u202edcb${"\u200f".repeat(600)}\n\`\`\``,
+      ),
+    );
+    const lines = transcript(page).locator(".code-line");
+    await expect(lines).toHaveCount(2);
+    await select(lines.first(), "few");
+    await expect(quote(page)).toBeVisible();
+    await select(lines.last(), "many");
+    await settled(page);
+    await expect(quote(page)).toHaveCount(0);
+  });
+
   test("a quote of selected words goes into the field, and one Undo takes it out", async ({
     page,
   }) => {

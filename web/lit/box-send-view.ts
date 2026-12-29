@@ -39,6 +39,18 @@ export function trouble(model: HubStore, m: BoxMessage): Trouble | undefined {
       why: "Not sent: this hub can't send to agents in boxes yet.",
       fault: true,
     };
+  // The app's own refusal (box-send.ts). One posted before may have arrived.
+  if (m.rejected === "no_changes")
+    return m.posted && !m.unsaved
+      ? {
+          why: `May not have arrived: this hub can't take comments on changes. ${twice}`,
+          risky: true,
+          fault: true,
+        }
+      : {
+          why: "Not sent: this hub can't take comments on changes.",
+          fault: true,
+        };
   if (m.rejected) return { why: `Not sent (${m.rejected}).`, fault: true };
   // Said elsewhere of a message's text, which isn't what was too much.
   if (m.files && m.state?.state === "done" && m.state.reason === "too_large")

@@ -53,12 +53,27 @@ const turning = /([\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069])/;
 const namedMost = 500;
 const crowded = (line: string) => line.split(turning).length >> 1 > namedMost;
 
+/** Where a crowded line has signs for its marks, the text that's written there. */
+const sources = new WeakMap<Text, string>();
+/** A text node's words as the source has them, one character for one. What's kept of a
+ * selection is read through this. */
+export const written = (node: Text) => sources.get(node) ?? node.data;
+
 /** A text with each such mark alone in an element that keeps its effect in, and names it in front.
  * The mark stays in the text, so that selections and copies count as before. In a crowded line
- * it's replaced, one character for one. */
+ * it's shown replaced, one character for one. */
 function marked(text: string, full: boolean): (string | HTMLElement)[] {
   if (!turning.test(text)) return [text];
-  if (full) return [text.replace(new RegExp(turning, "g"), "\ufffd")];
+  if (full) {
+    const shown = document.createTextNode(
+        text.replace(new RegExp(turning, "g"), "\ufffd"),
+      ),
+      span = document.createElement("span");
+    span.className = "code-crowded";
+    span.append(shown);
+    sources.set(shown, text);
+    return [span];
+  }
   return text.split(turning).flatMap((piece, i): (string | HTMLElement)[] => {
     if (!(i % 2)) return piece ? [piece] : [];
     const span = document.createElement("span");

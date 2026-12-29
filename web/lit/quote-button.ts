@@ -93,7 +93,13 @@ export class HubQuote extends LitElement {
     const section = this.closest("[data-testid=conversation]");
     if (!selection || selection.isCollapsed || !section) return "";
     const parts = [...section.querySelectorAll("hub-transcript, hub-ask")];
-    return inConversation(selection.getRangeAt(0), parts)
+    const range = selection.getRangeAt(0);
+    // A crowded line of code shows signs for its marks, and a quote would have those in place
+    // of what's written (code-lines.ts).
+    const crowded = [...section.querySelectorAll(".code-crowded")].some(
+      (line) => range.intersectsNode(line),
+    );
+    return !crowded && inConversation(range, parts)
       ? asQuote(selection.toString())
       : "";
   }
