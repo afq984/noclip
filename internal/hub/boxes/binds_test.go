@@ -300,11 +300,12 @@ func TestBindMountsAfterRestart(t *testing.T) {
 // An agent can start in a bind mount that the box has now and in a folder of
 // one, and in nothing else under /host.
 func TestStartInBindMount(t *testing.T) {
-	f := newFleet(t, 1)
-	root := t.TempDir()
+	// Before the fleet, so that it is put back when nothing of the fleet runs
+	// that may read it.
 	was := bindDir
-	bindDir = filepath.Join(root, "host")
+	bindDir = filepath.Join(t.TempDir(), "host")
 	t.Cleanup(func() { bindDir = was })
+	f := newFleet(t, 1)
 	cli := filepath.Join(f.s.Home, ".local/bin/claude")
 	check(t, os.MkdirAll(filepath.Dir(cli), 0700))
 	check(t, os.WriteFile(cli, []byte("#!/bin/sh\npwd >where\nexec /bin/cat >/dev/null\n"), 0700))
