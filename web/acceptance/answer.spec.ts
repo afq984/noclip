@@ -252,6 +252,81 @@ for (const size of sizes)
     ).toBe(code);
   });
 
+for (const size of sizes)
+  for (const reading of ["the end", "the code's beginning"])
+    test(`Code that comes while the answer is written moves nothing under one who reads ${reading}, ${size.name}`, async ({
+      newPage,
+    }) => {
+      const page = await newPage({
+        viewport: { width: size.width, height: size.height },
+        hasTouch: size.touch,
+        isMobile: size.touch,
+      });
+      await page.goto("/a/box:host/a-6-working?mock=1&scenario=box-host-mixed");
+      await expect(page.getByTestId("app-ready")).toBeAttached();
+      const step = `next(${"argument, ".repeat(12)}last)`;
+      const text = `Here it is.\n\n\`\`\`go\n// ${"Why it is so. ".repeat(8)}\nfunc all() {\n${`\t\t${step} /* why\n    not */\n\n`.repeat(8)}}\n\`\`\`\n\nThat's all.`;
+      // A frame for each piece: two in one could hide what the first one moved.
+      const write = (to: number) =>
+        page.evaluate(
+          async ([before, text]) => {
+            window.__mockHub!.appendEvents("box:host", "claude/a-6-working", [
+              { id: "899:0", kind: "text", text: before! },
+              { id: "900:0", kind: "user", source: "prompt", text: "Go on." },
+              { id: "901:0", kind: "text", text: text! },
+            ]);
+            await new Promise((next) => requestAnimationFrame(next));
+          },
+          ["One line of many.\n\n".repeat(30), text.slice(0, to)],
+        );
+      const first = page.locator(".code-wrap code").first();
+      let to = text.indexOf("next(");
+      await write(to);
+      await expect(first).toBeVisible();
+      const log = page.getByTestId("transcript");
+      const end = reading === "the end";
+      if (!end) {
+        await log.evaluate((el) => (el.scrollTop -= 200));
+        await expect(
+          page.getByRole("button", { name: /Latest/ }),
+        ).toBeVisible();
+      }
+      await log.evaluate((el, end) => {
+        const code = el.querySelector(".code-wrap")!;
+        const top = code.getBoundingClientRect().top;
+        const seen = { from: code.clientHeight, height: 0, off: 0, shrank: 0 };
+        Object.assign(window, { seen });
+        const look = () => {
+          const now = code.isConnected ? code.getBoundingClientRect() : null;
+          const off = !now
+            ? Infinity
+            : end
+              ? el.scrollHeight - el.clientHeight - el.scrollTop
+              : Math.abs(now.top - top);
+          seen.off = Math.max(seen.off, off);
+          seen.shrank = Math.max(seen.shrank, seen.height - (now?.height ?? 0));
+          seen.height = now?.height ?? 0;
+          requestAnimationFrame(look);
+        };
+        look();
+      }, end);
+      while (to < text.length) await write((to += 23));
+      await expect(log).toContainText("That's all.");
+      const seen = await page.evaluate(async () => {
+        await new Promise((next) =>
+          requestAnimationFrame(() => requestAnimationFrame(next)),
+        );
+        return (
+          window as unknown as {
+            seen: Record<"from" | "height" | "off" | "shrank", number>;
+          }
+        ).seen;
+      });
+      expect(seen.height).toBeGreaterThan(seen.from + 300);
+      expect(seen.off).toBeLessThanOrEqual(1);
+      expect(seen.shrank).toBeLessThanOrEqual(1);
+    });
+
 test("Code shows its comments, strings and keywords", async ({ newPage }) => {
   const { prose } = await answer(
     newPage,
