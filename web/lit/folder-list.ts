@@ -181,7 +181,12 @@ export class HubFolderList extends SignalWatcher(LitElement) {
   }
   /** Reads the folder that's shown anew; its rows stay until the answer is there. */
   reload() {
-    void this.read(this.asked, undefined, this.listed?.rows.length ?? 0);
+    this.reread(this.asked);
+  }
+  /** Reads `folder` anew. If it's the one that's shown, as many rows as it has come again. */
+  private reread(folder: string) {
+    const shown = this.listed?.folder === folder ? this.listed.rows.length : 0;
+    void this.read(folder, undefined, shown);
   }
   /** Opens the field for a new folder, or closes it. */
   newFolder() {
@@ -291,6 +296,8 @@ export class HubFolderList extends SignalWatcher(LitElement) {
       ) {
         this.moreTrouble = short;
         this.moreAsked = false;
+        // Not all of the folder has come, so nothing is told of a new one in it by this.
+        this.sought = undefined;
         return;
       }
       this.moreTrouble = short;
@@ -368,7 +375,7 @@ export class HubFolderList extends SignalWatcher(LitElement) {
     if (creating !== this.creating) {
       // Given up, and made all the same: the rows show what is there.
       if (reply?.t === "folder.created" && this.listed?.folder === outer)
-        void this.read(outer);
+        this.reload();
       return;
     }
     if (reply?.t === "folder.created") return this.go(reply.folder);
@@ -383,7 +390,7 @@ export class HubFolderList extends SignalWatcher(LitElement) {
     // What's wrong is the folder around it, which is read again to say so.
     if (why && outerRefusals.includes(why)) {
       this.closeField();
-      void this.read(outer);
+      this.reread(outer);
       return;
     }
     // "no_access" says that nothing can be written here, or that the folder is closed to us by
@@ -422,7 +429,7 @@ export class HubFolderList extends SignalWatcher(LitElement) {
     this.creating++;
     this.making = undefined;
     this.sought = fresh ? { folder, name } : undefined;
-    void this.read(folder);
+    this.reread(folder);
   }
   protected updated(changed: Map<PropertyKey, unknown>) {
     if (!this.model.online) {

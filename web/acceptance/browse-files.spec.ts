@@ -514,3 +514,36 @@ test("phone: the folder in a file's head opens, however long its path", async ({
   await expect(view(page)).toHaveCount(0);
   await expect(row(page, "x.txt")).toBeVisible();
 });
+
+test("a new folder made late, or with its answer lost, leaves every row", async ({
+  page,
+}) => {
+  await page.setViewportSize(sizes[0]!);
+  await open(page, "/home/me/d", ninety);
+  await page.evaluate(() => window.__mockHub!.folderPage(40));
+  await setFile(page, "/home/me/d/file-60", "sixty\n");
+  await browse(page);
+  await expect(rows(page)).toHaveCount(40);
+  await files(page).getByRole("button", { name: "Show more" }).click();
+  await expect(rows(page)).toHaveCount(80);
+  await newFolder(page, "newer");
+  await page.evaluate(() => window.__mockHub!.holdFolders(true));
+  await files(page).getByRole("button", { name: "Create" }).click();
+  await row(page, "file-60").click();
+  await expect(view(page)).toContainText("sixty");
+  await page.evaluate(() => window.__mockHub!.holdFolders(false));
+  await page.waitForTimeout(500);
+  await page.goBack();
+  await expect(rows(page)).toHaveCount(80);
+  // And where nobody knows whether it was made, with the name still in the field.
+  await newFolder(page, "other");
+  await page.evaluate(() =>
+    window.__mockHub!.refuseFolder({ why: "slow", folder: "~/d" }),
+  );
+  await files(page).getByRole("button", { name: "Create" }).click();
+  await expect(
+    files(page).getByRole("button", { name: "Create" }),
+  ).toBeEnabled();
+  await page.waitForTimeout(500);
+  await expect(rows(page)).toHaveCount(80);
+});
