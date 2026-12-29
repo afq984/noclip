@@ -437,11 +437,20 @@ for (const size of sizes) {
       await expect(
         sheet.getByRole("button", { name: "Stop box…" }),
       ).toBeInViewport({ ratio: 1 });
+      // The keyboard goes to no row that's behind it.
+      const foot = sheet.locator(".mounts-foot");
+      await sheet.getByLabel("Access to ~/a").focus();
+      for (let n = 0; n < 31; n++) {
+        const at = (await page.locator(":focus").boundingBox())!;
+        expect(at.y + at.height).toBeLessThanOrEqual(
+          (await foot.boundingBox())!.y,
+        );
+        await page.keyboard.press("Tab");
+      }
       // And covers none of what's under the rows, once that is scrolled to.
       await sheet.evaluate((el) => el.scrollTo(0, el.scrollHeight));
       const last = (await sheet.getByText("under /host.").boundingBox())!;
-      const foot = (await sheet.getByText("Restart required").boundingBox())!;
-      expect(last.y + last.height).toBeLessThan(foot.y);
+      expect(last.y + last.height).toBeLessThan((await foot.boundingBox())!.y);
     });
   });
 }

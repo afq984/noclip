@@ -832,7 +832,7 @@ hub-agents .pane-header .reload {
 .box-sheet-title + .sheet-changes {
   margin-top: var(--space-3);
 }
-.sheet-changes > p {
+.sheet .sheet-changes > p {
   margin-block: 0 var(--space-2);
   color: var(--text-muted);
   font-size: var(--text-sm);
@@ -8455,7 +8455,10 @@ hub-mount-picker {
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
 }
-/* In sight however many folders there are. */
+/* In sight however many folders there are. What the keyboard goes to stops above it. */
+.sheet:has(> .mounts-foot) {
+  scroll-padding-bottom: 8.5rem;
+}
 .mounts-foot {
   position: sticky;
   bottom: calc(-1 * var(--space-5));
