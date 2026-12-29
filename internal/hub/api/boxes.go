@@ -749,8 +749,8 @@ func (s *Server) welcomeBoxes(ctx context.Context, device string, welcome map[st
 	}
 	if s.Boxes.Attach != nil {
 		told["attach"] = s.Boxes.Attach
-		if s.reviews("host") {
-			told["changes"] = true
+		if s.reviews() {
+			told["changes"], told["boxChanges"] = true, true
 		}
 	}
 	if s.Boxes.Attach != nil || s.Boxes.FileOut != nil {

@@ -400,11 +400,7 @@ func (r records) admit(ctx context.Context, s boxSend, router *router, limits se
 	if !s.valid() || s.Kind != "text" {
 		return out, sendError("bad_request")
 	}
-	for _, comment := range s.Comments {
-		if comment.Change != nil && s.Box != launch.HostID {
-			return out, sendError("not_supported")
-		}
-	}
+	onChange := slices.ContainsFunc(s.Comments, func(c transcript.Comment) bool { return c.Change != nil })
 	// noted is the message as the agent gets it: the comments written out under
 	// the words, and under those the files' note.
 	noted, fits := s, commentsFit(s.Text, s.Comments)
@@ -469,7 +465,7 @@ func (r records) admit(ctx context.Context, s boxSend, router *router, limits se
 			reason = "held_too_long"
 		case len(s.Text) > limits.Text:
 			reason = "too_large"
-		case reason == "" && !takes && (len(s.Blocks) > 0 || s.Box == launch.HostID && len(s.Comments) > 0):
+		case reason == "" && !takes && (len(s.Blocks) > 0 || onChange || s.Box == launch.HostID && len(s.Comments) > 0):
 			reason = "not_supported"
 		case reason == "" && !fits:
 			reason = "too_large"

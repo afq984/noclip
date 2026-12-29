@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"log"
-	"time"
 
 	"github.com/afq984/noclip/internal/box/wire"
 )
@@ -51,7 +50,7 @@ func (db records) retire(ctx context.Context, m *Manager, b box, reason string, 
 // reopen opens the box that reconnect caught up with, once each agent has its
 // Initialize.
 func (db records) reopen(ctx context.Context, m *Manager, b box, p outputPass) (box, outputPass, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := m.openContext(ctx, b.ID)
 	defer cancel()
 	r := p.owner
 	m.mu.Lock()

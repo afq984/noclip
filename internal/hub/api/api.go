@@ -369,7 +369,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 	if s.Boxes != nil {
 		s.welcomeBoxes(ctx, d.ID, welcome)
 	}
-	if s.reviews("host") {
+	if s.reviews() {
 		// Queue notices even while writing welcome. The writer starts below.
 		s.connMu.Lock()
 		s.conns[c] = socketState{cancel: cancel, reviews: x.out}

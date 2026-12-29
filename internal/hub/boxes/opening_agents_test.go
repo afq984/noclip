@@ -420,3 +420,29 @@ func TestOpenLeavesOldRouter(t *testing.T) {
 	wantTold(t, &log, "running recovering ", "running  ")
 	receive(t, sent)
 }
+
+// The log says, once, that opening a box ran into its limit: on a start, and
+// where the hub opens it by itself. A stop that runs out says nothing of it.
+func TestOpenLimitSaid(t *testing.T) {
+	f := newFleet(t, 1)
+	id := f.ids[0]
+	check(t, f.m.SetRunning(t.Context(), id, f.s, true))
+	f.opened(t, id)
+	f.m.openLimit = 200 * time.Millisecond
+	s := f.s
+	s.Unit = func(ctx context.Context, _, _ string) (string, error) {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	said := func(do func()) int {
+		t.Helper()
+		var out strings.Builder
+		log.SetOutput(&out)
+		do()
+		log.SetOutput(os.Stderr)
+		return strings.Count(out.String(), "box "+id+": opening or reconnecting it ran into the 200ms limit")
+	}
+	if n := said(func() { f.m.SetRunning(t.Context(), id, s, true) }); n != 1 {
+		t.Fatal("a start", n)
+	}
+}

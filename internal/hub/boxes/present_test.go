@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/changes"
 	"github.com/afq984/noclip/internal/hub/history"
 	"github.com/afq984/noclip/internal/msgwire"
@@ -18,12 +19,8 @@ import (
 func TestPresentChange(t *testing.T) {
 	f := newTalkers(t)
 	who := f.owner(t, "host", "home")
-	other := f.owner(t, f.made, "away")
 	q := msgwire.Request{Op: "present", Key: "one", Title: "First", Diff: []byte("--- one\n+++ two\n@@ -1 +1 @@\n-old\n+new\xff\n"),
 		JJ: &msgwire.JJ{Commit: strings.Repeat("a", 40), Change: strings.Repeat("z", 32), Parents: []string{strings.Repeat("b", 40), strings.Repeat("c", 40)}}}
-	if a := f.request(t, f.made, other, q); a.Error != "not_supported" {
-		t.Fatal(a)
-	}
 	ask := func(q msgwire.Request) msgwire.Answer { return f.request(t, "host", who, q) }
 	for _, bad := range []msgwire.Request{
 		{Op: "present", Key: "a", Title: "bad", Diff: []byte("garbage")},
@@ -133,6 +130,74 @@ func TestPresentOnAnothersChange(t *testing.T) {
 	_, err = f.db.DB.Exec("UPDATE change_revisions SET session=CASE agent WHEN ? THEN ? ELSE 'before' END", first.Agent, session)
 	check(t, err)
 	present(second, "three", "c1", 7)
+}
+
+// A box's agents present as the host's do. A change is of its box: the same
+// number in another box is another change, which nothing from here reaches.
+func TestPresentInBox(t *testing.T) {
+	f := newPlayers(t)
+	f.m.TakeFiles(Attachments{f.db.BlobDir(), t.TempDir(), blob.DefaultLimits()})
+	boxed := f.owner(t, f.made, "away")
+	const patch = "--- x\n+++ x\n@@ -1 +1 @@\n-old\n+new\n"
+	present := func(box string, who StartedAgent, key, change string) msgwire.Answer {
+		return f.request(t, box, who, msgwire.Request{Op: "present", Key: key, Title: key, Change: change, Diff: []byte(patch)})
+	}
+	for _, key := range []string{"one", "two"} {
+		if a := present("host", f.boss, key, ""); !a.OK {
+			t.Fatal(a)
+		}
+	}
+	if a := present(f.made, boxed, "early", "c1"); a.Error != "not_found" {
+		t.Fatal(a)
+	}
+	if a := present(f.made, boxed, "mine", ""); !a.OK || a.Change != "c1" || a.Revision != 1 {
+		t.Fatal(a)
+	}
+	// What the command prints in the box, which the hub finds in the step's output.
+	out := "Presented change c1, revision 1 (1 file, +1 −1). The user can open it under Changes. For a new version, present again with --change c1.\n"
+	result := &transcript.ToolResult{Clip: transcript.Clip{Text: out}}
+	f.m.mark(viewKey{f.made, boxed.Agent}, []conv.Entry{{Events: []transcript.Event{{Result: result}}}}, nil)
+	if result.Presented == nil || result.Presented.Title != "mine" {
+		t.Fatal(result.Presented)
+	}
+	if a := present(f.made, boxed, "next", "c1"); !a.OK || a.Revision != 2 {
+		t.Fatal(a)
+	}
+	// The host has c2, the box doesn't.
+	if a := present(f.made, boxed, "theirs", "c2"); a.Error != "not_found" {
+		t.Fatal(a)
+	}
+	revisions := func(box string, n int) (got int) {
+		t.Helper()
+		check(t, f.db.DB.QueryRow("SELECT count(*) FROM change_revisions WHERE box=? AND number=?", box, n).Scan(&got))
+		return got
+	}
+	if revisions("host", 1) != 1 || revisions("host", 2) != 1 || revisions(f.made, 1) != 2 || revisions(f.made, 2) != 0 {
+		t.Fatal("a revision went to another box's change")
+	}
+	comment := transcript.Comment{Path: "x", Line: 1, Lines: []string{"new"}, Text: "Why here?", Change: &transcript.CommentOnChange{ID: "c1", Revision: 2, Marks: "+"}}
+	q := Send{Device: "dev_phone", RID: randomRID(), Box: f.made, Agent: boxed.Agent, Run: boxed.Run, Kind: "text", Comments: asJSON([]transcript.Comment{comment})}
+	s, err := f.m.Send(t.Context(), q, CommentBytes, 8)
+	check(t, err)
+	if s.Reason != "" {
+		t.Fatal(s)
+	}
+	f.heard(t, boxed, "Why here?")
+	for box, want := range map[string]int{f.made: 1, "host": 0} {
+		list, err := ChangeComments(t.Context(), f.db, box, 1, 1+want)
+		if want == 0 {
+			list, err = ChangeComments(t.Context(), f.db, box, 1, 1)
+		}
+		check(t, err)
+		if len(list) != want {
+			t.Fatal(box, list)
+		}
+	}
+	// Revision 2 is the box's alone: the host agent can't be sent a comment on it.
+	q.RID, q.Box, q.Agent, q.Run = randomRID(), "host", f.boss.Agent, f.boss.Run
+	if s, err := f.m.Send(t.Context(), q, CommentBytes, 8); err == nil || err.Error() != "not_found" {
+		t.Fatal(s, err)
+	}
 }
 
 func TestPresentedCards(t *testing.T) {

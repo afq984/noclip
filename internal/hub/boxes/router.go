@@ -35,7 +35,8 @@ type Manager struct {
 	failing   sync.Map // agentFailure → when; a reopened box goes on from it
 	// invocations is each box's unit run, as handshake last had it.
 	invocations sync.Map
-	files       *Attachments // TakeFiles
+	openLimit   time.Duration // of openContext, where a test has another
+	files       *Attachments  // TakeFiles
 	requests    map[string][]*unitRequest
 	actions     sync.WaitGroup
 	grace       context.Context
@@ -379,9 +380,17 @@ func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) (
 	if !launch.ValidID(id) || !ok {
 		return errStale
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	// A start opens the box, so the log says if the limit ends it. A stop has as long.
+	var cancel context.CancelFunc
+	if on {
+		ctx, cancel = m.openContext(ctx, id)
+	} else {
+		ctx, cancel = context.WithTimeout(ctx, openLimit)
+	}
 	defer cancel()
-	defer context.AfterFunc(m.ctx, cancel)()
+	// The hub ending isn't the limit.
+	ctx, hubGone := context.WithCancel(ctx)
+	defer context.AfterFunc(m.ctx, hubGone)()
 	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	var start context.CancelCauseFunc

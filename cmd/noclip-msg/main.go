@@ -29,14 +29,14 @@ const usage = `Start agents, send messages and show changes to the user.
   noclip-msg send AGENT-ID|starter
   noclip-msg rename --name NAME [AGENT-ID]
   noclip-msg list
-  noclip-msg present --title TITLE [--jj REV | OLD NEW]  (Host only)
+  noclip-msg present --title TITLE [--jj REV | OLD NEW]
   noclip-msg present --change ID [--title TITLE] [--jj REV | OLD NEW]
 
 Start and send read the message from standard input.
 Run noclip-msg present --help for examples.
 `
 
-const presentHelp = `Show a change to the user under Changes (Host only).
+const presentHelp = `Show a change to the user under Changes.
 
   noclip-msg present --title TITLE [--jj REV | OLD NEW]
   noclip-msg present --change ID [--title TITLE] [--jj REV | OLD NEW]
@@ -89,7 +89,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 	socket := getenv(msgwire.SocketEnv)
 	q.V, q.Token = msgwire.Version, getenv(msgwire.TokenEnv)
 	if socket == "" || q.Token == "" {
-		return fail(misused, "messages between agents aren't available here (%s and %s aren't set). Nothing was sent.",
+		return fail(misused, "messages between agents aren't available here (%s and %s aren't set). Nothing was sent. "+
+			"If this agent started before noclip was updated, the user can stop and resume it, and then this works.",
 			msgwire.SocketEnv, msgwire.TokenEnv)
 	}
 	switch q.Op {

@@ -34,8 +34,12 @@ func TestReviewChanges(t *testing.T) {
 		return read(t, c)
 	}
 	c.SetReadLimit(64 << 10)
-	if !strings.Contains(string(welcome["boxes"]), `"changes":true`) {
+	if !strings.Contains(string(welcome["boxes"]), `"boxChanges":true`) || !strings.Contains(string(welcome["boxes"]), `"changes":true`) {
 		t.Fatal(string(welcome["boxes"]))
+	}
+	send(t, c, map[string]any{"t": "change.list", "id": "boxed", "box": "b-one", "agent": "a"})
+	if m := read(t, c); get[string](m, "t") != "change.listed" || !strings.Contains(string(raw(m)), `"changes":[]`) {
+		t.Fatal(string(raw(m)))
 	}
 	list := func(id string) changes.List {
 		m := ask(id, "list", 0)

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -46,7 +45,7 @@ func (m *Manager) replaced(r *router) (bool, error) {
 // or stale snapshot once here. Further attempts belong to the owner.
 // A different socket proves nothing about the instance or its claims.
 func (db records) reconnect(ctx context.Context, m *Manager, b box) (box, outputPass, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := m.openContext(ctx, b.ID)
 	defer cancel()
 	for attempt := 0; ; attempt++ {
 		current, err := db.refresh(ctx, b)

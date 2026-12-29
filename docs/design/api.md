@@ -1819,10 +1819,15 @@ Without it, keep the typed path. A box gets `not_supported`.
   `slow` (three seconds), `exists`, `bad_name` (empty, over 255 bytes, `.`, `..`, slash or
   control character), `full` and `failed` (see hub log).
 
-**Presented changes** (Host only). An agent presents a diff with a title; the conversation
+**Presented changes.** An agent, on Host or in a box, presents a diff with a title; the conversation
 shows a card, the app opens the change beside it, and comments on its lines go with the next message.
-`welcome.boxes.changes: true` says that the hub does this; without it the app offers none of it. Types are in
-`web/shared/protocol.ts`.
+`welcome.boxes.changes: true` says that the hub does this; without it the app offers none of it. With
+`welcome.boxes.boxChanges: true` it does so in every box too, by the same messages, with the box they name. Without
+that, only Host has changes. Types are in `web/shared/protocol.ts`.
+
+- A change is its box's: an agent revises and a comment names only a change of that box. The hub opens nothing of a
+  box's for any of this. What a box sends is bytes it keeps and shows, with the limits below; the 100 MiB is one
+  limit for all boxes and Host together.
 
 - A change has an ID, unique in its box (`c1`, `c2`, …), and revisions from 1. A revision never changes. The diff is the
   agent's text: shown as text, never as HTML. Line endings are normalized for display. If a change only
