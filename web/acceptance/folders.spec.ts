@@ -347,6 +347,16 @@ test("a box's folder is typed, and so is one at an older hub", async ({
   const older = page.getByRole("dialog", { name: "Where" });
   await expect(older.getByLabel("Folder", { exact: true })).toBeFocused();
   await expect(older.getByRole("navigation")).toHaveCount(0);
+  // The button names the folder as it's shown everywhere.
+  const field = older.getByLabel("Folder", { exact: true });
+  for (const [typed, shown] of [
+    ["~", "~"],
+    ["~/~/inner", "~/~/inner"],
+    ["d/a\u202eb", "~/d/a\\u202eb"],
+  ] as const) {
+    await field.fill(typed);
+    await expect(older.locator(".folder-use")).toHaveText(`Use ${shown}`);
+  }
 });
 
 test("a box's folder says which box, and a path too long for a start can't be used", async ({

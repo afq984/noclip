@@ -129,7 +129,7 @@ export class HubFolderSheet extends SheetElement {
           @input=${(event: Event) => (this.typed = (event.target as HTMLInputElement).value)}
         />
         <button class="btn box-sheet-act folder-use" type="submit">
-          Use ${!folder ? "~" : folder.startsWith("/") ? folder : `~/${folder}`}
+          Use <bdi>${attachmentName(shownFolder(folder))}</bdi>
         </button>
       </form>`;
   }
