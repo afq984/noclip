@@ -206,11 +206,22 @@ func (r *router) forget(ctx context.Context, k child) error {
 	defer cancel()
 	if err := r.client.Forget(call, k.Process); err != nil {
 		if reply, ok := errors.AsType[*client.ReplyError](err); !ok || reply.Message != "unknown process" {
-			if late := call.Err(); late != nil {
-				return fmt.Errorf("box forget incomplete: %w", late) // the box's fault, not the agent's
-			}
-			return errors.New("box forget incomplete")
+			return forgetFailed(call, err)
 		}
 	}
 	return nil
+}
+
+// forgetFailed hides what a failed Forget said, which can hold box data, but
+// not that the box was late: that isn't the agent's fault. The socket's time
+// can be up before the context's, so the error tells it too.
+func forgetFailed(call context.Context, err error) error {
+	late := call.Err()
+	if errors.Is(err, context.DeadlineExceeded) {
+		late = context.DeadlineExceeded
+	}
+	if late != nil {
+		return fmt.Errorf("box forget incomplete: %w", late)
+	}
+	return errors.New("box forget incomplete")
 }
