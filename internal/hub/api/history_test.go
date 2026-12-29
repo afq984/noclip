@@ -351,7 +351,6 @@ func cmpTitle(r historyRow) string {
 	return r.Title
 }
 
-// A host agent's conversation is listed and found under the name it was given.
 // The host's Codex agents have their rows as Claude Code's do, also one that was
 // rewound, whose file and terminal have the stretch in their key.
 func TestHistoryOfHostCodexAgents(t *testing.T) {
@@ -424,6 +423,7 @@ func TestHistoryOfHostCodexAgents(t *testing.T) {
 	}
 }
 
+// A host agent's conversation is listed and found under the name it was given.
 func TestHistoryShowsAGivenName(t *testing.T) {
 	f := newAPI(t)
 	home := t.TempDir()

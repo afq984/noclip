@@ -296,7 +296,7 @@ func (x *connection) hostRows() (out []historyRow, err error) {
 	}
 	// A resumed session has a driver for each agent that had it; the latest tells.
 	rows, err := x.s.Store.DB.QueryContext(x.ctx, `SELECT d.agent,d.harness,d.session,`+boxes.ShownName+`,coalesce(s.folder,''),
-		(SELECT i.first_seen_at FROM box_instances i WHERE (i.box,i.instance)=(s.box,s.instance)) AS at
+		coalesce((SELECT i.first_seen_at FROM box_instances i WHERE (i.box,i.instance)=(s.box,s.instance)),0) AS at
 		`+boxes.HostConversations+` ORDER BY at DESC`)
 	if err != nil {
 		return nil, err
