@@ -611,7 +611,10 @@ export class HubStore extends HubState {
   private pop = () => {
     const over = this.over;
     this.file = fileOf(history.state);
-    this.change = changeOf(history.state);
+    const change = changeOf(history.state);
+    // An entry may name a change that went with its box.
+    this.change =
+      change && this.deleted.has(boxMachine(change.box)) ? undefined : change;
     this.files = filesOf(history.state);
     this.overBack = backOf(history.state);
     this.closingOver = false;
@@ -1024,6 +1027,8 @@ export class HubStore extends HubState {
             this.entryVersion++;
           }
         }
+        // Its changes went with it.
+        if (this.change?.box === id) this.change = undefined;
         if (!this.deleted.has(machine))
           void this.forgetBox(id, machine, label ? "Box " + label : "This box");
       }

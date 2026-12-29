@@ -1,6 +1,6 @@
 import type { Agent, LineComment } from "../shared/protocol.ts";
 import { attachmentName, chatDisplay } from "../shared/chat.ts";
-import { boxMachine } from "../shared/box-address.ts";
+import { boxMachine, isBoxTarget } from "../shared/box-address.ts";
 import { boxText } from "./box-send.ts";
 import { boxOf } from "./boxes.ts";
 import { goesAlone } from "./commands.ts";
@@ -134,6 +134,22 @@ export function toWire(
     ? { ...c, text, selection }
     : { ...c, text: `On "${chatDisplay(selection.text)}": ${text}` };
 }
+
+/** The box whose changes the cards and comments of a conversation on `machine` are of. One that
+ * isn't a box's is on this computer, as Host's agents are. */
+export const changeBox = (machine: string) =>
+  isBoxTarget(machine) ? machine.slice("box:".length) : "host";
+
+/** Whether the hub does changes for the agents of `box`: an older one does Host's alone. */
+export const takesChanges = (model: HubStore, box: string) =>
+  !!(box === "host" ? model.boxSupport?.changes : model.boxSupport?.boxChanges);
+
+/** Whether any of these comments is on a change that the hub wouldn't take for `box`. */
+export const changeRefused = (
+  model: HubStore,
+  box: string,
+  comments: readonly { change?: unknown }[],
+) => !takesChanges(model, box) && comments.some((c) => c.change);
 
 /** Older hubs only take comments on Host. */
 export function takesComments(model: HubStore, a: Agent | undefined) {
@@ -271,7 +287,7 @@ export function commentsHint(
     return;
   if (
     !takesComments(model, a) ||
-    (!model.boxSupport?.changes && comments.some((c) => c.change))
+    changeRefused(model, changeBox(a.m), comments)
   )
     return "Delete the comments: they can't be sent now";
   if (tooManyComments(model, model.draft, comments))

@@ -2159,3 +2159,205 @@ test.describe("a box agent's changes", () => {
     await expect(changes(page)).toHaveCount(0);
   });
 });
+
+test.describe("changes of another box than the one on screen", () => {
+  test.use({ viewport: { width: 1106, height: 723 } });
+  const boxed =
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-working";
+  const present = (page: Page, box: string, agent: string, times = 1) =>
+    page.evaluate(
+      ({ box, agent, times, files }) => {
+        for (let i = 0; i < times; i++)
+          window.__mockHub!.presentChange(box, {
+            agent,
+            ...(i ? { change: "c1" } : { title: "Keys" }),
+            files,
+          });
+      },
+      { box, agent, times, files: changed },
+    );
+  const row = (page: Page, m: string, term: string) =>
+    page.locator(`hub-agents [data-agent="${m}/${term}"]`);
+  const list = (page: Page) => page.getByRole("dialog", { name: "Changes" });
+  async function openList(page: Page) {
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("button", { name: "Changes", exact: true }).click();
+    await expect(list(page).locator(".change-row")).toHaveCount(1);
+  }
+
+  for (const [name, start, from, to, box, agentOf] of [
+    [
+      "a box's over a terminal's",
+      "/a/local/claude?mock=1&scenario=box-agent-working",
+      ["local", "claude"],
+      ["box:b-scenario", "a-scenario"],
+      "b-scenario",
+      "a-scenario",
+    ],
+    [
+      "one Host agent's over another's",
+      "/a/box:host/a-6-working?mock=1&scenario=box-host-mixed",
+      ["box:host", "a-6-working"],
+      ["box:host", "a-2-idle"],
+      "host",
+      "a-2-idle",
+    ],
+  ] as const)
+    for (const asked of [false, true])
+      test(`Back closes the list, ${name}${asked ? ", while a deletion is asked" : ""}`, async ({
+        page,
+      }) => {
+        await page.goto(start);
+        await expect(page.getByTestId("app-ready")).toBeAttached();
+        await row(page, to[0], to[1]).click();
+        await expect(page.getByTestId("composer-input")).toBeVisible();
+        await present(page, box, agentOf);
+        await openList(page);
+        if (asked)
+          await list(page)
+            .getByRole("button", { name: "Delete Keys…" })
+            .click();
+        await page.goBack();
+        await expect(page).toHaveURL(new RegExp(`/a/${from[0]}/${from[1]}`));
+        await expect(list(page)).toHaveCount(0);
+        await expect(
+          page.getByRole("button", { name: "Delete change" }),
+        ).toHaveCount(0);
+      });
+
+  test("its revisions aren't counted by the cards of the one on screen", async ({
+    page,
+  }) => {
+    await page.goto(boxed);
+    await expect(page.getByTestId("composer-input")).toBeVisible();
+    await present(page, "host", "a-host");
+    await present(page, "b-scenario", "a-scenario", 3);
+    await expect(page.getByRole("log").locator(".change-card")).toHaveCount(1);
+    await page.evaluate(() =>
+      document.querySelector("hub-transcript")!.model.openChange({
+        box: "host",
+        change: "c1",
+        revision: 1,
+        title: "Keys",
+      }),
+    );
+    await expect(file(page, "run.sh")).toBeVisible();
+    // It has one revision, so its number offers no others.
+    await expect(view(page).locator(".viewer-details small")).toContainText(
+      "Revision 1",
+    );
+    await expect(
+      view(page).getByRole("button", { name: "Revision 1" }),
+    ).toHaveCount(0);
+  });
+
+  test("a hub that does Host's alone is asked for none of a box, and keeps the words", async ({
+    page,
+  }) => {
+    await page.goto(boxed);
+    await expect(page.getByTestId("composer-input")).toBeVisible();
+    await present(page, "b-scenario", "a-scenario");
+    const card = page.getByRole("log").locator(".change-card");
+    await card.click();
+    await gutter(page, "orders/handler.go", "line 33").click();
+    await field(page, "line 33").fill("Kept.");
+    await add(page);
+    await page.getByRole("button", { name: "Close change" }).click();
+    await page.getByTestId("composer-input").fill("With this.");
+    await record(page);
+    await page.evaluate(() => {
+      window.__mockHub!.offerBoxChanges(false);
+      window.__mockHub!.online(false);
+      window.__mockHub!.online(true);
+    });
+    await expect(card).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Queue" })).toBeDisabled();
+    await expect(page.getByTestId("conversation")).toContainText(
+      "Delete the comments: they can't be sent now",
+    );
+    await chip(page).click();
+    const waiting = page.getByRole("dialog", { name: "Comments" });
+    await expect(waiting).toContainText("Kept.");
+    await expect(waiting.locator("button.comment-row")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    // A link or an entry kept from before may still name it.
+    await page.evaluate(() =>
+      document.querySelector("hub-transcript")!.model.openChange({
+        box: "b-scenario",
+        change: "c1",
+        revision: 1,
+        title: "Keys",
+      }),
+    );
+    await expect(view(page)).toContainText("noclip can't show changes here.");
+    expect(
+      ((await sent(page)) as { t: string }[]).filter((m) =>
+        m.t.startsWith("change."),
+      ),
+    ).toEqual([]);
+    await expect(page.getByTestId("composer-input")).toHaveValue("With this.");
+  });
+
+  /** Another tab deletes the box. */
+  const deleteBox = (page: Page) =>
+    page.evaluate(() => {
+      const m = document.querySelector("hub-agents")!.model;
+      m.boxSupport = { ...m.boxSupport!, delete: true };
+      const receive = (msg: object) =>
+        (m as unknown as { receive(m: object): void }).receive(msg);
+      receive({
+        t: "agents.delta",
+        v: 101,
+        remove: m.agents,
+        boxUpsert: [{ ...m.boxes[0], phase: "deleting" }],
+      });
+      receive({ t: "agents.delta", v: 102, boxRemove: ["b-scenario"] });
+    });
+  const gone = (page: Page) => page.getByText("Box agent-working was deleted.");
+
+  test("a change on screen goes with its box, and Back doesn't bring it", async ({
+    page,
+  }) => {
+    await page.goto(boxed);
+    await expect(page.getByTestId("composer-input")).toBeVisible();
+    await present(page, "b-scenario", "a-scenario");
+    await page.getByRole("log").locator(".change-card").click();
+    await expect(file(page, "run.sh")).toBeVisible();
+    await deleteBox(page);
+    await expect(gone(page)).toBeVisible();
+    await expect(view(page)).toHaveCount(0);
+    // The entry that was on screen still names it.
+    await page.evaluate(() =>
+      document.querySelector("hub-agents")!.model.navigate("/a/local/claude"),
+    );
+    await expect(gone(page)).toHaveCount(0);
+    await page.goBack();
+    await expect(gone(page)).toBeVisible();
+    await expect(view(page)).toHaveCount(0);
+  });
+
+  test("a change that answers after its box has gone stays away", async ({
+    page,
+  }) => {
+    let answer!: () => void;
+    const held = new Promise<void>((done) => (answer = done));
+    let asked = 0;
+    await page.route("**/v1/blob/**", async (route) => {
+      if (route.request().method() === "GET") {
+        asked++;
+        await held;
+      }
+      await route.continue();
+    });
+    await page.goto(boxed);
+    await expect(page.getByTestId("composer-input")).toBeVisible();
+    await present(page, "b-scenario", "a-scenario");
+    await page.getByRole("log").locator(".change-card").click();
+    await expect.poll(() => asked).toBeGreaterThan(0);
+    await deleteBox(page);
+    await expect(gone(page)).toBeVisible();
+    answer();
+    await expect(view(page)).toHaveCount(0);
+    await expect(page.getByText("orders/handler.go")).toHaveCount(0);
+  });
+});

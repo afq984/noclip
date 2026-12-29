@@ -9,7 +9,12 @@ import type {
   SentFile,
 } from "../shared/protocol.ts";
 import { commandOf } from "./commands.ts";
-import { putBackComments, toWire, type Comment } from "./comments.ts";
+import {
+  changeRefused,
+  putBackComments,
+  toWire,
+  type Comment,
+} from "./comments.ts";
 import type { HubStore } from "./model.ts";
 import { notSent } from "./storage.ts";
 import { hasWords } from "./terminal-words.ts";
@@ -547,7 +552,7 @@ export class BoxSends {
    * anchor over and takes it for a comment on the file of that path. Asked in `pump`, which runs
    * only after a welcome, and a `post` under way stops at the next one. */
   private refused(model: HubStore, m: BoxMessage) {
-    return !model.boxSupport?.changes && m.comments?.some((c) => c.change);
+    return changeRefused(model, m.box, m.comments ?? []);
   }
   private async post(model: HubStore, rid: string) {
     const m = this.find(rid)!;

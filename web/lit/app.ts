@@ -46,7 +46,13 @@ import {
   takesFiles,
   tooManyFiles,
 } from "./box-files.ts";
-import { commentsOf, takesComments, tooManyComments } from "./comments.ts";
+import {
+  changeBox,
+  changeRefused,
+  commentsOf,
+  takesComments,
+  tooManyComments,
+} from "./comments.ts";
 import { elsewhereStrip } from "./elsewhere.ts";
 import { forTerminal } from "./terminal-sheet.ts";
 import { sheetGone } from "./sheet.ts";
@@ -708,6 +714,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       this.promptsOpen = false;
       this.healthOpen = false;
       this.boxSheet = "";
+      this.changesOf = undefined;
       this.renaming = undefined;
       this.agentStop = undefined;
       this.terminalFor = undefined;
@@ -1127,7 +1134,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         (comments.length > 0 &&
           (!takesComments(m, a) || tooManyComments(m, m.draft, comments))) ||
         // They stay for a hub that shows changes again.
-        (!m.boxSupport?.changes && comments.some((c) => c.change)) ||
+        changeRefused(m, changeBox(a.m), comments) ||
         (mode === "answer" && !m.online) ||
         (mode !== "answer" && !!commandTrouble(m, a, m.draft)?.off) ||
         // It would only be dropped at the Stop: the draft stays.
