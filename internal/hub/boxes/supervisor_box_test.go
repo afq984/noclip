@@ -14,12 +14,14 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/box/wire"
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/testherdr"
 )
@@ -40,6 +42,8 @@ type fleet struct {
 	count int
 	last  map[string]hub.Box // what the app was told
 	heard []string           // and of agents
+	// events are who is told of agents, for a test to set while boxes run too.
+	events atomic.Pointer[AgentEvents]
 	// The live loop tells of other programs, and waits for that: under mu, a test
 	// that stands for a slow listener of boxes would stop its agents being read.
 	wentMu sync.Mutex
@@ -54,7 +58,7 @@ func newFleet(t *testing.T, n int) *fleet {
 	f := &fleet{fixture: u.fixture, m: u.m, s: u.s, ids: []string{u.id}, units: map[string]*exec.Cmd{}, last: map[string]hub.Box{},
 		program: testherdr.RequireBinary(t, "NOCLIP_BOX_BIN"), state: t.TempDir()}
 	f.m.OnChange(f.tell)
-	f.m.OnAgents(AgentEvents{Elsewhere: f.tellElsewhere})
+	f.onAgents()
 	f.s.Unit = func(_ context.Context, id, op string) (string, error) { return f.unit(id, op) }
 	f.s.Prepare = func(context.Context, string, []string, SaveFolder) ([]string, error) { return nil, nil }
 	f.s.Publish = func(id string, want launch.Settings, _ bool) error { return f.s.Republish(id, want, nil) }
@@ -111,6 +115,35 @@ func (f *fleet) unit(id, op string) (string, error) {
 	return "", nil
 }
 
+// onAgents has a new manager tell f.events, which its own can't be set to once
+// it runs boxes.
+func (f *fleet) onAgents() {
+	f.events.Store(&AgentEvents{})
+	f.m.OnAgents(AgentEvents{
+		Elsewhere: f.tellElsewhere,
+		Ended: func(a AgentRun) {
+			if tell := f.events.Load().Ended; tell != nil {
+				tell(a)
+			}
+		},
+		Changed: func(a AgentRun) {
+			if tell := f.events.Load().Changed; tell != nil {
+				tell(a)
+			}
+		},
+		Live: func(a AgentRun, l claude.Live) {
+			if tell := f.events.Load().Live; tell != nil {
+				tell(a, l)
+			}
+		},
+		Activity: func(a AgentRun, now claude.Activity) {
+			if tell := f.events.Load().Activity; tell != nil {
+				tell(a, now)
+			}
+		},
+	})
+}
+
 // deaf makes a box that runs, takes connections and never answers.
 func (f *fleet) deaf(t *testing.T, id string) {
 	t.Helper()
@@ -144,7 +177,7 @@ func (f *fleet) hub(t *testing.T) {
 	f.m = lockRoot(t, f.s.RuntimeDir)
 	check(t, f.m.Attach(f.db))
 	f.m.OnChange(f.tell)
-	f.m.OnAgents(AgentEvents{Elsewhere: f.tellElsewhere})
+	f.onAgents()
 	check(t, f.m.Supervise(t.Context(), f.s))
 }
 

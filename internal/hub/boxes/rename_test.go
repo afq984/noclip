@@ -15,7 +15,7 @@ import (
 func TestRename(t *testing.T) {
 	f := newTalkers(t)
 	changes := make(chan string, 100)
-	f.m.OnAgents(AgentEvents{Changed: func(a AgentRun) { changes <- a.Agent }})
+	f.events.Store(&AgentEvents{Changed: func(a AgentRun) { changes <- a.Agent }})
 	agent := func(who StartedAgent) hub.Agent {
 		t.Helper()
 		a, err := readAgent(t.Context(), f.db, launch.HostID, who.Agent)

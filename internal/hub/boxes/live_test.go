@@ -35,7 +35,7 @@ func (f *fleet) hear() {
 		defer f.mu.Unlock()
 		f.heard = append(f.heard, a.Box+" "+a.Agent+" "+what)
 	}
-	f.m.OnAgents(AgentEvents{
+	f.events.Store(&AgentEvents{
 		Live:    func(a AgentRun, l claude.Live) { note(a, string(l.Frame)) },
 		Ended:   func(a AgentRun) { note(a, "ended") },
 		Changed: func(a AgentRun) { note(a, "changed") },
@@ -355,7 +355,7 @@ func TestLiveStopsFirst(t *testing.T) {
 			t.Error("an event after the box stopped")
 		}
 	}
-	f.m.OnAgents(AgentEvents{Changed: event, Ended: event, Live: func(a AgentRun, _ claude.Live) { event(a) }})
+	f.events.Store(&AgentEvents{Changed: event, Ended: event, Live: func(a AgentRun, _ claude.Live) { event(a) }})
 	f.m.OnChange(func(b hub.Box) { f.tell(b); stopped.Store(b.Phase == "stopped") })
 	for n := range 15 {
 		check(t, f.m.SetRunning(t.Context(), id, f.s, true))

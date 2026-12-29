@@ -258,6 +258,26 @@ func TestDeleteMissingData(t *testing.T) {
 	check(t, err)
 }
 
+// Nothing is left of why the box's last start failed, and nothing comes after it.
+func TestDeleteForgetsWhy(t *testing.T) {
+	f, b, _ := deletionFixture(t)
+	m := lockRoot(t, b.RuntimeDir)
+	check(t, m.Attach(f.db))
+	check(t, launch.ExpectStart(b.RuntimeDir, b.ID))
+	fails := func() string {
+		launch.StartFailed(b.RuntimeDir, b.ID, errors.New("no program")) // as long as there is a file to say it in
+		return launch.WhyFailed(b.RuntimeDir, b.ID)
+	}
+	if got := fails(); got != "no program" {
+		t.Fatal(got)
+	}
+	check(t, m.Delete(b.ID, deletionSetup(b), false))
+	waitDeleted(t, f, b.ID)
+	if got := fails(); got != "" {
+		t.Error("left:", got)
+	}
+}
+
 func TestDeleteTwice(t *testing.T) {
 	f, b, _ := deletionFixture(t)
 	m := lockRoot(t, b.RuntimeDir)

@@ -12,7 +12,7 @@ import (
 func TestLiveActivity(t *testing.T) {
 	f := newFleet(t, 1)
 	var got []claude.Activity
-	f.m.OnAgents(AgentEvents{Activity: func(_ AgentRun, a claude.Activity) {
+	f.events.Store(&AgentEvents{Activity: func(_ AgentRun, a claude.Activity) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		got = append(got, a)

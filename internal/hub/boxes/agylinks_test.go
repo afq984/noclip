@@ -74,7 +74,7 @@ func TestAgySenders(t *testing.T) {
 
 	// By a step, while the turn goes on. The app hears that its message is in, and where.
 	var told atomic.Bool
-	f.m.OnAgents(AgentEvents{Changed: func(AgentRun) {
+	f.events.Store(&AgentEvents{Changed: func(AgentRun) {
 		if count(t, f.db, "agy_prompts WHERE line IS NOT NULL") == 1 {
 			told.Store(true)
 		}
