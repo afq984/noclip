@@ -52,6 +52,13 @@ func (f *fleet) endsAgy(t *testing.T, a StartedAgent, dir string) {
 func TestAgySenders(t *testing.T) {
 	const id = launch.HostID
 	f := toldFleet(t)
+	// Set before a box runs, as the hub does.
+	var sending, told atomic.Bool
+	f.m.OnAgents(AgentEvents{Changed: func(AgentRun) {
+		if sending.Load() && count(t, f.db, "agy_prompts WHERE line IS NOT NULL") == 1 {
+			told.Store(true)
+		}
+	}})
 	boss, _ := f.agyAgent(t, "boss", thread2)
 	a, dir := f.agyAgent(t, "one", thread1)
 	f.ready(t, id, boss.Agent)
@@ -73,12 +80,7 @@ func TestAgySenders(t *testing.T) {
 	ends := func() { t.Helper(); f.endsAgy(t, a, dir) }
 
 	// By a step, while the turn goes on. The app hears that its message is in, and where.
-	var told atomic.Bool
-	f.m.OnAgents(AgentEvents{Changed: func(AgentRun) {
-		if count(t, f.db, "agy_prompts WHERE line IS NOT NULL") == 1 {
-			told.Store(true)
-		}
-	}})
+	sending.Store(true)
 	first := f.sendsAgy(t, a, "One.")
 	opens(0)
 	before := f.appSays(t, "device")[first]
