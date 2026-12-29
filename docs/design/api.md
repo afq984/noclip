@@ -1723,7 +1723,7 @@ way to write one.
 - A repeat of a `rid` with other comments is `rid_conflict`: they're part of what's compared. A message the app takes
   back while the hub can't have it gives its comments back to the agent, as it does files.
 
-**Presented changes** (proposed, not built; the host only). An agent presents a diff with a title; the conversation
+**Presented changes** (Host trial, still off). An agent presents a diff with a title; the conversation
 shows a card, the app opens the change beside it, and comments on its lines go with the next message.
 `welcome.boxes.changes: true` says that the hub does this; without it the app offers none of it. Types are in
 `web/shared/protocol.ts`.
@@ -1731,25 +1731,32 @@ shows a card, the app opens the change beside it, and comments on its lines go w
 - A change has an ID, unique in its box (`c1`, `c2`, …), and revisions from 1. A revision never changes. The diff is the
   agent's text: shown as text, never as HTML.
 - A tool result has `presented: {change, revision, title, at, files, added, removed}` where that call presented it. The
-  card stands below the step. With redirected output, or a call in the background, there is none. With `deleted: true`
-  the change is gone, and only its title is shown.
+  card stands below the step. Match the printed change and revision within the box. Leave out the card on ambiguous
+  or redirected output. After deletion only `{change, revision, deleted:true}` remains on the step.
+  The card says “Change c7 · Deleted” without a title or link.
 - `change.list {box, agent}` gets `change.listed`: the changes that this agent presented and those presented in its
   conversation, the newest first, as many as fit one message, with `more` for the rest; each with the `bytes` of its
-  diffs, and `used` and `limit` for the agent's room: 100 MiB of the revisions it presented.
-- `change.open {box, change, revision}` gets `change.content` with two addresses on the hub, good as long as a file's.
+  diffs, and `used` and `limit` in bytes for the whole hub. The limit is 100 MiB of raw diffs across all revisions.
+  A presentation that would exceed it fails. Only the owner deletes changes.
+- `change.open {box, change, revision}` gets `change.content` with `latest` (the newest revision number)
+  and two addresses on the hub, good as long as a file's. Open the requested revision even if a newer one exists.
   `content` serves `{title, at, files}`, `files` as a tool step's `diff` has them, at most 500 files and 20,000 lines.
   `comments` serves the comments sent on any revision of the change, without those of messages that were cancelled or
-  refused; they grow with each send.
+  refused, oldest first. In this trial comments stay on their original revision. Neither GET is cached.
+  Both return 200 JSON, 403 for an expired ticket, 404 for missing data, 422 for unreadable data or 503 when busy.
+  Renew a ticket by opening the same revision again.
 - `change.delete {box, change}` removes a change with all its revisions and gets `ok`. Its cards then say that it's
   deleted, and `change.open` of it is `not_found`; sent comments stay in the conversation, and a comment on it that is
-  sent later is taken as it is. The ID isn't used again.
+  sent later is taken as it is. The ID isn't used again. Only the number and deleted mark stay in the box's
+  change records. Deletion doesn't reach update backups, quoted comments or the agent's transcript.
 - Errors: `not_found` for a change or revision that isn't there, `not_supported` where there are no changes.
 - A comment of `box.send` on a change has `change: {id, revision, marks, old?, endOld?}`, and its `path` is the diff's,
   so relative; no tab or newline, as for a file's. `marks` is one of space, `+` and `-` for each of `lines`, which are
   without it. `old` says that `line` counts in the old file, as a removed line's does, `endOld` the same of `endLine`;
   where the sides differ, `endLine` is given even if it isn't past `line`. A hub without `changes` refuses such a
   message, so the app keeps its text. The agent gets these under the same heading as comments on files, each with its
-  path, line, change and revision.
+  path, line, change and revision. Mark removed lines as old. Use `moveTo` when present, otherwise `path`.
+  Absolute labels from a diff on standard input are read-only.
 
 **Files a host agent names.** The hub reads the host's files itself; no coordinator is needed.
 

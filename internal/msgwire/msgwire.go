@@ -65,14 +65,12 @@ type Answer struct {
 	Name   string  `json:"name,omitempty"`
 	Agents []Agent `json:"agents,omitempty"` // list
 	More   int     `json:"more,omitempty"`   // list: how many were left out
-	// Change and the rest are what present made. With Same, the diff is that of
-	// the latest revision, which Revision names: nothing was made.
+	// What present made.
 	Change   string `json:"change,omitempty"`
 	Revision int    `json:"revision,omitempty"`
 	Files    int    `json:"files,omitempty"`
 	Added    int    `json:"added,omitempty"`
 	Removed  int    `json:"removed,omitempty"`
-	Same     bool   `json:"same,omitempty"`
 	Error    string `json:"error,omitempty"`
 	Message  string `json:"message,omitempty"` // for the agent to act on
 }

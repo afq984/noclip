@@ -1,7 +1,7 @@
 package main
 
-// `noclip-msg present` shows the user a change: a diff from standard input, or
-// that of two files, which is made here, where the agent is. The hub opens
+// `noclip-msg present` shows the user a change: a diff from standard input, a jj revision or
+// two files, which is made here, where the agent is. The hub opens
 // nothing of the agent's (docs/design/agent-messages.md).
 
 import (
@@ -20,28 +20,45 @@ import (
 	"github.com/afq984/noclip/internal/msgwire"
 )
 
-func parsePresent(q *msgwire.Request, args []string) ([]string, error) {
+type presentation struct {
+	files []string
+	rev   string
+}
+
+func (p *presentation) parse(q *msgwire.Request, args []string) error {
 	f := flag.NewFlagSet("present", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
+	f.Func("jj", "", func(s string) error {
+		if p.rev != "" || strings.TrimSpace(s) == "" {
+			return errors.New("give --jj once with one revision")
+		}
+		p.rev = s
+		return nil
+	})
 	f.StringVar(&q.Title, "title", "", "")
 	f.StringVar(&q.Change, "change", "", "")
 	if err := f.Parse(args); err != nil {
-		return nil, err
+		return err
 	}
 	switch {
+	case p.rev != "" && f.NArg() != 0:
+		return errors.New("give --jj REV or two files, not both")
 	case f.NArg() != 0 && f.NArg() != 2:
-		return nil, errors.New("present takes two files, the old one and the new one, after --title and --change, or a diff on standard input")
-	case q.Title == "" && q.Change == "":
-		return nil, errors.New("present needs --title, or --change with the ID of a change to add to")
+		return errors.New("present takes two files, the old one and the new one, after --title and --change, or a diff on standard input")
+	case strings.TrimSpace(q.Title) == "" && (q.Change == "" || q.Title != ""):
+		return errors.New("present needs --title, or --change with the ID of a change to add to")
 	case !utf8.ValidString(q.Title) || utf8.RuneCountInString(q.Title) > msgwire.MaxTitle || strings.ContainsFunc(q.Title, unicode.IsControl):
-		return nil, fmt.Errorf("a title is one line of at most %d characters", msgwire.MaxTitle)
+		return fmt.Errorf("a title is one line of at most %d characters", msgwire.MaxTitle)
 	}
-	return f.Args(), nil
+	p.files = f.Args()
+	return nil
 }
 
-// diff is what to present: standard input as it is, or what diff(1) says of the
-// two files.
-func diff(files []string, stdin io.Reader) ([]byte, error) {
+func (p presentation) diff(q *msgwire.Request, stdin io.Reader) ([]byte, error) {
+	if p.rev != "" {
+		return jjDiff(q, p.rev)
+	}
+	files := p.files
 	if len(files) == 0 {
 		b, err := io.ReadAll(io.LimitReader(stdin, msgwire.MaxDiff+1))
 		if err != nil {
@@ -50,6 +67,9 @@ func diff(files []string, stdin io.Reader) ([]byte, error) {
 		return checked(b)
 	}
 	for _, name := range files {
+		if !utf8.ValidString(name) || strings.ContainsAny(name, "\n\r\t") || strings.HasPrefix(strings.TrimLeft(name, "/"), `"`) {
+			return nil, errors.New("diff cannot label that file unambiguously")
+		}
 		if s, err := os.Stat(name); err != nil {
 			return nil, err
 		} else if s.IsDir() {
@@ -57,9 +77,40 @@ func diff(files []string, stdin io.Reader) ([]byte, error) {
 		}
 	}
 	// The labels keep the files' times out, which would make every run differ.
-	c := exec.Command("diff", "-u", "--label", files[0], "--label", files[1], "--", files[0], files[1])
+	c := exec.Command("diff", "-u", "--label", strings.TrimLeft(files[0], "/"), "--label", strings.TrimLeft(files[1], "/"), "--", files[0], files[1])
 	// In English, as the hub reads what it says of binary files.
 	c.Env = append(os.Environ(), "LC_ALL=C")
+	return output(c, true)
+}
+
+// Resolve once, including the working copy snapshot. Even if @ moves
+// before the diff, the saved IDs still describe the displayed patch.
+func jjDiff(q *msgwire.Request, rev string) ([]byte, error) {
+	const template = `commit_id ++ " " ++ change_id ++ " " ++ parents.map(|p| p.commit_id()).join(" ") ++ "\n"`
+	b, err := output(exec.Command("jj", "--no-pager", "--color", "never", "log", "--no-graph", "--limit", "2", "-r", rev, "-T", template), false)
+	if err != nil {
+		return nil, err
+	}
+	line := strings.TrimSuffix(string(b), "\n")
+	fields := strings.Fields(line)
+	if len(fields) < 2 || strings.Contains(line, "\n") {
+		return nil, errors.New("--jj needs exactly one revision")
+	}
+	j := &msgwire.JJ{Commit: fields[0], Change: fields[1], Parents: fields[2:]}
+	if !j.Valid() {
+		return nil, errors.New("can't read the revision IDs from jj")
+	}
+	q.JJ = j
+	b, err = output(exec.Command("jj", "--no-pager", "--color", "never", "--ignore-working-copy", "diff", "--git", "-r", j.Commit), false)
+	if err == nil && len(bytes.TrimSpace(b)) == 0 {
+		return nil, errors.New("that jj revision has no changes to present")
+	}
+	return b, err
+}
+
+// GNU diff exits with 1 for differences. jj exits with 0.
+func output(c *exec.Cmd, gnu bool) ([]byte, error) {
+	name := c.Args[0]
 	var said strings.Builder
 	c.Stderr = &said
 	out, err := c.StdoutPipe()
@@ -67,7 +118,7 @@ func diff(files []string, stdin io.Reader) ([]byte, error) {
 		err = c.Start()
 	}
 	if err != nil {
-		return nil, fmt.Errorf("can't run diff: %w. Pipe a diff to present instead", err)
+		return nil, fmt.Errorf("can't run %s: %w. Pipe a diff to present instead", name, err)
 	}
 	b, err := io.ReadAll(io.LimitReader(out, msgwire.MaxDiff+1))
 	if err != nil || len(b) > msgwire.MaxDiff {
@@ -78,12 +129,16 @@ func diff(files []string, stdin io.Reader) ([]byte, error) {
 		}
 		return checked(b)
 	}
-	// diff ends with 1 where the files differ, and with 2 on trouble.
+
 	var exit *exec.ExitError
-	if err := c.Wait(); err == nil {
+	err = c.Wait()
+	if err == nil && !gnu {
+		return b, nil
+	}
+	if err == nil {
 		return nil, errors.New("the two files don't differ")
-	} else if !errors.As(err, &exit) || exit.ExitCode() != 1 {
-		return nil, fmt.Errorf("diff failed: %s", cmp.Or(strings.TrimSpace(said.String()), err.Error()))
+	} else if !gnu || !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		return nil, fmt.Errorf("%s failed: %s", name, cmp.Or(strings.TrimSpace(said.String()), err.Error()))
 	}
 	return checked(b)
 }
@@ -99,10 +154,6 @@ func checked(b []byte) ([]byte, error) {
 }
 
 func reportPresented(w io.Writer, a msgwire.Answer) {
-	if a.Same {
-		fmt.Fprintf(w, "Same as revision %d; nothing new to show.\n", a.Revision)
-		return
-	}
 	files := "files"
 	if a.Files == 1 {
 		files = "file"

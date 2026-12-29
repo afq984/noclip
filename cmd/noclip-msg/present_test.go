@@ -15,7 +15,7 @@ func TestPresent(t *testing.T) {
 	dir := t.TempDir()
 	h := listen(t, filepath.Join(dir, "sock"), func(i int) string {
 		if i == 1 {
-			return `{"ok":true,"change":"c7","revision":2,"same":true}` + "\n"
+			return strings.Replace(made, `"revision":2`, `"revision":3`, 1)
 		}
 		return made
 	})
@@ -25,7 +25,7 @@ func TestPresent(t *testing.T) {
 	if code != done || out != "Presented change c7, revision 2 (1 file, +3 \u22121). The user can open it in this conversation. For a new version, present again with --change c7.\n" {
 		t.Fatal(code, out, errs)
 	}
-	if _, out, _ := command(h.path, in, quick, "present", "--change", "c7"); out != "Same as revision 2; nothing new to show.\n" {
+	if _, out, _ := command(h.path, in, quick, "present", "--change", "c7"); !strings.HasPrefix(out, "Presented change c7, revision 3 ") {
 		t.Fatal(out)
 	}
 	got := h.got()
@@ -45,7 +45,7 @@ func TestPresent(t *testing.T) {
 	if code, _, errs := command(h.path, "not this", quick, "present", "--title", "t", old, new); code != done {
 		t.Fatal(code, errs)
 	}
-	want := "--- " + old + "\n+++ " + new + "\n@@ -1 +1 @@\n-one\n+two\n"
+	want := "--- " + strings.TrimLeft(old, "/") + "\n+++ " + strings.TrimLeft(new, "/") + "\n@@ -1 +1 @@\n-one\n+two\n"
 	if got := string(h.got()[2].Diff); got != want {
 		t.Fatalf("%q", got)
 	}
@@ -88,5 +88,60 @@ func TestPresentRefused(t *testing.T) {
 	code, _, errs := command(h.path, strings.Repeat("\x01", msgwire.MaxDiff), quick, "present", "--title", strings.Repeat("\U0001F600", msgwire.MaxTitle))
 	if code != done {
 		t.Fatal(code, errs)
+	}
+}
+
+func TestPresentJJ(t *testing.T) {
+	dir := t.TempDir()
+	h := listen(t, filepath.Join(dir, "sock"), always(made))
+	commit, change := strings.Repeat("a", 40), strings.Repeat("z", 32)
+	p1, p2 := strings.Repeat("b", 40), strings.Repeat("c", 40)
+	ids := strings.Join([]string{commit, change, p1, p2}, " ")
+	script := `#!/bin/sh
+case "$*" in
+  *"log "*" -r @ "*) echo "$IDS";;
+  *"log "*" -r many "*) echo "$IDS"; echo "$IDS";;
+  *"log "*" -r none "*) exit 0;;
+  *"diff --git -r ` + commit + `") printf '%s' "$PATCH";;
+  *) exit 1;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "jj"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("IDS", ids)
+	t.Setenv("PATCH", made)
+	ask := func(rev string) (int, string, string) {
+		return command(h.path, "ignored", quick, "present", "--title", "first", "--jj", rev)
+	}
+	if code, _, errs := ask("@"); code != done {
+		t.Fatal(code, errs)
+	}
+	q := h.got()[0]
+	if q.JJ == nil || q.JJ.Commit != commit || q.JJ.Change != change || strings.Join(q.JJ.Parents, " ") != p1+" "+p2 || string(q.Diff) != made {
+		t.Fatal(q)
+	}
+	t.Setenv("PATCH", "")
+	for rev, want := range map[string]string{"many": "exactly one", "none": "exactly one", "@": "no changes"} {
+		if code, _, errs := ask(rev); code != misused || !strings.Contains(errs, want) {
+			t.Error(rev, code, errs)
+		}
+	}
+	t.Setenv("IDS", "oops invalid")
+	if code, _, errs := ask("@"); code != misused || !strings.Contains(errs, "IDs") || len(h.got()) != 1 {
+		t.Error(code, errs)
+	}
+}
+
+func TestPresentUncertain(t *testing.T) {
+	h := listen(t, filepath.Join(t.TempDir(), "sock"), always(""))
+	once := quick
+	once.patience = 0
+	for flag, want := range map[string]string{"--title": "another change", "--change": "another revision"} {
+		code, _, errs := command(h.path, "patch", once, "present", flag, "c1")
+		if code != unsure || !strings.Contains(errs, "Check Changes") || !strings.Contains(errs, want) {
+			t.Fatal(code, errs)
+		}
 	}
 }
