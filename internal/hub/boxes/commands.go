@@ -71,7 +71,8 @@ const maxList = 64 << 10
 
 // cutList cuts a list to maxList. Of the skills that have gone the last to go stay: the app can say
 // so while the user types, and the hub refuses the others when they come. Should what the agent has
-// now be too much by itself, skills lose their descriptions, and then go, each from the end.
+// now be too much by itself, none of those stay, and skills lose their descriptions, and then go, each
+// from the end.
 func cutList(list []claude.SlashCommand) []claude.SlashCommand {
 	size := func(c claude.SlashCommand) int {
 		b, _ := json.Marshal(c)
@@ -84,6 +85,7 @@ func cutList(list []claude.SlashCommand) []claude.SlashCommand {
 			room -= size(c)
 		}
 	}
+	full := room < 0
 	for i := len(list) - 1; i >= 0 && room < 0; i-- {
 		if c := &list[i]; skill(*c) {
 			room += size(*c)
@@ -102,7 +104,7 @@ func cutList(list []claude.SlashCommand) []claude.SlashCommand {
 			return false
 		}
 		room -= size(c)
-		return room < 0
+		return full || room < 0
 	})
 }
 
