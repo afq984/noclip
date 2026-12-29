@@ -1366,11 +1366,11 @@ export type HubMessage =
   /** `more`: how many older changes didn't fit. `used` and `limit`: the bytes of every change
    * the hub keeps, and of the most it keeps. */
   | { t: "change.listed"; re: string; changes: ChangeSummary[]; more?: number; used: number; limit: number }
+  /** Another connection deleted the change. */
+  | { t: "change.deleted"; box: string; change: string }
   /** Both are addresses to GET: `content` serves a ChangeContent, `comments` SentChangeComment[]. */
   /** `latest` is the change's newest revision: they are numbered 1 to it. */
   | { t: "change.content"; re: string; latest: number; content: string; comments: string }
-  /** A change was deleted by another connection. Told as it happens, and not again. */
-  | { t: "change.deleted"; box: string; change: string }
   | AskDetail
   | ElsewhereWords
   | ChatReply

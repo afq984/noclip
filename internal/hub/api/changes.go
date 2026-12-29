@@ -71,6 +71,14 @@ func (x *connection) changeRequest(id, op string, req map[string]json.RawMessage
 				fail(err)
 				return
 			}
+			// Other tabs, even on the same device, have their own open views.
+			x.s.connMu.Lock()
+			for c, socket := range x.s.conns {
+				if c != x.c && socket.reviews != nil {
+					socket.reviews.push(map[string]string{"t": "change.deleted", "box": box, "change": change}, 0)
+				}
+			}
+			x.s.connMu.Unlock()
 			x.reply(id, map[string]string{"t": "ok"}, 0)
 			return
 		}

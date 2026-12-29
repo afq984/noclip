@@ -28,12 +28,17 @@ import (
 	"time"
 )
 
+type socketState struct {
+	cancel  context.CancelFunc
+	reviews *outbound // set only after authentication, for a welcome offering Changes
+}
+
 type Server struct {
 	Approvals   ApprovalService
 	frameRevs   map[string]int64
 	frameHashes map[string]string
 	connMu      sync.Mutex
-	conns       map[*websocket.Conn]context.CancelFunc
+	conns       map[*websocket.Conn]socketState
 	fileSends   map[[2]string]context.CancelFunc // device and RID, across reconnects
 	connWG      sync.WaitGroup
 	closed      bool
@@ -288,9 +293,9 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.conns == nil {
-		s.conns = map[*websocket.Conn]context.CancelFunc{}
+		s.conns = map[*websocket.Conn]socketState{}
 	}
-	s.conns[c] = cancel
+	s.conns[c] = socketState{cancel: cancel}
 	s.connWG.Add(1)
 	s.connMu.Unlock()
 	defer func() { cancel(); s.connMu.Lock(); delete(s.conns, c); s.connMu.Unlock(); s.connWG.Done() }()
@@ -363,6 +368,12 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 	welcome := map[string]any{"t": "welcome", "device": map[string]string{"id": d.ID, "name": d.Name}, "epoch": s.State.Epoch, "now": time.Now().UnixMilli(), "vapidKey": s.Auth.Info().VAPID.Pub, "limits": limits, "settings": map[string]any{"delays": map[string]int{"needsYouS": int(s.Notify.NeedsDelay / time.Second)}}}
 	if s.Boxes != nil {
 		s.welcomeBoxes(ctx, d.ID, welcome)
+	}
+	if s.reviews("host") {
+		// Queue notices even while writing welcome. The writer starts below.
+		s.connMu.Lock()
+		s.conns[c] = socketState{cancel: cancel, reviews: x.out}
+		s.connMu.Unlock()
 	}
 	if e = writeWS(ctx, c, welcome); e != nil {
 		return

@@ -15,7 +15,7 @@ test("Settings shows available Hold defaults in order and disables them offline"
   const rows = settings.getByRole("checkbox", { name: /^Hold .+ approvals$/ });
   await expect(
     settings.getByText(
-      "Held command approvals wait up to 10 minutes for your devices. An agent's own switch, in its ⋯ sheet, overrides this.",
+      "Held command approvals wait up to 10 minutes for your devices. An agent's own switch, in its More sheet, overrides this.",
       { exact: true },
     ),
   ).toBeVisible();

@@ -133,6 +133,9 @@ func TestPresentedCards(t *testing.T) {
 	if a := card(who.Agent, "Output:\n"+first); a == nil || a.Deleted || a.Revision != 1 || a.Title != "Original" {
 		t.Fatal(a)
 	}
+	if a := card(who.Agent, strings.Replace(first, "under Changes", "in this conversation", 1)); a == nil || a.Revision != 1 {
+		t.Fatal(a)
+	}
 	if a := card(who.Agent, second); a == nil || a.Revision != 2 || a.Title != "Later" {
 		t.Fatal(a)
 	}

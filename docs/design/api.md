@@ -1774,9 +1774,12 @@ shows a card, the app opens the change beside it, and comments on its lines go w
   refused, oldest first. In this trial comments stay on their original revision. Neither GET is cached.
   Both return 200 JSON, 403 for an expired ticket, 404 for missing data, 422 for unreadable data or 503 when busy.
   Renew a ticket by opening the same revision again.
-- `change.delete {box, change}` removes a change with all its revisions and gets `ok`. Its cards then say that it's
-  deleted, and `change.open` of it is `not_found`; sent comments stay in the conversation, and a comment on it that is
-  sent later is taken as it is. The ID isn't used again. Only the number and deleted mark stay in the box's
+- `change.delete {box, change}` removes a change with all its revisions and gets `ok`.
+  Every other open connection that was offered Changes gets `change.deleted {box, change}` without `re`,
+  including other tabs of the same device. Close that viewer, refresh the list and mark the cards deleted.
+  Keep drafts on the other devices. This notice is live only. Recheck on reconnect.
+  Opening a deleted change returns `not_found`. Sent comments stay in the conversation, and a comment sent
+  later is taken as it is. The ID isn't used again. Only the number and deleted mark stay in the box's
   change records. Deletion doesn't reach update backups, quoted comments or the agent's transcript.
 - Errors: `not_found` for a change or revision that isn't there, `not_supported` where there are no changes.
 - A comment of `box.send` on a change has `change: {id, revision, marks, old?, endOld?}`, and its `path` is the diff's,
@@ -1785,7 +1788,8 @@ shows a card, the app opens the change beside it, and comments on its lines go w
   where the sides differ, `endLine` is given even if it isn't past `line`. A hub without `changes` refuses such a
   message, so the app keeps its text. The agent gets these under the same heading as comments on files, each with its
   path, line, change and revision. Mark removed lines as old. Use `moveTo` when present, otherwise `path`.
-  Absolute labels from a diff on standard input are read-only.
+  Absolute labels from a diff on standard input are read-only. For two-file presentations, a label such as
+  `[absolute] /tmp/after.txt` is commentable. Treat it as text only. Never open a file from a change label.
 
 **Files a host agent names.** The hub reads the host's files itself; no coordinator is needed.
 

@@ -108,7 +108,7 @@ test("size and date show while a large text is on its way", async ({
   await link(page).click();
   await expect.poll(() => served.asked.length).toBe(1);
   await expect(view(page).locator(".viewer-details")).toContainText(
-    /58 KB\s+· modified .+ · ~\/website\/src/,
+    /58 KB\s+· modified .+ ·\s+~\/website\/src/,
   );
   await expect(
     view(page).getByRole("link", { name: "Download file" }),
