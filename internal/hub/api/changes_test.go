@@ -3,8 +3,10 @@ package api
 import (
 	"encoding/json"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/changes"
@@ -17,9 +19,8 @@ func TestReviewChanges(t *testing.T) {
 	limits := blob.DefaultLimits()
 	f.s.Boxes = &Boxes{Attach: &limits}
 	run := func(sql string, args ...any) { t.Helper(); _, err := db.DB.Exec(sql, args...); check(t, err) }
-	run(`INSERT INTO boxes(id,label,created_at,phase,home,config_home,data_home,runtime_dir,state_dir,
- create_device,create_key,create_label,create_harnesses) VALUES('host','saved',1,'creating','/home','/config','/data','/run','/state','dev','host','saved','[]');
- INSERT INTO presented_changes(box,number) VALUES('host',1),('host',2)`)
+	hostAgent(run, t.TempDir(), sessionID(1))
+	run(`INSERT INTO presented_changes(box,number) VALUES('host',1),('host',2)`)
 	const patch = "--- a\n+++ b\n@@ -1 +1 @@\n-x\n+y\n"
 	run(`INSERT INTO change_revisions(box,number,revision,agent,run,harness,request_key,digest,title,at,files,added,removed,bytes,parser)
  VALUES('host',1,1,'a','r','codex','k',zeroblob(32),'first',5,1,1,1,?1,1),
@@ -74,6 +75,26 @@ func TestReviewChanges(t *testing.T) {
 	}
 	fetch(content, 200, `"title":"first"`)
 	fetch(comments, 200, "[]")
+	// A second read on the same ticket sees a new quote, but not
+	// the other change or a message the user later cancelled.
+	run(`INSERT INTO box_requests(box,hub_id,source,request_key,job,kind,state,body_sha)
+ VALUES('host',1,'device','k1','j-1','message','held',zeroblob(32))`)
+	run(`INSERT INTO box_sends(device_id,rid,req_sha,box,agent,kind,hub_id,accepted_at,at,version)
+ VALUES('device',?,zeroblob(32),'host','a-1','message',1,7,8,1)`, boxRID(1))
+	run(`INSERT INTO send_comments VALUES('host','device','k1',zeroblob(32),'',
+ '[{"path":"b","line":1,"lines":["x"],"text":"why","change":{"id":"c1","revision":1,"marks":"-","old":true}},
+ {"path":"c","line":1,"lines":["z"],"text":"other","change":{"id":"c2","revision":1,"marks":"+"}}]')`)
+	fetch(comments, 200, `"old":true`)
+	run("UPDATE box_requests SET state='discarded' WHERE hub_id=1")
+	run("UPDATE box_sends SET reason='cancelled' WHERE hub_id=1")
+	fetch(comments, 200, "[]")
+	expired, err := url.Parse(content)
+	check(t, err)
+	query := expired.Query()
+	query.Del("t")
+	query.Set("t", f.s.blobToken("change", query.Encode(), f.device.ID, time.Now().Add(-time.Minute), ""))
+	expired.RawQuery = query.Encode()
+	fetch(expired.String(), 403, "")
 	fetch(strings.Replace(content, "part=content", "part=comments", 1), 403, "")
 	fetch(strings.Replace(content, "revision=1", "revision=2", 1), 403, "")
 	run("DELETE FROM change_diffs WHERE accepted=1")
@@ -99,5 +120,4 @@ func TestReviewChanges(t *testing.T) {
 	if len(l.Changes) != 1 || l.More != 1 || l.Changes[0].Bytes != 3000 || len(l.Changes[0].Revisions) >= 300 || l.Changes[0].Revisions[0].Revision != 300 {
 		t.Fatalf("long history: %d changes and %d more", len(l.Changes), l.More)
 	}
-
 }
