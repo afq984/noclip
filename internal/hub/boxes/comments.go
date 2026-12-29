@@ -106,6 +106,23 @@ func withoutSource(comments []transcript.Comment) []transcript.Comment {
 	return out
 }
 
+// commentLine names the side as well as the number in a diff. The
+// last row of a selection can have a smaller number than its first.
+func commentLine(c transcript.Comment, end bool) string {
+	n := c.Line
+	if end {
+		n = c.EndLine
+	}
+	line := "line " + strconv.Itoa(n)
+	if a := c.Change; a != nil {
+		if !end && a.Old || end && a.EndOld {
+			return "old " + line
+		}
+		return "new " + line
+	}
+	return line
+}
+
 // withComments is the user's words and, under them, their comments written out.
 func withComments(words string, comments []transcript.Comment) string {
 	var b strings.Builder
@@ -118,21 +135,15 @@ func withComments(words string, comments []transcript.Comment) string {
 	}
 	fmt.Fprintf(&b, "%d comment%s on files. %s", len(comments), plural, transcript.CommentsNote)
 	for i, c := range comments {
-		at := fmt.Sprintf("line %d", c.Line)
+		at := commentLine(c, false)
 		if c.EndLine != 0 {
 			at = fmt.Sprintf("lines %d-%d", c.Line, c.EndLine)
 		}
 		lines := c.Lines
 		if a := c.Change; a != nil {
-			side := func(n int, old bool) string {
-				if old {
-					return fmt.Sprintf("old line %d", n)
-				}
-				return fmt.Sprintf("new line %d", n)
-			}
-			at = fmt.Sprintf("change %s, revision %d, %s", a.ID, a.Revision, side(c.Line, a.Old))
+			at = fmt.Sprintf("change %s, revision %d, %s", a.ID, a.Revision, commentLine(c, false))
 			if c.EndLine != 0 {
-				at += " to " + side(c.EndLine, a.EndOld)
+				at += " to " + commentLine(c, true)
 			}
 			lines = slices.Clone(c.Lines)
 			for i, line := range lines {
@@ -189,11 +200,11 @@ func selected(c transcript.Comment) string {
 	case s.Shown:
 		at = shownAt(c.Line, s.Source)
 	case c.EndLine != 0:
-		at = fmt.Sprintf("Selected, from line %d, character %d, to line %d, character %d", c.Line, s.From+1, c.EndLine, s.To)
+		at = fmt.Sprintf("Selected, from %s, character %d, to %s, character %d", commentLine(c, false), s.From+1, commentLine(c, true), s.To)
 	case s.To == s.From+1:
-		at = fmt.Sprintf("Selected in line %d, character %d", c.Line, s.To)
+		at = fmt.Sprintf("Selected in %s, character %d", commentLine(c, false), s.To)
 	default:
-		at = fmt.Sprintf("Selected in line %d, characters %d-%d", c.Line, s.From+1, s.To)
+		at = fmt.Sprintf("Selected in %s, characters %d-%d", commentLine(c, false), s.From+1, s.To)
 	}
 	if s.Of != 0 {
 		at += fmt.Sprintf(" (%s of %d there)", ordinal(s.Nth), s.Of)

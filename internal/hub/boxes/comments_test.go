@@ -395,7 +395,7 @@ func TestReviewComments(t *testing.T) {
 	send("")
 	send("")
 	heard := f.heard(t, f.boss, "Why?")
-	if !strings.Contains(heard, "x, change c1, revision 1, old line 8 to new line 7") || !strings.Contains(heard, "\n-old\n+new\n") {
+	if !strings.Contains(heard, "x, change c1, revision 1, old line 8 to new line 7") || !strings.Contains(heard, "\n-old\n+new\n") || !strings.Contains(heard, "Selected, from old line 8, character 2, to new line 7, character 1") {
 		t.Fatal(heard)
 	}
 	a.Revision = 2
@@ -440,5 +440,22 @@ func TestReviewAnchors(t *testing.T) {
 		if !badComment(bad) {
 			t.Errorf("accepted %+v %+v", bad, anchor)
 		}
+	}
+}
+
+func TestSelectedSides(t *testing.T) {
+	a := &transcript.CommentOnChange{ID: "c1", Revision: 1, Marks: "-", Old: true}
+	c := transcript.Comment{Change: a, Line: 3, Selection: &transcript.Selection{To: 1}}
+	if got := selected(c); got != "Selected in old line 3, character 1" {
+		t.Fatal(got)
+	}
+	a.Old, a.Marks = false, "+"
+	c.Selection.To = 2
+	if got := selected(c); got != "Selected in new line 3, characters 1-2" {
+		t.Fatal(got)
+	}
+	a.Marks, a.EndOld, c.EndLine = "+-", true, 2
+	if got := selected(c); got != "Selected, from new line 3, character 1, to old line 2, character 2" {
+		t.Fatal(got)
 	}
 }
