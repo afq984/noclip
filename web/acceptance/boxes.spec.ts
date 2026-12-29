@@ -2012,6 +2012,7 @@ for (const size of sizes)
     await page.setViewportSize(size);
     await page.goto("/?mock=1&scenario=box-host");
     await expect(page.getByTestId("app-ready")).toBeVisible();
+    await noFolders(page);
     await page.getByRole("button", { name: "New agent" }).click();
     const screen = page.getByTestId("new-agent");
     const places = screen.locator(".place");
@@ -2129,10 +2130,20 @@ test("a start that fails keeps its first message and says it didn't start", asyn
   );
 });
 
+/** A hub that doesn't list folders, where a folder is typed (folders.spec.ts has the others). */
+async function noFolders(page: Page) {
+  await page.evaluate(() => {
+    window.__mockHub!.offerFolders(false);
+    window.__mockHub!.online(false);
+    window.__mockHub!.online(true);
+  });
+}
+
 /** The New agent screen of a hub with a host and a box. */
 async function newAgentScreen(page: Page) {
   await page.goto("/?mock=1&scenario=box-host");
   await expect(page.getByTestId("app-ready")).toBeVisible();
+  await noFolders(page);
   await page.getByRole("button", { name: "New agent" }).click();
   return page.getByTestId("new-agent");
 }

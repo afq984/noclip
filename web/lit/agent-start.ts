@@ -160,7 +160,7 @@ export const samePlace = (a: Place, b: Place) =>
 const starter = "work";
 
 /** Where the user started agents, newest first. */
-const usedPlaces = (model: HubStore): Place[] =>
+export const usedPlaces = (model: HubStore): Place[] =>
   // An agent's ID begins with the time it was made.
   [...model.agents]
     .sort((a, b) => (a.term < b.term ? 1 : -1))
@@ -183,9 +183,30 @@ export function firstPlace(model: HubStore): Place | undefined {
     : undefined;
 }
 
-/** The places offered: the folders of the last agents the user started, newest first, then one
- * for each box that has none among them: where its own last agent ran, or the starter. The host
- * has its home. */
+/** Where most of the last 30 agents that the user started ran, at most five places, most first
+ * and among equals the newer. The last one's is always among them, so that one-off places don't
+ * push out the everyday ones. */
+function everydayPlaces(used: Place[]) {
+  const counted = new Map<string, { place: Place; agents: number }>();
+  for (const place of used.slice(0, 30)) {
+    const key = JSON.stringify([place.box, place.folder]);
+    const had = counted.get(key);
+    if (had) had.agents++;
+    else counted.set(key, { place, agents: 1 });
+  }
+  // A map keeps the order of its keys, and sorting keeps that of equals: the newer first.
+  const places = [...counted.values()]
+    .sort((a, b) => b.agents - a.agents)
+    .slice(0, 5)
+    .map((c) => c.place);
+  const last = used[0];
+  if (last && !places.some((p) => samePlace(p, last)))
+    places.splice(-1, 1, last);
+  return places;
+}
+
+/** The places offered: the everyday ones, then one for each box that has none among them: where
+ * its own last agent ran, or the starter. The host has its home. */
 export function recentPlaces(model: HubStore): Place[] {
   const boxes = new Set(model.boxes.map((b) => b.box));
   const recent: Place[] = [];
@@ -194,7 +215,8 @@ export function recentPlaces(model: HubStore): Place[] {
       recent.push(place);
   };
   const used = usedPlaces(model);
-  for (const place of used) if (recent.length < 4) add(place);
+  for (const place of everydayPlaces(used.filter((p) => boxes.has(p.box))))
+    add(place);
   for (const { box, kind } of model.boxes)
     if (!recent.some((p) => p.box === box))
       add(

@@ -3,6 +3,7 @@ import { boxFixtures, simulateBoxes } from "./mock-boxes.ts";
 import { boxPreview } from "./preview.ts";
 import { MockFiles } from "./mock-files.ts";
 import { MockChanges, type Presented } from "./mock-changes.ts";
+import { folderCode, MockFolders, type FolderRefusal, type Folders } from "./mock-folders.ts";
 import { MockLong, type LongControl } from "./mock-long.ts";
 import { MockBoxes, type BoxFailure } from "./mock-box-hub.ts";
 import { boxStatus as fileBoxStatus } from "./box-status.ts";
@@ -263,6 +264,17 @@ export class MockHub {
   readonly boxes: MockBoxes;
   readonly attach = new MockFiles();
   readonly changes = new MockChanges();
+  readonly folders = new MockFolders();
+  /** Answers about folders that wait to be let go. */
+  private heldFolders: (() => void)[] | undefined;
+  holdFolders(hold: boolean) {
+    const held = this.heldFolders;
+    this.heldFolders = hold ? (held ?? []) : undefined;
+    if (!hold) for (const answer of held ?? []) answer();
+  }
+  private createLost = false;
+  /** The next folder is made, and the connection drops before the answer. */
+  loseFolderCreate() { this.createLost = true; }
   /**
    * The hub process restarts: a new epoch and an empty delta journal. Sends and
    * their versions, boxes, agents and keys stay. Every client is disconnected.
@@ -1178,7 +1190,8 @@ export class MockHub {
             .map((r) => r.state.version)), ...(this.boxes.off ? { off: this.boxes.off } : {}),
           ...(this.attach.limits ? { attach: this.attach.limits } : {}),
           ...(this.comments ? { comments: this.comments } : {}),
-          ...(this.changes.offered && this.boxes.boxes.some((b) => b.kind === "host") ? { changes: true } : {}) } } : {}),
+          ...(this.changes.offered && this.boxes.boxes.some((b) => b.kind === "host") ? { changes: true } : {}),
+          ...(this.folders.offered && this.boxes.boxes.some((b) => b.kind === "host") ? { folders: true } : {}) } } : {}),
       });
       return;
     }
@@ -1265,6 +1278,26 @@ export class MockHub {
           approvalDefaults: this.approvalDefaults,
         });
         this.emit(c, { t: "ok", re: q.id });
+        break;
+      }
+      case "folder.list":
+      case "folder.create": {
+        if (!this.folders.offered) { err("not_supported"); break; }
+        if (!this.boxes.boxes.some((b) => b.box === q.box && b.kind === "host")) { err("bad_request"); break; }
+        const create = q.t === "folder.create" ? q : undefined;
+        const made: ReturnType<MockFolders["list"]> | ReturnType<MockFolders["create"]> = q.t === "folder.create"
+          ? this.folders.create(q.folder, q.name) : this.folders.list(q.folder, !!q.hidden, q.after);
+        if (create && this.createLost && !("why" in made)) {
+          this.createLost = false;
+          setTimeout(() => { this.online(false); this.online(true); });
+          break;
+        }
+        const reply: HubMessage = "why" in made
+          ? { t: "err", re: q.id, code: folderCode[made.why] ?? "bad_request", msg: made.why, detail: { reason: "folder", ...made } }
+          : "rows" in made ? { t: "folder.listed", re: q.id, ...made }
+          : { t: "folder.created", re: q.id, folder: made.made };
+        if (this.heldFolders) this.heldFolders.push(() => this.emit(c, reply));
+        else this.emit(c, reply);
         break;
       }
       case "change.list": {
@@ -2558,6 +2591,16 @@ export interface MockControl {
   deleteChange(box: string, change: string): void;
   /** Whether the next welcome says that the hub does changes. */
   offerChanges(offered: boolean): void;
+  /** Whether the next welcome says that the hub lists and creates folders. */
+  offerFolders(offered: boolean): void;
+  /** What the host has. */
+  setFolders(has: Folders): void;
+  /** Rows to a page of `folder.listed`. */
+  folderPage(rows: number): void;
+  /** The next request about a folder is refused with this. */
+  refuseFolder(refusal: FolderRefusal): void;
+  holdFolders(hold: boolean): void;
+  loseFolderCreate(): void;
   /** `change.list` has room for this many of a change's revisions, the newest. */
   listFits(revisions: number): void;
   /** Changes a box agent as the hub would on seeing something. */
@@ -2766,6 +2809,12 @@ export async function createMockTransport(): Promise<Transport> {
     presentChange: (box, presented) => hub.presentChange(box, presented),
     deleteChange: (box, change) => void hub.deleteChange(box, change),
     offerChanges: (offered) => (hub.changes.offered = offered),
+    offerFolders: (offered) => (hub.folders.offered = offered),
+    setFolders: (has) => hub.folders.set(has),
+    folderPage: (rows) => (hub.folders.page = rows),
+    refuseFolder: (refusal) => hub.folders.refuse(refusal),
+    holdFolders: (hold) => hub.holdFolders(hold),
+    loseFolderCreate: () => hub.loseFolderCreate(),
     listFits: (revisions) => (hub.changes.fits = revisions),
     setSubagent: (key, events, subagent, cleared) => hub.setSubagent(key, events, subagent, cleared),
     clear: (term) => hub.clear(term),

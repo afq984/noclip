@@ -219,14 +219,61 @@ test("a box where the user has started nothing offers ~/work, and the host its h
   );
   // An agent that ran in the home keeps it.
   assert.deepEqual(offered([{ box: "api" }], [ran("1", "api", "~")]), ["api:"]);
-  // The four newest leave out the box's own folders: it still offers its last.
+  // Five newer places leave out the box's own folders: it still offers its last.
   assert.deepEqual(
     offered(boxes, [
       ran("1", "api", "~/old"),
       ran("2", "api", "~/last"),
-      ...[3, 4, 5, 6].map((n) => ran(`${n}`, "host", `~/h${n}`)),
+      ...[3, 4, 5, 6, 7].map((n) => ran(`${n}`, "host", `~/h${n}`)),
     ]),
-    ["host:h6", "host:h5", "host:h4", "host:h3", "api:last", "web:work"],
+    [
+      "host:h7",
+      "host:h6",
+      "host:h5",
+      "host:h4",
+      "host:h3",
+      "api:last",
+      "web:work",
+    ],
+  );
+});
+
+test("one-off places don't push out the everyday ones, and the last one is offered", () => {
+  // IDs grow with time.
+  const agents = (folders: string[]) =>
+    folders.map((folder, n) => ran(`${100 + n}`, "host", folder));
+  const offered = (folders: string[]) =>
+    recentPlaces(placed([hosted], agents(folders))).map((p) => p.folder);
+  const often = ["~/a", "~/a", "~/a", "~/b", "~/b", "~/s", "~/s"];
+  // Most agents first, and of equals the newer.
+  assert.deepEqual(offered([...often, "~/1", "~/2", "~/3", "~/4"]), [
+    "a",
+    "s",
+    "b",
+    "4",
+    "3",
+  ]);
+  // The last one started isn't among the five by its count.
+  const many = [
+    "~/a",
+    "~/a",
+    "~/b",
+    "~/b",
+    "~/c",
+    "~/c",
+    "~/d",
+    "~/d",
+    "~/e",
+    "~/e",
+  ];
+  assert.deepEqual(offered([...many, "~/once"]), ["e", "d", "c", "b", "once"]);
+  // Only the last 30 are counted.
+  assert.deepEqual(
+    offered([
+      ...Array<string>(9).fill("~/long-ago"),
+      ...Array<string>(30).fill("~/now"),
+    ]),
+    ["now"],
   );
 });
 

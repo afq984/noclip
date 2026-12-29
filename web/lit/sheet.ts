@@ -16,12 +16,15 @@ export class SheetElement extends SignalWatcher(LitElement) {
   private key = (event: KeyboardEvent) => {
     if (event.key === "Escape") {
       event.stopPropagation();
-      this.close();
+      this.escape();
     }
     this.keys(event);
     // Enter held on what opened the sheet would close and open it over and over.
     if (event.key === "Enter" && event.repeat) event.preventDefault();
   };
+  protected escape() {
+    this.close();
+  }
   /** What other keys do in it. */
   protected keys(_event: KeyboardEvent) {}
   protected createRenderRoot() {

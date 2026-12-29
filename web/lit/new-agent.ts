@@ -570,6 +570,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
               .targets=${targets}
               .box=${targets.find((t) => t === place?.box) ?? targets[0]!}
               .ticked=${place && targets.includes(place.box) ? place.folder : ""}
+              .places=${this.listed()}
               @close=${async () => {
                 this.folder = false;
                 await this.updateComplete;

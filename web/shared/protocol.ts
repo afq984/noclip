@@ -537,6 +537,11 @@ export interface ChangeRevision {
 export type PresentedChange =
   | (ChangeRevision & { change: string; deleted?: never })
   | { change: string; revision: number; deleted: true };
+/** A row of `folder.listed`: a folder, or with `to` a link to one, which leads there. */
+export interface FolderRow {
+  name: string;
+  to?: string;
+}
 /** A change as `change.list` has it. */
 export interface ChangeSummary {
   change: string;
@@ -1172,6 +1177,15 @@ export type ClientMessage =
   | { t: "change.list"; id: string; box: string; agent: string }
   | { t: "change.open"; id: string; box: string; change: string; revision: number }
   | { t: "change.delete"; id: string; box: string; change: string }
+  /**
+   * The folders in a folder, only where `welcome.boxes.folders` is true, and of the host alone:
+   * `box` is the host's. `folder` is as a start takes it: "" is home, else relative to home or
+   * absolute. `hidden` also lists those whose names start with ".". `after` is the `next` of the
+   * rows the app has.
+   */
+  | { t: "folder.list"; id: string; box: string; folder: string; hidden?: boolean; after?: string }
+  /** One new folder named `name` in `folder`. It replaces nothing. */
+  | { t: "folder.create"; id: string; box: string; folder: string; name: string }
   | { t: "approvals.set"; id: string; m: string; term: string; hold: boolean | null }
   | { t: "approvals.default.set"; id: string; kind: string; hold: boolean }
   | ChatRequest
@@ -1368,6 +1382,18 @@ export type HubMessage =
   | { t: "change.listed"; re: string; changes: ChangeSummary[]; more?: number; used: number; limit: number }
   /** Another connection deleted the change. */
   | { t: "change.deleted"; box: string; change: string }
+  /**
+   * `folder` is the real one, the home as `~`; `from` is what was asked for, if a link led
+   * elsewhere. `rows` are folders and links to folders, sorted, 200 at a time: `next` is there if
+   * more follow. `total` counts all the rows there are to show and `hidden` those held back. `left`
+   * counts folders whose names a start can't take. With `cut` the hub stopped at its safety limit,
+   * and there is no `total`.
+   */
+  | {
+      t: "folder.listed"; re: string; folder: string; from?: string; rows: FolderRow[];
+      total?: number; hidden: number; left: number; next?: string; cut?: true;
+    }
+  | { t: "folder.created"; re: string; folder: string }
   /** Both are addresses to GET: `content` serves a ChangeContent, `comments` SentChangeComment[]. */
   /** `latest` is the change's newest revision: they are numbered 1 to it. */
   | { t: "change.content"; re: string; latest: number; content: string; comments: string }
@@ -1403,6 +1429,8 @@ export type HubMessage =
         comments?: CommentLimits;
         /** Host agents present changes, and take comments on them. */
         changes?: boolean;
+        /** The hub lists and creates the host's folders: `folder.list`, `folder.create`. */
+        folders?: boolean;
       };
     }
   | { t: "pong"; re?: string; now: number }
@@ -1420,7 +1448,10 @@ export type HubMessage =
         agent?: string;
         file?: string;
         /** With reason "folder": what is wrong with it. */
-        why?: "missing" | "not_folder" | "no_access" | "box_home";
+        why?:
+          | "missing" | "not_folder" | "no_access" | "box_home"
+          /* Of `folder.list` and `folder.create` alone. */
+          | "noclip_home" | "busy" | "slow" | "exists" | "bad_name" | "full";
         /** The folder as the hub resolved it, the home as `~`. */
         folder?: string;
         /** What was typed, when a link led elsewhere. */
