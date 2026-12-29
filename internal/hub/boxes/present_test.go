@@ -1,0 +1,100 @@
+package boxes
+
+import (
+	"encoding/json"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/afq984/noclip/internal/msgwire"
+)
+
+func TestPresentDisabled(t *testing.T) {
+	f := newTalkers(t)
+	who := f.owner(t, "host", "home")
+	if a := f.request(t, "host", who, msgwire.Request{Op: "present"}); a.Error != "not_supported" {
+		t.Fatal(a)
+	}
+}
+
+func TestPresentChange(t *testing.T) {
+	hostChanges = true
+	t.Cleanup(func() { hostChanges = false })
+	f := newTalkers(t)
+	who := f.owner(t, "host", "home")
+	other := f.owner(t, f.made, "away")
+	q := msgwire.Request{Op: "present", Key: "one", Title: "First", Diff: []byte("--- one\n+++ two\n@@ -1 +1 @@\n-old\n+new\xff\n"),
+		JJ: &msgwire.JJ{Commit: strings.Repeat("a", 40), Change: strings.Repeat("z", 32), Parents: []string{strings.Repeat("b", 40), strings.Repeat("c", 40)}}}
+	if a := f.request(t, f.made, other, q); a.Error != "not_supported" {
+		t.Fatal(a)
+	}
+	ask := func(q msgwire.Request) msgwire.Answer { return f.request(t, "host", who, q) }
+	for _, bad := range []msgwire.Request{
+		{Op: "present", Key: "a", Title: "bad", Diff: []byte("garbage")},
+		{Op: "present", Key: "a", Title: "bad\n", Diff: q.Diff},
+		{Op: "present", Key: "a", Title: "bad", Diff: q.Diff, JJ: &msgwire.JJ{}},
+		{Op: "present", Key: "a", Change: "c01", Diff: q.Diff},
+		{Op: "present", Key: "a", Diff: q.Diff},
+	} {
+		if a := ask(bad); a.Error != "bad_request" {
+			t.Fatal(a)
+		}
+	}
+	exec := func(sql string, args ...any) { t.Helper(); _, err := f.db.DB.Exec(sql, args...); check(t, err) }
+	exec("CREATE TRIGGER fail_diff BEFORE INSERT ON change_diffs BEGIN SELECT RAISE(ABORT,'full'); END")
+	if a := ask(q); a.Error != msgwire.Unknown || count(t, f.db, "presented_changes") != 0 {
+		t.Fatal(a)
+	}
+	exec("DROP TRIGGER fail_diff")
+	checkAnswer := func(a msgwire.Answer, n int) {
+		t.Helper()
+		if !a.OK || a.Change != "c1" || a.Revision != n || a.Files != 1 || a.Added != 1 || a.Removed != 1 {
+			t.Errorf("wanted revision %d, got %+v", n, a)
+		}
+	}
+	var wg sync.WaitGroup
+	for range 5 {
+		wg.Go(func() { checkAnswer(ask(q), 1) })
+	}
+	wg.Wait()
+	next := q
+	next.Key, next.Change, next.Title = "two", "c1", ""
+	checkAnswer(ask(next), 2)
+	checkAnswer(ask(q), 1)
+	var raw, source, title, agent, run, harness string
+	check(t, f.db.DB.QueryRow(`SELECT diff,jj,title,agent,run,harness FROM change_revisions JOIN change_diffs USING(accepted) WHERE revision=2`).Scan(&raw, &source, &title, &agent, &run, &harness))
+	ids, _ := json.Marshal(q.JJ)
+	if raw != string(q.Diff) || source != string(ids) || title != q.Title || agent != who.Agent || run != who.Run || harness != "claude" {
+		t.Fatal(raw, source, title, agent, run, harness)
+	}
+	next.Title = "Different"
+	if a := ask(next); a.Error != "bad_request" {
+		t.Fatal(a)
+	}
+	// Fill the accounting column without writing a hundred MiB of test data.
+	exec("UPDATE change_revisions SET bytes=1048576")
+	exec(`WITH RECURSIVE n(i) AS (VALUES(3) UNION ALL SELECT i+1 FROM n WHERE i<100)
+ INSERT INTO change_revisions(box,number,revision,agent,run,harness,request_key,digest,title,at,files,added,removed,bytes,parser)
+ SELECT 'host',1,i,'a','r','codex',cast(i as text),zeroblob(32),'t',1,1,1,0,1048576,1 FROM n`)
+	checkAnswer(ask(q), 1)
+	next.Key = "three"
+	if a := ask(next); a.Error != "limit" {
+		t.Fatal(a)
+	}
+	exec("DELETE FROM change_revisions; UPDATE presented_changes SET deleted=1")
+	if a := ask(next); a.Error != "not_found" {
+		t.Fatal(a)
+	}
+	if a := ask(q); !a.OK || a.Change != "c2" || a.Revision != 1 {
+		t.Fatal(a)
+	}
+	code, out, errs := f.command(t, who, string(q.Diff), "present", "--change", "c2")
+	if code != 0 || !strings.Contains(out, "Presented change c2, revision 2") {
+		t.Fatal(code, out, errs)
+	}
+	for _, table := range []string{"change_revisions", "change_diffs"} {
+		if n := count(t, f.db, table); n != 2 {
+			t.Fatal(table, n)
+		}
+	}
+}
