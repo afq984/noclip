@@ -48,6 +48,17 @@ async function actions(page: Page) {
   await page.getByRole("button", { name: "Back to Agents" }).click();
   await page.getByRole("button", { name: "Box work actions" }).click();
 }
+/** Two answers stand side by side, equally wide, the one that does it at the right. */
+async function beside(page: Page, left: string, right: string) {
+  const [a, b] = await Promise.all(
+    [left, right].map((name) =>
+      sheet(page).getByRole("button", { name, exact: true }).boundingBox(),
+    ),
+  );
+  expect(a!.y).toBe(b!.y);
+  expect(a!.width).toBeCloseTo(b!.width, 0);
+  expect(a!.x + a!.width).toBeLessThan(b!.x);
+}
 
 test("the box's sheet copies its login, and closing it doesn't end the copy", async ({
   page,
@@ -103,10 +114,12 @@ test("what didn't work is said, also under the box, and is tried again alone", a
     .getByText("Claude Code", { exact: true })
     .boundingBox())!;
   expect(name.x - (tick.x + tick.width)).toBeLessThan(32);
+  await beside(page, "Cancel", "Copy logins");
   await sheet(page)
     .getByRole("button", { name: "Copy logins", exact: true })
     .click();
   await answer(page, { claude: "copied", codex: "unknown" });
+  await beside(page, "Done", "Try again");
   await expect(sheet(page)).toContainText(
     "Claude Code login copied into box work.",
   );
