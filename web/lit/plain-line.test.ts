@@ -20,8 +20,13 @@ test("a row's line has a reply's words, without Markdown's signs", () => {
     ["I changed `__init__` and `a * b`", "I changed __init__ and a * b"],
     ["__Very important__ here", "Very important here"],
     ["這是**重要**的", "這是重要的"],
+    ["看[這裡](https://x.test)", "看這裡"],
     // Cut by the hub, a sign has lost its partner.
-    ["The first one, **renew while writ", "The first one, renew while writ"],
+    [
+      `The first one, **renew while ${"writing ".repeat(12)}`,
+      `The first one, renew while ${"writing ".repeat(12)}`,
+    ],
+    [`**${"續".repeat(62)}`, "續".repeat(62)],
     ["It reads `config.ya", "It reads config.ya"],
     ["See [the plan](https://x.te", "See the plan"],
   ])
@@ -42,6 +47,10 @@ test("what isn't clearly Markdown stays", () => {
     "-5 is below zero",
     "a > b",
     "args[0] (the path)",
+    "handlers[name](req) fails",
+    "Pass **kwargs through",
+    "f(*args, **kwargs)",
+    "\uE0007\uE000",
   ])
     assert.equal(plainLine(line), line);
 });
