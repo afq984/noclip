@@ -236,9 +236,8 @@ write access can make Codex save it, so the process starts in the folder and tha
 `TestRealCodexUntrusted` and `TestInstalledCodexUntrusted`. Older `leftOut` records stay in the
 journal and no longer add a terminal command to the conversation.
 
-Hook approval is separate. In Codex 0.180.0 a new or modified project hook stayed silent on
-start and resume. The app-server sent no warning. After approval in Codex’s terminal the same
-hook ran on both. Changing its command required review again. noclip leaves that choice to Codex.
+Codex 0.180.0 silently skips new or changed folder hooks until the user approves them in
+Codex’s terminal. Approved hooks run on both start and resume.
 
 ## Going back
 
