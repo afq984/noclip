@@ -12,6 +12,12 @@ const reload = (page: Page) =>
 const head = (page: Page) => view(page).locator(".viewer-details small");
 const row = (page: Page, line: number) =>
   view(page).locator(`#L${line} .file-line-text`);
+const said = (page: Page) => view(page).getByRole("status");
+/** "Couldn't reload" as it's seen; the status is for a screen reader. */
+const failed = (page: Page) =>
+  view(page)
+    .locator(".file-word, .file-word-in")
+    .filter({ hasText: "Couldn't reload", visible: true });
 const writing = (page: Page) =>
   view(page).getByRole("textbox", { name: /^Comment on/ });
 
@@ -105,13 +111,62 @@ test("the old text stays until the new one is there", async ({ page }) => {
   await expect(row(page, 1)).toHaveText("after");
 });
 
-test("an answer that it couldn't be read leaves the text", async ({ page }) => {
+test("an answer that it couldn't be read leaves the text, and says so", async ({
+  page,
+}) => {
+  await open(page, "a.txt", "before\n");
+  await expect(said(page).filter({ hasText: "reload" })).toHaveCount(0);
+  await fail(page, "a.txt", "busy");
+  await reload(page).click();
+  await expect(said(page)).toHaveText("Couldn't reload");
+  await expect(failed(page)).toHaveCount(1);
+  // Beside the button, the file's time still there.
+  expect((await failed(page).boundingBox())!.x).toBeLessThan(
+    (await reload(page).boundingBox())!.x,
+  );
+  await expect(head(page)).toContainText("modified");
+  await expect(row(page, 1)).toHaveText("before");
+  // The next press takes the word away, and here brings the file.
+  await write(page, "a.txt", "after\n");
+  await reload(page).click();
+  await expect(row(page, 1)).toHaveText("after");
+  await expect(failed(page)).toHaveCount(0);
+});
+
+test("a narrow head says it in place of the file's time", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   await open(page, "a.txt", "before\n");
   await fail(page, "a.txt", "busy");
   await reload(page).click();
+  await expect(failed(page)).toHaveCount(1);
+  await expect(view(page).getByText(/^modified /)).toBeHidden();
+  const word = (await failed(page).boundingBox())!,
+    small = (await head(page).boundingBox())!;
+  expect(word.y).toBeGreaterThanOrEqual(small.y - 1);
+  expect(word.y + word.height).toBeLessThanOrEqual(small.y + small.height + 1);
+});
+
+test("a connection that goes while it reads is said too", async ({ page }) => {
+  await open(page, "a.txt", "before\n");
+  await page.evaluate(() => window.__mockHub!.answerFiles("late"));
+  await reload(page).click();
+  await expect(reload(page)).toHaveAttribute("aria-busy", "true");
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await expect(failed(page)).toHaveCount(1);
   await expect(reload(page)).toHaveAttribute("aria-busy", "false");
   await expect(row(page, 1)).toHaveText("before");
-  await expect(head(page)).toContainText("5 Jan");
+});
+
+test("another file opened has no word of the last one", async ({ page }) => {
+  await open(page, "a.txt", "before\n");
+  await fail(page, "a.txt", "busy");
+  await reload(page).click();
+  await expect(failed(page)).toHaveCount(1);
+  await view(page).getByRole("button", { name: "Close file" }).click();
+  await write(page, "a.txt", "before\n", first);
+  await page.getByRole("link", { name: "a.txt", exact: true }).click();
+  await expect(row(page, 1)).toHaveText("before");
+  await expect(failed(page)).toHaveCount(0);
 });
 
 test("a file that's gone is said as on opening, and Reload finds it again", async ({

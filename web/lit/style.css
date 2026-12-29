@@ -6373,6 +6373,30 @@ hub-sent-files:has(.file, .thumb + .thumb) {
 .viewer-head > .ask-note {
   margin: var(--space-2) var(--space-4);
 }
+/* What the head says of the file on screen: beside Reload, and where the head is narrow in
+   place of "modified …". */
+.file-bar {
+  container-type: inline-size;
+}
+.file-word {
+  flex: none;
+  padding: 0 var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+.file-word-in {
+  display: none;
+}
+@container (max-width: 519px) {
+  .file-word,
+  .file-modified--over {
+    display: none;
+  }
+  .file-word-in {
+    display: inline;
+  }
+}
 .viewer--file[data-box-wait] [download] {
   opacity: 0.5;
   cursor: default;

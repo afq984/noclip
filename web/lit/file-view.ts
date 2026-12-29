@@ -185,6 +185,8 @@ export class HubFileView extends SignalWatcher(LitElement) {
   private fetching: AbortController | undefined;
   /** A Reload under way. What's on screen stays until it has brought the file. */
   @state() private accessor reloading: AbortController | undefined;
+  /** The last Reload left the old text: the head says so, lest it be taken for the new. */
+  @state() private accessor notReloaded = false;
   /** Puts what was at the top there again, once the reloaded text is drawn. */
   private keepPlace: (() => void) | undefined;
   private retries = new PictureRetries();
@@ -454,6 +456,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
     this.reloading?.abort();
     this.reloading = undefined;
     this.keepPlace = undefined;
+    this.notReloaded = false;
   }
 
   /** Reads the file on screen again. */
@@ -494,7 +497,10 @@ export class HubFileView extends SignalWatcher(LitElement) {
       return;
     }
     this.reloading = undefined;
-    if (!result) return;
+    if (!result) {
+      this.notReloaded = true;
+      return;
+    }
     this.keepPlace = this.topPlace();
     this.selecting.forget();
     this.picking.unmark();
@@ -1441,6 +1447,8 @@ export class HubFileView extends SignalWatcher(LitElement) {
         : undefined;
     const stage = this.stage(link, name);
     const delay = this.delay;
+    // Said beside the button, or in a narrow head in place of the file's time.
+    const word = this.notReloaded ? "Couldn't reload" : "";
     const blocked =
       download && delay && this.answered
         ? this.note(
@@ -1477,7 +1485,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
       @keydown=${this.key}
     >
       <div class="viewer-head">
-        <header class="viewer-bar">
+        <header class="viewer-bar file-bar">
           <button
             class="icon-btn viewer-close"
             aria-label=${this.back ? "Back to the folder" : "Close file"}
@@ -1495,14 +1503,20 @@ export class HubFileView extends SignalWatcher(LitElement) {
                 : file && !file.error
                   ? html`<small
                       >${file.kind === "unknown_large" ? "Over 1 MiB" : fileSize(file.size)}
-                      · modified ${dayOrTime(file.modified)} ·
-                      ${directory}</small
+                      ·
+                      <span
+                        class=${word ? "file-modified file-modified--over" : "file-modified"}
+                        >modified ${dayOrTime(file.modified)}</span
+                      >${word ? html`<span class="file-word-in" aria-hidden="true">${word}</span>` : nothing}
+                      · ${directory}</small
                     >`
                   : prefix || this.browsable(link.machine)
                     ? html`<small>${directory}</small>`
                     : nothing
             }
           </span>
+          <span class="sr-only" role="status">${word}</span>
+          ${word ? html`<span class="file-word" aria-hidden="true">${word}</span>` : nothing}
           ${
             // A picture as the agent saw it never changes.
             seen
