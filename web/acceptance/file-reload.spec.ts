@@ -477,3 +477,16 @@ test("a long Markdown page shows the same part again", async ({ page }) => {
   // The heading is in the file still, if not in the part shown.
   await expect(view(page)).not.toContainText("No heading");
 });
+
+test("reading near the end of the part shown, the lines after stay", async ({
+  page,
+}) => {
+  await open(page, "a.txt", lines(20_100), 20_090);
+  await expect(view(page)).toContainText("Showing lines 101–20,100");
+  await putAtTop(page, "#L20000", 0);
+  await expect.poll(() => atTop(page, ".file-line")).toEqual(["L20000", 0]);
+  await reload(page).click();
+  await expect(reload(page)).toHaveAttribute("aria-busy", "false");
+  await expect(view(page)).toContainText("Showing lines 101–20,100");
+  await expect.poll(() => atTop(page, ".file-line")).toEqual(["L20000", 0]);
+});
