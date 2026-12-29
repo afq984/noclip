@@ -100,6 +100,9 @@ func script(command string) string {
 			out.WriteRune(c)
 		}
 	}
+	if quote != 0 || escaped {
+		return command
+	}
 	return out.String()
 }
 

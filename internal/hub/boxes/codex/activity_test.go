@@ -49,6 +49,7 @@ func TestScript(t *testing.T) {
 		`git -c user.name=x commit`:     `git -c user.name=x commit`,
 		`env A=1 bash -lc 'ls'`:         `env A=1 bash -lc 'ls'`,
 		"bash -lc 'cat <<E\nit is\nE'":  "cat <<E\nit is\nE",
+		`bash -lc 'ls`:                  `bash -lc 'ls`,
 	} {
 		if got := script(command); got != want {
 			t.Errorf("%s gives %q, want %q", command, got, want)

@@ -99,8 +99,9 @@ func TestAgyActivity(t *testing.T) {
 	say(t, dir, agyChunk(thread1, 1, "I'll lo")+agyChunk(thread1, 1, "ok.")+
 		agyUpdate(thread1, "tool_call", `"toolCallId":"c","name":"read_file","rawInput":{"Path":"`+dir+`/docs/a.md"},"status":"in_progress"`))
 	are(t, "a step", claude.Activity{Step: "Read docs/a.md"})
-	say(t, dir, agyChunk(thread1, 3, "All ")+agyChunk(thread1, 3, "done.\nMore.")+acpReply("session/prompt", w.LineID, `{"stopReason":"end_turn"}`))
-	are(t, "its end", claude.Activity{Step: "Read docs/a.md"}, claude.Activity{Reply: "All done."}, claude.Activity{Done: true})
+	say(t, dir, agyChunk(thread1, 3, "All ")+agyChunk(thread1, 3, "done.\nMore.")+acpReply("session/prompt", w.LineID, `{"stopReason":"end_turn"}`)+
+		agyUpdate(thread1, "tool_call", `"toolCallId":"d","name":"run_command","rawInput":{"CommandLine":"make long"},"status":"in_progress"`))
+	are(t, "its end, and then the next", claude.Activity{Step: "Read docs/a.md"}, claude.Activity{Reply: "All done."}, claude.Activity{Done: true}, claude.Activity{Step: "make long"})
 
 	file := newAgySteps(t, f.s.Home, thread1, "WAL")
 	at := func(n int) string { return proto(1, proto(1, 1798000000+n)) }

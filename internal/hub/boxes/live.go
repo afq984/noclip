@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/wire"
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/transcript"
 )
@@ -218,8 +220,19 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 		}
 	}
 	x.last = last
-	models := false            // whether an agent answered, maybe with the models it offers
-	said := map[child]string{} // the last message of each turn that ended, where no frame has it
+	before, tell := pass.status, x.m.agents.Activity
+	models := false                            // whether an agent answered, maybe with the models it offers
+	said := map[child]map[int64]adapter.Said{} // Output.Said, until it's told
+	// ended tells how k's turns ended before end, so that the next one's steps come after.
+	ended := func(k child, end int64) {
+		for _, at := range slices.Sorted(maps.Keys(said[k])) {
+			if line := transcript.FirstLine(said[k][at].Text); at < end && tell != nil && line != "" {
+				tell(by[k].AgentRun, claude.Activity{Reply: line})
+				tell(by[k].AgentRun, claude.Activity{Done: true})
+			}
+		}
+		maps.DeleteFunc(said[k], func(at int64, _ adapter.Said) bool { return at < end })
+	}
 	commit := func(ctx context.Context, k child, in claude.Input, d claude.Output, faults ...streamRange) error {
 		busy = 1
 		by[k].changed = by[k].changed || d.Recounted || len(d.Observations)+len(d.Faults)+len(faults) > 0
@@ -228,15 +241,15 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 			models = models || o.Kind == "control" || o.Kind == "models"
 		}
 		err := x.local.commitOutput(ctx, k, in, d, faults...)
-		if err == nil && len(d.Said) > 0 {
-			said[k] = d.Said[slices.Max(slices.Collect(maps.Keys(d.Said)))].Text
+		if err == nil {
+			ended(k, math.MaxInt64)
+			said[k] = d.Said
 		}
 		return err
 	}
-	before, tell := pass.status, x.m.agents.Activity
 	*pass, err = x.readBox(ctx, kids, *pass, commit, func(k child, l claude.Live) {
 		x.m.convs.live(by[k].AgentRun, l) // before Changed
-		if tell != nil {
+		if ended(k, l.End); tell != nil {
 			if a := codecs[by[k].harness].doing(l, by[k].folder); a != (claude.Activity{}) {
 				tell(by[k].AgentRun, a)
 			}
@@ -245,11 +258,8 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 			x.m.agents.Live(by[k].AgentRun, l)
 		}
 	})
-	for k, text := range said {
-		if line := transcript.FirstLine(text); tell != nil && line != "" {
-			tell(by[k].AgentRun, claude.Activity{Reply: line})
-			tell(by[k].AgentRun, claude.Activity{Done: true})
-		}
+	for k := range said {
+		ended(k, math.MaxInt64)
 	}
 	if models {
 		x.beside.Go(func() { x.m.modelsChanged(x.local.id) }) // the loop mustn't wait for who is told
