@@ -4809,6 +4809,28 @@ pre {
   padding: 0;
   background: none;
 }
+/* A long line goes on two characters further in than it begins, as in a file or a change, but
+   leaves room for its words where it begins far in. Tabs are as wide as there. */
+.code-line {
+  --tab: 4;
+  --hang: min(
+    16ch,
+    round(
+      up,
+      calc((var(--indent, 0) + var(--tabs, 0) * var(--tab) + 2) * 1ch),
+      calc(var(--stop, 1) * 1ch)
+    )
+  );
+  display: block;
+  padding-left: var(--hang);
+  text-indent: calc(-1 * var(--hang));
+  tab-size: var(--tab);
+}
+@media (max-width: 899px) {
+  .code-line {
+    --tab: 2;
+  }
+}
 /* Over the look's own class, which would set its words beside each other. */
 hub-copy > :is(button, .btn) {
   display: inline-grid;

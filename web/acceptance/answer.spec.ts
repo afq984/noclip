@@ -193,6 +193,65 @@ for (const size of sizes) {
   });
 }
 
+for (const size of sizes)
+  test(`A long line of code goes on further in than it begins, and is copied as written, ${size.name}`, async ({
+    newPage,
+  }) => {
+    const long = "word ".repeat(40).trim();
+    const code = `send(${long})\n\n  two(${long})\n\ttab(${long})\n${" ".repeat(24)}deep(${long})\n/* over\n   two lines */`;
+    const { page, prose } = await answer(
+      newPage,
+      size,
+      `\`\`\`go\n${code}\n\`\`\``,
+    );
+    const block = prose.locator(".code-wrap code");
+    expect(await block.textContent()).toBe(code);
+    await expect(block.locator(".code-comment")).toHaveText([
+      "/* over",
+      "two lines */",
+    ]);
+    // In characters from the block's left edge: where each line begins, and where its rest goes.
+    const [begins, goesOn] = await block.evaluate((el) => {
+      const probe = document.createElement("span");
+      probe.textContent = "0".repeat(10);
+      el.append(probe);
+      const ch = probe.getBoundingClientRect().width / 10;
+      probe.remove();
+      const left = el.closest("pre")!.getBoundingClientRect().left;
+      const pad = parseFloat(getComputedStyle(el.closest("pre")!).paddingLeft);
+      const at = (text: Text, i: number) => {
+        const one = document.createRange();
+        one.setStart(text, i);
+        one.setEnd(text, i + 1);
+        return one.getBoundingClientRect();
+      };
+      const both: [number[], number[]] = [[], []];
+      for (const line of el.children) {
+        const text = line.firstChild as Text;
+        if (!text.data?.includes("(")) continue;
+        const from = text.data.search(/\S/),
+          first = at(text, from);
+        let i = from;
+        while (at(text, i).top < first.bottom) i++;
+        for (const [n, x] of [first.left, at(text, i).left].entries())
+          both[n]!.push(Math.round((x - left - pad) / ch));
+      }
+      return both;
+    });
+    const tab = size.touch ? 2 : 4;
+    expect(begins).toEqual([0, 2, tab, 24]);
+    // After a tab, at a tab stop; and never so far in that no room is left for words.
+    expect(goesOn).toEqual([2, 4, 2 * tab, 16]);
+    expect(
+      await page.evaluate(() => {
+        getSelection()!.selectAllChildren(
+          document.querySelector(".code-wrap code")!,
+        );
+        return getSelection()!.toString();
+      }),
+    ).toBe(code);
+  });
+
 test("Code shows its comments, strings and keywords", async ({ newPage }) => {
   const { prose } = await answer(
     newPage,

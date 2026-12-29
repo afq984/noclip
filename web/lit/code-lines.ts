@@ -1,11 +1,11 @@
 // How code's lines stand and what's put in them: a change's number columns as wide as its highest
 // line number, a long line's wrapped rest two characters further in than the line (style.css,
-// `.dl` and `.change-line`), and a line's colours. Set on the elements: the page's policy allows
+// `.dl`, `.change-line` and `.code-line`), and a line's colours. Set on the elements: the page's policy allows
 // no style attribute.
 import { Directive, directive, type ElementPart } from "lit/directive.js";
 import { nothing } from "lit";
 import { ref } from "lit/directives/ref.js";
-import type { CodePart } from "./code-colours.ts";
+import { codeParts, type CodePart } from "./code-colours.ts";
 
 /** For what holds the lines: `--digits`, how many the highest line number has. */
 export const fitted = (digits: number) =>
@@ -26,20 +26,31 @@ export const digitsOf = (
     ),
   ).length;
 
-/** For a line's text: how far the line is indented, in tabs and in other characters. All of it
- * is set each time: an element may have held another line. */
-export function hung(text: string) {
+/** Says how far a line is indented, in tabs and in other characters. All of it is set each time:
+ * an element may have held another line. */
+function hang(element: HTMLElement, text: string) {
   const space = /^[ \t]*/.exec(text)![0],
     tabs = space.split("\t").length - 1;
-  return ref((element) => {
-    if (!(element instanceof HTMLElement)) return;
-    // Tabs are counted from where the wrapped rest begins: it goes to a tab stop.
-    if (tabs) element.style.setProperty("--stop", "var(--tab)");
-    else element.style.removeProperty("--stop");
-    element.style.setProperty("--tabs", String(tabs));
-    element.style.setProperty("--indent", String(space.length - tabs));
-  });
+  // Tabs are counted from where the wrapped rest begins: it goes to a tab stop.
+  if (tabs) element.style.setProperty("--stop", "var(--tab)");
+  else element.style.removeProperty("--stop");
+  element.style.setProperty("--tabs", String(tabs));
+  element.style.setProperty("--indent", String(space.length - tabs));
 }
+/** For a line's text. */
+export const hung = (text: string) =>
+  ref((element) => {
+    if (element instanceof HTMLElement) hang(element, text);
+  });
+
+const coloured = (parts: readonly CodePart[]) =>
+  parts.map(({ kind, text }) => {
+    if (!kind) return text;
+    const span = document.createElement("span");
+    span.className = `code-${kind}`;
+    span.textContent = text;
+    return span;
+  });
 
 /** Puts a line's coloured parts into its element, without a template for each: a long file has
  * tens of thousands. Only when they change: a selection or a marked word holds on to the text
@@ -52,16 +63,56 @@ class Filled extends Directive {
   update({ element }: ElementPart, [parts]: [readonly CodePart[]]) {
     if (parts === this.parts) return nothing;
     this.parts = parts;
-    element.replaceChildren(
-      ...parts.map(({ kind, text }) => {
-        if (!kind) return text;
-        const span = document.createElement("span");
-        span.className = `code-${kind}`;
-        span.textContent = text;
-        return span;
-      }),
-    );
+    element.replaceChildren(...coloured(parts));
     return nothing;
   }
 }
 export const filled = directive(Filled);
+
+/** Parts by line. Each line keeps its own line end, so that the text as a whole is unchanged. */
+export function byLine(parts: readonly CodePart[]): CodePart[][] {
+  const lines: CodePart[][] = [];
+  let open = false;
+  for (const { kind, text } of parts)
+    for (const piece of text.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
+      if (!open) lines.push([]);
+      lines.at(-1)!.push(kind ? { kind, text: piece } : { text: piece });
+      open = !piece.endsWith("\n");
+    }
+  return lines;
+}
+const same = (a: readonly CodePart[] | undefined, b: readonly CodePart[]) =>
+  a?.length === b.length &&
+  b.every(({ kind, text }, i) => a[i]!.kind === kind && a[i]!.text === text);
+
+/** Puts a code block into its element, a line in each child. An answer being written keeps the
+ * lines it has: only the last one and the new ones are made. */
+class Lined extends Directive {
+  private text: string | undefined;
+  private lang = "";
+  private lines: CodePart[][] = [];
+  render(_text: string, _lang: string) {
+    return nothing;
+  }
+  update({ element }: ElementPart, [text, lang]: [string, string]) {
+    if (text === this.text && lang === this.lang) return nothing;
+    this.text = text;
+    this.lang = lang;
+    const lines = byLine(codeParts(text, lang));
+    lines.forEach((parts, i) => {
+      if (same(this.lines[i], parts)) return;
+      const line = document.createElement("span");
+      line.className = "code-line";
+      hang(line, parts.map((p) => p.text).join(""));
+      line.append(...coloured(parts));
+      const old = element.children[i];
+      if (old) old.replaceWith(line);
+      else element.append(line);
+    });
+    while (element.children.length > lines.length)
+      element.lastElementChild!.remove();
+    this.lines = lines;
+    return nothing;
+  }
+}
+export const lined = directive(Lined);

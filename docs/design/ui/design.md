@@ -172,7 +172,9 @@ text starts.
   in it too. Headings are 18, 16 and 14 px, 24 above and 8 below. Lists keep their levels, 4 between
   points; code, tables and paragraphs under a point stand in it. A task shows its box, which isn't
   pressed. A table breaks only between words, scrolls by itself, and from four columns is up to 640 px
-  wide on a phone; a column holds 224 px at most there, 384 at a desk. A code block has a thin border and no bar: its language and Copy stand in it, not to be selected, in
+  wide on a phone; a column holds 224 px at most there, 384 at a desk. A long line of code goes on
+  two characters further in than it begins, at most 16; a tab is 4 wide, 2 on a phone.
+  A code block has a thin border and no bar: its language and Copy stand in it, not to be selected, in
   grey. Comments are grey, keywords `--code-keyword`, strings `--code-string` (`code-colours.ts`, no
   library); an unknown language stays plain.
 - **Tool steps:** T3 Code's quiet work-log rows: muted, no box or hairlines, an 8 px radius on hover.
