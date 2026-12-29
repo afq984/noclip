@@ -166,6 +166,7 @@ export class HubSettings extends SignalWatcher(LitElement) {
               aria-hidden="true"
             ></span></span
         ></label>
+        <p class="muted">Entries in a conversation that noclip doesn't know.</p>
       </div>
       <p class="muted">
         ${

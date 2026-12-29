@@ -7785,6 +7785,15 @@ hub-chat-message {
       padding: var(--space-2);
       border-block: 1px solid var(--border-subtle);
     }
+    /* One line before the menu's end, which draws its own, and none with nothing below. */
+    & .sheet-prompts:has(+ .sheet-end) {
+      margin-bottom: calc(-1 * var(--space-2));
+      border-bottom: 0;
+    }
+    & .sheet-prompts:last-child {
+      margin-bottom: 0;
+      border-bottom: 0;
+    }
     & .sheet-context {
       margin: 0;
       padding: 0 var(--space-2) var(--space-2);

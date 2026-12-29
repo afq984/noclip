@@ -133,6 +133,19 @@ for (const size of [desk, phone])
     expect(await places()).toEqual(before);
   });
 
+test("at a desk one line stands between the prompts and the menu's end", async ({
+  page,
+}) => {
+  await open(page, desk);
+  const prompts = menu(page).locator(".sheet-prompts"),
+    end = menu(page).locator(".sheet-end");
+  await expect(end).toHaveCSS("border-top-width", "1px");
+  await expect(prompts).toHaveCSS("border-bottom-width", "0px");
+  // As much room above the line as the other lines have: no empty band.
+  const above = (await prompts.boundingBox())!;
+  expect((await end.boundingBox())!.y).toBeCloseTo(above.y + above.height, 0);
+});
+
 test("opened before the first prompt, it stays without one", async ({
   page,
 }) => {
