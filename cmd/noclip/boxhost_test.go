@@ -212,10 +212,11 @@ func TestServeHost(t *testing.T) {
 	s.config("unix:" + s.root + "/web.sock")
 	configured, err := os.ReadFile(s.root + "/cfg/noclip/noclip.toml")
 	createCheck(t, err)
-	off := false // whether the app was last told that boxes are off
+	off, folders := false, false // what the app was last offered
 	list := func() []hub.Box {
 		welcome, snapshot := s.app(t)
 		off = strings.Contains(string(welcome["boxes"]), `"off"`)
+		folders = strings.Contains(string(welcome["boxes"]), `"folders":true`)
 		var all []hub.Box
 		if raw := snapshot["boxes"]; raw != nil {
 			createCheck(t, json.Unmarshal(raw, &all))
@@ -223,7 +224,7 @@ func TestServeHost(t *testing.T) {
 		return all
 	}
 	s.up()
-	if got := list(); len(got) != 0 {
+	if got := list(); len(got) != 0 || folders {
 		t.Fatal(got)
 	}
 	s.stop()
@@ -251,6 +252,18 @@ func TestServeHost(t *testing.T) {
 		}
 		if len(got) != 1 || got[0].Box != "host" || got[0].Kind != "host" || got[0].Label != "Host" || !slices.Equal(got[0].Harnesses, []string{"claude", "codex", "agy"}) {
 			t.Fatalf("%s: %+v", listen, got)
+		}
+		if !folders {
+			t.Fatal("Host lacks the folder picker")
+		}
+		if strings.HasPrefix(listen, "unix:") {
+			p := s.phone(t)
+			p.send(t, map[string]any{"t": "folder.list", "box": "host", "folder": ""})
+			p.until(t, func() bool { return p.last["folder.listed"] != nil || p.last["err"] != nil })
+			p.c.CloseNow()
+			if value[string](p.last["folder.listed"], "folder") != "~" {
+				t.Fatal(p.last["err"])
+			}
 		}
 		started(before, listen+": the host")
 		out := s.stop()

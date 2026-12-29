@@ -25,7 +25,8 @@ import (
 
 // Boxes is what an app is told about boxes, and what it can ask.
 type Boxes struct {
-	Off string // why boxes are off, or ""
+	Folders *boxes.FolderBrowser
+	Off     string // why boxes are off, or ""
 	// Create runs box.create, turning boxes on for the first box.
 	Create func(context.Context, boxes.CreateRequest) (boxes.Creation, error)
 	// Power runs box.start and box.stop.
@@ -673,6 +674,9 @@ func (s *Server) welcomeBoxes(ctx context.Context, device string, welcome map[st
 		why = cmp.Or(why, "the hub can't read its box messages; its log says why")
 	}
 	told := map[string]any{"harnesses": boxes.Harnesses(), "sendVersion": version}
+	if s.Boxes.Folders != nil {
+		told["folders"] = true
+	}
 	if s.Boxes.Delete != nil && why == "" {
 		told["delete"] = true
 	}

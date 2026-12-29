@@ -363,6 +363,10 @@ func observedCodexModes(ctx context.Context) []agentcli.CodexMode {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == boxes.FolderWorkerArg {
+		boxes.FolderWorker()
+		return
+	}
 	// `noclip box start` replaces this process with the box, before any of
 	// the hub's setup runs. It always reads the host's addresses and execs
 	// pasta, which runs the network stage, netStage, in the box's own user
@@ -660,6 +664,9 @@ func run() error {
 		web.handler.Boxes.FileOut = host.fileOut
 		if host.hostAgents {
 			web.handler.Boxes.Files = &fileview.Pool{}
+			if host.usable() {
+				web.handler.Boxes.Folders = boxes.NewFolderBrowser(db, os.Getenv("HOME"), xdg("XDG_DATA_HOME", ".local/share"), xdg("XDG_CONFIG_HOME", ".config"), *dir)
+			}
 			web.handler.Boxes.Picture = host.picture
 			if computer, ok := web.handler.Local.(*history.Computer); ok {
 				computer.Mark(host.mark)
