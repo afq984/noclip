@@ -155,6 +155,17 @@ export class HubSettings extends SignalWatcher(LitElement) {
               aria-hidden="true"
             ></span></span
         ></label>
+        <label class="setting-row"
+          ><span>Show unsupported records</span
+          ><span class="switch-box"
+            ><input
+              type="checkbox"
+              .checked=${m.recordsShown}
+              @change=${(e: Event) => m.setRecords((e.target as HTMLInputElement).checked)} /><span
+              class="switch"
+              aria-hidden="true"
+            ></span></span
+        ></label>
       </div>
       <p class="muted">
         ${

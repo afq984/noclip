@@ -5451,13 +5451,6 @@ details > summary.step + .step-body {
 [aria-checked="true"] > .switch::after {
   transform: translateX(16px);
 }
-/* One line among a menu's entries, so no heading's weight, and level with its switch. */
-.switch-row--plain .label {
-  font-weight: var(--weight-normal);
-}
-.switch-row--plain .switch {
-  grid-row: 1;
-}
 .switch-row[aria-disabled="true"] {
   cursor: default;
 }
@@ -7742,7 +7735,7 @@ hub-chat-message {
     & > :is(.sheet-close, .sheet-handle) {
       display: none;
     }
-    & :is(.prompt-row, .switch-row--plain),
+    & .prompt-row,
     & :is(.sheet-changes, .sheet-end) > .btn {
       width: 100%;
       min-height: var(--row-fine);
