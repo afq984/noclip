@@ -326,6 +326,10 @@ export class HubMountPicker extends SignalWatcher(LitElement) {
       </div>
       <div class="folder-foot">
         ${words ? html`<p class="folder-wrong" role="alert">${words}</p>` : nothing}
+        ${
+          // Above the choice, which rests on the button: it doesn't move from under the finger.
+          this.write ? html`<p class="mount-warning">${canWrite}</p>` : nothing
+        }
         <fieldset class="mount-choice">
           <legend class="sr-only">Access</legend>
           ${[false, true].map(
@@ -340,7 +344,6 @@ export class HubMountPicker extends SignalWatcher(LitElement) {
               >`,
           )}
         </fieldset>
-        ${this.write ? html`<p class="mount-warning">${canWrite}</p>` : nothing}
         <button
           type="button"
           class="btn box-sheet-act folder-use"

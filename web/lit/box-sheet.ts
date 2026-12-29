@@ -12,6 +12,7 @@ import {
   stopWarning,
 } from "./boxes.ts";
 import { closeFirst } from "./elsewhere.ts";
+import { icon } from "./icons.ts";
 import { SheetElement } from "./sheet.ts";
 import {
   copiesLogins,
@@ -196,10 +197,11 @@ export class HubBoxSheet extends SheetElement {
           @mount-add=${() => (this.picking = true)}
         ></hub-mount-list>
         ${mounts.length ? html`<p class="muted">In the box they're under /host.</p>` : nothing}
-        ${mounts.some((x) => x.state === "out") ? html`<p>noclip tries again at each start.</p>` : nothing}
+        ${mounts.some((x) => x.state === "out") ? html`<p class="muted">noclip tries again at each start.</p>` : nothing}
         ${
           mounts.some(restarts)
-            ? html`<p>Restart required: stop the box and start it again.</p>
+            ? html`<div class="mounts-foot">
+                <p>Restart required: stop the box and start it again.</p>
                 ${
                   stop
                     ? html`<button
@@ -218,7 +220,8 @@ export class HubBoxSheet extends SheetElement {
                         Stop box…
                       </button>`
                     : nothing
-                }`
+                }
+              </div>`
             : nothing
         }`,
     );
@@ -349,21 +352,23 @@ export class HubBoxSheet extends SheetElement {
       box.bindMounts?.filter((x) => x.state !== "removed").length ?? 0;
     const foldersRow = mountable(m, box)
       ? html`<button
-          class="btn mounts-row"
+          type="button"
+          class="btn btn-quiet"
           @click=${async () => {
             this.mounting = true;
             await this.updateComplete;
             this.querySelector<HTMLElement>(".sheet-close")?.focus();
           }}
         >
-          Bind-mounted folders · ${chosen || "None"}
+          ${icon("folder")}Bind-mounted folders · ${chosen || "None"}
         </button>`
       : nothing;
     // Off, with why, for a box that isn't running.
     const off = offer?.press === "start";
     const copyRow = copiesLogins(m, box)
       ? html`<button
-            class="btn copy-login"
+            type="button"
+            class="btn btn-quiet"
             ?disabled=${off}
             @click=${async () => {
               // The box may have started again while this app was away.
@@ -375,10 +380,14 @@ export class HubBoxSheet extends SheetElement {
               )?.focus();
             }}
           >
-            ${box.harnesses.length > 1 ? "Copy logins again…" : "Copy login again…"}
+            ${icon("copy")}${box.harnesses.length > 1 ? "Copy logins again…" : "Copy login again…"}
           </button>
           ${off ? html`<p>Start the box to copy logins.</p>` : nothing}`
       : nothing;
+    const rows =
+      foldersRow === nothing && copyRow === nothing
+        ? nothing
+        : html`<div class="sheet-changes">${foldersRow}${copyRow}</div>`;
     const button = html`<button
       class="btn ${this.asking ? "" : "btn-quiet "}delete-box"
       data-once
@@ -428,7 +437,7 @@ export class HubBoxSheet extends SheetElement {
       return this.sheet(
         `Box ${box.label}`,
         html`<h2 class="box-sheet-title">${box.label} · ${boxNote(box)}</h2>
-          ${foldersRow}
+          ${foldersRow === nothing ? nothing : html`<div class="sheet-changes">${foldersRow}</div>`}
           ${m.online ? nothing : html`<p class="muted">Needs a live connection</p>`}${deletion}`,
       );
     const pending = m.online ? m.boxAsks.pending(box) : undefined;
@@ -439,7 +448,7 @@ export class HubBoxSheet extends SheetElement {
       html`<h2 class="box-sheet-title">
           ${host ? "Host" : box.label} · ${boxNote(box) || "Running"}
         </h2>
-        ${foldersRow} ${copyRow}
+        ${rows}
         ${
           offer.press === "stop"
             ? html`<p>

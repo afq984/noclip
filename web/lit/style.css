@@ -828,8 +828,15 @@ hub-agents .pane-header .reload {
   max-width: 100%;
   white-space: normal;
 }
-.box-sheet-title + .copy-login {
-  margin-top: var(--space-4);
+/* What else a box's sheet opens, as rows above what it's for. */
+.box-sheet-title + .sheet-changes {
+  margin-top: var(--space-3);
+}
+.sheet-changes > p {
+  margin-block: 0 var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 /* What a sheet is for stands at its end, apart from the words: at the right at a desk, and across
    it on a phone. */
@@ -8375,8 +8382,15 @@ hub-mount-picker {
   margin-block: 0 var(--space-2);
 }
 .new-box-form > .folder-h {
-  margin: 0;
+  margin: var(--space-1) 0 calc(-1 * var(--space-1));
   padding: 0;
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+}
+/* What follows is said of the box, not of its folders. */
+.new-box-form > hub-mount-list {
+  margin-bottom: var(--space-2);
 }
 .mounts {
   margin: 0;
@@ -8386,7 +8400,7 @@ hub-mount-picker {
 /* The folder, its access and ×; what's said of it goes under them. */
 .mount {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto var(--target);
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   column-gap: var(--space-2);
   padding-block: var(--space-1);
@@ -8416,6 +8430,11 @@ hub-mount-picker {
 .mount-keep {
   grid-column: 2 / -1;
   justify-self: end;
+  margin-right: calc(-1 * var(--space-3) - 1px);
+}
+/* Its mark, not its box, ends where the line does. */
+.mount-remove {
+  margin-right: calc((20px - var(--target)) / 2);
 }
 .mount-note {
   grid-column: 1 / -1;
@@ -8431,12 +8450,25 @@ hub-mount-picker {
 .mount-add {
   margin: var(--space-1) 0 0 calc(-1 * var(--space-3) - 1px);
 }
-.mounts-row {
-  display: flex;
-  margin-top: var(--space-4);
+.sheet > hub-mount-list ~ .muted {
+  margin-block: var(--space-2) 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
-.mounts-row + .copy-login {
-  margin-top: var(--space-2);
+/* In sight however many folders there are. */
+.mounts-foot {
+  position: sticky;
+  bottom: calc(-1 * var(--space-5));
+  margin: var(--space-4) calc(-1 * var(--space-5)) calc(-1 * var(--space-5));
+  padding: var(--space-3) var(--space-5) var(--space-5);
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+}
+.mounts-foot > p {
+  margin-block: 0;
+}
+.mounts-foot > .box-sheet-act {
+  margin-top: var(--space-3);
 }
 .mount-choice {
   display: flex;
@@ -8450,6 +8482,9 @@ hub-mount-picker {
   align-items: center;
   gap: var(--space-2);
   min-height: var(--target);
+}
+.mount-choice input {
+  margin: 0;
 }
 .folder-foot > .mount-warning {
   margin-bottom: var(--space-2);

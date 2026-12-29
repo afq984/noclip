@@ -409,5 +409,39 @@ for (const size of sizes) {
       await expect(dialog(page, "Box api")).toBeVisible();
       await expect(page.getByRole("dialog")).not.toContainText("Bind-mounted");
     });
+
+    test("the choice of access stays where it is as its words come", async ({
+      page,
+    }) => {
+      await open(page);
+      const picking = await picker(page, await newBox(page));
+      const write = picking.getByLabel("Read-write");
+      const before = (await write.boundingBox())!;
+      await write.check();
+      await expect(picking).toContainText("In read-write ones they can");
+      expect((await write.boundingBox())!).toEqual(before);
+    });
+
+    test("with many folders, Stop box… is in sight at once", async ({
+      page,
+    }) => {
+      await open(page);
+      const { group } = await api(
+        page,
+        "abcdefghijklmnop".split("").map((name) => ({
+          path: `~/${name}`,
+          state: "next" as const,
+        })),
+      );
+      const sheet = await folders(page, group);
+      await expect(
+        sheet.getByRole("button", { name: "Stop box…" }),
+      ).toBeInViewport({ ratio: 1 });
+      // And covers none of what's under the rows, once that is scrolled to.
+      await sheet.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+      const last = (await sheet.getByText("under /host.").boundingBox())!;
+      const foot = (await sheet.getByText("Restart required").boundingBox())!;
+      expect(last.y + last.height).toBeLessThan(foot.y);
+    });
   });
 }
