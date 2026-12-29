@@ -61,6 +61,50 @@ func TestActivityUnknownsStayVisible(tst *testing.T) {
 	}
 }
 
+// The name stays Codex's own, as what compares it goes by that.
+func TestCallsAreSaidInWords(tst *testing.T) {
+	call := func(kind, name, more string) string {
+		return `{"type":"response_item","payload":{"type":"` + kind + `","name":"` + name + `","call_id":"c"` + more + `}}`
+	}
+	item := func(rest string) string {
+		return `{"type":"event_msg","payload":{"type":"item_completed","item":{` + rest + `}}}`
+	}
+	for row, want := range map[string]string{
+		call("function_call", "exec_command", `,"arguments":"{\"cmd\":\"ls\"}"`):                                      "exec_command Command",
+		call("function_call", "write_stdin", `,"arguments":"{}"`):                                                     "write_stdin Input to command",
+		call("function_call", "view_image", `,"arguments":"{}"`):                                                      "view_image Image",
+		call("function_call", "update_plan", `,"arguments":"{\"plan\":[]}"`):                                          "update_plan To do",
+		call("function_call", "wait", `,"arguments":"{\"cell_id\":\"1\"}"`):                                           "wait Wait",
+		call("function_call", "sleep", `,"namespace":"clock","arguments":"{\"duration_ms\":5}"`):                      "sleep Wait",
+		call("function_call", "spawn_agent", `,"namespace":"collaboration","arguments":"{}"`):                         "spawn_agent Agent",
+		call("function_call", "send_message", `,"namespace":"collaboration","arguments":"{}"`):                        "send_message Message to agent",
+		call("function_call", "send_message", `,"namespace":"mcp__mail","arguments":"{}"`):                            "send_message ",
+		call("function_call", "new_tool", `,"arguments":"{}"`):                                                        "new_tool ",
+		call("custom_tool_call", "exec", `,"input":"text(1)"`):                                                        "exec Script",
+		call("custom_tool_call", "apply_patch", `,"input":"*** Begin Patch"`):                                         "apply_patch Edit",
+		item(`"type":"CommandExecution","id":"c","command":["bash","-lc","ls"],"parsed_cmd":[{"type":"list_files"}]`): "exec_command Command",
+		item(`"type":"CommandExecution","id":"c","command":["bash","-lc","cat a"],"parsed_cmd":[{"type":"read"}]`):    "exec_command Command",
+		item(`"type":"CommandExecution","id":"c","command":["cat","a"],"parsed_cmd":[{"type":"read","path":"a"}]`):    "exec_command Read",
+		item(`"type":"FileChange","id":"c","changes":{"/a":{"type":"delete"}}`):                                       "apply_patch Edit",
+		item(`"type":"WebSearch","id":"c","action":{"type":"search","query":"weather"}`):                              "web.search Web search",
+		item(`"type":"WebSearch","id":"c","action":{"type":"open_page","url":"https://a.b"}`):                         "web.search Web page",
+		item(`"type":"WebSearch","id":"c","action":{"type":"find_in_page","url":"https://a.b","pattern":"x"}`):        "web.search Find in page",
+		item(`"type":"SubAgentActivity","id":"c","kind":"started","agent_thread_id":"t","agent_path":"/root/review"`): "subagent Agent",
+	} {
+		v, err := t.Decode([]byte(row))
+		if err != nil {
+			tst.Fatal(row, err)
+		}
+		got := ""
+		if events := Parse(v, t.Context{}); len(events) > 0 && events[0].Call != nil {
+			got = events[0].Call.Name + " " + events[0].Call.Label
+		}
+		if got != want {
+			tst.Errorf("%s is %q, want %q", row, got, want)
+		}
+	}
+}
+
 // What a row says again that has rows of its own isn't shown twice, or as unknown. The rows
 // are Codex 0.180.0's.
 func TestActivityOnce(tst *testing.T) {
@@ -69,6 +113,7 @@ func TestActivityOnce(tst *testing.T) {
 	}
 	for row, want := range map[string]string{
 		item(`"type":"McpToolCall","id":"call_1","server":"srv","tool":"ask"`):                                                  "",
+		item(`"type":"Extension","kind":"clock.sleep","id":"call_3","durationMs":5`):                                            "",
 		item(`"type":"ImageView","id":"call_2","path":"file:///w/dot.png"`):                                                     "",
 		`{"type":"response_item","payload":{"type":"web_search_call","id":"ws1","action":{"type":"search","query":"weather"}}}`: "",
 		item(`"type":"WebSearch","id":"ws1","query":"weather","action":{"type":"search","query":"weather"}`):                    "search ws1 weather",

@@ -112,6 +112,7 @@ type Thinking struct {
 type ToolCall struct {
 	CallID     string     // Claude tool_use.id; Codex call_id or item id
 	Name       string     // the tool's own name, verbatim
+	Label      string     // noclip's word for a tool of Codex or Antigravity, to show in place of Name; decides nothing
 	Tool       string     // edit|exec|read|search|fetch|delete|move|task|plan|proposal|question|other
 	Title      string     // one line, at most 200 chars (text.ts:42-45, 55-102)
 	Path, To   string     // edit/read/delete/move
@@ -338,7 +339,7 @@ So each item maps to a self-contained call and result, and `exec` itself is plum
 | `event_msg/item_completed`, `FileChange` | N=0 `call{callId: item.id, name:"apply_patch", tool:"edit", path, diff}`; N=1 `result{status, text: stderr}` |
 | `event_msg/item_completed`, `UserMessage`, `AgentMessage`, `Reasoning` | none (double-booked) |
 | `compacted` | `boundary{compaction}` |
-| `event_msg/item_completed`, `McpToolCall`, `ImageView`, `ContextCompaction`; `response_item/web_search_call` | none: rows of their own say the same (measured, 0.180.0) |
+| `event_msg/item_completed`, `McpToolCall`, `ImageView`, `ContextCompaction`, `Extension` of kind `clock.sleep`; `response_item/web_search_call` | none: rows of their own say the same (measured, 0.180.0) |
 | `event_msg/item_completed`, `WebSearch`, or `Extension` of kind `web.search` | N=0 web search/fetch `call`; N=1 `result` containing readable titles, URLs and snippets |
 | `event_msg/item_completed`, `SubAgentActivity`, kind `started` | `call{tool:"task", name:"subagent", callId:"codex-agent:"+agent_thread_id, agent:{type:model, desc:agent_path}}` |
 | `event_msg/item_completed`, `SubAgentActivity`, kind `interacted` or `completed` | `task{callId:"codex-agent:"+agent_thread_id, agentId:agent_thread_id, status:kind}`; no report text is present |

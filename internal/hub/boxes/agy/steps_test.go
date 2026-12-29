@@ -108,6 +108,37 @@ func TestTools(t *testing.T) {
 	}
 }
 
+// The arguments are 1.6.4's.
+func TestCallsAreSaidInWords(t *testing.T) {
+	for _, tc := range []struct{ name, args, want string }{
+		{"run_command", `{"CommandLine":"make test","WaitMsBeforeAsync":500,"toolSummary":"Tests"}`, "exec|Command||make test|"},
+		{"read_file", `{"EndLine":20,"Path":"/w/a.go","StartLine":3}`, `other|Read|/w/a.go||{"EndLine":20,"Path":"/w/a.go","StartLine":3}`},
+		{"write_file", `{"Content":"x","Path":"/w/b"}`, `other|Write|/w/b||{"Content":"x","Path":"/w/b"}`},
+		{"edit_file", `{"Edits":[],"Path":"/w/c"}`, `other|Edit|/w/c||{"Edits":[],"Path":"/w/c"}`},
+		{"search_web", `{"domain":"example.com","query":"bazel  cache"}`, "other|Web search|||bazel cache"},
+		{"invoke_subagent", `{"Prompt":"Look at a.go","Role":"Reviewer","TypeName":"research"}`, "other|Agent|||Reviewer"},
+		{"send_message", `{"Message":"Go on","Recipient":"r"}`, "other|Message to agent|||Go on"},
+		{"manage_task", `{"Action":"list"}`, "other|Background command|||list"},
+		{"new_tool", `{"Path":"/w/d"}`, `other||||{"Path":"/w/d"}`},
+		{"read_file", `{"Path":7}`, `other|Read|||{"Path":7}`},
+	} {
+		c := call("id", tc.name, []byte(tc.args))
+		if c == nil || c.Name != tc.name {
+			t.Fatal(tc.name, c)
+		}
+		command := ""
+		if c.Command != nil {
+			command = c.Command.Text
+		}
+		if got := strings.Join([]string{c.Tool, c.Label, c.Path, command, c.Title}, "|"); got != tc.want {
+			t.Errorf("%s is %s, want %s", tc.name, got, tc.want)
+		}
+	}
+	if c := call("id", "invoke_subagent", []byte(`{"Prompt":"Look at a.go","Role":"Reviewer"}`)); c.Agent.Prompt.Text != "Look at a.go" {
+		t.Error(c.Agent)
+	}
+}
+
 // printed is a call of the conversation "answered", with another output.
 func printed(t *testing.T, text string) record {
 	t.Helper()

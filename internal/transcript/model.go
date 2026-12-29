@@ -204,6 +204,7 @@ type ToolCall struct {
 	Channel *ChannelCall `json:"channel,omitempty"`
 	CallID  string       `json:"callId"`
 	Name    string       `json:"name"`
+	Label   string       `json:"label,omitempty"` // noclip's word for the tool, only to be shown in place of Name
 	Tool    string       `json:"tool"`
 	Title   string       `json:"title"`
 	Path    string       `json:"path,omitempty"`

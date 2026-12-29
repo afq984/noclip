@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-const Version = "codex9"
+const Version = "codex10"
 
 var hookWrapper = regexp.MustCompile(`(?s)^<hook_prompt(?:[[:space:]]+([^>]*))?>(.*)</hook_prompt>$`)
 var hookRunID = regexp.MustCompile(`(?:^|[[:space:]])hook_run_id[[:space:]]*=`)
@@ -98,7 +98,7 @@ func Parse(v *t.Value, ctx t.Context) (got []t.Event) {
 			id := t.Pick(p, "call_id", "id")
 			if sub == "custom_tool_call" && name == "exec" {
 				script := p.Get("input").String()
-				call := &t.ToolCall{CallID: id, Name: name, Tool: "other", Quiet: true, Title: t.FirstLine(script)}
+				call := &t.ToolCall{CallID: id, Name: name, Label: t.Word(name), Tool: "other", Quiet: true, Title: t.FirstLine(script)}
 				if command := codeModeCommand(script); command != "" {
 					if channel := t.ParseChannelCall(command); channel != nil {
 						call.Tool, call.Quiet, call.Title = "exec", false, t.FirstLine(command)
@@ -125,6 +125,11 @@ func Parse(v *t.Value, ctx t.Context) (got []t.Event) {
 			if c.Title == "" {
 				c.Title = t.OneLine(raw)
 			}
+			// Another namespace is a tool of someone else's, which can have any name.
+			if in := p.Get("namespace").String(); in != "" {
+				name = in + "." + name
+			}
+			c.Label = t.Word(name)
 			out = []t.Event{{Kind: "call", Call: c}}
 		case "function_call_output", "custom_tool_call_output":
 			text, exit := Output(p.Get("output"))
@@ -285,7 +290,7 @@ func command(v *t.Value) []t.Event {
 	if len(argv) == 3 && (argv[1] == "-lc" || argv[1] == "-c") {
 		s = argv[2]
 	}
-	c := &t.ToolCall{CallID: v.Get("id").String(), Name: "exec_command", Tool: "exec", Title: t.FirstLine(s), Channel: t.ParseChannelCall(s), Command: &t.Clip{Text: s}}
+	c := &t.ToolCall{CallID: v.Get("id").String(), Name: "exec_command", Label: t.Word("exec_command"), Tool: "exec", Title: t.FirstLine(s), Channel: t.ParseChannelCall(s), Command: &t.Clip{Text: s}}
 	parsed := v.Get("parsed_cmd").List()
 	read := len(parsed) > 0
 	for _, x := range parsed {
@@ -295,7 +300,9 @@ func command(v *t.Value) []t.Event {
 	}
 	if read {
 		c.Tool = "read"
-		c.Path = parsed[0].Get("path").String()
+		if c.Path = parsed[0].Get("path").String(); c.Path != "" {
+			c.Label = "Read"
+		}
 	}
 	status := "error"
 	code := v.Get("exit_code")
@@ -342,7 +349,7 @@ func fileChange(v *t.Value) []t.Event {
 	if len(d.Files) > 0 {
 		path = d.Files[0].Path
 	}
-	c := &t.ToolCall{CallID: id, Name: "apply_patch", Tool: "edit", Title: t.OneLine(path), Path: path, Diff: d}
+	c := &t.ToolCall{CallID: id, Name: "apply_patch", Label: t.Word("apply_patch"), Tool: "edit", Title: t.OneLine(path), Path: path, Diff: d}
 	status := "error"
 	if v.Get("status").String() == "completed" {
 		status = "ok"
@@ -385,7 +392,7 @@ func subagent(v *t.Value) []t.Event {
 	}
 	switch kind {
 	case "started":
-		return []t.Event{{Kind: "call", Call: &t.ToolCall{CallID: callID, Name: "subagent", Tool: "task", Title: "Subagent started", Agent: &t.AgentRef{Type: v.Get("model").String(), Desc: v.Get("agent_path").String()}}}}
+		return []t.Event{{Kind: "call", Call: &t.ToolCall{CallID: callID, Name: "subagent", Label: t.Word("subagent"), Tool: "task", Title: "Subagent started", Agent: &t.AgentRef{Type: v.Get("model").String(), Desc: v.Get("agent_path").String()}}}}
 	case "interacted", "completed":
 		return []t.Event{{Kind: "task", Task: &t.TaskUpdate{CallID: callID, AgentID: id, Status: kind}}}
 	default:
@@ -395,6 +402,9 @@ func subagent(v *t.Value) []t.Event {
 
 func extension(v *t.Value) []t.Event {
 	kind := v.Get("kind").String()
+	if kind == "clock.sleep" {
+		return nil // the call and its output have rows of their own
+	}
 	if kind != "web.search" {
 		return []t.Event{{Kind: "unknown", Unknown: &t.Unknown{Type: "codex:extension/" + kind}}}
 	}
@@ -404,7 +414,7 @@ func extension(v *t.Value) []t.Event {
 // webSearch is one that the model's own service or an extension made.
 func webSearch(v *t.Value) []t.Event {
 	action := v.Get("action")
-	c := &t.ToolCall{CallID: v.Get("id").String(), Name: "web.search", Tool: "search", Where: "web"}
+	c := &t.ToolCall{CallID: v.Get("id").String(), Name: "web.search", Label: "Web search", Tool: "search", Where: "web"}
 	switch action.Get("type").String() {
 	case "search":
 		c.Query = action.Get("query").String()
@@ -420,12 +430,12 @@ func webSearch(v *t.Value) []t.Event {
 		}
 		c.Title = t.OneLine(c.Query)
 	case "openPage", "open_page":
-		c.Tool = "fetch"
+		c.Tool, c.Label = "fetch", "Web page"
 		c.Where = ""
 		c.URL = action.Get("url").String()
 		c.Title = t.OneLine(c.URL)
 	case "findInPage", "find_in_page":
-		c.Query = action.Get("pattern").String()
+		c.Label, c.Query = "Find in page", action.Get("pattern").String()
 		c.Where = action.Get("url").String()
 		if c.Where == "" {
 			c.Where = "web"

@@ -1,6 +1,7 @@
 package agy
 
 import (
+	"cmp"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -189,7 +190,8 @@ func (r record) decode(running bool) step {
 		}
 		add(notice("system", t.OneLine(t.Head(text, 1024))))
 	case 132:
-		call := tool(unpack(m.at(4)))
+		asked := unpack(m.at(4))
+		call := call(asked.text(1), asked.text(2), asked.at(3))
 		output := unpack(p.at(140))
 		if call == nil || output == nil || p.at(140) == nil {
 			return bad("damaged-row")
@@ -221,23 +223,43 @@ func (r record) decode(running bool) step {
 	return s
 }
 
-func tool(f fields) *t.ToolCall {
-	id, name, args := f.text(1), f.text(2), f.at(3)
+// call is one of a tool, or nil for what isn't. The app's symbol for it goes by Tool.
+func call(id, name string, args []byte) *t.ToolCall {
 	if id == "" || len(id) > 256 || name == "" || len(name) > 256 || !utf8.Valid(args) || !json.Valid(args) {
 		return nil
 	}
-	c := &t.ToolCall{CallID: id, Name: name, Tool: "other", Title: t.OneLine(t.Head(string(args), 1024))}
-	switch name {
-	case "ask_question":
+	c := &t.ToolCall{CallID: id, Name: name, Label: t.Word(name), Tool: "other", Title: t.OneLine(t.Head(string(args), 1024))}
+	if name == "ask_question" {
 		if len(args) <= 64<<10 {
 			if v, err := t.Decode(args); err == nil {
 				return t.Tool(id, name, v)
 			}
 		}
+		return c
+	}
+	// What a row says of it. The rest stays in Title, for who opens the row.
+	var a struct{ CommandLine, Path, Query, Domain, Prompt, Role, TypeName, Message, Action, TaskID string }
+	if json.Unmarshal(args, &a) != nil {
+		return c
+	}
+	switch name {
 	case "run_command":
-		var a struct{ CommandLine string }
-		if json.Unmarshal(args, &a) == nil && a.CommandLine != "" {
+		if a.CommandLine != "" {
 			c.Tool, c.Title, c.Command = "exec", "", &t.Clip{Text: a.CommandLine}
+		}
+	case "read_file", "write_file", "edit_file":
+		c.Path = a.Path
+	case "send_message":
+		c.Title = cmp.Or(t.OneLine(a.Message), c.Title)
+	case "manage_task":
+		c.Title = cmp.Or(t.OneLine(a.Action+" "+a.TaskID), c.Title)
+	case "search_web":
+		if a.Query != "" {
+			c.Title, c.Query, c.Where = t.OneLine(a.Query), a.Query, a.Domain
+		}
+	case "invoke_subagent":
+		if a.Prompt != "" {
+			c.Title, c.Agent = t.OneLine(cmp.Or(a.Role, a.Prompt)), &t.AgentRef{Type: a.TypeName, Desc: a.Role, Prompt: &t.Clip{Text: a.Prompt}}
 		}
 	}
 	return c

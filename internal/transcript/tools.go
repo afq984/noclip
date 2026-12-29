@@ -17,6 +17,34 @@ var toolNames = func() map[string]string {
 	return m
 }()
 
+// words are for the tools of Codex and Antigravity, whose names are for the model: the same for the
+// same thing. A name with a namespace has it before the dot. Claude Code's names are words already.
+var words = map[string]string{
+	"apply_patch":                "Edit",
+	"clock.sleep":                "Wait",
+	"collaboration.send_message": "Message to agent",
+	"collaboration.spawn_agent":  "Agent",
+	"edit_file":                  "Edit",
+	"exec":                       "Script",
+	"exec_command":               "Command",
+	"invoke_subagent":            "Agent",
+	"manage_task":                "Background command",
+	"read_file":                  "Read",
+	"run_command":                "Command",
+	"search_web":                 "Web search",
+	"send_message":               "Message to agent",
+	"spawn_agent":                "Agent",
+	"subagent":                   "Agent",
+	"update_plan":                "To do",
+	"view_image":                 "Image",
+	"wait":                       "Wait",
+	"write_file":                 "Write",
+	"write_stdin":                "Input to command",
+}
+
+// Word is a ToolCall's Label for a tool of Codex's or Antigravity's, or "" for one that has none.
+func Word(name string) string { return words[name] }
+
 func Pick(v *Value, keys ...string) string {
 	for _, k := range keys {
 		x := v.Get(k)
