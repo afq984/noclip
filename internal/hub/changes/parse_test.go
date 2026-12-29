@@ -135,9 +135,20 @@ func TestConflictingMetadata(t *testing.T) {
 func TestNames(t *testing.T) {
 	for _, tail := range []string{"new file mode 100644", "old mode 100644\nnew mode 100755", "Binary files a/a b/x and b/a b/x differ"} {
 		files, err := Parse([]byte("diff --git a/a b/x b/a b/x\n" + tail))
-		if err != nil || len(files) != 1 || files[0].Path != "a b/x" {
-			t.Error(files, err)
+		if err == nil {
+			t.Errorf("ambiguous header: %+v", files)
 		}
+	}
+	// Both names in the unified headers independently identify this path.
+	const edit = "diff --git a/a b/x b/a b/x\n--- a/a b/x\n+++ b/a b/x\n@@ -1 +1 @@\n-a\n+b\n"
+	if files, err := Parse([]byte(edit)); err != nil || len(files) != 1 || files[0].Path != "a b/x" {
+		t.Fatal(files, err)
+	}
+	// A single mode change in jj. The manufactured names are different,
+	// so the repeated-path check alone cannot catch it.
+	const path = "secret.go b/secret.go b/secret.go b/secret.go\nold mode 100644\nnew mode 100755\ndiff --git a/secret.go b/secret.go"
+	if files, err := Parse([]byte("diff --git a/" + path + " b/" + path + "\nold mode 100644\nnew mode 100755\n")); err == nil {
+		t.Fatal(files)
 	}
 	for _, raw := range []string{
 		"diff --git a/n\n--- a b/n\n--- a\nnew file mode 100644",
@@ -181,8 +192,11 @@ func TestPartialDiff(t *testing.T) {
 			t.Fatal(prefix, files)
 		}
 	}
-	if files, err := Parse([]byte("diff -ru a/x b/x\n" + file + "diff -ru a/y b/y\n" + strings.ReplaceAll(file, "/x", "/y"))); err != nil || len(files) != 2 || files[1].Path != "b/y" {
-		t.Fatal(files, err)
+	for _, flags := range []string{"-ru", "-ruN", "-Nru", "-urN", "-r -u", "-N -u -r", "-r -u -N"} {
+		header := "diff " + flags + " "
+		if files, err := Parse([]byte(header + "a/x b/x\n" + file + header + "a/y b/y\n" + strings.ReplaceAll(file, "/x", "/y"))); err != nil || len(files) != 2 || files[1].Path != "b/y" {
+			t.Error(flags, files, err)
+		}
 	}
 	if _, err := Parse([]byte("diff --git x x\n" + file)); err == nil || !strings.Contains(err.Error(), "prefixes") {
 		t.Fatal(err)

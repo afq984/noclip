@@ -39,7 +39,7 @@ func Parse(raw []byte) ([]transcript.FileDiff, error) {
 		switch {
 		case strings.HasPrefix(line, "@@ "), strings.HasPrefix(line, "* Unmerged path "), strings.HasPrefix(line, "Only in "):
 			return nil, errors.New("incomplete diff: present all changed files with their headers")
-		case strings.HasPrefix(line, "diff -ru "):
+		case recursiveDiff(line):
 			if !strings.HasPrefix(p.rest, "--- ") && !strings.HasPrefix(p.rest, "Binary files ") {
 				return nil, malformed
 			}
@@ -148,6 +148,15 @@ func (p *patch) unified(f *transcript.FileDiff, old string, git bool) error {
 	return nil
 }
 
+// GNU diff repeats its command before each pair in a directory diff.
+// The short options may be grouped or separate and in any order.
+var diffOptions = regexp.MustCompile(`^diff (?:-[ruN]+ )+`)
+
+func recursiveDiff(line string) bool {
+	options := diffOptions.FindString(line)
+	return strings.Contains(options, "r") && strings.Contains(options, "u")
+}
+
 var mode = regexp.MustCompile("^[0-7]{6}$")
 
 // The two paths in diff --git may contain unquoted spaces. For a
@@ -218,6 +227,11 @@ func (p *patch) git(f *transcript.FileDiff, pair string) error {
 			return malformed
 		}
 		f.Path = strings.TrimPrefix(name(pair[:mid]), "a/")
+		// Without independent file labels a second separator may be
+		// part of a name that jj split over several lines.
+		if strings.Contains(f.Path, " b/") {
+			return errors.New("ambiguous path in git diff header")
+		}
 		if f.Op == "" {
 			f.Op = "modify"
 		}
