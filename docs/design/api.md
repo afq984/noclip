@@ -1085,7 +1085,8 @@ it only checks and saves nothing. `remove` answers `ok`, also if the folder isn'
 (over 256 bytes), `too_many` (32), `holds` (`what`: `noclip`, `box`, `system`, `keys`) or `nested` (`what`: the listed
 folder that it lies in or holds). `box.create` takes `bindMounts: [{path, write?}]`: if one is refused, no box is
 made and `detail.folder` is that `path` as sent. The same folder twice is refused (`why: "twice"`). Each box in the list that can have bind mounts has `bindMounts`, `[]` with none:
-`{path, write?, state?, why?, keys?}`. No `state` is as listed; a running box also has `next` (from its next start),
+`{path, at, write?, state?, why?, keys?}`. `at` is the folder in the box (`/host/home/…`), as `agent.start` takes it and an
+agent's `cwd` has it. No `state` is as listed; a running box also has `next` (from its next start),
 `removed` (until then), `out` (left out of this start, `why`: `gone`, `link`, `no_access`, `protected`, `failed`) and
 `unknown` (the hub can't tell).
 
@@ -1160,9 +1161,11 @@ resolver, so private names may be visible.
   sends the same request again, never a new key. `ok` comes when the start has been sent, and in a box that doesn't
   answer only after 10 s, though the agent is saved at once: the app mustn't call a start failed before that.
   Refused whatever the box's state:
-  - `folder`: any folder the box can use, as the box sees it: absolute, or relative to its home (`~` and `~/…` too). A bind mount is
-    one, under `/host`. Within its budget, with no control character and no empty, `.`
+  - `folder`: any folder the box can use, as the box sees it: absolute, or relative to its home (`~` and `~/…` too).
+    Within its budget, with no control character and no empty, `.`
     or `..` part, else `bad_request`. A path outside what the box mounts is `bad_request` with `detail.reason: "folder"`.
+    Under `/host` that is any folder but the bind mounts that the running box has and the folders in them, also one that a
+    link leads out of them. The hub asks the box, and `detail` has `why` and `folder` as on the host if it isn't there.
     `work`, which the app offers in a box that has run nothing, is made in the box's home if nothing has that name.
     Whatever the box put there is left as it is, and a start in any other folder that's missing fails.
   - `folder` on the host: any existing folder the user can enter, `~` and `~/…` included, but none in a box's home or
@@ -2016,7 +2019,7 @@ don't fit a box agent, whose real IDs alone come to more; these figures are this
 
 | What | Limit |
 |---|---|
-| `label`, `folder`, `model` and `effort`, `name` | 64, 256, 128, 64 B; no control character (Unicode's Cc); a longer one is refused |
+| `label`, `folder`, `model` and `effort`, `name` | 64, 256, 128, 64 B; no control character (Unicode's Cc); a longer one is refused. A folder's leading `/host` doesn't count |
 | The list of `agent.models` | 32 KiB; a `value` or an effort 128 B, a `name` 64 B, a `description` 256 B; what doesn't fit is left out |
 | The list of `agent.commands` | 64 KiB; a `name` or alias 256 B, 8 aliases, a `hint` 128 B, a `description` 200 B; entries that don't fit are left out from the end. Of Codex's list first the skills that have gone, the longest gone first; then skills lose their `description`; `compact` and `review` stay |
 | One item of `questions`, its header and options included | 1,024 B. Over that, the options' descriptions go first, then the questions' text, the longest first; headers and labels stay while they fit. Where those of all don't, questions are left out from the end, counted in `moreParts`. Marked `clipped` |

@@ -121,7 +121,8 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 	if !ok {
 		return none, ErrNotOpen
 	}
-	if !s.Unboxed && q.Folder != "" && !mounted(s.Home, q.Folder) {
+	bound := !s.Unboxed && inFolder(q.Folder, bindDir)
+	if !s.Unboxed && q.Folder != "" && !bound && !mounted(s.Home, q.Folder) {
 		return none, ErrFolder
 	}
 	if q.Session != "" && q.Harness != "claude" { // whose conversations alone can be taken over
@@ -196,6 +197,11 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 		// agent names. The app names only what is listed.
 		if judges := q.asked != nil && h.Models && len(list) == 0; !judges && !(AgentModels{Models: list, Value: "default"}).offers(q.Model, q.Effort) {
 			return none, ErrNotOffered
+		}
+	}
+	if bound {
+		if err := m.inBind(ctx, open, q.Folder); err != nil {
+			return none, err
 		}
 	}
 	var files *Attachments
@@ -336,9 +342,9 @@ func (m *Manager) launch(ctx context.Context, open *router, intent startIntent, 
 	return StartedAgent{got.Agent, got.Job}, nil
 }
 
-// mounted reports whether a box has the folder: under its home, which appears
-// where the user's is, under /tmp or a system folder. A relative one is under
-// the home.
+// mounted reports whether every box has the folder: under its home, which
+// appears where the user's is, under /tmp or a system folder. A relative one is
+// under the home. A box's bind mounts are inBind's.
 func mounted(home, folder string) bool {
 	if !path.IsAbs(folder) {
 		folder = path.Join(home, folder)

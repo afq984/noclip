@@ -500,9 +500,10 @@ func (s *Server) resumed(q boxes.AgentResume, run string, err error) map[string]
 }
 
 // badFolder, agentwire.ValidModel and agentwire.ValidName are the forms refused whatever the box's state (api.md §2.9).
+// A bind mount's folder has the budget of the same one on the host.
 func badFolder(folder string) bool {
 	odd := func(part string) bool { return part == "" || part == "." || part == ".." }
-	return folder != "/" && (wireSize(folder) > 256 || strings.ContainsFunc(folder, unicode.IsControl) ||
+	return folder != "/" && (wireSize(strings.TrimPrefix(folder, launch.BindDir)) > 256 || strings.ContainsFunc(folder, unicode.IsControl) ||
 		slices.ContainsFunc(strings.Split(strings.TrimPrefix(folder, "/"), "/"), odd))
 }
 

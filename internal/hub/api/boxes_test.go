@@ -131,8 +131,13 @@ func TestAgentStart(t *testing.T) {
 	if got := asked[2].Message; got != (boxes.StartMessage{RID: rid, Blocks: `[{"blob":"blb_aaaaaaaaaaaaaaaa"}]`}) {
 		t.Fatal(got)
 	}
+	// The longest bind mount can be started in.
+	longest := "/host/" + strings.Repeat("d", boxes.MaxBindPath-1)
+	if got := ask(map[string]any{"folder": longest}); got != `{"agent":"a-1","box":"b-1","run":"j-1","t":"ok"}` || asked[3].Folder != longest {
+		t.Fatal(got)
+	}
 	for want, forms := range map[string][]map[string]any{
-		"bad_request": {message("b1", "a"), message(rid, ""), message(rid, "a\x1b"), message(rid, 5), message(rid, strings.Repeat("a", 16<<10+1)),
+		"bad_request": {{"folder": longest + "d"}, {"folder": longest[len("/host"):] + "d"}, message("b1", "a"), message(rid, ""), message(rid, "a\x1b"), message(rid, 5), message(rid, strings.Repeat("a", 16<<10+1)),
 			{"message": "a"}, {"message": nil}, {"message": map[string]any{"rid": rid, "text": "a", "comments": []any{}}},
 			{"message": map[string]any{"rid": rid, "text": "a", "blocks": []any{}}}, {"message": map[string]any{}}, {"key": ""}, {"key": "a b"}, {"harness": ""}, {"folder": ""}, {"folder": "a/"}, {"folder": "a/../b"}, {"folder": "./a"},
 			{"folder": "a\nb"}, {"folder": strings.Repeat("<", 43)}, {"folder": 5}, {"model": ""}, {"model": "-x"}, {"model": strings.Repeat("m", 129)}, {"effort": ""}, {"effort": "-x"},
@@ -145,7 +150,7 @@ func TestAgentStart(t *testing.T) {
 			}
 		}
 	}
-	if len(asked) != 3 {
+	if len(asked) != 4 {
 		t.Fatal("a refused form reached the manager", asked)
 	}
 	for _, c := range []struct {
