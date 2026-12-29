@@ -213,7 +213,7 @@ The unit runs `noclip box start <id>` outside the box (`internal/box/launch`). I
    the inner stage also refuses to go on if any mount there still receives mounts from elsewhere (`shared:` or
    `master:` in its `/proc/self/mountinfo`). If a step fails, the box doesn't start.
 2. Reads the box's settings from `$XDG_CONFIG_HOME/noclip/boxes/<id>.json`: the program's versioned name, the
-   harnesses by name, the picked folders (not yet implemented, so the list must be empty), and the hub's effective state
+   harnesses by name, `picks` (always empty: the picked folders are in a file of their own, Picked folders), and the hub's effective state
    folder and other protected paths, including non-default ones. The hub writes the file atomically (folder 0700,
    file 0600). The launcher follows no link below `$XDG_CONFIG_HOME`, and refuses a file or folder others can read,
    a file over 1 MiB, and fields that are missing, null, repeated or unknown.
@@ -276,7 +276,8 @@ Code's) use them, and so does noclip's own gate when agents develop noclip in a 
 | `$HOME` (the same path as the user's) | `$XDG_DATA_HOME/noclip/boxes/<id>/home` | read-write |
 | each harness the settings name, as the launcher's table derives it (below) | the user's install | read-only |
 | `/run/noclip/bin/` | a folder holding only the box-side programs (`noclip-box`, `noclip-msg`), each under a versioned name | read-only |
-| folders the user picked | **not yet implemented** | |
+| `/host` | a tmpfs of its own | read-only once its mounts are made; only with picked folders |
+| `/host/<full path>` | each folder the user picked | read-only overlay (Picked folders) |
 | `/run/noclip/state` | `$XDG_STATE_HOME/noclip/boxes/<id>/` | read-write (journals) |
 
 - **The harnesses must be mounted.** A box with only `/usr` can run Codex (`/usr/bin/codex`), but not Claude Code or
@@ -302,8 +303,7 @@ Code's) use them, and so does noclip's own gate when agents develop noclip in a 
   | Antigravity (`agy`) | `~/.local/bin/agy` | itself, a regular file | that file |
 
   Anything else is refused before any box folder is created; a harness installed elsewhere waits for its own entry.
-  A versions folder, and the programs folder, may hold only executable files: no folders, links or sockets. Picked
-  folders are not yet implemented.
+  A versions folder, and the programs folder, may hold only executable files: no folders, links or sockets.
 - **The hub's binary is reserved:** `~/.local/bin/noclip` (the unit's path, whether or not it exists), the
   launcher's own running executable, and every path in the settings' `protect`.
 - **The launcher refuses, at every start,** a read-only source or one of the box's own folders that:
@@ -344,6 +344,47 @@ Code's) use them, and so does noclip's own gate when agents develop noclip in a 
   mounts are already private, where the check alone would pass, whatever the launcher inherits (`internal/box/launch`,
   `TestMountBeforeExec`). `noclip box start` puts the launcher in a mount namespace other than such a host's
   (`cmd/noclip`, `TestBoxStartNamespace`).
+
+### Picked folders
+
+A box can read the folders the user picked. The launcher does this today; the hub and the app can't set folders yet.
+
+- **The list** is `$XDG_CONFIG_HOME/noclip/box-folders/<id>.json` (`{"folders": [...]}`, absolute paths), read as
+  strictly as the settings. It is apart from them so that an older hub or launcher, which doesn't know of folders,
+  never reads it: after going back a version, a box starts without them.
+- **Each is a read-only overlay** at `/host/<full path>`, never a plain bind mount. Through one, a box could connect to
+  a socket or write to a FIFO that a program on the host listens on; an overlay has inodes of its own. overlayfs
+  needs two layers, so an empty folder of the launcher's lies below.
+- **No descriptor of a folder reaches the box process.** bubblewrap takes each overlay's source as
+  `/proc/self/fd/N`, so what was checked is what gets mounted, and leaves that descriptor open. Through it a box
+  would reach the folder itself, sockets and all. So bubblewrap runs `bash`, which closes them and then runs
+  `noclip-box` (**measured**: without this, the box process holds them).
+- **A folder never stops the box.** One that fails a check is left out: it is missing, not a folder, reached by a link,
+  not readable, inside or around a protected path, holds a mount, holds a second name of another box's file, or
+  doesn't answer. It is then tried in a throwaway bubblewrap, run as the box process is. A mount made between the
+  trial and the box's own bubblewrap still ends that start. At most 32 folders.
+- **Each folder is looked at by a process of its own** (`noclip box-check`), which passes the open folder back. A
+  FUSE program that has taken a request and doesn't answer leaves a thread that can't be killed, and a launcher with
+  such a thread can't exec bubblewrap. A process that a kill doesn't end is moved to a scope of its own, or stopping
+  the box would wait for the filesystem. **Measured** in a box unit: the box starts without the folder and stops at
+  once.
+- **Another box's file** can have a second name in a picked folder only as a hard link made on the host. The files in
+  a picked folder that have more than one name are looked for in the other boxes' homes and journals; with none,
+  other boxes aren't searched. If part of them can't be read, which a box can bring about in its own home, or the
+  search runs out of time, only folders with such files are left out. A file renamed during the search can be missed.
+- **Time limits** hold for all folders together: the overlay check 4 s, the look at the folders 8 s, the search of
+  other boxes 8 s, the trials 4 s. The hub waits 30 s for a start.
+- **Each start tries the overlay** with a socket and a FIFO of the launcher's own. If either leads anywhere, the box
+  gets no folders.
+- **Protected for picked folders:** as for other mounts, except herdr's folder, the systemd user folders,
+  `environment.d`, gpg-agent's folder and `$SSH_AUTH_SOCK`. An overlay cuts their sockets off and nothing can be
+  written. Key files in a picked folder can be read; that is what picking it gives.
+- **The report** `$XDG_RUNTIME_DIR/noclip/box-folders/<id>.json` says which folders the box got and why others not. No
+  box mounts anything of the runtime folder.
+- **What the box sees of changes on the host is not defined** until its next start. **Measured**, with no refresh: a
+  file changed in place reads new; one replaced by rename reads old; a deleted one still reads, though the folder's
+  listing lacks it; one the box had looked for before it existed stays "No such file", though the listing has it.
+  git and jj repositories can therefore look inconsistent.
 
 ## The box process
 
@@ -1159,7 +1200,7 @@ These are the points that came out of working the design through. Each needs an 
     commands inside the box.
 12. **Folders mounted read-only.** Only the table's harness installations and the programs folder, which may hold
     only executable files. A read-only mount still lets a box connect to sockets in it (**measured**: `connect` succeeded
-    where `open(…, 'w')` gave `EROFS`), which is why picked folders, not yet implemented, need their own design.
+    where `open(…, 'w')` gave `EROFS`), which is why picked folders are mounted through an overlay.
 13. **The messaging command's identity** holds only within the box, by design.
 14. **Agent HTML.** The frame's sandbox gives it an opaque origin. Its content policy blocks remote loads, but a
     sandboxed frame can still navigate itself, so "no network" isn't promised.

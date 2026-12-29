@@ -13,6 +13,7 @@ go_library(
         "host.go",
         "launch.go",
         "network.go",
+        "picks.go",
         "private.go",
         "reach.go",
         "settings.go",
@@ -36,6 +37,7 @@ go_test(
     srcs = [
         "launch_test.go",
         "network_test.go",
+        "picks_test.go",
         "private_test.go",
         "reach_test.go",
     ],
