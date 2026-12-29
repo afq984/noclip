@@ -4416,6 +4416,20 @@ hub-screen {
   inset: var(--app-top) 0 auto;
   height: var(--app-height);
 }
+/* A file or a change too; at a desk it keeps its place beside the conversation. */
+:root[data-keyboard] .viewer {
+  top: var(--app-top);
+  bottom: auto;
+  height: var(--app-height);
+}
+/* A comment's card fits under the head with its buttons: past that its words scroll. */
+:root[data-keyboard] .viewer .comment textarea {
+  max-height: max(2.75rem, var(--app-height) - var(--header-h) - 8rem);
+}
+/* The bar below gives up its room: nothing on it is wanted while one writes. */
+:root[data-keyboard] .viewer > .comment-bar {
+  display: none;
+}
 .sheet {
   position: relative;
   width: 100%;

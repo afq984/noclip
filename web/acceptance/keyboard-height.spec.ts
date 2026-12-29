@@ -266,3 +266,133 @@ test("only a keyboard moves the app", async ({ page }) => {
   await field.blur();
   await expect.poll(() => shell(page)).toEqual([0, tall]);
 });
+
+test.describe("a comment's field", () => {
+  test.use({ isMobile: true });
+  const lines = Array.from({ length: 60 }, (_, i) => `line ${i + 1}`);
+  const idle = "/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed";
+
+  /** A host agent's file of 60 lines, open. */
+  async function file(page: Page) {
+    await open(page, idle);
+    await expect(page.getByTestId("composer-input")).toBeVisible();
+    await page.evaluate(
+      (body) => {
+        const hub = window.__mockHub!;
+        const path = "/home/wh/website/serve.go";
+        const size = body.length;
+        hub.setFile(
+          path,
+          { kind: "text", size, modified: 1, data: btoa(body) },
+          "/v1/file?t=one",
+        );
+        hub.appendEvents("box:host", "claude/a-2-idle", [
+          {
+            id: "900:0",
+            kind: "text",
+            text: "It's in [serve.go](serve.go).",
+            links: [{ target: "serve.go", path }],
+          },
+        ]);
+      },
+      lines.join("\n") + "\n",
+    );
+    await page.getByRole("link", { name: "serve.go" }).tap();
+    const view = page.getByRole("dialog", { name: "File viewer" });
+    await view.locator("#L30").tap();
+    await page
+      .getByTestId("comment-bar")
+      .getByRole("button", { name: "Comment" })
+      .tap();
+    return view;
+  }
+  /** A change of 60 new lines, open. */
+  async function change(page: Page) {
+    await open(page, idle);
+    await expect(page.getByTestId("composer-input")).toBeVisible();
+    await page.evaluate(
+      (added) => {
+        const { change, title } = window.__mockHub!.presentChange("host", {
+          title: "Keys",
+          files: [
+            {
+              path: "keys.go",
+              op: "add",
+              added: added.length,
+              removed: 0,
+              hunks: [{ old: [0, 0], new: [1, added.length], lines: added }],
+            },
+          ],
+        });
+        document
+          .querySelector("hub-transcript")!
+          .model.openChange({ box: "host", change, revision: 1, title });
+      },
+      lines.map((line) => `+${line}`),
+    );
+    const view = page.getByRole("dialog", { name: "Change viewer" });
+    await view.getByRole("button", { name: "Comment on line 30" }).tap();
+    await page
+      .getByTestId("comment-bar")
+      .getByRole("button", { name: "Comment" })
+      .tap();
+    return view;
+  }
+
+  for (const [what, show] of [
+    ["a file's", file],
+    ["a change's", change],
+  ] as const)
+    for (const [width, height] of [
+      [390, tall],
+      [375, 667],
+    ] as const)
+      test(`on ${what} lines stays above the keyboard with its buttons, ${width} × ${height}`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width, height });
+        const view = await show(page);
+        const writing = view.getByRole("textbox", { name: /^Comment on/ });
+        await expect(writing).toBeFocused();
+        const covered = 340,
+          left = height - covered;
+        await keyboard(page, covered);
+        const add = view.getByRole("button", { name: "Add comment" });
+        await inSight(add, 0, left);
+        await inSight(writing, 0, left);
+        // As the words grow past what there is room for, the last line and the buttons stay.
+        for (let i = 0; i < 12; i++) {
+          await page.keyboard.type(`Reason number ${i}`);
+          await page.keyboard.press("Enter");
+        }
+        await page.keyboard.type("and the last one");
+        await inSight(add, 0, left);
+        await inSight(writing, 0, left);
+        expect(
+          await writing.evaluate(
+            (field) =>
+              field.scrollHeight - field.scrollTop - field.clientHeight,
+          ),
+        ).toBeLessThanOrEqual(2);
+        await add.tap();
+        await expect(writing).toHaveCount(0);
+        // The keyboard goes, and what it took the room of is back.
+        await keyboard(page, 0);
+        await expect(page.getByTestId("comment-bar")).toContainText(
+          "1 comment",
+        );
+        // Opened again, a long comment shows where the cursor is.
+        await view.getByRole("button", { name: /^Edit the comment/ }).tap();
+        await expect(writing).toBeFocused();
+        await keyboard(page, covered);
+        await inSight(add, 0, left);
+        await expect
+          .poll(() =>
+            writing.evaluate(
+              (field) =>
+                field.scrollHeight - field.scrollTop - field.clientHeight,
+            ),
+          )
+          .toBeLessThanOrEqual(2);
+      });
+});
