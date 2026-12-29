@@ -45,7 +45,7 @@ type TranscriptAnchor = {
   cut?: true;
 };
 /** The event a drawn row goes by. */
-const rowID = (id: string) => id.replace(/^steps:/, "");
+const rowID = (id: string) => id.replace(/^(steps|turn):/, "");
 type Place = TranscriptAnchor & {
   uid: string;
   /** Not a row the reader saw, but one near those. A closed group stands for it. */

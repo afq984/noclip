@@ -264,9 +264,11 @@ test("the reader's place holds where a turn's start comes in", async ({
   const earlier = page.getByRole("button", { name: "Load earlier messages" }),
     next = page.locator(".msg-user", { hasText: "Next." }),
     log = page.getByTestId("transcript");
-  await expect(page.locator(".said-line")).toContainText(
-    "Load earlier messages to copy",
-  );
+  // The line of the answer that's cut is made taller than the one that takes its place: the
+  // place has to hold whatever the heights are.
+  await page
+    .getByRole("button", { name: "Load the rest to copy" })
+    .evaluate((button: HTMLElement) => (button.style.height = "60px"));
   // At the top, as who reads back is, with the next question in view under the line. Reaching
   // the top reads on by itself: the page is held until the place is noted.
   await page.evaluate(() =>

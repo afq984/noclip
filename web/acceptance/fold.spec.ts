@@ -316,3 +316,66 @@ test("a jump to a step in a group opens the turn and the group", async ({
   await expect(page.getByText("go build")).toBeInViewport();
   await expect(page.getByText("go build")).toBeVisible();
 });
+
+test("the place holds where the start of a folded turn comes in", async ({
+  page,
+}) => {
+  const { asked, said, ran } = writer();
+  const lines = "One line.\n\nAnother.\n\nA third.";
+  const events = [
+    asked(0, "First."),
+    said(1, "Looking."),
+    ...ran(2, "make"),
+    said(3, "Again."),
+    ...ran(4, "make"),
+    said(5, "Once more."),
+    ...ran(6, "make"),
+    said(7, lines),
+    asked(8, ["Next.", lines, lines].join("\n")),
+  ];
+  await page.setViewportSize({ width: 390, height: 420 });
+  // A page of two events, and two more at each read back.
+  await opened(page, events, "&scenario=midturn");
+  const log = page.getByTestId("transcript"),
+    next = page.locator(".msg-user", { hasText: "Next." }),
+    line = page.locator(".worked-line"),
+    earlier = page.getByRole("button", { name: "Load earlier messages" });
+  await expect(next).toBeVisible();
+  // What's asked for is held, and let through one read at a time: reaching the top reads on
+  // by itself.
+  const press = () =>
+    earlier.evaluateAll((all) => (all[0] as HTMLElement | undefined)?.click());
+  const through = () =>
+    page.evaluate(() => {
+      window.__mockHub!.holdPageReplies("conv.page", false);
+      window.__mockHub!.holdPageReplies("conv.page", true);
+    });
+  await page.evaluate(() =>
+    window.__mockHub!.holdPageReplies("conv.page", true),
+  );
+  // Four reads bring the steps, which fold, and still not the turn's start.
+  for (let had = 4; had <= 10; had += 2) {
+    await press();
+    await through();
+    await expect(log).toHaveAttribute("data-event-count", `${had}`);
+  }
+  await expect(line).toHaveCount(1);
+  await log.evaluate((el) => (el.scrollTop = 0));
+  await expect(line).toBeInViewport();
+  await expect(next).toBeInViewport();
+  const top = async () => (await next.boundingBox())!.y;
+  const before = await top();
+  // Something under the folded line gets taller as the start is drawn, and only then: the place
+  // has to hold whatever the heights are.
+  await page.evaluate(() =>
+    document.styleSheets[0]!.insertRule(
+      '[data-event-count="12"] .said-line { height: 60px }',
+    ),
+  );
+  await press();
+  await through();
+  await expect(page.getByText("First.")).toBeAttached();
+  await expect
+    .poll(async () => Math.abs((await top()) - before))
+    .toBeLessThan(1);
+});
