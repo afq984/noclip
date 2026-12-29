@@ -23,29 +23,35 @@ const (
 )
 
 type FolderRequest struct {
-	Folder    string
-	Create    bool
-	Name      string
-	Hidden    bool
-	After     string
-	skipLinks bool
+	Folder      string
+	Create      bool
+	Name        string
+	Files       bool
+	Hidden      bool
+	After       string
+	skipLookups bool
 }
 
 type folderRow struct {
-	Name string `json:"name"`
-	To   string `json:"to,omitempty"`
+	Name     string `json:"name"`
+	To       string `json:"to,omitempty"`
+	File     bool   `json:"file,omitempty"`
+	Size     *int64 `json:"size,omitempty"`
+	Modified *int64 `json:"modified,omitempty"`
+	Dead     bool   `json:"dead,omitempty"`
 }
 
 type FolderPage struct {
-	Folder    string      `json:"folder"`
-	From      string      `json:"from,omitempty"`
-	Rows      []folderRow `json:"rows"`
-	Total     *int        `json:"total,omitempty"`
-	Hidden    int         `json:"hidden"`
-	Left      int         `json:"left"`
-	Next      string      `json:"next,omitempty"`
-	linksSlow bool
-	Cut       bool `json:"cut,omitempty"`
+	Path        string      `json:"path,omitempty"`
+	Folder      string      `json:"folder"`
+	From        string      `json:"from,omitempty"`
+	Rows        []folderRow `json:"rows"`
+	Total       *int        `json:"total,omitempty"`
+	Hidden      int         `json:"hidden"`
+	Left        int         `json:"left"`
+	Next        string      `json:"next,omitempty"`
+	lookupsSlow bool
+	Cut         bool `json:"cut,omitempty"`
 }
 
 func readableName(s string) bool {
@@ -136,7 +142,11 @@ func (q FolderRequest) run(paths folderRoots, claim func(folderID) folderGrant) 
 	if e.Folder != short(filepath.Clean(asked)) {
 		e.From = short(filepath.Clean(asked))
 	}
-	if err := paths.check(fd, real, e); err != nil {
+	private, err := paths.private()
+	if err != nil {
+		return fail(err)
+	}
+	if err := private.check(fd, real, e); err != nil {
 		return fail(err)
 	}
 	page.Folder, page.From = e.Folder, e.From
@@ -161,12 +171,93 @@ func (q FolderRequest) run(paths folderRoots, claim func(folderID) folderGrant) 
 	if err != nil && err != io.EOF {
 		return fail(err)
 	}
-	q.skipLinks = grant.SkipLinks
-	page.fill(fd, entries, short, q)
+	q.skipLookups = grant.SkipLookups
+	if q.Files {
+		page.Path = real
+	}
+	page.fill(fd, entries, short, q, private)
 	return page, nil
 }
 
-func (page *FolderPage) fill(fd int, entries []os.DirEntry, short func(string) string, q FolderRequest) {
+func (r *folderRow) metadata(st *unix.Stat_t) {
+	r.File = true
+	modified := time.Unix(st.Mtim.Unix()).UnixMilli()
+	r.Size, r.Modified = &st.Size, &modified
+}
+
+// A file link can lead into a private folder. Check the parent and make
+// sure the file there is still the one pinned by the link lookup.
+func (protected privateFolders) publicFile(path string, file *unix.Stat_t) bool {
+	dir := filepath.Dir(path)
+	parent, err := openPath(unix.AT_FDCWD, dir)
+	if err != nil {
+		return false
+	}
+	defer unix.Close(parent)
+	var st unix.Stat_t
+	return unix.Fstatat(parent, filepath.Base(path), &st, unix.AT_SYMLINK_NOFOLLOW) == nil &&
+		st.Dev == file.Dev && st.Ino == file.Ino && protected.check(parent, dir, &FolderError{}) == nil
+}
+
+// An empty row is left out. The picker silently ignores non-folder links.
+func (protected privateFolders) link(fd int, name string, files bool) folderRow {
+	flags := uint64(unix.O_PATH | unix.O_CLOEXEC)
+	if !files {
+		flags |= unix.O_DIRECTORY
+	}
+	link, err := unix.Openat2(fd, name, &unix.OpenHow{Flags: flags, Resolve: unix.RESOLVE_NO_MAGICLINKS})
+	if err != nil {
+		if !files {
+			return folderRow{Name: name}
+		}
+		// NO_MAGICLINKS also returns ELOOP for working /proc links.
+		// Only call it a loop if a normal stat agrees.
+		if err == unix.ELOOP && unix.Fstatat(fd, name, &unix.Stat_t{}, 0) != unix.ELOOP {
+			return folderRow{}
+		}
+		if err == unix.ENOENT || err == unix.ENOTDIR || err == unix.ELOOP {
+			return folderRow{Name: name, Dead: true}
+		}
+		return folderRow{}
+	}
+	defer unix.Close(link)
+	path, err := realFolder(link)
+	if err != nil {
+		return folderRow{}
+	}
+	row := folderRow{Name: name, To: path}
+	if files {
+		var st unix.Stat_t
+		if unix.Fstat(link, &st) != nil {
+			return folderRow{}
+		}
+		switch st.Mode & unix.S_IFMT {
+		case unix.S_IFDIR:
+		case unix.S_IFREG:
+			if !protected.publicFile(path, &st) {
+				return folderRow{}
+			}
+			row.metadata(&st)
+		default:
+			return folderRow{}
+		}
+	}
+	return row
+}
+
+// Only stat ordinary files on this page. Never follow a link substituted
+// between ReadDir and this lookup.
+var fileMetadata = func(fd int, name string) folderRow {
+	var st unix.Stat_t
+	if unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG {
+		return folderRow{}
+	}
+	row := folderRow{Name: name}
+	row.metadata(&st)
+	return row
+}
+
+func (page *FolderPage) fill(fd int, entries []os.DirEntry, short func(string) string, q FolderRequest, private privateFolders) {
 	if len(entries) > folderEntries {
 		entries = entries[:folderEntries]
 		page.Cut = true
@@ -177,48 +268,59 @@ func (page *FolderPage) fill(fd int, entries []os.DirEntry, short func(string) s
 	// A single lookup can block forever. Leave the blocked goroutine to
 	// the worker process and finish the ordinary entries on this thread.
 	var deadline <-chan time.Time
-	type destination struct {
-		path string
-		dir  bool
+	result := make(chan folderRow, 1)
+	lookup := func(name string, read func(int, string) folderRow, fallback folderRow) folderRow {
+		if q.skipLookups || page.lookupsSlow {
+			return fallback
+		}
+		if deadline == nil {
+			deadline = time.After(time.Second)
+		}
+		go func() { result <- read(fd, name) }()
+		select {
+		case row := <-result:
+			return row
+		case <-deadline:
+			page.lookupsSlow = true
+			return fallback
+		}
 	}
-	links := make(chan destination, 1)
+	link := func(fd int, name string) folderRow { return private.link(fd, name, q.Files) }
+	// Keep at most a page and one lookahead per group, even for long targets.
+	type candidate struct {
+		row    folderRow
+		cursor string
+	}
+	var dirs, files []candidate
 	for _, d := range entries {
 		row := folderRow{Name: d.Name()}
+		group, prefix := &dirs, ""
+		if q.Files {
+			prefix = "d/"
+		}
 		switch {
 		case d.Type()&os.ModeSymlink != 0:
-			if q.skipLinks || page.linksSlow {
+			row = lookup(d.Name(), link, folderRow{})
+			if row.Name == "" {
 				page.Left++
 				continue
 			}
-			if deadline == nil {
-				deadline = time.After(time.Second)
-			}
-			go func() {
-				link, err := openPath(fd, d.Name())
-				if err != nil {
-					links <- destination{}
-					return
-				}
-				target, _ := realFolder(link)
-				unix.Close(link)
-				links <- destination{target, true}
-			}()
-			select {
-			case target := <-links:
-				if !target.dir {
-					continue
-				}
-				if target.path == "" {
-					page.Left++
-					continue
-				}
-				row.To = short(target.path)
-			case <-deadline:
-				page.linksSlow = true
-				page.Left++
+			if row.To != "" {
+				row.To = short(row.To)
+			} else if !q.Files {
 				continue
 			}
-		case !d.IsDir():
+			if row.Dead || row.File {
+				group, prefix = &files, "f/"
+			}
+		case d.IsDir():
+		case !q.Files:
+			continue
+		case d.Type().IsRegular():
+			row.File = true
+			group, prefix = &files, "f/"
+		default:
+			page.Left++
 			continue
 		}
 		if !readableName(row.Name) {
@@ -230,21 +332,41 @@ func (page *FolderPage) fill(fd int, entries []os.DirEntry, short func(string) s
 			continue
 		}
 		total++
-		if page.Next != "" || compareNames(row.Name, q.After) <= 0 {
+		if len(*group) > folderPage {
 			continue
 		}
-		// A page of long, JSON-escaped link targets could fill the whole
-		// outbound queue. Retain only the rows going into this reply.
-		encoded, _ := json.Marshal(row)
-		budget -= len(encoded) + 1
-		if len(page.Rows) == folderPage || budget < 0 {
-			page.Next = page.Rows[len(page.Rows)-1].Name
-			continue
+		cursor := prefix + row.Name
+		if compareNames(cursor, q.After) > 0 {
+			*group = append(*group, candidate{row, cursor})
 		}
-		page.Rows = append(page.Rows, row)
 	}
 	if !page.Cut {
 		page.Total = &total
+	}
+	last := ""
+	for i, item := range append(dirs, files...) {
+		if i == folderPage {
+			page.Next = last
+			break
+		}
+		row := item.row
+		if row.File && row.To == "" {
+			row = lookup(row.Name, fileMetadata, row)
+			if row.Name == "" {
+				total--
+				page.Left++
+				last = item.cursor
+				continue
+			}
+		}
+		encoded, _ := json.Marshal(row)
+		budget -= len(encoded) + 1
+		if budget < 0 {
+			page.Next = last
+			break
+		}
+		page.Rows = append(page.Rows, row)
+		last = item.cursor
 	}
 }
 
