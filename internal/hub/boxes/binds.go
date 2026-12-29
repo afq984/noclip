@@ -1,0 +1,166 @@
+package boxes
+
+// A box's list of bind mounts: the user's edits of it, and how the app is shown
+// it. A change reaches a running box at its next start.
+
+import (
+	"context"
+	"log"
+	"os"
+	"path/filepath"
+	"slices"
+
+	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub"
+)
+
+// BindRules are the launcher's rules as the hub knows them, to refuse a folder
+// when it is chosen. The launcher's own check at a start is the one that holds.
+func (s Setup) BindRules() BindRules {
+	gnupg := os.Getenv("GNUPGHOME")
+	if gnupg == "" {
+		gnupg = filepath.Join(s.Home, ".gnupg")
+	}
+	keys := []string{gnupg}
+	if sock := os.Getenv("SSH_AUTH_SOCK"); sock != "" {
+		keys = append(keys, sock)
+	}
+	return BindRules{launch.Config{Home: s.Home, Runtime: s.RuntimeDir,
+		Data: filepath.Join(s.DataHome, "noclip"), State: s.Settings.State,
+		Protected:  append([]string{filepath.Join(s.ConfigHome, "noclip")}, s.Settings.Protect...),
+		BindExempt: launch.BindExemptions(s.ConfigHome, s.DataHome)}, keys}
+}
+
+// AddBindMount gives box id the folder from its next start on. A folder that
+// it already has gets the new write.
+func (m *Manager) AddBindMount(ctx context.Context, s Setup, picker *FolderBrowser, id, folder string, write bool) (BindFolder, error) {
+	got, err := picker.CheckBind(ctx, s.BindRules(), folder)
+	if err != nil {
+		return got, err
+	}
+	bind := launch.Bind{Path: got.Path, Write: write, Keys: got.Keys}
+	return got, m.editBindMounts(ctx, s, id, func(list []launch.Bind) ([]launch.Bind, error) {
+		for _, o := range list { // the launcher leaves a nested one out
+			if o.Path != bind.Path && (inFolder(o.Path, bind.Path) || inFolder(bind.Path, o.Path)) {
+				return nil, &FolderError{Why: "nested", Folder: got.Folder, What: HomeShort(s.Home)(o.Path)}
+			}
+		}
+		if i := slices.IndexFunc(list, func(b launch.Bind) bool { return b.Path == bind.Path }); i >= 0 {
+			list[i] = bind
+			return list, nil
+		}
+		if len(list) >= launch.MaxBinds {
+			return nil, &FolderError{Why: "too_many", Folder: got.Folder}
+		}
+		return append(list, bind), nil
+	})
+}
+
+// RemoveBindMount takes path, in full or as the list shows it, off box id's
+// list. One that isn't on it is done.
+func (m *Manager) RemoveBindMount(ctx context.Context, s Setup, id, path string) error {
+	return m.editBindMounts(ctx, s, id, func(list []launch.Bind) ([]launch.Bind, error) {
+		short := HomeShort(s.Home)
+		return slices.DeleteFunc(list, func(b launch.Bind) bool { return b.Path == path || short(b.Path) == path }), nil
+	})
+}
+
+// editBindMounts changes box id's list in the box's turn, so that no start or
+// deletion goes on meanwhile.
+func (m *Manager) editBindMounts(ctx context.Context, s Setup, id string, edit func([]launch.Bind) ([]launch.Bind, error)) error {
+	if !disposable.MatchString(id) || s.Unboxed || s.NoBoxes {
+		return errStale
+	}
+	r, done, err := m.acquire(ctx, s, CreateRequest{}, id, nil)
+	if err != nil {
+		return err
+	}
+	defer done()
+	b, err := r.load(ctx, id)
+	if err != nil {
+		return err
+	}
+	if b.Phase == "deleting" || b.Phase == "creating" {
+		return errStale
+	}
+	list, err := launch.ReadBindMounts(b.ConfigHome, id)
+	if err != nil {
+		return err
+	}
+	if list, err = edit(list); err != nil {
+		return err
+	}
+	if err := launch.WriteBindMounts(b.ConfigHome, id, list); err != nil {
+		return err
+	}
+	m.changed(id, nil)
+	return nil
+}
+
+// bindRows is b's list as the app shows it, with the home as ~.
+func bindRows(b box) []hub.BindMount {
+	rows, short := bindStates(b), HomeShort(b.Home)
+	for i := range rows {
+		rows[i].Path = short(rows[i].Path)
+	}
+	return rows
+}
+
+// bindStates is b's list with its paths in full. With the box running, the
+// report of its start says what it has.
+func bindStates(b box) []hub.BindMount {
+	rows := []hub.BindMount{}
+	list, err := launch.ReadBindMounts(b.ConfigHome, b.ID)
+	if err != nil {
+		log.Printf("box %s: %v", b.ID, err)
+		return rows
+	}
+	for _, m := range list {
+		rows = append(rows, hub.BindMount{Path: m.Path, Write: m.Write, Keys: m.Keys})
+	}
+	if b.Phase != "running" {
+		return rows
+	}
+	report, err := launch.ReadBindReport(b.RuntimeDir, b.ID)
+	if err != nil {
+		log.Printf("box %s: what it has bind-mounted can't be read: %v", b.ID, err)
+	}
+	had := map[string]launch.BindMount{}
+	for _, m := range report.Mounts {
+		had[m.Path] = m
+	}
+	for i := range rows {
+		row := &rows[i]
+		got, started := had[row.Path]
+		delete(had, row.Path)
+		switch {
+		case err != nil:
+			row.State = "unknown"
+		case report.Error != "": // the start couldn't read the list
+			row.State, row.Why = "out", "failed"
+		case !started || got.Write != row.Write:
+			row.State = "next"
+		case !got.Given:
+			row.State, row.Why = "out", bindWhy(got.Why)
+		}
+	}
+	for _, m := range report.Mounts {
+		if _, gone := had[m.Path]; gone && m.Given {
+			rows = append(rows, hub.BindMount{Path: m.Path, Write: m.Write, Keys: m.Keys, State: "removed"})
+		}
+	}
+	return rows
+}
+
+// bindWhy is the app's word for why a start left a folder out.
+func bindWhy(why string) string {
+	switch why {
+	case launch.FolderMissing, launch.FolderNotFolder:
+		return "gone"
+	case launch.FolderDenied:
+		return "no_access"
+	case launch.FolderLink, launch.FolderProtected:
+		return why
+	}
+	return "failed"
+}

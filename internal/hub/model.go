@@ -426,6 +426,22 @@ type Box struct {
 	// LoginCopied is when the box last got a copy of a harness's login again,
 	// in Unix milliseconds.
 	LoginCopied map[string]int64 `json:"loginCopied,omitempty"`
+	// BindMounts are a box's bind-mounted folders: empty with none, and nil,
+	// left out, of what can't have any.
+	BindMounts []BindMount `json:"bindMounts,omitzero"`
+}
+
+// BindMount is one folder of the host that a box has bind-mounted, or is to
+// have (docs/design/api.md §2.9).
+type BindMount struct {
+	Path  string `json:"path"` // with the home as ~
+	Write bool   `json:"write,omitempty"`
+	// State is "" for one that is as listed, or that a stopped box has listed.
+	// A running box has "next": from its next start; "removed": until then;
+	// "out": left out of this start, for Why; "unknown": the hub can't tell.
+	State string   `json:"state,omitempty"`
+	Why   string   `json:"why,omitempty"`
+	Keys  []string `json:"keys,omitempty"`
 }
 
 // ModelUse is a model that an agent is to use, in its harness's words, and its level of effort,

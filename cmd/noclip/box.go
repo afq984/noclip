@@ -51,10 +51,7 @@ func boxConfig(args []string, getenv func(string) string) (launch.Config, error)
 	}
 	dataHome := xdg("XDG_DATA_HOME", ".local/share")
 	data := filepath.Join(dataHome, "noclip")
-	// What a bind mount may hold, though no other mount may: the user gives the
-	// folder knowing what a box can do with it.
-	exempt := []string{filepath.Join(configHome, "herdr"), filepath.Join(configHome, "systemd"),
-		filepath.Join(dataHome, "systemd"), filepath.Join(configHome, "environment.d")}
+	exempt := launch.BindExemptions(configHome, dataHome)
 	var bindsError string
 	binds, err := launch.ReadBindMounts(configHome, args[1])
 	if err != nil {

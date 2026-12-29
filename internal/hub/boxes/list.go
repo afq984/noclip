@@ -70,6 +70,9 @@ func (r records) view(ctx context.Context, id string, last *found) (hub.Box, err
 		closed.Kind = kind(id)
 		return closed, nil
 	}
+	if kind(id) == "" {
+		v.BindMounts = bindRows(b)
+	}
 	if b.Phase == "deleting" {
 		if last != nil && last.Deletion != nil {
 			v.Reason, v.Deletion = last.Reason, last.Deletion

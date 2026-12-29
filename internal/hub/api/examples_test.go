@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/rand"
@@ -511,7 +512,9 @@ func TestSharedBoxExamples(t *testing.T) {
 				told["comments"] = map[string]any{"bytes": float64(boxes.CommentBytes), "count": float64(boxes.CommentCount), "selection": true}
 			}
 			same(t, "welcome.boxes", welcome["boxes"], want)
-			same(t, "boxes", snapshot["boxes"], e.Boxes)
+			// A box without bind mounts says [], which the mock doesn't yet.
+			listed := json.RawMessage(bytes.ReplaceAll(snapshot["boxes"], []byte(`,"bindMounts":[]`), nil))
+			same(t, "boxes", listed, e.Boxes)
 			replies := []boxReply{}
 			var after []hub.Box // the list after the last restart
 			for _, q := range e.Send {
@@ -576,6 +579,9 @@ func TestSharedBoxExamples(t *testing.T) {
 				t.Errorf("replies: got %s, want %s", raw(replies), raw(e.Replies))
 			}
 			for i := range after {
+				if len(after[i].BindMounts) == 0 {
+					after[i].BindMounts = nil
+				}
 				after[i].Box = name(after[i].Box)
 			}
 			if !reflect.DeepEqual(after, e.Restarted) {

@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"log"
+	"os"
 	"syscall"
 	"time"
 
+	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
 )
 
@@ -76,6 +78,10 @@ func (m *Manager) clean(r records, b box, s Setup, leave bool) *found {
 		return fail("delete_stop", err)
 	}
 	left = left[1:]
+	if err := launch.WriteBindMounts(b.ConfigHome, id, nil); err != nil {
+		return fail("delete_stop", err)
+	}
+	os.Remove(launch.BindReportPath(b.RuntimeDir, id))
 	stop, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if err := m.stopUnit(stop, s, id); err != nil {

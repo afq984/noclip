@@ -46,7 +46,7 @@ type FolderPage struct {
 	Left      int         `json:"left"`
 	Next      string      `json:"next,omitempty"`
 	linksSlow bool
-	Cut       bool    `json:"cut,omitempty"`
+	Cut       bool        `json:"cut,omitempty"`
 	Bind      *BindFolder `json:"bind,omitempty"`
 }
 

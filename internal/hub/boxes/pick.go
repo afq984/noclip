@@ -5,6 +5,7 @@ package boxes
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,7 +37,10 @@ var loginPlaces = []string{".ssh", ".aws", ".config/gh", ".claude", ".codex", ".
 // followed. It refuses with a *FolderError, as a list does.
 func (b *FolderBrowser) CheckBind(ctx context.Context, rules BindRules, folder string) (BindFolder, error) {
 	page, err := b.Do(ctx, FolderRequest{Folder: folder, Bind: &rules})
-	if err != nil || page.Bind == nil {
+	if err == nil && page.Bind == nil {
+		err = errors.New("the folder wasn't checked")
+	}
+	if err != nil {
 		return BindFolder{}, err
 	}
 	return *page.Bind, nil

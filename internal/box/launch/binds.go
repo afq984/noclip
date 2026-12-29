@@ -94,7 +94,29 @@ type BindReport struct {
 // BindReportPath is in the user's runtime folder, of which no box mounts
 // anything.
 func BindReportPath(runtime, id string) string {
-	return filepath.Join(runtime, "noclip", "box-bind-mounts", id+".json")
+	return filepath.Join(runtime, "noclip", "box-bind-reports", id+".json")
+}
+
+// ReadBindReport reads what the last start of box id left under runtime. A
+// start of a box without bind mounts leaves nothing: an empty report.
+func ReadBindReport(runtime, id string) (BindReport, error) {
+	var r BindReport
+	b, err := os.ReadFile(BindReportPath(runtime, id))
+	if errors.Is(err, fs.ErrNotExist) {
+		return r, nil
+	} else if err != nil {
+		return r, err
+	}
+	err = json.Unmarshal(b, &r)
+	return r, err
+}
+
+// BindExemptions are what a bind mount may hold, though no other mount may:
+// the user gives the folder knowing what a box can do with it. herdr's folder
+// comes first, for the entries inside it.
+func BindExemptions(configHome, dataHome string) []string {
+	return []string{filepath.Join(configHome, "herdr"), filepath.Join(configHome, "systemd"),
+		filepath.Join(dataHome, "systemd"), filepath.Join(configHome, "environment.d")}
 }
 
 // WriteBindMounts replaces box id's list of bind mounts under configHome.

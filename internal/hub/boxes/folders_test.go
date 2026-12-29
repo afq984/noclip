@@ -174,7 +174,7 @@ func TestMain(m *testing.M) {
 		if in.Decode(&grant) != nil {
 			os.Exit(1)
 		}
-		if grant.OK && job.Request.Folder == "good" {
+		if grant.OK && (job.Request.Folder == "good" || job.Request.Bind != nil) {
 			page, e := job.Request.run(job.Paths, func(folderID) folderGrant { return grant })
 			if e != nil {
 				os.Exit(1)
