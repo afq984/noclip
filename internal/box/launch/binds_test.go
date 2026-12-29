@@ -194,17 +194,19 @@ func TestWriteBindMountsOutcome(t *testing.T) {
 	write(nil, false)
 	write(old, false)
 
-	// A folder that can't be opened, so can't be synced.
-	if err := os.Chmod(dir, 0300); err != nil {
-		t.Fatal(err)
+	// A folder that can't be opened, so can't be synced. Root opens anything.
+	if os.Geteuid() != 0 {
+		if err := os.Chmod(dir, 0300); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Chmod(dir, 0700) })
+		write(next, true)
+		write(nil, true)
+		if err := os.Chmod(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		holds(old)
 	}
-	t.Cleanup(func() { os.Chmod(dir, 0700) })
-	write(next, true)
-	write(nil, true)
-	if err := os.Chmod(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	holds(old)
 
 	sync := syncDir
 	t.Cleanup(func() { syncDir = sync })

@@ -79,8 +79,16 @@ func TestSlowDiskDelivery(t *testing.T) {
 	t.Cleanup(func() { atLiveCommit = old }) // after the fleet's, which end the loop
 	atLiveCommit = func() {
 		if armed.CompareAndSwap(true, false) {
-			reached <- struct{}{}
-			<-goOn
+			// The test can give up: the loop must still be able to end.
+			select {
+			case reached <- struct{}{}:
+			case <-t.Context().Done():
+				return
+			}
+			select {
+			case <-goOn:
+			case <-t.Context().Done():
+			}
 		}
 	}
 	f := newFleet(t, 1)
@@ -118,7 +126,13 @@ func TestSlowDiskDelivery(t *testing.T) {
 			}
 		})
 	})
-	receive(t, held)
+	select {
+	case <-held:
+	case err := <-slow:
+		t.Fatal("the database wasn't to be had:", err)
+	case <-time.After(time.Minute):
+		t.Fatal("the database wasn't to be had")
+	}
 	close(goOn)
 	within(t, time.Minute, "the save to wait", func() bool { return queued("boxes.localRecords.commitOutput(") })
 	sent := attempt(func() error {
