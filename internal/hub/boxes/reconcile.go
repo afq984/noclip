@@ -69,7 +69,7 @@ func (r *router) work(ctx context.Context, b box) (recoveryWork, error) {
 		case k.Process == 0:
 			call("its start isn't settled", r.queryStart)
 		case kind != "agent":
-			call("its helper isn't cleaned up", func(ctx context.Context) error { return r.finishHelper(ctx, k, true) })
+			call("its helper isn't cleaned up", func(ctx context.Context) error { return r.finishHelper(ctx, k, true, nil) })
 		case forget == "pending" && r.failedBefore(k, "release"):
 			w.held++
 		case forget == "pending":

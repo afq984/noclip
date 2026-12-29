@@ -35,6 +35,7 @@ type helperBox struct {
 	die      func()
 	requests []wire.Request
 	onRead   func() // called at each read, before its reply
+	onClose  func() // the same, at each close of an input
 }
 
 type helperRun struct {
@@ -147,6 +148,10 @@ func (h *helperBox) reply(q wire.Request) wire.Reply {
 			return wire.Reply{Error: "process running"}
 		}
 		p.forgotten = true
+	case "close":
+		if h.onClose != nil {
+			h.onClose()
+		}
 	case "read":
 		if h.onRead != nil {
 			h.onRead()
@@ -323,7 +328,7 @@ func TestRunHelperRefused(t *testing.T) {
 	h.runs[6].fail = ""
 	k := child{startKey{Box: b.ID}, 6}
 	check(t, f.db.DB.QueryRow("SELECT s.instance,job,start_id FROM box_starts s JOIN box_processes USING(box,instance,process) WHERE process=6").Scan(&k.Instance, &k.Job, &k.ID))
-	check(t, r.cleanHelper(t.Context(), k))
+	check(t, r.cleanHelper(t.Context(), k, nil))
 	admit(r)
 	h.script = func(client.Command) *helperRun { return &helperRun{out: []byte("out"), exit: new(0)} }
 	if got, err := r.runHelper(t.Context(), "test", 10, runTest); err != nil || string(got) != "out" {
@@ -368,7 +373,7 @@ func TestRunHelperRestart(t *testing.T) {
 			r = getRouter(t, m, b)
 			k := child{startKey{Box: b.ID}, 5}
 			check(t, f.db.DB.QueryRow("SELECT instance,job,start_id FROM box_starts WHERE box=? AND kind='test'", b.ID).Scan(&k.Instance, &k.Job, &k.ID))
-			if err := whileWaiting(t.Context(), func() error { return r.cleanHelper(t.Context(), k) }); err != nil {
+			if err := whileWaiting(t.Context(), nil, func() error { return r.cleanHelper(t.Context(), k, nil) }); err != nil {
 				t.Fatalf("cleaning after request %d, acted on %t: %v", stop, acted, err)
 			}
 			f.helperForgotten(t, b, h)
@@ -508,7 +513,7 @@ func (p *releasePeer) releaseAndResume(t *testing.T, cleanWhen string, unknown b
 			return
 		}
 		agent := state(p.k)
-		check(t, whileWaiting(ctx, func() error { return p.r.cleanHelper(ctx, helper) }))
+		check(t, whileWaiting(ctx, nil, func() error { return p.r.cleanHelper(ctx, helper, nil) }))
 		run := p.h.runs[helper.Process]
 		want := fmt.Sprintf("0/0/%d/0/forgotten", len(run.out))
 		if run.unknown {
@@ -556,7 +561,7 @@ func (p *releasePeer) releaseAndResume(t *testing.T, cleanWhen string, unknown b
 	check(t, err)
 	p.wantDriver(t, s, "live", firstLine, s.Process)
 	check(t, p.r.release(ctx, p.k, pass, false))
-	check(t, p.r.cleanHelper(ctx, helper))
+	check(t, p.r.cleanHelper(ctx, helper, nil))
 	p.wantDriver(t, s, "live", firstLine, s.Process)
 	if run := p.h.runs[s.Process]; s.Process != 8 || !run.agent || run.forgotten || !p.h.runs[p.k.Process].forgotten {
 		t.Fatalf("process %d resumed: %+v", s.Process, run)

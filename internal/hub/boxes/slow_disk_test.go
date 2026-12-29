@@ -161,3 +161,38 @@ func TestSlowDiskClose(t *testing.T) {
 	check(t, receive(t, result))
 	f.status(t, k, "ready/closed")
 }
+
+// The second a Stop gives the box to take the interrupt isn't for saving what
+// came of it.
+func TestSlowDiskStop(t *testing.T) {
+	m, f, b, l, k, r := stopFixture(t)
+	stop := endAsync(t.Context(), r, k, endRequest("stop"))
+	c := startPeer(t, l, b.Instance)
+	interruptFrame(t, c, k, endRequest("stop"), 1, false)
+	slow := f.busyDisk(t, 1500*time.Millisecond)
+	check(t, wire.Write(c, wire.Reply{Outcome: "written"}))
+	check(t, receive(t, slow))
+	ctl := startPeer(t, l, b.Instance)
+	inputFrame(t, ctl, "close", k, 0, nil)
+	check(t, wire.Write(ctl, wire.Reply{}))
+	wantWrite(t, stop, 1, client.Written)
+	f.status(t, k, "ready/closed")
+	m.detach(r)
+	startEOF(t, c)
+	startEOF(t, ctl)
+}
+
+// Cleaning up after a helper has its time with the box beside the database's.
+func TestSlowDiskHelper(t *testing.T) {
+	_, f, b, l, r := claudePeer(t)
+	h := always(helperRun{out: []byte("out"), exit: new(0)})
+	slow := make(chan (<-chan error), 1)
+	h.onClose = sync.OnceFunc(func() { slow <- f.busyDisk(t, 6*time.Second) })
+	h.serve(t, l, b.Instance)
+	got, err := r.runHelper(t.Context(), "test", 10, runTest)
+	if err != nil || string(got) != "out" {
+		t.Fatalf("%q, %v", got, err)
+	}
+	check(t, receive(t, receive(t, slow)))
+	f.helperForgotten(t, b, h)
+}

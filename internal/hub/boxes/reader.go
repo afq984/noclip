@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"math"
-	"time"
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
@@ -205,13 +204,12 @@ func (x *outputReader) drain(ctx context.Context, r *router, unchanged int64) er
 		x.restored = true
 		return nil
 	}
-	wait := callTimeout // for the box, through the whole visit
+	box := &boxTime{callTimeout} // through the whole visit
 	for round := 1; ; round++ {
 		var faults []streamRange
 		read := func(s *streamProgress, name string, saved int64) (client.Output, error) {
-			call, cancel := context.WithTimeout(ctx, wait)
-			defer cancel()
-			defer func(begun time.Time) { wait -= time.Since(begun) }(time.Now())
+			call, done := box.call(ctx)
+			defer done()
 			return s.read(call, r.client, x.k.Process, name, saved, &faults)
 		}
 		var out client.Output

@@ -90,9 +90,7 @@ func (r *router) stopInput(ctx context.Context, k child, q request) (input, erro
 		return s, err
 	}
 	if send {
-		call, cancel := context.WithTimeout(ctx, time.Second)
-		s, err = r.writeSaved(call, w, s, nil)
-		cancel()
+		s, err = r.writeSaved(ctx, w, s, nil, &boxTime{time.Second})
 	}
 	// A timed-out interrupt or disconnected caller still owes the close.
 	return s, errors.Join(err, r.recoverClose(context.WithoutCancel(ctx), k))

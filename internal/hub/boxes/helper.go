@@ -43,8 +43,8 @@ func (r *router) runHelper(ctx context.Context, kind string, limit int, command 
 	}
 	k := child{s.startKey, s.Process}
 	var out []byte
-	err = whileWaiting(ctx, func() error {
-		if err := r.drainHelper(ctx, k, func(at int64, data []byte) error {
+	err = whileWaiting(ctx, nil, func() error {
+		if err := r.drainHelper(ctx, k, nil, func(at int64, data []byte) error {
 			if at != int64(len(out)) || len(data) > limit-len(out) {
 				return errStale
 			}
@@ -59,15 +59,16 @@ func (r *router) runHelper(ctx context.Context, kind string, limit int, command 
 		}
 		return err
 	})
-	// The caller can leave now. Cleanup has its own time, since one cut
-	// short closes the box to new work until recovery.
-	clean, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer stop()
+	// The caller can leave now. Cleanup has its own time with the box, since
+	// one cut short closes the box to new work until recovery.
+	clean, box := context.WithoutCancel(ctx), &boxTime{5 * time.Second}
 	if err != nil && err != errHelperFailed {
-		r.client.Signal(clean, k.Process, syscall.SIGKILL, true)
+		call, done := box.call(clean)
+		r.client.Signal(call, k.Process, syscall.SIGKILL, true)
+		done()
 		err = cmp.Or(ctx.Err(), errHelperFailed) // The cause can hold box data.
 	}
-	if err = cmp.Or(err, whileWaiting(clean, func() error { return r.cleanHelper(clean, k) })); err != nil {
+	if err = cmp.Or(err, whileWaiting(clean, box, func() error { return r.cleanHelper(clean, k, box) })); err != nil {
 		return nil, fmt.Errorf("%s helper: %w", kind, err)
 	}
 	return out, nil
@@ -75,7 +76,7 @@ func (r *router) runHelper(ctx context.Context, kind string, limit int, command 
 
 var errHelperFailed = errors.New("failed, or its output is unusable")
 
-func whileWaiting(ctx context.Context, step func() error) error {
+func whileWaiting(ctx context.Context, box *boxTime, step func() error) error {
 	for {
 		if err := step(); err != errHelperWaiting {
 			return err
@@ -84,6 +85,11 @@ func whileWaiting(ctx context.Context, step func() error) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(20 * time.Millisecond):
+		}
+		if box != nil { // the wait for its exit is for the box too
+			if box.left -= 20 * time.Millisecond; box.left <= 0 {
+				return context.DeadlineExceeded
+			}
 		}
 	}
 }
