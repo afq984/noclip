@@ -311,8 +311,18 @@ test("of a mount that's left out or still to come, nothing is said to be mounted
     assert.equal(mountedFrom(box(state), folder), from, String(state));
     assert.equal(notMounted(box(state), folder), without, String(state));
   }
-  // In no mount at all, under /host; the box's own folders are no matter of mounts.
-  assert.equal(notMounted(box(), "/host/home/me/b"), true);
+  // With no row for it nothing is said: a hub that can't read what's mounted lists nothing,
+  // or only what's configured, while the box still has the folder.
+  const listed = (bindMounts: object[]) =>
+    ({ box: "api", bindMounts }) as unknown as Box;
+  assert.equal(notMounted(listed([]), folder), false);
+  assert.equal(
+    notMounted(
+      listed([{ path: "~/b", at: "/host/home/me/b", state: "unknown" }]),
+      folder,
+    ),
+    false,
+  );
   assert.equal(notMounted(box(), "work"), false);
   // A hub that doesn't say where its mounts are.
   assert.equal(notMounted(box(undefined, false), folder), false);
