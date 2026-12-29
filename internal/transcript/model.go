@@ -248,10 +248,28 @@ func NewProposal(text string) *Proposal {
 	return &Proposal{Clip{Text: text}, hex.EncodeToString(sum[:8])}
 }
 
+// Presented is the card under the step that printed a presentation.
+// Deletion leaves only the printed pair and the deleted mark.
+type Presented struct {
+	Change   string `json:"change"`
+	Revision int    `json:"revision"`
+	Deleted  bool   `json:"deleted,omitempty"`
+	*ChangeInfo
+}
+
+type ChangeInfo struct {
+	Title   string `json:"title"`
+	At      int64  `json:"at"`
+	Files   int    `json:"files"`
+	Added   int    `json:"added"`
+	Removed int    `json:"removed"`
+}
+
 type ToolResult struct {
-	Channel *ChannelResult `json:"channel,omitempty"`
-	CallID  string         `json:"callId"`
-	Status  string         `json:"status"`
+	Presented *Presented     `json:"presented,omitempty"`
+	Channel   *ChannelResult `json:"channel,omitempty"`
+	CallID    string         `json:"callId"`
+	Status    string         `json:"status"`
 	Clip
 	Lines   int     `json:"lines"`
 	Exit    *int    `json:"exit,omitempty"`

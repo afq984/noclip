@@ -7,7 +7,10 @@ import (
 	"testing"
 
 	"github.com/afq984/noclip/internal/hub/changes"
+	"github.com/afq984/noclip/internal/hub/history"
 	"github.com/afq984/noclip/internal/msgwire"
+	"github.com/afq984/noclip/internal/transcript"
+	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
 func TestPresentDisabled(t *testing.T) {
@@ -97,5 +100,52 @@ func TestPresentChange(t *testing.T) {
 		if n := count(t, f.db, table); n != 2 {
 			t.Fatal(table, n)
 		}
+	}
+}
+
+func TestPresentedCards(t *testing.T) {
+	changes.Host.Store(true)
+	t.Cleanup(func() { changes.Host.Store(false) })
+	f := newTalkers(t)
+	who := f.owner(t, "host", "presenter")
+	line := func(args ...string) string {
+		code, out, errs := f.command(t, who, "--- a\n+++ b\n@@ -1 +1 @@\n-a\n+b\n", append([]string{"present"}, args...)...)
+		if code != 0 {
+			t.Fatal(code, out, errs)
+		}
+		return out
+	}
+	first := line("--title", "Original")
+	second := line("--change", "c1", "--title", "Later")
+	card := func(agent, text string) *transcript.Presented {
+		result := &transcript.ToolResult{Clip: transcript.Clip{Text: text}}
+		f.m.mark(viewKey{"host", agent}, []conv.Entry{{Events: []transcript.Event{{Result: result}}}}, nil)
+		return result.Presented
+	}
+	for _, bad := range []string{first + second, strings.Replace(first, "--change c1", "--change c2", 1), strings.Replace(first, "+1", "+2", 1), "", strings.Replace(first, "revision 1", "revision 3", 1)} {
+		if a := card(who.Agent, bad); a != nil {
+			t.Fatal(bad, a)
+		}
+	}
+	if a := card("another", first); a != nil {
+		t.Fatal(a)
+	}
+	if a := card(who.Agent, "Output:\n"+first); a == nil || a.Deleted || a.Revision != 1 || a.Title != "Original" {
+		t.Fatal(a)
+	}
+	if a := card(who.Agent, second); a == nil || a.Revision != 2 || a.Title != "Later" {
+		t.Fatal(a)
+	}
+	var session string
+	check(t, f.db.DB.QueryRow("SELECT session FROM box_drivers WHERE agent=?", who.Agent).Scan(&session))
+	past, done := f.m.MarkFile(t.Context(), history.File{Key: "claude/" + session})
+	defer done()
+	got := past([]transcript.Event{{Result: &transcript.ToolResult{Clip: transcript.Clip{Text: first}}}})
+	if got[0].Result.Presented == nil {
+		t.Fatal(session)
+	}
+	check(t, changes.Delete(t.Context(), f.db, "host", 1))
+	if a := string(asJSON(card(who.Agent, first))); a != `{"change":"c1","revision":1,"deleted":true}` {
+		t.Fatal(a)
 	}
 }

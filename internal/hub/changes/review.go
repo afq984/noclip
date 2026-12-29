@@ -26,12 +26,8 @@ func Number(id string) (int64, bool) {
 }
 
 type Revision struct {
-	Revision int    `json:"revision"`
-	Title    string `json:"title"`
-	At       int64  `json:"at"`
-	Files    int    `json:"files"`
-	Added    int    `json:"added"`
-	Removed  int    `json:"removed"`
+	Revision int `json:"revision"`
+	transcript.ChangeInfo
 }
 
 type summary struct {
