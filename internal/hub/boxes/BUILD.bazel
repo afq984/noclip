@@ -230,6 +230,7 @@ go_test(
         "router_test.go",
         "send_states_test.go",
         "sends_test.go",
+        "slow_disk_test.go",
         "startfiles_test.go",
         "starts_test.go",
         "startup_test.go",

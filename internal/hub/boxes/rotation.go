@@ -20,7 +20,8 @@ const (
 )
 
 // callTimeout is how long a box may take to answer, and how long a visit may
-// hold its place among all boxes.
+// wait for its box altogether. Time in the database doesn't count: on a slow
+// disk that would take a healthy box for one that doesn't answer.
 var callTimeout = 10 * time.Second
 
 // Queue only one waiter per box at the shared limit. After each

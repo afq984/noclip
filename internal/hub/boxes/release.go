@@ -202,8 +202,13 @@ func (r *router) release(ctx context.Context, k child, pass outputPass, discard 
 
 // Only a durable pending forget makes absence a successful reply.
 func (r *router) forget(ctx context.Context, k child) error {
-	if err := r.client.Forget(ctx, k.Process); err != nil {
+	call, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	if err := r.client.Forget(call, k.Process); err != nil {
 		if reply, ok := errors.AsType[*client.ReplyError](err); !ok || reply.Message != "unknown process" {
+			if late := call.Err(); late != nil {
+				return fmt.Errorf("box forget incomplete: %w", late) // the box's fault, not the agent's
+			}
 			return errors.New("box forget incomplete")
 		}
 	}
