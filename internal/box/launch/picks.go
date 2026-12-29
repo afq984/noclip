@@ -356,7 +356,7 @@ func runUntil(cmd *exec.Cmd, deadline time.Time) error {
 		select {
 		case <-done:
 		case <-time.After(killWait):
-			if err := moveAway(tree); err != nil {
+			if err := MoveAway(tree); err != nil {
 				fmt.Fprintf(os.Stderr, "a process stuck in a picked folder stays with the box, whose stop will wait for it: %v\n", err)
 			}
 		}
@@ -387,11 +387,11 @@ func descendants(pid int) []int {
 	return all
 }
 
-// moveAway puts processes that a kill didn't end into a scope of their own,
-// so that stopping the box's unit doesn't wait for a filesystem. The launcher
+// MoveAway puts processes that survived a kill into a separate scope,
+// so that stopping the caller’s unit doesn't wait for a filesystem. The launcher
 // shares the host's process IDs (pasta runs with --no-pidns). The scope ends
 // with the processes.
-func moveAway(pids []int) error {
+func MoveAway(pids []int) error {
 	var alive []string
 	for _, pid := range pids {
 		if unix.Kill(pid, 0) == nil {

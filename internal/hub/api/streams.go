@@ -607,6 +607,9 @@ func (s *Server) Close() {
 	}
 	s.connMu.Unlock()
 	s.connWG.Wait()
+	if s.Boxes != nil && s.Boxes.Folders != nil {
+		s.Boxes.Folders.Close()
+	}
 	s.screensMu.Lock()
 	for _, w := range s.screens {
 		w.cancel()

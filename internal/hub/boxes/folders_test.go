@@ -20,7 +20,7 @@ func browseRoots(t *testing.T) folderRoots {
 
 func browse(t *testing.T, paths folderRoots, q FolderRequest, why string) FolderPage {
 	t.Helper()
-	p, err := q.run(paths, func(folderID) bool { return true })
+	p, err := q.run(paths, func(folderID) folderGrant { return folderGrant{OK: true} })
 	if why == "" {
 		check(t, err)
 	} else if f, ok := errors.AsType[*FolderError](err); !ok || f.Why != why || p.Rows != nil {
@@ -128,10 +128,10 @@ func TestFolderPinned(t *testing.T) {
 			}
 			link := t.TempDir() + "/link"
 			check(t, os.Symlink(a, link))
-			page, err := (FolderRequest{Folder: link, Create: create, Name: "new"}).run(paths, func(folderID) bool {
+			page, err := (FolderRequest{Folder: link, Create: create, Name: "new"}).run(paths, func(folderID) folderGrant {
 				check(t, os.Remove(link))
 				check(t, os.Symlink(b, link))
-				return true
+				return folderGrant{OK: true}
 			})
 			if reverse {
 				if f, ok := errors.AsType[*FolderError](err); !ok || f.Why != "noclip_home" {
@@ -170,11 +170,19 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 		out.Encode(folderReply{ID: &id})
-		var ok bool
-		if in.Decode(&ok) != nil {
+		var grant folderGrant
+		if in.Decode(&grant) != nil {
 			os.Exit(1)
 		}
-		if ok {
+		if grant.OK && job.Request.Folder == "good" {
+			page, e := job.Request.run(job.Paths, func(folderID) folderGrant { return grant })
+			if e != nil {
+				os.Exit(1)
+			}
+			out.Encode(folderReply{Page: page})
+			return
+		}
+		if grant.OK {
 			time.Sleep(time.Minute)
 		}
 		out.Encode(folderReply{Refused: &FolderError{Why: "busy"}})
@@ -248,5 +256,114 @@ func TestFolderLongLinkPage(t *testing.T) {
 	second := browse(t, p, FolderRequest{After: first.Next}, "")
 	if len(first.Rows)+len(second.Rows) != 201 || second.Next != "" {
 		t.Fatal(second)
+	}
+}
+
+// A worker that survives Kill must retain its identity but leave room
+// for new reads. Close can return as soon as the survivors have moved.
+func TestFolderStuckShutdown(t *testing.T) {
+	f := newFixture(t)
+	p := browseRoots(t)[0]
+	b := NewFolderBrowser(f.db, p.Home, p.DataHome, p.ConfigHome, p.StateDir)
+	killed := make(chan *os.Process, folderWorkers)
+	moved := make(chan int, folderWorkers)
+	b.kill = func(p *os.Process) error { killed <- p; return nil }
+	b.move = func(ids []int) error { moved <- ids[0]; return nil }
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	for i := 0; i < folderWorkers; i++ {
+		name := fmt.Sprintf("stuck%d", i)
+		check(t, os.Mkdir(p.Home+"/"+name, 0700))
+		go b.Do(ctx, FolderRequest{Folder: name})
+	}
+	until(t, "four reads", func() bool { b.mu.Lock(); defer b.mu.Unlock(); return len(b.opened) == folderWorkers })
+	cancel()
+	until(t, "freed active slots", func() bool { b.mu.Lock(); defer b.mu.Unlock(); return b.active == 0 })
+	workers := map[int]*os.Process{}
+	for range folderWorkers {
+		select {
+		case proc := <-killed:
+			workers[proc.Pid] = proc
+			defer proc.Kill()
+		case <-time.After(3 * time.Second):
+			t.Fatal("missing kill")
+		}
+	}
+	check(t, os.Symlink("stuck0", p.Home+"/alias"))
+	for _, path := range []string{"stuck0", "alias"} {
+		_, err := b.Do(t.Context(), FolderRequest{Folder: path})
+		if e, ok := errors.AsType[*FolderError](err); !ok || e.Why != "busy" {
+			t.Fatal(err)
+		}
+	}
+	check(t, os.MkdirAll(p.Home+"/good/one", 0700))
+	page, err := b.Do(t.Context(), FolderRequest{Folder: "good"})
+	check(t, err)
+	if len(page.Rows) != 1 || page.Rows[0].Name != "one" {
+		t.Fatal(page)
+	}
+	closed := make(chan struct{})
+	go func() { b.Close(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("shutdown waiting for the filesystem")
+	}
+	for range folderWorkers {
+		select {
+		case pid := <-moved:
+			proc := workers[pid]
+			if proc == nil {
+				t.Fatal(pid)
+			}
+			check(t, proc.Kill())
+			delete(workers, pid)
+		default:
+			t.Fatal("shutdown before moving survivors")
+		}
+	}
+	until(t, "workers reaped", func() bool { b.mu.Lock(); defer b.mu.Unlock(); return len(b.opened)+len(b.paths) == 0 })
+}
+
+func TestFolderPaths(t *testing.T) {
+	paths := browseRoots(t)
+	home := paths[0].Home
+	check(t, os.Mkdir(home+"/d", 0700))
+	check(t, os.Symlink("loop", home+"/loop"))
+	for _, name := range []string{"~/d/", "./d", home + "/d/"} {
+		if p := browse(t, paths, FolderRequest{Folder: name}, ""); p.From != "" || p.Folder != "~/d" {
+			t.Fatal(p)
+		}
+	}
+	for _, name := range []string{"loop", "/proc/self/root", strings.Repeat("x", 256)} {
+		browse(t, paths, FolderRequest{Folder: name}, "missing")
+	}
+	check(t, os.Mkdir(home+"/plain", 0777))
+	browse(t, paths, FolderRequest{Create: true, Name: "made"}, "")
+	plain, e := os.Stat(home + "/plain")
+	check(t, e)
+	made, e := os.Stat(home + "/made")
+	check(t, e)
+	if made.Mode() != plain.Mode() {
+		t.Fatal(made.Mode(), plain.Mode())
+	}
+}
+
+// A previous worker is still in a link lookup in this directory.
+func TestFolderStuckLink(t *testing.T) {
+	paths := browseRoots(t)
+	home := paths[0].Home
+	check(t, os.Mkdir(home+"/real", 0700))
+	check(t, os.Symlink("real", home+"/link"))
+	claim := func(folderID) folderGrant { return folderGrant{OK: true, SkipLinks: true} }
+	page, err := (FolderRequest{}).run(paths, claim)
+	check(t, err)
+	if page.Left != 1 || len(page.Rows) != 1 || page.Rows[0].Name != "real" {
+		t.Fatal(page)
+	}
+	made, err := (FolderRequest{Create: true, Name: "new"}).run(paths, claim)
+	check(t, err)
+	if made.Folder != "~/new" {
+		t.Fatal(made)
 	}
 }

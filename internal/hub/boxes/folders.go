@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -22,11 +23,12 @@ const (
 )
 
 type FolderRequest struct {
-	Folder string
-	Create bool
-	Name   string
-	Hidden bool
-	After  string
+	Folder    string
+	Create    bool
+	Name      string
+	Hidden    bool
+	After     string
+	skipLinks bool
 }
 
 type folderRow struct {
@@ -35,14 +37,15 @@ type folderRow struct {
 }
 
 type FolderPage struct {
-	Folder string      `json:"folder"`
-	From   string      `json:"from,omitempty"`
-	Rows   []folderRow `json:"rows"`
-	Total  *int        `json:"total,omitempty"`
-	Hidden int         `json:"hidden"`
-	Left   int         `json:"left"`
-	Next   string      `json:"next,omitempty"`
-	Cut    bool        `json:"cut,omitempty"`
+	Folder    string      `json:"folder"`
+	From      string      `json:"from,omitempty"`
+	Rows      []folderRow `json:"rows"`
+	Total     *int        `json:"total,omitempty"`
+	Hidden    int         `json:"hidden"`
+	Left      int         `json:"left"`
+	Next      string      `json:"next,omitempty"`
+	linksSlow bool
+	Cut       bool `json:"cut,omitempty"`
 }
 
 func readableName(s string) bool {
@@ -69,7 +72,7 @@ func (q FolderRequest) path(home string) string {
 
 func folderWhy(err error) string {
 	switch {
-	case errors.Is(err, unix.ENOENT):
+	case errors.Is(err, unix.ENOENT), errors.Is(err, unix.ELOOP), errors.Is(err, unix.ENAMETOOLONG):
 		return "missing"
 	case errors.Is(err, unix.ENOTDIR):
 		return "not_folder"
@@ -98,7 +101,7 @@ func realFolder(fd int) (string, error) {
 
 // The only use of the requested path is to acquire the directory.
 // The real name is for display, never for opening or creating.
-func (q FolderRequest) run(paths folderRoots, claim func(folderID) bool) (FolderPage, error) {
+func (q FolderRequest) run(paths folderRoots, claim func(folderID) folderGrant) (FolderPage, error) {
 	home := paths[0].Home
 	asked := q.path(home)
 	e := &FolderError{Folder: homeShort(asked, home)}
@@ -119,7 +122,8 @@ func (q FolderRequest) run(paths folderRoots, claim func(folderID) bool) (Folder
 	if err != nil {
 		return fail(err)
 	}
-	if !claim(id) {
+	grant := claim(id)
+	if !grant.OK {
 		e.Why = "busy"
 		return page, e
 	}
@@ -129,8 +133,8 @@ func (q FolderRequest) run(paths folderRoots, claim func(folderID) bool) (Folder
 	}
 	short := HomeShort(home)
 	e.Folder = short(real)
-	if e.Folder != short(asked) {
-		e.From = short(asked)
+	if e.Folder != short(filepath.Clean(asked)) {
+		e.From = short(filepath.Clean(asked))
 	}
 	if err := paths.check(fd, real, e); err != nil {
 		return fail(err)
@@ -141,7 +145,7 @@ func (q FolderRequest) run(paths folderRoots, claim func(folderID) bool) (Folder
 			e.Why = "bad_name"
 			return FolderPage{}, e
 		}
-		if err := unix.Mkdirat(fd, q.Name, 0700); err != nil {
+		if err := unix.Mkdirat(fd, q.Name, 0777); err != nil {
 			return fail(err)
 		}
 		page.Folder = filepath.Join(e.Folder, q.Name)
@@ -157,6 +161,7 @@ func (q FolderRequest) run(paths folderRoots, claim func(folderID) bool) (Folder
 	if err != nil && err != io.EOF {
 		return fail(err)
 	}
+	q.skipLinks = grant.SkipLinks
 	page.fill(fd, entries, short, q)
 	return page, nil
 }
@@ -169,21 +174,50 @@ func (page *FolderPage) fill(fd int, entries []os.DirEntry, short func(string) s
 	slices.SortFunc(entries, func(a, b os.DirEntry) int { return compareNames(a.Name(), b.Name()) })
 	page.Rows = []folderRow{}
 	total, budget := 0, 256<<10
+	// A single lookup can block forever. Leave the blocked goroutine to
+	// the worker process and finish the ordinary entries on this thread.
+	var deadline <-chan time.Time
+	type destination struct {
+		path string
+		dir  bool
+	}
+	links := make(chan destination, 1)
 	for _, d := range entries {
 		row := folderRow{Name: d.Name()}
 		switch {
 		case d.Type()&os.ModeSymlink != 0:
-			link, err := openPath(fd, row.Name)
-			if err != nil {
-				continue
-			}
-			target, err := realFolder(link)
-			unix.Close(link)
-			if err != nil {
+			if q.skipLinks || page.linksSlow {
 				page.Left++
 				continue
 			}
-			row.To = short(target)
+			if deadline == nil {
+				deadline = time.After(time.Second)
+			}
+			go func() {
+				link, err := openPath(fd, d.Name())
+				if err != nil {
+					links <- destination{}
+					return
+				}
+				target, _ := realFolder(link)
+				unix.Close(link)
+				links <- destination{target, true}
+			}()
+			select {
+			case target := <-links:
+				if !target.dir {
+					continue
+				}
+				if target.path == "" {
+					page.Left++
+					continue
+				}
+				row.To = short(target.path)
+			case <-deadline:
+				page.linksSlow = true
+				page.Left++
+				continue
+			}
 		case !d.IsDir():
 			continue
 		}

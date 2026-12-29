@@ -181,9 +181,10 @@ func openPath(dir int, path string) (int, error) {
 type folderID struct{ Dev, Ino uint64 }
 
 func identify(fd int) (folderID, error) {
-	var st unix.Stat_t
-	err := unix.Fstat(fd, &st)
-	return folderID{uint64(st.Dev), st.Ino}, err
+	// The inode reservation must precede any call that waits for the mount.
+	var st unix.Statx_t
+	err := unix.Statx(fd, "", unix.AT_EMPTY_PATH|unix.AT_STATX_DONT_SYNC, unix.STATX_INO, &st)
+	return folderID{unix.Mkdev(st.Dev_major, st.Dev_minor), st.Ino}, err
 }
 
 type boxFolder struct {

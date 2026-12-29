@@ -145,7 +145,7 @@ func TestMoveAway(t *testing.T) {
 		t.Fatal("processes:", tree)
 	}
 	defer func() { unix.Kill(tree[1], unix.SIGKILL); cmd.Process.Kill(); cmd.Wait() }()
-	if err := moveAway(tree); err != nil {
+	if err := MoveAway(tree); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(dir + "/asked")
