@@ -21,7 +21,9 @@ func failurePath(runtime, id string) string {
 }
 
 // ExpectStart makes the file for box id's next start, which says nothing yet.
+// Where it can't, an earlier start's is gone all the same.
 func ExpectStart(runtime, id string) error {
+	ForgetStart(runtime, id)
 	path := failurePath(runtime, id)
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err

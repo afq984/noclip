@@ -40,6 +40,14 @@ func TestWhyAStartFailed(t *testing.T) {
 			t.Errorf("%q: %q, %d bytes", c.said, why, len(why))
 		}
 	}
+	// One that can't be written says nothing of the next start.
+	StartFailed(runtime, "b-1", errors.New("earlier"))
+	if err := os.Chmod(failurePath(runtime, "b-1"), 0400); err != nil {
+		t.Fatal(err)
+	}
+	if err := ExpectStart(runtime, "b-1"); err != nil || WhyFailed(runtime, "b-1") != "" {
+		t.Fatal(err, WhyFailed(runtime, "b-1"))
+	}
 	// A wrong ID, typed by hand, names no other file.
 	other := runtime + "/noclip/notes"
 	if err := os.WriteFile(other, []byte("mine"), 0600); err != nil {
