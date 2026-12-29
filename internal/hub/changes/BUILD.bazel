@@ -5,10 +5,12 @@ go_library(
     srcs = [
         "hunks.go",
         "parse.go",
+        "review.go",
     ],
     importpath = "github.com/afq984/noclip/internal/hub/changes",
     visibility = ["//:__subpackages__"],
     deps = [
+        "//internal/hub/store",
         "//internal/msgwire",
         "//internal/transcript",
     ],

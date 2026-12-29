@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
+
 	"strings"
 	"time"
 	"unicode"
@@ -18,24 +18,13 @@ import (
 	"github.com/afq984/noclip/internal/msgwire"
 )
 
-// Only tests enable presentations until the Host review path is ready.
-var hostChanges bool
-
-const changeLimit = 100 << 20
-
-func changeNumber(id string) (int64, bool) {
-	s, ok := strings.CutPrefix(id, "c")
-	n, err := strconv.ParseInt(s, 10, 64)
-	return n, ok && err == nil && n > 0 && strconv.FormatInt(n, 10) == s
-}
-
 // present reads only the submitted bytes. No label or jj ID names anything
 // for the hub to open. Finish parsing before taking the database writer.
 func (x *msgServer) present(me asker, q msgwire.Request, line []byte) msgwire.Answer {
-	if !hostChanges || x.box != "host" {
+	if !changes.Host.Load() || x.box != "host" {
 		return sayNo("not_supported", "Presenting changes isn't available here.")
 	}
-	number, valid := changeNumber(q.Change)
+	number, valid := changes.Number(q.Change)
 	if !msgKey.MatchString(q.Key) || q.Change != "" && !valid || q.JJ != nil && !q.JJ.Valid() {
 		return sayNo("bad_request", "Invalid request key, change or jj IDs.")
 	}
@@ -85,7 +74,7 @@ func (x *msgServer) present(me asker, q msgwire.Request, line []byte) msgwire.An
 		if err := c.QueryRowContext(ctx, "SELECT coalesce(sum(bytes),0) FROM change_revisions").Scan(&used); err != nil {
 			return err
 		}
-		if used+int64(len(q.Diff)) > changeLimit {
+		if used+int64(len(q.Diff)) > changes.Limit {
 			return notAllowed{"limit", "Changes has reached 100 MiB. Ask the user to delete a change before presenting more."}
 		}
 		if q.Change == "" {

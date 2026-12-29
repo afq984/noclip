@@ -1736,7 +1736,9 @@ shows a card, the app opens the change beside it, and comments on its lines go w
   The card says “Change c7 · Deleted” without a title or link.
 - `change.list {box, agent}` gets `change.listed`: the changes that this agent presented and those presented in its
   conversation, the newest first, as many as fit one message, with `more` for the rest; each with the `bytes` of its
-  diffs, and `used` and `limit` in bytes for the whole hub. The limit is 100 MiB of raw diffs across all revisions.
+  diffs, including any left out, and `used` and `limit` in bytes for the whole hub. If the first change alone
+  is too large, include its newest revisions that fit. Use `revisions[0].revision` as its total when deleting.
+  `more` counts omitted changes only. The limit is 100 MiB of raw diffs across all revisions.
   A presentation that would exceed it fails. Only the owner deletes changes.
 - `change.open {box, change, revision}` gets `change.content` with `latest` (the newest revision number)
   and two addresses on the hub, good as long as a file's. Open the requested revision even if a newer one exists.

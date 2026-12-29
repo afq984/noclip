@@ -141,6 +141,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
+	case "/v1/change":
+		s.serveChange(w, r)
 	case "/v1/meta":
 		if r.Method != "GET" {
 			w.WriteHeader(405)
@@ -566,6 +568,8 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 		x.elsewhere(id, t, req)
 	case "box.create", "box.start", "box.stop", "box.delete", "agent.start", "agent.stop", "agent.endLeft", "agent.resume", "agent.discard", "agent.models", "agent.commands", "agent.configure", "agent.rename":
 		x.boxRequest(id, t, req)
+	case "change.list", "change.open", "change.delete":
+		x.changeRequest(id, t, req)
 	case "box.send":
 		x.boxSend(id, req)
 	case "send":

@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/afq984/noclip/internal/hub/changes"
 	"github.com/afq984/noclip/internal/msgwire"
 )
 
@@ -18,8 +19,8 @@ func TestPresentDisabled(t *testing.T) {
 }
 
 func TestPresentChange(t *testing.T) {
-	hostChanges = true
-	t.Cleanup(func() { hostChanges = false })
+	changes.Host.Store(true)
+	t.Cleanup(func() { changes.Host.Store(false) })
 	f := newTalkers(t)
 	who := f.owner(t, "host", "home")
 	other := f.owner(t, f.made, "away")
