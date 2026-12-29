@@ -28,6 +28,9 @@ const (
 	room = 1 << 26
 	// readFor bounds a read, as only one conversation is parsed at a time.
 	readFor = 5 * time.Second
+	// holdFor is how long an answer waits for the row of the message that it answers. A hidden
+	// answer is worse than one that's in the wrong place for as long.
+	holdFor = 2 * time.Second
 	// keepRows is about how many bytes of rows a View keeps. Older ones are read again.
 	keepRows = 4 << 20
 	// joinPages is how many pages a read goes back to find the last row it had.
@@ -39,6 +42,7 @@ const (
 // the finished command takes its place. Within one gen no ID stands for two things. The
 // methods are as claude.View's.
 type View struct {
+	Now          func() time.Time // the clock, which a test can move
 	home, thread string
 	reading      sync.Mutex // held through a Refresh, and taken before mu
 
@@ -49,6 +53,8 @@ type View struct {
 	items     []*item          // those shown, by their IDs
 	writing   map[string]*item // Codex's unfinished messages by its IDs, also those without text yet
 	prompt    string           // the user's message that Codex took last in this turn, until its row is read
+	ours      bool             // that one is noclip's, so its row names it
+	until     time.Time        // when answers to it stop waiting for that row; zero while there is none
 	taken     int64            // where that row ends, or until then where the file ended when Codex took it; 0 is unknown
 	used      int64            // the last ID given to a live message
 	shifts    []shift          // in order
@@ -73,14 +79,15 @@ var ErrGone = errors.New("codex: the conversation was numbered anew")
 
 type item struct {
 	conv.Entry
-	off   int64  // of its row, or -1
-	key   string // Codex's ID of the message or the call
-	kind  string // of a live message, as "agentMessage"
-	text  []byte // of a live message
-	parts int    // of a summary, which it has begun
-	late  bool   // the beginning was missed
-	over  bool   // its turn has ended, so a later read finds its row
-	cut   bool   // Codex left it unfinished, so the file never has it
+	off   int64     // of its row, or -1
+	key   string    // Codex's ID of the message or the call
+	kind  string    // of a live message, as "agentMessage"
+	text  []byte    // of a live message
+	parts int       // of a summary, which it has begun
+	late  bool      // the beginning was missed
+	until time.Time // of a live message that waits for the row of the one it answers: how long
+	over  bool      // its turn has ended, so a later read finds its row
+	cut   bool      // Codex left it unfinished, so the file never has it
 	// Where a live message goes if it's cut off: before the row at before, once that's known.
 	// follows looks for it from from on, once the row of the prompt after has been read or the
 	// turn is over.
@@ -100,7 +107,7 @@ func newGen() string {
 }
 
 func NewView(home, thread string) *View {
-	return &View{home: home, thread: thread, keep: keepRows, gen: newGen(), shifts: []shift{{}}, writing: map[string]*item{}, above: map[int64]int64{}}
+	return &View{Now: time.Now, home: home, thread: thread, keep: keepRows, gen: newGen(), shifts: []shift{{}}, writing: map[string]*item{}, above: map[int64]int64{}}
 }
 
 // Live takes a frame, and reports whether it added a message. Of what Codex does, the file
@@ -147,6 +154,7 @@ func (v *View) Live(_ any, l adapter.Live) bool {
 		if p.Item.Type == "userMessage" {
 			v.cut() // Codex begins its answer anew with a message that goes into the turn
 			v.prompt, v.taken = cmp.Or(p.Item.ClientID, p.Item.ID), v.file.end
+			v.ours, v.until = p.Item.ClientID != "", time.Time{}
 			last := int64(0)
 			for _, m := range v.items {
 				last = max(last, m.off)
@@ -205,6 +213,14 @@ func (v *View) Live(_ any, l adapter.Live) bool {
 	}
 	m.ID = v.fresh()
 	v.items = append(v.items, m)
+	if v.ours && m.after != "" && m.after == v.prompt {
+		if v.until.IsZero() { // the first of the answer that there is to show
+			v.until = v.Now().Add(holdFor)
+		}
+		if v.Now().Before(v.until) {
+			m.until = v.until
+		}
+	}
 	return true
 }
 
@@ -213,6 +229,36 @@ func (v *View) Ended(any) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.giveUp()
+}
+
+// held says that a live message answers one of the user's whose row isn't read yet. Nobody is
+// shown it before that, or before its time is up: it would stand above the message, which the app
+// still has on its way. A turn that's over holds nothing back.
+func (m *item) held() bool { return !m.until.IsZero() && m.off < 0 && m.after != "" && !m.over }
+
+// Due is when Release has something to show, or zero.
+func (v *View) Due() (at time.Time) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	for _, m := range v.items {
+		if m.held() && (at.IsZero() || m.until.Before(at)) {
+			at = m.until
+		}
+	}
+	return at
+}
+
+// Release shows what has waited long enough, and reports whether there was any.
+func (v *View) Release(now time.Time) (shown bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	for _, m := range v.items {
+		if m.held() && !now.Before(m.until) {
+			v.count++
+			m.until, m.changed, shown = time.Time{}, v.count, true
+		}
+	}
+	return shown
 }
 
 // cut ends what Codex left unfinished, which its file won't have. The message it was writing
@@ -235,6 +281,10 @@ func (v *View) giveUp() {
 	v.cut()
 	v.prompt, v.taken, v.reviewing = "", 0, false
 	for _, m := range v.items {
+		if m.held() {
+			v.count++
+			m.changed = v.count
+		}
 		m.over = true
 	}
 }
@@ -335,7 +385,7 @@ func (v *View) Refresh(ctx context.Context, said Said) (waiting, unfinished bool
 	}
 	v.file, v.said = h, said
 	v.merge(v.begun(said.with(rows), fromStart), fromStart, was.end, over)
-	return slices.ContainsFunc(v.items, func(m *item) bool { return m.off < 0 && !m.Writing && !m.cut }), unfinished, nil
+	return slices.ContainsFunc(v.items, func(m *item) bool { return m.off < 0 && !m.Writing && !m.cut || m.held() }), unfinished, nil
 }
 
 // begun has the notice for the top above rows that go back to the conversation's start. It takes
@@ -418,6 +468,9 @@ func (v *View) merge(rows []conv.Entry, fromStart bool, end int64, over map[*ite
 			continue
 		}
 		if end := promptEnd(next, m.after, m.from); end > 0 {
+			if m.held() {
+				m.changed = now
+			}
 			m.from, m.after = end, ""
 		} else if m.from == 0 {
 			m.from = v.file.end
@@ -593,10 +646,13 @@ func (v *View) Since(count int64) (conv.Update, int64) {
 	if i := slices.IndexFunc(v.moves, func(m move) bool { return m.count > count }); i >= 0 && !u.Whole {
 		u.Whole, u.Same = true, v.moves[i].from
 	}
-	if len(v.items) == 0 {
+	if !slices.ContainsFunc(v.items, func(m *item) bool { return !m.held() }) {
 		u.State = conv.Empty
 	}
 	for _, m := range v.items {
+		if m.held() {
+			continue
+		}
 		if m.changed > count {
 			u.Same = min(u.Same, m.ID)
 		}
@@ -611,7 +667,7 @@ func (v *View) Before(gen string, id int64) (out []conv.Entry, fromStart, ok boo
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	for _, m := range v.items {
-		if m.ID < id {
+		if m.ID < id && !m.held() {
 			out = append(out, m.copied())
 		}
 	}
@@ -621,7 +677,7 @@ func (v *View) Before(gen string, id int64) (out []conv.Entry, fromStart, ok boo
 func (v *View) Entry(gen string, id int64) (conv.Entry, bool) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	i := slices.IndexFunc(v.items, func(m *item) bool { return m.ID == id })
+	i := slices.IndexFunc(v.items, func(m *item) bool { return m.ID == id && !m.held() })
 	if i < 0 || gen != v.gen {
 		return conv.Entry{}, false
 	}

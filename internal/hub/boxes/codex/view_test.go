@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/transcript"
@@ -322,7 +323,7 @@ func TestViewCut(t *testing.T) {
 			p.says(1)
 			p.item("started", "m1", "")
 			p.delta("m1", "Hel")
-			at := p.entries[len(p.entries)-1].ID
+			at := p.v.items[len(p.v.items)-1].ID // not shown yet, unless the prompt has been read
 			// What came before it is filed late.
 			p.file(prompt, callRow, c.row)
 			if early {
@@ -415,7 +416,7 @@ func TestViewCutPlace(t *testing.T) {
 			prompt := p.says(1)
 			writes(p)
 			p.read()
-			p.is(old + "Hel…")
+			p.is(strings.TrimSuffix(old, " | ")) // the answer waits for it
 			p.file(prompt, callRow, abortedRow)
 			p.read()
 			over(p)
@@ -446,7 +447,7 @@ func TestViewCutPlace(t *testing.T) {
 			steered := p.says(3)
 			p.file(abortedRow)
 			p.read()
-			p.is("> Again | !interrupted | Hel!cut-off")
+			p.is("> Again | !interrupted")
 			p.file(prompt, steered)
 		}, "> Again | !interrupted | > Again | Hel!cut-off | > Again"},
 		"no prompt": {func(p *page) {
@@ -546,6 +547,84 @@ func TestViewSteered(t *testing.T) {
 	p.item("completed", "m3", "Yes.")
 	p.live("item/completed", `{"item":{"type":"userMessage","id":"u2"}}`)
 	p.is("> Again | I look. | The answer is n!cut-off | > Again | Yes.")
+}
+
+// An answer doesn't show before the message that it answers, or the app, which still has the
+// message on its way, would have the answer above it.
+func TestViewAnswerWaits(t *testing.T) {
+	p := newPage(t)
+	p.file(filedMessage("m0", "Before."))
+	p.read()
+	rows := p.says(1)
+	p.item("started", "m1", "")
+	p.delta("m1", "He")
+	p.is("Before.")
+	if waiting, _ := p.read(); !waiting {
+		t.Error("the message's row isn't waited for")
+	}
+	p.item("completed", "m1", "Hello.")
+	p.is("Before.")
+	older, _, ok := p.v.Before(p.v.gen, 1<<62)
+	if !ok || says(older) != "Before." {
+		t.Error("before the end there is", says(older))
+	}
+	p.file(rows)
+	p.read()
+	p.is("Before. | > Again | Hello.")
+
+	// Its row is filed, and not yet read.
+	rows = p.says(2)
+	p.item("started", "m2", "")
+	p.delta("m2", "Ye")
+	p.is("Before. | > Again | Hello.")
+	p.file(filedMessage("m1", "Hello."), rows)
+	p.read()
+	p.is("Before. | > Again | Hello. | > Again | Ye…")
+
+	// The turn is over, and the row never came: the answer shows all the same.
+	p = newPage(t)
+	p.says(1)
+	p.item("started", "m1", "")
+	p.item("completed", "m1", "Hello.")
+	p.is("")
+	p.live("turn/completed", `{"turn":{"status":"completed"}}`)
+	p.is("Hello.")
+}
+
+// But not for long: with no row in sight the answer shows all the same, 2 s after there was one to
+// show, and what follows it isn't held again.
+func TestViewAnswerShowsAllTheSame(t *testing.T) {
+	p := newPage(t)
+	now := time.Now()
+	p.v.Now = func() time.Time { return now }
+	p.says(1)
+	p.live("item/started", `{"item":{"type":"reasoning","id":"r"}}`)
+	if at := p.v.Due(); !at.IsZero() {
+		t.Error("there is nothing to show yet, and it's due at", at)
+	}
+	now = now.Add(time.Minute) // the wait counts from the answer
+	p.item("started", "m1", "")
+	p.delta("m1", "He")
+	if at := p.v.Due(); at != now.Add(holdFor) {
+		t.Error("due", at.Sub(now))
+	}
+	now = now.Add(holdFor - time.Millisecond)
+	p.delta("m1", "llo")
+	if p.v.Release(now) {
+		t.Error("released early")
+	}
+	p.next()
+	p.is("")
+	now = now.Add(time.Millisecond)
+	if !p.v.Release(now) || !p.v.Due().IsZero() {
+		t.Error("not released")
+	}
+	p.next()
+	p.is("Hello…")
+	p.item("completed", "m1", "Hello.")
+	p.item("started", "m2", "")
+	p.delta("m2", "And.")
+	p.is("Hello. | And.…")
 }
 
 // filed are the entries that aren't cut off.

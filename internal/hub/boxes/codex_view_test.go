@@ -159,6 +159,22 @@ func TestCodexConversation(t *testing.T) {
 		check(t, os.WriteFile(filepath.Join(dir, file), []byte(text), 0600))
 	}
 	f.message(t, "dev_phone", id, a.Agent, "Say it.")
+	// Codex has the message and writes, but the file doesn't have it: the answer waits, and then
+	// shows all the same, though nothing else happens.
+	until(t, "Codex to write", func() bool {
+		f.m.convs.mu.Lock()
+		defer f.m.convs.mu.Unlock()
+		for _, v := range f.m.convs.views {
+			v.mu.Lock()
+			held := v.view.Held()
+			v.mu.Unlock()
+			if held > 0 {
+				return true
+			}
+		}
+		return false
+	})
+	page()(shown)
 	next(shown + "|I'd sa…")
 	files(said("user", "input_text", "msg_2", "Say it."), `"event_msg","payload":{"type":"task_started"}`)
 	f.stopAgent(t, id, a.Agent)
