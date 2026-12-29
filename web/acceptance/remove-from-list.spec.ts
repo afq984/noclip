@@ -224,7 +224,7 @@ test("offline it's off; a refusal is said, but not one because it runs again", a
   await page.evaluate(() => window.__mockHub!.failNextBox("box_unavailable"));
   await remove(page).click();
   await expect(page.getByRole("alert")).toContainText(
-    "Couldn't remove it. The hub's log says why.",
+    "Couldn't remove a-1-stopped. The hub's log says why.",
   );
   await expect(page).toHaveURL(/a-1-stopped/);
 });
@@ -328,4 +328,182 @@ test("History names a box's agent by its box and its folder from home", async ({
   await expect(
     page.locator(".history-row", { hasText: "boxed" }).locator(".history-line"),
   ).toContainText(/Box \S+ · ~\/shop\s·/);
+});
+
+test("a refusal that comes on another agent's page names its own", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1106, height: 723 });
+  await go(page, stopped);
+  for (const removed of [false, true]) {
+    if (removed) await takeOff(page, "a-1-stopped");
+    await page.evaluate(() => {
+      const model = document.querySelector("hub-agents")!.model;
+      const ask = model.askRequest.bind(model);
+      model.askRequest = (message) => {
+        if (message.t !== "agent.remove") return ask(message);
+        model.askRequest = ask;
+        // Held until the reader has gone elsewhere.
+        return new Promise((resolve) =>
+          Object.assign(window, {
+            refuse: () =>
+              resolve({
+                t: "err",
+                re: message.id,
+                code: "internal",
+                msg: "no",
+              }),
+          }),
+        );
+      };
+    });
+    await more(page).click();
+    await (removed ? putBack(page) : remove(page)).click();
+    await page.evaluate(() =>
+      document.querySelector("hub-agents")!.navigate("/a/box:host/a-2-idle"),
+    );
+    await page.evaluate(() =>
+      (window as unknown as { refuse(): void }).refuse(),
+    );
+    await expect(page.getByRole("alert")).toContainText(
+      removed
+        ? "Couldn't put a-1-stopped back. The hub's log says why."
+        : "Couldn't remove a-1-stopped. The hub's log says why.",
+    );
+    await page.getByRole("button", { name: "Dismiss" }).click();
+    await page.evaluate(() =>
+      document.querySelector("hub-agents")!.navigate("/a/box:host/a-1-stopped"),
+    );
+  }
+});
+
+/** Gives History these rows of the hub's, each a conversation that no listed agent has unless
+ * it says so. The latest is first. */
+async function hubHas(
+  page: Page,
+  rows: { term: string; key?: string; label?: string }[],
+  at = "/history?mock=1&scenario=box-host-mixed",
+) {
+  await page.route("**/fixtures/agents.json", async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...json,
+        history: rows.map((row, i) => ({
+          m: "box:host",
+          key: "",
+          kind: "claude",
+          label: row.term,
+          firstSeenAt: now - 2000 - i,
+          lastSeenAt: now - 1000 - i,
+          live: false,
+          open: true,
+          ...row,
+        })),
+      },
+    });
+  });
+  await page.goto(at);
+  await expect(page.getByTestId("app-ready")).toBeAttached();
+}
+const past = (page: Page) => page.locator(".history-row");
+const showMore = (page: Page) =>
+  page.getByRole("button", { name: "Show more" });
+/** Conversations of an agent that the list has, which History doesn't repeat. */
+const listed = (n: number) =>
+  Array.from({ length: n }, (_, i) => ({
+    term: "a-2-idle",
+    key: `claude/listed-${i}`,
+  }));
+const gone = (n: number) =>
+  Array.from({ length: n }, (_, i) => ({
+    term: `gone-${i}`,
+    label: "same name",
+  }));
+
+test("History reads on where a page has nothing to show", async ({ page }) => {
+  await hubHas(page, [
+    ...listed(120),
+    { term: "gone-1", label: "the old one" },
+  ]);
+  await expect(past(page)).toHaveCount(1);
+  await expect(past(page)).toContainText("the old one");
+  await expect(page.locator(".history-page")).not.toContainText(
+    "No past conversations",
+  );
+  await expect(showMore(page)).toHaveCount(0);
+});
+
+test("Show more brings the rest, rows without a conversation each by itself", async ({
+  page,
+}) => {
+  await hubHas(page, gone(120));
+  await expect(past(page)).toHaveCount(50);
+  await showMore(page).click();
+  await expect(past(page)).toHaveCount(100);
+  // Back from a conversation, or asked again, as much is there as was.
+  await page.evaluate(() =>
+    document.querySelector("hub-agents")!.model.searchHistory(),
+  );
+  await expect(past(page)).toHaveCount(100);
+  await showMore(page).click();
+  await expect(past(page)).toHaveCount(120);
+  await expect(showMore(page)).toHaveCount(0);
+  // A search is read from its start.
+  await page.getByRole("searchbox").fill("same name");
+  await expect(past(page)).toHaveCount(50);
+  await showMore(page).click();
+  await expect(past(page)).toHaveCount(100);
+});
+
+test("a page that doesn't come can be asked for again", async ({ page }) => {
+  await hubHas(page, gone(60));
+  await expect(past(page)).toHaveCount(50);
+  await page.evaluate(() => {
+    const model = document.querySelector("hub-agents")!.model;
+    const inbox = model as unknown as { receive(message: object): void };
+    const send = model.send.bind(model);
+    model.send = (message) => {
+      if (message.t !== "history.query") return send(message);
+      model.send = send;
+      inbox.receive({ t: "err", re: message.id, code: "internal", msg: "no" });
+    };
+  });
+  await showMore(page).click();
+  await expect(showMore(page)).toBeEnabled();
+  await expect(past(page)).toHaveCount(50);
+  await showMore(page).click();
+  await expect(past(page)).toHaveCount(60);
+});
+
+test("History that's open gets the row of an agent taken off elsewhere", async ({
+  page,
+}) => {
+  await hubHas(page, []);
+  await expect(page.locator(".history-page")).toContainText(
+    "No conversations yet",
+  );
+  // What was asked before the removal is answered only after it.
+  await page.evaluate(() => {
+    const model = document.querySelector("hub-agents")!.model;
+    const inbox = model as unknown as {
+      receive(message: { t: string }): void;
+    };
+    const receive = inbox.receive.bind(model);
+    const held: (() => void)[] = [];
+    inbox.receive = (message) => {
+      if (message.t !== "history.page") return receive(message);
+      held.push(() => receive(message));
+    };
+    Object.assign(window, {
+      answer: () => held.splice(0).forEach((each) => each()),
+    });
+    model.searchHistory();
+  });
+  await takeOff(page, "a-2-idle");
+  await page.evaluate(() => (window as unknown as { answer(): void }).answer());
+  await expect(past(page)).toHaveCount(1);
+  await expect(past(page)).toContainText("a-2-idle");
 });

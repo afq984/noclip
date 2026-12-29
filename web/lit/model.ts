@@ -176,6 +176,17 @@ function mergePeerChat(
   return { peerChat: { ...facts, ...incoming }, peerChatMissing: [...missing] };
 }
 
+/** A reading of History's rows: its words, how many pages it's to have, how many it has and
+ * what's in them, and where the next one begins. */
+type HistoryRead = {
+  id: string;
+  words: string;
+  pages: number;
+  read: number;
+  rows: HistoryRow[];
+  before?: string;
+};
+type HistoryPage = Extract<HubMessage, { t: "history.page" }>;
 function peerRefKey(
   m: { m: string; key: string },
   cursor: string,
@@ -939,7 +950,7 @@ export class HubStore extends HubState {
           this.screenAgent = undefined;
           this.opened = undefined;
           this.opening.clear();
-          this.historyAsked.clear();
+          this.readHistory(undefined);
           this.tasks.offline();
           this.before.set(undefined);
           this.stopPeerChat();
@@ -957,18 +968,67 @@ export class HubStore extends HubState {
   send(message: ClientMessage) {
     if (this.online) this.transport?.send(message);
   }
-  /** What stands in History's search field, and what each request not yet answered asked for. */
+  /** What stands in History's search field. */
   private historySearch = "";
-  private historyAsked = new Map<string, string>();
+  /** The reading of History's rows that isn't complete. The hub gives them page by page. */
+  private historyRead: HistoryRead | undefined;
+  /** How many pages `history` is of. */
+  private historyPages = 1;
   /** Asks for History's rows: those with the words `q`, by default the ones in its field.
-   * Offline nothing is asked; the words wait for the hub. */
+   * Asked again for what's there, as many pages are read as were. Offline nothing is asked; the
+   * words wait for the hub. */
   searchHistory(q = this.historySearch) {
     this.historySearch = q;
     if (!this.online) return;
-    const id = this.id(),
-      words = q.trim();
-    this.historyAsked.set(id, words);
-    this.send({ t: "history.query", id, ...(words ? { q: words } : {}) });
+    const words = q.trim();
+    const pages = words === this.historyFor ? this.historyPages : 1;
+    this.readHistory({ words, pages, read: 0, rows: [] });
+  }
+  /** Reads the page after the last one of History. */
+  moreHistory() {
+    if (!this.online || this.historyRead || !this.historyNext) return;
+    this.readHistory({
+      words: this.historyFor,
+      pages: this.historyPages + 1,
+      read: this.historyPages,
+      rows: this.history,
+      before: this.historyNext,
+    });
+  }
+  /** Ends a reading: a later one makes it moot, and offline none is answered. */
+  private readHistory(read: Omit<HistoryRead, "id"> | undefined) {
+    this.historyRead = read && { ...read, id: this.id() };
+    this.historyReading = !!read;
+    if (!this.historyRead) return;
+    const { id, words, before } = this.historyRead;
+    this.send({
+      t: "history.query",
+      id,
+      ...(words ? { q: words } : {}),
+      ...(before ? { before } : {}),
+    });
+  }
+  private historyPage({ re, rows, next }: HistoryPage) {
+    const read = this.historyRead;
+    if (read?.id !== re) return;
+    // A conversation that moved between two pages is one row still. One without a key goes by
+    // its agent.
+    const all = new Map(
+      [...read.rows, ...rows].map((r) => [`${r.m} ${r.term} ${r.key}`, r]),
+    );
+    const done = read.read + 1;
+    if (next && done < read.pages)
+      return this.readHistory({
+        ...read,
+        read: done,
+        rows: [...all.values()],
+        before: next,
+      });
+    this.readHistory(undefined);
+    this.history = [...all.values()];
+    this.historyFor = read.words;
+    this.historyNext = next ?? "";
+    this.historyPages = done;
   }
   /** What this app has asked of boxes and not yet seen answered. */
   readonly boxAsks = new BoxAsks();
@@ -1211,6 +1271,16 @@ export class HubStore extends HubState {
           previousFilter = this.chat.filter,
           previousChatOn = this.chat.on;
         this.followMoves(upsert);
+        // History has a row for an agent taken off the list, and none for one that's gone: the
+        // hub says which, so it's asked again. A later question replaces one that's under way.
+        const historyStale =
+          this.route === "/history" &&
+          (remove.length > 0 ||
+            upsert.some(
+              (a) =>
+                a.removed &&
+                !this.agents.find((b) => identity(a) === identity(b))?.removed,
+            ));
         this.agents = this.agents
           .map((a) => upsert.find((b) => identity(a) === identity(b)) ?? a)
           .filter((a) => !remove.some((b) => identity(a) === identity(b)));
@@ -1253,6 +1323,7 @@ export class HubStore extends HubState {
           this.boxesListed([...boxes.values()], m.boxRemove ?? []);
         }
         if (m.approvalDefaults) this.approvalDefaults = m.approvalDefaults;
+        if (historyStale) this.searchHistory();
         if (
           (this.opened && this.deletedBox) ||
           this.key !== previousKey ||
@@ -1508,9 +1579,7 @@ export class HubStore extends HubState {
         break;
       }
       case "history.page":
-        this.history = m.rows;
-        this.historyFor = this.historyAsked.get(m.re) ?? "";
-        this.historyAsked.delete(m.re);
+        this.historyPage(m);
         break;
       case "devices":
         this.devices = m.devices;
@@ -1521,7 +1590,7 @@ export class HubStore extends HubState {
 
       case "err":
         if (m.re) {
-          this.historyAsked.delete(m.re);
+          if (this.historyRead?.id === m.re) this.readHistory(undefined);
           const asked = this.before.get();
           if (asked && !asked.refused && m.re === asked.re) {
             // Said at the button, unless the page it was asked of has been replaced since.
@@ -2159,6 +2228,9 @@ export class HubStore extends HubState {
     this.copied.clear();
     this.history = [];
     this.historyFor = "";
+    this.historyNext = "";
+    this.historyPages = 1;
+    this.readHistory(undefined);
     this.devices = [];
     this.rules = undefined;
     this.error = "";

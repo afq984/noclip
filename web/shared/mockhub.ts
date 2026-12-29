@@ -1802,12 +1802,18 @@ export class MockHub {
       }
       case "history.query": {
         const words = q.q?.toLowerCase() ?? "";
-        const rows = (this.fixtures.agents.history ?? [])
+        const seen = this.fixtures.agents.history ?? [];
+        // An agent taken off the list has a row also where no conversation of it was seen.
+        const removed: HistoryRow[] = this.agents.filter((a) => a.removed && !seen.some((r) => r.m === a.m && r.term === a.term))
+          .map((a) => ({ m: a.m, term: a.term, key: a.conv?.key ?? "", kind: a.kind, label: a.name, ...(a.cwd ? { cwd: a.cwd } : {}),
+            firstSeenAt: a.since ?? 0, lastSeenAt: a.since ?? 0, live: false, open: true }));
+        // The latest first, as the hub has them; its cursor is opaque, here it counts rows.
+        const all = [...seen, ...removed]
           .filter((r) => (!q.m || r.m === q.m)
             && `${r.label ?? ""} ${r.title ?? ""} ${r.cwd ?? ""} ${r.key}`.toLowerCase().includes(words))
-          .sort((a, b) => b.lastSeenAt - a.lastSeenAt)
-          .slice(0, q.limit ?? 50);
-        this.emit(c, { t: "history.page", re, rows });
+          .sort((a, b) => b.lastSeenAt - a.lastSeenAt);
+        const from = Number(q.before ?? 0), to = from + Math.min(q.limit ?? 50, 50);
+        this.emit(c, { t: "history.page", re, rows: all.slice(from, to), next: all.length > to ? String(to) : "" });
         break;
       }
       case "history.summaries":

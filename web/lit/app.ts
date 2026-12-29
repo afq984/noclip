@@ -1948,7 +1948,26 @@ export class HubApp extends SignalWatcher(LitElement) {
   /** The turn the composer's Stop is for, and since when it has stood there. */
   private stopTurn = "";
   private stopSince = 0;
+  /** Where History was last read on from by itself: a page that didn't come isn't asked for
+   * again until the button is pressed. */
+  private readOnFrom = "";
+  /** A page of History may have no row to show, as all of it stands in the list: the next is
+   * read until one does or there is no more. */
+  private readOnHistory() {
+    const m = this.hub;
+    if (
+      m.route !== "/history" ||
+      !m.historyNext ||
+      m.historyNext === this.readOnFrom ||
+      m.historyReading ||
+      this.querySelector(".history-row")
+    )
+      return;
+    this.readOnFrom = m.historyNext;
+    m.moreHistory();
+  }
   protected updated() {
+    this.readOnHistory();
     this.hub.commands.look(this.hub, this.hub.agent);
     // On the root itself, for the sizes counted there: a `:has` on the root would cost every
     // letter typed beside a long file a pass over all of it.
@@ -2109,8 +2128,8 @@ export class HubApp extends SignalWatcher(LitElement) {
               ${rows.map((row) => this.pastRow(row, away))}
             </div>`
           : // Offline nothing can be searched: only the line above says so, also of a search
-            // that found nothing before.
-            !m.online && (this.query.trim() || searching)
+            // that found nothing before. And nothing is said to be missing while there is more.
+            (!m.online && (this.query.trim() || searching)) || m.historyNext
             ? nothing
             : html`<div class="empty">
                 <span class="empty-mark">${icon("history")}</span>
@@ -2132,6 +2151,19 @@ export class HubApp extends SignalWatcher(LitElement) {
                 }
                 ${this.connection.mock ? html`<small>The mock hub has no saved history.</small>` : nothing}
               </div>`
+      }
+      ${
+        m.historyNext
+          ? html`<button
+              type="button"
+              class="btn history-more"
+              ?disabled=${!m.online || m.historyReading}
+              aria-busy=${m.historyReading}
+              @click=${() => m.moreHistory()}
+            >
+              Show more
+            </button>`
+          : nothing
       }
     </div>`;
   }
@@ -2649,7 +2681,9 @@ export class HubApp extends SignalWatcher(LitElement) {
     const m = this.hub,
       a = m.agent;
     if (!a?.box || !a.driver?.run) return;
-    const at = m.entryVersion;
+    const at = m.entryVersion,
+      // As the list calls it: a refusal may come when another agent is on screen.
+      name = a.label || a.name;
     this.closeMenu();
     const reply = await m.askRequest({
       t: "agent.remove",
@@ -2664,7 +2698,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     }
     // Where it runs again, the list shows that, and nothing is said.
     else if (reply?.t === "err" && reply.code !== "agent_state")
-      m.error = `Couldn't ${removed ? "remove it" : "put it back"}. The hub's log says why.`;
+      m.error = `Couldn't ${removed ? `remove ${name}` : `put ${name} back`}. The hub's log says why.`;
   }
   protected render() {
     const m = this.hub,

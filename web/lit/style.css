@@ -4140,6 +4140,10 @@ p {
   width: 100%;
   margin-top: 0;
 }
+.history-more {
+  display: block;
+  margin-inline: auto;
+}
 /* No mark stands before these rows: their words start where the search field does. */
 .history-rows {
   margin-inline: calc(-1 * (var(--space-2) + var(--space-0)));

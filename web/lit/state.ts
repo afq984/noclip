@@ -176,6 +176,22 @@ export class HubState {
   set historyFor(value: string) {
     this._historyFor.set(value);
   }
+  private _historyNext = new Signal.State("");
+  /** Where the rows after `history` begin, as the hub says it: "" where there are none. */
+  get historyNext() {
+    return this._historyNext.get();
+  }
+  set historyNext(value: string) {
+    this._historyNext.set(value);
+  }
+  private _historyReading = new Signal.State(false);
+  /** Rows are asked for and not all here. */
+  get historyReading() {
+    return this._historyReading.get();
+  }
+  set historyReading(value: boolean) {
+    this._historyReading.set(value);
+  }
   private _history = new Signal.State<HistoryRow[]>([]);
   get history() {
     return this._history.get();
