@@ -121,7 +121,7 @@ func (r *router) issueInput(ctx context.Context, w input, login []byte, save fun
 	if err != nil || !send {
 		return s, err
 	}
-	return r.writeSaved(ctx, w, s, login)
+	return r.writeSaved(ctx, w, s, login, nil)
 }
 
 // issueAlone issues a write that goes on by itself: cut off once it's saved, it would
@@ -141,7 +141,8 @@ func (r *router) issueAlone(w input, save func(ctx context.Context, db records, 
 	})
 }
 
-func (r *router) writeSaved(ctx context.Context, w, s input, login []byte) (input, error) {
+// box bounds the write alone, not the saving of what came of it.
+func (r *router) writeSaved(ctx context.Context, w, s input, login []byte, box *boxTime) (input, error) {
 	if s.child != w.child || s.request != w.request {
 		r.pause()
 		return input{}, errStale
@@ -158,7 +159,9 @@ func (r *router) writeSaved(ctx context.Context, w, s input, login []byte) (inpu
 		s.Outcome, s.Body = client.NotWritten, nil
 		return s, nil
 	}
-	out, err := r.client.Write(ctx, s.Process, s.InputID, data)
+	call, done := box.call(ctx)
+	out, err := r.client.Write(call, s.Process, s.InputID, data)
+	done()
 	return r.finishInput(ctx, s, out, err)
 }
 
@@ -228,11 +231,11 @@ func (r *router) finishInput(ctx context.Context, w input, out client.Outcome, e
 
 // cleanHelper takes one step for an abandoned or finished helper. The
 // caller retries on progress or a watch change. Never log helper output.
-func (r *router) cleanHelper(ctx context.Context, k child) error {
-	return r.finishHelper(ctx, k, false)
+func (r *router) cleanHelper(ctx context.Context, k child, box *boxTime) error {
+	return r.finishHelper(ctx, k, false, box)
 }
 
-func (r *router) finishHelper(ctx context.Context, k child, recovery bool) (err error) {
+func (r *router) finishHelper(ctx context.Context, k child, recovery bool, box *boxTime) (err error) {
 	ctx, done, err := r.begin(ctx, false)
 	if err != nil {
 		return err
@@ -268,10 +271,15 @@ func (r *router) finishHelper(ctx context.Context, k child, recovery bool) (err 
 		if recovery && scanOrRead {
 			// The old runner and its timer are gone. The group may
 			// already be gone too. Only EOF and exit permit Forget.
-			signalErr = r.client.Signal(ctx, k.Process, syscall.SIGKILL, true)
+			call, done := box.call(ctx)
+			signalErr = r.client.Signal(call, k.Process, syscall.SIGKILL, true)
+			done()
 		}
 		// Close independently of the slot to interrupt a blocked writer.
-		if err := r.client.CloseInput(ctx, k.Process); err != nil {
+		call, done := box.call(ctx)
+		err := r.client.CloseInput(call, k.Process)
+		done()
+		if err != nil {
 			return err
 		}
 		if err := db.QueryRowContext(ctx, `UPDATE box_processes SET input_state='closed'`+target+`
@@ -280,16 +288,23 @@ func (r *router) finishHelper(ctx context.Context, k child, recovery bool) (err 
 		}
 		w, err := scanInput(db.QueryRowContext(ctx, selectInput+` WHERE r.box=? AND r.job=? AND i.outcome='pending'`, k.Box, k.Job))
 		if err == nil {
-			if err := r.recoverInput(ctx, w); err != nil {
+			query := func(ctx context.Context, process int, id uint64) (client.Outcome, error) {
+				call, done := box.call(ctx)
+				defer done()
+				return r.client.Query(call, process, id)
+			}
+			if err := r.queryInput(ctx, w, query); err != nil {
 				return err
 			}
 		} else if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if err := r.drainHelper(ctx, k, nil); err != nil {
+		if err := r.drainHelper(ctx, k, box, nil); err != nil {
 			return err
 		}
-		p, err := r.helperExit(ctx, k)
+		call, done = box.call(ctx)
+		p, err := r.helperExit(call, k)
+		done()
 		if err != nil {
 			return err
 		}
@@ -297,7 +312,10 @@ func (r *router) finishHelper(ctx context.Context, k child, recovery bool) (err 
 			return err
 		}
 	}
-	if err := r.forget(ctx, k); err != nil {
+	call, done := box.call(ctx)
+	err = r.forget(call, k)
+	done()
+	if err != nil {
 		return err
 	}
 	return db.QueryRowContext(ctx, `UPDATE box_processes SET forget_state='forgotten'`+target+`
@@ -320,18 +338,22 @@ func (r *router) helperExit(ctx context.Context, k child) (wire.Process, error) 
 
 // drainHelper gives take each piece of stdout with its offset, then saves
 // both positions. Only the next read lets the box drop those bytes.
-func (r *router) drainHelper(ctx context.Context, k child, take func(at int64, data []byte) error) error {
+func (r *router) drainHelper(ctx context.Context, k child, box *boxTime, take func(at int64, data []byte) error) error {
 	db := records{r.local.db}
 	for {
 		p, err := position(ctx, db.db.DB, k)
 		if err != nil {
 			return err
 		}
-		out, err := r.client.Read(ctx, k.Process, "stdout", p.Stdout, p.Stdout)
+		call, done := box.call(ctx)
+		out, err := r.client.Read(call, k.Process, "stdout", p.Stdout, p.Stdout)
+		done()
 		if err != nil {
 			return err
 		}
-		stderr, err := r.client.Read(ctx, k.Process, "stderr", p.Stderr, p.Stderr)
+		call, done = box.call(ctx)
+		stderr, err := r.client.Read(call, k.Process, "stderr", p.Stderr, p.Stderr)
+		done()
 		if err != nil {
 			return err
 		}

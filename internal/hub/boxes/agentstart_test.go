@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/afq984/noclip/internal/box/wire"
 )
 
 // An agent started in an open box, with the real box program and a stand-in for
@@ -120,14 +122,33 @@ func TestStartAgent(t *testing.T) {
 	if strings.Compare(second.Agent, first.Agent) <= 0 || saved() != 2 {
 		t.Fatal(first.Agent, second.Agent)
 	}
-	// A folder the box doesn't have is a failed agent, which a repeat gives again.
 	agents, _, err = Agents(t.Context(), f.db, made.ID, untold)
 	check(t, err)
 	if agents[1].Name != "" {
 		t.Fatal(agents[1].Name)
 	}
+	// A folder the box doesn't have is named, and no agent is saved.
+	file, shut := filepath.Join(f.s.Home, "file"), filepath.Join(f.s.Home, "shut")
+	check(t, os.WriteFile(file, nil, 0600))
+	check(t, os.Mkdir(shut, 0))
+	for folder, want := range map[string]FolderError{
+		"a/b":                        {Why: "missing", Folder: "~/a/b"},
+		"~/a":                        {Why: "missing", Folder: "~/a"},
+		"/tmp/noclip-no-such-folder": {Why: "missing", Folder: "/tmp/noclip-no-such-folder"},
+		"file":                       {Why: "not_folder", Folder: "~/file"},
+		shut:                         {Why: "no_access", Folder: "~/shut"},
+	} {
+		refuses(ErrFolder, func(q *AgentStart) { q.Folder = folder })
+		other := ask
+		other.Key, other.Folder = "gone", folder
+		if _, err := start(other); err == nil || err.(*FolderError) == nil || *err.(*FolderError) != want {
+			t.Errorf("%s: %v", folder, err)
+		}
+	}
+	// A start that fails is a failed agent, which a repeat gives again.
+	check(t, os.Rename(cli, cli+".away"))
 	gone := ask
-	gone.Key, gone.Folder = "three", "/tmp/noclip-no-such-folder"
+	gone.Key = "three"
 	failed, err := start(gone)
 	check(t, err)
 	agents, _, err = Agents(t.Context(), f.db, made.ID, untold)
@@ -135,6 +156,10 @@ func TestStartAgent(t *testing.T) {
 	if a := agents[2]; a.Term != failed.Agent || a.Driver.State != "failed" {
 		t.Fatal(a, *a.Driver)
 	}
+	if got, err := start(gone); err != nil || got != failed {
+		t.Fatal(got, err)
+	}
+	check(t, os.Rename(cli+".away", cli))
 
 	// ~ is the box's home, also beside a folder really named ~.
 	check(t, os.MkdirAll(filepath.Join(f.s.Home, "~", "work"), 0700))
@@ -160,7 +185,7 @@ func TestStartAgent(t *testing.T) {
 	if len(worked) != 1 {
 		t.Fatal(worked)
 	}
-	// Where it can't be made, the start fails as in any folder that's missing.
+	// Where it can't be made, the start fails.
 	check(t, os.RemoveAll(filepath.Join(f.s.Home, "work")))
 	f.s.MakeWork = func(string) error { return errors.New("full") }
 	changed.Key = "full"
@@ -277,10 +302,14 @@ func TestStartAgentWithMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A start that fails, here for a folder the box doesn't have, discards the
+	// A folder the box doesn't have leaves the message to be sent again.
+	refuses(ErrFolder, func(q *AgentStart) { q.Key, q.Folder, q.Message.RID = "gone", "gone", rid("4") })
+
+	// A start that fails, here for a harness that isn't there, discards the
 	// message in the step that records it.
+	check(t, os.Remove(cli))
 	gone := ask
-	gone.Key, gone.Folder, gone.Message.RID = "gone", "/tmp/noclip-no-such-folder", rid("4")
+	gone.Key, gone.Message.RID = "gone", rid("4")
 	failed, err := start(gone)
 	check(t, err)
 	before := saved()
@@ -302,6 +331,31 @@ func instanceOf(t *testing.T, f *fleet, box string) (instance string) {
 	t.Helper()
 	check(t, f.db.DB.QueryRow("SELECT instance FROM box_instances WHERE box=? AND retired_at IS NULL", box).Scan(&instance))
 	return instance
+}
+
+// Only a box that says so has no such folder. Without an answer the start goes on.
+func TestLook(t *testing.T) {
+	can := []string{wire.CanAttach}
+	for _, c := range []struct {
+		name, refused, says, real, why string
+		can                            []string
+	}{
+		{"there", "", "/srv/a b\n", "/srv/a b", "", can},
+		{"missing", "", "missing\n", "", "missing", can},
+		{"nothing said", "", "", "", "", can},
+		{"something else", "", "sh: not found\n", "", "", can},
+		{"too much", "", "/" + strings.Repeat("a", 1<<14), "", "", can},
+		{"busy", wire.AttachBusy, "", "", "", can},
+		{"an older box", "", "", "", "", nil},
+	} {
+		r, _ := attachBox(t, c.can, c.refused, "", c.says)
+		r.home = "/home/u"
+		real, err := r.look(t.Context(), "/home/u/a")
+		e, refused := errors.AsType[*FolderError](err)
+		if real != c.real || refused != (c.why != "") || refused && (e.Why != c.why || e.Folder != "~/a") || err != nil && !refused {
+			t.Errorf("%s: %q, %v", c.name, real, err)
+		}
+	}
 }
 
 // IDs begin with the time, and follow the newest even when the clock went back.

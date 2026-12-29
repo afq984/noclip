@@ -793,7 +793,7 @@ func TestReconcileOrphan(t *testing.T) {
 			if tc.kill && tc.kind == "transcript" {
 				// A refused signal and a still-open pipe must report a
 				// cleanup failure, without leaking the box diagnostic.
-				ch := attempt(func() error { return p.r.finishHelper(ctx, k, true) })
+				ch := attempt(func() error { return p.r.finishHelper(ctx, k, true, nil) })
 				for _, op := range []string{"signal", "close", "read", "read"} {
 					q := receive(t, frames)
 					if q.Op != op || q.Process != 2 {

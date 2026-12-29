@@ -483,6 +483,18 @@ func TestBoxLaunchByHand(t *testing.T) {
 					t.Errorf("the refused launch created %s", p)
 				}
 			}
+			// Expected by a hub, it says why.
+			if err := launch.ExpectStart(u.root+"/run", "u1"); err != nil {
+				t.Fatal(err)
+			}
+			c = exec.Command(argv[0], argv[1:]...)
+			c.Env = []string{"HOME=" + u.home, "XDG_RUNTIME_DIR=" + u.root + "/run", "PATH=/usr/bin:/bin"}
+			if out, err := c.CombinedOutput(); err == nil || !strings.Contains(string(out), want) {
+				t.Errorf("%q: %v %q", argv, err, out)
+			}
+			if why := launch.WhyFailed(u.root+"/run", "u1"); !strings.HasSuffix(why, want) {
+				t.Errorf("%q", why)
+			}
 		})
 	}
 }

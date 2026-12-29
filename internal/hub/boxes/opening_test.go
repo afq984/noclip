@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/box/wire"
 	"github.com/afq984/noclip/internal/hub"
 )
@@ -52,6 +53,8 @@ func TestOpenReasons(t *testing.T) {
 			if c.phase == "starting" {
 				f.install(t, m, b.ID)
 				check(t, f.starting(t.Context(), f.want(t, b.ID, "stopped", 1, 0, "")))
+				check(t, launch.ExpectStart(m.runtime, b.ID))
+				launch.StartFailed(m.runtime, b.ID, errors.New("no program"))
 			} else {
 				b, _ = f.peer(t, m)
 				if c.phase == "stopping" {
@@ -84,6 +87,9 @@ func TestOpenReasons(t *testing.T) {
 			}
 			wantTold(t, &log)
 			m.changed(b.ID, nil)
+			if last := log.boxes[len(log.boxes)-1]; (last.Why == "no program") != (last.Reason == "start_failed") {
+				t.Fatalf("%+v", last)
+			}
 			wantTold(t, &log, c.told)
 		})
 	}

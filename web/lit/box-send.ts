@@ -69,7 +69,7 @@ const moment = 1000;
  * one row that the hub can't tell apart only the last one's `uid` is there. */
 const awaited = 10_000;
 
-const started = (s: BoxSendState | undefined) =>
+export const started = (s: BoxSendState | undefined) =>
   !!s?.receipt?.includes("started");
 
 const cancelled = (s: BoxSendState) =>

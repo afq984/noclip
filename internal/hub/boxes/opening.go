@@ -39,8 +39,17 @@ func (m *Manager) openBox(ctx context.Context, id string, s Setup) (outputPass, 
 	return p, err
 }
 
-// endedAt is the app's reason for a box found ended, by the phase it was in.
-var endedAt = map[string]string{"starting": "start_failed", "running": "exited"}
+// foundEnded is what the app is told of box b, whose process has gone, by the
+// phase it was in.
+func foundEnded(b box) *found {
+	switch b.Phase {
+	case "starting":
+		return boxStartFailed(b)
+	case "running":
+		return &found{Reason: "exited"}
+	}
+	return &found{}
+}
 
 // attempt also returns what the app is told. It never starts or stops a unit.
 func (m *Manager) attempt(ctx context.Context, r records, id string, s Setup) (p outputPass, now *found, err error) {
@@ -81,7 +90,7 @@ func (m *Manager) attempt(ctx context.Context, r records, id string, s Setup) (p
 		if err := m.finishUnit(contact, r, b, s, false); err != nil {
 			return p, now, err
 		}
-		return p, &found{Reason: endedAt[b.Phase]}, errNotUp
+		return p, foundEnded(b), errNotUp
 	}
 	// A box whose settings can't be read is left alone: it may still run.
 	if _, err = r.settings(contact, id, b.Desired); err != nil {
@@ -127,7 +136,7 @@ func (m *Manager) attempt(ctx context.Context, r records, id string, s Setup) (p
 		if err := m.finishUnit(contact, r, b, s, false); err != nil {
 			return p, now, err
 		}
-		return p, &found{Reason: endedAt[b.Phase]}, errNotUp
+		return p, foundEnded(b), errNotUp
 	}
 	// An agent that ended during the last look only needs another one.
 	for again := true; ; again = false {

@@ -5,9 +5,9 @@ import { customElement, property, state } from "lit/decorators.js";
 import { keyed } from "lit/directives/keyed.js";
 import { SignalWatcher } from "@lit-labs/signals";
 import { boxMachine } from "../shared/box-address.ts";
-import { attachmentName } from "../shared/chat.ts";
 import { deskWidth } from "./file-view.ts";
-import { crumbs, type HubFolderList } from "./folder-list.ts";
+import "./folder-list.ts";
+import type { HubFolderList } from "./folder-list.ts";
 import { openAgentFile } from "./host-file.ts";
 import { icon } from "./icons.ts";
 import type { HubStore } from "./model.ts";
@@ -121,12 +121,6 @@ export class HubFilesView extends SignalWatcher(LitElement) {
     if (!place || !this.offered) return nothing;
     const { online } = this.model;
     const host = this.model.boxes.find((b) => b.kind === "host");
-    const agent = this.model.agents.find(
-      (a) => a.m === place.m && a.term === place.term,
-    );
-    // The agent whose files these are, or else the folder's own name.
-    const title =
-      agent?.label || agent?.name || crumbs(place.folder).at(-1)!.name;
     return html`<section
       class="viewer viewer--file viewer--files side-pane"
       role="dialog"
@@ -147,9 +141,7 @@ export class HubFilesView extends SignalWatcher(LitElement) {
           >
             ${icon("close")}
           </button>
-          <span class="viewer-details"
-            ><b><bdi>${attachmentName(title)}</bdi></b></span
-          >
+          <span class="viewer-details"><b>Files</b></span>
           ${
             this.read === undefined
               ? nothing

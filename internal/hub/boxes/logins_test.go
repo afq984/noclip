@@ -17,8 +17,8 @@ import (
 )
 
 // attachBox is a box that answers one attach: with refused, or else by
-// reading the input and saying says.
-func attachBox(t *testing.T, can []string, refused, says string) (*router, <-chan []byte) {
+// reading as much as input and saying says.
+func attachBox(t *testing.T, can []string, refused, input, says string) (*router, <-chan []byte) {
 	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "login-")
 	check(t, err)
@@ -46,7 +46,7 @@ func attachBox(t *testing.T, can []string, refused, says string) (*router, <-cha
 		if wire.Write(c, wire.Reply{Outcome: "accepted"}) != nil {
 			return
 		}
-		data := make([]byte, len("made-up-login"))
+		data := make([]byte, len(input))
 		if _, err := io.ReadFull(c, data); err != nil {
 			return
 		}
@@ -79,7 +79,7 @@ func TestPutLogin(t *testing.T) {
 		{"old box", "", "", LoginRestart, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r, got := attachBox(t, tc.can, tc.refused, tc.says)
+			r, got := attachBox(t, tc.can, tc.refused, "made-up-login", tc.says)
 			if result := r.putLogin(context.Background(), login); result != tc.want {
 				t.Fatalf("%s, not %s", result, tc.want)
 			}

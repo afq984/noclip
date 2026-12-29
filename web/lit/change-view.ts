@@ -23,7 +23,7 @@ import {
   rowsOfComment,
   sentID,
 } from "./change-comments.ts";
-import { latestRevision } from "./change-card.ts";
+import { fromAgent, latestRevision } from "./change-card.ts";
 import {
   changeHunks,
   changeNotes,
@@ -1017,6 +1017,14 @@ export class HubChangeView extends SignalWatcher(LitElement) {
     void this.model.online;
     const title = attachmentName(content?.title ?? place.title);
     const latest = this.latest();
+    // The conversation it lies on: a revision that another agent presented says whose.
+    const under = this.model.agent?.box;
+    const from = fromAgent(
+      this.model,
+      place.box,
+      under?.box === place.box ? under.agent : undefined,
+      content?.agent,
+    );
     return html`<section
       class="viewer viewer--file viewer--change side-pane"
       role="dialog"
@@ -1051,7 +1059,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
                     ></span>
                   </button>`
                 : `Revision ${place.revision}`
-            }${content ? html` · ${this.summary(content)}` : nothing}</small
+            }${from}${content ? html`<span class="change-summary"> · ${this.summary(content)}</span>` : nothing}</small
           >
         </span>
         ${

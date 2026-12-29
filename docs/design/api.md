@@ -586,7 +586,7 @@ Ask = {"id":"dlg_7kq2…","hash":"9f1c…","exact":"77ab…","kind":"permission"
 - **`open`:** a row's says that `conv.open` of `m` and `key` would give the conversation now: the machine is linked,
   or the hub reads it itself. `"open":true` in the query asks for only those.
 - **What the hub adds** to what it has seen in terminals, with no writes:
-  - Host agents' conversations (`m` is `box:host`, Claude Code), from the hub's records, `live` while the agent runs
+  - Host agents' conversations (`m` is `box:host`, Claude Code and Codex), from the hub's records, `live` while the agent runs
     and then `term` is its ID. Other boxes' aren't listed. One also seen in a terminal is that one row: the
     terminal's while it runs there, else the host agent's. With boxes off, host agents' conversations aren't listed as this computer's.
   - This computer's Claude Code and Codex conversations from their files (`~/.claude/projects`,
@@ -1041,7 +1041,7 @@ Any start or stop can also fail `setup`, and a stop can end `outcome_unknown`.
 | `setup` | The hub can't set up or manage boxes on its host. A creation finds a folder it can't use, or a login file it can't copy (`detail.file`), before it saves a box. When the host refused something, `msg` says what. | Fix the host, then retry. |
 | `incomplete` | Creation stopped part way. `detail.file` names the login file it failed on, when known. | Create another box, with a new key. |
 | `pending_install` | Created, not installed. | Start, or repeat the creation. |
-| `start_failed` | The box was launched and didn't come up. | Start again. |
+| `start_failed` | The box was launched and didn't come up. `Box.why` says why, where noclip's own launcher failed. | Start again. |
 | `cancelled` (reply only) | A Stop overtook this start. | See the box's status. |
 | `exited` | The box is confirmed gone without a Stop, as after the computer restarts. | Start again, or Stop to dismiss it. |
 | `check_failed` | The hub couldn't check the box. It isn't known to have exited, or to be stopped. | Try again. |
@@ -1054,6 +1054,10 @@ Any start or stop can also fail `setup`, and a stop can end `outcome_unknown`.
 | `closed` | The hub won't serve this box, as when it can't read the box's record. Every request for it is refused but `box.stop`, which says `ok` once its unit is gone and changes no record: the box stays `closed`, and is never retired or deleted. Other boxes aren't affected. | Stop still works and ends its processes. The hub's log says why. |
 
 `Box.agent` names the agent that `stalled` or `recovery_failed` is about.
+
+`Box.why`, only with `start_failed`, is the launcher's own error as one plain line of at most 512 bytes, with the home as
+`~`. It is absent where the launcher went as far as it goes: what bubblewrap, pasta or the box's processes print is only
+in the unit's journal.
 
 `exited` is saved: a stopped box reads it until it starts again or the user stops it. A Stop that the hub's end cut off
 counts as the user's Stop. `start_failed`, `check_failed`, `unit_active` and `settings_changed` are the hub's memory of
@@ -1085,7 +1089,8 @@ it only checks and saves nothing. `remove` answers `ok`, also if the folder isn'
 (over 256 bytes), `too_many` (32), `holds` (`what`: `noclip`, `box`, `system`, `keys`) or `nested` (`what`: the listed
 folder that it lies in or holds). `box.create` takes `bindMounts: [{path, write?}]`: if one is refused, no box is
 made and `detail.folder` is that `path` as sent. The same folder twice is refused (`why: "twice"`). Each box in the list that can have bind mounts has `bindMounts`, `[]` with none:
-`{path, write?, state?, why?, keys?}`. No `state` is as listed; a running box also has `next` (from its next start),
+`{path, at, write?, state?, why?, keys?}`. `at` is the folder in the box (`/host/home/…`), as `agent.start` takes it and an
+agent's `cwd` has it. No `state` is as listed; a running box also has `next` (from its next start),
 `removed` (until then), `out` (left out of this start, `why`: `gone`, `link`, `no_access`, `protected`, `failed`) and
 `unknown` (the hub can't tell).
 
@@ -1109,7 +1114,7 @@ resolver, so private names may be visible.
 | `agent.start{key,box,harness,folder?,mode?,model?,effort?,name?,message?,session?,acceptIncompleteScan?}` | `ok{box,agent,run}` once saved, before the harness is ready | `box_unavailable` (also while recovering), `not_supported`, `rid_conflict`, `outcome_unknown`; with `session` also `session_taken`, `agent_state` (`session_move`), `session_held`, `scan_failed`, `scan_incomplete` | The same agent, even a failed one; a new try needs a new key. | driver starting, initializing, then live, failed or unconfirmed |
 | `agent.stop{key,box,run}` | `ok` once saved; not proof of exit | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the current one) | Same key: `ok`. A new key once it's stopping: `agent_state`. | stopping, then stopped, stopping with a `loss`, or unconfirmed (exit_unknown) |
 | `agent.endLeft{box,commands}`, `box` as `{box,agent}`; `commands` as in the agent's `left`, at most 64 | `ok` once signalled, or gone already | `not_found`, `bad_request`, `box_unavailable`, `outcome_unknown` | Ends nothing else: a command is named by run, PID and start. | the record's `left` |
-| `agent.resume{key,box,run,acceptIncompleteScan?}`, `run` from `driver.run` | `ok{run}` once saved, the new run | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the latest; else not offered, or `session_move`), `not_supported` (a harness that this hub can't start), `session_held`, `scan_failed`, `scan_incomplete`, `mode_unknown`, `rid_conflict`; on the host `bad_request` for its folder | The same attempt. | driver starting; `outcome` stays until it is live |
+| `agent.resume{key,box,run,acceptIncompleteScan?}`, `run` from `driver.run` | `ok{run}` once saved, the new run | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the latest; else not offered, or `session_move`), `not_supported` (a harness that this hub can't start), `session_held`, `scan_failed`, `scan_incomplete`, `mode_unknown`, `rid_conflict`; `bad_request` for its folder, as for `agent.start` | The same attempt. | driver starting; `outcome` stays until it is live |
 | `agent.models{box}` | `ok{models,value?,effort?}` | `box_unavailable`, `agent_state` (the driver's state, or its `reason`), `not_supported`, `outcome_unknown` (no answer in 5 s) | Asks again. | the record's `model` and `effort` |
 | `agent.commands{box}` | `ok{commands}`, empty until the harness has said any | `box_unavailable` (only while boxes are off) | Reads again. | none |
 | `agent.configure{key,box,run,model?,effort?}`, at least one of the two | `ok{value?,effort?}`: what holds then, or with `modelNextTurn` from the next turn on | `box_unavailable`, `agent_state` (as `agent.models`, or `run_changed`), `not_supported` (not in the list), `harness_refused` with the harness's sentence in `msg`, `rid_conflict`, `outcome_unknown` (no answer in 5 s) | Changes nothing again, and says what holds now. After `outcome_unknown` a new key is harmless. With `modelNextTurn` the key isn't remembered: it picks the same again, also over a later pick. | the record's `model` and `effort` |
@@ -1160,11 +1165,15 @@ resolver, so private names may be visible.
   sends the same request again, never a new key. `ok` comes when the start has been sent, and in a box that doesn't
   answer only after 10 s, though the agent is saved at once: the app mustn't call a start failed before that.
   Refused whatever the box's state:
-  - `folder`: any folder the box can use, as the box sees it: absolute, or relative to its home (`~` and `~/…` too). A bind mount is
-    one, under `/host`. Within its budget, with no control character and no empty, `.`
+  - `folder`: any folder the box can use, as the box sees it: absolute, or relative to its home (`~` and `~/…` too).
+    Within its budget, with no control character and no empty, `.`
     or `..` part, else `bad_request`. A path outside what the box mounts is `bad_request` with `detail.reason: "folder"`.
+    Under `/host` that is any folder but the bind mounts that the running box has and the folders in them, also one that a
+    link leads out of them. The hub asks the box whether the folder is there. If it isn't, nothing is saved, and `detail`
+    is as on the host: `why` is `missing`, `not_folder` or `no_access`, and `folder` has the box's home as `~`. If the box
+    doesn't answer within 3 s, the start goes on, and fails if the folder isn't there.
     `work`, which the app offers in a box that has run nothing, is made in the box's home if nothing has that name.
-    Whatever the box put there is left as it is, and a start in any other folder that's missing fails.
+    Whatever the box put there is left as it is.
   - `folder` on the host: any existing folder the user can enter, `~` and `~/…` included, but none in a box's home or
     journals: there the box writes what a host agent would trust, hooks included. Links are followed first, and the
     agent starts in the folder they lead to. A refused folder is `bad_request` with
@@ -1818,11 +1827,12 @@ shows a card, the app opens the change beside it, and comments on its lines go w
   conversation, the newest first, as many as fit one message, with `more` for the rest; each with the `bytes` of its
   diffs, including any left out, and `used` and `limit` in bytes for the whole hub. If the first change alone
   is too large, include its newest revisions that fit. Use `revisions[0].revision` as its total when deleting.
+  Each revision has the `agent` that presented it, as an agent may go on with another's change.
   `more` counts omitted changes only. The limit is 100 MiB of raw diffs across all revisions.
   A presentation that would exceed it fails. Only the owner deletes changes.
 - `change.open {box, change, revision}` gets `change.content` with `latest` (the newest revision number)
   and two addresses on the hub, good as long as a file's. Open the requested revision even if a newer one exists.
-  `content` serves `{title, at, files}`, `files` as a tool step's `diff` has them, at most 500 files and 20,000 lines.
+  `content` serves `{title, at, agent, files}`, `files` as a tool step's `diff` has them, at most 500 files and 20,000 lines.
   `comments` serves the comments sent on any revision of the change, without those of messages that were cancelled or
   refused, oldest first. In this trial comments stay on their original revision. Neither GET is cached.
   Both return 200 JSON, 403 for an expired ticket, 404 for missing data, 422 for unreadable data or 503 when busy.
@@ -2016,7 +2026,7 @@ don't fit a box agent, whose real IDs alone come to more; these figures are this
 
 | What | Limit |
 |---|---|
-| `label`, `folder`, `model` and `effort`, `name` | 64, 256, 128, 64 B; no control character (Unicode's Cc); a longer one is refused |
+| `label`, `folder`, `model` and `effort`, `name` | 64, 256, 128, 64 B; no control character (Unicode's Cc); a longer one is refused. A folder's leading `/host` doesn't count |
 | The list of `agent.models` | 32 KiB; a `value` or an effort 128 B, a `name` 64 B, a `description` 256 B; what doesn't fit is left out |
 | The list of `agent.commands` | 64 KiB; a `name` or alias 256 B, 8 aliases, a `hint` 128 B, a `description` 200 B; entries that don't fit are left out from the end. Of Codex's list first the skills that have gone, the longest gone first; then skills lose their `description`; `compact` and `review` stay |
 | One item of `questions`, its header and options included | 1,024 B. Over that, the options' descriptions go first, then the questions' text, the longest first; headers and labels stay while they fit. Where those of all don't, questions are left out from the end, counted in `moreParts`. Marked `clipped` |

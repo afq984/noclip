@@ -90,9 +90,7 @@ func (r *router) stopInput(ctx context.Context, k child, q request) (input, erro
 		return s, err
 	}
 	if send {
-		call, cancel := context.WithTimeout(ctx, time.Second)
-		s, err = r.writeSaved(call, w, s, nil)
-		cancel()
+		s, err = r.writeSaved(ctx, w, s, nil, &boxTime{time.Second})
 	}
 	// A timed-out interrupt or disconnected caller still owes the close.
 	return s, errors.Join(err, r.recoverClose(context.WithoutCancel(ctx), k))
@@ -109,8 +107,6 @@ func (r *router) recoverClose(ctx context.Context, k child) error {
 	if k.Box != r.local.id || k.Instance != r.client.Instance() {
 		return errStale
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
 	db := r.local.db.DB
 	args := []any{k.Box, k.Instance, k.Process, k.Job, k.ID, r.local.runtime}
 	var state string
@@ -124,7 +120,9 @@ func (r *router) recoverClose(ctx context.Context, k child) error {
 		return errStale
 	}
 	// An agent released meanwhile is gone, which is what the close was for.
-	if err := r.client.CloseInput(ctx, k.Process); err != nil {
+	call, cancel := context.WithTimeout(ctx, 5*time.Second) // for the box, not the database
+	defer cancel()
+	if err := r.client.CloseInput(call, k.Process); err != nil {
 		if reply, ok := errors.AsType[*client.ReplyError](err); ok && reply.Message == "unknown process" && r.releasing(ctx, k) {
 			return nil
 		}

@@ -24,6 +24,7 @@ func Number(id string) (int64, bool) {
 type Revision struct {
 	Revision int `json:"revision"`
 	transcript.ChangeInfo
+	Agent string `json:"agent"` // that presented it
 }
 
 type summary struct {
@@ -67,14 +68,14 @@ func Listed(ctx context.Context, db *store.Store, box, agent string) (List, erro
 			}
 			entry.Change = fmt.Sprintf("c%d", number)
 			left -= 96 // change, bytes, revisions and delimiters
-			history, err := c.QueryContext(ctx, `SELECT revision,title,at,files,added,removed FROM change_revisions
+			history, err := c.QueryContext(ctx, `SELECT revision,title,at,files,added,removed,agent FROM change_revisions
    WHERE box=? AND number=? ORDER BY revision DESC`, box, number)
 			if err != nil {
 				return err
 			}
 			for history.Next() {
 				var r Revision
-				if err := history.Scan(&r.Revision, &r.Title, &r.At, &r.Files, &r.Added, &r.Removed); err != nil {
+				if err := history.Scan(&r.Revision, &r.Title, &r.At, &r.Files, &r.Added, &r.Removed, &r.Agent); err != nil {
 					history.Close()
 					return err
 				}
@@ -103,6 +104,36 @@ func Listed(ctx context.Context, db *store.Store, box, agent string) (List, erro
 	return out, err
 }
 
+// maxOthers bounds what Others gives, for an answer that has to stay small.
+const maxOthers = 100
+
+// Others are the revisions before rev that another agent presented, the first
+// ones first, and whether several agents did. An agent's own are those of its
+// conversation too, as in Listed.
+func Others(ctx context.Context, c *sql.Conn, box, agent string, n int64, rev int) (out []int, several bool, err error) {
+	rows, err := c.QueryContext(ctx, `SELECT revision,agent FROM change_revisions r WHERE box=?1 AND number=?2 AND revision<?3 AND agent<>?4
+ AND NOT EXISTS (SELECT 1 FROM box_drivers d WHERE d.box=?1 AND d.agent=?4 AND d.session<>'' AND (d.harness,d.session)=(r.harness,r.session))
+ ORDER BY revision LIMIT ?5`, box, n, rev, agent, maxOthers)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	var first string
+	for rows.Next() {
+		var r int
+		var by string
+		if err := rows.Scan(&r, &by); err != nil {
+			return nil, false, err
+		}
+		if out == nil {
+			first = by
+		}
+		several = several || by != first
+		out = append(out, r)
+	}
+	return out, several, rows.Err()
+}
+
 func Latest(ctx context.Context, db *store.Store, box string, n int64, rev int) (int, error) {
 	var latest int
 	err := db.DB.QueryRowContext(ctx, `SELECT revision FROM change_revisions WHERE box=?1 AND number=?2
@@ -124,6 +155,7 @@ func Delete(ctx context.Context, db *store.Store, box string, n int64) error {
 type Content struct {
 	Title string                `json:"title"`
 	At    int64                 `json:"at"`
+	Agent string                `json:"agent"` // that presented it
 	Files []transcript.FileDiff `json:"files"`
 }
 
@@ -133,8 +165,8 @@ func Read(ctx context.Context, db *store.Store, box string, n int64, rev int) (C
 	var out Content
 	var raw []byte
 	var parser, size, count int
-	err := db.DB.QueryRowContext(ctx, `SELECT title,at,parser,bytes,files,diff FROM change_revisions LEFT JOIN change_diffs USING(accepted)
- WHERE box=? AND number=? AND revision=?`, box, n, rev).Scan(&out.Title, &out.At, &parser, &size, &count, &raw)
+	err := db.DB.QueryRowContext(ctx, `SELECT title,at,agent,parser,bytes,files,diff FROM change_revisions LEFT JOIN change_diffs USING(accepted)
+ WHERE box=? AND number=? AND revision=?`, box, n, rev).Scan(&out.Title, &out.At, &out.Agent, &parser, &size, &count, &raw)
 	if err != nil {
 		return out, err
 	}

@@ -195,7 +195,14 @@ func TestPowerPublishFails(t *testing.T) {
 }
 
 func TestPowerStartFailed(t *testing.T) {
-	u, log := powerUnit(t)
+	u, log := testUnit(t), &told{}
+	u.m.OnChange(func(b hub.Box) {
+		log.boxes = append(log.boxes, b)
+		// A hub that ended now would come back to this start, not to an earlier one's reason.
+		if why := launch.WhyFailed(u.s.RuntimeDir, u.id); b.Phase == "starting" && why != "" {
+			t.Errorf("starting with %q", why)
+		}
+	})
 	unit := u.s.Unit
 	u.s.Unit = func(ctx context.Context, id, op string) (string, error) {
 		out, err := unit(ctx, id, op)
@@ -206,6 +213,35 @@ func TestPowerStartFailed(t *testing.T) {
 	}
 	powerFailed(t, u.set(t.Context(), true), "box_failed", "start_failed")
 	wantTold(t, log, "starting  ", "stopped  start_failed")
+
+	// The launcher's words are the app's until the next start.
+	says := errors.New("the box's home " + u.s.Home + "/boxes/x:\nnot a directory, nor \"" + u.s.Home + "/y\" or /mnt" + u.s.Home + "/z")
+	why := func() string {
+		t.Helper()
+		b, err := u.view(t.Context(), u.id, u.m.found[u.id])
+		check(t, err)
+		return b.Why
+	}
+	if got := why(); got != "" {
+		t.Fatal(got)
+	}
+	failing := u.s.Unit
+	u.s.Unit = func(ctx context.Context, id, op string) (string, error) {
+		if op == "start" && says != nil {
+			launch.StartFailed(u.s.RuntimeDir, id, says)
+		}
+		return failing(ctx, id, op)
+	}
+	powerFailed(t, u.set(t.Context(), true), "box_failed", "start_failed")
+	if got := why(); got != "the box's home ~/boxes/x: not a directory, nor \"~/y\" or /mnt"+u.s.Home+"/z" {
+		t.Fatal(got)
+	}
+	says = nil
+	powerFailed(t, u.set(t.Context(), true), "box_failed", "start_failed")
+	if got := why(); got != "" {
+		t.Fatal(got)
+	}
+	log.take()
 }
 
 // A stop that can't be confirmed is unknown, and no start happens past it.

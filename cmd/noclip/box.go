@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 
 	"github.com/afq984/noclip/internal/box/launch"
@@ -17,6 +19,14 @@ const (
 	netStage = "box-net"
 	boxStage = "box-launch"
 )
+
+// startFailed ends a stage of the launcher of a box, or of the host's, that
+// couldn't go on, and leaves why for the hub.
+func startFailed(what, id string, err error) {
+	fmt.Fprintf(os.Stderr, "noclip %s: %v\n", what, err)
+	launch.StartFailed(os.Getenv("XDG_RUNTIME_DIR"), id, err)
+	os.Exit(1)
+}
 
 // boxConfig reads `noclip box start ID`. It uses only the environment's home
 // and XDG folders and the box's settings file, never the hub's state.

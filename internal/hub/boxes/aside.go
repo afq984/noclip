@@ -157,9 +157,7 @@ func (x *liveLoop) finishReleases(ctx context.Context) error {
 		return err
 	}
 	for _, p := range all {
-		call, cancel := context.WithTimeout(ctx, callTimeout)
-		err := x.release(call, p.child, outputPass{}, false)
-		cancel()
+		err := x.release(ctx, p.child, outputPass{}, false)
 		switch {
 		case err == nil:
 			x.m.convs.ended(p.AgentRun)

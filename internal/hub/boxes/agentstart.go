@@ -95,11 +95,11 @@ type Taken struct{ Box, Agent string }
 func (t Taken) Error() string { return "the session is agent " + t.Agent + "'s" }
 
 // HostConversations is, as SQL from FROM on, the host's drivers that have a
-// Claude Code conversation. One that failed to take a session over before it
+// conversation whose file history.Computer lists. One that failed to take a session over before it
 // was ready doesn't have it: it can be taken over again.
-const HostConversations = `FROM box_drivers d JOIN box_starts s USING(box,job)
+const HostConversations = `FROM box_drivers d JOIN ` + starts + ` s USING(box,job)
 	LEFT JOIN box_processes p USING(box,instance,process)
-	WHERE d.box='` + launch.HostID + `' AND d.harness='claude' AND d.session<>''
+	WHERE d.box='` + launch.HostID + `' AND d.harness IN ('claude','codex') AND d.session<>''
 	AND NOT (s.operation='attach' AND d.disposition='ended' AND coalesce(p.startup,'')<>'ready')`
 
 // ClaudeModes are what a Claude Code agent can be started in, the default first.
@@ -121,7 +121,8 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 	if !ok {
 		return none, ErrNotOpen
 	}
-	if !s.Unboxed && q.Folder != "" && !mounted(s.Home, q.Folder) {
+	bound := !s.Unboxed && inFolder(q.Folder, bindDir)
+	if !s.Unboxed && q.Folder != "" && !bound && !mounted(s.Home, q.Folder) {
 		return none, ErrFolder
 	}
 	if q.Session != "" && q.Harness != "claude" { // whose conversations alone can be taken over
@@ -198,6 +199,17 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 			return none, ErrNotOffered
 		}
 	}
+	// The app offers starterFolder where no agent has run, so nobody has made it
+	// yet. Of any other folder, the box says whether it's there.
+	switch {
+	case bound:
+		err = m.inBind(ctx, open, q.Folder)
+	case !s.Unboxed && q.Folder != "" && q.Folder != starterFolder:
+		_, err = open.look(ctx, inHome(open.home, q.Folder))
+	}
+	if err != nil {
+		return none, err
+	}
 	var files *Attachments
 	if ids, ok := attached(q.Message.blocks()); ok {
 		if m.files == nil || !h.Files {
@@ -246,8 +258,7 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 	}
 	intent.Agent = agentID(newest, time.Now())
 	in.first, in.files, in.asked = q.Message, files, q.asked
-	// The app offers starterFolder where no agent has run, so nobody has made
-	// it. If it can't be made, the start fails as in any missing folder.
+	// If it can't be made, the start fails.
 	if !s.Unboxed && q.asked == nil && q.Folder == starterFolder && s.MakeWork != nil {
 		if err := s.MakeWork(b.ID); err != nil {
 			log.Printf("box %s: ~/%s: %v", b.ID, starterFolder, err)
@@ -264,8 +275,8 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 // conversation, when it may.
 func (m *Manager) takeOver(ctx context.Context, q AgentStart) (folder, name string, err error) {
 	var agent string
-	err = m.store.DB.QueryRowContext(ctx, "SELECT d.agent "+HostConversations+" AND d.session=? ORDER BY d.agent DESC LIMIT 1",
-		q.Session).Scan(&agent)
+	err = m.store.DB.QueryRowContext(ctx, "SELECT d.agent "+HostConversations+" AND (d.harness,d.session)=(?,?) ORDER BY d.agent DESC LIMIT 1",
+		q.Harness, q.Session).Scan(&agent)
 	switch {
 	case err == nil:
 		return "", "", Taken{q.Box, agent}
@@ -336,9 +347,9 @@ func (m *Manager) launch(ctx context.Context, open *router, intent startIntent, 
 	return StartedAgent{got.Agent, got.Job}, nil
 }
 
-// mounted reports whether a box has the folder: under its home, which appears
-// where the user's is, under /tmp or a system folder. A relative one is under
-// the home.
+// mounted reports whether every box has the folder: under its home, which
+// appears where the user's is, under /tmp or a system folder. A relative one is
+// under the home. A box's bind mounts are inBind's.
 func mounted(home, folder string) bool {
 	if !path.IsAbs(folder) {
 		folder = path.Join(home, folder)

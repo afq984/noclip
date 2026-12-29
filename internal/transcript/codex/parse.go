@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-const Version = "codex8"
+const Version = "codex9"
 
 var hookWrapper = regexp.MustCompile(`(?s)^<hook_prompt(?:[[:space:]]+([^>]*))?>(.*)</hook_prompt>$`)
 var hookRunID = regexp.MustCompile(`(?:^|[[:space:]])hook_run_id[[:space:]]*=`)
@@ -137,6 +137,7 @@ func Parse(v *t.Value, ctx t.Context) (got []t.Event) {
 			}
 			r := &t.ToolResult{Channel: t.ParseChannelResult(t.StripANSI(text)), CallID: t.Pick(p, "call_id", "id"), Status: status, Clip: t.Clip{Text: t.StripANSI(text)}, Lines: t.Lines(t.StripANSI(text)), Exit: exit}
 			if sub == "custom_tool_call_output" && (p.Get("name").String() == "" || p.Get("name").String() == "exec") {
+				r.Script = true
 				if r.Channel == nil {
 					r.More = &t.More{}
 					r.Status = "ok"

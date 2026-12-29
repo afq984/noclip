@@ -11,6 +11,26 @@ import (
 
 const made = `{"ok":true,"change":"c7","revision":2,"files":1,"added":3,"removed":1}` + "\n"
 
+// The command says which of the change's revisions aren't the agent's.
+func TestPresentOnAnotherAgentsChange(t *testing.T) {
+	others := []struct{ sent, said string }{
+		{"[1]", "Revision 1 is another agent's.\n"},
+		{"[1,2]", "Revisions 1 and 2 are another agent's.\n"},
+		{`[1,2],"several":true`, "Revisions 1 and 2 are other agents'.\n"},
+		{"[1,2,3]", "Revisions 1–3 are another agent's.\n"},
+		{"[1,2,4,5,6,9]", "Revisions 1, 2, 4–6 and 9 are another agent's.\n"},
+	}
+	h := listen(t, filepath.Join(t.TempDir(), "sock"), func(i int) string {
+		return strings.Replace(made, `"removed":1`, `"removed":1,"others":`+others[i].sent, 1)
+	})
+	for _, o := range others {
+		code, out, errs := command(h.path, "--- a\n+++ b\n@@ -1 +1 @@\n-a\n+b\n", quick, "present", "--change", "c7")
+		if _, rest, _ := strings.Cut(out, "\n"); code != done || rest != o.said {
+			t.Error(code, out, errs)
+		}
+	}
+}
+
 func TestPresent(t *testing.T) {
 	dir := t.TempDir()
 	h := listen(t, filepath.Join(dir, "sock"), func(i int) string {

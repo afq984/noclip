@@ -70,7 +70,7 @@ func (r *router) firstInput(ctx context.Context, k child, epoch uint64) error {
 	if !send {
 		return errStale
 	}
-	_, err = r.writeSaved(call, w, s, nil)
+	_, err = r.writeSaved(call, w, s, nil, nil)
 	return err
 }
 

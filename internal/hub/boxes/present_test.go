@@ -2,6 +2,7 @@ package boxes
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/history"
 	"github.com/afq984/noclip/internal/msgwire"
 	"github.com/afq984/noclip/internal/transcript"
+	"github.com/afq984/noclip/internal/transcript/codex"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
@@ -93,6 +95,46 @@ func TestPresentChange(t *testing.T) {
 	}
 }
 
+// An agent may go on with another's change, and is told whose the earlier
+// revisions are. One that took over a conversation goes on with its own.
+func TestPresentOnAnothersChange(t *testing.T) {
+	f := newTalkers(t)
+	first, second, third := f.owner(t, "host", "first"), f.owner(t, "host", "second"), f.owner(t, "host", "third")
+	q := msgwire.Request{Op: "present", Key: "k", Title: "Start page", Diff: []byte("--- a\n+++ b\n@@ -1 +1 @@\n-a\n+b\n")}
+	present := func(who StartedAgent, key, change string, rev int, others ...int) {
+		t.Helper()
+		q.Key, q.Change = key, change
+		for range 2 { // the same again gives the same
+			if a := f.request(t, "host", who, q); !a.OK || a.Revision != rev || !slices.Equal(a.Others, others) || a.Several != (who == third) {
+				t.Fatalf("%+v", a)
+			}
+		}
+	}
+	present(first, "one", "", 1)
+	present(second, "one", "c1", 2, 1)
+	present(first, "two", "c1", 3, 2)
+	present(second, "two", "c1", 4, 1, 3)
+	present(second, "one", "c1", 2, 1) // sent again, it knows no later one
+	_, out, _ := f.command(t, second, string(q.Diff), "present", "--change", "c1")
+	if _, said, _ := strings.Cut(out, "\n"); said != "Revisions 1 and 3 are another agent's.\n" {
+		t.Fatal(out)
+	}
+	present(first, "three", "c1", 6, 2, 4, 5)
+	present(third, "one", "c1", 7, 1, 2, 3, 4, 5, 6)
+	_, out, _ = f.command(t, third, string(q.Diff), "present", "--change", "c1")
+	if _, said, _ := strings.Cut(out, "\n"); said != "Revisions 1–6 are other agents'.\n" {
+		t.Fatal(out)
+	}
+	_, err := f.db.DB.Exec("DELETE FROM change_revisions WHERE agent=?", third.Agent)
+	check(t, err)
+	var session string
+	check(t, f.db.DB.QueryRow("SELECT session FROM box_drivers WHERE agent=?", second.Agent).Scan(&session))
+	// Its own had another conversation, as before a /clear.
+	_, err = f.db.DB.Exec("UPDATE change_revisions SET session=CASE agent WHEN ? THEN ? ELSE 'before' END", first.Agent, session)
+	check(t, err)
+	present(second, "three", "c1", 7)
+}
+
 func TestPresentedCards(t *testing.T) {
 	f := newTalkers(t)
 	who := f.owner(t, "host", "presenter")
@@ -134,6 +176,24 @@ func TestPresentedCards(t *testing.T) {
 	got := past([]transcript.Event{{Result: &transcript.ToolResult{Clip: transcript.Clip{Text: first}}}})
 	if got[0].Result.Presented == nil {
 		t.Fatal(session)
+	}
+	// A Codex script prints what its command printed: one card for both.
+	words := string(asJSON(first))
+	cards := 0
+	for _, row := range []string{
+		`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"i","command":["sh","-c","git diff | noclip-msg present"],"status":"completed","exit_code":0,"aggregated_output":` + words + `}}}`,
+		`{"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"s","output":[{"type":"input_text","text":"Script completed"},{"type":"input_text","text":` + words + `}]}}`,
+	} {
+		v, err := transcript.Decode([]byte(row))
+		check(t, err)
+		for _, e := range past(codex.Parse(v, transcript.Context{})) {
+			if e.Result != nil && e.Result.Presented != nil {
+				cards++
+			}
+		}
+	}
+	if cards != 1 {
+		t.Fatal(cards)
 	}
 	check(t, changes.Delete(t.Context(), f.db, "host", 1))
 	if a := string(asJSON(card(who.Agent, first))); a != `{"change":"c1","revision":1,"deleted":true}` {

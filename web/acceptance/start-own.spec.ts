@@ -121,6 +121,72 @@ test("the choices are off while a start is being saved", async ({ page }) => {
   await expect(again(page).or(page.getByTestId("transcript"))).toBeVisible();
 });
 
+// What New agent ticks or drops by itself as it opens is this tab's alone.
+for (const what of ["the only box is ticked", "a dead folder is dropped"])
+  test(`another tab's newer draft stays when ${what}`, async ({
+    page,
+    context,
+  }) => {
+    const only = what === "the only box is ticked";
+    const route = `/?mock=1&scenario=${only ? "box-running" : "boxes"}`;
+    const ready = async (tab: Page) => {
+      // At a desk, the list stands beside what's open.
+      await tab.setViewportSize({ width: 1280, height: 800 });
+      await tab.goto(route);
+      await expect(tab.getByTestId("app-ready")).toBeVisible();
+    };
+    const open = (tab: Page) =>
+      tab.getByRole("button", { name: "New agent" }).first().click();
+    await ready(page);
+    if (!only) {
+      // A start in a folder that no agent becomes ready in.
+      await open(page);
+      await place(page, "Box api").click();
+      await screen(page)
+        .getByRole("button", { name: "Another folder…" })
+        .click();
+      const sheet = page.getByRole("dialog", {
+        name: /^(Another folder|Where)$/,
+      });
+      await sheet.getByLabel("Folder", { exact: true }).fill("typo");
+      await sheet.getByRole("button", { name: "Use ~/typo" }).click();
+      await field(page).fill("Say hello");
+      await page.evaluate(() => window.__mockHub!.failNextBox("init_failed"));
+      await start(page).click();
+      await expect(page.getByTestId("start-failed")).toBeVisible();
+    }
+    const other = await context.newPage();
+    await ready(other);
+    await open(other);
+    await field(other).fill("Words from the other tab");
+    // Saved, by what a reload of that tab has.
+    await other.reload();
+    await expect(field(other)).toHaveValue("Words from the other tab");
+    await other.close();
+    await open(page);
+    await expect(
+      screen(page).locator('.place[aria-pressed="true"]'),
+    ).toHaveCount(only ? 1 : 0);
+    await page.waitForTimeout(500);
+    await page.reload();
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+    if (!(await screen(page).count())) await open(page);
+    await expect(field(page)).toHaveValue("Words from the other tab");
+  });
+
+test("an agent is Starting until its first message is in", async ({ page }) => {
+  await newAgent(page);
+  await field(page).fill("Make a start page");
+  // The hub takes the message and hears nothing of it yet.
+  await page.evaluate(() => window.__mockHub!.failNextBox("unacknowledged"));
+  await start(page).click();
+  const chat = page.getByTestId("conversation");
+  await expect(chat.locator("header").first()).toContainText("Starting…");
+  await expect(
+    page.getByTestId("agent-row").filter({ hasText: "Starting…" }),
+  ).toHaveCount(1);
+});
+
 test("Start again leaves a form that holds something else as it is", async ({
   page,
 }) => {

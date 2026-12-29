@@ -84,6 +84,9 @@ type Service struct {
 	AgentMap   func() map[string]AgentInfo
 	Self       func() *Subagent // for a subagent's
 	promptHash bool
+	// repeated says that another row near this one tells what it does, and more.
+	// A page leaves it out.
+	repeated func(context.Context, *jsonl.Reader, jsonl.Row) (bool, error)
 	// Resolver.Decorate, for this file, and for the page being made: whose
 	// request it is, and what each of its rows goes through.
 	decorate  func(context.Context) (func([]transcript.Event) []transcript.Event, func())
@@ -129,12 +132,16 @@ func (s *Service) startPage() (done func()) {
 	if s.decorate == nil {
 		return func() {}
 	}
-	ctx := s.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	s.mark, done = s.decorate(ctx)
+	s.mark, done = s.decorate(s.context())
 	return done
+}
+
+// context is the request's whose page is being made.
+func (s Service) context() context.Context {
+	if s.ctx == nil {
+		return context.Background()
+	}
+	return s.ctx
 }
 
 func (s Service) base(r *jsonl.Reader) Reply {
@@ -195,7 +202,10 @@ func (s Service) backward(r *jsonl.Reader, end int64, b Budget, anchor bool) (Re
 		if !ok {
 			break
 		}
-		events := s.pageRow(row, r.Gen, agents)
+		events, e := s.pageRow(r, row, agents)
+		if e != nil {
+			return out, e
+		}
 		if len(events) == 0 && len(out.Events) > 0 {
 			// The page only starts earlier, which makes it no bigger. Encoding it
 			// again to see that would grow with the square of such rows.
@@ -321,7 +331,10 @@ func (s Service) Since(c transcript.Cursor, b Budget) (Reply, error) {
 		if !ok {
 			break
 		}
-		events := s.pageRow(row, r.Gen, agents)
+		events, e := s.pageRow(r, row, agents)
+		if e != nil {
+			return out, e
+		}
 		if len(events) == 0 && len(out.Events) > 0 {
 			// Only the cursor and More change, so only their bytes are counted.
 			next, more := s.cursor(r, row.Next), row.Next < r.End

@@ -333,6 +333,11 @@ export type LoginCopy = "copied" | "none" | "failed" | "unknown" | "restart";
 /** A folder of the host that a box has bind-mounted, or is to have. Home is `~`. */
 export interface BindMount {
   path: string;
+  /**
+   * The folder as a start in this box takes it, and as `Agent.cwd` then has it: absolute, under
+   * /host. Absent from a hub that starts no agent there.
+   */
+  at?: string;
   /** Read-write; left out is read-only. */
   write?: true;
   /**
@@ -382,6 +387,9 @@ export interface Box {
   router?: "recovering" | "restart";
   /** What the last attempt found. Whether the box takes work is `router`'s to say. */
   reason?: BoxReason;
+  /** With `reason: "start_failed"`, one line of noclip's own launcher on why, never of what the
+   * box printed. */
+  why?: string;
   /** The agent `stalled` or `recovery_failed` is about. */
   agent?: string;
   /**
@@ -543,6 +551,8 @@ export interface ChangeRevision {
   files: number;
   added: number;
   removed: number;
+  /** The box's agent that presented it. */
+  agent?: string;
 }
 /** A tool result's card. Of a deleted change only its ID and revision are left. */
 export type PresentedChange =
@@ -574,6 +584,8 @@ export interface ChangeContent {
   title: string;
   at: number;
   files: FileDiff[];
+  /** The box's agent that presented it. */
+  agent?: string;
 }
 /** What `change.content`'s `comments` serves: the sent comments on a change, the oldest first. */
 export interface SentChangeComment {

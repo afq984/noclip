@@ -46,7 +46,8 @@ func TestReviewChanges(t *testing.T) {
 		check(t, json.Unmarshal(raw(m), &l))
 		return l
 	}
-	if l := list("l"); len(l.Changes) != 1 || l.Used != 3*int64(len(patch)) || l.Limit != changes.Limit || l.Changes[0].Bytes != 2*int64(len(patch)) || l.Changes[0].Revisions[0].Title != "second" {
+	if l := list("l"); len(l.Changes) != 1 || l.Used != 3*int64(len(patch)) || l.Limit != changes.Limit || l.Changes[0].Bytes != 2*int64(len(patch)) || l.Changes[0].Revisions[0].Title != "second" ||
+		l.Changes[0].Revisions[0].Agent != "b" || l.Changes[0].Revisions[1].Agent != "a" {
 		t.Fatal(l)
 	}
 	if m := ask("bad", "open", 3); get[string](m, "code") != "not_found" {
@@ -65,7 +66,7 @@ func TestReviewChanges(t *testing.T) {
 			t.Fatal(w.Code, w.Body.String())
 		}
 	}
-	fetch(content, 200, `"title":"first"`)
+	fetch(content, 200, `"title":"first","at":5,"agent":"a"`)
 	fetch(comments, 200, "[]")
 	// A second read on the same ticket sees a new quote, but not
 	// the other change or a message the user later cancelled.

@@ -292,6 +292,12 @@ export function boxWhy(box: Box, off = false) {
       return `Couldn't check ${host ? "the host" : "this box"}.`;
     case "incomplete":
       return "It can't start. Create a new box.";
+    case "start_failed":
+      // A host that starts itself has nothing to mend.
+      if (startsItself(box)) return "";
+      return box.why
+        ? `Didn't start: ${box.why}`
+        : "Didn't start. The hub's log says why.";
     case "start_unconfirmed":
     case "stop_unconfirmed":
       return host

@@ -70,7 +70,10 @@ func TestHardPageBudgets(t *testing.T) {
 				if replyBytes(normal) > 64<<10 {
 					pathological = true
 				}
-				events := s.pageRow(row, r.Gen, agents)
+				events, e := s.pageRow(r, row, agents)
+				if e != nil {
+					t.Fatal(e)
+				}
 				for _, ev := range events {
 					if ev.Notice != nil && ev.Notice.Code == "row-overflow" {
 						t.Fatal("body previews should fit without replacing events")

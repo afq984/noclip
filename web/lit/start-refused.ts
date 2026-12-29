@@ -16,10 +16,14 @@ import type { HubStore } from "./model.ts";
 /** A start the hub refused, and what it had asked for: nothing was saved. */
 export type Refusal = Extract<HubMessage, { t: "err" }> & { asked: Place };
 
-const words = {
-  missing: "No such folder: ",
-  not_folder: "Not a folder: ",
-  no_access: "No access to ",
+/** What leads a refused folder's name. A box has its own folders, so it's named. */
+const words = (box?: string) => {
+  const at = box === undefined ? "" : ` in box ${box}`;
+  return {
+    missing: `No such folder${at}: `,
+    not_folder: `Not a folder${at}: `,
+    no_access: box === undefined ? "No access to " : `No access${at}: `,
+  };
 };
 
 // The forms the hub refuses whatever the box's state, with no reason given (`badFolder`,
@@ -27,7 +31,7 @@ const words = {
 const badPath = (folder: string) =>
   folder !== "" &&
   folder !== "/" &&
-  (encodedBytes(folder) - 2 > 256 ||
+  (encodedBytes(folder.replace(/^\/host(?=\/)/, "")) - 2 > 256 ||
     /\p{Cc}/u.test(folder) ||
     folder
       .replace(/^\//, "")
@@ -70,10 +74,12 @@ export function startRefused(
     return html`<p class="box-notice" role="alert">${file || failure}</p>`;
   const detail = refusal.detail;
   const { why, folder, from, boxFolder } = detail ?? {};
+  const at = model.boxes.find((b) => b.box === refusal.asked.box);
+  const said = words(at && at.kind !== "host" ? at.label : undefined);
   const explained =
     detail?.reason === "folder" &&
     !!folder &&
-    (why === "box_home" || (!!why && why in words));
+    (why === "box_home" || (!!why && why in said));
   if (!explained)
     return html`<p class="box-notice" role="alert">
       ${plainFolder(model, refusal) || couldnt("start", refusal)}
@@ -81,7 +87,7 @@ export function startRefused(
   const link = from ? ` (from ${from})` : "";
   if (why !== "box_home")
     return html`<p class="box-notice" role="alert">
-      ${words[why as keyof typeof words]}${attachmentName(folder!)}${attachmentName(link)}
+      ${said[why as keyof typeof said]}${attachmentName(folder!)}${attachmentName(link)}
     </p>`;
   // What noclip does, not what a running agent can't: only the starting folder is checked.
   const box = model.boxes.find((b) => b.box === detail.box);

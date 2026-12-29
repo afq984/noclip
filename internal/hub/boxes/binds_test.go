@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -25,6 +26,9 @@ func TestBindMountList(t *testing.T) {
 	u.m.OnChange(func(b hub.Box) { told = b.BindMounts })
 	rows := func(want ...hub.BindMount) {
 		t.Helper()
+		for i := range want {
+			want[i].At = "/host" + want[i].Path
+		}
 		b, err := u.load(ctx, u.id)
 		check(t, err)
 		if got := bindRows(b, ""); len(got) != len(want) || len(want) > 0 && !reflect.DeepEqual(got, want) {
@@ -72,7 +76,7 @@ func TestBindMountList(t *testing.T) {
 	b, err := u.load(ctx, u.id)
 	check(t, err)
 	b.Home = s.Home
-	if got := bindRows(b, ""); len(got) != 3 || got[2].Path != "~/code" {
+	if got := bindRows(b, ""); len(got) != 3 || got[2].Path != "~/code" || got[2].At != "/host"+s.Home+"/code" {
 		t.Errorf("under the home: %+v", got)
 	}
 	check(t, u.m.RemoveBindMount(ctx, s, u.id, "~/code"))
@@ -265,7 +269,7 @@ func TestBindMountsAfterRestart(t *testing.T) {
 		Mounts: []launch.BindMount{{Bind: launch.Bind{Path: "/work"}, Given: true}}})
 	check(t, err)
 	check(t, os.WriteFile(path, data, 0600))
-	want := []hub.BindMount{{Path: "/work"}}
+	want := []hub.BindMount{{Path: "/work", At: "/host/work"}}
 	u.restart(t)
 	listed, err := Listed(t.Context(), u.db)
 	check(t, err)
@@ -291,4 +295,92 @@ func TestBindMountsAfterRestart(t *testing.T) {
 	if len(told) == 0 {
 		t.Error("never told")
 	}
+}
+
+// ownBindDir gives a test a folder of its own for /host. It is called before the
+// fleet is made, so that it's put back when nothing of the fleet runs that may
+// read it.
+func ownBindDir(t *testing.T) {
+	t.Helper()
+	was := bindDir
+	bindDir = filepath.Join(t.TempDir(), "host")
+	t.Cleanup(func() { bindDir = was })
+}
+
+// reportBinds is the launcher's report of what a run has bind-mounted.
+func (f *fleet) reportBinds(t *testing.T, id, invocation string, mounts ...launch.BindMount) {
+	t.Helper()
+	data, err := json.Marshal(launch.BindReport{Invocation: invocation, Mounts: mounts})
+	check(t, err)
+	path := launch.BindReportPath(f.s.RuntimeDir, id)
+	check(t, os.MkdirAll(filepath.Dir(path), 0700))
+	check(t, os.WriteFile(path, data, 0600))
+}
+
+func givenBind(folder string) launch.BindMount {
+	return launch.BindMount{Bind: launch.Bind{Path: folder}, Given: true}
+}
+
+// An agent can start in a bind mount that the box has now and in a folder of
+// one, and in nothing else under /host.
+func TestStartInBindMount(t *testing.T) {
+	ownBindDir(t)
+	f := newFleet(t, 1)
+	cli := filepath.Join(f.s.Home, ".local/bin/claude")
+	check(t, os.MkdirAll(filepath.Dir(cli), 0700))
+	check(t, os.WriteFile(cli, []byte("#!/bin/sh\npwd >where\nexec /bin/cat >/dev/null\n"), 0700))
+	q := creation()
+	q.Key, q.Harnesses = "mounts", []string{"claude"}
+	made, err := f.m.Create(t.Context(), q, f.s)
+	check(t, err)
+	id := made.ID
+	f.ids = append(f.ids, id)
+	check(t, f.m.SetRunning(t.Context(), id, f.s, true))
+	f.opened(t, id)
+	at := func(folder string) string { return bindDir + folder }
+	for _, folder := range []string{"/w/code/sub/deep", "/w/two", "/w/codebase", "/w/listed", "/w/out"} {
+		check(t, os.MkdirAll(at(folder), 0700))
+	}
+	check(t, os.WriteFile(at("/w/code/file"), nil, 0600))
+	for name, to := range map[string]string{"inside": "sub/deep", "across": "../two", "up": "..", "beside": "../codebase",
+		"away": f.s.Home, "nowhere": "gone"} {
+		check(t, os.Symlink(to, at("/w/code/"+name)))
+	}
+	out := launch.BindMount{Bind: launch.Bind{Path: "/w/out"}, Why: launch.FolderDenied}
+	f.reportBinds(t, id, f.m.invocation(id), givenBind("/w/code"), givenBind("/w/two"), out)
+	n := 0
+	start := func(folder string) (StartedAgent, error) {
+		n++
+		return f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "dev_phone", Key: fmt.Sprint(n), Box: id, Harness: "claude", Folder: folder})
+	}
+	for _, folder := range []string{"/w/code", "/w/code/sub", "/w/two", "/w/code/inside", "/w/code/across"} {
+		if _, err := start(at(folder)); err != nil {
+			t.Errorf("%s: %v", folder, err)
+			continue
+		}
+		until(t, "an agent in "+folder, func() bool { _, err := os.Stat(at(folder) + "/where"); return err == nil })
+	}
+	refused := func(folder, why string) {
+		t.Helper()
+		before := count(t, f.db, "box_drivers")
+		got, err := start(folder)
+		e, _ := errors.AsType[*FolderError](err)
+		if !errors.Is(err, ErrFolder) || (e != nil) != (why != "") || e != nil && (e.Why != why || e.Folder != folder) ||
+			got != (StartedAgent{}) || count(t, f.db, "box_drivers") != before {
+			t.Errorf("%s: %v, %v", folder, got, err)
+		}
+	}
+	for _, folder := range []string{"", "/", "/w", "/w/codebase", "/w/listed", "/w/out", "/w/code/../listed", "/w/code/../../..", "/w/code/sub/..", "/w/code/",
+		"/w/code/up", "/w/code/beside", "/w/code/away"} {
+		refused(at(folder), "")
+	}
+	refused(at("/w/code/gone"), "missing")
+	refused(at("/w/code/nowhere"), "missing")
+	refused(at("/w/code/file"), "not_folder")
+	check(t, os.Mkdir(at("/w/code/shut"), 0))
+	refused(at("/w/code/shut"), "no_access")
+
+	// What another start of the box was given says nothing of this one.
+	f.reportBinds(t, id, "another", givenBind("/w/code"))
+	refused(at("/w/code"), "")
 }

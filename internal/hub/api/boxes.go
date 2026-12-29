@@ -494,15 +494,17 @@ func (s *Server) resumed(q boxes.AgentResume, run string, err error) map[string]
 		return boxError(string(why), string(why), nil)
 	}
 	if errors.Is(err, boxes.ErrFolder) {
+		log.Printf("box %s: agent %s not resumed: %v", q.Box, q.Agent, err)
 		return folderRefused(err)
 	}
 	return s.refusedAgent("agent.resume", q.Box, q.Agent, err)
 }
 
 // badFolder, agentwire.ValidModel and agentwire.ValidName are the forms refused whatever the box's state (api.md §2.9).
+// A bind mount's folder has the budget of the same one on the host.
 func badFolder(folder string) bool {
 	odd := func(part string) bool { return part == "" || part == "." || part == ".." }
-	return folder != "/" && (wireSize(folder) > 256 || strings.ContainsFunc(folder, unicode.IsControl) ||
+	return folder != "/" && (wireSize(strings.TrimPrefix(folder, launch.BindDir)) > 256 || strings.ContainsFunc(folder, unicode.IsControl) ||
 		slices.ContainsFunc(strings.Split(strings.TrimPrefix(folder, "/"), "/"), odd))
 }
 
@@ -532,7 +534,8 @@ func (s *Server) started(box string, made boxes.StartedAgent, err error) map[str
 		return map[string]any{"t": "ok", "box": box, "agent": made.Agent, "run": made.Run}
 	case errors.Is(err, boxes.ErrKeyReused):
 		return boxError("rid_conflict", "rid_conflict", nil)
-	case errors.Is(err, boxes.ErrFolder):
+	case errors.Is(err, boxes.ErrFolder): // not every one has a reason to show
+		log.Printf("box %s: no agent started: %v", box, err)
 		return folderRefused(err)
 	case errors.Is(err, boxes.ErrNoConversation):
 		return boxError("not_found", "not_found", nil)

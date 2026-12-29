@@ -103,7 +103,7 @@ func (r records) view(ctx context.Context, id string, last *found) (hub.Box, err
 		v.Router = "recovering"
 	}
 	if last != nil {
-		v.Reason, v.Agent = last.Reason, last.Agent
+		v.Reason, v.Agent, v.Why = last.Reason, last.Agent, last.Why
 		return r.withExit(ctx, b, v)
 	}
 	switch b.Phase {

@@ -351,6 +351,78 @@ func cmpTitle(r historyRow) string {
 	return r.Title
 }
 
+// The host's Codex agents have their rows as Claude Code's do, also one that was
+// rewound, whose file and terminal have the stretch in their key.
+func TestHistoryOfHostCodexAgents(t *testing.T) {
+	f := newAPI(t)
+	home := t.TempDir()
+	computer := history.New(home)
+	f.s.Local, f.s.Files, f.s.Boxes = computer, computer, &Boxes{}
+	check(t, f.s.Store.InstallBoxes())
+	exec := func(q string, args ...any) {
+		t.Helper()
+		_, err := f.s.Store.DB.Exec(q, args...)
+		check(t, err)
+	}
+	stretch := sessionID(2) + "_" + sessionID(7)
+	for minute, id := range []string{sessionID(1), stretch, sessionID(3)} {
+		path := filepath.Join(home, ".codex/sessions/2026/12/24/rollout-2026-12-24T10-00-00-"+id+".jsonl")
+		check(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		check(t, os.WriteFile(path, []byte(`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Asked `+id[:8]+`"}]}}`+"\n"), 0o600))
+		at := time.UnixMilli(int64(minute) * 60000)
+		check(t, os.Chtimes(path, at, at))
+	}
+	exec(`DELETE FROM sightings`)
+	hostAgent(exec, home, sessionID(9))
+	for i, session := range []string{sessionID(1), sessionID(2)} {
+		agent, job := fmt.Sprint("a-c", i), fmt.Sprint("j-c", i)
+		exec(`INSERT INTO box_starts(box,instance,start_id,job,kind,source,request_key,agent,harness,revision,session,outcome)
+			VALUES('host','i',?,?,'agent','device',?,?,'codex',1,?,'notStarted')`, i+2, job, job, agent, session)
+		exec(`INSERT INTO agent_starts(box,job,operation,folder,mode,model,starter,stock_version) VALUES('host',?,'create',?,'m','m','owner',1)`, job, home+"/src")
+		exec(`INSERT INTO box_drivers(box,agent,job,harness,name,session,disposition) VALUES('host',?,?,'codex',?,?,'ended')`, agent, job, "Codex "+strconv.Itoa(i), session)
+	}
+	// The rewound one was opened in a terminal, which has ended.
+	exec(`INSERT INTO sightings(machine,conv_key,kind,terminal,title,first_seen_at,last_seen_at,ended_at)
+		VALUES('local',?,'codex','t1','In a terminal',1,2,2)`, "codex/"+stretch)
+	c, _ := connectWelcome(t, f)
+	asked := 0
+	rows := func() (out []string) {
+		t.Helper()
+		asked++
+		send(t, c, map[string]any{"t": "history.query", "id": fmt.Sprint("h", asked), "kind": "codex"})
+		for _, r := range get[[]historyRow](until(t, c, "history.page"), "rows") {
+			out = append(out, fmt.Sprintf("%s %s %s %s %s at=%d", r.M, strings.TrimPrefix(r.Key, "codex/"), r.Term, cmpTitle(r), r.Cwd, r.LastSeenAt/60000))
+			if r.Continue != nil {
+				t.Errorf("%+v", r)
+			}
+		}
+		return out
+	}
+	want := []string{
+		"local " + sessionID(3) + "  Asked 00000003  at=2",
+		"box:host " + sessionID(2) + " a-c1 Codex 1 ~/src at=1",
+		"box:host " + sessionID(1) + " a-c0 Codex 0 ~/src at=0",
+	}
+	for _, up := range []bool{false, true} {
+		f.fake.Up = up
+		if got := rows(); !slices.Equal(got, want) {
+			t.Errorf("linked %v: %q", up, got)
+		}
+	}
+	// While the terminal runs it, the row is the terminal's.
+	exec(`UPDATE sightings SET ended_at=NULL`)
+	want[1] = "local " + stretch + " t1 In a terminal  at=1"
+	if got := rows(); !slices.Equal(got, want) {
+		t.Errorf("%q", got)
+	}
+	// Without the files, what terminals showed is asked for in one go.
+	f.s.Files = nil
+	exec(`UPDATE sightings SET ended_at=3`)
+	if got := rows(); len(got) != 2 || strings.Contains(strings.Join(got, "\n"), "local") {
+		t.Errorf("%q", got)
+	}
+}
+
 // A host agent's conversation is listed and found under the name it was given.
 func TestHistoryShowsAGivenName(t *testing.T) {
 	f := newAPI(t)

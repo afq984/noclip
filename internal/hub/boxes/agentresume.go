@@ -122,6 +122,20 @@ func (m *Manager) ResumeAgent(ctx context.Context, all Setup, q AgentResume) (st
 	if open == nil {
 		return "", ErrNotOpen
 	}
+	switch {
+	case s.Unboxed:
+	case inFolder(folder, bindDir):
+		// Of a bind mount that's been taken away, the folders above another can
+		// still be there, with none of its files.
+		if err = m.inBind(ctx, open, folder); errors.Is(err, errNotBound) {
+			err = &FolderError{Why: "missing", Folder: folder}
+		}
+	default:
+		_, err = open.look(ctx, folder)
+	}
+	if err != nil {
+		return "", err
+	}
 	started, err := m.launch(ctx, open, intent, scanForStart, messaging{s.RunKey, s.DataHome}, in)
 	return started.Run, refusedSession(err)
 }

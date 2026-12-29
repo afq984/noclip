@@ -5,9 +5,11 @@ package boxes
 import (
 	"database/sql"
 	"log"
+	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
 )
 
@@ -16,6 +18,13 @@ type found struct {
 	Deletion *hub.Deletion
 	Reason   string
 	Agent    string // whom stalled and recovery_failed are about
+	Why      string // the launcher's error, of start_failed
+}
+
+// boxStartFailed is what a start finds that box b's launcher or box process ended.
+func boxStartFailed(b box) *found {
+	home := regexp.MustCompile(`(^|[\s"])` + regexp.QuoteMeta(b.Home+"/")) // and not /mnt/home/me/
+	return &found{Reason: "start_failed", Why: home.ReplaceAllString(launch.WhyFailed(b.RuntimeDir, b.ID), "${1}~/")}
 }
 
 // OnChange sets who is told of a changed box. Set it once, before any box call.

@@ -3,6 +3,7 @@ import { customElement, property, state } from "lit/decorators.js";
 import { attachmentName } from "../shared/chat.ts";
 import type { ChangeSummary, HubMessage } from "../shared/protocol.ts";
 import { fileSize } from "./attachments.ts";
+import { fromAgent } from "./change-card.ts";
 import { commentCount, dropComment, waitingOn } from "./comments.ts";
 import type { HubStore } from "./model.ts";
 import { dayOrTime } from "./presentation.ts";
@@ -170,7 +171,10 @@ export class HubChangesSheet extends SheetElement {
                 </p>`
               : html`<p role="status">noclip isn't connected.</p>`
           : !listed.changes.length
-            ? html`<p class="sheet-none">No changes presented.</p>`
+            ? html`<p class="sheet-none">
+                No changes presented. Ask the agent to present its changes, and
+                they show here.
+              </p>`
             : html`<ul class="change-rows">
                   ${listed.changes.map((change) => {
                     const [latest] = change.revisions;
@@ -186,7 +190,7 @@ export class HubChangesSheet extends SheetElement {
                           ><bdi>${attachmentName(r.title)}</bdi></span
                         >
                         <span class="change-meta"
-                          >Revision ${r.revision} · ${dayOrTime(r.at)} ·
+                          >${`Revision ${r.revision}`}${fromAgent(this.model, this.box, this.agent, r.agent)}${` · ${dayOrTime(r.at)} ·`}
                           ${fileSize(change.bytes)}${unsent ? ` · ${commentCount(unsent)} not sent` : ""}</span
                         >
                       </button>

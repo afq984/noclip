@@ -82,6 +82,7 @@ func (m *Manager) clean(r records, b box, s Setup, leave bool) *found {
 		return fail("delete_stop", err)
 	}
 	os.Remove(launch.BindReportPath(b.RuntimeDir, id))
+	launch.ForgetStart(b.RuntimeDir, id)
 	stop, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if err := m.stopUnit(stop, s, id); err != nil {

@@ -7,6 +7,7 @@ import { Signal } from "signal-polyfill";
 import { boxMachine, boxRid } from "../shared/box-address.ts";
 import { encodedBytes } from "../shared/box-budget.ts";
 import type {
+  Agent,
   BoxSendState,
   Box,
   ModelChoice,
@@ -25,8 +26,8 @@ export type Uses = { model?: string; effort?: string };
  * that words never come back under another harness; of two tabs, the last to write it wins. With
  * it go the last choices made and the last place typed, which stays listed. */
 export type Choice = {
-  place?: Place;
-  typed?: Place;
+  place?: Place | undefined;
+  typed?: Place | undefined;
   harness?: string;
   /** What it was called when picked: a hub met later may not list it. */
   harnessName?: string | undefined;
@@ -167,16 +168,58 @@ export const samePlace = (a: Place, b: Place) =>
  * agent starts, so that nobody has to. */
 const starter = "work";
 
+/** The hub offers Resume of an agent that was ready once, however it ended. */
+const neverReady = (a: Pick<Agent, "driver">) =>
+  a.driver?.state === "failed" && !a.driver.resume;
+
+/** Whether agents were started in a folder and none became ready there. */
+export function deadPlace(model: HubStore, place: Place) {
+  const there = model.agents.filter(
+    (a) =>
+      a.box?.box === place.box && homeRelative(a.cwd ?? "") === place.folder,
+  );
+  return there.length > 0 && there.every(neverReady);
+}
+
 /** Where the user started agents, newest first. */
 export const usedPlaces = (model: HubStore): Place[] =>
   // An agent's ID begins with the time it was made.
   [...model.agents]
     .sort((a, b) => (a.term < b.term ? 1 : -1))
     .flatMap((a) =>
-      a.box && a.cwd && !a.startedBy && !a.managed
+      a.box && a.cwd && !a.startedBy && !a.managed && !neverReady(a)
         ? [{ box: a.box.box, folder: homeRelative(a.cwd) }]
         : [],
     );
+
+/** A box's mounted folders that a start can name now. */
+export const mountedPlaces = (box: Box): Place[] =>
+  (box.bindMounts ?? []).flatMap((m) =>
+    m.at && !m.state ? [{ box: box.box, folder: m.at }] : [],
+  );
+
+/** The row of a box's bind mounts whose folder this is, or is in. */
+const mountOf = (box: Box | undefined, folder: string) =>
+  box?.bindMounts?.find(
+    ({ at }) => at && (folder === at || folder.startsWith(`${at}/`)),
+  );
+
+/** The folder on Host that a box's folder is, if it's in one that's mounted: as listed, or
+ * until the box stops. Of one that's left out, to come or not to be told, nothing is claimed. */
+export function mountedFrom(box: Box | undefined, folder: string) {
+  const mount = mountOf(box, folder);
+  if (!mount || (mount.state && mount.state !== "removed")) return undefined;
+  return mount.path + folder.slice(mount.at!.length);
+}
+
+/** Whether a box is without this folder of Host: it's in no mount, or in one that's left out.
+ * Not said where the hub doesn't say where each mount is. */
+export function notMounted(box: Box | undefined, folder: string) {
+  if (!box || box.kind === "host" || !folder.startsWith("/host/")) return false;
+  if (!box.bindMounts?.every((m) => m.at)) return false;
+  const mount = mountOf(box, folder);
+  return !mount || mount.state === "out";
+}
 
 /** The place ticked for a user who has started nothing yet: their only box's, once it takes
  * agents. Never the host's, which is always the user's own pick. */
@@ -214,7 +257,8 @@ function everydayPlaces(used: Place[]) {
 }
 
 /** The places offered: the everyday ones, then one for each box that has none among them: where
- * its own last agent ran, or the starter. The host has its home. */
+ * its own last agent ran, or the starter. The host has its home. After a box's own come its
+ * mounted folders, three at most. */
 export function recentPlaces(model: HubStore): Place[] {
   const boxes = new Set(model.boxes.map((b) => b.box));
   const recent: Place[] = [];
@@ -233,6 +277,13 @@ export function recentPlaces(model: HubStore): Place[] {
           folder: kind === "host" ? "" : starter,
         },
       );
+  for (const box of model.boxes) {
+    const mounts = mountedPlaces(box)
+      .slice(0, 3)
+      .filter((p) => !recent.some((r) => samePlace(r, p)));
+    const own = recent.map((p) => p.box).lastIndexOf(box.box);
+    recent.splice(own + 1, 0, ...mounts);
+  }
   return recent;
 }
 
@@ -668,9 +719,32 @@ export class AgentStart {
     if (last?.box !== box || last.agent !== agent) return undefined;
     return named(last);
   }
+  /** A folder no agent became ready in isn't remembered, unless words wait to be sent there. */
+  forgetDead(model: HubStore) {
+    const { place, typed, text } = this.chosen.get();
+    if (text || model.boxFiles.of(newDraft).length) return;
+    // One that's offered anyway, as the home, stays ticked.
+    const offered = recentPlaces(model);
+    const dead = (p: Place | undefined) =>
+      !!p && deadPlace(model, p) && !offered.some((o) => samePlace(o, p));
+    if (dead(place) || dead(typed))
+      this.assume(model, {
+        ...(dead(place) ? { place: undefined } : {}),
+        ...(dead(typed) ? { typed: undefined } : {}),
+      });
+  }
+  /** What the user chose: it's kept. */
   choose(model: HubStore, choice: Choice) {
     // A start is asked with what was chosen when it was pressed, until it's answered.
     if (this.held) return;
+    this.assume(model, choice);
+    this.saveDraft(model);
+  }
+  /** What the app chooses by itself, for this tab alone: saved, it would write over a draft
+   * that another tab has written since this one read it. */
+  assume(model: HubStore, choice: Choice) {
+    if (this.held) return;
+    const refused = this.refused.get();
     this.refused.set(undefined);
     const before = this.chosen.get();
     const { harness } = choice;
@@ -683,8 +757,15 @@ export class AgentStart {
       ...rest,
       ...(picks ? { picks: { ...into.picks, ...picks } } : {}),
     });
+    // Nor is a folder the hub refused, once another place is ticked.
+    const forget =
+      refused?.detail?.reason === "folder" &&
+      choice.place &&
+      !samePlace(choice.place, refused.asked) &&
+      before.typed &&
+      samePlace(before.typed, refused.asked);
     this.chosen.set({
-      ...merged(before, choice),
+      ...merged(forget ? { ...before, typed: undefined } : before, choice),
       ...(harness && name ? { harnessName: name } : {}),
     });
     // A place whose list hasn't the picked model has the usual one.
@@ -695,7 +776,6 @@ export class AgentStart {
         merged(this.chosen.get(), { picks: { [harness]: uses } }),
       );
     }
-    this.saveDraft(model);
   }
   /** What's wrong with a first message that names a command. `off`: it can't be one. */
   commandTrouble(model: HubStore, text: string) {

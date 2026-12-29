@@ -349,7 +349,8 @@ Code's) use them, and so does noclip's own gate when agents develop noclip in a 
 
 A container box can have folders of the host bind-mounted into it, each read-only or read-write. The user chooses them
 through the hub ([api.md](api.md)), which refuses a folder by the launcher's rules; the launcher makes the mounts and
-its check is the one that holds. An agent that starts in the box is told their names in one line.
+its check is the one that holds. An agent that starts in the box is told their names in one line, and can start in one
+or in a folder of it.
 
 - **The list** is `$XDG_CONFIG_HOME/noclip/box-bind-mounts/<id>.json` (`{"mounts": [{"path": "/…", "write": true}]}`,
   `write` left out for read-only), read as strictly as the settings. It is apart from them so that a hub or launcher
@@ -381,6 +382,12 @@ its check is the one that holds. An agent that starts in the box is told their n
 - **The report** `$XDG_RUNTIME_DIR/noclip/box-bind-reports/<id>.json` says which mounts the box got and why others not. A start removes
   the last one first, and fails if it can't: the hub would take it for this run's.
   No box mounts anything of the runtime folder.
+
+### Why a start failed
+
+Before each start the hub leaves an empty file, `$XDG_RUNTIME_DIR/noclip/box-start-errors/<id>`. A stage of the launcher
+that can't go on writes its error there as well as to the journal, and the app shows it under the box's heading. The
+launcher makes no such file by itself, so one run by hand leaves nothing. The host's launcher does the same.
 
 ## The box process
 

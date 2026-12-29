@@ -439,16 +439,16 @@ func TestHelperCleanup(t *testing.T) {
 	short, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()
 	for _, bad := range []child{a, {a.startKey, k.Process}, {k.startKey, a.Process}} {
-		refused(t, "agent or mismatched helper", r.cleanHelper(short, bad))
+		refused(t, "agent or mismatched helper", r.cleanHelper(short, bad, nil))
 	}
 	if short.Err() != nil {
 		t.Fatal("invalid helper reached socket")
 	}
-	clean := func() <-chan error { return attempt(func() error { return r.cleanHelper(ctx, k) }) }
+	clean := func() <-chan error { return attempt(func() error { return r.cleanHelper(ctx, k, nil) }) }
 	q := request{Source: "device", Key: "helper", Kind: "login"}
 	w := f.send(t, k, q, nil, 1)
 	call, stop := context.WithCancel(ctx)
-	ch := attempt(func() error { return r.cleanHelper(call, k) })
+	ch := attempt(func() error { return r.cleanHelper(call, k, nil) })
 	c := startPeer(t, l, b.Instance)
 	inputFrame(t, c, "close", k, 0, nil)
 	f.helperState(t, k, "closing", "kept", 0, 0)
@@ -497,7 +497,7 @@ func TestHelperCleanup(t *testing.T) {
 	check(t, receive(t, ch))
 	repeat, end := context.WithTimeout(ctx, time.Minute)
 	defer end()
-	check(t, r.cleanHelper(repeat, k))
+	check(t, r.cleanHelper(repeat, k, nil))
 	f.helperState(t, k, "closed", "forgotten", n, 3)
 	m.detach(r)
 	startEOF(t, c)
@@ -535,7 +535,7 @@ func TestHelperBlocked(t *testing.T) {
 	if len(open) != 1 || open[0].Body != nil || open[0].digest != nil {
 		t.Fatal("login entered records")
 	}
-	clean := attempt(func() error { return r.cleanHelper(ctx, k) })
+	clean := attempt(func() error { return r.cleanHelper(ctx, k, nil) })
 	d := startPeer(t, l, b.Instance)
 	inputFrame(t, d, "close", k, 0, nil)
 	check(t, wire.Write(d, wire.Reply{}))
@@ -634,7 +634,7 @@ func TestHelperAbandoned(t *testing.T) {
 	k := f.worker(t, b, "", 1, 7)
 	ctx, r := t.Context(), getRouter(t, m, b)
 	admit(r)
-	clean := func() <-chan error { return attempt(func() error { return r.cleanHelper(ctx, k) }) }
+	clean := func() <-chan error { return attempt(func() error { return r.cleanHelper(ctx, k, nil) }) }
 	ch := clean()
 	c := startPeer(t, l, b.Instance)
 	inputFrame(t, c, "close", k, 0, nil)
@@ -748,7 +748,7 @@ func TestWriteQueryDetach(t *testing.T) {
 			run := func() error { return r.recoverInput(ctx, w) }
 			if op == "close" {
 				id = 0
-				run = func() error { return r.cleanHelper(ctx, k) }
+				run = func() error { return r.cleanHelper(ctx, k, nil) }
 			}
 			done := attempt(run)
 			c := startPeer(t, l, b.Instance)
@@ -887,7 +887,7 @@ func TestHelperExitUnknown(t *testing.T) {
 	b, l := f.peer(t, m)
 	k := f.worker(t, b, "", 1, 7)
 	ctx, r := t.Context(), getRouter(t, m, b)
-	clean := func() <-chan error { return attempt(func() error { return r.cleanHelper(ctx, k) }) }
+	clean := func() <-chan error { return attempt(func() error { return r.cleanHelper(ctx, k, nil) }) }
 	ch := clean()
 	c := startPeer(t, l, b.Instance)
 	inputFrame(t, c, "close", k, 0, nil)
@@ -936,7 +936,7 @@ func TestHelperOneCleanup(t *testing.T) {
 	b, l := f.peer(t, m)
 	k := f.worker(t, b, "", 1, 7)
 	r := getRouter(t, m, b)
-	clean := func() error { return r.cleanHelper(t.Context(), k) }
+	clean := func() error { return r.cleanHelper(t.Context(), k, nil) }
 	first := attempt(clean)
 	c := startPeer(t, l, b.Instance)
 	inputFrame(t, c, "close", k, 0, nil)

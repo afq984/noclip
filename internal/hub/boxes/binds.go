@@ -13,8 +13,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
+	"golang.org/x/sys/unix"
 )
 
 // BindRules are the launcher's rules as the hub knows them, to refuse a folder
@@ -33,6 +35,9 @@ func (s Setup) BindRules() BindRules {
 		Protected:  append([]string{filepath.Join(s.ConfigHome, "noclip")}, s.Settings.Protect...),
 		BindExempt: launch.BindExemptions(s.ConfigHome, s.DataHome)}, keys}
 }
+
+// bindDir is where the bind mounts are in a box. Only a test has another.
+var bindDir = launch.BindDir
 
 // AddBindMount gives box id the folder from its next start on. A folder that
 // it already has gets the new write.
@@ -134,7 +139,7 @@ func (m *Manager) editBindMounts(ctx context.Context, s Setup, id string, edit f
 func bindRows(b box, invocation string) []hub.BindMount {
 	rows, short := bindStates(b, invocation), HomeShort(b.Home)
 	for i := range rows {
-		rows[i].Path = short(rows[i].Path)
+		rows[i].Path, rows[i].At = short(rows[i].Path), bindDir+rows[i].Path
 	}
 	return rows
 }
@@ -154,12 +159,7 @@ func bindStates(b box, invocation string) []hub.BindMount {
 	if b.Phase != "running" {
 		return rows
 	}
-	var report launch.BindReport
-	if invocation == "" {
-		report, err = launch.ReadBindReport(b.RuntimeDir, b.ID)
-	} else {
-		report, err = runReport(b.RuntimeDir, b.ID, invocation)
-	}
+	report, err := lastReport(b.RuntimeDir, b.ID, invocation)
 	if err != nil {
 		report = launch.BindReport{}
 		log.Printf("box %s: what it has bind-mounted can't be read: %v", b.ID, err)
@@ -189,6 +189,66 @@ func bindStates(b box, invocation string) []hub.BindMount {
 		}
 	}
 	return rows
+}
+
+// lastReport is runReport, or before the hub has asked for the run the report
+// that is there.
+func lastReport(runtime, id, invocation string) (launch.BindReport, error) {
+	if invocation == "" {
+		return launch.ReadBindReport(runtime, id)
+	}
+	return runReport(runtime, id, invocation)
+}
+
+var errNotBound = fmt.Errorf("%w: no bind mount holds it", ErrFolder)
+
+// inBind refuses a folder under bindDir that isn't one of the bind mounts that
+// the open box has now, or in one: also where a link in it leads out of them.
+func (m *Manager) inBind(ctx context.Context, open *router, folder string) error {
+	id := open.local.id
+	report, err := lastReport(open.local.runtime, id, m.invocation(id))
+	if err != nil {
+		return fmt.Errorf("%w: what the box has bind-mounted can't be read: %v", ErrFolder, err)
+	}
+	has := func(folder string) bool {
+		return slices.ContainsFunc(report.Mounts, func(b launch.BindMount) bool { return b.Given && inFolder(folder, bindDir+b.Path) })
+	}
+	if filepath.Clean(folder) != folder || !has(folder) {
+		return errNotBound
+	}
+	real, err := open.look(ctx, folder)
+	if err == nil && real != "" && !has(real) {
+		return fmt.Errorf("%w: %s leads to %s", ErrFolder, folder, real)
+	}
+	return err
+}
+
+// lookIn prints where the folder $1 is once its links are followed, or why no
+// agent can start in it.
+const lookIn = `if ! [ -e "$1" ]; then echo missing; elif ! [ -d "$1" ]; then echo not_folder
+elif cd "$1" 2>/dev/null; then pwd -P; else echo no_access; fi`
+
+// look asks the open box for a folder's real path, as the box sees it. It is ""
+// where the box doesn't say, and then the start shows whether the folder is there.
+func (r *router) look(ctx context.Context, folder string) (real string, err error) {
+	ctx, cancel := context.WithTimeout(ctx, folderTimeout)
+	defer cancel()
+	ctx, done, err := r.begin(ctx, true)
+	if err != nil {
+		return "", ErrNotOpen
+	}
+	defer done()
+	cmd := client.Command{Args: []string{"/bin/sh", "-c", lookIn, "look", folder}, Env: []string{"PATH=/usr/bin:/bin", "LC_ALL=C"}}
+	out, err := r.client.Attach(ctx, cmd, nil, 2*unix.PathMax)
+	said := strings.TrimSuffix(string(out), "\n")
+	switch {
+	case err == nil && filepath.IsAbs(said):
+		return said, nil
+	case err == nil && (said == "missing" || said == "not_folder" || said == "no_access"):
+		return "", &FolderError{Why: said, Folder: homeShort(folder, r.home)}
+	}
+	log.Printf("box %s: whether it has a folder can't be told (%v): it said %.200q", r.local.id, err, said)
+	return "", nil
 }
 
 var errOtherRun = errors.New("the report is of another start")
@@ -240,9 +300,9 @@ func bindLine(runtime, id, invocation string) string {
 		case !m.Given:
 			not = append(not, fmt.Sprintf("%s (%s)", m.Path, leftOut(m.Why)))
 		case m.Write:
-			has = append(has, launch.BindDir+m.Path+" (read-write)")
+			has = append(has, bindDir+m.Path+" (read-write)")
 		default:
-			has = append(has, launch.BindDir+m.Path+" (read-only)")
+			has = append(has, bindDir+m.Path+" (read-only)")
 		}
 	}
 	var line string

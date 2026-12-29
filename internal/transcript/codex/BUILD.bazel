@@ -6,6 +6,7 @@ go_library(
         "daemon.go",
         "locate.go",
         "parse.go",
+        "repeat.go",
     ],
     importpath = "github.com/afq984/noclip/internal/transcript/codex",
     visibility = ["//:__subpackages__"],

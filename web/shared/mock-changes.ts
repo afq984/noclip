@@ -37,13 +37,14 @@ export class MockChanges {
   present(box: string, { agent, change, title, files }: Presented, at: number): ChangeRevision & { change: string } {
     const id = change ?? `c${Object.keys(this.changes).filter((key) => key.startsWith(`${box}/`)).length + 1}`;
     const kept = (this.changes[`${box}/${id}`] ??= { agent, revisions: [], comments: [] });
-    const content = { title: title ?? kept.revisions.at(-1)!.title, at, files };
+    const content = { title: title ?? kept.revisions.at(-1)!.title, at, files, ...(agent ? { agent } : {}) };
     const revision = kept.revisions.push(content);
     this.save();
     return { change: id, ...this.revision(content, revision) };
   }
-  private revision({ title, at, files }: ChangeContent, revision: number): ChangeRevision {
+  private revision({ title, at, files, agent }: ChangeContent, revision: number): ChangeRevision {
     return {
+      ...(agent ? { agent } : {}),
       revision, title, at, files: files.length,
       added: files.reduce((n, f) => n + f.added, 0), removed: files.reduce((n, f) => n + f.removed, 0),
     };
@@ -56,7 +57,8 @@ export class MockChanges {
     const changes: ChangeSummary[] = [];
     const used = Object.values(this.changes).reduce((n, kept) => n + this.bytes(kept), 0);
     for (const [key, kept] of Object.entries(this.changes)) {
-      if (!key.startsWith(`${box}/`) || kept.deleted || (kept.agent && kept.agent !== agent)) continue;
+      if (!key.startsWith(`${box}/`) || kept.deleted
+        || (kept.agent && kept.agent !== agent && !kept.revisions.some((r) => r.agent === agent))) continue;
       changes.push({
         change: key.slice(box.length + 1), bytes: this.bytes(kept),
         revisions: kept.revisions.map((r, i) => this.revision(r, i + 1)).reverse().slice(0, this.fits),

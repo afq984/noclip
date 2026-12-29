@@ -142,8 +142,6 @@ func (r *router) readOutput(ctx context.Context, k child, unchanged int64, commi
 		return readProgress{}, err
 	}
 	defer func() { <-r.pool }()
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
-	defer cancel()
 	in, err := r.local.outputStart(ctx, k)
 	if err != nil {
 		return readProgress{}, err
@@ -206,17 +204,23 @@ func (x *outputReader) drain(ctx context.Context, r *router, unchanged int64) er
 		x.restored = true
 		return nil
 	}
+	box := &boxTime{callTimeout} // through the whole visit
 	for round := 1; ; round++ {
 		var faults []streamRange
+		read := func(s *streamProgress, name string, saved int64) (client.Output, error) {
+			call, done := box.call(ctx)
+			defer done()
+			return s.read(call, r.client, x.k.Process, name, saved, &faults)
+		}
 		var out client.Output
 		if unchanged <= c.Stdout {
 			var err error
-			out, err = x.Stdout.read(ctx, r.client, x.k.Process, "stdout", c.Stdout, &faults)
+			out, err = read(&x.Stdout, "stdout", c.Stdout)
 			if err != nil {
 				return err
 			}
 		}
-		diag, err := x.Stderr.read(ctx, r.client, x.k.Process, "stderr", c.Stderr, &faults)
+		diag, err := read(&x.Stderr, "stderr", c.Stderr)
 		if err != nil {
 			return err
 		}

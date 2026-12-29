@@ -131,7 +131,7 @@ func (x *connection) history(req map[string]json.RawMessage, id string) {
 	if shown && !files {
 		// One row for a conversation: the host agent's, unless it also runs in a
 		// terminal right now.
-		where = append(where, "NOT (machine='local' AND ended_at IS NOT NULL AND conv_key IN ("+hostSessions+"))")
+		where = append(where, "NOT (machine='local' AND ended_at IS NOT NULL AND "+sessionOf+" IN ("+hostSessions+"))")
 	}
 	if openOnly {
 		machines, err := x.openMachines()
@@ -254,9 +254,12 @@ func (x *connection) hostTables() (bool, error) {
 	return n > 0, err
 }
 
-// hostSessions is the conversation keys of the host's Claude Code agents, which
-// aren't this computer's to list, shown as theirs or not.
-const hostSessions = "SELECT 'claude/'||d.session " + boxes.HostConversations
+// hostSessions is the conversation keys of the host's agents, which aren't this
+// computer's to list, shown as theirs or not. None says a stretch.
+const hostSessions = "SELECT d.harness||'/'||d.session " + boxes.HostConversations
+
+// sessionOf is conversation(conv_key), as SQL.
+const sessionOf = "substr(conv_key,1,instr(conv_key||'_','_')-1)"
 
 // hostKeys is hostSessions, for the files.
 func (x *connection) hostKeys() (map[string]bool, error) {
@@ -292,26 +295,26 @@ func (x *connection) hostRows() (out []historyRow, err error) {
 		}
 	}
 	// A resumed session has a driver for each agent that had it; the latest tells.
-	rows, err := x.s.Store.DB.QueryContext(x.ctx, `SELECT d.agent,d.session,`+boxes.ShownName+`,coalesce(s.folder,''),i.first_seen_at
-		FROM box_drivers d JOIN box_starts s USING(box,job) JOIN box_instances i USING(box,instance)
-		WHERE (d.box,d.agent) IN (SELECT d.box,d.agent `+boxes.HostConversations+`) ORDER BY i.first_seen_at DESC`)
+	rows, err := x.s.Store.DB.QueryContext(x.ctx, `SELECT d.agent,d.harness,d.session,`+boxes.ShownName+`,coalesce(s.folder,''),
+		coalesce((SELECT i.first_seen_at FROM box_instances i WHERE (i.box,i.instance)=(s.box,s.instance)),0) AS at
+		`+boxes.HostConversations+` ORDER BY at DESC`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	seen := map[string]bool{}
 	for rows.Next() {
-		var agent, session, name, folder string
+		var agent, harness, session, name, folder string
 		var at int64
-		if err := rows.Scan(&agent, &session, &name, &folder, &at); err != nil {
+		if err := rows.Scan(&agent, &harness, &session, &name, &folder, &at); err != nil {
 			return nil, err
 		}
-		key := "claude/" + session
+		key := harness + "/" + session
 		if seen[key] {
 			continue
 		}
 		seen[key] = true
-		r := historyRow{M: "box:" + launch.HostID, Key: key, Kind: "claude", Term: agent, Label: name, Cwd: folder,
+		r := historyRow{M: "box:" + launch.HostID, Key: key, Kind: harness, Term: agent, Label: name, Cwd: folder,
 			FirstSeenAt: at, LastSeenAt: at, Live: live[agent], Open: true}
 		out = append(out, r)
 	}
@@ -332,7 +335,7 @@ func (x *connection) notLive(hosts []historyRow) ([]historyRow, error) {
 		if err := rows.Scan(&key); err != nil {
 			return nil, err
 		}
-		live[key] = true
+		live[conversation(key)] = true
 	}
 	return slices.DeleteFunc(hosts, func(r historyRow) bool { return live[r.Key] }), rows.Err()
 }
@@ -342,7 +345,7 @@ func (x *connection) notLive(hosts []historyRow) ([]historyRow, error) {
 func written(hosts []historyRow, sessions []history.Session) {
 	at := map[string]*history.Session{}
 	for i := range sessions {
-		at[sessions[i].Key] = &sessions[i]
+		at[conversation(sessions[i].Key)] = &sessions[i]
 	}
 	for i := range hosts {
 		r := &hosts[i]
@@ -371,7 +374,7 @@ func (x *connection) localRows(sessions []history.Session) ([]historyRow, error)
 	// The host agents' rows stand for theirs, when they're shown, but for one
 	// that a terminal runs now.
 	if x.s.Boxes != nil && x.s.Boxes.Off == "" {
-		sighted = slices.DeleteFunc(sighted, func(r historyRow) bool { return hosted[r.Key] && !(r.Live && linked) })
+		sighted = slices.DeleteFunc(sighted, func(r historyRow) bool { return hosted[conversation(r.Key)] && !(r.Live && linked) })
 	}
 	// A Codex session is sighted once for each stretch it was rewound to: the
 	// one that runs, or the latest, stands for all of them.
@@ -400,10 +403,10 @@ func (x *connection) localRows(sessions []history.Session) ([]historyRow, error)
 		if j, ok := at[conversation(s.Key)]; ok {
 			out[j].Open, out[j].file = true, s
 			out[j].LastSeenAt = max(out[j].LastSeenAt, s.At)
-			if !hosted[s.Key] && !out[j].Live {
+			if !hosted[conversation(s.Key)] && !out[j].Live {
 				out[j].Continue = x.continuing(s.Kind)
 			}
-		} else if !hosted[s.Key] {
+		} else if !hosted[conversation(s.Key)] {
 			out = append(out, historyRow{M: "local", Key: s.Key, Kind: s.Kind, FirstSeenAt: s.At, LastSeenAt: s.At, Open: true, file: s, unsighted: true,
 				Continue: x.continuing(s.Kind)})
 		}

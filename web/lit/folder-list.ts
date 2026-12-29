@@ -179,6 +179,10 @@ export class HubFolderList extends SignalWatcher(LitElement) {
     this.closeField();
     void this.read(folder, undefined, rows);
   }
+  /** Goes to a folder that was pressed outside the list. */
+  open(folder: string) {
+    this.go(folder);
+  }
   /** Reads the folder that's shown anew; its rows stay until the answer is there. */
   reload() {
     this.reread(this.asked);

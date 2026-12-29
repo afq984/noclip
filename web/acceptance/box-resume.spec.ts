@@ -130,7 +130,7 @@ for (const [how, words] of [
     "mode_unknown",
     "Can’t resume: a newer version of noclip set this agent’s permissions, and this version doesn’t know them. Update noclip first.",
   ],
-  ["folder", "Can’t resume: the folder ~ is gone."],
+  ["folder", "Can’t resume: no such folder in box agent-ended: ~"],
 ] as const)
   test(`a refused Resume says why, and can be tried again: ${how}`, async ({
     page,

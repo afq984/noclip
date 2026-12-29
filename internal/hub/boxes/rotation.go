@@ -20,8 +20,26 @@ const (
 )
 
 // callTimeout is how long a box may take to answer, and how long a visit may
-// hold its place among all boxes.
+// wait for its box altogether. Time in the database doesn't count: on a slow
+// disk that would take a healthy box for one that doesn't answer.
 var callTimeout = 10 * time.Second
+
+// boxTime is what one job may still wait for its box, over all it asks.
+type boxTime struct{ left time.Duration }
+
+// call bounds one exchange with the box by what's left, and takes off what it
+// took when done is called. A nil one bounds nothing.
+func (b *boxTime) call(ctx context.Context) (context.Context, func()) {
+	if b == nil {
+		return ctx, func() {}
+	}
+	ctx, cancel := context.WithTimeout(ctx, b.left)
+	begun := time.Now()
+	return ctx, func() {
+		cancel()
+		b.left -= time.Since(begun)
+	}
+}
 
 // Queue only one waiter per box at the shared limit. After each
 // handoff the next child in this box joins behind the other boxes.

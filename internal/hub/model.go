@@ -415,6 +415,7 @@ type Box struct {
 	Router    string   `json:"router,omitempty"`
 	Reason    string   `json:"reason,omitempty"`
 	Agent     string   `json:"agent,omitempty"` // whom the reason is about
+	Why       string   `json:"why,omitempty"`   // the launcher's error, of start_failed
 	Created   int64    `json:"-"`               // boxes are listed in this order
 	Kind      string   `json:"kind,omitempty"`  // "host" for the host, absent on boxes
 	// ModelsOf is what a new agent of a harness can be started with here, as the
@@ -434,7 +435,9 @@ type Box struct {
 // BindMount is one folder of the host that a box has bind-mounted, or is to
 // have (docs/design/api.md §2.9).
 type BindMount struct {
-	Path  string `json:"path"` // with the home as ~
+	Path string `json:"path"` // with the home as ~
+	// At is the folder in the box, for an agent's start and as its cwd has it.
+	At    string `json:"at"`
 	Write bool   `json:"write,omitempty"`
 	// State is "" for one that is as listed, or that a stopped box has listed.
 	// A running box has "next": from its next start; "removed": until then;

@@ -421,10 +421,8 @@ func (x *liveLoop) tend(ctx context.Context, a *liveAgent, was wire.Process, pas
 	// With both ended nothing more can come. Else it is waited for a while.
 	case exited && (got.Capped || got.Stdout.EOF && got.Stderr.EOF || x.readToItsEnd(a, p, got)):
 		pass.cut = x.left[a.Run].cut
-		call, cancel := context.WithTimeout(ctx, callTimeout)
-		defer cancel()
 		// What can't be read, or is still open, is given up and recorded as a loss.
-		err := x.release(call, a.child, pass, true)
+		err := x.release(ctx, a.child, pass, true)
 		if err == errReleaseWaiting || err == errStale {
 			return nil
 		}
