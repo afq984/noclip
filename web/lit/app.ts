@@ -2160,7 +2160,9 @@ export class HubApp extends SignalWatcher(LitElement) {
     const running = agent
       ? agent.driver?.state !== "stopped" && agent.driver?.state !== "failed"
       : row.live;
-    const where = [machine, row.cwd].filter(Boolean).join(" · ");
+    // A box's folder is written from its home, as where it was chosen.
+    const folder = agent?.box && row.cwd ? shownFolder(row.cwd) : row.cwd;
+    const where = [machine, folder].filter(Boolean).join(" · ");
     const failed = agent && driverShown(agent)?.word === "Couldn't start";
     const days = Math.floor((m.now - row.lastSeenAt) / 86_400_000);
     return html`<button

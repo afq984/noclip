@@ -293,3 +293,39 @@ for (const width of [390, 1280])
       .evaluate(left);
     expect(note).toBeCloseTo(row, 0);
   });
+
+test("History names a box's agent by its box and its folder from home", async ({
+  page,
+}) => {
+  await page.route("**/fixtures/agents.json", async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...json,
+        history: [
+          {
+            m: "box:b-scenario",
+            term: "a-scenario",
+            key: "claude/a-scenario",
+            kind: "claude",
+            label: "boxed",
+            cwd: "shop",
+            firstSeenAt: now - 2000,
+            lastSeenAt: now - 600_000,
+            live: false,
+            open: true,
+          },
+        ],
+      },
+    });
+  });
+  await page.goto("/?mock=1&scenario=box-agent-working");
+  await expect(page.getByTestId("app-ready")).toBeAttached();
+  await takeOff(page, "a-scenario");
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await expect(
+    page.locator(".history-row", { hasText: "boxed" }).locator(".history-line"),
+  ).toContainText(/Box \S+ · ~\/shop\s·/);
+});
