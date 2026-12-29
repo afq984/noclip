@@ -89,7 +89,7 @@ for (const size of sizes)
     await setFile(page, "/home/me/d/noclip/go.mod", "module noclip\n");
     const url = page.url();
     await browse(page);
-    await expect(title(page)).toHaveText("importer");
+    await expect(title(page)).toHaveText("Files");
     await expect(path(page)).toHaveText(/~\s*\/\s*d/);
     // Folders first, then all else, each by name.
     await expect(rows(page)).toHaveText([

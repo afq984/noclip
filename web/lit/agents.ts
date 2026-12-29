@@ -19,7 +19,7 @@ import { repeat } from "lit/directives/repeat.js";
 import { agentHasNeed, badge } from "./chat-view.ts";
 import { icon } from "./icons.ts";
 import { shownFolder, newAgent, picks } from "./agent-start.ts";
-import { asStopping } from "./agent-stop.ts";
+import { asShown } from "./agent-stop.ts";
 import { subagentOf } from "./subagent.ts";
 import { canStartAgents, firstAgent, firstAgentButton } from "./new-agent.ts";
 import {
@@ -219,7 +219,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
     this.listTimer = setTimeout(() => this.requestUpdate(), 1050);
   };
   private row(listed: Agent, needs = false) {
-    const a = asStopping(this.model, listed);
+    const a = asShown(this.model, listed);
     const m = this.model;
     const key = a.conv && conversationID(a.m, a.conv.key);
     const unseen = !!key && !!a.settledAt && a.settledAt > (m.read[key] ?? 0);

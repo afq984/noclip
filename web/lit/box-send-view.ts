@@ -129,6 +129,14 @@ function progress(model: HubStore, m: BoxMessage) {
     if (state === "starting" || state === "initializing")
       return "◷ Goes in when the agent is ready";
     const command = commandOf(m.text, model.commands.taken(model, a));
+    // With no turn open there's nothing to wait for: it's on its way.
+    if (
+      state === "live" &&
+      !a!.turn &&
+      a!.status !== "working" &&
+      !endedAsking(a!)
+    )
+      return "Sending…";
     if (clears(m.text) && command && !command.own)
       return "◷ Waiting · clears after this turn";
     return `◷ ${waiting(model, a, m.rid)}`;

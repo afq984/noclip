@@ -170,7 +170,10 @@ export class HubChangesSheet extends SheetElement {
                 </p>`
               : html`<p role="status">noclip isn't connected.</p>`
           : !listed.changes.length
-            ? html`<p class="sheet-none">No changes presented.</p>`
+            ? html`<p class="sheet-none">
+                No changes presented. Ask the agent to present its changes, and
+                they show here.
+              </p>`
             : html`<ul class="change-rows">
                   ${listed.changes.map((change) => {
                     const [latest] = change.revisions;

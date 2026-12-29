@@ -51,7 +51,7 @@ import { elsewhereStrip } from "./elsewhere.ts";
 import { forTerminal } from "./terminal-sheet.ts";
 import { sheetGone } from "./sheet.ts";
 import {
-  asStopping,
+  asShown,
   stoppableAgent,
   messagesWait,
   unfinishedWork,
@@ -1811,7 +1811,7 @@ export class HubApp extends SignalWatcher(LitElement) {
   /** The state as the list says it, then what runs in the background (choice 3). */
   private headerStatus(listed: Agent, all = true) {
     const m = this.hub,
-      a = asStopping(m, listed),
+      a = asShown(m, listed),
       state = shownStatus(m, a),
       { since: _, turnStartedAt: __, ...untimed } = a;
     // Only an open turn is timed.
@@ -2672,7 +2672,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             : nothing
         }
         <p class="sr-only" role="status" aria-live="polite">
-          ${m.agent ? `${m.agent.name}: ${m.agent.box ? statusWord({ ...asStopping(m, m.agent), status: shownStatus(m, m.agent) }) : stateWord(m.agent.status)}` : m.agents.length ? needWords(m.agents.filter((a) => needsYou(m, a)).length) : m.ready ? "No agents running" : ""}
+          ${m.agent ? `${m.agent.name}: ${m.agent.box ? statusWord({ ...asShown(m, m.agent), status: shownStatus(m, m.agent) }) : stateWord(m.agent.status)}` : m.agents.length ? needWords(m.agents.filter((a) => needsYou(m, a)).length) : m.ready ? "No agents running" : ""}
         </p>
         ${m.ready ? html`<span class="sr-only ready-marker" data-testid="app-ready" aria-label="noclip ready">noclip</span>` : nothing}
         ${

@@ -2,6 +2,7 @@ import { Signal } from "signal-polyfill";
 import type { Agent, HubMessage } from "../shared/protocol.ts";
 import { boxReason } from "../shared/box-status.ts";
 import { boxOf } from "./boxes.ts";
+import { started } from "./box-send.ts";
 import type { HubStore } from "./model.ts";
 
 /** A Stop with no answer is asked again unasked for this long, as a Resume is. */
@@ -55,12 +56,23 @@ export const messagesWait = (model: HubStore, a: Agent) =>
 export const waitingNote =
   "Messages still waiting won’t be sent. Yours stay here to send again.";
 
-/** The agent as it's shown: stopping from the press on, so that it isn't read as the Stop of a
- * turn. */
-export const asStopping = (model: HubStore, a: Agent): Agent =>
-  model.agentStops.underWay(a)
-    ? { ...a, driver: { ...a.driver!, state: "stopping" } }
-    : a;
+/** An agent as the header and the list say it: one that's being stopped, or isn't started. */
+export const asShown = (model: HubStore, a: Agent): Agent => {
+  const state = model.agentStops.underWay(a)
+    ? "stopping"
+    : // Until a new agent's first message is in, it's still starting.
+      a.driver?.state === "live" &&
+        a.status === "idle" &&
+        !a.turn &&
+        model.boxSends
+          .of(a)
+          .some(
+            (m) => m.first && !started(m.state) && m.state?.state !== "done",
+          )
+      ? "starting"
+      : undefined;
+  return state ? { ...a, driver: { ...a.driver!, state } } : a;
+};
 
 const listedAgent = (model: HubStore, stop: AgentStop) =>
   model.agents.find(

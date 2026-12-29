@@ -295,8 +295,7 @@ export class HubMountPicker extends SignalWatcher(LitElement) {
               <button
                 type="button"
                 class="folder-row"
-                ?disabled=${this.busy || !this.model.online}
-                @click=${() => this.pick(folder)}
+                @click=${() => this.querySelector("hub-folder-list")!.open(folder)}
               >
                 ${icon("folder")}<span class="folder-name"
                   ><bdi

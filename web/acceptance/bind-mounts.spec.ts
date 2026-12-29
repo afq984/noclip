@@ -308,6 +308,45 @@ for (const size of sizes) {
       await expect(mounts(sheet)).toContainText(["~/s"]);
     });
 
+    test("a Used before row goes to its folder, and Add adds it", async ({
+      page,
+    }) => {
+      await open(page);
+      // An agent that Host has run.
+      await page.evaluate(() =>
+        window.__mockHub!.upsert(
+          [
+            {
+              m: "box:host",
+              term: "a-9000",
+              name: "notes",
+              kind: "claude",
+              agent: "claude",
+              box: { box: "host", agent: "a-9000" },
+              status: "idle",
+              since: 0,
+              cwd: "~/d/notes",
+            },
+          ],
+          [],
+        ),
+      );
+      const fresh = await newBox(page);
+      const picking = await picker(page, fresh);
+      const row = picking
+        .getByRole("list", { name: "Used before" })
+        .getByRole("button", { name: /notes/ });
+      await row.click();
+      await expect(
+        picking.getByRole("navigation", { name: "Folder" }),
+      ).toHaveText(/d\s*\/\s*notes/);
+      await expect(mounts(fresh)).toHaveCount(0);
+      await picking
+        .getByRole("button", { name: "Add ~/d/notes", exact: true })
+        .click();
+      await expect(mounts(fresh)).toHaveCount(1);
+    });
+
     test("one folder in another isn't taken", async ({ page }) => {
       await open(page);
       const fresh = await newBox(page);

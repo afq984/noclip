@@ -78,6 +78,24 @@ for (const size of [
     });
   });
 
+test("a message that waits while no turn runs is just Sending", async ({
+  page,
+}) => {
+  await open(page, "working");
+  await send(page, "Then the README.");
+  await expect(pending(page)).toContainText("goes in at a safe point");
+  // The turn is over and the message not yet gone.
+  await page.evaluate(() => {
+    const a = window
+      .__mockHub!.inspect()
+      .agents.find((a) => a.term === "a-scenario")!;
+    delete a.turn;
+    window.__mockHub!.upsert([{ ...a, status: "idle" }], []);
+  });
+  await expect(pending(page)).toContainText("Sending…");
+  await expect(pending(page)).not.toContainText("safe point");
+});
+
 test("a message written offline goes once, when the hub is back", async ({
   page,
 }) => {

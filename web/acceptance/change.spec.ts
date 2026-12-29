@@ -421,7 +421,9 @@ test("a change is deleted only once confirmed, and closes where it is open", asy
   await list.getByRole("button", { name: "Cancel" }).click();
   await remove.click();
   await list.getByRole("button", { name: "Delete change" }).click();
-  await expect(list).toContainText("No changes presented.");
+  await expect(list).toContainText(
+    "No changes presented. Ask the agent to present its changes, and they show here.",
+  );
   await expect(view(page)).toBeHidden();
   await expect(list.locator(".change-room")).toHaveCount(0);
 });

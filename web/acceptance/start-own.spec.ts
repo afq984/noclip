@@ -121,6 +121,19 @@ test("the choices are off while a start is being saved", async ({ page }) => {
   await expect(again(page).or(page.getByTestId("transcript"))).toBeVisible();
 });
 
+test("an agent is Starting until its first message is in", async ({ page }) => {
+  await newAgent(page);
+  await field(page).fill("Make a start page");
+  // The hub takes the message and hears nothing of it yet.
+  await page.evaluate(() => window.__mockHub!.failNextBox("unacknowledged"));
+  await start(page).click();
+  const chat = page.getByTestId("conversation");
+  await expect(chat.locator("header").first()).toContainText("Starting…");
+  await expect(
+    page.getByTestId("agent-row").filter({ hasText: "Starting…" }),
+  ).toHaveCount(1);
+});
+
 test("Start again leaves a form that holds something else as it is", async ({
   page,
 }) => {
