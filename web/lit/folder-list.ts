@@ -3,7 +3,7 @@ import { customElement, property, state } from "lit/decorators.js";
 import { SignalWatcher } from "@lit-labs/signals";
 import { attachmentName } from "../shared/chat.ts";
 import type { FolderRow, HubMessage } from "../shared/protocol.ts";
-import { homeRelative } from "./agent-start.ts";
+import { homeRelative, shownFolder } from "./agent-start.ts";
 import { icon } from "./icons.ts";
 import type { HubStore } from "./model.ts";
 
@@ -125,7 +125,8 @@ export class HubFolderList extends SignalWatcher(LitElement) {
   /** What's in the new folder's field, while it's open. */
   @state() private accessor name: string | undefined;
   @state() private accessor makeTrouble: Trouble | undefined;
-  @state() private accessor making = false;
+  /** The folder that a new one is being made in, until it's known how that went. */
+  @state() private accessor making: string | undefined;
   private showHidden = false;
   private reading = 0;
   private creating = 0;
@@ -148,22 +149,26 @@ export class HubFolderList extends SignalWatcher(LitElement) {
   /** Closes the field that's open, and reports whether there was one. */
   closeField() {
     const open = this.typed !== undefined || this.name !== undefined;
-    this.typed = this.name = this.makeTrouble = undefined;
+    this.typed = this.name = this.makeTrouble = this.making = undefined;
+    // What was asked for may still be made. Nobody waits for it here any more.
+    this.creating++;
     return open;
   }
   private moved() {
     this.dispatchEvent(new CustomEvent("moved"));
   }
   private go(folder: string) {
-    this.typed = this.name = this.makeTrouble = undefined;
-    this.creating++;
-    this.making = false;
+    this.closeField();
     this.focused = this.contains(document.activeElement);
     this.moved();
     void this.read(folder);
   }
   /** Reads `folder`, or with `after` the next rows of the one that's shown. */
-  private async read(folder: string, after?: string, once = false) {
+  private async read(
+    folder: string,
+    after?: string,
+    once = false,
+  ): Promise<void> {
     const reading = ++this.reading;
     if (after === undefined) {
       this.asked = folder;
@@ -186,6 +191,9 @@ export class HubFolderList extends SignalWatcher(LitElement) {
     // Without a connection nothing is said of it: it's asked again once there is one.
     if (!reply && !this.model.online) return;
     if (reply?.t === "folder.listed") {
+      // The path has come to lead elsewhere since the first rows: these aren't more of them.
+      if (after !== undefined && reply.folder !== this.listed!.folder)
+        return this.read(folder);
       const { t: _, re: __, from: ___, rows, ...rest } = reply;
       this.listed = {
         ...rest,
@@ -215,12 +223,21 @@ export class HubFolderList extends SignalWatcher(LitElement) {
       this.trouble = trouble;
     }
   }
-  private async create(once = false) {
+  private create() {
     const name = this.name ?? "";
     const outer = this.listed?.folder;
-    if (!outer || !name || nameTrouble(name) || (this.making && !once)) return;
-    const creating = ++this.creating;
-    this.making = true;
+    if (!outer || !name || nameTrouble(name) || this.making) return;
+    void this.make(outer, name, ++this.creating);
+  }
+  /** Asks for the folder `name` in `outer`, which the list may have left by the time of the
+   * answer: `creating` says whether anybody still waits for it. */
+  private async make(
+    outer: string,
+    name: string,
+    creating: number,
+    once = false,
+  ): Promise<void> {
+    this.making = outer;
     this.makeTrouble = undefined;
     const reply = await this.model.askRequest({
       t: "folder.create",
@@ -229,21 +246,23 @@ export class HubFolderList extends SignalWatcher(LitElement) {
       folder: homeRelative(outer),
       name,
     });
-    if (creating !== this.creating) return;
-    if (reply?.t === "folder.created") {
-      this.making = false;
-      this.go(reply.folder);
+    if (creating !== this.creating) {
+      // Given up, and made all the same: the rows show what is there.
+      if (reply?.t === "folder.created" && this.listed?.folder === outer)
+        void this.read(outer);
       return;
     }
+    if (reply?.t === "folder.created") return this.go(reply.folder);
     // "slow" of a new folder says that nobody knows whether it was made.
     if (!reply || (reply.t === "err" && reply.detail?.why === "slow"))
-      return this.lost();
+      return this.lost(outer);
     if (!once && reply.t === "err" && reply.detail?.why === "busy") {
       await new Promise((done) => setTimeout(done, 2000));
-      if (creating === this.creating) await this.create(true);
+      if (creating === this.creating)
+        await this.make(outer, name, creating, true);
       return;
     }
-    this.making = false;
+    this.making = undefined;
     this.makeTrouble = folderTrouble(
       this.model,
       reply,
@@ -254,10 +273,10 @@ export class HubFolderList extends SignalWatcher(LitElement) {
   }
   /** The answer to a new folder didn't come. It isn't asked for again: the folder around it is
    * read, which shows whether it was made, and the name stays in the field. */
-  private lost() {
+  private lost(outer: string) {
     this.creating++;
-    this.making = false;
-    void this.read(this.listed!.folder);
+    this.making = undefined;
+    void this.read(outer);
   }
   protected updated(changed: Map<PropertyKey, unknown>) {
     if (!this.model.online) {
@@ -265,7 +284,7 @@ export class HubFolderList extends SignalWatcher(LitElement) {
     } else if (this.dropped) {
       this.dropped = false;
       this.moreAsked = false;
-      if (this.making) this.lost();
+      if (this.making) this.lost(this.making);
       else if (!this.listed && !this.trouble) void this.read(this.asked);
     }
     // A field is what the user asked for, so it takes the focus and the keyboard.
@@ -299,9 +318,10 @@ export class HubFolderList extends SignalWatcher(LitElement) {
         class="folder-line folder-typed"
         @submit=${(event: Event) => {
           event.preventDefault();
-          const typed = this.typed!.trim().replace(/(?<=.)\/+$/, "");
           if (!online) return;
-          this.go(!typed || /^[/~]/.test(typed) ? typed || "~" : `~/${typed}`);
+          // Spaces at the end stay: they can be part of a name.
+          const typed = this.typed!.trimStart().replace(/(?<=.)\/+$/, "");
+          this.go(shownFolder(typed));
         }}
       >
         <input
@@ -347,11 +367,12 @@ export class HubFolderList extends SignalWatcher(LitElement) {
               ?disabled=${!online}
               aria-expanded=${this.name !== undefined}
               @click=${() => {
-                this.makeTrouble = undefined;
-                this.name = this.name === undefined ? "" : undefined;
+                const open = this.name !== undefined;
+                this.closeField();
+                if (!open) this.name = "";
               }}
             >
-              ${icon("plus")}
+              ${icon("folder-plus")}
             </button>`
           : nothing
       }
@@ -361,7 +382,7 @@ export class HubFolderList extends SignalWatcher(LitElement) {
         aria-label="Type a path"
         title="Type a path"
         @click=${() => {
-          this.name = this.makeTrouble = undefined;
+          this.closeField();
           this.typed = this.asked;
         }}
       >
@@ -388,7 +409,7 @@ export class HubFolderList extends SignalWatcher(LitElement) {
           autocapitalize="off"
           spellcheck="false"
           .value=${this.name}
-          ?readonly=${this.making}
+          ?readonly=${!!this.making}
           @input=${(event: Event) => {
             this.name = (event.target as HTMLInputElement).value;
             this.makeTrouble = undefined;
@@ -404,7 +425,7 @@ export class HubFolderList extends SignalWatcher(LitElement) {
         <button
           type="submit"
           class="btn"
-          ?disabled=${!online || !this.name || !!wrong || this.making}
+          ?disabled=${!online || !this.name || !!wrong || !!this.making}
         >
           ${this.making ? html`<span class="spinner"></span>` : nothing}Create
         </button>

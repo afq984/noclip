@@ -148,10 +148,18 @@ export function firstWords(text: string) {
 
 /** A folder as the user reads it: "" is home, and a relative one starts there. */
 export const shownFolder = (folder: string) =>
-  !folder ? "~" : /^[/~]/.test(folder) ? folder : `~/${folder}`;
+  !folder
+    ? "~"
+    : folder.startsWith("/") || folder === "~" || folder.startsWith("~/")
+      ? folder
+      : `~/${folder}`;
 /** A folder as the app sends it, from how it's listed: relative to home without the `~`. */
-export const homeRelative = (folder: string) =>
-  folder === "~" ? "" : folder.startsWith("~/") ? folder.slice(2) : folder;
+export const homeRelative = (folder: string) => {
+  if (folder === "~") return "";
+  const rest = folder.startsWith("~/") ? folder.slice(2) : folder;
+  // A folder may itself be named "~": without its home in front it would read as the home.
+  return rest === "~" || rest.startsWith("~/") ? folder : rest;
+};
 export const samePlace = (a: Place, b: Place) =>
   a.box === b.box && a.folder === b.folder;
 

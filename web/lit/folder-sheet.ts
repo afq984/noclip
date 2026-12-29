@@ -16,9 +16,10 @@ import { icon } from "./icons.ts";
 import type { HubStore } from "./model.ts";
 import { SheetElement } from "./sheet.ts";
 
-/** What was typed, as the hub takes a folder: no `~/`, no slash at the end. */
+/** What was typed, as the hub takes a folder: no `~/`, no slash at the end. Spaces at the end
+ * stay: they can be part of a name. */
 export const typedFolder = (value: string) =>
-  homeRelative(value.trim().replace(/(?<=.)\/+$/, ""));
+  homeRelative(value.trimStart().replace(/(?<=.)\/+$/, ""));
 
 /** The folder that holds `folder`, as a start takes it, for a list to open on. */
 export function holding(folder: string) {

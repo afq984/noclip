@@ -23,8 +23,12 @@ const sample: Folders = {
   links: { "~/ref": "/data/ref" },
 };
 const under = (folder: string, name: string) => (folder === "/" ? `/${name}` : `${folder}/${name}`);
-const shown = (asked: string) =>
-  !asked ? "~" : /^[/~]/.test(asked) ? asked : `~/${asked}`;
+/** As the hub reads a folder that's asked for: one "~/" in front is the home. */
+const shown = (asked: string) => {
+  if (!asked || asked === "~") return "~";
+  if (asked.startsWith("/")) return asked;
+  return `~/${asked.startsWith("~/") ? asked.slice(2) : asked}`;
+};
 
 export class MockFolders {
   /** Whether the next welcome says that the hub lists and creates folders. */

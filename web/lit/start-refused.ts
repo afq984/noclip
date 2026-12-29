@@ -1,5 +1,6 @@
 import { html, nothing } from "lit";
 import { encodedBytes } from "../shared/box-budget.ts";
+import { attachmentName } from "../shared/chat.ts";
 import type { HubMessage } from "../shared/protocol.ts";
 import {
   homeRelative,
@@ -37,12 +38,12 @@ const badPath = (folder: string) =>
 export function plainFolder(model: HubStore, refusal: Refusal) {
   const { box, folder } = refusal.asked;
   if (refusal.code === "bad_request" && badPath(folder))
-    return `Can't use this path: ${shownFolder(folder)}. Leave out ".", ".." and doubled slashes.`;
+    return `Can't use this path: ${attachmentName(shownFolder(folder))}. Leave out ".", ".." and doubled slashes.`;
   if (refusal.detail?.reason !== "folder") return "";
   const at = model.boxes.find((b) => b.box === box);
   return at && at.kind !== "host"
-    ? `Box ${at.label} can't use this folder: ${shownFolder(folder)}`
-    : `Can't start in this folder: ${shownFolder(folder)}`;
+    ? `Box ${at.label} can't use this folder: ${attachmentName(shownFolder(folder))}`
+    : `Can't start in this folder: ${attachmentName(shownFolder(folder))}`;
 }
 
 /** Why a start was refused, above the message (app-start-agent-ux.md section 4). A refused folder
@@ -80,7 +81,7 @@ export function startRefused(
   const link = from ? ` (from ${from})` : "";
   if (why !== "box_home")
     return html`<p class="box-notice" role="alert">
-      ${words[why as keyof typeof words]}${folder}${link}
+      ${words[why as keyof typeof words]}${attachmentName(folder!)}${attachmentName(link)}
     </p>`;
   // What noclip does, not what a running agent can't: only the starting folder is checked.
   const box = model.boxes.find((b) => b.box === detail.box);
@@ -91,7 +92,7 @@ export function startRefused(
       ${box ? html`the box <b>${box.label}</b>` : "a box's home"}. noclip starts
       no host agents there, since they'd trust whatever the box left in it.
     </p>
-    <p class="mono">${folder}${link}</p>
+    <p class="mono">${attachmentName(folder!)}${attachmentName(link)}</p>
     ${
       // A box's journal folder has none: no box can use it.
       box && takes && boxFolder !== undefined

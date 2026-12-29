@@ -5,6 +5,8 @@ import {
   firstWords,
   notThere,
   recentPlaces,
+  homeRelative,
+  shownFolder,
   takesAgents,
 } from "./agent-start.ts";
 import type { Box } from "../shared/protocol.ts";
@@ -236,6 +238,21 @@ test("a box where the user has started nothing offers ~/work, and the host its h
       "web:work",
     ],
   );
+});
+
+test('a folder named "~" isn\'t the home', () => {
+  for (const [shown, sent] of [
+    ["~", ""],
+    ["~/d", "d"],
+    ["~/~", "~/~"],
+    ["~/~/inner", "~/~/inner"],
+    ["~/~x", "~x"],
+    ["/data/~", "/data/~"],
+    ["~/name ", "name "],
+  ] as const) {
+    assert.equal(homeRelative(shown), sent, shown);
+    assert.equal(shownFolder(sent), shown, sent);
+  }
 });
 
 test("one-off places don't push out the everyday ones, and the last one is offered", () => {

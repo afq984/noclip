@@ -392,3 +392,126 @@ test("a box's folder says which box, and a path too long for a start can't be us
   ).toBeVisible();
   await expect(sheet.getByRole("button", { name: /^Use / })).toBeDisabled();
 });
+
+test('a folder named "~" isn\'t taken for the home', async ({ page }) => {
+  const screen = await open(page);
+  await page.evaluate(() =>
+    window.__mockHub!.setFolders({ folders: ["~", "~/~", "~/~/inner"] }),
+  );
+  const sheet = await another(page);
+  await sheet.getByRole("button", { name: "~", exact: true }).click();
+  await expect(rows(page)).toHaveText(["inner"]);
+  await apart(page);
+  await sheet.getByRole("button", { name: "New folder" }).click();
+  await sheet.getByLabel("Name", { exact: true }).fill("new");
+  await sheet.getByRole("button", { name: "Create" }).click();
+  await expect(path(page)).toHaveText(/~\s*\/\s*~\s*\/\s*new/);
+  await apart(page);
+  await sheet.getByRole("button", { name: "Use ~/~/new" }).click();
+  await expect(screen.getByRole("button", { pressed: true })).toContainText(
+    "Host · ~/~/new",
+  );
+  // It opens on the folder that holds it.
+  await apart(page);
+  await another(page);
+  await expect(rows(page)).toHaveText(["inner", "new"]);
+});
+
+test("Show more after the path has come to lead elsewhere reads it anew", async ({
+  page,
+}) => {
+  await open(page);
+  const folders = ["~", "~/a", "~/b"];
+  for (const n of [1, 2, 3]) folders.push(`~/a/a${n}`, `~/b/b${n}`);
+  await page.evaluate((folders) => {
+    window.__mockHub!.folderPage(2);
+    window.__mockHub!.setFolders({ folders });
+  }, folders);
+  const sheet = await another(page);
+  await sheet.getByRole("button", { name: "a", exact: true }).click();
+  await expect(rows(page)).toHaveText(["a1", "a2"]);
+  await page.evaluate(
+    (folders) =>
+      window.__mockHub!.setFolders({ folders, links: { "~/a": "~/b" } }),
+    folders,
+  );
+  await apart(page);
+  await sheet.getByRole("button", { name: "Show more" }).click();
+  await expect(path(page)).toHaveText(/~\s*\/\s*b/);
+  await expect(rows(page)).toHaveText(["b1", "b2"]);
+});
+
+test("reading the rows again while a new folder is awaited", async ({
+  page,
+}) => {
+  await open(page);
+  const sheet = await another(page);
+  await sheet.getByRole("button", { name: "New folder" }).click();
+  await sheet.getByLabel("Name", { exact: true }).fill("late");
+  await page.evaluate(() => {
+    window.__mockHub!.holdFolders(true);
+    window.__mockHub!.refuseFolder({ why: "slow", folder: "~" });
+  });
+  await sheet.getByRole("button", { name: "Create" }).click();
+  await apart(page);
+  await sheet.getByRole("button", { name: "3 hidden" }).click();
+  await expect(rows(page)).toHaveCount(0);
+  await page.evaluate(() => window.__mockHub!.holdFolders(false));
+  await expect(rows(page)).toContainText([".cache"]);
+  await expect(sheet.getByLabel("Name", { exact: true })).toHaveValue("late");
+  await expect(sheet.getByRole("button", { name: "Create" })).toBeEnabled();
+});
+
+test("giving a new folder up while a busy hub is waited out", async ({
+  page,
+}) => {
+  await open(page);
+  const sheet = await another(page);
+  await expect(rows(page)).toHaveCount(6);
+  await sheet.getByRole("button", { name: "New folder" }).click();
+  await sheet.getByLabel("Name", { exact: true }).fill("given-up");
+  await page.evaluate(() =>
+    window.__mockHub!.refuseFolder({ why: "busy", folder: "~" }),
+  );
+  await sheet.getByRole("button", { name: "Create" }).click();
+  await sheet.getByRole("button", { name: "Cancel" }).click();
+  // Past the time at which it would have been asked again.
+  await page.waitForTimeout(2500);
+  await apart(page);
+  await sheet.getByRole("button", { name: "New folder" }).click();
+  await sheet.getByLabel("Name", { exact: true }).fill("kept");
+  await expect(sheet.getByRole("button", { name: "Create" })).toBeEnabled();
+  await sheet.getByRole("button", { name: "Create" }).click();
+  await expect(path(page)).toHaveText(/~\s*\/\s*kept/);
+  await apart(page);
+  await path(page).getByRole("button", { name: "~" }).click();
+  await expect(rows(page)).toContainText(["kept"]);
+  await expect(rows(page).filter({ hasText: "given-up" })).toHaveCount(0);
+});
+
+test("a folder's name is shown with its direction marks written out, and keeps its spaces", async ({
+  page,
+}) => {
+  const screen = await open(page);
+  await page.evaluate(() =>
+    window.__mockHub!.setFolders({
+      folders: ["~", "~/evil\u202egnp", "~/sp ", "~/sp /child"],
+    }),
+  );
+  await another(page);
+  const sheet = page.getByRole("dialog", { name: "Another folder" });
+  await sheet.getByRole("button", { name: /^evil/ }).click();
+  await expect(sheet.getByText("No folders here.")).toBeVisible();
+  await apart(page);
+  await sheet.getByRole("button", { name: /^Use / }).click();
+  const place = screen.getByRole("button", { pressed: true });
+  const folder = () => place.locator("bdi").last().textContent();
+  await expect.poll(folder).toBe("~/evil\\u202egnp");
+  await apart(page);
+  await another(page);
+  await go(page, "~/sp ");
+  await expect(rows(page)).toHaveText(["child"]);
+  await apart(page);
+  await sheet.getByRole("button", { name: /^Use / }).click();
+  await expect.poll(folder).toBe("~/sp ");
+});

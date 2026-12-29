@@ -718,7 +718,8 @@ list folders, it has a field for a folder from its home. For the host it shows o
 - Rows are folders and links to folders; a link says where it leads, and inside it the path is the real
   one. A name in the path goes there. ✎ takes a typed or pasted path. **Show more** adds rows, and hidden
   folders show once asked for, until the sheet closes.
-- **+** makes a folder and goes into it. A name is one level and replaces nothing.
+- **New folder**, a folder with a plus, makes one and goes into it. A name is one level and replaces
+  nothing.
 - **Use ~/d** ticks the folder that's shown. It's off while the folder is read or refused, and for a path
   too long for a start, which is said.
 - A refused folder keeps its path, so that one gets out again. A busy hub is asked once more after 2 s,

@@ -2,6 +2,7 @@ import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { live } from "lit/directives/live.js";
 import { SignalWatcher } from "@lit-labs/signals";
+import { attachmentName } from "../shared/chat.ts";
 import type { Box } from "../shared/protocol.ts";
 import { startsItself } from "../shared/box-status.ts";
 import {
@@ -196,10 +197,11 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
       @click=${() => m.agentStart.choose(m, { place })}
     >
       ${icon(host ? "host" : "box")}
-      <span class="place-name"><bdi>${name}</bdi></span>
+      <span class="place-name"><bdi>${attachmentName(name)}</bdi></span>
       <span class="place-where"
         >${boxName(box)} ·
-        <bdi>${shownFolder(place.folder)}</bdi>${note ? ` · ${note}` : ""}</span
+        <bdi>${attachmentName(shownFolder(place.folder))}</bdi
+        >${note ? ` · ${note}` : ""}</span
       >
       <span class="place-tick" aria-hidden="true">${on ? "✓" : ""}</span>
     </button>`;
