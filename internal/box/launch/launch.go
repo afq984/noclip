@@ -64,8 +64,8 @@ type Config struct {
 	Protected []string
 	// BindMounts are the host's folders the box gets, at BindDir.
 	BindMounts []Bind
-	// BindExempt are the protected paths a read-only bind mount may hold,
-	// herdr's folder first.
+	// BindExempt are the protected paths a bind mount may hold, herdr's folder
+	// first.
 	BindExempt []string
 	// BindMountsError says why the list couldn't be read.
 	BindMountsError string

@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -37,12 +36,8 @@ const BindDir = "/host"
 const CheckStage = "box-check"
 
 // A FUSE or network filesystem can hang, and the hub waits 30 s for a start.
-// So each step has one limit for all folders together: the look at them, and
-// the search of other boxes. They add up to less.
-const (
-	checkTimeout = 8 * time.Second
-	walkTimeout  = 8 * time.Second
-)
+// So the look at the folders has one limit for all of them together.
+const checkTimeout = 8 * time.Second
 
 // maxBinds is the most bind mounts a box has.
 const maxBinds = 32
@@ -54,8 +49,6 @@ const (
 	FolderNotFolder = "not_folder"
 	FolderDenied    = "denied"    // the user can't read it
 	FolderProtected = "protected" // it holds or lies in what no box may read
-	FolderBoxFile   = "box_file"  // it names a file that is also in another box
-	FolderUnchecked = "unchecked" // its files with other names couldn't all be checked
 	FolderSlow      = "slow"
 	FolderFailed    = "failed"
 )
@@ -160,16 +153,11 @@ func failure(err error) string {
 }
 
 // checkAll checks the report's folders side by side, each in a process of its
-// own, and then looks in other boxes for those of their files that have more
-// than one name. It returns the folders that passed, open.
+// own, and returns the mounts of those that passed, their folders open.
 func (s *setup) checkAll(c Config, report *BindReport) (ms []mount) {
-	// What a box may only read, and what it may also write.
-	var read, write []string
+	var protected []string
 	for _, p := range s.g.forBinds(c.BindExempt).paths {
-		read = append(read, p.names[0])
-	}
-	for _, p := range s.g.paths {
-		write = append(write, p.names[0])
+		protected = append(protected, p.names[0])
 	}
 	type result struct {
 		fd int
@@ -182,58 +170,32 @@ func (s *setup) checkAll(c Config, report *BindReport) (ms []mount) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			protected := read
-			if f.Write {
-				protected = write
-			}
 			fd, r := checkFolder(checking{f.Path, protected}, deadline)
 			results[i] = result{fd, r}
 		}()
 	}
 	wg.Wait()
 
-	linked := map[inode]bool{}
-	for _, r := range results {
-		for _, f := range r.Linked {
-			linked[f] = true
-		}
-	}
-	var others map[inode]string
-	var unread error
-	if len(linked) > 0 {
-		others, unread = inBoxes(c, s.g.states.names[1], linked, time.Now().Add(walkTimeout))
-	}
 	for i, r := range results {
 		f := &report.Mounts[i]
-		if r.Why == "" {
-			s.opened = append(s.opened, r.fd)
-			for _, file := range r.Linked {
-				if other, found := others[file]; found {
-					r.Why, r.Detail = FolderBoxFile, "it holds a second name of another box's file "+other
-					break
-				}
-			}
-			if r.Why == "" && unread != nil && len(r.Linked) > 0 {
-				r.Why, r.Detail = FolderUnchecked, unread.Error()
-			}
-		}
 		if r.Why != "" {
 			f.Given, f.Why, f.Detail = false, r.Why, r.Detail
 			fmt.Fprintf(os.Stderr, "bind mount %s is left out (%s): %s\n", f.Path, r.Why, r.Detail)
 			continue
 		}
-		obj := object{fd: r.fd, path: f.Path}
+		s.opened = append(s.opened, r.fd)
 		kind := "--ro-bind-fd"
 		if f.Write {
 			kind = "--bind-fd"
 		}
+		obj := object{fd: r.fd, path: f.Path}
 		ms = append(ms, mount{kind: kind, src: f.Path, dest: BindDir + f.Path, obj: obj})
 	}
 	return ms
 }
 
-// forBinds is g without the paths that a read-only bind mount may hold though
-// no other mount may. exempt are those paths; an entry inside the first of them,
+// forBinds is g without the paths that a bind mount may hold though no other
+// mount may. exempt are those paths; an entry inside the first of them,
 // herdr's folder, such as its socket, goes too.
 func (g *guard) forBinds(exempt []string) *guard {
 	out := &guard{table: g.table, runtime: g.runtime, homes: g.homes, states: g.states}
@@ -247,21 +209,15 @@ func (g *guard) forBinds(exempt []string) *guard {
 	return out
 }
 
-type inode struct {
-	Dev, Ino uint64
-}
-
 // checking is what Check is asked: a folder, and the paths it may not reach.
 type checking struct {
 	Path      string
 	Protected []string
 }
 
-// checked is its answer. A Why that isn't empty leaves the folder out; else
-// Linked lists the files in it that have more than one name.
+// checked is its answer. A Why that isn't empty leaves the folder out.
 type checked struct {
 	Why, Detail string
-	Linked      []inode
 }
 
 // runUntil starts cmd and waits for it until deadline. A process stuck in a
@@ -463,11 +419,7 @@ func checkBind(g *guard, path string) (fd int, got checked) {
 			return out(FolderProtected, err)
 		}
 	}
-	linked, err := linkedFiles("/proc/self/fd/" + strconv.Itoa(fd) + "/.")
-	if err != nil {
-		return out(FolderUnchecked, err)
-	}
-	return fd, checked{Linked: linked}
+	return fd, checked{}
 }
 
 // pseudoAt is pseudo for what is at path. What the user can't open, the box
@@ -481,85 +433,6 @@ func pseudoAt(path string) error {
 	}
 	defer unix.Close(fd)
 	return pseudo(fd, path)
-}
-
-// linkedFiles lists the files under folder that have more than one name. What
-// the user can't read, the box can't either.
-func linkedFiles(folder string) (linked []inode, err error) {
-	seen := map[inode]bool{}
-	err = filepath.WalkDir(folder, func(path string, d fs.DirEntry, err error) error {
-		switch {
-		case errors.Is(err, fs.ErrNotExist), errors.Is(err, fs.ErrPermission):
-			return nil
-		case err != nil:
-			return err
-		case d.IsDir():
-			return nil
-		}
-		info, err := d.Info()
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		} else if err != nil {
-			return err
-		}
-		if st := info.Sys().(*syscall.Stat_t); st.Nlink > 1 {
-			if k := (inode{st.Dev, st.Ino}); !seen[k] {
-				seen[k] = true
-				linked = append(linked, k)
-			}
-		}
-		return nil
-	})
-	return linked, err
-}
-
-// inBoxes finds which of the wanted files other boxes' homes and journals
-// have. A folder holding a second name of one would give the box
-// another box's file: a hard link somebody on the host made, as `git clone` of
-// a repository in a box's home does. journals is the state folder. The search
-// goes on past what can't be read, which a box can make in its own home, and
-// reports it: only folders with files of more than one name then wait for it.
-func inBoxes(c Config, journals string, wanted map[inode]bool, deadline time.Time) (found map[inode]string, unread error) {
-	found = map[inode]string{}
-	note := func(err error) {
-		if unread == nil {
-			unread = err
-		}
-	}
-	for _, root := range []string{filepath.Join(c.Data, "boxes"), filepath.Join(journals, "boxes")} {
-		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			switch {
-			case time.Now().After(deadline):
-				return fmt.Errorf("other boxes weren't searched within %v", walkTimeout)
-			case errors.Is(err, fs.ErrNotExist): // running boxes delete files
-				return nil
-			case err != nil:
-				note(err)
-				return nil
-			case d.IsDir():
-				if path == filepath.Join(root, c.ID) {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			info, err := d.Info()
-			if err != nil {
-				if !errors.Is(err, fs.ErrNotExist) {
-					note(err)
-				}
-				return nil
-			}
-			st := info.Sys().(*syscall.Stat_t)
-			if k := (inode{st.Dev, st.Ino}); wanted[k] {
-				found[k] = path
-			}
-			return nil
-		})
-		if err != nil {
-			note(err)
-		}
-	}
-	return found, unread
 }
 
 func writeReport(path string, r BindReport) error {

@@ -197,19 +197,11 @@ func TestBindMountLeftOut(t *testing.T) {
 	if err := os.Symlink(good, h.root+"/link"); err != nil {
 		t.Fatal(err)
 	}
-	// Somebody on the host gave another box's file a second name.
-	if err := os.MkdirAll(h.root+"/linked", 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Link(h.data+"/boxes/other/home/notes.txt", h.root+"/linked/notes"); err != nil {
-		t.Fatal(err)
-	}
 	want := map[string]string{
 		good:                      "",
 		h.root + "/missing":       launch.FolderMissing,
 		h.root + "/file":          launch.FolderNotFolder,
 		h.root + "/link":          launch.FolderLink,
-		h.root + "/linked":        launch.FolderBoxFile,
 		h.home:                    launch.FolderProtected,
 		h.state:                   launch.FolderProtected,
 		h.run:                     launch.FolderProtected,
@@ -239,26 +231,16 @@ func TestBindMountLeftOut(t *testing.T) {
 }
 
 // A folder that doesn't answer is left behind, with the process that looks at
-// it, and the box starts with the rest. Another box's home with a part that
-// can't be read holds back only folders with files of more than one name.
+// it, and the box starts with the rest.
 func TestBindMountStuck(t *testing.T) {
 	requireBwrap(t)
 	h := newHost(t)
-	good, hung, linked := h.root+"/good", h.root+"/hung", h.root+"/linked"
+	good, hung := h.root+"/good", h.root+"/hung"
 	write(t, good+"/inplace", "one", 0600)
 	write(t, hung+"/inplace", "one", 0600)
-	write(t, linked+"/inplace", "one", 0600)
-	if err := os.Link(linked+"/inplace", linked+"/twice"); err != nil {
-		t.Fatal(err)
-	}
-	shut := h.data + "/boxes/other/home/shut"
-	if err := os.Mkdir(shut, 0); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Chmod(shut, 0700) })
 	h.config.Program, h.config.Args = "bind.sh", []string{good}
 	write(t, h.programs+"/bind.sh", bindScript, 0700)
-	h.config.BindMounts = []launch.Bind{{Path: good}, {Path: hung}, {Path: linked, Write: true}}
+	h.config.BindMounts = []launch.Bind{{Path: good}, {Path: hung}}
 	began := time.Now()
 	bx := startBox(t, h.config, nil)
 	await(t, h.data+"/boxes/"+boxID+"/home/first", bx.log)
@@ -266,7 +248,7 @@ func TestBindMountStuck(t *testing.T) {
 		t.Errorf("the box took %v to start", took)
 	}
 	got := bindReport(t, h)
-	for p, why := range map[string]string{good: "", hung: launch.FolderSlow, linked: launch.FolderUnchecked} {
+	for p, why := range map[string]string{good: "", hung: launch.FolderSlow} {
 		if got[p].Why != why {
 			t.Errorf("%s: %+v, want why %q\n%s", p, got[p], why, bx.log())
 		}
@@ -276,8 +258,8 @@ func TestBindMountStuck(t *testing.T) {
 }
 
 // A read-write mount lets a box change the folder. Mounts inside a folder come
-// along, read-only in a read-only one. A folder that holds what a box must not
-// write is left out of a read-write mount only.
+// along, read-only in a read-only one. A folder with something of noclip's
+// mounted inside it is left out; herdr's folder is the user's to give.
 func TestBindMountWrite(t *testing.T) {
 	requireBwrap(t)
 	h := newHost(t)
@@ -326,7 +308,7 @@ exec /usr/bin/setpriv --inh-caps=-all --ambient-caps=-all -- "$@"`, "bash", ro, 
 		t.Errorf("the host's file from the box: %q, %v", made, err)
 	}
 	got := bindReport(t, h)
-	for p, why := range map[string]string{ro: "", rw: "", held: launch.FolderProtected, herdr: launch.FolderProtected} {
+	for p, why := range map[string]string{ro: "", rw: "", held: launch.FolderProtected, herdr: ""} {
 		if got[p].Why != why {
 			t.Errorf("%s: %+v, want why %q\n%s", p, got[p], why, bx.log())
 		}

@@ -359,22 +359,17 @@ mounts; the hub and the app can't set them.
 - **A mount gives what the folder holds as it is.** What the host changes is there at once. A box can connect to a
   socket in it and write to a FIFO, so reaching the program on the host behind it, and can lock its files.
 - **A folder never stops the box.** One that fails a check is left out: it is missing, not a folder, reached by a link,
-  not readable, holds or lies in a protected path, has one mounted inside it, holds a second name of another box's
-  file, or doesn't answer. At most 32 mounts.
-- **Protected,** as for every mount, and so refused: noclip's own files, the runtime folder, every box's files, the
-  interface filesystems (`/proc`, `/sys`, `/dev`), GnuPG's folder and `$SSH_AUTH_SOCK`. A read-only mount may hold
-  herdr's folder, the systemd user folders and `environment.d`; a read-write one may not. Login keys aren't protected:
-  what a folder holds is what mounting it gives.
+  not readable, holds or lies in a protected path, has one mounted inside it, or doesn't answer. At most 32 mounts.
+- **Refused:** noclip's own files, the runtime folder, every box's files, the interface filesystems (`/proc`, `/sys`,
+  `/dev`), GnuPG's folder and `$SSH_AUTH_SOCK`, and so any folder that holds one of them. herdr's folder, the systemd
+  user folders and `environment.d` aren't refused, though no other mount may hold them: what a box writes in a
+  read-write mount, and what listens on a socket in any, runs on the host, as with shell configuration and
+  `~/.local/bin`. Login keys aren't refused either.
 - **Each folder is looked at by a process of its own** (`noclip box-check`), which passes the open folder back. A
   FUSE program that has taken a request and doesn't answer leaves a thread that can't be killed, and a launcher with
   such a thread can't exec bubblewrap. A process that a kill doesn't end is moved to a scope of its own, or stopping
   the box would wait for the filesystem.
-- **Another box's file** can have a second name in a folder only as a hard link made on the host. The files in a folder
-  that have more than one name are looked for in the other boxes' homes and journals; with none, other boxes aren't
-  searched. If part of them can't be read, which a box can bring about in its own home, or the search runs out of
-  time, only folders with such files are left out. A file renamed during the search can be missed.
-- **Time limits** hold for all folders together: the look at them 8 s, the search of other boxes 8 s. The hub waits
-  30 s for a start.
+- **The look at the folders** has 8 s for all of them together. The hub waits 30 s for a start.
 - **The report** `$XDG_RUNTIME_DIR/noclip/box-bind-mounts/<id>.json` says which mounts the box got and why others not.
   No box mounts anything of the runtime folder.
 
