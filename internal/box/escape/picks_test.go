@@ -1,8 +1,10 @@
 package escape
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,6 +41,19 @@ until [ -e go ]; do sleep 0.05; done
 look added-unasked >second.new 2>&1; mv second.new second
 sleep 3600
 `
+
+// hungCheck is the launcher's look at a folder, which for a folder named
+// hung never answers, as one on a filesystem that doesn't.
+func hungCheck() error {
+	b, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		return err
+	}
+	if bytes.Contains(b, []byte(`/hung"`)) {
+		time.Sleep(time.Hour)
+	}
+	return launch.Check(bytes.NewReader(b), os.Stdout)
+}
 
 func await(t *testing.T, path string, log func() string) map[string]string {
 	t.Helper()
@@ -237,4 +252,41 @@ func TestPickedFolderTrial(t *testing.T) {
 		bx.process.Kill()
 		<-bx.exited
 	}
+}
+
+// A folder that doesn't answer is left behind, with the process that looks at
+// it, and the box starts with the rest. Another box's home with a part that
+// can't be read holds back only folders with files of more than one name.
+func TestPickedFolderStuck(t *testing.T) {
+	requireBwrap(t)
+	h := newHost(t)
+	good, hung, linked := h.root+"/good", h.root+"/hung", h.root+"/linked"
+	write(t, good+"/inplace", "one", 0600)
+	write(t, hung+"/inplace", "one", 0600)
+	write(t, linked+"/inplace", "one", 0600)
+	if err := os.Link(linked+"/inplace", linked+"/twice"); err != nil {
+		t.Fatal(err)
+	}
+	shut := h.data + "/boxes/other/home/shut"
+	if err := os.Mkdir(shut, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(shut, 0700) })
+	h.config.Program, h.config.Args = "picks.sh", []string{good, good}
+	write(t, h.programs+"/picks.sh", pickScript, 0700)
+	h.config.Picks = []string{good, hung, linked}
+	began := time.Now()
+	bx := startBox(t, h.config, nil)
+	await(t, h.data+"/boxes/"+boxID+"/home/first", bx.log)
+	if took := time.Since(began); took > 18*time.Second {
+		t.Errorf("the box took %v to start", took)
+	}
+	got := pickReport(t, h)
+	for p, why := range map[string]string{good: "", hung: launch.FolderSlow, linked: launch.FolderUnchecked} {
+		if got[p].Why != why {
+			t.Errorf("%s: %+v, want why %q\n%s", p, got[p], why, bx.log())
+		}
+	}
+	bx.process.Kill()
+	<-bx.exited
 }

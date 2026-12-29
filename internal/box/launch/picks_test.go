@@ -1,12 +1,14 @@
 package launch
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestReadFolders(t *testing.T) {
@@ -47,27 +49,75 @@ func TestCheckPickMount(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := &guard{table: table}
-	fd, why, err := checkPick(g, dir, nil)
-	if why != "" {
-		t.Fatal(why, err)
+	fd, got := checkPick(g, dir)
+	if got.Why != "" {
+		t.Fatal(got)
 	}
-	os.NewFile(uintptr(fd), dir).Close()
+	unix.Close(fd)
 	g.table = append(slices.Clone(table), mountPoint{id: 1 << 60, dev: "0:0", root: "/", point: dir + "/disk"})
-	if _, why, err := checkPick(g, dir, nil); why != FolderMount {
-		t.Fatalf("why = %q: %v", why, err)
+	if _, got := checkPick(g, dir); got.Why != FolderMount {
+		t.Fatalf("got %+v", got)
 	}
 }
 
-func TestPickTimeout(t *testing.T) {
-	defer func(d time.Duration) { pickTimeout = d }(pickTimeout)
-	pickTimeout = 10 * time.Millisecond
-	hung := make(chan struct{})
-	defer close(hung)
-	_, why, err := timed(func() (int, string, error) {
-		<-hung
-		return -1, "", errors.New("too late")
-	})
-	if why != FolderSlow {
-		t.Fatalf("why = %q: %v", why, err)
+// What a box can make in its own home hides nothing that was found, and the
+// search goes on past it.
+func TestInBoxesUnread(t *testing.T) {
+	root := t.TempDir()
+	c := Config{ID: "new", Data: root + "/data"}
+	shut, long := root+"/data/boxes/a/shut", root+"/data/boxes/a/long"
+	for _, p := range []string{shut, long, root + "/data/boxes/b"} {
+		if err := os.MkdirAll(p, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(root+"/data/boxes/b/file", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var st unix.Stat_t
+	if err := unix.Stat(root+"/data/boxes/b/file", &st); err != nil {
+		t.Fatal(err)
+	}
+	wanted := map[inode]bool{{uint64(st.Dev), st.Ino}: true}
+	search := func() (int, error) {
+		found, unread := inBoxes(c, root+"/state", wanted, time.Now().Add(time.Minute))
+		return len(found), unread
+	}
+	if n, err := search(); n != 1 || err != nil {
+		t.Fatal(n, err)
+	}
+	if err := os.Chmod(shut, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(shut, 0700)
+	if n, err := search(); n != 1 || err == nil {
+		t.Errorf("a folder of mode 0: %d found, %v", n, err)
+	}
+	if err := os.Chmod(shut, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// Folders whose whole path is longer than a path may be.
+	fd, err := unix.Open(long, unix.O_PATH|unix.O_DIRECTORY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := strings.Repeat("n", 250)
+	for range 20 {
+		if err := unix.Mkdirat(fd, name, 0700); err != nil {
+			t.Fatal(err)
+		}
+		next, err := unix.Openat(fd, name, unix.O_PATH|unix.O_DIRECTORY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unix.Close(fd)
+		fd = next
+	}
+	unix.Close(fd)
+	if n, err := search(); n != 1 || err == nil {
+		t.Errorf("too long a path: %d found, %v", n, err)
+	}
+	if _, unread := inBoxes(c, root+"/state", wanted, time.Now()); unread == nil {
+		t.Error("a search out of time reports nothing")
 	}
 }

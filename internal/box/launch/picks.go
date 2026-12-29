@@ -1,10 +1,11 @@
 package launch
 
 import (
-	"context"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -32,15 +34,29 @@ import (
 // read-only once they are mounted, so the box can't put its own files there.
 const PickedDir = "/host"
 
-// ProbeStage is the launcher's argument for Probe, run inside a trial box.
-const ProbeStage = "box-probe"
+// The launcher's arguments for Probe, run inside a trial box, and for Check,
+// which looks at one picked folder.
+const (
+	ProbeStage = "box-probe"
+	CheckStage = "box-check"
+)
 
 // bash closes the folders' descriptors before the box's program starts.
 const bash = "/usr/bin/bash"
 
-// pickTimeout bounds what is done with one folder before the box starts: a
-// FUSE or network filesystem can hang.
-var pickTimeout = 10 * time.Second
+// A FUSE or network filesystem can hang, and the hub waits 30 s for a start.
+// So each step with the folders has one limit for all of them together: the
+// check of the overlay, the look at the folders, the search of other boxes,
+// and the trials. They add up to less.
+const (
+	probeTimeout = 4 * time.Second
+	checkTimeout = 8 * time.Second
+	walkTimeout  = 8 * time.Second
+	trialTimeout = 4 * time.Second
+)
+
+// maxPicks is the most folders a box reads.
+const maxPicks = 32
 
 // Why a folder was left out.
 const (
@@ -51,6 +67,7 @@ const (
 	FolderProtected = "protected" // it holds or lies in what no box may read
 	FolderMount     = "mount"     // another filesystem is mounted inside it
 	FolderBoxFile   = "box_file"  // it names a file that is also in another box
+	FolderUnchecked = "unchecked" // its files with other names couldn't all be checked
 	FolderSlow      = "slow"
 	FolderFailed    = "failed" // no overlay could be made of it
 	FolderUnsafe    = "unsafe" // the overlay didn't cut off sockets and FIFOs
@@ -95,6 +112,9 @@ func ReadFolders(configHome, id string) ([]string, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	if len(v.Folders) > maxPicks {
+		return nil, fmt.Errorf("%s lists more than %d folders", path, maxPicks)
 	}
 	for i, p := range v.Folders {
 		if err := cleanAbs("folder", p); err != nil {
@@ -168,45 +188,112 @@ func (s *setup) picks(c Config) (ok []picked, empty string) {
 		all(FolderFailed, err)
 		return nil, ""
 	}
-	if err := probeOverlay(c, filepath.Join(dir, c.ID+".probe"), empty); err != nil {
+	if err := probeOverlay(c, filepath.Join(dir, c.ID+".probe"), empty, time.Now().Add(probeTimeout)); err != nil {
 		all(FolderUnsafe, err)
 		return nil, ""
 	}
-	g := s.g.forPicks(c.PickExempt)
-	shared, err := boxFiles(c, s.g.states.names[1])
-	if err != nil {
-		all(FolderBoxFile, fmt.Errorf("can't tell which files of other boxes have names elsewhere: %w", err))
-		return nil, ""
-	}
-	for i := range report.Folders {
-		f := &report.Folders[i]
-		fd, why, err := timed(func() (int, string, error) { return checkPick(g, f.Path, shared) })
-		if why != "" {
-			leave(f, why, err)
-			continue
-		}
-		s.opened = append(s.opened, fd)
-		ok = append(ok, picked{f.Path, fd})
-	}
+	ok = s.checkAll(c, &report, leave)
 	// All together first, as most starts have nothing to leave out; then each
 	// by itself, and those that pass together once more.
-	if len(ok) == 0 || trial(c, empty, ok) == nil {
+	deadline := time.Now().Add(trialTimeout)
+	if len(ok) == 0 || trial(c, empty, ok, deadline) == nil {
 		return ok, empty
 	}
-	ok = slices.DeleteFunc(ok, func(p picked) bool {
-		err := trial(c, empty, []picked{p})
-		if err != nil {
-			i := slices.IndexFunc(report.Folders, func(f Folder) bool { return f.Path == p.path })
-			leave(&report.Folders[i], FolderFailed, err)
+	errs := make([]error, len(ok))
+	var wg sync.WaitGroup
+	for i, p := range ok {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[i] = trial(c, empty, []picked{p}, deadline)
+		}()
+	}
+	wg.Wait()
+	var passed []picked
+	for i, p := range ok {
+		if errs[i] == nil {
+			passed = append(passed, p)
+			continue
 		}
-		return err != nil
-	})
+		j := slices.IndexFunc(report.Folders, func(f Folder) bool { return f.Path == p.path })
+		leave(&report.Folders[j], failure(errs[i]), errs[i])
+	}
+	ok = passed
 	if len(ok) > 0 {
-		if err := trial(c, empty, ok); err != nil {
-			all(FolderFailed, err)
+		if err := trial(c, empty, ok, deadline); err != nil {
+			all(failure(err), err)
 		}
 	}
 	return ok, empty
+}
+
+// errSlow is a folder's answer not coming within the limit.
+var errSlow = errors.New("no answer in time")
+
+func failure(err error) string {
+	if errors.Is(err, errSlow) {
+		return FolderSlow
+	}
+	return FolderFailed
+}
+
+// checkAll checks the report's folders side by side, each in a process of its
+// own, and then looks in other boxes for those of their files that have more
+// than one name. It returns the folders that passed, open.
+func (s *setup) checkAll(c Config, report *Report, leave func(*Folder, string, error)) (ok []picked) {
+	var protected []string
+	for _, p := range s.g.forPicks(c.PickExempt).paths {
+		protected = append(protected, p.names[0])
+	}
+	type result struct {
+		fd int
+		checked
+	}
+	results := make([]result, len(report.Folders))
+	deadline := time.Now().Add(checkTimeout)
+	var wg sync.WaitGroup
+	for i, f := range report.Folders {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			fd, r := checkFolder(checking{f.Path, protected}, deadline)
+			results[i] = result{fd, r}
+		}()
+	}
+	wg.Wait()
+
+	linked := map[inode]bool{}
+	for _, r := range results {
+		for _, f := range r.Linked {
+			linked[f] = true
+		}
+	}
+	var others map[inode]string
+	var unread error
+	if len(linked) > 0 {
+		others, unread = inBoxes(c, s.g.states.names[1], linked, time.Now().Add(walkTimeout))
+	}
+	for i, r := range results {
+		f := &report.Folders[i]
+		if r.Why == "" {
+			s.opened = append(s.opened, r.fd)
+			for _, file := range r.Linked {
+				if other, found := others[file]; found {
+					r.Why, r.Detail = FolderBoxFile, "it holds a second name of another box's file "+other
+					break
+				}
+			}
+			if r.Why == "" && unread != nil && len(r.Linked) > 0 {
+				r.Why, r.Detail = FolderUnchecked, unread.Error()
+			}
+		}
+		if r.Why != "" {
+			leave(f, r.Why, errors.New(r.Detail))
+			continue
+		}
+		ok = append(ok, picked{f.Path, r.fd})
+	}
+	return ok
 }
 
 // forPicks is g without the paths that only a plain mount would give away:
@@ -225,129 +312,172 @@ func (g *guard) forPicks(exempt []string) *guard {
 	return out
 }
 
-// timed runs f, and gives up on it after pickTimeout. What f opens after that
-// stays open in this process, and closes at the exec.
-func timed(f func() (int, string, error)) (int, string, error) {
-	type result struct {
-		fd  int
-		why string
-		err error
+type inode struct {
+	Dev, Ino uint64
+}
+
+// checking is what Check is asked: a folder, and the paths it may not reach.
+type checking struct {
+	Path      string
+	Protected []string
+}
+
+// checked is its answer. A Why that isn't empty leaves the folder out; else
+// Linked lists the files in it that have more than one name.
+type checked struct {
+	Why, Detail string
+	Linked      []inode
+}
+
+// runUntil starts cmd and waits for it until deadline. A process stuck in a
+// filesystem can't always be killed, and is then left behind: that is why the
+// folders are looked at by other processes than the launcher, which can't exec
+// while a thread of its own is stuck.
+func runUntil(cmd *exec.Cmd, deadline time.Time) error {
+	var errs strings.Builder
+	cmd.Stderr = &errs
+	cmd.WaitDelay = time.Second
+	if err := cmd.Start(); err != nil {
+		return err
 	}
-	done := make(chan result, 1)
-	go func() {
-		fd, why, err := f()
-		done <- result{fd, why, err}
-	}()
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
 	select {
-	case r := <-done:
-		return r.fd, r.why, r.err
-	case <-time.After(pickTimeout):
-		return -1, FolderSlow, fmt.Errorf("no answer in %v", pickTimeout)
+	case err := <-done:
+		if err != nil {
+			return fmt.Errorf("%w: %s", err, strings.TrimSpace(errs.String()))
+		}
+		return nil
+	case <-time.After(time.Until(deadline)):
+		cmd.Process.Kill()
+		return errSlow
 	}
 }
 
-type inode struct{ dev, ino uint64 }
+// checkFolder runs Check in a process of its own, which answers on its output
+// and passes the open folder over a socket.
+func checkFolder(ask checking, deadline time.Time) (fd int, got checked) {
+	fail := func(why string, err error) (int, checked) { return -1, checked{Why: why, Detail: err.Error()} }
+	exe, err := os.Executable()
+	if err != nil {
+		return fail(FolderFailed, err)
+	}
+	in, err := json.Marshal(ask)
+	if err != nil {
+		return fail(FolderFailed, err)
+	}
+	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return fail(FolderFailed, err)
+	}
+	defer unix.Close(pair[0])
+	theirs := os.NewFile(uintptr(pair[1]), "socket")
+	defer theirs.Close()
+	cmd := exec.Command(exe, CheckStage)
+	var out bytes.Buffer
+	cmd.Stdin, cmd.Stdout, cmd.ExtraFiles = bytes.NewReader(in), &out, []*os.File{theirs}
+	if err := runUntil(cmd, deadline); err != nil {
+		return fail(failure(err), err)
+	}
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		return fail(FolderFailed, err)
+	}
+	if got.Why != "" {
+		return -1, got
+	}
+	rights := make([]byte, unix.CmsgSpace(4))
+	_, n, _, _, err := unix.Recvmsg(pair[0], make([]byte, 1), rights, unix.MSG_DONTWAIT|unix.MSG_CMSG_CLOEXEC)
+	if err != nil {
+		return fail(FolderFailed, err)
+	}
+	messages, err := unix.ParseSocketControlMessage(rights[:n])
+	if err != nil || len(messages) != 1 {
+		return fail(FolderFailed, fmt.Errorf("no folder came back: %v", err))
+	}
+	fds, err := unix.ParseUnixRights(&messages[0])
+	if err != nil || len(fds) != 1 {
+		return fail(FolderFailed, fmt.Errorf("no folder came back: %v", err))
+	}
+	return fds[0], got
+}
 
-// checkPick opens a picked folder, following no link, and checks it. A why
-// that isn't empty leaves it out.
-func checkPick(g *guard, path string, shared map[inode]string) (fd int, why string, err error) {
-	fd, err = unix.Openat2(unix.AT_FDCWD, path, &unix.OpenHow{
+// Check is the launcher's look at one folder: it reads what is asked from in,
+// writes the answer to out and passes the open folder to the socket on
+// descriptor 3.
+func Check(in io.Reader, out io.Writer) error {
+	var ask checking
+	if err := json.NewDecoder(in).Decode(&ask); err != nil {
+		return err
+	}
+	table, err := mountTable()
+	if err != nil {
+		return err
+	}
+	g := &guard{table: table}
+	for _, p := range ask.Protected {
+		if _, err := g.add(p); err != nil {
+			return err
+		}
+	}
+	fd, got := checkPick(g, ask.Path)
+	if got.Why == "" {
+		if err := unix.Sendmsg(3, []byte{0}, unix.UnixRights(fd), nil, 0); err != nil {
+			return err
+		}
+	}
+	return json.NewEncoder(out).Encode(got)
+}
+
+// checkPick opens a picked folder, following no link, and checks it.
+func checkPick(g *guard, path string) (fd int, got checked) {
+	out := func(why string, err error) (int, checked) {
+		if fd >= 0 {
+			unix.Close(fd)
+		}
+		return -1, checked{Why: why, Detail: err.Error()}
+	}
+	fd, err := unix.Openat2(unix.AT_FDCWD, path, &unix.OpenHow{
 		Flags: unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS})
 	switch {
 	case errors.Is(err, unix.ENOENT):
-		return -1, FolderMissing, err
+		return out(FolderMissing, err)
 	case errors.Is(err, unix.ELOOP):
-		return -1, FolderLink, err
+		return out(FolderLink, err)
 	case errors.Is(err, unix.ENOTDIR):
-		return -1, FolderNotFolder, err
+		return out(FolderNotFolder, err)
 	case errors.Is(err, unix.EACCES), errors.Is(err, unix.EPERM):
-		return -1, FolderDenied, err
+		return out(FolderDenied, err)
 	case err != nil:
-		return -1, FolderFailed, err
-	}
-	leave := func(why string, err error) (int, string, error) {
-		unix.Close(fd)
-		return -1, why, err
+		return out(FolderFailed, err)
 	}
 	read, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return leave(FolderDenied, err)
+		return out(FolderDenied, err)
 	}
 	unix.Close(read)
 	obj, err := (&setup{g: g}).name(fd, path)
 	if err != nil {
-		return leave(FolderFailed, err)
+		return out(FolderFailed, err)
 	}
 	if err := errors.Join(pseudo(fd, path), interfaces("picked folder", obj.path),
 		g.check([]string{path, obj.path}, obj.fs, obj.info, nil)); err != nil {
-		return leave(FolderProtected, err)
+		return out(FolderProtected, err)
 	}
 	if under := beneath(g.table, obj.path); len(under) > 0 {
-		return leave(FolderMount, fmt.Errorf("%s is mounted inside it", under[0].point))
+		return out(FolderMount, fmt.Errorf("%s is mounted inside it", under[0].point))
 	}
-	if len(shared) > 0 {
-		if err := holds(obj.path, shared); err != nil {
-			return leave(FolderBoxFile, err)
-		}
+	linked, err := linkedFiles("/proc/self/fd/" + strconv.Itoa(fd) + "/.")
+	if err != nil {
+		return out(FolderUnchecked, err)
 	}
-	return fd, "", nil
+	return fd, checked{Linked: linked}
 }
 
-// boxFiles lists the files in other boxes' homes and journals that have a name
-// outside them: a hard link somebody on the host made, as `git clone` of a
-// repository in a box's home does. A picked folder holding that name would
-// give the box another box's file. journals is the state folder.
-func boxFiles(c Config, journals string) (map[inode]string, error) {
-	type file struct {
-		names, links uint64
-		path         string
-	}
-	found := map[inode]*file{}
-	for _, root := range []string{filepath.Join(c.Data, "boxes"), filepath.Join(journals, "boxes")} {
-		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			switch {
-			case errors.Is(err, fs.ErrNotExist): // running boxes delete files
-				return nil
-			case err != nil:
-				return err
-			case d.IsDir():
-				if path == filepath.Join(root, c.ID) {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			info, err := d.Info()
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil
-			} else if err != nil {
-				return err
-			}
-			if st := info.Sys().(*syscall.Stat_t); st.Nlink > 1 {
-				k := inode{st.Dev, st.Ino}
-				if found[k] == nil {
-					found[k] = &file{links: uint64(st.Nlink), path: path}
-				}
-				found[k].names++
-			}
-			return nil
-		})
-		if err != nil {
-			return nil, err
-		}
-	}
-	shared := map[inode]string{}
-	for k, f := range found {
-		if f.names < f.links {
-			shared[k] = f.path
-		}
-	}
-	return shared, nil
-}
-
-// holds refuses a folder with a name of one of the shared files. What the
-// user can't read, the box can't either.
-func holds(folder string, shared map[inode]string) error {
-	return filepath.WalkDir(folder, func(path string, d fs.DirEntry, err error) error {
+// linkedFiles lists the files under folder that have more than one name. What
+// the user can't read, the box can't either.
+func linkedFiles(folder string) (linked []inode, err error) {
+	seen := map[inode]bool{}
+	err = filepath.WalkDir(folder, func(path string, d fs.DirEntry, err error) error {
 		switch {
 		case errors.Is(err, fs.ErrNotExist), errors.Is(err, fs.ErrPermission):
 			return nil
@@ -362,26 +492,76 @@ func holds(folder string, shared map[inode]string) error {
 		} else if err != nil {
 			return err
 		}
-		st := info.Sys().(*syscall.Stat_t)
-		if other, ok := shared[inode{st.Dev, st.Ino}]; ok {
-			return fmt.Errorf("%s is the same file as %s, another box's", path, other)
+		if st := info.Sys().(*syscall.Stat_t); st.Nlink > 1 {
+			if k := (inode{st.Dev, st.Ino}); !seen[k] {
+				seen[k] = true
+				linked = append(linked, k)
+			}
 		}
 		return nil
 	})
+	return linked, err
+}
+
+// inBoxes finds which of the wanted files other boxes' homes and journals
+// have. A picked folder holding a second name of one would give the box
+// another box's file: a hard link somebody on the host made, as `git clone` of
+// a repository in a box's home does. journals is the state folder. The search
+// goes on past what can't be read, which a box can make in its own home, and
+// reports it: only folders with files of more than one name then wait for it.
+func inBoxes(c Config, journals string, wanted map[inode]bool, deadline time.Time) (found map[inode]string, unread error) {
+	found = map[inode]string{}
+	note := func(err error) {
+		if unread == nil {
+			unread = err
+		}
+	}
+	for _, root := range []string{filepath.Join(c.Data, "boxes"), filepath.Join(journals, "boxes")} {
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			switch {
+			case time.Now().After(deadline):
+				return fmt.Errorf("other boxes weren't searched within %v", walkTimeout)
+			case errors.Is(err, fs.ErrNotExist): // running boxes delete files
+				return nil
+			case err != nil:
+				note(err)
+				return nil
+			case d.IsDir():
+				if path == filepath.Join(root, c.ID) {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			info, err := d.Info()
+			if err != nil {
+				if !errors.Is(err, fs.ErrNotExist) {
+					note(err)
+				}
+				return nil
+			}
+			st := info.Sys().(*syscall.Stat_t)
+			if k := (inode{st.Dev, st.Ino}); wanted[k] {
+				found[k] = path
+			}
+			return nil
+		})
+		if err != nil {
+			note(err)
+		}
+	}
+	return found, unread
 }
 
 // sandbox runs args in a throwaway bubblewrap that has the system folders and
 // the given mounts, with fds as descriptors 3 and up.
-func sandbox(c Config, mounts []string, fds []int, args ...string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), pickTimeout)
-	defer cancel()
+func sandbox(c Config, deadline time.Time, mounts []string, fds []int, args ...string) error {
 	argv := []string{"--unshare-user", "--unshare-pid", "--die-with-parent"}
 	for _, p := range SystemFolders {
 		argv = append(argv, "--ro-bind-try", p, p)
 	}
 	argv = append(argv, "--proc", "/proc", "--dev", "/dev")
 	argv = append(append(append(argv, mounts...), "--"), args...)
-	cmd := exec.CommandContext(ctx, c.Bwrap, argv...)
+	cmd := exec.Command(c.Bwrap, argv...)
 	for _, fd := range fds {
 		dup, err := unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 4)
 		if err != nil {
@@ -391,37 +571,26 @@ func sandbox(c Config, mounts []string, fds []int, args ...string) error {
 		defer f.Close()
 		cmd.ExtraFiles = append(cmd.ExtraFiles, f)
 	}
-	var out strings.Builder
-	cmd.Stderr = &out
-	cmd.WaitDelay = time.Second
-	done := make(chan error, 1)
-	go func() { done <- cmd.Run() }()
-	select {
-	case err := <-done:
-		if err != nil {
-			return fmt.Errorf("%w: %s", err, strings.TrimSpace(out.String()))
-		}
-		return nil
-	case <-time.After(pickTimeout + 2*time.Second):
-		return fmt.Errorf("no answer in %v", pickTimeout)
-	}
+	return runUntil(cmd, deadline)
 }
 
 // trial makes the overlays of folders once, before the box's own bubblewrap,
-// which would end over one it can't make.
-func trial(c Config, empty string, folders []picked) error {
-	var mounts []string
+// which would end over one it can't make, and runs the command the box
+// process is run by, with true in its place.
+func trial(c Config, empty string, folders []picked, deadline time.Time) error {
+	var as []picked
 	var fds []int
 	for i, p := range folders {
-		mounts = append(mounts, overlayArgs("/proc/self/fd/"+strconv.Itoa(3+i), empty, PickedDir+p.path)...)
+		as = append(as, picked{p.path, 3 + i})
 		fds = append(fds, p.fd)
 	}
-	return sandbox(c, mounts, fds, "/usr/bin/true")
+	mounts, _, command := pickedArguments(as, empty, []string{"/usr/bin/true"})
+	return sandbox(c, deadline, mounts, fds, command...)
 }
 
 // probeOverlay tries, with a socket and a FIFO of the launcher's own, that an
 // overlay on this computer cuts both off from the programs behind them.
-func probeOverlay(c Config, dir, empty string) error {
+func probeOverlay(c Config, dir, empty string, deadline time.Time) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
@@ -459,7 +628,7 @@ func probeOverlay(c Config, dir, empty string) error {
 		return err
 	}
 	mounts := append(overlayArgs(dir, empty, PickedDir), "--ro-bind", exe, "/probe")
-	return sandbox(c, mounts, nil, "/probe", ProbeStage, PickedDir)
+	return sandbox(c, deadline, mounts, nil, "/probe", ProbeStage, PickedDir)
 }
 
 // Probe succeeds only if neither the socket s nor the FIFO p in dir leads to

@@ -360,9 +360,19 @@ A box can read the folders the user picked. The launcher does this today; the hu
   would reach the folder itself, sockets and all. So bubblewrap runs `bash`, which closes them and then runs
   `noclip-box` (**measured**: without this, the box process holds them).
 - **A folder never stops the box.** One that fails a check is left out: it is missing, not a folder, reached by a link,
-  not readable, inside or around a protected path, holds a mount, or holds a second name of another box's file
-  (a hard link made on the host). The checks and a trial in a throwaway bubblewrap have a time limit, as a FUSE
-  folder can hang. A mount made between the trial and the box's own bubblewrap still ends that start.
+  not readable, inside or around a protected path, holds a mount, holds a second name of another box's file, or
+  doesn't answer. It is then tried in a throwaway bubblewrap, run as the box process is. A mount made between the
+  trial and the box's own bubblewrap still ends that start. At most 32 folders.
+- **Each folder is looked at by a process of its own** (`noclip box-check`), which passes the open folder back. A
+  FUSE program that has taken a request and doesn't answer leaves a thread that can't be killed, and a launcher with
+  such a thread can't exec bubblewrap. **Measured** in a box unit: the box starts without the folder, but the stuck
+  process stays in the unit, and stopping the box waits until the filesystem answers or systemd gives up.
+- **Another box's file** can have a second name in a picked folder only as a hard link made on the host. The files in
+  a picked folder that have more than one name are looked for in the other boxes' homes and journals; with none,
+  other boxes aren't searched. If part of them can't be read, which a box can bring about in its own home, or the
+  search runs out of time, only folders with such files are left out. A file renamed during the search can be missed.
+- **Time limits** hold for all folders together: the overlay check 4 s, the look at the folders 8 s, the search of
+  other boxes 8 s, the trials 4 s. The hub waits 30 s for a start.
 - **Each start tries the overlay** with a socket and a FIFO of the launcher's own. If either leads anywhere, the box
   gets no folders.
 - **Protected for picked folders:** as for other mounts, except herdr's folder, the systemd user folders,
