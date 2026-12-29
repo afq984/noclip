@@ -10,6 +10,7 @@ import { filterBar } from "./chat-view.ts";
 import type { MediaSelection } from "./viewer.ts";
 import "./viewer.ts";
 import { deskWidth, type FileSelection } from "./file-view.ts";
+import "./pane-divider.ts";
 import "./files-view.ts";
 import type {
   Agent,
@@ -2750,7 +2751,7 @@ export class HubApp extends SignalWatcher(LitElement) {
           }
         </div>
       </main>
-      ${this.renaming ? html`<hub-rename-sheet .model=${m} .m=${this.renaming.m} .term=${this.renaming.term} @close=${() => (this.renaming = undefined)}></hub-rename-sheet>` : nothing}${this.agentStop ? html`<hub-agent-stop-sheet .model=${m} .box=${this.agentStop.box} .agent=${this.agentStop.agent} .resume=${!!this.agentStop.resume} @close=${() => (this.agentStop = undefined)}></hub-agent-stop-sheet>` : nothing}${this.changesOf ? html`<hub-changes-sheet .model=${m} .box=${this.changesOf.box} .agent=${this.changesOf.agent} @close=${() => (this.changesOf = undefined)}></hub-changes-sheet>` : nothing}${m.agent?.box && m.leftEnds.of(m.agent).open ? html`<hub-left-sheet .model=${m} .m=${m.agent.m} .term=${m.agent.term} @close=${() => m.leftEnds.close(m.agent!)}></hub-left-sheet>` : nothing}${this.terminalFor ? html`<hub-terminal-sheet .model=${m} .box=${this.terminalFor.box} .agent=${this.terminalFor.agent} @close=${() => (this.terminalFor = undefined)}></hub-terminal-sheet>` : nothing}${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} .copy=${this.boxSheetCopy} .folders=${this.boxSheetFolders} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.newBox ? html`<hub-new-box .model=${m} @close=${() => (this.newBox = false)}></hub-new-box>` : nothing}${this.sheets()}${this.modelPicker()}${this.commentsSheet()}<hub-chat-viewer
+      ${beside ? html`<hub-pane-divider class="pane-divider"></hub-pane-divider>` : nothing}${this.renaming ? html`<hub-rename-sheet .model=${m} .m=${this.renaming.m} .term=${this.renaming.term} @close=${() => (this.renaming = undefined)}></hub-rename-sheet>` : nothing}${this.agentStop ? html`<hub-agent-stop-sheet .model=${m} .box=${this.agentStop.box} .agent=${this.agentStop.agent} .resume=${!!this.agentStop.resume} @close=${() => (this.agentStop = undefined)}></hub-agent-stop-sheet>` : nothing}${this.changesOf ? html`<hub-changes-sheet .model=${m} .box=${this.changesOf.box} .agent=${this.changesOf.agent} @close=${() => (this.changesOf = undefined)}></hub-changes-sheet>` : nothing}${m.agent?.box && m.leftEnds.of(m.agent).open ? html`<hub-left-sheet .model=${m} .m=${m.agent.m} .term=${m.agent.term} @close=${() => m.leftEnds.close(m.agent!)}></hub-left-sheet>` : nothing}${this.terminalFor ? html`<hub-terminal-sheet .model=${m} .box=${this.terminalFor.box} .agent=${this.terminalFor.agent} @close=${() => (this.terminalFor = undefined)}></hub-terminal-sheet>` : nothing}${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} .copy=${this.boxSheetCopy} .folders=${this.boxSheetFolders} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.newBox ? html`<hub-new-box .model=${m} @close=${() => (this.newBox = false)}></hub-new-box>` : nothing}${this.sheets()}${this.modelPicker()}${this.commentsSheet()}<hub-chat-viewer
         .selection=${this.media}
         .model=${m}
         @close=${() => (this.media = undefined)}

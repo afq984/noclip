@@ -38,6 +38,8 @@ export class PaneEscape implements ReactiveController {
 
   private key(event: KeyboardEvent) {
     if (event.key !== "Escape" || !this.open()) return;
+    // A drag of the divider is what Escape ends (pane-divider.ts).
+    if (document.documentElement.hasAttribute("data-conv-dragging")) return;
     // A sheet or a picture opened beside the view lies over it, and the words of a search go
     // first.
     const at = event.target;

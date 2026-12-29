@@ -649,9 +649,9 @@ test.describe("comments on a change's lines", () => {
     // A drag over removed and added lines: their numbers are of two files.
     const from = await gutter(page, handler, "removed line 32").boundingBox();
     const to = await gutter(page, handler, "line 33").boundingBox();
-    await page.mouse.move(from!.x + 4, from!.y + 4);
+    await page.mouse.move(from!.x + 8, from!.y + 4);
     await page.mouse.down();
-    await page.mouse.move(to!.x + 4, to!.y + 4);
+    await page.mouse.move(to!.x + 8, to!.y + 4);
     await page.mouse.up();
     await field(page, "removed line 32 to line 33").fill("Both of these.");
     await add(page);
@@ -732,9 +732,9 @@ test.describe("comments on a change's lines", () => {
     await open(page);
     const from = await gutter(page, handler, "line 33").boundingBox();
     const to = await gutter(page, "orders/keys.go", "line 2").boundingBox();
-    await page.mouse.move(from!.x + 4, from!.y + 4);
+    await page.mouse.move(from!.x + 8, from!.y + 4);
     await page.mouse.down();
-    await page.mouse.move(to!.x + 4, to!.y + 4);
+    await page.mouse.move(to!.x + 8, to!.y + 4);
     await page.mouse.up();
     await field(page, "line 33").fill("Only this.");
     await page.keyboard.press("Escape");

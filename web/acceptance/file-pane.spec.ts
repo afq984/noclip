@@ -480,8 +480,8 @@ test.describe("on a tablet as wide as a desk", () => {
 
 test.describe("at a wide desk", () => {
   for (const [width, conversationWidth] of [
-    [1400, 400],
-    [1600, 440],
+    [1400, 420],
+    [1600, 452],
   ] as const)
     test(`at ${width} px the list, the conversation and the file stand side by side`, async ({
       page,

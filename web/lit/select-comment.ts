@@ -39,7 +39,12 @@ export class SelectingForComment implements ReactiveController {
     window.addEventListener("pointercancel", this.pressEnded, true);
     this.host.addEventListener("scroll", this.place, true);
   }
+  /** The text wraps anew where the view changes its width, and the button goes with its words. */
+  private resized = new ResizeObserver(() => this.place());
+  private stage: Element | undefined;
   hostDisconnected() {
+    this.resized.disconnect();
+    this.stage = undefined;
     document.removeEventListener("selectionchange", this.changed);
     window.removeEventListener("pointerdown", this.pressedElsewhere, true);
     window.removeEventListener("pointerup", this.released, true);
@@ -47,6 +52,12 @@ export class SelectingForComment implements ReactiveController {
     this.host.removeEventListener("scroll", this.place, true);
   }
   hostUpdated() {
+    const stage = this.host.querySelector(".viewer-stage") ?? undefined;
+    if (stage !== this.stage) {
+      this.resized.disconnect();
+      if (stage) this.resized.observe(stage);
+      this.stage = stage;
+    }
     this.place();
   }
 
@@ -96,17 +107,24 @@ export class SelectingForComment implements ReactiveController {
     this.set(selected);
   };
 
+  /** The press now held began on the divider, which changes the view's width and nothing of
+   * what's selected. A selection that only ends over it is like any other. */
+  private dividing = false;
+
   private pressedElsewhere = (event: PointerEvent) => {
-    if (byTap() || (event.target as Element).closest?.(".select-comment"))
-      return;
+    const target = event.target as Element;
+    this.dividing = !!target.closest?.(".pane-divider");
+    if (byTap() || this.dividing || target.closest?.(".select-comment")) return;
     this.set(undefined);
   };
 
   /** At a desk the button comes when the mouse's is let go. */
   private released = (event: PointerEvent) => {
     if (byTap()) return this.pressEnded();
-    const target = event.target as Element;
-    if (event.button || target.closest?.(".select-comment")) return;
+    const target = event.target as Element,
+      dividing = this.dividing;
+    this.dividing = false;
+    if (dividing || event.button || target.closest?.(".select-comment")) return;
     const { clientX: x, clientY: y } = event;
     // Once the selection is what this press leaves.
     setTimeout(() => {
