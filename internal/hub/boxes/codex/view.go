@@ -49,6 +49,7 @@ type View struct {
 	items     []*item          // those shown, by their IDs
 	writing   map[string]*item // Codex's unfinished messages by its IDs, also those without text yet
 	prompt    string           // the user's message that Codex took last in this turn, until its row is read
+	ours      bool             // that one is noclip's, so its row names it
 	taken     int64            // where that row ends, or until then where the file ended when Codex took it; 0 is unknown
 	used      int64            // the last ID given to a live message
 	shifts    []shift          // in order
@@ -79,6 +80,7 @@ type item struct {
 	text  []byte // of a live message
 	parts int    // of a summary, which it has begun
 	late  bool   // the beginning was missed
+	waits bool   // of a live message: it answers one of noclip's, the one that after names
 	over  bool   // its turn has ended, so a later read finds its row
 	cut   bool   // Codex left it unfinished, so the file never has it
 	// Where a live message goes if it's cut off: before the row at before, once that's known.
@@ -147,6 +149,7 @@ func (v *View) Live(_ any, l adapter.Live) bool {
 		if p.Item.Type == "userMessage" {
 			v.cut() // Codex begins its answer anew with a message that goes into the turn
 			v.prompt, v.taken = cmp.Or(p.Item.ClientID, p.Item.ID), v.file.end
+			v.ours = p.Item.ClientID != ""
 			last := int64(0)
 			for _, m := range v.items {
 				last = max(last, m.off)
@@ -173,7 +176,7 @@ func (v *View) Live(_ any, l adapter.Live) bool {
 		}
 		clear(v.writing)
 		m = &item{off: -1, key: key, kind: kind, Entry: conv.Entry{Writing: true}, late: l.Type != "item/started",
-			from: cmp.Or(v.taken, v.file.end), after: v.prompt}
+			from: cmp.Or(v.taken, v.file.end), after: v.prompt, waits: v.ours}
 		v.writing[key] = m
 	}
 	switch l.Type {
@@ -215,6 +218,11 @@ func (v *View) Ended(any) {
 	v.giveUp()
 }
 
+// held says that a live message answers one of the user's whose row isn't read yet. Nobody is
+// shown it before that: it would stand above the message, which the app still has on its way. A
+// turn that's over holds nothing back.
+func (m *item) held() bool { return m.waits && m.off < 0 && m.after != "" && !m.over }
+
 // cut ends what Codex left unfinished, which its file won't have. The message it was writing
 // stays as long as the View does. What it thought goes, and so does a message whose beginning
 // was missed.
@@ -235,6 +243,10 @@ func (v *View) giveUp() {
 	v.cut()
 	v.prompt, v.taken, v.reviewing = "", 0, false
 	for _, m := range v.items {
+		if m.held() {
+			v.count++
+			m.changed = v.count
+		}
 		m.over = true
 	}
 }
@@ -335,7 +347,7 @@ func (v *View) Refresh(ctx context.Context, said Said) (waiting, unfinished bool
 	}
 	v.file, v.said = h, said
 	v.merge(v.begun(said.with(rows), fromStart), fromStart, was.end, over)
-	return slices.ContainsFunc(v.items, func(m *item) bool { return m.off < 0 && !m.Writing && !m.cut }), unfinished, nil
+	return slices.ContainsFunc(v.items, func(m *item) bool { return m.off < 0 && !m.Writing && !m.cut || m.held() }), unfinished, nil
 }
 
 // begun has the notice for the top above rows that go back to the conversation's start. It takes
@@ -418,6 +430,9 @@ func (v *View) merge(rows []conv.Entry, fromStart bool, end int64, over map[*ite
 			continue
 		}
 		if end := promptEnd(next, m.after, m.from); end > 0 {
+			if m.held() {
+				m.changed = now
+			}
 			m.from, m.after = end, ""
 		} else if m.from == 0 {
 			m.from = v.file.end
@@ -593,10 +608,13 @@ func (v *View) Since(count int64) (conv.Update, int64) {
 	if i := slices.IndexFunc(v.moves, func(m move) bool { return m.count > count }); i >= 0 && !u.Whole {
 		u.Whole, u.Same = true, v.moves[i].from
 	}
-	if len(v.items) == 0 {
+	if !slices.ContainsFunc(v.items, func(m *item) bool { return !m.held() }) {
 		u.State = conv.Empty
 	}
 	for _, m := range v.items {
+		if m.held() {
+			continue
+		}
 		if m.changed > count {
 			u.Same = min(u.Same, m.ID)
 		}
@@ -611,7 +629,7 @@ func (v *View) Before(gen string, id int64) (out []conv.Entry, fromStart, ok boo
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	for _, m := range v.items {
-		if m.ID < id {
+		if m.ID < id && !m.held() {
 			out = append(out, m.copied())
 		}
 	}
@@ -621,7 +639,7 @@ func (v *View) Before(gen string, id int64) (out []conv.Entry, fromStart, ok boo
 func (v *View) Entry(gen string, id int64) (conv.Entry, bool) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	i := slices.IndexFunc(v.items, func(m *item) bool { return m.ID == id })
+	i := slices.IndexFunc(v.items, func(m *item) bool { return m.ID == id && !m.held() })
 	if i < 0 || gen != v.gen {
 		return conv.Entry{}, false
 	}

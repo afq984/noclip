@@ -322,7 +322,7 @@ func TestViewCut(t *testing.T) {
 			p.says(1)
 			p.item("started", "m1", "")
 			p.delta("m1", "Hel")
-			at := p.entries[len(p.entries)-1].ID
+			at := p.v.items[len(p.v.items)-1].ID // not shown yet, unless the prompt has been read
 			// What came before it is filed late.
 			p.file(prompt, callRow, c.row)
 			if early {
@@ -415,7 +415,7 @@ func TestViewCutPlace(t *testing.T) {
 			prompt := p.says(1)
 			writes(p)
 			p.read()
-			p.is(old + "Hel…")
+			p.is(strings.TrimSuffix(old, " | ")) // the answer waits for it
 			p.file(prompt, callRow, abortedRow)
 			p.read()
 			over(p)
@@ -446,7 +446,7 @@ func TestViewCutPlace(t *testing.T) {
 			steered := p.says(3)
 			p.file(abortedRow)
 			p.read()
-			p.is("> Again | !interrupted | Hel!cut-off")
+			p.is("> Again | !interrupted")
 			p.file(prompt, steered)
 		}, "> Again | !interrupted | > Again | Hel!cut-off | > Again"},
 		"no prompt": {func(p *page) {
@@ -546,6 +546,48 @@ func TestViewSteered(t *testing.T) {
 	p.item("completed", "m3", "Yes.")
 	p.live("item/completed", `{"item":{"type":"userMessage","id":"u2"}}`)
 	p.is("> Again | I look. | The answer is n!cut-off | > Again | Yes.")
+}
+
+// An answer doesn't show before the message that it answers, or the app, which still has the
+// message on its way, would have the answer above it.
+func TestViewAnswerWaits(t *testing.T) {
+	p := newPage(t)
+	p.file(filedMessage("m0", "Before."))
+	p.read()
+	rows := p.says(1)
+	p.item("started", "m1", "")
+	p.delta("m1", "He")
+	p.is("Before.")
+	if waiting, _ := p.read(); !waiting {
+		t.Error("the message's row isn't waited for")
+	}
+	p.item("completed", "m1", "Hello.")
+	p.is("Before.")
+	older, _, ok := p.v.Before(p.v.gen, 1<<62)
+	if !ok || says(older) != "Before." {
+		t.Error("before the end there is", says(older))
+	}
+	p.file(rows)
+	p.read()
+	p.is("Before. | > Again | Hello.")
+
+	// Its row is filed, and not yet read.
+	rows = p.says(2)
+	p.item("started", "m2", "")
+	p.delta("m2", "Ye")
+	p.is("Before. | > Again | Hello.")
+	p.file(filedMessage("m1", "Hello."), rows)
+	p.read()
+	p.is("Before. | > Again | Hello. | > Again | Ye…")
+
+	// The turn is over, and the row never came: the answer shows all the same.
+	p = newPage(t)
+	p.says(1)
+	p.item("started", "m1", "")
+	p.item("completed", "m1", "Hello.")
+	p.is("")
+	p.live("turn/completed", `{"turn":{"status":"completed"}}`)
+	p.is("Hello.")
 }
 
 // filed are the entries that aren't cut off.
