@@ -39,11 +39,19 @@ func Unmountable(c Config, keys []string, path string) (string, error) {
 	if pseudo(fd, path) != nil || interfaces("bind mount", obj.path) != nil {
 		return HoldsSystem, nil
 	}
-	type held struct{ what, path string }
-	all := []held{
-		{HoldsBox, filepath.Join(c.Data, "boxes")},
-		{HoldsBox, filepath.Join(c.State, "boxes")},
+	// What is in a box's files is a box's. What holds them holds noclip's own
+	// too, and is said to hold that.
+	boxes := []string{filepath.Join(c.Data, "boxes"), filepath.Join(c.State, "boxes")}
+	for _, dir := range boxes {
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			dir = real
+		}
+		if within(path, dir) {
+			return HoldsBox, nil
+		}
 	}
+	type held struct{ what, path string }
+	var all []held
 	for _, p := range c.ownPlaces() {
 		all = append(all, held{HoldsNoclip, p})
 	}
@@ -51,6 +59,9 @@ func Unmountable(c Config, keys []string, path string) (string, error) {
 		if !slices.Contains(c.BindExempt, p) && (len(c.BindExempt) == 0 || !within(p, c.BindExempt[0])) {
 			all = append(all, held{HoldsNoclip, p})
 		}
+	}
+	for _, p := range boxes { // reached some other way, such as by a mount inside
+		all = append(all, held{HoldsBox, p})
 	}
 	for _, p := range keys {
 		all = append(all, held{HoldsKeys, p})

@@ -128,7 +128,9 @@ func (m *Manager) editBindMounts(ctx context.Context, s Setup, id string, edit f
 }
 
 // bindRows is b's list as the app shows it, with the home as ~. invocation is
-// systemd's ID of the unit's run, as the hub last saw it, or "".
+// systemd's ID of the unit's run as the hub last saw it, or "" before it has
+// asked: then the report there is, which each start replaces, is taken as this
+// run's, as "unknown" would have the app ask for a restart.
 func bindRows(b box, invocation string) []hub.BindMount {
 	rows, short := bindStates(b, invocation), HomeShort(b.Home)
 	for i := range rows {
@@ -152,8 +154,14 @@ func bindStates(b box, invocation string) []hub.BindMount {
 	if b.Phase != "running" {
 		return rows
 	}
-	report, err := runReport(b.RuntimeDir, b.ID, invocation)
+	var report launch.BindReport
+	if invocation == "" {
+		report, err = launch.ReadBindReport(b.RuntimeDir, b.ID)
+	} else {
+		report, err = runReport(b.RuntimeDir, b.ID, invocation)
+	}
 	if err != nil {
+		report = launch.BindReport{}
 		log.Printf("box %s: what it has bind-mounted can't be read: %v", b.ID, err)
 	}
 	had := map[string]launch.BindMount{}
@@ -183,12 +191,14 @@ func bindStates(b box, invocation string) []hub.BindMount {
 	return rows
 }
 
+var errOtherRun = errors.New("the report is of another start")
+
 // runReport is the launcher's report of the unit's run invocation. A report
 // that another run left says nothing of this one: an error.
 func runReport(runtime, id, invocation string) (launch.BindReport, error) {
 	r, err := launch.ReadBindReport(runtime, id)
 	if err == nil && (r.Mounts != nil || r.Error != "") && r.Invocation != invocation {
-		err = errors.New("the report is of another start")
+		err = errOtherRun
 	}
 	if err != nil {
 		return launch.BindReport{}, err
@@ -264,8 +274,10 @@ func leftOut(why string) string {
 // lies in. It compares names only, as a look at such a folder might hang.
 func bindsReach(s Setup, id, invocation string) (reason string, err error) {
 	report, err := runReport(s.RuntimeDir, id, invocation)
-	if err != nil {
+	if errors.Is(err, errOtherRun) {
 		return "", nil // what the box has is unknown, and nothing is said of it
+	} else if err != nil {
+		return "check_failed", err
 	}
 	exempt := launch.BindExemptions(s.ConfigHome, s.DataHome)
 	for _, p := range slices.Concat(s.Settings.Protect, []string{s.Settings.State}) {

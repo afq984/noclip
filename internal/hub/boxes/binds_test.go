@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sync"
 	"testing"
 
 	"github.com/afq984/noclip/internal/box/launch"
@@ -227,6 +228,11 @@ func TestBindMountsOfRunningBox(t *testing.T) {
 			t.Errorf("%s, another run: %q, %v", protected, reason, err)
 		}
 	}
+	// A report that can't be read is no passed check.
+	check(t, os.WriteFile(path, []byte("{"), 0600))
+	if reason, err := bindsReach(s, id, "this"); err == nil || reason != "check_failed" {
+		t.Errorf("a broken report: %q, %v", reason, err)
+	}
 }
 
 // Editing a box's bind mounts waits for a start and doesn't cancel it.
@@ -244,4 +250,45 @@ func TestBindMountsDuringStart(t *testing.T) {
 	check(t, receive(t, edit))
 	u.want(t, u.id, "running", 1, 1, testInstance("one"))
 	check(t, l.Close())
+}
+
+// A hub that starts beside a running box never says it can't tell what the box
+// has: the app would ask for a restart.
+func TestBindMountsAfterRestart(t *testing.T) {
+	u := testUnit(t)
+	u.up(t, "one", 1)
+	check(t, launch.WriteBindMounts(u.s.ConfigHome, u.id, []launch.Bind{{Path: "/work"}}))
+	path := launch.BindReportPath(u.s.RuntimeDir, u.id)
+	// testUnit keeps the list and the report in one folder; their names differ.
+	check(t, os.MkdirAll(filepath.Dir(path), 0700))
+	data, err := json.Marshal(launch.BindReport{Invocation: u.active,
+		Mounts: []launch.BindMount{{Bind: launch.Bind{Path: "/work"}, Given: true}}})
+	check(t, err)
+	check(t, os.WriteFile(path, data, 0600))
+	want := []hub.BindMount{{Path: "/work"}}
+	u.restart(t)
+	listed, err := Listed(t.Context(), u.db)
+	check(t, err)
+	if len(listed) != 1 || !reflect.DeepEqual(listed[0].BindMounts, want) {
+		t.Fatalf("at the hub's start: %+v", listed)
+	}
+	var mu sync.Mutex
+	var told [][]hub.BindMount
+	u.m.OnChange(func(b hub.Box) {
+		mu.Lock()
+		defer mu.Unlock()
+		told = append(told, b.BindMounts)
+	})
+	u.up(t, "one", 1)
+	u.m.changed(u.id, nil)
+	mu.Lock()
+	defer mu.Unlock()
+	for _, rows := range told {
+		if !reflect.DeepEqual(rows, want) {
+			t.Errorf("told while it opened: %+v", told)
+		}
+	}
+	if len(told) == 0 {
+		t.Error("never told")
+	}
 }

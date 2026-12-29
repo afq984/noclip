@@ -98,6 +98,9 @@ func (m *Manager) attempt(ctx context.Context, r records, id string, s Setup) (p
 	if err != nil {
 		return p, now, err
 	}
+	if unit != "" { // before the list is told of the box again
+		m.invocations.Store(id, unit)
+	}
 	// A call still under way on the old router could wait for this attempt.
 	m.drop(id)
 	m.changed(id, nil) // it takes no work until it opens again
