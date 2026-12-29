@@ -1289,15 +1289,21 @@ export class HubFileView extends SignalWatcher(LitElement) {
       : "";
     const folder = link.path.slice(0, slash) || "/";
     const shown = attachmentName(shownPath(folder));
+    // Not a <button>: that stays whole, and where the line is too short all of it gives way to "…".
     const directory = this.browsable(link.machine)
-      ? html`<button
-          type="button"
+      ? html`<span
           class="file-folder"
+          role="button"
+          tabindex="0"
           aria-label=${`Browse ${shown}`}
           @click=${() => this.openFolder(folder, false)}
-        >
-          ${shown}
-        </button>`
+          @keydown=${(event: KeyboardEvent) => {
+            if (event.key !== "Enter" && event.key !== " ") return;
+            event.preventDefault();
+            this.openFolder(folder, false);
+          }}
+          >${shown}</span
+        >`
       : (prefix ? prefix + " · " : "") + shown;
     const file = this.result?.file;
     const download = this.result?.download;

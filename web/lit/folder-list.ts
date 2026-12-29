@@ -144,6 +144,8 @@ export class HubFolderList extends SignalWatcher(LitElement) {
   private sought: { folder: string; name: string } | undefined;
   private showHidden = false;
   private reading = 0;
+  /** As many rows as the folder that's being read is to have, once it's read. */
+  private keep = 0;
   private creating = 0;
   private dropped = false;
   private said: string | undefined;
@@ -227,6 +229,7 @@ export class HubFolderList extends SignalWatcher(LitElement) {
   ): Promise<void> {
     const reading = ++this.reading;
     if (after === undefined) {
+      this.keep = keep;
       this.asked = folder;
       if (!keep || this.listed?.folder !== folder) this.listed = undefined;
       this.trouble = this.moreTrouble = undefined;
@@ -236,6 +239,8 @@ export class HubFolderList extends SignalWatcher(LitElement) {
       this.moreTrouble = undefined;
     }
     let reply = await this.ask(folder, after);
+    /** Why the pages that were to follow the first didn't all come. */
+    let short: Trouble | undefined;
     // A page can have no rows and more after it. And with `keep`, as many rows as there were
     // are read, or the place among them is lost.
     while (
@@ -244,9 +249,30 @@ export class HubFolderList extends SignalWatcher(LitElement) {
       reply.next !== undefined &&
       reply.rows.length < Math.max(keep, 1)
     ) {
-      const more = await this.ask(folder, reply.next);
-      if (more?.t !== "folder.listed" || more.folder !== reply.folder) break;
+      let more = await this.ask(folder, reply.next);
+      if (more?.t === "err" && more.detail?.why === "busy") {
+        await new Promise((done) => setTimeout(done, 2000));
+        if (reading !== this.reading) return;
+        more = await this.ask(folder, reply.next);
+      }
+      if (more?.t !== "folder.listed") {
+        // Lost with the connection: it's read again once there is one.
+        if (!more && !this.model.online) reply = undefined;
+        else
+          short = folderTrouble(
+            this.model,
+            more,
+            folder,
+            false,
+            this.choosable,
+          );
+        break;
+      }
+      if (more.folder !== reply.folder) break;
+      // A hub that doesn't move on would be asked without end.
+      const stuck = more.next === reply.next;
       reply = { ...more, rows: [...reply.rows, ...more.rows] };
+      if (stuck) delete reply.next;
     }
     if (reading !== this.reading) return;
     // Without a connection nothing is said of it: it's asked again once there is one.
@@ -256,6 +282,18 @@ export class HubFolderList extends SignalWatcher(LitElement) {
       if (after !== undefined && reply.folder !== this.listed!.folder)
         return this.read(folder);
       const { t: _, re: __, from: ___, rows, ...rest } = reply;
+      // Rows that are there stay until all of them have come again.
+      if (
+        short &&
+        after === undefined &&
+        this.listed?.folder === reply.folder &&
+        this.listed.rows.length > rows.length
+      ) {
+        this.moreTrouble = short;
+        this.moreAsked = false;
+        return;
+      }
+      this.moreTrouble = short;
       this.listed = {
         ...rest,
         rows: after === undefined ? rows : [...this.listed!.rows, ...rows],
@@ -270,7 +308,10 @@ export class HubFolderList extends SignalWatcher(LitElement) {
         // for the name, and sees what's in it.
         if (
           reply.folder === sought.folder &&
-          rows.some((row) => row.name === sought.name && !row.to)
+          rows.some(
+            (row) =>
+              row.name === sought.name && !row.to && !row.file && !row.dead,
+          )
         )
           this.go(under(sought.folder, sought.name));
       }
@@ -390,7 +431,8 @@ export class HubFolderList extends SignalWatcher(LitElement) {
       this.dropped = false;
       this.moreAsked = false;
       if (this.making) this.lost();
-      else if (!this.listed && !this.trouble) void this.read(this.asked);
+      else if (!this.listed && !this.trouble)
+        void this.read(this.asked, undefined, this.keep);
     }
     // A field is what the user asked for, so it takes the focus and the keyboard.
     const field = this.querySelector<HTMLInputElement>("input");
@@ -695,7 +737,8 @@ export class HubFolderList extends SignalWatcher(LitElement) {
                           type="button"
                           class="text-button"
                           ?disabled=${!online}
-                          @click=${() => void this.read(this.asked)}
+                          @click=${() =>
+                            void this.read(this.asked, undefined, this.keep)}
                         >
                           Try again
                         </button>`

@@ -8397,14 +8397,12 @@ hub-folder-list {
 .viewer--file .viewer-details small:has(.file-folder) {
   margin-block: calc(-1 * var(--space-2));
   padding-block: var(--space-2);
+  /* Not "hidden", which the focus could scroll, leaving the line's start out of sight. */
+  overflow: clip;
 }
 .file-folder {
-  margin-block: calc(-1 * var(--space-2));
-  padding: var(--space-2) 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
+  padding-block: var(--space-2);
+  cursor: pointer;
   text-decoration: underline;
   text-decoration-color: var(--border);
   text-underline-offset: 0.2em;

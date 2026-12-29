@@ -371,3 +371,146 @@ for (const { name, ...viewport } of sizes)
       0,
     );
   });
+
+const ninety: Folders = {
+  folders: ["~", "~/d", "~/d/sub"],
+  files: Array.from({ length: 90 }, (_, n) => `~/d/file-${n}`),
+};
+const refuseLater = (page: Page, why: "slow" | "busy") =>
+  page.evaluate(
+    (why) =>
+      window.__mockHub!.refuseFolder({ why, folder: "~/d", later: true }),
+    why,
+  );
+const reread = (page: Page) =>
+  files(page).getByRole("button", { name: "Read the folder again" }).click();
+const slow = "This folder took too long to read.";
+
+test("a later page that doesn't come is said, and no row is dropped", async ({
+  page,
+}) => {
+  await page.setViewportSize(sizes[0]!);
+  await open(page, "/home/me/d", ninety);
+  await page.evaluate(() => window.__mockHub!.folderPage(40));
+  await browse(page);
+  await expect(rows(page)).toHaveCount(40);
+  await files(page).getByRole("button", { name: "Show more" }).click();
+  await expect(rows(page)).toHaveCount(80);
+  // Read again: the rows that were there stay.
+  await refuseLater(page, "slow");
+  await reread(page);
+  await expect(files(page).getByText(slow)).toBeVisible();
+  await expect(rows(page)).toHaveCount(80);
+  // A busy hub is asked once more.
+  await refuseLater(page, "busy");
+  await reread(page);
+  await expect(files(page).getByText(slow)).toHaveCount(0);
+  await expect(rows(page)).toHaveCount(80);
+  await expect(files(page).getByText("noclip is busy")).toHaveCount(0);
+  // Back to it, there is nothing to keep: what came is shown, with what's missing said.
+  await row(page, "sub").click();
+  await expect(files(page).getByText("Empty folder")).toBeVisible();
+  await refuseLater(page, "slow");
+  await page.goBack();
+  await expect(files(page).getByText(slow)).toBeVisible();
+  await expect(rows(page)).toHaveCount(40);
+  await expect(files(page).getByText("40 of 91 shown")).toBeVisible();
+});
+
+test("a folder whose pages never move on isn't asked without end", async ({
+  page,
+}) => {
+  await open(page, "/home/me/d", { folders: ["~", "~/d"], stuck: ["~/d"] });
+  await browse(page);
+  await expect(files(page).getByText("Empty folder")).toBeVisible();
+});
+
+const newFolder = async (page: Page, name: string) => {
+  await files(page).getByRole("button", { name: "New folder" }).click();
+  await files(page).getByLabel("Name", { exact: true }).fill(name);
+};
+
+test("a new folder made late doesn't take one away from the file that's open", async ({
+  page,
+}) => {
+  await open(page);
+  await setFile(page, "/home/me/d/todo.md", "things\n");
+  await browse(page);
+  await newFolder(page, "newer");
+  await page.evaluate(() => window.__mockHub!.holdFolders(true));
+  await files(page).getByRole("button", { name: "Create" }).click();
+  await row(page, "todo.md").click();
+  await expect(view(page)).toContainText("things");
+  await page.evaluate(() => window.__mockHub!.holdFolders(false));
+  // Long enough for the answer to have done its harm.
+  await page.waitForTimeout(500);
+  await expect(view(page)).toContainText("things");
+  await page.goBack();
+  await expect(row(page, "newer")).toBeVisible();
+  await expect(path(page)).toHaveText(/~\s*\/\s*d\s*$/);
+});
+
+const taken: [string, Partial<Folders>][] = [
+  ["a file", { files: [...has.files!, "~/d/taken"] }],
+  ["a link to nothing", { links: { "~/d/taken": "~/nowhere" } }],
+];
+for (const [what, extra] of taken)
+  test(`after a lost New folder, ${what} of its name isn't gone into`, async ({
+    page,
+  }) => {
+    await open(page);
+    await browse(page);
+    await newFolder(page, "taken");
+    // Made by someone else meanwhile.
+    await page.evaluate(
+      (folders) => {
+        window.__mockHub!.setFolders(folders);
+        window.__mockHub!.refuseFolder({ why: "slow", folder: "~/d" });
+      },
+      { ...has, ...extra },
+    );
+    await files(page).getByRole("button", { name: "Create" }).click();
+    await expect(row(page, "taken")).toBeVisible();
+    await expect(path(page)).toHaveText(/~\s*\/\s*d\s*$/);
+    await expect(files(page).getByLabel("Name", { exact: true })).toHaveValue(
+      "taken",
+    );
+  });
+
+test("an open folder closes on a hub that lists no files", async ({ page }) => {
+  await open(page);
+  await browse(page);
+  await expect(row(page, "todo.md")).toBeVisible();
+  await page.evaluate(() => {
+    window.__mockHub!.offerBrowse(false);
+    window.__mockHub!.online(false);
+    window.__mockHub!.online(true);
+  });
+  await expect(files(page)).toHaveCount(0);
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  expect(
+    await page.evaluate(() => (history.state as { files?: unknown })?.files),
+  ).toBeUndefined();
+});
+
+test("phone: the folder in a file's head opens, however long its path", async ({
+  page,
+}) => {
+  await page.setViewportSize(sizes[0]!);
+  const long = `~/d/${"a-long-name-".repeat(5)}`;
+  await open(page, "/home/me/d", {
+    folders: ["~", "~/d", long],
+    files: [`${long}/x.txt`],
+  });
+  await setFile(page, `${long.replace("~", "/home/me")}/x.txt`, "ex\n");
+  await browse(page);
+  await files(page).locator(".folder-row").first().click();
+  await row(page, "x.txt").click();
+  await expect(view(page)).toContainText("ex");
+  const folder = view(page).getByRole("button", { name: /^Browse/ });
+  // It's cut short, not replaced whole by "…".
+  expect((await folder.boundingBox())!.width).toBeGreaterThan(100);
+  await folder.click({ position: { x: 20, y: 8 } });
+  await expect(view(page)).toHaveCount(0);
+  await expect(row(page, "x.txt")).toBeVisible();
+});

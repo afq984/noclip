@@ -71,7 +71,16 @@ export class HubFilesView extends SignalWatcher(LitElement) {
       this.over = this.model.route;
     }
   }
+  /** A hub without the list of files would show a folder without any. */
+  private get offered() {
+    const { authenticated, boxSupport } = this.model;
+    return !authenticated || !!boxSupport?.browse;
+  }
   protected updated(changed: PropertyValues<this>) {
+    if (this.place && !this.covered && !this.offered) this.close();
+    // What's opened over the folder is where the user is now: a new folder that was asked for
+    // doesn't take them away from it.
+    if (changed.has("covered") && this.covered) this.list?.closeField();
     // Coming back to a folder reads it again.
     if (changed.get("covered") && !this.covered) this.list?.reload();
     if (!changed.has("place")) return;
@@ -103,7 +112,7 @@ export class HubFilesView extends SignalWatcher(LitElement) {
   }
   protected render() {
     const place = this.place;
-    if (!place) return nothing;
+    if (!place || !this.offered) return nothing;
     const { online } = this.model;
     const host = this.model.boxes.find((b) => b.kind === "host");
     const agent = this.model.agents.find(

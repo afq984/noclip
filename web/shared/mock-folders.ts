@@ -3,7 +3,8 @@ import type { ErrorCode, FolderRow, HubMessage } from "./protocol.ts";
 
 type Listed = Omit<Extract<HubMessage, { t: "folder.listed" }>, "t" | "re">;
 type Why = NonNullable<NonNullable<Extract<HubMessage, { t: "err" }>["detail"]>["why"]>;
-export type FolderRefusal = { why: Why; folder: string; box?: string; boxFolder?: string };
+/** `later`: it's for the next request that asks for rows after some. */
+export type FolderRefusal = { why: Why; folder: string; box?: string; boxFolder?: string; later?: true };
 /** What the host has, as paths with the home as `~`. */
 export type Folders = {
   folders: string[];
@@ -17,6 +18,8 @@ export type Folders = {
   unread?: string[];
   /** Folders whose first page has no rows, and more after it. */
   slowStart?: string[];
+  /** Folders whose pages have no rows and always the same `next`, as a broken hub's might. */
+  stuck?: string[];
 };
 export const folderCode: Partial<Record<Why, ErrorCode>> = { busy: "busy" };
 
@@ -97,12 +100,18 @@ export class MockFolders {
     rest.sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }));
     return [...folders, ...rest];
   }
+  private refused(after?: string) {
+    const at = this.refusals.findIndex((r) => !r.later || after !== undefined);
+    return at < 0 ? undefined : this.refusals.splice(at, 1)[0];
+  }
   list(asked: string, hidden: boolean, after?: string, files = false): Listed | FolderRefusal {
-    const refused = this.refusals.shift();
+    const refused = this.refused(after);
     if (refused) return refused;
     const real = this.real(asked);
     if ("why" in real) return real;
     const { folder } = real;
+    if (this.has.stuck?.includes(folder))
+      return { folder, rows: [], hidden: 0, left: 0, next: "\0stuck", ...(files ? { path: folder.replace(/^~/, mockHome) } : {}) };
     const all = files ? this.all(folder) : this.names(folder);
     const rows = hidden ? all : all.filter((row) => !row.name.startsWith("."));
     const slow = after === undefined && !!this.has.slowStart?.includes(folder);
@@ -122,7 +131,7 @@ export class MockFolders {
     };
   }
   create(asked: string, name: string): { made: string } | FolderRefusal {
-    const refused = this.refusals.shift();
+    const refused = this.refused();
     if (refused) return refused;
     const real = this.real(asked);
     if ("why" in real) return real;
