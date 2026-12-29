@@ -108,24 +108,30 @@ func Listed(ctx context.Context, db *store.Store, box, agent string) (List, erro
 const maxOthers = 100
 
 // Others are the revisions before rev that another agent presented, the first
-// ones first. An agent's own are those of its conversation too, as in Listed.
-func Others(ctx context.Context, c *sql.Conn, box, agent string, n int64, rev int) ([]int, error) {
-	rows, err := c.QueryContext(ctx, `SELECT revision FROM change_revisions r WHERE box=?1 AND number=?2 AND revision<?3 AND agent<>?4
+// ones first, and whether several agents did. An agent's own are those of its
+// conversation too, as in Listed.
+func Others(ctx context.Context, c *sql.Conn, box, agent string, n int64, rev int) (out []int, several bool, err error) {
+	rows, err := c.QueryContext(ctx, `SELECT revision,agent FROM change_revisions r WHERE box=?1 AND number=?2 AND revision<?3 AND agent<>?4
  AND NOT EXISTS (SELECT 1 FROM box_drivers d WHERE d.box=?1 AND d.agent=?4 AND d.session<>'' AND (d.harness,d.session)=(r.harness,r.session))
  ORDER BY revision LIMIT ?5`, box, n, rev, agent, maxOthers)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer rows.Close()
-	var out []int
+	var first string
 	for rows.Next() {
 		var r int
-		if err := rows.Scan(&r); err != nil {
-			return nil, err
+		var by string
+		if err := rows.Scan(&r, &by); err != nil {
+			return nil, false, err
 		}
+		if out == nil {
+			first = by
+		}
+		several = several || by != first
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	return out, several, rows.Err()
 }
 
 func Latest(ctx context.Context, db *store.Store, box string, n int64, rev int) (int, error) {

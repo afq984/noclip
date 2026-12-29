@@ -93,7 +93,8 @@ reads evolog in this trial.
 - `title` is one line of at most 200 code points. `change` adds a revision to that change, whose title stays where
   `title` is left out.
 - `others` are the earlier revisions that another agent presented, at most 100, left out without any. An agent may go on
-  with another's change. The command says it, in a line of its own: "Revisions 1 and 2 are another agent's."
+  with another's change. `several` is true where they are from more than one agent. The command says it, in a line of
+  its own: "Revisions 1 and 2 are another agent's.", or with `several` "Revisions 1 and 2 are other agents'."
 - A successful command points to Changes. A tool result with multiple presentations has no single card.
 - Each new command creates a change or adds a revision, even for an identical diff. After an uncertain answer,
   ask the user to check Changes before running it again. While the revision exists, automatic retries by the same active run

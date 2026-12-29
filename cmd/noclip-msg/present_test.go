@@ -16,6 +16,7 @@ func TestPresentOnAnotherAgentsChange(t *testing.T) {
 	others := []struct{ sent, said string }{
 		{"[1]", "Revision 1 is another agent's.\n"},
 		{"[1,2]", "Revisions 1 and 2 are another agent's.\n"},
+		{`[1,2],"several":true`, "Revisions 1 and 2 are other agents'.\n"},
 		{"[1,2,3]", "Revisions 1–3 are another agent's.\n"},
 		{"[1,2,4,5,6,9]", "Revisions 1, 2, 4–6 and 9 are another agent's.\n"},
 	}

@@ -99,13 +99,13 @@ func TestPresentChange(t *testing.T) {
 // revisions are. One that took over a conversation goes on with its own.
 func TestPresentOnAnothersChange(t *testing.T) {
 	f := newTalkers(t)
-	first, second := f.owner(t, "host", "first"), f.owner(t, "host", "second")
+	first, second, third := f.owner(t, "host", "first"), f.owner(t, "host", "second"), f.owner(t, "host", "third")
 	q := msgwire.Request{Op: "present", Key: "k", Title: "Start page", Diff: []byte("--- a\n+++ b\n@@ -1 +1 @@\n-a\n+b\n")}
 	present := func(who StartedAgent, key, change string, rev int, others ...int) {
 		t.Helper()
 		q.Key, q.Change = key, change
 		for range 2 { // the same again gives the same
-			if a := f.request(t, "host", who, q); !a.OK || a.Revision != rev || !slices.Equal(a.Others, others) {
+			if a := f.request(t, "host", who, q); !a.OK || a.Revision != rev || !slices.Equal(a.Others, others) || a.Several != (who == third) {
 				t.Fatalf("%+v", a)
 			}
 		}
@@ -119,12 +119,20 @@ func TestPresentOnAnothersChange(t *testing.T) {
 	if _, said, _ := strings.Cut(out, "\n"); said != "Revisions 1 and 3 are another agent's.\n" {
 		t.Fatal(out)
 	}
+	present(first, "three", "c1", 6, 2, 4, 5)
+	present(third, "one", "c1", 7, 1, 2, 3, 4, 5, 6)
+	_, out, _ = f.command(t, third, string(q.Diff), "present", "--change", "c1")
+	if _, said, _ := strings.Cut(out, "\n"); said != "Revisions 1–6 are other agents'.\n" {
+		t.Fatal(out)
+	}
+	_, err := f.db.DB.Exec("DELETE FROM change_revisions WHERE agent=?", third.Agent)
+	check(t, err)
 	var session string
 	check(t, f.db.DB.QueryRow("SELECT session FROM box_drivers WHERE agent=?", second.Agent).Scan(&session))
 	// Its own had another conversation, as before a /clear.
-	_, err := f.db.DB.Exec("UPDATE change_revisions SET session=CASE agent WHEN ? THEN ? ELSE 'before' END", first.Agent, session)
+	_, err = f.db.DB.Exec("UPDATE change_revisions SET session=CASE agent WHEN ? THEN ? ELSE 'before' END", first.Agent, session)
 	check(t, err)
-	present(second, "three", "c1", 6)
+	present(second, "three", "c1", 7)
 }
 
 func TestPresentedCards(t *testing.T) {

@@ -194,10 +194,12 @@ func reportPresented(w io.Writer, a msgwire.Answer) {
 	// The hub finds this line in the step's output, to put the card below it.
 	fmt.Fprintf(w, "Presented change %s, revision %d (%d %s, +%d \u2212%d). The user can open it under Changes. "+
 		"For a new version, present again with --change %s.\n", a.Change, a.Revision, a.Files, files, a.Added, a.Removed, a.Change)
-	switch len(a.Others) {
-	case 0:
-	case 1:
+	switch {
+	case len(a.Others) == 0:
+	case len(a.Others) == 1:
 		fmt.Fprintf(w, "Revision %d is another agent's.\n", a.Others[0])
+	case a.Several:
+		fmt.Fprintf(w, "Revisions %s are other agents'.\n", listed(a.Others))
 	default:
 		fmt.Fprintf(w, "Revisions %s are another agent's.\n", listed(a.Others))
 	}

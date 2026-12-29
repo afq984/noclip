@@ -68,7 +68,7 @@ func (x *msgServer) present(me asker, q msgwire.Request, line []byte) msgwire.An
 				return ErrKeyReused
 			}
 			a.Change = fmt.Sprintf("c%d", prior)
-			a.Others, err = changes.Others(ctx, c, x.box, me.agent, prior, a.Revision)
+			a.Others, a.Several, err = changes.Others(ctx, c, x.box, me.agent, prior, a.Revision)
 			return err
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
@@ -111,7 +111,7 @@ func (x *msgServer) present(me asker, q msgwire.Request, line []byte) msgwire.An
 		if _, err = c.ExecContext(ctx, "INSERT INTO change_diffs(accepted,diff) VALUES(?,?)", accepted, q.Diff); err != nil {
 			return err
 		}
-		a.Others, err = changes.Others(ctx, c, x.box, me.agent, number, a.Revision)
+		a.Others, a.Several, err = changes.Others(ctx, c, x.box, me.agent, number, a.Revision)
 		return err
 	})
 	if errors.Is(err, ErrCallerGone) {
