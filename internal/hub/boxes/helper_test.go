@@ -34,6 +34,7 @@ type helperBox struct {
 	acted    bool   // whether the box acts on that one
 	die      func()
 	requests []wire.Request
+	onRead   func() // called at each read, before its reply
 }
 
 type helperRun struct {
@@ -45,6 +46,23 @@ type helperRun struct {
 	agent     bool   // the box's agent, not a helper
 	first     map[string]int64
 	forgotten bool
+}
+
+// timedOut is a context whose time is up once done is closed.
+type timedOut struct {
+	context.Context
+	done chan struct{}
+}
+
+func (c timedOut) Done() <-chan struct{} { return c.done }
+
+func (c timedOut) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
 }
 
 // always runs every helper as run.
@@ -130,6 +148,9 @@ func (h *helperBox) reply(q wire.Request) wire.Reply {
 		}
 		p.forgotten = true
 	case "read":
+		if h.onRead != nil {
+			h.onRead()
+		}
 		if p.fail != "" {
 			return wire.Reply{Error: p.fail}
 		}
@@ -223,16 +244,19 @@ func TestRunHelper(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, f, b, l, r := claudePeer(t)
-			h := always(c.run).serve(t, l, b.Instance)
+			h := always(c.run)
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
+			// The caller leaves or runs out of time once the helper runs:
+			// by the clock, that could be before it has started.
 			switch c.want {
 			case context.DeadlineExceeded:
-				ctx, cancel = context.WithTimeout(t.Context(), 200*time.Millisecond)
-				defer cancel()
+				late := timedOut{ctx, make(chan struct{})}
+				ctx, h.onRead = late, sync.OnceFunc(func() { close(late.done) })
 			case context.Canceled:
-				time.AfterFunc(200*time.Millisecond, cancel)
+				h.onRead = cancel
 			}
+			h.serve(t, l, b.Instance)
 			got, err := r.runHelper(ctx, "test", c.limit, runTest)
 			if !errors.Is(err, c.want) || c.want == nil && !bytes.Equal(got, c.run.out) || c.want != nil && got != nil {
 				t.Fatalf("%d bytes, %v; want %v", len(got), err, c.want)
