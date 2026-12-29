@@ -28,6 +28,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/sendq"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/hub/store"
+	"github.com/afq984/noclip/internal/hub/uploads"
 	"github.com/afq984/noclip/internal/hub/webpush"
 	"github.com/afq984/noclip/internal/proto"
 	"github.com/afq984/noclip/internal/transport"
@@ -617,8 +618,11 @@ func run() error {
 	if err := boxes.PruneUploads(ctx, db); err != nil {
 		fmt.Fprintln(os.Stderr, "could not finish deleting attachments:", err)
 	}
-	cfg.Channel.Attach = cfg.Attach
-	agentChannel, e := channel.New(ctx, db, cfg.Channel, func(ids []string) { boxes.RemoveAttached(copies, ids) })
+	files, e := uploads.New(ctx, db, cfg.Attach, func(ids []string) { boxes.RemoveAttached(copies, ids) })
+	if e != nil {
+		return e
+	}
+	agentChannel, e := channel.NewWithUploads(ctx, db, cfg.Channel, files)
 	if e != nil {
 		return e
 	}
@@ -638,7 +642,7 @@ func run() error {
 		registry.ExactGone = approvalService.Gone
 		registry.CheckScreen = func(ref hub.AgentRef, id string) { go manager.CheckScreen(ctx, ref, id) }
 		manager.LinkLost = approvalService.LinkLost
-		web, e = prepareWeb(ctx, cfg, *dir, db, registry, manager, channelService, approvalService)
+		web, e = prepareWeb(ctx, cfg, *dir, db, registry, manager, files, channelService, approvalService)
 		if e != nil {
 			return e
 		}
@@ -775,7 +779,7 @@ func run() error {
 		workers.Wait()
 	}()
 	workers.Go(func() { manager.Run(bg) })
-	workers.Go(func() { retention(bg, db, agentChannel) })
+	workers.Go(func() { retention(bg, db, files, agentChannel) })
 	if web != nil {
 		workers.Go(func() {
 			t := time.NewTicker(500 * time.Millisecond)
@@ -822,7 +826,7 @@ type webHub struct {
 	stateDir string
 }
 
-func prepareWeb(ctx context.Context, cfg settings, dir string, db *store.Store, registry *state.Registry, manager *machines.Manager, chat *channel.Service, approvalService *approvals.Service) (*webHub, error) {
+func prepareWeb(ctx context.Context, cfg settings, dir string, db *store.Store, registry *state.Registry, manager *machines.Manager, files *uploads.Store, chat *channel.Service, approvalService *approvals.Service) (*webHub, error) {
 	listener, err := listenHTTP(cfg.Listen)
 	if err != nil {
 		return nil, err
@@ -858,7 +862,7 @@ func prepareWeb(ctx context.Context, cfg settings, dir string, db *store.Store, 
 	if cfg.PushSubject == "" {
 		fmt.Fprintln(os.Stderr, "push_subject is unset; push delivery is unavailable")
 	}
-	handler := &api.Server{Approvals: approvalService, Auth: authn, Store: db, State: registry, Queue: queue, Limits: cfg.Limits, Notify: notifications, Chat: chat, Coords: manager, PublicURL: cfg.PublicURL, Dev: cfg.Dev, TailscaleLogins: cfg.TailscaleLogins}
+	handler := &api.Server{Approvals: approvalService, Auth: authn, Store: db, State: registry, Queue: queue, Limits: cfg.Limits, Notify: notifications, Uploads: files, Chat: chat, Coords: manager, PublicURL: cfg.PublicURL, Dev: cfg.Dev, TailscaleLogins: cfg.TailscaleLogins}
 	if home, err := os.UserHomeDir(); err == nil {
 		computer := history.New(home)
 		handler.Local, handler.Files = computer, computer
@@ -911,7 +915,7 @@ func (w *webHub) admin(ctx context.Context, r admin.Request) (any, error) {
 	return nil, errors.New("unknown command")
 }
 
-func retention(ctx context.Context, s *store.Store, agentChannel *channel.Channel) {
+func retention(ctx context.Context, s *store.Store, files *uploads.Store, agentChannel *channel.Channel) {
 	minute := time.NewTicker(time.Minute)
 	defer minute.Stop()
 	hourly := time.NewTicker(time.Hour)
@@ -924,7 +928,7 @@ func retention(ctx context.Context, s *store.Store, agentChannel *channel.Channe
 			return
 		case <-minute.C:
 			_ = agentChannel.Sweep(ctx)
-			_ = agentChannel.Store.Sweep(ctx)
+			_ = files.Sweep(ctx)
 			s.Checkpoint()
 		case now := <-hourly.C:
 			_ = agentChannel.Retain(ctx)

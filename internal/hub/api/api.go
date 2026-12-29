@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/auth"
@@ -15,6 +16,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/sendq"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/hub/store"
+	"github.com/afq984/noclip/internal/hub/uploads"
 	"github.com/coder/websocket"
 	"io"
 	"io/fs"
@@ -48,6 +50,7 @@ type Server struct {
 	Store       *store.Store
 	State       *state.Registry
 	Limits      hub.SendLimits
+	Uploads     *uploads.Store
 	Queue       *sendq.Queue
 	Notify      *notify.Manager
 	Chat        *channel.Service
@@ -363,8 +366,8 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 		x.mu.Unlock()
 	}()
 	limits := map[string]any{"textBytes": s.Limits.TextBytes, "queuePerAgent": s.Limits.PerAgent}
-	if s.Chat != nil {
-		limits["attach"] = s.Chat.Chat().AttachmentLimits()
+	if s.Uploads != nil {
+		limits["attach"] = s.Uploads.Limits
 	}
 	welcome := map[string]any{"t": "welcome", "device": map[string]string{"id": d.ID, "name": d.Name}, "epoch": s.State.Epoch, "now": time.Now().UnixMilli(), "vapidKey": s.Auth.Info().VAPID.Pub, "limits": limits, "settings": map[string]any{"delays": map[string]int{"needsYouS": int(s.Notify.NeedsDelay / time.Second)}}}
 	if s.Boxes != nil {
@@ -495,6 +498,8 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 		return
 	}
 	switch t {
+	case "blob.begin", "blob.query":
+		x.uploadRequest(t, id, req)
 	case "file.open":
 		// Off the read loop: a file on a dead mount takes seconds.
 		select {
@@ -867,4 +872,15 @@ func (x *connection) call(c hub.Coordinator, method string, params, out any) err
 	ctx, cancel := context.WithTimeout(x.ctx, 10*time.Second)
 	defer cancel()
 	return c.Call(ctx, method, params, out)
+}
+
+func decodeRequest(req map[string]json.RawMessage, v any) error {
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(raw, v); err != nil {
+		return agentwire.Refuse("bad_request")
+	}
+	return nil
 }

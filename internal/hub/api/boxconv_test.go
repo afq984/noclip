@@ -20,9 +20,10 @@ import (
 
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
-	"github.com/afq984/noclip/internal/hub/channel"
+	"github.com/afq984/noclip/internal/hub/uploads"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
@@ -528,9 +529,9 @@ func TestBoxConversationFilesBack(t *testing.T) {
 	const data = "what the user attached"
 	r := newReader(conv.Update{Gen: testGen, Whole: true, Entries: []conv.Entry{said(1000, "last")}})
 	f := boxAPI(t, 1, func(string) (Conversation, error) { return r, nil })
-	files, err := channel.New(t.Context(), f.s.Store, channel.DefaultLimits())
+	files, err := uploads.New(t.Context(), f.s.Store, blob.DefaultLimits(), nil)
 	check(t, err)
-	f.s.Chat = channel.NewService(files, f.s.State.All, false)
+	f.s.Uploads = files
 	upload, err := files.BeginBlob(t.Context(), f.device.ID, agentwire.BlobPut{Name: "notes.txt", Bytes: int64(len(data)),
 		SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(data)))}, "text/plain")
 	check(t, err)

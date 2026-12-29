@@ -29,6 +29,7 @@ go_library(
         "pages.go",
         "pictures.go",
         "streams.go",
+        "uploads.go",
     ],
     embedsrcs = ["csp.txt"],
     importpath = "github.com/afq984/noclip/internal/hub/api",
@@ -85,6 +86,7 @@ go_test(
         "pages_test.go",
         "pictures_test.go",
         "resume_test.go",
+        "uploads_test.go",
         "verification_test.go",
     ],
     data = [
@@ -112,6 +114,7 @@ go_test(
         "//internal/hub/notify",
         "//internal/hub/sendq",
         "//internal/hub/state",
+        "//internal/hub/uploads",
         "//internal/hub/webpush",
         "//internal/proto",
         "//internal/testtranscript",
