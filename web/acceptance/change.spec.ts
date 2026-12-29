@@ -1690,7 +1690,7 @@ for (const [status, words] of [
     await expect(view(page).getByRole("status")).toHaveCount(0);
   });
 
-test("a file with an absolute path is read and takes no comments", async ({
+test("a file with an absolute path takes comments, which the file of that path doesn't show", async ({
   page,
 }) => {
   await ready(page);
@@ -1699,18 +1699,38 @@ test("a file with an absolute path is read and takes no comments", async ({
     changed[4]!,
   ];
   await show(page, await kept(page, 1, files));
-  const rooted = file(page, "/etc/run.sh");
-  await expect(rooted).toContainText(
-    "No comments on this file: its path is absolute.",
-  );
-  await expect(rooted.locator("[data-gutter]")).toHaveCount(0);
-  await expect(file(page, "run.sh").locator("[data-gutter]")).not.toHaveCount(
-    0,
-  );
-  // The one stop from the keyboard is in the file that takes them.
-  await expect(
-    file(page, "run.sh").locator("[data-gutter][tabindex='0']"),
-  ).toHaveCount(1);
+  await record(page);
+  await gutter(page, "/etc/run.sh", "line 1").click();
+  await field(page, "line 1").fill("On the change.");
+  await add(page);
+  await expect(card(page)).toContainText("On the change.");
+
+  // The file on the computer has the same path and the same line.
+  await view(page).getByRole("button", { name: "Close change" }).click();
+  await page.evaluate(() => {
+    window.__mockHub!.setFile("/etc/run.sh", {
+      kind: "text",
+      size: 7,
+      modified: 1,
+      data: btoa("exit 0\n"),
+    });
+    document
+      .querySelector("hub-transcript")!
+      .model.openFile({ machine: "box:host", path: "/etc/run.sh" });
+  });
+  const shown = page.getByRole("dialog", { name: "File viewer" });
+  await expect(shown.locator(".file-line-text")).toHaveText("exit 0");
+  await expect(shown.locator("[data-gutter]")).not.toHaveCount(0);
+  await expect(shown.locator(".comment, .comment-lost")).toHaveCount(0);
+  await expect(chip(page)).toContainText("1 comment");
+  await shown.getByRole("button", { name: "Close file" }).click();
+
+  await page.getByTestId("composer-input").click();
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect.poll(() => sent(page)).toHaveLength(1);
+  expect(await sent(page)).toMatchObject([
+    { comments: [{ path: "/etc/run.sh", change: { revision: 1 } }] },
+  ]);
 });
 
 test("line breaks and marks that turn text are shown in a file's name, also of a step's diff", async ({

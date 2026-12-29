@@ -423,8 +423,15 @@ func TestReviewAnchors(t *testing.T) {
 	if badComment(c) {
 		t.Fatal(c)
 	}
+	// A change's label may be a path from the root. It's text: nothing is opened by it.
+	if rooted := c; true {
+		rooted.Path = "/tmp/after.txt"
+		if badComment(rooted) {
+			t.Fatal(rooted)
+		}
+	}
 	for _, edit := range []func(*transcript.Comment){
-		func(c *transcript.Comment) { c.Path = "/absolute" },
+		func(c *transcript.Comment) { c.Path = "" },
 		func(c *transcript.Comment) { c.Change.ID = "c01" },
 		func(c *transcript.Comment) { c.Change.Revision = 0 },
 		func(c *transcript.Comment) { c.Change.Marks = " " },
@@ -478,7 +485,7 @@ func TestReviewAbsoluteLabel(t *testing.T) {
 	view, err := changes.Read(t.Context(), f.db, "host", 1, 1)
 	check(t, err)
 	label := view.Files[0].Path
-	if filepath.IsAbs(label) || !strings.HasSuffix(label, next) {
+	if label != next {
 		t.Fatal(label)
 	}
 	comment := transcript.Comment{Path: label, Line: 1, Lines: []string{"after"}, Text: "Keep this", Change: &transcript.CommentOnChange{ID: "c1", Revision: 1, Marks: "+"}}

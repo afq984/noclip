@@ -1195,7 +1195,7 @@ export class MockHub {
         || q.kind === "text" && "comments" in q.payload
           && (q.payload.comments as LineComment[]).some((c) => (c.selection && badSelection(c))
             // A change's comment names its file as the diff does, which is not from the root.
-            || (c.change && (!this.changes.offered || /^\/|[\u0000-\u001f\u007f]/.test(c.path) || c.change.marks.length !== c.lines.length || !/^[ +-]*$/.test(c.change.marks))))) { err("bad_request"); return; }
+            || (c.change && (!this.changes.offered || /[\u0000-\u001f\u007f]/.test(c.path) || c.change.marks.length !== c.lines.length || !/^[ +-]*$/.test(c.change.marks))))) { err("bad_request"); return; }
       // Nothing is saved, and the same message can be posted again, as the hub answers.
       if (this.boxes.off) { this.emit(c, { t: "err", re, code: "box_unavailable", msg: "box_unavailable", retry: true }); return; }
       // Queued and reported like any send, under the box address.

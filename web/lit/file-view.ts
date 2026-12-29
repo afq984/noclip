@@ -700,10 +700,11 @@ export class HubFileView extends SignalWatcher(LitElement) {
       );
   }
 
-  /** The file's comments, the open one as it stands in its field. */
+  /** The file's comments, the open one as it stands in its field. One on a change has a name of
+   * the diff's, which may read like this file's path. */
   private comments(path: string) {
     return this.field.all(
-      (c) => c.path === path,
+      (c) => !c.change && c.path === path,
       () => this.selection?.link.path === path,
     );
   }

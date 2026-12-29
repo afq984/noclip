@@ -965,9 +965,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
                       takes,
                       // Why this file's lines take none, where the others' do.
                       commentable && !takes && rows.length
-                        ? path.startsWith("/")
-                          ? "No comments on this file: its path is absolute."
-                          : "No comments on this file: its name has a tab or a line break."
+                        ? "No comments on this file: its name has a tab or a line break."
                         : undefined,
                       section === stop,
                       own,

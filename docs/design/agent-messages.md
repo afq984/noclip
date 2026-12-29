@@ -72,8 +72,8 @@ makes afresh for each invocation and repeats on every retry of it.
 Shows the user a change (api.md, "Presented changes"). The Host trial is off and the command's usage text omits it.
 
 `noclip-msg present --title T [--change c7]` with a diff on standard input, or `… OLD NEW` for two files, whose diff
-the command makes with `diff -u`. It labels an absolute name as `[absolute] /path/to/file`, keeping the whole
-name visible in a comment. Only `/dev/null` stays bare to indicate creation or deletion.
+the command makes with `diff -u`. The diff's labels are the two names as given, so that a comment names a file as
+the agent did. `/dev/null` for one of them says that the file is created or deleted.
 Only the command opens files. With `--jj REV` instead, it resolves one commit in its workspace, then runs
 `jj diff --git -r` on that full commit ID. The optional `jj` object holds `commit`, `change` and the ordered
 `parents` array of at most 100 full commit IDs. The command refuses control characters in jj file names. These are the agent's labels. The hub neither needs the repository nor

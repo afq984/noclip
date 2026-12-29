@@ -40,7 +40,7 @@ func badComment(c transcript.Comment) bool {
 	}
 	if a := c.Change; a != nil {
 		_, ok := changes.Number(a.ID)
-		if !ok || a.Revision <= 0 || c.Path == "" || filepath.IsAbs(c.Path) || len(a.Marks) != len(c.Lines) || len(a.Marks) == 0 ||
+		if !ok || a.Revision <= 0 || c.Path == "" || len(a.Marks) != len(c.Lines) || len(a.Marks) == 0 ||
 			strings.Trim(a.Marks, " +-") != "" || a.Old != (a.Marks[0] == '-') || c.EndLine < 0 ||
 			c.EndLine == 0 && (a.EndOld || len(c.Lines) > 1 || c.More > 0) ||
 			c.EndLine != 0 && (a.Old == a.EndOld && c.EndLine <= c.Line || c.More == 0 && (len(c.Lines) < 2 || a.EndOld != (a.Marks[len(a.Marks)-1] == '-'))) {

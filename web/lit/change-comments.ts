@@ -16,11 +16,10 @@ export const sentID = (c: LineComment) => {
 /** The path a comment on `file` names: a moved file's new one. */
 export const changePath = (file: FileDiff) => file.moveTo ?? file.path;
 
-/** Whether a file of a diff takes comments. One named from the root, as a diff from standard
- * input may have it, is only read: an older hub takes such a name as a file on the computer. */
+/** Whether a file of a diff takes comments: not one whose name has a control character, a line
+ * break among them, which the hub refuses. */
 export const takesLineComments = (path: string) =>
-  // The hub refuses a name with a control character, a line break among them.
-  !/^\/|[\u0000-\u001f\u007f]/.test(path);
+  !/[\u0000-\u001f\u007f]/.test(path);
 
 /** A row's line number: a removed line's is in the old file. */
 export const lineOf = (row: ChangeRow) =>

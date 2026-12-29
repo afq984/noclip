@@ -77,16 +77,9 @@ func (p presentation) diff(q *msgwire.Request, stdin io.Reader) ([]byte, error) 
 			return nil, fmt.Errorf("%s is a folder: present takes two files, or a diff on standard input", name)
 		}
 	}
-	// The labels keep the files' times out, which would make every run differ.
-	label := func(path string) string {
-		// Keep the entire path visible but make the label ineligible for
-		// file comments even on older hubs that ignore the change anchor.
-		if strings.HasPrefix(path, "/") && path != "/dev/null" {
-			return "[absolute] " + path
-		}
-		return path
-	}
-	c := exec.Command("diff", "-u", "--label", label(files[0]), "--label", label(files[1]), "--", files[0], files[1])
+	// The labels are the names as given, so that the agent finds them again in a comment. They
+	// keep the files' times out, which would make every run differ.
+	c := exec.Command("diff", "-u", "--label", files[0], "--label", files[1], "--", files[0], files[1])
 	// In English, as the hub reads what it says of binary files.
 	c.Env = append(os.Environ(), "LC_ALL=C")
 	return output(c, true)

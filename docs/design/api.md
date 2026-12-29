@@ -1783,13 +1783,13 @@ shows a card, the app opens the change beside it, and comments on its lines go w
   change records. Deletion doesn't reach update backups, quoted comments or the agent's transcript.
 - Errors: `not_found` for a change or revision that isn't there, `not_supported` where there are no changes.
 - A comment of `box.send` on a change has `change: {id, revision, marks, old?, endOld?}`, and its `path` is the diff's,
-  so relative; no tab or newline, as for a file's. `marks` is one of space, `+` and `-` for each of `lines`, which are
-  without it. `old` says that `line` counts in the old file, as a removed line's does, `endOld` the same of `endLine`;
-  where the sides differ, `endLine` is given even if it isn't past `line`. A hub without `changes` refuses such a
-  message, so the app keeps its text. The agent gets these under the same heading as comments on files, each with its
-  path, line, change and revision. Mark removed lines as old. Use `moveTo` when present, otherwise `path`.
-  Absolute labels from a diff on standard input are read-only. For two-file presentations, a label such as
-  `[absolute] /tmp/after.txt` is commentable. Treat it as text only. Never open a file from a change label.
+  which may be absolute, as given to `present`; no control character. It names a file in the diff, not one on the
+  computer: the hub never opens it, and the app shows such a comment on the change only. `marks` is one of space, `+`
+  and `-` for each of `lines`, which are without it. `old` says that `line` counts in the old file, as a removed
+  line's does, `endOld` the same of `endLine`; where the sides differ, `endLine` is given even if it isn't past
+  `line`. A hub without `changes` refuses such a message, so the app keeps its text. The agent gets these under the
+  same heading as comments on files, each with its path, line, change and revision. Mark removed lines as old. Use
+  `moveTo` when present, otherwise `path`.
 
 **Files a host agent names.** The hub reads the host's files itself; no coordinator is needed.
 

@@ -128,6 +128,7 @@ test("the same words on a removed line and on an added one of one number are two
 
 test("a name the hub would refuse takes no comments", () => {
   assert.equal(takesLineComments("orders/my page é.go"), true);
-  for (const name of ["/etc/x", "a\tb", "a\nb", "a\rb", "a\u001bb", "a\u007fb"])
+  assert.equal(takesLineComments("/tmp/after.txt"), true);
+  for (const name of ["a\tb", "a\nb", "a\rb", "a\u001bb", "a\u007fb"])
     assert.equal(takesLineComments(name), false, JSON.stringify(name));
 });

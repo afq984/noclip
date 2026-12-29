@@ -45,7 +45,7 @@ func TestPresent(t *testing.T) {
 	if code, _, errs := command(h.path, "not this", quick, "present", "--title", "t", old, new); code != done {
 		t.Fatal(code, errs)
 	}
-	want := "--- [absolute] " + old + "\n+++ [absolute] " + new + "\n@@ -1 +1 @@\n-one\n+two\n"
+	want := "--- " + old + "\n+++ " + new + "\n@@ -1 +1 @@\n-one\n+two\n"
 	if got := string(h.got()[2].Diff); got != want {
 		t.Fatalf("%q", got)
 	}
@@ -164,7 +164,7 @@ func TestNullLabels(t *testing.T) {
 	}
 	for _, files := range [][]string{{file, "/dev/null"}, {"/dev/null", file}} {
 		b, err := (presentation{files: files}).diff(&msgwire.Request{}, nil)
-		if err != nil || !strings.Contains(string(b), " /dev/null\n") || !strings.Contains(string(b), " [absolute] "+file+"\n") {
+		if err != nil || !strings.Contains(string(b), " /dev/null\n") || !strings.Contains(string(b), " "+file+"\n") {
 			t.Fatal(string(b), err)
 		}
 	}
