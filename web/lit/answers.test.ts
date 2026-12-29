@@ -86,3 +86,18 @@ test("Copy takes the agent's text that stands directly above, whatever is betwee
   // Nothing but what's out of sight back to where the loaded messages begin.
   assert.deepEqual(taken([0, 1, 2, 4, 5]), ["report+done", true]);
 });
+
+test("what was sent to the user while the turn went on is not its answer", () => {
+  const toUser = (text: string): TranscriptEvent => ({
+    ...(said(text) as Extract<TranscriptEvent, { kind: "text" }>),
+    toUser: true,
+  });
+  assert.deepEqual(
+    found([asked(), said("answer"), step(), toUser("by the way")]),
+    ["answer"],
+  );
+  assert.deepEqual(found([asked(), toUser("by the way"), said("answer")]), [
+    "answer",
+  ]);
+  assert.deepEqual(found([asked(), step(), toUser("only this"), step()]), []);
+});

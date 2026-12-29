@@ -97,7 +97,7 @@ function split(events: readonly TranscriptEvent[]): Stretch[] {
         return !e.channel && (!call || step(call));
       }
       case "text":
-        return !answered.has(e.id) && remark(e);
+        return !e.toUser && !answered.has(e.id) && remark(e);
       default:
         return false;
     }

@@ -65,7 +65,8 @@ export function blocks(
       // What a hidden step presented stays on screen.
       if (folds.hidden.has(e.id))
         return e.kind === "result" && e.presented ? "other" : "none";
-      if (e.kind === "text") return "text";
+      // One sent while the turn went on is not of the answer that Copy takes.
+      if (e.kind === "text") return e.toUser ? "other" : "text";
       return (e.kind === "thinking" && model.thinkingHidden) ||
         (e.kind === "notice" && e.code === "channel")
         ? "none"

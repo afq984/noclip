@@ -242,3 +242,18 @@ test("a remark that names a file which opens stays in sight", () => {
   events.push(...ran(10, "c"), said(12));
   assert.equal(read(events).hidden.has(linked.id), false);
 });
+
+test("what was sent to the user while the turn went on stays in sight, however short", () => {
+  const sent: TranscriptEvent = {
+    id: id(),
+    kind: "text",
+    text: "Tests pass so far.",
+    ts: ts(6),
+    toUser: true,
+  };
+  // Between two steps, where a remark would go out of sight.
+  const events = long(sent, ...ran(7, "z"));
+  const found = read(events);
+  assert.equal(lines(found).length, 1);
+  assert.equal(found.hidden.has(sent.id), false);
+});

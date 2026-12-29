@@ -133,7 +133,9 @@ type EventBody =
       comments?: LineComment[];
     } & Clip)
   /** `links`: of a finished text of a host agent, the paths in it that open as files. */
-  | ({ kind: "text"; links?: TextLink[]; boxLinks?: TextLink[] } & Clip)
+  /** `toUser`: the agent sent it to the user while its turn goes on. It stays in sight when the
+   * turn folds, and isn't the turn's answer. */
+  | ({ kind: "text"; toUser?: true; links?: TextLink[]; boxLinks?: TextLink[] } & Clip)
   | ({ kind: "thinking"; hidden?: boolean; ms?: number } & Clip)
   | ({ kind: "call" } & ToolCall)
   | ({
