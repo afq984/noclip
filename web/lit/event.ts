@@ -1007,7 +1007,7 @@ ${shownText(full?.text ?? clip.text)}${!full && more?.tail ? shownText(`\n⋯ ${
             }}
           >
             ${stepIcon(e.name === planning ? "plan" : e.tool)}<span class="tool"
-              >${e.tool === "task" ? `Agent · ${e.agent?.type ?? "Subagent"}` : e.name === planning ? "Started planning" : e.plan?.length ? "To do" : e.name}</span
+              >${e.tool === "task" ? `Agent · ${e.agent?.type ?? "Subagent"}` : e.name === planning ? "Started planning" : e.plan?.length ? "To do" : (e.label ?? e.name)}</span
             >${
               e.name === planning
                 ? nothing

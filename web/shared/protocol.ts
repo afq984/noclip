@@ -62,6 +62,9 @@ export interface ToolCall {
   channel?: ChannelCall;
   callId: string;
   name: string;
+  /** noclip's word for the tool, to write where the harness's `name` isn't one to read. What
+   * compares goes by `name` and `tool`. */
+  label?: string;
   tool:
     | "edit"
     | "exec"

@@ -222,14 +222,16 @@ function stillRuns(model: HubStore, said: number | undefined) {
 }
 
 const names = new WeakMap<TranscriptEvent[], Map<string, string>>();
-/** The loaded calls' tool names, by call: read once for each page of events. */
+/** What the loaded calls' tools are called, by call: read once for each page of events. */
 function callNames(events: TranscriptEvent[]) {
   let found = names.get(events);
   if (!found)
     names.set(
       events,
       (found = new Map(
-        events.flatMap((e) => (e.kind === "call" ? [[e.callId, e.name]] : [])),
+        events.flatMap((e) =>
+          e.kind === "call" ? [[e.callId, e.label ?? e.name]] : [],
+        ),
       )),
     );
   return found;
