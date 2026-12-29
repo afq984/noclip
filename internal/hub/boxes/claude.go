@@ -233,10 +233,7 @@ func inHome(home, folder string) string {
 
 // begunBy settles whom the agent is told of as its starter, and the version of that text.
 func (s *start) begunBy() {
-	s.Starter, s.StockVersion = cmp.Or(s.Starter, "owner"), 1
-	if hasMessages(s.Box) {
-		s.StockVersion = 2
-	}
+	s.Starter, s.StockVersion = cmp.Or(s.Starter, "owner"), 2
 }
 
 // otherHarness says how an agent starts one of another harness, where it can (saveAgentStart).

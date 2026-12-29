@@ -71,12 +71,38 @@ type msgServer struct {
 	s     Setup
 	ctx   context.Context // ends when the box closes
 	saves chan struct{}   // one for each request that is being saved
+
+	listed sync.Mutex // over the reading that list answers from
+	agents []hub.Agent
+	read   time.Time // when it was begun; zero: read again
+}
+
+// listAge is how old a reading of the box's agents list may answer from. A
+// reading takes the lock of the app's own list, so an agent that asks without
+// pause would delay what the app shows.
+var listAge = time.Second
+
+// shown is the box's agents as the app has them, from a reading not yet listAge old.
+func (x *msgServer) shown() []hub.Agent {
+	x.listed.Lock()
+	defer x.listed.Unlock()
+	if now := time.Now(); now.Sub(x.read) >= listAge {
+		x.agents, x.read = x.s.Shown(x.box), now
+	}
+	return slices.Clone(x.agents)
+}
+
+// changed has the next list read again, after what an agent did here.
+func (x *msgServer) changed() {
+	x.listed.Lock()
+	defer x.listed.Unlock()
+	x.read = time.Time{}
 }
 
 // serveMessages answers a box's agents until stop is called. Without the socket
 // the box works as ever, but its agents reach nobody until it opens again.
 func (m *Manager) serveMessages(box string, s Setup) (stop func()) {
-	if !hasMessages(box) || len(s.RunKey) == 0 || s.Shown == nil {
+	if len(s.RunKey) == 0 || s.Shown == nil {
 		return func() {}
 	}
 	ctx, cancel := context.WithCancel(m.ctx)
@@ -94,7 +120,7 @@ func (m *Manager) serveMessages(box string, s Setup) (stop func()) {
 		log.Printf("box %s: its agents can't use noclip-msg until it opens again: %v", box, err)
 		return func() {}
 	}
-	x := &msgServer{m, box, s, ctx, make(chan struct{}, msgCalls)}
+	x := &msgServer{m: m, box: box, s: s, ctx: ctx, saves: make(chan struct{}, msgCalls)}
 	var calls sync.WaitGroup
 	calls.Go(func() {
 		slots := make(chan struct{}, msgCalls)
@@ -200,6 +226,7 @@ func (x *msgServer) rename(me asker, q msgwire.Request) msgwire.Answer {
 	case err != nil:
 		return x.fault(me, err)
 	}
+	x.changed()
 	return msgwire.Answer{OK: true, Agent: agent, Name: q.Name}
 }
 
@@ -210,7 +237,7 @@ const msgListed = 400
 // has them.
 func (x *msgServer) list(me asker) msgwire.Answer {
 	a := msgwire.Answer{OK: true, Agents: []msgwire.Agent{}}
-	all := x.s.Shown(x.box)
+	all := x.shown()
 	slices.SortFunc(all, func(a, b hub.Agent) int { return strings.Compare(b.Term, a.Term) })
 	for _, g := range all {
 		if g.StartedBy != me.agent {

@@ -35,7 +35,8 @@ func TestMessagingByBox(t *testing.T) {
 	if !slices.Equal(env, want) {
 		t.Errorf("%q", env)
 	}
-	if env := m.env("b-1", "j-1", "/s"); env != nil || msgSocket("b-1", "/s") != "/run/noclip/state/msg.sock" {
+	want = []string{"NOCLIP_MSG_SOCKET=/run/noclip/state/msg.sock", "NOCLIP_MSG_TOKEN=" + RunToken(key, "j-1")}
+	if env := m.env("b-1", "j-1", "/s"); !slices.Equal(env, want) {
 		t.Errorf("a box got %q", env)
 	}
 	if env := (messaging{}).env("host", "j-1", "/s"); env != nil {
@@ -44,16 +45,16 @@ func TestMessagingByBox(t *testing.T) {
 	if m.programs("b-1") != launch.ProgramsDir || m.programs("host") != "/home/u/.local/share/noclip/box-programs" {
 		t.Error(m.programs("b-1"), m.programs("host"))
 	}
-	for box, version := range map[string]int64{"host": 2, "b-1": 1} {
+	for _, box := range []string{"host", "b-1"} {
 		s := start{startKey: startKey{Box: box, Job: "j-1"}, startIntent: attachIntent(), Session: firstLine}
 		cmd, err := claudeCommand("/home/u", &s, m, "/state")
 		check(t, err)
 		token := msgwire.TokenEnv + "=" + RunToken(key, "j-1")
-		if slices.Contains(cmd.Env, token) != (version == 2) {
+		if !slices.Contains(cmd.Env, token) {
 			t.Errorf("%s: env %q", box, cmd.Env)
 		}
 		told := strings.Contains(strings.Join(cmd.Args, " "), "noclip-msg list")
-		if s.StockVersion != version || told != (version == 2) {
+		if s.StockVersion != 2 || !told {
 			t.Errorf("%s: version %d, %q", box, s.StockVersion, cmd.Args)
 		}
 		// The app shows the pictures of host agents only.
@@ -61,7 +62,7 @@ func TestMessagingByBox(t *testing.T) {
 			t.Errorf("%s: %q", box, cmd.Args)
 		}
 		// Only an agent that another one started has a starter to tell.
-		for starter, reports := range map[string]bool{"": false, "a-1": version == 2} {
+		for starter, reports := range map[string]bool{"": false, "a-1": true} {
 			c := start{startKey: startKey{Box: box, Job: "j-1"}, startIntent: attachIntent(), Session: firstLine, Starter: starter}
 			cmd, err := claudeCommand("/home/u", &c, m, "/state")
 			check(t, err)
@@ -73,14 +74,14 @@ func TestMessagingByBox(t *testing.T) {
 		s.Operation = "resume"
 		again, err := claudeCommand("/home/u", &s, m, "/state")
 		check(t, err)
-		if s.StockVersion != version || strings.Contains(strings.Join(again.Args, " "), "noclip-msg list") != told {
+		if s.StockVersion != 2 || !strings.Contains(strings.Join(again.Args, " "), "noclip-msg list") {
 			t.Errorf("%s resumed: %q", box, again.Args)
 		}
 	}
 }
 
-// All three harnesses take this text. Version 1 has no command, and even
-// a box offering agent messages can't present a change.
+// All three harnesses take this text. Version 1, which runs from before have,
+// names no command beyond send, and only Host can present a change.
 func TestStockTextPresent(t *testing.T) {
 	for _, harness := range []string{"claude", "codex", "agy"} {
 		for _, box := range []string{launch.HostID, "b-one"} {

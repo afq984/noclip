@@ -180,8 +180,6 @@ var upTo = map[string]string{"handshake": "initialize", "thread": "initialize in
 // thread that Codex gave it. After it ended it goes on with that thread.
 func TestCodexStarts(t *testing.T) {
 	noneLost(t)
-	boxMessages = true
-	t.Cleanup(func() { boxMessages = false })
 	withCodex(t)
 	f := liveFleet(t, 1)
 	id := f.ids[0]

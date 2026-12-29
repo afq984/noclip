@@ -13,17 +13,6 @@ import (
 	"github.com/afq984/noclip/internal/msgwire"
 )
 
-// hasMessages says whether a box's agents can message each other. It decides
-// their environment, their start-up text and whether the hub listens.
-func hasMessages(box string) bool { return box == "host" || boxMessages }
-
-// boxMessages turns messages on in boxes. It is off until the owner has seen a
-// wording for docs/decisions.md; only tests set it. Before it is on, answer list
-// from a reading up to a second old: each request now reads all of the box's
-// agents under the lock of the app's own list, so an agent that asks without
-// pause delays what the app shows.
-var boxMessages = false
-
 // msgSocket is the hub's socket as the box's agents see it. The host box's is
 // in its journal folder, under state.
 func msgSocket(box, state string) string {
@@ -68,7 +57,7 @@ func (m messaging) programs(box string) string {
 }
 
 func (m messaging) env(box, job, state string) []string {
-	if !hasMessages(box) || len(m.key) == 0 {
+	if len(m.key) == 0 {
 		return nil
 	}
 	return []string{msgwire.SocketEnv + "=" + msgSocket(box, state), msgwire.TokenEnv + "=" + RunToken(m.key, job)}

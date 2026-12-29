@@ -143,8 +143,8 @@ $HOME/.local/bin/claude -p --input-format stream-json --output-format stream-jso
   `internal/box/harness`).
 - **Environment,** exactly: `HOME`; `PATH` with noclip's programs folder first (`noclip-msg`), then `$HOME/.local/bin`,
   then the box's default (`internal/box/launch/launch.go`, `arguments`); `LANG=C.UTF-8`; `DISABLE_AUTOUPDATER=1`,
-  since the install is read-only in a box and noclip doesn't update harnesses. Where agents can message each other
-  ([agent-messages.md](agent-messages.md)), also `NOCLIP_MSG_SOCKET` and `NOCLIP_MSG_TOKEN`. **Measured:** in the
+  since the install is read-only in a box and noclip doesn't update harnesses. Also,
+  to message other agents ([agent-messages.md](agent-messages.md)), `NOCLIP_MSG_SOCKET` and `NOCLIP_MSG_TOKEN`. **Measured:** in the
   agent's shell, 2.1.355 puts `~/.claude/rm-guard/<32 hex digits>` before this `PATH`, unless the home is under `/tmp`.
   That folder holds an `rm` that guards the home and the system's folders. `noclip-msg` is still found, and `rm` still
   removes the agent's files.
@@ -157,8 +157,9 @@ $HOME/.local/bin/claude -p --input-format stream-json --output-format stream-jso
     session before its first prompt. So where noclip made the session and no message was written to any run, or the last
     run failed before readiness with exactly `No conversation found with session ID: <S>`, Resume passes
     `--session-id` instead. The CLI refuses that for a session it has.
-- **The stock start-up text** goes in `--append-system-prompt` on every start, naming the original starter. Its
-  version 2, which tells of `noclip-msg`, is for agents that have it; a Resume keeps its origin's version.
+- **The stock start-up text** goes in `--append-system-prompt` on every start, naming the original starter. A new
+  start has version 2, which tells of `noclip-msg`'s commands; a Resume keeps its origin's version, so a session from
+  before a box had messages keeps version 1, which names only `send`.
   **Measured:** the CLI records the system prompt at a session's first request and reuses it on every resume,
   whatever text the resume passes (until compaction, per `--help`). So a Create session keeps the text it recorded,
   even when a later resume passes none. A session the hub didn't create shows the text only on a process started with

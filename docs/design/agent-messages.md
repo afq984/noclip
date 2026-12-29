@@ -5,9 +5,9 @@ This page is its protocol with the hub; `internal/msgwire` holds the types and l
 
 ## Where
 
-**Only the host box's agents have it for now** (`boxes.boxMessages` is off): no other box gets the variables below or a
-start-up text that names the command, and the hub listens for no other. There the command says at once that messages
-aren't available here.
+The host box's agents and every container box's have it, each reaching the agents of its own box only. A box's
+processes that already ran when the hub got this have no socket to ask until they start again: there the command says
+at once that messages aren't available here.
 
 Each run's environment has:
 
@@ -169,10 +169,11 @@ repeat with the same key gets the saved answer.
 **Who may ask for what:**
 
 - **`send`** goes to agents the caller started and to its starter. Any other is `not_allowed`, the caller itself too.
-- **`start`** makes an agent in the caller's own box. So a host agent starts host agents, and no boxed agent does,
-  whatever token it shows.
-- **`list`** has what the app shows, read again for each request, so that an agent started a moment ago is in it. It holds
-  the newest 400.
+- **`start`** makes an agent in the caller's own box, whatever token it shows. So no boxed agent starts one on the host
+  or in another box.
+- **`list`** has what the app shows, from a reading less than a second old: reading takes the lock of the app's own list,
+  which an agent that asks without pause would otherwise hold. A start or a rename through the command shows at once.
+  It holds the newest 400.
 - **A resumed agent has a new token.** The old run's is refused.
 
 **The loop bound:** 30 messages an hour between two agents, both directions together, and 30 starts an hour for all that

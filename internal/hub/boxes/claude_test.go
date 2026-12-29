@@ -237,7 +237,7 @@ func TestClaudeLaunch(t *testing.T) {
 				ch := launchClaude(ctx, r, i, scan)
 				c := startPeer(t, l, b.Instance)
 				s, q := finishClaude(t, c, ch, id)
-				if s.startIntent != i || s.Resolved != want || s.SnapshotPolicy != policy || s.Starter != "owner" || s.StockVersion != 1 ||
+				if s.startIntent != i || s.Resolved != want || s.SnapshotPolicy != policy || s.Starter != "owner" || s.StockVersion != 2 ||
 					s.Revision != 1 || s.Session == "" || (i.Operation != "create" && s.Session != i.RequestedSession) {
 					t.Fatalf("unexpected launch record %+v", s)
 				}
@@ -247,9 +247,8 @@ func TestClaudeLaunch(t *testing.T) {
 				cmd, err := claude.Command(b.Home, claude.Start{
 					Operation: claude.Operation(i.Operation), Session: s.Session, Snapshot: claude.Snapshot(policy),
 					Folder: want.Folder, Mode: claude.ModeNoAsk, Model: model,
-					StockText: "Started by owner in noclip. The user may talk to you directly. " +
-						"When available, use noclip-msg send to message another agent in this box.",
-					Programs: launch.ProgramsDir,
+					StockText: stockText(&s), // its words: TestMessagingByBox
+					Programs:  launch.ProgramsDir,
 				})
 				check(t, err)
 				if !slices.Equal(q.Args, cmd.Args) || !slices.Equal(q.Env, cmd.Env) || q.Dir != cmd.Dir {

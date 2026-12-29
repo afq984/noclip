@@ -96,6 +96,7 @@ var refusals = []struct {
 // new one here, as one without a process has nothing else to tell of it.
 func (x *msgServer) saved(ctx context.Context, agent string, isNew bool) msgwire.Answer {
 	a, run := msgwire.Answer{OK: true, Agent: agent}, AgentRun{Box: x.box, Agent: agent}
+	x.changed()
 	x.m.store.DB.QueryRowContext(ctx, "SELECT "+ShownName+",d.job FROM box_drivers d WHERE d.box=? AND d.agent=?", x.box, agent).Scan(&a.Name, &run.Run)
 	if isNew && x.m.agents.Changed != nil {
 		x.m.agents.Changed(run)
