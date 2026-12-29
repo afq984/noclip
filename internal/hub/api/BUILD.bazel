@@ -13,6 +13,7 @@ go_library(
         "api.go",
         "asks.go",
         "assets.go",
+        "bindmounts.go",
         "boxconv.go",
         "boxes.go",
         "boxfiles.go",
@@ -61,6 +62,7 @@ go_test(
     srcs = [
         "api_test.go",
         "assets_budget_test.go",
+        "bindmounts_test.go",
         "boxconv_test.go",
         "boxcreate_test.go",
         "boxes_test.go",

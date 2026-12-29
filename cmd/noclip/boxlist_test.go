@@ -108,7 +108,8 @@ func TestBoxAgentsFollowTheBox(t *testing.T) {
 	}
 }
 
-var cutOff = hub.Box{Box: "b-1", Label: "one", Harnesses: []string{"claude"}, Phase: "creating", Reason: "incomplete"}
+var cutOff = hub.Box{Box: "b-1", Label: "one", Harnesses: []string{"claude"}, Phase: "creating", Reason: "incomplete",
+	BindMounts: []hub.BindMount{}}
 
 func listed(registry *state.Registry) string {
 	b, _ := json.Marshal(registry.Catchup("", 0)[0].(state.Snapshot).Boxes)

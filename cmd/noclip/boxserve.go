@@ -178,6 +178,31 @@ func (h *hubBoxes) power(serving hubServing) func(context.Context, string, bool)
 	}
 }
 
+// bind runs the app's box.bindMounts.add, which without a box only checks.
+func (h *hubBoxes) bind(serving hubServing, picker *boxes.FolderBrowser) func(context.Context, string, string, bool) (boxes.BindFolder, error) {
+	return func(ctx context.Context, id, folder string, write bool) (boxes.BindFolder, error) {
+		m, setup, err := h.ready(serving, id)
+		if err != nil {
+			return boxes.BindFolder{}, err
+		}
+		if id == "" {
+			return picker.CheckBind(ctx, setup.BindRules(), folder)
+		}
+		return m.AddBindMount(ctx, setup, picker, id, folder, write)
+	}
+}
+
+// unbind runs the app's box.bindMounts.remove.
+func (h *hubBoxes) unbind(serving hubServing) func(context.Context, string, string) error {
+	return func(ctx context.Context, id, path string) error {
+		m, setup, err := h.ready(serving, id)
+		if err != nil {
+			return err
+		}
+		return m.RemoveBindMount(ctx, setup, id, path)
+	}
+}
+
 // copyLogin runs the app's box.copyLogin, with the logins of the hub's home.
 func (h *hubBoxes) copyLogin(serving hubServing) func(context.Context, string, string, []string) (map[string]string, error) {
 	return func(ctx context.Context, device, id string, names []string) (map[string]string, error) {

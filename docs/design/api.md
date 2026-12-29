@@ -1076,6 +1076,18 @@ harness's last copy, and a harness report has `rereadsLogin` where a running age
 message on. The hub runs the copy attached ([boxes.md](boxes.md)): the login is the command's input, and no login bytes
 are in the hub's records, logs or replies. What a box answers is its own word about itself.
 
+**Bind mounts** ([boxes.md](boxes.md#bind-mounts)). Where `welcome.boxes.bindMounts` is true, the app may send
+`box.bindMounts.add{box?, path, write?}` and `box.bindMounts.remove{box, path}`. `path` is in full or with the home as
+`~`; `write` left out is read-only. `add` follows links and answers `ok{path, keys?}`: the folder as listed, and the
+known places of login keys that it is, holds or lies in. Adding a folder that is listed sets its `write`. Without `box`
+it only checks and saves nothing. `remove` answers `ok`, also if the folder isn't listed. A refused folder is
+`bad_request` with `detail{reason: "folder", why, folder, what?}`, `why` as in the folder picker below or `too_long`
+(over 256 bytes), `too_many` (32), `holds` (`what`: `noclip`, `box`, `system`, `keys`) or `nested` (`what`: the listed
+folder that it lies in or holds). Each box in the list that can have bind mounts has `bindMounts`, `[]` with none:
+`{path, write?, state?, why?, keys?}`. No `state` is as listed; a running box also has `next` (from its next start),
+`removed` (until then), `out` (left out of this start, `why`: `gone`, `link`, `no_access`, `protected`, `failed`) and
+`unknown` (the hub can't tell).
+
 **New agent.** While the selected box takes agents, New agent names it by its label and says
 “It has its own files and can use the internet.” The description follows [Security promises](../decisions.md#security-promises).
 The box has its own files (`ownFolderList` and `ownFolders` in `internal/box/launch/launch.go` bind its own
@@ -1148,7 +1160,7 @@ resolver, so private names may be visible.
   answer only after 10 s, though the agent is saved at once: the app mustn't call a start failed before that.
   Refused whatever the box's state:
   - `folder`: any folder the box can use, as the box sees it: absolute, or relative to its home (`~` and `~/…` too). A bind mount is
-    one, under `/host` (the app can't set them yet). Within its budget, with no control character and no empty, `.`
+    one, under `/host`. Within its budget, with no control character and no empty, `.`
     or `..` part, else `bad_request`. A path outside what the box mounts is `bad_request` with `detail.reason: "folder"`.
     `work`, which the app offers in a box that has run nothing, is made in the box's home if nothing has that name.
     Whatever the box put there is left as it is, and a start in any other folder that's missing fails.

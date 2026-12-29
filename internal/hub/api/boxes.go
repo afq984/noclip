@@ -26,7 +26,11 @@ import (
 // Boxes is what an app is told about boxes, and what it can ask.
 type Boxes struct {
 	Folders *boxes.FolderBrowser
-	Off     string // why boxes are off, or ""
+	// Bind runs box.bindMounts.add, which without a box only checks, and
+	// Unbind box.bindMounts.remove. Both are nil where no folder can be chosen.
+	Bind   func(ctx context.Context, box, folder string, write bool) (boxes.BindFolder, error)
+	Unbind func(ctx context.Context, box, path string) error
+	Off    string // why boxes are off, or ""
 	// Create runs box.create, turning boxes on for the first box.
 	Create func(context.Context, boxes.CreateRequest) (boxes.Creation, error)
 	// Power runs box.start and box.stop.
@@ -110,6 +114,8 @@ func (x *connection) boxRequest(id, t string, req map[string]json.RawMessage) {
 		x.copyLogin(id, get[string](req, "box"), req)
 	case t == "box.create":
 		x.createBox(id, req)
+	case t == "box.bindMounts.add" || t == "box.bindMounts.remove":
+		x.bindMounts(id, t == "box.bindMounts.add", req)
 	case t == "box.start" || t == "box.stop":
 		x.powerBox(id, get[string](req, "box"), t == "box.start")
 	case t == "agent.start":
@@ -676,6 +682,9 @@ func (s *Server) welcomeBoxes(ctx context.Context, device string, welcome map[st
 	told := map[string]any{"harnesses": boxes.Harnesses(), "sendVersion": version}
 	if s.Boxes.Folders != nil {
 		told["folders"] = true
+	}
+	if s.Boxes.Bind != nil && why == "" {
+		told["bindMounts"] = true
 	}
 	if s.Boxes.Delete != nil && why == "" {
 		told["delete"] = true
