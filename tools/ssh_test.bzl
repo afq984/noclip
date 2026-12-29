@@ -17,6 +17,6 @@ def ssh_test(name):
         deps = [
             "//internal/herdrsock",
             "//internal/proto",
-            "//internal/testherdr",
+            "//internal/testbin",
         ],
     )

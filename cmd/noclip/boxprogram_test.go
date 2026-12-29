@@ -17,7 +17,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/afq984/noclip/internal/testherdr"
+	"github.com/afq984/noclip/internal/testbin"
 	"golang.org/x/sys/unix"
 )
 
@@ -265,7 +265,7 @@ func TestInstallBoxProgramMissing(t *testing.T) {
 // The embedded program is the native standalone binary, installed under the
 // digest of its bytes.
 func TestEmbeddedBoxProgram(t *testing.T) {
-	standalone, err := os.ReadFile(testherdr.RequireBinary(t, "NOCLIP_BOX_BIN"))
+	standalone, err := os.ReadFile(testbin.RequireBinary(t, "NOCLIP_BOX_BIN"))
 	if err != nil {
 		t.Fatal(err)
 	}

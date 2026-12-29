@@ -21,7 +21,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/msgwire"
-	"github.com/afq984/noclip/internal/testherdr"
+	"github.com/afq984/noclip/internal/testbin"
 )
 
 // starting makes a box whose hub ended while its unit was starting.
@@ -173,7 +173,7 @@ func TestServeMessages(t *testing.T) {
 	createCheck(t, errors.Join(err, json.Unmarshal(data, &secret)))
 	key, err := base64.RawURLEncoding.DecodeString(secret.HMACKey)
 	createCheck(t, err)
-	cmd := exec.Command(testherdr.RequireBinary(t, "NOCLIP_MSG_BIN"), "list")
+	cmd := exec.Command(testbin.RequireBinary(t, "NOCLIP_MSG_BIN"), "list")
 	cmd.Env = []string{msgwire.SocketEnv + "=" + s.root + "/state/boxes/host/msg.sock", msgwire.TokenEnv + "=" + boxes.RunToken(key, "j-1")}
 	out, err := cmd.CombinedOutput()
 	if log := s.stop(); err != nil || string(out) != "a-2  helper  unknown\n" {
@@ -193,7 +193,7 @@ func TestServeRefreshesMessages(t *testing.T) {
 	fd, err := launch.Listen(s.root+"/run", launch.HostID)
 	createCheck(t, err)
 	socket := os.NewFile(uintptr(fd), "box.sock")
-	host := exec.Command(testherdr.RequireBinary(t, "NOCLIP_BOX_BIN"), "--state", s.root+"/state/boxes/host")
+	host := exec.Command(testbin.RequireBinary(t, "NOCLIP_BOX_BIN"), "--state", s.root+"/state/boxes/host")
 	host.ExtraFiles = []*os.File{socket}
 	host.Env = []string{"PATH=/usr/bin:/bin"}
 	host.Stderr = os.Stderr

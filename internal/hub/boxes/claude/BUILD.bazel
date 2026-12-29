@@ -97,7 +97,7 @@ go_test(
     deps = [
         "//internal/agentwire",
         "//internal/box/client",
-        "//internal/testherdr",
+        "//internal/testbin",
         "//internal/transcript",
         "//internal/transcript/conv",
     ],

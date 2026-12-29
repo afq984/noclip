@@ -20,7 +20,7 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
-	"github.com/afq984/noclip/internal/testherdr"
+	"github.com/afq984/noclip/internal/testbin"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
@@ -266,11 +266,11 @@ func endAll(t *testing.T, box int) {
 // box program and no network but loopback.
 func isolateViews(t *testing.T) {
 	name := t.Name()
-	testherdr.EachClaude(t, func(t *testing.T, bin string) { isolateView(t, name, bin) })
+	testbin.EachClaude(t, func(t *testing.T, bin string) { isolateView(t, name, bin) })
 }
 
 func isolateView(t *testing.T, name, bin string) {
-	program := testherdr.RequireBinary(t, "NOCLIP_BOX_BIN")
+	program := testbin.RequireBinary(t, "NOCLIP_BOX_BIN")
 	exe, err := os.Executable()
 	check(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Second)

@@ -43,6 +43,7 @@ go_test(
         "//internal/coordapi",
         "//internal/herdrsock",
         "//internal/proto",
+        "//internal/testbin",
         "//internal/testherdr",
     ],
 )

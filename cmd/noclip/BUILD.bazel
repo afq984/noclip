@@ -208,6 +208,7 @@ go_test(
         "//internal/hub/store",
         "//internal/msgwire",
         "//internal/proto",
+        "//internal/testbin",
         "//internal/testherdr",
         "//internal/transcript",
         "@com_github_coder_websocket//:websocket",

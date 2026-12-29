@@ -21,7 +21,7 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/box/client"
-	"github.com/afq984/noclip/internal/testherdr"
+	"github.com/afq984/noclip/internal/testbin"
 )
 
 // pixel is a one-pixel PNG.
@@ -558,7 +558,7 @@ func sandbox(t *testing.T) {
 		t.Skip("needs the pinned CLIs from Bazel runfiles")
 	}
 	name := t.Name()
-	testherdr.EachClaude(t, func(t *testing.T, bin string) { sandboxed(t, name, bin) })
+	testbin.EachClaude(t, func(t *testing.T, bin string) { sandboxed(t, name, bin) })
 }
 
 func sandboxed(t *testing.T, name, bin string) {

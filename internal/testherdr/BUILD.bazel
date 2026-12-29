@@ -5,5 +5,8 @@ go_library(
     srcs = ["herdr.go"],
     importpath = "github.com/afq984/noclip/internal/testherdr",
     visibility = ["//:__subpackages__"],
-    deps = ["//internal/herdrsock"],
+    deps = [
+        "//internal/herdrsock",
+        "//internal/testbin",
+    ],
 )

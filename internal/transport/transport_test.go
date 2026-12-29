@@ -19,7 +19,7 @@ import (
 
 	"github.com/afq984/noclip/internal/herdrsock"
 	"github.com/afq984/noclip/internal/proto"
-	"github.com/afq984/noclip/internal/testherdr"
+	"github.com/afq984/noclip/internal/testbin"
 	"github.com/afq984/noclip/internal/transport"
 )
 
@@ -40,8 +40,8 @@ func temp(t *testing.T) string {
 }
 func newMachine(t *testing.T) *machine {
 	t.Helper()
-	coord := testherdr.RequireBinary(t, "NOCLIP_COORD_BIN")
-	herdr := testherdr.RequireBinary(t, "NOCLIP_HERDR_BIN")
+	coord := testbin.RequireBinary(t, "NOCLIP_COORD_BIN")
+	herdr := testbin.RequireBinary(t, "NOCLIP_HERDR_BIN")
 	home := temp(t)
 	env := []string{"HOME=" + home, "PATH=/usr/bin:/bin", "SHELL=/bin/sh", "TERM=xterm-256color"}
 	for _, k := range []string{"CONFIG_HOME", "CACHE_HOME", "DATA_HOME", "STATE_HOME", "RUNTIME_DIR"} {
@@ -453,7 +453,7 @@ func exerciseTail(t *testing.T, c *transport.Client, home string) {
 
 func TestSlowStreamDoesNotBlockCalls(t *testing.T) {
 	home := temp(t)
-	cfg := transport.Config{Binary: testherdr.RequireBinary(t, "NOCLIP_COORD_BIN"), Prefix: []string{"/usr/bin/env", "-i", "HOME=" + home, "PATH=/usr/bin:/bin", "/bin/sh", "-c"}, Args: []string{"--debug", "--herdr-socket", home + "/missing.sock"}}
+	cfg := transport.Config{Binary: testbin.RequireBinary(t, "NOCLIP_COORD_BIN"), Prefix: []string{"/usr/bin/env", "-i", "HOME=" + home, "PATH=/usr/bin:/bin", "/bin/sh", "-c"}, Args: []string{"--debug", "--herdr-socket", home + "/missing.sock"}}
 	c, _ := connect(t, cfg)
 	path := home + "/large"
 	if e := os.WriteFile(path, make([]byte, 8<<20), 0600); e != nil {

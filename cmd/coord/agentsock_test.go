@@ -17,6 +17,7 @@ import (
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/proto"
+	"github.com/afq984/noclip/internal/testbin"
 	"github.com/afq984/noclip/internal/testherdr"
 )
 
@@ -35,7 +36,7 @@ func TestStdioShutdownUnlinksAgentSocket(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer herdr.Close()
-			cmd := exec.Command(testherdr.RequireBinary(t, "NOCLIP_COORD_BIN"), "--stdio", "--herdr-socket", herdrPath)
+			cmd := exec.Command(testbin.RequireBinary(t, "NOCLIP_COORD_BIN"), "--stdio", "--herdr-socket", herdrPath)
 			cmd.Env = []string{"HOME=" + dir, "XDG_RUNTIME_DIR=" + dir, "NOCLIP_AGENT_SOCK=" + path}
 			in, err := cmd.StdinPipe()
 			if err != nil {

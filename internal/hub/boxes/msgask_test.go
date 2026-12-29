@@ -14,7 +14,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/msgwire"
-	"github.com/afq984/noclip/internal/testherdr"
+	"github.com/afq984/noclip/internal/testbin"
 )
 
 func (f *talkers) saved(t *testing.T) string {
@@ -38,7 +38,7 @@ func (f *talkers) command(t *testing.T, who StartedAgent, text string, args ...s
 		return false
 	})
 	var stdout, stderr bytes.Buffer
-	cmd := exec.Command(testherdr.RequireBinary(t, "NOCLIP_MSG_BIN"), args...)
+	cmd := exec.Command(testbin.RequireBinary(t, "NOCLIP_MSG_BIN"), args...)
 	cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = env, strings.NewReader(text), &stdout, &stderr
 	if err := cmd.Run(); err != nil && cmd.ProcessState == nil {
 		t.Fatal(err)

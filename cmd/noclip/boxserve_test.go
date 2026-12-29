@@ -20,7 +20,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/admin"
 	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/store"
-	"github.com/afq984/noclip/internal/testherdr"
+	"github.com/afq984/noclip/internal/testbin"
 )
 
 // The only user manager these tests reach. Each file in $HOME/units is a unit
@@ -66,7 +66,7 @@ type serveEnv struct {
 
 func serveAt(t *testing.T, root string) *serveEnv {
 	t.Helper()
-	s := &serveEnv{t: t, root: root, bin: testherdr.RequireBinary(t, "NOCLIP_BIN"), env: map[string]string{
+	s := &serveEnv{t: t, root: root, bin: testbin.RequireBinary(t, "NOCLIP_BIN"), env: map[string]string{
 		"HOME": root + "/home", "XDG_CONFIG_HOME": root + "/cfg", "XDG_DATA_HOME": root + "/data",
 		"XDG_STATE_HOME": root + "/state", "XDG_RUNTIME_DIR": root + "/run", "PATH": root + "/home/tools"}}
 	putTestFile(t, root+"/home/tools/systemctl", fakeUnits)
