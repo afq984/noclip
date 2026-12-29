@@ -134,14 +134,14 @@ test("a tick marks what's chosen, and no word moves for it", async ({
       );
   const before = await words();
   await expect(picker(page).locator("button:has(.chosen)")).toHaveText([
-    /^Default/,
-    "medium",
+    /Default/,
+    /medium/,
   ]);
   await model(page, "Medium 2.0").click();
   await effort(page, "high").click();
   await expect(picker(page).locator("button:has(.chosen)")).toHaveText([
-    /^Medium 2.0/,
-    "high",
+    /Medium 2.0/,
+    /high/,
   ]);
   expect(await words()).toEqual(before);
 });

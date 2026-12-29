@@ -1,5 +1,5 @@
 import { expect, test } from "../shared/browser-test.ts";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { cp, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 // @ts-expect-error The server is a script, without types.
@@ -471,19 +471,17 @@ test("a hovered button's fill stays clear of the words beside it", async ({
   const fill = (await header(page).boundingBox())!;
   expect(fill.x - words.x - words.width).toBeGreaterThanOrEqual(3);
   await page.getByRole("button", { name: "More" }).click();
-  // In the sheet the words line up with the others, and the fill reaches further.
+  // In the menu what a row starts with lines up with the heading, and the fill reaches further.
   const stop = page.getByRole("button", { name: "Stop agent…" });
   const row = (await stop.boundingBox())!;
-  const text = await stop.evaluate((el) => {
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    return range.getBoundingClientRect().x;
-  });
-  const heading = (await page
-    .getByRole("dialog")
-    .getByRole("heading")
-    .first()
-    .boundingBox())!;
-  expect(text).toBeCloseTo(heading.x, 0);
+  const start = (of: Locator) =>
+    of.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return range.getBoundingClientRect().x;
+    });
+  const text = await start(stop);
+  const heading = page.getByRole("dialog").getByRole("heading").first();
+  expect(text).toBeCloseTo(await start(heading), 0);
   expect(text - row.x).toBeGreaterThanOrEqual(8);
 });
