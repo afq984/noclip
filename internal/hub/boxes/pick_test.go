@@ -68,7 +68,7 @@ func TestCheckBind(t *testing.T) {
 		}
 	}
 	for folder, want := range map[string]string{
-		"~": launch.HoldsNoclip, "~/conf/noclip": launch.HoldsNoclip, p.DataHome: launch.HoldsBox,
+		"~": launch.HoldsNoclip, "~/conf/noclip": launch.HoldsNoclip, p.DataHome: launch.HoldsNoclip,
 		"/proc": launch.HoldsSystem, c.Runtime: launch.HoldsSystem,
 		"~/gnupg": launch.HoldsKeys, "~/agent": launch.HoldsKeys,
 	} {

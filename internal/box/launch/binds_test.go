@@ -127,3 +127,26 @@ func TestPseudoAtClosed(t *testing.T) {
 		t.Error("one that is gone:", err)
 	}
 }
+
+// A folder that holds noclip's own files and boxes' is said to hold noclip's;
+// one in a box's files, a box's.
+func TestUnmountableWords(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := Config{Home: home, Runtime: t.TempDir(), Data: home + "/data/noclip", State: home + "/state/noclip"}
+	for _, dir := range []string{c.Data + "/boxes/b-1/home/code", c.State + "/boxes", home + "/work"} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, want := range map[string]string{
+		home: HoldsNoclip, home + "/data": HoldsNoclip, c.Data: HoldsNoclip, c.State: HoldsNoclip,
+		c.Data + "/boxes": HoldsBox, c.Data + "/boxes/b-1/home/code": HoldsBox, home + "/work": "",
+	} {
+		if got, err := Unmountable(c, nil, path); err != nil || got != want {
+			t.Errorf("%s: %q, %v, want %q", path, got, err, want)
+		}
+	}
+}
