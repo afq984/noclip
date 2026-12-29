@@ -7830,6 +7830,10 @@ hub-chat-message {
       margin: var(--space-2) calc(-1 * var(--space-2)) calc(-1 * var(--space-2));
       padding: var(--space-2);
     }
+    /* A menu's row starts further in than the sheet's text, and what stands below it with it. */
+    & .sheet-after {
+      padding-left: calc(18px + 2 * var(--space-2));
+    }
   }
   .conv-header .icon-btn[aria-expanded="true"] {
     background: var(--bg-active);

@@ -270,3 +270,26 @@ test("a failed start keeps its message and files, and Start again takes them alo
   await expect(form.locator("textarea")).toHaveValue("Read this.");
   await expect(form.getByTestId("file-chip")).toContainText("a.md");
 });
+
+for (const width of [390, 1280])
+  test(`at ${width} px the note stands under the row's words`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await go(page, "/a/box:host/a-1-stopped?mock=1&scenario=box-host-mixed");
+    await more(page).click();
+    const left = (node: Element) => {
+      const words = [...node.childNodes].find(
+        (child) => child.nodeType === 3 && child.textContent!.trim(),
+      )!;
+      const range = document.createRange();
+      range.setStart(words, words.textContent!.search(/\S/));
+      range.setEnd(words, words.textContent!.length);
+      return range.getBoundingClientRect().left;
+    };
+    const row = await remove(page).evaluate(left);
+    const note = await menu(page)
+      .getByText("It stays in History.")
+      .evaluate(left);
+    expect(note).toBeCloseTo(row, 0);
+  });
