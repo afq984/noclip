@@ -108,7 +108,7 @@ func (x *connection) sendFiles(id string, q boxes.Send) {
 }
 
 func (x *connection) saveBoxSend(ctx context.Context, id string, q boxes.Send) {
-	s, err := x.s.Boxes.Send(ctx, q, x.s.Queue.Limits.TextBytes, x.s.Queue.Limits.PerAgent)
+	s, err := x.s.Boxes.Send(ctx, q, x.s.Limits.TextBytes, x.s.Limits.PerAgent)
 	if err == nil {
 		x.reply(id, sendState(s), 0)
 		return

@@ -47,6 +47,7 @@ type Server struct {
 	Auth        *auth.Auth
 	Store       *store.Store
 	State       *state.Registry
+	Limits      hub.SendLimits
 	Queue       *sendq.Queue
 	Notify      *notify.Manager
 	Chat        *channel.Service
@@ -361,7 +362,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 		}
 		x.mu.Unlock()
 	}()
-	limits := map[string]any{"textBytes": s.Queue.Limits.TextBytes, "queuePerAgent": s.Queue.Limits.PerAgent}
+	limits := map[string]any{"textBytes": s.Limits.TextBytes, "queuePerAgent": s.Limits.PerAgent}
 	if s.Chat != nil {
 		limits["attach"] = s.Chat.Chat().AttachmentLimits()
 	}

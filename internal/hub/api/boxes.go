@@ -257,7 +257,7 @@ func (x *connection) startAgent(id string, req map[string]json.RawMessage) {
 	case given("session") && (q.Box != launch.HostID || kept.Agent != "claude" || q.Harness != "claude"):
 		x.err(id, "not_supported") // a box has no conversation noclip didn't start
 	case !boxKey.MatchString(q.Key) || q.Harness == "" || given("folder") && badFolder(q.Folder) || given("model") && !agentwire.ValidModel(q.Model) || given("effort") && !agentwire.ValidModel(q.Effort) ||
-		given("name") && !agentwire.ValidName(q.Name) || given("message") && (extra || !q.Message.Valid(x.s.Queue.Limits.TextBytes)):
+		given("name") && !agentwire.ValidName(q.Name) || given("message") && (extra || !q.Message.Valid(x.s.Limits.TextBytes)):
 		x.err(id, "bad_request")
 	case given("mode") && q.Mode == "": // an empty one here would mean the default
 		x.err(id, "not_supported")
