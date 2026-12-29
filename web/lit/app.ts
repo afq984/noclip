@@ -2490,13 +2490,15 @@ export class HubApp extends SignalWatcher(LitElement) {
       </section>
     </div>`;
   }
-  /** A host agent's presented changes, listed in a sheet of their own. */
-  /** What a host agent has worked on: the changes it presented, and its folder's files. */
+  /** What an agent has worked on: the changes it presented, listed in a sheet of their own,
+   * and, of a host agent, its folder's files. */
   private workRow() {
     const m = this.hub,
       a = m.agent;
-    if (!a?.box || boxOf(m, a)?.kind !== "host") return nothing;
-    const { changes, browse } = m.boxSupport ?? {};
+    if (!a?.box) return nothing;
+    const host = boxOf(m, a)?.kind === "host";
+    const changes = host ? m.boxSupport?.changes : m.boxSupport?.boxChanges;
+    const browse = host && m.boxSupport?.browse;
     if (!changes && !browse) return nothing;
     return html`<div class="sheet-changes">
       ${

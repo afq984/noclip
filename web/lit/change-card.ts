@@ -1,10 +1,16 @@
 import { LitElement, html, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
 import { SignalWatcher } from "@lit-labs/signals";
+import { isBoxTarget } from "../shared/box-address.ts";
 import { attachmentName } from "../shared/chat.ts";
 import type { PresentedChange } from "../shared/protocol.ts";
 import { icon } from "./icons.ts";
 import type { HubStore } from "./model.ts";
+
+/** The box whose changes the cards and comments of a conversation on `machine` are of. One that
+ * isn't a box's is on this computer, as Host's agents are. */
+export const changeBox = (machine: string) =>
+  isBoxTarget(machine) ? machine.slice("box:".length) : "host";
 
 /** The cards of a change in the conversation on screen. */
 const cardsOf = (model: HubStore, change: string) =>
@@ -63,8 +69,7 @@ export class HubChangeCard extends SignalWatcher(LitElement) {
   protected render() {
     const { presented: p, model: m } = this;
     if (!m.boxSupport?.changes) return nothing;
-    // Only a host's agents present changes, also those of a past conversation.
-    const box = m.agent?.box?.box ?? "host";
+    const box = changeBox(m.machine ?? "");
     const page = html`<span class="change-icon" aria-hidden="true"
       >${icon("diff")}</span
     >`;

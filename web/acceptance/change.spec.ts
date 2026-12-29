@@ -2048,3 +2048,114 @@ test("a hub that stops offering changes leaves waiting comments, and nothing to 
   );
   await expect(chip(page)).toContainText("1 comment");
 });
+
+test.describe("a box agent's changes", () => {
+  test.use({ viewport: { width: 1106, height: 723 } });
+  const boxed =
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-working";
+  const present = (page: Page) =>
+    page.evaluate(
+      (files) =>
+        window.__mockHub!.presentChange("b-scenario", {
+          agent: "a-scenario",
+          title: "Keys",
+          files,
+        }).change,
+      changed,
+    );
+  const more = (page: Page) =>
+    page.getByRole("button", { name: "More", exact: true });
+  const changes = (page: Page) =>
+    page.getByRole("button", { name: "Changes", exact: true });
+  async function go(page: Page) {
+    await page.goto(boxed);
+    await expect(page.getByTestId("composer-input")).toBeVisible();
+  }
+
+  test("⋯ lists them and opens one, and offers no files", async ({ page }) => {
+    await go(page);
+    await present(page);
+    await more(page).click();
+    await expect(
+      page.getByRole("button", { name: "Files", exact: true }),
+    ).toHaveCount(0);
+    await changes(page).click();
+    const list = page.getByRole("dialog", { name: "Changes" });
+    await list.getByRole("button", { name: /^Keys/ }).click();
+    await expect(file(page, "orders/handler.go")).toBeVisible();
+    await expect(page.getByRole("log").locator(".change-card")).toContainText(
+      "Keys",
+    );
+  });
+
+  test("a comment on one leads back to it, waiting and sent, until it's deleted", async ({
+    page,
+  }) => {
+    await go(page);
+    const change = await present(page);
+    const card = page.getByRole("log").locator(".change-card");
+    await card.click();
+    await gutter(page, "orders/handler.go", "line 33").click();
+    await field(page, "line 33").fill("Sent.");
+    await add(page);
+    await page.getByRole("button", { name: "Close change" }).click();
+    // From the list of those that wait.
+    await chip(page).click();
+    await page
+      .getByRole("dialog", { name: "Comments" })
+      .locator("button.comment-row")
+      .click();
+    await expect(view(page).locator(".comment")).toBeInViewport();
+    // Its turn ends, so that the message goes in at once.
+    await page.evaluate(() =>
+      window.__mockHub!.boxScene("a-scenario", { status: "idle" }),
+    );
+    await page.getByTestId("composer-input").click();
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(view(page).locator(".comment--sent")).toHaveCount(1);
+    await page.getByRole("button", { name: "Close change" }).click();
+    // And from the message that took it.
+    const row = page.locator("hub-sent-comments button.comment-row");
+    await row.click();
+    await expect(view(page).locator(".comment--sent")).toBeInViewport();
+    await page.getByRole("button", { name: "Close change" }).click();
+
+    await more(page).click();
+    await changes(page).click();
+    const list = page.getByRole("dialog", { name: "Changes" });
+    await list.getByRole("button", { name: "Delete Keys…" }).click();
+    await list.getByRole("button", { name: "Delete change" }).click();
+    await expect(list).toContainText("No changes presented.");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("hub-sent-comments")).toContainText(
+      `Change ${change} · Deleted`,
+    );
+    await expect(row).toHaveCount(0);
+  });
+
+  test("a hub whose box agents present none has no Changes for one", async ({
+    page,
+  }) => {
+    await go(page);
+    await more(page).click();
+    await expect(changes(page)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => {
+      window.__mockHub!.offerBoxChanges(false);
+      window.__mockHub!.online(false);
+      window.__mockHub!.online(true);
+    });
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            !document.querySelector("hub-transcript")!.model.boxSupport
+              ?.boxChanges,
+        ),
+      )
+      .toBe(true);
+    await more(page).click();
+    await expect(page.getByRole("button", { name: "Rename" })).toBeVisible();
+    await expect(changes(page)).toHaveCount(0);
+  });
+});

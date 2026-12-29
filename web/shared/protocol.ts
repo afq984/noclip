@@ -1479,6 +1479,8 @@ export type HubMessage =
         comments?: CommentLimits;
         /** Host agents present changes, and take comments on them. */
         changes?: boolean;
+        /** Box agents do too, with the same messages and the box's own ID. */
+        boxChanges?: true;
         /** The hub lists and creates the host's folders: `folder.list`, `folder.create`. */
         folders?: boolean;
         /** The hub lists the files in them too, to browse: `folder.list` with `files`. */

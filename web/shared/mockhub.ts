@@ -1191,7 +1191,7 @@ export class MockHub {
             .map((r) => r.state.version)), ...(this.boxes.off ? { off: this.boxes.off } : {}),
           ...(this.attach.limits ? { attach: this.attach.limits } : {}),
           ...(this.comments ? { comments: this.comments } : {}),
-          ...(this.changes.offered && this.boxes.boxes.some((b) => b.kind === "host") ? { changes: true } : {}),
+          ...this.changes.welcome(this.boxes.boxes, !!this.attach.limits),
           ...(this.folders.offered && this.boxes.boxes.some((b) => b.kind === "host")
             ? { folders: true, ...(this.folders.browses ? { browse: true } : {}) } : {}) } } : {}),
       });
@@ -2592,6 +2592,8 @@ export interface MockControl {
   presentChange(box: string, presented: Presented): ReturnType<MockChanges["present"]>;
   /** As another device would. */
   deleteChange(box: string, change: string): void;
+  /** Whether the next welcome says that box agents present changes too. */
+  offerBoxChanges(offered: boolean): void;
   /** Whether the next welcome says that the hub does changes. */
   offerChanges(offered: boolean): void;
   /** Whether the next welcome says that the hub lists and creates folders. */
@@ -2818,6 +2820,7 @@ export async function createMockTransport(): Promise<Transport> {
     presentChange: (box, presented) => hub.presentChange(box, presented),
     deleteChange: (box, change) => void hub.deleteChange(box, change),
     offerChanges: (offered) => (hub.changes.offered = offered),
+    offerBoxChanges: (offered) => (hub.changes.boxes = offered),
     offerFolders: (offered) => (hub.folders.offered = offered),
     offerBrowse: (offered) => (hub.folders.browses = offered),
     offerBindMounts: (offered) => hub.boxes.offerBindMounts(offered),
