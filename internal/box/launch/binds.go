@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -119,33 +120,63 @@ func BindExemptions(configHome, dataHome string) []string {
 		filepath.Join(dataHome, "systemd"), filepath.Join(configHome, "environment.d")}
 }
 
+var syncDir = (*os.File).Sync // a test fails it
+
 // WriteBindMounts replaces box id's list of bind mounts under configHome.
 func WriteBindMounts(configHome, id string, mounts []Bind) error {
 	if !ValidID(id) || len(mounts) > MaxBinds {
 		return fmt.Errorf("invalid bind mounts for box %q", id)
 	}
 	dir := filepath.Join(configHome, "noclip", "box-bind-mounts")
-	if len(mounts) == 0 {
-		err := os.Remove(filepath.Join(dir, id+".json"))
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		return err
-	}
-	b, err := json.Marshal(struct {
-		Mounts []Bind `json:"mounts"`
-	}{mounts})
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
 	path := filepath.Join(dir, id+".json")
-	if err := os.WriteFile(path+".new", b, 0600); err != nil {
+	var b []byte
+	if len(mounts) > 0 {
+		var err error
+		if b, err = json.Marshal(struct {
+			Mounts []Bind `json:"mounts"`
+		}{mounts}); err != nil {
+			return err
+		}
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return err
+		}
+	}
+	// Opened before anything changes: an error after that would report as
+	// failed what the list already says.
+	d, err := os.Open(dir)
+	if errors.Is(err, fs.ErrNotExist) && len(mounts) == 0 {
+		return nil
+	} else if err != nil {
 		return err
 	}
-	return os.Rename(path+".new", path)
+	defer d.Close()
+	if len(mounts) == 0 {
+		if err := os.Remove(path); errors.Is(err, fs.ErrNotExist) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+	} else {
+		// Synced before it replaces the list: after a power loss an empty one
+		// couldn't be read, and so couldn't be changed either.
+		f, err := os.OpenFile(path+".new", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+		if err != nil {
+			return err
+		}
+		_, err = f.Write(b)
+		if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
+			return err
+		}
+		if err := os.Rename(path+".new", path); err != nil {
+			return err
+		}
+	}
+	// The change is in force. Should a power loss undo it, the list is the old
+	// one, whole.
+	if err := syncDir(d); err != nil {
+		log.Printf("box %s: its bind mounts are changed, but may not survive a power loss: %v", id, err)
+	}
+	return nil
 }
 
 // ReadBindMounts reads box id's bind mounts from configHome:
