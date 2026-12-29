@@ -437,6 +437,12 @@ test("a change is deleted only once confirmed, and closes where it is open", asy
   );
   expect(cancel!.y).toBe(act!.y);
   expect(cancel!.x + cancel!.width).toBeLessThan(act!.x);
+  // What deletes for good is red, as on a box.
+  const colour = (name: string) =>
+    list
+      .getByRole("button", { name, exact: true })
+      .evaluate((el) => getComputedStyle(el).color);
+  expect(await colour("Delete change")).not.toBe(await colour("Cancel"));
   await list.getByRole("button", { name: "Cancel" }).click();
   await remove.click();
   await list.getByRole("button", { name: "Delete change" }).click();

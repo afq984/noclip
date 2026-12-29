@@ -136,7 +136,7 @@ export class HubChangesSheet extends SheetElement {
         </button>
         <button
           type="button"
-          class="btn"
+          class="btn delete-change"
           data-once
           ?disabled=${!this.model.online || this.deleting}
           @click=${() => void this.deleteChange(change)}

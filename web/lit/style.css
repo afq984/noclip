@@ -816,7 +816,8 @@ hub-agents .pane-header .reload {
   min-height: var(--target);
   color: var(--text-muted);
 }
-.btn.delete-box:not(:disabled) {
+/* What deletes for good. */
+.btn:is(.delete-box, .delete-change):not(:disabled) {
   color: var(--danger);
 }
 .box-notice details {
