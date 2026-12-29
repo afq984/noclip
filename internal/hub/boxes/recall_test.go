@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -72,16 +73,55 @@ func TestRecall(t *testing.T) {
 	}
 }
 
+// stopProcess stops pid and says whether it's stopped. A process that is
+// ending takes the signal without an error, and ends all the same.
+func stopProcess(pid int) bool {
+	if syscall.Kill(pid, syscall.SIGSTOP) != nil {
+		return false
+	}
+	for {
+		b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		// The state comes after the name, which is in brackets.
+		_, rest, _ := bytes.Cut(b, []byte(") "))
+		switch {
+		case err != nil || len(rest) == 0 || rest[0] == 'Z' || rest[0] == 'X':
+			return false
+		case rest[0] == 'T':
+			return true
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestStopProcessEnded(t *testing.T) {
+	cmd := exec.Command("/bin/true")
+	check(t, cmd.Start())
+	defer cmd.Wait()
+	// Not waited for: it stays a zombie, which takes a signal.
+	until(t, "the end", func() bool {
+		b, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", cmd.Process.Pid))
+		return bytes.Contains(b, []byte(") Z "))
+	})
+	if stopProcess(cmd.Process.Pid) {
+		t.Fatal("an ended process counts as stopped")
+	}
+}
+
 // Anything in a box can stop the helper that reads there. That holds up no open
 // conversation, and the agent is read again.
 func TestRecallHungBox(t *testing.T) {
 	f := newTalkers(t)
 	boxed := f.owner(t, f.made, "boxed")
 	host := f.owner(t, launch.HostID, "host")
-	for _, a := range []StartedAgent{boxed, host} {
-		var session string
+	var session string // the box's in the end, which its helper is told
+	for _, a := range []StartedAgent{host, boxed} {
 		check(t, f.db.DB.QueryRow("SELECT session FROM box_drivers WHERE agent=?", a.Agent).Scan(&session))
 		file := filepath.Join(f.s.Home, ".claude/projects/-tmp", session+".jsonl")
+		// Folders for the helper to look through, or it has mostly ended before
+		// it can be stopped.
+		for i := range 3000 {
+			check(t, os.MkdirAll(filepath.Join(filepath.Dir(filepath.Dir(file)), strconv.Itoa(i)), 0700))
+		}
 		check(t, os.MkdirAll(filepath.Dir(file), 0700))
 		check(t, os.WriteFile(file, []byte(`{"type":"user","timestamp":"2026-12-20T09:00:00Z","message":{"role":"user","content":"go"},"promptSource":"typed"}`+"\n"), 0600))
 	}
@@ -93,9 +133,9 @@ func TestRecallHungBox(t *testing.T) {
 			all, _ := filepath.Glob("/proc/[0-9]*/cmdline")
 			for _, p := range all {
 				b, _ := os.ReadFile(p)
-				if bytes.HasPrefix(b, []byte("/bin/bash\x00-c")) && bytes.Contains(b, []byte("noclip-range\x00")) {
+				if bytes.HasPrefix(b, []byte("/bin/bash\x00-c")) && bytes.Contains(b, []byte("noclip-range\x00")) && bytes.Contains(b, []byte(session)) {
 					pid, _ := strconv.Atoi(filepath.Base(filepath.Dir(p)))
-					if syscall.Kill(pid, syscall.SIGSTOP) == nil {
+					if stopProcess(pid) {
 						stopped <- pid
 						return
 					}
