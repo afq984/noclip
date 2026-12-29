@@ -164,7 +164,7 @@ for assistive technology only.
 | One machine unreachable | only that group goes stale |
 | Nothing needs you | the section and its heading are gone, under settle-then-move |
 | Agent gone | row reads "– Ended 14:10" in place and leaves on the next visit to the list; History keeps it |
-| No agents | "No agents running", and the New agent button where an agent can be started. With no host and no box at all: "To start one here, turn on host agents in hub.toml, or make a box." "+ New box" comes last. No *Needs you*; on desktop the middle holds the button or nothing |
+| No agents | "No agents running", and the New agent button where an agent can be started. With no host and no box at all: "To start one here, turn on host agents in noclip.toml, or make a box." "+ New box" comes last. No *Needs you*; on desktop the middle holds the button or nothing |
 | Unpaired | Pairing screen |
 
 **Interactions.** Tap a row: open the conversation; a blocked agent opens with its Ask card ready
@@ -335,7 +335,7 @@ asking. Commands from the terminal don't come along.", and at the field "Continu
 ("Continuing…") the same page becomes the agent's, with the draft; where another tap or device was
 first, it opens that agent the same way. A refusal stands above the field, in place of the grey line, as one of Resume's does: still open elsewhere
 (`session_held`), a check that ran in part ("Continue anyway") or not at all, or the folder. With host
-agents off: "To continue it here, turn on host agents in hub.toml."
+agents off: "To continue it here, turn on host agents in noclip.toml."
 
 **Continue in a terminal…** In ⋯ of a host agent with a session, where the hub
 reports how its harness goes on in a terminal (`terminal`), above "Stop agent…", whether it runs or not.
