@@ -169,7 +169,8 @@ export class HubApp extends SignalWatcher(LitElement) {
   /** What the menu has, as it opened: nothing comes, goes or moves in it under a finger. A row
    * whose time is over is disabled. */
   private menuHas = { terminal: false, stop: false };
-  private menuPrompts: TranscriptEvent[] = [];
+  /** Not known until the conversation is there. */
+  private menuPrompts: TranscriptEvent[] | undefined;
   @state() accessor boxSheet = "";
   /** Whose changes are listed in a sheet. */
   @state() private accessor changesOf:
@@ -649,7 +650,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     if (changed.get("promptsOpen") || changed.get("healthOpen")) sheetGone();
     if (this.promptsOpen && changed.has("promptsOpen")) {
       this.placeMenu();
-      this.menuPrompts = [];
+      this.menuPrompts = undefined;
       this.menuHas = {
         terminal: !!forTerminal(this.hub, this.hub.agent),
         stop: this.stoppable,
@@ -2236,12 +2237,10 @@ export class HubApp extends SignalWatcher(LitElement) {
   private sheets() {
     const m = this.hub;
     if (!this.healthOpen && !this.promptsOpen) return nothing;
-    if (!this.menuPrompts.length)
-      this.menuPrompts =
-        m.page?.events.filter(
-          (e) => e.kind === "user" && e.source === "prompt" && !isNotice(e),
-        ) ?? [];
-    const prompts = this.menuPrompts;
+    this.menuPrompts ??= m.page?.events.filter(
+      (e) => e.kind === "user" && e.source === "prompt" && !isNotice(e),
+    );
+    const prompts = this.menuPrompts ?? [];
     return html`<div
       class=${this.healthOpen ? "sheet-backdrop" : "sheet-backdrop sheet-backdrop--menu"}
       @click=${() => {
