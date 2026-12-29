@@ -298,6 +298,10 @@ func (m *Manager) Create(ctx context.Context, q CreateRequest, s Setup) (Creatio
 	if err == nil && known == 0 && s.Ready != nil { // fail while there is no box to leave behind
 		err = s.Ready(q.Harnesses)
 	}
+	var binds []launch.Bind
+	if err == nil && known == 0 {
+		binds, err = newBinds(ctx, s, q)
+	}
 	if err != nil {
 		return out, err
 	}
@@ -333,6 +337,9 @@ func (m *Manager) Create(ctx context.Context, q CreateRequest, s Setup) (Creatio
 	if first {
 		// Once committed, only this caller can finish, even if the client left.
 		ctx = m.grace
+		if err := launch.WriteBindMounts(b.ConfigHome, b.ID, binds); err != nil {
+			return out, err
+		}
 		out.Missing, err = s.Prepare(m.ctx, b.ID, want.Harnesses, r.saveFolder(ctx, b.ID))
 		if err != nil {
 			return out, err

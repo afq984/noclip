@@ -33,6 +33,12 @@ func TestBindMountRequests(t *testing.T) {
 			return nil
 		},
 	}
+	f.s.Boxes.Create = func(_ context.Context, q boxes.CreateRequest) (boxes.Creation, error) {
+		if len(q.BindMounts) != 1 || !q.BindMounts[0].Write {
+			return boxes.Creation{}, fmt.Errorf("asked %+v", q.BindMounts)
+		}
+		return boxes.Creation{}, &boxes.FolderError{Why: "missing", Folder: q.BindMounts[0].Path}
+	}
 	f.s.State.Box(hub.Box{Box: "b-1", Harnesses: []string{}, Phase: "stopped"})
 	c, welcome := connectWelcome(t, f)
 	if !strings.Contains(string(welcome["boxes"]), `"bindMounts":true`) {
@@ -68,6 +74,23 @@ func TestBindMountRequests(t *testing.T) {
 		}
 		if !strings.Contains(string(raw(m)), want.reply) || got != want.asked {
 			t.Errorf("%s %s: %s, asked %q", want.op, want.body, raw(m), got)
+		}
+	}
+	// box.create passes its folders on, and says which one was refused.
+	for _, want := range []struct{ body, reply string }{
+		{`"bindMounts":[{"path":"~/code","write":true}]`, `"folder":"~/code"`},
+		{`"bindMounts":null`, `"bad_request"`},
+		{`"bindMounts":[{"write":true}]`, `"bad_request"`},
+	} {
+		n++
+		id := strconv.Itoa(n)
+		send(t, c, json.RawMessage(`{"t":"box.create","id":"`+id+`","key":"k`+id+`","label":"new","harnesses":[],`+want.body+`}`))
+		m := read(t, c)
+		for get[string](m, "re") != id {
+			m = read(t, c)
+		}
+		if !strings.Contains(string(raw(m)), want.reply) {
+			t.Errorf("create %s: %s", want.body, raw(m))
 		}
 	}
 }

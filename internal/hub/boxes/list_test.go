@@ -29,7 +29,7 @@ func TestListedAfterRestart(t *testing.T) {
 			BindMounts: []hub.BindMount{}}
 	}
 
-	creating, _, err := f.create(ctx, CreateRequest{"device", "creating", "label", []string{"codex", "claude"}}, paths)
+	creating, _, err := f.create(ctx, CreateRequest{"device", "creating", "label", []string{"codex", "claude"}, nil, nil}, paths)
 	check(t, err)
 	expect(creating, "creating", "", "incomplete", "claude", "codex")
 	// Committed, and its settings never reached the folder the unit reads.
@@ -89,7 +89,7 @@ func TestListedDamagedRecord(t *testing.T) {
 	// Running with no instance, and a creation whose harness list isn't one.
 	unbound := f.live(t, "two")
 	f.exec(t, "DELETE FROM box_instances WHERE box=?", unbound.ID)
-	numbers, _, err := f.create(t.Context(), CreateRequest{"device", "numbers", "odd", nil}, paths)
+	numbers, _, err := f.create(t.Context(), CreateRequest{"device", "numbers", "odd", nil, nil, nil}, paths)
 	check(t, err)
 	f.exec(t, "UPDATE boxes SET create_harnesses='[1]' WHERE id=?", numbers.ID)
 

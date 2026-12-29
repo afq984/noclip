@@ -281,7 +281,7 @@ func TestModelsChanged(t *testing.T) {
 	})
 	id := map[string]string{}
 	for _, name := range []string{"a", "b", "c", "d"} {
-		b, _, err := f.create(t.Context(), CreateRequest{"device", name, name, []string{"claude"}}, paths)
+		b, _, err := f.create(t.Context(), CreateRequest{"device", name, name, []string{"claude"}, nil, nil}, paths)
 		check(t, err)
 		id[name], names[b.ID] = b.ID, name
 	}

@@ -148,6 +148,10 @@ func (r records) saveFolder(ctx context.Context, id string) SaveFolder {
 type CreateRequest struct {
 	Device, Key, Label string // Device comes from authentication.
 	Harnesses          []string
+	// BindMounts are folders to give the new box, as the user named them, and
+	// Folders is what checks them.
+	BindMounts []launch.Bind
+	Folders    *FolderBrowser
 }
 
 func unknownHarness(h string) bool { return h != "claude" && h != "codex" && h != "agy" }

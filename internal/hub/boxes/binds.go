@@ -5,6 +5,7 @@ package boxes
 
 import (
 	"context"
+	"errors"
 	"log"
 	"os"
 	"path/filepath"
@@ -40,20 +41,43 @@ func (m *Manager) AddBindMount(ctx context.Context, s Setup, picker *FolderBrows
 	}
 	bind := launch.Bind{Path: got.Path, Write: write, Keys: got.Keys}
 	return got, m.editBindMounts(ctx, s, id, func(list []launch.Bind) ([]launch.Bind, error) {
-		for _, o := range list { // the launcher leaves a nested one out
-			if o.Path != bind.Path && (inFolder(o.Path, bind.Path) || inFolder(bind.Path, o.Path)) {
-				return nil, &FolderError{Why: "nested", Folder: got.Folder, What: HomeShort(s.Home)(o.Path)}
-			}
-		}
-		if i := slices.IndexFunc(list, func(b launch.Bind) bool { return b.Path == bind.Path }); i >= 0 {
-			list[i] = bind
-			return list, nil
-		}
-		if len(list) >= launch.MaxBinds {
-			return nil, &FolderError{Why: "too_many", Folder: got.Folder}
-		}
-		return append(list, bind), nil
+		return withBind(list, bind, s.Home, got.Folder)
 	})
+}
+
+// withBind is list with bind in it. asked is what a refusal calls the folder.
+func withBind(list []launch.Bind, bind launch.Bind, home, asked string) ([]launch.Bind, error) {
+	for _, o := range list { // the launcher leaves a nested one out
+		if o.Path != bind.Path && (inFolder(o.Path, bind.Path) || inFolder(bind.Path, o.Path)) {
+			return nil, &FolderError{Why: "nested", Folder: asked, What: HomeShort(home)(o.Path)}
+		}
+	}
+	if i := slices.IndexFunc(list, func(b launch.Bind) bool { return b.Path == bind.Path }); i >= 0 {
+		list[i] = bind
+		return list, nil
+	}
+	if len(list) >= launch.MaxBinds {
+		return nil, &FolderError{Why: "too_many", Folder: asked}
+	}
+	return append(list, bind), nil
+}
+
+// newBinds checks the folders that a new box is to have. A refusal names the
+// folder as q does.
+func newBinds(ctx context.Context, s Setup, q CreateRequest) (list []launch.Bind, err error) {
+	for _, b := range q.BindMounts {
+		got, err := q.Folders.CheckBind(ctx, s.BindRules(), b.Path)
+		if refused := (*FolderError)(nil); errors.As(err, &refused) {
+			refused.Folder, refused.From = b.Path, ""
+		}
+		if err != nil {
+			return nil, err
+		}
+		if list, err = withBind(list, launch.Bind{Path: got.Path, Write: b.Write, Keys: got.Keys}, s.Home, b.Path); err != nil {
+			return nil, err
+		}
+	}
+	return list, nil
 }
 
 // RemoveBindMount takes path, in full or as the list shows it, off box id's

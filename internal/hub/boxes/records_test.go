@@ -90,7 +90,7 @@ func (r records) list(ctx context.Context) ([]box, error) {
 
 func (f *fixture) stopped(t *testing.T) box {
 	t.Helper()
-	b, _, err := f.create(t.Context(), CreateRequest{"device", rand.Text(), "label", settings("v1").Harnesses}, paths)
+	b, _, err := f.create(t.Context(), CreateRequest{"device", rand.Text(), "label", settings("v1").Harnesses, nil, nil}, paths)
 	check(t, err)
 	check(t, f.configure(t.Context(), b, settings("v1")))
 	return f.want(t, b.ID, "stopped", 1, 0, "")

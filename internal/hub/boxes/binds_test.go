@@ -1,6 +1,7 @@
 package boxes
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -121,4 +122,42 @@ func TestBindMountsDeleted(t *testing.T) {
 	if list, err := launch.ReadBindMounts(b.ConfigHome, b.ID); err != nil || len(list) != 0 {
 		t.Error("the list is left:", list, err)
 	}
+}
+
+// A new box has its folders from its first start, or isn't made.
+func TestBindMountsOfNewBox(t *testing.T) {
+	u := testUnit(t)
+	s := u.s
+	s.Home = t.TempDir()
+	s.Prepare = func(context.Context, string, []string, SaveFolder) ([]string, error) { return nil, nil }
+	s.Publish = func(id string, _ launch.Settings, _ bool) error {
+		if list, err := launch.ReadBindMounts(s.ConfigHome, id); err != nil || len(list) != 1 || !list[0].Write {
+			t.Error("at publication:", list, err)
+		}
+		return nil
+	}
+	check(t, os.MkdirAll(s.Home+"/code/in", 0700))
+	q := creation()
+	q.Key, q.Folders = "with-folders", NewFolderBrowser(u.db, s.Home, s.DataHome, s.ConfigHome, u.dir)
+	count := func() (n int) {
+		check(t, u.db.DB.QueryRow("SELECT count(*) FROM boxes").Scan(&n))
+		return n
+	}
+	before := count()
+	q.BindMounts = []launch.Bind{{Path: "~/code"}, {Path: "~/code/in"}}
+	_, err := u.m.Create(t.Context(), q, s)
+	if refused := (*FolderError)(nil); !errors.As(err, &refused) || refused.Why != "nested" || refused.Folder != "~/code/in" || refused.What != "~/code" {
+		t.Error("nested:", err)
+	}
+	q.BindMounts = []launch.Bind{{Path: "~/code"}, {Path: s.ConfigHome}}
+	_, err = u.m.Create(t.Context(), q, s)
+	if refused := (*FolderError)(nil); !errors.As(err, &refused) || refused.Why != "noclip_home" && refused.Why != "holds" || refused.Folder != s.ConfigHome {
+		t.Error("noclip's own:", err)
+	}
+	if count() != before {
+		t.Fatal("a refused folder left a box")
+	}
+	q.BindMounts = []launch.Bind{{Path: "~/code", Write: true}}
+	_, err = u.m.Create(t.Context(), q, s)
+	check(t, err)
 }

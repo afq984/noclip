@@ -176,7 +176,10 @@ func TestMain(m *testing.M) {
 		}
 		if grant.OK && (job.Request.Folder == "good" || job.Request.Bind != nil) {
 			page, e := job.Request.run(job.Paths, func(folderID) folderGrant { return grant })
-			if e != nil {
+			if refused := (*FolderError)(nil); errors.As(e, &refused) {
+				out.Encode(folderReply{Refused: refused})
+				return
+			} else if e != nil {
 				os.Exit(1)
 			}
 			out.Encode(folderReply{Page: page})

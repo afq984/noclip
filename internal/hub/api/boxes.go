@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/box/launch"
@@ -155,6 +156,23 @@ func (x *connection) createBox(id string, req map[string]json.RawMessage) {
 		slices.ContainsFunc(q.Harnesses, func(name string) bool { return boxHarnessNamed(known, name) == nil }) {
 		x.err(id, "bad_request")
 		return
+	}
+	if raw := req["bindMounts"]; raw != nil {
+		if x.s.Boxes.Bind == nil { // never a box without what was asked for
+			x.err(id, "not_supported")
+			return
+		}
+		valid := json.Unmarshal(raw, &q.BindMounts) == nil && string(raw) != "null" && utf8.Valid(raw) && len(q.BindMounts) <= 2*launch.MaxBinds
+		for i := range q.BindMounts {
+			path := q.BindMounts[i].Path
+			valid = valid && path != "" && len(path) < 4096 && !strings.ContainsFunc(path, unicode.IsControl)
+			q.BindMounts[i].Keys = nil // the hub says which
+		}
+		if !valid {
+			x.err(id, "bad_request")
+			return
+		}
+		q.Folders = x.s.Boxes.Folders
 	}
 	go func() { // the creation goes on when this connection drops
 		made, err := x.s.Boxes.Create(context.Background(), q)
@@ -616,6 +634,9 @@ func created(made boxes.Creation, err error) map[string]any {
 			ok["noLogin"] = made.Missing
 		}
 		return ok
+	}
+	if _, ok := errors.AsType[*boxes.FolderError](err); ok { // a bind mount: no box was made
+		return folderRefused(err)
 	}
 	log.Printf("%s not created: %v", strings.TrimSpace("box "+made.ID), err)
 	msg, detail := "box_failed", map[string]string{"reason": cmp.Or(made.Failure(), "setup")}
