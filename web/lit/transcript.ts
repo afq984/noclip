@@ -14,6 +14,7 @@ import type { HubStore, Pending } from "./model.ts";
 import { echoCovered, transcriptRange } from "./model.ts";
 import "./event.ts";
 import { blocks } from "./blocks.ts";
+import { starts } from "./answers.ts";
 import { clearedAbove } from "./clear-view.ts";
 import { placeKey } from "./grouping.ts";
 import { inputNotice } from "./input-notice.ts";
@@ -38,6 +39,8 @@ type TranscriptAnchor = {
   offset: number;
   msg?: string;
   uid?: string;
+  /** In a turn that began before what's loaded. */
+  cut?: true;
 };
 type Place = TranscriptAnchor & {
   uid: string;
@@ -232,6 +235,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     { key: string; position: ScrollPosition | HistoryAnchor } | undefined;
   private frame = 0;
   private turnList: Turn[] = [];
+  private cut = new Set<string>();
   private positions: number[] = [0];
   private heights = new Map<string, number>();
   private start = 0;
@@ -513,6 +517,8 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     if (!log.scrollTop && above instanceof HTMLElement && above.offsetHeight)
       return;
     const { top, bottom } = log.getBoundingClientRect();
+    // The first in a turn that began before what's loaded.
+    let inCut: TranscriptAnchor | undefined;
     for (const element of this.querySelectorAll<HTMLElement>(
       "[data-event-id]",
     )) {
@@ -525,16 +531,22 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         continue;
       const rect = element.getBoundingClientRect();
       if (!rect.height || rect.bottom <= top) continue;
-      if (this.anchor && rect.top >= bottom) break;
-      const at = {
+      if ((this.anchor || inCut) && rect.top >= bottom) break;
+      // Such a turn changes as its start comes, its answer's line for one, and what follows it
+      // moves then. So a later row on screen holds the place, where there is one.
+      const cut = this.cut.has((eventId ?? "").replace(/^steps:/, ""));
+      const at: TranscriptAnchor = {
         id: eventId ?? "",
         offset: rect.top - top,
         ...(chatMsg ? { msg: chatMsg } : {}),
+        ...(cut ? { cut } : {}),
       };
-      this.anchor ??= at;
+      if (cut) inCut ??= at;
+      else this.anchor ??= at;
       // With `uid`s, all that's on screen is kept: a new page may lack the first.
       if (uid) this.places.push({ ...at, uid });
     }
+    this.anchor ??= inCut;
     const { anchor, places } = this;
     if (anchor && !this.restoringScroll)
       this.kept.rows.set(this.scrollKey, { anchor, places });
@@ -545,7 +557,10 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     if (!log || !anchor || this.following) return true;
     const elements = [...this.querySelectorAll<HTMLElement>("[data-event-id]")];
     // An event without a `uid` doesn't stand in for one with: its ID may now be another's.
-    for (const at of this.places.length ? this.places : [anchor]) {
+    const held = this.places.length
+      ? [...this.places].sort((a, b) => Number(!!a.cut) - Number(!!b.cut))
+      : [anchor];
+    for (const at of held) {
       // A closed group goes by its first row. Once an earlier page has brought steps to it,
       // it's found by that row, now inside it.
       const gone =
@@ -1251,6 +1266,11 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       agent = m.agent,
       page = this.shown,
       events = page?.events ?? [];
+    // As drawn now: the events of a turn that began before what's loaded.
+    const begins = page && !page.fromStart ? events.findIndex(starts) : 0;
+    this.cut = new Set(
+      (begins < 0 ? events : events.slice(0, begins)).map(placeKey),
+    );
     const total = this.positions.at(-1) ?? 0;
     const waiting =
       agent &&

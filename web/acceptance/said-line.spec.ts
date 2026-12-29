@@ -219,3 +219,75 @@ test("an answer that may have begun before what's loaded has no Copy until it's 
   await expect(line.getByRole("status")).toHaveText("Copied");
   expect(await clipboard(page)).toBe(parts.join("\n\n"));
 });
+
+test("the reader's place holds where a turn's start comes in", async ({
+  page,
+}) => {
+  const lines = Array.from({ length: 3 }, (_, i) => `Line ${i + 1}.`);
+  await page.route("**/fixtures/claude.json", (route) =>
+    route.fulfill({
+      json: {
+        ...claude,
+        events: [
+          {
+            id: "1:0",
+            uid: "u1:0",
+            kind: "user",
+            source: "prompt",
+            text: "First.",
+            ts: at,
+          },
+          { id: "2:0", uid: "u2:0", kind: "text", text: "One.", ts: at },
+          // The page begins here: the end of the first answer, and the next turn.
+          {
+            id: "3:0",
+            uid: "u3:0",
+            kind: "text",
+            text: lines.join("\n\n"),
+            ts: at,
+          },
+          {
+            id: "4:0",
+            uid: "u4:0",
+            kind: "user",
+            source: "prompt",
+            text: ["Next.", ...lines, ...lines, ...lines].join("\n"),
+            ts: at,
+          },
+        ],
+        more: false,
+        fromStart: true,
+      },
+    }),
+  );
+  await page.setViewportSize({ width: 390, height: 420 });
+  await page.goto("/a/local/claude?mock=1&scenario=midturn");
+  const earlier = page.getByRole("button", { name: "Load earlier messages" }),
+    next = page.locator(".msg-user", { hasText: "Next." }),
+    log = page.getByTestId("transcript");
+  await expect(page.locator(".said-line")).toContainText(
+    "Load earlier messages to copy",
+  );
+  // At the top, as who reads back is, with the next question in view under the line. Reaching
+  // the top reads on by itself: the page is held until the place is noted.
+  await page.evaluate(() =>
+    window.__mockHub!.holdPageReplies("conv.page", true),
+  );
+  await expect
+    .poll(() => log.evaluate((el) => el.scrollHeight > el.clientHeight + 40))
+    .toBe(true);
+  await log.evaluate((el) => (el.scrollTop = 0));
+  await expect(next).toBeInViewport();
+  const top = async () =>
+    (await next.boundingBox())!.y - (await log.boundingBox())!.y;
+  const before = await top();
+  // Pressed where it wasn't asked for yet, without scrolling to it.
+  await earlier.evaluateAll((all) => (all[0] as HTMLElement)?.click());
+  await page.evaluate(() =>
+    window.__mockHub!.holdPageReplies("conv.page", false),
+  );
+  await expect(page.getByRole("button", { name: "Copy answer" })).toBeVisible();
+  await expect
+    .poll(async () => Math.abs((await top()) - before))
+    .toBeLessThan(1);
+});
