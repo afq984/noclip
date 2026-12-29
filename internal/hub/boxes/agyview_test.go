@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/agy"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
@@ -134,17 +133,8 @@ func toldFleet(t *testing.T) *fleet {
 // promptAgy writes a prompt, whose text the stand-in ignores.
 func (f *fleet) promptAgy(t *testing.T, agent, session, key string) input {
 	t.Helper()
-	k := f.childOf(t, launch.HostID, agent)
-	r := f.opened(t, k.Box)
 	until(t, "the turn before to be over", func() bool { return count(t, f.db, "box_drivers WHERE turn IS NOT NULL") == 0 })
-	_, release := r.inputSlot(r.writers, &input{child: k})
-	defer release()
-	w := reserveAgyText(t, f.fixture, k, session, message(key), key)
-	got, err := r.client.Write(t.Context(), k.Process, w.InputID, w.Body)
-	if err != nil || got != client.Written {
-		t.Fatal(got, err)
-	}
-	return w
+	return sendAgyText(t, f, f.childOf(t, launch.HostID, agent), session, message(key), key)
 }
 
 func (f *fleet) page(t *testing.T, agent string) *eyes {

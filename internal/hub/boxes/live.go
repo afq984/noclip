@@ -149,7 +149,7 @@ type liveLoop struct {
 	stuck  sync.Map          // messages whose failure is logged, by number, and looks for a row that failed
 	owed   map[string]bool   // runs that may still be owed a refusal
 	asked  sync.Map          // by run and kind, the change after which it was asked last
-	linked sync.Map          // by run, the last unlinked, all of it looked for
+	linked sync.Map          // by run, the lines of unlinked that are looked for or need no other look
 	skills sync.Map          // by run, after which change of its skills it was asked for them
 	stops  map[string]*stopping
 	left   map[string]leftOpen // runs whose process is gone and output isn't
