@@ -19,7 +19,8 @@ noclip is early software for one user, and you build it from source.
   message goes in between two steps, or after the turn for Antigravity. You can answer questions from Claude Code and
   Antigravity, and pick the model and effort for Claude Code and Codex.
 - **Files:** attach pictures and text files, open the files an agent names, and comment on their lines.
-- **Boxes:** create, start, stop and delete them from the app.
+- **Boxes:** create, start, stop and delete them from the app, and bind-mount folders of the host into them, read-only or
+  read-write.
 - **Host only:** agents can start and message other agents, and present a diff for you to comment on. You can browse
   folders from a conversation, and continue an earlier Claude Code conversation from the same computer.
 - **Notifications:** Web Push when an agent needs you or finishes. The tests don't cover delivery to real phones.
@@ -27,7 +28,6 @@ noclip is early software for one user, and you build it from source.
 ## What doesn't work yet
 
 - Codex and Antigravity in boxes.
-- Giving a box a folder of the host. Attach files, or have the agent fetch what it needs.
 - Agents in a box starting or messaging each other, or presenting changes.
 - Approvals: every agent noclip starts acts without asking first.
 - Answering a question that Codex asks through its interface: noclip shows it, but declines it.
@@ -47,6 +47,8 @@ noclip is early software for one user, and you build it from source.
 - **Boxes guard against accidents. Don't use them to run code you know is hostile.** They share the computer's kernel. An
   agent in a box can't use your other files or reach your local network, but it can reach the public internet, and it can
   use and send away anything you put in the box.
+- **A bind mount is the real folder.** Through it a box can also use the sockets in the folder, even when it's
+  read-only. With read-write, it can change scripts and git hooks that you or your Host agents run later.
 - **A box gets a copy of your Claude Code login.** Anything in the box can use it, and either copy may be logged out when
   the other renews it.
 - **A paired device acts as you.** Revoke a lost one with `noclip devices revoke ID`.
