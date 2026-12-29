@@ -156,7 +156,7 @@ func TestRecallHungBox(t *testing.T) {
 	select {
 	case pid = <-stopped:
 	case <-ended:
-		t.Skip("the helper ended before it could be stopped")
+		t.Fatal("the helper ended before it could be stopped")
 	}
 	r, err := f.m.Converse(launch.HostID, host.Agent)
 	check(t, err)
