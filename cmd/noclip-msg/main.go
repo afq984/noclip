@@ -23,13 +23,31 @@ import (
 	"github.com/afq984/noclip/internal/msgwire"
 )
 
-const usage = `usage, with the message on standard input:
-  noclip-msg start --name NAME [--harness claude|codex|agy] [--folder DIR] [--model MODEL] <<'EOF'
-  noclip-msg send AGENT-ID|starter <<'EOF'
+const usage = `Start agents, send messages and show changes to the user.
+
+  noclip-msg start --name NAME [--harness claude|codex|agy] [--folder DIR] [--model MODEL]
+  noclip-msg send AGENT-ID|starter
   noclip-msg rename --name NAME [AGENT-ID]
   noclip-msg list
   noclip-msg present --title TITLE [--jj REV | OLD NEW]  (Host only)
-  noclip-msg present --change ID [--title TITLE] [--jj REV | OLD NEW]  (Host only)
+  noclip-msg present --change ID [--title TITLE] [--jj REV | OLD NEW]
+
+Start and send read the message from standard input.
+Run noclip-msg present --help for examples.
+`
+
+const presentHelp = `Show a change to the user under Changes (Host only).
+
+  noclip-msg present --title TITLE [--jj REV | OLD NEW]
+  noclip-msg present --change ID [--title TITLE] [--jj REV | OLD NEW]
+
+Give one jj revision, two files in old then new order, or a unified diff
+on standard input. Use --change ID to add a revision to an existing change.
+
+  noclip-msg present --title "Fix retries" --jj @
+  noclip-msg present --title "Update defaults" old.toml new.toml
+  git diff | noclip-msg present --title "Add tests"
+  noclip-msg present --change c7 --jj @
 `
 
 // Exit codes.
@@ -55,6 +73,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 	fail := func(code int, format string, a ...any) int {
 		fmt.Fprintf(stderr, "noclip-msg: "+format+"\n", a...)
 		return code
+	}
+	if len(args) == 1 && args[0] == "--help" {
+		fmt.Fprint(stdout, usage)
+		return done
+	}
+	if len(args) == 2 && args[0] == "present" && args[1] == "--help" {
+		fmt.Fprint(stdout, presentHelp)
+		return done
 	}
 	q, input, err := parse(args)
 	if err != nil {

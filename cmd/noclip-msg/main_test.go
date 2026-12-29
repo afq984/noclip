@@ -337,3 +337,20 @@ func TestEnds(t *testing.T) {
 		}
 	}
 }
+
+func TestHelp(t *testing.T) {
+	for _, tc := range []struct{ args, words []string }{
+		{[]string{"--help"}, []string{"start --name", "send AGENT-ID", "rename --name", "list", "present --help", "standard input"}},
+		{[]string{"present", "--help"}, []string{"--jj REV", "OLD NEW", "standard input", "--jj @", "old.toml new.toml", "git diff | noclip-msg present", "--change ID to add a revision", "--change c7"}},
+	} {
+		var out, errs strings.Builder
+		if code := run(tc.args, nil, &out, &errs, nil, quick); code != 0 || errs.Len() != 0 {
+			t.Errorf("%v: exit %d, stderr %q", tc.args, code, errs.String())
+		}
+		for _, word := range tc.words {
+			if !strings.Contains(out.String(), word) {
+				t.Errorf("%v: missing %q in %q", tc.args, word, out.String())
+			}
+		}
+	}
+}
