@@ -68,7 +68,7 @@ export class HubBoxSheet extends SheetElement {
     // Nothing can be copied into a box that has to start again first.
     const again = failed.filter((kind) => done?.[kind] !== "restart");
     const troubles = new Set(
-      failed.map((kind) => loginTrouble(m, box, kind, done![kind]!)),
+      done ? failed.map((kind) => loginTrouble(m, box, kind, done[kind]!)) : [],
     );
     const title = `Copy login${many ? "s" : ""} into box ${box.label} again?`;
     const leave = () => {
