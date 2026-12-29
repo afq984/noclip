@@ -20,6 +20,7 @@ import { starts } from "./answers.ts";
 import { clearedAbove } from "./clear-view.ts";
 import { placeKey } from "./grouping.ts";
 import { inputNotice } from "./input-notice.ts";
+import { line2Says } from "./plain-line.ts";
 import { asOf, time } from "./presentation.ts";
 import { startedBy, subagentOf } from "./subagent.ts";
 import { subagentEmpty, subagentWorking } from "./subagent-view.ts";
@@ -1366,7 +1367,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     // The list's row keeps its line, where nothing else says it.
     const line = m.agent?.box
       ? ""
-      : (m.agent?.line2?.text ?? "Waiting for output");
+      : ((m.agent && line2Says(m.agent)) ?? "Waiting for output");
     const age =
       m.agent?.box && m.agent.stale
         ? asOf(m.agent)

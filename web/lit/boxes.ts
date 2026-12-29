@@ -1,4 +1,5 @@
 import { leftSays } from "./left.ts";
+import { line2Says, planSays } from "./plain-line.ts";
 import { boxMachine, isBoxTarget } from "../shared/box-address.ts";
 import {
   boxReason,
@@ -79,12 +80,12 @@ export function backgroundLine(a: Agent) {
  * background, then what it's doing or last wrote (`line2`).
  */
 export function rowSays(a: Agent, driven: { line?: string } | undefined) {
+  // The first words of a box agent's first question: a plan is written in Markdown.
+  const [asked] = (a.status === "blocked" && a.questions) || [],
+    words = asked?.parts[0]?.question;
   return (
-    a.ask?.title ??
-    // The first words of a box agent's first question, as plain text.
-    (a.status === "blocked"
-      ? a.questions?.[0]?.parts[0]?.question
-      : undefined) ??
+    (a.ask?.kind === "plan" ? planSays(a.ask.title) : a.ask?.title) ??
+    (asked?.kind === "plan" && words ? planSays(words) : words) ??
     // Messages to it wait meanwhile, and nothing else would show it.
     (a.elsewhere?.state === "open"
       ? a.elsewhere.terminal
@@ -94,8 +95,8 @@ export function rowSays(a: Agent, driven: { line?: string } | undefined) {
     backgroundLine(a) ??
     leftSays(a) ??
     (driven
-      ? (driven.line ?? a.line2?.text)
-      : (a.line2?.text ??
+      ? (driven.line ?? line2Says(a))
+      : (line2Says(a) ??
         (a.status === "unknown" && !lostOutcome(a)
           ? "Status unknown"
           : // Said of a terminal agent that has had output before: a start
