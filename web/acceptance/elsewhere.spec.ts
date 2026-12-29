@@ -136,7 +136,11 @@ test("messages that wait are said to stay here, and do", async ({ page }) => {
   await say(page, "second");
   await expect(waiting(page)).toHaveCount(2);
   await page.getByRole("button", { name: "More", exact: true }).click();
-  await page.getByRole("button", { name: "Stop agent…" }).click();
+  // At its start: the button that answers comes under its middle, and a second press there at once
+  // is taken for a double tap (press-guard.ts).
+  await page
+    .getByRole("button", { name: "Stop agent…" })
+    .click({ position: { x: 8, y: 8 } });
   const sheet = page.getByRole("dialog", { name: "Stop agent" });
   await expect(sheet).toContainText(
     "Messages still waiting won’t be sent. Yours stay here to send again.",
@@ -167,7 +171,9 @@ test("messages that wait are said to stay here, and do", async ({ page }) => {
 test("a Stop agent is never followed by a Resume", async ({ page }) => {
   await open(page, { elsewhere: written });
   await page.getByRole("button", { name: "More", exact: true }).click();
-  await page.getByRole("button", { name: "Stop agent…" }).click();
+  await page
+    .getByRole("button", { name: "Stop agent…" })
+    .click({ position: { x: 8, y: 8 } });
   await page
     .getByRole("dialog", { name: "Stop agent" })
     .getByRole("button", { name: "Stop agent" })
@@ -386,7 +392,9 @@ test("it stays over Stop and Resume, and offline it can't be used", async ({
 }) => {
   await open(page, { elsewhere: both });
   await page.getByRole("button", { name: "More", exact: true }).click();
-  await page.getByRole("button", { name: "Stop agent…" }).click();
+  await page
+    .getByRole("button", { name: "Stop agent…" })
+    .click({ position: { x: 8, y: 8 } });
   const sheet = page.getByRole("dialog", { name: "Stop agent" });
   await expect(sheet).not.toContainText("terminal");
   await sheet.getByRole("button", { name: "Stop agent" }).click();
