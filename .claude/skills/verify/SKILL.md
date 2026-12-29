@@ -92,6 +92,10 @@ no agent started in them (none could reach the stand-in).
 `--step .claude/skills/verify/box-delete.mjs` creates boxes with real systemd and deletes them from
 the app, once with the hub killed in the middle. Run it after changing how a box is deleted.
 
+`--step .claude/skills/verify/bind-mounts.mjs` bind-mounts folders into a real box with a real
+Claude Code, at a phone's and a desk's size, and checks from inside what the box can read and write
+before and after a restart, against what the app says. Run it after changing bind mounts.
+
 A message with `@do [["Bash",{"command":"…"}]]` makes the agent run that tool (Codex's is
 `["exec_command",{"cmd":"…"}]`); `@slow 20` keeps it working for 20 s; a line `@wait 8` holds its
 answer back 8 s and leaves the words. A step that's worth keeping goes into `steps.mjs`.
