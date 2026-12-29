@@ -3,13 +3,13 @@ load("@rules_go//go:def.bzl", "go_test")
 go_test(
     name = "escape_test",
     srcs = [
+        "binds_test.go",
         "dns_test.go",
         "escape_test.go",
         "file_test.go",
         "lifetime_test.go",
         "msg_test.go",
         "network_test.go",
-        "picks_test.go",
         "probes_test.go",
         "propagation_test.go",
     ],

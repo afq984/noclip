@@ -13,10 +13,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func TestReadFolders(t *testing.T) {
+func TestReadBindMounts(t *testing.T) {
 	home := t.TempDir()
-	path := filepath.Join(home, "noclip", "box-folders", "b1.json")
-	if got, err := ReadFolders(home, "b1"); got != nil || err != nil {
+	path := filepath.Join(home, "noclip", "box-bind-mounts", "b1.json")
+	if got, err := ReadBindMounts(home, "b1"); got != nil || err != nil {
 		t.Fatalf("no file: %v, %v", got, err)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -26,22 +26,23 @@ func TestReadFolders(t *testing.T) {
 		text string
 		ok   bool
 	}{
-		{`{"folders":["/a","/b"]}`, true}, {`{"folders":[]}`, true},
-		{`{"folders":["a"]}`, false}, {`{"folders":["/a/../b"]}`, false}, {`{"folders":["/a","/a"]}`, false},
-		{`{}`, false}, {`{"folders":["/a"],"more":1}`, false},
+		{`{"mounts":[{"path":"/a"},{"path":"/b","write":true}]}`, true}, {`{"mounts":[]}`, true},
+		{`{"mounts":[{"path":"a"}]}`, false}, {`{"mounts":[{"path":"/a/../b"}]}`, false},
+		{`{"mounts":[{"path":"/a"},{"path":"/a","write":true}]}`, false}, {`{"mounts":["/a"]}`, false},
+		{`{}`, false}, {`{"mounts":[],"more":1}`, false}, {`{"mounts":[{"path":"/a","more":1}]}`, false},
 	} {
 		if err := os.WriteFile(path, []byte(c.text), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := ReadFolders(home, "b1"); (err == nil) != c.ok {
+		if _, err := ReadBindMounts(home, "b1"); (err == nil) != c.ok {
 			t.Errorf("%s: %v", c.text, err)
 		}
 	}
 }
 
-// A folder with another filesystem mounted inside it is left out: bubblewrap
-// would refuse the overlay and end the box.
-func TestCheckPickMount(t *testing.T) {
+// What is mounted inside a folder comes along, so a mount of something
+// protected there leaves the folder out, and any other mount doesn't.
+func TestCheckBindInside(t *testing.T) {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -51,14 +52,26 @@ func TestCheckPickMount(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := &guard{table: table}
-	fd, got := checkPick(g, dir)
-	if got.Why != "" {
-		t.Fatal(got)
+	private := t.TempDir()
+	if _, err := g.add(private); err != nil {
+		t.Fatal(err)
 	}
-	unix.Close(fd)
-	g.table = append(slices.Clone(table), mountPoint{id: 1 << 60, dev: "0:0", root: "/", point: dir + "/disk"})
-	if _, got := checkPick(g, dir); got.Why != FolderMount {
-		t.Fatalf("got %+v", got)
+	held := g.paths[0].fs[0]
+	for _, c := range []struct {
+		inside mountPoint
+		why    string
+	}{
+		{mountPoint{id: 1 << 60, dev: "0:1", root: "/", point: dir + "/disk"}, ""},
+		{mountPoint{id: 1 << 60, dev: held.dev, root: held.path, point: dir + "/bound"}, FolderProtected},
+	} {
+		g.table = append(slices.Clone(table), c.inside)
+		fd, got := checkBind(g, dir)
+		if got.Why != c.why {
+			t.Errorf("%+v: %+v", c.inside, got)
+		}
+		if got.Why == "" {
+			unix.Close(fd)
+		}
 	}
 }
 

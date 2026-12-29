@@ -21,43 +21,31 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// A box can read the folders the user picked, at PickedDir and the folder's
-// full path, each through a read-only overlay. A plain bind mount is never
-// used: through one, a box could connect to a socket or a FIFO that a program
-// on the host listens on. An overlay has inodes of its own, so nothing listens
-// there. The box sees the folder as it was when it first looked at each name;
-// changes on the host may not show until the box's next start.
+// A container box has bind mounts of the host's folders: each at BindDir and
+// the folder's full path, read-only or read-write. It gives what the folder
+// holds as it is: mounts inside it, sockets, FIFOs and file locks included.
 //
-// A folder never stops the box: one that can't be given is left out, and the
-// report says why.
+// A bind mount that can't be made doesn't stop the box: it is left out, and
+// the report says why.
 
-// PickedDir holds the picked folders inside a box. It is a tmpfs of its own,
-// read-only once they are mounted, so the box can't put its own files there.
-const PickedDir = "/host"
+// BindDir holds the bind mounts inside a box. It is a tmpfs of its own,
+// read-only once they are made, so the box can't put files of its own beside
+// them.
+const BindDir = "/host"
 
-// The launcher's arguments for Probe, run inside a trial box, and for Check,
-// which looks at one picked folder.
-const (
-	ProbeStage = "box-probe"
-	CheckStage = "box-check"
-)
-
-// bash closes the folders' descriptors before the box's program starts.
-const bash = "/usr/bin/bash"
+// CheckStage is the launcher's argument for Check, which looks at one folder.
+const CheckStage = "box-check"
 
 // A FUSE or network filesystem can hang, and the hub waits 30 s for a start.
-// So each step with the folders has one limit for all of them together: the
-// check of the overlay, the look at the folders, the search of other boxes,
-// and the trials. They add up to less.
+// So each step has one limit for all folders together: the look at them, and
+// the search of other boxes. They add up to less.
 const (
-	probeTimeout = 4 * time.Second
 	checkTimeout = 8 * time.Second
 	walkTimeout  = 8 * time.Second
-	trialTimeout = 4 * time.Second
 )
 
-// maxPicks is the most folders a box reads.
-const maxPicks = 32
+// maxBinds is the most bind mounts a box has.
+const maxBinds = 32
 
 // Why a folder was left out.
 const (
@@ -66,166 +54,99 @@ const (
 	FolderNotFolder = "not_folder"
 	FolderDenied    = "denied"    // the user can't read it
 	FolderProtected = "protected" // it holds or lies in what no box may read
-	FolderMount     = "mount"     // another filesystem is mounted inside it
 	FolderBoxFile   = "box_file"  // it names a file that is also in another box
 	FolderUnchecked = "unchecked" // its files with other names couldn't all be checked
 	FolderSlow      = "slow"
-	FolderFailed    = "failed" // no overlay could be made of it
-	FolderUnsafe    = "unsafe" // the overlay didn't cut off sockets and FIFOs
+	FolderFailed    = "failed"
 )
 
-// Folder is what became of one picked folder at a box's start.
-type Folder struct {
-	Path   string `json:"path"`
+// Bind is one bind mount of a box's list.
+type Bind struct {
+	Path  string `json:"path"`
+	Write bool   `json:"write,omitempty"` // the box may change what is in it
+}
+
+// BindMount is what became of one bind mount at a box's start.
+type BindMount struct {
+	Bind
 	Given  bool   `json:"given"`
 	Why    string `json:"why,omitempty"`
 	Detail string `json:"detail,omitempty"`
 }
 
-// Report is what the launcher leaves for the hub, at ReportPath.
-type Report struct {
+// BindReport is what the launcher leaves for the hub, at BindReportPath.
+type BindReport struct {
 	// Invocation is systemd's ID of the unit's run that wrote the report.
-	Invocation string   `json:"invocation"`
-	Folders    []Folder `json:"folders"`
-	// Error says why the list of folders couldn't be read.
+	Invocation string      `json:"invocation"`
+	Mounts     []BindMount `json:"mounts"`
+	// Error says why the list of bind mounts couldn't be read.
 	Error string `json:"error,omitempty"`
 }
 
-// ReportPath is in the user's runtime folder, of which no box mounts anything.
-func ReportPath(runtime, id string) string {
-	return filepath.Join(runtime, "noclip", "box-folders", id+".json")
+// BindReportPath is in the user's runtime folder, of which no box mounts
+// anything.
+func BindReportPath(runtime, id string) string {
+	return filepath.Join(runtime, "noclip", "box-bind-mounts", id+".json")
 }
 
-// ReadFolders reads box id's picked folders from configHome:
-// noclip/box-folders/<id>.json. It is a file apart from the box's settings, so
-// that a hub or launcher that doesn't know of folders never reads it. No file
-// means no folders.
-func ReadFolders(configHome, id string) ([]string, error) {
+// ReadBindMounts reads box id's bind mounts from configHome:
+// noclip/box-bind-mounts/<id>.json. It is a file apart from the box's
+// settings, so that a hub or launcher that doesn't know of bind mounts never
+// reads it. No file means none.
+func ReadBindMounts(configHome, id string) ([]Bind, error) {
 	if !ValidID(id) {
 		return nil, fmt.Errorf("invalid box ID %q", id)
 	}
 	var v struct {
-		Folders []string `json:"folders"`
+		Mounts []Bind `json:"mounts"`
 	}
-	path, err := readPrivate(configHome, &v, fmt.Sprintf("box %s folders", id), "noclip", "box-folders", id+".json")
+	path, err := readPrivate(configHome, &v, fmt.Sprintf("box %s bind mounts", id), "noclip", "box-bind-mounts", id+".json")
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	if len(v.Folders) > maxPicks {
-		return nil, fmt.Errorf("%s lists more than %d folders", path, maxPicks)
+	if len(v.Mounts) > maxBinds {
+		return nil, fmt.Errorf("%s lists more than %d bind mounts", path, maxBinds)
 	}
-	for i, p := range v.Folders {
-		if err := cleanAbs("folder", p); err != nil {
+	for i, m := range v.Mounts {
+		if err := cleanAbs("folder", m.Path); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
-		if slices.Contains(v.Folders[:i], p) {
-			return nil, fmt.Errorf("%s: folder %s is listed twice", path, p)
+		if slices.ContainsFunc(v.Mounts[:i], func(other Bind) bool { return other.Path == m.Path }) {
+			return nil, fmt.Errorf("%s: %s is listed twice", path, m.Path)
 		}
 	}
-	return v.Folders, nil
+	return v.Mounts, nil
 }
 
-// picked is a folder that passed the checks: fd is the open folder.
-type picked struct {
-	path string
-	fd   int
-}
-
-// overlayArgs mounts a read-only overlay of the folder src at dest. overlayfs
-// wants two layers, so an empty folder lies below.
-func overlayArgs(src, empty, dest string) []string {
-	return []string{"--overlay-src", src, "--overlay-src", empty, "--ro-overlay", dest}
-}
-
-// picks checks c's picked folders, leaving out what a box may not have or
-// can't be given, and writes the report. It returns the folders to mount, in
-// an order that puts a folder before those inside it, and the empty folder.
-func (s *setup) picks(c Config) (ok []picked, empty string) {
-	report := Report{Invocation: os.Getenv("INVOCATION_ID"), Folders: []Folder{}, Error: c.FoldersError}
-	path := ReportPath(c.Runtime, c.ID)
-	if len(c.Picks) == 0 && c.FoldersError == "" {
+// binds checks c's bind mounts, leaving out what a box may not have or can't
+// be given, and writes the report. It returns the mounts, a folder before
+// those inside it.
+func (s *setup) binds(c Config) (ms []mount) {
+	report := BindReport{Invocation: os.Getenv("INVOCATION_ID"), Mounts: []BindMount{}, Error: c.BindMountsError}
+	path := BindReportPath(c.Runtime, c.ID)
+	if len(c.BindMounts) == 0 && c.BindMountsError == "" {
 		os.Remove(path) // a report of an earlier start
-		return nil, ""
+		return nil
 	}
-	leave := func(f *Folder, why string, err error) {
-		f.Given, f.Why = false, why
-		if err != nil {
-			f.Detail = err.Error()
-		}
-		fmt.Fprintf(os.Stderr, "picked folder %s is left out (%s): %v\n", f.Path, why, err)
+	if c.BindMountsError != "" {
+		fmt.Fprintf(os.Stderr, "the box starts without bind mounts: %s\n", c.BindMountsError)
 	}
-	if c.FoldersError != "" {
-		fmt.Fprintf(os.Stderr, "the box starts without picked folders: %s\n", c.FoldersError)
+	for _, m := range slices.SortedFunc(slices.Values(c.BindMounts), func(a, b Bind) int { return strings.Compare(a.Path, b.Path) }) {
+		report.Mounts = append(report.Mounts, BindMount{Bind: m, Given: true})
 	}
-
-	for _, p := range slices.Sorted(slices.Values(c.Picks)) {
-		report.Folders = append(report.Folders, Folder{Path: p, Given: true})
+	ms = s.checkAll(c, &report)
+	if err := writeReport(path, report); err != nil {
+		// The hub couldn't tell what the box has, so it gets nothing.
+		fmt.Fprintf(os.Stderr, "the box starts without bind mounts: %v\n", err)
+		return nil
 	}
-	all := func(why string, err error) {
-		for i := range report.Folders {
-			if report.Folders[i].Given {
-				leave(&report.Folders[i], why, err)
-			}
-		}
-		ok = nil
+	if len(ms) > 0 {
+		ms = slices.Insert(ms, 0, mount{kind: "--tmpfs", dest: BindDir, obj: object{fd: -1}})
 	}
-	defer func() {
-		if err := writeReport(path, report); err != nil {
-			// The hub couldn't tell what the box has, so it gets nothing.
-			fmt.Fprintf(os.Stderr, "the box starts without picked folders: %v\n", err)
-			ok = nil
-		}
-	}()
-	if len(c.Picks) == 0 {
-		return nil, ""
-	}
-
-	dir := filepath.Dir(path)
-	empty = filepath.Join(dir, c.ID+".empty")
-	if err := emptyFolder(empty); err != nil {
-		all(FolderFailed, err)
-		return nil, ""
-	}
-	if err := probeOverlay(c, filepath.Join(dir, c.ID+".probe"), empty, time.Now().Add(probeTimeout)); err != nil {
-		all(FolderUnsafe, err)
-		return nil, ""
-	}
-	ok = s.checkAll(c, &report, leave)
-	// All together first, as most starts have nothing to leave out; then each
-	// by itself, and those that pass together once more.
-	deadline := time.Now().Add(trialTimeout)
-	if len(ok) == 0 || trial(c, empty, ok, deadline) == nil {
-		return ok, empty
-	}
-	errs := make([]error, len(ok))
-	var wg sync.WaitGroup
-	for i, p := range ok {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			errs[i] = trial(c, empty, []picked{p}, deadline)
-		}()
-	}
-	wg.Wait()
-	var passed []picked
-	for i, p := range ok {
-		if errs[i] == nil {
-			passed = append(passed, p)
-			continue
-		}
-		j := slices.IndexFunc(report.Folders, func(f Folder) bool { return f.Path == p.path })
-		leave(&report.Folders[j], failure(errs[i]), errs[i])
-	}
-	ok = passed
-	if len(ok) > 0 {
-		if err := trial(c, empty, ok, deadline); err != nil {
-			all(failure(err), err)
-		}
-	}
-	return ok, empty
+	return ms
 }
 
 // errSlow is a folder's answer not coming within the limit.
@@ -241,22 +162,30 @@ func failure(err error) string {
 // checkAll checks the report's folders side by side, each in a process of its
 // own, and then looks in other boxes for those of their files that have more
 // than one name. It returns the folders that passed, open.
-func (s *setup) checkAll(c Config, report *Report, leave func(*Folder, string, error)) (ok []picked) {
-	var protected []string
-	for _, p := range s.g.forPicks(c.PickExempt).paths {
-		protected = append(protected, p.names[0])
+func (s *setup) checkAll(c Config, report *BindReport) (ms []mount) {
+	// What a box may only read, and what it may also write.
+	var read, write []string
+	for _, p := range s.g.forBinds(c.BindExempt).paths {
+		read = append(read, p.names[0])
+	}
+	for _, p := range s.g.paths {
+		write = append(write, p.names[0])
 	}
 	type result struct {
 		fd int
 		checked
 	}
-	results := make([]result, len(report.Folders))
+	results := make([]result, len(report.Mounts))
 	deadline := time.Now().Add(checkTimeout)
 	var wg sync.WaitGroup
-	for i, f := range report.Folders {
+	for i, f := range report.Mounts {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			protected := read
+			if f.Write {
+				protected = write
+			}
 			fd, r := checkFolder(checking{f.Path, protected}, deadline)
 			results[i] = result{fd, r}
 		}()
@@ -275,7 +204,7 @@ func (s *setup) checkAll(c Config, report *Report, leave func(*Folder, string, e
 		others, unread = inBoxes(c, s.g.states.names[1], linked, time.Now().Add(walkTimeout))
 	}
 	for i, r := range results {
-		f := &report.Folders[i]
+		f := &report.Mounts[i]
 		if r.Why == "" {
 			s.opened = append(s.opened, r.fd)
 			for _, file := range r.Linked {
@@ -289,19 +218,24 @@ func (s *setup) checkAll(c Config, report *Report, leave func(*Folder, string, e
 			}
 		}
 		if r.Why != "" {
-			leave(f, r.Why, errors.New(r.Detail))
+			f.Given, f.Why, f.Detail = false, r.Why, r.Detail
+			fmt.Fprintf(os.Stderr, "bind mount %s is left out (%s): %s\n", f.Path, r.Why, r.Detail)
 			continue
 		}
-		ok = append(ok, picked{f.Path, r.fd})
+		obj := object{fd: r.fd, path: f.Path}
+		kind := "--ro-bind-fd"
+		if f.Write {
+			kind = "--bind-fd"
+		}
+		ms = append(ms, mount{kind: kind, src: f.Path, dest: BindDir + f.Path, obj: obj})
 	}
-	return ok
+	return ms
 }
 
-// forPicks is g without the paths that only a plain mount would give away:
-// sockets that an overlay cuts off, and folders that only writing could
-// misuse. exempt are those paths; an entry inside the first of them, herdr's
-// folder, such as its socket, goes too.
-func (g *guard) forPicks(exempt []string) *guard {
+// forBinds is g without the paths that a read-only bind mount may hold though
+// no other mount may. exempt are those paths; an entry inside the first of them,
+// herdr's folder, such as its socket, goes too.
+func (g *guard) forBinds(exempt []string) *guard {
 	out := &guard{table: g.table, runtime: g.runtime, homes: g.homes, states: g.states}
 	for _, p := range g.paths {
 		own := p == g.runtime || p == g.homes || p == g.states
@@ -357,7 +291,7 @@ func runUntil(cmd *exec.Cmd, deadline time.Time) error {
 		case <-done:
 		case <-time.After(killWait):
 			if err := MoveAway(tree); err != nil {
-				fmt.Fprintf(os.Stderr, "a process stuck in a picked folder stays with the box, whose stop will wait for it: %v\n", err)
+				fmt.Fprintf(os.Stderr, "a process stuck in a folder stays with the box, whose stop will wait for it: %v\n", err)
 			}
 		}
 		return errSlow
@@ -478,7 +412,7 @@ func Check(in io.Reader, out io.Writer) error {
 			return err
 		}
 	}
-	fd, got := checkPick(g, ask.Path)
+	fd, got := checkBind(g, ask.Path)
 	if got.Why == "" {
 		if err := unix.Sendmsg(3, []byte{0}, unix.UnixRights(fd), nil, 0); err != nil {
 			return err
@@ -487,8 +421,8 @@ func Check(in io.Reader, out io.Writer) error {
 	return json.NewEncoder(out).Encode(got)
 }
 
-// checkPick opens a picked folder, following no link, and checks it.
-func checkPick(g *guard, path string) (fd int, got checked) {
+// checkBind opens a folder, following no link, and checks it.
+func checkBind(g *guard, path string) (fd int, got checked) {
 	out := func(why string, err error) (int, checked) {
 		if fd >= 0 {
 			unix.Close(fd)
@@ -518,18 +452,35 @@ func checkPick(g *guard, path string) (fd int, got checked) {
 	if err != nil {
 		return out(FolderFailed, err)
 	}
-	if err := errors.Join(pseudo(fd, path), interfaces("picked folder", obj.path),
+	if err := errors.Join(pseudo(fd, path), interfaces("bind mount", obj.path),
 		g.check([]string{path, obj.path}, obj.fs, obj.info, nil)); err != nil {
 		return out(FolderProtected, err)
 	}
-	if under := beneath(g.table, obj.path); len(under) > 0 {
-		return out(FolderMount, fmt.Errorf("%s is mounted inside it", under[0].point))
+	// What is mounted inside comes along, so it has to pass too.
+	for _, m := range beneath(g.table, obj.path) {
+		if err := errors.Join(interfaces("mount inside", m.point), pseudoAt(m.point),
+			g.check([]string{m.point}, fsName{m.dev, m.root}, nil, nil)); err != nil {
+			return out(FolderProtected, err)
+		}
 	}
 	linked, err := linkedFiles("/proc/self/fd/" + strconv.Itoa(fd) + "/.")
 	if err != nil {
 		return out(FolderUnchecked, err)
 	}
 	return fd, checked{Linked: linked}
+}
+
+// pseudoAt is pseudo for what is at path. What the user can't open, the box
+// can't either.
+func pseudoAt(path string) error {
+	fd, err := unix.Open(path, unix.O_PATH|unix.O_CLOEXEC, 0)
+	if errors.Is(err, unix.EACCES) || errors.Is(err, unix.ENOENT) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	return pseudo(fd, path)
 }
 
 // linkedFiles lists the files under folder that have more than one name. What
@@ -563,7 +514,7 @@ func linkedFiles(folder string) (linked []inode, err error) {
 }
 
 // inBoxes finds which of the wanted files other boxes' homes and journals
-// have. A picked folder holding a second name of one would give the box
+// have. A folder holding a second name of one would give the box
 // another box's file: a hard link somebody on the host made, as `git clone` of
 // a repository in a box's home does. journals is the state folder. The search
 // goes on past what can't be read, which a box can make in its own home, and
@@ -611,119 +562,7 @@ func inBoxes(c Config, journals string, wanted map[inode]bool, deadline time.Tim
 	return found, unread
 }
 
-// sandbox runs args in a throwaway bubblewrap that has the system folders and
-// the given mounts, with fds as descriptors 3 and up.
-func sandbox(c Config, deadline time.Time, mounts []string, fds []int, args ...string) error {
-	argv := []string{"--unshare-user", "--unshare-pid", "--die-with-parent"}
-	for _, p := range SystemFolders {
-		argv = append(argv, "--ro-bind-try", p, p)
-	}
-	argv = append(argv, "--proc", "/proc", "--dev", "/dev")
-	argv = append(append(append(argv, mounts...), "--"), args...)
-	cmd := exec.Command(c.Bwrap, argv...)
-	for _, fd := range fds {
-		dup, err := unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 4)
-		if err != nil {
-			return err
-		}
-		f := os.NewFile(uintptr(dup), "folder")
-		defer f.Close()
-		cmd.ExtraFiles = append(cmd.ExtraFiles, f)
-	}
-	return runUntil(cmd, deadline)
-}
-
-// trial makes the overlays of folders once, before the box's own bubblewrap,
-// which would end over one it can't make, and runs the command the box
-// process is run by, with true in its place.
-func trial(c Config, empty string, folders []picked, deadline time.Time) error {
-	var as []picked
-	var fds []int
-	for i, p := range folders {
-		as = append(as, picked{p.path, 3 + i})
-		fds = append(fds, p.fd)
-	}
-	mounts, _, command := pickedArguments(as, empty, []string{"/usr/bin/true"})
-	return sandbox(c, deadline, mounts, fds, command...)
-}
-
-// probeOverlay tries, with a socket and a FIFO of the launcher's own, that an
-// overlay on this computer cuts both off from the programs behind them.
-func probeOverlay(c Config, dir, empty string, deadline time.Time) error {
-	if err := os.RemoveAll(dir); err != nil {
-		return err
-	}
-	if err := os.Mkdir(dir, 0700); err != nil {
-		return err
-	}
-	defer os.RemoveAll(dir)
-	d, err := unix.Open(dir, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return err
-	}
-	defer unix.Close(d)
-	sock, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
-	if err != nil {
-		return err
-	}
-	defer unix.Close(sock)
-	// By the open folder, as the path may be too long for a socket address.
-	if err := unix.Bind(sock, &unix.SockaddrUnix{Name: "/proc/self/fd/" + strconv.Itoa(d) + "/s"}); err != nil {
-		return err
-	}
-	if err := unix.Listen(sock, 1); err != nil {
-		return err
-	}
-	if err := unix.Mkfifoat(d, "p", 0600); err != nil {
-		return err
-	}
-	reader, err := unix.Openat(d, "p", unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return err
-	}
-	defer unix.Close(reader)
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	mounts := append(overlayArgs(dir, empty, PickedDir), "--ro-bind", exe, "/probe")
-	return sandbox(c, deadline, mounts, nil, "/probe", ProbeStage, PickedDir)
-}
-
-// Probe succeeds only if neither the socket s nor the FIFO p in dir leads to
-// anyone.
-func Probe(dir string) error {
-	fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
-	if err != nil {
-		return err
-	}
-	defer unix.Close(fd)
-	if err := unix.Connect(fd, &unix.SockaddrUnix{Name: filepath.Join(dir, "s")}); err != unix.ECONNREFUSED {
-		return fmt.Errorf("connecting to the socket: %v, want it refused", err)
-	}
-	w, err := unix.Open(filepath.Join(dir, "p"), unix.O_WRONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-	if err == nil {
-		unix.Close(w)
-	}
-	if err != unix.ENXIO {
-		return fmt.Errorf("opening the FIFO: %v, want no reader", err)
-	}
-	return nil
-}
-
-// emptyFolder makes, or finds, an empty folder at path.
-func emptyFolder(path string) error {
-	if err := os.MkdirAll(path, 0700); err != nil {
-		return err
-	}
-	entries, err := os.ReadDir(path)
-	if err == nil && len(entries) > 0 {
-		err = fmt.Errorf("%s isn't empty", path)
-	}
-	return err
-}
-
-func writeReport(path string, r Report) error {
+func writeReport(path string, r BindReport) error {
 	b, err := json.Marshal(r)
 	if err != nil {
 		return err
@@ -735,24 +574,4 @@ func writeReport(path string, r Report) error {
 		return err
 	}
 	return os.Rename(path+".new", path)
-}
-
-// pickedArguments mounts the picked folders, then runs command with their
-// descriptors closed: bubblewrap leaves open what an overlay was made from,
-// and through one a box would reach the folder itself, sockets and all.
-func pickedArguments(folders []picked, empty string, command []string) (args []string, fds []int, run []string) {
-	if len(folders) == 0 {
-		return nil, nil, command
-	}
-	args = []string{"--tmpfs", PickedDir}
-	var script strings.Builder
-	for _, p := range folders {
-		args = append(args, overlayArgs("/proc/self/fd/"+strconv.Itoa(p.fd), empty, PickedDir+p.path)...)
-		fds = append(fds, p.fd)
-		fmt.Fprintf(&script, "exec %d<&-; ", p.fd)
-	}
-	// env takes out what bash put into the environment.
-	script.WriteString(`exec /usr/bin/env -u SHLVL -u _ "$0" "$@"`)
-	args = append(args, "--remount-ro", PickedDir)
-	return args, fds, append([]string{bash, "--norc", "--noprofile", "-p", "-c", script.String()}, command...)
 }

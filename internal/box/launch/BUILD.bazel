@@ -8,12 +8,12 @@ exports_files([
 go_library(
     name = "launch",
     srcs = [
+        "binds.go",
         "exec.go",
         "guard.go",
         "host.go",
         "launch.go",
         "network.go",
-        "picks.go",
         "private.go",
         "reach.go",
         "settings.go",
@@ -35,9 +35,9 @@ go_library(
 go_test(
     name = "launch_test",
     srcs = [
+        "binds_test.go",
         "launch_test.go",
         "network_test.go",
-        "picks_test.go",
         "private_test.go",
         "reach_test.go",
     ],

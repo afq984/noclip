@@ -1147,8 +1147,8 @@ resolver, so private names may be visible.
   sends the same request again, never a new key. `ok` comes when the start has been sent, and in a box that doesn't
   answer only after 10 s, though the agent is saved at once: the app mustn't call a start failed before that.
   Refused whatever the box's state:
-  - `folder`: any folder the box can use, as the box sees it: absolute, or relative to its home (`~` and `~/…` too). A host folder the user
-    picked is one, read-only there (picking isn't built). Within its budget, with no control character and no empty, `.`
+  - `folder`: any folder the box can use, as the box sees it: absolute, or relative to its home (`~` and `~/…` too). A bind mount is
+    one, under `/host` (the app can't set them yet). Within its budget, with no control character and no empty, `.`
     or `..` part, else `bad_request`. A path outside what the box mounts is `bad_request` with `detail.reason: "folder"`.
     `work`, which the app offers in a box that has run nothing, is made in the box's home if nothing has that name.
     Whatever the box put there is left as it is, and a start in any other folder that's missing fails.

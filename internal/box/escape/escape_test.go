@@ -81,8 +81,8 @@ func TestMain(m *testing.M) {
 		remountMain(os.Args[2], os.Args[3], os.Args[4] == "true")
 	case launch.CheckStage:
 		err = hungCheck()
-	case launch.ProbeStage:
-		err = launch.Probe(os.Args[2])
+	case "escape-reach":
+		reach(os.Args[2])
 	case "escape-noop":
 		noopMain()
 	case "escape-agent":

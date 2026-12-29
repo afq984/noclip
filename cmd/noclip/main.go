@@ -379,17 +379,9 @@ func main() {
 		fmt.Fprintln(os.Stderr, "noclip box:", err)
 		os.Exit(1)
 	}
-	// The launcher's look at one picked folder, and its check run inside a
-	// trial box, each by itself.
+	// The launcher's look at one bind mount's folder, by itself.
 	if len(os.Args) == 2 && os.Args[1] == launch.CheckStage {
 		if err := launch.Check(os.Stdin, os.Stdout); err != nil {
-			fmt.Fprintln(os.Stderr, "noclip box:", err)
-			os.Exit(1)
-		}
-		return
-	}
-	if len(os.Args) == 3 && os.Args[1] == launch.ProbeStage {
-		if err := launch.Probe(os.Args[2]); err != nil {
 			fmt.Fprintln(os.Stderr, "noclip box:", err)
 			os.Exit(1)
 		}
