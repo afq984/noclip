@@ -1,0 +1,323 @@
+import { expect, test } from "../shared/browser-test.ts";
+import type { Page } from "@playwright/test";
+import type { Folders } from "../shared/mock-folders.ts";
+import type { TranscriptEvent } from "../shared/protocol.ts";
+
+// The host's files to browse (tasks/file-browser.md, delivery 2): from a conversation's ⋯, a link
+// to a folder and the folder of an open file. Over the whole screen on a phone, beside the
+// conversation at a desk.
+const idle = "/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed";
+const sizes = [
+  { name: "phone", width: 390, height: 844 },
+  { name: "desk", width: 1106, height: 800 },
+];
+const has: Folders = {
+  folders: ["~", "~/d", "~/d/notes", "~/d/noclip", "~/d/noclip/web", "/"],
+  files: ["~/d/noclip/go.mod", "~/d/noclip/README.md", "~/d/todo.md", "/motd"],
+  links: { "~/d/gone": "~/d/nothing", "~/d/latest": "~/d/noclip/go.mod" },
+};
+
+const files = (page: Page) => page.getByRole("dialog", { name: "Files" });
+const view = (page: Page) => page.getByRole("dialog", { name: "File viewer" });
+const rows = (page: Page) => files(page).locator(".folder-rows .folder-name");
+const path = (page: Page) =>
+  files(page).getByRole("navigation", { name: "Folder" });
+const row = (page: Page, name: string) =>
+  files(page).locator(".folder-row", {
+    has: page.locator(".folder-name", { hasText: name }),
+  });
+const title = (page: Page) => files(page).locator(".viewer-details b");
+
+/** The conversation of a host agent that works in `cwd`. */
+async function open(page: Page, cwd = "/home/me/d", folders = has) {
+  await page.goto(idle);
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await page.evaluate(
+    ({ cwd, folders }) => {
+      const hub = window.__mockHub!;
+      hub.setFolders(folders);
+      hub.upsert(
+        [
+          {
+            m: "box:host",
+            term: "a-2-idle",
+            name: "importer",
+            kind: "claude",
+            agent: "claude",
+            box: { box: "host", agent: "a-2-idle" },
+            conv: { key: "claude/a-2-idle", liveness: "live" },
+            status: "idle",
+            since: 0,
+            cwd,
+          },
+        ],
+        [],
+      );
+    },
+    { cwd, folders },
+  );
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+}
+async function menu(page: Page) {
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  return page.getByRole("button", { name: "Files", exact: true });
+}
+async function browse(page: Page) {
+  await (await menu(page)).click();
+  await expect(files(page)).toBeVisible();
+}
+const setFile = (page: Page, file: string, text: string) =>
+  page.evaluate(
+    ({ file, text }) =>
+      window.__mockHub!.setFile(
+        file,
+        { kind: "text", size: text.length, modified: 1, data: btoa(text) },
+        "/v1/file?t=one",
+        undefined,
+        undefined,
+        "box:host",
+      ),
+    { file, text },
+  );
+
+for (const size of sizes)
+  test(`${size.name}: folders and files from ⋯, and back the way one came`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    await open(page);
+    await setFile(page, "/home/me/d/noclip/go.mod", "module noclip\n");
+    const url = page.url();
+    await browse(page);
+    await expect(title(page)).toHaveText("importer");
+    await expect(path(page)).toHaveText(/~\s*\/\s*d/);
+    // Folders first, then all else, each by name.
+    await expect(rows(page)).toHaveText([
+      "noclip",
+      "notes",
+      "gone",
+      "latest",
+      "todo.md",
+    ]);
+    await expect(row(page, "todo.md").locator(".folder-meta")).toContainText(
+      " B · ",
+    );
+    await expect(row(page, "gone")).toBeDisabled();
+    await expect(row(page, "latest").locator(".folder-to")).toHaveText(
+      "→ ~/d/noclip/go.mod",
+    );
+    await expect(files(page).getByRole("button", { name: /^Use/ })).toHaveCount(
+      0,
+    );
+    // At a desk the conversation stays beside it.
+    const box = (await files(page).boundingBox())!;
+    if (size.name === "desk") expect(box.x).toBeGreaterThan(300);
+    else expect(box.width).toBe(size.width);
+    await row(page, "noclip").click();
+    await expect(rows(page)).toHaveText(["web", "go.mod", "README.md"]);
+    await row(page, "go.mod").click();
+    await expect(view(page)).toContainText("module noclip");
+    // It goes back to the folder, not out.
+    await expect(
+      view(page).getByRole("button", { name: "Close file" }),
+    ).toHaveCount(0);
+    await view(page)
+      .getByRole("button", { name: "Back to the folder" })
+      .click();
+    await expect(view(page)).toHaveCount(0);
+    await expect(rows(page)).toHaveText(["web", "go.mod", "README.md"]);
+    // The browser's Back does the same, and then goes to the folder before.
+    await row(page, "go.mod").click();
+    await expect(view(page)).toBeVisible();
+    await page.goBack();
+    await expect(view(page)).toHaveCount(0);
+    await expect(files(page)).toBeVisible();
+    await page.goBack();
+    await expect(rows(page)).toHaveText([
+      "noclip",
+      "notes",
+      "gone",
+      "latest",
+      "todo.md",
+    ]);
+    await page.goForward();
+    await expect(rows(page)).toHaveText(["web", "go.mod", "README.md"]);
+    // × closes all of it at once, and the next Back leaves the agent.
+    await row(page, "web").click();
+    await expect(files(page).getByText("Empty folder")).toBeVisible();
+    await files(page).getByRole("button", { name: "Close files" }).click();
+    await expect(files(page)).toHaveCount(0);
+    expect(page.url()).toBe(url);
+    expect(
+      await page.evaluate(() => (history.state as { files?: unknown })?.files),
+    ).toBeUndefined();
+    await expect(page.getByTestId("composer-input")).toBeVisible();
+  });
+
+test("a folder is left where it was, with the rows it had", async ({
+  page,
+}) => {
+  await page.setViewportSize(sizes[0]!);
+  const many = Array.from({ length: 90 }, (_, n) => `~/d/file-${n}`);
+  await open(page, "/home/me/d", { folders: ["~", "~/d"], files: many });
+  await page.evaluate(() => window.__mockHub!.folderPage(40));
+  await setFile(page, "/home/me/d/file-60", "sixty\n");
+  await browse(page);
+  await expect(rows(page)).toHaveCount(40);
+  await files(page).getByRole("button", { name: "Show more" }).click();
+  await expect(rows(page)).toHaveCount(80);
+  await row(page, "file-60").scrollIntoViewIfNeeded();
+  const stage = files(page).locator(".viewer-stage");
+  const top = await stage.evaluate((e) => e.scrollTop);
+  expect(top).toBeGreaterThan(0);
+  await row(page, "file-60").click();
+  await expect(view(page)).toContainText("sixty");
+  await page.goBack();
+  await expect(view(page)).toHaveCount(0);
+  await expect(rows(page)).toHaveCount(80);
+  expect(await stage.evaluate((e) => e.scrollTop)).toBe(top);
+});
+
+test("a folder is read again when asked, and on coming back to it", async ({
+  page,
+}) => {
+  await open(page);
+  await setFile(page, "/home/me/d/todo.md", "things\n");
+  await browse(page);
+  await expect(rows(page)).toContainText(["todo.md"]);
+  const add = (name: string) =>
+    page.evaluate(
+      ({ has, name }) =>
+        window.__mockHub!.setFolders({
+          ...has,
+          files: [...has.files!, `~/d/${name}`],
+        }),
+      { has, name },
+    );
+  await add("new-1");
+  await expect(row(page, "new-1")).toHaveCount(0);
+  await files(page)
+    .getByRole("button", { name: "Read the folder again" })
+    .click();
+  await expect(row(page, "new-1")).toBeVisible();
+  await row(page, "todo.md").click();
+  await expect(view(page)).toContainText("things");
+  await add("new-2");
+  await page.goBack();
+  await expect(row(page, "new-2")).toBeVisible();
+});
+
+test("a file that wasn't answered for, a first page without rows, and /", async ({
+  page,
+}) => {
+  await open(page, "/home/me/d", {
+    ...has,
+    unread: ["~/d/todo.md"],
+    slowStart: ["~/d"],
+  });
+  await setFile(page, "/home/me/d/todo.md", "things\n");
+  await setFile(page, "/motd", "welcome\n");
+  await browse(page);
+  await expect(rows(page)).toContainText(["noclip", "todo.md"]);
+  await expect(files(page).getByText("Empty folder")).toHaveCount(0);
+  await expect(row(page, "todo.md")).toBeVisible();
+  await expect(row(page, "todo.md").locator(".folder-meta")).toHaveCount(0);
+  await row(page, "todo.md").click();
+  await expect(view(page)).toContainText("things");
+  await page.goBack();
+  await files(page).getByRole("button", { name: "Type a path" }).click();
+  await files(page).getByLabel("Path", { exact: true }).fill("/");
+  await files(page).getByLabel("Path", { exact: true }).press("Enter");
+  await row(page, "motd").click();
+  await expect(view(page)).toContainText("welcome");
+});
+
+const linked: TranscriptEvent = {
+  id: "900:0",
+  kind: "text",
+  text: "See [the app](d/noclip).",
+  links: [{ target: "d/noclip", path: "/home/me/d/noclip" }],
+  ts: "2026-11-07T12:00:00Z",
+};
+const say = async (page: Page) => {
+  await page.evaluate((event) => {
+    window.__mockHub!.setFile(
+      "/home/me/d/noclip",
+      { error: "folder" },
+      undefined,
+      undefined,
+      undefined,
+      "box:host",
+    );
+    window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [event]);
+  }, linked);
+  return page.getByTestId("transcript").getByRole("link", { name: "the app" });
+};
+
+for (const size of sizes)
+  test(`${size.name}: a link to a folder opens it, and so does a file's folder`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    await open(page);
+    await setFile(page, "/home/me/d/noclip/go.mod", "module noclip\n");
+    const link = await say(page);
+    await link.click();
+    await expect(rows(page)).toHaveText(["web", "go.mod", "README.md"]);
+    await expect(view(page)).toHaveCount(0);
+    // One step, straight back to the conversation.
+    await page.goBack();
+    await expect(files(page)).toHaveCount(0);
+    await expect(view(page)).toHaveCount(0);
+    await link.click();
+    await row(page, "go.mod").click();
+    await view(page).getByRole("button", { name: "Browse ~/d/noclip" }).click();
+    await expect(view(page)).toHaveCount(0);
+    await expect(rows(page)).toHaveText(["web", "go.mod", "README.md"]);
+    await page.goBack();
+    await expect(view(page)).toContainText("module noclip");
+  });
+
+test("a comment on a browsed file goes to the agent", async ({ page }) => {
+  await page.setViewportSize(sizes[1]!);
+  await open(page);
+  await setFile(page, "/home/me/d/todo.md.go", "one\ntwo\n");
+  await page.evaluate(
+    (has) =>
+      window.__mockHub!.setFolders({
+        ...has,
+        files: [...has.files!, "~/d/todo.md.go"],
+      }),
+    has,
+  );
+  await browse(page);
+  await row(page, "todo.md.go").click();
+  await view(page).locator("#L2 .file-line-number").click();
+  await view(page)
+    .getByRole("textbox", { name: /^Comment on/ })
+    .fill("why two?");
+  await view(page).getByRole("button", { name: "Add comment" }).click();
+  await expect(page.getByTestId("comment-chip")).toBeVisible();
+});
+
+test("a hub that lists no files offers none", async ({ page }) => {
+  await page.goto(idle);
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await page.evaluate(() => {
+    window.__mockHub!.offerBrowse(false);
+    window.__mockHub!.online(false);
+    window.__mockHub!.online(true);
+  });
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  await expect(await menu(page)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  const link = await say(page);
+  await link.click();
+  await expect(view(page)).toContainText(
+    "This is a folder. noclip can't show folders yet.",
+  );
+  await expect(files(page)).toHaveCount(0);
+  await expect(view(page).getByRole("button", { name: /^Browse/ })).toHaveCount(
+    0,
+  );
+});

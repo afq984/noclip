@@ -10,6 +10,7 @@ import { filterBar } from "./chat-view.ts";
 import type { MediaSelection } from "./viewer.ts";
 import "./viewer.ts";
 import { deskWidth, type FileSelection } from "./file-view.ts";
+import "./files-view.ts";
 import type {
   Agent,
   AgentRef,
@@ -246,7 +247,8 @@ export class HubApp extends SignalWatcher(LitElement) {
   /** What the file view is to show. One object for one file, or the view would read it again. */
   private fileSelection() {
     const link = this.hub.file;
-    if (link && this.fileShown?.link !== link) this.fileShown = { link };
+    if (link && this.fileShown?.link !== link)
+      this.fileShown = { link, back: this.hub.fileBack };
     return link && this.fileShown;
   }
   /** Where the cursor was in the message field when Settings or History was opened. */
@@ -587,7 +589,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       once: true,
     });
     // A file beside the page has an entry of its own on top, and leaves with it.
-    history.go(this.hub.over ? -2 : -1);
+    history.go(-1 - this.hub.overDepth);
   }
   private leaving = false;
   /** Settings or History: beside the list at a desk, in the conversation's place, and a whole
@@ -2398,7 +2400,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                 >
                   Resync
                 </button>`
-            : html`${chatSwitch(m)}${this.changesRow()}
+            : html`${chatSwitch(m)}${this.workRow()}
                 <section class="sheet-prompts">
                   <h2>Jump to prompt</h2>
                   ${
@@ -2482,22 +2484,46 @@ export class HubApp extends SignalWatcher(LitElement) {
     </div>`;
   }
   /** A host agent's presented changes, listed in a sheet of their own. */
-  private changesRow() {
+  /** What a host agent has worked on: the changes it presented, and its folder's files. */
+  private workRow() {
     const m = this.hub,
       a = m.agent;
-    if (!a?.box || !m.boxSupport?.changes || boxOf(m, a)?.kind !== "host")
-      return nothing;
+    if (!a?.box || boxOf(m, a)?.kind !== "host") return nothing;
+    const { changes, browse } = m.boxSupport ?? {};
+    if (!changes && !browse) return nothing;
     return html`<div class="sheet-changes">
-      <button
-        type="button"
-        class="btn btn-quiet"
-        @click=${() => {
-          this.closeMenu();
-          this.changesOf = { box: a.box!.box, agent: a.box!.agent };
-        }}
-      >
-        ${icon("diff")}Changes
-      </button>
+      ${
+        changes
+          ? html`<button
+              type="button"
+              class="btn btn-quiet"
+              @click=${() => {
+                this.closeMenu();
+                this.changesOf = { box: a.box!.box, agent: a.box!.agent };
+              }}
+            >
+              ${icon("diff")}Changes
+            </button>`
+          : nothing
+      }
+      ${
+        browse
+          ? html`<button
+              type="button"
+              class="btn btn-quiet"
+              @click=${() => {
+                this.closeMenu();
+                m.openFiles({
+                  folder: shownFolder(a.cwd ?? ""),
+                  m: a.m,
+                  term: a.term,
+                });
+              }}
+            >
+              ${icon("folder")}Files
+            </button>`
+          : nothing
+      }
     </div>`;
   }
   private heldContext:
@@ -2712,10 +2738,34 @@ export class HubApp extends SignalWatcher(LitElement) {
         .model=${m}
         @close=${() => (this.media = undefined)}
       ></hub-chat-viewer
+      ><hub-files-view
+        .model=${m}
+        .place=${m.files}
+        .covered=${!!m.file || !!m.change}
+        @close=${() => m.closeOver()}
+        @chat-file=${(event: CustomEvent<FileSelection>) => {
+          this.fileShown = { ...event.detail, back: true };
+          m.openFile(event.detail.link, true);
+        }}
+      ></hub-files-view
       ><hub-file-view
         .model=${m}
         .selection=${this.fileSelection()}
-        @close=${() => m.closeOver()}
+        @close=${() => (m.fileBack ? m.backOver() : m.closeOver())}
+        @open-folder=${(
+          event: CustomEvent<{ folder: string; replace: boolean }>,
+        ) => {
+          // Its comments go to the agent on screen.
+          const a = m.agent ?? subagentOf(m)?.agent;
+          m.openFiles(
+            {
+              folder: shownFolder(event.detail.folder),
+              m: a?.m ?? "",
+              term: a?.term ?? "",
+            },
+            !event.detail.replace,
+          );
+        }}
         @write-message=${(event: CustomEvent<{ m: string; term: string }>) =>
           void this.write(event.detail)}
       ></hub-file-view

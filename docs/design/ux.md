@@ -768,6 +768,22 @@ on the message. "Start again" on an agent that never got the message brings its 
 words, and says how many stayed where the next start takes none. A form that already holds other
 words or files gets none of it.
 
+### 4.9 Files
+
+**Files** in a host agent's ⋯ shows the agent's folder: over the whole screen on a phone, beside the
+conversation at a desk, where a file opens. A link to a folder in a conversation opens that folder, and
+so does the folder's name in the head of an open file. Only the host's folders are browsed, and only
+where the hub lists files; nothing is edited, renamed, deleted or uploaded here.
+
+- The head has **×**, the agent's name (else the folder's), **New folder** and **↻**. The path and the
+  rows are those of **Another folder…** (§4.8), without **Used before** and **Use**. Files follow the
+  folders, each with its size and time. A link to nothing is a grey row. An empty one says "Empty folder".
+- A file opens in the file viewer, with **‹** for ×, and its comments go to that agent. What the viewer
+  can't show has **Download**.
+- **Back** takes one step: from a file to its folder, at the same place in the list, then to the folder
+  before. **×** closes all of it at once.
+- **↻** reads the folder again, as does coming back to it from a file. Nothing changes by itself.
+
 ## 5. Composer
 
 ### 5.1 Layout, Send and keys

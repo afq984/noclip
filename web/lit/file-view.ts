@@ -10,6 +10,7 @@ import {
   type FileContents,
   type FilePlace,
 } from "../shared/chat.ts";
+import { boxMachine } from "../shared/box-address.ts";
 import type { CommentSelection } from "../shared/protocol.ts";
 import { uuid4 } from "../shared/uuid.ts";
 import { fileSize } from "./attachments.ts";
@@ -80,6 +81,8 @@ export interface FileSelection {
   link: FilePlace;
   /** What gets the focus back. A file that history brought up has none. */
   trigger?: HTMLElement;
+  /** It was opened from the folder that lies under it. */
+  back?: boolean;
 }
 
 type DownloadTicket = { url: string; expires: number };
@@ -339,6 +342,15 @@ export class HubFileView extends SignalWatcher(LitElement) {
           before?.trigger?.focus();
       }
     }
+    // A link that turns out to lead to a folder opens that folder.
+    const link = this.selection?.link;
+    if (
+      changed.has("result") &&
+      this.result?.file.error === "folder" &&
+      link &&
+      this.browsable(link.machine)
+    )
+      this.openFolder(link.path, true);
     // With the connection gone, what failed is asked again when it's back.
     if (this.failed && !this.model.online) {
       this.failed = false;
@@ -519,6 +531,17 @@ export class HubFileView extends SignalWatcher(LitElement) {
 
   private close() {
     this.dispatchEvent(new Event("close"));
+  }
+
+  /** Whether the file's folder can be browsed: one of the host, where the hub lists files. */
+  private browsable(machine: string) {
+    return !!this.model.boxSupport?.browse && machine === boxMachine("host");
+  }
+
+  private openFolder(folder: string, replace: boolean) {
+    this.dispatchEvent(
+      new CustomEvent("open-folder", { detail: { folder, replace } }),
+    );
   }
 
   private key(event: KeyboardEvent) {
@@ -866,6 +889,9 @@ export class HubFileView extends SignalWatcher(LitElement) {
             </p>`,
           );
       }
+      // It's about to be a folder's listing.
+      if (file.error === "folder" && this.browsable(link.machine))
+        return this.spinner();
       const reason =
         file.error === "gone"
           ? `There's no file here now: ${attachmentName(shownPath(link.path))}`
@@ -1261,9 +1287,18 @@ export class HubFileView extends SignalWatcher(LitElement) {
     const prefix = inBox(link.machine)
       ? placeName(this.model, link.machine)
       : "";
-    const directory =
-      (prefix ? prefix + " · " : "") +
-      attachmentName(shownPath(link.path.slice(0, slash) || "/"));
+    const folder = link.path.slice(0, slash) || "/";
+    const shown = attachmentName(shownPath(folder));
+    const directory = this.browsable(link.machine)
+      ? html`<button
+          type="button"
+          class="file-folder"
+          aria-label=${`Browse ${shown}`}
+          @click=${() => this.openFolder(folder, false)}
+        >
+          ${shown}
+        </button>`
+      : (prefix ? prefix + " · " : "") + shown;
     const file = this.result?.file;
     const download = this.result?.download;
     const seen =
@@ -1313,10 +1348,10 @@ export class HubFileView extends SignalWatcher(LitElement) {
         <header class="viewer-bar">
           <button
             class="icon-btn viewer-close"
-            aria-label="Close file"
+            aria-label=${this.selection!.back ? "Back to the folder" : "Close file"}
             @click=${this.close}
           >
-            ${icon("close")}
+            ${icon(this.selection!.back ? "back" : "close")}
           </button>
           <span class="viewer-details" title=${attachmentName(link.path)}>
             <b>${name}</b>${
@@ -1331,7 +1366,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
                       · modified ${dayOrTime(file.modified)} ·
                       ${directory}</small
                     >`
-                  : prefix
+                  : prefix || this.browsable(link.machine)
                     ? html`<small>${directory}</small>`
                     : nothing
             }

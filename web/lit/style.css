@@ -8356,3 +8356,47 @@ hub-folder-list {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ---------- files (files-view.ts) ---------- */
+/* The path stands under the head, so there's nothing above it for rows to show through. */
+.viewer--files .viewer-stage {
+  padding: 0 var(--space-2) var(--space-4);
+}
+.viewer--files hub-folder-list {
+  max-width: var(--measure);
+  margin: 0 auto;
+}
+.viewer--files .folder-line {
+  background: var(--bg-content);
+}
+.folder-meta {
+  flex: none;
+  margin-left: auto;
+  padding-left: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.folder-row.folder-dead:disabled,
+.folder-row.folder-dead:disabled > svg {
+  color: var(--text-faint);
+}
+/* A file's folder, in its head: it opens. A finger gets more than the line's height of it. */
+.viewer--file .viewer-details small:has(.file-folder) {
+  margin-block: calc(-1 * var(--space-2));
+  padding-block: var(--space-2);
+}
+.file-folder {
+  margin-block: calc(-1 * var(--space-2));
+  padding: var(--space-2) 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--border);
+  text-underline-offset: 0.2em;
+}
+.file-folder:hover {
+  color: var(--text);
+}
