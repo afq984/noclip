@@ -1767,12 +1767,16 @@ Without it, keep the typed path. A box gets `not_supported`.
   Each request reads the directory anew.
 - With `welcome.boxes.browse: true`, send the same `folder.list` with `files:true` to browse files.
   The reply adds `path`, the real absolute directory. Folder rows come first, followed by files
-  and dead links in the same number-aware order. Files have `{name, size, modified}` in bytes
+  and dead links in the same number-aware order. Files have `{name, file:true, size?, modified?}` in bytes
   and Unix milliseconds, including zero. File links add `to` and report the target's metadata.
+  Links and ordinary file metadata share a one-second limit. On timeout ordinary files still
+  appear with `file:true`, without either metadata field, and do not count toward `left`.
   Dead links have `{name, dead:true}`. The counts cover both groups. Special entries, failed
-  metadata checks and file links into private directories count toward `left`. Keep `files:true`
-  when paging and treat `next` as opaque. Open via `file.open` with `m:"box:host"` and the
-  absolute `path` joined with the row's `name`, even for a link. Opening checks the file anew.
+  metadata checks, magic links and file links into private directories count toward `left`. Keep `files:true`
+  when paging and treat `next` as opaque. Even an empty page can have `next` if files vanished.
+  Open via `file.open` with `m:"box:host"` and the
+  absolute `path` joined with the row's `name`, even for a link. Use exactly one slash between them
+  (`"/" + name` at the root). Opening checks the file anew.
 - `folder.create {box:"host", folder, name}` makes a single directory with mode 0777 subject to the hub’s umask.
   `folder.created {folder}` names it. Nothing is replaced. With no answer or a timeout, list the
   parent again and keep the name in the field. Never resend the creation automatically.

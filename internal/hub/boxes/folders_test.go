@@ -175,12 +175,18 @@ func TestMain(m *testing.M) {
 		if in.Decode(&grant) != nil {
 			os.Exit(1)
 		}
-		if grant.OK && job.Request.Folder == "good" {
+		if grant.OK && (job.Request.Folder == "good" || job.Request.Folder == "slow-stat") {
+			if job.Request.Folder == "slow-stat" {
+				fileMetadata = func(int, string) folderRow { time.Sleep(time.Minute); return folderRow{} }
+			}
 			page, e := job.Request.run(job.Paths, func(folderID) folderGrant { return grant })
 			if e != nil {
 				os.Exit(1)
 			}
-			out.Encode(folderReply{Page: page})
+			out.Encode(folderReply{Page: page, LookupsSlow: page.lookupsSlow})
+			if page.lookupsSlow {
+				time.Sleep(time.Minute)
+			}
 			return
 		}
 		if grant.OK {
@@ -356,7 +362,7 @@ func TestFolderStuckLink(t *testing.T) {
 	home := paths[0].Home
 	check(t, os.Mkdir(home+"/real", 0700))
 	check(t, os.Symlink("real", home+"/link"))
-	claim := func(folderID) folderGrant { return folderGrant{OK: true, SkipLinks: true} }
+	claim := func(folderID) folderGrant { return folderGrant{OK: true, SkipLookups: true} }
 	page, err := (FolderRequest{}).run(paths, claim)
 	check(t, err)
 	if page.Left != 1 || len(page.Rows) != 1 || page.Rows[0].Name != "real" {
@@ -380,16 +386,16 @@ func TestFolderFiles(t *testing.T) {
 	check(t, os.Mkdir(home+"/z", 0700))
 	check(t, unix.Mkfifo(home+"/pipe", 0600))
 	check(t, os.WriteFile(paths[0].StateDir+"/secret", nil, 0600))
-	for name, target := range map[string]string{"a1": "a2", "y": "z", "dead": "gone", "loop": "loop", "special": "pipe", "private": paths[0].StateDir + "/secret"} {
+	for name, target := range map[string]string{"a1": "a2", "y": "z", "dead": "gone", "loop": "loop", "proc": "/proc/self/exe", "special": "pipe", "private": paths[0].StateDir + "/secret"} {
 		check(t, os.Symlink(target, home+"/"+name))
 	}
 	p := browse(t, paths, FolderRequest{Files: true}, "")
-	if p.Path != home || p.Left != 5 || p.Hidden != 1 || *p.Total != 7 || len(p.Rows) != 7 {
+	if p.Path != home || p.Left != 6 || p.Hidden != 1 || *p.Total != 7 || len(p.Rows) != 7 {
 		t.Fatal(p)
 	}
 	for i, name := range []string{"y", "z", "a1", "a2", "a10", "dead", "loop"} {
 		row := p.Rows[i]
-		if row.Name != name || row.Dead != (i >= 5) || row.To != map[string]string{"y": "~/z", "a1": "~/a2"}[name] {
+		if row.Name != name || row.File != (i >= 2 && i < 5) || row.Dead != (i >= 5) || row.To != map[string]string{"y": "~/z", "a1": "~/a2"}[name] {
 			t.Fatal(row)
 		}
 		if i == 2 || i == 3 {
@@ -439,5 +445,32 @@ func TestFolderFilePages(t *testing.T) {
 	page.fill(fd, entries, nil, FolderRequest{Files: true}, nil)
 	if page.Left != 1 || *page.Total != 400 || page.Rows[1].Name != "a2" {
 		t.Fatal(page)
+	}
+}
+
+func TestFolderStuckFileMetadata(t *testing.T) {
+	f := newFixture(t)
+	p := browseRoots(t)[0]
+	b := NewFolderBrowser(f.db, p.Home, p.DataHome, p.ConfigHome, p.StateDir)
+	defer b.Close()
+	check(t, os.Mkdir(p.Home+"/slow-stat", 0700))
+	for _, name := range []string{"a", "b"} {
+		check(t, os.WriteFile(p.Home+"/slow-stat/"+name, nil, 0600))
+	}
+	q := FolderRequest{Folder: "slow-stat", Files: true}
+	page, err := b.Do(t.Context(), q)
+	check(t, err)
+	if page.Left != 0 || *page.Total != 2 || !slices.Equal(page.Rows, []folderRow{{Name: "a", File: true}, {Name: "b", File: true}}) {
+		t.Fatal(page)
+	}
+	made, err := b.Do(t.Context(), FolderRequest{Folder: q.Folder, Create: true, Name: "new"})
+	check(t, err)
+	if made.Folder != "~/slow-stat/new" {
+		t.Fatal(made)
+	}
+	picker, err := b.Do(t.Context(), FolderRequest{Folder: q.Folder})
+	check(t, err)
+	if !slices.Equal(picker.Rows, []folderRow{{Name: "new"}}) {
+		t.Fatal(picker)
 	}
 }

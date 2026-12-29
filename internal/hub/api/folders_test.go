@@ -55,7 +55,7 @@ func TestFolderRequests(t *testing.T) {
 	m = read(t, c)
 	rows := get[[]map[string]json.RawMessage](m, "rows")
 	if get[string](m, "path") != home || len(rows) != 3 || get[string](rows[2], "name") != "file" ||
-		string(rows[2]["size"]) != "0" || string(rows[2]["modified"]) != "0" {
+		!get[bool](rows[2], "file") || string(rows[2]["size"]) != "0" || string(rows[2]["modified"]) != "0" {
 		t.Fatal(string(raw(m)))
 	}
 	check(t, os.Remove(home+"/file"))

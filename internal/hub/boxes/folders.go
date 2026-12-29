@@ -23,34 +23,35 @@ const (
 )
 
 type FolderRequest struct {
-	Folder    string
-	Create    bool
-	Name      string
-	Files     bool
-	Hidden    bool
-	After     string
-	skipLinks bool
+	Folder      string
+	Create      bool
+	Name        string
+	Files       bool
+	Hidden      bool
+	After       string
+	skipLookups bool
 }
 
 type folderRow struct {
 	Name     string `json:"name"`
 	To       string `json:"to,omitempty"`
+	File     bool   `json:"file,omitempty"`
 	Size     *int64 `json:"size,omitempty"`
 	Modified *int64 `json:"modified,omitempty"`
 	Dead     bool   `json:"dead,omitempty"`
 }
 
 type FolderPage struct {
-	Path      string      `json:"path,omitempty"`
-	Folder    string      `json:"folder"`
-	From      string      `json:"from,omitempty"`
-	Rows      []folderRow `json:"rows"`
-	Total     *int        `json:"total,omitempty"`
-	Hidden    int         `json:"hidden"`
-	Left      int         `json:"left"`
-	Next      string      `json:"next,omitempty"`
-	linksSlow bool
-	Cut       bool `json:"cut,omitempty"`
+	Path        string      `json:"path,omitempty"`
+	Folder      string      `json:"folder"`
+	From        string      `json:"from,omitempty"`
+	Rows        []folderRow `json:"rows"`
+	Total       *int        `json:"total,omitempty"`
+	Hidden      int         `json:"hidden"`
+	Left        int         `json:"left"`
+	Next        string      `json:"next,omitempty"`
+	lookupsSlow bool
+	Cut         bool `json:"cut,omitempty"`
 }
 
 func readableName(s string) bool {
@@ -170,7 +171,7 @@ func (q FolderRequest) run(paths folderRoots, claim func(folderID) folderGrant) 
 	if err != nil && err != io.EOF {
 		return fail(err)
 	}
-	q.skipLinks = grant.SkipLinks
+	q.skipLookups = grant.SkipLookups
 	if q.Files {
 		page.Path = real
 	}
@@ -179,6 +180,7 @@ func (q FolderRequest) run(paths folderRoots, claim func(folderID) folderGrant) 
 }
 
 func (r *folderRow) metadata(st *unix.Stat_t) {
+	r.File = true
 	modified := time.Unix(st.Mtim.Unix()).UnixMilli()
 	r.Size, r.Modified = &st.Size, &modified
 }
@@ -207,6 +209,11 @@ func (protected privateFolders) link(fd int, name string, files bool) folderRow 
 	if err != nil {
 		if !files {
 			return folderRow{Name: name}
+		}
+		// NO_MAGICLINKS also returns ELOOP for working /proc links.
+		// Only call it a loop if a normal stat agrees.
+		if err == unix.ELOOP && unix.Fstatat(fd, name, &unix.Stat_t{}, 0) != unix.ELOOP {
+			return folderRow{}
 		}
 		if err == unix.ENOENT || err == unix.ENOTDIR || err == unix.ELOOP {
 			return folderRow{Name: name, Dead: true}
@@ -238,6 +245,18 @@ func (protected privateFolders) link(fd int, name string, files bool) folderRow 
 	return row
 }
 
+// Only stat ordinary files on this page. Never follow a link substituted
+// between ReadDir and this lookup.
+var fileMetadata = func(fd int, name string) folderRow {
+	var st unix.Stat_t
+	if unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG {
+		return folderRow{}
+	}
+	row := folderRow{Name: name}
+	row.metadata(&st)
+	return row
+}
+
 func (page *FolderPage) fill(fd int, entries []os.DirEntry, short func(string) string, q FolderRequest, private privateFolders) {
 	if len(entries) > folderEntries {
 		entries = entries[:folderEntries]
@@ -249,7 +268,24 @@ func (page *FolderPage) fill(fd int, entries []os.DirEntry, short func(string) s
 	// A single lookup can block forever. Leave the blocked goroutine to
 	// the worker process and finish the ordinary entries on this thread.
 	var deadline <-chan time.Time
-	links := make(chan folderRow, 1)
+	result := make(chan folderRow, 1)
+	lookup := func(name string, read func(int, string) folderRow, fallback folderRow) folderRow {
+		if q.skipLookups || page.lookupsSlow {
+			return fallback
+		}
+		if deadline == nil {
+			deadline = time.After(time.Second)
+		}
+		go func() { result <- read(fd, name) }()
+		select {
+		case row := <-result:
+			return row
+		case <-deadline:
+			page.lookupsSlow = true
+			return fallback
+		}
+	}
+	link := func(fd int, name string) folderRow { return private.link(fd, name, q.Files) }
 	// Keep at most a page and one lookahead per group, even for long targets.
 	type candidate struct {
 		row    folderRow
@@ -264,37 +300,24 @@ func (page *FolderPage) fill(fd int, entries []os.DirEntry, short func(string) s
 		}
 		switch {
 		case d.Type()&os.ModeSymlink != 0:
-			if q.skipLinks || page.linksSlow {
+			row = lookup(d.Name(), link, folderRow{})
+			if row.Name == "" {
 				page.Left++
 				continue
 			}
-			if deadline == nil {
-				deadline = time.After(time.Second)
-			}
-			go func() { links <- private.link(fd, d.Name(), q.Files) }()
-			select {
-			case row = <-links:
-				if row.Name == "" {
-					page.Left++
-					continue
-				}
-				if row.To != "" {
-					row.To = short(row.To)
-				} else if !q.Files {
-					continue
-				}
-				if row.Dead || row.Size != nil {
-					group, prefix = &files, "f/"
-				}
-			case <-deadline:
-				page.linksSlow = true
-				page.Left++
+			if row.To != "" {
+				row.To = short(row.To)
+			} else if !q.Files {
 				continue
+			}
+			if row.Dead || row.File {
+				group, prefix = &files, "f/"
 			}
 		case d.IsDir():
 		case !q.Files:
 			continue
 		case d.Type().IsRegular():
+			row.File = true
 			group, prefix = &files, "f/"
 		default:
 			page.Left++
@@ -327,17 +350,14 @@ func (page *FolderPage) fill(fd int, entries []os.DirEntry, short func(string) s
 			break
 		}
 		row := item.row
-		// Only stat ordinary files on this page. Never follow a
-		// link substituted between ReadDir and this lookup.
-		if i >= len(dirs) && !row.Dead && row.Size == nil {
-			var st unix.Stat_t
-			if unix.Fstatat(fd, row.Name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG {
+		if row.File && row.To == "" {
+			row = lookup(row.Name, fileMetadata, row)
+			if row.Name == "" {
 				total--
 				page.Left++
 				last = item.cursor
 				continue
 			}
-			row.metadata(&st)
 		}
 		encoded, _ := json.Marshal(row)
 		budget -= len(encoded) + 1
