@@ -154,6 +154,18 @@ for (const size of [desk, phone, { width: 320, height: 640 }])
       expect(above).toBeGreaterThanOrEqual(4);
       expect(above).toBeCloseTo(below!, 0);
     }
-    await page.locator(".prompt-list").evaluate((el) => (el.scrollTop = 0));
+    const list = page.locator(".prompt-list"),
+      rows = await menu(page).getByRole("button").allInnerTexts();
+    await list.evaluate((el) => (el.scrollTop = 0));
     await expect(row(page, "Stop agent…")).toBeInViewport({ ratio: 1 });
+    // What the hub sends meanwhile doesn't take it back to the newest.
+    await page.evaluate(() => {
+      window.__mockHub!.append("box:host", "claude/a-2-idle", "One more");
+      window.__mockHub!.boxScene("a-2-idle", { name: "Another name" });
+    });
+    await expect(menu(page).locator("bdi").first()).toHaveText("Another name");
+    expect(await list.evaluate((el) => el.scrollTop)).toBe(0);
+    expect(
+      (await menu(page).getByRole("button").allInnerTexts()).slice(1),
+    ).toEqual(rows.slice(1));
   });
