@@ -4538,6 +4538,10 @@ hub-screen {
 .sheet p {
   margin-block: var(--space-4);
 }
+/* Words that open a sheet stand beside its ✕, as a title does. */
+.sheet > .sheet-close + p {
+  margin-top: 0;
+}
 /* Apart from the prompts below it. */
 .sheet-changes {
   margin-bottom: var(--space-4);

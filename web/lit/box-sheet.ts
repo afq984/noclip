@@ -89,18 +89,20 @@ export class HubBoxSheet extends SheetElement {
               <p>${rereads(m, kind)}</p>`,
         )}
         ${[...troubles].map((said) => html`<p role="alert">${said}</p>`)}
-        ${m.online ? nothing : html`<p>Needs a live connection</p>`}
+        ${m.online ? nothing : html`<p class="muted">Needs a live connection</p>`}
         ${
           again.length
-            ? html`<button class="btn cancel" @click=${leave}>Done</button>
+            ? html`<div class="sheet-acts">
+                <button class="btn cancel" @click=${leave}>Done</button>
                 <button
-                  class="btn box-sheet-act"
+                  class="btn"
                   data-once
                   ?disabled=${!m.online}
                   @click=${() => void m.boxLogins.copy(m, box, again)}
                 >
                   Try again
-                </button>`
+                </button>
+              </div>`
             : html`<button class="btn box-sheet-act" @click=${leave}>
                 Done
               </button>`
@@ -146,16 +148,20 @@ export class HubBoxSheet extends SheetElement {
             : nothing
         }
         ${stopped ? html`<p>Start the box to copy logins.</p>` : nothing}
-        ${m.online ? nothing : html`<p>Needs a live connection</p>`}
-        <button class="btn cancel" @click=${() => this.close()}>Cancel</button>
-        <button
-          class="btn box-sheet-act"
-          data-once
-          ?disabled=${!m.online || running || stopped || !ticked.length}
-          @click=${() => void m.boxLogins.copy(m, box, ticked)}
-        >
-          ${running ? html`<span class="spinner"></span>Copying…` : `Copy login${ticked.length > 1 ? "s" : ""}`}
-        </button>`,
+        ${m.online ? nothing : html`<p class="muted">Needs a live connection</p>`}
+        <div class="sheet-acts">
+          <button class="btn cancel" @click=${() => this.close()}>
+            Cancel
+          </button>
+          <button
+            class="btn"
+            data-once
+            ?disabled=${!m.online || running || stopped || !ticked.length}
+            @click=${() => void m.boxLogins.copy(m, box, ticked)}
+          >
+            ${running ? html`<span class="spinner"></span>Copying…` : `Copy login${ticked.length > 1 ? "s" : ""}`}
+          </button>
+        </div>`,
     );
   }
   protected updated() {
