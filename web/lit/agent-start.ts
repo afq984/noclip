@@ -212,14 +212,10 @@ export function mountedFrom(box: Box | undefined, folder: string) {
   return mount.path + folder.slice(mount.at!.length);
 }
 
-/** Whether a box is without this folder of Host: it's in no mount, or in one that's left out.
- * Not said where the hub doesn't say where each mount is. */
-export function notMounted(box: Box | undefined, folder: string) {
-  if (!box || box.kind === "host" || !folder.startsWith("/host/")) return false;
-  if (!box.bindMounts?.every((m) => m.at)) return false;
-  const mount = mountOf(box, folder);
-  return !mount || mount.state === "out";
-}
+/** Whether the box's list says that the mount this folder is in is left out. A list with no
+ * row for the folder says nothing: the hub may not have been able to read what's mounted. */
+export const notMounted = (box: Box | undefined, folder: string) =>
+  mountOf(box, folder)?.state === "out";
 
 /** The place ticked for a user who has started nothing yet: their only box's, once it takes
  * agents. Never the host's, which is always the user's own pick. */
