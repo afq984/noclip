@@ -29,7 +29,7 @@ import { placeKey } from "./grouping.ts";
 import { boxHold } from "./boxes.ts";
 import { copied } from "./box-copies.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
-import { lineCount, namedFile, shownPath } from "./presentation.ts";
+import { lineCount, shownFile, shownPath } from "./presentation.ts";
 import { openSubagent, startedBy, subagentOf } from "./subagent.ts";
 import { commandToCopy, noCommand } from "./terminal-sheet.ts";
 import { boxMachine, isBoxTarget } from "../shared/box-address.ts";
@@ -39,7 +39,7 @@ export function diffView(diff: Diff | undefined, named = false) {
   return html`<div data-testid="diff" class="diff" ${fitted(digits)}>
     ${diff.files.map(
       (file) =>
-        html` ${named && diff.files.length === 1 ? nothing : html`<div class="diff-file"><span class="path">${namedFile(file)}</span><span class="add">+${file.added}</span><span class="del">−${file.removed}</span></div>`}
+        html` ${named && diff.files.length === 1 ? nothing : html`<div class="diff-file"><span class="path">${shownFile(file)}</span><span class="add">+${file.added}</span><span class="del">−${file.removed}</span></div>`}
         ${file.hunks?.map((h) => {
           let old = h.old[0],
             next = h.new[0];

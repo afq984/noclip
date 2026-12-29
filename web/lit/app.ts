@@ -1595,6 +1595,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         this.fileShown = event.detail;
         this.hub.openFile(event.detail.link);
       }}
+      @chat-change=${(event: CustomEvent<ChangePlace>) => this.hub.openChange(event.detail)}
       .inert=${m.over && !this.beside}
     >
       <header class="conv-header">

@@ -1126,6 +1126,105 @@ test("sent comments come also where their change is asked for again as they load
   await expect(view(page).locator(".comment--sent")).toHaveCount(1);
 });
 
+test("sent comments that answer late don't take a newer answer's place", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1106, height: 723 });
+  await page.goto(agent);
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  // The first answer with sent comments, none yet, is held back.
+  await page.evaluate(() => {
+    const real = window.fetch;
+    let held = false;
+    window.fetch = async (...args) => {
+      const response = await real(...args);
+      if (!held && (await response.clone().text()).startsWith("[")) {
+        held = true;
+        await new Promise((release) => Object.assign(window, { release }));
+      }
+      return response;
+    };
+  });
+  await open(page, 1, false);
+  await page.waitForFunction(() => "release" in window);
+  await gutter(page, "orders/handler.go", "line 33").click();
+  await field(page, "line 33").fill("Sent.");
+  await add(page);
+  await page.getByTestId("composer-input").click();
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(view(page).locator(".comment--sent")).toHaveCount(1);
+  await page.evaluate(async () => {
+    (window as unknown as { release(): void }).release();
+    await new Promise((done) => setTimeout(done, 200));
+  });
+  await expect(view(page).locator(".comment--sent")).toHaveCount(1);
+});
+
+test("a change deleted while the connection was away comes off the screen", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1106, height: 723 });
+  await open(page);
+  await expect(file(page, "orders/handler.go")).toBeVisible();
+  await page.evaluate(() => {
+    const hub = window.__mockHub!;
+    hub.online(false);
+    hub.deleteChange("host", "c1");
+    hub.online(true);
+  });
+  await expect(view(page)).toContainText("This change isn't here anymore.");
+  await expect(view(page).locator(".change-line")).toHaveCount(0);
+});
+
+/** Where on screen each of `words` begins in the text of `at`, from the left. */
+const lefts = (at: Locator, words: string[]) =>
+  at.evaluate((element, words) => {
+    const texts: Text[] = [];
+    const walk = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) texts.push(walk.currentNode as Text);
+    return words.map((word) => {
+      let from = element.textContent!.indexOf(word);
+      const text = texts.find((t) => {
+        if (from < t.length) return true;
+        from -= t.length;
+        return false;
+      })!;
+      const first = new Range();
+      first.setStart(text, from);
+      first.setEnd(text, from + 1);
+      return Math.round(first.getBoundingClientRect().left);
+    });
+  }, words);
+
+test("two names written from the right stay on their sides of a rename's arrow", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1106, height: 723 });
+  await page.goto(agent);
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  await page.evaluate(() => {
+    const { change } = window.__mockHub!.presentChange("host", {
+      title: "Rename",
+      files: [
+        { path: "שלום", moveTo: "עולם", op: "move", added: 0, removed: 0 },
+      ],
+    });
+    document.querySelector("hub-transcript")!.model.openChange({
+      box: "host",
+      change,
+      revision: 1,
+      title: "Rename",
+    });
+  });
+  const [old, arrow, next] = await lefts(
+    view(page).locator(".change-head .path"),
+    ["שלום", "→", "עולם"],
+  );
+  // A name from the right begins at its right end.
+  expect(old).toBeLessThan(arrow!);
+  expect(next).toBeGreaterThan(arrow!);
+});
+
 test("a change's lines are coloured, each side of it followed by itself", async ({
   page,
 }) => {
@@ -1472,6 +1571,11 @@ test("a deleted change takes other agents' waiting comments too, and leaves sent
   await expect(view(page).locator(".comment--sent")).toHaveCount(1);
   const sentRow = page.locator("hub-sent-comments .comment-row");
   await expect(sentRow).toHaveRole("button");
+  // From the message one gets back to the lines.
+  await page.getByRole("button", { name: "Close change" }).click();
+  await expect(view(page)).toHaveCount(0);
+  await sentRow.click();
+  await expect(view(page).locator(".comment--sent")).toBeInViewport();
   await page.evaluate((change) => {
     document.querySelector("hub-transcript")!.model.putDraft(
       "comments:box:host/another",

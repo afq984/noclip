@@ -45,7 +45,7 @@ import {
   removedRange,
   type Comment,
 } from "./comments.ts";
-import { dayOrTime, namedFile } from "./presentation.ts";
+import { dayOrTime, namedFile, shownFile } from "./presentation.ts";
 import { deskWidth } from "./file-view.ts";
 import { icon } from "./icons.ts";
 import { blockLines, wrappedRows } from "./line-blocks.ts";
@@ -68,6 +68,16 @@ const failed: Record<number, string> = {
   404: "This change isn't available.",
   422: "This change can't be read.",
 };
+
+/** Why the hub won't open a revision, where asking again wouldn't help. */
+function forGood(reply: { t: string; code?: string }): Refused | undefined {
+  if (reply.t !== "err") return;
+  if (reply.code === "not_found")
+    return { words: "This change isn't here anymore." };
+  if (reply.code === "not_supported")
+    return { words: "noclip can't show changes here." };
+  return;
+}
 
 /** What an address of `change.content` gives: the status, and the value of a whole answer. No
  * status where the connection failed. */
@@ -310,6 +320,10 @@ export class HubChangeView extends SignalWatcher(LitElement) {
   @state() private accessor sent: SentChangeComment[] = [];
   /** How the messages with comments on it stood as those were asked for. */
   private messages = "";
+  /** The asks for those, counted, and the last one answered: an answer that comes late doesn't
+   * take a newer one's place. */
+  private asks = 0;
+  private answered = 0;
   /** There was no hub to ask; it's asked when there is. */
   private waiting = false;
   /** What had the focus as it opened. */
@@ -462,6 +476,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
 
   private async load(place: ChangePlace, tries = 0): Promise<void> {
     this.refused = undefined;
+    const ask = ++this.asks;
     const reply = await this.open(place);
     if (this.place !== place) return;
     // No reply at all: the connection is gone.
@@ -471,13 +486,10 @@ export class HubChangeView extends SignalWatcher(LitElement) {
       return;
     }
     if (reply.t !== "change.content") {
-      const code = reply.t === "err" ? reply.code : "";
-      this.refused =
-        code === "not_found"
-          ? { words: "This change isn't here anymore." }
-          : code === "not_supported"
-            ? { words: "noclip can't show changes here." }
-            : { words: "The change couldn't be loaded.", again: true };
+      this.refused = forGood(reply) ?? {
+        words: "The change couldn't be loaded.",
+        again: true,
+      };
       return;
     }
     this.hear(reply.latest);
@@ -486,7 +498,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
     if (value) {
       this.content = value;
       this.messages = this.messagesNow();
-      void this.loadSent(place, reply.comments);
+      void this.loadSent(place, reply.comments, ask);
     } else if (await askAgain(status, tries)) {
       if (this.place === place) return this.load(place, tries + 1);
     } else
@@ -513,13 +525,17 @@ export class HubChangeView extends SignalWatcher(LitElement) {
   private async loadSent(
     place: ChangePlace,
     url: string,
+    ask: number,
     tries = 0,
   ): Promise<void> {
     const { status, value } = await fetched<SentChangeComment[]>(url);
-    if (!sameRevision(place, this.place)) return;
+    if (!sameRevision(place, this.place) || ask < this.answered) return;
     if (value) {
+      this.answered = ask;
       this.sent = value;
       this.sentFailed = undefined;
+    } else if (ask < this.asks) {
+      // A later ask says how it stands.
     } else if (await askAgain(status, tries)) {
       if (sameRevision(place, this.place)) await this.askSent(tries + 1);
     } else
@@ -532,12 +548,28 @@ export class HubChangeView extends SignalWatcher(LitElement) {
   }
 
   private async askSent(tries = 0) {
-    const place = this.place!;
+    const place = this.place!,
+      ask = ++this.asks;
     const reply = await this.open(place);
-    if (reply?.t !== "change.content" || !sameRevision(place, this.place))
+    if (!reply || !sameRevision(place, this.place)) return;
+    if (reply.t !== "change.content") {
+      // Deleted while the connection was away, say: what's on screen isn't there any more.
+      const refused = forGood(reply);
+      if (refused) this.takeDown(refused);
       return;
+    }
     this.hear(reply.latest);
-    await this.loadSent(place, reply.comments, tries);
+    await this.loadSent(place, reply.comments, ask, tries);
+  }
+
+  private takeDown(refused: Refused) {
+    this.field.leave();
+    this.picking.unmark();
+    this.selecting.forget();
+    this.content = this.sentFailed = undefined;
+    this.sent = [];
+    this.listing = "";
+    this.refused = refused;
   }
 
   /** Whose comments the change takes: a host agent's, on screen beside it. */
@@ -874,7 +906,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
               @click=${() => void this.fold(file)}
             >
               <span class="chev" aria-hidden="true"></span>
-              <span class="path">${namedFile(file)}</span>
+              <span class="path">${shownFile(file)}</span>
               ${what[file.op] ? html`<span class="change-op">${what[file.op]}</span>` : nothing}
               ${countsOf(file)}
             </button>
@@ -1008,7 +1040,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
                 (file) =>
                   html`<li>
                     <button type="button" @click=${() => void this.jump(file)}>
-                      <span class="path">${namedFile(file)}</span>
+                      <span class="path">${shownFile(file)}</span>
                       ${countsOf(file)}
                     </button>
                   </li>`,

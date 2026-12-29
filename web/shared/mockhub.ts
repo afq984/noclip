@@ -1189,7 +1189,7 @@ export class MockHub {
         || q.kind === "text" && "comments" in q.payload
           && (q.payload.comments as LineComment[]).some((c) => (c.selection && badSelection(c))
             // A change's comment names its file as the diff does, which is not from the root.
-            || (c.change && (!this.changes.offered || /^\/|[\t\n]/.test(c.path) || c.change.marks.length !== c.lines.length || !/^[ +-]*$/.test(c.change.marks))))) { err("bad_request"); return; }
+            || (c.change && (!this.changes.offered || /^\/|[\u0000-\u001f\u007f]/.test(c.path) || c.change.marks.length !== c.lines.length || !/^[ +-]*$/.test(c.change.marks))))) { err("bad_request"); return; }
       // Nothing is saved, and the same message can be posted again, as the hub answers.
       if (this.boxes.off) { this.emit(c, { t: "err", re, code: "box_unavailable", msg: "box_unavailable", retry: true }); return; }
       // Queued and reported like any send, under the box address.
@@ -2548,6 +2548,8 @@ export interface MockControl {
   loseBlobs(): void;
   /** An agent of `box` presents a change. */
   presentChange(box: string, presented: Presented): ReturnType<MockChanges["present"]>;
+  /** As another device would: this one isn't told. */
+  deleteChange(box: string, change: string): void;
   /** Whether the next welcome says that the hub does changes. */
   offerChanges(offered: boolean): void;
   /** `change.list` has room for this many of a change's revisions, the newest. */
@@ -2756,6 +2758,7 @@ export async function createMockTransport(): Promise<Transport> {
     offerComments: (limits) => (hub.comments = limits || null),
     loseBlobs: () => hub.attach.lose(),
     presentChange: (box, presented) => hub.presentChange(box, presented),
+    deleteChange: (box, change) => void hub.changes.delete(box, change),
     offerChanges: (offered) => (hub.changes.offered = offered),
     listFits: (revisions) => (hub.changes.fits = revisions),
     setSubagent: (key, events, subagent, cleared) => hub.setSubagent(key, events, subagent, cleared),

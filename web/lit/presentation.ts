@@ -101,3 +101,13 @@ export const namedFile = (file: {
 }) =>
   attachmentName(file.path) +
   (file.moveTo ? ` → ${attachmentName(file.moveTo)}` : "");
+
+/** `namedFile` for the eye: each name keeps to itself, so that two written from the right don't
+ * change places around the arrow. */
+export const shownFile = (file: {
+  path: string;
+  moveTo?: string | undefined;
+}) =>
+  html`<bdi>${attachmentName(file.path)}</bdi>${
+      file.moveTo ? html` → <bdi>${attachmentName(file.moveTo)}</bdi>` : nothing
+    }`;
