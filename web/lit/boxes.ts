@@ -154,7 +154,7 @@ export function contextNear(a: Agent) {
 }
 /** Nothing in the box is at work: every agent of it has stopped or couldn't start. */
 function allEnded(model: HubStore, box: string) {
-  const all = model.agents.filter((a) => a.box?.box === box);
+  const all = model.listed.filter((a) => a.box?.box === box);
   return (
     !!all.length &&
     all.every(
@@ -215,7 +215,7 @@ export function listOrder(model: HubStore) {
   const id = (a: Agent) => (a.box ? a.term : "");
   const start = (a: Agent) => (a.box ? begun(a) : 0);
   const fold = (a: Agent) => (inStoppedFold(model, a) ? 1 : 0);
-  return [...model.agents].sort(
+  return model.listed.sort(
     (a, b) =>
       place(a) - place(b) ||
       fold(a) - fold(b) ||

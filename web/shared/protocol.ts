@@ -713,6 +713,9 @@ export interface BackgroundTask {
 /** A command that an ended run started and that still runs; `since` is when it started. */
 export type LeftCommand = { run: string; pid: number; start: number; since: number; command: string; folder?: string };
 export interface Agent extends ChatAgent {
+  /** The user took it off the list: History has it, and its page is as it was. Only an ended
+   * box or host agent has this. */
+  removed?: true;
   /** Absent where the hub can't tell; an empty list says that all that was listed has ended. */
   left?: { commands: LeftCommand[]; more?: number };
   harnessName?: string;
@@ -1313,6 +1316,8 @@ export type ClientMessage =
    * can't be a name (as `agent.start`'s), `box_unavailable`.
    */
   | { t: "agent.rename"; id: string; box: BoxRef; name: string }
+  /** Takes an ended agent off the list, or puts it back. `run` is its `driver.run`. */
+  | { t: "agent.remove"; id: string; box: BoxRef; run: string; removed: boolean }
   /** After the first trial. */
   | { t: "agent.discard"; id: string; box: BoxRef; loss: string }
   | { t: "box.delete"; id: string; box: string; leave?: boolean }
@@ -1483,6 +1488,8 @@ export type HubMessage =
         changes?: boolean;
         /** Box agents do too, with the same messages and the box's own ID. */
         boxChanges?: true;
+        /** The hub takes agent.remove. */
+        remove?: true;
         /** The hub lists and creates the host's folders: `folder.list`, `folder.create`. */
         folders?: boolean;
         /** The hub lists the files in them too, to browse: `folder.list` with `files`. */

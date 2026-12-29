@@ -31,7 +31,7 @@ export interface BoxHost {
   resumed(agent: Agent): void;
 }
 type Request = Extract<ClientMessage,
-  { t: "box.create" | "box.start" | "box.stop" | "box.bindMounts.add" | "box.bindMounts.remove" | "agent.start" | "agent.stop" | "agent.resume" | "agent.models" | "agent.commands" | "agent.configure" | "agent.rename" }>;
+  { t: "box.create" | "box.start" | "box.stop" | "box.bindMounts.add" | "box.bindMounts.remove" | "agent.start" | "agent.stop" | "agent.resume" | "agent.models" | "agent.commands" | "agent.configure" | "agent.rename" | "agent.remove" }>;
 /** `undated`: the agent carries no times. */
 type Scene = { box: Pick<Box, "phase" | "router" | "reason" | "agent">; agent?: Partial<Agent>; undated?: boolean };
 
@@ -281,6 +281,8 @@ export class MockBoxes {
     this.host = host;
     this.boxes = boxes;
   }
+  /** Whether the next welcome says that the hub takes `agent.remove`. */
+  removes = true;
   /** Makes the next box request that can end this way do so. */
   failNext(failure: BoxFailure) {
     this.failure = failure;
@@ -590,7 +592,7 @@ export class MockBoxes {
     return this.take("unacknowledged", "write_unknown", "not_written", "harness_refused", "waiting", "turn_ending");
   }
   handle(device: string, q: ClientMessage): BoxReply | undefined {
-    if (!/^(box\.(create|start|stop|delete|bindMounts\.add|bindMounts\.remove)|agent\.(start|stop|resume|discard|models|commands|configure|rename))$/.test(q.t)) return;
+    if (!/^(box\.(create|start|stop|delete|bindMounts\.add|bindMounts\.remove)|agent\.(start|stop|resume|discard|models|commands|configure|rename|remove))$/.test(q.t)) return;
     // An older hub doesn't know the message.
     if (!this.harnesses) return fail("bad_request");
     // After the first trial.
@@ -616,6 +618,7 @@ export class MockBoxes {
       case "agent.models":
       case "agent.configure": return this.models(device, r);
       case "agent.rename": return this.rename(r);
+      case "agent.remove": return this.remove(r);
       default: return this.act(device, r);
     }
   }
@@ -900,6 +903,18 @@ export class MockBoxes {
     const uses = this.uses(a);
     this.host.changed(a);
     return this.take("change_unanswered") ? fail("outcome_unknown") : ok(uses);
+  }
+  private remove(q: Extract<Request, { t: "agent.remove" }>): BoxReply {
+    const a = this.host.agents().find((a) => a.box?.box === q.box.box && a.box.agent === q.box.agent);
+    if (!a) return fail("not_found");
+    const state = a.driver?.state;
+    if (a.driver?.run !== q.run) return fail("agent_state", { reason: "run_changed" });
+    if (state !== "stopped" && state !== "failed") return fail("agent_state", { reason: state! });
+    if (this.take("box_unavailable")) return fail("box_unavailable", { reason: "failed" });
+    if (q.removed) a.removed = true;
+    else delete a.removed;
+    this.host.changed(a);
+    return ok();
   }
   private rename(q: Extract<Request, { t: "agent.rename" }>): BoxReply {
     const a = this.host.agents().find((a) => a.box?.box === q.box.box && a.box.agent === q.box.agent);

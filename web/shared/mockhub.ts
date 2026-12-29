@@ -1192,6 +1192,8 @@ export class MockHub {
           ...(this.attach.limits ? { attach: this.attach.limits } : {}),
           ...(this.comments ? { comments: this.comments } : {}),
           ...this.changes.welcome(this.boxes.boxes, !!this.attach.limits),
+          // As uploads, which the Go examples leave out.
+          ...(this.boxes.removes && this.attach.limits && !this.boxes.off ? { remove: true as const } : {}),
           ...(this.folders.offered && this.boxes.boxes.some((b) => b.kind === "host")
             ? { folders: true, ...(this.folders.browses ? { browse: true } : {}) } : {}) } } : {}),
       });
@@ -1233,7 +1235,7 @@ export class MockHub {
       this.emit(c, { ...this.boxes.elsewhere(q), re } as HubMessage);
       return;
     }
-    if (this.heldBoxes && (q.t.startsWith("box.") || q.t === "agent.stop" || q.t === "agent.configure" || q.t === "agent.rename")) {
+    if (this.heldBoxes && (q.t.startsWith("box.") || q.t === "agent.stop" || q.t === "agent.configure" || q.t === "agent.rename" || q.t === "agent.remove")) {
       this.heldBoxes.push(() => this.request(c, q));
       return;
     }
@@ -2592,6 +2594,8 @@ export interface MockControl {
   presentChange(box: string, presented: Presented): ReturnType<MockChanges["present"]>;
   /** As another device would. */
   deleteChange(box: string, change: string): void;
+  /** Whether the next welcome says that the hub takes agents off the list. */
+  offerRemove(offered: boolean): void;
   /** Whether the next welcome says that box agents present changes too. */
   offerBoxChanges(offered: boolean): void;
   /** Whether the next welcome says that the hub does changes. */
@@ -2821,6 +2825,7 @@ export async function createMockTransport(): Promise<Transport> {
     deleteChange: (box, change) => void hub.deleteChange(box, change),
     offerChanges: (offered) => (hub.changes.offered = offered),
     offerBoxChanges: (offered) => (hub.changes.boxes = offered),
+    offerRemove: (offered) => (hub.boxes.removes = offered),
     offerFolders: (offered) => (hub.folders.offered = offered),
     offerBrowse: (offered) => (hub.folders.browses = offered),
     offerBindMounts: (offered) => hub.boxes.offerBindMounts(offered),

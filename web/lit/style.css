@@ -4672,6 +4672,14 @@ hub-screen {
   border-top: 1px solid var(--border-subtle);
   background: var(--bg-card);
 }
+/* What the row above does, below its words. */
+.sheet p.sheet-after {
+  margin: 0;
+  padding-left: calc(18px + var(--space-2));
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
 /* Its words stand where the sheet's other text does, and the fill under them reaches further. */
 .sheet-end > .btn,
 .sheet-changes > .btn {

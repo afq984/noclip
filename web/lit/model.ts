@@ -682,6 +682,11 @@ export class HubStore extends HubState {
   id() {
     return `${this.load}${(++this.seq).toString(36)}`;
   }
+  /** The agents that the list shows and counts: all but those taken off it, which `agents`
+   * still has, to be opened. */
+  get listed() {
+    return this.agents.filter((a) => !a.removed);
+  }
   get agent() {
     const [, type, m, term] = this.route.split("/");
     return type === "a"

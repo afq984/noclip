@@ -622,7 +622,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
  * what to press. */
 export const firstAgent = (model: HubStore) =>
   model.ready &&
-  !model.agents.length &&
+  !model.listed.length &&
   canStartAgents(model) &&
   model.boxes.some(
     (b) =>
