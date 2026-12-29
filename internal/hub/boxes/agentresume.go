@@ -122,6 +122,11 @@ func (m *Manager) ResumeAgent(ctx context.Context, all Setup, q AgentResume) (st
 	if open == nil {
 		return "", ErrNotOpen
 	}
+	if !s.Unboxed { // a bind mount may have been taken away
+		if _, err := open.look(ctx, folder); err != nil {
+			return "", err
+		}
+	}
 	started, err := m.launch(ctx, open, intent, scanForStart, messaging{s.RunKey, s.DataHome}, in)
 	return started.Run, refusedSession(err)
 }

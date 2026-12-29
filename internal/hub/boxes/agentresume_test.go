@@ -132,6 +132,42 @@ func TestResumeAgent(t *testing.T) {
 	}
 }
 
+// In a box a folder can go between two runs, as a bind mount does that's taken
+// away. The box says so, and the agent stays as it is.
+func TestResumeWithoutFolder(t *testing.T) {
+	f := newFleet(t, 1)
+	cli := filepath.Join(f.s.Home, ".local/bin/claude")
+	check(t, os.MkdirAll(filepath.Dir(cli), 0700))
+	check(t, os.WriteFile(cli, []byte("#!/bin/sh\nset -- "+t.TempDir()+"\nexport PATH=/usr/bin:/bin\n"+answers+idles), 0700))
+	q := creation()
+	q.Key, q.Harnesses = "folder", []string{"claude"}
+	made, err := f.m.Create(t.Context(), q, f.s)
+	check(t, err)
+	f.ids = append(f.ids, made.ID)
+	check(t, f.m.SetRunning(t.Context(), made.ID, f.s, true))
+	f.opened(t, made.ID)
+	code := filepath.Join(f.s.Home, "code")
+	check(t, os.Mkdir(code, 0700))
+	a, err := f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "dev_phone", Key: "new", Box: made.ID, Harness: "claude", Folder: "code"})
+	check(t, err)
+	f.ready(t, made.ID, a.Agent)
+	f.stopAgent(t, made.ID, a.Agent)
+	f.ended(t, made.ID, a.Agent)
+	check(t, os.Rename(code, code+".away"))
+	again := AgentResume{Device: "dev_phone", Key: "resume", Box: made.ID, Agent: a.Agent, Run: a.Run}
+	_, err = f.m.ResumeAgent(t.Context(), f.s, again)
+	if e, ok := errors.AsType[*FolderError](err); !ok || *e != (FolderError{Why: "missing", Folder: "~/code"}) {
+		t.Fatal(err)
+	}
+	if d := f.driverOf(t, made.ID, a.Agent); d.Run != a.Run || d.State != "stopped" || !d.Resume {
+		t.Fatalf("%+v", d)
+	}
+	check(t, os.Rename(code+".away", code))
+	_, err = f.m.ResumeAgent(t.Context(), f.s, again)
+	check(t, err)
+	f.ready(t, made.ID, a.Agent)
+}
+
 func TestAutomaticResume(t *testing.T) {
 	f := hostFleet(t)
 	f.s.Host.RunKey = []byte("key")

@@ -199,10 +199,16 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 			return none, ErrNotOffered
 		}
 	}
-	if bound {
-		if err := m.inBind(ctx, open, q.Folder); err != nil {
-			return none, err
-		}
+	// The app offers starterFolder where no agent has run, so nobody has made it
+	// yet. Of any other folder, the box says whether it's there.
+	switch {
+	case bound:
+		err = m.inBind(ctx, open, q.Folder)
+	case !s.Unboxed && q.Folder != "" && q.Folder != starterFolder:
+		_, err = open.look(ctx, inHome(open.home, q.Folder))
+	}
+	if err != nil {
+		return none, err
 	}
 	var files *Attachments
 	if ids, ok := attached(q.Message.blocks()); ok {
@@ -252,8 +258,7 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 	}
 	intent.Agent = agentID(newest, time.Now())
 	in.first, in.files, in.asked = q.Message, files, q.asked
-	// The app offers starterFolder where no agent has run, so nobody has made
-	// it. If it can't be made, the start fails as in any missing folder.
+	// If it can't be made, the start fails.
 	if !s.Unboxed && q.asked == nil && q.Folder == starterFolder && s.MakeWork != nil {
 		if err := s.MakeWork(b.ID); err != nil {
 			log.Printf("box %s: ~/%s: %v", b.ID, starterFolder, err)
