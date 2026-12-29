@@ -8,8 +8,8 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"syscall"
 	"reflect"
+	"syscall"
 	"testing"
 	"time"
 

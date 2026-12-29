@@ -1,8 +1,13 @@
+import { time } from "./presentation.ts";
 import { html, nothing } from "lit";
 import { driverNote } from "../shared/box-status.ts";
 import type { Agent } from "../shared/protocol.ts";
 import { homeRelative, newAgent, newDraft } from "./agent-start.ts";
+import { messagesWait } from "./agent-stop.ts";
+import { boxOf } from "./boxes.ts";
+import { reportOf } from "./harness.ts";
 import { startTakesFiles } from "./box-files.ts";
+import { copiesLogins } from "./box-login.ts";
 import type { HubStore } from "./model.ts";
 import { canStartAgents } from "./new-agent.ts";
 import { stepIcon } from "./icons.ts";
@@ -182,4 +187,54 @@ export function closedQuestions(m: HubStore) {
         </div>
       </div>`,
   );
+}
+
+/** The hub reports the last turn's rejection, even after reconnecting. */
+export function loginNotice(model: HubStore) {
+  const a = model.agent;
+  if (
+    !a?.loginRejectedAt ||
+    a.status === "working" ||
+    a.status === "blocked" ||
+    a.questions?.length ||
+    messagesWait(model, a)
+  )
+    return nothing;
+  const box = boxOf(model, a);
+  if (!box || box.kind === "host") return nothing;
+  const name = reportOf(model, a.kind)?.name ?? a.harnessName;
+  const copied = box.loginCopied?.[a.kind ?? ""];
+  // A login copied since: the next message is the way to see whether it is taken.
+  // That is so for a harness that rereads (rereadsLogin), as every one in boxes
+  // does for now. Another may need its agent stopped and resumed.
+  if (copied && copied > a.loginRejectedAt)
+    return html`<p class="system-note" data-testid="login-copied" role="status">
+      ${name} login copied at ${time(copied)}. Send your message again.
+    </p>`;
+  return html`<section
+    class="start-failed turn-failed"
+    data-testid="login-rejected"
+    role="status"
+  >
+    <p class="start-failed-head">
+      Box ${box.label}'s ${name ? name + " " : ""}login was rejected.
+    </p>
+    ${
+      a.kind && copiesLogins(model, box) && box.harnesses.includes(a.kind)
+        ? html`<button
+            type="button"
+            class="btn btn-quiet"
+            @click=${(event: Event) =>
+              event.currentTarget!.dispatchEvent(
+                new CustomEvent("box-sheet", {
+                  detail: { box: box.box, copy: a.kind },
+                  bubbles: true,
+                }),
+              )}
+          >
+            Copy login again…
+          </button>`
+        : nothing
+    }
+  </section>`;
 }

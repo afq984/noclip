@@ -1,4 +1,5 @@
 import { html, nothing } from "lit";
+import { live } from "lit/directives/live.js";
 import { messagesWait, waitingNote } from "./agent-stop.ts";
 import { customElement, property, state } from "lit/decorators.js";
 import type { Box } from "../shared/protocol.ts";
@@ -12,6 +13,13 @@ import {
 } from "./boxes.ts";
 import { closeFirst } from "./elsewhere.ts";
 import { SheetElement } from "./sheet.ts";
+import {
+  copiesLogins,
+  harnessName,
+  loginTrouble,
+  rereads,
+} from "./box-login.ts";
+import { boxWarnings } from "../shared/box-status.ts";
 
 const stateOf = (box: Box) =>
   JSON.stringify([box.phase, box.router, box.reason]);
@@ -22,6 +30,12 @@ const stateOf = (box: Box) =>
 export class HubBoxSheet extends SheetElement {
   @property({ attribute: false }) accessor model!: HubStore;
   @property() accessor box = "";
+  /** A harness kind: opened from a conversation whose login was rejected, at the step that
+   * copies it. */
+  @property() accessor copy = "";
+  @state() private accessor copying = false;
+  /** The ticks of the step. Unset: as it opened. */
+  @state() private accessor ticked: string[] | undefined;
   @state() private accessor asking = false;
   private was = "";
   /** The box while it is as it was when the sheet opened: Start and Stop never swap in place. */
@@ -31,8 +45,118 @@ export class HubBoxSheet extends SheetElement {
     this.was ||= stateOf(box);
     const offer = boxOffer(box, !!this.model.boxSupport?.off);
     const remove = canDelete(this.model, box);
+    const copies = copiesLogins(this.model, box);
+    // A copy goes on whatever else becomes of the box, and its sheet says what came of it.
+    if (this.copying || this.copy)
+      return copies ? { box, offer, remove } : undefined;
     if (this.asking ? remove : (offer || remove) && stateOf(box) === this.was)
       return { box, offer, remove };
+  }
+  /** The step that copies logins again, what is on its way, and what came of it. */
+  private copyStep(box: Box) {
+    const m = this.model;
+    const ask = m.boxLogins.of(box.box);
+    const kinds = this.copy ? [this.copy] : box.harnesses;
+    const ticked =
+      ask?.asked ?? this.ticked ?? (this.copy ? [this.copy] : box.harnesses);
+    const names = (of: string[]) => of.map((kind) => harnessName(m, kind));
+    const many = box.harnesses.length > 1;
+    const stopped = boxOffer(box, false)?.press === "start";
+    const done = ask?.done;
+    const failed = ask?.asked.filter((kind) => done?.[kind] !== "copied") ?? [];
+    const copied = ask?.asked.filter((kind) => done?.[kind] === "copied") ?? [];
+    // Nothing can be copied into a box that has to start again first.
+    const again = failed.filter((kind) => done?.[kind] !== "restart");
+    const troubles = new Set(
+      done ? failed.map((kind) => loginTrouble(m, box, kind, done[kind]!)) : [],
+    );
+    const title = `Copy login${many ? "s" : ""} into box ${box.label} again?`;
+    const leave = () => {
+      m.boxLogins.clear(box.box);
+      this.close();
+    };
+    if (done)
+      return this.sheet(
+        title,
+        html` ${copied.map(
+          (kind) =>
+            html`<p role="status">
+                <strong
+                  >${harnessName(m, kind)} login copied into box
+                  ${box.label}.</strong
+                >
+              </p>
+              <p>${rereads(m, kind)}</p>`,
+        )}
+        ${[...troubles].map((said) => html`<p role="alert">${said}</p>`)}
+        ${m.online ? nothing : html`<p>Needs a live connection</p>`}
+        ${
+          again.length
+            ? html`<button class="btn cancel" @click=${leave}>Done</button>
+                <button
+                  class="btn box-sheet-act"
+                  data-once
+                  ?disabled=${!m.online}
+                  @click=${() => void m.boxLogins.copy(m, box, again)}
+                >
+                  Try again
+                </button>`
+            : html`<button class="btn box-sheet-act" @click=${leave}>
+                Done
+              </button>`
+        }`,
+      );
+    const running = !!ask;
+    return this.sheet(
+      title,
+      html`<h2 class="box-sheet-title">${title}</h2>
+        <p>
+          ${boxWarnings.create(
+            names(ticked.length ? ticked : kinds),
+            m.boxes.some((b) => b !== box && !b.kind),
+          )}
+        </p>
+        <p>
+          ${many ? "They replace those" : "It replaces the one"} in the box.
+          This helps only if
+          ${new Intl.ListFormat("en").format(names(ticked.length ? ticked : kinds))}
+          still ${(ticked.length || kinds.length) > 1 ? "work" : "works"} on
+          Host.
+        </p>
+        ${
+          many
+            ? html`<fieldset class="box-harnesses" ?disabled=${running}>
+                <legend class="sr-only">Harnesses</legend>
+                ${box.harnesses.map(
+                  (kind) =>
+                    html`<label class="setting-row"
+                      ><input
+                        type="checkbox"
+                        .checked=${live(ticked.includes(kind))}
+                        @change=${(event: Event) => {
+                          const on = (event.target as HTMLInputElement).checked;
+                          this.ticked = box.harnesses.filter((k) =>
+                            k === kind ? on : ticked.includes(k),
+                          );
+                        }}
+                      /><span>${harnessName(m, kind)}</span></label
+                    >`,
+                )}
+              </fieldset>`
+            : nothing
+        }
+        ${stopped ? html`<p>Start the box to copy logins.</p>` : nothing}
+        ${m.online ? nothing : html`<p>Needs a live connection</p>`}
+        <button class="btn cancel" @click=${() => this.close()}>Cancel</button>
+        <button
+          class="btn box-sheet-act"
+          data-once
+          ?disabled=${!m.online || running || stopped || !ticked.length}
+          @click=${() => void m.boxLogins.copy(m, box, ticked)}
+        >
+          ${running ? html`<span class="spinner"></span>Copying…` : `Copy login${ticked.length > 1 ? "s" : ""}`}
+        </button>`,
+    );
   }
   protected updated() {
     if (!this.shown()) this.close();
@@ -42,6 +166,27 @@ export class HubBoxSheet extends SheetElement {
     if (!shown) return nothing;
     const { box, offer, remove } = shown;
     const m = this.model;
+    if (this.copying || this.copy) return this.copyStep(box);
+    // Off, with why, for a box that isn't running.
+    const off = offer?.press === "start";
+    const copyRow = copiesLogins(m, box)
+      ? html`<button
+            class="btn copy-login"
+            ?disabled=${off}
+            @click=${async () => {
+              // The box may have started again while this app was away.
+              m.boxLogins.forgetRestart(box.box);
+              this.copying = true;
+              await this.updateComplete;
+              this.querySelector<HTMLElement>(
+                ".cancel, .box-sheet-act",
+              )?.focus();
+            }}
+          >
+            ${box.harnesses.length > 1 ? "Copy logins again…" : "Copy login again…"}
+          </button>
+          ${off ? html`<p>Start the box to copy logins.</p>` : nothing}`
+      : nothing;
     const button = html`<button
       class="btn delete-box"
       data-once
@@ -99,6 +244,7 @@ export class HubBoxSheet extends SheetElement {
       html`<h2 class="box-sheet-title">
           ${host ? "Host" : box.label} · ${boxNote(box) || "Running"}
         </h2>
+        ${copyRow}
         ${
           offer.press === "stop"
             ? html`<p>

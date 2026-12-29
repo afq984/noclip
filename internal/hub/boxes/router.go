@@ -786,6 +786,7 @@ func (m *Manager) Close() (joined bool) {
 type router struct {
 	home       string
 	uploads    *fileSlots
+	copying    sync.Mutex // held for a copy of logins into the box
 	local      localRecords
 	client     *client.Box
 	socket     int

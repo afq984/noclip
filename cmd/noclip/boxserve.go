@@ -178,6 +178,17 @@ func (h *hubBoxes) power(serving hubServing) func(context.Context, string, bool)
 	}
 }
 
+// copyLogin runs the app's box.copyLogin, with the logins of the hub's home.
+func (h *hubBoxes) copyLogin(serving hubServing) func(context.Context, string, string, []string) (map[string]string, error) {
+	return func(ctx context.Context, device, id string, names []string) (map[string]string, error) {
+		m, setup, err := h.ready(serving, id)
+		if err != nil {
+			return nil, err
+		}
+		return m.CopyLogins(ctx, setup, id, names)
+	}
+}
+
 // start runs the app's agent.start.
 func (h *hubBoxes) start(serving hubServing) func(context.Context, boxes.AgentStart) (boxes.StartedAgent, error) {
 	return func(ctx context.Context, q boxes.AgentStart) (boxes.StartedAgent, error) {

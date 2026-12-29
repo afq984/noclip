@@ -41,6 +41,13 @@ export class BoxCreate {
   noLogin(box: string) {
     return this.logins.get().get(box) ?? [];
   }
+  /** The box has the harness's login now. */
+  copied(box: string, kind: string) {
+    const left = this.noLogin(box).filter(
+      (file) => !file.startsWith(`.${kind}/`),
+    );
+    this.logins.set(new Map(this.logins.get()).set(box, left));
+  }
   get label() {
     return this.waiting?.label ?? this.form.get().label;
   }

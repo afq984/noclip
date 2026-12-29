@@ -451,7 +451,7 @@ func (r records) remove(ctx context.Context, b box, stopped bool) error {
 			return err
 		}
 		for _, table := range []string{"box_sends", "run_starts", "agent_models", "agent_choices", "agent_moves", "agent_clears",
-			"agent_names", "agent_commands", "send_comments", "send_files", "elsewhere_said", "harness_models", "turn_models"} {
+			"agent_names", "agent_commands", "send_comments", "send_files", "elsewhere_said", "harness_models", "turn_models", "login_rejections", "login_copies"} {
 			if _, err := c.ExecContext(ctx, "DELETE FROM "+table+" WHERE box=?", b.ID); err != nil {
 				return err
 			}

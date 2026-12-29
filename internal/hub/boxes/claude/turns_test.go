@@ -517,3 +517,17 @@ func TestOptionalFields(t *testing.T) {
 		}
 	}
 }
+
+// Both pinned versions report subtype success even on the stand-in's HTTP 401.
+func TestLoginRejected(t *testing.T) {
+	const rejected = `{"type":"result","subtype":"success","is_error":true,"terminal_reason":"api_error","api_error_status":401}`
+	for _, result := range []string{rejected, strings.Replace(rejected, "401", "403", 1), strings.Replace(rejected, "true", "false", 1), strings.Replace(rejected, "api_error", "interrupted", 1), `{"type":"result","is_error":true,"result":"Failed to authenticate. API Error: 401"}`} {
+		events, _ := decodeAs(t, []byte(`{"type":"command_lifecycle","state":"started"}
+{"type":"system","subtype":"api_retry","error_status":401,"error":"authentication_failed"}
+`+result+"\n"))
+		last := events[len(events)-1]
+		if last.Kind != "result" || bytes.Contains(last.Payload, []byte(`"reason":"login_rejected"`)) != (result == rejected) {
+			t.Errorf("%s gave %+v", result, events)
+		}
+	}
+}

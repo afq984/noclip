@@ -1,3 +1,4 @@
+import { copiesLogins, loginTrouble } from "./box-login.ts";
 import { commentsOf } from "./comments.ts";
 import { LitElement, html, nothing } from "lit";
 import { mustCatchUp } from "./catch-up.ts";
@@ -499,7 +500,9 @@ export class HubAgents extends SignalWatcher(LitElement) {
                 </h2>
                 ${
                   // The room is kept where a box offers nothing, so the words stay in one column.
-                  (offer || (!busy && canDelete(m, box))) && !host
+                  (offer ||
+                    (!busy && (canDelete(m, box) || copiesLogins(m, box)))) &&
+                  !host
                     ? html`<button
                         class="icon-btn box-more"
                         aria-label=${`Box ${box.label} actions`}
@@ -552,6 +555,18 @@ export class HubAgents extends SignalWatcher(LitElement) {
                 }
                 ${why ? html`<p class="box-notice">${why}</p>` : nothing}
                 ${failure ? html`<p class="box-notice" role="status">${failure}</p>` : nothing}
+                ${[
+                  ...new Set(
+                    Object.entries(m.boxLogins.of(box.box)?.done ?? {})
+                      .filter(([, result]) => result !== "copied")
+                      .map(([kind, result]) =>
+                        loginTrouble(m, box, kind, result),
+                      ),
+                  ),
+                ].map(
+                  (said) =>
+                    html`<p class="box-notice" role="status">${said}</p>`,
+                )}
                 ${logins.length && box.phase !== "deleting" ? html`<p class="box-notice">No ${logins.join(" or ")} login to copy.</p>` : nothing}
                 ${
                   pending === "start"

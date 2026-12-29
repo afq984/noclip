@@ -65,7 +65,8 @@ func openRoot(path string) (int, error) {
 }
 
 // First populates an existing, private home before the box ever starts.
-// Discard the new home on failure. Once started, use Refresh exclusively.
+// Discard the new home on failure. Once it has started, only Command writes its
+// logins, from inside the box.
 func First(hostHome, boxHome string, enabled []Harness) ([]string, error) {
 	selected, err := selectLogins(enabled)
 	if err != nil {

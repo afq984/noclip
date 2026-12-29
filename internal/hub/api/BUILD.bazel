@@ -62,6 +62,7 @@ go_test(
         "boxcreate_test.go",
         "boxes_test.go",
         "boxfiles_test.go",
+        "boxlogin_test.go",
         "boxpower_test.go",
         "boxsend_test.go",
         "budget_test.go",

@@ -228,7 +228,7 @@ export class MockBoxes {
   harnesses: BoxHarness[] | undefined = [
     {
       kind: "claude", name: "Claude Code", agents: true, modes: ["bypassPermissions"], places: ["host", "box"],
-      models: true, midTurn: true, files: true, commands: ["clear", "new", "reset", "compact", "model", "effort"],
+      models: true, rereadsLogin: true, midTurn: true, files: true, commands: ["clear", "new", "reset", "compact", "model", "effort"],
       terminal: ["claude", "--resume"], folderPrograms: true, continues: true,
     },
     { kind: "codex", name: "Codex", agents: false, places: ["host"], models: true, modelNextTurn: true, asSet: true, midTurn: true, files: true, terminal: ["codex", "resume"] },

@@ -169,12 +169,15 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 			CASE WHEN p.startup IS NOT 'ready' AND d.resume_job IS NOT NULL THEN
 				(SELECT f.reason FROM box_starts z JOIN box_stream_ranges f USING(box,instance,process)
 				WHERE z.box=d.box AND z.job=d.resume_job AND f.kind='fault' AND f.reason GLOB 'auto:*' LIMIT 1)
-			END,'')
+			END,''),
+		coalesce(lr.first_at,0),coalesce(lr.last_at,0)
 		FROM box_drivers d JOIN `+starts+` s USING(box,job)
 		LEFT JOIN box_processes p USING(box,instance,process)
+		LEFT JOIN login_rejections lr ON lr.box=d.box AND lr.agent=d.agent
 		WHERE d.box=? AND d.agent=?`, box, agent).Scan(&job, &harness, &r.disposition, &a.Name,
 		&started, &by, &starter, &session, &a.Cwd, &r.outcome, &r.startup,
-		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &asked, &a.CompletionSeq, &home, &saved, &background, &plans, &r.unread, &stopped, &told, &operation, &begun, &note); err != nil {
+		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &asked, &a.CompletionSeq, &home, &saved, &background, &plans, &r.unread, &stopped, &told, &operation, &begun, &note,
+		&a.LoginRejectedSince, &a.LoginRejectedAt); err != nil {
 		return hub.Agent{}, err
 	}
 	a.Kind, a.HarnessName = harness, cmp.Or(report(harness).Name, harness)

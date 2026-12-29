@@ -19,6 +19,11 @@ type Harness struct {
 	Places []string `json:"places,omitempty"`
 	// Models says that a start can name a model and an effort, of the box's list for it.
 	Models bool `json:"models,omitempty"`
+	// RereadsLogin says that a running agent reads a login copied into its box again,
+	// from its next message on. The app's line after a copy, "Send your message
+	// again.", holds only then: whoever offers in boxes a harness without it, as
+	// Codex may be, words that line for it (loginNotice in web/lit/box-end.ts).
+	RereadsLogin bool `json:"rereadsLogin,omitempty"`
 	// ModelNextTurn says that a live agent's model and effort can be changed from its next turn on,
 	// also where the hub can't say yet which it uses.
 	ModelNextTurn bool `json:"modelNextTurn,omitempty"`
@@ -43,7 +48,7 @@ type Harness struct {
 }
 
 var harnesses = []Harness{
-	{Kind: "claude", Name: "Claude Code", Agents: true, Modes: ClaudeModes, Places: []string{"host", "box"}, Models: true, MidTurn: true, Files: true,
+	{Kind: "claude", Name: "Claude Code", Agents: true, Modes: ClaudeModes, Places: []string{"host", "box"}, Models: true, RereadsLogin: true, MidTurn: true, Files: true,
 		Commands: []string{"clear", "new", "reset", "compact", "model", "effort"}, Terminal: []string{"claude", "--resume"}, FolderPrograms: true, Continues: true},
 	{Kind: "codex", Name: "Codex", Places: []string{"host"}, Models: true, ModelNextTurn: true, AsSet: true, MidTurn: true, Files: true, Terminal: []string{"codex", "resume"}},
 	{Kind: "agy", Name: "Antigravity", Modes: agyModes, Places: []string{"host"}, FolderPrograms: true, Files: true},

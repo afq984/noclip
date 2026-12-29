@@ -243,8 +243,11 @@ type Agent struct {
 	Session string `json:"session,omitempty"`
 	// StartedBy is the agent in the same box that started this one; empty means the user.
 	StartedBy string `json:"startedBy,omitempty"`
-	Outcome   string `json:"outcome,omitempty"` // "unknown": the turn has no result
-	Turn      string `json:"turn,omitempty"`    // a box agent's open turn, the hub's own handle
+	// Hub times in milliseconds of the latest and first consecutive login rejections.
+	LoginRejectedAt    int64  `json:"loginRejectedAt,omitempty"`
+	LoginRejectedSince int64  `json:"loginRejectedSince,omitempty"`
+	Outcome            string `json:"outcome,omitempty"` // "unknown": the turn has no result
+	Turn               string `json:"turn,omitempty"`    // a box agent's open turn, the hub's own handle
 	// A box agent's open questions, oldest first, and how many more are open than are shown.
 	Questions     []BoxQuestion `json:"questions,omitempty"`
 	MoreQuestions int           `json:"moreQuestions,omitempty"`
@@ -410,6 +413,9 @@ type Box struct {
 	// Models are Claude Code's of these, for an app from before ModelsOf.
 	Models   []ModelChoice `json:"models,omitempty"`
 	Deletion *Deletion     `json:"deletion,omitempty"`
+	// LoginCopied is when the box last got a copy of a harness's login again,
+	// in Unix milliseconds.
+	LoginCopied map[string]int64 `json:"loginCopied,omitempty"`
 }
 
 // ModelUse is a model that an agent is to use, in its harness's words, and its level of effort,

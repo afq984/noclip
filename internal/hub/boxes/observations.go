@@ -13,7 +13,9 @@ import (
 	"reflect"
 	"slices"
 	"unicode/utf8"
+	"time"
 
+	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
@@ -381,6 +383,11 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 			}
 		}
 		if decision == "applied" && e.Kind == "result" {
+			if k.Box != launch.HostID {
+				if err := recordLoginResult(ctx, c, k, e.Payload); err != nil {
+					return err
+				}
+			}
 			if err := commandDone(ctx, c, k, e); err != nil {
 				return err
 			}
@@ -419,4 +426,33 @@ func projectEvent(ctx context.Context, c *sql.Conn, k child, e event) error {
 			k.Box, k.Instance, k.Process, e.Turn, k.Job)
 	}
 	return nil
+}
+
+// recordLoginResult runs with the applied result. Replaying output cannot
+// move its time forward. A background notification isn't a new attempt. Only
+// a turn without an error says that the login is taken again: one that found
+// no network, an overloaded API or an Interrupt says nothing about it.
+func recordLoginResult(ctx context.Context, c *sql.Conn, k child, payload []byte) error {
+	var result struct {
+		Reason  string
+		Subtype string
+		Error   bool
+		Empty   bool
+		Command string
+	}
+	if json.Unmarshal(payload, &result) != nil || result.Empty || result.Command != "" {
+		return nil
+	}
+	if result.Reason == "login_rejected" {
+		_, err := c.ExecContext(ctx, `INSERT INTO login_rejections(box,agent,first_at,last_at)
+		SELECT box,agent,?4,?4 FROM box_starts WHERE box=?1 AND instance=?2 AND process=?3
+		ON CONFLICT(box,agent) DO UPDATE SET last_at=excluded.last_at`, k.Box, k.Instance, k.Process, time.Now().UnixMilli())
+		return err
+	}
+	if result.Error || result.Subtype != "success" {
+		return nil
+	}
+	_, err := c.ExecContext(ctx, `DELETE FROM login_rejections WHERE box=?1 AND agent=
+		(SELECT agent FROM box_starts WHERE box=?1 AND instance=?2 AND process=?3)`, k.Box, k.Instance, k.Process)
+	return err
 }

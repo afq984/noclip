@@ -222,3 +222,95 @@ test("noclip cuts off an agent and checks the record before Resume", async ({
   await scene(page, { driver: { run: "second", state: "live" } });
   await expect(cut).toHaveCount(0);
 });
+
+test("a box login rejection follows the agent report, never the error text", async ({
+  page,
+}) => {
+  await open(page, "box-agent-models");
+  const line = page.getByTestId("login-rejected");
+  await page.evaluate(() => {
+    window.__mockHub!.patchBox("b-scenario", { label: "work" });
+    window.__mockHub!.appendEvents("box:b-scenario", "claude/a-scenario", [
+      {
+        id: "900:0",
+        kind: "text",
+        text: "Failed to authenticate. API Error: 401",
+      },
+    ]);
+  });
+  await expect(transcript(page)).toContainText("API Error: 401");
+  await expect(line).toHaveCount(0);
+  await page.evaluate(() =>
+    window.__mockHub!.patchAgent("box:b-scenario", "a-scenario", {
+      loginRejectedAt: 123,
+      loginRejectedSince: 123,
+    }),
+  );
+  await expect(line).toHaveText("Box work's Claude Code login was rejected.");
+  await expect(transcript(page)).toContainText("API Error: 401");
+  await expect(line.locator(".start-failed-head")).toBeVisible();
+  for (const status of ["working", "blocked", "idle"] as const) {
+    await page.evaluate(
+      (status) =>
+        window.__mockHub!.patchAgent("box:b-scenario", "a-scenario", {
+          status,
+        }),
+      status,
+    );
+    await expect(line).toHaveCount(status === "idle" ? 1 : 0);
+  }
+  await page.evaluate(() =>
+    window.__mockHub!.patchAgent("box:b-scenario", "a-scenario", {
+      kind: "other",
+      harnessName: "",
+    }),
+  );
+  await expect(line).toHaveText("Box work's login was rejected.");
+  await page.evaluate(() =>
+    window.__mockHub!.patchAgent("box:b-scenario", "a-scenario", {
+      loginRejectedAt: 0,
+      loginRejectedSince: 0,
+    }),
+  );
+  await expect(line).toHaveCount(0);
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await page.evaluate(() =>
+    window.__mockHub!.patchAgent("box:host", "a-2-idle", {
+      loginRejectedAt: 123,
+      loginRejectedSince: 123,
+    }),
+  );
+  await expect(line).toHaveCount(0);
+});
+
+test("a box login rejection waits for the newer send and turn", async ({
+  page,
+}) => {
+  await open(page, "box-agent-models");
+  const line = page.getByTestId("login-rejected");
+  await page.evaluate(() => {
+    window.__mockHub!.patchAgent("box:b-scenario", "a-scenario", {
+      loginRejectedAt: 123,
+    });
+    window.__mockHub!.holdSendRequests(true);
+  });
+  await expect(line).toBeVisible();
+  await page.getByTestId("composer-input").fill("Try again");
+  await page.getByTestId("composer-send").click();
+  await expect(page.getByTestId("pending-message")).toContainText("Sending");
+  await expect(line).toHaveCount(0);
+  // The mock's delivery sets the agent to work. The post may still be on its
+  // way here, so the test doesn't set that itself: it would queue the message.
+  await page.evaluate(() => window.__mockHub!.holdSendRequests(false));
+  await expect(page.getByTestId("pending-message")).toHaveCount(0);
+  await expect(page.locator(".working-text")).toBeVisible();
+  await expect(line).toHaveCount(0);
+  await page.evaluate(() =>
+    window.__mockHub!.patchAgent("box:b-scenario", "a-scenario", {
+      status: "idle",
+      loginRejectedAt: 456,
+    }),
+  );
+  await expect(line).toBeVisible();
+});

@@ -1060,9 +1060,20 @@ the last attempt. A hub restart forgets them, and the next start or stop finds w
 replaces `incomplete` or `pending_install`.
 
 **Warnings** (`boxWarnings` in `box-status.ts`). New box names the logins copied in and warns that this may log out
-agents on Host. It says a box can't be deleted yet unless the hub offers deletion.
+agents on Host, and in other boxes where there are any. It says a box can't be deleted yet unless the hub offers
+deletion.
 Before stopping a box the app warns that unfinished work may be lost and files stay. Where no agent can have
 unfinished work, it says only that files stay.
+
+**Copying logins again.** Where `welcome.boxes.copyLogin` is true, the app may send
+`box.copyLogin{box, harnesses}`, only on the user's own tap: the logins of those harnesses go from the hub's account into
+that running box, replacing its own, and never the other way. The answer is `ok` with `logins`, a result for each:
+`copied`; `none`, the hub's account has no login; `failed`, the box still has what it had; `unknown`, the login was sent
+and no end of it heard; `restart`, the box's program is from before this and needs one restart. A box that isn't running
+is refused `box_unavailable`. Nothing is tried again by itself. A box lists `loginCopied`, the hub time of each
+harness's last copy, and a harness report has `rereadsLogin` where a running agent reads the new file from its next
+message on. The hub runs the copy attached ([boxes.md](boxes.md)): the login is the command's input, and no login bytes
+are in the hub's records, logs or replies. What a box answers is its own word about itself.
 
 **New agent.** While the selected box takes agents, New agent names it by its label and says
 “It has its own files and can use the internet.” The description follows [Security promises](../decisions.md#security-promises).
@@ -1178,6 +1189,11 @@ resolver, so private names may be visible.
   - History then lists the conversation once, as the host agent's. A row that can go on, and that no terminal runs now, carries
     `continue: {box: "host"}`, or `{why: "host_off"}` while host agents are off: a Claude Code conversation of this
     computer's that no agent has. Other rows carry no `continue`.
+- **Login rejection.** For a box agent whose latest turn ended in an authentication failure,
+  `loginRejectedAt` and `loginRejectedSince` are the hub times in milliseconds of the latest and first
+  consecutive rejections. They are absent on Host and clear on a subsequent turn without an error: one that found no
+  network or an overloaded API, or was interrupted, says nothing about the login.
+  A retry within a turn, a local command or an empty notification leaves them alone.
 - **agent.resume** never sends a prompt again. After `scan_incomplete`, the user may accept the incomplete scan. On the
   host the new run gets the environment the hub has now, and starts in the folder the agent ran in, under the same rules
   as `agent.start` then and there. A folder that is gone, or is now a link, is refused as `agent.start` refuses one, with

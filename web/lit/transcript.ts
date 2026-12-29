@@ -27,7 +27,7 @@ import { taskLine } from "./task-line.ts";
 import { leftLine } from "./left-line.ts";
 import { icon } from "./icons.ts";
 import { boxHold } from "./boxes.ts";
-import { boxEnd, closedQuestions } from "./box-end.ts";
+import { boxEnd, closedQuestions, loginNotice } from "./box-end.ts";
 import { boxPending } from "./box-send-view.ts";
 import { goesInMidTurn } from "./harness.ts";
 import { isBoxTarget } from "../shared/box-address.ts";
@@ -1537,7 +1537,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
           : nothing
       }
       ${m.chat.filter !== "log" ? m.chat.localReceipts.map((row) => chatBlock(row.msg, "", m)) : nothing}
-      ${boxEnd(m)} ${inputNotice(m, "stop")}
+      ${loginNotice(m)} ${boxEnd(m)} ${inputNotice(m, "stop")}
     </div>`;
   }
   protected render() {

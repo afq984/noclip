@@ -17,7 +17,7 @@ const (
 	firstPath  = ".claude/.credentials.json"
 	secondPath = ".codex/auth.json"
 	deepPath   = ".gemini/antigravity-cli/antigravity-oauth-token"
-	secret     = "synthetic-only-5fc236"
+	secret     = `"synthetic-only-5fc236"` // whole JSON, as a .json login must be
 )
 
 var allHarnesses = func() []Harness {
@@ -42,11 +42,10 @@ func TestHarnessTable(t *testing.T) {
 	if !slices.Equal(missing, want) {
 		t.Errorf("First missing %v, want %v", missing, want)
 	}
-	c := script(t, 0, "none")
-	missing, err = Refresh(t.Context(), host, c, enabled, startOn(c))
-	must(t, err)
-	if !slices.Equal(missing, want) {
-		t.Errorf("Refresh missing %v, want %v", missing, want)
+	for _, name := range enabled {
+		if found, err := Logins(host, name); err != nil || len(found) != 0 {
+			t.Errorf("Logins of %s: %d found, %v", name, len(found), err)
+		}
 	}
 }
 
