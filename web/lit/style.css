@@ -6264,6 +6264,10 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   :root[data-conv-dragging] .pane-divider {
     box-shadow: inset 2px 0 var(--accent);
   }
+  /* A pointer that only crosses it shows no line. A press and the keyboard's focus do at once. */
+  .pane-divider:hover:not(:active, :focus-visible) {
+    transition: box-shadow 0s 150ms;
+  }
   /* A drag goes on over a picture or an HTML file. */
   :root[data-conv-dragging] .side-pane {
     pointer-events: none;
