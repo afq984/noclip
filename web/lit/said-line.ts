@@ -22,9 +22,9 @@ function when(at: number) {
 }
 
 /** The quiet line under an answer, or under a message sent while a turn went on: when it was
- * said, and Copy. The time comes first, so that nothing moves as Copy's word changes. A text that
- * may have begun before what's loaded (`partly`) has no Copy, which would give a part of it: a
- * press there reads on instead. */
+ * said, and Copy. The time comes first, so that nothing moves as Copy's word changes. An answer
+ * that may have begun before what's loaded (`partly`) has no Copy, which would give a part of it:
+ * a press there reads on instead. */
 export const saidLine = (
   model: HubStore,
   parts: readonly Clip[],

@@ -1,5 +1,6 @@
 import { test, expect } from "../shared/browser-test.ts";
 import claude from "../shared/fixtures/claude.json" with { type: "json" };
+import type { Page } from "@playwright/test";
 
 // What an agent sends the user while its turn goes on (`toUser`) stays in sight when the turn
 // folds, with a time and Copy of its own, and the answer that follows is the answer by itself.
@@ -61,3 +62,60 @@ test("it stays in sight in a folded turn, and it and the answer are copied apart
   await expect(messages).toHaveCount(4);
   await expect(answers).toHaveCount(2);
 });
+
+/** A conversation of which the page has the last two events, with more before. */
+async function lastTwo(page: Page, events: object[]) {
+  await page.route("**/fixtures/claude.json", (route) =>
+    route.fulfill({
+      json: {
+        ...claude,
+        events: [{ kind: "user", source: "prompt", text: "Do it." }, ...events]
+          // Without a time of its own, an event is shown all the same.
+          .map((e, i) => ({ id: `${i + 1}:0`, ...e })),
+        more: false,
+        fromStart: true,
+      },
+    }),
+  );
+  await page.goto("/a/local/claude?mock=1&scenario=midturn");
+}
+for (const [name, events, at] of [
+  [
+    "not the text right before it",
+    [
+      { kind: "text", text: "Counted." },
+      { kind: "text", text: "Before." },
+      { kind: "text", text: "Update.", toUser: true },
+    ],
+    1,
+  ],
+  [
+    "and all of it where the page begins with it",
+    [
+      { kind: "text", text: "Before." },
+      { kind: "text", text: "Update.", toUser: true },
+      { kind: "text", text: "Done." },
+    ],
+    0,
+  ],
+] as const)
+  test(`its Copy takes it alone: ${name}`, async ({ page }) => {
+    await page.addInitScript(() =>
+      Object.defineProperty(navigator, "clipboard", {
+        value: {
+          writeText: async (text: string) => {
+            (window as unknown as { copied: string }).copied = text;
+          },
+        },
+      }),
+    );
+    await lastTwo(page, [...events]);
+    const lines = page.getByRole("log").locator(".said-line");
+    await expect(lines).toHaveCount(2);
+    await lines.nth(at).getByRole("button", { name: "Copy message" }).click();
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { copied: string }).copied,
+      ),
+    ).toBe("Update.");
+  });

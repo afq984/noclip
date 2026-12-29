@@ -65,8 +65,8 @@ export function blocks(
       // What a hidden step presented stays on screen.
       if (folds.hidden.has(e.id))
         return e.kind === "result" && e.presented ? "other" : "none";
-      // One sent while the turn went on has a Copy of its own, which ends another's.
-      if (e.kind === "text") return e.toUser && e.id !== end ? "other" : "text";
+      // One sent while the turn went on has a Copy of its own, which ends the answer's.
+      if (e.kind === "text") return e.toUser ? "other" : "text";
       return (e.kind === "thinking" && model.thinkingHidden) ||
         (e.kind === "notice" && e.code === "channel")
         ? "none"
@@ -279,7 +279,12 @@ function kept(
     const sent = last.kind === "text" && !!last.toUser && !last.more?.writing;
     const at = sent ? Date.parse(last.ts ?? "") || undefined : answer?.at;
     const line = folds.below.get(last.id);
-    const copied = due || sent ? above(last.id) : undefined;
+    // Of a sent message, Copy takes that one, whole also where the page begins with it.
+    const copied = sent
+      ? { parts: [last], partly: false }
+      : due
+        ? above(last.id)
+        : undefined;
     return html`${shown}${presented}${copied ? saidLine(model, copied.parts, at, copied.partly, sent ? "Copy message" : undefined) : nothing}${line ? workedLine(line) : nothing}`;
   };
 }
