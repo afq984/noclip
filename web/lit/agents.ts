@@ -109,7 +109,8 @@ export class HubAgents extends SignalWatcher(LitElement) {
           // itself what it needs.
           m.boxSupport && !m.boxSupport.off && !m.boxes.length
           ? html`<p class="list-how">
-              To start one here, turn on host agents in noclip.toml, or make a box.
+              To start one here, turn on host agents in noclip.toml, or make a
+              box.
             </p>`
           : nothing
     }`;

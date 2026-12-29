@@ -1717,7 +1717,8 @@ export class HubApp extends SignalWatcher(LitElement) {
                   only${
                     this.hostOff()
                       ? html`<p>
-                          To continue it here, turn on host agents in noclip.toml.
+                          To continue it here, turn on host agents in
+                          noclip.toml.
                         </p>`
                       : nothing
                   }
