@@ -1,4 +1,5 @@
 import "./age.ts";
+import { attachmentName } from "../shared/chat.ts";
 import { driverShown, endedAsking, lostOutcome } from "./driver-word.ts";
 import { mustCatchUp } from "./catch-up.ts";
 import { html, nothing } from "lit";
@@ -91,3 +92,12 @@ export function shownPath(path: string, cwd?: string) {
   const from = [short, path].find((p) => cwd && p.startsWith(`${cwd}/`));
   return from ? from.slice(cwd!.length + 1) : short;
 }
+
+/** A diff's file by name, and for a moved or copied one where to. Git's quoted names can have
+ * line breaks and marks that turn the text around: they're shown, not acted on. */
+export const namedFile = (file: {
+  path: string;
+  moveTo?: string | undefined;
+}) =>
+  attachmentName(file.path) +
+  (file.moveTo ? ` → ${attachmentName(file.moveTo)}` : "");

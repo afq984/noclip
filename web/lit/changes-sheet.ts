@@ -93,7 +93,8 @@ export class HubChangesSheet extends SheetElement {
   }
 
   private confirm(change: ChangeSummary) {
-    const n = change.revisions.length,
+    // All of them, also where the list had room for the newer ones only.
+    const n = change.revisions[0]!.revision,
       unsent = this.waiting(change.change).length;
     return html`<h2>Delete this change?</h2>
       <p class="change-asked">

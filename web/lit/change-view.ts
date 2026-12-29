@@ -45,7 +45,7 @@ import {
   removedRange,
   type Comment,
 } from "./comments.ts";
-import { dayOrTime } from "./presentation.ts";
+import { dayOrTime, namedFile } from "./presentation.ts";
 import { deskWidth } from "./file-view.ts";
 import { icon } from "./icons.ts";
 import { blockLines, wrappedRows } from "./line-blocks.ts";
@@ -64,9 +64,15 @@ const busyWait = 2_000;
 /** Why there's nothing to show, and whether asking again may help. */
 type Refused = { words: string; again?: true };
 /** By what one of `change.content`'s addresses answered, where asking again wouldn't help. */
-const failed: Record<number, string> = {
-  404: "isn't available",
-  422: "can't be read",
+const failed: Record<number, { change: string; sent: string }> = {
+  404: {
+    change: "This change isn't available.",
+    sent: "Sent comments aren't available.",
+  },
+  422: {
+    change: "This change can't be read.",
+    sent: "Sent comments can't be read.",
+  },
 };
 
 /** What an address of `change.content` gives: the status, and the value of a whole answer. No
@@ -94,10 +100,6 @@ async function askAgain(status: number, tries: number) {
 }
 
 const files = (n: number) => `${n} file${n === 1 ? "" : "s"}`;
-/** A file's name as the diff has it, and for a moved or copied one where to. */
-const named = (file: FileDiff) =>
-  attachmentName(file.path) +
-  (file.moveTo ? ` → ${attachmentName(file.moveTo)}` : "");
 const what = { add: "New", delete: "Deleted", copy: "Copy" } as Record<
   FileDiff["op"],
   string | undefined
@@ -300,7 +302,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
   /** Why the sent comments aren't here. */
   @state() private accessor sentFailed: Refused | undefined;
   /** The newest revision the hub has named for this change. */
-  @state() private accessor named = 0;
+  @state() private accessor hubLatest = 0;
   /** The hub has named one for this change. */
   private heard = false;
   /** The connection went while this was open. */
@@ -390,7 +392,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
     this.listing = "";
     this.folded = new Set();
     if (this.place && !sameChange(this.place, before)) {
-      this.named = 0;
+      this.hubLatest = 0;
       this.heard = false;
       this.opened = this.latest();
     }
@@ -459,7 +461,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
   /** The hub has said which revision is the newest. The first time for this change, that one
    * isn't news. */
   private hear(latest: number) {
-    this.named = Math.max(this.named, latest);
+    this.hubLatest = Math.max(this.hubLatest, latest);
     if (!this.heard) this.opened = Math.max(this.opened, latest);
     this.heard = true;
   }
@@ -495,7 +497,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
       if (this.place === place) return this.load(place, tries + 1);
     } else
       this.refused = failed[status]
-        ? { words: `This change ${failed[status]}.` }
+        ? { words: failed[status].change }
         : { words: "The change couldn't be loaded.", again: true };
   }
 
@@ -528,7 +530,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
       if (sameRevision(place, this.place)) await this.askSent(tries + 1);
     } else
       this.sentFailed = failed[status]
-        ? { words: `Sent comments: what was saved ${failed[status]}.` }
+        ? { words: failed[status].sent }
         : { words: "Sent comments couldn't be loaded.", again: true };
   }
 
@@ -749,7 +751,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
     return latestRevision(
       this.model,
       change,
-      Math.max(revision, latest ?? 0, this.named),
+      Math.max(revision, latest ?? 0, this.hubLatest),
     );
   }
 
@@ -867,7 +869,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
         const own = placed.filter(
           ({ at }) => at.from >= first && at.from < first + rows.length,
         );
-        return html`<section class="change-file" aria-label=${named(file)}>
+        return html`<section class="change-file" aria-label=${namedFile(file)}>
           <h2 class="change-head">
             <button
               type="button"
@@ -875,7 +877,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
               @click=${() => void this.fold(file)}
             >
               <span class="chev" aria-hidden="true"></span>
-              <span class="path">${named(file)}</span>
+              <span class="path">${namedFile(file)}</span>
               ${what[file.op] ? html`<span class="change-op">${what[file.op]}</span>` : nothing}
               ${countsOf(file)}
             </button>
@@ -912,7 +914,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
     return html`<div class="change-files">
       ${
         this.sentFailed
-          ? html`<p class="change-unread" role="status">
+          ? html`<p class="change-note" role="status">
               ${this.sentFailed.words}
               ${
                 this.sentFailed.again
@@ -1007,7 +1009,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
                 (file) =>
                   html`<li>
                     <button type="button" @click=${() => void this.jump(file)}>
-                      <span class="path">${named(file)}</span>
+                      <span class="path">${namedFile(file)}</span>
                       ${countsOf(file)}
                     </button>
                   </li>`,

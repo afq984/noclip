@@ -20,6 +20,8 @@ const stored = "noclip-mock-changes";
 export class MockChanges {
   /** Whether the next welcome says that the hub does changes. */
   offered = true;
+  /** How many of a change's revisions a list has room for: the older ones are left out. */
+  fits = Infinity;
   private changes: Record<string, Change> = {};
   private turn = 0;
   constructor() {
@@ -57,7 +59,7 @@ export class MockChanges {
       if (!key.startsWith(`${box}/`) || kept.deleted || (kept.agent && kept.agent !== agent)) continue;
       changes.push({
         change: key.slice(box.length + 1), bytes: this.bytes(kept),
-        revisions: kept.revisions.map((r, i) => this.revision(r, i + 1)).reverse(),
+        revisions: kept.revisions.map((r, i) => this.revision(r, i + 1)).reverse().slice(0, this.fits),
       });
     }
     // The later presented first, also where the mock's clock stood still between them.

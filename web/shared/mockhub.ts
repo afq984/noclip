@@ -2537,6 +2537,8 @@ export interface MockControl {
   presentChange(box: string, presented: Presented): ReturnType<MockChanges["present"]>;
   /** Whether the next welcome says that the hub does changes. */
   offerChanges(offered: boolean): void;
+  /** `change.list` has room for this many of a change's revisions, the newest. */
+  listFits(revisions: number): void;
   /** Changes a box agent as the hub would on seeing something. */
   patchBox(id: string, patch: Partial<Box>): void;
   boxScene(term: string, change: Partial<Agent>): void;
@@ -2742,6 +2744,7 @@ export async function createMockTransport(): Promise<Transport> {
     loseBlobs: () => hub.attach.lose(),
     presentChange: (box, presented) => hub.presentChange(box, presented),
     offerChanges: (offered) => (hub.changes.offered = offered),
+    listFits: (revisions) => (hub.changes.fits = revisions),
     setSubagent: (key, events, subagent, cleared) => hub.setSubagent(key, events, subagent, cleared),
     clear: (term) => hub.clear(term),
     terminalSaid: (said) => (hub.boxes.said = said),
