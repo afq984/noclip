@@ -3,6 +3,9 @@ package boxes
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"runtime/pprof"
 	"testing"
 	"time"
 
@@ -104,10 +107,13 @@ func until(t *testing.T, what string, ok func() bool) {
 }
 
 // within is for what much work comes before: on a busy machine that takes long.
+// When it gives up it prints what every goroutine is doing.
 func within(t *testing.T, limit time.Duration, what string, ok func() bool) {
 	t.Helper()
 	for end := time.Now().Add(limit); !ok(); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(end) {
+			fmt.Fprintln(os.Stderr, "goroutines when", t.Name(), "gave up waiting for", what)
+			pprof.Lookup("goroutine").WriteTo(os.Stderr, 2)
 			t.Fatal("waited too long for", what)
 		}
 	}
