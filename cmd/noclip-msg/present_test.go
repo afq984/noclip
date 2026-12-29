@@ -99,6 +99,7 @@ func TestPresentJJ(t *testing.T) {
 	ids := strings.Join([]string{commit, change, p1, p2}, " ")
 	script := `#!/bin/sh
 case "$*" in
+  *"log "*" -r ` + commit + ` "*) printf '%s\n' "$NAMES";;
   *"log "*" -r @ "*) echo "$IDS";;
   *"log "*" -r many "*) echo "$IDS"; echo "$IDS";;
   *"log "*" -r none "*) exit 0;;
@@ -112,6 +113,7 @@ esac
 	t.Setenv("PATH", dir)
 	t.Setenv("IDS", ids)
 	t.Setenv("PATCH", made)
+	t.Setenv("NAMES", "[\"old name\"]\n[\"new name\"]")
 	ask := func(rev string) (int, string, string) {
 		return command(h.path, "ignored", quick, "present", "--title", "first", "--jj", rev)
 	}
@@ -122,6 +124,15 @@ esac
 	if q.JJ == nil || q.JJ.Commit != commit || q.JJ.Change != change || strings.Join(q.JJ.Parents, " ") != p1+" "+p2 || string(q.Diff) != made {
 		t.Fatal(q)
 	}
+	for _, names := range []string{`["x\nnew file mode 100644"]
+["x"]`, `["x"]
+["b\t"]`} {
+		t.Setenv("NAMES", names)
+		if code, _, errs := ask("@"); code != misused || !strings.Contains(errs, "control") {
+			t.Error(code, errs)
+		}
+	}
+	t.Setenv("NAMES", "[]\n[]")
 	t.Setenv("PATCH", "")
 	for rev, want := range map[string]string{"many": "exactly one", "none": "exactly one", "@": "no changes"} {
 		if code, _, errs := ask(rev); code != misused || !strings.Contains(errs, want) {

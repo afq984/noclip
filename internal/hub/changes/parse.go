@@ -21,6 +21,14 @@ func Parse(raw []byte) ([]transcript.FileDiff, error) {
 	}
 	p := patch{rest: string(raw)}
 	var files []transcript.FileDiff
+	// jj prints names verbatim. A newline in one can manufacture whole
+	// file sections between the two occurrences of the name.
+	seen := map[string]string{}
+	record := func(path, op string) bool {
+		prior := seen[path]
+		seen[path] = op
+		return prior == "" || prior == "delete" && op == "add"
+	}
 	for p.rest != "" {
 		line := p.pop()
 		if line == "" {
@@ -31,6 +39,9 @@ func Parse(raw []byte) ([]transcript.FileDiff, error) {
 		switch {
 		case strings.HasPrefix(line, "diff --git "):
 			err = p.git(&f, line[len("diff --git "):])
+			if err == nil && (f.Op != "copy" && !record(f.Path, f.Op) || f.MoveTo != "" && !record(f.MoveTo, f.Op)) {
+				return nil, errors.New("repeated path in git diff: check for control characters in file names")
+			}
 		case strings.HasPrefix(line, "--- ") && strings.HasPrefix(p.rest, "+++ "):
 			err = p.unified(&f, line[4:], false)
 		case strings.HasPrefix(line, "Binary files "):

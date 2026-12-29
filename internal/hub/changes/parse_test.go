@@ -155,3 +155,21 @@ func TestNames(t *testing.T) {
 		}
 	}
 }
+
+func TestRepeatedGitPath(t *testing.T) {
+	// jj prints this single empty file's name twice, including its newlines.
+	path := "p b/p\nnew file mode 100644\ndiff --git a/evil b/evil\n--- a/evil\n+++ b/evil\n@@ -1 +1 @@\n-good\n+bad\ndiff --git a/p b/p"
+	if files, err := Parse([]byte("diff --git a/" + path + " b/" + path + "\nnew file mode 100644\nindex 000..123\n")); err == nil {
+		t.Fatal(files)
+	}
+	const del = "diff --git a/x b/x\ndeleted file mode 100644\n"
+	const add = "diff --git a/x b/x\nnew file mode 120000\n"
+	if files, err := Parse([]byte(del + add)); err != nil || len(files) != 2 {
+		t.Fatal(files, err)
+	}
+	for _, bad := range []string{del + del, add + add, add + del, del + add + del + add} {
+		if _, err := Parse([]byte(bad)); err == nil {
+			t.Error(bad)
+		}
+	}
+}

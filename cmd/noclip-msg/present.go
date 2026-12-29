@@ -7,6 +7,7 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -100,12 +101,42 @@ func jjDiff(q *msgwire.Request, rev string) ([]byte, error) {
 	if !j.Valid() {
 		return nil, errors.New("can't read the revision IDs from jj")
 	}
+	if err := checkJJNames(j.Commit); err != nil {
+		return nil, err
+	}
 	q.JJ = j
 	b, err = output(exec.Command("jj", "--no-pager", "--color", "never", "--ignore-working-copy", "diff", "--git", "-r", j.Commit), false)
 	if err == nil && len(bytes.TrimSpace(b)) == 0 {
 		return nil, errors.New("that jj revision has no changes to present")
 	}
 	return b, err
+}
+
+// jj diff --git prints newlines literally, so reading that output
+// alone cannot tell a file name from the next file's header. Include
+// both sides of renames, using the same pinned commit as the diff.
+func checkJJNames(commit string) error {
+	const names = `json(self.diff().files().map(|f| stringify(f.source().path()))) ++ "\n" ++ json(self.diff().files().map(|f| stringify(f.target().path())))`
+	b, err := output(exec.Command("jj", "--no-pager", "--color", "never", "--ignore-working-copy", "log", "--no-graph", "-r", commit, "-T", names), false)
+	if err != nil {
+		return err
+	}
+	src, dst, ok := bytes.Cut(b, []byte("\n"))
+	if !ok {
+		return errors.New("can't read the file names from jj")
+	}
+	for _, side := range [][]byte{src, dst} {
+		var paths []string
+		if json.Unmarshal(side, &paths) != nil || paths == nil {
+			return errors.New("can't read the file names from jj")
+		}
+		for _, path := range paths {
+			if strings.ContainsFunc(path, unicode.IsControl) {
+				return errors.New("a file name contains a control character that jj diff cannot quote")
+			}
+		}
+	}
+	return nil
 }
 
 // GNU diff exits with 1 for differences. jj exits with 0.
