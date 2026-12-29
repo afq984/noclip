@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-const Version = "codex10"
+const Version = "codex11"
 
 var hookWrapper = regexp.MustCompile(`(?s)^<hook_prompt(?:[[:space:]]+([^>]*))?>(.*)</hook_prompt>$`)
 var hookRunID = regexp.MustCompile(`(?:^|[[:space:]])hook_run_id[[:space:]]*=`)
@@ -177,7 +177,9 @@ func Parse(v *t.Value, ctx t.Context) (got []t.Event) {
 				out = extension(item)
 			case "WebSearch":
 				out = webSearch(item)
-			case "UserMessage", "AgentMessage", "Reasoning", "HookPrompt":
+			case "UserMessage", "Reasoning", "HookPrompt":
+			case "AgentMessage":
+				out = toUser(item) // any other is a "message" too
 			case "McpToolCall", "ImageView": // the call and its output have rows of their own
 			case "ContextCompaction": // "compacted" says so
 			case "EnteredReviewMode":
@@ -194,6 +196,23 @@ func Parse(v *t.Value, ctx t.Context) (got []t.Event) {
 		out = []t.Event{{Kind: "unknown", Unknown: &t.Unknown{Type: "codex:" + typ}}}
 	}
 	return t.Stamp(out, v, ctx.Off)
+}
+
+// Async is the delivery of a message that Codex sends the user with a tool while it works on. One
+// with questions has them and their choices as a list in its text. What the user answers is a
+// message of theirs like any other.
+const Async = "async"
+
+func toUser(item *t.Value) []t.Event {
+	var pieces []string
+	for _, b := range item.Get("content").List() {
+		pieces = append(pieces, b.Get("text").String())
+	}
+	text := strings.Join(pieces, "\n")
+	if item.Get("delivery").String() != Async || text == "" {
+		return nil
+	}
+	return []t.Event{{Kind: "text", Text: &t.Text{Clip: t.Clip{Text: text}, ToUser: true}}}
 }
 
 // ownKinds are the kinds of what Codex tells the model in the user's messages, or under

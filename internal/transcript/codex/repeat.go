@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/afq984/noclip/internal/transcript/jsonl"
 )
@@ -13,7 +14,8 @@ import (
 // function call, as an item with the command, its output and its exit code,
 // and as the function's output, which reads as a success even where the user
 // said no. The item stands for all three. One of a script, in code mode, is
-// only an item.
+// only an item. So it is with a tool that sends the user a message (Async),
+// whose item is the message.
 //
 // The item is looked for nearby, in the same turn, after a call and on both
 // sides of an output, as a command in the background files some before it ends.
@@ -37,7 +39,7 @@ func Repeated(ctx context.Context, r *jsonl.Reader, row jsonl.Row) (bool, error)
 	}
 	p := v.Payload
 	switch {
-	case p.Type == "function_call" && p.Name == "exec_command":
+	case p.Type == "function_call" && (p.Name == "exec_command" || strings.HasSuffix(p.Name, "_async")):
 		return completed(ctx, r, row, true, p.In.Turn, p.Call)
 	case p.Type == "function_call_output":
 		before, err := completed(ctx, r, row, false, p.In.Turn, p.Call)
@@ -49,7 +51,7 @@ func Repeated(ctx context.Context, r *jsonl.Reader, row jsonl.Row) (bool, error)
 	return false, nil
 }
 
-// completed looks for the item of a command after row, or else before it, for 32
+// completed looks for the item of a command or a message after row, or else before it, for 32
 // rows or 1 MiB and no further than the turn.
 func completed(ctx context.Context, r *jsonl.Reader, row jsonl.Row, after bool, turn, call string) (bool, error) {
 	step, at := r.Prev, row.Off
@@ -78,7 +80,7 @@ func completed(ctx context.Context, r *jsonl.Reader, row jsonl.Row, after bool, 
 			case "task_started", "task_complete", "turn_aborted":
 				return false, nil
 			case "item_completed":
-				if p.Turn == turn && p.Item.Type == "CommandExecution" && p.Item.ID == call {
+				if p.Turn == turn && (p.Item.Type == "CommandExecution" || p.Item.Type == "AgentMessage") && p.Item.ID == call {
 					return true, nil
 				}
 			}

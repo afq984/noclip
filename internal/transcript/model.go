@@ -177,6 +177,9 @@ type Text struct {
 	Links []Link `json:"links,omitempty"`
 	// Older tabs send Links to Host, even automatic requests for pictures.
 	BoxLinks []Link `json:"boxLinks,omitempty"`
+	// ToUser says that the agent wrote it to the user and works on. It must stay in sight where the
+	// steps around it are folded away.
+	ToUser bool `json:"toUser,omitempty"`
 	// Row is where the text's row stands in the session file Session, plus 1. 0
 	// means that it isn't filed.
 	Session string `json:"-"`

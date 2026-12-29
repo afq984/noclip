@@ -102,7 +102,7 @@ type UserMsg struct {
 	Source string // "prompt" | "command" | "system"; "system" is drawn as a note, never as "You"
 	Images []Image
 }
-type Text struct{ Clip }
+type Text struct { Clip; ToUser bool } // ToUser: to the user while it works on, so it stays in sight in a folded turn
 type Thinking struct {
 	Clip        // preview of at most 280 chars, plus More
 	Hidden bool // the log keeps no readable text (Claude signature only, Codex encrypted)
@@ -338,6 +338,7 @@ So each item maps to a self-contained call and result, and `exec` itself is plum
 | `event_msg/item_completed`, `CommandExecution` | N=0 `call{callId: item.id, name:"exec_command", tool, title, command}`; N=1 `result{callId: item.id, status, exit: exit_code, text: aggregated_output}` |
 | `event_msg/item_completed`, `FileChange` | N=0 `call{callId: item.id, name:"apply_patch", tool:"edit", path, diff}`; N=1 `result{status, text: stderr}` |
 | `event_msg/item_completed`, `UserMessage`, `AgentMessage`, `Reasoning` | none (double-booked) |
+| `event_msg/item_completed`, `AgentMessage` with `delivery:"async"` | `text{toUser}`: a message that Codex sent with `send_message_to_user_async` or `request_user_input_async` while it works on. The latter's questions have their choices as a list in the text. Its call and output, which have the item's ID as `call_id`, show nothing in a conversation (measured, 0.180.0) |
 | `compacted` | `boundary{compaction}` |
 | `event_msg/item_completed`, `McpToolCall`, `ImageView`, `ContextCompaction`, `Extension` of kind `clock.sleep`; `response_item/web_search_call` | none: rows of their own say the same (measured, 0.180.0) |
 | `event_msg/item_completed`, `WebSearch`, or `Extension` of kind `web.search` | N=0 web search/fetch `call`; N=1 `result` containing readable titles, URLs and snippets |

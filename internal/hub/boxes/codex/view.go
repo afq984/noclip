@@ -17,6 +17,7 @@ import (
 
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/transcript"
+	rows "github.com/afq984/noclip/internal/transcript/codex"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
@@ -84,6 +85,7 @@ type item struct {
 	kind  string    // of a live message, as "agentMessage"
 	text  []byte    // of a live message
 	parts int       // of a summary, which it has begun
+	user  bool      // of a live message: to the user, while Codex works on
 	late  bool      // the beginning was missed
 	until time.Time // of a live message that waits for the row of the one it answers: how long
 	over  bool      // its turn has ended, so a later read finds its row
@@ -124,8 +126,8 @@ func (v *View) Live(_ any, l adapter.Live) bool {
 			ItemID, Delta string
 			SummaryIndex  int
 			Item          struct {
-				ID, Type, Text, ClientID string
-				Summary                  []string
+				ID, Type, Text, ClientID, Delivery string
+				Summary                            []string
 			}
 		}
 	}
@@ -176,11 +178,14 @@ func (v *View) Live(_ any, l adapter.Live) bool {
 		if slices.ContainsFunc(v.items, func(m *item) bool { return m.key == key }) {
 			return false // filed, or finished before
 		}
-		for _, m := range v.writing { // after a lost connection Codex begins it anew
-			v.withdraw(m)
+		user := p.Item.Delivery == rows.Async
+		if !user { // which comes between the others
+			for _, m := range v.writing { // after a lost connection Codex begins it anew
+				v.withdraw(m)
+			}
+			clear(v.writing)
 		}
-		clear(v.writing)
-		m = &item{off: -1, key: key, kind: kind, Entry: conv.Entry{Writing: true}, late: l.Type != "item/started",
+		m = &item{off: -1, key: key, kind: kind, user: user, Entry: conv.Entry{Writing: true}, late: l.Type != "item/started",
 			from: cmp.Or(v.taken, v.file.end), after: v.prompt}
 		v.writing[key] = m
 	}
@@ -597,7 +602,7 @@ func (v *View) Held() (n int) {
 func (m *item) copied() conv.Entry {
 	if m.off < 0 && m.Events == nil {
 		clip := transcript.Clip{Text: string(m.text)}
-		e := transcript.Event{UID: m.key, Kind: "text", Text: &transcript.Text{Clip: clip}}
+		e := transcript.Event{UID: m.key, Kind: "text", Text: &transcript.Text{Clip: clip, ToUser: m.user}}
 		if m.kind == "reasoning" {
 			e = transcript.Event{UID: m.key, Kind: "thinking", Thinking: &transcript.Thinking{Clip: clip}}
 		}

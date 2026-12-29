@@ -114,7 +114,7 @@ func wire(t *testing.T, v any) string {
 }
 
 // says is the page in short: a prompt's or message's text, a call, a call with its result,
-// and … after what is still written.
+// and … after what is still written. @ is before a message with the mark ToUser.
 func says(entries []conv.Entry) string {
 	var out []string
 	for _, e := range entries {
@@ -124,6 +124,9 @@ func says(entries []conv.Entry) string {
 			case ev.User != nil:
 				s += "> " + ev.User.Text
 			case ev.Text != nil:
+				if ev.Text.ToUser {
+					s += "@"
+				}
 				s += ev.Text.Text
 			case ev.Thinking != nil:
 				s += "(" + ev.Thinking.Text + ")"
@@ -152,6 +155,48 @@ func (p *page) is(want string) {
 
 func filedMessage(id, text string) string {
 	return fmt.Sprintf(`{"type":"response_item","payload":{"type":"message","id":%q,"role":"assistant","content":[{"type":"output_text","text":%q}]}}`+"\n", id, text)
+}
+
+// sent is a message to the user as 0.180.0 files it, for which Codex called a tool.
+func sent(id, tool, text string) string {
+	const in = `"internal_chat_message_metadata_passthrough":{"turn_id":"a"}`
+	return fmt.Sprintf(`{"type":"response_item","payload":{"type":"function_call","name":%q,"call_id":%q,"id":"fc","arguments":"{}",%s}}
+{"type":"event_msg","payload":{"type":"item_completed","turn_id":"a","item":{"type":"AgentMessage","id":%q,"content":[{"type":"Text","text":%q}],"phase":"final_answer","delivery":"async"}}}
+{"type":"response_item","payload":{"type":"function_call_output","id":"fco","call_id":%q,"output":"{\"accepted\":true}",%s}}
+`, tool, id, in, id, text, id, in)
+}
+
+// Such a message is there at once, stands there once, and has its mark both before and after it's filed.
+func TestViewToUser(t *testing.T) {
+	p := newPage(t)
+	live := func(what string) {
+		p.live("item/"+what, `{"item":{"type":"agentMessage","id":"c1","text":"Halfway.","phase":"final_answer","delivery":"async"}}`)
+	}
+	p.item("started", "m1", "")
+	p.delta("m1", "Fir")
+	live("started")
+	live("completed")
+	p.is("Fir… | @Halfway.")
+	p.delta("m1", "st.")
+	p.item("completed", "m1", "First.")
+	p.is("First. | @Halfway.")
+	was := p.entries[1]
+	p.file(filedMessage("m1", "First."), sent("c1", "send_message_to_user_async", "Halfway."))
+	if waiting, _ := p.read(); waiting {
+		t.Error("still waits")
+	}
+	p.is("First. | @Halfway.")
+	if e := p.entries[1]; e.ID != was.ID || e.Events[0].UID != was.Events[0].UID {
+		t.Error("the message moved")
+	}
+	const question = "Which branch?\n- main\n- the *new* one"
+	p.file(sent("c2", "request_user_input_async", question))
+	p.read()
+	p.is("First. | @Halfway. | @" + question)
+	call, _, _ := strings.Cut(sent("c3", "request_user_input_async", ""), "\n")
+	p.file(call + "\n") // and Codex says nothing of a message
+	p.read()
+	p.is("First. | @Halfway. | @" + question + " | $c3")
 }
 
 // A turn as it's measured: what Codex writes is there at once, and keeps its place as it's

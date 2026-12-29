@@ -119,6 +119,8 @@ func TestActivityOnce(tst *testing.T) {
 		item(`"type":"WebSearch","id":"ws1","query":"weather","action":{"type":"search","query":"weather"}`):                    "search ws1 weather",
 		item(`"type":"WebSearch","id":"ws2","query":"","action":{"type":"open_page","url":"https://example.com/a"}`):            "fetch ws2 https://example.com/a",
 		item(`"type":"WebSearch","id":"ws3","query":"","action":{"type":"find_in_page","url":"https://a.b","pattern":"word"}`):  "search ws3 word",
+		item(`"type":"AgentMessage","id":"m1","content":[{"type":"Text","text":"All done."}]`):                                  "",
+		item(`"type":"AgentMessage","id":"c2","content":[{"type":"Text","text":"Halfway."}],"delivery":"async"`):                "to the user: Halfway.",
 		item(`"type":"ContextCompaction","id":"c1"`):                                                                            "",
 		`{"type":"compacted","payload":{"message":"A summary."}}`:                                                               "compaction",
 	} {
@@ -133,6 +135,8 @@ func TestActivityOnce(tst *testing.T) {
 				got = e.Call.Tool + " " + e.Call.CallID + " " + e.Call.Title
 			case i == 0 && e.Boundary != nil:
 				got = e.Boundary.Type
+			case i == 0 && e.Text != nil && e.Text.ToUser:
+				got = "to the user: " + e.Text.Text
 			case i != 1 || e.Result == nil:
 				tst.Error(row, "has", e)
 			}
