@@ -1,10 +1,13 @@
 package creds
 
 import (
+	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/afq984/noclip/internal/box/wire"
 )
@@ -20,7 +23,9 @@ type Login struct {
 }
 
 // Logins reads the login files of the harness that are there on the host. It
-// follows no link, and takes only a regular file with one link.
+// follows no link, and takes only a regular file with one link. A file that is
+// empty, changes while it is read, or is a .json file that isn't whole JSON is
+// an error: its copy would replace a login that may work.
 func Logins(hostHome string, h Harness) ([]Login, error) {
 	selected, err := selectLogins([]Harness{h})
 	if err != nil {
@@ -31,10 +36,7 @@ func Logins(hostHome string, h Harness) ([]Login, error) {
 		if src == nil {
 			return nil
 		}
-		data, err := io.ReadAll(io.LimitReader(src, maxLogin+1))
-		if err == nil && len(data) > maxLogin {
-			err = wire.ErrSize
-		}
+		data, err := readWhole(path, src)
 		found = append(found, Login{path, data})
 		return err
 	})
@@ -42,6 +44,31 @@ func Logins(hostHome string, h Harness) ([]Login, error) {
 		return nil, err
 	}
 	return found, nil
+}
+
+func readWhole(path string, src *os.File) ([]byte, error) {
+	before, err := src.Stat()
+	if err != nil {
+		return nil, err
+	}
+	data, err := io.ReadAll(io.LimitReader(src, maxLogin+1))
+	if err != nil {
+		return nil, err
+	}
+	after, err := src.Stat()
+	switch {
+	case err != nil:
+		return nil, err
+	case len(data) > maxLogin:
+		return nil, wire.ErrSize
+	case len(data) == 0:
+		return nil, errors.New("the login file is empty")
+	case after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) || int64(len(data)) != after.Size():
+		return nil, errors.New("the login file changed while it was read")
+	case strings.HasSuffix(path, ".json") && !json.Valid(data):
+		return nil, errors.New("the login file isn't whole JSON")
+	}
+	return data, nil
 }
 
 // Command is run in the box, attached, with the login as its input, to replace
@@ -59,6 +86,9 @@ func (l Login) Command() []string {
 		"trap 'exit 1' TERM HUP; " +
 		"cd \"${HOME:?}\" || fail; " +
 		"mkdir -p " + dir + " || fail; " +
+		// A box killed during a copy leaves its file, with as much of a login
+		// as had come. The hub runs one copy at a time, so none is in use.
+		"rm -f -- " + dir + "/.noclip." + strings.Repeat("[A-Za-z0-9]", 6) + "; " +
 		"tmp=$(mktemp " + dir + "/.noclip.XXXXXX) || fail; " +
 		"trap 'rm -f \"$tmp\"' EXIT; " +
 		// head ends at the count, without the end of input.

@@ -174,6 +174,8 @@ export class HubBoxSheet extends SheetElement {
             class="btn copy-login"
             ?disabled=${off}
             @click=${async () => {
+              // The box may have started again while this app was away.
+              m.boxLogins.forgetRestart(box.box);
               this.copying = true;
               await this.updateComplete;
               this.querySelector<HTMLElement>(

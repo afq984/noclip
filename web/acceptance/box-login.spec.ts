@@ -149,6 +149,17 @@ test("what didn't work is said, also under the box, and is tried again alone", a
   // Once for the box, in the sheet and under its heading.
   await expect(sheet(page).getByText(restart)).toHaveCount(1);
   await expect(page.getByTestId("box-group").getByText(restart)).toHaveCount(1);
+  // The old answer goes with the restart it asked for.
+  await sheet(page).getByRole("button", { name: "Close dialog" }).click();
+  for (const phase of ["stopped", "running"] as const)
+    await page.evaluate(
+      (phase) => window.__mockHub!.patchBox("b-scenario", { phase }),
+      phase,
+    );
+  await expect(page.getByTestId("box-group").getByText(restart)).toHaveCount(0);
+  await page.getByRole("button", { name: "Box work actions" }).click();
+  await sheet(page).getByRole("button", { name: "Copy logins again…" }).click();
+  await expect(sheet(page).getByRole("checkbox")).toHaveCount(2);
 });
 
 test("a rejected login is copied from its conversation, and only that one", async ({

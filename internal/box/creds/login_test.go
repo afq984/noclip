@@ -109,6 +109,23 @@ func TestLogins(t *testing.T) {
 	refused(t, err)
 }
 
+// A login that would replace a working one with nothing usable isn't read.
+func TestLoginsNotWhole(t *testing.T) {
+	for name, data := range map[string]string{"empty": "", "cut off": `{"claudeAiOauth":{"accessToken":"` + secret} {
+		t.Run(name, func(t *testing.T) {
+			host, _ := homes(t)
+			put(t, filepath.Join(host, firstPath), data)
+			found, err := Logins(host, harness.ClaudeCode)
+			if err == nil || found != nil {
+				t.Fatal("read as a login:", len(found))
+			}
+			if strings.Contains(err.Error(), secret) {
+				t.Fatal("secret in the error")
+			}
+		})
+	}
+}
+
 func TestCommand(t *testing.T) {
 	host, box := homes(t)
 	link := filepath.Join(box, firstPath)
@@ -118,12 +135,26 @@ func TestCommand(t *testing.T) {
 	must(t, os.Symlink(target, link))
 	// Larger than any buffer on the way.
 	large := strings.Repeat(secret+"\xff\n\x00", 100000)
-	put(t, filepath.Join(host, firstPath), large)
+	put(t, filepath.Join(host, firstPath), secret)
 	check := guard(t, target)
 	b := launch(t, host, box)
 	l := login(t, host, harness.ClaudeCode)
+	l.Data = []byte(large)
+	// What earlier copies left goes; nothing else does.
+	left := filepath.Join(box, ".claude/.noclip.aB3xYz")
+	others := []string{filepath.Join(box, ".claude/.noclip.toolong1"), filepath.Join(box, ".claude/.noclip.a.b"), filepath.Join(box, ".claude/noclip.aB3xYz")}
+	for _, path := range append(others, left) {
+		put(t, path, "left")
+	}
 	if said := copyIn(t, b, l); said != Copied+"\n" {
 		t.Fatalf("%q", said)
+	}
+	if _, err := os.Lstat(left); !os.IsNotExist(err) {
+		t.Fatal("an earlier copy's file stays", err)
+	}
+	for _, path := range others {
+		checkFile(t, path, "left")
+		must(t, os.Remove(path))
 	}
 	check()
 	// The rename replaces the link itself with a regular 0600 file.

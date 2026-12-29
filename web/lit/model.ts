@@ -1209,7 +1209,10 @@ export class HubStore extends HubState {
         if (m.boxUpsert || m.boxRemove) {
           // Each comes whole (api.md §2.9) and keeps its place; a new one goes last (protocol.ts).
           const boxes = new Map(this.boxes.map((b) => [b.box, b]));
-          for (const box of m.boxUpsert ?? []) boxes.set(box.box, box);
+          for (const box of m.boxUpsert ?? []) {
+            boxes.set(box.box, box);
+            if (box.phase !== "running") this.boxLogins.forgetRestart(box.box);
+          }
           for (const id of m.boxRemove ?? []) boxes.delete(id);
           this.boxesListed([...boxes.values()], m.boxRemove ?? []);
         }

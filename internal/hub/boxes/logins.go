@@ -48,6 +48,9 @@ func (m *Manager) CopyLogins(ctx context.Context, s Setup, box string, names []s
 			return nil, ErrNoLogin
 		}
 	}
+	// One copy at a time into a box: each removes what an earlier one left.
+	r.copying.Lock()
+	defer r.copying.Unlock()
 	got := make(map[string]string, len(names))
 	for _, name := range names {
 		if got[name] = r.copyLogin(ctx, s.Home, name); got[name] == LoginCopied {

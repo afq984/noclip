@@ -17,7 +17,7 @@ const (
 	firstPath  = ".claude/.credentials.json"
 	secondPath = ".codex/auth.json"
 	deepPath   = ".gemini/antigravity-cli/antigravity-oauth-token"
-	secret     = "synthetic-only-5fc236"
+	secret     = `"synthetic-only-5fc236"` // whole JSON, as a .json login must be
 )
 
 var allHarnesses = func() []Harness {

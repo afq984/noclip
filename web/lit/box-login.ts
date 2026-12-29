@@ -55,6 +55,11 @@ export class BoxLogins {
     next.delete(box);
     this.list.set(next);
   }
+  /** Drops an answer that asked for a restart of the box, once it may have had one. */
+  forgetRestart(box: string) {
+    if (Object.values(this.of(box)?.done ?? {}).includes("restart"))
+      this.clear(box);
+  }
   reset() {
     this.list.set(new Map());
   }
