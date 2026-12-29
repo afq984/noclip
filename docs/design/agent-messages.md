@@ -72,10 +72,10 @@ makes afresh for each invocation and repeats on every retry of it.
 Shows the user a change (api.md, "Presented changes"). The Host trial is off and the command's usage text omits it.
 
 `noclip-msg present --title T [--change c7]` with a diff on standard input, or `… OLD NEW` for two files, whose diff
-the command makes with `diff -u`. It drops leading slashes in the labels so that the user can comment on the lines.
+the command makes with `diff -u`. It drops leading slashes except on `/dev/null` so that the user can comment on the lines.
 Only the command opens files. With `--jj REV` instead, it resolves one commit in its workspace, then runs
 `jj diff --git -r` on that full commit ID. The optional `jj` object holds `commit`, `change` and the ordered
-`parents` array of full commit IDs. These are the agent's labels. The hub neither needs the repository nor
+`parents` array of at most 100 full commit IDs. The command refuses control characters in jj file names. These are the agent's labels. The hub neither needs the repository nor
 reads evolog in this trial.
 
 ```json
@@ -90,7 +90,7 @@ reads evolog in this trial.
 - `title` is one line of at most 200 code points. `change` adds a revision to that change, whose title stays where
   `title` is left out.
 - Each new command creates a change or adds a revision, even for an identical diff. After an uncertain answer,
-  check Changes before running it again. While the revision exists, automatic retries by the same active run
+  ask the user to check Changes before running it again. While the revision exists, automatic retries by the same active run
   use the original encoded request and get the original result. A different request with that key fails.
   Deleting the change removes the keys too. A delayed creation retry can then make a new change.
   Appending to a deleted change fails.

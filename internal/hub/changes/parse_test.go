@@ -173,3 +173,18 @@ func TestRepeatedGitPath(t *testing.T) {
 		}
 	}
 }
+
+func TestPartialDiff(t *testing.T) {
+	const file = "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n"
+	for _, prefix := range []string{"@@ -1 +1 @@\n-a\n+b\n", "* Unmerged path foo\n", "Only in b: secret.go\n", "diff -ru a/y b/y\ntruncated\n"} {
+		if files, err := Parse([]byte(prefix + file)); err == nil {
+			t.Fatal(prefix, files)
+		}
+	}
+	if files, err := Parse([]byte("diff -ru a/x b/x\n" + file + "diff -ru a/y b/y\n" + strings.ReplaceAll(file, "/x", "/y"))); err != nil || len(files) != 2 || files[1].Path != "b/y" {
+		t.Fatal(files, err)
+	}
+	if _, err := Parse([]byte("diff --git x x\n" + file)); err == nil || !strings.Contains(err.Error(), "prefixes") {
+		t.Fatal(err)
+	}
+}

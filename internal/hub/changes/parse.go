@@ -37,6 +37,13 @@ func Parse(raw []byte) ([]transcript.FileDiff, error) {
 		var f transcript.FileDiff
 		var err error
 		switch {
+		case strings.HasPrefix(line, "@@ "), strings.HasPrefix(line, "* Unmerged path "), strings.HasPrefix(line, "Only in "):
+			return nil, errors.New("incomplete diff: present all changed files with their headers")
+		case strings.HasPrefix(line, "diff -ru "):
+			if !strings.HasPrefix(p.rest, "--- ") && !strings.HasPrefix(p.rest, "Binary files ") {
+				return nil, malformed
+			}
+			continue
 		case strings.HasPrefix(line, "diff --git "):
 			err = p.git(&f, line[len("diff --git "):])
 			if err == nil && (f.Op != "copy" && !record(f.Path, f.Op) || f.MoveTo != "" && !record(f.MoveTo, f.Op)) {

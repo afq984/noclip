@@ -124,7 +124,7 @@ func mayBeSaved(q msgwire.Request) string {
 		if q.Change != "" {
 			kind = "revision"
 		}
-		return "Check Changes before presenting again. A new command creates another " + kind + "."
+		return "Ask the user to check Changes before presenting again. A new command creates another " + kind + "."
 	}
 	if op == "rename" {
 		return "The name may have changed: running the command again does no harm."

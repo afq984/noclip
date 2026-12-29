@@ -151,8 +151,36 @@ func TestPresentUncertain(t *testing.T) {
 	once.patience = 0
 	for flag, want := range map[string]string{"--title": "another change", "--change": "another revision"} {
 		code, _, errs := command(h.path, "patch", once, "present", flag, "c1")
-		if code != unsure || !strings.Contains(errs, "Check Changes") || !strings.Contains(errs, want) {
+		if code != unsure || !strings.Contains(errs, "Ask the user to check Changes") || !strings.Contains(errs, want) {
 			t.Fatal(code, errs)
 		}
+	}
+}
+
+func TestNullLabels(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "one")
+	if err := os.WriteFile(file, []byte("one\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, files := range [][]string{{file, "/dev/null"}, {"/dev/null", file}} {
+		b, err := (presentation{files: files}).diff(&msgwire.Request{}, nil)
+		if err != nil || !strings.Contains(string(b), " /dev/null\n") || strings.Contains(string(b), " "+file) {
+			t.Fatal(string(b), err)
+		}
+	}
+}
+
+func TestParentLimit(t *testing.T) {
+	id := strings.Repeat("a", 40)
+	j := msgwire.JJ{Commit: id, Change: strings.Repeat("z", 32)}
+	for range 100 {
+		j.Parents = append(j.Parents, id)
+	}
+	if !j.Valid() {
+		t.Error("100 parents rejected")
+	}
+	j.Parents = append(j.Parents, id)
+	if j.Valid() {
+		t.Error("101 parents admitted")
 	}
 }

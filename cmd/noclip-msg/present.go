@@ -78,7 +78,13 @@ func (p presentation) diff(q *msgwire.Request, stdin io.Reader) ([]byte, error) 
 		}
 	}
 	// The labels keep the files' times out, which would make every run differ.
-	c := exec.Command("diff", "-u", "--label", strings.TrimLeft(files[0], "/"), "--label", strings.TrimLeft(files[1], "/"), "--", files[0], files[1])
+	label := func(path string) string {
+		if path == "/dev/null" {
+			return path
+		}
+		return strings.TrimLeft(path, "/")
+	}
+	c := exec.Command("diff", "-u", "--label", label(files[0]), "--label", label(files[1]), "--", files[0], files[1])
 	// In English, as the hub reads what it says of binary files.
 	c.Env = append(os.Environ(), "LC_ALL=C")
 	return output(c, true)

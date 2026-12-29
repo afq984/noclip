@@ -14,7 +14,7 @@ const maxLines = 20_000
 
 var (
 	header       = regexp.MustCompile(`^@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,([0-9]+))? @@(?: .*|)$`)
-	malformed    = errors.New("malformed unified diff")
+	malformed    = errors.New("malformed unified diff. Try git diff with its default a/ and b/ prefixes")
 	tooManyLines = errors.New("more than 20,000 diff lines: present the change in parts")
 )
 

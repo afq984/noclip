@@ -1729,7 +1729,8 @@ shows a card, the app opens the change beside it, and comments on its lines go w
 `web/shared/protocol.ts`.
 
 - A change has an ID, unique in its box (`c1`, `c2`, …), and revisions from 1. A revision never changes. The diff is the
-  agent's text: shown as text, never as HTML.
+  agent's text: shown as text, never as HTML. Line endings are normalized for display. If a change only
+  replaces CRLF with LF, the removed and added lines look identical. The stored bytes retain the original endings.
 - A tool result has `presented: {change, revision, title, at, files, added, removed}` where that call presented it. The
   card stands below the step. Match the printed change and revision within the box. Leave out the card on ambiguous
   or redirected output. After deletion only `{change, revision, deleted:true}` remains on the step.

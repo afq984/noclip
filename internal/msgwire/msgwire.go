@@ -96,7 +96,7 @@ func (j JJ) Valid() bool {
 		return len(s) == n && strings.Trim(s, alphabet) == ""
 	}
 	const hex = "0123456789abcdef"
-	if !id(j.Commit, hex, 40) || !id(j.Change, "zyxwvutsrqponmlk", 32) || j.Parents == nil {
+	if !id(j.Commit, hex, 40) || !id(j.Change, "zyxwvutsrqponmlk", 32) || j.Parents == nil || len(j.Parents) > 100 {
 		return false
 	}
 	for _, p := range j.Parents {
