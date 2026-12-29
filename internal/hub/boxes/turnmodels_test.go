@@ -285,6 +285,13 @@ func TestTurnModelTakenBack(t *testing.T) {
 	check(t, p.pick(t, "wide", ""))
 	p.shows(t, "Wide 2.0 high")
 	check(t, p.pick(t, "vast", ""))
+	p = newTurnPeer(t, "")
+	p.exec(t, "UPDATE turn_models SET model='own',effort='high'")
+	check(t, p.pick(t, "wide", "max"))
+	w = p.sends(t, "wide max")
+	check(t, p.pick(t, "own", ""))
+	p.ends(t, p.begins(t, w))
+	p.shows(t, "Wide 2.0 max -> own high")
 
 	// A message that wasn't written named nothing. It can go into a turn that opened meanwhile.
 	for _, turn := range []string{"", "own"} {

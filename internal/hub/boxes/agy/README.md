@@ -4,6 +4,9 @@ One process speaks for one session. The caller saves the line before writing it 
 Use the successful initialize control payload as `Capabilities` for `SessionLine`.
 Supply the expected session in `adapter.Input.Session` from the first read on resume.
 A successful open yields a session observation followed by the correlated control.
+The session observation has the `model` and the `effort` in use. A "models" one before it
+has the list, with each model once and its efforts. `ModelLine` changes the model from the
+next turn on. Save its line as any other, and hold the next prompt until its control.
 
 The hub opens a turn at the prompt write using the line UUID. There is no receipt.
 Match a result to that UUID before closing the turn. An RPC error fails the turn.

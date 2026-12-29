@@ -72,6 +72,7 @@ export function recoveryText(s: SendState): string {
       "it never reached the agent. Send it again if you still want to.",
     takes_no_words: "that command takes no words.",
     skill_gone: "the agent no longer has that skill.",
+    model_gone: "the agent didn't take the model you picked. Pick another.",
     dialog_open: "a prompt is open on the agent. Review it before sending.",
     conversation_moved: "a new prompt arrived from another device.",
     session_changed: "a new session started in this pane.",

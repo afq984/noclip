@@ -352,7 +352,17 @@ func (x *liveLoop) deliver(ctx context.Context, all []*liveAgent) error {
 				return err
 			}
 		}
+		tells := codecs[of[w.Job]].setModel != nil
 		x.beside.Go(func() { // an agent that doesn't read mustn't hold up the others
+			if tells {
+				ready, err := x.tellModel(ctx, w)
+				if err != nil && ctx.Err() == nil && !errors.Is(err, context.Canceled) {
+					log.Printf("box %s: agent %s: not told its model: %v", w.Box, w.Job, err)
+				}
+				if err != nil || !ready {
+					return
+				}
+			}
 			sent, err := x.dispatchPrompt(ctx, w, func(q claude.Queue) (bool, error) {
 				if x.others.share(w.Job, q.Session) {
 					return false, nil

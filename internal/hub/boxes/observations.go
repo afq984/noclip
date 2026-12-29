@@ -331,7 +331,7 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 					return err
 				}
 			}
-			if e.Kind == "control_ok" {
+			if e.Kind == "control_ok" && (batch == nil || codecs[batch.in.Harness].setModel == nil) {
 				if err := saveModels(ctx, c, k, asked, match.Int64, e.Payload); err != nil {
 					return err
 				}
@@ -358,7 +358,7 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 			}
 		}
 		if decision == "applied" && e.Kind == "session" && batch != nil && report(batch.in.Harness).ModelNextTurn {
-			if err := sessionUses(ctx, c, k, e.Payload); err != nil {
+			if err := sessionUses(ctx, c, k, batch.in.Harness, e.Payload); err != nil {
 				return err
 			}
 		}

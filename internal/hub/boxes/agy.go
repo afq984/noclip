@@ -34,6 +34,16 @@ func agyCodec() codec {
 		interrupt: func(w input, session, _ string) (inputLine, error) {
 			return agyLine(agy.InterruptLine(claude.LineID(w.Box, w.Source, w.Key), session))
 		},
+		setModel: func(id, session string, use modelUse) (inputLine, error) {
+			return agyLine(agy.ModelLine(id, session, use.Model, use.Effort))
+		},
+		turnsDown: func(ctx context.Context, db *sql.DB, w *input) (string, error) {
+			p, err := waitingPick(ctx, db, *w)
+			if err != nil || p.state != "refused" {
+				return "", err
+			}
+			return noModel, nil
+		},
 		// Stop closes stdin. There is no safe second cancel on this protocol.
 	}
 }
@@ -41,7 +51,7 @@ func agyCodec() codec {
 // On Resume planStart copies the original run's mode, even after an update.
 func (r *router) startAgy(ctx context.Context, i startIntent, _ registryScan, msg messaging, in startIn) (start, error) {
 	if r.local.id != launch.HostID || i.Kind != "agent" || i.Harness != "agy" || in.folder == "" ||
-		i.Operation != "create" && i.Operation != "resume" || i.Requested.Mode != "" && !slices.Contains(agyModes, i.Requested.Mode) || i.Requested.Model != "" || i.Requested.Effort != "" {
+		i.Operation != "create" && i.Operation != "resume" || i.Requested.Mode != "" && !slices.Contains(agyModes, i.Requested.Mode) {
 		return start{}, agy.ErrInput
 	}
 	return r.issueStart(ctx, i, func(s *start) (client.Command, error) {
@@ -52,7 +62,7 @@ func (r *router) startAgy(ctx context.Context, i startIntent, _ registryScan, ms
 		in.addTo(s)
 		if s.Operation == "create" {
 			s.begunBy()
-			s.Resolved = startChoices{Folder: in.folder, Mode: cmp.Or(i.Requested.Mode, agyModes[0]), Model: "default"}
+			s.Resolved = startChoices{Folder: in.folder, Mode: cmp.Or(i.Requested.Mode, agyModes[0]), Model: cmp.Or(i.Requested.Model, "default")}
 		}
 		if s.Resolved.Folder != in.folder {
 			return client.Command{}, agy.ErrInput
@@ -104,6 +114,10 @@ func agyTakesNext(ctx context.Context, c *sql.Conn, g *gate, w *input, turn stri
 		w.Box, w.Instance, w.Process, w.HubID, w.Job, w.Source).Scan(&ok, &session, &call); err != nil || !ok || turn != "" {
 		return false, err
 	}
+	pick, err := waitingPick(ctx, c, *w)
+	if err != nil || pick.state != "" {
+		return false, err // it may have been made since w was found to be next
+	}
 	text := w.heldText()
 	line, err := agyLine(agy.PromptLine(w.LineID, session, text))
 	if err != nil {
@@ -114,6 +128,9 @@ func agyTakesNext(ctx context.Context, c *sql.Conn, g *gate, w *input, turn stri
 	}
 	words := sha256.Sum256([]byte(text))
 	if err := changeOne(ctx, c, "INSERT INTO agy_prompts(box,hub_id,answer,above,words) VALUES(?,?,?,?,?)", w.Box, w.HubID, call, g.above, words[:]); err != nil {
+		return false, err
+	}
+	if err := turnBegan(ctx, c, w.child, pick.request, w.LineID); err != nil {
 		return false, err
 	}
 	return true, changeOne(ctx, c, "UPDATE box_drivers SET turn=? WHERE box=? AND job=? AND disposition='live' AND turn IS NULL",
@@ -184,7 +201,7 @@ func matchAgy(ctx context.Context, c *sql.Conn, k child, e event) (string, error
 	if err := json.Unmarshal(e.Payload, &reply); err != nil {
 		return "", err
 	}
-	if source != "hub" || key != kind+":"+k.Job || e.Correlation != claude.LineID(k.Box, source, key) {
+	if source != "hub" || kind != "model" && key != kind+":"+k.Job || e.Correlation != claude.LineID(k.Box, source, key) {
 		return "unmatched_reply", nil
 	}
 	switch kind {
@@ -202,6 +219,10 @@ func matchAgy(ctx context.Context, c *sql.Conn, k child, e event) (string, error
 		}
 	case "session":
 		if op == "create" && reply.Method != "session/new" || op == "resume" && reply.Method != "session/resume" {
+			return "unmatched_reply", nil
+		}
+	case "model":
+		if reply.Method != "session/set_model" {
 			return "unmatched_reply", nil
 		}
 	default:

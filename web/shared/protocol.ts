@@ -1030,6 +1030,8 @@ export type Reason =
   | "run_changed" | "not_written"
   /** A box agent's command: words follow it, and it takes none; or it's a skill that has gone. */
   | "takes_no_words" | "skill_gone"
+  /** A box agent's harness refused the model that the user picked for the message. */
+  | "model_gone"
   | "turn_changed"
   /** An answer to a box agent: the question was withdrawn or its turn is over; or another answer was first. */
   | "question_gone" | "question_answered";

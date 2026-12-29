@@ -50,6 +50,9 @@ type codec struct {
 	inner     func(state []byte, turn string) (names string, told bool) // what an Interrupt of the open turn names, and whether the harness has said it; nil: that turn
 	stop      func(input, claude.Checkpoint, string, string) (inputLine, bool, error)
 	refuse    func(string, permission) (inputLine, error)
+	// setModel has a session use a model from its next turn on, on its own and only as long as its
+	// process runs (tellModel). nil: a prompt can name one, or the harness can't change it so.
+	setModel func(id, session string, use modelUse) (inputLine, error)
 }
 
 // modeUnknown is the code of a start that was refused because of its mode.
