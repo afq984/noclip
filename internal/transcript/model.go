@@ -329,6 +329,12 @@ type FileDiff struct {
 	Removed int    `json:"removed"`
 	Hunks   []Hunk `json:"hunks,omitempty"`
 	More    *More  `json:"more,omitempty"`
+	// A presented change can describe a file without showing its contents.
+	Binary       bool   `json:"binary,omitempty"`
+	OldMode      string `json:"oldMode,omitempty"`
+	NewMode      string `json:"newMode,omitempty"`
+	OldNoNewline bool   `json:"oldNoNewline,omitempty"`
+	NewNoNewline bool   `json:"newNoNewline,omitempty"`
 }
 type Hunk struct {
 	Old   [2]int   `json:"old"`
