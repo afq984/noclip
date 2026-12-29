@@ -272,7 +272,8 @@ a desk it opens beside its conversation, for which the list makes way under 1400
 gets 860 px first, then the conversation grows from 420 to 832 px; below 1280 px it has 400. The
 line between them drags (a finger takes it by a grip) and the arrow keys move it, the conversation
 keeping 360 px and what's beside 480. The device keeps what was set, as a share of the room, and a
-double press or Enter goes back to the default. History and
+double press or Enter goes back to the default. An open file's text changes only by **Reload** in
+its head: what was at the top stays there, and comments go where they would on opening it. History and
 Settings are reached from the Agents header; no bottom tabs. Each is a whole screen on a phone. At a
 desk it stands beside the list, in the conversation's place, and its button in the list is marked.
 One takes the other's place, so they never stack. Its own button, the marked one, Escape and the
