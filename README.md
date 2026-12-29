@@ -40,8 +40,9 @@ noclip is early software for one user, and you build it from source.
 
 - **Host agents have full access.** They can do anything your account can, without asking, including changing or deleting
   your files, using your logins and controlling noclip itself. They are off until you turn them on.
-- **A folder can run programs.** Claude Code and Antigravity run the hooks and MCP servers that a folder's files name,
-  without asking. On Host, only start them in folders you trust.
+- **A folder can run programs.** On Host, only start agents in folders you trust: Claude Code and Antigravity run the
+  hooks and MCP servers that a folder's files name, without asking. Codex uses the folder's settings, MCP servers
+  included, unless you marked the folder untrusted, but runs its hooks only once you approved them in Codex's terminal.
 - **Boxes guard against accidents. Don't use them to run code you know is hostile.** They share the computer's kernel. An
   agent in a box can't use your other files or reach your local network, but it can reach the public internet, and it can
   use and send away anything you put in the box.
