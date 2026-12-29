@@ -1305,24 +1305,61 @@ hub-new-agent {
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
+  container: conv-meta / inline-size;
 }
 .conv-title .meta > span {
   flex: none;
 }
 /* What runs beside the turn gives way only once the location is gone. */
 .conv-title .meta > .beside {
+  flex: 0 1000000 auto; /* all of it before how full the context is, not a fraction of a pixel */
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  height: var(--leading-xs);
+  overflow: hidden;
+}
+/* Where not even "· 2 subag…" fits, nothing of it shows: the words then wrap to a second line,
+   out of sight, below this one of no width. */
+.beside::before {
+  content: "";
+  height: 100%;
+}
+.beside > span {
+  flex: 1 1 5.5em;
+  max-width: max-content;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* The place, the folder, the counts and who manages it give way before it does: it is cut last,
+   where the state leaves it no room. */
+.conv-title .meta > .context-near {
+  position: relative;
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.beside > * + * {
+/* Where the header can't hold the widest state ("Working · 59m 59s") beside "· Context 100%
+   full", it says "82% full", in every state, so that the words don't change with it. A screen
+   reader still gets "Context". */
+@container conv-meta (max-width: 20.5em) {
+  .context-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+}
+.beside > span > * + * {
   margin-left: var(--space-1);
 }
 .conv-title .meta > .managed {
   display: flex;
   gap: var(--space-1);
-  flex: 0 1 auto;
+  flex: 0 1000000 auto;
   min-width: 0;
 }
 .conv-title .meta > .managed > .by {
@@ -4456,6 +4493,21 @@ hub-screen {
   overflow-wrap: anywhere;
   line-height: var(--leading-lg);
   font-weight: var(--weight-strong);
+}
+/* How full its context is: under the name, which it belongs to, so the name's own margin gives
+ * way. It wraps before "·" and nowhere inside what follows. */
+.sheet-name:has(+ .sheet-context) {
+  margin-bottom: var(--space-1);
+}
+.sheet p.sheet-context {
+  margin: 0 0 var(--space-5);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.sheet-context > span {
+  white-space: nowrap;
 }
 .sheet-name .btn {
   margin-block: calc((var(--leading-lg) - var(--target)) / 2);

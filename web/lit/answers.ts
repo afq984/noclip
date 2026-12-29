@@ -6,7 +6,7 @@ type Said = Extract<TranscriptEvent, { kind: "text" }>;
 export type Answer = { parts: Said[]; at: number | undefined };
 
 /** Whether a turn starts here. A message the harness took mid-turn starts none. */
-const starts = (e: TranscriptEvent) =>
+export const starts = (e: TranscriptEvent) =>
   e.kind === "user" && e.source === "prompt" && !e.mid;
 
 type Answers = {

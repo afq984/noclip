@@ -133,6 +133,26 @@ for (const size of [desk, phone])
     expect(await places()).toEqual(before);
   });
 
+test("opened before the first prompt, it stays without one", async ({
+  page,
+}) => {
+  await page.setViewportSize(desk);
+  await page.goto(url);
+  await expect(page.getByTestId("app-ready")).toBeAttached();
+  await more(page).click();
+  const none = menu(page).getByText("No prompts yet.");
+  await expect(none).toBeVisible();
+  const before = await menu(page).boundingBox();
+  await page.evaluate(() =>
+    window.__mockHub!.append("box:host", "claude/a-2-idle", "The first"),
+  );
+  await expect(
+    page.locator("hub-event", { hasText: "The first" }),
+  ).toBeVisible();
+  await expect(none).toBeVisible();
+  expect(await menu(page).boundingBox()).toEqual(before);
+});
+
 for (const size of [desk, phone, { width: 320, height: 640 }])
   test(`many prompts scroll by themselves, the newest in sight, ${size.width} px`, async ({
     page,

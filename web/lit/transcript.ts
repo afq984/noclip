@@ -16,6 +16,7 @@ import "./event.ts";
 import { blocks } from "./blocks.ts";
 import { folds, foldView, noFolds } from "./fold.ts";
 import type { FoldLine, Folds, FoldView } from "./fold.ts";
+import { starts } from "./answers.ts";
 import { clearedAbove } from "./clear-view.ts";
 import { placeKey } from "./grouping.ts";
 import { inputNotice } from "./input-notice.ts";
@@ -40,7 +41,11 @@ type TranscriptAnchor = {
   offset: number;
   msg?: string;
   uid?: string;
+  /** In a turn that began before what's loaded. */
+  cut?: true;
 };
+/** The event a drawn row goes by. */
+const rowID = (id: string) => id.replace(/^steps:/, "");
 type Place = TranscriptAnchor & {
   uid: string;
   /** Not a row the reader saw, but one near those. A closed group stands for it. */
@@ -243,6 +248,9 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   private turnList: Turn[] = [];
   /** What of the turns on screen is folded. */
   private folds: Folds = noFolds;
+  private cut = new Set<string>();
+  /** The first row in sight that isn't in such a turn, as `anchor` was noted. */
+  private beyond: TranscriptAnchor | undefined;
   private positions: number[] = [0];
   private heights = new Map<string, number>();
   private start = 0;
@@ -514,7 +522,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     const log = this.log;
     // Under Screen it has no size and no row to see: what was kept stays for the way back.
     if (log && !log.clientHeight) return;
-    this.anchor = undefined;
+    this.anchor = this.beyond = undefined;
     this.places = [];
     if (log) this.seenTop = log.scrollTop;
     if (!log || this.following) return;
@@ -537,12 +545,15 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       const rect = element.getBoundingClientRect();
       if (!rect.height || rect.bottom <= top) continue;
       if (this.anchor && rect.top >= bottom) break;
-      const at = {
+      const cut = this.cut.has(rowID(eventId ?? ""));
+      const at: TranscriptAnchor = {
         id: eventId ?? "",
         offset: rect.top - top,
         ...(chatMsg ? { msg: chatMsg } : {}),
+        ...(cut ? { cut } : {}),
       };
       this.anchor ??= at;
+      if (!cut) this.beyond ??= at;
       // With `uid`s, all that's on screen is kept: a new page may lack the first.
       if (uid) this.places.push({ ...at, uid });
     }
@@ -556,7 +567,15 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     if (!log || !anchor || this.following) return true;
     const elements = [...this.querySelectorAll<HTMLElement>("[data-event-id]")];
     // An event without a `uid` doesn't stand in for one with: its ID may now be another's.
-    for (const at of this.places.length ? this.places : [anchor]) {
+    let held = this.places.length ? this.places : [anchor];
+    // The start of a turn has just come: a row noted in one that began before what was loaded
+    // isn't in such a turn now. What it changes of that turn, its answer's line for one, would
+    // move what follows, so a row of a later turn holds the place, where one was in sight.
+    if (held.some((at) => at.cut && !this.cut.has(rowID(at.id))))
+      held = this.places.length
+        ? [...held].sort((a, b) => Number(!!a.cut) - Number(!!b.cut))
+        : [this.beyond ?? anchor];
+    for (const at of held) {
       // A closed group goes by its first row. Once an earlier page has brought steps to it,
       // it's found by that row, now inside it.
       const gone =
@@ -1396,6 +1415,11 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       agent = m.agent,
       page = this.shown,
       events = page?.events ?? [];
+    // As drawn now: the events of a turn that began before what's loaded.
+    const begins = page && !page.fromStart ? events.findIndex(starts) : 0;
+    this.cut = new Set(
+      (begins < 0 ? events : events.slice(0, begins)).map(placeKey),
+    );
     const total = this.positions.at(-1) ?? 0;
     const waiting =
       agent &&

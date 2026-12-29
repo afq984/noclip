@@ -115,6 +115,42 @@ export function backgroundCounts(a: Agent) {
     ];
   return commands ? [`${counted(commands, "command")} running`] : [];
 }
+/** How full the agent's context is, in whole percent rounded down, where its harness says. */
+export function contextFull(a: Agent) {
+  const context = a.context;
+  return context && context.limit > 0
+    ? Math.min(100, Math.floor((100 * context.used) / context.limit))
+    : undefined;
+}
+/** 850, 124k, 1.2M: rounded down, as the share is. */
+export function tokens(n: number) {
+  return n < 1000
+    ? `${n}`
+    : n < 1_000_000
+      ? `${Math.floor(n / 1000)}k`
+      : `${Math.floor(n / 100_000) / 10}M`;
+}
+/** What ⋯ says of it, in the two parts it may wrap between. */
+export function contextSays(a: Agent | undefined) {
+  const full = a && contextFull(a);
+  return full === undefined
+    ? undefined
+    : ([
+        `Context ${full}% full`,
+        `· ${tokens(a!.context!.used)} of ${tokens(a!.context!.limit)}`,
+      ] as const);
+}
+/** What the header says after "Context", from 75% on, of an agent that goes on. */
+export function contextNear(a: Agent) {
+  const full = contextFull(a),
+    run = a.driver?.state;
+  return full !== undefined &&
+    full >= 75 &&
+    run !== "stopped" &&
+    run !== "failed"
+    ? `${full}% full`
+    : undefined;
+}
 /** Nothing in the box is at work: every agent of it has stopped or couldn't start. */
 function allEnded(model: HubStore, box: string) {
   const all = model.agents.filter((a) => a.box?.box === box);
