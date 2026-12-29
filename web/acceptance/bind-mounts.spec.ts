@@ -95,6 +95,84 @@ for (const size of sizes) {
   test.describe(size.name, () => {
     test.use({ viewport: { width: size.width, height: size.height } });
 
+    test("New agent offers a box's mounted folders as places to start", async ({
+      page,
+    }) => {
+      await open(page);
+      await api(page, [
+        {
+          path: "~/projects/greeter",
+          at: "/host/home/me/projects/greeter",
+          write: true,
+        },
+        { path: "~/notes", at: "/host/home/me/notes" },
+        { path: "~/later", at: "/host/home/me/later", state: "next" },
+      ]);
+      await page.getByRole("button", { name: "New agent" }).first().click();
+      const screen = page.getByTestId("new-agent");
+      const greeter = screen.getByRole("button", {
+        name: "greeter Box api · mounted from ~/projects/greeter",
+      });
+      await expect(greeter).toBeVisible();
+      await expect(screen).not.toContainText("mounted from ~/later");
+      // The box's own row comes first.
+      await expect(screen.locator(".place-where")).toContainText([
+        "Box api · ~/work",
+        "Box api · mounted from ~/projects/greeter",
+        "Box api · mounted from ~/notes",
+      ]);
+      await screen.getByRole("button", { name: "Another folder…" }).click();
+      const sheet = dialog(page, "Another folder");
+      await apart(page);
+      await sheet.getByRole("button", { name: "api", exact: true }).click();
+      const list = sheet.getByRole("list", { name: "Bind-mounted folders" });
+      await expect(list.getByRole("button")).toHaveText([
+        /greeter\s*~\/projects\/greeter/,
+        /notes\s*~\/notes/,
+      ]);
+      await list.getByRole("button", { name: /greeter/ }).click();
+      await expect(sheet).toHaveCount(0);
+      await expect(greeter).toHaveAttribute("aria-pressed", "true");
+      await screen.getByRole("textbox").fill("Say hello");
+      await screen.getByRole("button", { name: "Start" }).click();
+      await expect(page.getByTestId("conversation")).toContainText(
+        "/host/home/me/projects/greeter",
+      );
+    });
+
+    test("a folder that no agent became ready in isn't remembered", async ({
+      page,
+    }) => {
+      await open(page);
+      await api(page);
+      const start = async (folder: string) => {
+        await page.getByRole("button", { name: "New agent" }).first().click();
+        const screen = page.getByTestId("new-agent");
+        await screen.getByRole("button", { name: "Another folder…" }).click();
+        const sheet = dialog(page, "Another folder");
+        await apart(page);
+        await sheet.getByRole("button", { name: "api", exact: true }).click();
+        await sheet.getByLabel("Folder", { exact: true }).fill(folder);
+        await sheet.getByRole("button", { name: `Use ~/${folder}` }).click();
+        await screen.getByRole("textbox").fill("Say hello");
+        await screen.getByRole("button", { name: "Start" }).click();
+        await expect(screen).toHaveCount(0);
+      };
+      await page.evaluate(() => window.__mockHub!.failNextBox("init_failed"));
+      await start("typo");
+      await expect(page.getByTestId("start-failed")).toBeVisible();
+      if (size.name === "phone") await page.getByTestId("back-agents").click();
+      await page.getByRole("button", { name: "New agent" }).first().click();
+      const screen = page.getByTestId("new-agent");
+      await expect(
+        screen.getByRole("button", { name: /~\/work/ }),
+      ).toBeVisible();
+      await expect(screen.getByRole("button", { name: /typo/ })).toHaveCount(0);
+      await expect(
+        screen.locator('.place[aria-pressed="true"]'),
+      ).not.toContainText("typo");
+    });
+
     test("New box takes folders and mounts them with Create box", async ({
       page,
     }) => {

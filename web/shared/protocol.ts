@@ -333,6 +333,11 @@ export type LoginCopy = "copied" | "none" | "failed" | "unknown" | "restart";
 /** A folder of the host that a box has bind-mounted, or is to have. Home is `~`. */
 export interface BindMount {
   path: string;
+  /**
+   * The folder as a start in this box takes it, and as `Agent.cwd` then has it: absolute, under
+   * /host. Absent from a hub that starts no agent there.
+   */
+  at?: string;
   /** Read-write; left out is read-only. */
   write?: true;
   /**

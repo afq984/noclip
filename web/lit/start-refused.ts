@@ -27,7 +27,7 @@ const words = {
 const badPath = (folder: string) =>
   folder !== "" &&
   folder !== "/" &&
-  (encodedBytes(folder) - 2 > 256 ||
+  (encodedBytes(folder.replace(/^\/host(?=\/)/, "")) - 2 > 256 ||
     /\p{Cc}/u.test(folder) ||
     folder
       .replace(/^\//, "")

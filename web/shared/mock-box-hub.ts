@@ -198,7 +198,9 @@ const nests = (a: string, b: string) => a !== b && (a.startsWith(`${b}/`) || b.s
 const mounted = (asked: string, write?: true): BindMounts[number] => {
   const path = shownFolder(asked);
   const keys = keysIn(path);
-  return { path, ...(write ? { write } : {}), ...(keys.length ? { keys } : {}) };
+  // The mock host's home is /home/me.
+  const at = `/host${path.startsWith("~") ? `/home/me${path.slice(1)}` : path}`;
+  return { path, at, ...(write ? { write } : {}), ...(keys.length ? { keys } : {}) };
 };
 
 const fail = (code: ErrorCode, detail?: Extract<BoxReply, { t: "err" }>["detail"]): BoxReply =>
@@ -237,7 +239,7 @@ const badMessage = (m: { rid: string; text: string; blocks?: unknown[] }) => {
 function badChoices(q: Extract<Request, { t: "agent.start" }>): BoxReply | undefined {
   const { folder, model, effort, name } = q;
   // Any folder the box can use. The mock doesn't know the mounts, so it checks only the path's form.
-  if (folder !== undefined && folder !== "/" && (size(folder) > boxLimits.folder || control.test(folder)
+  if (folder !== undefined && folder !== "/" && (size(folder.replace(/^\/host(?=\/)/, "")) > boxLimits.folder || control.test(folder)
     || folder.replace(/^\//, "").split("/").some((part) => !part || part === "." || part === ".."))) return fail("bad_request");
   for (const word of [model, effort])
     if (word !== undefined && (!word || size(word) > boxLimits.model || word.startsWith("-") || control.test(word)))

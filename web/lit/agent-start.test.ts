@@ -8,6 +8,8 @@ import {
   homeRelative,
   shownFolder,
   takesAgents,
+  deadPlace,
+  mountedFrom,
 } from "./agent-start.ts";
 import type { Box } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
@@ -238,6 +240,71 @@ test("a box where the user has started nothing offers ~/work, and the host its h
       "web:work",
     ],
   );
+});
+
+test("a box's mounted folders are offered after its own, three at most", () => {
+  const mount = (name: string, more = {}) => ({
+    path: `~/${name}`,
+    at: `/host/home/me/${name}`,
+    ...more,
+  });
+  const api = {
+    box: "api",
+    bindMounts: [
+      mount("a"),
+      mount("later", { state: "next" }),
+      mount("out", { state: "out", why: "gone" }),
+      mount("b"),
+      mount("c"),
+      mount("d"),
+    ],
+  };
+  const offered = (agents: object[] = []) =>
+    recentPlaces(placed([hosted, api, { box: "web" }], agents)).map(
+      (p) => `${p.box}:${p.folder}`,
+    );
+  assert.deepEqual(offered(), [
+    "host:",
+    "api:work",
+    "api:/host/home/me/a",
+    "api:/host/home/me/b",
+    "api:/host/home/me/c",
+    "web:work",
+  ]);
+  // One that's there already for having been used isn't listed twice.
+  assert.deepEqual(offered([ran("1", "api", "/host/home/me/b")]), [
+    "api:/host/home/me/b",
+    "api:/host/home/me/a",
+    "api:/host/home/me/c",
+    "host:",
+    "web:work",
+  ]);
+  const box = api as unknown as Box;
+  assert.equal(mountedFrom(box, "/host/home/me/a"), "~/a");
+  assert.equal(mountedFrom(box, "/host/home/me/a/src"), "~/a/src");
+  assert.equal(mountedFrom(box, "/host/home/me/ab"), undefined);
+  assert.equal(mountedFrom(box, "work"), undefined);
+});
+
+test("a folder that no agent became ready in isn't offered", () => {
+  const failed = { driver: { state: "failed" } };
+  const resumable = { driver: { state: "failed", resume: true } };
+  const offered = (agents: object[]) =>
+    recentPlaces(placed([hosted], agents)).map((p) => p.folder);
+  assert.deepEqual(offered([ran("1", "host", "~/typo", failed)]), [""]);
+  // One that was ready once failed later: the folder works.
+  assert.deepEqual(offered([ran("1", "host", "~/s", resumable)]), ["s"]);
+  const agents = [
+    ran("1", "host", "~/s"),
+    ran("2", "host", "~/s", failed),
+    ran("3", "host", "~/typo", failed),
+  ];
+  assert.deepEqual(offered(agents), ["s"]);
+  const model = placed([hosted], agents);
+  assert.equal(deadPlace(model, { box: "host", folder: "typo" }), true);
+  assert.equal(deadPlace(model, { box: "host", folder: "s" }), false);
+  // Nothing was tried there yet.
+  assert.equal(deadPlace(model, { box: "host", folder: "new" }), false);
 });
 
 test('a folder named "~" isn\'t the home', () => {

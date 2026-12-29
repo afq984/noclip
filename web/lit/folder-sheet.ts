@@ -6,6 +6,8 @@ import { attachmentName } from "../shared/chat.ts";
 import type { Box } from "../shared/protocol.ts";
 import {
   homeRelative,
+  mountedPlaces,
+  mountedFrom,
   shownFolder,
   usedPlaces,
   type Place,
@@ -110,7 +112,7 @@ export class HubFolderSheet extends SheetElement {
   }
   private typedForm(boxes: Box[]) {
     const folder = typedFolder(this.typed);
-    return html`${this.targetRow(boxes)}
+    return html`${this.targetRow(boxes)} ${this.mounts()}
       <form
         class="new-box-form"
         @submit=${(event: Event) => {
@@ -133,6 +135,31 @@ export class HubFolderSheet extends SheetElement {
         </button>
       </form>`;
   }
+  private folderRow(folder: string, shown: string) {
+    return html`<li>
+      <button
+        type="button"
+        class="folder-row"
+        @click=${() => this.choose(folder)}
+      >
+        ${icon("folder")}<span class="folder-name"
+          ><bdi
+            >${attachmentName(shown === "~" ? "Home" : (shown.split("/").filter(Boolean).at(-1) ?? "Home"))}</bdi
+          ></span
+        ><span class="folder-to"><bdi>${attachmentName(shown)}</bdi></span>
+      </button>
+    </li>`;
+  }
+  /** A box's mounted folders, above the field where its path would have to be known. */
+  private mounts() {
+    const box = this.model.boxes.find((b) => b.box === this.box);
+    const places = box ? mountedPlaces(box) : [];
+    if (!places.length) return nothing;
+    return html`<h3 class="folder-h" id="mounted">Bind-mounted folders</h3>
+      <ul class="folder-rows folder-used" aria-labelledby="mounted">
+        ${places.map(({ folder }) => this.folderRow(folder, mountedFrom(box, folder)!))}
+      </ul>`;
+  }
   /** At most five other folders an agent ran in on the host, last first. */
   private usedBefore() {
     const seen = new Set(
@@ -151,24 +178,7 @@ export class HubFolderSheet extends SheetElement {
     if (!used.length) return nothing;
     return html`<h3 class="folder-h" id="used-before">Used before</h3>
       <ul class="folder-rows folder-used" aria-labelledby="used-before">
-        ${used.map(
-          (folder) =>
-            html`<li>
-              <button
-                type="button"
-                class="folder-row"
-                @click=${() => this.choose(folder)}
-              >
-                ${icon("folder")}<span class="folder-name"
-                  ><bdi
-                    >${attachmentName(folder.split("/").filter(Boolean).at(-1) ?? "Home")}</bdi
-                  ></span
-                ><span class="folder-to"
-                  ><bdi>${attachmentName(shownFolder(folder))}</bdi></span
-                >
-              </button>
-            </li>`,
-        )}
+        ${used.map((folder) => this.folderRow(folder, shownFolder(folder)))}
       </ul>`;
   }
   private browse(boxes: Box[]) {

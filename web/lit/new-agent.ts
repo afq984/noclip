@@ -9,6 +9,7 @@ import {
   notThere,
   picks,
   firstPlace,
+  mountedFrom,
   recentPlaces,
   samePlace,
   shownFolder,
@@ -52,6 +53,8 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
   }
   private startButton: HTMLButtonElement | undefined;
   private ticked = "";
+  /** The remembered places have been looked over, once what there is was known. */
+  private looked = false;
   /** How much of the list lay from the top of the screenful to its end, before a render. */
   private rest: number | undefined;
   @state() private accessor longRefusal: Refusal | undefined;
@@ -78,6 +81,10 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     });
   }
   protected willUpdate() {
+    if (!this.looked && this.model.ready && !this.model.agentStart.held) {
+      this.looked = true;
+      this.model.agentStart.forgetDead(this.model);
+    }
     const list = this.querySelector(".places");
     this.rest = list ? list.scrollHeight - list.scrollTop : undefined;
   }
@@ -185,9 +192,12 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     const host = box.kind === "host";
     const ticked = m.agentStart.place(m);
     const on = ticked?.box === place.box && ticked.folder === place.folder;
+    const from = mountedFrom(box, place.folder);
     const name =
-      place.folder.split("/").filter(Boolean).at(-1) ??
-      (host ? "Home" : box.label);
+      from === "~"
+        ? "Home"
+        : ((from ?? place.folder).split("/").filter(Boolean).at(-1) ??
+          (host ? "Home" : box.label));
     // Why it takes no agent now, as its heading says it.
     const note = this.placeNote(box);
     return html`<button
@@ -201,8 +211,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
       <span class="place-name"><bdi>${attachmentName(name)}</bdi></span>
       <span class="place-where"
         >${boxName(box)} ·
-        <bdi>${attachmentName(shownFolder(place.folder))}</bdi
-        >${note ? ` · ${note}` : ""}</span
+        ${from ? "mounted from " : nothing}<bdi>${attachmentName(from ?? shownFolder(place.folder))}</bdi>${note ? ` · ${note}` : ""}</span
       >
       <span class="place-tick" aria-hidden="true">${on ? "✓" : ""}</span>
     </button>`;
