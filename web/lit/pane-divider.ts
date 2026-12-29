@@ -12,7 +12,13 @@ const paneLeast = 480;
 /** Where this device keeps the share. */
 const key = "noclip.conversation-share";
 
+/** What storage didn't take: it holds until the page is gone. */
+let unkept: { share: number | undefined } | undefined;
+/** The share on screen. */
+let current: number | undefined;
+
 function saved() {
+  if (unkept) return unkept.share;
   try {
     const share = Number(localStorage.getItem(key));
     return share > 0 && share < 1 ? share : undefined;
@@ -26,12 +32,14 @@ function save(share: number | undefined) {
   try {
     if (share === undefined) localStorage.removeItem(key);
     else localStorage.setItem(key, String(share));
+    unkept = undefined;
   } catch {
-    // It holds until the page is gone.
+    unkept = { share };
   }
 }
 
 function show(share: number | undefined) {
+  current = share;
   const root = document.documentElement;
   root.toggleAttribute("data-conv-sized", share !== undefined);
   if (share === undefined) root.style.removeProperty("--conv-share");
@@ -43,7 +51,7 @@ type Drag = {
   /** Where it began, to count from. */
   x: number;
   width: number;
-  /** What was saved then, which Escape goes back to. */
+  /** What was on screen then, which Escape goes back to. */
   before: number | undefined;
   /** What the drag has come to, once it has moved. */
   share?: number;
@@ -73,14 +81,14 @@ export class HubPaneDivider extends LitElement {
     this.addEventListener("lostpointercapture", this.cancel);
     this.addEventListener("dblclick", this.reset);
     this.addEventListener("keydown", this.key);
-    window.addEventListener("resize", this.tell);
+    window.addEventListener("resize", this.resized);
     // Where it stands is known once the page is laid out.
     requestAnimationFrame(this.tell);
   }
 
   disconnectedCallback() {
     this.cancel();
-    window.removeEventListener("resize", this.tell);
+    window.removeEventListener("resize", this.resized);
     super.disconnectedCallback();
   }
 
@@ -125,6 +133,13 @@ export class HubPaneDivider extends LitElement {
     this.setAttribute("aria-valuetext", `${Math.round(width)} pixels`);
   };
 
+  /** A drag counts from where it began, which a window that changes moves: the list comes or
+   * goes. So it ends there, and saves nothing. */
+  private resized = () => {
+    this.cancel();
+    this.tell();
+  };
+
   /** Gives the conversation this width, as far as the limits let it, and says as what share. */
   private widen(width: number) {
     const { room } = this.measure();
@@ -149,7 +164,7 @@ export class HubPaneDivider extends LitElement {
       pointer: event.pointerId,
       x: event.clientX,
       width: this.measure().width,
-      before: saved(),
+      before: this.next ? this.next.share : current,
     };
     document.documentElement.toggleAttribute("data-conv-dragging", true);
     window.addEventListener("keydown", this.dragKey, true);
@@ -206,10 +221,12 @@ export class HubPaneDivider extends LitElement {
       Home: least,
       End: room - paneLeast,
     }[event.key];
-    if (to !== undefined) save(this.widen(to));
-    else if (event.key === "Enter") this.reset();
-    else return;
+    if (to === undefined && event.key !== "Enter") return;
     event.preventDefault();
+    // While it's dragged, the pointer alone sets it.
+    if (this.drag) return;
+    if (to !== undefined) save(this.widen(to));
+    else this.reset();
   };
 
   protected render() {

@@ -155,6 +155,87 @@ test("Escape ends a drag where it began, and the file stays open", async ({
   await expect(view(page)).toHaveCount(0);
 });
 
+const key = "noclip.conversation-share";
+const kept = (page: Page) =>
+  page.evaluate((key) => localStorage.getItem(key), key);
+
+test("a window that changes under a drag ends it, and nothing is saved", async ({
+  page,
+}) => {
+  // Across 1400 px the list comes, and the line moves with it.
+  await page.setViewportSize({ width: 1399, height: 800 });
+  await open(page);
+  await hold(page, 60);
+  await expect.poll(() => width(page)).toBe(599);
+  await page.setViewportSize({ width: 1401, height: 800 });
+  await expect.poll(() => width(page)).toBe(420);
+  await page.mouse.move(610, 300);
+  await page.mouse.up();
+  await expect.poll(() => width(page)).toBe(420);
+  expect(await kept(page)).toBeNull();
+});
+
+test("Escape goes back to what was on screen, whatever another tab saved", async ({
+  page,
+}) => {
+  await open(page);
+  await divider(page).press("End");
+  await expect.poll(() => width(page)).toBe(1152);
+  await page.evaluate((key) => localStorage.setItem(key, "0.3"), key);
+  await hold(page, -200);
+  await expect.poll(() => width(page)).toBe(952);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect.poll(() => width(page)).toBe(1152);
+});
+
+test("a width that storage doesn't take holds until the page is gone", async ({
+  page,
+}) => {
+  await open(page);
+  await page.evaluate((key) => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (name, value) {
+      if (name === key) throw new Error("full");
+      set.call(this, name, value);
+    };
+  }, key);
+  await drag(page, -200);
+  await expect.poll(() => width(page)).toBe(572);
+  await view(page).getByRole("button", { name: "Close file" }).click();
+  await page.locator("a.file-link").click();
+  await expect.poll(() => width(page)).toBe(572);
+});
+
+test("the width keys do nothing during a drag", async ({ page }) => {
+  await open(page);
+  await divider(page).focus();
+  for (const press of [
+    "Home",
+    "End",
+    "ArrowLeft",
+    "Shift+ArrowRight",
+    "Enter",
+  ]) {
+    await hold(page, -100);
+    const at = await width(page);
+    await page.keyboard.press(press);
+    await page.mouse.up();
+    // What's on screen is what was saved.
+    const share = Number(await kept(page));
+    await expect.poll(() => width(page)).toBeCloseTo(share * 1632, 0);
+    expect(await width(page)).toBeCloseTo(at, 0);
+    await divider(page).press("Enter");
+    await expect.poll(() => width(page)).toBe(772);
+  }
+  await hold(page, -100);
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect.poll(() => width(page)).toBe(772);
+  expect(await kept(page)).toBeNull();
+});
+
 test("a press that doesn't move saves nothing", async ({ page }) => {
   await open(page);
   await drag(page, 0);
