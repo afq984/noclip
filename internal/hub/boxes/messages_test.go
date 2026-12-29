@@ -78,3 +78,22 @@ func TestMessagingByBox(t *testing.T) {
 		}
 	}
 }
+
+// All three harnesses take this text. Version 1 has no command, and even
+// a box offering agent messages can't present a change.
+func TestStockTextPresent(t *testing.T) {
+	for _, harness := range []string{"claude", "codex", "agy"} {
+		for _, box := range []string{launch.HostID, "b-one"} {
+			s := start{startKey: startKey{Box: box}, startIntent: startIntent{Harness: harness}}
+			for _, version := range []int64{1, 2} {
+				s.StockVersion = version
+				text := stockText(&s)
+				for _, word := range []string{"noclip-msg present --title", "--jj REV", "git diff", "OLD NEW", "--change"} {
+					if strings.Contains(text, word) != (box == launch.HostID && version == 2) {
+						t.Fatalf("%s %s v%d: %q in %q", harness, box, version, word, text)
+					}
+				}
+			}
+		}
+	}
+}

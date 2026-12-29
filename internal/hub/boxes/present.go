@@ -18,10 +18,13 @@ import (
 	"github.com/afq984/noclip/internal/msgwire"
 )
 
+// OffersChanges keeps the agent's instructions, command and app in step.
+func OffersChanges(box string) bool { return box == "host" }
+
 // present reads only the submitted bytes. No label or jj ID names anything
 // for the hub to open. Finish parsing before taking the database writer.
 func (x *msgServer) present(me asker, q msgwire.Request, line []byte) msgwire.Answer {
-	if x.box != "host" {
+	if !OffersChanges(x.box) {
 		return sayNo("not_supported", "Presenting changes isn't available here.")
 	}
 	number, valid := changes.Number(q.Change)

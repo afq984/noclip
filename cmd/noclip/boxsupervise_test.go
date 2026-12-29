@@ -206,7 +206,8 @@ func TestServeRefreshesMessages(t *testing.T) {
 read -r init || exit 1
 id=${init#*\"request_id\":\"}; id=${id%%\"*}
 printf '{"type":"control_response","response":{"request_id":"%s","subtype":"success"}}\n' "$id"
-touch "$HOME/ready"
+printf '%s\n' "$@" >"$HOME/args"
+mv "$HOME/args" "$HOME/ready"
 while [ ! -e "$HOME/go" ]; do sleep .02; done
 printf '%s\n' '--- a' '+++ b' '@@ -1 +1 @@' '-old' '+new' | noclip-msg present --title Upgrade >"$HOME/result.tmp" 2>&1
 mv "$HOME/result.tmp" "$HOME/result"
@@ -240,7 +241,9 @@ exec cat >/dev/null
 	p := s.phone(t)
 	p.send(t, map[string]any{"t": "agent.start", "box": "host", "harness": "claude", "key": "before"})
 	p.until(t, func() bool { return p.last["ok"] != nil })
-	file(home + "/ready")
+	if args := file(home + "/ready"); !strings.Contains(args, "noclip-msg present --title") {
+		t.Fatal("agent not told about present")
+	}
 	p.c.CloseNow()
 	s.stop()
 	msg := s.root + "/data/noclip/box-programs/noclip-msg"
