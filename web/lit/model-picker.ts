@@ -122,8 +122,8 @@ function end(
   </div>`;
 }
 
-/** At a desk it stands above the button that opens it (style.css), and nothing in it moves by
- * itself: it keeps the height it had with the first list.
+/** At a desk it stands above the button that opens it (style.css). It keeps the height it had with
+ * the first list, so no model moves under a finger as the levels go and come.
  *
  * It keeps the marked model in view: when the picker opens, amid its neighbours; when the mark
  * moves; and when the end of the sheet grows over it. The title and × stay above the models. */
@@ -163,39 +163,49 @@ class PickerSheet extends SheetElement {
   }
   private place = () => {
     const at = this.button?.getBoundingClientRect();
-    if (!at) return;
-    this.style.setProperty("--picker-left", `${at.left}px`);
-    this.style.setProperty("--picker-top", `${at.top}px`);
-    this.style.removeProperty("--picker-height");
-    this.keepHeight();
+    if (at) {
+      this.style.setProperty("--picker-left", `${at.left}px`);
+      this.style.setProperty("--picker-top", `${at.top}px`);
+    }
+    // Only another width takes another height; a keyboard that goes gives more room.
+    if (this.wide !== innerWidth) this.kept = 0;
+    this.wide = innerWidth;
+    if (this.settled) this.keepHeight();
   };
+  /** The first list is there. */
+  private settled = false;
+  private wide = 0;
+  private kept = 0;
   private keepHeight() {
-    if (
-      this.style.getPropertyValue("--picker-height") ||
-      !this.querySelector(".model-row")
-    )
-      return;
+    this.style.removeProperty("--picker-height");
     const { height } = this.querySelector(".sheet")!.getBoundingClientRect();
-    this.style.setProperty("--picker-height", `${height}px`);
+    this.kept = Math.max(this.kept, height);
+    this.style.setProperty("--picker-height", `${this.kept}px`);
   }
-  /** ↑ and ↓ go through the rows and the levels, from the marked one on. */
+  /** ↑ and ↓ go through the rows and the levels, from the marked one on; ← and → through the
+   * levels, which stand side by side. */
   protected keys(event: KeyboardEvent) {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const across = event.key === "ArrowLeft" || event.key === "ArrowRight";
+    if (!across && event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    if (across && !document.activeElement?.matches(".effort-choice")) return;
     event.preventDefault();
     const all = [
       ...this.querySelectorAll<HTMLElement>(
-        ":is(.model-row, .effort-choice):not(:disabled)",
+        `:is(${across ? "" : ".model-row, "}.effort-choice):not(:disabled)`,
       ),
     ];
     const at = all.indexOf(document.activeElement as HTMLElement);
     const next =
       at < 0
         ? Math.max(0, all.indexOf(this.marked as HTMLElement))
-        : at + (event.key === "ArrowDown" ? 1 : -1);
+        : at + (/Down|Right/.test(event.key) ? 1 : -1);
     all.at(next % all.length)?.focus();
   }
   protected updated() {
-    this.keepHeight();
+    if (!this.settled && this.querySelector(".model-row")) {
+      this.settled = true;
+      this.keepHeight();
+    }
     const sheet = this.querySelector<HTMLElement>(".sheet")!,
       end = this.querySelector<HTMLElement>(".model-end")?.offsetHeight ?? 0,
       head = this.querySelector<HTMLElement>(".model-title")!.offsetHeight,

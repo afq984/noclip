@@ -89,6 +89,34 @@ test("a press applies at once, and the picker stays", async ({ page }) => {
   await expect(picker(page)).toHaveCount(0);
 });
 
+for (const viewport of [
+  { width: 390, height: 844 },
+  { width: 1106, height: 723 },
+])
+  test(`no model moves as the levels go and come, ${viewport.width} px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await picking(page);
+    const places = async () => [
+      await picker(page).boundingBox(),
+      ...(await Promise.all(
+        (await models(page).all()).map((row) => row.boundingBox()),
+      )),
+    ];
+    const before = await places();
+    await model(page, "Small 1.5").click();
+    await expect(efforts(page)).toHaveCount(0);
+    expect(await places()).toEqual(before);
+    // Nor as a phone's keyboard goes, or comes.
+    await page.setViewportSize({ ...viewport, height: viewport.height - 40 });
+    await page.setViewportSize(viewport);
+    await expect.poll(places).toEqual(before);
+    await model(page, "Medium 2.0").click();
+    await expect(efforts(page)).toHaveCount(3);
+    expect(await places()).toEqual(before);
+  });
+
 test("a tick marks what's chosen, and no word moves for it", async ({
   page,
 }) => {
@@ -888,23 +916,6 @@ test.describe("desk", () => {
     await expect(button(page)).toHaveAttribute("aria-expanded", "false");
   });
 
-  test("no row moves as the levels go and come", async ({ page }) => {
-    await picking(page);
-    const places = async () => [
-      await picker(page).boundingBox(),
-      ...(await Promise.all(
-        (await models(page).all()).map((row) => row.boundingBox()),
-      )),
-    ];
-    const before = await places();
-    await model(page, "Small 1.5").click();
-    await expect(efforts(page)).toHaveCount(0);
-    expect(await places()).toEqual(before);
-    await model(page, "Medium 2.0").click();
-    await expect(efforts(page)).toHaveCount(3);
-    expect(await places()).toEqual(before);
-  });
-
   test("the arrow keys go from the chosen model through the rest", async ({
     page,
   }) => {
@@ -916,6 +927,12 @@ test.describe("desk", () => {
     await page.keyboard.press("ArrowUp");
     await page.keyboard.press("ArrowUp");
     await expect(effort(page, "high")).toBeFocused();
+    // The levels stand side by side.
+    await page.keyboard.press("ArrowLeft");
+    await expect(effort(page, "medium")).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    await expect(effort(page, "low")).toBeFocused();
   });
 });
 
