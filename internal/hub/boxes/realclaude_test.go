@@ -78,6 +78,18 @@ func TestRealClaudeInBox(t *testing.T) {
 	if got := state(); got != "live " {
 		t.Fatal("after its turn the agent reads", got)
 	}
+	// The model counted a token of input and one of output. Where Claude Code compacts,
+	// it was asked.
+	fill := func() *hub.Context {
+		a, err := readAgent(t.Context(), f.db, id, agent)
+		check(t, err)
+		return a.Context
+	}
+	until(t, "how full the context is", func() bool { return fill() != nil })
+	full := *fill()
+	if t.Log("of the context,", full); full.Used != 2 || full.Limit < 100_000 {
+		t.Fatal("the context reads", full)
+	}
 
 	// Stop, with a turn under way.
 	say("second", "@slow")
@@ -89,6 +101,9 @@ func TestRealClaudeInBox(t *testing.T) {
 	f.shows(t, id, "stopped  ")
 	if got := state(); got != "stopped " {
 		t.Fatal("after the Stop the agent reads", got)
+	}
+	if got := fill(); got == nil || got.Limit != full.Limit {
+		t.Fatal("after the Stop the context reads", got)
 	}
 	var inputs string
 	check(t, f.db.DB.QueryRow("SELECT group_concat(outcome, ' ') FROM box_inputs").Scan(&inputs))

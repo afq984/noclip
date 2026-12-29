@@ -1729,9 +1729,9 @@ for (const size of sizes)
     await expect(sentence).toBeHidden();
     const choose = screen.getByText("Choose where it should run.");
     await expect(choose).toBeVisible();
-    // A line, not the icon at its own size.
+    // Lines, three at most on a phone, not the icon at its own size.
     const line = await screen.locator(".host-note").boundingBox();
-    expect(line!.height).toBeLessThan(50);
+    expect(line!.height).toBeLessThan(70);
     const home = screen.getByRole("button", { name: /Home/ });
     const before = await home.boundingBox();
     await home.click();

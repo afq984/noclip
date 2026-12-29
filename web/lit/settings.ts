@@ -1,4 +1,5 @@
 import { LitElement, html, nothing } from "lit";
+import { icon } from "./icons.ts";
 import { customElement, property, state } from "lit/decorators.js";
 import { SignalWatcher } from "@lit-labs/signals";
 import type { HubStore } from "./model.ts";
@@ -97,7 +98,9 @@ export class HubSettings extends SignalWatcher(LitElement) {
           ? html`<h2 class="section-heading">Approvals</h2>
               <p class="muted">
                 Held command approvals wait up to 10 minutes for your devices.
-                An agent's own switch, in its ⋯ sheet, overrides this.
+                An agent's own switch, in its
+                <span class="drawn">${icon("more")}</span
+                ><span class="sr-only">More</span> sheet, overrides this.
               </p>
               <div class="set-group">
                 ${m.approvalDefaults.map(

@@ -2,6 +2,8 @@
 // docs/design/agent-messages.md.
 package msgwire
 
+import "strings"
+
 // A run's environment, and where the hub's socket is in a box.
 const (
 	SocketEnv = "NOCLIP_MSG_SOCKET"
@@ -52,6 +54,7 @@ type Request struct {
 	Title  string `json:"title,omitempty"`
 	Change string `json:"change,omitempty"`
 	Diff   []byte `json:"diff,omitempty"`
+	JJ     *JJ    `json:"jj,omitempty"`
 }
 
 // Answer is the hub's one line back.
@@ -62,14 +65,12 @@ type Answer struct {
 	Name   string  `json:"name,omitempty"`
 	Agents []Agent `json:"agents,omitempty"` // list
 	More   int     `json:"more,omitempty"`   // list: how many were left out
-	// Change and the rest are what present made. With Same, the diff is that of
-	// the latest revision, which Revision names: nothing was made.
+	// What present made.
 	Change   string `json:"change,omitempty"`
 	Revision int    `json:"revision,omitempty"`
 	Files    int    `json:"files,omitempty"`
 	Added    int    `json:"added,omitempty"`
 	Removed  int    `json:"removed,omitempty"`
-	Same     bool   `json:"same,omitempty"`
 	Error    string `json:"error,omitempty"`
 	Message  string `json:"message,omitempty"` // for the agent to act on
 }
@@ -80,4 +81,28 @@ type Agent struct {
 	Name  string `json:"name"`
 	State string `json:"state"`
 	Since int64  `json:"since"` // Unix milliseconds, 0 if unknown
+}
+
+// JJ identifies the commit the caller diffed. These are labels supplied
+// by the agent, never instructions for the hub to access a repository.
+type JJ struct {
+	Commit  string   `json:"commit"`
+	Change  string   `json:"change"`
+	Parents []string `json:"parents"`
+}
+
+func (j JJ) Valid() bool {
+	id := func(s, alphabet string, n int) bool {
+		return len(s) == n && strings.Trim(s, alphabet) == ""
+	}
+	const hex = "0123456789abcdef"
+	if !id(j.Commit, hex, 40) || !id(j.Change, "zyxwvutsrqponmlk", 32) || j.Parents == nil || len(j.Parents) > 100 {
+		return false
+	}
+	for _, p := range j.Parents {
+		if !id(p, hex, 40) {
+			return false
+		}
+	}
+	return true
 }

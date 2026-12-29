@@ -24,7 +24,7 @@ import { hunkLines } from "./code-colours.ts";
 import { filled, fitted, digitsOf, hung } from "./code-lines.ts";
 import "./pictures.ts";
 import { copyOwn } from "./said-line.ts";
-import { stepIcon } from "./icons.ts";
+import { stepIcon, marked } from "./icons.ts";
 import { placeKey } from "./grouping.ts";
 import { boxHold } from "./boxes.ts";
 import { copied } from "./box-copies.ts";
@@ -330,7 +330,7 @@ export class HubEvent extends SignalWatcher(LitElement) {
     const r = this.result;
     if (r && (wentWrong(r) || r.exit || r.status === "stopped"))
       return html`<span class=${`chip ${wentWrong(r) ? "chip--danger" : ""}`}
-        >${outcome(r)}</span
+        >${marked(outcome(r))}</span
       >`;
     // The change that was made, where the result says it: the call has only what was asked for,
     // which says nothing of how many places matched or of what a written file held before.
@@ -338,7 +338,7 @@ export class HubEvent extends SignalWatcher(LitElement) {
     if (diff) return counts(diff);
     if (e.plan?.length) return html`<span class="chip">${done(e.plan)}</span>`;
     const words = r
-      ? outcome(r)
+      ? marked(outcome(r))
       : this.model.agent?.ask?.callId === e.callId
         ? "waiting for you"
         : "";

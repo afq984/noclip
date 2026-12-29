@@ -48,4 +48,10 @@ back and after each Resume (**measured**, by the arguments of its processes and 
 **After a Resume** Antigravity puts a message of its own before the next one, that its subagents and background tasks
 were stopped. The page has it as "System" (**measured**).
 
+**How full the context is** isn't shown. Antigravity reports the tokens in use and a window, in `usage_update`, but not
+where it compacts by itself, and that is far below the window. **Measured** against the stand-in, with its dummy key:
+the window was 1,048,576 for all models tried, and it compacted between 255,702 and 255,956 tokens (24%) with five of
+them and between 511,755 and 512,010 (49%) with a sixth. Its terminal shows that point as the server's default, so with
+a login it may be another. The figures would make sense once Antigravity reports it in the protocol.
+
 **What stays on the computer.** Antigravity keeps each conversation, in plain text, below `~/.gemini/antigravity-cli`.

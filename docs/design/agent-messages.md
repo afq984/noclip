@@ -69,11 +69,14 @@ makes afresh for each invocation and repeats on every retry of it.
 
 ### `present`
 
-Shows the user a change (api.md, "Presented changes"). **The hub doesn't take it yet**, and the command's usage text
-doesn't name it.
+Shows the user a change (api.md, "Presented changes"). The Host trial is off and the command's usage text omits it.
 
 `noclip-msg present --title T [--change c7]` with a diff on standard input, or `… OLD NEW` for two files, whose diff
-the command makes with `diff -u`, so that the hub opens nothing of the agent's.
+the command makes with `diff -u`. It drops leading slashes except on `/dev/null` so that the user can comment on the lines.
+Only the command opens files. With `--jj REV` instead, it resolves one commit in its workspace, then runs
+`jj diff --git -r` on that full commit ID. The optional `jj` object holds `commit`, `change` and the ordered
+`parents` array of at most 100 full commit IDs. The command refuses control characters in jj file names. These are the agent's labels. The hub neither needs the repository nor
+reads evolog in this trial.
 
 ```json
 {"v":1,"op":"present","token":"j-4f1c.9Qm","key":"GEZDGNBVGY3TQOJQGEZA","title":"Answer 400 for an empty path","change":"c7","diff":"LS0tIGEKKysrIGIK…"}
@@ -86,7 +89,11 @@ the command makes with `diff -u`, so that the hub opens nothing of the agent's.
 - `diff` is the diff's bytes (base64 in JSON), at most 1 MiB.
 - `title` is one line of at most 200 code points. `change` adds a revision to that change, whose title stays where
   `title` is left out.
-- `same: true` says that the diff is that of the latest revision, `revision`: nothing was made.
+- Each new command creates a change or adds a revision, even for an identical diff. After an uncertain answer,
+  ask the user to check Changes before running it again. While the revision exists, automatic retries by the same active run
+  use the original encoded request and get the original result. A different request with that key fails.
+  Deleting the change removes the keys too. A delayed creation retry can then make a new change.
+  Appending to a deleted change fails.
 
 ### `list`
 
@@ -139,7 +146,7 @@ acts on two:
 | `unknown` | The hub can't say whether it was saved | repeats it |
 | anything else, such as `token`, `bad_request`, `not_allowed`, `not_running`, `limit` | Final: nothing was saved | stops |
 
-## What the hub must do, so that nothing is sent twice
+## Repeating a start or a send
 
 1. Check the token: its MAC, and that the run is the current one of an agent of the box whose socket this is.
 2. Look the `key` up, among this agent's. A saved one gets the saved answer, before any other check: a repeat

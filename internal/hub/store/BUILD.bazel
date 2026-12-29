@@ -43,6 +43,8 @@ go_library(
         "migrations/ext_0019_agy_prompts_words.sql",
         "migrations/ext_0020_login_rejections.sql",
         "migrations/ext_0021_login_copies.sql",
+        "migrations/ext_0022_codex_commands.sql",
+        "migrations/ext_0023_presented_changes.sql",
     ],
     importpath = "github.com/afq984/noclip/internal/hub/store",
     visibility = ["//:__subpackages__"],

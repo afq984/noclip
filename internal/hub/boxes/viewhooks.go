@@ -8,7 +8,6 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes/agy"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
-	"github.com/afq984/noclip/internal/transcript"
 	rows "github.com/afq984/noclip/internal/transcript/claude"
 	threads "github.com/afq984/noclip/internal/transcript/codex"
 )
@@ -34,7 +33,7 @@ type frameAction struct {
 type viewSources struct {
 	links   func(ctx context.Context, box, session string) (map[int64]agy.Link, error)
 	refused func(context.Context, viewKey) (map[string]agy.Refused, error)
-	said    func(context.Context, viewKey) ([]codex.Asked, *transcript.Notice, error)
+	said    func(context.Context, viewKey) (codex.Said, error)
 }
 
 var unbound = viewHooks{
@@ -55,14 +54,14 @@ var unbound = viewHooks{
 var threadView = viewHooks{
 	newView: func(c *convs, k viewKey, user, session, _ string) view {
 		short := HomeShort(user)
-		return &codexView{codex.NewView(user, session), func(ctx context.Context) ([]codex.Asked, *transcript.Notice, error) {
-			asked, top, err := c.said(ctx, k)
-			if top != nil {
-				for i, folder := range top.LeftOut.Folders {
-					top.LeftOut.Folders[i] = short(folder)
+		return &codexView{codex.NewView(user, session), func(ctx context.Context) (codex.Said, error) {
+			said, err := c.said(ctx, k)
+			if said.Top != nil {
+				for i, folder := range said.Top.LeftOut.Folders {
+					said.Top.LeftOut.Folders[i] = short(folder)
 				}
 			}
-			return asked, top, err
+			return said, err
 		}}
 	},
 	allowed: func(box string) bool { return box == launch.HostID },

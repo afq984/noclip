@@ -52,8 +52,13 @@ export type CardActions = {
 };
 
 const fit = (field: HTMLTextAreaElement) => {
+  const scrolled = field.scrollTop;
   field.style.height = "auto";
   field.style.height = `${field.scrollHeight + 2}px`;
+  // Where it's held to less than its words, as above a phone's keyboard, it stays where it
+  // was, or at the end with the cursor there.
+  field.scrollTop =
+    field.selectionEnd === field.value.length ? field.scrollHeight : scrolled;
 };
 
 /** What a comment on selected text says above its words: by the lines the text has now, where
@@ -151,6 +156,8 @@ export function commentCard(
       @input=${(event: Event) => {
         const field = event.target as HTMLTextAreaElement;
         fit(field);
+        // The buttons stay in sight as the words grow.
+        field.closest(".comment")!.scrollIntoView({ block: "nearest" });
         actions.type(field.value);
       }}
       @keydown=${(event: KeyboardEvent) => enterToSend(event, actions.done)}

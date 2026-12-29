@@ -54,7 +54,7 @@ type inputLine struct {
 // A prompt the relay didn't write returns to its hold in wire format.
 // Use its saved version even when the harness is no longer offered.
 func (l inputLine) heldText() string {
-	if l.LineVersion == textVersion {
+	if l.LineVersion == textVersion || l.LineVersion == slashVersion || l.LineVersion == skillVersion {
 		var text string
 		if json.Unmarshal(l.Body, &text) == nil {
 			return text
@@ -226,7 +226,7 @@ func rawInput(k child, q request, body []byte, hold bool) (input, error) {
 }
 
 // The step key, not the input number, identifies a startup write. Refusals can
-// intervene. Codex's thread write also acknowledges initialize and asks for models.
+// intervene. Codex's thread write also acknowledges initialize, and asks for skills and models.
 var startSteps = map[string]struct {
 	key   string
 	after int64
@@ -234,7 +234,7 @@ var startSteps = map[string]struct {
 }{
 	"initialize": {"init:", 0, 1},
 	"handshake":  {"handshake:", 0, 1},
-	"thread":     {"thread:", 1, 3},
+	"thread":     {"thread:", 1, 4},
 	"session":    {"session:", 1, 1},
 }
 
@@ -481,7 +481,7 @@ func allocate(ctx context.Context, c *sql.Conn, w *input, send *bool, hold bool,
 // anyTurn says that a kind of request isn't tied to the open turn.
 func anyTurn(kind string) bool {
 	switch kind {
-	case "refuse", "models", "settings", "model", "effort":
+	case "refuse", "models", "settings", "context", "skills", "model", "effort":
 		return true
 	}
 	return false
@@ -587,6 +587,10 @@ func takeBack(ctx context.Context, c *sql.Conn, w input, stopped bool) error {
 		line, err := heldLine("codex", w.LineID, w.heldText())
 		if err != nil {
 			return err
+		}
+		line.LineVersion = textVersion // and what it was found to be, it stays
+		if codex.PromptSkill(w.Body) != nil {
+			line.LineVersion = skillVersion
 		}
 		if err := changeOne(ctx, c, "UPDATE box_requests SET body=?,line_version=?,line_bytes=? WHERE box=? AND hub_id=? AND state='dispatched'",
 			line.Body, line.LineVersion, len(line.Body), w.Box, w.HubID); err != nil {

@@ -34,9 +34,17 @@ function fit(left = false) {
   height = view.height;
   root.style.setProperty("--app-height", `${height}px`);
   // A card with less room may have scrolled its field out of sight.
-  requestAnimationFrame(() =>
-    document.activeElement?.scrollIntoView({ block: "nearest" }),
-  );
+  requestAnimationFrame(() => {
+    const at = document.activeElement;
+    // Words that now scroll in their field show where the cursor is, at their end.
+    if (
+      at instanceof HTMLTextAreaElement &&
+      at.selectionEnd === at.value.length
+    )
+      at.scrollTop = at.scrollHeight;
+    // Of a comment the whole card, so that its buttons come too.
+    (at?.closest(".comment") ?? at)?.scrollIntoView({ block: "nearest" });
+  });
 }
 
 if (typeof window !== "undefined" && window.visualViewport) {

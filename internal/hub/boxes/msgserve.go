@@ -135,7 +135,7 @@ func (x *msgServer) serve(c net.Conn) {
 	var q msgwire.Request
 	a := sayNo("bad_request", unreadable)
 	if err == nil && json.Unmarshal(line, &q) == nil && q.V == msgwire.Version {
-		a = x.answer(q, late)
+		a = x.answer(q, line, late)
 	}
 	if out, err := json.Marshal(a); err == nil {
 		c.Write(append(out, '\n'))
@@ -150,7 +150,7 @@ func sayNo(code, message string) msgwire.Answer { return msgwire.Answer{Error: c
 // user's, which is no agent's ID.
 type asker struct{ agent, run, starter string }
 
-func (x *msgServer) answer(q msgwire.Request, late <-chan time.Time) msgwire.Answer {
+func (x *msgServer) answer(q msgwire.Request, line []byte, late <-chan time.Time) msgwire.Answer {
 	// The run has to be the current one of an agent of this socket's box, so
 	// neither another box's token nor a replaced run's is any use here.
 	me, err := asker{}, sql.ErrNoRows
@@ -166,6 +166,8 @@ func (x *msgServer) answer(q msgwire.Request, late <-chan time.Time) msgwire.Ans
 		return sayNo(msgwire.Busy, "noclip can't read its records right now")
 	}
 	switch q.Op {
+	case "present":
+		return x.present(me, q, line)
 	case "list":
 		return x.list(me)
 	case "start", "send":

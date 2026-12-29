@@ -16,7 +16,11 @@ async function open(page: Page, path = idle) {
 /** The ⋯ sheet's "Stop agent…", then the confirmation. */
 async function ask(page: Page) {
   await page.getByRole("button", { name: "More", exact: true }).click();
-  await page.getByRole("button", { name: "Stop agent…" }).click();
+  // At its start: the button that answers comes under its middle, and a second press there at once
+  // is taken for a double tap (press-guard.ts).
+  await page
+    .getByRole("button", { name: "Stop agent…" })
+    .click({ position: { x: 8, y: 8 } });
   return page.getByRole("dialog", { name: "Stop agent" });
 }
 async function confirm(page: Page) {

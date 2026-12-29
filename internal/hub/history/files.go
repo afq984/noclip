@@ -17,6 +17,7 @@ type File struct {
 	Home     string        // the user's
 	Folder   func() string // the one that it started in, or ""
 	Subagent bool
+	Key      string // the conversation whose file is being read
 }
 
 // Mark has the pages marked with what the hub knows. page is asked once for each
@@ -25,7 +26,7 @@ type File struct {
 // Call it before the first read.
 func (c *Computer) Mark(page func(context.Context, File) (mark func([]transcript.Event) []transcript.Event, done func())) {
 	c.resolver.Decorate = func(ctx context.Context, l conv.Located) (func([]transcript.Event) []transcript.Event, func()) {
-		return page(ctx, File{c.resolver.Home, func() string { return c.startFolder(l.Path) }, l.Subagent})
+		return page(ctx, File{c.resolver.Home, func() string { return c.startFolder(l.Path) }, l.Subagent, l.Key})
 	}
 }
 

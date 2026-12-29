@@ -1994,6 +1994,14 @@ export class MockHub {
       this.answerBox(r, a);
       return;
     }
+    if (q.kind === "text" && a.kind === "codex") {
+      // As the hub does it before the message goes.
+      const why = /^\/sweep(\s|$)/.test(q.payload.text) ? "skill_gone" : /^\/compact\s+\S/.test(q.payload.text) ? "takes_no_words" : undefined;
+      if (why) {
+        this.finish(r, "refused", why);
+        return;
+      }
+    }
     // Attachments need a capable receiver.
     const blocks = q.kind === "text" && "blocks" in q.payload ? (q.payload.blocks as PromptBlock[]) : undefined;
     if (blocks && !(this.attach.limits && this.boxes.boxes.some((b) => b.box === a.box?.box && (b.kind === "host" || b.filesIn)))) {
@@ -2049,13 +2057,18 @@ export class MockHub {
     }
     r.receipt = fate ? ["acknowledged"] : ["acknowledged", "started"];
     if (q.kind === "text") {
-      this.append(q.m, a.conv!.key, q.payload.text, r.device, true, r.promptUid, undefined, files, comments);
+      // Codex's conversation has nothing of a compact until it's done.
+      const alone = a.kind === "codex" ? /^\/(compact|review)(\s|$)/.exec(q.payload.text)?.[1] : undefined;
+      if (alone) a.turnAlone = true;
+      if (alone !== "compact")
+        this.append(q.m, a.conv!.key, q.payload.text, r.device, true, r.promptUid, undefined, files, comments);
       this.finish(r, "delivered");
       a.turn = this.boxes.openTurn(a);
       this.setStatus(q.m, q.term, "working");
     } else {
       this.finish(r, "delivered");
       delete a.turn;
+      delete a.turnAlone;
       // The turn's end takes its open questions with it.
       delete a.questions;
       delete a.moreQuestions;

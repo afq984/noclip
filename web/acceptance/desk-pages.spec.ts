@@ -296,4 +296,30 @@ test("New agent has its back arrow where other pages do, and one left edge", asy
   expect(await left(".new-agent .place > svg")).toBe(where);
   // "Choose where it should run.", with no mark before it.
   expect(await left(".host-note > span:not([data-unsaid])")).toBe(where);
+  // So does what's typed.
+  const typed = await page
+    .locator(".new-composer textarea")
+    .evaluate((field) => {
+      const { paddingLeft, borderLeftWidth } = getComputedStyle(field);
+      return Math.round(
+        field.getBoundingClientRect().left +
+          parseFloat(paddingLeft) +
+          parseFloat(borderLeftWidth),
+      );
+    });
+  expect(typed).toBe(where);
+});
+
+test("New agent keeps no empty room under it above a keyboard on the screen", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1106, height: 820 });
+  await page.goto("/new?mock=1&scenario=box-host-mixed");
+  const pane = page.locator(".new-agent");
+  await expect(pane).not.toHaveCSS("padding-bottom", "0px");
+  // As keyboard.ts says what the keyboard leaves.
+  await page.evaluate(() =>
+    document.documentElement.style.setProperty("--app-height", "420px"),
+  );
+  await expect(pane).toHaveCSS("padding-bottom", "0px");
 });

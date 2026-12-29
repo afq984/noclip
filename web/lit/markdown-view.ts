@@ -1,7 +1,7 @@
 import { html, nothing } from "lit";
 import { ifDefined } from "lit/directives/if-defined.js";
 import "./copy-button.ts";
-import { codeParts } from "./code-colours.ts";
+import { lined } from "./code-lines.ts";
 import type { MdBlock, MdItem, MdSpan } from "./markdown.ts";
 import { externalHref, parseMarkdown, spansText } from "./markdown.ts";
 
@@ -206,11 +206,7 @@ export function markdownBlocks(
                 look="tiny"
               ></hub-copy>
             </div>
-            <pre><code>${codeParts(text, lang).map((part) =>
-              part.kind
-                ? html`<span class=${`code-${part.kind}`}>${part.text}</span>`
-                : part.text,
-            )}</code></pre>
+            <pre><code ${lined(text, lang)}></code></pre>
           </div>`,
           opts,
         );

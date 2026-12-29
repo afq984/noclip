@@ -57,9 +57,23 @@ const icons = {
     '<svg aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m10 3.2 7 3.6-7 3.6-7-3.6ZM3 10.2l7 3.6 7-3.6M3 13.6l7 3.6 7-3.6"/></svg>',
   other:
     '<svg aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M16.2 6.6a4.2 4.2 0 0 1-5.6 4.6l-4.8 4.8a1.8 1.8 0 0 1-2.5-2.5l4.8-4.8a4.2 4.2 0 0 1 4.6-5.6l-2.3 2.5.8 2.6 2.6.8Z"/></svg>',
+  clock:
+    '<svg aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.6 1.6"/></svg>',
+  // Stop, as a row of a menu has it: as large as the icons beside it.
+  end: '<svg aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="12" height="12" rx="2.5"/></svg>',
 } as const;
 export function icon(name: keyof typeof icons) {
   return unsafeSVG(icons[name]);
+}
+
+/** Words that begin with a mark, which is drawn: each device draws the character in its own way,
+ * often as a speck. */
+export function marked(words: string) {
+  const name = ({ "◷": "clock", "✕": "close" } as const)[words[0]!];
+  return name
+    ? html`<span class="drawn">${icon(name)}</span
+        >${words.slice(1).trimStart()}`
+    : words;
 }
 
 /** The picture at the start of a step's row. Its word stands beside it, so it says nothing alone. */

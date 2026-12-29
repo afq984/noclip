@@ -429,6 +429,14 @@ test("a change is deleted only once confirmed, and closes where it is open", asy
   await expect(list).toContainText(
     "Deletes it from noclip. Files on the computer stay as they are",
   );
+  // Cancel stands beside what it cancels.
+  const [cancel, act] = await Promise.all(
+    ["Cancel", "Delete change"].map((name) =>
+      list.getByRole("button", { name, exact: true }).boundingBox(),
+    ),
+  );
+  expect(cancel!.y).toBe(act!.y);
+  expect(cancel!.x + cancel!.width).toBeLessThan(act!.x);
   await list.getByRole("button", { name: "Cancel" }).click();
   await remove.click();
   await list.getByRole("button", { name: "Delete change" }).click();

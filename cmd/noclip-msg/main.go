@@ -54,7 +54,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 		fmt.Fprintf(stderr, "noclip-msg: "+format+"\n", a...)
 		return code
 	}
-	q, files, err := parse(args)
+	q, input, err := parse(args)
 	if err != nil {
 		return fail(misused, "%v\n%s", err, usage)
 	}
@@ -69,7 +69,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 		q.Text, err = text(stdin)
 		q.Key = rand.Text()
 	case "present":
-		q.Diff, err = diff(files, stdin)
+		q.Diff, err = input.diff(&q, stdin)
 		q.Key = rand.Text()
 	}
 	if err != nil {
@@ -101,7 +101,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 		case maybe && a.Error == msgwire.BadToken:
 			// Who asks is checked before the key, so this doesn't say
 			// what became of the earlier attempt.
-			return fail(unsure, "%s\n%s", a.Message, mayBeSaved(q.Op))
+			return fail(unsure, "%s\n%s", a.Message, mayBeSaved(q))
 		default:
 			return fail(refused, "%s", a.Message)
 		}
@@ -111,15 +111,20 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 		time.Sleep(t.pause)
 	}
 	if maybe && q.Op != "list" {
-		return fail(unsure, "no answer from noclip (%v). %s", last, mayBeSaved(q.Op))
+		return fail(unsure, "no answer from noclip (%v). %s", last, mayBeSaved(q))
 	}
 	return fail(unreached, "noclip didn't answer for %s (%v). Nothing was saved. Try again later, or end your turn and tell the user.",
 		t.patience, last)
 }
 
-func mayBeSaved(op string) string {
+func mayBeSaved(q msgwire.Request) string {
+	op := q.Op
 	if op == "present" {
-		return "The change may have been presented: present it again, and the answer says so if it was."
+		kind := "change"
+		if q.Change != "" {
+			kind = "revision"
+		}
+		return "Ask the user to check Changes before presenting again. A new command creates another " + kind + "."
 	}
 	if op == "rename" {
 		return "The name may have changed: running the command again does no harm."
@@ -130,19 +135,18 @@ func mayBeSaved(op string) string {
 	return "The message may have been saved. If it matters, send it again and say that it may come twice."
 }
 
-// parse reads the arguments into a request. files are the two that present
-// compares, if it isn't to read a diff.
-func parse(args []string) (q msgwire.Request, files []string, err error) {
+// parse reads the arguments into a request. Only present has a choice of input.
+func parse(args []string) (q msgwire.Request, input presentation, err error) {
 	if len(args) == 0 {
-		return q, nil, errors.New("no command")
+		return q, input, errors.New("no command")
 	}
 	q.Op, args = args[0], args[1:]
 	if q.Op == "present" {
-		files, err = parsePresent(&q, args)
-		return q, files, err
+		err = input.parse(&q, args)
+		return q, input, err
 	}
 	q, err = parseMessage(q, args)
-	return q, nil, err
+	return q, input, err
 }
 
 func parseMessage(q msgwire.Request, args []string) (msgwire.Request, error) {

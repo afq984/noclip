@@ -29,4 +29,4 @@ export const changesNextTurn = (model: HubStore, a: Agent | undefined) =>
 
 /** Whether a message to this box agent goes in between two steps of its turn, or after it. */
 export const goesInMidTurn = (model: HubStore, a: Agent | undefined) =>
-  !!reportOf(model, a?.kind)?.midTurn;
+  !!reportOf(model, a?.kind)?.midTurn && !a?.turnAlone;

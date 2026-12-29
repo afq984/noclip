@@ -8,6 +8,7 @@ import type {
   HubMessage,
   SentFile,
 } from "../shared/protocol.ts";
+import { commandOf } from "./commands.ts";
 import { putBackComments, toWire, type Comment } from "./comments.ts";
 import type { HubStore } from "./model.ts";
 import { notSent } from "./storage.ts";
@@ -119,6 +120,17 @@ export class BoxSends {
     return at
       ? this.all.filter((m) => m.box === at.box && m.agent === at.agent)
       : [];
+  }
+  /** Whether one of this device's messages to the agent waits that is such, up to and with `rid`. */
+  waits(a: Agent | undefined, is: (m: BoxMessage) => boolean, rid?: string) {
+    const all = this.of(a);
+    const end = rid ? all.findIndex((m) => m.rid === rid) + 1 : all.length;
+    return all.slice(0, end).some((m) => m.state?.state === "queued" && is(m));
+  }
+  /** Whether a command waits that gets a turn of its own: what comes after it waits for that. */
+  aloneWaits(model: HubStore, a: Agent | undefined, rid?: string) {
+    const list = model.commands.taken(model, a);
+    return this.waits(a, (m) => !!commandOf(m.text, list)?.alone, rid);
   }
   /** Whether its line says "Sending…": from the tap, unless there's no connection, or the hub
    * has put off it or the one it waits behind. One put off stays held through its retries,

@@ -193,6 +193,140 @@ for (const size of sizes) {
   });
 }
 
+for (const size of sizes)
+  test(`A long line of code goes on further in than it begins, and is copied as written, ${size.name}`, async ({
+    newPage,
+  }) => {
+    const long = "word ".repeat(40).trim();
+    const code = `send(${long})\n\n  two(${long})\n\ttab(${long})\n${" ".repeat(24)}deep(${long})\n/* over\n   two lines */`;
+    const { page, prose } = await answer(
+      newPage,
+      size,
+      `\`\`\`go\n${code}\n\`\`\``,
+    );
+    const block = prose.locator(".code-wrap code");
+    expect(await block.textContent()).toBe(code);
+    await expect(block.locator(".code-comment")).toHaveText([
+      "/* over",
+      "two lines */",
+    ]);
+    // In characters from the block's left edge: where each line begins, and where its rest goes.
+    const [begins, goesOn] = await block.evaluate((el) => {
+      const probe = document.createElement("span");
+      probe.textContent = "0".repeat(10);
+      el.append(probe);
+      const ch = probe.getBoundingClientRect().width / 10;
+      probe.remove();
+      const left = el.closest("pre")!.getBoundingClientRect().left;
+      const pad = parseFloat(getComputedStyle(el.closest("pre")!).paddingLeft);
+      const at = (text: Text, i: number) => {
+        const one = document.createRange();
+        one.setStart(text, i);
+        one.setEnd(text, i + 1);
+        return one.getBoundingClientRect();
+      };
+      const both: [number[], number[]] = [[], []];
+      for (const line of el.children) {
+        const text = line.firstChild as Text;
+        if (!text.data?.includes("(")) continue;
+        const from = text.data.search(/\S/),
+          first = at(text, from);
+        let i = from;
+        while (at(text, i).top < first.bottom) i++;
+        for (const [n, x] of [first.left, at(text, i).left].entries())
+          both[n]!.push(Math.round((x - left - pad) / ch));
+      }
+      return both;
+    });
+    const tab = size.touch ? 2 : 4;
+    expect(begins).toEqual([0, 2, tab, 24]);
+    // After a tab, at a tab stop; and never so far in that no room is left for words.
+    expect(goesOn).toEqual([2, 4, 2 * tab, 16]);
+    expect(
+      await page.evaluate(() => {
+        getSelection()!.selectAllChildren(
+          document.querySelector(".code-wrap code")!,
+        );
+        return getSelection()!.toString();
+      }),
+    ).toBe(code);
+  });
+
+for (const size of sizes)
+  for (const reading of ["the end", "the code's beginning"])
+    test(`Code that comes while the answer is written moves nothing under one who reads ${reading}, ${size.name}`, async ({
+      newPage,
+    }) => {
+      const page = await newPage({
+        viewport: { width: size.width, height: size.height },
+        hasTouch: size.touch,
+        isMobile: size.touch,
+      });
+      await page.goto("/a/box:host/a-6-working?mock=1&scenario=box-host-mixed");
+      await expect(page.getByTestId("app-ready")).toBeAttached();
+      const step = `next(${"argument, ".repeat(12)}last)`;
+      const text = `Here it is.\n\n\`\`\`go\n// ${"Why it is so. ".repeat(8)}\nfunc all() {\n${`\t\t${step} /* why\n    not */\n\n`.repeat(8)}}\n\`\`\`\n\nThat's all.`;
+      // A frame for each piece: two in one could hide what the first one moved.
+      const write = (to: number) =>
+        page.evaluate(
+          async ([before, text]) => {
+            window.__mockHub!.appendEvents("box:host", "claude/a-6-working", [
+              { id: "899:0", kind: "text", text: before! },
+              { id: "900:0", kind: "user", source: "prompt", text: "Go on." },
+              { id: "901:0", kind: "text", text: text! },
+            ]);
+            await new Promise((next) => requestAnimationFrame(next));
+          },
+          ["One line of many.\n\n".repeat(30), text.slice(0, to)],
+        );
+      const first = page.locator(".code-wrap code").first();
+      let to = text.indexOf("next(");
+      await write(to);
+      await expect(first).toBeVisible();
+      const log = page.getByTestId("transcript");
+      const end = reading === "the end";
+      if (!end) {
+        await log.evaluate((el) => (el.scrollTop -= 200));
+        await expect(
+          page.getByRole("button", { name: /Latest/ }),
+        ).toBeVisible();
+      }
+      await log.evaluate((el, end) => {
+        const code = el.querySelector(".code-wrap")!;
+        const top = code.getBoundingClientRect().top;
+        const seen = { from: code.clientHeight, height: 0, off: 0, shrank: 0 };
+        Object.assign(window, { seen });
+        const look = () => {
+          const now = code.isConnected ? code.getBoundingClientRect() : null;
+          const off = !now
+            ? Infinity
+            : end
+              ? el.scrollHeight - el.clientHeight - el.scrollTop
+              : Math.abs(now.top - top);
+          seen.off = Math.max(seen.off, off);
+          seen.shrank = Math.max(seen.shrank, seen.height - (now?.height ?? 0));
+          seen.height = now?.height ?? 0;
+          requestAnimationFrame(look);
+        };
+        look();
+      }, end);
+      while (to < text.length) await write((to += 23));
+      await expect(log).toContainText("That's all.");
+      const seen = await page.evaluate(async () => {
+        await new Promise((next) =>
+          requestAnimationFrame(() => requestAnimationFrame(next)),
+        );
+        return (
+          window as unknown as {
+            seen: Record<"from" | "height" | "off" | "shrank", number>;
+          }
+        ).seen;
+      });
+      expect(seen.height).toBeGreaterThan(seen.from + 300);
+      expect(seen.off).toBeLessThanOrEqual(1);
+      expect(seen.shrank).toBeLessThanOrEqual(1);
+    });
+
 test("Code shows its comments, strings and keywords", async ({ newPage }) => {
   const { prose } = await answer(
     newPage,

@@ -342,7 +342,7 @@ func awaited(ctx context.Context, there func() (bool, error)) error {
 	}
 }
 
-// ask sends an agent a request about its models, to being the model or the effort
+// ask sends an agent a request about its models or its context, to being the model or the effort
 // chosen, and returns once that is saved. An agent that doesn't read its input
 // could hold up the write for good.
 func (r *router) ask(k child, q request, to string) (input, error) {
@@ -350,6 +350,10 @@ func (r *router) ask(k child, q request, to string) (input, error) {
 	if err != nil {
 		return input{}, err
 	}
+	return r.askLine(k, q, line, to)
+}
+
+func (r *router) askLine(k child, q request, line inputLine, to string) (input, error) {
 	sum := sha256.Sum256(line.Body)
 	w := input{child: k, request: q, inputLine: line, LineBytes: len(line.Body), digest: sum[:]}
 	type result struct {
@@ -394,36 +398,49 @@ func (r records) saveAsk(ctx context.Context, w input, to string) (input, bool, 
 	return w, send, nil
 }
 
-// askModels asks an agent what the records lack, beside the loop, since one that
-// doesn't read mustn't hold up the others. It asks once for each change, and again
-// when the box is opened again: the hub may have ended before it had written.
+// askModels asks an agent what the records lack of its models.
 func (x *liveLoop) askModels(ctx context.Context, a *liveAgent) error {
-	if x.tended(a.Process) {
-		return nil // the next pass
-	}
-	if had, _ := x.asked.Swap(a.Run, a.models); had == a.models {
-		return nil
-	}
 	kind := "settings"
 	if a.models == modelsUnknown {
+		kind = "models"
+	}
+	if !x.toAsk(a, kind, a.models) {
+		return nil
+	}
+	if kind == "models" {
 		if lists, err := x.listed(ctx, a); err != nil || !lists {
 			return err
 		}
-		kind = "models"
 	}
-	k, name := a.child, a.Agent
+	x.askBeside(ctx, a, kind, a.models)
+	return nil
+}
+
+// toAsk says whether an agent is to be asked something now: once for each change, and
+// again when the box is opened again, as the hub may have ended before it had written.
+func (x *liveLoop) toAsk(a *liveAgent, kind string, change int64) bool {
+	if x.tended(a.Process) {
+		return false // the next pass
+	}
+	had, _ := x.asked.Swap(a.Run+" "+kind, change)
+	return had != change
+}
+
+// askBeside asks it beside the loop, since an agent that doesn't read mustn't hold up
+// the others.
+func (x *liveLoop) askBeside(ctx context.Context, a *liveAgent, kind string, change int64) {
+	k, name, asked := a.child, a.Agent, a.Run+" "+kind
 	x.beside.Go(func() {
 		_, err := x.ask(k, ofHub(kind), "")
 		if err == nil {
 			x.m.Wake(k.Box)
 			return
 		}
-		x.asked.CompareAndDelete(a.Run, a.models) // the next pass asks again
+		x.asked.CompareAndDelete(asked, change) // the next pass asks again
 		if ctx.Err() == nil && !errors.Is(err, context.Canceled) {
 			log.Printf("box %s: agent %s: not asked for its %s: %v", k.Box, name, kind, err)
 		}
 	})
-	return nil
 }
 
 // listed says whether an agent that began under a hub from before agent_models can

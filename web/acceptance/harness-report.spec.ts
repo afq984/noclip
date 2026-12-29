@@ -174,7 +174,7 @@ test("a lost file keeps the places still with a folder warning for every harness
   );
   await boxes(page, list);
   await expect(screen(page).locator(".host-note > span:visible")).toContainText(
-    "hooks and MCP servers",
+    "Only use folders you trust",
   );
   await screen(page)
     .locator('[data-testid="attach"] + input[type=file]')
@@ -332,8 +332,7 @@ for (const size of [
     }) => {
       const said = screen(page).locator(".host-note > span:visible");
       const can = "Host. It can do anything you can, without asking.";
-      const runs = (name: string) =>
-        `${can} ${name} runs the folder's hooks and MCP servers.`;
+      const runs = `${can} Only use folders you trust: their files can run commands and send your messages and login elsewhere.`;
       const all = ["claude", "codex", "agy"];
       const list = [host(...all), web(...all)];
       const reports = async (own: BoxHarness) => {
@@ -342,13 +341,13 @@ for (const size of [
       };
       await newAgent(page, list);
       await reports(agy);
-      await expect(said).toHaveText(runs("Claude Code"));
+      await expect(said).toHaveText(runs);
       const before = await lie(page);
       for (const [name, words] of [
-        ["Antigravity", runs("Antigravity")],
+        ["Antigravity", runs],
         ["Codex", can],
-        ["Claude Code", runs("Claude Code")],
-        ["Antigravity", runs("Antigravity")],
+        ["Claude Code", runs],
+        ["Antigravity", runs],
       ] as const) {
         await harness(page).selectOption(name);
         await expect(said).toHaveText(words);
@@ -360,7 +359,7 @@ for (const size of [
       expect(note.y + note.height).toBeLessThanOrEqual(typed.y);
       // In a box it says only why nothing starts there, or what the box can reach.
       await place(page, "Box web").click();
-      await expect(said).not.toContainText("hooks");
+      await expect(said).not.toContainText("trust");
       expect(await lie(page)).toEqual(before);
       await reports({ ...agy, places: ["host", "box"] });
       await expect(said).toHaveText(
@@ -368,7 +367,7 @@ for (const size of [
       );
       // A hub that doesn't say it.
       await place(page, "Host ·").click();
-      await expect(said).toHaveText(runs("Antigravity"));
+      await expect(said).toHaveText(runs);
       const { folderPrograms: _, ...silent } = agy;
       await reports(silent);
       await expect(said).toHaveText(can);

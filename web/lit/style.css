@@ -708,6 +708,30 @@ hub-agents .pane-header .reload {
     display: none;
   }
 }
+/* A drawn mark among words (icons.ts), centred on their line. */
+.drawn {
+  display: inline-flex;
+  flex: none;
+  vertical-align: -0.2em;
+  margin-right: 0.25em;
+}
+.drawn > svg {
+  width: 1.2em;
+  height: 1.2em;
+}
+:is(p, .flags, .chip) > .drawn {
+  margin-right: 0;
+}
+.msg-meta > .drawn {
+  margin-right: calc(-1 * var(--space-1));
+}
+.empty-mark {
+  color: var(--text-muted);
+}
+.empty-mark > svg {
+  width: 28px;
+  height: 28px;
+}
 .row .flags {
   color: var(--text-muted);
   font-size: var(--text-sm);
@@ -777,7 +801,8 @@ hub-agents .pane-header .reload {
   }
 }
 .box-act:disabled,
-.box-sheet-act:disabled {
+.box-sheet-act:disabled,
+.sheet-acts > .btn:disabled {
   color: var(--text-muted);
   cursor: default;
 }
@@ -802,8 +827,35 @@ hub-agents .pane-header .reload {
   max-width: 100%;
   white-space: normal;
 }
-.box-sheet-title + :is(.box-sheet-act, .copy-login) {
+.box-sheet-title + .copy-login {
   margin-top: var(--space-4);
+}
+/* What a sheet is for stands at its end, apart from the words: at the right at a desk, and across
+   it on a phone. */
+.box-sheet-act,
+.sheet-acts {
+  display: flex;
+  width: 100%;
+  margin-top: var(--space-5);
+}
+.sheet-acts {
+  gap: var(--space-2);
+}
+.sheet-acts > .btn {
+  flex: 1;
+}
+@media (min-width: 900px) {
+  .box-sheet-act {
+    width: fit-content;
+    max-width: 100%;
+    margin-left: auto;
+  }
+  .sheet-acts {
+    justify-content: flex-end;
+  }
+  .sheet-acts > .btn {
+    flex: none;
+  }
 }
 hub-box-sheet .box-harnesses {
   margin-bottom: var(--space-4);
@@ -848,6 +900,10 @@ hub-new-agent {
   .new-agent-back {
     display: none;
   }
+  /* Nearer the middle of a high window. It still grows upwards only: the message stays put. */
+  .new-agent {
+    padding-bottom: clamp(0px, var(--app-height, 100dvh) / 2 - 18rem, 14rem);
+  }
 }
 /* Under the places on New agent: what the selected place can reach, and why the files can't go yet. */
 .start-notes {
@@ -855,7 +911,7 @@ hub-new-agent {
   grid-auto-rows: minmax(var(--leading-sm), auto);
   /* Its words start where "Where" and the places' marks do, and run to the message's edge: a
      narrow phone needs the width. */
-  padding-left: var(--space-2);
+  padding-left: 14px;
 }
 .start-notes > :is(.host-note, .start-why) {
   margin-right: 0;
@@ -898,8 +954,9 @@ hub-new-agent {
   margin: auto auto
     clamp(0px, var(--app-height, 100dvh) - 25rem, var(--space-3));
 }
+/* All of it starts where the message's own words do. */
 .places-h {
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-3) var(--space-2) 18px;
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   font-weight: var(--weight-medium);
@@ -912,7 +969,7 @@ hub-new-agent {
   column-gap: var(--space-3);
   width: 100%;
   min-height: var(--target);
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-3) var(--space-2) 18px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -1138,8 +1195,14 @@ hub-new-agent {
   padding: 0;
   border: 0;
 }
+/* The tick beside its name. */
+.box-harnesses > .setting-row {
+  justify-content: flex-start;
+  gap: var(--space-3);
+}
 .new-box-form .box-sheet-act {
-  justify-self: start;
+  /* With the form's own gap, as far from the words as on other sheets. */
+  margin-top: calc(var(--space-5) - var(--space-3));
 }
 .new-box-form .box-sheet-act .spinner {
   margin-right: var(--space-2);
@@ -4237,6 +4300,10 @@ hub-agents {
   border-bottom: 0;
   min-height: 44px;
 }
+/* A button as high as a finger needs stands clear of the row's lines. */
+.set-group .setting-row > button {
+  margin-block: var(--space-1);
+}
 .set-acts {
   display: flex;
   flex-wrap: wrap;
@@ -4248,6 +4315,14 @@ hub-agents {
 }
 .set-acts > .text-button:only-child {
   margin-left: calc(-1 * var(--space-3));
+}
+/* On a phone it has a line of its own, and its words begin where the buttons do. */
+@media (max-width: 899px) {
+  .set-acts > .text-button {
+    flex-basis: 100%;
+    margin-inline: calc(-1 * var(--space-3) - 1px);
+    text-align: left;
+  }
 }
 .settings .license-note {
   margin-top: var(--space-6);
@@ -4422,6 +4497,22 @@ hub-screen {
   position: fixed;
   inset: var(--app-top) 0 auto;
   height: var(--app-height);
+}
+/* A file or a change too; at a desk it keeps its place beside the conversation. */
+:root[data-keyboard] .viewer {
+  top: var(--app-top);
+  bottom: auto;
+  height: var(--app-height);
+}
+/* A comment's card fits under the head with its buttons: past that its words scroll. */
+:root[data-keyboard] .viewer .comment textarea {
+  max-height: max(2.75rem, var(--app-height) - var(--header-h) - 8rem);
+}
+/* The bar below gives up its room, as the note under the head does: it has been read before
+   the lines were picked, and it's back with the whole screen. */
+:root[data-keyboard] .viewer > .comment-bar,
+:root[data-keyboard] .viewer-head > .ask-note {
+  display: none;
 }
 .sheet {
   position: relative;
@@ -4761,6 +4852,28 @@ pre {
   padding: 0;
   background: none;
 }
+/* A long line goes on two characters further in than it begins, as in a file or a change, but
+   leaves room for its words where it begins far in. Tabs are as wide as there. */
+.code-line {
+  --tab: 4;
+  --hang: min(
+    16ch,
+    round(
+      up,
+      calc((var(--indent, 0) + var(--tabs, 0) * var(--tab) + 2) * 1ch),
+      calc(var(--stop, 1) * 1ch)
+    )
+  );
+  display: block;
+  padding-left: var(--hang);
+  text-indent: calc(-1 * var(--hang));
+  tab-size: var(--tab);
+}
+@media (max-width: 899px) {
+  .code-line {
+    --tab: 2;
+  }
+}
 /* Over the look's own class, which would set its words beside each other. */
 hub-copy > :is(button, .btn) {
   display: inline-grid;
@@ -4906,6 +5019,10 @@ summary {
 .turn-failed .start-failed-head {
   font-size: var(--text-md);
   line-height: var(--leading-ui);
+}
+/* It stands apart from the answer's time and Copy above it. */
+.said-line + hub-event:has(.turn-failed) {
+  margin-top: var(--space-4);
 }
 /* A button that's only words starts where the words above it do. */
 .start-failed .btn-quiet {
@@ -6145,6 +6262,10 @@ hub-sent-files:has(.file, .thumb + .thumb) {
 .viewer--file .viewer-bar {
   border-bottom: 1px solid var(--border-subtle);
 }
+/* Where the lines meet the screen's edge, the note doesn't. */
+.viewer-head > .ask-note {
+  margin: var(--space-2) var(--space-4);
+}
 .viewer--file[data-box-wait] [download] {
   opacity: 0.5;
   cursor: default;
@@ -6799,7 +6920,7 @@ tr[data-marked="writing"] > :first-child::before {
 }
 .prose:has([data-marked])
   tr.md-part--selected:not([data-marked])
-  > :first-child::before {
+  > :is(td, th):first-child::before {
   content: none;
 }
 /* A table scrolls by itself, and would cut off what lies left of its rows: it reaches further
@@ -7496,7 +7617,9 @@ hub-chat-message {
 .chat-sheet:has(.chat-sheet-head) .prompt-row:hover {
   background: var(--bg-hover);
 }
-.chat-sheet:has(.chat-sheet-head) .prompt-row > span {
+/* Ending in a class: with a bare element here, or a lone `:first-child`, Chromium matches every
+   such element of an answer anew for each line of code that comes. */
+.chat-sheet:has(.chat-sheet-head) .prompt-row > .prompt-words {
   flex: 1;
   min-width: 0;
   overflow: hidden;

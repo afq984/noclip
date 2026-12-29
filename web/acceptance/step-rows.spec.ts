@@ -234,7 +234,7 @@ test("a step that went wrong says so in words", async ({ page }) => {
   const outcomes = [
     ["ok", undefined, "20 lines"],
     ["error", undefined, "failed"],
-    ["error", 2, "✕ exit 2"],
+    ["error", 2, "exit 2"],
     ["denied", undefined, "denied"],
     ["stopped", undefined, "stopped"], // by the user's Interrupt, so not in red
   ] as const;

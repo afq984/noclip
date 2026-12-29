@@ -96,12 +96,13 @@ func ThreadLine(id string, s Start) (adapter.Line, error) {
 }
 
 // PromptLine begins a turn. A model and an effort are for this turn and those after it, and Codex
-// keeps the one that isn't named, also with another model that doesn't have that effort.
-func PromptLine(id, thread, text, model, effort string) (adapter.Line, error) {
-	if !uuid.MatchString(thread) || text == "" || !utf8.ValidString(text) {
+// keeps the one that isn't named, also with another model that doesn't have that effort. The skill
+// is the one that the text names, or nil.
+func PromptLine(id, thread, text string, skill *Skill, model, effort string) (adapter.Line, error) {
+	if !uuid.MatchString(thread) || text == "" || !utf8.ValidString(text) || !skill.good() {
 		return adapter.Line{}, ErrInput
 	}
-	p := object{"threadId": thread, "clientUserMessageId": id, "input": textInput(text)}
+	p := object{"threadId": thread, "clientUserMessageId": id, "input": textInput(text, skill)}
 	for name, v := range map[string]string{"model": model, "effort": effort} {
 		if v != "" {
 			p[name] = v
@@ -111,11 +112,11 @@ func PromptLine(id, thread, text, model, effort string) (adapter.Line, error) {
 }
 
 // SteerLine puts a message into this turn, if it's still the open one.
-func SteerLine(id, thread, turn, text string) (adapter.Line, error) {
-	if !uuid.MatchString(thread) || turn == "" || len(turn) > maxID || !utf8.ValidString(turn) || text == "" || !utf8.ValidString(text) {
+func SteerLine(id, thread, turn, text string, skill *Skill) (adapter.Line, error) {
+	if !uuid.MatchString(thread) || turn == "" || len(turn) > maxID || !utf8.ValidString(turn) || text == "" || !utf8.ValidString(text) || !skill.good() {
 		return adapter.Line{}, ErrInput
 	}
-	return request(id, steer, object{"threadId": thread, "expectedTurnId": turn, "clientUserMessageId": id, "input": textInput(text)})
+	return request(id, steer, object{"threadId": thread, "expectedTurnId": turn, "clientUserMessageId": id, "input": textInput(text, skill)})
 }
 
 const steer = "turn/steer"
@@ -126,19 +127,60 @@ func Steers(line []byte) bool {
 	return json.Unmarshal(line, &l) == nil && l.Method == steer
 }
 
-func textInput(text string) []object {
-	return []object{{"type": "text", "text": text, "text_elements": []any{}}}
+func textInput(text string, skill *Skill) []object {
+	in := []object{{"type": "text", "text": text, "text_elements": []any{}}}
+	if skill != nil {
+		in = append(in, object{"type": "skill", "name": skill.Name, "path": skill.Path})
+	}
+	return in
 }
 
-// PromptText is the text of a PromptLine or a SteerLine, or "" for any other line.
+// PromptText is the text of a PromptLine or a SteerLine, the command that a CompactLine or a
+// ReviewLine is, or "" for any other line.
 func PromptText(line []byte) string {
+	text, _ := prompted(line)
+	return text
+}
+
+// LineRuns is the command of a CompactLine or a ReviewLine, or "" for any other line.
+func LineRuns(line []byte) string {
+	var said struct{ Method string }
+	json.Unmarshal(line, &said)
+	return map[string]string{compactStart: Compact, reviewStart: Review}[said.Method]
+}
+
+// PromptSkill is the skill that goes with that text, or nil.
+func PromptSkill(line []byte) *Skill {
+	_, skill := prompted(line)
+	return skill
+}
+
+func prompted(line []byte) (text string, skill *Skill) {
 	var said struct {
-		Params struct{ Input []struct{ Text string } }
+		Method string
+		Params struct {
+			Input  []struct{ Type, Text, Name, Path string }
+			Target struct{ Instructions string }
+		}
 	}
-	if json.Unmarshal(line, &said) != nil || len(said.Params.Input) != 1 {
-		return ""
+	switch {
+	case json.Unmarshal(line, &said) != nil:
+		return "", nil
+	case said.Method == compactStart:
+		return "/" + Compact, nil
+	case said.Method == reviewStart:
+		return strings.TrimSpace("/" + Review + " " + said.Params.Target.Instructions), nil
+	case len(said.Params.Input) == 0:
+		return "", nil
 	}
-	return said.Params.Input[0].Text
+	in := said.Params.Input
+	switch {
+	case len(in) == 2 && in[1].Type == "skill":
+		skill = &Skill{Name: in[1].Name, Path: in[1].Path}
+	case len(in) != 1:
+		return "", nil
+	}
+	return in[0].Text, skill
 }
 
 func InterruptLine(id, thread, turn string) (adapter.Line, error) {

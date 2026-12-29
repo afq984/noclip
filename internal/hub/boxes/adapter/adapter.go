@@ -65,13 +65,20 @@ type Output struct {
 	Live           []Live
 	Version        int
 	State          []byte
-	Recounted      bool // the work in the background changed
+	Recounted      bool // the work in the background, or how full the context is, changed
 	// Moved is the session that Claude Code went on with after a /clear. The frame
 	// that says so is the last one read: the next ones are that session's.
 	Moved string
 	// Said has the last message of each turn that ended, by the End of its result, for
 	// a harness whose results don't have it. It isn't saved.
 	Said map[int64]Said
+}
+
+// Context is how full an agent's context is, in tokens: at Limit its harness compacts it.
+// Both are the harness's figures, and zero if either isn't known.
+type Context struct {
+	Used  int64 `json:"used"`
+	Limit int64 `json:"limit"`
 }
 
 // Said is the start of a message, of so many bytes in all.

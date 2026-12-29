@@ -1,5 +1,8 @@
 # ~ is expanded by Bazel for these path options (not by a shell).
 startup --output_user_root=~/.cache/bazel
+# A server left in a workspace nobody uses holds gigabytes; Bazel's own limit
+# is three hours.
+startup --max_idle_secs=600
 common --repository_cache=~/.cache/bazel/repository
 build --disk_cache=~/.cache/bazel/disk
 build --@rules_go//go/config:pure

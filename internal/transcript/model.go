@@ -87,15 +87,25 @@ type File struct {
 // files, under the words of a message.
 const CommentsNote = "The quoted lines are the files' text as the user saw it, not the user's words."
 
+// CommentOnChange anchors the quote to the revision and sides the user saw.
+type CommentOnChange struct {
+	ID       string `json:"id"`
+	Revision int    `json:"revision"`
+	Marks    string `json:"marks"`
+	Old      bool   `json:"old,omitempty"`
+	EndOld   bool   `json:"endOld,omitempty"`
+}
+
 // Comment is one of the user's comments on lines of a file.
 type Comment struct {
-	Path    string   `json:"path"`
-	Line    int      `json:"line"`
-	EndLine int      `json:"endLine,omitempty"`
-	Lines   []string `json:"lines"`          // what the user saw there
-	More    int      `json:"more,omitempty"` // lines of the range that Lines leaves out
-	SeenAt  int64    `json:"seenAt"`         // Unix ms
-	Text    string   `json:"text"`
+	Change  *CommentOnChange `json:"change,omitempty"`
+	Path    string           `json:"path"`
+	Line    int              `json:"line"`
+	EndLine int              `json:"endLine,omitempty"`
+	Lines   []string         `json:"lines"`          // what the user saw there
+	More    int              `json:"more,omitempty"` // lines of the range that Lines leaves out
+	SeenAt  int64            `json:"seenAt"`         // Unix ms
+	Text    string           `json:"text"`
 	// Selection is the words that are commented on, where not the whole lines.
 	Selection *Selection `json:"selection,omitempty"`
 }
@@ -248,10 +258,28 @@ func NewProposal(text string) *Proposal {
 	return &Proposal{Clip{Text: text}, hex.EncodeToString(sum[:8])}
 }
 
+// Presented is the card under the step that printed a presentation.
+// Deletion leaves only the printed pair and the deleted mark.
+type Presented struct {
+	Change   string `json:"change"`
+	Revision int    `json:"revision"`
+	Deleted  bool   `json:"deleted,omitempty"`
+	*ChangeInfo
+}
+
+type ChangeInfo struct {
+	Title   string `json:"title"`
+	At      int64  `json:"at"`
+	Files   int    `json:"files"`
+	Added   int    `json:"added"`
+	Removed int    `json:"removed"`
+}
+
 type ToolResult struct {
-	Channel *ChannelResult `json:"channel,omitempty"`
-	CallID  string         `json:"callId"`
-	Status  string         `json:"status"`
+	Presented *Presented     `json:"presented,omitempty"`
+	Channel   *ChannelResult `json:"channel,omitempty"`
+	CallID    string         `json:"callId"`
+	Status    string         `json:"status"`
 	Clip
 	Lines   int     `json:"lines"`
 	Exit    *int    `json:"exit,omitempty"`
@@ -329,6 +357,12 @@ type FileDiff struct {
 	Removed int    `json:"removed"`
 	Hunks   []Hunk `json:"hunks,omitempty"`
 	More    *More  `json:"more,omitempty"`
+	// A presented change can describe a file without showing its contents.
+	Binary       bool   `json:"binary,omitempty"`
+	OldMode      string `json:"oldMode,omitempty"`
+	NewMode      string `json:"newMode,omitempty"`
+	OldNoNewline bool   `json:"oldNoNewline,omitempty"`
+	NewNoNewline bool   `json:"newNoNewline,omitempty"`
 }
 type Hunk struct {
 	Old   [2]int   `json:"old"`

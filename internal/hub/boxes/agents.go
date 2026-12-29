@@ -130,7 +130,9 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 	var begun int64
 	var saved []byte      // the decoder's state, of an attempt that ended unready
 	var background []byte // and what a live one counts in the background
+	var alone bool        // and that its turn is a command's
 	var plans bool        // and that it is in plan mode
+	var full []byte       // how full its context is, or was as it ended
 	var r run
 	var resume, lost, asks, stopped bool
 	var asked bool // a question ended its last turn, and the next message answers it
@@ -153,6 +155,8 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 			THEN json_extract(CAST(p.adapter_state AS TEXT),'$.background') END,
 		CASE WHEN d.disposition='live' AND json_valid(CAST(p.adapter_state AS TEXT))
 			THEN coalesce(json_extract(CAST(p.adapter_state AS TEXT),'$.init.mode')='plan',0) ELSE 0 END,
+		CASE WHEN p.startup='ready' AND json_valid(CAST(p.adapter_state AS TEXT))
+			THEN json_extract(CAST(p.adapter_state AS TEXT),'$.context') END,
 		EXISTS (SELECT 1 FROM box_stream_ranges l WHERE l.box=p.box AND l.instance=p.instance
 			AND l.process=p.process AND l.kind='loss' AND (l.code IN ('unused','cut') OR EXISTS (SELECT 1 FROM box_stream_ranges f
 				WHERE f.box=l.box AND f.instance=l.instance AND f.process=l.process AND f.stream=l.stream AND f.kind='fault'))),
@@ -170,14 +174,15 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 				(SELECT f.reason FROM box_starts z JOIN box_stream_ranges f USING(box,instance,process)
 				WHERE z.box=d.box AND z.job=d.resume_job AND f.kind='fault' AND f.reason GLOB 'auto:*' LIMIT 1)
 			END,''),
-		coalesce(lr.first_at,0),coalesce(lr.last_at,0)
+		coalesce(lr.first_at,0),coalesce(lr.last_at,0),
+		EXISTS (SELECT 1 FROM codex_commands c WHERE c.box=d.box AND c.agent=d.agent AND c.turn=d.turn)
 		FROM box_drivers d JOIN `+starts+` s USING(box,job)
 		LEFT JOIN box_processes p USING(box,instance,process)
 		LEFT JOIN login_rejections lr ON lr.box=d.box AND lr.agent=d.agent
 		WHERE d.box=? AND d.agent=?`, box, agent).Scan(&job, &harness, &r.disposition, &a.Name,
 		&started, &by, &starter, &session, &a.Cwd, &r.outcome, &r.startup,
-		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &asked, &a.CompletionSeq, &home, &saved, &background, &plans, &r.unread, &stopped, &told, &operation, &begun, &note,
-		&a.LoginRejectedSince, &a.LoginRejectedAt); err != nil {
+		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &asked, &a.CompletionSeq, &home, &saved, &background, &plans, &full, &r.unread, &stopped, &told, &operation, &begun, &note,
+		&a.LoginRejectedSince, &a.LoginRejectedAt, &alone); err != nil {
 		return hub.Agent{}, err
 	}
 	a.Kind, a.HarnessName = harness, cmp.Or(report(harness).Name, harness)
@@ -251,7 +256,25 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 		a.Driver.ClosedQuestions, a.Questions, a.MoreQuestions = a.Questions, nil, 0
 	}
 	if turn != "" && a.Driver.State != "initializing" && note == "" { // which takes no Interrupt
-		a.Turn = turnHandle(job, opened)
+		a.Turn, a.TurnAlone = turnHandle(job, opened), alone
+	}
+	if full != nil && a.Driver.Reason == "" { // a Resume goes on with the same context
+		var c struct {
+			hub.Context
+			At int64 // Codex's: where its output said so
+		}
+		if err := json.Unmarshal(full, &c); err != nil {
+			return hub.Agent{}, err
+		}
+		picked := false
+		if report(harness).ModelNextTurn {
+			if err := db.DB.QueryRowContext(ctx, pickedSince, box, agent, job, c.At).Scan(&picked); err != nil {
+				return hub.Agent{}, err
+			}
+		}
+		if c.Used > 0 && c.Limit > 0 && !picked {
+			a.Context = &c.Context
+		}
 	}
 	if a.Driver.State == "live" && a.Driver.Reason == "" && !lost { // else what it does can't be told
 		switch {

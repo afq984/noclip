@@ -42,6 +42,7 @@ type promptRecord struct {
 func (m *Manager) mark(k viewKey, entries []conv.Entry, known map[string]promptRecord) {
 	m.markAgents(k, entries, known)
 	m.listFiles(k, entries)
+	m.markPresented(m.ctx, k, transcript.Key{}, entries)
 }
 
 // markAgents splits joined messages, and sets From on those that aren't all the

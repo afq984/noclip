@@ -35,6 +35,9 @@ func (m *Manager) MarkFile(ctx context.Context, f history.File) (mark func([]tra
 			if m.markAgentsWithin(asking, viewKey{box: launch.HostID}, row, known) != nil {
 				stop()
 			}
+			if key, err := transcript.ParseKey(f.Key); err == nil {
+				m.markPresented(asking, viewKey{box: launch.HostID}, key, row)
+			}
 			events = row[0].Events
 		}
 		var texts []*transcript.Text

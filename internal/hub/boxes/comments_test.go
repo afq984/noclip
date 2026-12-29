@@ -13,6 +13,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/blob"
+	"github.com/afq984/noclip/internal/hub/changes"
 	"github.com/afq984/noclip/internal/transcript"
 )
 
@@ -360,5 +361,101 @@ func TestSelectionSourceSameMessage(t *testing.T) {
 	}
 	if !bytes.Equal(boxSend{Comments: with}.digest(), boxSend{Comments: without}.digest()) {
 		t.Error("two messages")
+	}
+}
+
+func TestReviewComments(t *testing.T) {
+	f := newPlayers(t)
+	f.m.TakeFiles(Attachments{f.db.BlobDir(), t.TempDir(), blob.DefaultLimits()})
+	a := transcript.CommentOnChange{ID: "c1", Revision: 1, Marks: "-+", Old: true}
+	comment := transcript.Comment{Change: &a, Path: "x", Line: 8, EndLine: 7, Lines: []string{"old", "new"}, Text: "Why?", Selection: &transcript.Selection{From: 1, To: 1, Text: "ld\nn"}}
+	q := Send{Device: "dev_phone", RID: randomRID(), Box: "host", Agent: f.boss.Agent, Run: f.boss.Run, Kind: "text", Comments: asJSON([]transcript.Comment{comment})}
+	ctx := t.Context()
+	send := func(want string) {
+		t.Helper()
+		s, err := f.m.Send(ctx, q, 1<<10, 8)
+		if want != "" {
+			if err == nil || err.Error() != want {
+				t.Fatalf("wanted %s got %v, %+v", want, err, s)
+			}
+		} else if err != nil || s.Reason != "" {
+			t.Fatal(err, s)
+		}
+	}
+	send("not_supported")
+	changes.Host.Store(true)
+	t.Cleanup(func() { changes.Host.Store(false) })
+	send("not_found")
+	patch := "--- x\n+++ x\n@@ -8 +7 @@\n-old\n+new\n"
+	for _, args := range [][]string{{"--title", "first"}, {"--change", "c1"}} {
+		if code, _, errs := f.command(t, f.boss, patch, append([]string{"present"}, args...)...); code != 0 {
+			t.Fatal(errs)
+		}
+	}
+	send("")
+	send("")
+	heard := f.heard(t, f.boss, "Why?")
+	if !strings.Contains(heard, "x, change c1, revision 1, old line 8 to new line 7") || !strings.Contains(heard, "\n-old\n+new\n") || !strings.Contains(heard, "Selected, from old line 8, character 2, to new line 7, character 1") {
+		t.Fatal(heard)
+	}
+	a.Revision = 2
+	q.Comments = asJSON([]transcript.Comment{comment})
+	send("rid_conflict")
+	q.RID = randomRID()
+	send("")
+	a.Revision = 1
+	list, err := ChangeComments(ctx, f.db, "host", 1, 1)
+	check(t, err)
+	if len(list) != 2 || list[0].Agent != f.boss.Agent || !reflect.DeepEqual(list[0].Comment, comment) || list[1].Comment.Change.Revision != 2 {
+		t.Fatalf("%+v", list)
+	}
+	check(t, changes.Delete(ctx, f.db, "host", 1))
+	q.RID = randomRID()
+	send("")
+	if n := count(t, f.db, "send_comments"); n != 3 {
+		t.Fatal(n)
+	}
+}
+
+func TestReviewAnchors(t *testing.T) {
+	a := transcript.CommentOnChange{ID: "c7", Revision: 1, Marks: " -", EndOld: true}
+	c := transcript.Comment{Change: &a, Path: "x", Line: 9, EndLine: 9, Lines: []string{"a", "b"}, Text: "?"}
+	if badComment(c) {
+		t.Fatal(c)
+	}
+	for _, edit := range []func(*transcript.Comment){
+		func(c *transcript.Comment) { c.Path = "/absolute" },
+		func(c *transcript.Comment) { c.Change.ID = "c01" },
+		func(c *transcript.Comment) { c.Change.Revision = 0 },
+		func(c *transcript.Comment) { c.Change.Marks = " " },
+		func(c *transcript.Comment) { c.Change.Marks = "x-" },
+		func(c *transcript.Comment) { c.Change.Old = true },
+		func(c *transcript.Comment) { c.Change.EndOld = false },
+		func(c *transcript.Comment) { c.EndLine = 0 },
+	} {
+		bad := c
+		anchor := a
+		bad.Change = &anchor
+		edit(&bad)
+		if !badComment(bad) {
+			t.Errorf("accepted %+v %+v", bad, anchor)
+		}
+	}
+}
+
+func TestSelectedSides(t *testing.T) {
+	a := &transcript.CommentOnChange{ID: "c1", Revision: 1, Marks: "-", Old: true}
+	c := transcript.Comment{Change: a, Line: 3, Selection: &transcript.Selection{To: 1}}
+	if got := selected(c); got != "Selected in old line 3, character 1" {
+		t.Fatal(got)
+	}
+	a.Old, a.Marks = false, "+"
+	c.Selection.To = 2
+	if got := selected(c); got != "Selected in new line 3, characters 1-2" {
+		t.Fatal(got)
+	}
+	a.Marks, a.EndOld, c.EndLine = "+-", true, 2
+	if got := selected(c); got != "Selected, from new line 3, character 1, to old line 2, character 2" {
+		t.Fatal(got)
 	}
 }

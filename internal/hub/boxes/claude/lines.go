@@ -63,7 +63,7 @@ var ErrDeferred = errors.New("claude: not in the first slice")
 // Login refreshes and mode or queue changes wait.
 func Supports(kind string) error {
 	switch kind {
-	case "initialize", "prompt", "interrupt", "answer", "models", "settings", "model", "effort":
+	case "initialize", "prompt", "interrupt", "answer", "models", "settings", "context", "model", "effort":
 		return nil
 	case "login", "mode", "withdraw":
 		return ErrDeferred

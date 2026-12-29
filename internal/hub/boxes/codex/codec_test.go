@@ -43,13 +43,13 @@ func TestStdio(t *testing.T) {
 	start := Start{Folder: "/home/test/project", Instructions: "Fixture instructions."}
 	line(InitializeLine(id(1)))
 	line(ThreadLine(id(2), start))
-	line(PromptLine(id(3), thread, "First", "", ""))
-	line(PromptLine(id(4), thread, "Second", "", ""))
+	line(PromptLine(id(3), thread, "First", nil, "", ""))
+	line(PromptLine(id(4), thread, "Second", nil, "", ""))
 	line(InterruptLine(id(5), thread, "10000000-0000-4000-8000-000000000004"))
 	start.Thread = thread
 	line(InitializeLine(id(1)))
 	line(ThreadLine(id(2), start))
-	line(PromptLine(id(6), thread, "Third", "", ""))
+	line(PromptLine(id(6), thread, "Third", nil, "", ""))
 	line(RefuseLine(id(7), "0", "item/commandExecution/requestApproval"))
 	var requests, first, second bytes.Buffer
 	stdout := &first
@@ -260,11 +260,11 @@ func TestCommandAndLines(t *testing.T) {
 	if _, err := InterruptLine(id(1), thread, ""); err == nil {
 		t.Fatal("missing turn")
 	}
-	if _, err := PromptLine(id(1), thread, "\xff", "", ""); err == nil {
+	if _, err := PromptLine(id(1), thread, "\xff", nil, "", ""); err == nil {
 		t.Fatal("invalid UTF-8")
 	}
 	text := "line one\n\"line two\" & <三>"
-	line, err := PromptLine(id(1), thread, text, "", "")
+	line, err := PromptLine(id(1), thread, text, nil, "", "")
 	var msg struct {
 		Params struct{ Input []struct{ Text string } }
 	}
@@ -419,6 +419,43 @@ func TestLastMessage(t *testing.T) {
 	}
 }
 
+// The latest count of the agent's own thread stands, if it has both numbers.
+func TestContext(t *testing.T) {
+	counts := func(in, usage string) string {
+		return `{"method":"thread/tokenUsage/updated","params":{"threadId":"` + in + `","turnId":"t","tokenUsage":` + usage + `}}` + "\n"
+	}
+	first := counts(thread, `{"total":{"totalTokens":90000},"last":{"totalTokens":30000,"inputTokens":29000},"modelContextWindow":258400}`)
+	for name, c := range map[string]struct{ says, want string }{
+		"first":       {first, "30000/258400"},
+		"next":        {first + counts(thread, `{"last":{"totalTokens":5631},"modelContextWindow":475000}`), "5631/475000"},
+		"a subagent":  {first + counts(id(2), `{"last":{"totalTokens":5631},"modelContextWindow":475000}`), "30000/258400"},
+		"no window":   {first + counts(thread, `{"last":{"totalTokens":5631},"modelContextWindow":null}`), "0/0"},
+		"no tokens":   {first + counts(thread, `{"last":{"totalTokens":0},"modelContextWindow":258400}`), "0/0"},
+		"damaged":     {first + counts(thread, `{"last":7,"modelContextWindow":258400}`), "0/0"},
+		"turn's end":  {first + `{"method":"turn/completed","params":{"threadId":"` + thread + `","turn":{"id":"t","status":"completed"}}}` + "\n", "30000/258400"},
+		"not counted": {`{"method":"turn/started","params":{"threadId":"` + thread + `","turn":{"id":"t"}}}` + "\n", "0/0"},
+	} {
+		at := adapter.Checkpoint{Version: 1, State: []byte(`{"Thread":"` + thread + `","Tail":null}`)}
+		var saved state
+		var place int64
+		for line := range strings.Lines(c.says) {
+			out := decode(t, adapter.Input{Checkpoint: at, Stdout: []byte(line)})
+			at.Stdout, at.State, saved = at.Stdout+out.Stdout, out.State, state{}
+			if err := json.Unmarshal(at.State, &saved); err != nil {
+				t.Fatal(err)
+			}
+			if own := strings.Contains(line, "tokenUsage") && strings.Contains(line, thread); out.Recounted != own {
+				t.Errorf("%s: news is %v after %s", name, out.Recounted, line)
+			} else if own && saved.Context.Used > 0 {
+				place = at.Stdout
+			}
+		}
+		if got := fmt.Sprintf("%d/%d", saved.Context.Used, saved.Context.Limit); got != c.want || saved.Context.Used > 0 && saved.Context.At != place {
+			t.Errorf("%s: %s at %d, want %s at %d", name, got, saved.Context.At, c.want, place)
+		}
+	}
+}
+
 // A start says what its thread uses, and a prompt can name what the thread is to use from then on.
 func TestThreadUses(t *testing.T) {
 	for said, want := range map[string]string{
@@ -435,7 +472,7 @@ func TestThreadUses(t *testing.T) {
 		}
 	}
 	for want, use := range map[string][2]string{`{}`: {}, `{"model":"big"}`: {"big", ""}, `{"effort":"low","model":"big"}`: {"big", "low"}} {
-		line, err := PromptLine(id(1), thread, "x", use[0], use[1])
+		line, err := PromptLine(id(1), thread, "x", nil, use[0], use[1])
 		var said struct {
 			Method string
 			Params map[string]any

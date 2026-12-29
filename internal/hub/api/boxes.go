@@ -660,6 +660,9 @@ func checkNewBoxHarnesses(known []boxes.Harness, names []string) error {
 	return nil
 }
 
+// maxWelcome holds all that the hub says of each harness, and still a reason for no boxes.
+const maxWelcome = 3 << 10
+
 // welcomeBoxes adds what an app is told about boxes. Box records that
 // can't be read turn boxes off for it, and nothing else.
 func (s *Server) welcomeBoxes(ctx context.Context, device string, welcome map[string]any) {
@@ -681,6 +684,9 @@ func (s *Server) welcomeBoxes(ctx context.Context, device string, welcome map[st
 	}
 	if s.Boxes.Attach != nil {
 		told["attach"] = s.Boxes.Attach
+		if s.reviews("host") {
+			told["changes"] = true
+		}
 	}
 	if s.Boxes.Attach != nil || s.Boxes.FileOut != nil {
 		told["comments"] = map[string]any{"bytes": boxes.CommentBytes, "count": boxes.CommentCount, "selection": true}
@@ -690,7 +696,7 @@ func (s *Server) welcomeBoxes(ctx context.Context, device string, welcome map[st
 		told["off"] = fitOff(why, func(off string) bool {
 			told["off"] = off
 			data, _ := json.Marshal(welcome)
-			return len(data) <= 2<<10 // api.md §2.8
+			return len(data) <= maxWelcome // api.md §2.8
 		})
 	}
 }
@@ -707,7 +713,7 @@ func fitOff(why string, fits func(string) bool) string {
 		}
 	}
 	r := []rune(why)
-	for r = r[:min(len(r), 2<<10)]; len(r) > 0 && !fits(string(r)+"… and more"); {
+	for r = r[:min(len(r), maxWelcome)]; len(r) > 0 && !fits(string(r)+"… and more"); {
 		r = r[:len(r)-1]
 	}
 	return string(r) + "… and more"

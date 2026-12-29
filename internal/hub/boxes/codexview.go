@@ -19,23 +19,27 @@ import (
 // codexView is a Codex agent's conversation on the host, whose files the hub reads itself.
 type codexView struct {
 	*codex.View
-	said func(context.Context) ([]codex.Asked, *transcript.Notice, error)
+	said func(context.Context) (codex.Said, error)
 }
 
 func (v *codexView) Refresh(ctx context.Context, _ rangeReader) (waiting, unfinished bool, err error) {
-	asked, top, err := v.said(ctx) // first, so that the file has what asked
+	said, err := v.said(ctx) // first, so that the file has what asked
 	if err == nil {
-		waiting, unfinished, err = v.View.Refresh(ctx, asked, top)
+		waiting, unfinished, err = v.View.Refresh(ctx, said)
 	}
 	return waiting, unfinished, viewError(err)
 }
 
 // saidOf is what a Codex agent said to noclip that its conversation shows.
-func (m *Manager) saidOf(ctx context.Context, k viewKey) (asked []codex.Asked, top *transcript.Notice, err error) {
-	if asked, err = m.askedOf(ctx, k); err == nil {
-		top, err = m.leftOutOf(ctx, k)
+func (m *Manager) saidOf(ctx context.Context, k viewKey) (said codex.Said, err error) {
+	if said.Asked, err = m.askedOf(ctx, k); err != nil {
+		return said, err
 	}
-	return asked, top, err
+	if said.Begun, err = m.begunBy(ctx, k); err != nil {
+		return said, err
+	}
+	said.Top, err = m.leftOutOf(ctx, k)
+	return said, err
 }
 
 // refusedOf are the requests of a box's agent, of one harness, that noclip refused.

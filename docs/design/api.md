@@ -895,7 +895,7 @@ Uncompressed JSON; deflate typically divides these by 3 to 5.
 
 | Message | Budget | Rate |
 |---|---|---|
-| `welcome` | ≤ 2 KiB | per connect |
+| `welcome` | ≤ 3 KiB | per connect |
 | `agents.snapshot` | ≤ 250 B per agent + ≤ 3 KiB per Ask; cap 128 KiB | connect, epoch change |
 | `agents.delta` | ≤ 400 B, or ≤ 3.5 KiB with an Ask | ≤ 1/s per agent, except status and Ask |
 | `conv.page`, `conv.events` | ≤ 64 KiB | on request / coalesced over 250 ms |
@@ -938,7 +938,8 @@ Types: `web/shared/protocol.ts`. One status per box: `web/shared/box-status.ts`.
 they start (`places`, left out where none can), whether a start names a model (`models`), whether a live agent's can
 be changed from its next turn on (`modelNextTurn`, "Models" below), whether a start that names none has that of the
 harness's settings (`asSet`), whether a message goes in during a turn (`midTurn`), which words are commands
-(`commands`), how a session goes on in a terminal (`terminal`), whether its agents run the folder's hooks and MCP
+(`commands`, of which `bare` take no words and `alone` have a turn of their own), which only the harness's own terminal has
+(`terminalOnly`), how a session goes on in a terminal (`terminal`), whether its agents run the folder's hooks and MCP
 servers without a question, which New agent says for the host (`folderPrograms`), and whether an older conversation can
 go on here (`continues`). The app follows this and never the harness's name: what isn't there isn't offered. Of a harness
 whose agents the hub can't start only the name is there. A hub from before `places`, as after going back a version, sends
@@ -1423,6 +1424,7 @@ that isn't `done`: held, being written, or written with no word from the agent y
 |---|---|
 | Held | `queued` at `queuePos`, counted from 1 |
 | Cancelled; or before the write the run ended or the agent was suspended: nothing was sent | `done`, cancelled; refused · agent_gone or agent_suspended |
+| Codex's `/compact` with words, or its skill has gone: nothing was sent | `done`, refused · takes_no_words or skill_gone |
 | The write is committed | `sending` |
 | The box says nothing of a message was written | `queued` again, before any later one. If its run takes no more input, `done`, refused · agent_gone or agent_suspended. After three cut writes in a row, `done`, refused · not_written |
 | The turn ended while its Interrupt was being saved: nothing was sent | `done`, refused · turn_changed |
@@ -1488,6 +1490,7 @@ diagnostic, attribution or capability a box supplies routes a request, names a t
 | `model`, `effort` | The name of the model that the harness says it uses, and its effort where the model has levels ("Models", below). Only while `status` isn't `unknown`, and where the harness tells it. |
 | `nextModel` | `{model, effort?}`: what the user picked for the agent's next turn, in the words of `model` and `effort`. Only with `modelNextTurn`, and left out when nothing waits. |
 | `background` | `{agents?, commands?, tasks?, unlisted?}`: the work Claude Code lists as running beside or after its main turn (`system/background_tasks_changed`, the whole list each time), and the subagents that the turn itself waits for, which aren't in that list. `commands` counts `local_bash` (the Monitor tool's too), `monitor_ws`, `monitor_mcp` and `mcp_task`; `agents` counts every other type, ones the hub doesn't know included. `ambient` tasks aren't counted. A zero is left out, and the field when both are. Only while `status` isn't `unknown`. `tasks` is each of them, `{id, kind: "agent"\|"command", type?, description?, startedAt?, call?}`, in the order they came: one that still runs never moves. `id` is Claude Code's, `type` a subagent's ("Explore"), `description` the model's words, or a command that it gave none; the two are cut to 80 and 200 B. `startedAt` is in ms, by the clock of Claude Code's machine, and left out where Claude Code doesn't say it (2.1.332). `call` is the tool use that started a subagent the turn waits for: its step has no result yet to name it. What doesn't fit is left out ("Hard limits", below). `unlisted: true`: that includes a subagent the turn waits for, which isn't counted either; until the turn ends. |
+| `context` | `{used, limit}`, in tokens: how full the agent's context is. Both are figures that the harness gives, never worked out from a model's name. `used` is the last request of the main conversation and its answer; a subagent's don't count. At `limit` the harness compacts by itself, as far as it says where that is: Claude Code does, and with automatic compaction off its `limit` is the model's window; for Codex it's the window, and it compacts a little before that. `used` can be above `limit`. Told at each step of a turn. Left out until both are known, and again after a compaction, a `/clear`, a change of the model and in a new run, until the harness reports anew. An agent that has stopped keeps its last one. Left out too with a `driver.reason`, for agents in a terminal, and for Antigravity, which compacts far below the window it reports and doesn't say where. |
 | `elsewhere` | `{state, both?, said?, terminal?, since?, pid?}`: another program has the session of a host agent, or had it ("Another program in the session"). From Claude Code's own list of its live sessions and the session's file. `open` and `written` only while the driver is `live`, `both` always. |
 | `stale` | True while the hub can't watch the box (`router` set, closed, or in any phase but `running`), and while it can't read the agent's records; `asOf` is its last contact. Never for an agent whose driver is `stopped` or `failed`: nothing about it can change unseen. |
 | `conv.liveness` | From `driver.state`: `pending` before the driver is live, `live` while live or stopping, `exited` once it ends or fails, `stale` while unconfirmed. |
@@ -1549,7 +1552,7 @@ waits for the user (`internal/hub/boxes/models.go`).
 takes is Claude Code's to say, for each agent: they depend on its folder, its version and the user's own files.
 
 - **`agent.commands`** gets what Claude Code said last, from the hub's records, whatever state the agent is in. An entry
-  is `{name, hint?, description?, aliases?, own?}`, in Claude Code's order: the user's and the project's own first. What
+  is `{name, hint?, description?, aliases?, own?, files?, bare?, alone?, gone?}`, in Claude Code's order: the user's and the project's own first. What
   an entry lacks is left out, and one without a usable `name` isn't listed. A `name` can have a space: an MCP server's
   prompt is "server:prompt (MCP)", and a message begins with all of that (**measured** with 2.1.358).
 - **When to ask:** each time the list is to be shown, for instance as the user types "/". There is no event for a change,
@@ -1558,6 +1561,13 @@ takes is Claude Code's to say, for each agent: they depend on its folder, its ve
 - **`own: true`** is one that isn't Claude Code's: of the user's, the project's, a plugin's ("plugin:name") or an MCP
   server's. One of the first two takes the place of Claude Code's own
   with the same name, `clear` too (measured with 2.1.332 and 2.1.358). Then what the app says of `/clear` doesn't hold.
+- **What else an entry says:** `files`: the draft's files and comments go with it, though it isn't the user's own.
+  `bare`: it takes no words, and the hub refuses a message that has some, `takes_no_words`. `alone`: it has a turn of its
+  own, after the open one, and that takes no message: the agent has `turnAlone` meanwhile. `gone`: a skill that the agent
+  had and hasn't any more. It isn't for the menu: the hub refuses a message that begins with it, `skill_gone`,
+  also if there was no room to list it. Only Codex's entries have any of these.
+- **Codex** has no commands in its protocol: the hub makes them, `compact` and `review`, and lists each of its skills
+  ([adapter](adapter-codex.md), "Commands").
 - **In the conversation** the message has its `text` as typed, "/name words", with one space between the two. An MCP
   server's prompt has its long name there, "/mcp__server__prompt", as Claude Code files no other, and a command
   that Claude Code runs itself the name that it goes by: "/usage" for "/cost". Only these have the `source` `command`.
@@ -1568,7 +1578,7 @@ takes is Claude Code's to say, for each agent: they depend on its folder, its ve
 - **From where:** Claude Code's answer to `initialize` has the list, and `commands_changed` the whole new one, within
   seconds after a file of a command or skill came or went, also while the agent is idle. Where there was no folder for
   them yet as the agent started, it comes with one of the next turns (**measured** with both). `/clear` changes
-  nothing. Both are saved in `agent_commands`, one row for each agent, in the step that saves the frame
+  nothing. Both are saved in `agent_commands` (Codex's in `codex_lists`), one row for each agent, in the step that saves the frame
   (`internal/hub/boxes/commands.go`). An agent that runs since before an update of the hub that brought this has its
   commands' names alone, without `own`, until its list changes or its next run.
 - **Not all are of use in the app.** Claude Code also lists some that change only its own screen, such as `color` and
@@ -1739,33 +1749,43 @@ way to write one.
 - A repeat of a `rid` with other comments is `rid_conflict`: they're part of what's compared. A message the app takes
   back while the hub can't have it gives its comments back to the agent, as it does files.
 
-**Presented changes** (proposed, not built; the host only). An agent presents a diff with a title; the conversation
+**Presented changes** (Host trial, still off). An agent presents a diff with a title; the conversation
 shows a card, the app opens the change beside it, and comments on its lines go with the next message.
 `welcome.boxes.changes: true` says that the hub does this; without it the app offers none of it. Types are in
 `web/shared/protocol.ts`.
 
 - A change has an ID, unique in its box (`c1`, `c2`, …), and revisions from 1. A revision never changes. The diff is the
-  agent's text: shown as text, never as HTML.
+  agent's text: shown as text, never as HTML. Line endings are normalized for display. If a change only
+  replaces CRLF with LF, the removed and added lines look identical. The stored bytes retain the original endings.
 - A tool result has `presented: {change, revision, title, at, files, added, removed}` where that call presented it. The
-  card stands below the step. With redirected output, or a call in the background, there is none. With `deleted: true`
-  the change is gone, and only its title is shown.
+  card stands below the step. Match the printed change and revision within the box. Leave out the card on ambiguous
+  or redirected output. After deletion only `{change, revision, deleted:true}` remains on the step.
+  The card says “Change c7 · Deleted” without a title or link.
 - `change.list {box, agent}` gets `change.listed`: the changes that this agent presented and those presented in its
   conversation, the newest first, as many as fit one message, with `more` for the rest; each with the `bytes` of its
-  diffs, and `used` and `limit` for the agent's room: 100 MiB of the revisions it presented.
-- `change.open {box, change, revision}` gets `change.content` with two addresses on the hub, good as long as a file's.
+  diffs, including any left out, and `used` and `limit` in bytes for the whole hub. If the first change alone
+  is too large, include its newest revisions that fit. Use `revisions[0].revision` as its total when deleting.
+  `more` counts omitted changes only. The limit is 100 MiB of raw diffs across all revisions.
+  A presentation that would exceed it fails. Only the owner deletes changes.
+- `change.open {box, change, revision}` gets `change.content` with `latest` (the newest revision number)
+  and two addresses on the hub, good as long as a file's. Open the requested revision even if a newer one exists.
   `content` serves `{title, at, files}`, `files` as a tool step's `diff` has them, at most 500 files and 20,000 lines.
   `comments` serves the comments sent on any revision of the change, without those of messages that were cancelled or
-  refused; they grow with each send.
+  refused, oldest first. In this trial comments stay on their original revision. Neither GET is cached.
+  Both return 200 JSON, 403 for an expired ticket, 404 for missing data, 422 for unreadable data or 503 when busy.
+  Renew a ticket by opening the same revision again.
 - `change.delete {box, change}` removes a change with all its revisions and gets `ok`. Its cards then say that it's
   deleted, and `change.open` of it is `not_found`; sent comments stay in the conversation, and a comment on it that is
-  sent later is taken as it is. The ID isn't used again.
+  sent later is taken as it is. The ID isn't used again. Only the number and deleted mark stay in the box's
+  change records. Deletion doesn't reach update backups, quoted comments or the agent's transcript.
 - Errors: `not_found` for a change or revision that isn't there, `not_supported` where there are no changes.
 - A comment of `box.send` on a change has `change: {id, revision, marks, old?, endOld?}`, and its `path` is the diff's,
   so relative; no tab or newline, as for a file's. `marks` is one of space, `+` and `-` for each of `lines`, which are
   without it. `old` says that `line` counts in the old file, as a removed line's does, `endOld` the same of `endLine`;
   where the sides differ, `endLine` is given even if it isn't past `line`. A hub without `changes` refuses such a
   message, so the app keeps its text. The agent gets these under the same heading as comments on files, each with its
-  path, line, change and revision.
+  path, line, change and revision. Mark removed lines as old. Use `moveTo` when present, otherwise `path`.
+  Absolute labels from a diff on standard input are read-only.
 
 **Files a host agent names.** The hub reads the host's files itself; no coordinator is needed.
 
@@ -1941,7 +1961,7 @@ don't fit a box agent, whose real IDs alone come to more; these figures are this
 |---|---|
 | `label`, `folder`, `model` and `effort`, `name` | 64, 256, 128, 64 B; no control character (Unicode's Cc); a longer one is refused |
 | The list of `agent.models` | 32 KiB; a `value` or an effort 128 B, a `name` 64 B, a `description` 256 B; what doesn't fit is left out |
-| The list of `agent.commands` | 64 KiB; a `name` or alias 256 B, 8 aliases, a `hint` 128 B, a `description` 200 B; entries that don't fit are left out from the end |
+| The list of `agent.commands` | 64 KiB; a `name` or alias 256 B, 8 aliases, a `hint` 128 B, a `description` 200 B; entries that don't fit are left out from the end. Of Codex's list first the skills that have gone, the longest gone first; then skills lose their `description`; `compact` and `review` stay |
 | One item of `questions`, its header and options included | 1,024 B. Over that, the options' descriptions go first, then the questions' text, the longest first; headers and labels stay while they fit. Where those of all don't, questions are left out from the end, counted in `moreParts`. Marked `clipped` |
 | `questions` of one agent | 3,072 B; the rest are only counted in `moreQuestions` |
 | `background.tasks` of one agent | 3,072 B; one that Claude Code lists is then only counted in `agents` or `commands`, and a subagent that the turn waits for not at all, which `unlisted` says |

@@ -1,0 +1,153 @@
+package changes
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"sync/atomic"
+
+	"github.com/afq984/noclip/internal/hub/store"
+	"github.com/afq984/noclip/internal/transcript"
+)
+
+// Only tests turn this on until the Host path is approved.
+var Host atomic.Bool
+
+const Limit = 100 << 20
+
+func Number(id string) (int64, bool) {
+	s, ok := strings.CutPrefix(id, "c")
+	n, err := strconv.ParseInt(s, 10, 64)
+	return n, ok && err == nil && n > 0 && strconv.FormatInt(n, 10) == s
+}
+
+type Revision struct {
+	Revision int `json:"revision"`
+	transcript.ChangeInfo
+}
+
+type summary struct {
+	Change    string     `json:"change"`
+	Bytes     int64      `json:"bytes"`
+	Revisions []Revision `json:"revisions"`
+}
+
+type List struct {
+	Changes []summary `json:"changes"`
+	More    int       `json:"more,omitempty"`
+	Used    int64     `json:"used"`
+	Limit   int64     `json:"limit"`
+}
+
+// Listed includes the whole change if any revision belongs to the agent
+// or its current conversation. A single very long history must still be
+// listed for deletion. Its first revision in the reply gives the total.
+func Listed(ctx context.Context, db *store.Store, box, agent string) (List, error) {
+	out := List{Changes: []summary{}, Limit: Limit}
+	err := db.Tx(ctx, func(c *sql.Conn) error {
+		if err := c.QueryRowContext(ctx, "SELECT coalesce(sum(bytes),0) FROM change_revisions").Scan(&out.Used); err != nil {
+			return err
+		}
+		// Sort change numbers only. A long history may have many MiB of titles.
+		rows, err := c.QueryContext(ctx, `SELECT number,sum(bytes),count(*) OVER () FROM change_revisions
+ WHERE box=?1 GROUP BY number HAVING max(agent=?2 OR (harness,session) IN
+ (SELECT harness,session FROM box_drivers WHERE box=?1 AND agent=?2 AND session<>''))
+ ORDER BY max(accepted) DESC LIMIT 1024`, box, agent)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		var total int
+		left := 60 << 10
+		for rows.Next() {
+			var number int64
+			var entry summary
+			if err := rows.Scan(&number, &entry.Bytes, &total); err != nil {
+				return err
+			}
+			entry.Change = fmt.Sprintf("c%d", number)
+			left -= 96 // change, bytes, revisions and delimiters
+			history, err := c.QueryContext(ctx, `SELECT revision,title,at,files,added,removed FROM change_revisions
+   WHERE box=? AND number=? ORDER BY revision DESC`, box, number)
+			if err != nil {
+				return err
+			}
+			for history.Next() {
+				var r Revision
+				if err := history.Scan(&r.Revision, &r.Title, &r.At, &r.Files, &r.Added, &r.Removed); err != nil {
+					history.Close()
+					return err
+				}
+				b, _ := json.Marshal(r)
+				left -= len(b) + 1
+				if left < 0 {
+					break
+				}
+				entry.Revisions = append(entry.Revisions, r)
+			}
+			history.Close()
+			if err := history.Err(); err != nil {
+				return err
+			}
+			if left < 0 && len(out.Changes) > 0 {
+				break
+			}
+			out.Changes = append(out.Changes, entry)
+			if left < 0 {
+				break
+			}
+		}
+		out.More = total - len(out.Changes)
+		return rows.Err()
+	})
+	return out, err
+}
+
+func Latest(ctx context.Context, db *store.Store, box string, n int64, rev int) (int, error) {
+	var latest int
+	err := db.DB.QueryRowContext(ctx, `SELECT revision FROM change_revisions WHERE box=?1 AND number=?2
+    AND EXISTS(SELECT 1 FROM change_revisions WHERE box=?1 AND number=?2 AND revision=?3)
+    ORDER BY revision DESC LIMIT 1`, box, n, rev).Scan(&latest)
+	return latest, err
+}
+
+func Delete(ctx context.Context, db *store.Store, box string, n int64) error {
+	return db.Tx(ctx, func(c *sql.Conn) error {
+		if err := c.QueryRowContext(ctx, "UPDATE presented_changes SET deleted=1 WHERE box=? AND number=? RETURNING number", box, n).Scan(&n); err != nil {
+			return err
+		}
+		_, err := c.ExecContext(ctx, "DELETE FROM change_revisions WHERE box=? AND number=?", box, n)
+		return err
+	})
+}
+
+type Content struct {
+	Title string                `json:"title"`
+	At    int64                 `json:"at"`
+	Files []transcript.FileDiff `json:"files"`
+}
+
+var ErrUnreadable = errors.New("unreadable change")
+
+func Read(ctx context.Context, db *store.Store, box string, n int64, rev int) (Content, error) {
+	var out Content
+	var raw []byte
+	var parser, size, count int
+	err := db.DB.QueryRowContext(ctx, `SELECT title,at,parser,bytes,files,diff FROM change_revisions LEFT JOIN change_diffs USING(accepted)
+ WHERE box=? AND number=? AND revision=?`, box, n, rev).Scan(&out.Title, &out.At, &parser, &size, &count, &raw)
+	if err != nil {
+		return out, err
+	}
+	if parser != 1 || len(raw) != size {
+		return out, ErrUnreadable
+	}
+	out.Files, err = Parse(raw)
+	if err != nil || len(out.Files) != count {
+		return out, ErrUnreadable
+	}
+	return out, nil
+}

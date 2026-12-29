@@ -72,7 +72,7 @@ func TestLines(t *testing.T) {
 }
 
 func TestSupports(t *testing.T) {
-	for _, k := range []string{"initialize", "prompt", "interrupt", "answer", "models", "settings", "model", "effort"} {
+	for _, k := range []string{"initialize", "prompt", "interrupt", "answer", "models", "settings", "context", "model", "effort"} {
 		if err := Supports(k); err != nil {
 			t.Errorf("%s: %v", k, err)
 		}

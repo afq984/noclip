@@ -18,7 +18,11 @@ test("an agent of a harness this version can't start says what it can't do, and 
   await page.getByTestId("composer-input").fill("Hello?");
   await expect(page.getByTestId("composer-send")).toBeDisabled();
   await page.getByRole("button", { name: "More", exact: true }).click();
-  await page.getByRole("button", { name: "Stop agent…" }).click();
+  // At its start: the button that answers comes under its middle, and a second press there at once
+  // is taken for a double tap (press-guard.ts).
+  await page
+    .getByRole("button", { name: "Stop agent…" })
+    .click({ position: { x: 8, y: 8 } });
   const dialog = page.getByRole("dialog", { name: "Stop agent" });
   await expect(dialog).toContainText(
     "Ends the agent and its unfinished work. The conversation stays, and you can resume it after an update.",

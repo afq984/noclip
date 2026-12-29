@@ -23,8 +23,9 @@ const offered = `{"models":[` +
 	`{"value":"small","resolvedModel":"small-1","displayName":"Small"},{"value":"closed"},{"displayName":"Nothing to ask for it with"}]}`
 
 // withModels is a harness that tells its models and does what a request or a
-// message says of them. It keeps what it is sent in $1/in, stops reading while
-// $1/deaf is there, and removes $1/mute instead of telling what it uses.
+// message says of them. To a message @N it answers with N tokens. It keeps what it
+// is sent in $1/in, stops reading while $1/deaf is there, removes $1/mute instead of
+// telling what it uses, and while $1/old is there can't say where its context is full.
 const withModels = `dir=$1 model=big-1 effort=low
 	answer() { printf '{"type":"control_response","response":{"request_id":"%s","subtype":"success","response":%s}}\n' "$id" "$1"; }
 	word() { to=${line#*\"$1\":\"}; to=${to%%\"*}; }
@@ -35,10 +36,20 @@ const withModels = `dir=$1 model=big-1 effort=low
 		*'"initialize"'* | *'"list_models"'*) answer '` + offered + `';;
 		*'"get_settings"'*) [ -e "$dir/mute" ] && rm "$dir/mute" && continue
 			answer '{"applied":{"model":"'$model'","effort":"'$effort'","more":1},"effective":{}}';;
+		*'"get_context_usage"'*)
+			if [ -e "$dir/old" ]; then
+				printf '{"type":"control_response","response":{"request_id":"%s","subtype":"error","error":"What?"}}\n' "$id"
+			elif [ $model = big-1 ]; then answer '{"model":"big-1","maxTokens":200000,"autoCompactThreshold":167000,"isAutoCompactEnabled":true}'
+			else answer '{"model":"small-1","maxTokens":100000,"isAutoCompactEnabled":false}'; fi;;
 		*'"model":"closed"'*)
 			printf '{"type":"control_response","response":{"request_id":"%s","subtype":"error","error":"Not for you."}}\n' "$id";;
 		*'"set_model"'*) word model; case $to in small) model=small-1;; *) model=big-1;; esac; answer '{"model":"'$model'"}';;
 		*'"apply_flag_settings"'*) word effortLevel; effort=$to; answer '{}';;
+		*'"text":"@'*)
+			word uuid; id=$to; word text; to=${to#@}
+			printf '{"type":"command_lifecycle","command_uuid":"%s","state":"started"}\n' "$id"
+			printf '{"type":"assistant","message":{"model":"%s","usage":{"input_tokens":%s}},"parent_tool_use_id":null}\n' $model "${to%% *}"
+			case $line in *' and works on"'*) ;; *) printf '{"type":"result","subtype":"success","is_error":false,"num_turns":1}\n';; esac;;
 		*'"text":"/'*)
 			case $line in *small*) model=small-1;; *both*) model=big-1;; *max*) effort=max; esac
 			word uuid; id=$to; word text; to=${to#/}
@@ -130,6 +141,85 @@ func TestAgentModels(t *testing.T) {
 	}
 }
 
+// full waits until an agent's record says how full its context is, "" for nothing.
+func (f *fleet) full(t *testing.T, id, agent, want string) {
+	t.Helper()
+	until(t, "context "+want, func() bool {
+		a, err := readAgent(t.Context(), f.db, id, agent)
+		check(t, err)
+		if a.Context == nil {
+			return want == ""
+		}
+		return fmt.Sprintf("%d of %d", a.Context.Used, a.Context.Limit) == want
+	})
+}
+
+// An agent is asked where its context is full once it has something in it, and again
+// after another model may be in use. A stopped one keeps what it said last.
+func TestAgentContext(t *testing.T) {
+	f := liveFleet(t, 1)
+	id := f.ids[0]
+	dir := f.withModels(t, id, "a")
+	asked := func(want int) {
+		t.Helper()
+		f.quiet(id, "a")
+		n := 0
+		for _, s := range subtypes(t, dir) {
+			if s == "get_context_usage" {
+				n++
+			}
+		}
+		if n != want {
+			t.Fatalf("was asked %d times, want %d", n, want)
+		}
+	}
+	f.full(t, id, "a", "")
+	asked(0)
+	f.prompt(t, f.opened(t, id), "a", "@30000 and works on")
+	f.full(t, id, "a", "30000 of 167000") // which it says during its turn
+	f.prompt(t, f.opened(t, id), "a", "@40000")
+	f.full(t, id, "a", "40000 of 167000")
+	asked(1)
+	f.prompt(t, f.opened(t, id), "a", "/model small")
+	f.full(t, id, "a", "") // the tokens were the other model's
+	f.prompt(t, f.opened(t, id), "a", "@50000")
+	f.full(t, id, "a", "50000 of 100000")
+	f.stopAgent(t, id, "a")
+	f.ended(t, id, "a")
+	f.full(t, id, "a", "50000 of 100000")
+}
+
+// One that can't say it is asked once, and shows nothing. The hub asks again when the
+// box is opened again.
+func TestContextUnknown(t *testing.T) {
+	f := liveFleet(t, 1)
+	id := f.ids[0]
+	dir := f.withModels(t, id, "a")
+	check(t, os.WriteFile(path.Join(dir, "old"), nil, 0600))
+	for _, text := range []string{"@30000", "@40000"} {
+		f.prompt(t, f.opened(t, id), "a", text)
+		f.quiet(id, "a")
+	}
+	f.full(t, id, "a", "")
+	want := []string{"initialize", "get_settings", "get_context_usage"}
+	if got := subtypes(t, dir); !slices.Equal(got, want) {
+		t.Fatal("was asked", got)
+	}
+	check(t, os.Remove(path.Join(dir, "old")))
+	f.hub(t)
+	check(t, f.m.SetRunning(t.Context(), id, f.s, true))
+	f.full(t, id, "a", "40000 of 167000")
+
+	// What the records have isn't asked again.
+	f.hub(t)
+	check(t, f.m.SetRunning(t.Context(), id, f.s, true))
+	f.prompt(t, f.opened(t, id), "a", "@50000")
+	f.full(t, id, "a", "50000 of 167000")
+	if got := subtypes(t, dir); !slices.Equal(got, append(want, "get_context_usage")) {
+		t.Error("was asked", got)
+	}
+}
+
 // What couldn't be asked, as another write stood in the way, is asked again.
 func TestModelsAskedAgain(t *testing.T) {
 	f := liveFleet(t, 1)
@@ -141,7 +231,7 @@ func TestModelsAskedAgain(t *testing.T) {
 	a.models, a.Process = 1, 99 // which there isn't
 	check(t, x.askModels(t.Context(), a))
 	x.beside.Wait()
-	if _, asked := x.asked.Load(a.Run); asked {
+	if _, asked := x.asked.Load(a.Run + " settings"); asked {
 		t.Error("the next pass wouldn't ask")
 	}
 }

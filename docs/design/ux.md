@@ -123,7 +123,8 @@ Order inside a group is stable (herdr pane order) and never follows status *(col
 agent in *Needs you* also keeps its slot in its group as a one-line ▲ row, so nothing in the group
 moves when it leaves. Row line 1: mark, name, ■ if unseen, ✎ if this device holds a draft, "Word ·
 age". Line 2: blocked → dialog title; error → status `msg`; working → `msg` or latest tool step;
-done or idle → first line of last reply; unknown → "Status unknown".
+done or idle → first line of last reply; unknown → "Status unknown". A reply and a plan are shown as their
+words, without Markdown's signs (`web/lit/plain-line.ts`); a step is shown as it is.
 In a list narrower than 320 px (the desktop sidebar, 256 or 288 px) line 1 is the mark, the name, its flags
 and only the time ("7m", or "as of 10:00" when stale), so the name keeps the width; "Word ·" leads
 line 2 instead, in the attention colour when the agent needs you. A one-line ▲ row keeps the word
@@ -697,9 +698,10 @@ starts in its place. **Another folder…** opens a sheet with the host and the
 boxes that take an agent, and a field for a folder from its home; the hub can't list folders yet.
 Picking a listed place moves no row. A refusal of the picked harness goes before any other note.
 Otherwise the line above the message says "Host. It can do anything you can, without asking." for Host.
-Where the picked harness's report has `folderPrograms` it goes on: "Claude Code runs the folder's hooks and
-MCP servers.", and the same for Antigravity. It isn't said of Codex, which uses them only in a folder that the
-user trusts. There is room for the longest as long as such a harness can be picked.
+Where the picked harness's report has `folderPrograms` it goes on: "Only use folders you trust: their files can
+run commands and send your messages and login elsewhere." It is said of Claude Code and Antigravity, not of Codex,
+which uses a folder's programs only in a folder that the user trusts. It asks nothing. There is room for the longer
+note as long as such a harness can be picked.
 For a box named work that takes agents the line says "Box work. It has its own files and can use the internet."
 For a stopped box it says "Box work is stopped." with **Start box** beside it. Where the list offers
 Start for another reason, the line says which: "Box work didn't start.", "Box work stopped by itself."
@@ -859,6 +861,20 @@ answer an open question or plan, and where the hub lists nothing. Where the hub 
 reports any command of the harness's, none is one: what begins with "/" and a word goes as any
 message, and the line beside Send says "noclip can't run Codex's commands yet. This goes as a
 message." (with the harness's name).
+
+**What can't run is said before Send**, and the line is never cut. Where it can only be meant as the command, Send is
+off and the text stays:
+- a command that only the harness's terminal has, alone: "Codex's /diff doesn't work in noclip."; `/clear` and `/new`:
+  "Codex's /clear doesn't work in noclip yet. Start a new agent instead."
+- words after one that takes none: "Codex's /compact takes no words. Remove them to compact."
+- a skill that has gone: "Codex no longer has the skill /tidy."
+With words, a terminal's command can be a sentence: it goes, and the line says "This goes as a message: Codex's /status
+doesn't work in noclip." Any other "/word" goes without a remark. What the hub refuses all the same reads "Not sent:
+Codex no longer has the skill /tidy." or "Not sent: Codex's /compact takes no words." New agent says the same of a first
+message, with Start off.
+
+**A command with a turn of its own** (Codex's `/compact` and `/review`) "goes in after this turn", and so does each message
+while one waits or runs. After `/compact` the page has "Context compacted" in its place, or the command and why it failed.
 
 "Your commands" are all that aren't the harness's: also a plugin's ("plugin:name") and an MCP
 server's ("server:prompt (MCP)", which a message begins with in full, spaces and all). Where one
@@ -1417,7 +1433,9 @@ permission granted) shows the *Needs you* count. Deep links: §4.6.
 - Keyboard and viewport: `viewport-fit=cover`; while a text field has the focus, size the app to
   `visualViewport.height` at its `offsetTop` and track its `resize`/`scroll`, so the composer and a
   card's actions ride the keyboard (`web/lit/keyboard.ts`); treat a > 150 px shrink as keyboard-open
-  *(Collie)*. Not `interactive-widget=resizes-content`: iOS has it since Safari 27.3, where the page
+  *(Collie)*. A file or a change does the same. A comment's card comes into view whole, with its
+  buttons, also as its words grow; where there isn't room they scroll in the field, and the bar below
+  and a note under the head go while the keyboard is up. Not `interactive-widget=resizes-content`: iOS has it since Safari 27.3, where the page
   slides and jumps on focus ([WebKit 332686](https://bugs.webkit.org/show_bug.cgi?id=332686), open
   on 2026-12-23). Planned, not built: hide the Latest pill while the keyboard is open. Never
   `user-scalable=no`.

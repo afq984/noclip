@@ -106,20 +106,20 @@ func TestBetweenSteps(t *testing.T) {
 
 func TestSteerLine(t *testing.T) {
 	const text = "line one\n\"line two\" & <三>"
-	line, err := SteerLine(id(1), thread, "one", text)
+	line, err := SteerLine(id(1), thread, "one", text, nil)
 	said, _ := json.Marshal(object{"type": "text", "text": text, "text_elements": []any{}})
 	want := `{"id":"turn/steer:` + id(1) + `","method":"turn/steer","params":{"clientUserMessageId":"` + id(1) + `","expectedTurnId":"one","input":[` + string(said) + `],"threadId":"` + thread + `"}}` + "\n"
 	var got, wanted any
 	if err != nil || line.ID != id(1) || json.Unmarshal(line.Bytes, &got) != nil || json.Unmarshal([]byte(want), &wanted) != nil || wire(t, got) != wire(t, wanted) || strings.Count(string(line.Bytes), "\n") != 1 {
 		t.Errorf("%s (%v), want %s", line.Bytes, err, want)
 	}
-	prompt, err := PromptLine(id(1), thread, text, "", "")
+	prompt, err := PromptLine(id(1), thread, text, nil, "", "")
 	if err != nil || !Steers(line.Bytes) || Steers(prompt.Bytes) || Steers(nil) || PromptText(line.Bytes) != text || PromptText(prompt.Bytes) != text {
 		t.Error("a line isn't known for what it is", err)
 	}
 	for name, bad := range map[string][4]string{"line": {"1", thread, "one", "a"}, "thread": {id(1), "", "one", "a"}, "turn": {id(1), thread, "", "a"},
 		"long turn": {id(1), thread, strings.Repeat("x", maxID+1), "a"}, "text": {id(1), thread, "one", ""}, "bytes": {id(1), thread, "one", "\xff"}} {
-		if _, err := SteerLine(bad[0], bad[1], bad[2], bad[3]); err == nil {
+		if _, err := SteerLine(bad[0], bad[1], bad[2], bad[3], nil); err == nil {
 			t.Error("makes a line without a good", name)
 		}
 	}
@@ -142,7 +142,7 @@ func TestTook(t *testing.T) {
 	filed := func(turn string) string {
 		return strings.Replace(promptRow, `"turn_id":"a"`, `"turn_id":"`+turn+`"`, 1)
 	}
-	line, err := SteerLine(id(3), thread, "b", "Again")
+	line, err := SteerLine(id(3), thread, "b", "Again", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,8 +173,8 @@ func TestTook(t *testing.T) {
 			t.Errorf("%s: %v (%v)", name, got, err)
 		}
 	}
-	elsewhere, _ := SteerLine(id(3), id(9), "b", "Again")
-	prompt, _ := PromptLine(id(3), thread, "Again", "", "")
+	elsewhere, _ := SteerLine(id(3), id(9), "b", "Again", nil)
+	prompt, _ := PromptLine(id(3), thread, "Again", nil, "", "")
 	for name, bad := range map[string]struct {
 		home string
 		line []byte
