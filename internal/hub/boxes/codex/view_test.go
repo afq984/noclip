@@ -197,6 +197,10 @@ func TestViewToUser(t *testing.T) {
 	p.file(call + "\n") // and Codex says nothing of a message
 	p.read()
 	p.is("First. | @Halfway. | @" + question + " | $c3")
+	// Nor does an item count that isn't shown.
+	p.file(sent("c4", "send_message_to_user_async", ""), strings.Replace(sent("c5", "send_message_to_user_async", "Done."), `"async"`, `"other"`, 1))
+	p.read()
+	p.is("First. | @Halfway. | @" + question + ` | $c3 | $c4 | ={"accepted":true} | $c5 | ={"accepted":true}`)
 }
 
 // A turn as it's measured: what Codex writes is there at once, and keeps its place as it's

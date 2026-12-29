@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	t "github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/jsonl"
 )
 
@@ -15,7 +16,7 @@ import (
 // and as the function's output, which reads as a success even where the user
 // said no. The item stands for all three. One of a script, in code mode, is
 // only an item. So it is with a tool that sends the user a message (Async),
-// whose item is the message.
+// whose item is the message, if it's one that toUser shows.
 //
 // The item is looked for nearby, in the same turn, after a call and on both
 // sides of an output, as a command in the background files some before it ends.
@@ -80,8 +81,12 @@ func completed(ctx context.Context, r *jsonl.Reader, row jsonl.Row, after bool, 
 			case "task_started", "task_complete", "turn_aborted":
 				return false, nil
 			case "item_completed":
-				if p.Turn == turn && (p.Item.Type == "CommandExecution" || p.Item.Type == "AgentMessage") && p.Item.ID == call {
+				if p.Turn == turn && p.Item.ID == call && p.Item.Type == "CommandExecution" {
 					return true, nil
+				}
+				if p.Turn == turn && p.Item.ID == call && p.Item.Type == "AgentMessage" {
+					all, err := t.Decode(row.Data)
+					return err == nil && toUser(all.Get("payload", "item")) != nil, nil
 				}
 			}
 		}
