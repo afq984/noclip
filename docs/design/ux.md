@@ -697,9 +697,10 @@ starts in its place. **Another folder…** opens a sheet with the host and the
 boxes that take an agent, and a field for a folder from its home; the hub can't list folders yet.
 Picking a listed place moves no row. A refusal of the picked harness goes before any other note.
 Otherwise the line above the message says "Host. It can do anything you can, without asking." for Host.
-Where the picked harness's report has `folderPrograms` it goes on: "Claude Code runs the folder's hooks and
-MCP servers.", and the same for Antigravity. It isn't said of Codex, which uses them only in a folder that the
-user trusts. There is room for the longest as long as such a harness can be picked.
+Where the picked harness's report has `folderPrograms` it goes on: "Only use folders you trust: their files can
+run commands and send your messages and login elsewhere." It is said of Claude Code and Antigravity, not of Codex,
+which uses a folder's programs only in a folder that the user trusts. It asks nothing. There is room for the longer
+note as long as such a harness can be picked.
 For a box named work that takes agents the line says "Box work. It has its own files and can use the internet."
 For a stopped box it says "Box work is stopped." with **Start box** beside it. Where the list offers
 Start for another reason, the line says which: "Box work didn't start.", "Box work stopped by itself."

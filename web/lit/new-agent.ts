@@ -259,14 +259,15 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
       start.refusal?.detail?.why === "box_home" ||
       this.longRefusal === start.refusal;
     const note = selected && this.placeNote(selected);
-    // One note for Host, and a longer one for each harness that runs what's in the folder.
+    // One note for Host, and a longer one where a harness that can be picked runs what's in the
+    // folder.
     const runsFolder = reports(m).filter(
       (h) =>
         h.folderPrograms &&
         h.places?.includes("host") &&
         harnesses.some(({ harness }) => harness === h.kind),
     );
-    const its = runsFolder.find((h) => h.kind === pick?.harness);
+    const runs = runsFolder.some((h) => h.kind === pick?.harness);
     const room = new Set(
       harnesses.flatMap(({ harness, label }) =>
         m.boxes.map((b) => notThere(m, b, harness, label)),
@@ -385,16 +386,15 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
               ${
                 // Reserve room for the notes so a tap doesn't move the places.
                 m.boxes.some((b) => b.kind === "host")
-                  ? [undefined, ...runsFolder].map(
-                      (h) =>
+                  ? (runsFolder.length ? [false, true] : [false]).map(
+                      (longer) =>
                         html`<span
-                          ?data-unsaid=${box?.kind !== "host" || !!refused || h !== its}
+                          ?data-unsaid=${box?.kind !== "host" || !!refused || longer !== runs}
                           >${icon("host")}<span
                             ><b>Host.</b> It can do anything you can, without
                             asking.${
-                              h
-                                ? html` <bdi>${h.name}</bdi> runs the folder's
-                                    hooks and MCP servers.`
+                              longer
+                                ? " Only use folders you trust: their files can run commands and send your messages and login elsewhere."
                                 : nothing
                             }</span
                           ></span
