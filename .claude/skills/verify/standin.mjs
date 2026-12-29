@@ -4,6 +4,7 @@
 // A line `@wait N` of its own holds the answer back N seconds, and leaves it as it would be.
 // `asked` has the model and the effort of each request for an agent's next step, in order. `codex`
 // has those of Codex, with what was `said`, and `cut` on one that broke off before its answer was whole.
+// `agy` has those of Antigravity, without the ones for a title.
 // It is also everybody's proxy, so whatever tries to leave the computer ends here.
 import http from "node:http";
 
@@ -16,12 +17,12 @@ const seconds = (n) => new Promise((done) => setTimeout(done, n * 1000));
 const events = (response) => (type, data) => response.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
 
 export function standin() {
-  const asked = [], codex = [];
+  const asked = [], codex = [], agy = [];
   const server = http.createServer(async (request, response) => {
     let body = "";
     for await (const part of request) body += part;
     if (request.method === "POST" && request.url === "/v1/responses") return void responses(JSON.parse(body), response, codex);
-    if (request.method === "POST" && request.url.startsWith("/v1beta/models/")) return void gemini(JSON.parse(body), request.url, response);
+    if (request.method === "POST" && request.url.startsWith("/v1beta/models/")) return void gemini(JSON.parse(body), request.url, response, agy);
     if (request.method !== "POST" || !/^(http:\/\/[^/]+)?\/v1\/messages($|\?)/.test(request.url)) return void response.writeHead(404).end("{}");
     const { messages, model, stream, tools, output_config } = JSON.parse(body);
     if (tools?.length) asked.push({ model, effort: output_config?.effort });
@@ -62,7 +63,7 @@ export function standin() {
     response.end();
   });
   server.on("connect", (request, socket) => socket.end("HTTP/1.1 403 Forbidden\r\n\r\n"));
-  return new Promise((done) => server.listen(0, "127.0.0.1", () => done(Object.assign(server, { asked, codex }))));
+  return new Promise((done) => server.listen(0, "127.0.0.1", () => done(Object.assign(server, { asked, codex, agy }))));
 }
 
 let answers = 0;
@@ -94,11 +95,12 @@ async function responses({ input, model, reasoning }, response, codex) {
 }
 
 /** The answer to Antigravity: a message, or the calls first and "Done: …" with what they gave after them. */
-async function gemini({ contents, systemInstruction }, url, response) {
+async function gemini({ contents, systemInstruction, generationConfig }, url, response, agy) {
   const parts = contents.at(-1).parts, results = parts.flatMap((p) => p.functionResponse ?? []);
   const words = parts.map((p) => p.text ?? "").join("\n");
   const said = results.length ? results.map((r) => Object.values(r.response).join("\n")).join("\n") : (/<USER_REQUEST>([^]*?)<\/USER_REQUEST>/.exec(words)?.[1] ?? words).trim();
   const titles = /conversation title generator/.test(JSON.stringify(systemInstruction ?? ""));
+  if (!titles) agy.push({ model: /models\/([^:]+):/.exec(url)?.[1], effort: generationConfig?.thinkingConfig?.thinkingLevel?.toLowerCase() });
   const { slow, wait, ...marked } = titles ? marks("") : marks(said), calls = results.length ? [] : marked.calls;
   if (!titles && said.includes("@fail")) {
     response.writeHead(400, { "content-type": "application/json" });

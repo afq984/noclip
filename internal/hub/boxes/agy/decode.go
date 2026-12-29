@@ -326,7 +326,12 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 				return false
 			}
 			s.Session = r.SessionID
-			out.Observations = append(out.Observations, adapter.Observation{End: o.End, Kind: "session", Correlation: s.Session, Payload: json.RawMessage("{}")})
+			list, uses := models(f.Result)
+			if len(list) > 0 {
+				out.Observations = append(out.Observations, adapter.Observation{End: o.End, Kind: "models", Payload: payload(object{"models": list})})
+				o.Ordinal++
+			}
+			out.Observations = append(out.Observations, adapter.Observation{End: o.End, Ordinal: o.Ordinal, Kind: "session", Correlation: s.Session, Payload: payload(uses)})
 			o.Ordinal++
 		case "session/prompt":
 			var r struct{ StopReason string }

@@ -514,7 +514,7 @@ func TestModels(t *testing.T) {
 	}
 	many := decode(t, adapter.Input{Harness: "codex", Stdout: []byte(`{"id":"model/list:` + id(1) + `","result":{"data":[` +
 		strings.TrimSuffix(strings.Repeat(`{"model":"m"},`, 200), ",") + "]}}\n")})
-	if n := bytes.Count(many.Observations[0].Payload, []byte(`"value"`)); n != maxListed {
+	if n := bytes.Count(many.Observations[0].Payload, []byte(`"value"`)); n != adapter.MaxModels {
 		t.Error("keeps", n)
 	}
 }

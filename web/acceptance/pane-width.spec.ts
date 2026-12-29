@@ -236,6 +236,25 @@ test("the width keys do nothing during a drag", async ({ page }) => {
   expect(await kept(page)).toBeNull();
 });
 
+test("the line waits under a pointer that only crosses it", async ({
+  page,
+}) => {
+  // With reduced motion the app has no transitions at all.
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await open(page);
+  const at = divider(page);
+  const box = (await at.boundingBox())!;
+  const delay = () => at.evaluate((el) => getComputedStyle(el).transitionDelay);
+  await page.mouse.move(box.x + 3, 300);
+  expect(await delay()).toBe("0.15s");
+  await page.mouse.down();
+  expect(await delay()).toBe("0s");
+  await page.mouse.up();
+  await page.mouse.move(box.x + 100, 300);
+  await at.focus();
+  expect(await delay()).toBe("0s");
+});
+
 test("a press that doesn't move saves nothing", async ({ page }) => {
   await open(page);
   await drag(page, 0);

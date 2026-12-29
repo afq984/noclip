@@ -2,6 +2,7 @@ import { Signal } from "signal-polyfill";
 import type { Agent, HubMessage } from "../shared/protocol.ts";
 import { boxReason } from "../shared/box-status.ts";
 import { boxOf } from "./boxes.ts";
+import { leftCount } from "./left.ts";
 import { started } from "./box-send.ts";
 import type { HubStore } from "./model.ts";
 
@@ -36,6 +37,16 @@ export function stoppableAgent(model: HubStore, a: Agent | undefined) {
   const box = a && boxOf(model, a);
   return running(a) && box?.phase === "running" && boxReason(box) !== "closed";
 }
+
+/** Whether "Remove from list" or "Put back in list" may be pressed: the first of an agent that
+ * has ended and left no command running. */
+export const removableAgent = (model: HubStore, a: Agent | undefined) =>
+  !!model.boxSupport?.remove &&
+  !!a?.box &&
+  !!a.driver?.run &&
+  (!!a.removed ||
+    ((a.driver.state === "stopped" || a.driver.state === "failed") &&
+      !leftCount(a)));
 
 /** Whether a Stop now would end unfinished work. Only a ready agent counts. */
 export const unfinishedWork = (a: Agent) =>

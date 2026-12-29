@@ -206,9 +206,9 @@ export const steps = [
     const inOrder = (...parts) => async () => { const all = await words(); let at = 0; return parts.every((part) => (at = all.indexOf(part, at) + 1)); };
     const start = (name, harness) => `echo 'Say ${name}.' | noclip-msg start --name ${name} --harness ${harness}`;
     await startAgent(page, url, `Ask it @do ${JSON.stringify([["exec_command", { cmd: start("mole", "claude"), yield_time_ms: 20_000 }]])}`, "Codex");
-    await until("the Codex agent doesn't hear its Claude Code agent's last message", inOrder("Ask it", "exec_command", "Done: the step ran", "mole\nfinished", "Say mole."), 60_000);
+    await until("the Codex agent doesn't hear its Claude Code agent's last message", inOrder("Ask it", "Command", "Done: the step ran", "mole\nfinished", "Say mole."), 60_000);
     await page.reload();
-    await until("after a reload the Codex agent's conversation isn't as it was", inOrder("Ask it", "exec_command", "Done: the step ran", "mole\nfinished", "Say mole."));
+    await until("after a reload the Codex agent's conversation isn't as it was", inOrder("Ask it", "Command", "Done: the step ran", "mole\nfinished", "Say mole."));
     await send(page, "Say otter.");
     await startAgent(page, url, `Ask it @do ${JSON.stringify([["Bash", { command: start("wolf", "codex"), description: "ask" }]])}`);
     await until("the Claude Code agent doesn't hear its Codex agent's last message", inOrder("Ask it", "Bash", "Done: the step ran", "wolf\nfinished", "Say wolf."), 60_000);
@@ -234,7 +234,7 @@ export const steps = [
     const call = (name, input) => `@do ${JSON.stringify([[name, input]])}`;
     const start = "echo 'Say fox.' | noclip-msg start --name fox --harness claude";
     await startAgent(page, url, `Ask it ${call("run_command", { CommandLine: start, WaitMsBeforeAsync: 20_000, toolSummary: "Ask it" })}`, "Antigravity");
-    await until("the Antigravity agent doesn't hear its Claude Code agent's last message", inOrder("Ask it", "run_command", "Done: ", "fox\nfinished", "Say fox."), 60_000);
+    await until("the Antigravity agent doesn't hear its Claude Code agent's last message", inOrder("Ask it", "Command", "Done: ", "fox\nfinished", "Say fox."), 60_000);
     await say(`Ask me ${call("ask_question", { questions: [{ question: "Which color?", options: ["Blue", "Green"] }] })}`);
     // What was sent before the agent waits for the answer isn't one.
     await until("the question isn't there", async () => await inOrder("Ask me", "Which color?", "Blue")() && page.getByText("Has a question").count(), 30_000);
@@ -251,7 +251,7 @@ export const steps = [
     await until("the page doesn't say that an error ended the turn", inOrder("Break off.", "Stopped by an error"), 30_000);
     await send(page, "Say shrew.");
     await page.reload();
-    await until("after a reload the conversation isn't as it was", inOrder("Ask it", "run_command", "fox\nfinished", "Say fox.", "Ask me", "Which color?",
+    await until("after a reload the conversation isn't as it was", inOrder("Ask it", "Command", "fox\nfinished", "Say fox.", "Ask me", "Which color?",
       "Done: A1: Green, please.", "Interrupt me.", "Interrupted", "Break off.", "Stopped by an error", "Say shrew.", "Done: Say shrew."));
     if (/unknown|USER_REQUEST|Started by/.test(await words())) throw Error(`something of its file isn't understood: ${await words()}`);
   }]] : []),

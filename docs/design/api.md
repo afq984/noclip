@@ -582,7 +582,7 @@ Ask = {"id":"dlg_7kq2…","hash":"9f1c…","exact":"77ab…","kind":"permission"
   Rows are ordered by `last_seen_at DESC, machine, conv_key`, and those without a key by `term`. `q` is a case-insensitive `LIKE` over
   title, label, cwd and key.
 - **`cwd`:** of this computer's and host agents' rows, the home is written `~`, as for agents; other machines' are as
-  sighted. `q` finds a folder both ways.
+  sighted. `q` finds a folder both ways, but that of a box's agent only as it's shown.
 - **`open`:** a row's says that `conv.open` of `m` and `key` would give the conversation now: the machine is linked,
   or the hub reads it itself. `"open":true` in the query asks for only those.
 - **What the hub adds** to what it has seen in terminals, with no writes:
@@ -1451,6 +1451,7 @@ that isn't `done`: held, being written, or written with no word from the agent y
 | Held | `queued` at `queuePos`, counted from 1 |
 | Cancelled; or before the write the run ended or the agent was suspended: nothing was sent | `done`, cancelled; refused · agent_gone or agent_suspended |
 | Codex's `/compact` with words, or its skill has gone: nothing was sent | `done`, refused · takes_no_words or skill_gone |
+| Antigravity refused the model that the user picked: nothing was sent | `done`, refused · model_gone |
 | The write is committed | `sending` |
 | The box says nothing of a message was written | `queued` again, before any later one. If its run takes no more input, `done`, refused · agent_gone or agent_suspended. After three cut writes in a row, `done`, refused · not_written |
 | The turn ended while its Interrupt was being saved: nothing was sent | `done`, refused · turn_changed |
@@ -1530,12 +1531,12 @@ the main turn's end and for no `agents`. `commands` don't hold it back, as a ser
 stay shown, since one that ends can start the agent again. When a task ends, Claude Code starts a turn of its own:
 `working`, a new `turn` and `since`, and one more `completionSeq` at its result.
 
-**Models of a harness with `modelNextTurn`,** which is Codex. The two requests are the same, and the hub answers both
+**Models of a harness with `modelNextTurn`,** which are Codex and Antigravity. The two requests are the same, and the hub answers both
 from its records. `agent.models` gives the list that the harness told last in this box, and in `value` and `effort`
 the pick that waits, or else what is in use. `agent.configure` saves a pick for the next turn, and `ok` says what that
 turn will have. To pick what is in use takes back one that waits, also with a model that the list doesn't have: its
 `value` is then the record's `model`. A model picked without an effort gets one that goes with it, and is
-`not_supported` if none does. More in [Codex agents](adapter-codex.md).
+`not_supported` if none does. More in [Codex agents](adapter-codex.md) and [Antigravity agents](adapter-agy.md).
 
 **Models of a Claude Code agent.** All that the hub says of them is Claude Code's: it has no list of its own, and
 names none itself. It asks with control requests, which Claude Code answers in about 20 ms, also at work and while it

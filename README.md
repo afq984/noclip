@@ -17,18 +17,19 @@ noclip is early software for one user, and you build it from source.
   the list shows which ones need you. Agents keep running when the hub restarts.
 - **Conversations:** read answers and tool steps as they happen, interrupt a turn, and write while the agent works. Your
   message goes in between two steps, or after the turn for Antigravity. You can answer questions from Claude Code and
-  Antigravity, and pick the model and effort for Claude Code and Codex.
+  Antigravity, and pick each agent's model and effort.
 - **Files:** attach pictures and text files, open the files an agent names, and comment on their lines.
 - **Boxes:** create, start, stop and delete them from the app, and bind-mount folders of the host into them, read-only or
   read-write.
-- **Host only:** agents can start and message other agents, and present a diff for you to comment on. You can browse
-  folders from a conversation, and continue an earlier Claude Code conversation from the same computer.
+- **Agents together:** agents can start and message other agents, in a box only those of the same box.
+- **Host only:** agents can present a diff for you to comment on. You can browse folders from a
+  conversation, and continue an earlier Claude Code conversation from the same computer.
 - **Notifications:** Web Push when an agent needs you or finishes. The tests don't cover delivery to real phones.
 
 ## What doesn't work yet
 
 - Codex and Antigravity in boxes.
-- Agents in a box starting or messaging each other, or presenting changes.
+- Agents in a box presenting changes.
 - Approvals: every agent noclip starts acts without asking first.
 - Answering a question that Codex asks through its interface: noclip shows it, but declines it.
 - Browsing a box's files. You can open the ones an agent names.

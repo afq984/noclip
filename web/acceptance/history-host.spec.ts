@@ -43,6 +43,7 @@ const files = () => [
     key: "claude/a-1-stopped",
     title: "A host agent's",
     cwd: "~",
+    lastSeenAt: now - 3 * day - 1,
   }),
 ];
 const rows = (page: Page) => page.locator(".history-row");
@@ -155,7 +156,13 @@ test("only the rows that can't be opened are greyed, and said", async ({
 }) => {
   await withHistory(page, [
     ...files().slice(0, 1),
-    row({ key: "agy/gone", term: "t-gone", title: "No file", open: false }),
+    row({
+      key: "agy/gone",
+      term: "t-gone",
+      title: "No file",
+      open: false,
+      lastSeenAt: now - 3 * day - 2,
+    }),
   ]);
   await page.goto("/history?mock=1&scenario=box-host-mixed");
   await expect(rows(page)).toHaveCount(2);

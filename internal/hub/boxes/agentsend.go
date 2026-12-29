@@ -263,12 +263,12 @@ func (m *Manager) saveAgentStart(ctx context.Context, s Setup, q AgentRequest, r
 	}
 	model, effort := q.Model, ""
 	if model == "" && !other {
-		if model, err = chosen(ctx, m.store, q.Box, q.Agent, "model"); err != nil {
+		if model, err = chosen(ctx, m.store.DB, q.Box, q.Agent, "model"); err != nil {
 			return "", err
 		}
 		// One of Claude Code's has the effort of the user's settings.
 		if model != "" && harness != "claude" {
-			if effort, err = chosen(ctx, m.store, q.Box, q.Agent, "effort"); err != nil {
+			if effort, err = chosen(ctx, m.store.DB, q.Box, q.Agent, "effort"); err != nil {
 				return "", err
 			}
 		}

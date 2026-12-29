@@ -1192,6 +1192,8 @@ export class MockHub {
           ...(this.attach.limits ? { attach: this.attach.limits } : {}),
           ...(this.comments ? { comments: this.comments } : {}),
           ...this.changes.welcome(this.boxes.boxes, !!this.attach.limits),
+          // As uploads, which the Go examples leave out.
+          ...(this.boxes.removes && this.attach.limits && !this.boxes.off ? { remove: true as const } : {}),
           ...(this.folders.offered && this.boxes.boxes.some((b) => b.kind === "host")
             ? { folders: true, ...(this.folders.browses ? { browse: true } : {}) } : {}) } } : {}),
       });
@@ -1233,7 +1235,7 @@ export class MockHub {
       this.emit(c, { ...this.boxes.elsewhere(q), re } as HubMessage);
       return;
     }
-    if (this.heldBoxes && (q.t.startsWith("box.") || q.t === "agent.stop" || q.t === "agent.configure" || q.t === "agent.rename")) {
+    if (this.heldBoxes && (q.t.startsWith("box.") || q.t === "agent.stop" || q.t === "agent.configure" || q.t === "agent.rename" || q.t === "agent.remove")) {
       this.heldBoxes.push(() => this.request(c, q));
       return;
     }
@@ -1800,12 +1802,27 @@ export class MockHub {
       }
       case "history.query": {
         const words = q.q?.toLowerCase() ?? "";
-        const rows = (this.fixtures.agents.history ?? [])
+        const seen = this.fixtures.agents.history ?? [];
+        // An agent taken off the list has a row, but where its conversation has one.
+        const removed: HistoryRow[] = this.agents.filter((a) => a.removed && !(a.conv && seen.some((r) => r.m === a.m && r.key === a.conv!.key)))
+          .map((a) => {
+            const began = a.driver?.startedAt ?? 0, at = Math.max(a.since ?? 0, began);
+            return { m: a.m, term: a.term, key: a.conv?.key ?? "", kind: a.kind, label: a.name, ...(a.cwd ? { cwd: a.cwd } : {}),
+              firstSeenAt: began, lastSeenAt: at, endedAt: at, live: false, open: !!a.conv };
+          });
+        // As the hub orders them, and goes on strictly after the place of a page's last row.
+        type Place = Pick<HistoryRow, "lastSeenAt" | "m" | "key" | "term">;
+        const text = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+        const order = (a: Place, b: Place) => b.lastSeenAt - a.lastSeenAt || text(a.m, b.m) || text(a.key, b.key) || text(a.term, b.term);
+        const before = q.before ? JSON.parse(q.before) as Place : undefined;
+        const all = [...seen, ...removed]
           .filter((r) => (!q.m || r.m === q.m)
             && `${r.label ?? ""} ${r.title ?? ""} ${r.cwd ?? ""} ${r.key}`.toLowerCase().includes(words))
-          .sort((a, b) => b.lastSeenAt - a.lastSeenAt)
-          .slice(0, q.limit ?? 50);
-        this.emit(c, { t: "history.page", re, rows });
+          .sort(order)
+          .filter((r) => !before || order(r, before) > 0);
+        const limit = Math.min(q.limit ?? 50, 50), rows = all.slice(0, limit), last = rows.at(-1);
+        const next = all.length > limit && last ? JSON.stringify({ lastSeenAt: last.lastSeenAt, m: last.m, key: last.key, term: last.term }) : "";
+        this.emit(c, { t: "history.page", re, rows, next });
         break;
       }
       case "history.summaries":
@@ -2592,6 +2609,8 @@ export interface MockControl {
   presentChange(box: string, presented: Presented): ReturnType<MockChanges["present"]>;
   /** As another device would. */
   deleteChange(box: string, change: string): void;
+  /** Whether the next welcome says that the hub takes agents off the list. */
+  offerRemove(offered: boolean): void;
   /** Whether the next welcome says that box agents present changes too. */
   offerBoxChanges(offered: boolean): void;
   /** Whether the next welcome says that the hub does changes. */
@@ -2821,6 +2840,7 @@ export async function createMockTransport(): Promise<Transport> {
     deleteChange: (box, change) => void hub.deleteChange(box, change),
     offerChanges: (offered) => (hub.changes.offered = offered),
     offerBoxChanges: (offered) => (hub.changes.boxes = offered),
+    offerRemove: (offered) => (hub.boxes.removes = offered),
     offerFolders: (offered) => (hub.folders.offered = offered),
     offerBrowse: (offered) => (hub.folders.browses = offered),
     offerBindMounts: (offered) => hub.boxes.offerBindMounts(offered),

@@ -518,4 +518,10 @@ func TestHistoryOfRemovedAgents(t *testing.T) {
 	if got := rows(map[string]any{"q": "name a-3"}); !slices.Equal(got, want[3:4]) {
 		t.Errorf("found: %q", got)
 	}
+	if got := rows(map[string]any{"q": home + "/work"}); !slices.Equal(got, want[2:]) {
+		t.Errorf("found by the full folder: %q", got)
+	}
+	if got := rows(map[string]any{"q": "~/work"}); !slices.Equal(got, want[1:]) {
+		t.Errorf("found by the folder as it's shown: %q", got)
+	}
 }

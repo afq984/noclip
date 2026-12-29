@@ -11,8 +11,24 @@ are read. The hub's side is `internal/hub/boxes/agy.go` and `agylinks.go`.
 
 **Where they run.** Only on the host, with the program at `~/.local/bin/agy` and its own login and settings. noclip
 never logs in, and reads or copies nothing of the login. Without one Antigravity refuses the session with
-"Authentication required" (**measured**), and the page shows that as the reason why the agent didn't start. A start
-can't name a model or an effort.
+"Authentication required" (**measured**), and the page shows that as the reason why the agent didn't start.
+
+**Model and effort.** The list is in the answer that opens a session. It has a model once for each effort
+("big-1-low"), and the session's options have the names without one, so the hub shows each model once, with its
+efforts. It's saved in `harness_models` for the next agent, as Codex's is. An agent that runs since before the hub read
+it can pick once another one was started or resumed. Where nothing is picked, the user's own default holds.
+`turn_models` and `turnmodels.go` do the rest, with what is Antigravity's own (all **measured**):
+
+- **A change holds from the next turn on,** and is taken at any time. It writes none of the user's settings.
+- **It's a request of its own, `session/set_model`, and the next prompt has to wait for the answer.** Written together,
+  12 of 30 turns still had the model before; after the answer 100 of 100 had the new one. So the hub sends it when a
+  message is about to go and no turn is open, and the message stays on hold until it's answered (`tellModel`).
+- **A new process has the default again,** also after `session/resume`. So the hub names the model that was used last once
+  more, before the first message after a Resume.
+- **A model that it doesn't offer any more is refused.** Then the message isn't sent, with the reason `model_gone`, as it
+  would go to another model than the user picked. The pick stays, and the next message tries it again.
+
+A hub from before this doesn't tell an agent its model, so after going back a resumed one has the default.
 
 **What they may do.** A new agent has full access to this computer, as those of Claude Code and Codex have there, and
 doesn't ask first: `--dangerously-skip-permissions`. Its start is saved with the mode `fullAccess`. One saved with

@@ -13,7 +13,6 @@ import (
 	"slices"
 
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
-	"github.com/afq984/noclip/internal/hub/store"
 )
 
 // AgentChoice is what the app asks: have the run it saw of an agent use a model,
@@ -103,8 +102,8 @@ func chooseFirst(ctx context.Context, c *sql.Conn, s start) error {
 
 // chosen is the model or the effort that the user chose last for an agent and its
 // harness took, or "".
-func chosen(ctx context.Context, db *store.Store, box, agent, kind string) (value string, err error) {
-	err = db.DB.QueryRowContext(ctx, `SELECT value FROM agent_choices WHERE box=? AND agent=? AND kind=? AND took IS NOT NULL
+func chosen(ctx context.Context, db rowReader, box, agent, kind string) (value string, err error) {
+	err = db.QueryRowContext(ctx, `SELECT value FROM agent_choices WHERE box=? AND agent=? AND kind=? AND took IS NOT NULL
 		ORDER BY took DESC LIMIT 1`, box, agent, kind).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil

@@ -317,6 +317,10 @@ test("a picture changed since the message shows as the agent saw it", async ({
   await expect(
     view(page).getByRole("link", { name: "Download file" }),
   ).toHaveAttribute("href", "/v1/picture?t=then");
+  // What the agent saw never changes: there's nothing to read again.
+  await expect(
+    view(page).getByRole("button", { name: "Reload file" }),
+  ).toHaveCount(0);
 });
 
 test("a picture that's gone shows as the agent saw it, or says it's gone", async ({

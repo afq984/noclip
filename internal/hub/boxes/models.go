@@ -150,7 +150,7 @@ func readModels(ctx context.Context, db *store.Store, box, job string) (AgentMod
 	if err != nil {
 		return a, err
 	}
-	choice, err := chosen(ctx, db, box, agent, "model")
+	choice, err := chosen(ctx, db.DB, box, agent, "model")
 	for _, m := range a.Models {
 		if !m.Is(model) {
 			continue
