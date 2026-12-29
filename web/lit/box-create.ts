@@ -150,6 +150,22 @@ export class BoxCreate {
     const record = this.waiting;
     const boxes = model.boxSupport;
     if (!record || !model.online || !boxes || boxes.off) return;
+    // A hub that doesn't know of bind mounts would make the box without the folders.
+    if (record.bindMounts && !boxes.bindMounts) {
+      this.sent++;
+      this.record.set(undefined);
+      void model.storage.set("boxCreate", undefined);
+      this.before = undefined;
+      this.form.set({
+        label: record.label,
+        picked: record.harnesses,
+        mounts: record.bindMounts,
+      });
+      this.said.set(
+        "Couldn't create the box: the hub can't bind-mount folders now. Create box again makes it without them.",
+      );
+      return;
+    }
     const mine = ++this.sent;
     const { bindMounts, ...asked } = record;
     const reply = await model.askRequest({

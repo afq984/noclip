@@ -35,8 +35,8 @@ export class HubNewBox extends SheetElement {
       path,
       ...(write ? { write: true as const } : {}),
     });
-    // Back was pressed meanwhile.
-    if (mine !== this.left) return;
+    // Back was pressed meanwhile, or the sheet is gone, by the browser's Back too.
+    if (mine !== this.left || !this.isConnected) return;
     this.checking = false;
     if (reply?.t !== "ok") {
       this.pickWrong = mountTrouble(m, reply);

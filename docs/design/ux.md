@@ -544,8 +544,9 @@ changes. A Stop works while a Start waits.
 "· None"), so it has a ⋯. The row opens them in the same sheet: a warning in black, one row a
 folder with **Read-only** / **Read-write** and ×, **Add folder…**, "In the box they're under
 /host." Every change counts at once, with no Save and no question; a refused one goes back and its
-row says why. A row says what waits for the next start, what's mounted until the box stops (with
-**Keep**), what couldn't be mounted and why, and which folders hold login keys. While anything
+row says why, and after a lost answer the box's list says what came of it. A row says what waits
+for the next start, what's mounted until the box stops (with **Keep**), what couldn't be mounted
+and why, and which folders hold login keys. While anything
 waits: "Restart required: stop the box and start it again." and **Stop box…**, which goes to the
 box's actions, where Stop has its warning. **Add folder…** opens the host's folder picker in the
 sheet, with Read-only ticked each time; × and Escape there go back with nothing lost. New box has
@@ -554,6 +555,9 @@ a refusal makes no box and says why on that folder's row. Under a box's heading,
 *Needs you*, "Can't mount ~/d/noclip" (or "Can't mount 2 folders") opens them. On New agent the
 box's line ends with what it has: "Bind-mounted folders: ~/d/noclip, read-only.", from two on
 "3 bind-mounted folders, 1 read-write."
+While any row waits for a restart, the running box may have other access than was chosen: the line
+says only "Bind-mounted folders: restart required.", and the warning doesn't say that files can't be
+changed.
 
 **The host** starts by itself, so its heading has no ⋯ and no Start. Where that doesn't mend it, it
 has a button under its heading: **Stop host…** (needs a restart, still running, closed, an

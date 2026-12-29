@@ -45,8 +45,12 @@ export class HubBoxSheet extends SheetElement {
   @property({ type: Boolean }) accessor folders = false;
   @state() private accessor mounting = false;
   @state() private accessor picking = false;
-  /** What's being asked of a folder, by its path: the access chosen, or unset for the others. */
-  @state() private accessor asked = new Map<string, boolean | undefined>();
+  /** What's being asked of a folder, by its path: the access chosen, if that's what it is, and
+   * the hub's row as it was then. */
+  @state() private accessor asked = new Map<
+    string,
+    { write: boolean | undefined; row: string }
+  >();
   @state() private accessor wrong = new Map<string, string>();
   @state() private accessor adding = false;
   @state() private accessor pickWrong = "";
@@ -81,6 +85,11 @@ export class HubBoxSheet extends SheetElement {
   }
   protected willUpdate() {
     if (!this.hasUpdated && this.folders) this.mounting = true;
+    // What was asked goes with the connection: the box's list then says what came of it.
+    if (!this.model.online) {
+      if (this.asked.size) this.asked = new Map();
+      if (this.adding) void this.leavePicker();
+    }
   }
   /** Asks for a folder to be mounted, or to have other access. */
   private async add(box: Box, path: string, write: boolean) {
@@ -94,16 +103,21 @@ export class HubBoxSheet extends SheetElement {
   }
   /** A change of a row. It shows at once, and goes back with the words if the hub refuses. */
   private async change(
+    box: Box,
     path: string,
     write: boolean | undefined,
     ask: () => ReturnType<HubStore["askRequest"]>,
-    doing?: string,
+    doing = "change",
   ) {
-    this.asked = new Map(this.asked).set(path, write);
+    const row = JSON.stringify(box.bindMounts?.find((x) => x.path === path));
+    const mine = { write, row };
+    this.asked = new Map(this.asked).set(path, mine);
     this.wrong = new Map([...this.wrong].filter(([p]) => p !== path));
     const reply = await ask();
+    if (this.asked.get(path) !== mine) return;
     this.asked = new Map([...this.asked].filter(([p]) => p !== path));
-    if (reply?.t !== "ok")
+    // A failure is said only where the hub says so. After a lost answer the list tells.
+    if (reply?.t === "err" && reply.code !== "outcome_unknown")
       this.wrong = new Map(this.wrong).set(
         path,
         mountTrouble(this.model, reply, doing),
@@ -117,7 +131,8 @@ export class HubBoxSheet extends SheetElement {
     // Back was pressed meanwhile.
     if (mine !== this.left) return;
     this.adding = false;
-    if (reply?.t !== "ok") this.pickWrong = mountTrouble(this.model, reply);
+    if (reply?.t === "err" && reply.code !== "outcome_unknown")
+      this.pickWrong = mountTrouble(this.model, reply);
     else await this.leavePicker();
   }
   private async leavePicker() {
@@ -138,8 +153,11 @@ export class HubBoxSheet extends SheetElement {
   private mountStep(box: Box, stop: boolean) {
     const m = this.model;
     const mounts: BindMount[] = (box.bindMounts ?? []).map((mount) => {
-      const write = this.asked.get(mount.path);
-      if (write === undefined) return mount;
+      // The choice shows at once, for as long as the hub's row is what it was.
+      const asked = this.asked.get(mount.path);
+      const write = asked?.write;
+      if (write === undefined || asked!.row !== JSON.stringify(mount))
+        return mount;
       const { write: _, ...rest } = mount;
       return write ? { ...rest, write: true } : rest;
     });
@@ -166,22 +184,26 @@ export class HubBoxSheet extends SheetElement {
           .mounts=${mounts}
           .words=${this.wrong}
           .asked=${new Set(this.asked.keys())}
+          .unsure=${[...this.asked.values()].some((x) => x.write !== undefined)}
           .disabled=${!m.online}
           @mount-write=${(
             event: CustomEvent<{ path: string; write: boolean }>,
           ) => {
             const { path, write } = event.detail;
-            void this.change(path, write, () => this.add(box, path, write));
+            void this.change(box, path, write, () =>
+              this.add(box, path, write),
+            );
           }}
           @mount-keep=${(event: CustomEvent<BindMount>) => {
             const { path, write } = event.detail;
-            void this.change(path, undefined, () =>
+            void this.change(box, path, undefined, () =>
               this.add(box, path, !!write),
             );
           }}
           @mount-remove=${(event: CustomEvent<string>) => {
             const path = event.detail;
             void this.change(
+              box,
               path,
               undefined,
               () =>
@@ -348,8 +370,8 @@ export class HubBoxSheet extends SheetElement {
     const m = this.model;
     if (this.copying || this.copy) return this.copyStep(box);
     if (this.mounting) return this.mountStep(box, offer?.press === "stop");
-    const chosen =
-      box.bindMounts?.filter((x) => x.state !== "removed").length ?? 0;
+    // One removed while the box runs counts until the box stops: it's still mounted.
+    const chosen = box.bindMounts?.length ?? 0;
     const foldersRow = mountable(m, box)
       ? html`<button
           type="button"

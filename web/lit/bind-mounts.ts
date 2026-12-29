@@ -21,11 +21,12 @@ export const mountable = (model: HubStore, box: Box) =>
   box.phase !== "creating" &&
   box.phase !== "deleting";
 
-/** What New agent says of them, after the box's own line. A folder that's still mounted
- * until the box stops counts: the agent can reach it. */
+/** What New agent says of them, after the box's own line. */
 export function mountLine(model: HubStore, box: Box) {
   if (!mountable(model, box)) return "";
   const mounts = box.bindMounts!.filter((m) => m.state !== "out");
+  // The list then holds what was chosen, not what the running box has.
+  if (mounts.some(restarts)) return "Bind-mounted folders: restart required.";
   const [first] = mounts;
   if (!first) return "";
   const writable = mounts.filter((m) => m.write).length;
@@ -57,7 +58,7 @@ export function mountTrouble(
   doing = "add",
 ) {
   const failed = `Couldn't ${doing} this folder.`;
-  if (!reply) return `${failed} Needs a live connection.`;
+  if (!reply) return `${failed} No answer from the hub.`;
   const detail = reply.t === "err" ? reply.detail : undefined;
   const why = detail?.reason === "folder" ? detail.why : undefined;
   switch (why) {
@@ -142,6 +143,8 @@ export class HubMountList extends LitElement {
   @property({ attribute: false }) accessor words = new Map<string, string>();
   /** The paths that are being asked about. */
   @property({ attribute: false }) accessor asked = new Set<string>();
+  /** A choice is being asked for: the box may have other access than the rows say. */
+  @property({ type: Boolean }) accessor unsure = false;
   @property({ type: Boolean }) accessor disabled = false;
   protected createRenderRoot() {
     return this;
@@ -215,7 +218,14 @@ export class HubMountList extends LitElement {
         mounts.length
           ? html`<p class="mount-warning">
                 ${onHost}
-                ${mounts.some((m) => m.write) ? canWrite : "They can't change files there."}
+                ${
+                  mounts.some((m) => m.write)
+                    ? canWrite
+                    : // A box that waits for a restart may still have a folder read-write.
+                      this.unsure || mounts.some(restarts)
+                      ? nothing
+                      : "They can't change files there."
+                }
               </p>
               <ul class="mounts">
                 ${mounts.map((m) => this.row(m))}

@@ -270,12 +270,25 @@ for (const size of sizes) {
       const sheet = await folders(page, group);
       const row = mounts(sheet).first();
       await expect(sheet).not.toContainText("Restart required");
+      await expect(sheet).toContainText("They can't change files there.");
       // Changed: it shows at once, and waits for the next start.
       await sheet.getByLabel("Access to ~/d/noclip").selectOption("Read-write");
       await expect(row).toContainText("Read-write from the next start");
       await expect(sheet).toContainText(
         "Restart required: stop the box and start it again.",
       );
+      // Back to read-only, the running box may still write: nothing says otherwise.
+      const warned = sheet.locator(".mount-warning");
+      await apart(page);
+      await page.evaluate(() => window.__mockHub!.holdBoxRequests(true));
+      await sheet.getByLabel("Access to ~/d/noclip").selectOption("Read-only");
+      await expect(warned).toHaveText(/pipes in them\.\s*$/);
+      await page.evaluate(() => window.__mockHub!.holdBoxRequests(false));
+      await expect(row).toContainText("Read-only from the next start");
+      await expect(warned).toHaveText(/pipes in them\.\s*$/);
+      await apart(page);
+      await sheet.getByLabel("Access to ~/d/noclip").selectOption("Read-write");
+      await expect(sheet).toContainText("In read-write ones");
       // Refused: the row goes back and has the words.
       await page.evaluate(() =>
         window.__mockHub!.refuseMount({ why: "no_access" }),
@@ -286,6 +299,14 @@ for (const size of sizes) {
         "No access to ~/d/noclip",
       );
       await expect(sheet.getByLabel("Access to ~/d/noclip")).toHaveValue("rw");
+      await page.evaluate(() =>
+        window.__mockHub!.refuseMount({ why: "failed" as "holds" }),
+      );
+      await apart(page);
+      await sheet.getByLabel("Access to ~/d/noclip").selectOption("Read-only");
+      await expect(row.getByRole("alert")).toHaveText(
+        "Couldn't change this folder. The hub's log says why.",
+      );
       // Removed: it stays until the box stops, and can be kept.
       await apart(page);
       await sheet.getByRole("button", { name: "Remove ~/d/noclip" }).click();
@@ -322,6 +343,111 @@ for (const size of sizes) {
       await expect(mounts(stopped)).toHaveCount(2);
       await expect(stopped).not.toContainText("Restart required");
       await expect(mounts(stopped)).not.toContainText(["next start"]);
+    });
+
+    test("a folder removed while the box runs still counts", async ({
+      page,
+    }) => {
+      await open(page);
+      const { group } = await api(page, [
+        { path: "~/d/noclip", state: "removed" },
+      ]);
+      await apart(page);
+      await group.getByRole("button", { name: "Box api actions" }).click();
+      await expect(
+        page.getByRole("button", { name: "Bind-mounted folders · 1" }),
+      ).toBeVisible();
+    });
+
+    test("after a lost answer the box's list says what came of it", async ({
+      page,
+    }) => {
+      await open(page);
+      const { group, box } = await api(page, [{ path: "~/d/noclip" }]);
+      const sheet = await folders(page, group);
+      const access = sheet.getByLabel("Access to ~/d/noclip");
+      const hold = (on: boolean) =>
+        page.evaluate((on) => window.__mockHub!.holdBoxRequests(on), on);
+      const drop = () =>
+        page.evaluate(() => {
+          window.__mockHub!.online(false);
+          window.__mockHub!.online(true);
+        });
+      await hold(true);
+      await access.selectOption("Read-write");
+      await expect(access).toHaveValue("rw");
+      // The hub's row changes first: it wins over the choice that's still asked.
+      await set(page, box, [{ path: "~/d/noclip", state: "next" }]);
+      await expect(access).toHaveValue("ro");
+      await set(page, box, [{ path: "~/d/noclip" }]);
+      // The connection drops: no words of a failure, and the list as the hub has it.
+      await drop();
+      await expect(access).toHaveValue("ro");
+      await expect(access).toBeEnabled();
+      await expect(sheet.getByRole("alert")).toHaveCount(0);
+      // It had gone through after all, and the list comes to say so.
+      await hold(false);
+      await expect(access).toHaveValue("rw");
+      await expect(sheet.getByRole("alert")).toHaveCount(0);
+      // An add likewise: back at the list, with no words.
+      const picking = await picker(page, sheet, "~/s");
+      await hold(true);
+      await picking
+        .getByRole("button", { name: "Add ~/s", exact: true })
+        .click();
+      await drop();
+      await expect(picking).toHaveCount(0);
+      await expect(mounts(sheet)).toHaveCount(1);
+      await expect(sheet.getByRole("alert")).toHaveCount(0);
+      await hold(false);
+      await expect(mounts(sheet)).toHaveCount(2);
+    });
+
+    test("a saved Create isn't sent to a hub that can't mount its folders", async ({
+      page,
+    }) => {
+      await open(page);
+      const sheet = await newBox(page);
+      await sheet.getByLabel("Name").fill("api");
+      await add(page, sheet, "~/d/noclip");
+      await page.evaluate(() => window.__mockHub!.holdBoxRequests(true));
+      await sheet.getByRole("button", { name: "Create box" }).click();
+      await expect(sheet).toContainText("Creating…");
+      await page.evaluate(() => {
+        window.__mockHub!.offerBindMounts(false);
+        window.__mockHub!.online(false);
+        window.__mockHub!.online(true);
+      });
+      await expect(sheet.getByRole("alert")).toHaveText(
+        "Couldn't create the box: the hub can't bind-mount folders now. Create box again makes it without them.",
+      );
+      await expect(sheet.getByLabel("Name")).toHaveValue("api");
+      await expect(sheet).not.toContainText("Creating…");
+    });
+
+    test("the browser's Back drops the folder that New box was looking at", async ({
+      page,
+    }) => {
+      // At a desk the list, with New box, stands beside the page that Back leaves.
+      test.skip(size.name !== "desk");
+      await open(page);
+      await page.getByRole("button", { name: "Settings" }).click();
+      const sheet = await newBox(page);
+      const picking = await picker(page, sheet, "~/s");
+      await picking.getByLabel("Read-write").check();
+      await page.evaluate(() => window.__mockHub!.holdBoxRequests(true));
+      await picking
+        .getByRole("button", { name: "Add ~/s", exact: true })
+        .click();
+      await page.goBack();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await page.evaluate(() => window.__mockHub!.holdBoxRequests(false));
+      await apart(page);
+      const again = await newBox(page);
+      await expect(
+        again.getByRole("button", { name: "Add folder…" }),
+      ).toBeVisible();
+      await expect(mounts(again)).toHaveCount(0);
     });
 
     test("a folder left out at the last start is said under the box", async ({
@@ -389,6 +515,16 @@ for (const size of sizes) {
         { path: "~/src", state: "out", why: "gone" },
       ]);
       await expect(note).toContainText("2 bind-mounted folders, read-write.");
+      // While a row waits for a restart, the list isn't what the box has.
+      for (const state of ["next", "removed", "unknown"] as const) {
+        await set(page, box, [{ path: "~/d/noclip" }]);
+        await expect(note).toContainText("~/d/noclip, read-only.");
+        await set(page, box, [{ path: "~/d/noclip" }, { path: "~/s", state }]);
+        await expect(note).toContainText(
+          "Bind-mounted folders: restart required.",
+        );
+        await expect(note).not.toContainText("read-only");
+      }
       await set(page, box, []);
       await expect(note).not.toContainText("ind-mounted");
     });
