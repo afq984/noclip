@@ -6890,7 +6890,7 @@ tr[data-marked="writing"] > :first-child::before {
 }
 .prose:has([data-marked])
   tr.md-part--selected:not([data-marked])
-  > :first-child::before {
+  > :is(td, th):first-child::before {
   content: none;
 }
 /* A table scrolls by itself, and would cut off what lies left of its rows: it reaches further
@@ -7587,7 +7587,9 @@ hub-chat-message {
 .chat-sheet:has(.chat-sheet-head) .prompt-row:hover {
   background: var(--bg-hover);
 }
-.chat-sheet:has(.chat-sheet-head) .prompt-row > span {
+/* Ending in a class: with a bare element here, or a lone `:first-child`, Chromium matches every
+   such element of an answer anew for each line of code that comes. */
+.chat-sheet:has(.chat-sheet-head) .prompt-row > .prompt-words {
   flex: 1;
   min-width: 0;
   overflow: hidden;

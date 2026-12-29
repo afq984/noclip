@@ -2408,7 +2408,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                           )?.jumpTo(e.id);
                         }}
                       >
-                        <span
+                        <span class="prompt-words"
                           >${e.kind === "user" && e.from ? (sender(e.from) ? html`← <bdi>${sender(e.from)}</bdi>: ` : "Sender unknown: ") : nothing}${"text" in e ? e.text : "Prompt"}</span
                         >
                         ${m.agent?.chat && e.ts && Number.isFinite(at) ? html`<time datetime=${e.ts}>${time(at)}</time>` : nothing}
