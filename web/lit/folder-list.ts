@@ -348,7 +348,7 @@ export class HubFolderList extends SignalWatcher(LitElement) {
               ? html`<span aria-current="location"><bdi>${name}</bdi></span>`
               : html`<button
                   type="button"
-                  class="folder-crumb"
+                  class=${crumb.name === "/" ? "folder-crumb folder-root" : "folder-crumb"}
                   ?disabled=${!online}
                   @click=${() => this.go(crumb.folder)}
                 >

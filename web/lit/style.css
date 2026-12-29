@@ -8204,6 +8204,14 @@ hub-folder-list {
   background: var(--bg-hover);
   color: var(--text);
 }
+/* "/" has no slash after it and is narrower than a finger: it gets room of its own, which the name
+   beside it doesn't reach into. */
+.folder-root {
+  min-width: 1.5rem;
+}
+.folder-root + .folder-crumb::after {
+  left: 0;
+}
 .folder-path > .folder-slash {
   padding: 0;
   color: var(--text-muted);

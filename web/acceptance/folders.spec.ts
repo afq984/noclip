@@ -525,3 +525,15 @@ test("a folder's name is shown with its direction marks written out, and keeps i
   await sheet.getByRole("button", { name: /^Use / }).click();
   await expect.poll(folder).toBe("~/sp ");
 });
+
+test("the root of a path can be pressed", async ({ page }) => {
+  await page.setViewportSize(sizes[0]!);
+  await open(page);
+  const sheet = await another(page);
+  await go(page, "/data/ref");
+  await expect(sheet.getByText("No folders here.")).toBeVisible();
+  await apart(page);
+  // The name beside it must not cover it.
+  await path(page).getByRole("button", { name: "/", exact: true }).click();
+  await expect(rows(page)).toHaveText(["data"]);
+});
