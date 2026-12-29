@@ -1749,7 +1749,7 @@ way to write one.
 - A repeat of a `rid` with other comments is `rid_conflict`: they're part of what's compared. A message the app takes
   back while the hub can't have it gives its comments back to the agent, as it does files.
 
-**Host folder picker.** With `welcome.boxes.folders: true` the following requests are available on Host.
+**Host folders and files.** With `welcome.boxes.folders: true` the following requests are available on Host.
 Without it, keep the typed path. A box gets `not_supported`.
 
 - `folder.list {box:"host", folder, hidden?, after?}` reads one directory. Empty or `~` means Home.
@@ -1765,6 +1765,14 @@ Without it, keep the typed path. A box gets `not_supported`.
   If there are more, it sends `cut:true` and omits `total`. Each page has up to 200 rows within
   256 KiB of row data. Send `next` back as `after` with the same folder and hidden setting.
   Each request reads the directory anew.
+- With `welcome.boxes.browse: true`, send the same `folder.list` with `files:true` to browse files.
+  The reply adds `path`, the real absolute directory. Folder rows come first, followed by files
+  and dead links in the same number-aware order. Files have `{name, size, modified}` in bytes
+  and Unix milliseconds, including zero. File links add `to` and report the target's metadata.
+  Dead links have `{name, dead:true}`. The counts cover both groups. Special entries, failed
+  metadata checks and file links into private directories count toward `left`. Keep `files:true`
+  when paging and treat `next` as opaque. Open via `file.open` with `m:"box:host"` and the
+  absolute `path` joined with the row's `name`, even for a link. Opening checks the file anew.
 - `folder.create {box:"host", folder, name}` makes a single directory with mode 0777 subject to the hub’s umask.
   `folder.created {folder}` names it. Nothing is replaced. With no answer or a timeout, list the
   parent again and keep the name in the field. Never resend the creation automatically.

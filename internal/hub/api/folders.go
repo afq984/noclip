@@ -25,7 +25,8 @@ func (x *connection) folderRequest(id, op string, req map[string]json.RawMessage
 		return len(raw) > 0 && string(raw) != "null" && utf8.Valid(raw) && json.Unmarshal(raw, dst) == nil
 	}
 	if !read("folder", &q.Folder) || len(q.Folder) >= 4096 || strings.ContainsFunc(q.Folder, unicode.IsControl) ||
-		q.Create && !read("name", &q.Name) || req["after"] != nil && !read("after", &q.After) || req["hidden"] != nil && !read("hidden", &q.Hidden) {
+		q.Create && !read("name", &q.Name) || req["after"] != nil && !read("after", &q.After) ||
+		req["files"] != nil && !read("files", &q.Files) || req["hidden"] != nil && !read("hidden", &q.Hidden) {
 		x.err(id, "bad_request")
 		return
 	}
