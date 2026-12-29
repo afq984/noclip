@@ -1,7 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { changeHunks } from "./change-rows.ts";
-import { quoteRows, quotesRows, rowsOfComment } from "./change-comments.ts";
+import {
+  quoteRows,
+  quotesRows,
+  rowsOfComment,
+  sentID,
+  takesLineComments,
+} from "./change-comments.ts";
 import { commentName, commentPlace, removedRange } from "./comments.ts";
 
 // Old lines 36–39 and new ones 36–38: two removed, one added.
@@ -100,4 +106,28 @@ test("the same numbers with other words aren't the lines a comment quotes", () =
   assert.ok(quotesRows(rows, { from: 3, to: 4 }, comment));
   const other = rows.map((row) => ({ ...row, text: `${row.text}!` }));
   assert.ok(!quotesRows(other, { from: 3, to: 4 }, comment));
+});
+
+test("the same words on a removed line and on an added one of one number are two comments", () => {
+  const c = (old: boolean) => ({
+    path: "a.go",
+    line: 32,
+    lines: ["x"],
+    seenAt: 0,
+    text: "Why?",
+    change: {
+      id: "c1",
+      revision: 1,
+      marks: old ? "-" : "+",
+      ...(old ? { old: true as const } : {}),
+    },
+  });
+  assert.notEqual(sentID(c(true)), sentID(c(false)));
+  assert.equal(sentID(c(true)), sentID(c(true)));
+});
+
+test("a name the hub would refuse takes no comments", () => {
+  assert.equal(takesLineComments("orders/my page é.go"), true);
+  for (const name of ["/etc/x", "a\tb", "a\nb", "a\rb", "a\u001bb", "a\u007fb"])
+    assert.equal(takesLineComments(name), false, JSON.stringify(name));
 });

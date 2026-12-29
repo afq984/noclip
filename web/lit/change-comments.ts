@@ -7,15 +7,20 @@ import type { Range } from "./line-picking.ts";
 // first being 0 (api.md, "Presented changes"). A revision never changes, so it stays there.
 
 /** What a sent comment is known by on screen: it has no ID on the wire. */
-export const sentID = (c: LineComment) =>
-  `sent-${hashLines([c.path, `${c.line} ${c.endLine}`, c.text])}`;
+export const sentID = (c: LineComment) => {
+  // A removed line 32 and an added line 32 are two places.
+  const at = `${c.line} ${c.change?.old} ${c.endLine} ${c.change?.endOld}`;
+  return `sent-${hashLines([c.path, `${c.change?.revision} ${at}`, c.text])}`;
+};
 
 /** The path a comment on `file` names: a moved file's new one. */
 export const changePath = (file: FileDiff) => file.moveTo ?? file.path;
 
 /** Whether a file of a diff takes comments. One named from the root, as a diff from standard
  * input may have it, is only read: an older hub takes such a name as a file on the computer. */
-export const takesLineComments = (path: string) => !/^\/|[\t\n]/.test(path);
+export const takesLineComments = (path: string) =>
+  // The hub refuses a name with a control character, a line break among them.
+  !/^\/|[\u0000-\u001f\u007f]/.test(path);
 
 /** A row's line number: a removed line's is in the old file. */
 export const lineOf = (row: ChangeRow) =>
