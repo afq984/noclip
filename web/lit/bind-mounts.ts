@@ -122,8 +122,11 @@ function stateWords(m: BindMount) {
       return "Mounted until the box stops";
     case "unknown":
       return "noclip can't tell whether it's mounted";
-    case "out":
-      return `Can't be mounted: ${outWords[m.why ?? "failed"] ?? outWords.failed}`;
+    case "out": {
+      const why = m.why && outWords[m.why] ? m.why : "failed";
+      // A link that leads elsewhere now stays refused until it's added again.
+      return `Can't be mounted: ${outWords[why]}${why === "link" ? "" : ". The next start tries again."}`;
+    }
     default:
       return "";
   }

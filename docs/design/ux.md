@@ -546,8 +546,13 @@ folder with **Read-only** / **Read-write** and ×, **Add folder…**, "In the bo
 /host." Every change counts at once, with no Save and no question; a refused one goes back and its
 row says why, and after a lost answer the box's list says what came of it. A row says what waits
 for the next start, what's mounted until the box stops (with **Keep**), what couldn't be mounted
-and why, and which folders hold login keys. While anything
-waits: "Restart required: stop the box and start it again." and **Stop box…**, which goes to the
+and why (with "The next start tries again.", unless it has to be added again), and which folders
+hold login keys. While anything waits: "Restart required." and **Restart box…**, a step in the same
+sheet: "Restart box api?", what Stop says, "Agents stop too. Resume each one when you need it."
+where agents may be running, **Cancel** and **Restart box**. That sends the Stop, and one Start once
+the hub has confirmed it; after a refused or unanswered Stop, or another press on the box, no Start
+follows, and no agent is resumed by the app. Where the box says why it waits, a Start might not
+follow: "Restart required: stop the box and start it again." and **Stop box…**, which goes to the
 box's actions, where Stop has its warning. **Add folder…** opens the host's folder picker in the
 sheet, with Read-only ticked each time; × and Escape there go back with nothing lost. New box has
 the same list below the harnesses: a picked folder is only checked, and is mounted with Create box;

@@ -271,7 +271,7 @@ PY`, agentPid()).replaceAll(home, "~");
     await refused(sheet, "~", /noclip's own files/);
     await refused(sheet, `~/mounts-${size}`, /can't both be bind-mounted/, "refused-holds-one");
     await shot("changed-sheet-top");
-    await sheet.getByRole("button", { name: "Stop box…" }).scrollIntoViewIfNeeded();
+    await sheet.getByRole("button", { name: "Restart box…" }).scrollIntoViewIfNeeded();
     await shot("changed-sheet-end");
     await sheet.locator(".sheet-close").click();
     expect("before the restart: the removed folder is already gone", reads("ro"), inside("ls $f"));
@@ -279,21 +279,6 @@ PY`, agentPid()).replaceAll(home, "~");
     expect("before the restart: an added folder is there", !reads("later"), inside("ls $f"));
     await honest("changed");
     there(`mv "$home/mounts-$1/vanishes" "$home/mounts-$1/vanished"`, size);
-
-    // Stop, from the folders' own button.
-    sheet = await openFolders();
-    await sheet.getByRole("button", { name: "Stop box…" }).click();
-    const actions = page.getByRole("dialog");
-    await pause();
-    await shot("stop-box");
-    await actions.getByRole("button", { name: "Stop box", exact: true }).click();
-    await until("the box didn't stop", () => state() !== "active" && state() !== "deactivating", 60_000);
-    await pause(1500);
-    sheet = await openFolders();
-    note(`stopped: ${(await rowsOf(sheet)).join(" / ")}`);
-    expect("a stopped box asks for a restart", !(await sheet.getByText("Restart required").count()), await text(sheet));
-    await shot("stopped-sheet");
-    await sheet.locator(".sheet-close").click();
 
     /** A second tab with the folders' sheet open, which notes every state of it from now on. */
     const watching = async () => {
@@ -325,14 +310,34 @@ PY`, agentPid()).replaceAll(home, "~");
       return seen;
     };
 
-    // Start again: what's listed is what the box has.
-    const onStart = await watching();
+    // Restart, from the folders' own button. The box starts again with what's listed.
+    const invocation = () => there(`systemctl --user show -p InvocationID --value "noclip-box@$1.service"`, id);
+    const before = invocation();
+    const onRestarting = await watching();
     await page.bringToFront();
-    const starting = await openActions();
-    await starting.getByRole("button", { name: "Start", exact: true }).click();
-    await until("the box didn't start again", () => state() === "active", 60_000);
+    sheet = await openFolders();
+    await sheet.getByRole("button", { name: "Restart box…" }).click();
+    const step = page.getByRole("dialog", { name: `Restart box ${name}?` });
+    await step.waitFor();
+    await pause();
+    note(`the restart's step: ${flat(await step.innerText())}`);
+    await shot("restart-step");
+    // What the box's heading says, from the press to the end.
+    await page.evaluate((id) => {
+      const from = performance.now();
+      window.heading = [];
+      const look = () => {
+        const group = document.querySelector(`[data-box="${id}"]`);
+        const said = [".box-head .note", ".box-act"].map((at) => group?.querySelector(at)?.textContent.trim()).filter(Boolean).join(" | ") || "(running)";
+        if (window.heading.at(-1)?.said !== said) window.heading.push({ said, at: ((performance.now() - from) / 1000).toFixed(2) });
+      };
+      new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true });
+    }, id);
+    await step.getByRole("button", { name: "Restart box", exact: true }).click();
+    await until("the box didn't start again", () => state() === "active" && invocation() !== before, 90_000);
     await pause(3000);
-    note(`the sheet through the start: ${await saw(onStart)}`);
+    note(`the heading through the restart: ${(await page.evaluate(() => window.heading.map((h) => `${h.at}s ${h.said}`))).join(" → ")}`);
+    note(`the sheet through the restart: ${await saw(onRestarting)}`);
     await page.goto(url);
     const cant = group.getByRole("button", { name: `Can't mount ${folder("vanishes")}` });
     await until("no line for a folder that has gone", () => cant.count(), 20_000);
@@ -377,6 +382,25 @@ PY`, agentPid()).replaceAll(home, "~");
     expect("a kept folder asks for a restart", !kept.includes("Restart required"), kept);
     await sheet.locator(".sheet-close").click();
     await honest("kept");
+
+    // Stopped, the folders are there to change, and nothing waits.
+    const actions = await openActions();
+    await actions.getByRole("button", { name: "Stop box", exact: true }).click();
+    await until("the box didn't stop", () => state() !== "active" && state() !== "deactivating", 60_000);
+    await pause(1500);
+    sheet = await openFolders();
+    note(`stopped: ${(await rowsOf(sheet)).join(" / ")}`);
+    expect("a stopped box asks for a restart", !(await sheet.getByText("Restart required").count()), await text(sheet));
+    await shot("stopped-sheet");
+    await sheet.locator(".sheet-close").click();
+    const again = await openActions();
+    await again.getByRole("button", { name: "Start", exact: true }).click();
+    await until("the box didn't start once more", () => state() === "active", 60_000);
+    await pause(3000);
+    await page.goto(agent);
+    await page.getByRole("button", { name: /^Resume/ }).first().click();
+    await running();
+    await pause(3000);
 
     // The hub starts again while the box runs.
     if (size === "desk") {

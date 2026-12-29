@@ -10,6 +10,7 @@ import {
   boxOffer,
   boxSheetWhy,
   stopWarning,
+  type BoxOffer,
 } from "./boxes.ts";
 import { closeFirst } from "./elsewhere.ts";
 import { icon } from "./icons.ts";
@@ -31,6 +32,9 @@ import {
 
 const stateOf = (box: Box) =>
   JSON.stringify([box.phase, box.router, box.reason]);
+/** Whether a Start can be expected to follow a Stop: not where the box says why it waits. */
+const restartable = (box: Box, offer?: BoxOffer) =>
+  offer?.press === "stop" && !boxSheetWhy(box);
 
 /** A box's actions (app-boxes-buttons-ux.md §1), and the Stop of a host that's stuck. Stop
  * is only here, so this is its confirmation. */
@@ -60,6 +64,8 @@ export class HubBoxSheet extends SheetElement {
   /** The ticks of the step. Unset: as it opened. */
   @state() private accessor ticked: string[] | undefined;
   @state() private accessor asking = false;
+  /** The step that restarts the box, from its folders. */
+  @state() private accessor restarting = false;
   private was = "";
   /** The box while it is as it was when the sheet opened: Start and Stop never swap in place. */
   private shown() {
@@ -72,6 +78,8 @@ export class HubBoxSheet extends SheetElement {
     // A copy goes on whatever else becomes of the box, and its sheet says what came of it.
     if (this.copying || this.copy)
       return copies ? { box, offer, remove } : undefined;
+    if (this.restarting)
+      return restartable(box, offer) ? { box, offer, remove } : undefined;
     // The folders stay whatever the box does: its state is shown with them.
     if (this.mounting)
       return mountable(this.model, box) ? { box, offer, remove } : undefined;
@@ -150,7 +158,66 @@ export class HubBoxSheet extends SheetElement {
     if (!this.querySelector<HubMountPicker>("hub-mount-picker")?.closeField())
       this.close();
   }
-  private mountStep(box: Box, stop: boolean) {
+  /** What a Stop of the box ends, and what to see to first. `why` is the box's reason. */
+  private stopSays(box: Box, why = "") {
+    const m = this.model;
+    const agents = m.agents.filter((a) => a.box?.box === box.box);
+    return html`<p>${stopWarning(box, agents)}</p>
+      ${agents.some((a) => messagesWait(m, a)) ? html`<p>${waitingNote}</p>` : nothing}
+      ${why ? html`<p>${why}</p>` : nothing}
+      ${
+        agents.some((a) => closeFirst(a))
+          ? html`<p class="terminal-warning">
+              Some agents are also open in a terminal. Close it first, or they
+              can forget what they did meanwhile.
+            </p>`
+          : nothing
+      }`;
+  }
+  /** Goes to the box's heading once the sheet has gone: what opened it goes while the box is
+   * stopping. */
+  private closeToHeading(box: Box) {
+    this.from = document.querySelector(
+      `[data-box="${CSS.escape(box.box)}"] .box-head .group-h`,
+    );
+    this.close();
+  }
+  private restartStep(box: Box) {
+    const m = this.model;
+    const title = `Restart box ${box.label}?`;
+    const agents = m.agents.filter((a) => a.box?.box === box.box);
+    // Nothing to resume where the warning says that nothing runs.
+    const idle = /^(No agents running\. )?Files stay\.$/.test(
+      stopWarning(box, agents),
+    );
+    return this.sheet(
+      title,
+      html`<h2 class="box-sheet-title">${title}</h2>
+        ${this.stopSays(box)}
+        ${idle ? nothing : html`<p>Agents stop too. Resume each one when you need it.</p>`}
+        ${m.online ? nothing : html`<p class="muted">Needs a live connection</p>`}
+        <div class="sheet-acts">
+          <button class="btn cancel" @click=${() => this.close()}>
+            Cancel
+          </button>
+          <button
+            class="btn"
+            data-once
+            ?disabled=${!m.online || m.boxAsks.pending(box) === "stop"}
+            @click=${() => {
+              m.catchUps.cancelBox(box.box);
+              void m.boxAsks.restart(m, box);
+              this.closeToHeading(box);
+            }}
+          >
+            Restart box
+          </button>
+        </div>`,
+    );
+  }
+  private mountStep(box: Box, offer?: BoxOffer) {
+    const stop = offer?.press === "stop";
+    const restart = restartable(box, offer);
     const m = this.model;
     const mounts: BindMount[] = (box.bindMounts ?? []).map((mount) => {
       // The choice shows at once, for as long as the hub's row is what it was.
@@ -219,29 +286,42 @@ export class HubBoxSheet extends SheetElement {
           @mount-add=${() => (this.picking = true)}
         ></hub-mount-list>
         ${mounts.length ? html`<p class="muted">In the box they're under /host.</p>` : nothing}
-        ${mounts.some((x) => x.state === "out") ? html`<p class="muted">noclip tries again at each start.</p>` : nothing}
         ${
           mounts.some(restarts)
             ? html`<div class="mounts-foot">
-                <p>Restart required: stop the box and start it again.</p>
+                <p>
+                  ${restart ? "Restart required." : "Restart required: stop the box and start it again."}
+                </p>
                 ${
-                  stop
+                  restart
                     ? html`<button
                         type="button"
-                        class="btn box-sheet-act mount-stop"
+                        class="btn box-sheet-act mount-restart"
                         @click=${async () => {
-                          // The Stop is in the box's actions, with its warning.
-                          this.mounting = false;
-                          this.was = "";
+                          this.restarting = true;
                           await this.updateComplete;
-                          this.querySelector<HTMLElement>(
-                            ".box-sheet-act",
-                          )?.focus();
+                          this.querySelector<HTMLElement>(".cancel")?.focus();
                         }}
                       >
-                        Stop box…
+                        Restart box…
                       </button>`
-                    : nothing
+                    : stop
+                      ? html`<button
+                          type="button"
+                          class="btn box-sheet-act mount-stop"
+                          @click=${async () => {
+                            // The Stop is in the box's actions, with its warning.
+                            this.mounting = false;
+                            this.was = "";
+                            await this.updateComplete;
+                            this.querySelector<HTMLElement>(
+                              ".box-sheet-act",
+                            )?.focus();
+                          }}
+                        >
+                          Stop box…
+                        </button>`
+                      : nothing
                 }
               </div>`
             : nothing
@@ -369,7 +449,8 @@ export class HubBoxSheet extends SheetElement {
     const { box, offer, remove } = shown;
     const m = this.model;
     if (this.copying || this.copy) return this.copyStep(box);
-    if (this.mounting) return this.mountStep(box, offer?.press === "stop");
+    if (this.restarting) return this.restartStep(box);
+    if (this.mounting) return this.mountStep(box, offer);
     // One removed while the box runs counts until the box stops: it's still mounted.
     const chosen = box.bindMounts?.length ?? 0;
     const foldersRow = mountable(m, box)
@@ -471,32 +552,7 @@ export class HubBoxSheet extends SheetElement {
           ${host ? "Host" : box.label} · ${boxNote(box) || "Running"}
         </h2>
         ${rows}
-        ${
-          offer.press === "stop"
-            ? html`<p>
-                ${stopWarning(
-                  box,
-                  m.agents.filter((a) => a.box?.box === box.box),
-                )}
-              </p>`
-            : nothing
-        }
-        ${
-          offer.press === "stop" &&
-          m.agents.some((a) => a.box?.box === box.box && messagesWait(m, a))
-            ? html`<p>${waitingNote}</p>`
-            : nothing
-        }
-        ${why ? html`<p>${why}</p>` : nothing}
-        ${
-          offer.press === "stop" &&
-          m.agents.some((a) => a.box?.box === box.box && closeFirst(a))
-            ? html`<p class="terminal-warning">
-                Some agents are also open in a terminal. Close it first, or they
-                can forget what they did meanwhile.
-              </p>`
-            : nothing
-        }
+        ${offer.press === "stop" ? this.stopSays(box, why) : why ? html`<p>${why}</p>` : nothing}
         ${m.online ? nothing : html`<p class="muted">Needs a live connection</p>`}
         <button
           class="btn box-sheet-act"
@@ -505,13 +561,7 @@ export class HubBoxSheet extends SheetElement {
           @click=${async () => {
             if (offer.press === "stop") m.catchUps.cancelBox(box.box);
             const sent = m.boxAsks.send(m, box, offer.press);
-            if (offer.press === "stop") {
-              // What opened the sheet goes while the box is stopping: focus the heading.
-              this.from = document.querySelector(
-                `[data-box="${CSS.escape(box.box)}"] .box-head .group-h`,
-              );
-              this.close();
-            }
+            if (offer.press === "stop") this.closeToHeading(box);
             await sent;
             // Said under the box's heading, which the sheet would cover.
             if (

@@ -94,7 +94,17 @@ export class BoxAsks {
     );
     if (kept.length < stops.size) this.stops.set(new Set(kept));
   }
-  async send(model: HubStore, box: Box, press: BoxPress) {
+  /** A Stop, and one Start once the hub has confirmed it. No Start follows a Stop that was
+   * refused or whose answer is lost, nor if anything else was asked of the box meanwhile. */
+  restart(model: HubStore, box: Box) {
+    return this.send(model, box, "stop", true);
+  }
+  async send(
+    model: HubStore,
+    box: Box,
+    press: BoxPress,
+    restart = false,
+  ): Promise<void> {
     // A Stop goes out while a Start waits: it cancels it (api.md §2.9).
     const waits = this.pending(box);
     if (
@@ -121,6 +131,17 @@ export class BoxAsks {
         model.boxes.some((b) => b.box === box.box && closed(b))
       )
         this.stops.set(new Set(this.stops.get()).add(box.box));
+      // Any later press, this app's Delete too, has put its own record in place of this one.
+      const listed = model.boxes.find((b) => b.box === box.box);
+      if (
+        restart &&
+        this.asked.get().get(box.box) === mine &&
+        listed &&
+        listed.phase !== "deleting"
+      ) {
+        this.put(this.asked, box.box, undefined);
+        return this.send(model, listed, "start");
+      }
       // The hub's reply can overtake its list. The press shows until the box is listed
       // differently, which ends `pending` by itself, or this long if it never is.
       if (model.boxes.includes(box) && !this.stopped(box))

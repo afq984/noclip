@@ -1959,6 +1959,107 @@ test("a request that can't be sent counts as unanswered", async (t) => {
   );
 });
 
+/** A hub whose replies wait to be given, by the order of the requests. */
+function restarting() {
+  const box: Box = { box: "b", label: "b", harnesses: [], phase: "running" };
+  const sent: string[] = [];
+  const replies: ((reply?: object) => void)[] = [];
+  const hub = {
+    online: true,
+    boxes: [box],
+    id: () => "1",
+    catchUps: { cancelBox() {} },
+    askRequest: (message: { t: string }) =>
+      new Promise((reply) => {
+        sent.push(message.t);
+        replies.push(reply);
+      }),
+  };
+  const answer = async (reply?: object) => {
+    replies.shift()!(reply);
+    await setImmediate();
+  };
+  return { asks: new BoxAsks(), hub, box, sent, answer };
+}
+const ok = { t: "ok", re: "1" };
+
+test("a restart is a Stop and, once the hub has confirmed it, one Start", async () => {
+  const { asks, hub, box, sent, answer } = restarting();
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const done = asks.restart(hub as never, box);
+    await setImmediate();
+    assert.deepEqual(sent, ["box.stop"]);
+    // The reply comes before the list: the box shows as starting from here on.
+    await answer(ok);
+    assert.deepEqual(sent, ["box.stop", "box.start"]);
+    assert.equal(asks.pending(box), "start");
+    hub.boxes = [{ ...box }];
+    await answer(ok);
+    await done;
+    assert.deepEqual(sent, ["box.stop", "box.start"]);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("no Start follows a Stop that was refused or has no answer", async () => {
+  for (const reply of [
+    { t: "err", code: "box_failed", detail: { reason: "unit_active" } },
+    { t: "err", code: "outcome_unknown" },
+    undefined,
+  ]) {
+    const { asks, hub, box, sent, answer } = restarting();
+    const done = asks.restart(hub as never, box);
+    await answer(reply);
+    await done;
+    assert.deepEqual(sent, ["box.stop"], JSON.stringify(reply));
+    assert.equal(asks.pending(box), undefined);
+  }
+});
+
+test("a restart starts nothing once something else is asked of the box", async () => {
+  for (const press of ["stop", "start", "delete"] as const) {
+    const { asks, hub, box, sent, answer } = restarting();
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      void asks.restart(hub as never, box);
+      // The list has the box stopping, so its buttons take a press again.
+      const stopping: Box = { ...box, phase: "stopping" };
+      hub.boxes = [stopping];
+      if (press === "delete") void asks.remove(hub as never, stopping);
+      else void asks.send(hub as never, stopping, press);
+      await setImmediate();
+      await answer(ok);
+      mock.timers.tick(5000);
+      await setImmediate();
+      assert.deepEqual(sent, ["box.stop", `box.${press}`], press);
+    } finally {
+      mock.timers.reset();
+    }
+  }
+});
+
+test("a restart starts no box that is gone or being deleted", async () => {
+  for (const then of [[], ["deleting"]]) {
+    const { asks, hub, box, sent, answer } = restarting();
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      const done = asks.restart(hub as never, box);
+      hub.boxes = then.map((phase): Box => ({
+        ...box,
+        phase: phase as Box["phase"],
+      }));
+      await answer(ok);
+      mock.timers.tick(5000);
+      await done;
+      assert.deepEqual(sent, ["box.stop"]);
+    } finally {
+      mock.timers.reset();
+    }
+  }
+});
+
 test("only a Stop of a closed box says its processes stopped", async () => {
   const running: Box = {
     box: "b",

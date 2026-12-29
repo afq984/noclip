@@ -274,8 +274,8 @@ for (const size of sizes) {
       // Changed: it shows at once, and waits for the next start.
       await sheet.getByLabel("Access to ~/d/noclip").selectOption("Read-write");
       await expect(row).toContainText("Read-write from the next start");
-      await expect(sheet).toContainText(
-        "Restart required: stop the box and start it again.",
+      await expect(sheet.locator(".mounts-foot > p")).toHaveText(
+        "Restart required.",
       );
       // Back to read-only, the running box may still write: nothing says otherwise.
       const warned = sheet.locator(".mount-warning");
@@ -325,24 +325,72 @@ for (const size of sizes) {
       await expect(mounts(sheet)).toHaveCount(1);
       await apart(page);
       await add(page, sheet, "~/s");
+      // Restart: a step in this sheet, which Cancel leaves with nothing done.
+      await sheet.getByRole("button", { name: "Restart box…" }).click();
+      const step = dialog(page, "Restart box api?");
+      await expect(step).toContainText("No agents running. Files stay.");
+      await expect(step).not.toContainText("Agents stop too.");
+      await expect(step.getByRole("button", { name: "Cancel" })).toBeFocused();
+      await apart(page);
+      await step.getByRole("button", { name: "Cancel" }).click();
+      await expect(step).toHaveCount(0);
+      await expect(group).not.toContainText("Stopp");
+      const again = await folders(page, group);
+      await again.getByRole("button", { name: "Restart box…" }).click();
+      await apart(page);
+      // The Stop is under way until the hub confirms it, and the Start follows.
+      await page.evaluate(() => window.__mockHub!.holdBoxRequests(true));
+      await step
+        .getByRole("button", { name: "Restart box", exact: true })
+        .click();
+      await expect(step).toHaveCount(0);
+      await expect(group).toContainText("Stopping…");
+      await page.evaluate(() => window.__mockHub!.holdBoxRequests(false));
+      await expect(group).not.toContainText(/Stopp|Starting/);
+      // Started again: the box has what's listed, and nothing waits.
+      const after = await folders(page, group);
+      await expect(mounts(after)).toHaveCount(2);
+      await expect(after).not.toContainText("Restart required");
+      await expect(mounts(after)).not.toContainText(["next start"]);
+    });
+
+    test("a Stop that's refused or unanswered starts nothing", async ({
+      page,
+    }) => {
+      await open(page);
+      const { group } = await api(page, [{ path: "~/s", state: "next" }]);
+      for (const failure of ["setup", "stop_unconfirmed"] as const) {
+        const sheet = await folders(page, group);
+        await sheet.getByRole("button", { name: "Restart box…" }).click();
+        await apart(page);
+        await page.evaluate(
+          (failure) => window.__mockHub!.failNextBox(failure),
+          failure,
+        );
+        await dialog(page, "Restart box api?")
+          .getByRole("button", { name: "Restart box", exact: true })
+          .click();
+        await expect(group).toContainText(
+          failure === "setup" ? "Couldn't stop" : "Not confirmed",
+        );
+        await expect(group).not.toContainText("Starting");
+      }
+      // The box says why it waits: a Start might not follow, so the Stop is offered alone.
+      const sheet = await folders(page, group);
+      await expect(sheet.locator(".mounts-foot > p")).toHaveText(
+        "Restart required: stop the box and start it again.",
+      );
+      await expect(
+        sheet.getByRole("button", { name: "Restart box…" }),
+      ).toHaveCount(0);
       await sheet.getByRole("button", { name: "Stop box…" }).click();
       const actions = dialog(page, "Box api");
       await expect(
         actions.getByRole("button", { name: "Stop box", exact: true }),
       ).toBeFocused();
       await expect(
-        actions.getByRole("button", { name: "Bind-mounted folders · 2" }),
+        actions.getByRole("button", { name: "Bind-mounted folders · 1" }),
       ).toBeVisible();
-      await apart(page);
-      await actions
-        .getByRole("button", { name: "Stop box", exact: true })
-        .click();
-      await expect(group).toContainText("Stopped");
-      // Stopped: the folders are there to change, and nothing waits for a restart.
-      const stopped = await folders(page, group);
-      await expect(mounts(stopped)).toHaveCount(2);
-      await expect(stopped).not.toContainText("Restart required");
-      await expect(mounts(stopped)).not.toContainText(["next start"]);
     });
 
     test("a folder removed while the box runs still counts", async ({
@@ -483,9 +531,8 @@ for (const size of sizes) {
         .click();
       const sheet = dialog(page, "Bind-mounted folders of box api");
       await expect(mounts(sheet)).toContainText([
-        "Can't be mounted: no such folder now",
+        "Can't be mounted: no such folder now. The next start tries again.",
       ]);
-      await expect(sheet).toContainText("noclip tries again at each start.");
       await expect(sheet).not.toContainText("Restart required");
       await page.keyboard.press("Escape");
       await expect(sheet).toHaveCount(0);
@@ -501,10 +548,11 @@ for (const size of sizes) {
         .click();
       await expect(mounts(sheet)).toContainText([
         "it leads somewhere else now. Remove it and add it again.",
-        "it holds files that a box can't have",
+        "it holds files that a box can't have. The next start tries again.",
         "noclip can't tell whether it's mounted",
         "Has login keys and conversations",
       ]);
+      await expect(mounts(sheet).nth(0)).not.toContainText("The next start");
       await expect(mounts(sheet).nth(2)).toContainText(
         "Has login keys: ~/src/x/.ssh",
       );
@@ -580,7 +628,7 @@ for (const size of sizes) {
       expect((await write.boundingBox())!).toEqual(before);
     });
 
-    test("with many folders, Stop box… is in sight at once", async ({
+    test("with many folders, Restart box… is in sight at once", async ({
       page,
     }) => {
       await open(page);
@@ -593,7 +641,7 @@ for (const size of sizes) {
       );
       const sheet = await folders(page, group);
       await expect(
-        sheet.getByRole("button", { name: "Stop box…" }),
+        sheet.getByRole("button", { name: "Restart box…" }),
       ).toBeInViewport({ ratio: 1 });
       // The keyboard goes to no row that's behind it.
       const foot = sheet.locator(".mounts-foot");
