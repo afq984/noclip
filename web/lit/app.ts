@@ -647,7 +647,7 @@ export class HubApp extends SignalWatcher(LitElement) {
   }
   protected willUpdate(changed: PropertyValues<this>) {
     if (changed.get("promptsOpen") || changed.get("healthOpen")) sheetGone();
-    if (this.promptsOpen && !changed.get("promptsOpen")) {
+    if (this.promptsOpen && changed.has("promptsOpen")) {
       this.placeMenu();
       this.menuPrompts = [];
       this.menuHas = {
