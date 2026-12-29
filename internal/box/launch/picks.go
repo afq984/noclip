@@ -2,6 +2,7 @@ package launch
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -349,9 +350,67 @@ func runUntil(cmd *exec.Cmd, deadline time.Time) error {
 		}
 		return nil
 	case <-time.After(time.Until(deadline)):
+		// Its children are looked up first, as killing it orphans them.
+		tree := descendants(cmd.Process.Pid)
 		cmd.Process.Kill()
+		select {
+		case <-done:
+		case <-time.After(killWait):
+			if err := moveAway(tree); err != nil {
+				fmt.Fprintf(os.Stderr, "a process stuck in a picked folder stays with the box, whose stop will wait for it: %v\n", err)
+			}
+		}
 		return errSlow
 	}
+}
+
+// killWait is how long a killed process has to end before it counts as stuck.
+const killWait = 200 * time.Millisecond
+
+// busctl is systemd's D-Bus client.
+var busctl = "/usr/bin/busctl"
+
+// descendants lists pid and the processes below it.
+func descendants(pid int) []int {
+	all := []int{pid}
+	for i := 0; i < len(all); i++ {
+		tasks, _ := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/children", all[i]))
+		for _, t := range tasks {
+			b, _ := os.ReadFile(t)
+			for _, f := range strings.Fields(string(b)) {
+				if child, err := strconv.Atoi(f); err == nil {
+					all = append(all, child)
+				}
+			}
+		}
+	}
+	return all
+}
+
+// moveAway puts processes that a kill didn't end into a scope of their own,
+// so that stopping the box's unit doesn't wait for a filesystem. The launcher
+// shares the host's process IDs (pasta runs with --no-pidns). The scope ends
+// with the processes.
+func moveAway(pids []int) error {
+	var alive []string
+	for _, pid := range pids {
+		if unix.Kill(pid, 0) == nil {
+			alive = append(alive, strconv.Itoa(pid))
+		}
+	}
+	if len(alive) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	args := append([]string{"--user", "call", "org.freedesktop.systemd1", "/org/freedesktop/systemd1",
+		"org.freedesktop.systemd1.Manager", "StartTransientUnit", "ssa(sv)a(sa(sv))",
+		"noclip-stuck-" + alive[0] + ".scope", "fail", "1", "PIDs", "au", strconv.Itoa(len(alive))}, alive...)
+	out, err := exec.CommandContext(ctx, busctl, append(args, "0")...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 // checkFolder runs Check in a process of its own, which answers on its output

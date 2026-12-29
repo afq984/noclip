@@ -365,8 +365,9 @@ A box can read the folders the user picked. The launcher does this today; the hu
   trial and the box's own bubblewrap still ends that start. At most 32 folders.
 - **Each folder is looked at by a process of its own** (`noclip box-check`), which passes the open folder back. A
   FUSE program that has taken a request and doesn't answer leaves a thread that can't be killed, and a launcher with
-  such a thread can't exec bubblewrap. **Measured** in a box unit: the box starts without the folder, but the stuck
-  process stays in the unit, and stopping the box waits until the filesystem answers or systemd gives up.
+  such a thread can't exec bubblewrap. A process that a kill doesn't end is moved to a scope of its own, or stopping
+  the box would wait for the filesystem. **Measured** in a box unit: the box starts without the folder and stops at
+  once.
 - **Another box's file** can have a second name in a picked folder only as a hard link made on the host. The files in
   a picked folder that have more than one name are looked for in the other boxes' homes and journals; with none,
   other boxes aren't searched. If part of them can't be read, which a box can bring about in its own home, or the

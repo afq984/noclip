@@ -1,7 +1,9 @@
 package launch
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -119,5 +121,36 @@ func TestInBoxesUnread(t *testing.T) {
 	}
 	if _, unread := inBoxes(c, root+"/state", wanted, time.Now()); unread == nil {
 		t.Error("a search out of time reports nothing")
+	}
+}
+
+// A stuck process and the ones below it go to a scope together. systemd is
+// stood in for by a script that keeps what it was asked.
+func TestMoveAway(t *testing.T) {
+	dir := t.TempDir()
+	defer func(p string) { busctl = p }(busctl)
+	busctl = dir + "/busctl"
+	if err := os.WriteFile(busctl, []byte("#!/usr/bin/bash\necho \"$@\" >"+dir+"/asked\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("/usr/bin/bash", "-c", "sleep 60 & wait")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var tree []int
+	for deadline := time.Now().Add(5 * time.Second); len(tree) < 2 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		tree = descendants(cmd.Process.Pid)
+	}
+	if len(tree) != 2 {
+		t.Fatal("processes:", tree)
+	}
+	defer func() { unix.Kill(tree[1], unix.SIGKILL); cmd.Process.Kill(); cmd.Wait() }()
+	if err := moveAway(tree); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(dir + "/asked")
+	want := fmt.Sprintf("noclip-stuck-%d.scope fail 1 PIDs au 2 %d %d 0\n", tree[0], tree[0], tree[1])
+	if err != nil || !strings.HasSuffix(string(b), want) {
+		t.Fatalf("asked %q, want it to end %q: %v", b, want, err)
 	}
 }
