@@ -1448,7 +1448,7 @@ test("a box's heading and notice say what the hub reported", async ({
     ["settings-changed", "Needs a restart", ""],
     ["incomplete", "Setup failed", "It can't start. Create a new box."],
     ["pending", "Not installed", ""],
-    ["failed", "Failed", ""],
+    ["failed", "Failed", "Didn't start. The hub's log says why."],
     [
       "stop-unconfirmed",
       "Not confirmed",
@@ -2074,7 +2074,9 @@ test("a refused folder is named, and a box's home offers its box", async ({
   const top = await rowTop();
   await page.evaluate(() => window.__mockHub!.failNextBox("folder"));
   await start.click();
-  await expect(screen.getByRole("alert")).toHaveText(/^\s*No such folder: ~/);
+  await expect(screen.getByRole("alert")).toHaveText(
+    /^\s*No such folder in box api: ~/,
+  );
   expect(await rowTop()).toBe(top);
   await expect(screen.locator('.start-notes [role="alert"]')).toBeVisible();
   await expect(screen.locator(".host-note")).toBeHidden();
@@ -2104,6 +2106,21 @@ test("a refused folder is named, and a box's home offers its box", async ({
   ).toBeVisible();
   await expect(refused).toHaveCount(0);
   await expect(field).toHaveValue("Tidy up");
+});
+
+test("a box that failed says why under its heading", async ({ page }) => {
+  await page.goto("/?mock=1&scenario=box-failed");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  const group = page.getByTestId("box-group");
+  await expect(group).toContainText("Didn't start. The hub's log says why.");
+  await page.evaluate(() =>
+    window.__mockHub!.patchBox("b-scenario", {
+      why: "versions may hold only executable files",
+    }),
+  );
+  await expect(group).toContainText(
+    "Didn't start: versions may hold only executable files",
+  );
 });
 
 test("a start that fails keeps its first message and says it didn't start", async ({

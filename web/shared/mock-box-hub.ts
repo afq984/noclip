@@ -461,6 +461,7 @@ export class MockBoxes {
     }
     box.phase = phase;
     delete box.router;
+    delete box.why;
     if (reason) box.reason = reason;
     else delete box.reason;
     this.host.boxChanged(box);

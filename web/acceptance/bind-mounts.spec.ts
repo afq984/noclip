@@ -140,6 +140,28 @@ for (const size of sizes) {
       );
     });
 
+    test("a long folder in an agent's header loses its start, not its name", async ({
+      page,
+    }) => {
+      await open(page);
+      const cwd = `/host/home/me/${"projects/".repeat(12)}greeter`;
+      await api(page, [{ path: "~/projects/greeter", at: cwd }]);
+      await page.getByRole("button", { name: "New agent" }).first().click();
+      const screen = page.getByTestId("new-agent");
+      await screen.getByRole("button", { name: /greeter Box api/ }).click();
+      await screen.getByRole("textbox").fill("Say hello");
+      await screen.getByRole("button", { name: "Start" }).click();
+      const folder = page.locator(".conv-header .where-folder");
+      await expect(folder).toContainText("greeter");
+      expect(
+        await folder.evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          const all = el.querySelector("bdi")!.getBoundingClientRect();
+          return [all.left < box.left, all.right <= box.right + 1];
+        }),
+      ).toEqual([true, true]);
+    });
+
     test("a folder that no agent became ready in isn't remembered", async ({
       page,
     }) => {

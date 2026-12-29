@@ -1869,7 +1869,18 @@ export class HubApp extends SignalWatcher(LitElement) {
     return html`<span class="where where--box"
       ><span class="where-label">· ${boxName(box)}</span>
       ${note ? html`<span>(${note})</span>` : nothing}
-      <span class="where-rest"><span>${rest}</span></span></span
+      <span class="where-rest"
+        ><span
+          ><span class="where-program">· ${program}${cwd ? " ·" : ""}</span> ${
+            // Cut at its start, so that the folder's own name stays.
+            cwd
+              ? html`<span class="where-folder"
+                  ><bdi dir="ltr">${cwd}</bdi></span
+                >`
+              : nothing
+          }</span
+        ></span
+      ></span
     >`;
   }
   private managedMeta(a: Agent) {

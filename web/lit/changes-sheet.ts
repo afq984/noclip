@@ -3,6 +3,7 @@ import { customElement, property, state } from "lit/decorators.js";
 import { attachmentName } from "../shared/chat.ts";
 import type { ChangeSummary, HubMessage } from "../shared/protocol.ts";
 import { fileSize } from "./attachments.ts";
+import { fromAgent } from "./change-card.ts";
 import { commentCount, dropComment, waitingOn } from "./comments.ts";
 import type { HubStore } from "./model.ts";
 import { dayOrTime } from "./presentation.ts";
@@ -189,7 +190,7 @@ export class HubChangesSheet extends SheetElement {
                           ><bdi>${attachmentName(r.title)}</bdi></span
                         >
                         <span class="change-meta"
-                          >Revision ${r.revision} · ${dayOrTime(r.at)} ·
+                          >${`Revision ${r.revision}`}${fromAgent(this.model, this.box, this.agent, r.agent)}${` · ${dayOrTime(r.at)} ·`}
                           ${fileSize(change.bytes)}${unsent ? ` · ${commentCount(unsent)} not sent` : ""}</span
                         >
                       </button>

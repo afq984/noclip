@@ -1891,6 +1891,77 @@ test("a deleted change takes other agents' waiting comments too, and leaves sent
   ).toHaveCount(0);
 });
 
+test("a revision that another agent presented says whose", async ({ page }) => {
+  await page.setViewportSize({ width: 1106, height: 723 });
+  await page.goto(agent);
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  // a-2-idle is on screen; a-6-working went on with its change.
+  const other = await page.evaluate((files) => {
+    const hub = window.__mockHub!;
+    const [a] = hub.inspect().agents.filter((a) => a.term === "a-6-working");
+    hub.upsert([{ ...a!, label: "Make a start page" }], []);
+    const { change } = hub.presentChange("host", {
+      title: "Start page",
+      files,
+      agent: "a-2-idle",
+    });
+    hub.presentChange("host", { change, files, agent: "a-6-working" });
+    return "Make a start page";
+  }, changed);
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  const list = page.getByRole("dialog", { name: "Changes" });
+  await expect(list.locator(".change-meta")).toContainText(
+    `Revision 2 · from ${other} ·`,
+  );
+  await list
+    .getByRole("button", { name: /Start page/ })
+    .first()
+    .click();
+  await expect(summary(page)).toContainText(`from ${other}`);
+  await view(page).getByRole("button", { name: "Revision 2" }).click();
+  await view(page)
+    .getByRole("button", { name: "Revision 1", exact: true })
+    .click();
+  await expect(summary(page)).toContainText("Revision 1");
+  await expect(summary(page)).not.toContainText("from");
+});
+
+test("on a phone a long agent's name is cut, not what changed", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(agent);
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  await page.evaluate((files) => {
+    const hub = window.__mockHub!;
+    const [a] = hub.inspect().agents.filter((a) => a.term === "a-6-working");
+    hub.upsert([{ ...a!, label: "Make a start page ".repeat(4) }], []);
+    const { change } = hub.presentChange("host", {
+      title: "Start page",
+      files,
+      agent: "a-6-working",
+    });
+    hub.presentChange("host", { change, files, agent: "a-6-working" });
+    document.querySelector("hub-transcript")!.model.openChange({
+      box: "host",
+      change,
+      revision: 1,
+      title: "Start page",
+    });
+  }, changed);
+  const from = view(page).locator(".change-from");
+  await expect(from).toContainText("from Make a start page");
+  expect(await from.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
+  // The revision's chevron stands clear of the name.
+  const chevron = view(page).locator(".change-revision .chev");
+  const at = (await chevron.boundingBox())!;
+  expect(at.x + at.width).toBeLessThanOrEqual((await from.boundingBox())!.x);
+  await expect(view(page).locator(".change-summary")).toBeInViewport({
+    ratio: 1,
+  });
+});
+
 test.describe("a message with comments on a change, at a hub that offers none", () => {
   test.use({ viewport: { width: 1106, height: 723 } });
   const refused = "Not sent: this hub can't take comments on changes.";

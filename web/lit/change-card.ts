@@ -26,6 +26,23 @@ export function latestRevision(model: HubStore, change: string, known: number) {
   );
 }
 
+/** " · from <name>" where another agent than `own` presented a revision. */
+export function fromAgent(
+  model: HubStore,
+  box: string,
+  own: string | undefined,
+  agent: string | undefined,
+) {
+  if (!own || !agent || agent === own) return nothing;
+  const a = model.agents.find(
+    (a) => a.box?.box === box && a.box.agent === agent,
+  );
+  const name = a?.label || a?.name || "another agent";
+  return html`<span class="change-from">
+    · from <bdi>${attachmentName(name)}</bdi></span
+  >`;
+}
+
 /** A change's title as the conversation on screen has it, that revision's if it has that one. */
 export function changeTitle(model: HubStore, change: string, revision: number) {
   const shown = cardsOf(model, change).flatMap((p) => (p.deleted ? [] : [p]));

@@ -28,8 +28,19 @@ export function folderTrouble(
   what: "resume" | "continue",
   why: string,
   folder: string,
+  box?: string,
 ) {
   const at = shownFolder(folder);
+  // A box has its own folders, so it's named, and the path comes last.
+  const inBox =
+    box === undefined
+      ? undefined
+      : {
+          missing: `no such folder in box ${box}: ${at}`,
+          not_folder: `not a folder in box ${box}: ${at}`,
+          no_access: `no access in box ${box}: ${at}`,
+        }[why as "missing"];
+  if (inBox) return `Can’t ${what}: ${inBox}`;
   const said = {
     missing: `the folder ${at} is gone`,
     not_folder: `${at} is no longer a folder`,
@@ -71,7 +82,15 @@ function refusal(
     const host = model.boxes.find((b) => b.box === box)?.kind === "host";
     return notReady("resume", host ? "host" : "box", reply);
   }
-  if (why && folder) return folderTrouble("resume", why, folder);
+  if (why && folder) {
+    const at = model.boxes.find((b) => b.box === box);
+    return folderTrouble(
+      "resume",
+      why,
+      folder,
+      at && at.kind !== "host" ? at.label : undefined,
+    );
+  }
   return "Couldn’t resume. The hub’s log says why.";
 }
 

@@ -1489,6 +1489,23 @@ hub-new-agent {
   flex: 1 1 0; /* only what the others leave: a long path never cuts the name */
   container-type: inline-size;
 }
+/* A long folder loses its start, as in an open file's head. */
+.where-rest > span {
+  display: flex;
+  column-gap: 0.25em;
+}
+.where-program {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.where-folder {
+  min-width: 0;
+  overflow: hidden;
+  direction: rtl;
+  text-overflow: ellipsis;
+}
 /* Where only its dot would show, nothing does. */
 @container (max-width: 2.2em) {
   .where-rest > span {
@@ -4590,7 +4607,7 @@ hub-screen {
 .change-row:hover {
   background: var(--bg-hover);
 }
-.change-row span {
+.change-row > span {
   display: block;
   overflow-wrap: anywhere;
 }
@@ -6442,6 +6459,22 @@ hub-sent-files:has(.file, .thumb + .thumb) {
 }
 .viewer--change .viewer-details small {
   overflow: visible;
+}
+/* Where another agent's name is in the line, it alone is cut: what changed stays whole. */
+.viewer--change .viewer-details small:has(.change-from) {
+  display: flex;
+  align-items: baseline;
+  column-gap: 0.25em;
+  white-space: nowrap;
+}
+.viewer--change .viewer-details small > * {
+  flex: none;
+}
+.viewer--change .viewer-details small > .change-from {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* A presented change in the conversation: a card of its own below the step, nearer to the rows
    of the agent's work than to words. */
