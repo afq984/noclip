@@ -378,7 +378,8 @@ its check is the one that holds. An agent that starts in the box is told their n
 - **The look at the folders** has 8 s for all of them together. The hub waits 30 s for a start.
 - **A running box is checked** when the hub opens it: a mount that holds or lies in a path the hub has come to protect
   marks the box `settings_changed`. Names are compared, as a look at the folder might hang.
-- **The report** `$XDG_RUNTIME_DIR/noclip/box-bind-reports/<id>.json` says which mounts the box got and why others not.
+- **The report** `$XDG_RUNTIME_DIR/noclip/box-bind-reports/<id>.json` says which mounts the box got and why others not. A start removes
+  the last one first, and fails if it can't: the hub would take it for this run's.
   No box mounts anything of the runtime folder.
 
 ## The box process

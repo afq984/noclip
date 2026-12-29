@@ -215,7 +215,10 @@ func prepareWith(c Config, checked func()) (args []string, fds []int, err error)
 		return nil, nil, err
 	}
 	// Last, as they are left out rather than stop the box.
-	binds := s.binds(c)
+	binds, err := s.binds(c)
+	if err != nil {
+		return nil, nil, err
+	}
 	// The harnesses live in the home, so they come after it.
 	args, fds = arguments(c, slices.Concat(system, own, harnesses, binds))
 	// Descriptors opened only to check, such as a system harness's command,

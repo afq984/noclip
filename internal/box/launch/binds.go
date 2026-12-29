@@ -182,13 +182,16 @@ func ReadBindMounts(configHome, id string) ([]Bind, error) {
 
 // binds checks c's bind mounts, leaving out what a box may not have or can't
 // be given, and writes the report. It returns the mounts, a folder before
-// those inside it.
-func (s *setup) binds(c Config) (ms []mount) {
+// those inside it. It fails the start only if an earlier start's report can't
+// be removed: the hub would take that for what this box has.
+func (s *setup) binds(c Config) (ms []mount, err error) {
 	report := BindReport{Invocation: os.Getenv("INVOCATION_ID"), Mounts: []BindMount{}, Error: c.BindMountsError}
 	path := BindReportPath(c.Runtime, c.ID)
-	os.Remove(path) // an earlier start's, which a failed write must not leave
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("the last start's report of bind mounts can't be removed: %w", err)
+	}
 	if len(c.BindMounts) == 0 && c.BindMountsError == "" {
-		return nil
+		return nil, nil
 	}
 	if c.BindMountsError != "" {
 		fmt.Fprintf(os.Stderr, "the box starts without bind mounts: %s\n", c.BindMountsError)
@@ -205,12 +208,12 @@ func (s *setup) binds(c Config) (ms []mount) {
 	if err := writeReport(path, report); err != nil {
 		// The hub couldn't tell what the box has, so it gets nothing.
 		fmt.Fprintf(os.Stderr, "the box starts without bind mounts: %v\n", err)
-		return nil
+		return nil, nil
 	}
 	if len(ms) > 0 {
 		ms = slices.Insert(ms, 0, mount{kind: "--tmpfs", dest: BindDir, obj: object{fd: -1}})
 	}
-	return ms
+	return ms, nil
 }
 
 // errSlow is a folder's answer not coming within the limit.

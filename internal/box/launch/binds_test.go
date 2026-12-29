@@ -1,6 +1,7 @@
 package launch
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -148,5 +149,25 @@ func TestUnmountableWords(t *testing.T) {
 		if got, err := Unmountable(c, nil, path); err != nil || got != want {
 			t.Errorf("%s: %q, %v, want %q", path, got, err, want)
 		}
+	}
+}
+
+// A report that can't be removed would pass for this start's, so there is none.
+func TestBindsOldReportStays(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root removes anything")
+	}
+	c := Config{ID: "b-one", Runtime: t.TempDir()}
+	path := BindReportPath(c.Runtime, c.ID)
+	if _, err := (&setup{}).binds(c); err != nil {
+		t.Fatal("no report yet:", err)
+	}
+	if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0700), os.WriteFile(path, []byte("{}"), 0600),
+		os.Chmod(filepath.Dir(path), 0500)); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(filepath.Dir(path), 0700)
+	if _, err := (&setup{}).binds(c); err == nil || !strings.Contains(err.Error(), "can't be removed") {
+		t.Error("started beside the old report:", err)
 	}
 }
