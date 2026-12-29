@@ -249,12 +249,36 @@ func checkUntrusted(t *testing.T, bin string) {
 		}
 		denied := filepath.Join(m.Home, "denied")
 		worktree := filepath.Join(m.Home, "linked tree")
-		for _, args := range [][]string{{"init", denied}, {"-C", denied, "worktree", "add", "--orphan", "-b", "linked", worktree}} {
-			git := exec.Command("/usr/bin/git", args...)
-			git.Env = env
-			if out, err := git.CombinedOutput(); err != nil {
+		git := func(args ...string) {
+			t.Helper()
+			cmd := exec.Command("/usr/bin/git", args...)
+			cmd.Env = env
+			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("git %q: %s (%v)", args, out, err)
 			}
+		}
+		module := filepath.Join(m.Home, "module")
+		parent := filepath.Join(m.Home, "parent")
+		git("init", module)
+		git("-C", module, "-c", "user.name=Fixture", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-m", "fixture")
+		for _, dir := range []string{parent, denied} {
+			git("init", dir)
+			git("-C", dir, "-c", "protocol.file.allow=always", "submodule", "add", module, "child")
+		}
+		git("-C", denied, "worktree", "add", "--orphan", "-b", "linked", worktree)
+		bare := filepath.Join(m.Home, "bare.git")
+		bareTree := filepath.Join(m.Home, "bare tree")
+		git("init", "--bare", bare)
+		git("-C", bare, "worktree", "add", "--orphan", "-b", "linked", bareTree)
+		separate := filepath.Join(m.Home, "separate")
+		git("init", "--separate-git-dir", filepath.Join(m.Home, "metadata"), separate)
+		linked := filepath.Join(m.Home, "symlink")
+		git("init", linked)
+		if err := os.Rename(linked+"/.git", linked+"/metadata"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("metadata", linked+"/.git"); err != nil {
+			t.Fatal(err)
 		}
 		before, err := os.ReadFile(settings)
 		if err != nil {
@@ -262,7 +286,15 @@ func checkUntrusted(t *testing.T, bin string) {
 		}
 		before = fmt.Appendf(before, "\n[projects.%q]\ntrust_level = \"untrusted\"\n", denied)
 		write(t, settings, before, 0600)
-		for i, folder := range []string{filepath.Join(m.Home, "new"), trusted, repo, filepath.Join(repo, "sub"), denied, worktree, filepath.Join(m.Home, "del\x7fx")} {
+		for i, tc := range []struct {
+			folder string
+			runs   bool
+		}{
+			{filepath.Join(m.Home, "new"), true}, {trusted, true}, {repo, true}, {filepath.Join(repo, "sub"), true},
+			{denied, false}, {worktree, false}, {filepath.Join(m.Home, "del\x7fx"), true},
+			{parent + "/child", true}, {denied + "/child", false}, {bareTree, true}, {separate, true}, {linked, true},
+		} {
+			folder := tc.folder
 			ran := folder + "/ran"
 			if strings.Contains(folder, "\x7f") {
 				ran = filepath.Join(m.Home, "ran-del")
@@ -276,7 +308,7 @@ func checkUntrusted(t *testing.T, bin string) {
 					responsesReply{text: "Done."})
 				stub.mu.Unlock()
 				s.Thread = codexTurn(t, bin, env, s)
-				if _, err := os.Stat(ran); (err == nil) != (folder != denied && folder != worktree) {
+				if _, err := os.Stat(ran); (err == nil) != tc.runs {
 					t.Errorf("%s: its settings' program: %v", name, err)
 				} else if err == nil {
 					if err := os.Remove(ran); err != nil {

@@ -605,12 +605,24 @@ func TestWorktreeTrust(t *testing.T) {
 	write(marker, "not a git directory\n")
 	expect("")
 	write(marker, "gitdir: ../main/.git/worktrees/linked\n")
-	expect("") // missing commondir
+	expect(tree) // a separate Git directory has no commondir
 	common := filepath.Join(admin, "commondir")
 	write(common, "../../missing\n")
 	expect("")
 	write(common, "../..\n")
 	expect(tree)
-	write(filepath.Join(home, ".codex", "config.toml"), "[projects.'"+main+"']\ntrust_level='untrusted'\n")
+	settings := filepath.Join(home, ".codex", "config.toml")
+	for _, dir := range []string{main, main + "/.git", home, "/"} {
+		write(settings, "[projects.'"+dir+"']\ntrust_level='untrusted'\n")
+		expect("")
+	}
+	write(settings, "")
+	bare := filepath.Join(home, "bare.git")
+	if err := os.Mkdir(bare, 0700); err != nil {
+		t.Fatal(err)
+	}
+	write(common, bare+"\n")
+	expect(tree)
+	write(settings, "[projects.'"+bare+"']\ntrust_level='untrusted'\n")
 	expect("")
 }

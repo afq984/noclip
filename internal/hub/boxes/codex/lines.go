@@ -88,10 +88,17 @@ func processProject(home, folder string) string {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return ""
 	}
+	// A nested repository or submodule still belongs to its enclosing folder.
+	untrusted := func(dir string) bool { return config.Projects[dir].Trust == "untrusted" }
 	for dir := folder; ; dir = filepath.Dir(dir) {
-		if config.Projects[dir].Trust == "untrusted" {
+		if untrusted(dir) {
 			return ""
 		}
+		if dir == "/" {
+			break
+		}
+	}
+	for dir := folder; ; dir = filepath.Dir(dir) {
 		marker := filepath.Join(dir, ".git")
 		info, err := os.Lstat(marker)
 		if errors.Is(err, os.ErrNotExist) {
@@ -99,6 +106,9 @@ func processProject(home, folder string) string {
 				return folder
 			}
 			continue
+		}
+		if err == nil && info.Mode()&os.ModeSymlink != 0 {
+			info, err = os.Stat(marker)
 		}
 		if err != nil {
 			return ""
@@ -114,8 +124,12 @@ func processProject(home, folder string) string {
 		if admin == "" {
 			return ""
 		}
-		common := gitDirectory(filepath.Join(admin, "commondir"), "")
-		if filepath.Base(common) != ".git" || config.Projects[filepath.Dir(common)].Trust == "untrusted" {
+		file := filepath.Join(admin, "commondir")
+		if _, err := os.Lstat(file); errors.Is(err, os.ErrNotExist) {
+			return dir // submodule or separate Git directory
+		}
+		common := gitDirectory(file, "")
+		if common == "" || untrusted(common) || untrusted(filepath.Dir(common)) {
 			return ""
 		}
 		return dir

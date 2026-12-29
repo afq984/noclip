@@ -229,9 +229,10 @@ its configuration says.
 **Folder settings on Host.** New and resumed agents use the folder’s Codex settings, including its
 MCP servers. New agent gives the same warning as for Claude Code and Antigravity. The hub passes
 a process-only `-c projects=…` entry for the Git root, or for the working folder outside Git. It
-leaves trust to Codex if the user marked the folder, its project or a linked worktree’s main
-repository untrusted. It also defers to Codex if it cannot resolve the worktree or
-read the settings reliably. The hub never saves project trust. A `thread/start` with `cwd` and
+leaves trust to Codex if the user marked the folder or any ancestor untrusted. For linked
+worktrees this check also covers the common Git directory and its parent. A submodule or
+repository with a separate Git directory has no `commondir` and uses its own working root.
+The hub also defers to Codex if it cannot resolve the Git paths or read the settings reliably. The hub never saves project trust. A `thread/start` with `cwd` and
 write access can make Codex save it, so the process starts in the folder and that request omits
 `cwd`. A `thread/resume` names the folder and saves nothing. Tested on 0.177.3 and 0.180.0 with
 `TestRealCodexUntrusted` and `TestInstalledCodexUntrusted`. Older `leftOut` records stay in the
