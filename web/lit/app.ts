@@ -1803,7 +1803,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         ...(a.mode === "plan" ? ["Plan mode"] : []),
         ...(all ? backgroundCounts(a) : []),
       ];
-    return html`${status(state === a.status ? a : { ...untimed, status: state }, m.now)}${beside.length ? html`<span class="beside"><span>${beside.map((part) => html`<span>· ${part}</span>`)}</span></span>` : nothing}${near ? html`<span class="context-near">· <span class="context-word">Context </span>${near}</span>` : nothing}`;
+    return html`${status(state === a.status ? a : { ...untimed, status: state }, m.now)}${beside.length || near ? html`<span class="beside">${beside.length ? html`<span class="counts">${beside.map((part) => html`<span>· ${part}</span>`)}</span>` : nothing}${near ? html`<span class="context-near">· <span class="context-word">Context </span>${near}</span>` : nothing}</span>` : nothing}`;
   }
   /** What a subagent does, as far as that's known, and whose it is. Its agent waiting for the
    * user comes first: on a phone nothing else here says so. */

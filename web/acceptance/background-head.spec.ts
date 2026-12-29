@@ -86,7 +86,7 @@ test("on the narrowest phone a count that doesn't fit is cut with …", async ({
     .toBe(0);
   expect(
     await head(page)
-      .locator(".beside > span")
+      .locator(".beside > .counts")
       .evaluate((part) => part.scrollWidth > part.clientWidth),
   ).toBe(true);
   // What fits with the location cut is whole: not a fraction of a pixel of it goes to the location.
@@ -95,7 +95,7 @@ test("on the narrowest phone a count that doesn't fit is cut with …", async ({
   await expect
     .poll(() =>
       head(page)
-        .locator(".beside > span")
+        .locator(".beside > .counts")
         .evaluate(
           (part) =>
             part.lastElementChild!.getBoundingClientRect().right -

@@ -1310,31 +1310,40 @@ hub-new-agent {
 .conv-title .meta > span {
   flex: none;
 }
-/* What runs beside the turn gives way only once the location is gone. */
+/* What runs beside the turn, and how full the context is, give way only once the location is
+   gone. */
 .conv-title .meta > .beside {
-  flex: 0 1000000 auto; /* all of it before how full the context is, not a fraction of a pixel */
+  flex: 0 1000000 auto; /* all of it before the state, not a fraction of a pixel */
   min-width: 0;
   display: flex;
-  flex-wrap: wrap;
+  /* From the left as they read, but the context first when it's about room. */
+  flex-flow: row-reverse wrap;
+  justify-content: flex-end;
   height: var(--leading-xs);
   overflow: hidden;
 }
 /* Where not even "· 2 subag…" fits, nothing of it shows: the words then wrap to a second line,
-   out of sight, below this one of no width. */
+   out of sight, below the context, which then stands next to the state, or below this one of no
+   width. */
 .beside::before {
   content: "";
+  order: -1;
   height: 100%;
 }
-.beside > span {
+.beside > .counts {
   flex: 1 1 5.5em;
   max-width: max-content;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.counts:not(:last-child) {
+  margin-right: var(--space-1);
+}
 /* The place, the folder, the counts and who manages it give way before it does: it is cut last,
    where the state leaves it no room. */
-.conv-title .meta > .context-near {
+.beside > .context-near {
+  order: -1;
   position: relative;
   flex: 0 1 auto;
   min-width: 0;
@@ -1353,7 +1362,7 @@ hub-new-agent {
     clip: rect(0 0 0 0);
   }
 }
-.beside > span > * + * {
+.counts > * + * {
   margin-left: var(--space-1);
 }
 .conv-title .meta > .managed {

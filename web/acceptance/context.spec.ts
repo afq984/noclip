@@ -140,7 +140,7 @@ test.describe("counts on a 320 px phone", () => {
     page,
   }) => {
     await open(page, full(200_000));
-    const counts = header(page).locator(".beside > span");
+    const counts = header(page).locator(".beside > .counts");
     // Whether any of the words is inside the line they belong to.
     const seen = () =>
       counts.evaluate(
@@ -159,5 +159,12 @@ test.describe("counts on a 320 px phone", () => {
     await tell(page, { ...full(200_000), ...widest });
     await expect(header(page)).toContainText("Working · 59m");
     expect(await seen()).toBe(false);
+    // And no hole where they were.
+    const [state, near] = await Promise.all(
+      [".status", ".context-near"].map(
+        async (part) => (await header(page).locator(part).boundingBox())!,
+      ),
+    );
+    expect(near!.x - state!.x - state!.width).toBeLessThanOrEqual(4.5);
   });
 });
