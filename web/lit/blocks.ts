@@ -65,7 +65,8 @@ export function blocks(
       // What a hidden step presented stays on screen.
       if (folds.hidden.has(e.id))
         return e.kind === "result" && e.presented ? "other" : "none";
-      if (e.kind === "text") return "text";
+      // One sent while the turn went on has a Copy of its own, which ends the answer's.
+      if (e.kind === "text") return e.toUser ? "other" : "text";
       return (e.kind === "thinking" && model.thinkingHidden) ||
         (e.kind === "notice" && e.code === "channel")
         ? "none"
@@ -222,14 +223,16 @@ function stillRuns(model: HubStore, said: number | undefined) {
 }
 
 const names = new WeakMap<TranscriptEvent[], Map<string, string>>();
-/** The loaded calls' tool names, by call: read once for each page of events. */
+/** What the loaded calls' tools are called, by call: read once for each page of events. */
 function callNames(events: TranscriptEvent[]) {
   let found = names.get(events);
   if (!found)
     names.set(
       events,
       (found = new Map(
-        events.flatMap((e) => (e.kind === "call" ? [[e.callId, e.name]] : [])),
+        events.flatMap((e) =>
+          e.kind === "call" ? [[e.callId, e.label ?? e.name]] : [],
+        ),
       )),
     );
   return found;
@@ -268,11 +271,20 @@ function kept(
                 ></hub-change-card>`
               : nothing,
           );
-    const answer = answered.byID.get(chunk.at(-1)!.id);
+    const last = chunk.at(-1)!;
+    const answer = answered.byID.get(last.id);
     const due =
       answer && !(answer === answered.tail && stillRuns(model, answer.at));
-    const line = folds.below.get(chunk.at(-1)!.id);
-    const copied = due ? above(chunk.at(-1)!.id) : undefined;
-    return html`${shown}${presented}${copied ? saidLine(model, copied.parts, answer!.at, copied.partly) : nothing}${line ? workedLine(line) : nothing}`;
+    // A message sent while the turn went on is whole once it's written, running turn or not.
+    const sent = last.kind === "text" && !!last.toUser && !last.more?.writing;
+    const at = sent ? Date.parse(last.ts ?? "") || undefined : answer?.at;
+    const line = folds.below.get(last.id);
+    // Of a sent message, Copy takes that one, whole also where the page begins with it.
+    const copied = sent
+      ? { parts: [last], partly: false }
+      : due
+        ? above(last.id)
+        : undefined;
+    return html`${shown}${presented}${copied ? saidLine(model, copied.parts, at, copied.partly, sent ? "Copy message" : undefined) : nothing}${line ? workedLine(line) : nothing}`;
   };
 }

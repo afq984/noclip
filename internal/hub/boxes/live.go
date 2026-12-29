@@ -144,6 +144,9 @@ func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
 }
 
 // liveLoop reads the agents of one opening of a box.
+// atLiveCommit is where a test holds a visit that has read and not yet saved.
+var atLiveCommit = func() {}
+
 type liveLoop struct {
 	*router
 	m      *Manager
@@ -240,6 +243,7 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 			x.owed[by[k].Run] = x.owed[by[k].Run] || o.Kind == "permission"
 			models = models || o.Kind == "control" || o.Kind == "models"
 		}
+		atLiveCommit()
 		err := x.local.commitOutput(ctx, k, in, d, faults...)
 		if err == nil {
 			ended(k, math.MaxInt64)

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -169,5 +170,53 @@ func TestBindsOldReportStays(t *testing.T) {
 	defer os.Chmod(filepath.Dir(path), 0700)
 	if _, err := (&setup{}).binds(c); err == nil || !strings.Contains(err.Error(), "can't be removed") {
 		t.Error("started beside the old report:", err)
+	}
+}
+
+// A write of the list that's reported as failed left it as it was, and one that
+// replaced it is reported as done.
+func TestWriteBindMountsOutcome(t *testing.T) {
+	config := t.TempDir()
+	dir := filepath.Join(config, "noclip", "box-bind-mounts")
+	old, next := []Bind{{Path: "/a"}}, []Bind{{Path: "/a"}, {Path: "/b", Write: true}}
+	holds := func(want []Bind) {
+		t.Helper()
+		if got, err := ReadBindMounts(config, "b1"); err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("the list: %v, %v; want %v", got, err, want)
+		}
+	}
+	write := func(list []Bind, fails bool) {
+		t.Helper()
+		if err := WriteBindMounts(config, "b1", list); (err != nil) != fails {
+			t.Fatal(err)
+		}
+	}
+	write(nil, false)
+	write(old, false)
+
+	// A folder that can't be opened, so can't be synced. Root opens anything.
+	if os.Geteuid() != 0 {
+		if err := os.Chmod(dir, 0300); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Chmod(dir, 0700) })
+		write(next, true)
+		write(nil, true)
+		if err := os.Chmod(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		holds(old)
+	}
+
+	sync := syncDir
+	t.Cleanup(func() { syncDir = sync })
+	synced := 0
+	syncDir = func(*os.File) error { synced++; return errors.New("no") }
+	write(next, false)
+	holds(next)
+	write(nil, false)
+	holds(nil)
+	if synced != 2 {
+		t.Error("the folder was synced", synced, "times")
 	}
 }

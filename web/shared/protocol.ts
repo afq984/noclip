@@ -62,6 +62,9 @@ export interface ToolCall {
   channel?: ChannelCall;
   callId: string;
   name: string;
+  /** noclip's word for the tool, to write where the harness's `name` isn't one to read. What
+   * compares goes by `name` and `tool`. */
+  label?: string;
   tool:
     | "edit"
     | "exec"
@@ -130,7 +133,9 @@ type EventBody =
       comments?: LineComment[];
     } & Clip)
   /** `links`: of a finished text of a host agent, the paths in it that open as files. */
-  | ({ kind: "text"; links?: TextLink[]; boxLinks?: TextLink[] } & Clip)
+  /** `toUser`: the agent sent it to the user while its turn goes on. It stays in sight when the
+   * turn folds, and isn't the turn's answer. */
+  | ({ kind: "text"; toUser?: true; links?: TextLink[]; boxLinks?: TextLink[] } & Clip)
   | ({ kind: "thinking"; hidden?: boolean; ms?: number } & Clip)
   | ({ kind: "call" } & ToolCall)
   | ({
@@ -1476,6 +1481,8 @@ export type HubMessage =
         comments?: CommentLimits;
         /** Host agents present changes, and take comments on them. */
         changes?: boolean;
+        /** Box agents do too, with the same messages and the box's own ID. */
+        boxChanges?: true;
         /** The hub lists and creates the host's folders: `folder.list`, `folder.create`. */
         folders?: boolean;
         /** The hub lists the files in them too, to browse: `folder.list` with `files`. */

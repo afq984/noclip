@@ -225,23 +225,31 @@ for (const kind of ["agy", "claude", "codex"] as const) {
     await expect(page).toHaveURL(new RegExp(route));
   });
 }
+/** Turns on "Show unsupported records" in Settings, and comes back. */
+async function showRecords(page: Page) {
+  const here = page.url();
+  await page.evaluate(() => {
+    const { hub } = document.querySelector("hub-app") as unknown as {
+      hub: { navigate(route: string): void };
+    };
+    hub.navigate("/settings");
+  });
+  await page
+    .getByRole("checkbox", { name: "Show unsupported records" })
+    .check();
+  await page.goBack();
+  await expect(page).toHaveURL(here);
+}
 test("each event kind has a display surface, including non-speech records", async ({
   page,
 }) => {
   await open(page);
-  // Unsupported records are left out until ⋯ asks for them.
+  // Unsupported records are left out until Settings asks for them.
   const unsupported = page
     .getByTestId("event")
     .filter({ hasText: "Unsupported record" });
   await expect(unsupported).toHaveCount(0);
-  await page.getByRole("button", { name: "More", exact: true }).click();
-  const show = page.getByRole("switch", { name: "Show unsupported records" });
-  // A sheet takes no press at first.
-  await expect(async () => {
-    await show.click();
-    await expect(show).toBeChecked({ timeout: 100 });
-  }).toPass();
-  await page.getByRole("button", { name: "Close dialog" }).click();
+  await showRecords(page);
   for (const kind of new Set(claude.events.map((e) => e.kind)))
     await expect(
       page.locator(`[data-testid="event"][data-kind="${kind}"]`).first(),

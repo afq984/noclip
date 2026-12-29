@@ -6,12 +6,14 @@ import { changeTitle, isDeleted } from "./change-card.ts";
 import type { LineComment } from "../shared/protocol.ts";
 import { sentID } from "./change-comments.ts";
 import {
+  changeBox,
   commentCount,
   commentName,
   commentPlace,
   commentsOf,
   dropComment,
   dropComments,
+  takesChanges,
   type Comment,
 } from "./comments.ts";
 import { inBox } from "./host-file.ts";
@@ -79,9 +81,11 @@ export function commentRow(
   const { words } = commentName(c),
     place = label(model, machine) + attachmentName(commentPlace(c)),
     at = c.change,
-    deleted = !!at && isDeleted(model, "host", at.id);
+    deleted = !!at && isDeleted(model, changeBox(machine), at.id);
   // A sent comment has no title: the conversation may.
-  const title = at && (c.title ?? changeTitle(model, at.id, at.revision));
+  const title =
+    at &&
+    (c.title ?? changeTitle(model, changeBox(machine), at.id, at.revision));
   const said = html`${
       at
         ? html`<small class="comment-of"
@@ -106,10 +110,16 @@ export function commentRow(
     : html`<div class="comment-row">${said}</div>`;
 }
 
-/** Asks the screen to show a change's revision at a comment on it. Only a host's agents present
- * changes. */
+/** Whether there's a change to open at a comment: one that isn't deleted, on a hub that does
+ * that box's. */
+const opens = (model: HubStore, machine: string, change: string) =>
+  takesChanges(model, changeBox(machine)) &&
+  !isDeleted(model, changeBox(machine), change);
+
+/** Asks the screen to show a change's revision at a comment on it. */
 function showChange(
   from: Element,
+  machine: string,
   c: LineComment & { title?: string; id?: string },
 ) {
   const { id: change, revision } = c.change!;
@@ -117,7 +127,7 @@ function showChange(
     new CustomEvent<ChangePlace>("chat-change", {
       bubbles: true,
       detail: {
-        box: "host",
+        box: changeBox(machine),
         change,
         revision,
         // A sent comment doesn't have it: the view has it once it has read the change.
@@ -165,7 +175,7 @@ export class HubSentComments extends SignalWatcher(LitElement) {
     const rest = this.comments.length - shown.length;
     return html`${shown.map((c) => {
       // A deleted change has nothing to open.
-      const gone = c.change && isDeleted(this.model, "host", c.change.id);
+      const gone = c.change && !opens(this.model, this.machine, c.change.id);
       return commentRow(
         this.model,
         this.machine,
@@ -173,7 +183,7 @@ export class HubSentComments extends SignalWatcher(LitElement) {
         gone
           ? undefined
           : (event) => {
-              if (c.change) return showChange(this, c);
+              if (c.change) return showChange(this, this.machine, c);
               show(
                 this,
                 place(this.machine, c),
@@ -224,11 +234,11 @@ export class HubCommentsSheet extends SheetElement {
                   this.model,
                   this.m,
                   c,
-                  // On a deleted change there's nothing to open: the words are to be read here.
-                  c.change && isDeleted(this.model, "host", c.change.id)
+                  // Where there's no change to open, the words are to be read here.
+                  c.change && !opens(this.model, this.m, c.change.id)
                     ? undefined
                     : () => {
-                        if (c.change) showChange(this, c);
+                        if (c.change) showChange(this, this.m, c);
                         else
                           show(
                             this,

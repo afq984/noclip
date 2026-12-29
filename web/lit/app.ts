@@ -10,6 +10,7 @@ import { filterBar } from "./chat-view.ts";
 import type { MediaSelection } from "./viewer.ts";
 import "./viewer.ts";
 import { deskWidth, type FileSelection } from "./file-view.ts";
+import "./pane-divider.ts";
 import "./files-view.ts";
 import type {
   Agent,
@@ -46,7 +47,13 @@ import {
   takesFiles,
   tooManyFiles,
 } from "./box-files.ts";
-import { commentsOf, takesComments, tooManyComments } from "./comments.ts";
+import {
+  changeBox,
+  changeRefused,
+  commentsOf,
+  takesComments,
+  tooManyComments,
+} from "./comments.ts";
 import { elsewhereStrip } from "./elsewhere.ts";
 import { forTerminal } from "./terminal-sheet.ts";
 import { sheetGone } from "./sheet.ts";
@@ -708,6 +715,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       this.promptsOpen = false;
       this.healthOpen = false;
       this.boxSheet = "";
+      this.changesOf = undefined;
       this.renaming = undefined;
       this.agentStop = undefined;
       this.terminalFor = undefined;
@@ -1127,7 +1135,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         (comments.length > 0 &&
           (!takesComments(m, a) || tooManyComments(m, m.draft, comments))) ||
         // They stay for a hub that shows changes again.
-        (!m.boxSupport?.changes && comments.some((c) => c.change)) ||
+        changeRefused(m, changeBox(a.m), comments) ||
         (mode === "answer" && !m.online) ||
         (mode !== "answer" && !!commandTrouble(m, a, m.draft)?.off) ||
         // It would only be dropped at the Stop: the draft stays.
@@ -2484,29 +2492,21 @@ export class HubApp extends SignalWatcher(LitElement) {
                         }`
                     : nothing
                 }
-                <button
-                  type="button"
-                  class="switch-row switch-row--plain"
-                  role="switch"
-                  aria-checked=${m.recordsShown}
-                  @click=${() => m.setRecords(!m.recordsShown)}
-                >
-                  <span class="label">Show unsupported records</span
-                  ><span class="switch" aria-hidden="true"></span>
-                </button>
                 ${m.agent && !isBoxTarget(m.agent.m) ? this.managerPicker(m.agent) : nothing}
                 ${this.sheetEnd()}`
         }
       </section>
     </div>`;
   }
-  /** A host agent's presented changes, listed in a sheet of their own. */
-  /** What a host agent has worked on: the changes it presented, and its folder's files. */
+  /** What an agent has worked on: the changes it presented, listed in a sheet of their own,
+   * and, of a host agent, its folder's files. */
   private workRow() {
     const m = this.hub,
       a = m.agent;
-    if (!a?.box || boxOf(m, a)?.kind !== "host") return nothing;
-    const { changes, browse } = m.boxSupport ?? {};
+    if (!a?.box) return nothing;
+    const host = boxOf(m, a)?.kind === "host";
+    const changes = host ? m.boxSupport?.changes : m.boxSupport?.boxChanges;
+    const browse = host && m.boxSupport?.browse;
     if (!changes && !browse) return nothing;
     return html`<div class="sheet-changes">
       ${
@@ -2750,7 +2750,7 @@ export class HubApp extends SignalWatcher(LitElement) {
           }
         </div>
       </main>
-      ${this.renaming ? html`<hub-rename-sheet .model=${m} .m=${this.renaming.m} .term=${this.renaming.term} @close=${() => (this.renaming = undefined)}></hub-rename-sheet>` : nothing}${this.agentStop ? html`<hub-agent-stop-sheet .model=${m} .box=${this.agentStop.box} .agent=${this.agentStop.agent} .resume=${!!this.agentStop.resume} @close=${() => (this.agentStop = undefined)}></hub-agent-stop-sheet>` : nothing}${this.changesOf ? html`<hub-changes-sheet .model=${m} .box=${this.changesOf.box} .agent=${this.changesOf.agent} @close=${() => (this.changesOf = undefined)}></hub-changes-sheet>` : nothing}${m.agent?.box && m.leftEnds.of(m.agent).open ? html`<hub-left-sheet .model=${m} .m=${m.agent.m} .term=${m.agent.term} @close=${() => m.leftEnds.close(m.agent!)}></hub-left-sheet>` : nothing}${this.terminalFor ? html`<hub-terminal-sheet .model=${m} .box=${this.terminalFor.box} .agent=${this.terminalFor.agent} @close=${() => (this.terminalFor = undefined)}></hub-terminal-sheet>` : nothing}${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} .copy=${this.boxSheetCopy} .folders=${this.boxSheetFolders} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.newBox ? html`<hub-new-box .model=${m} @close=${() => (this.newBox = false)}></hub-new-box>` : nothing}${this.sheets()}${this.modelPicker()}${this.commentsSheet()}<hub-chat-viewer
+      ${beside ? html`<hub-pane-divider class="pane-divider"></hub-pane-divider>` : nothing}${this.renaming ? html`<hub-rename-sheet .model=${m} .m=${this.renaming.m} .term=${this.renaming.term} @close=${() => (this.renaming = undefined)}></hub-rename-sheet>` : nothing}${this.agentStop ? html`<hub-agent-stop-sheet .model=${m} .box=${this.agentStop.box} .agent=${this.agentStop.agent} .resume=${!!this.agentStop.resume} @close=${() => (this.agentStop = undefined)}></hub-agent-stop-sheet>` : nothing}${this.changesOf ? html`<hub-changes-sheet .model=${m} .box=${this.changesOf.box} .agent=${this.changesOf.agent} @close=${() => (this.changesOf = undefined)}></hub-changes-sheet>` : nothing}${m.agent?.box && m.leftEnds.of(m.agent).open ? html`<hub-left-sheet .model=${m} .m=${m.agent.m} .term=${m.agent.term} @close=${() => m.leftEnds.close(m.agent!)}></hub-left-sheet>` : nothing}${this.terminalFor ? html`<hub-terminal-sheet .model=${m} .box=${this.terminalFor.box} .agent=${this.terminalFor.agent} @close=${() => (this.terminalFor = undefined)}></hub-terminal-sheet>` : nothing}${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} .copy=${this.boxSheetCopy} .folders=${this.boxSheetFolders} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.newBox ? html`<hub-new-box .model=${m} @close=${() => (this.newBox = false)}></hub-new-box>` : nothing}${this.sheets()}${this.modelPicker()}${this.commentsSheet()}<hub-chat-viewer
         .selection=${this.media}
         .model=${m}
         @close=${() => (this.media = undefined)}

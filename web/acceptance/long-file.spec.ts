@@ -229,9 +229,9 @@ test("a range and the keyboard go on from one block of lines into the next", asy
   await row(page, at).evaluate((el) => el.scrollIntoView({ block: "center" }));
   const from = (await number(page, at - 2).boundingBox())!,
     to = (await number(page, at + 1).boundingBox())!;
-  await page.mouse.move(from.x + 4, from.y + 4);
+  await page.mouse.move(from.x + 8, from.y + 4);
   await page.mouse.down();
-  await page.mouse.move(to.x + 4, to.y + 4);
+  await page.mouse.move(to.x + 8, to.y + 4);
   await page.mouse.up();
   const field = view(page).getByRole("textbox", {
     name: `Comment on lines ${at - 2}–${at + 1}`,
@@ -453,9 +453,9 @@ test("a large change's rows are drawn as they come near, and comments go across 
   await expect.poll(() => rowDrawn(page, 601)).toBe(true);
   const from = (await gutter(page, 599).boundingBox())!,
     to = (await gutter(page, 602).boundingBox())!;
-  await page.mouse.move(from.x + 4, from.y + 4);
+  await page.mouse.move(from.x + 8, from.y + 4);
   await page.mouse.down();
-  await page.mouse.move(to.x + 4, to.y + 4);
+  await page.mouse.move(to.x + 8, to.y + 4);
   await page.mouse.up();
   const field = change(page).getByRole("textbox", {
     name: "Comment on lines 599–602",

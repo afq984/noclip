@@ -1032,3 +1032,50 @@ test("a missed deletion is learned from the next snapshot and a lost reply never
   assert.equal(model.deletedBox, undefined);
   assert.equal(requests.length, 1);
 });
+
+test("a comment on a box's change waits for a hub that does box changes", async (t) => {
+  for (const boxes of [false, true]) {
+    const hub = boxHub("background");
+    // An older hub does Host's changes, and none of a box's.
+    hub.boxes.load("host");
+    hub.changes.boxes = boxes;
+    const storage = new Map<string, unknown>([
+      [
+        "boxSends",
+        {
+          since: 0,
+          messages: [
+            {
+              box: "b-scenario",
+              agent: "a-scenario",
+              run: "j-scenario",
+              rid: `b${"7".repeat(64)}`,
+              text: "Look.",
+              createdAt: Date.now(),
+              comments: [
+                {
+                  id: "c",
+                  path: "a.go",
+                  line: 1,
+                  lines: ["x"],
+                  seenAt: 1,
+                  text: "Why?",
+                  hash: 0,
+                  of: 0,
+                  change: { id: "c1", revision: 1, marks: "+" },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    ]);
+    const { model, posted } = await run(t, hub, storage);
+    assert.equal(posted().length, boxes ? 1 : 0);
+    if (!boxes) {
+      assert.equal(model.boxSends.all[0]!.rejected, "no_changes");
+      assert.equal(model.boxSends.all[0]!.text, "Look.");
+    }
+    model.dispose();
+  }
+});

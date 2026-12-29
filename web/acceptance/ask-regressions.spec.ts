@@ -522,18 +522,20 @@ test("tool-group tally uses ordered nonzero kinds, plural forms, chevron and fai
   expect(await count.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
 });
 
-/** Turns on "Show unsupported records" in the conversation's ⋯ sheet. */
+/** Turns on "Show unsupported records" in Settings, and comes back. */
 async function showRecords(page: Page) {
-  await page.getByRole("button", { name: "More", exact: true }).click();
-  const control = page.getByRole("switch", {
-    name: "Show unsupported records",
+  const here = page.url();
+  await page.evaluate(() => {
+    const { hub } = document.querySelector("hub-app") as unknown as {
+      hub: { navigate(route: string): void };
+    };
+    hub.navigate("/settings");
   });
-  // A sheet takes no press at first.
-  await expect(async () => {
-    await control.click();
-    await expect(control).toBeChecked({ timeout: 100 });
-  }).toPass();
-  await page.getByRole("button", { name: "Close dialog" }).click();
+  await page
+    .getByRole("checkbox", { name: "Show unsupported records" })
+    .check();
+  await page.goBack();
+  await expect(page).toHaveURL(here);
 }
 
 test("system and orphan-result disclosures use step rows", async ({ page }) => {

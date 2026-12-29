@@ -3,24 +3,35 @@ import { customElement, property } from "lit/decorators.js";
 import { SignalWatcher } from "@lit-labs/signals";
 import { attachmentName } from "../shared/chat.ts";
 import type { PresentedChange } from "../shared/protocol.ts";
+import { changeBox, takesChanges } from "./comments.ts";
 import { icon } from "./icons.ts";
 import type { HubStore } from "./model.ts";
 
-/** The cards of a change in the conversation on screen. */
-const cardsOf = (model: HubStore, change: string) =>
-  (model.page?.events ?? []).flatMap((e) =>
-    e.kind === "result" && e.presented?.change === change ? [e.presented] : [],
-  );
+/** The cards of a box's change in the conversation on screen: none where that is another box's,
+ * whose changes are numbered by themselves. */
+const cardsOf = (model: HubStore, box: string, change: string) =>
+  changeBox(model.machine ?? "") !== box
+    ? []
+    : (model.page?.events ?? []).flatMap((e) =>
+        e.kind === "result" && e.presented?.change === change
+          ? [e.presented]
+          : [],
+      );
 
 /** Whether a change is known to be deleted: it was deleted here, or a card says so. */
 export const isDeleted = (model: HubStore, box: string, change: string) =>
   model.deletedChanges.has(`${box}/${change}`) ||
-  cardsOf(model, change).some((p) => p.deleted);
+  cardsOf(model, box, change).some((p) => p.deleted);
 
 /** The newest revision of a change that the app knows of: `known`, or one whose call is in the
  * conversation on screen. */
-export function latestRevision(model: HubStore, change: string, known: number) {
-  return cardsOf(model, change).reduce(
+export function latestRevision(
+  model: HubStore,
+  box: string,
+  change: string,
+  known: number,
+) {
+  return cardsOf(model, box, change).reduce(
     (n, p) => Math.max(n, p.revision),
     known,
   );
@@ -44,8 +55,15 @@ export function fromAgent(
 }
 
 /** A change's title as the conversation on screen has it, that revision's if it has that one. */
-export function changeTitle(model: HubStore, change: string, revision: number) {
-  const shown = cardsOf(model, change).flatMap((p) => (p.deleted ? [] : [p]));
+export function changeTitle(
+  model: HubStore,
+  box: string,
+  change: string,
+  revision: number,
+) {
+  const shown = cardsOf(model, box, change).flatMap((p) =>
+    p.deleted ? [] : [p],
+  );
   return (shown.find((p) => p.revision === revision) ?? shown.at(-1))?.title;
 }
 
@@ -62,9 +80,8 @@ export class HubChangeCard extends SignalWatcher(LitElement) {
 
   protected render() {
     const { presented: p, model: m } = this;
-    if (!m.boxSupport?.changes) return nothing;
-    // Only a host's agents present changes, also those of a past conversation.
-    const box = m.agent?.box?.box ?? "host";
+    const box = changeBox(m.machine ?? "");
+    if (!takesChanges(m, box)) return nothing;
     const page = html`<span class="change-icon" aria-hidden="true"
       >${icon("diff")}</span
     >`;
@@ -78,7 +95,7 @@ export class HubChangeCard extends SignalWatcher(LitElement) {
         ${line(`Change ${p.change}`, "Deleted")}
       </p>`;
     const title = attachmentName(p.title);
-    const latest = latestRevision(m, p.change, p.revision);
+    const latest = latestRevision(m, box, p.change, p.revision);
     const open =
       m.change?.box === box &&
       m.change.change === p.change &&

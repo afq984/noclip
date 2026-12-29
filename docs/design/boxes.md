@@ -540,7 +540,7 @@ Forgetting a running child fails. Later requests for a forgotten number report a
 3. **While the hub restarts,** the command repeats its request for up to 60 s, then fails with a clear error, and the
    agents keep running.
 
-**Only the host box's agents have this for now.** A box can write its journal folder, so a program in it can replace
+A box can write its journal folder, so a program in it can replace
 the socket there. Within a box that is accepted, as is one agent reading another's token: a box is one trust domain.
 
 ## Lifetime

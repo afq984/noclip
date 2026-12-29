@@ -29,8 +29,9 @@ type talkers struct {
 
 func newTalkers(t *testing.T) *talkers {
 	t.Helper()
-	boxMessages = true
-	t.Cleanup(func() { boxMessages = false }) // before the cleanups that end the hub are done, so they come first
+	old := listAge
+	t.Cleanup(func() { listAge = old })
+	listAge = 0 // the user's own changes show at once; TestMessageListReading has the rest
 	f := &talkers{fleet: hostFleet(t), said: t.TempDir()}
 	f.s.RunKey = []byte("key")
 	f.s.Shown = func(box string) []hub.Agent {
@@ -391,5 +392,28 @@ func TestListenMessagesRace(t *testing.T) {
 		if listened == 0 || refused == 0 {
 			t.Errorf("%s: no race, %d listened and %d refused", what, listened, refused)
 		}
+	}
+}
+
+// An agent that asks for its list without pause reads the app's once in a while.
+func TestMessageListReading(t *testing.T) {
+	old := listAge
+	t.Cleanup(func() { listAge = old })
+	listAge = time.Hour
+	reads := 0
+	x := &msgServer{box: "host"}
+	x.s.Shown = func(string) []hub.Agent { reads++; return nil }
+	x.list(asker{})
+	x.list(asker{})
+	x.changed() // as after a start or a rename
+	x.list(asker{})
+	x.list(asker{})
+	if reads != 2 {
+		t.Fatal(reads, "readings")
+	}
+	listAge = 0
+	x.list(asker{})
+	if reads != 3 {
+		t.Fatal("an old reading answered")
 	}
 }

@@ -20,6 +20,15 @@ const stored = "noclip-mock-changes";
 export class MockChanges {
   /** Whether the next welcome says that the hub does changes. */
   offered = true;
+  /** And that box agents present them too, not Host's alone. */
+  boxes = true;
+  /** What it says in `welcome.boxes`: the hub keeps changes where it takes uploads. Without
+   * `boxes` it's an older hub, which says it of Host's alone. */
+  welcome(boxes: readonly { kind?: string }[], uploads: boolean) {
+    const box = uploads && boxes.length > 0;
+    if (!this.offered || !(box || boxes.some((b) => b.kind === "host"))) return {};
+    return { changes: true, ...(box && this.boxes ? { boxChanges: true as const } : {}) };
+  }
   /** How many of a change's revisions a list has room for: the older ones are left out. */
   fits = Infinity;
   private changes: Record<string, Change> = {};

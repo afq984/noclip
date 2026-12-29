@@ -43,6 +43,7 @@ import { commentRow } from "./comment-list.ts";
 import {
   commentsOf,
   commentsOwner,
+  takesChanges,
   removedRange,
   type Comment,
 } from "./comments.ts";
@@ -476,6 +477,9 @@ export class HubChangeView extends SignalWatcher(LitElement) {
   }
 
   private open({ box, change, revision }: ChangePlace) {
+    // An older hub isn't asked for a box's, which it doesn't do: a kept link or entry may name one.
+    if (this.model.online && !takesChanges(this.model, box))
+      return Promise.resolve({ t: "err" as const, code: "not_supported" });
     return this.model.chat.request(
       { t: "change.open", id: this.model.id(), box, change, revision },
       true,
@@ -591,7 +595,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
   /** Whose comments the change takes: a host agent's, on screen beside it. */
   private get owner() {
     const place = this.place;
-    return place && this.model.boxSupport?.changes
+    return place && takesChanges(this.model, place.box)
       ? commentsOwner(this.model, boxMachine(place.box))
       : undefined;
   }
@@ -792,9 +796,10 @@ export class HubChangeView extends SignalWatcher(LitElement) {
   /** The newest revision of this change that the app knows of: also one whose call has just
    * come into the conversation. */
   private latest() {
-    const { change, revision, latest } = this.place!;
+    const { box, change, revision, latest } = this.place!;
     return latestRevision(
       this.model,
+      box,
       change,
       Math.max(revision, latest ?? 0, this.hubLatest),
     );

@@ -2,6 +2,9 @@ import type { Clip, TranscriptEvent } from "../shared/protocol.ts";
 
 type Said = Extract<TranscriptEvent, { kind: "text" }>;
 
+/** A text that may be part of an answer: one sent to the user while the turn went on isn't. */
+const closing = (e: TranscriptEvent) => e.kind === "text" && !e.toUser;
+
 /** A turn's answer: what the agent said after its last step. */
 export type Answer = { parts: Said[]; at: number | undefined };
 
@@ -33,9 +36,9 @@ function find(events: readonly TranscriptEvent[]): Answers {
   for (let to = 1; to <= events.length; to++) {
     if (to < events.length && !starts(events[to]!)) continue;
     let end = to;
-    while (end > from && events[end - 1]!.kind !== "text") end--;
+    while (end > from && !closing(events[end - 1]!)) end--;
     let first = end;
-    while (first > from && events[first - 1]!.kind === "text") first--;
+    while (first > from && closing(events[first - 1]!)) first--;
     from = to;
     tail = undefined;
     if (first === end) continue;

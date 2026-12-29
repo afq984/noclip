@@ -1278,7 +1278,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
           : "Question"
         : ask?.kind === "permission"
           ? (ask.badge ??
-            `Permission · ${ask.tool?.name ?? (call?.kind === "call" ? call.name : "Bash")}`)
+            `Permission · ${ask.tool?.name ?? (call?.kind === "call" ? (call.label ?? call.name) : "Bash")}`)
           : ask?.kind
             ? ask.kind[0]!.toUpperCase() + ask.kind.slice(1)
             : "Permission";

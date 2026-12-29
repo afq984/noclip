@@ -268,7 +268,11 @@ switches are instant from the in-memory frame or cache, then refresh.
 **Desktop.** From 900 px: an agent list of 256 px (288 from 1100 px) and the conversation. Screen replaces
 Transcript in that pane; prose, Ask and composer share a centred 736 px column. Below 900 px,
 show one pane with a 52 px header and an icon Screen toggle. A file is a whole screen on a phone; at
-a desk it opens beside its conversation, for which the list makes way under 1400 px. History and
+a desk it opens beside its conversation, for which the list makes way under 1400 px. What's beside
+gets 860 px first, then the conversation grows from 420 to 832 px; below 1280 px it has 400. The
+line between them drags (a finger takes it by a grip) and the arrow keys move it, the conversation
+keeping 360 px and what's beside 480. The device keeps what was set, as a share of the room, and a
+double press or Enter goes back to the default. History and
 Settings are reached from the Agents header; no bottom tabs. Each is a whole screen on a phone. At a
 desk it stands beside the list, in the conversation's place, and its button in the list is marked.
 One takes the other's place, so they never stack. Its own button, the marked one, Escape and the

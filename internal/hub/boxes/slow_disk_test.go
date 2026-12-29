@@ -6,13 +6,18 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/wire"
+	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
@@ -49,6 +54,141 @@ func shortCalls(t *testing.T, d time.Duration) {
 	old := callTimeout
 	t.Cleanup(func() { callTimeout = old })
 	callTimeout = d
+}
+
+// queued says whether a goroutine that's in fn waits for the database's
+// connection.
+func queued(fn string) bool {
+	buf := make([]byte, 1<<22)
+	for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+		if strings.Contains(g, fn) && strings.Contains(g, "database/sql.(*DB).conn(") {
+			return true
+		}
+	}
+	return false
+}
+
+// A message sent while a visit to an agent's output waits for the disk reaches
+// its agent once. The box stays open, and nothing printed meanwhile is lost or
+// told twice.
+func TestSlowDiskDelivery(t *testing.T) {
+	shortCalls(t, 3*time.Second)
+	var armed atomic.Bool
+	reached, goOn := make(chan struct{}), make(chan struct{})
+	old := atLiveCommit
+	t.Cleanup(func() { atLiveCommit = old }) // after the fleet's, which end the loop
+	atLiveCommit = func() {
+		if armed.CompareAndSwap(true, false) {
+			// The test can give up: the loop must still be able to end.
+			select {
+			case reached <- struct{}{}:
+			case <-t.Context().Done():
+				return
+			}
+			select {
+			case <-goOn:
+			case <-t.Context().Done():
+			}
+		}
+	}
+	f := newFleet(t, 1)
+	f.hear()
+	closed := make(chan string, 100)
+	f.m.OnChange(func(b hub.Box) {
+		if b.Router == "recovering" && len(f.told(b.Box, "echo")) > 0 {
+			closed <- b.Reason
+		}
+	})
+	id := f.ids[0]
+	check(t, f.m.SetRunning(t.Context(), id, f.s, true))
+	f.exec(t, `INSERT INTO devices(id,name,pubkey_spki,pubkey_sha,created_at,last_seen_at) VALUES('device','d',x'00','a',1,1)`)
+	printer := f.agent(t, id, "printer", `n=0; while needed && [ ! -e "$dir/enough" ]; do n=$((n+1)); say $n; sleep .05; done; echo $n >"$dir/total"; cat >/dev/null`)
+	echo := f.agent(t, id, "echo", `say ready; while needed && read -r line; do printf '%s\n' "$line" >>"$dir/in"; done`)
+	until(t, "both to be ready", func() bool { return len(f.told(id, "echo")) > 0 && len(f.told(id, "printer")) > 0 })
+	var run string
+	check(t, f.db.DB.QueryRow("SELECT job FROM box_drivers WHERE box=? AND agent='echo'", id).Scan(&run))
+	for range len(closed) { // while it opened
+		<-closed
+	}
+
+	// Hold a visit that has read what was printed and is about to save it.
+	armed.Store(true)
+	receive(t, reached)
+	held, free := make(chan struct{}), make(chan struct{})
+	slow := attempt(func() error {
+		return f.db.Tx(context.Background(), func(*sql.Conn) error {
+			close(held)
+			select {
+			case <-free:
+				return nil
+			case <-time.After(time.Minute):
+				return errors.New("the database was never given back")
+			}
+		})
+	})
+	select {
+	case <-held:
+	case err := <-slow:
+		t.Fatal("the database wasn't to be had:", err)
+	case <-time.After(time.Minute):
+		t.Fatal("the database wasn't to be had")
+	}
+	close(goOn)
+	within(t, time.Minute, "the save to wait", func() bool { return queued("boxes.localRecords.commitOutput(") })
+	sent := attempt(func() error {
+		_, err := f.m.Send(t.Context(), Send{Device: "device", RID: randomRID(), Box: id, Agent: "echo", Run: run, Kind: "text", Text: "only-once"}, 1<<10, 10)
+		return err
+	})
+	within(t, time.Minute, "the message to wait", func() bool { return queued("boxes.(*Manager).Send(") })
+	time.Sleep(callTimeout * 3 / 2)
+	close(free)
+	check(t, receive(t, slow))
+	check(t, receive(t, sent))
+	within(t, time.Minute, "the message", func() bool { return len(heard(t, echo+"/in", "only-once")) > 0 })
+
+	check(t, os.WriteFile(printer+"/enough", nil, 0600))
+	within(t, time.Minute, "all that was printed", func() bool {
+		total, err := os.ReadFile(printer + "/total")
+		return err == nil && slices.ContainsFunc(f.told(id, "printer"), func(s string) bool {
+			return strings.Contains(s, `"n":"`+strings.TrimSpace(string(total))+`"`)
+		})
+	})
+	seen := map[string]int{}
+	for _, s := range f.told(id, "printer") {
+		if strings.Contains(s, `"assistant"`) {
+			seen[s]++
+			if seen[s] > 1 {
+				t.Fatal("told twice:", s)
+			}
+		}
+	}
+	total, err := os.ReadFile(printer + "/total")
+	check(t, err)
+	if strconv.Itoa(len(seen)) != strings.TrimSpace(string(total)) {
+		t.Errorf("told %d frames of %s", len(seen), total)
+	}
+	if n := len(heard(t, echo+"/in", "only-once")); n != 1 {
+		t.Error("the agent was given the message", n, "times")
+	}
+	select {
+	case why := <-closed:
+		t.Error("the box was closed:", why)
+	default:
+	}
+}
+
+func heard(t *testing.T, path, word string) (lines []string) {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.Contains(line, word) {
+			lines = append(lines, line)
+		}
+	}
+	return lines
 }
 
 // What a visit to an agent's output saves doesn't count against the box.

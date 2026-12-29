@@ -5451,13 +5451,6 @@ details > summary.step + .step-body {
 [aria-checked="true"] > .switch::after {
   transform: translateX(16px);
 }
-/* One line among a menu's entries, so no heading's weight, and level with its switch. */
-.switch-row--plain .label {
-  font-weight: var(--weight-normal);
-}
-.switch-row--plain .switch {
-  grid-row: 1;
-}
 .switch-row[aria-disabled="true"] {
   cursor: default;
 }
@@ -6202,6 +6195,9 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   font-variant-numeric: tabular-nums;
 }
 
+.pane-divider {
+  display: none;
+}
 .viewer--file {
   grid-template-rows: auto minmax(0, 1fr) auto;
   /* A long path is cut short, rather than widen the screen and take Download off it. */
@@ -6242,11 +6238,43 @@ hub-sent-files:has(.file, .thumb + .thumb) {
     width: auto;
     min-width: var(--target);
   }
+  .pane-divider {
+    display: block;
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: var(--pane-at);
+    /* Over what's beside, and under a sheet. On its side of the line only: the conversation's
+       scroll bar ends at the line. */
+    z-index: 6;
+    width: 6px;
+    touch-action: none;
+    cursor: col-resize;
+    outline: none;
+  }
+  .pane-divider:hover,
+  .pane-divider:focus-visible,
+  :root[data-conv-dragging] .pane-divider {
+    box-shadow: inset 2px 0 var(--accent);
+  }
+  /* A drag goes on over a picture or an HTML file. */
+  :root[data-conv-dragging] .side-pane {
+    pointer-events: none;
+    user-select: none;
+  }
+}
+/* With room, what's open gets 860 px first, which is 100 characters of code and their numbers.
+   Then the conversation grows, to where its text has its full measure. */
+@media (min-width: 1280px) {
+  :root {
+    --pane-at: clamp(420px, 100vw - 860px, 832px);
+  }
 }
 @media (min-width: 1400px) {
   :root {
-    /* The list, and the conversation, 400 to 440 px. */
-    --pane-at: calc(var(--list-w) + clamp(400px, 20vw + 120px, 440px));
+    --pane-at: calc(
+      var(--list-w) + clamp(420px, 100vw - var(--list-w) - 860px, 832px)
+    );
   }
   :root.with-pane {
     --pane-w: calc(var(--pane-at) - var(--list-w));
@@ -6256,6 +6284,58 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   }
   .app-shell.with-pane .conv-header .back {
     display: none;
+  }
+}
+/* The width the user set, as a share of the window without the list (pane-divider.ts). */
+@media (min-width: 900px) {
+  :root[data-conv-sized] {
+    --pane-at: clamp(360px, 100vw * var(--conv-share), 100vw - 480px);
+  }
+}
+@media (min-width: 1400px) {
+  :root[data-conv-sized] {
+    --pane-at: calc(
+      var(--list-w) +
+        clamp(
+          360px,
+          (100vw - var(--list-w)) * var(--conv-share),
+          100vw - var(--list-w) - 480px
+        )
+    );
+  }
+}
+/* A finger has a grip at half height to drag, and only that: a strip from top to bottom would
+   take taps meant for line numbers. */
+.pane-grip {
+  display: none;
+}
+@media (any-pointer: coarse) {
+  .pane-grip {
+    display: block;
+    position: absolute;
+    top: calc(50% - 32px);
+    left: -12px;
+    width: 24px;
+    height: 64px;
+    pointer-events: auto;
+  }
+  .pane-grip::after {
+    content: "";
+    position: absolute;
+    top: 12px;
+    bottom: 12px;
+    left: 10px;
+    width: 4px;
+    border-radius: var(--radius-full);
+    background: var(--border-strong);
+  }
+}
+@media (pointer: coarse) {
+  .pane-divider {
+    pointer-events: none;
+  }
+  .pane-divider:hover {
+    box-shadow: none;
   }
 }
 /* Clear of the button's edge, which shows under a pointer and with the focus. */
@@ -7019,6 +7099,15 @@ tr > * > .md-plus {
     margin-inline: calc(-1 * var(--space-5));
     padding-inline: var(--space-5);
   }
+  /* Beside the conversation it's clear of the divider's strip too. */
+  @media (min-width: 900px) {
+    .app-shell.with-pane
+      ~ *
+      .viewer--file
+      .viewer-stage:has(> .prose[data-parts]) {
+      padding-left: calc(var(--space-5) + 6px);
+    }
+  }
 }
 @media (pointer: coarse) {
   /* A tap on a part marks it; nothing lies over it. */
@@ -7742,7 +7831,7 @@ hub-chat-message {
     & > :is(.sheet-close, .sheet-handle) {
       display: none;
     }
-    & :is(.prompt-row, .switch-row--plain),
+    & .prompt-row,
     & :is(.sheet-changes, .sheet-end) > .btn {
       width: 100%;
       min-height: var(--row-fine);
@@ -7791,6 +7880,15 @@ hub-chat-message {
       margin: var(--space-2) calc(-1 * var(--space-2));
       padding: var(--space-2);
       border-block: 1px solid var(--border-subtle);
+    }
+    /* One line before the menu's end, which draws its own, and none with nothing below. */
+    & .sheet-prompts:has(+ .sheet-end) {
+      margin-bottom: calc(-1 * var(--space-2));
+      border-bottom: 0;
+    }
+    & .sheet-prompts:last-child {
+      margin-bottom: 0;
+      border-bottom: 0;
     }
     & .sheet-context {
       margin: 0;

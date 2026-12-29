@@ -21,14 +21,16 @@ function when(at: number) {
   return day === time(at) ? day : `${day} ${time(at)}`;
 }
 
-/** The quiet line under an answer: when it was said, and Copy. The time comes first, so that
- * nothing moves as Copy's word changes. An answer that may have begun before what's loaded
- * (`partly`) has no Copy, which would give a part of it: a press there reads on instead. */
+/** The quiet line under an answer, or under a message sent while a turn went on: when it was
+ * said, and Copy. The time comes first, so that nothing moves as Copy's word changes. An answer
+ * that may have begun before what's loaded (`partly`) has no Copy, which would give a part of it:
+ * a press there reads on instead. */
 export const saidLine = (
   model: HubStore,
   parts: readonly Clip[],
   at: number | undefined,
   partly: boolean,
+  label = "Copy answer",
 ) =>
   html`<div class="msg-meta said-line">
     ${at ? html`<time datetime=${new Date(at).toISOString()}>${when(at)}</time>` : nothing}
@@ -45,7 +47,7 @@ export const saidLine = (
         : html`<hub-copy
             look="btn btn-quiet"
             drawn="both"
-            label="Copy answer"
+            label=${label}
             .source=${() => whole(model, parts)}
           ></hub-copy>`
     }
