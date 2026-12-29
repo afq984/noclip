@@ -22,7 +22,7 @@ func TestPresent(t *testing.T) {
 	// The bytes go as they are, also those that are no UTF-8.
 	in := "--- a\n+++ b\n@@ -1 +1 @@\n-caf\xe9\n+cafe\n"
 	code, out, errs := command(h.path, in, quick, "present", "--title", "Spell it out")
-	if code != done || out != "Presented change c7, revision 2 (1 file, +3 \u22121). The user can open it in this conversation. For a new version, present again with --change c7.\n" {
+	if code != done || out != "Presented change c7, revision 2 (1 file, +3 \u22121). The user can open it under Changes. For a new version, present again with --change c7.\n" {
 		t.Fatal(code, out, errs)
 	}
 	if _, out, _ := command(h.path, in, quick, "present", "--change", "c7"); !strings.HasPrefix(out, "Presented change c7, revision 3 ") {
@@ -45,7 +45,7 @@ func TestPresent(t *testing.T) {
 	if code, _, errs := command(h.path, "not this", quick, "present", "--title", "t", old, new); code != done {
 		t.Fatal(code, errs)
 	}
-	want := "--- " + strings.TrimLeft(old, "/") + "\n+++ " + strings.TrimLeft(new, "/") + "\n@@ -1 +1 @@\n-one\n+two\n"
+	want := "--- [absolute] " + old + "\n+++ [absolute] " + new + "\n@@ -1 +1 @@\n-one\n+two\n"
 	if got := string(h.got()[2].Diff); got != want {
 		t.Fatalf("%q", got)
 	}
@@ -164,7 +164,7 @@ func TestNullLabels(t *testing.T) {
 	}
 	for _, files := range [][]string{{file, "/dev/null"}, {"/dev/null", file}} {
 		b, err := (presentation{files: files}).diff(&msgwire.Request{}, nil)
-		if err != nil || !strings.Contains(string(b), " /dev/null\n") || strings.Contains(string(b), " "+file) {
+		if err != nil || !strings.Contains(string(b), " /dev/null\n") || !strings.Contains(string(b), " [absolute] "+file+"\n") {
 			t.Fatal(string(b), err)
 		}
 	}

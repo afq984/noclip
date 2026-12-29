@@ -68,7 +68,7 @@ func (p presentation) diff(q *msgwire.Request, stdin io.Reader) ([]byte, error) 
 		return checked(b)
 	}
 	for _, name := range files {
-		if !utf8.ValidString(name) || strings.ContainsAny(name, "\n\r\t") || strings.HasPrefix(strings.TrimLeft(name, "/"), `"`) {
+		if !utf8.ValidString(name) || strings.ContainsAny(name, "\n\r\t") || strings.HasPrefix(name, `"`) {
 			return nil, errors.New("diff cannot label that file unambiguously")
 		}
 		if s, err := os.Stat(name); err != nil {
@@ -79,10 +79,12 @@ func (p presentation) diff(q *msgwire.Request, stdin io.Reader) ([]byte, error) 
 	}
 	// The labels keep the files' times out, which would make every run differ.
 	label := func(path string) string {
-		if path == "/dev/null" {
-			return path
+		// Keep the entire path visible but make the label ineligible for
+		// file comments even on older hubs that ignore the change anchor.
+		if strings.HasPrefix(path, "/") && path != "/dev/null" {
+			return "[absolute] " + path
 		}
-		return strings.TrimLeft(path, "/")
+		return path
 	}
 	c := exec.Command("diff", "-u", "--label", label(files[0]), "--label", label(files[1]), "--", files[0], files[1])
 	// In English, as the hub reads what it says of binary files.
@@ -196,6 +198,6 @@ func reportPresented(w io.Writer, a msgwire.Answer) {
 		files = "file"
 	}
 	// The hub finds this line in the step's output, to put the card below it.
-	fmt.Fprintf(w, "Presented change %s, revision %d (%d %s, +%d \u2212%d). The user can open it in this conversation. "+
+	fmt.Fprintf(w, "Presented change %s, revision %d (%d %s, +%d \u2212%d). The user can open it under Changes. "+
 		"For a new version, present again with --change %s.\n", a.Change, a.Revision, a.Files, files, a.Added, a.Removed, a.Change)
 }

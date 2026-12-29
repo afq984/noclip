@@ -1363,6 +1363,8 @@ export type HubMessage =
   /** `more`: how many older changes didn't fit. `used` and `limit`: the bytes of the agent's
    * room for changes. */
   | { t: "change.listed"; re: string; changes: ChangeSummary[]; more?: number; used: number; limit: number }
+  /** Another connection deleted the change. */
+  | { t: "change.deleted"; box: string; change: string }
   /** Both are addresses to GET: `content` serves a ChangeContent, `comments` SentChangeComment[]. */
   | { t: "change.content"; re: string; content: string; comments: string }
   | AskDetail

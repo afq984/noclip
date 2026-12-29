@@ -459,3 +459,36 @@ func TestSelectedSides(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestReviewAbsoluteLabel(t *testing.T) {
+	changes.Host.Store(true)
+	t.Cleanup(func() { changes.Host.Store(false) })
+	f := newPlayers(t)
+	f.m.TakeFiles(Attachments{f.db.BlobDir(), t.TempDir(), blob.DefaultLimits()})
+	dir := t.TempDir()
+	old, next := filepath.Join(dir, "before.txt"), filepath.Join(dir, "after.txt")
+	check(t, os.WriteFile(old, []byte("before\n"), 0600))
+	check(t, os.WriteFile(next, []byte("after\n"), 0600))
+	if code, _, errs := f.command(t, f.boss, "", "present", "--title", "first", old, next); code != 0 {
+		t.Fatal(errs)
+	}
+	// The review and its comment use only the saved label.
+	check(t, os.Remove(old))
+	check(t, os.Remove(next))
+	view, err := changes.Read(t.Context(), f.db, "host", 1, 1)
+	check(t, err)
+	label := view.Files[0].Path
+	if filepath.IsAbs(label) || !strings.HasSuffix(label, next) {
+		t.Fatal(label)
+	}
+	comment := transcript.Comment{Path: label, Line: 1, Lines: []string{"after"}, Text: "Keep this", Change: &transcript.CommentOnChange{ID: "c1", Revision: 1, Marks: "+"}}
+	q := Send{Device: "dev_phone", RID: randomRID(), Box: "host", Agent: f.boss.Agent, Run: f.boss.Run, Kind: "text", Comments: asJSON([]transcript.Comment{comment})}
+	state, err := f.m.Send(t.Context(), q, 1<<10, 8)
+	check(t, err)
+	if state.Reason != "" {
+		t.Fatal(state)
+	}
+	if got := f.heard(t, f.boss, "Keep this"); !strings.Contains(got, next+", change c1, revision 1, new line 1") {
+		t.Fatal(got)
+	}
+}

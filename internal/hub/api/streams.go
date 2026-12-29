@@ -601,8 +601,8 @@ func (s *Server) Close() {
 	for _, cancel := range s.fileSends {
 		cancel()
 	}
-	for c, cancel := range s.conns {
-		cancel()
+	for c, socket := range s.conns {
+		socket.cancel()
 		c.CloseNow()
 	}
 	s.connMu.Unlock()

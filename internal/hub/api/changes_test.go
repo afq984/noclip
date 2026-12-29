@@ -10,6 +10,7 @@ import (
 
 	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/changes"
+	"github.com/afq984/noclip/internal/hub/hubtest"
 )
 
 func TestReviewChanges(t *testing.T) {
@@ -99,8 +100,17 @@ func TestReviewChanges(t *testing.T) {
 	fetch(strings.Replace(content, "revision=1", "revision=2", 1), 403, "")
 	run("DELETE FROM change_diffs WHERE accepted=1")
 	fetch(content, 422, "")
+	tablet := *f
+	tablet.device, tablet.key = hubtest.Pair(t, f.s.Auth, "Tablet")
+	other, _ := connectWelcome(t, &tablet)
+	tab, _ := connectWelcome(t, f)
 	if m := ask("d", "delete", 0); get[string](m, "t") != "ok" {
 		t.Fatal(string(raw(m)))
+	}
+	for _, notice := range []map[string]json.RawMessage{read(t, other), read(t, tab)} {
+		if len(notice) != 3 || get[string](notice, "t") != "change.deleted" || get[string](notice, "box") != "host" || get[string](notice, "change") != "c1" {
+			t.Fatal(string(raw(notice)))
+		}
 	}
 	fetch(content, 404, "")
 	fetch(comments, 404, "")
