@@ -891,7 +891,7 @@ hub-new-agent {
   }
   /* Nearer the middle of a high window. It still grows upwards only: the message stays put. */
   .new-agent {
-    padding-bottom: clamp(0px, 50dvh - 18rem, 14rem);
+    padding-bottom: clamp(0px, var(--app-height, 100dvh) / 2 - 18rem, 14rem);
   }
 }
 /* Under the places on New agent: what the selected place can reach, and why the files can't go yet. */

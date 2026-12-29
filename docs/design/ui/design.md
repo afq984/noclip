@@ -106,8 +106,9 @@ Settings; below it *Needs you*, then the machine groups. All ten fixture rows fi
 - **Sheets** with one thing to do have its button at the end, 24 px below the words: at the right at a
   desk, across the sheet on a phone. Explanations are muted; what one loses or risks is in the text
   colour. A second thing to do ("Delete box…") is a row under a line at the foot, as in "⋯".
+  Cancel stands beside what it cancels, to its left.
 - **Marks among words** are drawn (`marked` in icons.ts), as each device draws characters such as ◷ and
-  ✕ in its own way.
+  ✕ in its own way. The Chat view still writes them as characters.
 - **New agent**, at a desk: places and message stand near the middle of a high window, and grow upwards.
   "Where", the places' icons, the notes and what's typed have one left edge.
 - **More (⋯)**, at a desk: a menu 320 px wide, 4 px under its button and right-aligned with it, over

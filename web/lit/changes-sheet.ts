@@ -123,25 +123,27 @@ export class HubChangesSheet extends SheetElement {
       }
       ${this.failed ? html`<p role="alert">${this.failed}</p>` : nothing}
       ${this.model.online ? nothing : html`<p>Needs a live connection</p>`}
-      <button
-        type="button"
-        class="btn box-sheet-act"
-        data-once
-        ?disabled=${!this.model.online || this.deleting}
-        @click=${() => void this.deleteChange(change)}
-      >
-        Delete change
-      </button>
-      <button
-        type="button"
-        class="btn btn-quiet"
-        @click=${() => {
-          this.asked = undefined;
-          this.failed = "";
-        }}
-      >
-        Cancel
-      </button>`;
+      <div class="sheet-acts">
+        <button
+          type="button"
+          class="btn"
+          @click=${() => {
+            this.asked = undefined;
+            this.failed = "";
+          }}
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          class="btn"
+          data-once
+          ?disabled=${!this.model.online || this.deleting}
+          @click=${() => void this.deleteChange(change)}
+        >
+          Delete change
+        </button>
+      </div>`;
   }
 
   private list() {

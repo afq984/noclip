@@ -58,3 +58,23 @@ test("a failed turn says why between its steps", async ({ page }) => {
   );
   await expect(row.getByRole("button")).toHaveCount(0);
 });
+
+test("a turn's error keeps its distance from the answer's line above it", async ({
+  page,
+}) => {
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
+  await expect(page.getByTestId("app-ready")).toBeAttached();
+  await page.evaluate(() =>
+    window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [
+      { id: "900:0", kind: "user", source: "prompt", text: "Go on." },
+      { id: "901:0", kind: "text", text: "Done." },
+      { id: "902:0", kind: "notice", code: "failed", text: "Overloaded." },
+    ]),
+  );
+  const line = page.locator(".said-line").last();
+  const failed = page.locator(".turn-failed");
+  await expect(line).toBeVisible();
+  await expect(failed).toBeVisible();
+  const [above, below] = [await line.boundingBox(), await failed.boundingBox()];
+  expect(below!.y - above!.y - above!.height).toBeCloseTo(16, 0);
+});
