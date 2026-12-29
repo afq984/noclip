@@ -724,7 +724,9 @@ list folders, it has a field for a folder from its home. For the host it shows o
   too long for a start, which is said.
 - A refused folder keeps its path, so that one gets out again. A busy hub is asked once more after 2 s,
   and then there is **Try again**. Without a connection the rows stay, grey. A new folder whose answer was
-  lost isn't asked for again: the folder around it is read, and the name stays in the field.
+  lost isn't asked for again: the folder around it is read; one goes into the new one if its name is now
+  among the rows, else the name stays in the field. A new folder refused for what the folder around it
+  is (gone, not a folder, a box's, noclip's own) reads that one again, which shows why.
 
 The host is listed with the boxes, under a computer and the word "Host" where a box has its cube and
 name: its heading, which has no actions, the agent's header, its rows in Needs you and the places.

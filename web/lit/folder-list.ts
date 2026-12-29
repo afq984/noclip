@@ -35,6 +35,9 @@ type Listed = {
 /** Why a folder couldn't be read or made, in words, and whether asking again may help. */
 export type Trouble = { words: string; again?: boolean; boxHome?: boolean };
 
+/** The refusals of a new folder that are about the folder around it. */
+const outerRefusals = ["missing", "not_folder", "box_home", "noclip_home"];
+
 const badName = `A name can't have "/" or a line break, and can't be "." or "..".`;
 /** What keeps a name from being a new folder's, in words. */
 export function nameTrouble(name: string) {
@@ -125,8 +128,13 @@ export class HubFolderList extends SignalWatcher(LitElement) {
   /** What's in the new folder's field, while it's open. */
   @state() private accessor name: string | undefined;
   @state() private accessor makeTrouble: Trouble | undefined;
-  /** The folder that a new one is being made in, until it's known how that went. */
-  @state() private accessor making: string | undefined;
+  /** The new folder that's being made, until it's known how that went. `fresh`: its name wasn't
+   * among the rows when it was asked for, so that its coming there tells that it was made. */
+  @state() private accessor making:
+    { folder: string; name: string; fresh: boolean } | undefined;
+  /** A new folder whose answer didn't come, until the rows of the one around it say whether it
+   * was made. */
+  private sought: { folder: string; name: string } | undefined;
   private showHidden = false;
   private reading = 0;
   private creating = 0;
@@ -150,6 +158,7 @@ export class HubFolderList extends SignalWatcher(LitElement) {
   closeField() {
     const open = this.typed !== undefined || this.name !== undefined;
     this.typed = this.name = this.makeTrouble = this.making = undefined;
+    this.sought = undefined;
     // What was asked for may still be made. Nobody waits for it here any more.
     this.creating++;
     return open;
@@ -201,6 +210,16 @@ export class HubFolderList extends SignalWatcher(LitElement) {
       };
       this.asked = reply.folder;
       this.moreAsked = false;
+      const sought = this.sought;
+      if (after === undefined && sought) {
+        this.sought = undefined;
+        // It was made: one is taken into it, as after an answer that came.
+        if (
+          reply.folder === sought.folder &&
+          rows.some((row) => row.name === sought.name && !row.to)
+        )
+          this.go(under(sought.folder, sought.name));
+      }
       return;
     }
     const trouble = folderTrouble(
@@ -225,19 +244,23 @@ export class HubFolderList extends SignalWatcher(LitElement) {
   }
   private create() {
     const name = this.name ?? "";
-    const outer = this.listed?.folder;
-    if (!outer || !name || nameTrouble(name) || this.making) return;
-    void this.make(outer, name, ++this.creating);
+    const listed = this.listed;
+    if (!listed || !name || nameTrouble(name) || this.making) return;
+    // A hidden name can't be missed among rows that don't show hidden ones.
+    const fresh =
+      (this.showHidden || !name.startsWith(".")) &&
+      !listed.rows.some((row) => row.name === name);
+    void this.make({ folder: listed.folder, name, fresh }, ++this.creating);
   }
-  /** Asks for the folder `name` in `outer`, which the list may have left by the time of the
+  /** Asks for a new folder. The list may have left the folder around it by the time of the
    * answer: `creating` says whether anybody still waits for it. */
   private async make(
-    outer: string,
-    name: string,
+    wanted: { folder: string; name: string; fresh: boolean },
     creating: number,
     once = false,
   ): Promise<void> {
-    this.making = outer;
+    const { folder: outer, name } = wanted;
+    this.making = wanted;
     this.makeTrouble = undefined;
     const reply = await this.model.askRequest({
       t: "folder.create",
@@ -253,13 +276,18 @@ export class HubFolderList extends SignalWatcher(LitElement) {
       return;
     }
     if (reply?.t === "folder.created") return this.go(reply.folder);
+    const why = reply?.t === "err" ? reply.detail?.why : undefined;
     // "slow" of a new folder says that nobody knows whether it was made.
-    if (!reply || (reply.t === "err" && reply.detail?.why === "slow"))
-      return this.lost(outer);
-    if (!once && reply.t === "err" && reply.detail?.why === "busy") {
+    if (!reply || why === "slow") return this.lost();
+    if (!once && why === "busy") {
       await new Promise((done) => setTimeout(done, 2000));
-      if (creating === this.creating)
-        await this.make(outer, name, creating, true);
+      if (creating === this.creating) await this.make(wanted, creating, true);
+      return;
+    }
+    // What's wrong is the folder around it, which is read again to say so.
+    if (why && outerRefusals.includes(why)) {
+      this.closeField();
+      void this.read(outer);
       return;
     }
     this.making = undefined;
@@ -272,11 +300,13 @@ export class HubFolderList extends SignalWatcher(LitElement) {
     );
   }
   /** The answer to a new folder didn't come. It isn't asked for again: the folder around it is
-   * read, which shows whether it was made, and the name stays in the field. */
-  private lost(outer: string) {
+   * read, which shows whether it was made, and until then the name stays in the field. */
+  private lost() {
+    const { folder, name, fresh } = this.making!;
     this.creating++;
     this.making = undefined;
-    void this.read(outer);
+    this.sought = fresh ? { folder, name } : undefined;
+    void this.read(folder);
   }
   protected updated(changed: Map<PropertyKey, unknown>) {
     if (!this.model.online) {
@@ -284,7 +314,7 @@ export class HubFolderList extends SignalWatcher(LitElement) {
     } else if (this.dropped) {
       this.dropped = false;
       this.moreAsked = false;
-      if (this.making) this.lost(this.making);
+      if (this.making) this.lost();
       else if (!this.listed && !this.trouble) void this.read(this.asked);
     }
     // A field is what the user asked for, so it takes the focus and the keyboard.
@@ -412,7 +442,8 @@ export class HubFolderList extends SignalWatcher(LitElement) {
           ?readonly=${!!this.making}
           @input=${(event: Event) => {
             this.name = (event.target as HTMLInputElement).value;
-            this.makeTrouble = undefined;
+            // Another name: the user doesn't wait for the last one.
+            this.makeTrouble = this.sought = undefined;
           }}
         />
         <button

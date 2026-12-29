@@ -236,7 +236,7 @@ test("without a connection the rows stay, and nothing is asked", async ({
   ).toBeEnabled();
 });
 
-test("a new folder whose answer is lost isn't asked for again", async ({
+test("a new folder whose answer is lost is gone into if it was made", async ({
   page,
 }) => {
   await open(page);
@@ -245,25 +245,62 @@ test("a new folder whose answer is lost isn't asked for again", async ({
   await sheet.getByLabel("Name", { exact: true }).fill("once");
   await page.evaluate(() => window.__mockHub!.loseFolderCreate());
   await sheet.getByRole("button", { name: "Create" }).click();
-  // The folder around it is read, which shows that it was made, and the name is still there.
-  await expect(rows(page)).toContainText(["once"]);
-  await expect(sheet.getByLabel("Name", { exact: true })).toHaveValue("once");
-  await expect(path(page)).toHaveText("~");
+  // The folder around it is read, which shows that it was made.
+  await expect(path(page)).toHaveText(/~\s*\/\s*once/);
+  await expect(sheet.getByLabel("Name", { exact: true })).toHaveCount(0);
   await apart(page);
-  await sheet.getByRole("button", { name: "Create" }).click();
-  await expect(sheet.getByRole("alert")).toHaveText(
-    "This name is already taken here.",
-  );
-  // A hub that was too slow to say has the same: nobody knows whether it was made.
+  await path(page).getByRole("button", { name: "~" }).click();
+  await expect(rows(page)).toContainText(["once"]);
+  // A hub that was too slow to say has the same: nobody knows whether it was made. This one
+  // wasn't, and the name stays.
   await page.evaluate(() =>
     window.__mockHub!.refuseFolder({ why: "slow", folder: "~" }),
   );
-  await sheet.getByLabel("Name", { exact: true }).fill("maybe");
   await apart(page);
+  await sheet.getByRole("button", { name: "New folder" }).click();
+  await sheet.getByLabel("Name", { exact: true }).fill("maybe");
   await sheet.getByRole("button", { name: "Create" }).click();
-  await expect(sheet.getByLabel("Name", { exact: true })).toHaveValue("maybe");
   await expect(rows(page)).toContainText(["once"]);
+  await expect(sheet.getByLabel("Name", { exact: true })).toHaveValue("maybe");
+  await expect(path(page)).toHaveText("~");
   await expect(sheet.getByRole("alert")).toHaveCount(0);
+});
+
+test("a name that was there before a lost answer isn't gone into", async ({
+  page,
+}) => {
+  await open(page);
+  const sheet = await another(page);
+  await sheet.getByRole("button", { name: "New folder" }).click();
+  await sheet.getByLabel("Name", { exact: true }).fill("src");
+  await page.evaluate(() =>
+    window.__mockHub!.refuseFolder({ why: "slow", folder: "~" }),
+  );
+  await sheet.getByRole("button", { name: "Create" }).click();
+  await expect(rows(page)).toHaveCount(6);
+  await expect(path(page)).toHaveText("~");
+  await expect(sheet.getByLabel("Name", { exact: true })).toHaveValue("src");
+});
+
+test("a new folder in one that's gone leaves nothing to use there", async ({
+  page,
+}) => {
+  await open(page);
+  const sheet = await another(page);
+  await sheet.getByRole("button", { name: "d", exact: true }).click();
+  await expect(rows(page)).toHaveText(["noclip", "notes"]);
+  await apart(page);
+  await sheet.getByRole("button", { name: "New folder" }).click();
+  await sheet.getByLabel("Name", { exact: true }).fill("orphan");
+  await page.evaluate(() => window.__mockHub!.setFolders({ folders: ["~"] }));
+  await sheet.getByRole("button", { name: "Create" }).click();
+  await expect(sheet.getByRole("alert")).toHaveText("No such folder: ~/d");
+  await expect(sheet.getByLabel("Name", { exact: true })).toHaveCount(0);
+  await expect(sheet.getByRole("button", { name: "New folder" })).toHaveCount(
+    0,
+  );
+  await expect(rows(page)).toHaveCount(0);
+  await expect(sheet.getByRole("button", { name: /^Use / })).toBeDisabled();
 });
 
 test("at a desk a field for a path leaves the rows where they are", async ({
