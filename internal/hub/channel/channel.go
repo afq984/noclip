@@ -16,6 +16,7 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/store"
+	"github.com/afq984/noclip/internal/hub/uploads"
 )
 
 const (
@@ -54,7 +55,7 @@ type Channel struct {
 	limits  Limits
 	now     func() time.Time
 	started int64
-	swept   func(ids []string)
+	*uploads.Store
 }
 
 // New is the hub's channel. It sweeps at once; swept is told of the uploads that
@@ -65,9 +66,15 @@ func New(ctx context.Context, db *store.Store, limits Limits, swept ...func(ids 
 	}
 	limits.Attach = limits.Attach.OrDefault()
 	c := &Channel{store: db, limits: limits, now: time.Now, started: time.Now().UnixMilli()}
+	var hook func([]string)
 	if len(swept) > 0 {
-		c.swept = swept[0]
+		hook = swept[0]
 	}
+	files, err := uploads.New(ctx, db, limits.Attach, hook)
+	if err != nil {
+		return nil, err
+	}
+	c.Store = files
 	if _, err := db.DB.ExecContext(ctx, `UPDATE deliveries
 		SET state='queued', claim=NULL, lease_until=NULL, attempts=attempts+1 WHERE state='claimed'`); err != nil {
 		return nil, err

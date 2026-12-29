@@ -51,6 +51,7 @@ go_library(
         "//internal/hub/sendq",
         "//internal/hub/state",
         "//internal/hub/store",
+        "//internal/hub/uploads",
         "//internal/transcript",
         "//internal/transcript/conv",
         "@com_github_coder_websocket//:websocket",

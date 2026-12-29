@@ -60,22 +60,7 @@ func finishDeliveries(ctx context.Context, db *sql.Conn, now int64, query string
 
 func (c *Channel) Sweep(ctx context.Context) error {
 	now := c.now().UnixMilli()
-	var ids []string
-	err := c.store.Tx(ctx, func(db *sql.Conn) error {
-		if err := maintain(ctx, db, now); err != nil {
-			return err
-		}
-		var err error
-		ids, err = c.sweepBlobs(ctx, db, now)
-		return err
-	})
-	if err == nil {
-		c.removeBlobs(ids)
-		if c.swept != nil && len(ids) > 0 {
-			c.swept(ids)
-		}
-	}
-	return err
+	return c.store.Tx(ctx, func(db *sql.Conn) error { return maintain(ctx, db, now) })
 }
 
 func (c *Channel) Retain(ctx context.Context) error {

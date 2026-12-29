@@ -21,6 +21,7 @@ import (
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/channel"
+	"github.com/afq984/noclip/internal/hub/uploads"
 )
 
 func (x *connection) chatRequest(t, id, m, term string, req map[string]json.RawMessage) bool {
@@ -162,7 +163,7 @@ func (x *connection) chatRequest(t, id, m, term string, req map[string]json.RawM
 			err = agentwire.Refuse("bad_request")
 			break
 		}
-		var u channel.Upload
+		var u uploads.Upload
 		u, err = c.BeginBlob(ctx, x.device, agentwire.BlobPut{Name: data.Name, Bytes: *data.Bytes, SHA256: data.SHA256}, data.Media)
 		if err == nil {
 			x.reply(id, map[string]any{"t": "blob.ready", "blob": u.File.Blob, "put": x.uploadURL(u)}, 0)
@@ -414,14 +415,14 @@ func (x *connection) catchupChat() {
 	}
 }
 
-func (x *connection) uploadURL(u channel.Upload) string {
+func (x *connection) uploadURL(u uploads.Upload) string {
 	binding := uploadBinding(u)
 	token := x.s.blobToken("upload", u.File.Blob, x.device, time.Now().Add(10*time.Minute), binding) + "." +
 		base64.RawURLEncoding.EncodeToString([]byte(binding))
 	return "/v1/blob/" + u.File.Blob + "?u=" + token
 }
 
-func uploadBinding(u channel.Upload) string {
+func uploadBinding(u uploads.Upload) string {
 	return "\x00" + u.File.SHA256 + "\x00" + strconv.FormatInt(u.File.Bytes, 10)
 }
 
@@ -452,7 +453,7 @@ func (s *Server) validBlobToken(ctx context.Context, token, purpose, id, binding
 
 func (s *Server) serveBlob(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimPrefix(r.URL.Path, "/v1/blob/")
-	if s.Chat == nil || !channel.ValidBlob(id) {
+	if s.Chat == nil || !uploads.ValidBlob(id) {
 		http.NotFound(w, r)
 		return
 	}

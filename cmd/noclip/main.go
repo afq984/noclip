@@ -924,6 +924,7 @@ func retention(ctx context.Context, s *store.Store, agentChannel *channel.Channe
 			return
 		case <-minute.C:
 			_ = agentChannel.Sweep(ctx)
+			_ = agentChannel.Store.Sweep(ctx)
 			s.Checkpoint()
 		case now := <-hourly.C:
 			_ = agentChannel.Retain(ctx)
