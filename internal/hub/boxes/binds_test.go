@@ -297,14 +297,34 @@ func TestBindMountsAfterRestart(t *testing.T) {
 	}
 }
 
-// An agent can start in a bind mount that the box has now and in a folder of
-// one, and in nothing else under /host.
-func TestStartInBindMount(t *testing.T) {
-	// Before the fleet, so that it is put back when nothing of the fleet runs
-	// that may read it.
+// ownBindDir gives a test a folder of its own for /host. It is called before the
+// fleet is made, so that it's put back when nothing of the fleet runs that may
+// read it.
+func ownBindDir(t *testing.T) {
+	t.Helper()
 	was := bindDir
 	bindDir = filepath.Join(t.TempDir(), "host")
 	t.Cleanup(func() { bindDir = was })
+}
+
+// reportBinds is the launcher's report of what a run has bind-mounted.
+func (f *fleet) reportBinds(t *testing.T, id, invocation string, mounts ...launch.BindMount) {
+	t.Helper()
+	data, err := json.Marshal(launch.BindReport{Invocation: invocation, Mounts: mounts})
+	check(t, err)
+	path := launch.BindReportPath(f.s.RuntimeDir, id)
+	check(t, os.MkdirAll(filepath.Dir(path), 0700))
+	check(t, os.WriteFile(path, data, 0600))
+}
+
+func givenBind(folder string) launch.BindMount {
+	return launch.BindMount{Bind: launch.Bind{Path: folder}, Given: true}
+}
+
+// An agent can start in a bind mount that the box has now and in a folder of
+// one, and in nothing else under /host.
+func TestStartInBindMount(t *testing.T) {
+	ownBindDir(t)
 	f := newFleet(t, 1)
 	cli := filepath.Join(f.s.Home, ".local/bin/claude")
 	check(t, os.MkdirAll(filepath.Dir(cli), 0700))
@@ -317,14 +337,6 @@ func TestStartInBindMount(t *testing.T) {
 	f.ids = append(f.ids, id)
 	check(t, f.m.SetRunning(t.Context(), id, f.s, true))
 	f.opened(t, id)
-	reports := func(invocation string, mounts ...launch.BindMount) {
-		t.Helper()
-		data, err := json.Marshal(launch.BindReport{Invocation: invocation, Mounts: mounts})
-		check(t, err)
-		path := launch.BindReportPath(f.s.RuntimeDir, id)
-		check(t, os.MkdirAll(filepath.Dir(path), 0700))
-		check(t, os.WriteFile(path, data, 0600))
-	}
 	at := func(folder string) string { return bindDir + folder }
 	for _, folder := range []string{"/w/code/sub/deep", "/w/two", "/w/codebase", "/w/listed", "/w/out"} {
 		check(t, os.MkdirAll(at(folder), 0700))
@@ -334,11 +346,8 @@ func TestStartInBindMount(t *testing.T) {
 		"away": f.s.Home, "nowhere": "gone"} {
 		check(t, os.Symlink(to, at("/w/code/"+name)))
 	}
-	given := func(folder string) launch.BindMount {
-		return launch.BindMount{Bind: launch.Bind{Path: folder}, Given: true}
-	}
 	out := launch.BindMount{Bind: launch.Bind{Path: "/w/out"}, Why: launch.FolderDenied}
-	reports(f.m.invocation(id), given("/w/code"), given("/w/two"), out)
+	f.reportBinds(t, id, f.m.invocation(id), givenBind("/w/code"), givenBind("/w/two"), out)
 	n := 0
 	start := func(folder string) (StartedAgent, error) {
 		n++
@@ -372,6 +381,6 @@ func TestStartInBindMount(t *testing.T) {
 	refused(at("/w/code/shut"), "no_access")
 
 	// What another start of the box was given says nothing of this one.
-	reports("another", given("/w/code"))
+	f.reportBinds(t, id, "another", givenBind("/w/code"))
 	refused(at("/w/code"), "")
 }

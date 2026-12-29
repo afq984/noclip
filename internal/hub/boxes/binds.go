@@ -200,6 +200,8 @@ func lastReport(runtime, id, invocation string) (launch.BindReport, error) {
 	return runReport(runtime, id, invocation)
 }
 
+var errNotBound = fmt.Errorf("%w: no bind mount holds it", ErrFolder)
+
 // inBind refuses a folder under bindDir that isn't one of the bind mounts that
 // the open box has now, or in one: also where a link in it leads out of them.
 func (m *Manager) inBind(ctx context.Context, open *router, folder string) error {
@@ -213,7 +215,7 @@ func (m *Manager) inBind(ctx context.Context, open *router, folder string) error
 		return slices.ContainsFunc(report.Mounts, func(b launch.BindMount) bool { return b.Given && inFolder(folder, bindDir+b.Path) })
 	}
 	if filepath.Clean(folder) != folder || !has(folder) {
-		return ErrFolder
+		return errNotBound
 	}
 	real, err := open.look(ctx, folder)
 	if err == nil && real != "" && !has(real) {
