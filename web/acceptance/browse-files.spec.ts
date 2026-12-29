@@ -232,6 +232,28 @@ test("a file that wasn't answered for, a first page without rows, and /", async 
   await expect(view(page)).toContainText("welcome");
 });
 
+test("a new folder is made from the head, and a reload keeps one's place", async ({
+  page,
+}) => {
+  await open(page);
+  await browse(page);
+  await files(page).getByRole("button", { name: "New folder" }).click();
+  await files(page).getByLabel("Name", { exact: true }).fill("trial");
+  await files(page).getByRole("button", { name: "Create" }).click();
+  await expect(path(page)).toHaveText(/~\s*\/\s*d\s*\/\s*trial/);
+  await expect(files(page).getByText("Empty folder")).toBeVisible();
+  await page.goBack();
+  await expect(rows(page)).toContainText(["trial"]);
+  await page.goForward();
+  await expect(path(page)).toHaveText(/~\s*\/\s*d\s*\/\s*trial/);
+  await page.reload();
+  // The mock hub begins again without the folder.
+  await expect(files(page)).toContainText("No such folder: ~/d/trial");
+  await files(page).getByRole("button", { name: "Close files" }).click();
+  await expect(files(page)).toHaveCount(0);
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+});
+
 const linked: TranscriptEvent = {
   id: "900:0",
   kind: "text",
