@@ -895,7 +895,7 @@ Uncompressed JSON; deflate typically divides these by 3 to 5.
 
 | Message | Budget | Rate |
 |---|---|---|
-| `welcome` | ≤ 2 KiB | per connect |
+| `welcome` | ≤ 3 KiB | per connect |
 | `agents.snapshot` | ≤ 250 B per agent + ≤ 3 KiB per Ask; cap 128 KiB | connect, epoch change |
 | `agents.delta` | ≤ 400 B, or ≤ 3.5 KiB with an Ask | ≤ 1/s per agent, except status and Ask |
 | `conv.page`, `conv.events` | ≤ 64 KiB | on request / coalesced over 250 ms |
