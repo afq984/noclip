@@ -1188,7 +1188,8 @@ export class MockHub {
         // As the hub checks selected text (internal/hub/boxes/comments.go).
         || q.kind === "text" && "comments" in q.payload
           && (q.payload.comments as LineComment[]).some((c) => (c.selection && badSelection(c))
-            || (c.change && (!this.changes.offered || c.change.marks.length !== c.lines.length || !/^[ +-]*$/.test(c.change.marks))))) { err("bad_request"); return; }
+            // A change's comment names its file as the diff does, which is not from the root.
+            || (c.change && (!this.changes.offered || /^\/|[\t\n]/.test(c.path) || c.change.marks.length !== c.lines.length || !/^[ +-]*$/.test(c.change.marks))))) { err("bad_request"); return; }
       // Nothing is saved, and the same message can be posted again, as the hub answers.
       if (this.boxes.off) { this.emit(c, { t: "err", re, code: "box_unavailable", msg: "box_unavailable", retry: true }); return; }
       // Queued and reported like any send, under the box address.
@@ -2549,8 +2550,8 @@ export interface MockControl {
   presentChange(box: string, presented: Presented): ReturnType<MockChanges["present"]>;
   /** Whether the next welcome says that the hub does changes. */
   offerChanges(offered: boolean): void;
-  /** Keeps the latest revision of a change only. */
-  forgetEarlier(box: string, change: string): void;
+  /** `change.list` has room for this many of a change's revisions, the newest. */
+  listFits(revisions: number): void;
   /** Changes a box agent as the hub would on seeing something. */
   patchBox(id: string, patch: Partial<Box>): void;
   boxScene(term: string, change: Partial<Agent>): void;
@@ -2756,7 +2757,7 @@ export async function createMockTransport(): Promise<Transport> {
     loseBlobs: () => hub.attach.lose(),
     presentChange: (box, presented) => hub.presentChange(box, presented),
     offerChanges: (offered) => (hub.changes.offered = offered),
-    forgetEarlier: (box, change) => hub.changes.forgetEarlier(box, change),
+    listFits: (revisions) => (hub.changes.fits = revisions),
     setSubagent: (key, events, subagent, cleared) => hub.setSubagent(key, events, subagent, cleared),
     clear: (term) => hub.clear(term),
     terminalSaid: (said) => (hub.boxes.said = said),

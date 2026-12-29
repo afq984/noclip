@@ -1,4 +1,5 @@
 import type { Agent, LineComment } from "../shared/protocol.ts";
+import { boxMachine } from "../shared/box-address.ts";
 import { boxText } from "./box-send.ts";
 import { boxOf } from "./boxes.ts";
 import { goesAlone } from "./commands.ts";
@@ -167,6 +168,20 @@ function save(model: HubStore, a: Owner, comments: Comment[]) {
     keyOf(identity(a)),
     comments.length ? JSON.stringify(comments) : "",
   );
+}
+
+/** The comments that wait on a change of a box, whichever agent's message they wait for. */
+export function waitingOn(model: HubStore, box: string, change: string) {
+  const m = boxMachine(box),
+    prefix = keyOf(identity({ m, term: "" }));
+  return Object.keys(model.drafts)
+    .filter((key) => key.startsWith(prefix))
+    .flatMap((key) => {
+      const owner = { m, term: key.slice(prefix.length) };
+      return commentsOf(model, owner)
+        .filter((c) => c.change?.id === change)
+        .map(({ id }) => ({ owner, id }));
+    });
 }
 
 /** Keeps a comment, a new one or in the place of the one with its ID. One with no words is let

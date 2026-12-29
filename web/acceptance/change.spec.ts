@@ -341,8 +341,9 @@ test("the conversation's ⋯ lists the agent's changes, the newest first, and op
   await expect(list.locator(".change-meta").last()).toHaveText(
     /^Revision 2 ·\s+[\w: ]+·\s+\d+ (B|KB)$/,
   );
+  // Theirs counts too: the room is of all there are.
   await expect(list.locator(".change-room")).toHaveText(
-    /^\s*\d+ (B|KB) of 100 MB used\s*$/,
+    /^\s*All changes: \d+ (B|KB) of\s+100 MB\s+used\s*$/,
   );
   await page.keyboard.press("Escape");
   await expect(list).toBeHidden();
@@ -384,32 +385,6 @@ test("a hub that keeps no changes has none under the conversation's ⋯", async 
   await more.click();
   await expect(page.getByRole("button", { name: "Rename" })).toBeVisible();
   await expect(changes).toHaveCount(0);
-});
-
-test("where only the latest revision is kept, an earlier one leads to it", async ({
-  page,
-}) => {
-  await page.goto(agent);
-  await expect(page.getByTestId("composer-input")).toBeVisible();
-  await page.evaluate((files) => {
-    const hub = window.__mockHub!;
-    const { change } = hub.presentChange("host", { title: "Keys", files });
-    hub.presentChange("host", { change, files: files.slice(0, 1) });
-    hub.forgetEarlier("host", change);
-    // As from the line of revision 1, under which the second is known of.
-    document.querySelector("hub-transcript")!.model.openChange({
-      box: "host",
-      change,
-      revision: 1,
-      latest: 2,
-      title: "Keys",
-    });
-  }, changed);
-  await expect(view(page).getByRole("status")).toHaveText(
-    "Revision 1 isn't here anymore.",
-  );
-  await view(page).getByRole("button", { name: "Show revision 2" }).click();
-  await expect(summary(page)).toHaveText(/^\s*Revision\s+2\s+·\s+1 file\s+·/);
 });
 
 test("a change is deleted only once confirmed, and closes where it is open", async ({
@@ -616,8 +591,8 @@ test("a card stands below the step that presented, outside the folded steps, and
   await list.getByRole("button", { name: /^Delete Idempotency/ }).click();
   await list.getByRole("button", { name: "Delete change" }).click();
   await expect(page.locator("p.change-past")).toHaveText([
-    "Idempotency key for POST /orders · Deleted",
-    "Idempotency key for POST /orders · Deleted",
+    `Change ${change} · Deleted`,
+    `Change ${change} · Deleted`,
   ]);
   await expect(page.locator("button.change-past, .change-card")).toHaveCount(0);
 });
@@ -1208,4 +1183,349 @@ test("a change's lines are coloured, each side of it followed by itself", async 
     'var name = "if"',
     "return",
   ]);
+});
+
+/** Has the mock hub keep `revisions` of a change that no call in the conversation shows, and
+ * returns its ID. */
+function kept(page: Page, revisions = 1, files: FileDiff[] = changed) {
+  return page.evaluate(
+    ({ revisions, files }) => {
+      const hub = window.__mockHub!;
+      const { change } = hub.presentChange("host", { title: "Keys", files });
+      for (let i = 1; i < revisions; i++)
+        hub.presentChange("host", { change, files });
+      return change;
+    },
+    { revisions, files },
+  );
+}
+const show = (page: Page, change: string, revision = 1) =>
+  page.evaluate(
+    ({ change, revision }) =>
+      document
+        .querySelector("hub-transcript")!
+        .model.openChange({ box: "host", change, revision, title: "Keys" }),
+    { change, revision },
+  );
+async function ready(page: Page) {
+  await page.setViewportSize({ width: 1106, height: 723 });
+  await page.goto(agent);
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+}
+const revisions = (page: Page) =>
+  view(page).getByRole("list", { name: "Revisions" }).getByRole("button");
+
+test("the revisions up to the newest the hub names are offered, also from an old one", async ({
+  page,
+}) => {
+  await ready(page);
+  await show(page, await kept(page, 3));
+  await expect(file(page, "run.sh")).toBeVisible();
+  // There as it was opened, so it isn't news.
+  await expect(view(page)).not.toContainText("is here");
+  await view(page).locator(".change-revision").click();
+  await expect(revisions(page)).toHaveText([
+    "Revision 3",
+    "Revision 2",
+    "Revision 1",
+  ]);
+});
+
+test("what came while the connection was gone is told once it's back", async ({
+  page,
+}) => {
+  await ready(page);
+  const change = await kept(page);
+  await show(page, change);
+  await expect(file(page, "run.sh")).toBeVisible();
+  await page.evaluate(
+    ({ change, files }) => {
+      window.__mockHub!.online(false);
+      window.__mockHub!.presentChange("host", { change, files });
+      window.__mockHub!.online(true);
+    },
+    { change, files: changed.slice(0, 1) },
+  );
+  await expect(view(page)).toContainText("Revision 2 is here");
+  await expect(file(page, "run.sh")).toBeVisible();
+});
+
+test("a list with room for the newest revisions only still counts and offers them all", async ({
+  page,
+}) => {
+  await ready(page);
+  await page.evaluate((files) => {
+    const hub = window.__mockHub!;
+    const own =
+      document.querySelector("hub-transcript")!.model.agent!.box!.agent;
+    const { change } = hub.presentChange("host", {
+      agent: own,
+      title: "Keys",
+      files,
+    });
+    hub.presentChange("host", { agent: own, change, files });
+    hub.presentChange("host", { agent: own, change, files });
+    hub.listFits(1);
+  }, changed);
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  const list = page.getByRole("dialog", { name: "Changes" });
+  await list.getByRole("button", { name: "Delete Keys…" }).click();
+  await expect(list).toContainText("Deletes all 3 revisions from noclip.");
+  await list.getByRole("button", { name: "Cancel" }).click();
+  await list.getByRole("button", { name: /^Keys.*Revision 3/ }).click();
+  await view(page).locator(".change-revision").click();
+  await expect(revisions(page)).toHaveCount(3);
+});
+
+/** The addresses of `change.content` answer `status` for the first `times` asks of them: the
+ * diff's, or with `sent` the comments'. */
+function answers(page: Page, status: number, times = 100, sent = false) {
+  let left = times;
+  return page.route("**/v1/blob/**", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    if ((await response.text()).startsWith("[") !== sent || !left)
+      return route.fulfill({ response });
+    left--;
+    await route.fulfill({ status });
+  });
+}
+
+for (const [status, words, again] of [
+  [404, "This change isn't available.", false],
+  [422, "This change can't be read.", false],
+  [500, "The change couldn't be loaded.", true],
+] as const)
+  test(`a diff that answers ${status} says so`, async ({ page }) => {
+    await ready(page);
+    await answers(page, status, 1);
+    await show(page, await kept(page));
+    await expect(view(page).getByRole("status")).toHaveText(words);
+    const retry = view(page).getByRole("button", { name: "Try again" });
+    await expect(retry).toHaveCount(again ? 1 : 0);
+    if (!again) return;
+    await retry.click();
+    await expect(file(page, "run.sh")).toBeVisible();
+  });
+
+for (const [status, times] of [
+  [403, 1],
+  [503, 2],
+] as const)
+  test(`a diff that answers ${status} is asked for again`, async ({ page }) => {
+    await ready(page);
+    await answers(page, status, times);
+    await show(page, await kept(page));
+    await expect(file(page, "run.sh")).toBeVisible({ timeout: 10_000 });
+  });
+
+for (const [status, words] of [
+  [422, "Sent comments can't be read."],
+  [500, "Sent comments couldn't be loaded."],
+] as const)
+  test(`sent comments that answer ${status} are told missing, the diff read all the same`, async ({
+    page,
+  }) => {
+    await ready(page);
+    await answers(page, status, 1, true);
+    await show(page, await kept(page));
+    await expect(file(page, "run.sh")).toBeVisible();
+    await expect(view(page).getByRole("status")).toContainText(words);
+    const retry = view(page).getByRole("button", { name: "Try again" });
+    await expect(retry).toHaveCount(status === 500 ? 1 : 0);
+    if (status !== 500) return;
+    await retry.click();
+    await expect(view(page).getByRole("status")).toHaveCount(0);
+  });
+
+test("a file named from the root is read and takes no comments", async ({
+  page,
+}) => {
+  await ready(page);
+  const files: FileDiff[] = [
+    { ...changed[4]!, path: "/etc/run.sh" },
+    changed[4]!,
+  ];
+  await show(page, await kept(page, 1, files));
+  const rooted = file(page, "/etc/run.sh");
+  await expect(rooted).toContainText(
+    "No comments here: the file is named from the root.",
+  );
+  await expect(rooted.locator("[data-gutter]")).toHaveCount(0);
+  await expect(file(page, "run.sh").locator("[data-gutter]")).not.toHaveCount(
+    0,
+  );
+  // The one stop from the keyboard is in the file that takes them.
+  await expect(
+    file(page, "run.sh").locator("[data-gutter][tabindex='0']"),
+  ).toHaveCount(1);
+});
+
+test("line breaks and marks that turn text are shown in a file's name, also of a step's diff", async ({
+  page,
+}) => {
+  await ready(page);
+  const files: FileDiff[] = [
+    {
+      path: "a\u202egpj.sh",
+      moveTo: "b\nc\u2028d",
+      op: "move",
+      added: 0,
+      removed: 0,
+    },
+    { ...changed[4]!, path: "x\u200f.sh" },
+  ];
+  const named = "a\\u202egpj.sh → b␊c\\u2028d";
+  await show(page, await kept(page, 1, files));
+  await expect(file(page, named).locator(".path")).toHaveText(named);
+  await view(page).getByRole("button", { name: "2 files" }).click();
+  await expect(
+    view(page).getByRole("list", { name: "Files" }).locator(".path"),
+  ).toHaveText([named, "x\\u200f.sh"]);
+
+  await page.evaluate((files) => {
+    const m = document.querySelector("hub-transcript")!.model;
+    window.__mockHub!.appendEvents("box:host", m.agent!.conv!.key, [
+      {
+        id: "900000:0",
+        kind: "call",
+        callId: "named",
+        name: "Edit",
+        tool: "edit",
+        title: "two files",
+      },
+      {
+        id: "900000:1",
+        kind: "result",
+        callId: "named",
+        status: "ok",
+        lines: 1,
+        text: "",
+        diff: { files },
+      },
+    ]);
+  }, files);
+  await view(page).getByRole("button", { name: "Close change" }).click();
+  await page.getByRole("button", { name: /two files/ }).click();
+  await expect(page.getByTestId("diff").locator(".path")).toHaveText([
+    named,
+    "x\\u200f.sh",
+  ]);
+});
+
+test("a deleted change's card has its ID and nothing else", async ({
+  page,
+}) => {
+  await ready(page);
+  await page.evaluate(() => {
+    const m = document.querySelector("hub-transcript")!.model;
+    window.__mockHub!.appendEvents("box:host", m.agent!.conv!.key, [
+      {
+        id: "900000:0",
+        kind: "call",
+        callId: "gone",
+        name: "Bash",
+        tool: "exec",
+        title: "noclip-msg present",
+      },
+      {
+        id: "900000:1",
+        kind: "result",
+        callId: "gone",
+        status: "ok",
+        lines: 1,
+        text: "",
+        presented: { change: "c9", revision: 2, deleted: true },
+      },
+    ]);
+  });
+  await expect(page.locator("p.change-past")).toHaveText("Change c9 · Deleted");
+  await expect(page.locator("button.change-past, .change-card")).toHaveCount(0);
+});
+
+test("a deleted change takes other agents' waiting comments too, and leaves sent ones without a link", async ({
+  page,
+}) => {
+  await ready(page);
+  const change = await page.evaluate((files) => {
+    const m = document.querySelector("hub-transcript")!.model;
+    return window.__mockHub!.presentChange("host", {
+      agent: m.agent!.box!.agent,
+      title: "Keys",
+      files,
+    }).change;
+  }, changed);
+  await show(page, change);
+  await gutter(page, "orders/handler.go", "line 33").click();
+  await field(page, "line 33").fill("Sent.");
+  await add(page);
+  await page.getByTestId("composer-input").click();
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(view(page).locator(".comment--sent")).toHaveCount(1);
+  const sentRow = page.locator("hub-sent-comments .comment-row");
+  await expect(sentRow).toHaveRole("button");
+  await page.evaluate((change) => {
+    document.querySelector("hub-transcript")!.model.putDraft(
+      "comments:box:host/another",
+      JSON.stringify([
+        {
+          id: "theirs",
+          path: "orders/handler.go",
+          line: 33,
+          lines: ["\treturn"],
+          seenAt: 1,
+          text: "Theirs.",
+          hash: 0,
+          of: 0,
+          change: { id: change, revision: 1, marks: "+" },
+        },
+      ]),
+    );
+  }, change);
+
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  const list = page.getByRole("dialog", { name: "Changes" });
+  await list.getByRole("button", { name: "Delete Keys…" }).click();
+  await expect(list).toContainText(
+    "1 comment you haven't sent is deleted too.",
+  );
+  await list.getByRole("button", { name: "Delete change" }).click();
+  await expect(list).toContainText("No changes presented.");
+  expect(
+    await page.evaluate(
+      () =>
+        document.querySelector("hub-transcript")!.model.drafts[
+          "comments:box:host/another"
+        ] ?? "",
+    ),
+  ).toBe("");
+  await expect(sentRow).toContainText(`Change ${change} · Deleted`);
+  await expect(
+    page.locator("hub-sent-comments button.comment-row"),
+  ).toHaveCount(0);
+});
+
+test("a hub that stops offering changes leaves waiting comments, and nothing to send them with", async ({
+  page,
+}) => {
+  await ready(page);
+  await show(page, await kept(page));
+  await gutter(page, "orders/handler.go", "line 33").click();
+  await field(page, "line 33").fill("Later.");
+  await add(page);
+  await page.getByTestId("composer-input").fill("See this.");
+  const send = page.getByRole("button", { name: "Send" });
+  await expect(send).toBeEnabled();
+  await page.evaluate(() => {
+    window.__mockHub!.offerChanges(false);
+    window.__mockHub!.online(false);
+    window.__mockHub!.online(true);
+  });
+  await expect(send).toBeDisabled();
+  await expect(page.locator("#composer-hint")).toContainText(
+    "Delete the comments",
+  );
+  await expect(chip(page)).toContainText("1 comment");
 });

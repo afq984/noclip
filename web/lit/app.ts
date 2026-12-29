@@ -1119,6 +1119,8 @@ export class HubApp extends SignalWatcher(LitElement) {
         tooManyFiles(m, files) ||
         (comments.length > 0 &&
           (!takesComments(m, a) || tooManyComments(m, m.draft, comments))) ||
+        // They stay for a hub that shows changes again.
+        (!m.boxSupport?.changes && comments.some((c) => c.change)) ||
         (mode === "answer" && !m.online) ||
         (mode !== "answer" && !!commandTrouble(m, a, m.draft)?.off) ||
         // It would only be dropped at the Stop: the draft stays.

@@ -3,7 +3,7 @@ import { html, nothing } from "lit";
 import { guard } from "lit/directives/guard.js";
 import { digitsOf, fitted, hung } from "./code-lines.ts";
 import type { Ask, AskDetail, FileDiff } from "../shared/protocol.ts";
-import { lineCount } from "./presentation.ts";
+import { lineCount, namedFile } from "./presentation.ts";
 
 function urlHost(url: string) {
   try {
@@ -135,7 +135,7 @@ function fileDiff(
       bare
         ? nothing
         : html`<div class="diff-file">
-            <span class="path">${file.path}</span
+            <span class="path">${namedFile(file)}</span
             ><span class="chip"
               ><span class="add">+${file.added}</span>
               <span class="del">−${file.removed}</span
@@ -274,8 +274,7 @@ export function exactSubject(
                 ${stepIcon(file.moveTo ? "move" : file.op === "delete" ? "delete" : "edit")}<span
                   class="tool"
                   >${file.moveTo ? "Move" : file.op === "add" ? "Add" : file.op === "delete" ? "Delete" : "Update"}</span
-                ><span class="target"
-                  >${file.path}${file.moveTo ? " → " + file.moveTo : ""}</span
+                ><span class="target">${namedFile(file)}</span
                 ><span class="chip">${counts(file)}</span>
                 <span class="chev" aria-hidden="true"></span>
               </summary>

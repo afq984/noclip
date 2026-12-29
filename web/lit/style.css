@@ -7252,7 +7252,7 @@ tr > * > .md-plus {
   flex: none;
 }
 @media (hover: hover) {
-  .comment-row:hover small {
+  button.comment-row:hover small {
     color: var(--text);
   }
 }

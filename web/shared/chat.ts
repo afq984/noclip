@@ -238,5 +238,6 @@ export function chatDisplay(text: string) {
 }
 
 export function attachmentName(name: string) {
-  return chatDisplay(name).replaceAll("\n", "␊").replaceAll("\t", "␉");
+  return chatDisplay(name).replaceAll("\n", "␊").replaceAll("\t", "␉")
+    .replace(/[\u2028\u2029]/g, (c) => "\\u" + c.charCodeAt(0).toString(16));
 }

@@ -903,6 +903,12 @@ one Undo takes the whole quote out. It's plain text of the message, any number o
 nothing to do with comments on files. A subagent's page has no field and no Quote; text selected in
 a file is for Comment. The message shows its quoted lines as quotes (§7.1).
 
+**Presented changes** (only with `welcome.boxes.changes`). A change that a host agent presents has a card below
+the step that did, and a row under the conversation's ⋯. It opens where a file would, one saved revision at a
+time, never a newer one by itself, and its lines take comments as a file's do. A file named from the root is
+only read. For this trial a comment stays on the revision it was made on: it doesn't yet follow its line as the
+change evolves (decisions, Changes).
+
 ### 5.2 Local echo and the life of a send
 
 On Send the text leaves the field and a **pending message** appears at the end of the transcript, in
