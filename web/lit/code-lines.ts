@@ -48,10 +48,17 @@ export const hung = (text: string) =>
  * read as something other than what runs. */
 const turning = /([\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069])/;
 
+/** How many in one line are named. A line with very many would take the browser minutes to lay
+ * out, each being kept apart: there a sign stands in each one's place. */
+const namedMost = 500;
+const crowded = (line: string) => line.split(turning).length >> 1 > namedMost;
+
 /** A text with each such mark alone in an element that keeps its effect in, and names it in front.
- * The mark stays in the text, so that selections and copies count as before. */
-function marked(text: string): (string | HTMLElement)[] {
+ * The mark stays in the text, so that selections and copies count as before. In a crowded line
+ * it's replaced, one character for one. */
+function marked(text: string, full: boolean): (string | HTMLElement)[] {
   if (!turning.test(text)) return [text];
+  if (full) return [text.replace(new RegExp(turning, "g"), "\ufffd")];
   return text.split(turning).flatMap((piece, i): (string | HTMLElement)[] => {
     if (!(i % 2)) return piece ? [piece] : [];
     const span = document.createElement("span");
@@ -64,16 +71,29 @@ function marked(text: string): (string | HTMLElement)[] {
 
 /** A line or a block of code where nothing colours it. */
 export const shownText = (text: string) =>
-  turning.test(text) ? guard([text], () => marked(text)) : text;
+  turning.test(text)
+    ? guard([text], () =>
+        text.split(/(\n)/).flatMap((line) => marked(line, crowded(line))),
+      )
+    : text;
 
-const coloured = (parts: readonly CodePart[]) =>
-  parts.flatMap(({ kind, text }) => {
-    if (!kind) return marked(text);
+/** A line's parts as elements and text. */
+function coloured(parts: readonly CodePart[]) {
+  const full = crowded(parts.map((p) => p.text).join(""));
+  return parts.flatMap(({ kind, text }) => {
+    if (!kind) return marked(text, full);
     const span = document.createElement("span");
     span.className = `code-${kind}`;
-    span.append(...marked(text));
+    appendAll(span, marked(text, full));
     return [span];
   });
+}
+
+/** `append` takes its nodes as arguments, and a long line of marks has more than a call may. */
+function appendAll(element: Element, nodes: readonly (string | Node)[]) {
+  for (let i = 0; i < nodes.length; i += 1000)
+    element.append(...nodes.slice(i, i + 1000));
+}
 
 /** Puts a line's coloured parts into its element, without a template for each: a long file has
  * tens of thousands. Only when they change: a selection or a marked word holds on to the text
@@ -86,7 +106,8 @@ class Filled extends Directive {
   update({ element }: ElementPart, [parts]: [readonly CodePart[]]) {
     if (parts === this.parts) return nothing;
     this.parts = parts;
-    element.replaceChildren(...coloured(parts));
+    element.replaceChildren();
+    appendAll(element, coloured(parts));
     return nothing;
   }
 }
@@ -127,7 +148,7 @@ class Lined extends Directive {
       const line = document.createElement("span");
       line.className = "code-line";
       hang(line, parts.map((p) => p.text).join(""));
-      line.append(...coloured(parts));
+      appendAll(line, coloured(parts));
       const old = element.children[i];
       if (old) old.replaceWith(line);
       else element.append(line);

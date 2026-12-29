@@ -224,23 +224,26 @@ export function wordsIn(
   });
 }
 
-/** The words in a block of old lines, where they are there just once. */
+/** The words in a block of old lines, where they are there just once. They may run over several
+ * of its elements, as over a mark that turns text (code-lines.ts). */
 export function wordsInText(block: Element, selected: string): Range[] {
-  const found: [Text, number][] = [];
+  const nodes: { node: Text; from: number }[] = [];
+  let text = "";
   const walk = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
   for (let node = walk.nextNode(); node; node = walk.nextNode()) {
-    const data = (node as Text).data;
-    for (
-      let at = data.indexOf(selected);
-      at >= 0 && found.length < 2;
-      at = data.indexOf(selected, at + 1)
-    )
-      found.push([node as Text, at]);
+    nodes.push({ node: node as Text, from: text.length });
+    text += (node as Text).data;
   }
-  if (found.length !== 1) return [];
-  const [node, at] = found[0]!;
+  const at = text.indexOf(selected);
+  if (!selected || at < 0 || text.indexOf(selected, at + 1) >= 0) return [];
+  /** Where the character at `index` of the whole text is. */
+  const place = (index: number): [Text, number] => {
+    const { node, from } = nodes.findLast((n) => n.from <= index)!;
+    return [node, index - from];
+  };
   const range = document.createRange();
-  range.setStart(node, at);
-  range.setEnd(node, at + selected.length);
+  range.setStart(...place(at));
+  const [node, last] = place(at + selected.length - 1);
+  range.setEnd(node, last + 1);
   return [range];
 }

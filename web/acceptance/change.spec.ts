@@ -1435,6 +1435,41 @@ test.describe("a change that another connection deletes", () => {
   });
 });
 
+test("a line with very many marks is drawn, and soon, none of them turning it", async ({
+  page,
+}) => {
+  await page.goto(agent);
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  await page.evaluate(() => {
+    // In a code block of a Markdown file, which is drawn line by line. A line with a few names
+    // each; one with more than a call takes arguments has a sign for each.
+    const text = `\`\`\`\nab\u202ecd\n${"\u200f".repeat(150_000)}ef\u202egh\n\`\`\`\n`,
+      bytes = new TextEncoder().encode(text);
+    let data = "";
+    for (let i = 0; i < bytes.length; i += 8192)
+      data += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    window.__mockHub!.setFile("/work/marks.md", {
+      kind: "text",
+      size: bytes.length,
+      modified: 1,
+      data: btoa(data),
+    });
+    document
+      .querySelector("hub-transcript")!
+      .model.openFile({ machine: "box:host", path: "/work/marks.md" });
+  });
+  const lines = page.locator("hub-file-view .code-line");
+  await expect(lines).toHaveCount(2);
+  await expect(lines.first().locator(".code-mark")).toHaveCount(1);
+  await expect(lines.last().locator(".code-mark")).toHaveCount(0);
+  expect(
+    await lines.last().evaluate((e) => {
+      const text = e.textContent!;
+      return [text.length, text.slice(-7)];
+    }),
+  ).toEqual([150_005, "\ufffd\ufffdef\ufffdgh"]);
+});
+
 test("a change's lines are coloured, each side of it followed by itself", async ({
   page,
 }) => {

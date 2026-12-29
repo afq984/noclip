@@ -1,4 +1,5 @@
 import type { Agent, LineComment } from "../shared/protocol.ts";
+import { attachmentName, chatDisplay } from "../shared/chat.ts";
 import { boxMachine } from "../shared/box-address.ts";
 import { boxText } from "./box-send.ts";
 import { boxOf } from "./boxes.ts";
@@ -131,7 +132,7 @@ export function toWire(
   if (!selection) return { ...c, text };
   return takesSelection
     ? { ...c, text, selection }
-    : { ...c, text: `On "${selection.text}": ${text}` };
+    : { ...c, text: `On "${chatDisplay(selection.text)}": ${text}` };
 }
 
 /** Older hubs only take comments on Host. */
@@ -250,7 +251,7 @@ export function tooManyComments(
     if (c.selection)
       total += limits.selection
         ? bytes(c.selection.text)
-        : bytes(`On "${c.selection.text}": `);
+        : bytes(`On "${chatDisplay(c.selection.text)}": `);
   }
   return total > limits.bytes;
 }
@@ -281,8 +282,10 @@ export function commentsHint(
 /** "1 comment", "3 comments". */
 export const commentCount = (n: number) => `${n} comment${n === 1 ? "" : "s"}`;
 
-/** Selected words as a comment's place names them, on one line. */
-export const inQuotes = (text: string) => `“${text.replace(/\s+/g, " ")}”`;
+/** Selected words as a comment's place names them, on one line. A mark in them that turns text
+ * is named, not obeyed: the words may be code, and must read as they run. */
+export const inQuotes = (text: string) =>
+  `“${attachmentName(text.replace(/\s+/g, " "))}”`;
 
 const ordinal = (n: number) =>
   `${n}${(n % 100 > 10 && n % 100 < 14 ? "" : ["", "st", "nd", "rd"][n % 10]) || "th"}`;

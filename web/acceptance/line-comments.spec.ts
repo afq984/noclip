@@ -646,6 +646,62 @@ test.describe("desk", () => {
     await expect(chip(page)).toContainText("1 comment");
   });
 
+  test("words across a mark that turns text are quoted with it named, and found once the file has changed", async ({
+    page,
+  }) => {
+    await open(page);
+    const written = (lines: string[]) =>
+      page.evaluate(
+        ({ to, text }) => {
+          const bytes = new TextEncoder().encode(text);
+          window.__mockHub!.setFile(to, {
+            kind: "text",
+            size: bytes.length,
+            modified: 1,
+            data: btoa(String.fromCharCode(...bytes)),
+          });
+        },
+        { to: path, text: `${lines.join("\n")}\n` },
+      );
+    const words = "a\u202edcb";
+    await written([`x = "${words}" # e`, "y = 1"]);
+    await file(page);
+    await code_(page, 1).evaluate((line) => {
+      const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+      const places: [Node, number][] = [];
+      while (walk.nextNode())
+        for (let i = 0; i < (walk.currentNode as Text).length; i++)
+          places.push([walk.currentNode, i]);
+      const range = document.createRange();
+      range.setStart(...places[5]!);
+      range.setEnd(places[9]![0], places[9]![1] + 1);
+      getSelection()!.removeAllRanges();
+      getSelection()!.addRange(range);
+    });
+    await page.mouse.up();
+    await button(page).click();
+    await writing(page).fill("backwards?");
+    await writing(page).press("Enter");
+    const named = "“a\\u202edcb”";
+    await expect(onWhat(page)).toHaveText(`Line 1:6 ${named}`);
+    await close(page);
+    await chip(page).click();
+    await expect(sheet(page).locator(".comment-row small")).toHaveText(
+      `serve.go:1:6 · ${named}`,
+    );
+    await page.keyboard.press("Escape");
+
+    await written(["something else", "y = 1"]);
+    await file(page);
+    await expect(view(page).locator(".comment-lost pre")).toContainText(words);
+    await expect
+      .poll(async () => [
+        ...(await underlined(page)),
+        ...(await underlined(page, "comment-words-stands")),
+      ])
+      .toEqual([words]);
+  });
+
   test("a hub that takes no comments offers none", async ({ page }) => {
     await open(page);
     await page.evaluate(() => window.__mockHub!.offerComments(false));

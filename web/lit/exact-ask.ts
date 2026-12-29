@@ -17,6 +17,8 @@ function counts(file: FileDiff) {
   return `+${file.added} −${file.removed}`;
 }
 
+/** A text as it's approved: what would hide or reorder it is written out, so a copy or a
+ * quotation of what's shown has what's written out too. */
 export function exactText(text = "") {
   return text
     .replace(/\r\n?/g, "\n")
