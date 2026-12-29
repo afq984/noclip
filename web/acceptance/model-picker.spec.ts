@@ -448,7 +448,7 @@ test("where a change waits for the next turn, the button says so", async ({
   await button(page).click();
   await expect(models(page)).toHaveCount(3);
   await expect(picker(page).locator(".model-note")).toHaveText(
-    "The agent is working. A change starts after this turn, or when you press Stop. Until then your messages go to Swift 3.0.",
+    "The change applies to the next message that starts a turn.",
   );
   await model(page, "Vast 3.0").click();
   await expect(model(page, "Vast 3.0")).toHaveAttribute("aria-pressed", "true");
@@ -462,8 +462,6 @@ test("where a change waits for the next turn, the button says so", async ({
   await expect(button(page)).toHaveAccessibleName(
     "Model Vast 3.0, effort max, from the next turn. Change",
   );
-  // The model that runs until then stays named.
-  await expect(picker(page)).toContainText("your messages go to Swift 3.0.");
   // One without that effort has its own default, and nothing more is asked.
   await model(page, "Swift 2.0").click();
   await expect(effort(page, "medium")).toHaveAttribute("aria-pressed", "true");
@@ -698,7 +696,7 @@ test("a model in use that isn't known can be changed", async ({ page }) => {
   ).toHaveCount(0);
   await expect(efforts(page)).toHaveCount(0);
   await expect(picker(page).locator(".model-note")).toHaveText(
-    "The agent is working. A change starts after this turn, or when you press Stop.",
+    "The change applies to the next message that starts a turn.",
   );
   await model(page, "Vast 3.0").click();
   await expect(button(page)).toHaveText("Vast 3.0 · low · next turn");
