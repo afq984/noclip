@@ -49,8 +49,21 @@ func boxConfig(args []string, getenv func(string) string) (launch.Config, error)
 	if sock := getenv("SSH_AUTH_SOCK"); sock != "" {
 		protected = append(protected, sock)
 	}
-	data := filepath.Join(xdg("XDG_DATA_HOME", ".local/share"), "noclip")
-	return launch.Config{ID: args[1], Bwrap: "/usr/bin/bwrap", Home: home, Runtime: runtime, Data: data,
+	dataHome := xdg("XDG_DATA_HOME", ".local/share")
+	data := filepath.Join(dataHome, "noclip")
+	// What a picked folder may hold, though no other mount may: it is read
+	// through an overlay, which cuts sockets off.
+	exempt := []string{filepath.Join(configHome, "herdr"), filepath.Join(configHome, "systemd"),
+		filepath.Join(dataHome, "systemd"), filepath.Join(configHome, "environment.d"), filepath.Clean(gnupg)}
+	if sock := getenv("SSH_AUTH_SOCK"); sock != "" {
+		exempt = append(exempt, filepath.Clean(sock))
+	}
+	var foldersError string
+	folders, err := launch.ReadFolders(configHome, args[1])
+	if err != nil {
+		foldersError = err.Error()
+	}
+	return launch.Config{ID: args[1], Picks: folders, PickExempt: exempt, FoldersError: foldersError, Bwrap: "/usr/bin/bwrap", Home: home, Runtime: runtime, Data: data,
 		State: s.State, Programs: filepath.Join(data, "box-programs"), Program: s.Program,
 		Harnesses: s.Harnesses, Protected: append(protected, s.Protect...)}, nil
 }

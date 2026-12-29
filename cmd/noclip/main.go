@@ -375,6 +375,14 @@ func main() {
 		fmt.Fprintln(os.Stderr, "noclip box:", err)
 		os.Exit(1)
 	}
+	// The launcher's check, run by itself inside a trial box.
+	if len(os.Args) == 3 && os.Args[1] == launch.ProbeStage {
+		if err := launch.Probe(os.Args[2]); err != nil {
+			fmt.Fprintln(os.Stderr, "noclip box:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == netStage {
 		fmt.Fprintln(os.Stderr, "noclip box:", launch.Network(os.Args[2:]))
 		os.Exit(1)
