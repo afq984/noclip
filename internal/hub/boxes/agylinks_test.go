@@ -2,10 +2,13 @@ package boxes
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/afq984/noclip/internal/box/launch"
 )
@@ -394,8 +397,9 @@ func TestAgySendersLateWord(t *testing.T) {
 	}
 }
 
-// A file that can't be read is looked at again in the next pass.
-func TestAgySendersLockedFile(t *testing.T) {
+// lockedAgy has an agent say a step of its first message's turn while its file can't be read.
+func lockedAgy(t *testing.T) (*fleet, StartedAgent, *agySteps) {
+	t.Helper()
 	const id = launch.HostID
 	f := toldFleet(t)
 	a, dir := f.agyAgent(t, "one", thread1)
@@ -408,8 +412,43 @@ func TestAgySendersLockedFile(t *testing.T) {
 	file.exec("BEGIN EXCLUSIVE")
 	say(t, dir, agyChunk(thread1, 1, "ready"))
 	until(t, "a step", func() bool { return count(t, f.db, "agy_prompts WHERE message='step-1'") == 1 })
-	f.quiet(id, a.Agent)
+	return f, a, file
+}
+
+// The hub looks by itself again at a file that it couldn't read.
+func TestAgySendersLockedFile(t *testing.T) {
+	f, a, file := lockedAgy(t)
+	f.quiet(launch.HostID, a.Agent)
 	file.exec("COMMIT")
-	f.m.Wake(id)
 	f.page(t, a.Agent).from(t, 0, "user")
+}
+
+// However many looks failed, the next one that can read the file finds the row. The log has the
+// first of them, and there's a rest after each.
+func TestAgySendersLockedForLong(t *testing.T) {
+	f, _, file := lockedAgy(t)
+	r := f.opened(t, launch.HostID)
+	all, err := r.liveAgents(t.Context())
+	check(t, err)
+	x, a := &liveLoop{router: r, m: f.m}, all[0]
+	closeAgyHub(t, f) // whose own loop looks too
+	var said logged
+	log.SetOutput(&said)
+	defer log.SetOutput(os.Stderr)
+	pass := func() { x.link(t.Context(), a); x.beside.Wait() }
+	began := time.Now()
+	pass()
+	pass()
+	pass()
+	if took := time.Since(began); took < 3*linkAgain {
+		t.Error("three looks took only", took)
+	}
+	if got := said.String(); strings.Count(got, "the row of message") != 1 {
+		t.Errorf("the log says %q", got)
+	}
+	file.exec("COMMIT")
+	pass()
+	if count(t, f.db, "agy_prompts WHERE line IS NOT NULL") != 1 {
+		t.Error("the row isn't found once the file can be read")
+	}
 }

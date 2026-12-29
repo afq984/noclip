@@ -40,6 +40,9 @@ func (r *router) agyAbove(ctx context.Context, w input) (above sql.NullInt64) {
 
 const agyLook = time.Second
 
+// linkAgain is how long a file that couldn't be read is left alone.
+const linkAgain = time.Second
+
 // agyBegan keeps what live, some frames within an open turn, says of the turn's message: a step or
 // call to find its row by, as long as that isn't found, or that the question it answers took it.
 func agyBegan(ctx context.Context, c *sql.Conn, k child, turn string, live []claude.Live) error {
@@ -81,21 +84,27 @@ const unlinked = `CASE WHEN s.harness='agy' THEN coalesce((SELECT group_concat(l
 	WHERE (i.box,i.instance,i.process)=(s.box,s.instance,s.process) AND a.answer IS NULL ORDER BY i.input_id DESC LIMIT 2)),'') ELSE '' END`
 
 // link looks beside the loop for the rows of an agent's last messages, once for each step or call
-// that may lead to one, and once more when its turn is over. Where the file can't be read, the next
-// pass tries again, once.
+// that may lead to one, and once more when its turn is over. Where the file can't be read, a later
+// pass looks again, for as long as the message is one of the last.
 func (x *liveLoop) link(ctx context.Context, a *liveAgent) {
-	was, _ := x.linked.Swap(a.Run, a.unlinked)
-	before, _ := was.(string)
 	for look := range strings.SplitSeq(a.unlinked, "\n") {
-		if look == "" || slices.Contains(strings.Split(before, "\n"), look) {
+		if look == "" {
+			continue
+		}
+		key := a.Run + " " + look
+		if _, looked := x.linked.LoadOrStore(key, true); looked {
 			continue
 		}
 		x.beside.Go(func() {
 			found, err := x.linkPrompt(ctx, a, look)
 			if err != nil && ctx.Err() == nil {
-				if _, again := x.stuck.LoadOrStore(a.Run+" "+look, true); !again {
+				if _, logged := x.stuck.LoadOrStore(key, true); !logged {
 					log.Printf("box %s: agent %s: the row of message %s: %v", a.child.Box, a.Agent, look, err)
-					x.linked.Delete(a.Run)
+				}
+				select {
+				case <-time.After(linkAgain):
+					x.linked.Delete(key)
+				case <-ctx.Done():
 				}
 			} else if found {
 				x.m.Wake(x.local.id)

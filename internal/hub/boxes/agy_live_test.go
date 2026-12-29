@@ -119,10 +119,20 @@ func closeAgyHub(t *testing.T, f *fleet) {
 // Leave settlement to the next hub, as if the writing hub died just after Write.
 func sendAgy(t *testing.T, f *fleet, k child, session string) input {
 	t.Helper()
+	return sendAgyText(t, f, k, session, message("from-later-hub-"+k.Job), "hello")
+}
+
+// sendAgyText waits its turn, as the hub's own writes do: the agent can have a refusal before the
+// hub has saved that it was written.
+func sendAgyText(t *testing.T, f *fleet, k child, session string, q request, text string) input {
+	t.Helper()
 	r := f.opened(t, k.Box)
-	_, release := r.inputSlot(r.writers, &input{child: k})
+	slot, release := r.inputSlot(r.writers, &input{child: k})
 	defer release()
-	w := reserveAgy(t, f.fixture, k, session)
+	_, done, err := r.turn(t.Context(), slot.turn, false)
+	check(t, err)
+	defer done()
+	w := reserveAgyText(t, f.fixture, k, session, q, text)
 	got, err := r.client.Write(t.Context(), k.Process, w.InputID, w.Body)
 	if err != nil || got != client.Written {
 		t.Fatal(got, err)
