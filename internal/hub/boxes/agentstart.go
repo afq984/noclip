@@ -95,11 +95,11 @@ type Taken struct{ Box, Agent string }
 func (t Taken) Error() string { return "the session is agent " + t.Agent + "'s" }
 
 // HostConversations is, as SQL from FROM on, the host's drivers that have a
-// Claude Code conversation. One that failed to take a session over before it
+// conversation whose file history.Computer lists. One that failed to take a session over before it
 // was ready doesn't have it: it can be taken over again.
-const HostConversations = `FROM box_drivers d JOIN box_starts s USING(box,job)
+const HostConversations = `FROM box_drivers d JOIN ` + starts + ` s USING(box,job)
 	LEFT JOIN box_processes p USING(box,instance,process)
-	WHERE d.box='` + launch.HostID + `' AND d.harness='claude' AND d.session<>''
+	WHERE d.box='` + launch.HostID + `' AND d.harness IN ('claude','codex') AND d.session<>''
 	AND NOT (s.operation='attach' AND d.disposition='ended' AND coalesce(p.startup,'')<>'ready')`
 
 // ClaudeModes are what a Claude Code agent can be started in, the default first.
@@ -275,8 +275,8 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 // conversation, when it may.
 func (m *Manager) takeOver(ctx context.Context, q AgentStart) (folder, name string, err error) {
 	var agent string
-	err = m.store.DB.QueryRowContext(ctx, "SELECT d.agent "+HostConversations+" AND d.session=? ORDER BY d.agent DESC LIMIT 1",
-		q.Session).Scan(&agent)
+	err = m.store.DB.QueryRowContext(ctx, "SELECT d.agent "+HostConversations+" AND (d.harness,d.session)=(?,?) ORDER BY d.agent DESC LIMIT 1",
+		q.Harness, q.Session).Scan(&agent)
 	switch {
 	case err == nil:
 		return "", "", Taken{q.Box, agent}
