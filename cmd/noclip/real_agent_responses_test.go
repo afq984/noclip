@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -288,4 +291,65 @@ func (s *responsesStub) streamPrefix(ctx context.Context, prefix []rune, delta f
 	case <-s.release:
 		return true
 	}
+}
+
+func codexScenario(t *testing.T) bool {
+	t.Helper()
+	if realAgentNamespace(t, "codex") {
+		return false
+	}
+	start := time.Now()
+	t.Cleanup(func() { t.Logf("scenario runtime: %s", time.Since(start)) })
+	return true
+}
+
+// codexProject points an isolated Codex home at the local Responses stub.
+func codexProject(t *testing.T, s http.Handler, root string, env []string) (string, []string) {
+	t.Helper()
+	api := httptest.NewServer(s)
+	t.Cleanup(func() { api.CloseClientConnections(); api.Close() })
+	project := filepath.Join(root, "project")
+	write(t, filepath.Join(project, "README.txt"), []byte("An imaginary project for the isolated Codex fixture.\n"), 0600)
+	home := filepath.Join(root, ".codex")
+	config := fmt.Sprintf(`model_provider = "fixture"
+check_for_update_on_startup = false
+
+[model_providers.fixture]
+name = "Local test fixture"
+wire_api = "responses"
+base_url = %q
+env_key = "NOCLIP_REALAGENT_DUMMY_KEY"
+
+[projects.%q]
+trust_level = "trusted"
+
+[analytics]
+enabled = false
+
+[feedback]
+enabled = false
+
+[otel]
+exporter = "none"
+trace_exporter = "none"
+metrics_exporter = "none"
+`, api.URL+"/v1", project)
+	write(t, filepath.Join(home, "config.toml"), []byte(config), 0600)
+	write(t, filepath.Join(home, "app-server-daemon", "settings.json"), []byte(`{"updater":{"autoUpdateEnabled":false}}`), 0600)
+	cliEnv := append(append([]string{}, env...), "CODEX_HOME="+home, "NOCLIP_REALAGENT_DUMMY_KEY=realagent-dummy",
+		"HTTP_PROXY="+api.URL, "HTTPS_PROXY="+api.URL, "ALL_PROXY="+api.URL, "NO_PROXY=127.0.0.1,localhost")
+	bin := os.Getenv("NOCLIP_CODEX_BIN")
+	version := exec.Command(bin, "--version")
+	version.Env = cliEnv
+	if out, err := version.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "codex-cli 0.177.3" {
+		t.Fatalf("CLI pin: %q %v", out, err)
+	}
+	t.Cleanup(func() {
+		for _, name := range []string{"log/codex-tui.log", "app-server-daemon/daemon.stderr.log"} {
+			if data, err := os.ReadFile(filepath.Join(home, name)); err == nil {
+				write(t, filepath.Join("/evidence", filepath.Base(name)), data, 0600)
+			}
+		}
+	})
+	return project, cliEnv
 }
