@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -126,9 +127,8 @@ func (s *serveEnv) emptyBox(id string, answers func() bool) {
 	}()
 }
 
-// The hub that serves gives the host's agents their socket, knows its tokens and
-// lists what the app shows. It gives a box none.
-func TestServeMessages(t *testing.T) {
+func recordedMessageHost(t *testing.T) *serveEnv {
+	t.Helper()
 	s := newServe(t)
 	config, err := os.ReadFile(s.root + "/cfg/noclip/noclip.toml")
 	createCheck(t, err)
@@ -141,6 +141,15 @@ func TestServeMessages(t *testing.T) {
 		}
 	}
 	s.stop()
+	putTestFile(t, s.root+"/home/units/noclip-host.service", "running\n")
+	createCheck(t, os.MkdirAll(s.root+"/state/boxes/host", 0700)) // the box's own work
+	return s
+}
+
+// The hub that serves gives the host's agents their socket, knows its tokens and
+// lists what the app shows. It gives a box none.
+func TestServeMessages(t *testing.T) {
+	s := recordedMessageHost(t)
 	db, err := store.OpenWithBoxes(s.root + "/state")
 	createCheck(t, err)
 	for _, q := range []string{
@@ -157,8 +166,6 @@ func TestServeMessages(t *testing.T) {
 		createCheck(t, err)
 	}
 	createCheck(t, db.Close())
-	putTestFile(t, s.root+"/home/units/noclip-host.service", "running\n")
-	createCheck(t, os.MkdirAll(s.root+"/state/boxes/host", 0700)) // the box's own work
 	s.emptyBox(launch.HostID, func() bool { return true })
 	s.up()
 	var secret struct{ HMACKey string }
@@ -171,5 +178,94 @@ func TestServeMessages(t *testing.T) {
 	out, err := cmd.CombinedOutput()
 	if log := s.stop(); err != nil || string(out) != "a-2  helper  unknown\n" {
 		t.Fatalf("%q %v\n%s", out, err, log)
+	}
+}
+
+// The Host process and its agent survive a hub update. A replacement
+// noclip-msg must reach that agent through the PATH it already has.
+func TestServeRefreshesMessages(t *testing.T) {
+	s := recordedMessageHost(t)
+	db, err := store.OpenWithBoxes(s.root + "/state")
+	createCheck(t, err)
+	_, err = db.DB.Exec("UPDATE boxes SET phase='starting',launch_revision=1 WHERE id='host'")
+	createCheck(t, err)
+	createCheck(t, db.Close())
+	fd, err := launch.Listen(s.root+"/run", launch.HostID)
+	createCheck(t, err)
+	socket := os.NewFile(uintptr(fd), "box.sock")
+	host := exec.Command(testherdr.RequireBinary(t, "NOCLIP_BOX_BIN"), "--state", s.root+"/state/boxes/host")
+	host.ExtraFiles = []*os.File{socket}
+	host.Env = []string{"PATH=/usr/bin:/bin"}
+	host.Stderr = os.Stderr
+	createCheck(t, host.Start())
+	socket.Close()
+	defer func() { host.Process.Kill(); host.Wait() }()
+	home := s.root + "/home"
+	cli := home + "/.local/bin/claude"
+	putTestFile(t, cli, `#!/bin/sh
+read -r init || exit 1
+id=${init#*\"request_id\":\"}; id=${id%%\"*}
+printf '{"type":"control_response","response":{"request_id":"%s","subtype":"success"}}\n' "$id"
+touch "$HOME/ready"
+while [ ! -e "$HOME/go" ]; do sleep .02; done
+printf '%s\n' '--- a' '+++ b' '@@ -1 +1 @@' '-old' '+new' | noclip-msg present --title Upgrade >"$HOME/result.tmp" 2>&1
+mv "$HOME/result.tmp" "$HOME/result"
+exec cat >/dev/null
+`)
+	createCheck(t, os.Chmod(cli, 0700))
+	file := func(path string) string {
+		t.Helper()
+		for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			if data, e := os.ReadFile(path); e == nil {
+				return string(data)
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("missing", path, s.stop())
+			}
+		}
+	}
+	socketPath := s.root + "/state/boxes/host/msg.sock"
+	up := func() {
+		s.up()
+		for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			if _, e := os.Stat(socketPath); e == nil {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("no message socket", s.stop())
+			}
+		}
+	}
+	up()
+	p := s.phone(t)
+	p.send(t, map[string]any{"t": "agent.start", "box": "host", "harness": "claude", "key": "before"})
+	p.until(t, func() bool { return p.last["ok"] != nil })
+	file(home + "/ready")
+	p.c.CloseNow()
+	s.stop()
+	msg := s.root + "/data/noclip/box-programs/noclip-msg"
+	createCheck(t, installMsgProgram(s.root+"/data", []byte("#!/bin/sh\necho unknown command\nexit 1\n")))
+	up()
+	putTestFile(t, home+"/go", "")
+	result := file(home + "/result")
+	log := s.stop()
+	if !strings.Contains(result, "Presented change c1, revision 1") {
+		t.Fatalf("%q\n%s", result, log)
+	}
+	if !bytes.Equal([]byte(file(msg)), embeddedMsg) {
+		t.Fatal("wrong noclip-msg")
+	}
+}
+
+func TestServeMsgFailure(t *testing.T) {
+	s := newServe(t)
+	config := s.root + "/cfg/noclip/noclip.toml"
+	b, err := os.ReadFile(config)
+	createCheck(t, err)
+	putTestFile(t, config, string(b)+"host_agents = true\n")
+	createCheck(t, os.MkdirAll(s.root+"/data/noclip/box-programs/noclip-msg", 0700))
+	s.up()
+	if log := s.stop(); !strings.Contains(log, "could not refresh noclip-msg") {
+		t.Fatal(log)
 	}
 }

@@ -592,6 +592,10 @@ func run() error {
 		if _, e := host.on(); e != nil {
 			fmt.Fprintln(os.Stderr, "noclip: boxes can't start:", e)
 			off = e
+		} else if err := installMsgProgram(xdg("XDG_DATA_HOME", ".local/share"), embeddedMsg); err != nil {
+			// The units can outlive this hub. Their agents find the serving
+			// hub's command on the same PATH, including after a downgrade.
+			fmt.Fprintln(os.Stderr, "noclip: could not refresh noclip-msg for running agents:", err)
 		}
 	}
 	binaries, e := coordinatorPaths(*dir, cfg.Coordinator)

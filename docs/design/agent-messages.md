@@ -17,7 +17,9 @@ Each run's environment has:
 | `NOCLIP_MSG_TOKEN` | Who asks: `<run>.<MAC>`, made from a secret of the hub and the run's ID (`boxes.RunToken`, `boxes.TokenRun`). The command only passes it on. |
 
 The programs folder, `/run/noclip/bin` in a box, is on the run's `PATH`, so `noclip-msg` is found by name. The hub
-installs it there as `noclip-msg`, and a newer one replaces it, also under a running box.
+publishes its embedded `noclip-msg` there when it starts serving Host or existing boxes, including after a
+downgrade. An atomic replacement reaches running agents on their next command. Failure is logged and the hub
+continues to serve. A hub predating this refresh can leave a later command in place until it publishes a unit.
 
 The command opens the socket's folder and connects through `/proc/self/fd`, so the path may be longer than the 108
 bytes of a socket's address.
