@@ -43,9 +43,19 @@ func span(start, count string) ([2]int, bool) {
 	return [2]int{int(n), int(size)}, err == nil && (n > 0 || size == 0) && n+size <= 1<<31
 }
 
+// Number of lines preceding a range on its side. An empty range
+// names the line before the insertion point.
+func preceding(r [2]int) int {
+	if r[1] == 0 {
+		return r[0]
+	}
+	return r[0] - 1
+}
+
 // Consume both counts before looking for another file header: "--- name"
 // and "+++ name" inside a hunk are ordinary removed and added lines.
 func (p *patch) hunks(f *transcript.FileDiff) error {
+	var oldEnd, newEnd int
 	for strings.HasPrefix(p.rest, "@@") {
 		m := header.FindStringSubmatch(p.pop())
 		if m == nil {
@@ -53,9 +63,10 @@ func (p *patch) hunks(f *transcript.FileDiff) error {
 		}
 		old, a := span(m[1], m[2])
 		next, b := span(m[3], m[4])
-		if !a || !b || old[1]+next[1] == 0 {
+		if !a || !b || old[1]+next[1] == 0 || preceding(old) < oldEnd || preceding(next) < newEnd {
 			return malformed
 		}
+		oldEnd, newEnd = preceding(old)+old[1], preceding(next)+next[1]
 		h := transcript.Hunk{Old: old, New: next}
 		left, right := old[1], next[1]
 		for left != 0 || right != 0 {

@@ -101,3 +101,32 @@ func TestReject(t *testing.T) {
 		}
 	}
 }
+
+// A line and side must pick just one row in the file, even with zero-context hunks.
+func TestOrderedHunks(t *testing.T) {
+	const start = "--- a\n+++ a\n@@ -2,2 +2,2 @@\n b\n-c\n+C\n"
+	for _, tail := range []string{
+		"@@ -3 +4 @@\n-x\n+y", "@@ -4 +2 @@\n-x\n+y", "@@ -2,0 +4 @@\n+y",
+	} {
+		if _, err := Parse([]byte(start + tail)); err == nil {
+			t.Errorf("accepted overlap: %q", tail)
+		}
+	}
+	if _, err := Parse([]byte(start + "@@ -3,0 +4 @@\n+y\n@@ -4 +4,0 @@\n-z\n")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestConflictingMetadata(t *testing.T) {
+	for _, body := range []string{
+		"new file mode 100644\ndeleted file mode 100644\n",
+		"new file mode 100644\nold mode 100644\nnew mode 100755\n",
+		"Binary files a/a and b/a differ\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-a\n+b\n",
+		"rename from a\nrename to b\ndeleted file mode 100644\n",
+		"Binary files differ\n",
+	} {
+		if _, err := Parse([]byte("diff --git a/a b/a\n" + body)); err == nil {
+			t.Errorf("accepted conflicting file: %q", body)
+		}
+	}
+}

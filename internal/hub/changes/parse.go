@@ -130,13 +130,19 @@ var mode = regexp.MustCompile("^[0-7]{6}$")
 // rename/copy use its explicit pair. For a mode-only change or binary
 // file the two paths match, so the separator is exactly in the middle.
 func (p *patch) git(f *transcript.FileDiff, pair string) error {
-	if pair == "" {
+	if !strings.Contains(pair, " ") {
 		return malformed
 	}
 	for p.rest != "" && !strings.HasPrefix(p.rest, "diff --git ") {
 		line := p.pop()
+		if line == "" {
+			continue
+		}
+		if f.Binary {
+			return malformed
+		}
 		switch {
-		case line == "", strings.HasPrefix(line, "index "), strings.HasPrefix(line, "similarity index "), strings.HasPrefix(line, "dissimilarity index "):
+		case strings.HasPrefix(line, "index "), strings.HasPrefix(line, "similarity index "), strings.HasPrefix(line, "dissimilarity index "):
 			continue
 		case strings.HasPrefix(line, "--- "):
 			return p.unified(f, line[4:], true)
@@ -155,10 +161,13 @@ func (p *patch) git(f *transcript.FileDiff, pair string) error {
 				f.Op = "move"
 			}
 		case strings.HasPrefix(line, "Binary files ") && strings.HasSuffix(line, " differ"):
+			if !strings.Contains(line, " and ") {
+				return malformed
+			}
 			f.Binary = true
 		default:
 			kind, bits, ok := strings.Cut(line, " mode ")
-			if !ok || !mode.MatchString(bits) {
+			if !ok || !mode.MatchString(bits) || f.OldMode != "" || f.NewMode != "" || f.MoveTo != "" && kind != "old" {
 				return malformed
 			}
 			switch kind {
