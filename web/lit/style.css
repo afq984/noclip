@@ -3796,7 +3796,7 @@ hub-ask > .ask[data-collapsed="false"] {
 /* A phone on its side: what stays takes most of the height, and the models need the rest. */
 @media (max-height: 480px) {
   .sheet:has(> .model-picker) {
-    max-height: calc(var(--app-height, 100dvh) - var(--space-2));
+    max-height: calc(var(--app-height, 100%) - var(--space-2));
   }
 }
 .model-end {
@@ -4225,12 +4225,25 @@ hub-transcript .skeleton {
     scroll-behavior: auto !important;
   }
 }
-/* Live app frame. The transcript remains mounted when Screen replaces it. */
+/* Live app frame. The transcript remains mounted when Screen replaces it. It's as high as the
+   page the browser lays out: Chrome on Android can count a system bar in 100dvh, which puts the
+   composer's foot under the navigation buttons. */
+html,
+body,
+hub-app {
+  height: 100%;
+}
 .app-shell {
-  height: var(--app-height, 100dvh);
+  height: var(--app-height, 100%);
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+/* iOS has shown no such fault, and keeps the viewport's own unit. */
+@supports (-webkit-touch-callout: none) {
+  .app-shell {
+    height: var(--app-height, 100dvh);
+  }
 }
 .app-content {
   flex: 1;
@@ -7736,7 +7749,7 @@ hub-chat-message {
     top: calc(var(--menu-top) + var(--space-1));
     right: var(--menu-right);
     width: 320px;
-    max-height: calc(100dvh - var(--menu-top) - var(--space-5));
+    max-height: calc(100% - var(--menu-top) - var(--space-5));
     padding: var(--space-2);
 
     & > :is(.sheet-close, .sheet-handle) {
