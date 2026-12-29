@@ -507,3 +507,65 @@ test("History that's open gets the row of an agent taken off elsewhere", async (
   await expect(past(page)).toHaveCount(1);
   await expect(past(page)).toContainText("a-2-idle");
 });
+
+/** Keeps the next page of History that the hub sends until `window.come()`. */
+const holdPage = (page: Page) =>
+  page.evaluate(() => {
+    const model = document.querySelector("hub-agents")!.model;
+    const inbox = model as unknown as {
+      receive(message: { t: string }): void;
+    };
+    const receive = inbox.receive.bind(model);
+    let held: (() => void) | undefined;
+    inbox.receive = (message) => {
+      if (message.t !== "history.page" || held) return receive(message);
+      held = () => receive(message);
+    };
+    Object.assign(window, { come: () => held!() });
+  });
+
+test("a removal elsewhere doesn't lose the page that was asked for", async ({
+  page,
+}) => {
+  await hubHas(page, gone(60));
+  await expect(past(page)).toHaveCount(50);
+  await holdPage(page);
+  await showMore(page).click();
+  await takeOff(page, "a-2-idle");
+  await expect(past(page)).toHaveCount(61);
+  // The page asked for before comes late, and adds nothing.
+  await page.evaluate(() => (window as unknown as { come(): void }).come());
+  await expect(past(page)).toHaveCount(61);
+  await expect(showMore(page)).toHaveCount(0);
+});
+
+test("History read anew reads on again, also from where a page didn't come", async ({
+  page,
+}) => {
+  // Later than any agent's time: an agent's row is on the second page.
+  const late = (i: number) => ({ lastSeenAt: 4e12 - i });
+  await hubHas(
+    page,
+    [
+      ...listed(50).map((row, i) => ({ ...row, ...late(i) })),
+      { term: "gone-1", label: "the old one", ...late(50) },
+    ],
+    "/?mock=1&scenario=box-host-mixed",
+  );
+  // History's second question is refused.
+  await page.evaluate(() => {
+    const model = document.querySelector("hub-agents")!.model;
+    const inbox = model as unknown as { receive(message: object): void };
+    const send = model.send.bind(model);
+    let asked = 0;
+    model.send = (message) => {
+      if (message.t !== "history.query" || ++asked !== 2) return send(message);
+      inbox.receive({ t: "err", re: message.id, code: "internal", msg: "no" });
+    };
+    document.querySelector("hub-agents")!.navigate("/history");
+  });
+  await expect(showMore(page)).toBeEnabled();
+  await expect(past(page)).toHaveCount(0);
+  await takeOff(page, "a-1-stopped");
+  await expect(past(page)).toHaveCount(2);
+});

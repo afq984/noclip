@@ -1803,17 +1803,26 @@ export class MockHub {
       case "history.query": {
         const words = q.q?.toLowerCase() ?? "";
         const seen = this.fixtures.agents.history ?? [];
-        // An agent taken off the list has a row also where no conversation of it was seen.
-        const removed: HistoryRow[] = this.agents.filter((a) => a.removed && !seen.some((r) => r.m === a.m && r.term === a.term))
-          .map((a) => ({ m: a.m, term: a.term, key: a.conv?.key ?? "", kind: a.kind, label: a.name, ...(a.cwd ? { cwd: a.cwd } : {}),
-            firstSeenAt: a.since ?? 0, lastSeenAt: a.since ?? 0, live: false, open: true }));
-        // The latest first, as the hub has them; its cursor is opaque, here it counts rows.
+        // An agent taken off the list has a row, but where its conversation has one.
+        const removed: HistoryRow[] = this.agents.filter((a) => a.removed && !(a.conv && seen.some((r) => r.m === a.m && r.key === a.conv!.key)))
+          .map((a) => {
+            const began = a.driver?.startedAt ?? 0, at = Math.max(a.since ?? 0, began);
+            return { m: a.m, term: a.term, key: a.conv?.key ?? "", kind: a.kind, label: a.name, ...(a.cwd ? { cwd: a.cwd } : {}),
+              firstSeenAt: began, lastSeenAt: at, endedAt: at, live: false, open: !!a.conv };
+          });
+        // As the hub orders them, and goes on strictly after the place of a page's last row.
+        type Place = Pick<HistoryRow, "lastSeenAt" | "m" | "key" | "term">;
+        const text = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+        const order = (a: Place, b: Place) => b.lastSeenAt - a.lastSeenAt || text(a.m, b.m) || text(a.key, b.key) || text(a.term, b.term);
+        const before = q.before ? JSON.parse(q.before) as Place : undefined;
         const all = [...seen, ...removed]
           .filter((r) => (!q.m || r.m === q.m)
             && `${r.label ?? ""} ${r.title ?? ""} ${r.cwd ?? ""} ${r.key}`.toLowerCase().includes(words))
-          .sort((a, b) => b.lastSeenAt - a.lastSeenAt);
-        const from = Number(q.before ?? 0), to = from + Math.min(q.limit ?? 50, 50);
-        this.emit(c, { t: "history.page", re, rows: all.slice(from, to), next: all.length > to ? String(to) : "" });
+          .sort(order)
+          .filter((r) => !before || order(r, before) > 0);
+        const limit = Math.min(q.limit ?? 50, 50), rows = all.slice(0, limit), last = rows.at(-1);
+        const next = all.length > limit && last ? JSON.stringify({ lastSeenAt: last.lastSeenAt, m: last.m, key: last.key, term: last.term }) : "";
+        this.emit(c, { t: "history.page", re, rows, next });
         break;
       }
       case "history.summaries":

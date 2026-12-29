@@ -975,13 +975,18 @@ export class HubStore extends HubState {
   /** How many pages `history` is of. */
   private historyPages = 1;
   /** Asks for History's rows: those with the words `q`, by default the ones in its field.
-   * Asked again for what's there, as many pages are read as were. Offline nothing is asked; the
-   * words wait for the hub. */
+   * Asked again for what's there or on its way, as many pages are read as were asked for.
+   * Offline nothing is asked; the words wait for the hub. */
   searchHistory(q = this.historySearch) {
     this.historySearch = q;
     if (!this.online) return;
     const words = q.trim();
-    const pages = words === this.historyFor ? this.historyPages : 1;
+    const pages =
+      words === this.historyRead?.words
+        ? this.historyRead.pages
+        : words === this.historyFor
+          ? this.historyPages
+          : 1;
     this.readHistory({ words, pages, read: 0, rows: [] });
   }
   /** Reads the page after the last one of History. */
@@ -1014,7 +1019,10 @@ export class HubStore extends HubState {
     // A conversation that moved between two pages is one row still. One without a key goes by
     // its agent.
     const all = new Map(
-      [...read.rows, ...rows].map((r) => [`${r.m} ${r.term} ${r.key}`, r]),
+      [...read.rows, ...rows].map((r) => [
+        `${r.m} ${r.key || ` ${r.term}`}`,
+        r,
+      ]),
     );
     const done = read.read + 1;
     if (next && done < read.pages)

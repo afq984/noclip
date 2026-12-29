@@ -1948,9 +1948,9 @@ export class HubApp extends SignalWatcher(LitElement) {
   /** The turn the composer's Stop is for, and since when it has stood there. */
   private stopTurn = "";
   private stopSince = 0;
-  /** Where History was last read on from by itself: a page that didn't come isn't asked for
-   * again until the button is pressed. */
-  private readOnFrom = "";
+  /** The rows History was last read on from by itself: a page that didn't come isn't asked
+   * for again until the button is pressed, or the rows are read anew. */
+  private readOnFrom: unknown;
   /** A page of History may have no row to show, as all of it stands in the list: the next is
    * read until one does or there is no more. */
   private readOnHistory() {
@@ -1958,12 +1958,12 @@ export class HubApp extends SignalWatcher(LitElement) {
     if (
       m.route !== "/history" ||
       !m.historyNext ||
-      m.historyNext === this.readOnFrom ||
+      m.history === this.readOnFrom ||
       m.historyReading ||
       this.querySelector(".history-row")
     )
       return;
-    this.readOnFrom = m.historyNext;
+    this.readOnFrom = m.history;
     m.moreHistory();
   }
   protected updated() {
