@@ -2,15 +2,27 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "changes",
-    srcs = ["hunks.go"],
+    srcs = [
+        "hunks.go",
+        "parse.go",
+    ],
     importpath = "github.com/afq984/noclip/internal/hub/changes",
     visibility = ["//:__subpackages__"],
-    deps = ["//internal/transcript"],
+    deps = [
+        "//internal/msgwire",
+        "//internal/transcript",
+    ],
 )
 
 go_test(
     name = "changes_test",
-    srcs = ["hunks_test.go"],
+    srcs = [
+        "hunks_test.go",
+        "parse_test.go",
+    ],
     embed = [":changes"],
-    deps = ["//internal/transcript"],
+    deps = [
+        "//internal/msgwire",
+        "//internal/transcript",
+    ],
 )

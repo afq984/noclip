@@ -1,0 +1,103 @@
+package changes
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/afq984/noclip/internal/msgwire"
+)
+
+func TestParse(t *testing.T) {
+	raw := `commit dabbad00
+Author: Someone
+
+    Keep the old answers.
+diff --git a/a b/a
+index 3367afdbbf..3e5126c4e7 100644
+--- a/a
++++ b/a
+@@ -1,1 +1,1 @@ new
+-old
++new
+\ No newline at end of file
+diff --git a/binary b/binary
+index 7a002a81f2..53273dfcf7
+Binary files a/binary and b/binary differ
+diff --git a/empty b/empty
+deleted file mode 100644
+index e69de29bb2..0000000000
+diff --git a/a b b/foo z
+rename from a b
+rename to foo z
+old mode 100644
+new mode 100755
+diff --git "a/\303\251" "b/\303\251"
+old mode 100644
+new mode 100755
+diff --git a/x b/y
+similarity index 70%
+copy from x
+copy to y
+--- a/x
++++ b/y
+@@ -1 +1 @@
+-before
++after
+`
+	files, err := Parse([]byte(raw))
+	if err != nil || len(files) != 6 {
+		t.Fatal(files, err)
+	}
+	if f := files[0]; f.Path != "a" || f.Added != 1 || f.Removed != 1 || !f.NewNoNewline || f.OldNoNewline {
+		t.Fatal(f)
+	}
+	if f := files[1]; !f.Binary || f.Path != "binary" || f.Op != "modify" {
+		t.Fatal(f)
+	}
+	if f := files[2]; f.Op != "delete" || f.OldMode != "100644" || f.Path != "empty" {
+		t.Fatal(f)
+	}
+	if f := files[3]; f.Op != "move" || f.Path != "a b" || f.MoveTo != "foo z" || f.NewMode != "100755" {
+		t.Fatal(f)
+	}
+	if f := files[4]; f.Op != "modify" || f.Path != "é" || f.NewMode != "100755" {
+		t.Fatal(f)
+	}
+	if f := files[5]; f.Op != "copy" || f.MoveTo != "y" || f.Added != 1 || f.Removed != 1 {
+		t.Fatal(f)
+	}
+}
+
+func TestLabels(t *testing.T) {
+	for _, tc := range []struct{ diff, path, op string }{
+		{"--- /tmp/old\n+++ /tmp/new\n@@ -1 +1 @@\n-a\n+b", "/tmp/new", "modify"},
+		{"--- old\t2026-01-01 01:00\n+++ new\t2026-01-01 02:00\n@@ -1 +1 @@\n-a\n+b", "new", "modify"},
+		{"--- /dev/null\n+++ a/b\n@@ -0,0 +1 @@\n+\xff", "a/b", "add"},
+		{"Binary files /tmp/a and /tmp/b differ", "/tmp/b", "modify"},
+		{"diff --git a/new b/new\nnew file mode 100644\nindex 000..123", "new", "add"},
+		{"diff --git a/a b/a\n--- a/a\n+++ /dev/null\n@@ -1 +0,0 @@\n-old", "a", "delete"},
+		{"diff --git a/x y b/x y\n--- a/x y\t\n+++ b/x y\t\n@@ -1 +1 @@\n-a\n+b\n", "x y", "modify"},
+	} {
+		files, err := Parse([]byte(tc.diff))
+		if err != nil || len(files) != 1 || files[0].Path != tc.path || files[0].Op != tc.op {
+			t.Errorf("%q: %+v, %v", tc.diff, files, err)
+		}
+	}
+}
+
+func TestReject(t *testing.T) {
+	const one = "--- x\n+++ x\n@@ -1 +1 @@\n-a\n+b\n"
+	for _, bad := range []string{"", "just prose", "--- x\n+++ y\n", "diff --git a/a b/a\nindex 123..456", "diff --cc a\n@@@", "diff --git a/x b/y\nrename from x\n", "diff --git a/a b/a\nold mode 100644\n", "diff --git a/a b/a\nGIT binary patch", one + "+trailing", one + "--- x\n+++ y\n@@ -1 +1 @@\n-a"} {
+		if files, err := Parse([]byte(bad)); err == nil || files != nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	for _, good := range []string{strings.Repeat(one, maxFiles), one[:len(one)-1] + strings.Repeat("x", msgwire.MaxDiff-len(one)+1)} {
+		if _, err := Parse([]byte(good)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Parse([]byte(good + one)); err == nil {
+			t.Error("over limit")
+		}
+	}
+}

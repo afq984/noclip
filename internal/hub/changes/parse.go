@@ -1,0 +1,195 @@
+package changes
+
+import (
+	"errors"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/afq984/noclip/internal/msgwire"
+	"github.com/afq984/noclip/internal/transcript"
+)
+
+const maxFiles = 500
+
+// Parse reads a presentation for display. The original bytes, including
+// any git show message before the first file, stay with the caller.
+func Parse(raw []byte) ([]transcript.FileDiff, error) {
+	if len(raw) > msgwire.MaxDiff {
+		return nil, errors.New("diff over 1 MiB: present the change in parts")
+	}
+	p := patch{rest: strings.ToValidUTF8(string(raw), "�")}
+	var files []transcript.FileDiff
+	for p.rest != "" {
+		line := p.pop()
+		if line == "" {
+			continue
+		}
+		var f transcript.FileDiff
+		var err error
+		switch {
+		case strings.HasPrefix(line, "diff --git "):
+			err = p.git(&f, line[len("diff --git "):])
+		case strings.HasPrefix(line, "--- ") && strings.HasPrefix(p.rest, "+++ "):
+			err = p.unified(&f, line[4:], false)
+		case strings.HasPrefix(line, "Binary files "):
+			names, ok := strings.CutSuffix(line[len("Binary files "):], " differ")
+			old, next, pair := strings.Cut(names, " and ")
+			if !ok || !pair {
+				return nil, malformed
+			}
+			f.Binary = true
+			err = labels(&f, old, next, false)
+		case strings.HasPrefix(line, "diff --cc "), strings.HasPrefix(line, "diff --combined "), strings.HasPrefix(line, "@@@"):
+			return nil, errors.New("combined diffs are not supported: present a diff against one parent")
+		default:
+			if len(files) == 0 {
+				continue
+			}
+			return nil, malformed
+		}
+		if err != nil {
+			return nil, err
+		}
+		if f.Path == "" || strings.ContainsRune(f.Path+f.MoveTo, 0) {
+			return nil, malformed
+		}
+		if len(files) == maxFiles {
+			return nil, errors.New("more than 500 files: present the change in parts")
+		}
+		files = append(files, f)
+	}
+	if len(files) == 0 {
+		return nil, errors.New("no changes found: use a unified diff, git diff or jj diff --git")
+	}
+	return files, nil
+}
+
+// Git quotes some names with C escapes including octal UTF-8 bytes.
+// jj can also emit literal tabs. Only discard a timestamp or delimiter.
+var timestamp = regexp.MustCompile("\\t(?:[0-9]{4}-[0-9]{2}-[0-9]{2} .*)?$")
+
+func name(s string) string {
+	if strings.HasPrefix(s, `"`) {
+		if v, err := strconv.Unquote(s); err == nil {
+			return strings.ToValidUTF8(v, "�")
+		}
+	}
+	return s
+}
+
+func labels(f *transcript.FileDiff, old, next string, git bool) error {
+	if old == "" || next == "" || old == "/dev/null" && next == "/dev/null" {
+		return malformed
+	}
+	if git {
+		old = strings.TrimPrefix(old, "a/")
+		next = strings.TrimPrefix(next, "b/")
+	}
+	op, path := "modify", next
+	if old == "/dev/null" {
+		op = "add"
+	}
+	if next == "/dev/null" {
+		op, path = "delete", old
+	}
+	if f.MoveTo != "" {
+		if old != f.Path || next != f.MoveTo {
+			return malformed
+		}
+		return nil
+	}
+	if f.Op != "" && f.Op != op {
+		return malformed
+	}
+	f.Op, f.Path = op, path
+	return nil
+}
+
+func (p *patch) unified(f *transcript.FileDiff, old string, git bool) error {
+	next, ok := strings.CutPrefix(p.pop(), "+++ ")
+	if !ok {
+		return malformed
+	}
+	clean := func(s string) string { return name(timestamp.ReplaceAllString(s, "")) }
+	if err := labels(f, clean(old), clean(next), git); err != nil {
+		return err
+	}
+	if err := p.hunks(f); err != nil {
+		return err
+	}
+	if f.Op == "add" && f.Removed != 0 || f.Op == "delete" && f.Added != 0 {
+		return malformed
+	}
+	return nil
+}
+
+var mode = regexp.MustCompile("^[0-7]{6}$")
+
+// The two paths in diff --git may contain unquoted spaces. For a
+// rename/copy use its explicit pair. For a mode-only change or binary
+// file the two paths match, so the separator is exactly in the middle.
+func (p *patch) git(f *transcript.FileDiff, pair string) error {
+	if pair == "" {
+		return malformed
+	}
+	for p.rest != "" && !strings.HasPrefix(p.rest, "diff --git ") {
+		line := p.pop()
+		switch {
+		case line == "", strings.HasPrefix(line, "index "), strings.HasPrefix(line, "similarity index "), strings.HasPrefix(line, "dissimilarity index "):
+			continue
+		case strings.HasPrefix(line, "--- "):
+			return p.unified(f, line[4:], true)
+		case strings.HasPrefix(line, "rename from "), strings.HasPrefix(line, "copy from "):
+			action, from, _ := strings.Cut(line, " from ")
+			to, ok := strings.CutPrefix(p.pop(), action+" to ")
+			if !ok || f.Op != "" {
+				return malformed
+			}
+			f.Path, f.MoveTo = name(from), name(to)
+			if f.Path == "" || f.MoveTo == "" {
+				return malformed
+			}
+			f.Op = "copy"
+			if action == "rename" {
+				f.Op = "move"
+			}
+		case strings.HasPrefix(line, "Binary files ") && strings.HasSuffix(line, " differ"):
+			f.Binary = true
+		default:
+			kind, bits, ok := strings.Cut(line, " mode ")
+			if !ok || !mode.MatchString(bits) {
+				return malformed
+			}
+			switch kind {
+			case "new file":
+				f.Op, f.NewMode = "add", bits
+			case "deleted file":
+				f.Op, f.OldMode = "delete", bits
+			case "old":
+				f.OldMode = bits
+				f.NewMode, ok = strings.CutPrefix(p.pop(), "new mode ")
+				if !ok || !mode.MatchString(f.NewMode) || bits == f.NewMode {
+					return malformed
+				}
+			default:
+				return malformed
+			}
+		}
+	}
+	if f.MoveTo != "" {
+		return nil
+	}
+	mid := len(pair) / 2
+	if pair[mid] != ' ' || f.Op == "" && !f.Binary && f.OldMode == "" {
+		return malformed
+	}
+	f.Path = strings.TrimPrefix(name(pair[:mid]), "a/")
+	if f.Path != strings.TrimPrefix(name(pair[mid+1:]), "b/") {
+		return malformed
+	}
+	if f.Op == "" {
+		f.Op = "modify"
+	}
+	return nil
+}
