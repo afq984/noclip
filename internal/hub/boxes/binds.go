@@ -208,8 +208,7 @@ func (m *Manager) inBind(ctx context.Context, open *router, folder string) error
 	id := open.local.id
 	report, err := lastReport(open.local.runtime, id, m.invocation(id))
 	if err != nil {
-		log.Printf("box %s: what it has bind-mounted can't be read: %v", id, err)
-		return ErrFolder
+		return fmt.Errorf("%w: what the box has bind-mounted can't be read: %v", ErrFolder, err)
 	}
 	has := func(folder string) bool {
 		return slices.ContainsFunc(report.Mounts, func(b launch.BindMount) bool { return b.Given && inFolder(folder, bindDir+b.Path) })

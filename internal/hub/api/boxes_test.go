@@ -1,9 +1,11 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"maps"
 	"strings"
 	"testing"
@@ -173,6 +175,17 @@ func TestAgentStart(t *testing.T) {
 		if got := ask(nil); got != c.want {
 			t.Fatal(c.err, got)
 		}
+	}
+	// The app sends the user to the hub's log where a refused folder has no reason.
+	var logs bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	defer log.SetOutput(previous)
+	answer = fmt.Errorf("%w: /host/w/away leads to /", boxes.ErrFolder)
+	ask(nil)
+	f.s.resumed(boxes.AgentResume{Box: "b-1", Agent: "a-1"}, "", answer)
+	if got := logs.String(); strings.Count(got, "box b-1: ") != 2 || strings.Count(got, "/host/w/away leads to /\n") != 2 {
+		t.Fatal(got)
 	}
 	// What the hub's host refused is said.
 	for _, why := range []error{boxes.Moved{Folder: "runtime folder", Was: "/a", Now: "/b", Host: true}, NotSetUp("no user manager")} {
