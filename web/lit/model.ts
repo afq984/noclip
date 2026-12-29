@@ -1062,6 +1062,7 @@ export class HubStore extends HubState {
       // The hub answers a box request within 30 s, a start in a silent box after 10 s.
       const wait =
         message.t.startsWith("box.") ||
+        message.t.startsWith("folder.") ||
         message.t === "agent.start" ||
         message.t === "agent.resume" ||
         message.t === "agent.stop" ||

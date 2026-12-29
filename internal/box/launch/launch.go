@@ -62,6 +62,13 @@ type Config struct {
 	// unit's hub binary (Home/.local/bin/noclip) and the running executable
 	// are always protected.
 	Protected []string
+	// Picks are the folders the user picked for the box to read.
+	Picks []string
+	// PickExempt are the protected paths a picked folder may hold, as an
+	// overlay gives no way to misuse them; herdr's folder first.
+	PickExempt []string
+	// FoldersError says why the list of picks couldn't be read.
+	FoldersError string
 }
 
 // Folders the launcher mounts itself. Harnesses may not cover them, and the
@@ -207,8 +214,10 @@ func prepareWith(c Config, checked func()) (args []string, fds []int, err error)
 	if err := s.create(c, own); err != nil {
 		return nil, nil, err
 	}
+	// Last, as they are left out rather than stop the box.
+	picks, empty := s.picks(c)
 	// The harnesses live in the home, so they come after it.
-	args, fds = arguments(c, slices.Concat(system, own, harnesses))
+	args, fds = arguments(c, slices.Concat(system, own, harnesses), picks, empty)
 	// Descriptors opened only to check, such as a system harness's command,
 	// end here.
 	for _, fd := range s.opened {
@@ -772,7 +781,7 @@ func homeLinks(home, homePath, dest string, others []string) error {
 
 // arguments builds bubblewrap's argument list, and lists the descriptors it
 // names.
-func arguments(c Config, ms []mount) (args []string, fds []int) {
+func arguments(c Config, ms []mount, picks []picked, empty string) (args []string, fds []int) {
 	args = []string{c.Bwrap,
 		"--die-with-parent", "--new-session",
 		"--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try",
@@ -791,6 +800,8 @@ func arguments(c Config, ms []mount) (args []string, fds []int) {
 	}
 	// /run stays as its mounts left it; the mounts below it keep their own
 	// modes, and the rest of the root stays writable.
-	args = append(args, "--remount-ro", "/run", "--chdir", c.Home, "--", ProgramsDir+"/"+c.Program)
-	return append(args, c.Args...), fds
+	picked, pickedFds, run := pickedArguments(picks, empty, append([]string{ProgramsDir + "/" + c.Program}, c.Args...))
+	args = append(append(args, "--remount-ro", "/run"), picked...)
+	args = append(args, "--chdir", c.Home, "--")
+	return append(args, run...), append(fds, pickedFds...)
 }

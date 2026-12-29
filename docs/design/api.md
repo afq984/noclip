@@ -1749,6 +1749,34 @@ way to write one.
 - A repeat of a `rid` with other comments is `rid_conflict`: they're part of what's compared. A message the app takes
   back while the hub can't have it gives its comments back to the agent, as it does files.
 
+**Host folder picker.** With `welcome.boxes.folders: true` the following requests are available on Host.
+Without it, keep the typed path. A box gets `not_supported`.
+
+- `folder.list {box:"host", folder, hidden?, after?}` reads one directory. Empty or `~` means Home.
+  Otherwise use a path relative to Home or an absolute path. `folder.listed {folder, from?, rows,
+  total?, hidden, left, next?, cut?}` names the real directory, with Home written as `~`.
+  `from` is the requested name if a link led elsewhere. Each row has `name` and, for a link to a
+  directory, `to` with its destination. Names sort by bytes with decimal runs compared by value.
+  Files and special entries are omitted. `left` counts folders omitted for unreadable names
+  (invalid UTF-8 or control characters) and links skipped after one second of link lookups.
+  While a lookup is stuck, later listings of that directory skip links and creation still works.
+  `hidden` counts dot folders withheld unless `hidden:true`.
+  `total` counts the rows across all pages. The hub examines up to 20,000 entries before filtering.
+  If there are more, it sends `cut:true` and omits `total`. Each page has up to 200 rows within
+  256 KiB of row data. Send `next` back as `after` with the same folder and hidden setting.
+  Each request reads the directory anew.
+- `folder.create {box:"host", folder, name}` makes a single directory with mode 0777 subject to the hub’s umask.
+  `folder.created {folder}` names it. Nothing is replaced. With no answer or a timeout, list the
+  parent again and keep the name in the field. Never resend the creation automatically.
+- Both operations work on the directory they opened. Neither lists or creates in a box's home
+  or journals, or in noclip's data, state or settings directories, including through links.
+  These picker restrictions leave the rules for typed starts unchanged.
+  Refusals use `bad_request` with the folder detail of a start. Additional reasons are
+  `noclip_home`, `busy` (one read per folder, four active workers, eight including stuck workers,
+  separate from file opens),
+  `slow` (three seconds), `exists`, `bad_name` (empty, over 255 bytes, `.`, `..`, slash or
+  control character), `full` and `failed` (see hub log).
+
 **Presented changes** (Host only). An agent presents a diff with a title; the conversation
 shows a card, the app opens the change beside it, and comments on its lines go with the next message.
 `welcome.boxes.changes: true` says that the hub does this; without it the app offers none of it. Types are in

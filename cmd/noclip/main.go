@@ -363,6 +363,10 @@ func observedCodexModes(ctx context.Context) []agentcli.CodexMode {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == boxes.FolderWorkerArg {
+		boxes.FolderWorker()
+		return
+	}
 	// `noclip box start` replaces this process with the box, before any of
 	// the hub's setup runs. It always reads the host's addresses and execs
 	// pasta, which runs the network stage, netStage, in the box's own user
@@ -374,6 +378,22 @@ func main() {
 		err := launch.Start(netStage, netip.Addr{}, append([]string{boxStage}, os.Args[2:]...)...)
 		fmt.Fprintln(os.Stderr, "noclip box:", err)
 		os.Exit(1)
+	}
+	// The launcher's look at one picked folder, and its check run inside a
+	// trial box, each by itself.
+	if len(os.Args) == 2 && os.Args[1] == launch.CheckStage {
+		if err := launch.Check(os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "noclip box:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 3 && os.Args[1] == launch.ProbeStage {
+		if err := launch.Probe(os.Args[2]); err != nil {
+			fmt.Fprintln(os.Stderr, "noclip box:", err)
+			os.Exit(1)
+		}
+		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == netStage {
 		fmt.Fprintln(os.Stderr, "noclip box:", launch.Network(os.Args[2:]))
@@ -664,6 +684,9 @@ func run() error {
 		web.handler.Boxes.FileOut = host.fileOut
 		if host.hostAgents {
 			web.handler.Boxes.Files = &fileview.Pool{}
+			if host.usable() {
+				web.handler.Boxes.Folders = boxes.NewFolderBrowser(db, os.Getenv("HOME"), xdg("XDG_DATA_HOME", ".local/share"), xdg("XDG_CONFIG_HOME", ".config"), *dir)
+			}
 			web.handler.Boxes.Picture = host.picture
 			if computer, ok := web.handler.Local.(*history.Computer); ok {
 				computer.Mark(host.mark)

@@ -685,7 +685,8 @@ agents, and box tools come later.
 
 **+** in the list's header, or Alt+A, opens "New agent": an empty conversation that says where its
 agent will start. At a desk its × leads back to the screen it was opened over. It's there where the hub can start an agent in the host or in a box. The places are
-the folders of the last four agents the user started, newest first, then one for each place with none
+where most of the last 30 agents that the user started ran, at most five, most first, the last one's
+always among them, so that one-off folders don't push out the everyday ones. Then comes one for each place with none
 among them: Host's home, and in a box the folder its last agent ran in, or `~/work` where the user has
 started none. The hub makes that folder as the agent starts. The first time none is ticked, unless the
 user has started no agent yet and has just one box, which takes agents: then its folder is. Beside **Start** are the choice of harness, once there are two, the
@@ -694,8 +695,7 @@ last picked first, and the model button. A harness whose report has no `models` 
 then there is the button, which says those words until another model is picked, and they are the list's
 first row, naming nothing. Each harness keeps its own pick. What's picked stays picked: where the place can't start it, Start is
 off and the line above the message says why and what would work instead, so that no other harness
-starts in its place. **Another folder…** opens a sheet with the host and the
-boxes that take an agent, and a field for a folder from its home; the hub can't list folders yet.
+starts in its place. **Another folder…** opens a sheet (below).
 Picking a listed place moves no row. A refusal of the picked harness goes before any other note.
 Otherwise the line above the message says "Host. It can do anything you can, without asking." for Host.
 Where the picked harness's report has `folderPrograms` it goes on: "Only use folders you trust: their files can
@@ -708,6 +708,23 @@ Start for another reason, the line says which: "Box work didn't start.", "Box wo
 or "Box work isn't installed yet.", each with **Start box**. A keyboard press
 returns the cursor to the message when the button disappears. A tap leaves the phone keyboard alone.
 Other boxes that can't take agents show the same status as the place row, as in "Box work. Starting…".
+
+**Another folder…** has the host and the boxes that take an agent. For a box, and at a hub that doesn't
+list folders, it has a field for a folder from its home. For the host it shows one folder at a time:
+
+- It opens on the folder that holds the ticked place, else home. **Used before** above it has at most five
+  other folders that agents ran in, last first; one press takes one. After the user has gone anywhere, only
+  the folder is shown.
+- Rows are folders and links to folders; a link says where it leads, and inside it the path is the real
+  one. A name in the path goes there. ✎ takes a typed or pasted path. **Show more** adds rows, and hidden
+  folders show once asked for, until the sheet closes.
+- **New folder**, a folder with a plus, makes one and goes into it. A name is one level and replaces
+  nothing.
+- **Use ~/d** ticks the folder that's shown. It's off while the folder is read or refused, and for a path
+  too long for a start, which is said.
+- A refused folder keeps its path, so that one gets out again. A busy hub is asked once more after 2 s,
+  and then there is **Try again**. Without a connection the rows stay, grey. A new folder whose answer was
+  lost isn't asked for again: the folder around it is read, and the name stays in the field.
 
 The host is listed with the boxes, under a computer and the word "Host" where a box has its cube and
 name: its heading, which has no actions, the agent's header, its rows in Needs you and the places.

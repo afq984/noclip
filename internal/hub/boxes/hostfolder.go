@@ -128,29 +128,78 @@ func resolved(path string) string {
 // mount of a whole one hides it. A bind mount of a folder inside one is not
 // seen; only the user can make such a mount, not a box.
 func (r records) boxOwned(ctx context.Context, s Setup, dir string) (id, rest string, journal bool, err error) {
-	// A box's folders stay where its record has them, whatever the hub uses now.
-	data, states := map[string]bool{s.DataHome: true}, map[string]bool{s.Settings.State: true}
-	rows, err := r.db.DB.QueryContext(ctx, "SELECT DISTINCT data_home,state_dir FROM boxes")
+	paths, err := r.folderRoots(ctx, roots{DataHome: s.DataHome, StateDir: s.Settings.State})
 	if err != nil {
 		return "", "", false, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var d, st string
-		if err := rows.Scan(&d, &st); err != nil {
-			return "", "", false, err
-		}
-		data[d], states[st] = true, true
-	}
-	if err := rows.Err(); err != nil {
+	all, err := paths.boxFolders()
+	if err != nil {
 		return "", "", false, err
 	}
-	type own struct {
-		info    fs.FileInfo
-		id      string
-		journal bool
+	for p := dir; ; p = filepath.Dir(p) {
+		info, err := os.Stat(p)
+		if err != nil {
+			return "", "", false, err
+		}
+		for _, o := range all {
+			if os.SameFile(info, o.info) {
+				return o.id, rest, o.journal, nil
+			}
+		}
+		if p == filepath.Dir(p) {
+			return "", "", false, nil
+		}
+		rest = filepath.Join(filepath.Base(p), rest)
 	}
-	var all []own
+}
+
+// A box's folders stay where its record has them. Finish reading the
+// records before touching any of the filesystems they name.
+type folderRoots []roots
+
+func (r records) folderRoots(ctx context.Context, current roots) (folderRoots, error) {
+	paths := folderRoots{current}
+	rows, err := r.db.DB.QueryContext(ctx, "SELECT DISTINCT data_home,config_home,state_dir FROM boxes")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p roots
+		if err := rows.Scan(&p.DataHome, &p.ConfigHome, &p.StateDir); err != nil {
+			return nil, err
+		}
+		paths = append(paths, p)
+	}
+	return paths, rows.Err()
+}
+
+func openPath(dir int, path string) (int, error) {
+	return unix.Openat2(dir, path, &unix.OpenHow{Flags: unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_MAGICLINKS})
+}
+
+type folderID struct{ Dev, Ino uint64 }
+
+func identify(fd int) (folderID, error) {
+	// The inode reservation must precede any call that waits for the mount.
+	var st unix.Statx_t
+	err := unix.Statx(fd, "", unix.AT_EMPTY_PATH|unix.AT_STATX_DONT_SYNC, unix.STATX_INO, &st)
+	return folderID{unix.Mkdev(st.Dev_major, st.Dev_minor), st.Ino}, err
+}
+
+type boxFolder struct {
+	info    fs.FileInfo
+	id      string
+	journal bool
+}
+
+func (paths folderRoots) boxFolders() ([]boxFolder, error) {
+	data, states := map[string]bool{}, map[string]bool{}
+	for _, p := range paths {
+		data[p.DataHome] = true
+		states[p.StateDir] = true
+	}
+	var all []boxFolder
 	add := func(root, below string, journal bool) error {
 		entries, err := os.ReadDir(root)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -167,33 +216,84 @@ func (r records) boxOwned(ctx context.Context, s Setup, dir string) (id, rest st
 			if err != nil {
 				return err
 			}
-			all = append(all, own{info, e.Name(), journal})
+			all = append(all, boxFolder{info, e.Name(), journal})
 		}
 		return err
 	}
 	for d := range data {
 		if err := add(filepath.Join(d, "noclip", "boxes"), "home", false); err != nil {
-			return "", "", false, err
+			return nil, err
 		}
 	}
 	for st := range states {
 		if err := add(filepath.Join(st, "boxes"), "", true); err != nil {
-			return "", "", false, err
+			return nil, err
 		}
 	}
-	for p := dir; ; p = filepath.Dir(p) {
-		info, err := os.Stat(p)
-		if err != nil {
-			return "", "", false, err
+	return all, nil
+}
+
+// Check the opened folder and walk up by descriptor. The starting
+// agent policy above applies only to box folders. The picker also keeps
+// the hub's own data, settings and state private.
+func (paths folderRoots) check(fd int, real string, refusal *FolderError) error {
+	protected, err := paths.boxFolders()
+	if err != nil {
+		return err
+	}
+	for _, p := range paths {
+		for _, path := range []string{filepath.Join(p.DataHome, "noclip"), filepath.Join(p.ConfigHome, "noclip"), p.StateDir} {
+			info, err := os.Stat(path)
+			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			protected = append(protected, boxFolder{info: info})
 		}
-		for _, o := range all {
+	}
+	at, err := openPath(fd, ".")
+	if err != nil {
+		return err
+	}
+	defer func() { unix.Close(at) }()
+	rest := ""
+	for {
+		info, err := os.Stat(fdPath(at))
+		if err != nil {
+			return err
+		}
+		for _, o := range protected {
 			if os.SameFile(info, o.info) {
-				return o.id, rest, o.journal, nil
+				refusal.Why = "noclip_home"
+				if o.id != "" {
+					refusal.Why = "box_home"
+					refusal.Box = o.id
+					if !o.journal {
+						refusal.BoxFolder = filepath.Join("~", rest)
+					}
+				}
+				return refusal
 			}
 		}
-		if p == filepath.Dir(p) {
-			return "", "", false, nil
+		parent, err := openPath(at, "..")
+		if err != nil {
+			return err
 		}
-		rest = filepath.Join(filepath.Base(p), rest)
+		unix.Close(at)
+		at = parent
+		if real == "/" {
+			root, err := os.Stat("/")
+			if err != nil {
+				return err
+			}
+			if !os.SameFile(info, root) {
+				return unix.ESTALE
+			}
+			return nil
+		}
+		rest = filepath.Join(filepath.Base(real), rest)
+		real = filepath.Dir(real)
 	}
 }

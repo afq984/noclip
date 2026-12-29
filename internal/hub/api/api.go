@@ -579,6 +579,8 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 		x.elsewhere(id, t, req)
 	case "box.create", "box.start", "box.stop", "box.delete", "box.copyLogin", "agent.start", "agent.stop", "agent.endLeft", "agent.resume", "agent.discard", "agent.models", "agent.commands", "agent.configure", "agent.rename":
 		x.boxRequest(id, t, req)
+	case "folder.list", "folder.create":
+		x.folderRequest(id, t, req)
 	case "change.list", "change.open", "change.delete":
 		x.changeRequest(id, t, req)
 	case "box.send":

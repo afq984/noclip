@@ -2470,6 +2470,11 @@ test("a refused folder the hub says no more about is still named", async (t) => 
     /^Can't use this path: ~\/d\/\.\.\/x\./,
   );
   assert.match(words("host", "a//b"), /^Can't use this path/);
+  // A mark that would turn the name around is written out.
+  assert.equal(
+    words("host", "d/a\u202eb", { reason: "folder" }),
+    "Can't start in this folder: ~/d/a\\u202eb",
+  );
   // Not the folder's doing.
   assert.equal(words("host", "d/x"), "");
 });

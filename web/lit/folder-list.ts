@@ -1,0 +1,588 @@
+import { LitElement, html, nothing } from "lit";
+import { customElement, property, state } from "lit/decorators.js";
+import { SignalWatcher } from "@lit-labs/signals";
+import { attachmentName } from "../shared/chat.ts";
+import type { FolderRow, HubMessage } from "../shared/protocol.ts";
+import { homeRelative, shownFolder } from "./agent-start.ts";
+import { icon } from "./icons.ts";
+import type { HubStore } from "./model.ts";
+
+/** A folder is written here as the hub lists it: "~", "~/d" or "/data". */
+const under = (folder: string, name: string) =>
+  folder === "/" ? `/${name}` : `${folder}/${name}`;
+/** The names of a folder's path, each with the folder it goes to. */
+export function crumbs(folder: string) {
+  const [first, ...names] = folder.split("/");
+  let at = first || "/";
+  return [
+    { name: at, folder: at },
+    ...names.filter(Boolean).map((name) => ({
+      name,
+      folder: (at = under(at, name)),
+    })),
+  ];
+}
+
+type Listed = {
+  folder: string;
+  rows: FolderRow[];
+  total?: number;
+  hidden: number;
+  left: number;
+  next?: string;
+  cut?: true;
+};
+/** Why a folder couldn't be read or made, in words, and whether asking again may help. */
+export type Trouble = { words: string; again?: boolean; boxHome?: boolean };
+
+const badName = `A name can't have "/" or a line break, and can't be "." or "..".`;
+/** What keeps a name from being a new folder's, in words. */
+export function nameTrouble(name: string) {
+  if (name === "." || name === ".." || /[/\p{Cc}\u2028\u2029]/u.test(name))
+    return badName;
+  if (new TextEncoder().encode(name).length > 255)
+    return "This name is too long.";
+  return "";
+}
+
+/** The words for a refused `folder.list` or `folder.create` (tasks/file-browser.md). `choosable`
+ * are the boxes that can be picked where the list stands. */
+export function folderTrouble(
+  model: HubStore,
+  reply: HubMessage | undefined,
+  asked: string,
+  creating: boolean,
+  choosable: readonly string[],
+): Trouble {
+  const detail = reply?.t === "err" ? reply.detail : undefined;
+  const why = detail?.reason === "folder" ? detail.why : undefined;
+  const folder = attachmentName(detail?.folder ?? asked);
+  switch (why) {
+    case "missing":
+      return { words: `No such folder: ${folder}` };
+    case "not_folder":
+      return { words: `Not a folder: ${folder}` };
+    case "no_access":
+      return {
+        words: creating
+          ? "noclip can't create a folder here: no access."
+          : `No access to ${folder}`,
+      };
+    case "box_home": {
+      const box = model.boxes.find((b) => b.box === detail!.box);
+      return {
+        words: !box
+          ? "This folder belongs to a box."
+          : `This folder belongs to box ${box.label}.${
+              choosable.includes(box.box)
+                ? " To work in it, choose that box above."
+                : ""
+            }`,
+        boxHome: true,
+      };
+    }
+    case "noclip_home":
+      return { words: "These are noclip's own files. Choose another folder." };
+    case "busy":
+      return { words: "noclip is busy with other folders.", again: true };
+    case "slow":
+      return { words: "This folder took too long to read.", again: true };
+    case "exists":
+      return { words: "This name is already taken here." };
+    case "bad_name":
+      return { words: badName };
+    case "full":
+      return { words: "Couldn't create it: the disk is full." };
+    default:
+      return {
+        words: creating
+          ? "Couldn't create it. The hub's log says why."
+          : "Couldn't read this folder. The hub's log says why.",
+        // Nothing came back at all.
+        ...(reply ? {} : { again: true }),
+      };
+  }
+}
+
+/** One folder of the host at a time: its path, and the folders in it. It goes into them, up its
+ * path or to a typed one, and makes a new folder. Says `at` with the folder that's shown and read
+ * whole, or none, and `moved` once the user has gone anywhere. */
+@customElement("hub-folder-list")
+export class HubFolderList extends SignalWatcher(LitElement) {
+  @property({ attribute: false }) accessor model!: HubStore;
+  /** The host's ID. */
+  @property() accessor box = "";
+  /** The folder it opens on. */
+  @property() accessor start = "~";
+  @property({ attribute: false }) accessor choosable: string[] = [];
+  @state() private accessor asked = "~";
+  @state() private accessor listed: Listed | undefined;
+  @state() private accessor trouble: Trouble | undefined;
+  @state() private accessor moreTrouble: Trouble | undefined;
+  @state() private accessor moreAsked = false;
+  /** What's in the path field, while it stands for the path. */
+  @state() private accessor typed: string | undefined;
+  /** What's in the new folder's field, while it's open. */
+  @state() private accessor name: string | undefined;
+  @state() private accessor makeTrouble: Trouble | undefined;
+  /** The folder that a new one is being made in, until it's known how that went. */
+  @state() private accessor making: string | undefined;
+  private showHidden = false;
+  private reading = 0;
+  private creating = 0;
+  private dropped = false;
+  private said: string | undefined;
+  /** The focus was in it as the user went, and goes back once there's something to have it. */
+  private focused = false;
+  protected createRenderRoot() {
+    return this;
+  }
+  connectedCallback() {
+    super.connectedCallback();
+    if (this.hasUpdated) return;
+    this.asked = this.start;
+  }
+  protected firstUpdated() {
+    if (this.model.online) void this.read(this.start);
+    else this.dropped = true;
+  }
+  /** Closes the field that's open, and reports whether there was one. */
+  closeField() {
+    const open = this.typed !== undefined || this.name !== undefined;
+    this.typed = this.name = this.makeTrouble = this.making = undefined;
+    // What was asked for may still be made. Nobody waits for it here any more.
+    this.creating++;
+    return open;
+  }
+  private moved() {
+    this.dispatchEvent(new CustomEvent("moved"));
+  }
+  private go(folder: string) {
+    this.closeField();
+    this.focused = this.contains(document.activeElement);
+    this.moved();
+    void this.read(folder);
+  }
+  /** Reads `folder`, or with `after` the next rows of the one that's shown. */
+  private async read(
+    folder: string,
+    after?: string,
+    once = false,
+  ): Promise<void> {
+    const reading = ++this.reading;
+    if (after === undefined) {
+      this.asked = folder;
+      this.listed = undefined;
+      this.trouble = this.moreTrouble = undefined;
+      this.moreAsked = false;
+    } else {
+      this.moreAsked = true;
+      this.moreTrouble = undefined;
+    }
+    const reply = await this.model.askRequest({
+      t: "folder.list",
+      id: this.model.id(),
+      box: this.box,
+      folder: homeRelative(folder),
+      ...(this.showHidden ? { hidden: true } : {}),
+      ...(after === undefined ? {} : { after }),
+    });
+    if (reading !== this.reading) return;
+    // Without a connection nothing is said of it: it's asked again once there is one.
+    if (!reply && !this.model.online) return;
+    if (reply?.t === "folder.listed") {
+      // The path has come to lead elsewhere since the first rows: these aren't more of them.
+      if (after !== undefined && reply.folder !== this.listed!.folder)
+        return this.read(folder);
+      const { t: _, re: __, from: ___, rows, ...rest } = reply;
+      this.listed = {
+        ...rest,
+        rows: after === undefined ? rows : [...this.listed!.rows, ...rows],
+      };
+      this.asked = reply.folder;
+      this.moreAsked = false;
+      return;
+    }
+    const trouble = folderTrouble(
+      this.model,
+      reply,
+      folder,
+      false,
+      this.choosable,
+    );
+    if (!once && reply?.t === "err" && reply.detail?.why === "busy") {
+      await new Promise((done) => setTimeout(done, 2000));
+      if (reading === this.reading) await this.read(folder, after, true);
+      return;
+    }
+    this.moreAsked = false;
+    if (after !== undefined) this.moreTrouble = trouble;
+    else {
+      if (reply?.t === "err" && reply.detail?.folder)
+        this.asked = reply.detail.folder;
+      this.trouble = trouble;
+    }
+  }
+  private create() {
+    const name = this.name ?? "";
+    const outer = this.listed?.folder;
+    if (!outer || !name || nameTrouble(name) || this.making) return;
+    void this.make(outer, name, ++this.creating);
+  }
+  /** Asks for the folder `name` in `outer`, which the list may have left by the time of the
+   * answer: `creating` says whether anybody still waits for it. */
+  private async make(
+    outer: string,
+    name: string,
+    creating: number,
+    once = false,
+  ): Promise<void> {
+    this.making = outer;
+    this.makeTrouble = undefined;
+    const reply = await this.model.askRequest({
+      t: "folder.create",
+      id: this.model.id(),
+      box: this.box,
+      folder: homeRelative(outer),
+      name,
+    });
+    if (creating !== this.creating) {
+      // Given up, and made all the same: the rows show what is there.
+      if (reply?.t === "folder.created" && this.listed?.folder === outer)
+        void this.read(outer);
+      return;
+    }
+    if (reply?.t === "folder.created") return this.go(reply.folder);
+    // "slow" of a new folder says that nobody knows whether it was made.
+    if (!reply || (reply.t === "err" && reply.detail?.why === "slow"))
+      return this.lost(outer);
+    if (!once && reply.t === "err" && reply.detail?.why === "busy") {
+      await new Promise((done) => setTimeout(done, 2000));
+      if (creating === this.creating)
+        await this.make(outer, name, creating, true);
+      return;
+    }
+    this.making = undefined;
+    this.makeTrouble = folderTrouble(
+      this.model,
+      reply,
+      outer,
+      true,
+      this.choosable,
+    );
+  }
+  /** The answer to a new folder didn't come. It isn't asked for again: the folder around it is
+   * read, which shows whether it was made, and the name stays in the field. */
+  private lost(outer: string) {
+    this.creating++;
+    this.making = undefined;
+    void this.read(outer);
+  }
+  protected updated(changed: Map<PropertyKey, unknown>) {
+    if (!this.model.online) {
+      this.dropped = true;
+    } else if (this.dropped) {
+      this.dropped = false;
+      this.moreAsked = false;
+      if (this.making) this.lost(this.making);
+      else if (!this.listed && !this.trouble) void this.read(this.asked);
+    }
+    // A field is what the user asked for, so it takes the focus and the keyboard.
+    const field = this.querySelector<HTMLInputElement>("input");
+    if (
+      (changed.has("typed") && changed.get("typed") === undefined) ||
+      (changed.has("name") && changed.get("name") === undefined)
+    )
+      field?.focus();
+    const path = this.querySelector(".folder-path");
+    if (path) path.scrollLeft = path.scrollWidth;
+    if (this.focused && (this.listed || this.trouble)) {
+      this.focused = false;
+      if (!this.contains(document.activeElement))
+        this.querySelector<HTMLElement>(".folder-row, .folder-type")?.focus();
+    }
+    const usable = this.listed?.folder;
+    const boxHome = !!this.trouble?.boxHome || !!this.makeTrouble?.boxHome;
+    const said = JSON.stringify([usable, this.asked, boxHome]);
+    if (said === this.said) return;
+    this.said = said;
+    this.dispatchEvent(
+      new CustomEvent("at", {
+        detail: { folder: usable, asked: this.asked, boxHome },
+      }),
+    );
+  }
+  private path(online: boolean) {
+    if (this.typed !== undefined)
+      return html`<form
+        class="folder-line folder-typed"
+        @submit=${(event: Event) => {
+          event.preventDefault();
+          if (!online) return;
+          // Spaces at the end stay: they can be part of a name.
+          const typed = this.typed!.trimStart().replace(/(?<=.)\/+$/, "");
+          this.go(shownFolder(typed));
+        }}
+      >
+        <input
+          aria-label="Path"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          .value=${this.typed}
+          @input=${(event: Event) => (this.typed = (event.target as HTMLInputElement).value)}
+        />
+        <button type="submit" class="btn" ?disabled=${!online}>Go</button>
+      </form>`;
+    const all = crumbs(this.asked);
+    return html`<div class="folder-line">
+      <nav class="folder-path" aria-label="Folder">
+        ${all.map((crumb, i) => {
+          const name = attachmentName(crumb.name);
+          return html`${
+            i && all[i - 1]!.name !== "/"
+              ? html`<span class="folder-slash" aria-hidden="true">/</span>`
+              : nothing
+          }${
+            i === all.length - 1
+              ? html`<span aria-current="location"><bdi>${name}</bdi></span>`
+              : html`<button
+                  type="button"
+                  class="folder-crumb"
+                  ?disabled=${!online}
+                  @click=${() => this.go(crumb.folder)}
+                >
+                  <bdi>${name}</bdi>
+                </button>`
+          }`;
+        })}
+      </nav>
+      ${
+        this.listed
+          ? html`<button
+              type="button"
+              class="icon-button folder-new"
+              aria-label="New folder"
+              title="New folder"
+              ?disabled=${!online}
+              aria-expanded=${this.name !== undefined}
+              @click=${() => {
+                const open = this.name !== undefined;
+                this.closeField();
+                if (!open) this.name = "";
+              }}
+            >
+              ${icon("folder-plus")}
+            </button>`
+          : nothing
+      }
+      <button
+        type="button"
+        class="icon-button folder-type"
+        aria-label="Type a path"
+        title="Type a path"
+        @click=${() => {
+          this.closeField();
+          this.typed = this.asked;
+        }}
+      >
+        ${icon("edit")}
+      </button>
+    </div>`;
+  }
+  private naming(online: boolean) {
+    if (this.name === undefined || !this.listed) return nothing;
+    const wrong = nameTrouble(this.name);
+    const trouble = wrong ? { words: wrong } : this.makeTrouble;
+    return html`<form
+      class="folder-naming"
+      @submit=${(event: Event) => {
+        event.preventDefault();
+        if (online) void this.create();
+      }}
+    >
+      <div class="folder-name-line">
+        <input
+          aria-label="Name"
+          placeholder="Name"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          .value=${this.name}
+          ?readonly=${!!this.making}
+          @input=${(event: Event) => {
+            this.name = (event.target as HTMLInputElement).value;
+            this.makeTrouble = undefined;
+          }}
+        />
+        <button
+          type="button"
+          class="text-button"
+          @click=${() => this.closeField()}
+        >
+          Cancel
+        </button>
+        <button
+          type="submit"
+          class="btn"
+          ?disabled=${!online || !this.name || !!wrong || !!this.making}
+        >
+          ${this.making ? html`<span class="spinner"></span>` : nothing}Create
+        </button>
+      </div>
+      ${
+        trouble
+          ? html`<p class="folder-wrong" role="alert">
+              ${trouble.words}
+              ${
+                "again" in trouble && trouble.again
+                  ? html`<button
+                      type="submit"
+                      class="text-button"
+                      ?disabled=${!online}
+                    >
+                      Try again
+                    </button>`
+                  : nothing
+              }
+            </p>`
+          : nothing
+      }
+    </form>`;
+  }
+  private rows(listed: Listed, online: boolean) {
+    const count = (n: number) => n.toLocaleString("en");
+    return html`<ul class="folder-rows">
+        ${listed.rows.map(
+          (row) =>
+            html`<li>
+              <button
+                type="button"
+                class="folder-row"
+                ?disabled=${!online}
+                @click=${() => this.go(under(listed.folder, row.name))}
+              >
+                ${icon("folder")}<span class="folder-name"
+                  ><bdi>${attachmentName(row.name)}</bdi></span
+                >${
+                  row.to
+                    ? html`<span class="folder-to"
+                        >→ <bdi>${attachmentName(row.to)}</bdi></span
+                      >`
+                    : nothing
+                }${icon("chev-right")}
+              </button>
+            </li>`,
+        )}
+      </ul>
+      ${
+        listed.next !== undefined
+          ? html`<div class="folder-note">
+              <button
+                type="button"
+                class="text-button"
+                ?disabled=${!online || this.moreAsked}
+                @click=${() => void this.read(listed.folder, listed.next)}
+              >
+                Show more
+              </button>
+              <span
+                >${count(listed.rows.length)}${listed.total === undefined ? "" : ` of ${count(listed.total)}`}
+                shown</span
+              >
+            </div>`
+          : nothing
+      }
+      ${
+        this.moreTrouble
+          ? html`<p class="folder-wrong" role="alert">
+              ${this.moreTrouble.words}
+            </p>`
+          : nothing
+      }
+      ${
+        listed.hidden
+          ? html`<div class="folder-note">
+              <button
+                type="button"
+                class="text-button"
+                ?disabled=${!online}
+                @click=${() => {
+                  this.showHidden = true;
+                  void this.read(listed.folder);
+                }}
+              >
+                ${count(listed.hidden)} hidden
+              </button>
+            </div>`
+          : nothing
+      }
+      ${
+        listed.left
+          ? html`<p class="folder-note">
+              ${count(listed.left)} not listed: noclip can't open them.
+            </p>`
+          : nothing
+      }
+      ${
+        listed.cut
+          ? html`<p class="folder-note">
+              Too many to list. Some are missing here; ✎ takes a path.
+            </p>`
+          : nothing
+      }
+      ${
+        !listed.rows.length && listed.next === undefined && !listed.cut
+          ? html`<p class="folder-note">No folders here.</p>`
+          : nothing
+      }`;
+  }
+  protected render() {
+    const { online } = this.model;
+    const { listed, trouble } = this;
+    return html`${this.path(online)}${this.naming(online)}
+      ${
+        online
+          ? nothing
+          : html`<p class="folder-note" role="status">
+              Needs a live connection
+            </p>`
+      }
+      <div class="folder-body" aria-busy=${!listed && !trouble}>
+        ${
+          listed
+            ? this.rows(listed, online)
+            : trouble
+              ? html`<p class="folder-wrong" role="alert">
+                  ${trouble.words}
+                  ${
+                    trouble.again
+                      ? html`<button
+                          type="button"
+                          class="text-button"
+                          ?disabled=${!online}
+                          @click=${() => void this.read(this.asked)}
+                        >
+                          Try again
+                        </button>`
+                      : nothing
+                  }
+                </p>`
+              : online
+                ? html`<div
+                    class="folder-wait"
+                    role="status"
+                    aria-label="Reading the folder"
+                  >
+                    <span class="spinner" aria-hidden="true"></span>
+                  </div>`
+                : nothing
+        }
+      </div>`;
+  }
+}
+declare global {
+  interface HTMLElementTagNameMap {
+    "hub-folder-list": HubFolderList;
+  }
+}

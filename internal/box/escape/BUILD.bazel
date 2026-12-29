@@ -9,6 +9,7 @@ go_test(
         "lifetime_test.go",
         "msg_test.go",
         "network_test.go",
+        "picks_test.go",
         "probes_test.go",
         "propagation_test.go",
     ],

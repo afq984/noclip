@@ -1,78 +1,225 @@
 import { html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import { homeRelative, shownFolder, type Place } from "./agent-start.ts";
+import { keyed } from "lit/directives/keyed.js";
+import { boxLimits, encodedBytes } from "../shared/box-budget.ts";
+import { attachmentName } from "../shared/chat.ts";
+import type { Box } from "../shared/protocol.ts";
+import {
+  homeRelative,
+  shownFolder,
+  usedPlaces,
+  type Place,
+} from "./agent-start.ts";
 import { boxName } from "./boxes.ts";
+import { crumbs } from "./folder-list.ts";
 import { icon } from "./icons.ts";
 import type { HubStore } from "./model.ts";
 import { SheetElement } from "./sheet.ts";
 
-/** What was typed, as the hub takes a folder: no `~/`, no slash at the end. */
+/** What was typed, as the hub takes a folder: no `~/`, no slash at the end. Spaces at the end
+ * stay: they can be part of a name. */
 export const typedFolder = (value: string) =>
-  homeRelative(value.trim().replace(/(?<=.)\/+$/, ""));
+  homeRelative(value.trimStart().replace(/(?<=.)\/+$/, ""));
 
-/** Another folder (app-start-agent-ux.md section 2), typed: the hub can't list folders yet. */
+/** The folder that holds `folder`, as a start takes it, for a list to open on. */
+export function holding(folder: string) {
+  const path = crumbs(shownFolder(folder));
+  return (path[path.length - 2] ?? path[0]!).folder;
+}
+
+/** Whether a start would refuse the folder for its length. */
+const tooLongFolder = (folder: string) =>
+  encodedBytes(homeRelative(folder)) - 2 > boxLimits.folder;
+
+/** Another folder (tasks/file-browser.md). On the host, where the hub lists folders, they're gone
+ * through and one can be made; elsewhere the path is typed. */
 @customElement("hub-folder-sheet")
 export class HubFolderSheet extends SheetElement {
   @property({ attribute: false }) accessor model!: HubStore;
   /** The host and boxes that take an agent now. */
   @property({ attribute: false }) accessor targets: string[] = [];
   @property() accessor box = "";
-  /** The ticked folder, to correct rather than type again. */
+  /** The ticked folder: typed, it's there to correct, and a list opens where it lies. */
   @property() accessor ticked = "";
+  /** The places that New agent lists. */
+  @property({ attribute: false }) accessor places: Place[] = [];
   @state() private accessor typed = "";
+  /** The user has gone somewhere in the list: from then on the folder is all there is. */
+  @state() private accessor past = false;
+  @state() private accessor at: {
+    folder?: string;
+    asked: string;
+    boxHome: boolean;
+  } = {
+    asked: "~",
+    boxHome: false,
+  };
+  /** The box that `ticked` is of. */
+  private tickedBox = "";
   protected willUpdate() {
-    if (!this.hasUpdated) this.typed = this.ticked && shownFolder(this.ticked);
+    if (this.hasUpdated) return;
+    this.typed = this.ticked && shownFolder(this.ticked);
+    this.tickedBox = this.box;
   }
   protected firstUpdated() {
-    this.querySelector("input")?.focus();
+    // Where folders are listed nothing is focused that would bring up a keyboard.
+    if (this.lists) super.firstUpdated();
+    else this.querySelector("input")?.focus();
   }
-  private use(event: Event) {
-    event.preventDefault();
-    const detail: Place = { box: this.box, folder: typedFolder(this.typed) };
+  private get offered() {
+    return !!this.model.boxSupport?.folders;
+  }
+  private get isHost() {
+    return this.model.boxes.find((b) => b.box === this.box)?.kind === "host";
+  }
+  private get lists() {
+    return this.offered && this.isHost;
+  }
+  /** Escape closes a field of the list first. */
+  protected escape() {
+    if (!this.querySelector("hub-folder-list")?.closeField()) this.close();
+  }
+  private choose(folder: string) {
+    const detail: Place = { box: this.box, folder };
     this.dispatchEvent(new CustomEvent("place", { detail }));
     this.close();
   }
+  private targetRow(boxes: Box[]) {
+    return boxes.length > 1
+      ? html`<div class="targets" role="group" aria-label="Host or box">
+          ${boxes.map(
+            (b) =>
+              html`<button
+                type="button"
+                class="target"
+                aria-pressed=${b.box === this.box}
+                @click=${() => {
+                  if (b.box === this.box) return;
+                  this.box = b.box;
+                  this.past = false;
+                  this.at = { asked: "~", boxHome: false };
+                }}
+              >
+                ${icon(b.kind === "host" ? "host" : "box")}${
+                  b.kind === "host" ? boxName(b) : b.label
+                }
+              </button>`,
+          )}
+        </div>`
+      : nothing;
+  }
+  private typedForm(boxes: Box[]) {
+    const folder = typedFolder(this.typed);
+    return html`${this.targetRow(boxes)}
+      <form
+        class="new-box-form"
+        @submit=${(event: Event) => {
+          event.preventDefault();
+          this.choose(folder);
+        }}
+      >
+        <label class="label" for="folder">Folder</label>
+        <input
+          id="folder"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          placeholder="~/d/project"
+          .value=${this.typed}
+          @input=${(event: Event) => (this.typed = (event.target as HTMLInputElement).value)}
+        />
+        <button class="btn box-sheet-act folder-use" type="submit">
+          Use ${!folder ? "~" : folder.startsWith("/") ? folder : `~/${folder}`}
+        </button>
+      </form>`;
+  }
+  /** At most five other folders an agent ran in on the host, last first. */
+  private usedBefore() {
+    const seen = new Set(
+      this.places.filter((p) => p.box === this.box).map((p) => p.folder),
+    );
+    const used: string[] = [];
+    for (const place of usedPlaces(this.model))
+      if (
+        place.box === this.box &&
+        !seen.has(place.folder) &&
+        used.length < 5
+      ) {
+        seen.add(place.folder);
+        used.push(place.folder);
+      }
+    if (!used.length) return nothing;
+    return html`<h3 class="folder-h" id="used-before">Used before</h3>
+      <ul class="folder-rows folder-used" aria-labelledby="used-before">
+        ${used.map(
+          (folder) =>
+            html`<li>
+              <button
+                type="button"
+                class="folder-row"
+                @click=${() => this.choose(folder)}
+              >
+                ${icon("folder")}<span class="folder-name"
+                  ><bdi
+                    >${attachmentName(folder.split("/").filter(Boolean).at(-1) ?? "Home")}</bdi
+                  ></span
+                ><span class="folder-to"
+                  ><bdi>${attachmentName(shownFolder(folder))}</bdi></span
+                >
+              </button>
+            </li>`,
+        )}
+      </ul>`;
+  }
+  private browse(boxes: Box[]) {
+    const { folder, asked, boxHome } = this.at;
+    const long = folder !== undefined && tooLongFolder(folder);
+    const start =
+      this.ticked && this.tickedBox === this.box ? holding(this.ticked) : "~";
+    return html`<div class="folder-scroll">
+        ${
+          // "Choose that box above" needs them there again.
+          !this.past || boxHome ? this.targetRow(boxes) : nothing
+        }
+        ${this.past ? nothing : this.usedBefore()}
+        ${keyed(
+          this.box,
+          html`<hub-folder-list
+            .model=${this.model}
+            .box=${this.box}
+            .start=${start}
+            .choosable=${this.targets}
+            @moved=${() => (this.past = true)}
+            @at=${(event: CustomEvent) => (this.at = event.detail)}
+          ></hub-folder-list>`,
+        )}
+      </div>
+      <div class="folder-foot">
+        ${long ? html`<p class="folder-wrong" role="alert">This path is too long to start an agent in.</p>` : nothing}
+        <button
+          type="button"
+          class="btn box-sheet-act folder-use"
+          ?disabled=${folder === undefined || long || !this.model.online}
+          @click=${() => this.choose(homeRelative(folder!))}
+        >
+          Use
+          <span class="folder-use-path"
+            ><bdi dir="ltr">${attachmentName(folder ?? asked)}</bdi></span
+          >
+        </button>
+      </div>`;
+  }
   protected render() {
     const boxes = this.model.boxes.filter((b) => this.targets.includes(b.box));
-    const folder = typedFolder(this.typed);
+    const title = this.offered ? "Another folder" : "Where";
     return this.sheet(
-      "Where",
-      html`<h2>Where</h2>
+      title,
+      html`<h2>${title}</h2>
         ${
-          boxes.length > 1
-            ? html`<div class="targets" role="group" aria-label="Host or box">
-                ${boxes.map(
-                  (b) =>
-                    html`<button
-                      type="button"
-                      class="target"
-                      aria-pressed=${b.box === this.box}
-                      @click=${() => (this.box = b.box)}
-                    >
-                      ${icon(b.kind === "host" ? "host" : "box")}${
-                        b.kind === "host" ? boxName(b) : b.label
-                      }
-                    </button>`,
-                )}
-              </div>`
-            : nothing
-        }
-        <form class="new-box-form" @submit=${(event: Event) => this.use(event)}>
-          <label class="label" for="folder">Folder</label>
-          <input
-            id="folder"
-            autocomplete="off"
-            autocapitalize="off"
-            spellcheck="false"
-            placeholder="~/d/project"
-            .value=${this.typed}
-            @input=${(event: Event) => (this.typed = (event.target as HTMLInputElement).value)}
-          />
-          <button class="btn box-sheet-act folder-use" type="submit">
-            Use
-            ${!folder ? "~" : folder.startsWith("/") ? folder : `~/${folder}`}
-          </button>
-        </form>`,
+          this.lists
+            ? html`<div class="folder-sheet">${this.browse(boxes)}</div>`
+            : this.typedForm(boxes)
+        }`,
     );
   }
 }
