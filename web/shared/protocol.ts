@@ -191,6 +191,10 @@ type EventBody =
         | "cut-off"
         /** The user's Interrupt ended the turn here. */
         | "interrupted"
+        /** Antigravity's reply was cut short, or it reports an error: the end of the turn where
+         * the agent did nothing after. */
+        | "cut"
+        | "error"
         /** The agent uses no settings of `leftOut.folders`, as the user hasn't trusted them. The
          * text is the harness's own. */
         | "left-out";

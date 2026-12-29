@@ -1,5 +1,6 @@
 import type { TranscriptEvent } from "../shared/protocol.ts";
 import { groupEvents, placeKey } from "./grouping.ts";
+import type { Folds } from "./fold.ts";
 
 export interface Turn {
   id: string;
@@ -8,8 +9,10 @@ export interface Turn {
 }
 /** noclip's notice of an agent this one started: one row until it's opened. */
 const notice = (e: TranscriptEvent) => e.kind === "user" && !!e.from?.event;
+/** About the height of a folded turn's line. */
+const line = 48;
 /** Window by whole prompt turns, keeping a code block or expanded tool intact. */
-export function turns(events: TranscriptEvent[]): Turn[] {
+export function turns(events: TranscriptEvent[], folds?: Folds): Turn[] {
   const result: Turn[] = [];
   for (const event of events) {
     // Notices that follow each other stay in one turn, so that they stand close.
@@ -25,7 +28,13 @@ export function turns(events: TranscriptEvent[]): Turn[] {
     turn.events.push(event);
   }
   for (const turn of result) {
-    for (const chunk of groupEvents(turn.events)) {
+    let drawn = turn.events;
+    if (folds?.hidden.size)
+      drawn = drawn.filter((event) => !folds.hidden.has(event.id));
+    if (folds?.top && turn === result[0]) turn.estimate += line;
+    for (const event of turn.events)
+      if (folds?.below.has(event.id)) turn.estimate += line;
+    for (const chunk of groupEvents(drawn)) {
       const steps = chunk.filter(
         (event) => event.kind === "call" || event.kind === "thinking",
       ).length;

@@ -1,7 +1,7 @@
 import "./change-card.ts";
 import "./event.ts";
 import { html, nothing } from "lit";
-import type { TranscriptEvent } from "../shared/protocol.ts";
+import type { Clip, TranscriptEvent } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
 import { repeat } from "lit/directives/repeat.js";
 import { ifDefined } from "lit/directives/if-defined.js";
@@ -10,8 +10,9 @@ import { stepIcon } from "./icons.ts";
 import { groupEvents, ownRow, placeKey } from "./grouping.ts";
 import { chatBlock, messageRow } from "./chat-view.ts";
 import type { ChatSlots } from "./chat-view.ts";
-import { answers } from "./answers.ts";
+import { answers, textAbove } from "./answers.ts";
 import { saidLine } from "./said-line.ts";
+import { noFolds, type FoldLine, type Folds } from "./fold.ts";
 
 /** Group consecutive calls/results without changing event identities or their order. */
 export function blocks(
@@ -23,6 +24,7 @@ export function blocks(
   all: TranscriptEvent[] = events,
   /** Whether the conversation has more before `all`. */
   earlier = false,
+  folds: Folds = noFolds,
 ) {
   const replaces = (event: TranscriptEvent) =>
     !!(
@@ -37,6 +39,10 @@ export function blocks(
     );
   const loaded = callNames(all);
   const answered = answers(all);
+  // Whether these are what the page begins with, or one of its later turns.
+  const first = events.some((e) => e.id === all[0]?.id);
+  // The line of a turn whose beginning isn't loaded stands above all of it.
+  const top = first ? folds.top : undefined;
   events = events.filter(
     (e) =>
       (!chat?.skipped.has(e.id) || chat.cards.has(e.id)) &&
@@ -49,14 +55,32 @@ export function blocks(
           (e.kind === "result" && !e.channel && !loaded.has(e.callId))
         )),
   );
-  return repeat(
+  let places: Map<string, number> | undefined;
+  /** What Copy takes under the answer that ends with this text: what stands above it on screen.
+   * `partly`: that may go on before what's loaded. */
+  const above = (end: string) => {
+    places ??= new Map(events.map((e, i) => [e.id, i]));
+    const { parts, open } = textAbove(events, places.get(end)!, (e) => {
+      if (chat?.cards.has(e.id)) return "other";
+      // What a hidden step presented stays on screen.
+      if (folds.hidden.has(e.id))
+        return e.kind === "result" && e.presented ? "other" : "none";
+      if (e.kind === "text") return "text";
+      return (e.kind === "thinking" && model.thinkingHidden) ||
+        (e.kind === "notice" && e.code === "channel")
+        ? "none"
+        : "other";
+    });
+    return { parts, partly: open && first && earlier };
+  };
+  const rows = repeat(
     groupEvents(events, replaces),
     (chunk) => {
       const id = chunk[0]!.id;
       const cards = chat?.cards.get(id);
       return cards?.length === 1 ? cards[0]! : placeKey(chunk[0]!);
     },
-    kept(model, chat, answered, earlier, (chunk) => {
+    kept(model, chat, answered, above, folds, (chunk) => {
       const first = chunk[0]!;
       const cards = chat?.cards.get(first.id);
       if (cards?.length) {
@@ -168,6 +192,25 @@ export function blocks(
       return html`${group}${presented}`;
     }),
   );
+  return html`${top ? workedLine(top) : nothing}${rows}`;
+}
+
+/** What a finished turn's steps and remarks stand behind, and opens and closes by. */
+function workedLine(line: FoldLine) {
+  return html`<div class="worked" data-testid="worked" data-event-id=${line.id}>
+    <button
+      type="button"
+      class="step step--summary worked-line"
+      aria-expanded=${line.open ? "true" : "false"}
+      @click=${(press: Event) =>
+        press.currentTarget!.dispatchEvent(
+          new CustomEvent("hub-fold", { bubbles: true, detail: line }),
+        )}
+    >
+      <span class="worked-words">${line.words}</span
+      ><span class="chev" aria-hidden="true"></span>
+    </button>
+  </div>`;
 }
 
 /** Whether the turn that ends the conversation with an answer of this time is the one that runs
@@ -199,18 +242,37 @@ function kept(
   model: HubStore,
   chat: ChatSlots | undefined,
   answered: ReturnType<typeof answers>,
-  earlier: boolean,
+  above: (end: string) => { parts: readonly Clip[]; partly: boolean },
+  folds: Folds,
   build: (chunk: TranscriptEvent[]) => unknown,
 ) {
   return (chunk: TranscriptEvent[]) => {
     const id = chunk[0]!.id;
-    const shown =
-      chat?.cards.has(id) || chat?.result.has(id)
-        ? build(chunk)
-        : guard([model, ...chunk], () => build(chunk));
+    const drawn = folds.hidden.size
+      ? chunk.filter((e) => !folds.hidden.has(e.id))
+      : chunk;
+    const shown = !drawn.length
+      ? nothing
+      : chat?.cards.has(id) || chat?.result.has(id)
+        ? build(drawn)
+        : guard([model, ...drawn], () => build(drawn));
+    // What a hidden step presented stays.
+    const presented =
+      drawn === chunk
+        ? nothing
+        : chunk.map((e) =>
+            folds.hidden.has(e.id) && e.kind === "result" && e.presented
+              ? html`<hub-change-card
+                  .presented=${e.presented}
+                  .model=${model}
+                ></hub-change-card>`
+              : nothing,
+          );
     const answer = answered.byID.get(chunk.at(-1)!.id);
     const due =
       answer && !(answer === answered.tail && stillRuns(model, answer.at));
-    return html`${shown}${due ? saidLine(model, answer.parts, answer.at, earlier && answer.leads) : nothing}`;
+    const line = folds.below.get(chunk.at(-1)!.id);
+    const copied = due ? above(chunk.at(-1)!.id) : undefined;
+    return html`${shown}${presented}${copied ? saidLine(model, copied.parts, answer!.at, copied.partly) : nothing}${line ? workedLine(line) : nothing}`;
   };
 }

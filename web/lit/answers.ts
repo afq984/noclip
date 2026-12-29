@@ -3,13 +3,7 @@ import type { Clip, TranscriptEvent } from "../shared/protocol.ts";
 type Said = Extract<TranscriptEvent, { kind: "text" }>;
 
 /** A turn's answer: what the agent said after its last step. */
-export type Answer = {
-  parts: Said[];
-  at: number | undefined;
-  /** It begins with the first event here: where earlier ones aren't loaded, it may have begun
-   * among those. */
-  leads: boolean;
-};
+export type Answer = { parts: Said[]; at: number | undefined };
 
 /** Whether a turn starts here. A message the harness took mid-turn starts none. */
 const starts = (e: TranscriptEvent) =>
@@ -46,12 +40,30 @@ function find(events: readonly TranscriptEvent[]): Answers {
     tail = undefined;
     if (first === end) continue;
     const parts = events.slice(first, end) as Said[];
-    const leads = first === 0;
     // One that is still being written isn't whole.
     if (parts.some((p) => p.more?.writing)) continue;
     const { id, ts } = parts.at(-1)!;
-    tail = { parts, at: ts ? Date.parse(ts) : undefined, leads };
+    tail = { parts, at: ts ? Date.parse(ts) : undefined };
     byID.set(id, tail);
   }
   return { byID, tail };
+}
+
+/** What stands directly above an answer's line: the text it ends with, at `end`, and all the
+ * agent's text before that up to the next thing on screen that isn't its text. `seen` says what
+ * each event is on screen. `open`: nothing closes it off here, so it may begin further back. */
+export function textAbove(
+  events: readonly TranscriptEvent[],
+  end: number,
+  seen: (e: TranscriptEvent) => "text" | "other" | "none",
+) {
+  const parts: Said[] = [];
+  let i = end;
+  for (; i >= 0; i--) {
+    const e = events[i]!,
+      as = seen(e);
+    if (as === "other") break;
+    if (as === "text") parts.unshift(e as Said);
+  }
+  return { parts, open: i < 0 };
 }

@@ -89,6 +89,63 @@ test("a press applies at once, and the picker stays", async ({ page }) => {
   await expect(picker(page)).toHaveCount(0);
 });
 
+for (const viewport of [
+  { width: 390, height: 844 },
+  { width: 1106, height: 723 },
+])
+  test(`no model moves as the levels go and come, ${viewport.width} px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await picking(page);
+    const places = async () => [
+      await picker(page).boundingBox(),
+      ...(await Promise.all(
+        (await models(page).all()).map((row) => row.boundingBox()),
+      )),
+    ];
+    const before = await places();
+    await model(page, "Small 1.5").click();
+    await expect(efforts(page)).toHaveCount(0);
+    expect(await places()).toEqual(before);
+    // Nor as a phone's keyboard goes, or comes.
+    await page.setViewportSize({ ...viewport, height: viewport.height - 40 });
+    await page.setViewportSize(viewport);
+    await expect.poll(places).toEqual(before);
+    await model(page, "Medium 2.0").click();
+    await expect(efforts(page)).toHaveCount(3);
+    expect(await places()).toEqual(before);
+  });
+
+test("a tick marks what's chosen, and no word moves for it", async ({
+  page,
+}) => {
+  await picking(page);
+  const words = () =>
+    picker(page)
+      .locator(".model-words, .effort-choice")
+      .evaluateAll((all) =>
+        all.map((el) => {
+          const words = document.createRange();
+          words.selectNodeContents(el);
+          words.setEndBefore(el.querySelector(".chosen") ?? el.lastChild!);
+          return words.getBoundingClientRect().x;
+        }),
+      );
+  const before = await words();
+  await expect(picker(page).locator("button:has(.chosen)")).toHaveText([
+    /^Default/,
+    "medium",
+  ]);
+  await model(page, "Medium 2.0").click();
+  await effort(page, "high").click();
+  await expect(picker(page).locator("button:has(.chosen)")).toHaveText([
+    /^Medium 2.0/,
+    "high",
+  ]);
+  expect(await words()).toEqual(before);
+});
+
 test("the rows have the sheet's whole width", async ({ page }) => {
   await picking(page);
   const [left, right] = await model(page, "Default").evaluate((row) => {
@@ -829,9 +886,53 @@ test.describe("desk", () => {
     await expect(page.locator("#composer-hint .hint-more")).toBeVisible();
     await button(page).click();
     await expect(models(page)).toHaveCount(4);
-    await picker(page).getByRole("button", { name: "Close dialog" }).click();
+    await page.keyboard.press("Escape");
     await expect(field(page)).toBeFocused();
     await expect(field(page)).toHaveValue("next");
+  });
+
+  test("it stands above its button, and nothing is dimmed", async ({
+    page,
+  }) => {
+    await picking(page);
+    const above = async () => {
+      const at = (await button(page).boundingBox())!,
+        box = (await picker(page).boundingBox())!;
+      return [box.x - at.x, at.y - box.y - box.height].map(Math.round);
+    };
+    expect(await above()).toEqual([0, 4]);
+    await expect(page.locator(".sheet-backdrop")).toHaveCSS(
+      "background-color",
+      "rgba(0, 0, 0, 0)",
+    );
+    await expect(button(page)).toHaveAttribute("aria-expanded", "true");
+    await page.setViewportSize({ width: 1000, height: 500 });
+    await expect.poll(above).toEqual([0, 4]);
+    expect((await picker(page).boundingBox())!.y).toBeGreaterThan(0);
+    // A press beside it closes it.
+    await page.mouse.click(980, 100);
+    await expect(picker(page)).toHaveCount(0);
+    await expect(field(page)).toBeFocused();
+    await expect(button(page)).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("the arrow keys go from the chosen model through the rest", async ({
+    page,
+  }) => {
+    await picking(page);
+    await page.keyboard.press("ArrowDown");
+    await expect(model(page, "Default")).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(models(page).nth(1)).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ArrowUp");
+    await expect(effort(page, "high")).toBeFocused();
+    // The levels stand side by side.
+    await page.keyboard.press("ArrowLeft");
+    await expect(effort(page, "medium")).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    await expect(effort(page, "low")).toBeFocused();
   });
 });
 
@@ -850,6 +951,7 @@ for (const [size, viewport] of [
   ["a phone", { width: 390, height: 844 }],
 ] as const)
   test.describe(`a list longer than ${size}`, () => {
+    const phone = viewport.width < 900;
     test.use({ viewport });
 
     test("scrolls above the effort, and keeps the marked model in view", async ({
@@ -904,9 +1006,13 @@ for (const [size, viewport] of [
       // It opens amid its neighbours, and the way out is there.
       expect(await seen(page, "Model 13.0")).toBe(true);
       expect(await seen(page, "Model 15.0")).toBe(true);
-      const close = picker(page).getByRole("button", { name: "Close dialog" });
-      await expect(close).toBeInViewport({ ratio: 1 });
-      await close.click({ trial: true });
+      if (phone) {
+        const close = picker(page).getByRole("button", {
+          name: "Close dialog",
+        });
+        await expect(close).toBeInViewport({ ratio: 1 });
+        await close.click({ trial: true });
+      }
       await expect(effort(page, "high")).toBeInViewport({ ratio: 1 });
       // The levels stay where they are while the models scroll.
       // A scrolled sheet may place them a part of a pixel off.

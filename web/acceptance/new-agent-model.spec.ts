@@ -371,8 +371,12 @@ test.describe("desk", () => {
     await open(page);
     await field(page).fill("next");
     await button(page).click();
+    const at = (await button(page).boundingBox())!,
+      box = (await picker(page).boundingBox())!;
+    expect(Math.round(at.y - box.y - box.height)).toBe(4);
+    expect(box.y).toBeGreaterThan(0);
     await row(page, "Medium 2.0").click();
-    await close(page);
+    await page.keyboard.press("Escape");
     await expect(field(page)).toBeFocused();
     await expect(field(page)).toHaveValue("next");
   });

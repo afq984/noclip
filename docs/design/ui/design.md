@@ -103,6 +103,22 @@ Settings; below it *Needs you*, then the machine groups. All ten fixture rows fi
   revision they were made on, and wait in the same chip as those on files, whose line says
   "Revision 2" while all are of one. Once sent they stay at their lines on that revision, with no
   frame and a grey line at the side, "Sent 14:20".
+- **More (⋯)**, at a desk: a menu 320 px wide, 4 px under its button and right-aligned with it, over
+  nothing dimmed. Rows are 32 px, words in the text colour with a small grey icon where they lead
+  away, and a grey ground under the mouse. ↑ and ↓ go through them. Escape and a press beside it close
+  it, without a ×; the button has the focus again, also after a sheet that a row opened. On a phone it
+  is a sheet with the same rows and words, 44 px high.
+- What it lists is settled as it opens: a row whose time is over is disabled, a new prompt isn't added,
+  so nothing moves under a finger. The prompts scroll by themselves and open at the newest; a row grows
+  with its prompt up to two lines, three on a phone. The rows below them are always in reach.
+- **The model picker** at a desk: 340 px wide, 4 px above the button that names the model and starting
+  where it does, over nothing dimmed and without a ×, as ⋯. ↑ and ↓ go through models and levels,
+  from the chosen model on, and ← and → through the levels. Escape and a press beside it give the
+  cursor back to the message. On a phone it is a sheet. In both it keeps the height it had with its
+  first list, so no model moves as the levels of effort go and come; what doesn't fit scrolls.
+- **Under the mouse and chosen** look different: a row under the mouse has a grey ground; the chosen one
+  has `--bg-selected` and a tick (a filled circle in questions). Neither has a frame of its own, and
+  the tick's room is there before it is, so no word moves.
 - A host agent's ⋯ has **Changes**: a sheet with its presented changes, the newest first, each with
   its title, latest revision, time, size and how many comments on it aren't sent, and **Delete…**,
   which asks first and says that those go too. Its last line says how much of the agent's room is

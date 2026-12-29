@@ -97,11 +97,14 @@ import {
 import { customElement, state } from "lit/decorators.js";
 import { live } from "lit/directives/live.js";
 import { icon } from "./icons.ts";
-import type { Key } from "../shared/protocol.ts";
+import type { Key, TranscriptEvent } from "../shared/protocol.ts";
 import { consumePushOpen } from "../client/index.ts";
 import { Connection } from "./connection.ts";
 import "./pairing.ts";
-import { identity, HubStore } from "./model.ts";
+import { echoCovered, identity, HubStore } from "./model.ts";
+import { trouble as boxTrouble } from "./box-send-view.ts";
+import { recallStep, spoken } from "./recall.ts";
+import type { Recalled } from "./recall.ts";
 import type { HubTranscript } from "./transcript.ts";
 import { awayLine } from "./transcript.ts";
 import { isNotice, sender } from "./event.ts";
@@ -166,6 +169,10 @@ export class HubApp extends SignalWatcher(LitElement) {
   @state() accessor dock: "keys" | "" = "";
   @state() accessor healthOpen = false;
   @state() accessor promptsOpen = false;
+  /** What the menu has, as it opened: nothing comes, goes or moves in it under a finger. A row
+   * whose time is over is disabled. */
+  private menuHas = { terminal: false, stop: false };
+  private menuPrompts: TranscriptEvent[] = [];
   @state() accessor boxSheet = "";
   /** Whose changes are listed in a sheet. */
   @state() private accessor changesOf:
@@ -285,6 +292,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     navigator.serviceWorker?.addEventListener("message", this.pushOpen);
     window.addEventListener("pagehide", this.saveDrafts);
     window.addEventListener("keydown", this.keyboard);
+    window.addEventListener("resize", this.placeMenu);
     window.addEventListener("dragover", this.strayFiles);
     window.addEventListener("drop", this.strayFiles);
     this.width.addEventListener("change", this.widthChanged);
@@ -306,6 +314,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     clearTimeout(this.ctrlTimer);
     window.removeEventListener("pagehide", this.saveDrafts);
     window.removeEventListener("keydown", this.keyboard);
+    window.removeEventListener("resize", this.placeMenu);
     window.removeEventListener("dragover", this.strayFiles);
     window.removeEventListener("drop", this.strayFiles);
     this.width.removeEventListener("change", this.widthChanged);
@@ -341,7 +350,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       // Taken: what stands beside the sheet lets this one go (file-view.ts).
       e.preventDefault();
       this.healthOpen = false;
-      this.promptsOpen = false;
+      this.closeMenu();
       return;
     }
     if (this.hub.over && !this.beside) return;
@@ -641,6 +650,23 @@ export class HubApp extends SignalWatcher(LitElement) {
   }
   protected willUpdate(changed: PropertyValues<this>) {
     if (changed.get("promptsOpen") || changed.get("healthOpen")) sheetGone();
+    if (this.promptsOpen && changed.has("promptsOpen")) {
+      this.placeMenu();
+      this.menuPrompts = [];
+      this.menuHas = {
+        terminal: !!forTerminal(this.hub, this.hub.agent),
+        stop: this.stoppable,
+      };
+      void this.updateComplete.then(() => {
+        const menu = this.querySelector<HTMLElement>(
+          ".sheet-backdrop--menu > .sheet",
+        );
+        const list = menu?.querySelector(".prompt-list");
+        // The newest prompt is the last.
+        if (list) list.scrollTop = list.scrollHeight;
+        if (!menu?.contains(document.activeElement)) menu?.focus();
+      });
+    }
     if (this.beside !== this.wasBeside) {
       this.wasBeside = this.beside;
       this.held = this.openerPlace();
@@ -765,6 +791,37 @@ export class HubApp extends SignalWatcher(LitElement) {
   private openBoxSheet = (event: Event) => {
     this.boxSheet = (event as CustomEvent<string>).detail;
   };
+  private get more() {
+    return this.querySelector<HTMLElement>('.conv-header [aria-label="More"]');
+  }
+  /** Says where ⋯ is: at a desk its menu stands under it (style.css). */
+  private placeMenu = () => {
+    const at = this.promptsOpen && this.more?.getBoundingClientRect();
+    if (!at) return;
+    this.style.setProperty("--menu-top", `${at.bottom}px`);
+    this.style.setProperty("--menu-right", `${innerWidth - at.right}px`);
+  };
+  /** ⋯ has the focus again; a sheet that one of the rows opens then gives it back there too. */
+  private closeMenu() {
+    if (this.promptsOpen) this.more?.focus();
+    this.promptsOpen = false;
+  }
+  /** ↑ and ↓ go through the menu's rows, as in any menu; Tab does too. */
+  private menuKeys(e: KeyboardEvent) {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const target = e.target as HTMLElement;
+    if (target.closest("select")) return;
+    const rows = [
+      ...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>(
+        "button:not(:disabled, .sheet-close)",
+      ),
+    ];
+    const next =
+      rows.indexOf(target.closest("button")!) +
+      (e.key === "ArrowDown" ? 1 : -1);
+    e.preventDefault();
+    rows.at(next < 0 ? -1 : next % rows.length)?.focus();
+  }
   private openChatSwitch = () => {
     this.managerFailed = "";
     this.promptsOpen = true;
@@ -815,6 +872,66 @@ export class HubApp extends SignalWatcher(LitElement) {
     );
   };
   /** The keys of the command menu, at a desk. False for one that's the field's. */
+  private recalled?: Recalled;
+  /** At a desk, Up in the empty field brings back what was said last, Up again what came before
+   * it, and Down leads back (recall.ts). */
+  private recallKey(e: KeyboardEvent) {
+    const up = e.key === "ArrowUp";
+    if (!up && e.key !== "ArrowDown") return;
+    if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.isComposing)
+      return;
+    const m = this.hub;
+    if (!atDesk() || m.chat.route) return;
+    const field = e.target as HTMLTextAreaElement,
+      events = m.page?.events ?? [];
+    // A message that failed wasn't said: it has Edit on its line, and no place in the order.
+    const said = spoken(events, [
+      ...m.sends.flatMap((p) =>
+        p.request.kind === "text" &&
+        !(p.result?.state === "done" && p.result.outcome !== "delivered") &&
+        !echoCovered(p, m.page)
+          ? [p.request.payload.text]
+          : [],
+      ),
+      ...m.boxSends.of(m.agent).flatMap((x) => {
+        const echo = x.state?.promptUid;
+        return boxTrouble(m, x) ||
+          (echo && events.some((got) => got.uid === echo))
+          ? []
+          : [x.text];
+      }),
+    ]);
+    const draft = m.draftKey,
+      had = field.value;
+    const back = recallStep(up, field, this.recalled, draft, said.length);
+    // Past what's loaded there may be more: it's read for the next press.
+    if (up && (back === undefined ? !had : back === said.length - 1))
+      m.earlier();
+    if (back === undefined) return;
+    e.preventDefault();
+    const put = (text: string) => {
+      // A text the hub cut arrives later: not into another draft, or over new words.
+      if (m.draftKey !== draft || field.value !== had) return;
+      field.value = text;
+      field.setSelectionRange(field.value.length, field.value.length);
+      field.scrollTop = field.scrollHeight;
+      m.setDraft(field.value);
+      this.recalled = { draft, back, text: field.value };
+      this.resizeComposer(field);
+    };
+    const clip = said.at(-1 - back);
+    if (back < 0 || !clip) put("");
+    else if (!clip.more) put(clip.text);
+    else {
+      // Nor over what was typed meanwhile, though it's gone again.
+      let typed = false;
+      field.addEventListener("input", () => (typed = true), { once: true });
+      void m.wholeText(clip.more.h).then(
+        (text) => typed || put(text),
+        () => {},
+      );
+    }
+  }
   private commandKey(
     e: KeyboardEvent,
     rows: MenuRow[],
@@ -1001,6 +1118,10 @@ export class HubApp extends SignalWatcher(LitElement) {
       !m.chat.route &&
       this.composerFocused &&
       this.commandsOff !== m.draftKey &&
+      // Nor over a message brought back, which would take the arrows that go on from it.
+      !(
+        this.recalled?.draft === m.draftKey && this.recalled.text === m.draft
+      ) &&
       open !== "answer"
         ? menuRows(m.commands.of(a), m.draft)
         : [];
@@ -1215,6 +1336,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             }}
             @keydown=${(e: KeyboardEvent) => {
               if (rows.length && this.commandKey(e, rows, marked, pick)) return;
+              this.recallKey(e);
               enterToSend(e, () => {
                 // As Send does. Never the Stop that stands there with nothing typed.
                 if (!disabled)
@@ -1514,6 +1636,8 @@ export class HubApp extends SignalWatcher(LitElement) {
         <button
           class="icon-btn"
           aria-label="More"
+          aria-haspopup="dialog"
+          aria-expanded=${this.promptsOpen}
           @click=${() => {
             this.managerFailed = "";
             this.promptsOpen = true;
@@ -1626,7 +1750,10 @@ export class HubApp extends SignalWatcher(LitElement) {
               m.setDraft(el.value);
               this.resizeComposer(el);
             }}
-            @keydown=${(e: KeyboardEvent) => enterToSend(e, () => {})}
+            @keydown=${(e: KeyboardEvent) => {
+              this.recallKey(e);
+              enterToSend(e, () => {});
+            }}
           ></textarea>
           <hub-quote .draft=${m.draftKey}></hub-quote>
           <div class="composer-hint composer-hint--whole composer-resume">
@@ -2180,28 +2307,32 @@ export class HubApp extends SignalWatcher(LitElement) {
   private sheets() {
     const m = this.hub;
     if (!this.healthOpen && !this.promptsOpen) return nothing;
-    const prompts =
-      m.page?.events.filter(
-        (e) => e.kind === "user" && e.source === "prompt" && !isNotice(e),
-      ) ?? [];
+    if (!this.menuPrompts.length)
+      this.menuPrompts =
+        m.page?.events.filter(
+          (e) => e.kind === "user" && e.source === "prompt" && !isNotice(e),
+        ) ?? [];
+    const prompts = this.menuPrompts;
     return html`<div
-      class="sheet-backdrop"
+      class=${this.healthOpen ? "sheet-backdrop" : "sheet-backdrop sheet-backdrop--menu"}
       @click=${() => {
         this.healthOpen = false;
-        this.promptsOpen = false;
+        this.closeMenu();
       }}
     >
       <section
         role="dialog"
         aria-modal="true"
+        tabindex="-1"
         aria-label=${this.healthOpen ? "Connection details" : "Conversation"}
         class=${this.healthOpen ? "sheet" : "sheet chat-sheet"}
         @click=${(e: Event) => e.stopPropagation()}
         @keydown=${(e: KeyboardEvent) => {
+          if (!this.healthOpen) this.menuKeys(e);
           if (e.key === "Escape") {
             e.preventDefault();
             this.healthOpen = false;
-            this.promptsOpen = false;
+            this.closeMenu();
           }
         }}
       >
@@ -2219,7 +2350,7 @@ export class HubApp extends SignalWatcher(LitElement) {
           autofocus
           @click=${() => {
             this.healthOpen = false;
-            this.promptsOpen = false;
+            this.closeMenu();
           }}
         >
           ${icon("close")}
@@ -2260,23 +2391,25 @@ export class HubApp extends SignalWatcher(LitElement) {
                       ? html`<p class="sheet-none">No prompts yet.</p>`
                       : nothing
                   }
-                  ${prompts.map((e) => {
-                    const at = Date.parse(e.ts ?? "");
-                    return html`<button
-                      class="prompt-row"
-                      @click=${() => {
-                        this.promptsOpen = false;
-                        void this.querySelector<HubTranscript>(
-                          "hub-transcript",
-                        )?.jumpTo(e.id);
-                      }}
-                    >
-                      <span
-                        >${e.kind === "user" && e.from ? (sender(e.from) ? html`← <bdi>${sender(e.from)}</bdi>: ` : "Sender unknown: ") : nothing}${"text" in e ? e.text : "Prompt"}</span
+                  <div class="prompt-list">
+                    ${prompts.map((e) => {
+                      const at = Date.parse(e.ts ?? "");
+                      return html`<button
+                        class="prompt-row"
+                        @click=${() => {
+                          this.closeMenu();
+                          void this.querySelector<HubTranscript>(
+                            "hub-transcript",
+                          )?.jumpTo(e.id);
+                        }}
                       >
-                      ${m.agent?.chat && e.ts && Number.isFinite(at) ? html`<time datetime=${e.ts}>${time(at)}</time>` : nothing}
-                    </button>`;
-                  })}
+                        <span
+                          >${e.kind === "user" && e.from ? (sender(e.from) ? html`← <bdi>${sender(e.from)}</bdi>: ` : "Sender unknown: ") : nothing}${"text" in e ? e.text : "Prompt"}</span
+                        >
+                        ${m.agent?.chat && e.ts && Number.isFinite(at) ? html`<time datetime=${e.ts}>${time(at)}</time>` : nothing}
+                      </button>`;
+                    })}
+                  </div>
                 </section>
                 ${
                   // Box agents start in the mode that doesn't ask, and noclip can't answer a box
@@ -2343,15 +2476,11 @@ export class HubApp extends SignalWatcher(LitElement) {
         type="button"
         class="btn btn-quiet"
         @click=${() => {
-          this.promptsOpen = false;
-          // The sheet gives the focus back to where it was as it opened.
-          this.querySelector<HTMLElement>(
-            '.conv-header [aria-label="More"]',
-          )?.focus();
+          this.closeMenu();
           this.changesOf = { box: a.box!.box, agent: a.box!.agent };
         }}
       >
-        Changes
+        ${icon("diff")}Changes
       </button>
     </div>`;
   }
@@ -2363,11 +2492,11 @@ export class HubApp extends SignalWatcher(LitElement) {
         type="button"
         class="btn btn-quiet"
         @click=${() => {
-          this.promptsOpen = false;
+          this.closeMenu();
           this.renaming = { m: a.m, term: a.term };
         }}
       >
-        Rename
+        ${icon("edit")}Rename
       </button>
     </div>`;
   }
@@ -2378,12 +2507,15 @@ export class HubApp extends SignalWatcher(LitElement) {
       this.agentStop = { ...a.box!, resume: true };
     else m.catchUps.press(m, a);
   }
+  private get stoppable() {
+    const m = this.hub;
+    return !!stoppableAgent(m, m.agent) && !m.agentStops.of(m.agent!)?.waiting;
+  }
   /** What leaves this app's hands, apart from the rest of ⋯. The Stop comes last: it ends the
    * agent, so it isn't what the finger finds first. */
   private sheetEnd() {
     const m = this.hub,
-      terminal = forTerminal(m, m.agent),
-      stop = stoppableAgent(m, m.agent) && !m.agentStops.of(m.agent!)?.waiting;
+      { terminal, stop } = this.menuHas;
     if (!terminal && !stop) return nothing;
     return html`<div class="sheet-end">
       ${
@@ -2391,12 +2523,13 @@ export class HubApp extends SignalWatcher(LitElement) {
           ? html`<button
               type="button"
               class="btn btn-quiet"
+              ?disabled=${!forTerminal(m, m.agent)}
               @click=${() => {
-                this.promptsOpen = false;
+                this.closeMenu();
                 this.terminalFor = m.agent!.box;
               }}
             >
-              Continue in a terminal…
+              ${icon("term")}Continue in a terminal…
             </button>`
           : nothing
       }
@@ -2405,13 +2538,13 @@ export class HubApp extends SignalWatcher(LitElement) {
           ? html`<button
               type="button"
               class="btn btn-quiet sheet-stop"
-              ?disabled=${!m.online}
+              ?disabled=${!m.online || !this.stoppable}
               @click=${() => {
-                this.promptsOpen = false;
+                this.closeMenu();
                 this.agentStop = m.agent!.box;
               }}
             >
-              Stop agent…
+              ${icon("stop")}Stop agent…
             </button>`
           : nothing
       }

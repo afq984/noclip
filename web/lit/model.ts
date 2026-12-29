@@ -374,6 +374,11 @@ export class HubStore extends HubState {
   get canReadEarlier() {
     return this.online && !!this.opened?.answered && !this.earlierPending;
   }
+  /** Whether the hub has answered the opening of the conversation on screen: what was there
+   * before may be kept from an earlier one. */
+  get answeredOpen() {
+    return !!this.opened?.answered;
+  }
   /** The boxes whose stopped agents this page has shown unasked (showsStopped). */
   readonly stoppedKeptOpen = new Set<string>();
   /** What the reader has opened, by `uid`, to stay open when a page replaces another. */
@@ -2746,7 +2751,9 @@ export class HubStore extends HubState {
   }
   /** Reads what is before the page on screen, unless that is on its way. A page with only
    * steps is followed at once by the one before it, five of them at most. */
-  earlier() {
+  /** Reads the messages before those loaded. A reply that holds only steps is followed by up to
+   * `more` further reads. */
+  earlier(more = 4) {
     if (this.chat.filter === "chat") {
       void this.chat.loadHistory(true);
       return;
@@ -2757,7 +2764,7 @@ export class HubStore extends HubState {
     }
     const page = this.page;
     if (page && this.online && !page.fromStart && !this.earlierPending)
-      this.askEarlier(page, 4);
+      this.askEarlier(page, more);
   }
   private askEarlier(page: Page, left: number) {
     const id = this.id();

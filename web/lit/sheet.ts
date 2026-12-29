@@ -18,9 +18,12 @@ export class SheetElement extends SignalWatcher(LitElement) {
       event.stopPropagation();
       this.close();
     }
+    this.keys(event);
     // Enter held on what opened the sheet would close and open it over and over.
     if (event.key === "Enter" && event.repeat) event.preventDefault();
   };
+  /** What other keys do in it. */
+  protected keys(_event: KeyboardEvent) {}
   protected createRenderRoot() {
     return this;
   }
@@ -47,8 +50,12 @@ export class SheetElement extends SignalWatcher(LitElement) {
   protected firstUpdated() {
     this.querySelector<HTMLElement>(".sheet-close")?.focus();
   }
-  protected sheet(label: string, content: TemplateResult) {
-    return html`<div class="sheet-backdrop" @click=${() => this.close()}>
+  /** `kind`: another class of its backdrop. */
+  protected sheet(label: string, content: TemplateResult, kind = "") {
+    return html`<div
+      class="sheet-backdrop ${kind}"
+      @click=${() => this.close()}
+    >
       <section
         class="sheet"
         role="dialog"

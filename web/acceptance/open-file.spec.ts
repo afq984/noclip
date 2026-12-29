@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "../shared/browser-test.ts";
+import { unfold } from "../shared/folded.ts";
 import type { TranscriptEvent } from "../shared/protocol.ts";
 
 // "Open file" in an opened Read, Edit or Write step of a host agent.
@@ -116,6 +117,7 @@ test("a Read from the top, an Edit and a Write open the file", async ({
       [call(3, { tool: "edit", name: "Write" }), result(3)],
     ]),
   );
+  await unfold(page);
   for (const name of ["Read", "Edit", "Write"]) {
     await row(page, name).click();
     await button(page).click();
@@ -166,6 +168,7 @@ test("other steps, and a path that isn't whole, have no such button", async ({
       [call(3, { tool: "delete", name: "Delete" }), result(3)],
     ]),
   );
+  await unfold(page);
   for (const name of ["Bash", "Read", "Delete"]) await row(page, name).click();
   await expect(transcript(page).getByTestId("tool-body").last()).toBeVisible();
   await expect(anyButton(page)).toHaveCount(0);
