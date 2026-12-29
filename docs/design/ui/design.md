@@ -103,6 +103,13 @@ Settings; below it *Needs you*, then the machine groups. All ten fixture rows fi
   revision they were made on, and wait in the same chip as those on files, whose line says
   "Revision 2" while all are of one. Once sent they stay at their lines on that revision, with no
   frame and a grey line at the side, "Sent 14:20".
+- **Sheets** with one thing to do have its button at the end, 24 px below the words: at the right at a
+  desk, across the sheet on a phone. Explanations are muted; what one loses or risks is in the text
+  colour. A second thing to do ("Delete box…") is a row under a line at the foot, as in "⋯".
+- **Marks among words** are drawn (`marked` in icons.ts), as each device draws characters such as ◷ and
+  ✕ in its own way.
+- **New agent**, at a desk: places and message stand near the middle of a high window, and grow upwards.
+  "Where", the places' icons, the notes and what's typed have one left edge.
 - **More (⋯)**, at a desk: a menu 320 px wide, 4 px under its button and right-aligned with it, over
   nothing dimmed. Rows are 32 px, words in the text colour with a small grey icon where they lead
   away, and a grey ground under the mouse. ↑ and ↓ go through them. Escape and a press beside it close
@@ -139,7 +146,7 @@ white card (15 % in dark) with a hairline ring, so the two differ. Line 1: a 12 
 CSS-shape mark, the name (14/20, 500) and "Word · age" (12 px) on the right; the name gives way
 first. Line 2: 12 px muted with an ellipsis; in *Needs you* it starts with the box or machine and is
 full-contrast. Marks: ▲ blocked, ✕ error,
-● done, half disc working, ring idle, dashed ring unknown, bar ended; flags ■ unseen, ✎ draft. A
+● done, half disc working, ring idle, dashed ring unknown, bar ended; flags ■ unseen, a pencil for a draft. A
 blocked agent keeps a one-line slot in its group, so the group never moves. Group headers: T3 Code's
 section labels, 12 px medium muted, 32 px with a mouse and 44 px on touch; their arrow is a drawn
 14 px mark, never a letter, which a font places as it likes. The sidebar's icon buttons are 28 px with
@@ -169,8 +176,8 @@ text starts.
   library); an unknown language stays plain.
 - **Tool steps:** T3 Code's quiet work-log rows: muted, no box or hairlines, an 8 px radius on hover.
   Each row: a 16 px outline picture of its kind (`stepIcon` in icons.ts, drawn for noclip, all with one
-  stroke and in the row's own colour), tool word, target (mono 12 px on the word's baseline, ellipsis), a chip on the right ("✕ exit
-  1" in danger, "+4 −1", "212 lines", "waiting for you"), and the arrow, always drawn at the end; 44 px
+  stroke and in the row's own colour), tool word, target (mono 12 px on the word's baseline, ellipsis), a chip on the right ("exit
+  1" in danger with a drawn cross, "+4 −1", "212 lines", "waiting for you"), and the arrow, always drawn at the end; 44 px
   on touch, 32 px under `pointer: fine`. Three or more fold to "3 steps 2 commands, 1 read" under a
   picture of layers, with "1 failed" as a grey chip. Expanded: the row has the whole path or command,
   on several lines if needed, to be selected and copied, and stays where it was pressed. Below it one
@@ -296,7 +303,7 @@ text starts.
   the prompt". After "No, tell Claude why" it is focused with "Tell Claude what to
   do instead".
 - **Pending local echo:** the user block with a dashed border at full contrast.
-  A 13 px caption sits under it: "◷ Queued · sends when the turn ends" with Cancel, "Sending…" or
+  A 13 px caption sits under it: "Queued · sends when the turn ends" after a drawn clock, with Cancel, "Sending…" or
   "✓ Sent 14:03".
 - **Refusals:** a danger note with Review, Queue and Edit.
 - **Key pad:** Screen view only. Five 44 px columns, with Enter away from the arrows. It takes the

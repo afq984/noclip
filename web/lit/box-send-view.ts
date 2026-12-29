@@ -1,4 +1,5 @@
 import "./comment-list.ts";
+import { marked } from "./icons.ts";
 import { boxMachine } from "../shared/box-address.ts";
 import "./attachments.ts";
 import { carryOpen, saidByUser } from "./own-fold.ts";
@@ -215,7 +216,7 @@ export function boxPending(
             </button>
           </div>`
         : html`<div class="msg-meta">
-            ${progress(model, m)}
+            ${marked(progress(model, m))}
             ${
               cancel
                 ? html`<button

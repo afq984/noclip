@@ -1,0 +1,96 @@
+import { test, expect } from "../shared/browser-test.ts";
+import type { Page } from "@playwright/test";
+
+// Sheets with one thing to do look alike (docs/design/ui/design.md, Sheets).
+
+const url = (path: string) => `${path}?mock=1&scenario=box-host-mixed`;
+const row = async (page: Page, name: string) => {
+  await page.goto(url("/a/box:host/a-2-idle"));
+  await expect(page.getByTestId("app-ready")).toBeAttached();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name, exact: true }).click();
+};
+const sheets = [
+  ["Stop agent", (page: Page) => row(page, "Stop agent…"), "Stop agent"],
+  ["Rename agent", (page: Page) => row(page, "Rename"), "Save"],
+  [
+    "New box",
+    async (page: Page) => {
+      await page.goto(url("/"));
+      await page.getByRole("button", { name: "New box" }).click();
+    },
+    "Create box",
+  ],
+] as const;
+
+for (const [size, viewport] of [
+  ["a desk", { width: 1106, height: 723 }],
+  ["a phone", { width: 390, height: 844 }],
+] as const)
+  for (const [name, open, act] of sheets)
+    test(`the button of "${name}" on ${size}`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await open(page);
+      const sheet = page.getByRole("dialog", { name });
+      const button = sheet.getByRole("button", { name: act, exact: true });
+      await expect(button).toBeVisible();
+      const [left, right, above] = await button.evaluate((el) => {
+        const sheet = el.closest(".sheet")!,
+          { paddingLeft, borderLeftWidth } = getComputedStyle(sheet),
+          edge = parseFloat(paddingLeft) + parseFloat(borderLeftWidth),
+          box = sheet.getBoundingClientRect(),
+          own = el.getBoundingClientRect(),
+          before = el.previousElementSibling!.getBoundingClientRect();
+        return [
+          own.left - box.left - edge,
+          box.right - own.right - edge,
+          own.top - before.bottom,
+        ];
+      });
+      expect(right).toBeCloseTo(0, 0);
+      expect(above).toBeCloseTo(24, 0);
+      if (viewport.width < 900) expect(left).toBeCloseTo(0, 0);
+      else expect(left).toBeGreaterThan(100);
+    });
+
+test("Delete box… is a plain row that starts where the sheet's words do", async ({
+  page,
+}) => {
+  await page.goto("/?mock=1&scenario=box-agent-working");
+  await expect(page.getByTestId("app-ready")).toBeAttached();
+  await page.evaluate(() => {
+    const m = document.querySelector("hub-agents")!.model;
+    m.boxSupport = { ...m.boxSupport!, delete: true };
+  });
+  await page.getByRole("button", { name: "Box agent-working actions" }).click();
+  const button = page.getByRole("button", { name: "Delete box…" });
+  await expect(button).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(button).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
+  const off = await button.evaluate((el) => {
+    const words = document.createRange();
+    words.selectNodeContents(el);
+    const title = el.closest(".sheet")!.querySelector("h2")!;
+    return (
+      words.getBoundingClientRect().left - title.getBoundingClientRect().left
+    );
+  });
+  expect(off).toBeCloseTo(0, 0);
+});
+
+test("a waiting message's clock and a draft's pencil are drawn", async ({
+  page,
+}) => {
+  await page.goto(url("/a/box:host/a-6-working"));
+  await expect(page.getByTestId("app-ready")).toBeAttached();
+  const field = page.getByTestId("composer-input");
+  await field.fill("Also check the importer.");
+  await page.getByTestId("composer-send").click();
+  const waits = page.locator(".msg-meta", { hasText: "Waiting" });
+  await expect(waits.locator(".drawn svg")).toBeVisible();
+  await expect(waits).not.toContainText("◷");
+  await page.setViewportSize({ width: 1106, height: 723 });
+  await field.fill("And");
+  const pencil = page.getByLabel("Draft saved").first();
+  await expect(pencil.locator("svg")).toBeVisible();
+  expect((await pencil.boundingBox())!.width).toBeGreaterThanOrEqual(12);
+});

@@ -2074,7 +2074,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             !m.online && (this.query.trim() || searching)
             ? nothing
             : html`<div class="empty">
-                <span class="empty-mark">◷</span>
+                <span class="empty-mark">${icon("history")}</span>
                 <h2>
                   ${
                     searching
@@ -2565,7 +2565,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                 this.agentStop = m.agent!.box;
               }}
             >
-              ${icon("stop")}Stop agent…
+              ${icon("end")}Stop agent…
             </button>`
           : nothing
       }

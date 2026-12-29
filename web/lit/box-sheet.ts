@@ -43,7 +43,7 @@ export class HubBoxSheet extends SheetElement {
     const { box, offer, remove } = shown;
     const m = this.model;
     const button = html`<button
-      class="btn delete-box"
+      class="btn ${this.asking ? "" : "btn-quiet "}delete-box"
       data-once
       ?disabled=${!m.online}
       @click=${async () => {
@@ -74,12 +74,14 @@ export class HubBoxSheet extends SheetElement {
             logins copied into it. They can't be brought back.
           </p>
           ${agents.some((a) => messagesWait(m, a)) ? html`<p>Messages that haven't gone in are deleted too.</p>` : nothing}
-          <p>Nothing on Host is deleted.</p>
-          ${m.online ? nothing : html`<p>Needs a live connection</p>`}
-          <button class="btn cancel" @click=${() => this.close()}>
-            Cancel
-          </button>
-          ${button}`,
+          <p class="muted">Nothing on Host is deleted.</p>
+          ${m.online ? nothing : html`<p class="muted">Needs a live connection</p>`}
+          <div class="sheet-acts">
+            <button class="btn cancel" @click=${() => this.close()}>
+              Cancel
+            </button>
+            ${button}
+          </div>`,
       );
     }
     const deletion = remove
@@ -89,7 +91,7 @@ export class HubBoxSheet extends SheetElement {
       return this.sheet(
         `Box ${box.label}`,
         html`<h2 class="box-sheet-title">${box.label} · ${boxNote(box)}</h2>
-          ${m.online ? nothing : html`<p>Needs a live connection</p>`}${deletion}`,
+          ${m.online ? nothing : html`<p class="muted">Needs a live connection</p>`}${deletion}`,
       );
     const pending = m.online ? m.boxAsks.pending(box) : undefined;
     const why = boxSheetWhy(box);
@@ -125,7 +127,7 @@ export class HubBoxSheet extends SheetElement {
               </p>`
             : nothing
         }
-        ${m.online ? nothing : html`<p>Needs a live connection</p>`}
+        ${m.online ? nothing : html`<p class="muted">Needs a live connection</p>`}
         <button
           class="btn box-sheet-act"
           data-once

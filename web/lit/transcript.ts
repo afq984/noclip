@@ -25,7 +25,7 @@ import { startedBy, subagentOf } from "./subagent.ts";
 import { subagentEmpty, subagentWorking } from "./subagent-view.ts";
 import { taskLine } from "./task-line.ts";
 import { leftLine } from "./left-line.ts";
-import { icon } from "./icons.ts";
+import { icon, marked } from "./icons.ts";
 import { boxHold } from "./boxes.ts";
 import { boxEnd, closedQuestions } from "./box-end.ts";
 import { boxPending } from "./box-send-view.ts";
@@ -132,7 +132,7 @@ function pendingView(p: Pending, model: HubStore) {
     </div>
     <div class="msg-meta">
       ${p.state === "sending" ? html`<span class="spinner" aria-hidden="true"></span>` : nothing}
-      ${p.state === "held" ? "◷ Held on this device" : p.state === "queued" ? (model.agent?.box ? `◷ Waiting · goes in ${goesInMidTurn(model, model.agent) ? "at a safe point" : "after this turn"}` : "◷ Queued · sends when the turn ends") : p.state === "done" ? (p.result?.state === "done" && p.result.outcome === "delivered" ? `✓ ${model.agent?.box ? "Taken by the agent" : "Sent"} ${time(p.result.at)}` : "Delivery receipt") : "Sending…"}
+      ${p.state === "held" ? marked("◷ Held on this device") : p.state === "queued" ? marked(model.agent?.box ? `◷ Waiting · goes in ${goesInMidTurn(model, model.agent) ? "at a safe point" : "after this turn"}` : "◷ Queued · sends when the turn ends") : p.state === "done" ? (p.result?.state === "done" && p.result.outcome === "delivered" ? `✓ ${model.agent?.box ? "Taken by the agent" : "Sent"} ${time(p.result.at)}` : "Delivery receipt") : "Sending…"}
       ${!refused && (p.state === "held" || p.state === "queued") ? html`<button class="btn btn-quiet" data-once @click=${() => model.cancel(p)}>Cancel</button>` : nothing}
     </div>
     ${

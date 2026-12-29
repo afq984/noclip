@@ -100,7 +100,7 @@ export class HubTerminalSheet extends SheetElement {
               both open, messages get lost.
             </p>`
       }
-      <p>Run this on the computer noclip runs on:</p>
+      <p class="muted">Run this on the computer noclip runs on:</p>
       ${command}
       <p>
         To come back, end it in the terminal, then press Resume here. Never use
@@ -122,7 +122,7 @@ export class HubTerminalSheet extends SheetElement {
       ${messagesWait(m, a) ? html`<p>${waitingNote}</p>` : nothing}
       ${trouble ? html`<p role="alert">${trouble.text}</p>` : nothing}
       ${warning ? html`<p class="terminal-warning">${warning}</p>` : nothing}
-      ${m.online ? nothing : html`<p>Needs a live connection</p>`}
+      ${m.online ? nothing : html`<p class="muted">Needs a live connection</p>`}
       <button
         class="btn box-sheet-act"
         data-once

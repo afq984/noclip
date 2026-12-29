@@ -296,4 +296,16 @@ test("New agent has its back arrow where other pages do, and one left edge", asy
   expect(await left(".new-agent .place > svg")).toBe(where);
   // "Choose where it should run.", with no mark before it.
   expect(await left(".host-note > span:not([data-unsaid])")).toBe(where);
+  // So does what's typed.
+  const typed = await page
+    .locator(".new-composer textarea")
+    .evaluate((field) => {
+      const { paddingLeft, borderLeftWidth } = getComputedStyle(field);
+      return Math.round(
+        field.getBoundingClientRect().left +
+          parseFloat(paddingLeft) +
+          parseFloat(borderLeftWidth),
+      );
+    });
+  expect(typed).toBe(where);
 });

@@ -708,6 +708,30 @@ hub-agents .pane-header .reload {
     display: none;
   }
 }
+/* A drawn mark among words (icons.ts), centred on their line. */
+.drawn {
+  display: inline-flex;
+  flex: none;
+  vertical-align: -0.2em;
+  margin-right: 0.25em;
+}
+.drawn > svg {
+  width: 1.2em;
+  height: 1.2em;
+}
+:is(p, .flags, .chip) > .drawn {
+  margin-right: 0;
+}
+.msg-meta > .drawn {
+  margin-right: calc(-1 * var(--space-1));
+}
+.empty-mark {
+  color: var(--text-muted);
+}
+.empty-mark > svg {
+  width: 28px;
+  height: 28px;
+}
 .row .flags {
   color: var(--text-muted);
   font-size: var(--text-sm);
@@ -802,8 +826,32 @@ hub-agents .pane-header .reload {
   max-width: 100%;
   white-space: normal;
 }
-.box-sheet-title + .box-sheet-act {
-  margin-top: var(--space-4);
+/* What a sheet is for stands at its end, apart from the words: at the right at a desk, and across
+   it on a phone. */
+.box-sheet-act,
+.sheet-acts {
+  display: flex;
+  width: 100%;
+  margin-top: var(--space-5);
+}
+.sheet-acts {
+  gap: var(--space-2);
+}
+.sheet-acts > .btn {
+  flex: 1;
+}
+@media (min-width: 900px) {
+  .box-sheet-act {
+    width: fit-content;
+    max-width: 100%;
+    margin-left: auto;
+  }
+  .sheet-acts {
+    justify-content: flex-end;
+  }
+  .sheet-acts > .btn {
+    flex: none;
+  }
 }
 /* The screen itself is the conversation's pane, whatever element holds it. */
 hub-new-agent {
@@ -841,6 +889,10 @@ hub-new-agent {
   .new-agent-back {
     display: none;
   }
+  /* Nearer the middle of a high window. It still grows upwards only: the message stays put. */
+  .new-agent {
+    padding-bottom: clamp(0px, 50dvh - 18rem, 14rem);
+  }
 }
 /* Under the places on New agent: what the selected place can reach, and why the files can't go yet. */
 .start-notes {
@@ -848,7 +900,7 @@ hub-new-agent {
   grid-auto-rows: minmax(var(--leading-sm), auto);
   /* Its words start where "Where" and the places' marks do, and run to the message's edge: a
      narrow phone needs the width. */
-  padding-left: var(--space-2);
+  padding-left: 14px;
 }
 .start-notes > :is(.host-note, .start-why) {
   margin-right: 0;
@@ -891,8 +943,9 @@ hub-new-agent {
   margin: auto auto
     clamp(0px, var(--app-height, 100dvh) - 25rem, var(--space-3));
 }
+/* All of it starts where the message's own words do. */
 .places-h {
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-3) var(--space-2) 18px;
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   font-weight: var(--weight-medium);
@@ -905,7 +958,7 @@ hub-new-agent {
   column-gap: var(--space-3);
   width: 100%;
   min-height: var(--target);
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-3) var(--space-2) 18px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -1132,7 +1185,8 @@ hub-new-agent {
   border: 0;
 }
 .new-box-form .box-sheet-act {
-  justify-self: start;
+  /* With the form's own gap, as far from the words as on other sheets. */
+  margin-top: calc(var(--space-5) - var(--space-3));
 }
 .new-box-form .box-sheet-act .spinner {
   margin-right: var(--space-2);
@@ -4899,6 +4953,10 @@ summary {
 .turn-failed .start-failed-head {
   font-size: var(--text-md);
   line-height: var(--leading-ui);
+}
+/* It stands apart from the answer's time and Copy above it. */
+.said-line + hub-event:has(.turn-failed) {
+  margin-top: var(--space-4);
 }
 /* A button that's only words starts where the words above it do. */
 .start-failed .btn-quiet {

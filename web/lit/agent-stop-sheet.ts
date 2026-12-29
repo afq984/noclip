@@ -58,7 +58,7 @@ export class HubAgentStopSheet extends SheetElement {
         <p class="muted"><bdi>${name}</bdi></p>
         ${
           this.resume
-            ? html`<p>
+            ? html`<p class="muted">
                   The agent starts again and then knows what was said in the
                   terminal.
                 </p>
@@ -91,7 +91,7 @@ export class HubAgentStopSheet extends SheetElement {
         }
         ${messagesWait(m, a) ? html`<p>${waitingNote}</p>` : nothing}
         ${warning ? html`<p class="terminal-warning">${warning}</p>` : nothing}
-        ${m.online ? nothing : html`<p>Needs a live connection</p>`}
+        ${m.online ? nothing : html`<p class="muted">Needs a live connection</p>`}
         <button
           class="btn box-sheet-act"
           data-once

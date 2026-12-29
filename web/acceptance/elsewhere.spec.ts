@@ -64,7 +64,7 @@ test("a session open in a terminal too: the strip, and what waits", async ({
   await expect(hint(page)).toHaveText("Goes in once the terminal is closed");
   await say(page, "and add a test");
   await expect(waiting(page)).toContainText(
-    "◷ Waits until the terminal is closed",
+    "Waits until the terminal is closed",
   );
   // The program is gone and nothing was written: the strip goes.
   await scene(page, { elsewhere: undefined as never });
@@ -249,7 +249,7 @@ test("a terminal open while the agent works: said before it's lost", async ({
   await expect(strip(page).getByRole("button")).toHaveCount(0);
   await say(page, "go on");
   await expect(waiting(page)).toContainText(
-    "◷ Waits until the terminal is closed",
+    "Waits until the terminal is closed",
   );
 });
 
