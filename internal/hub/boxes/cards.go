@@ -22,7 +22,7 @@ func (m *Manager) markPresented(ctx context.Context, k viewKey, past transcript.
 	for _, entry := range entries {
 		for _, e := range entry.Events {
 			r := e.Result
-			if r == nil || !strings.Contains(r.Text, "Presented change ") {
+			if r == nil || r.Script || !strings.Contains(r.Text, "Presented change ") {
 				continue
 			}
 			lines := presentedLine.FindAllStringSubmatch(r.Text, 2)

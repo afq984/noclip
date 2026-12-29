@@ -250,29 +250,17 @@ func entry(ctx context.Context, r *jsonl.Reader, row jsonl.Row) (conv.Entry, err
 	if row.TooLarge || dense(row.Data) {
 		return tooLarge()
 	}
+	if again, err := rows.Repeated(ctx, r, row); err != nil || again {
+		return e, err
+	}
 	v, err := transcript.Decode(row.Data)
 	if err != nil {
 		return e, nil
 	}
 	p := v.Get("payload")
 	turn := p.Get("internal_chat_message_metadata_passthrough", "turn_id").String()
-	typ := p.Get("type").String()
-	if v.Get("type").String() == "response_item" {
-		exec := typ == "function_call" && p.Get("name").String() == "exec_command"
-		if turn != "" && (exec || typ == "function_call_output") {
-			call := p.Get("call_id").String()
-			found, err := completedCommand(ctx, r, row, turn, call, exec)
-			// A background command files its interim output before completion.
-			if !exec && !found && err == nil {
-				found, err = completedCommand(ctx, r, row, turn, call, true)
-			}
-			if err != nil || found {
-				return e, err
-			}
-		}
-		if denseToolJSON(p) {
-			return tooLarge()
-		}
+	if v.Get("type").String() == "response_item" && denseToolJSON(p) {
+		return tooLarge()
 	}
 	e.Events = rows.Parse(v, transcript.Context{Off: e.ID})
 	name := cmp.Or(turnRow(v, e.ID), p.Get("item", "id").String(), p.Get("id").String())
@@ -325,51 +313,6 @@ func linkPrompt(r *jsonl.Reader, off int64, turn string, u *transcript.UserMsg) 
 	if item.Get("type").String() == "UserMessage" && uuid.MatchString(client) &&
 		(len(content) == 1 || len(content) == 2 && content[1].Get("type").String() == "skill") && content[0].Get("type").String() == "text" && content[0].Get("text").String() == u.Text {
 		u.Sends = []string{client}
-	}
-	return false, nil
-}
-
-// The same exec_command occurs as a function call, a structured pair
-// and a function output (even an approval failure looks successful there).
-// Keep the pair. Check across page boundaries, in either direction, with
-// bounded lookaround. Without evidence, preserve the original parser rows.
-func completedCommand(ctx context.Context, r *jsonl.Reader, row jsonl.Row, turn, call string, forward bool) (bool, error) {
-	step, at := r.Prev, row.Off
-	if forward {
-		step, at = r.Next, row.Next
-	}
-	for left, n := 1<<20, 0; call != "" && left > 0 && n < 32; n++ {
-		if err := ctx.Err(); err != nil {
-			return false, err
-		}
-		other, ok, err := step(at)
-		if err != nil || !ok || other.TooLarge || dense(other.Data) {
-			return false, err
-		}
-		var v struct {
-			Type    string
-			Payload struct {
-				Type string
-				Turn string `json:"turn_id"`
-				Item struct{ Type, ID string }
-			}
-		}
-		if json.Unmarshal(other.Data, &v) == nil && v.Type == "event_msg" {
-			p := v.Payload
-			switch p.Type {
-			case "task_started", "task_complete", "turn_aborted":
-				return false, nil
-			case "item_completed":
-				if p.Turn == turn && p.Item.Type == "CommandExecution" && p.Item.ID == call {
-					return true, nil
-				}
-			}
-		}
-		left -= len(other.Data)
-		at = other.Off
-		if forward {
-			at = other.Next
-		}
 	}
 	return false, nil
 }

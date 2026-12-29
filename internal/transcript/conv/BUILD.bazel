@@ -41,6 +41,7 @@ go_test(
         "prompts_test.go",
         "properties_test.go",
         "read_test.go",
+        "repeated_test.go",
         "watch_test.go",
     ],
     data = ["//internal/transcript:testdata"],  # keep

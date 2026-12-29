@@ -288,6 +288,7 @@ go_test(
         "//internal/testherdr",
         "//internal/transcript",
         "//internal/transcript/claude",
+        "//internal/transcript/codex",
         "//internal/transcript/conv",
         "@org_golang_x_sys//unix",
     ],

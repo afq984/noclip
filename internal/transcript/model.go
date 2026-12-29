@@ -288,6 +288,9 @@ type ToolResult struct {
 	Images  []Image `json:"images,omitempty"`
 	Answers []QA    `json:"answers,omitempty"`
 	AgentID string  `json:"agentId,omitempty"`
+	// Script says that this is what a script printed. The commands it ran have
+	// results of their own, with the same words.
+	Script bool `json:"-"`
 	// Approved is the plan that the user approved, in place of the text, and Said what
 	// they said as they turned a call down. A tool can print the same words: they are
 	// the user's only in the result of a Proposal.

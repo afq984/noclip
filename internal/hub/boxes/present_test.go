@@ -10,6 +10,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/history"
 	"github.com/afq984/noclip/internal/msgwire"
 	"github.com/afq984/noclip/internal/transcript"
+	"github.com/afq984/noclip/internal/transcript/codex"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
@@ -134,6 +135,24 @@ func TestPresentedCards(t *testing.T) {
 	got := past([]transcript.Event{{Result: &transcript.ToolResult{Clip: transcript.Clip{Text: first}}}})
 	if got[0].Result.Presented == nil {
 		t.Fatal(session)
+	}
+	// A Codex script prints what its command printed: one card for both.
+	words := string(asJSON(first))
+	cards := 0
+	for _, row := range []string{
+		`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"i","command":["sh","-c","git diff | noclip-msg present"],"status":"completed","exit_code":0,"aggregated_output":` + words + `}}}`,
+		`{"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"s","output":[{"type":"input_text","text":"Script completed"},{"type":"input_text","text":` + words + `}]}}`,
+	} {
+		v, err := transcript.Decode([]byte(row))
+		check(t, err)
+		for _, e := range past(codex.Parse(v, transcript.Context{})) {
+			if e.Result != nil && e.Result.Presented != nil {
+				cards++
+			}
+		}
+	}
+	if cards != 1 {
+		t.Fatal(cards)
 	}
 	check(t, changes.Delete(t.Context(), f.db, "host", 1))
 	if a := string(asJSON(card(who.Agent, first))); a != `{"change":"c1","revision":1,"deleted":true}` {

@@ -325,6 +325,7 @@ func (r Resolver) Service(l Located) Service {
 		s.Root = filepath.Join(home, ".codex/sessions")
 		s.Parser = codex.Parse
 		s.PV = codex.Version
+		s.repeated = codex.Repeated
 	}
 	if strings.HasPrefix(l.Key, "claude/") {
 		s.Root = filepath.Join(home, ".claude/projects")

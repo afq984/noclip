@@ -9,8 +9,13 @@ import (
 // A row's preview is independent of paging direction and requested page size.
 // Keep 40 KiB for its events and referenced agents, leaving room for page metadata.
 // Bodies displaced from a preview are always available through a More handle.
-func (s Service) pageRow(row jsonl.Row, gen string, agents map[string]AgentInfo) []transcript.Event {
-	events := s.shown(row)
+func (s Service) pageRow(r *jsonl.Reader, row jsonl.Row, agents map[string]AgentInfo) ([]transcript.Event, error) {
+	if s.repeated != nil {
+		if again, err := s.repeated(s.context(), r, row); err != nil || again {
+			return nil, err
+		}
+	}
+	gen, events := r.Gen, s.shown(row)
 	transcript.Trim(events, s.Key, gen)
 	size := func() int {
 		return replyBytes(struct {
@@ -27,9 +32,9 @@ func (s Service) pageRow(row jsonl.Row, gen string, agents map[string]AgentInfo)
 		}
 	}
 	if shrink(events, transcript.Handles(s.Key, gen), size) {
-		return events
+		return events, nil
 	}
-	return s.smallRow(row, gen)
+	return s.smallRow(row, gen), nil
 }
 
 // shrink cuts the previews of one row's events further until size is at most
