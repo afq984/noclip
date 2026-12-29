@@ -369,6 +369,80 @@ for (const size of sizes) {
       await expect(mounts(fresh)).toHaveCount(1);
     });
 
+    test("an Add that waits takes no other choice, and is refused by its own folder", async ({
+      page,
+    }) => {
+      await open(page);
+      // An agent that Host has run.
+      await page.evaluate(() =>
+        window.__mockHub!.upsert(
+          [
+            {
+              m: "box:host",
+              term: "a-9000",
+              name: "notes",
+              kind: "claude",
+              agent: "claude",
+              box: { box: "host", agent: "a-9000" },
+              status: "idle",
+              since: 0,
+              cwd: "~/d/notes",
+            },
+          ],
+          [],
+        ),
+      );
+      const fresh = await newBox(page);
+      await add(page, fresh, "~/d/noclip");
+      // It opens on ~/d, which holds the folder just added: the Add of it will be refused.
+      const picking = await picker(page, fresh);
+      const row = picking
+        .getByRole("list", { name: "Used before" })
+        .getByRole("button", { name: /notes/ });
+      await page.evaluate(() => window.__mockHub!.holdBoxRequests(true));
+      await picking
+        .getByRole("button", { name: "Add ~/d", exact: true })
+        .click();
+      await expect(row).toBeDisabled();
+      // The list itself goes on, as it did: the words that come late are of ~/d alone.
+      await picking
+        .getByRole("navigation", { name: "Folder" })
+        .getByRole("button", { name: "~" })
+        .click();
+      await expect(
+        picking.getByRole("button", { name: "Add ~", exact: true }),
+      ).toBeDisabled();
+      await page.evaluate(() => window.__mockHub!.holdBoxRequests(false));
+      await expect(
+        picking.getByRole("button", { name: "Add ~", exact: true }),
+      ).toBeEnabled();
+      await expect(picking.getByRole("alert")).toHaveCount(0);
+      await picking.getByRole("button", { name: "Close dialog" }).click();
+      await expect(mounts(fresh)).toHaveCount(1);
+    });
+
+    test("a remembered folder whose mount is out isn't said to be mounted", async ({
+      page,
+    }) => {
+      await open(page);
+      const mount = { path: "~/proj", at: "/host/home/me/proj" };
+      const { box } = await api(page, [mount]);
+      await page.getByRole("button", { name: "New agent" }).first().click();
+      const screen = page.getByTestId("new-agent");
+      await screen.getByRole("button", { name: /proj Box api/ }).click();
+      await screen.getByRole("textbox").fill("Say hello");
+      await screen.getByRole("button", { name: "Start" }).click();
+      await expect(screen).toHaveCount(0);
+      if (size.name === "phone") await page.getByTestId("back-agents").click();
+      await set(page, box, [{ ...mount, state: "out", why: "gone" }]);
+      await page.getByRole("button", { name: "New agent" }).first().click();
+      const row = screen.locator(".place", { hasText: "/host/home/me/proj" });
+      await expect(row).toContainText(
+        "Box api · not mounted · /host/home/me/proj",
+      );
+      await expect(screen).not.toContainText("mounted from ~/proj");
+    });
+
     test("one folder in another isn't taken", async ({ page }) => {
       await open(page);
       const fresh = await newBox(page);

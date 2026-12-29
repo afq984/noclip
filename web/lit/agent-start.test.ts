@@ -10,6 +10,7 @@ import {
   takesAgents,
   deadPlace,
   mountedFrom,
+  notMounted,
 } from "./agent-start.ts";
 import type { Box } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
@@ -284,6 +285,38 @@ test("a box's mounted folders are offered after its own, three at most", () => {
   assert.equal(mountedFrom(box, "/host/home/me/a/src"), "~/a/src");
   assert.equal(mountedFrom(box, "/host/home/me/ab"), undefined);
   assert.equal(mountedFrom(box, "work"), undefined);
+});
+
+test("of a mount that's left out or still to come, nothing is said to be mounted", () => {
+  const box = (state?: string, at = true) =>
+    ({
+      box: "api",
+      bindMounts: [
+        {
+          path: "~/a",
+          ...(at ? { at: "/host/home/me/a" } : {}),
+          ...(state ? { state } : {}),
+        },
+      ],
+    }) as unknown as Box;
+  const folder = "/host/home/me/a/src";
+  for (const [state, from, without] of [
+    [undefined, "~/a/src", false],
+    ["removed", "~/a/src", false],
+    // Also said of one whose access alone waits for a restart, and that one is mounted.
+    ["next", undefined, false],
+    ["unknown", undefined, false],
+    ["out", undefined, true],
+  ] as const) {
+    assert.equal(mountedFrom(box(state), folder), from, String(state));
+    assert.equal(notMounted(box(state), folder), without, String(state));
+  }
+  // In no mount at all, under /host; the box's own folders are no matter of mounts.
+  assert.equal(notMounted(box(), "/host/home/me/b"), true);
+  assert.equal(notMounted(box(), "work"), false);
+  // A hub that doesn't say where its mounts are.
+  assert.equal(notMounted(box(undefined, false), folder), false);
+  assert.equal(notMounted({ box: "api" } as Box, folder), false);
 });
 
 test("a folder that no agent became ready in isn't offered", () => {

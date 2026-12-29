@@ -198,12 +198,27 @@ export const mountedPlaces = (box: Box): Place[] =>
     m.at && !m.state ? [{ box: box.box, folder: m.at }] : [],
   );
 
-/** The folder on Host that a box's folder is, if it's in one that's mounted. */
+/** The row of a box's bind mounts whose folder this is, or is in. */
+const mountOf = (box: Box | undefined, folder: string) =>
+  box?.bindMounts?.find(
+    ({ at }) => at && (folder === at || folder.startsWith(`${at}/`)),
+  );
+
+/** The folder on Host that a box's folder is, if it's in one that's mounted: as listed, or
+ * until the box stops. Of one that's left out, to come or not to be told, nothing is claimed. */
 export function mountedFrom(box: Box | undefined, folder: string) {
-  for (const { at, path } of box?.bindMounts ?? [])
-    if (at && (folder === at || folder.startsWith(`${at}/`)))
-      return path + folder.slice(at.length);
-  return undefined;
+  const mount = mountOf(box, folder);
+  if (!mount || (mount.state && mount.state !== "removed")) return undefined;
+  return mount.path + folder.slice(mount.at!.length);
+}
+
+/** Whether a box is without this folder of Host: it's in no mount, or in one that's left out.
+ * Not said where the hub doesn't say where each mount is. */
+export function notMounted(box: Box | undefined, folder: string) {
+  if (!box || box.kind === "host" || !folder.startsWith("/host/")) return false;
+  if (!box.bindMounts?.every((m) => m.at)) return false;
+  const mount = mountOf(box, folder);
+  return !mount || mount.state === "out";
 }
 
 /** The place ticked for a user who has started nothing yet: their only box's, once it takes
@@ -713,13 +728,21 @@ export class AgentStart {
     const dead = (p: Place | undefined) =>
       !!p && deadPlace(model, p) && !offered.some((o) => samePlace(o, p));
     if (dead(place) || dead(typed))
-      this.choose(model, {
+      this.assume(model, {
         ...(dead(place) ? { place: undefined } : {}),
         ...(dead(typed) ? { typed: undefined } : {}),
       });
   }
+  /** What the user chose: it's kept. */
   choose(model: HubStore, choice: Choice) {
     // A start is asked with what was chosen when it was pressed, until it's answered.
+    if (this.held) return;
+    this.assume(model, choice);
+    this.saveDraft(model);
+  }
+  /** What the app chooses by itself, for this tab alone: saved, it would write over a draft
+   * that another tab has written since this one read it. */
+  assume(model: HubStore, choice: Choice) {
     if (this.held) return;
     const refused = this.refused.get();
     this.refused.set(undefined);
@@ -753,7 +776,6 @@ export class AgentStart {
         merged(this.chosen.get(), { picks: { [harness]: uses } }),
       );
     }
-    this.saveDraft(model);
   }
   /** What's wrong with a first message that names a command. `off`: it can't be one. */
   commandTrouble(model: HubStore, text: string) {

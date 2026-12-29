@@ -10,6 +10,7 @@ import {
   picks,
   firstPlace,
   mountedFrom,
+  notMounted,
   recentPlaces,
   samePlace,
   shownFolder,
@@ -96,7 +97,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     // From then on it's as if the user had picked it.
     const first = !this.model.agentStart.choice.place && firstPlace(this.model);
     if (first) {
-      this.model.agentStart.choose(this.model, { place: first });
+      this.model.agentStart.assume(this.model, { place: first });
       this.requestUpdate(); // a signal set during an update asks for none
     }
     const ticked = JSON.stringify(this.model.agentStart.place(this.model));
@@ -211,7 +212,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
       <span class="place-name"><bdi>${attachmentName(name)}</bdi></span>
       <span class="place-where"
         >${boxName(box)} ·
-        ${from ? "mounted from " : nothing}<bdi>${attachmentName(from ?? shownFolder(place.folder))}</bdi>${note ? ` · ${note}` : ""}</span
+        ${from ? "mounted from " : notMounted(box, place.folder) ? "not mounted · " : nothing}<bdi>${attachmentName(from ?? shownFolder(place.folder))}</bdi>${note ? ` · ${note}` : ""}</span
       >
       <span class="place-tick" aria-hidden="true">${on ? "✓" : ""}</span>
     </button>`;

@@ -264,6 +264,8 @@ export class HubMountPicker extends SignalWatcher(LitElement) {
     asked: "~",
   };
   @state() private accessor past = false;
+  /** The folder that the last "Add" was for. */
+  private tried: string | undefined;
   protected createRenderRoot() {
     return this;
   }
@@ -295,6 +297,7 @@ export class HubMountPicker extends SignalWatcher(LitElement) {
               <button
                 type="button"
                 class="folder-row"
+                ?disabled=${this.busy || !this.model.online}
                 @click=${() => this.querySelector("hub-folder-list")!.open(folder)}
               >
                 ${icon("folder")}<span class="folder-name"
@@ -318,7 +321,12 @@ export class HubMountPicker extends SignalWatcher(LitElement) {
       encodedBytes(homeRelative(folder)) - 2 > boxLimits.folder;
     const path = this.last ? crumbs(this.last) : [];
     const start = path.length ? (path.at(-2) ?? path[0]!).folder : "~";
-    const words = long ? "This path is too long." : this.wrong;
+    // A refusal that comes late isn't said of the folder that has been gone to meanwhile.
+    const words = long
+      ? "This path is too long."
+      : folder === this.tried
+        ? this.wrong
+        : "";
     return html`<div class="folder-sheet">
       <div class="folder-scroll">
         ${this.past ? nothing : this.usedBefore(host.box)}
@@ -361,7 +369,10 @@ export class HubMountPicker extends SignalWatcher(LitElement) {
           class="btn box-sheet-act folder-use"
           data-once
           ?disabled=${folder === undefined || long || this.busy || !this.model.online}
-          @click=${() => this.pick(folder!)}
+          @click=${() => {
+            this.tried = folder;
+            this.pick(folder!);
+          }}
         >
           Add
           <span class="folder-use-path"

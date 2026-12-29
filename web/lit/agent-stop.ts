@@ -60,14 +60,20 @@ export const waitingNote =
 export const asShown = (model: HubStore, a: Agent): Agent => {
   const state = model.agentStops.underWay(a)
     ? "stopping"
-    : // Until a new agent's first message is in, it's still starting.
+    : // Until a new agent's first message is in, it's still starting: in the run the message
+      // was for, and while this pairing still asks after it.
       a.driver?.state === "live" &&
         a.status === "idle" &&
         !a.turn &&
         model.boxSends
           .of(a)
           .some(
-            (m) => m.first && !started(m.state) && m.state?.state !== "done",
+            (m) =>
+              m.first &&
+              !m.elsewhere &&
+              m.run === a.driver!.run &&
+              !started(m.state) &&
+              m.state?.state !== "done",
           )
       ? "starting"
       : undefined;
