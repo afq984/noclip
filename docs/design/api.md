@@ -939,8 +939,8 @@ they start (`places`, left out where none can), whether a start names a model (`
 be changed from its next turn on (`modelNextTurn`, "Models" below), whether a start that names none has that of the
 harness's settings (`asSet`), whether a message goes in during a turn (`midTurn`), which words are commands
 (`commands`, of which `bare` take no words and `alone` have a turn of their own), which only the harness's own terminal has
-(`terminalOnly`), how a session goes on in a terminal (`terminal`), whether its agents run the folder's hooks and MCP
-servers without a question, which New agent says for the host (`folderPrograms`), and whether an older conversation can
+(`terminalOnly`), how a session goes on in a terminal (`terminal`), whether its agents can run programs from the
+folder without a question, which New agent says for the host (`folderPrograms`), and whether an older conversation can
 go on here (`continues`). The app follows this and never the harness's name: what isn't there isn't offered. Of a harness
 whose agents the hub can't start only the name is there. A hub from before `places`, as after going back a version, sends
 none of these: the app then takes a harness whose agents it can start to start wherever a box lists it, with a model

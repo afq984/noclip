@@ -235,9 +235,8 @@ func OpenTurn(saved []byte, turn string) (names string, told bool) {
 
 // Said is what Codex told noclip of a conversation, and its file doesn't have.
 type Said struct {
-	Asked []Asked            // all, in order
-	Top   *transcript.Notice // from before it began, or nil
-	Begun map[string]Begun   // by the turn
+	Asked []Asked          // all, in order
+	Begun map[string]Begun // by the turn
 }
 
 // Begun is the user's command that began a turn, and the ID of the line that it went as.

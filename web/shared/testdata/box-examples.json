@@ -8,7 +8,7 @@
       "bare": ["compact"],
       "alone": ["compact", "review"],
       "terminalOnly": ["agents", "approve", "apps", "archive", "btw", "cd", "clear", "config", "copy", "daemon", "debug-config", "delete", "diff", "exit", "experimental", "export", "fast", "feedback", "fork", "goal", "hooks", "ide", "import", "init", "keymap", "logout", "mcp", "memories", "mention", "new", "permissions", "persistent", "personality", "pets", "plan", "plugins", "ps", "pwd", "quit", "raw", "rc", "recap", "rename", "resume", "side", "skills", "status", "statusline", "stop", "subagents", "theme", "title", "tui", "usage", "vim", "voice", "warnings", "worktree"],
-      "terminal": ["codex", "resume"] },
+      "terminal": ["codex", "resume"], "folderPrograms": true },
     { "kind": "agy", "name": "Antigravity", "agents": false, "modes": ["fullAccess"], "places": ["host"], "folderPrograms": true, "files": true }
   ],
   "examples": [

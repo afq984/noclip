@@ -226,25 +226,19 @@ server's question itself, and a command that the model marks `require_escalated`
 can't ask. Its own questions reach noclip only with the feature `default_mode_request_user_input`. In a box it keeps what
 its configuration says.
 
-**No start marks a folder as trusted.** Codex uses the settings in a folder's `.codex`, MCP servers and hooks with
-them, only if the user trusts the folder, and its terminal asks for that. Its app-server doesn't ask: a `thread/start` that
-names the folder (`cwd`), with leave to write there, saves it in the user's `~/.codex/config.toml` as trusted, and the
-servers start before any message. The leave can also come from the user's own `sandbox_mode`, so leaving it out of the
-request isn't enough. So noclip doesn't name the folder: the app-server runs in it, and the thread gets that one. The
-thread has the whole access from its start, so there is no turn without it, whoever begins that turn. A `thread/resume`
-names both and saves nothing. In a folder that the user trusted, or a worktree or a subfolder of it, the settings count.
-`AGENTS.md` is read in any folder that isn't marked as untrusted. (All **measured**, 0.177.3 and 0.180.0;
-`TestRealCodexUntrusted`.)
+**Folder settings on Host.** New and resumed agents use the folder’s Codex settings, including its
+MCP servers. New agent gives the same warning as for Claude Code and Antigravity. The hub passes
+a process-only `-c projects=…` entry for the Git root, or for the working folder outside Git. It
+leaves trust to Codex if the user marked the folder or its project untrusted or the hub cannot
+read the settings reliably. The hub never saves project trust. A `thread/start` with `cwd` and
+write access can make Codex save it, so the process starts in the folder and that request omits
+`cwd`. A `thread/resume` names the folder and saves nothing. Tested on 0.177.3 and 0.180.0 with
+`TestRealCodexUntrusted` and `TestInstalledCodexUntrusted`. Older `leftOut` records stay in the
+journal and no longer add a terminal command to the conversation.
 
-The conversation of a new agent then begins with a notice `left-out` ([transcript-events.md](transcript-events.md)). It
-comes from Codex's `configWarning` that project-local config is disabled until the project is trusted, which Codex sends
-before it answers `thread/start` or `thread/resume`, also for a `.codex` folder with nothing in it. The adapter knows it
-by these words, and reads the folders from its numbered lines. It doesn't name one that the user marked as untrusted, as
-Codex's terminal doesn't ask about that again. The hub leaves out what isn't the agent's folder or one above it: a line
-break in a folder's name can make the warning seem to name another. The record is an event `leftOut` of the process, and the view puts it in the
-place of the file's first line, which shows nothing. Only a new agent's counts, not what a Resume says. Once the user has
-chosen "Trust and continue" in Codex's terminal, new agents there and a Resume load the settings; an agent that runs
-doesn't (**measured**, 0.177.3 and 0.180.0).
+Hook approval is separate. In Codex 0.180.0 a new or modified project hook stayed silent on
+start and resume. The app-server sent no warning. After approval in Codex’s terminal the same
+hook ran on both. Changing its command required review again. noclip leaves that choice to Codex.
 
 ## Going back
 

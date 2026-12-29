@@ -242,7 +242,7 @@ export class MockBoxes {
       terminal: ["claude", "--resume"], folderPrograms: true, continues: true,
     },
     { kind: "codex", name: "Codex", agents: false, places: ["host"], models: true, modelNextTurn: true, asSet: true, midTurn: true, files: true,
-      commands: ["compact", "review"], bare: ["compact"], alone: ["compact", "review"], terminalOnly: ["clear", "diff", "goal", "init", "new", "status"], terminal: ["codex", "resume"] },
+      commands: ["compact", "review"], bare: ["compact"], alone: ["compact", "review"], terminalOnly: ["clear", "diff", "goal", "init", "new", "status"], terminal: ["codex", "resume"], folderPrograms: true },
   ];
   private host: BoxHost;
   private keys = new Map<string, { sig: string; box: string; agent?: string; run?: string }>();

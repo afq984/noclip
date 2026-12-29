@@ -53,17 +53,10 @@ var unbound = viewHooks{
 
 var threadView = viewHooks{
 	newView: func(c *convs, k viewKey, user, session, _ string) view {
-		short := HomeShort(user)
 		thread := codex.NewView(user, session)
 		thread.Now = c.clock.Now
 		return &codexView{thread, func(ctx context.Context) (codex.Said, error) {
-			said, err := c.said(ctx, k)
-			if said.Top != nil {
-				for i, folder := range said.Top.LeftOut.Folders {
-					said.Top.LeftOut.Folders[i] = short(folder)
-				}
-			}
-			return said, err
+			return c.said(ctx, k)
 		}}
 	},
 	allowed: func(box string) bool { return box == launch.HostID },

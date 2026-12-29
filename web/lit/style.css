@@ -4991,38 +4991,6 @@ summary {
   margin-left: calc(-1 * var(--space-2));
   font-size: inherit;
 }
-/* The settings that the agent leaves out: a line, and how to change that under it. */
-.left-out > summary {
-  /* Tall enough for a finger, and not taking more room for that. */
-  margin-block: calc(-1 * var(--space-2));
-  padding-block: var(--space-2);
-  list-style: none;
-}
-.left-out > summary::-webkit-details-marker {
-  display: none;
-}
-.left-out-open {
-  color: var(--accent-text);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-.left-out-more {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-2);
-  margin-top: var(--space-2);
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
-}
-.left-out-more code {
-  overflow-wrap: anywhere;
-  /* A folder's name can't turn the direction of the words around it. */
-  unicode-bidi: isolate;
-}
-.left-out-more > .terminal-command {
-  align-self: stretch;
-}
 /* Why a box agent didn't start: a word in the error colour, then the harness's own. */
 .start-failed {
   display: flex;

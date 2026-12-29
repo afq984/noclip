@@ -46,9 +46,8 @@ type Harness struct {
 	// Terminal is the program and its arguments that go on with a session in a terminal, before
 	// the session's ID.
 	Terminal []string `json:"terminal,omitempty"`
-	// FolderPrograms says that an agent runs the hooks and MCP servers which the folder's files
-	// name, without a question, and has New agent say so for the host. Codex uses them only in a
-	// folder that the user trusts.
+	// FolderPrograms says that an agent can run the hooks and MCP servers which the folder's files
+	// name, without a question, and has New agent say so for the host.
 	FolderPrograms bool `json:"folderPrograms,omitempty"`
 	// Files says the harness can read attached files by path.
 	Files bool `json:"files,omitempty"`
@@ -59,7 +58,7 @@ type Harness struct {
 var harnesses = []Harness{
 	{Kind: "claude", Name: "Claude Code", Agents: true, Modes: ClaudeModes, Places: []string{"host", "box"}, Models: true, RereadsLogin: true, MidTurn: true, Files: true,
 		Commands: []string{"clear", "new", "reset", "compact", "model", "effort"}, Terminal: []string{"claude", "--resume"}, FolderPrograms: true, Continues: true},
-	{Kind: "codex", Name: "Codex", Places: []string{"host"}, Models: true, ModelNextTurn: true, AsSet: true, MidTurn: true, Files: true,
+	{Kind: "codex", Name: "Codex", Places: []string{"host"}, Models: true, ModelNextTurn: true, FolderPrograms: true, AsSet: true, MidTurn: true, Files: true,
 		Commands: []string{codex.Compact, codex.Review}, Bare: []string{codex.Compact}, Alone: []string{codex.Compact, codex.Review}, TerminalOnly: codex.TerminalOnly, Terminal: []string{"codex", "resume"}},
 	{Kind: "agy", Name: "Antigravity", Modes: agyModes, Places: []string{"host"}, FolderPrograms: true, Files: true},
 }

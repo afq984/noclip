@@ -81,7 +81,6 @@ import { Continues } from "./box-continue.ts";
 import { CatchUps } from "./catch-up.ts";
 import { sessionOf } from "./harness.ts";
 import { TerminalWords } from "./terminal-words.ts";
-import { LeftOut } from "./left-out.ts";
 
 export const identity = (a: { m: string; term: string }) => `${a.m}/${a.term}`;
 /** How long an emptied `background` is still shown: a harness empties its list just before the
@@ -839,7 +838,6 @@ export class HubStore extends HubState {
       answers,
       terminalWords,
       files,
-      leftOut,
     ] = await Promise.all([
       this.storage.get<Record<string, string>>("drafts"),
       this.storage.get<Pending[]>("pending"),
@@ -866,7 +864,6 @@ export class HubStore extends HubState {
         "terminalWords",
       ),
       this.storage.get<SavedBoxFiles>("boxFiles"),
-      this.storage.get<Record<string, string>>("leftOut"),
     ]);
     this.device = device;
     this.drafts = this.storage.draftJournal() ?? drafts ?? {};
@@ -900,7 +897,6 @@ export class HubStore extends HubState {
       this.dropDraft(newAgent);
     // Before the messages: one restored as taken may carry the words.
     this.terminalWords.restore(terminalWords);
-    this.leftOut.restore(leftOut);
     this.boxResumes.restore(this, resumes);
     this.boxSends.restore(this, boxSends);
     this.boxAnswers.restore(this, answers);
@@ -970,7 +966,6 @@ export class HubStore extends HubState {
   readonly continues = new Continues();
   readonly catchUps = new CatchUps();
   readonly terminalWords = new TerminalWords();
-  readonly leftOut = new LeftOut();
   readonly agentStops = new AgentStops();
   readonly leftEnds = new LeftEnds();
   readonly boxSends = new BoxSends();
@@ -2104,7 +2099,6 @@ export class HubStore extends HubState {
     this.continues.reset();
     this.catchUps.reset();
     this.terminalWords.reset();
-    this.leftOut.restore(undefined);
     this.agentStops.reset();
   }
   setDraft(text: string) {

@@ -105,13 +105,6 @@ export interface Asked {
   folder?: string;
   reason?: string;
 }
-/** Whose settings a harness doesn't use, and how the user can change that: `command` run in the
- * agent's folder asks for it, and `answer` is the choice there that trusts the folder. */
-export interface LeftOut {
-  folders: string[];
-  command: string[];
-  answer: string;
-}
 /** What a notice of noclip's says happened to an agent: its turn ended, was interrupted or
  * ended with an error; it stopped between turns, or in the middle of its work; it didn't start,
  * or nobody can tell whether it did. `undelivered`: a message to it from the agent whose
@@ -194,12 +187,10 @@ type EventBody =
          * the agent did nothing after. */
         | "cut"
         | "error"
-        /** The agent uses no settings of `leftOut.folders`, as the user hasn't trusted them. The
-         * text is the harness's own. */
+        /** Older hubs asked for trust in a terminal. Ignore that notice. */
         | "left-out";
       target?: string;
       asked?: Asked;
-      leftOut?: LeftOut;
     } & Clip)
   | { kind: "boundary"; type: "compaction" | "rewound" }
   | { kind: "unknown"; type: string };
@@ -429,7 +420,7 @@ export interface BoxHarness {
   terminalOnly?: string[];
   /** The program and its arguments that go on with an agent's `sessionId` in a terminal, before the session's ID. */
   terminal?: string[];
-  /** An agent runs the folder's own hooks and MCP servers, and nobody is asked: New agent says so for the host. */
+  /** An agent can run programs from the folder without asking. New agent says so for Host. */
   folderPrograms?: true;
   /** A conversation of the host's that noclip didn't start can go on here, where its row says so. */
   continues?: true;

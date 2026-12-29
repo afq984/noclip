@@ -541,3 +541,39 @@ func TestOptionalFields(t *testing.T) {
 		}
 	}
 }
+
+func TestHostFolderSettings(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "a.b \"quoted\" = {}")
+	sub := filepath.Join(root, "src")
+	for _, dir := range []string{filepath.Join(home, ".codex"), filepath.Join(root, ".git"), sub} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settings := filepath.Join(home, ".codex", "config.toml")
+	for _, threadID := range []string{"", thread} {
+		for _, tc := range []struct {
+			config string
+			want   bool
+		}{
+			{"", true},
+			{"[projects.'/elsewhere']\ntrust_level='untrusted'", true},
+			{"[projects.'" + root + "']\ntrust_level='untrusted'", false},
+			{"[projects.'" + sub + "']\ntrust_level='untrusted'", false},
+			{"[unreadable", false},
+		} {
+			if err := os.WriteFile(settings, []byte(tc.config), 0600); err != nil {
+				t.Fatal(err)
+			}
+			cmd, err := Command(home, Start{Folder: sub, Thread: threadID, FullAccess: true})
+			want := []string{"/usr/bin/codex", "app-server", "--stdio"}
+			if tc.want {
+				want = append(want, "-c", fmt.Sprintf(`projects={%q={trust_level="trusted"}}`, root))
+			}
+			if err != nil || !reflect.DeepEqual(cmd.Args, want) {
+				t.Errorf("%q: %q, %v", tc.config, cmd.Args, err)
+			}
+		}
+	}
+}

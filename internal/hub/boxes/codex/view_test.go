@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
-	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
@@ -24,7 +23,6 @@ type page struct {
 	count   int64
 	whole   bool // the last update replaced something
 	asked   []Asked
-	top     *transcript.Notice
 	begun   map[string]Begun
 	same    int64
 }
@@ -48,7 +46,7 @@ func (p *page) file(rows ...string) {
 
 func (p *page) read() (waiting, unfinished bool) {
 	p.t.Helper()
-	waiting, unfinished, err := p.v.Refresh(p.t.Context(), Said{Asked: p.asked, Top: p.top, Begun: p.begun})
+	waiting, unfinished, err := p.v.Refresh(p.t.Context(), Said{Asked: p.asked, Begun: p.begun})
 	if err != nil {
 		p.t.Fatal(err)
 	}

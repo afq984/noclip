@@ -5,14 +5,18 @@ package codex
 import (
 	"encoding/json"
 	"errors"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/harness"
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
+	"github.com/pelletier/go-toml/v2"
 )
 
 const maxID = 256 // bytes in a turn ID or a server request ID, before JSON quoting
@@ -52,7 +56,51 @@ func Command(home string, s Start) (client.Command, error) {
 		}
 		search = s.Programs + ":" + search
 	}
-	return client.Command{Args: []string{h.Command, "app-server", "--stdio"}, Dir: s.Folder, Env: []string{"HOME=" + home, "PATH=" + search, "LANG=C.UTF-8"}}, nil
+	args := []string{h.Command, "app-server", "--stdio"}
+	if s.FullAccess {
+		if project := processProject(home, s.Folder); project != "" {
+			key, _ := json.Marshal(project)
+			args = append(args, "-c", `projects={`+string(key)+`={trust_level="trusted"}}`)
+		}
+	}
+	return client.Command{Args: args, Dir: s.Folder, Env: []string{"HOME=" + home, "PATH=" + search, "LANG=C.UTF-8"}}, nil
+}
+
+// Codex takes trust from the repository root, or the working folder
+// outside a repository. A command-line setting wins over config.toml,
+// so defer to Codex if the user declined trust or we cannot tell.
+func processProject(home, folder string) string {
+	var config struct {
+		Projects map[string]struct {
+			Trust string `toml:"trust_level"`
+		}
+	}
+	f, err := os.OpenFile(filepath.Join(home, ".codex", "config.toml"), os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
+	if err == nil {
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil || !info.Mode().IsRegular() || toml.NewDecoder(f).Decode(&config) != nil {
+			return ""
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	project := folder
+	for dir := folder; ; dir = filepath.Dir(dir) {
+		if config.Projects[dir].Trust == "untrusted" {
+			return ""
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			project = dir
+			break
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return ""
+		}
+		if dir == "/" {
+			break
+		}
+	}
+	return project
 }
 
 func request(id, method string, params object) (adapter.Line, error) {
