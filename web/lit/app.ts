@@ -247,8 +247,7 @@ export class HubApp extends SignalWatcher(LitElement) {
   /** What the file view is to show. One object for one file, or the view would read it again. */
   private fileSelection() {
     const link = this.hub.file;
-    if (link && this.fileShown?.link !== link)
-      this.fileShown = { link, back: this.hub.fileBack };
+    if (link && this.fileShown?.link !== link) this.fileShown = { link };
     return link && this.fileShown;
   }
   /** Where the cursor was in the message field when Settings or History was opened. */
@@ -2744,14 +2743,15 @@ export class HubApp extends SignalWatcher(LitElement) {
         .covered=${!!m.file || !!m.change}
         @close=${() => m.closeOver()}
         @chat-file=${(event: CustomEvent<FileSelection>) => {
-          this.fileShown = { ...event.detail, back: true };
-          m.openFile(event.detail.link, true);
+          this.fileShown = event.detail;
+          m.openFile(event.detail.link);
         }}
       ></hub-files-view
       ><hub-file-view
         .model=${m}
         .selection=${this.fileSelection()}
-        @close=${() => (m.fileBack ? m.backOver() : m.closeOver())}
+        .back=${m.overBack}
+        @close=${() => (m.overBack ? m.backOver() : m.closeOver())}
         @open-folder=${(
           event: CustomEvent<{ folder: string; replace: boolean }>,
         ) => {
@@ -2772,7 +2772,8 @@ export class HubApp extends SignalWatcher(LitElement) {
       ><hub-change-view
         .model=${m}
         .place=${m.change}
-        @close=${() => m.closeOver()}
+        .back=${m.overBack}
+        @close=${() => (m.overBack ? m.backOver() : m.closeOver())}
         @write-message=${(event: CustomEvent<{ m: string; term: string }>) =>
           void this.write(event.detail)}
       ></hub-change-view>`;

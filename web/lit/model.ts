@@ -614,7 +614,7 @@ export class HubStore extends HubState {
     this.file = fileOf(history.state);
     this.change = changeOf(history.state);
     this.files = filesOf(history.state);
-    this.fileBack = backOf(history.state);
+    this.overBack = backOf(history.state);
     this.closingOver = false;
     // Only what stands over the screen came or went: the screen under it stays as it was.
     if ((over || this.over) && location.pathname === this.route) return;
@@ -1803,26 +1803,34 @@ export class HubStore extends HubState {
     this.openRoute();
   }
   private closingOver = false;
-  /** Shows a file over the screen, in a history entry of its own. `fromFolder`: it's one of the
-   * folder that's browsed, which stays under it. */
-  openFile(file: FilePlace, fromFolder = false) {
-    if (fromFolder && this.files && !this.file)
-      this.openOver({ file, files: this.files, back: true }, true);
-    else this.openOver({ file });
+  /** Shows a file over the screen, in a history entry of its own. */
+  openFile(file: FilePlace) {
+    this.openUpon({ file });
   }
   /** Shows a presented change there. */
   openChange(change: ChangePlace) {
-    this.openOver({ change });
+    this.openUpon({ change });
+  }
+  /** A folder that's browsed stays under what's opened: it lies on top, one step above the
+   * folder, and another that's opened takes its place. */
+  private openUpon(what: { file?: FilePlace; change?: ChangePlace }) {
+    const files = this.files;
+    if (!files) this.openOver(what);
+    else
+      this.openOver({ ...what, files, back: true }, !this.file && !this.change);
   }
   /** Browses a folder there. `step`: Back returns from it to what's there now. A folder gone to
    * from a folder is always a step. */
   openFiles(files: FilesPlace, step = false) {
-    this.openOver({ files }, step || (!!this.files && !this.file));
+    this.openOver(
+      { files },
+      step || (!!this.files && !this.file && !this.change),
+    );
   }
   /** The folder that's browsed turned out to be another: a link led to it. */
   foundFolder(folder: string) {
     const files = this.files;
-    if (files && !this.file && files.folder !== folder)
+    if (files && !this.file && !this.change && files.folder !== folder)
       this.openOver({ files: { ...files, folder } });
   }
   /** One thing at a time is there: another takes its entry, or with `step` one on top of it. */
@@ -1853,7 +1861,7 @@ export class HubStore extends HubState {
     this.file = file;
     this.change = change;
     this.files = files;
-    this.fileBack = !!back;
+    this.overBack = !!back;
   }
   /** How many history entries what's over the screen has: none with nothing there. */
   get overDepth() {

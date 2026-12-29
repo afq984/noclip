@@ -103,6 +103,9 @@ for (const size of sizes)
       " B · ",
     );
     await expect(row(page, "gone")).toBeDisabled();
+    await expect(row(page, "gone").locator(".folder-meta")).toHaveText(
+      "broken link",
+    );
     await expect(row(page, "latest").locator(".folder-to")).toHaveText(
       "→ ~/d/noclip/go.mod",
     );
@@ -493,7 +496,7 @@ test("an open folder closes on a hub that lists no files", async ({ page }) => {
   ).toBeUndefined();
 });
 
-test("phone: the folder in a file's head opens, however long its path", async ({
+test("phone: the folder in a file's head opens, and keeps its name however long its path", async ({
   page,
 }) => {
   await page.setViewportSize(sizes[0]!);
@@ -508,8 +511,24 @@ test("phone: the folder in a file's head opens, however long its path", async ({
   await row(page, "x.txt").click();
   await expect(view(page)).toContainText("ex");
   const folder = view(page).getByRole("button", { name: /^Browse/ });
-  // It's cut short, not replaced whole by "…".
+  // It's cut short, not replaced whole by "…", and at its start: the folder's own name is in sight.
   expect((await folder.boundingBox())!.width).toBeGreaterThan(100);
+  const [cut, first, last] = await folder.evaluate((e) => {
+    // Lit puts a comment before the text.
+    const text = [...e.querySelector("bdi")!.childNodes].find(
+      (node): node is Text => node instanceof Text,
+    )!;
+    const box = e.getBoundingClientRect();
+    const seen = (from: number) => {
+      const range = document.createRange();
+      range.setStart(text, from);
+      range.setEnd(text, from + 1);
+      const at = range.getBoundingClientRect();
+      return at.left >= box.left - 1 && at.right <= box.right + 1;
+    };
+    return [e.scrollWidth > e.clientWidth, seen(0), seen(text.length - 1)];
+  });
+  expect([cut, first, last]).toEqual([true, false, true]);
   await folder.click({ position: { x: 20, y: 8 } });
   await expect(view(page)).toHaveCount(0);
   await expect(row(page, "x.txt")).toBeVisible();
@@ -546,4 +565,100 @@ test("a new folder made late, or with its answer lost, leaves every row", async 
   ).toBeEnabled();
   await page.waitForTimeout(500);
   await expect(rows(page)).toHaveCount(80);
+});
+
+const linkedFiles: TranscriptEvent = {
+  id: "901:0",
+  kind: "text",
+  text: "See [notes](d/todo.md), [the module](d/noclip/go.mod) and [web](d/noclip/web).",
+  links: [
+    { target: "d/todo.md", path: "/home/me/d/todo.md" },
+    { target: "d/noclip/go.mod", path: "/home/me/d/noclip/go.mod" },
+    { target: "d/noclip/web", path: "/home/me/d/noclip/web" },
+  ],
+  ts: "2026-11-07T12:00:00Z",
+};
+
+test("at a desk, what the conversation opens keeps the folder", async ({
+  page,
+}) => {
+  await page.setViewportSize(sizes[1]!);
+  const many = Array.from({ length: 90 }, (_, n) => `~/d/notes/file-${n}`);
+  await open(page, "/home/me/d", { ...has, files: [...has.files!, ...many] });
+  await setFile(page, "/home/me/d/todo.md", "things\n");
+  await setFile(page, "/home/me/d/noclip/go.mod", "module noclip\n");
+  await page.evaluate((event) => {
+    window.__mockHub!.folderPage(40);
+    window.__mockHub!.setFile(
+      "/home/me/d/noclip/web",
+      { error: "folder" },
+      undefined,
+      undefined,
+      undefined,
+      "box:host",
+    );
+    window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [event]);
+  }, linkedFiles);
+  const said = (name: string) =>
+    page.getByTestId("transcript").getByRole("link", { name, exact: true });
+  await browse(page);
+  await row(page, "notes").click();
+  await expect(rows(page)).toHaveCount(40);
+  await files(page).getByRole("button", { name: "Show more" }).click();
+  await expect(rows(page)).toHaveCount(80);
+  await row(page, "file-60").scrollIntoViewIfNeeded();
+  const stage = files(page).locator(".viewer-stage");
+  const top = await stage.evaluate((e) => e.scrollTop);
+  expect(top).toBeGreaterThan(0);
+  const there = async () => {
+    await expect(view(page)).toHaveCount(0);
+    await expect(rows(page)).toHaveCount(80);
+    await expect.poll(() => stage.evaluate((e) => e.scrollTop)).toBe(top);
+  };
+  const back = () =>
+    view(page).getByRole("button", { name: "Back to the folder" }).click();
+
+  await said("notes").click();
+  await expect(view(page)).toContainText("things");
+  // The next one takes its place: one step still leads back.
+  await said("the module").click();
+  await expect(view(page)).toContainText("module noclip");
+  await back();
+  await there();
+
+  // A presented change lies on the folder as a file does.
+  await said("notes").click();
+  await page.evaluate(() => {
+    const { change } = window.__mockHub!.presentChange("host", {
+      title: "A change",
+      files: [{ path: "a.txt", op: "add", added: 0, removed: 0 }],
+    });
+    document
+      .querySelector("hub-transcript")!
+      .model.openChange({ box: "host", change, revision: 1, title: "" });
+  });
+  const change = page.getByRole("dialog", { name: "Change viewer" });
+  await expect(change).toBeVisible();
+  await change.getByRole("button", { name: "Back to the folder" }).click();
+  await expect(change).toHaveCount(0);
+  await there();
+
+  // A link to a folder goes there, and Back returns to this one at its place.
+  await said("web").click();
+  await expect(path(page)).toHaveText(/noclip\s*\/\s*web/);
+  await expect(view(page)).toHaveCount(0);
+  await page.goBack();
+  await expect(path(page)).toHaveText(/~\s*\/\s*d\s*\/\s*notes/);
+  await there();
+  // And forward again, to the other folder.
+  await page.goForward();
+  await expect(path(page)).toHaveText(/noclip\s*\/\s*web/);
+
+  // With Files closed, a file from the conversation is as it was.
+  await files(page).getByRole("button", { name: "Close files" }).click();
+  await expect(files(page)).toHaveCount(0);
+  await said("notes").click();
+  await view(page).getByRole("button", { name: "Close file" }).click();
+  await expect(view(page)).toHaveCount(0);
+  await expect(files(page)).toHaveCount(0);
 });

@@ -26,6 +26,8 @@ export class HubFilesView extends SignalWatcher(LitElement) {
   private left = new Map<string, { top: number; rows: number }>();
   /** How far down to be, once the folder that's gone to is read. */
   private restore: number | undefined;
+  /** This update brought another folder, which is being read. */
+  private brought = false;
   private opener: Element | null = null;
   private over = "";
 
@@ -52,6 +54,7 @@ export class HubFilesView extends SignalWatcher(LitElement) {
     this.dispatchEvent(new Event("close"));
   }
   protected willUpdate(changed: PropertyValues<this>) {
+    this.brought = false;
     if (!changed.has("place")) return;
     const before = changed.get("place"),
       place = this.place;
@@ -60,6 +63,7 @@ export class HubFilesView extends SignalWatcher(LitElement) {
       if (this.list && this.list.folder !== place.folder) {
         const left = this.left.get(place.folder);
         this.restore = left?.top ?? 0;
+        this.brought = true;
         this.list.show(place.folder, left?.rows);
       }
       return;
@@ -81,8 +85,10 @@ export class HubFilesView extends SignalWatcher(LitElement) {
     // What's opened over the folder is where the user is now: a new folder that was asked for
     // doesn't take them away from it.
     if (changed.has("covered") && this.covered) this.list?.closeField();
-    // Coming back to a folder reads it again.
-    if (changed.get("covered") && !this.covered) this.list?.reload();
+    // Coming back to a folder reads it again. Another that history brought is being read
+    // already, with the rows it had.
+    if (changed.get("covered") && !this.covered && !this.brought)
+      this.list?.reload();
     if (!changed.has("place")) return;
     const before = changed.get("place");
     if (this.place && !before) {

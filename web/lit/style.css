@@ -8393,14 +8393,28 @@ hub-folder-list {
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
 }
-/* A file's folder, in its head: it opens. A finger gets more than the line's height of it. */
+/* A file's folder, in its head: the rest of the line stays whole, and a long path loses its
+   start. */
+.viewer--file .viewer-details small:has(.file-path) {
+  display: flex;
+  align-items: baseline;
+  column-gap: 0.25em;
+}
+.file-path {
+  min-width: 0;
+  overflow: hidden;
+  direction: rtl;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Where it opens, a finger gets more than the line's height of it. */
 .viewer--file .viewer-details small:has(.file-folder) {
   margin-block: calc(-1 * var(--space-2));
   padding-block: var(--space-2);
-  /* Not "hidden", which the focus could scroll, leaving the line's start out of sight. */
   overflow: clip;
 }
 .file-folder {
+  margin-block: calc(-1 * var(--space-2));
   padding-block: var(--space-2);
   cursor: pointer;
   text-decoration: underline;

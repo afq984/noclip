@@ -41,7 +41,7 @@ export function filesOf(state: unknown): FilesPlace | undefined {
     ? (files as FilesPlace)
     : undefined;
 }
-/** Whether the file over the screen was opened from the folder under it. */
+/** Whether what's over the screen lies on the folder under it. */
 export const backOf = (state: unknown) =>
   !!(state as { back?: boolean } | null)?.back;
 /** How many history entries what's over the screen has taken. */
@@ -235,15 +235,15 @@ export class HubState {
   set files(value: FilesPlace | undefined) {
     this._files.set(value);
   }
-  private _fileBack = new Signal.State(
+  private _overBack = new Signal.State(
     typeof history === "undefined" ? false : backOf(history.state),
   );
-  /** The file was opened from that folder, so that what closes it goes back to it. */
-  get fileBack() {
-    return this._fileBack.get();
+  /** The file or change lies on that folder, so that what closes it goes back to it. */
+  get overBack() {
+    return this._overBack.get();
   }
-  set fileBack(value: boolean) {
-    this._fileBack.set(value);
+  set overBack(value: boolean) {
+    this._overBack.set(value);
   }
   private _deletedChanges = new Signal.State<ReadonlySet<string>>(new Set());
   /** The changes deleted here, as `box/change`: their cards say so before the hub does. */

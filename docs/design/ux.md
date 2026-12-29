@@ -777,9 +777,14 @@ where the hub lists files; nothing is edited, renamed, deleted or uploaded here.
 
 - The head has **×**, the agent's name (else the folder's), **New folder** and **↻**. The path and the
   rows are those of **Another folder…** (§4.8), without **Used before** and **Use**. Files follow the
-  folders, each with its size and time. A link to nothing is a grey row. An empty one says "Empty folder".
+  folders, each with its size and time. A link to nothing is a grey row with "broken link" there. An
+  empty one says "Empty folder".
 - A file opens in the file viewer, with **‹** for ×, and its comments go to that agent. What the viewer
   can't show has **Download**.
+- At a desk, what the conversation opens keeps the folder. A file or a change goes on top, with **‹**
+  back to the same folder and place; the next one replaces it, so **‹** is always one step. A link to a
+  folder goes there, and **Back** returns to the one before, at its place.
+- In the head of an open file a path that's too long loses its start, so that the folder's name stays.
 - **Back** takes one step: from a file to its folder, at the same place in the list, then to the folder
   before. **×** closes all of it at once.
 - **↻** reads the folder again, as does coming back to it from a file. Nothing changes by itself.
