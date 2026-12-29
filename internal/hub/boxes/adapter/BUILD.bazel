@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "activity.go",
         "adapter.go",
+        "models.go",
     ],
     importpath = "github.com/afq984/noclip/internal/hub/boxes/adapter",
     visibility = ["//:__subpackages__"],

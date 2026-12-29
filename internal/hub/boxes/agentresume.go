@@ -112,8 +112,8 @@ func (m *Manager) ResumeAgent(ctx context.Context, all Setup, q AgentResume) (st
 		return "", &FolderError{Why: "missing", Folder: a.Cwd}
 	}
 	in.unsaved = unsaved
-	if in.model, err = chosen(ctx, m.store, q.Box, q.Agent, "model"); err == nil {
-		in.effort, err = chosen(ctx, m.store, q.Box, q.Agent, "effort")
+	if in.model, err = chosen(ctx, m.store.DB, q.Box, q.Agent, "model"); err == nil {
+		in.effort, err = chosen(ctx, m.store.DB, q.Box, q.Agent, "effort")
 	}
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrNotOpen, err)

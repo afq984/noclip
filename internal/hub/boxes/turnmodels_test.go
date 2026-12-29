@@ -136,9 +136,9 @@ func (p *turnPeer) ends(t *testing.T, turn string) {
 // passesOn is what an agent that this one starts gets.
 func (p *turnPeer) passesOn(t *testing.T, want string) {
 	t.Helper()
-	model, err := chosen(t.Context(), p.db, p.b.ID, "x", "model")
+	model, err := chosen(t.Context(), p.db.DB, p.b.ID, "x", "model")
 	check(t, err)
-	effort, err := chosen(t.Context(), p.db, p.b.ID, "x", "effort")
+	effort, err := chosen(t.Context(), p.db.DB, p.b.ID, "x", "effort")
 	check(t, err)
 	if got := strings.TrimSpace(model + " " + effort); got != want {
 		t.Errorf("passes on %q, want %q", got, want)

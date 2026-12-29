@@ -325,9 +325,9 @@ func TestChosen(t *testing.T) {
 	}
 	is := func(want string) {
 		t.Helper()
-		model, err := chosen(t.Context(), f.db, k.Box, "one", "model")
+		model, err := chosen(t.Context(), f.db.DB, k.Box, "one", "model")
 		check(t, err)
-		effort, err := chosen(t.Context(), f.db, k.Box, "one", "effort")
+		effort, err := chosen(t.Context(), f.db.DB, k.Box, "one", "effort")
 		check(t, err)
 		if got := fmt.Sprint(model, "/", effort); got != want {
 			t.Errorf("chosen: %s, want %s", got, want)

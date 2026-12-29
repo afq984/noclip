@@ -126,7 +126,7 @@ func TestAgentModels(t *testing.T) {
 	// That is told, but the user hasn't chosen it.
 	f.prompt(t, f.opened(t, id), "a", "/new both")
 	f.uses(t, id, "a", "Big 1.0 low")
-	if got, err := chosen(t.Context(), f.db, id, "a", "model"); err != nil || got != "small-1" {
+	if got, err := chosen(t.Context(), f.db.DB, id, "a", "model"); err != nil || got != "small-1" {
 		t.Errorf("chose %q %v", got, err)
 	}
 
