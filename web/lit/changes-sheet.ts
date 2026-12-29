@@ -23,6 +23,8 @@ export class HubChangesSheet extends SheetElement {
   @state() private accessor asked: ChangeSummary | undefined;
   @state() private accessor deleting = false;
   private loading = false;
+  /** The deletions told of by others that the list was asked for after. */
+  private told: ReadonlySet<string> | undefined;
 
   protected override firstUpdated() {
     super.firstUpdated();
@@ -30,6 +32,8 @@ export class HubChangesSheet extends SheetElement {
   }
 
   protected override updated() {
+    // Another connection deleted one: the list, and the room it takes, as they are now.
+    if (this.listed && this.told !== this.model.goneElsewhere) void this.load();
     // Without an answer as the hub went away, it's asked again when it's back.
     if (!this.listed && !this.failed && this.model.online) void this.load();
   }
@@ -37,6 +41,7 @@ export class HubChangesSheet extends SheetElement {
   private async load() {
     if (this.loading) return;
     this.loading = true;
+    this.told = this.model.goneElsewhere;
     const reply = await this.model.chat.request({
       t: "change.list",
       id: this.model.id(),
@@ -140,8 +145,16 @@ export class HubChangesSheet extends SheetElement {
       </div>`;
   }
 
+  /** Whether another connection has deleted it, whatever the list says. */
+  private gone(change: string) {
+    return this.model.goneElsewhere.has(`${this.box}/${change}`);
+  }
+
   private list() {
-    const listed = this.listed;
+    const listed = this.listed && {
+      ...this.listed,
+      changes: this.listed.changes.filter((c) => !this.gone(c.change)),
+    };
     return html`<h2>Changes</h2>
       ${
         !listed
@@ -212,7 +225,9 @@ export class HubChangesSheet extends SheetElement {
   protected render() {
     return this.sheet(
       "Changes",
-      this.asked ? this.confirm(this.asked) : this.list(),
+      this.asked && !this.gone(this.asked.change)
+        ? this.confirm(this.asked)
+        : this.list(),
     );
   }
 }

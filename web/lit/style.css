@@ -7300,6 +7300,20 @@ tr > * > .md-plus {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
+/* One that opens nothing is read and copied here, all of it. */
+.comment-list div.comment-row > span,
+.change-kept .comment-row > span {
+  display: block;
+  white-space: pre-wrap;
+}
+/* What wasn't sent on a change that's gone. */
+.change-kept {
+  width: min(100%, 40rem);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text);
+}
 /* Below the sheet's ×. */
 .comment-list .icon-btn {
   margin-right: -12px;

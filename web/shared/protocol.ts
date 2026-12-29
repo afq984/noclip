@@ -1369,6 +1369,8 @@ export type HubMessage =
   /** Both are addresses to GET: `content` serves a ChangeContent, `comments` SentChangeComment[]. */
   /** `latest` is the change's newest revision: they are numbered 1 to it. */
   | { t: "change.content"; re: string; latest: number; content: string; comments: string }
+  /** A change was deleted by another connection. Told as it happens, and not again. */
+  | { t: "change.deleted"; box: string; change: string }
   | AskDetail
   | ElsewhereWords
   | ChatReply

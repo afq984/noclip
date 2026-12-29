@@ -1104,6 +1104,12 @@ export class HubStore extends HubState {
       }
     }
     switch (m.t) {
+      case "change.deleted": {
+        const key = `${m.box}/${m.change}`;
+        this.deletedChanges = new Set(this.deletedChanges).add(key);
+        this.goneElsewhere = new Set(this.goneElsewhere).add(key);
+        break;
+      }
       case "welcome":
         // Before anything asks about or sends what is pending.
         this.asDevice(m.device.id);

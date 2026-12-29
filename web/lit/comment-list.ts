@@ -69,7 +69,7 @@ export function commentChip(
 
 /** One comment in a list: its place and words. Away from a change, "keys.go:50" alone would
  * read as a comment on a file, so the change is named too. */
-function row(
+export function commentRow(
   model: HubStore,
   machine: string,
   c: LineComment & { title?: string },
@@ -166,7 +166,7 @@ export class HubSentComments extends SignalWatcher(LitElement) {
     return html`${shown.map((c) => {
       // A deleted change has nothing to open.
       const gone = c.change && isDeleted(this.model, "host", c.change.id);
-      return row(
+      return commentRow(
         this.model,
         this.machine,
         c,
@@ -220,16 +220,24 @@ export class HubCommentsSheet extends SheetElement {
           ${comments.map(
             (c) =>
               html`<li>
-                ${row(this.model, this.m, c, () => {
-                  if (c.change) showChange(this, c);
-                  else
-                    show(
-                      this,
-                      { ...place(this.m, c), comment: c.id },
-                      this.chip,
-                    );
-                  this.close();
-                })}
+                ${commentRow(
+                  this.model,
+                  this.m,
+                  c,
+                  // On a deleted change there's nothing to open: the words are to be read here.
+                  c.change && isDeleted(this.model, "host", c.change.id)
+                    ? undefined
+                    : () => {
+                        if (c.change) showChange(this, c);
+                        else
+                          show(
+                            this,
+                            { ...place(this.m, c), comment: c.id },
+                            this.chip,
+                          );
+                        this.close();
+                      },
+                )}
                 <button
                   type="button"
                   class="icon-btn"

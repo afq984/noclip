@@ -284,6 +284,12 @@ export class MockHub {
   }
   /** An agent of `box` presents a change. Named by `agent`, the call that did so comes into its
    * conversation too. */
+  /** Every open connection but the one that asked is told. */
+  deleteChange(box: string, change: string, asked?: MockTransport) {
+    if (!this.changes.delete(box, change)) return false;
+    for (const c of this.clients) if (c !== asked && c.resumed) this.emit(c, { t: "change.deleted", box, change });
+    return true;
+  }
   presentChange(box: string, presented: Presented) {
     const change = this.changes.present(box, presented, this.clock);
     const a = this.agents.find((a) => a.m === boxMachine(box) && a.box?.agent === presented.agent);
@@ -1268,7 +1274,7 @@ export class MockHub {
       }
       case "change.delete": {
         if (!this.changes.offered) { err("not_supported"); break; }
-        if (this.changes.delete(q.box, q.change)) this.emit(c, { t: "ok", re: q.id });
+        if (this.deleteChange(q.box, q.change, c)) this.emit(c, { t: "ok", re: q.id });
         else err("not_found");
         break;
       }
@@ -2548,7 +2554,7 @@ export interface MockControl {
   loseBlobs(): void;
   /** An agent of `box` presents a change. */
   presentChange(box: string, presented: Presented): ReturnType<MockChanges["present"]>;
-  /** As another device would: this one isn't told. */
+  /** As another device would. */
   deleteChange(box: string, change: string): void;
   /** Whether the next welcome says that the hub does changes. */
   offerChanges(offered: boolean): void;
@@ -2758,7 +2764,7 @@ export async function createMockTransport(): Promise<Transport> {
     offerComments: (limits) => (hub.comments = limits || null),
     loseBlobs: () => hub.attach.lose(),
     presentChange: (box, presented) => hub.presentChange(box, presented),
-    deleteChange: (box, change) => void hub.changes.delete(box, change),
+    deleteChange: (box, change) => void hub.deleteChange(box, change),
     offerChanges: (offered) => (hub.changes.offered = offered),
     listFits: (revisions) => (hub.changes.fits = revisions),
     setSubagent: (key, events, subagent, cleared) => hub.setSubagent(key, events, subagent, cleared),

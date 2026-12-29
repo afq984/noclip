@@ -39,6 +39,7 @@ import {
   sentCard,
 } from "./comment-card.ts";
 import { CommentField } from "./comment-field.ts";
+import { commentRow } from "./comment-list.ts";
 import {
   commentsOf,
   commentsOwner,
@@ -78,6 +79,8 @@ function forGood(reply: { t: string; code?: string }): Refused | undefined {
     return { words: "noclip can't show changes here." };
   return;
 }
+
+const deleted: Refused = { words: "This change was deleted." };
 
 /** What an address of `change.content` gives: the status, and the value of a whole answer. No
  * status where the connection failed. */
@@ -410,6 +413,8 @@ export class HubChangeView extends SignalWatcher(LitElement) {
   }
 
   protected updated(changed: PropertyValues<this>) {
+    if (this.goneElsewhere && (this.content || this.refused !== deleted))
+      this.takeDown(deleted);
     if (changed.has("place")) {
       const before = changed.get("place");
       const at = document.activeElement;
@@ -459,6 +464,13 @@ export class HubChangeView extends SignalWatcher(LitElement) {
       if (this.content) void this.askSent();
       else if (this.refused?.again) void this.load(this.place!);
     }
+  }
+
+  private get goneElsewhere() {
+    const place = this.place;
+    return (
+      !!place && this.model.goneElsewhere.has(`${place.box}/${place.change}`)
+    );
   }
 
   private open({ box, change, revision }: ChangePlace) {
@@ -852,10 +864,34 @@ export class HubChangeView extends SignalWatcher(LitElement) {
     }`;
   }
 
+  /** The comments on this change that haven't been sent, where the change itself can't be
+   * shown: what was written isn't lost with it. */
+  private kept() {
+    const change = this.place?.change,
+      owner = this.owner;
+    const kept = commentsOf(this.model, owner).filter(
+      (c) => c.change?.id === change,
+    );
+    return kept.length
+      ? html`<p>Not sent yet. They still go with your next message.</p>
+          <ul class="change-kept">
+            ${kept.map(
+              (c) =>
+                html`<li>
+                  ${commentRow(this.model, owner!.m, c, undefined)}
+                </li>`,
+            )}
+          </ul>`
+      : nothing;
+  }
+
   private stage() {
+    // Read here, so that the notice redraws the view.
+    void this.goneElsewhere;
     if (this.refused)
       return html`<div class="file-center">
         <p role="status">${this.refused.words}</p>
+        ${this.refused.again ? nothing : this.kept()}
         ${
           this.refused.again
             ? html`<button

@@ -213,6 +213,15 @@ export class HubState {
   set deletedChanges(value: ReadonlySet<string>) {
     this._deletedChanges.set(value);
   }
+  private _goneElsewhere = new Signal.State<ReadonlySet<string>>(new Set());
+  /** Those of them that the hub said another connection deleted: what shows one says so. A
+   * deletion made here closes it instead. */
+  get goneElsewhere() {
+    return this._goneElsewhere.get();
+  }
+  set goneElsewhere(value: ReadonlySet<string>) {
+    this._goneElsewhere.set(value);
+  }
   /** A file or a change is over the screen, or beside the conversation. */
   get over() {
     return !!(this.file || this.change);

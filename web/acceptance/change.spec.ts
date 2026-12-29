@@ -1331,6 +1331,110 @@ test("marks that turn text are named in code, and turn nothing", async ({
   }
 });
 
+test.describe("a change that another connection deletes", () => {
+  test.use({ viewport: { width: 1106, height: 723 } });
+  const said = "This change was deleted.";
+  const remove = (page: Page, change = "c1") =>
+    page.evaluate(
+      (change) => window.__mockHub!.deleteChange("host", change),
+      change,
+    );
+
+  test("says so where it's open, and its card too", async ({ page }) => {
+    await page.goto(agent);
+    await expect(page.getByTestId("composer-input")).toBeVisible();
+    await steps(page, changed);
+    await page.locator(".change-card").click();
+    await expect(file(page, "run.sh")).toBeVisible();
+    await remove(page);
+    await expect(view(page)).toContainText(said);
+    await expect(view(page).locator(".change-line")).toHaveCount(0);
+    await expect(page.locator("p.change-past")).toHaveText(
+      "Change c1 · Deleted",
+    );
+    await expect(page.locator(".change-card")).toHaveCount(0);
+  });
+
+  test("keeps the words of a comment that was being written, to copy", async ({
+    page,
+  }) => {
+    await open(page);
+    await gutter(page, "orders/handler.go", "line 33").click();
+    const words =
+      "Half a thought, and a long one.\nWith a second line\nand a third.";
+    await field(page, "line 33").fill(words);
+    await remove(page);
+    await expect(view(page)).toContainText(said);
+    await expect(view(page)).toContainText(
+      "Not sent yet. They still go with your next message.",
+    );
+    const kept = view(page).locator(".change-kept .comment-row");
+    await expect(kept).toContainText("Change c1 · Deleted");
+    await expect(kept.locator("> span")).toHaveText(words);
+    expect(
+      await kept.locator("> span").evaluate((e) => {
+        getSelection()!.selectAllChildren(e);
+        return getSelection()!.toString();
+      }),
+    ).toBe(words);
+    // With the others that wait it's there too, all of it, and opens nothing.
+    await view(page).getByRole("button", { name: "Close change" }).click();
+    await chip(page).click();
+    const sheet = page.getByRole("dialog", { name: "Comments" });
+    const row = sheet.locator("div.comment-row");
+    await expect(row).toContainText("and a third.");
+    await expect(sheet.locator("button.comment-row")).toHaveCount(0);
+    expect(
+      await row
+        .locator("> span")
+        .evaluate((e) => e.scrollHeight - e.clientHeight),
+    ).toBe(0);
+  });
+
+  test("goes from the list, also where its deletion was being asked", async ({
+    page,
+  }) => {
+    await page.goto(agent);
+    await expect(page.getByTestId("composer-input")).toBeVisible();
+    await page.evaluate((files) => {
+      const hub = window.__mockHub!,
+        own = document.querySelector("hub-transcript")!.model.agent!.box!.agent;
+      for (const title of ["First", "Second", "Third"])
+        hub.presentChange("host", { agent: own, title, files });
+    }, changed);
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("button", { name: "Changes", exact: true }).click();
+    const list = page.getByRole("dialog", { name: "Changes" }),
+      titles = list.locator(".change-title"),
+      room = list.locator(".change-room");
+    await expect(titles).toHaveText(["Third", "Second", "First"]);
+    const before = await room.innerText();
+    await remove(page, "c2");
+    await expect(titles).toHaveText(["Third", "First"]);
+    await expect(room).not.toHaveText(before);
+
+    await list.getByRole("button", { name: "Delete First…" }).click();
+    await expect(list).toContainText("Delete this change?");
+    await remove(page, "c1");
+    await expect(titles).toHaveText(["Third"]);
+    await expect(list).not.toContainText("Delete this change?");
+  });
+
+  test("leaves the screen alone where it was never seen", async ({ page }) => {
+    await open(page);
+    await page.evaluate((files) => {
+      window.__mockHub!.presentChange("host", {
+        agent: "another",
+        title: "Theirs",
+        files,
+      });
+    }, changed);
+    await remove(page, "c2");
+    await expect(file(page, "orders/handler.go")).toBeVisible();
+    await expect(view(page)).not.toContainText(said);
+  });
+});
+
 test("a change's lines are coloured, each side of it followed by itself", async ({
   page,
 }) => {
