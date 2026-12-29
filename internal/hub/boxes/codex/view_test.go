@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/transcript"
@@ -588,6 +589,42 @@ func TestViewAnswerWaits(t *testing.T) {
 	p.is("")
 	p.live("turn/completed", `{"turn":{"status":"completed"}}`)
 	p.is("Hello.")
+}
+
+// But not for long: with no row in sight the answer shows all the same, 2 s after there was one to
+// show, and what follows it isn't held again.
+func TestViewAnswerShowsAllTheSame(t *testing.T) {
+	p := newPage(t)
+	now := time.Now()
+	p.v.Now = func() time.Time { return now }
+	p.says(1)
+	p.live("item/started", `{"item":{"type":"reasoning","id":"r"}}`)
+	if at := p.v.Due(); !at.IsZero() {
+		t.Error("there is nothing to show yet, and it's due at", at)
+	}
+	now = now.Add(time.Minute) // the wait counts from the answer
+	p.item("started", "m1", "")
+	p.delta("m1", "He")
+	if at := p.v.Due(); at != now.Add(holdFor) {
+		t.Error("due", at.Sub(now))
+	}
+	now = now.Add(holdFor - time.Millisecond)
+	p.delta("m1", "llo")
+	if p.v.Release(now) {
+		t.Error("released early")
+	}
+	p.next()
+	p.is("")
+	now = now.Add(time.Millisecond)
+	if !p.v.Release(now) || !p.v.Due().IsZero() {
+		t.Error("not released")
+	}
+	p.next()
+	p.is("Hello…")
+	p.item("completed", "m1", "Hello.")
+	p.item("started", "m2", "")
+	p.delta("m2", "And.")
+	p.is("Hello. | And.…")
 }
 
 // filed are the entries that aren't cut off.

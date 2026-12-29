@@ -89,6 +89,31 @@ func newConvs(record func(context.Context, viewKey) (viewRecord, error), read re
 	return &convs{clock: wallClock{}, record: record, read: read, views: map[viewKey]*openView{}, open: map[string]bool{}}
 }
 
+// releaser is a view that holds something back for a time, and shows it then without more.
+type releaser interface {
+	Due() time.Time
+	Release(now time.Time) bool
+}
+
+// release shows what the views have held long enough, and says when to come again, or zero.
+func (v *openView) release(s *viewState, now time.Time) (next time.Time) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	for _, w := range []view{v.view, s.next} {
+		r, ok := w.(releaser)
+		if !ok {
+			continue
+		}
+		if r.Release(now) && w == v.view {
+			v.tell()
+		}
+		if at := r.Due(); !at.IsZero() && (next.IsZero() || at.Before(next)) {
+			next = at
+		}
+	}
+	return next
+}
+
 type viewEvent struct {
 	kind byte
 	run  string
@@ -553,6 +578,7 @@ func (v *openView) run(ctx context.Context, open bool) {
 			v.look(ctx, s)
 		}
 		now := v.c.clock.Now()
+		held := v.release(s, now)
 		v.mu.Lock()
 		alone, idle := len(v.readers) == 0, v.idle
 		v.mu.Unlock()
@@ -576,6 +602,9 @@ func (v *openView) run(ctx context.Context, open bool) {
 				continue // someone just came
 			}
 			at, due = end, true
+		}
+		if !held.IsZero() && (!due || held.Before(at)) {
+			at, due = held, true
 		}
 		var timer <-chan time.Time
 		stop := func() {}

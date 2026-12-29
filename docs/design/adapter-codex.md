@@ -192,7 +192,8 @@ hub reads the file itself, on the host. `codex.View` joins the two, and `ReadHis
   an open page rarely has to be sent again as a whole.
 - **The user's message** is known by `clientUserMessageId`, which is its line's ID. Codex files it in a row after the
   message's own, and the hub waits for that one before it shows the message. What Codex writes in answer is held as long,
-  or it would stand above the message, which the app still has on its way. A turn that's over holds nothing back.
+  or it would stand above the message, which the app still has on its way. It's held for 2 s at most, from when there
+  is an answer to show, as a hidden answer is worse than a misplaced one. A turn that's over holds nothing back.
 - **A file that's missing** is only normal before the first turn. After that the page says that it can't be read. A read
   has 5 s.
 

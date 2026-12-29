@@ -159,18 +159,24 @@ func TestCodexConversation(t *testing.T) {
 		check(t, os.WriteFile(filepath.Join(dir, file), []byte(text), 0600))
 	}
 	f.message(t, "dev_phone", id, a.Agent, "Say it.")
-	next(shown) // Codex has the message and writes, but the file doesn't have it yet
-	until(t, "Codex to have the message", func() bool {
-		in, err = os.ReadFile(dir + "/in")
-		check(t, err)
-		lines = strings.Split(strings.TrimSpace(string(in)), "\n")
-		return strings.Contains(lines[len(lines)-1], "Say it.")
+	// Codex has the message and writes, but the file doesn't have it: the answer waits, and then
+	// shows all the same, though nothing else happens.
+	until(t, "Codex to write", func() bool {
+		f.m.convs.mu.Lock()
+		defer f.m.convs.mu.Unlock()
+		for _, v := range f.m.convs.views {
+			v.mu.Lock()
+			held := v.view.Held()
+			v.mu.Unlock()
+			if held > 0 {
+				return true
+			}
+		}
+		return false
 	})
-	check(t, json.Unmarshal([]byte(lines[len(lines)-1]), &q))
-	files(said("user", "input_text", "msg_2", "Say it."),
-		`"event_msg","payload":{"type":"item_completed","turn_id":"one","item":{"type":"UserMessage","id":"u2","client_id":"`+q.Params.ClientUserMessageID+`","content":[{"type":"text","text":"Say it."}]}}`)
-	next(shown + "|> Say it.|I'd sa…")
-	files(`"event_msg","payload":{"type":"task_started"}`)
+	page()(shown)
+	next(shown + "|I'd sa…")
+	files(said("user", "input_text", "msg_2", "Say it."), `"event_msg","payload":{"type":"task_started"}`)
 	f.stopAgent(t, id, a.Agent)
 	f.ended(t, id, a.Agent)
 	shown += "|> Say it.|I'd sacut-off: Cut off. Codex doesn't remember this part. It's gone once you leave this conversation."
