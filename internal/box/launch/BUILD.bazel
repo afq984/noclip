@@ -18,6 +18,7 @@ go_library(
         "reach.go",
         "settings.go",
         "unit.go",
+        "unpickable.go",
     ],
     embedsrcs = [
         "noclip-box@.service",

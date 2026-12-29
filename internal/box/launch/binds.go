@@ -39,8 +39,8 @@ const CheckStage = "box-check"
 // So the look at the folders has one limit for all of them together.
 const checkTimeout = 8 * time.Second
 
-// maxBinds is the most bind mounts a box has.
-const maxBinds = 32
+// MaxBinds is the most bind mounts a box has.
+const MaxBinds = 32
 
 // Why a folder was left out.
 const (
@@ -57,6 +57,9 @@ const (
 type Bind struct {
 	Path  string `json:"path"`
 	Write bool   `json:"write,omitempty"` // the box may change what is in it
+	// Keys are the folders known to hold logins that it is, holds or lies in,
+	// as they were when it was added. The launcher doesn't read them.
+	Keys []string `json:"keys,omitempty"`
 }
 
 // BindMount is what became of one bind mount at a box's start.
@@ -82,6 +85,35 @@ func BindReportPath(runtime, id string) string {
 	return filepath.Join(runtime, "noclip", "box-bind-mounts", id+".json")
 }
 
+// WriteBindMounts replaces box id's list of bind mounts under configHome.
+func WriteBindMounts(configHome, id string, mounts []Bind) error {
+	if !ValidID(id) || len(mounts) > MaxBinds {
+		return fmt.Errorf("invalid bind mounts for box %q", id)
+	}
+	dir := filepath.Join(configHome, "noclip", "box-bind-mounts")
+	if len(mounts) == 0 {
+		err := os.Remove(filepath.Join(dir, id+".json"))
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	b, err := json.Marshal(struct {
+		Mounts []Bind `json:"mounts"`
+	}{mounts})
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	path := filepath.Join(dir, id+".json")
+	if err := os.WriteFile(path+".new", b, 0600); err != nil {
+		return err
+	}
+	return os.Rename(path+".new", path)
+}
+
 // ReadBindMounts reads box id's bind mounts from configHome:
 // noclip/box-bind-mounts/<id>.json. It is a file apart from the box's
 // settings, so that a hub or launcher that doesn't know of bind mounts never
@@ -100,8 +132,8 @@ func ReadBindMounts(configHome, id string) ([]Bind, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(v.Mounts) > maxBinds {
-		return nil, fmt.Errorf("%s lists more than %d bind mounts", path, maxBinds)
+	if len(v.Mounts) > MaxBinds {
+		return nil, fmt.Errorf("%s lists more than %d bind mounts", path, MaxBinds)
 	}
 	for i, m := range v.Mounts {
 		if err := cleanAbs("folder", m.Path); err != nil {
@@ -408,18 +440,26 @@ func checkBind(g *guard, path string) (fd int, got checked) {
 	if err != nil {
 		return out(FolderFailed, err)
 	}
-	if err := errors.Join(pseudo(fd, path), interfaces("bind mount", obj.path),
-		g.check([]string{path, obj.path}, obj.fs, obj.info, nil)); err != nil {
+	if err := errors.Join(pseudo(fd, path), interfaces("bind mount", obj.path), reaches(g, path, obj)); err != nil {
 		return out(FolderProtected, err)
 	}
-	// What is mounted inside comes along, so it has to pass too.
+	return fd, checked{}
+}
+
+// reaches fails if a mount of the folder obj at path would give a box what g
+// protects, by the folder itself or by what is mounted inside it, which comes
+// along.
+func reaches(g *guard, path string, obj object) error {
+	if err := g.check([]string{path, obj.path}, obj.fs, obj.info, nil); err != nil {
+		return err
+	}
 	for _, m := range beneath(g.table, obj.path) {
 		if err := errors.Join(interfaces("mount inside", m.point), pseudoAt(m.point),
 			g.check([]string{m.point}, fsName{m.dev, m.root}, nil, nil)); err != nil {
-			return out(FolderProtected, err)
+			return err
 		}
 	}
-	return fd, checked{}
+	return nil
 }
 
 // pseudoAt is pseudo for what is at path. What the user can't open, the box

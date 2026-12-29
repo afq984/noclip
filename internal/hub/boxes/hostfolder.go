@@ -22,6 +22,7 @@ type FolderError struct {
 	// With box_home: whose home or journals hold the folder and, for a home,
 	// the folder as that box sees it.
 	Box, BoxFolder string
+	What string // of a bind mount with holds: which of launch.Holds…
 }
 
 func (e *FolderError) Error() string        { return "folder " + e.Folder + ": " + e.Why }

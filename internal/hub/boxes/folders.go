@@ -28,6 +28,7 @@ type FolderRequest struct {
 	Name      string
 	Hidden    bool
 	After     string
+	Bind      *BindRules // check the folder for a bind mount instead of listing it
 	skipLinks bool
 }
 
@@ -45,7 +46,8 @@ type FolderPage struct {
 	Left      int         `json:"left"`
 	Next      string      `json:"next,omitempty"`
 	linksSlow bool
-	Cut       bool `json:"cut,omitempty"`
+	Cut       bool    `json:"cut,omitempty"`
+	Bind      *BindFolder `json:"bind,omitempty"`
 }
 
 func readableName(s string) bool {
@@ -140,6 +142,12 @@ func (q FolderRequest) run(paths folderRoots, claim func(folderID) folderGrant) 
 		return fail(err)
 	}
 	page.Folder, page.From = e.Folder, e.From
+	if q.Bind != nil {
+		if page.Bind, err = bindable(*q.Bind, fd, real, e, short); err != nil {
+			return fail(err)
+		}
+		return page, nil
+	}
 	if q.Create {
 		if !validPart(q.Name) || len(filepath.Join(real, q.Name)) >= 4096 {
 			e.Why = "bad_name"

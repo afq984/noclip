@@ -406,7 +406,7 @@ func (x *connection) configureAgent(id string, req map[string]json.RawMessage) {
 func folderRefused(err error) map[string]any {
 	detail := map[string]string{"reason": "folder"}
 	if f, ok := errors.AsType[*boxes.FolderError](err); ok {
-		for name, v := range map[string]string{"why": f.Why, "folder": f.Folder, "from": f.From, "box": f.Box, "boxFolder": f.BoxFolder} {
+		for name, v := range map[string]string{"why": f.Why, "folder": f.Folder, "from": f.From, "box": f.Box, "boxFolder": f.BoxFolder, "what": f.What} {
 			if v != "" {
 				detail[name] = v
 			}
