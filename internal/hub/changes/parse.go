@@ -105,7 +105,7 @@ func labels(f *transcript.FileDiff, old, next string, git bool) error {
 		}
 		return nil
 	}
-	if f.Op != "" && f.Op != op {
+	if git && op == "modify" && old != next || f.Op != "" && f.Op != op {
 		return malformed
 	}
 	f.Op, f.Path = op, path
@@ -136,6 +136,7 @@ var mode = regexp.MustCompile("^[0-7]{6}$")
 // rename/copy use its explicit pair. For a mode-only change or binary
 // file the two paths match, so the separator is exactly in the middle.
 func (p *patch) git(f *transcript.FileDiff, pair string) error {
+	var binary string
 	if !strings.Contains(pair, " ") {
 		return malformed
 	}
@@ -154,7 +155,7 @@ func (p *patch) git(f *transcript.FileDiff, pair string) error {
 			if err := p.unified(f, line[4:], true); err != nil {
 				return err
 			}
-			return checkPair(pair, f)
+			return checkPair(pair, "", f)
 		case strings.HasPrefix(line, "rename from "), strings.HasPrefix(line, "copy from "):
 			action, from, _ := strings.Cut(line, " from ")
 			to, ok := strings.CutPrefix(p.pop(), action+" to ")
@@ -169,10 +170,8 @@ func (p *patch) git(f *transcript.FileDiff, pair string) error {
 			if action == "rename" {
 				f.Op = "move"
 			}
-		case strings.HasPrefix(line, "Binary files ") && strings.HasSuffix(line, " differ"):
-			if !strings.Contains(line, " and ") {
-				return malformed
-			}
+		case strings.HasPrefix(line, "Binary files ") && strings.HasSuffix(line, " differ") && len(line) > len("Binary files  differ"):
+			binary = line[len("Binary files ") : len(line)-len(" differ")]
 			f.Binary = true
 		default:
 			kind, bits, ok := strings.Cut(line, " mode ")
@@ -195,27 +194,39 @@ func (p *patch) git(f *transcript.FileDiff, pair string) error {
 			}
 		}
 	}
-	if f.MoveTo != "" {
-		return checkPair(pair, f)
+	if f.MoveTo == "" {
+		mid := len(pair) / 2
+		if len(pair)%2 == 0 || pair[mid] != ' ' || f.Op == "" && !f.Binary && f.OldMode == "" {
+			return malformed
+		}
+		f.Path = strings.TrimPrefix(name(pair[:mid]), "a/")
+		if f.Op == "" {
+			f.Op = "modify"
+		}
 	}
-	mid := len(pair) / 2
-	if len(pair)%2 == 0 || pair[mid] != ' ' || f.Op == "" && !f.Binary && f.OldMode == "" {
-		return malformed
-	}
-	f.Path = strings.TrimPrefix(name(pair[:mid]), "a/")
-	if f.Op == "" {
-		f.Op = "modify"
-	}
-	return checkPair(pair, f)
+	return checkPair(pair, binary, f)
 }
 
-// Cross-check the header even when later lines give explicit labels.
+// Cross-check both labels even when later lines give explicit names.
 // jj prints embedded newlines literally, which can create false headers.
-func checkPair(pair string, f *transcript.FileDiff) error {
+func checkPair(pair, binary string, f *transcript.FileDiff) error {
 	old, next := "a/"+f.Path, "b/"+f.Path
 	if f.MoveTo != "" {
 		next = "b/" + f.MoveTo
 	}
+	if err := matchNames(pair, " ", old, next); err != nil || !f.Binary {
+		return err
+	}
+	switch f.Op {
+	case "add":
+		old = "/dev/null"
+	case "delete":
+		next = "/dev/null"
+	}
+	return matchNames(binary, " and ", old, next)
+}
+
+func matchNames(pair, sep, old, next string) error {
 	if strings.HasPrefix(pair, `"`) {
 		quoted, err := strconv.QuotedPrefix(pair)
 		if err != nil || name(quoted) != old {
@@ -223,7 +234,7 @@ func checkPair(pair string, f *transcript.FileDiff) error {
 		}
 		old = quoted
 	}
-	right, ok := strings.CutPrefix(pair, old+" ")
+	right, ok := strings.CutPrefix(pair, old+sep)
 	if !ok || name(right) != next {
 		return malformed
 	}
