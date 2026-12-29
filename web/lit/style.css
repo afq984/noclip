@@ -798,6 +798,10 @@ hub-agents .pane-header .reload {
 hub-box-sheet .box-harnesses {
   margin-bottom: var(--space-4);
 }
+/* A name right beside its tick, or one ticks the wrong line. */
+hub-box-sheet .box-harnesses .setting-row {
+  justify-content: flex-start;
+}
 /* The screen itself is the conversation's pane, whatever element holds it. */
 hub-new-agent {
   display: contents;

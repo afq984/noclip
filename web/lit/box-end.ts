@@ -1,3 +1,4 @@
+import { time } from "./presentation.ts";
 import { html, nothing } from "lit";
 import { driverNote } from "../shared/box-status.ts";
 import type { Agent } from "../shared/protocol.ts";
@@ -206,9 +207,7 @@ export function loginNotice(model: HubStore) {
   // A login copied since: the next message is the way to see whether it is taken.
   if (copied && copied > a.loginRejectedAt)
     return html`<p class="system-note" data-testid="login-copied" role="status">
-      ${name} login copied at
-      ${new Date(copied).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.
-      Send your message again.
+      ${name} login copied at ${time(copied)}. Send your message again.
     </p>`;
   return html`<section
     class="start-failed turn-failed"

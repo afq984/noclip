@@ -555,14 +555,18 @@ export class HubAgents extends SignalWatcher(LitElement) {
                 }
                 ${why ? html`<p class="box-notice">${why}</p>` : nothing}
                 ${failure ? html`<p class="box-notice" role="status">${failure}</p>` : nothing}
-                ${Object.entries(m.boxLogins.of(box.box)?.done ?? {})
-                  .filter(([, result]) => result !== "copied")
-                  .map(
-                    ([kind, result]) =>
-                      html`<p class="box-notice" role="status">
-                        ${loginTrouble(m, box, kind, result)}
-                      </p>`,
-                  )}
+                ${[
+                  ...new Set(
+                    Object.entries(m.boxLogins.of(box.box)?.done ?? {})
+                      .filter(([, result]) => result !== "copied")
+                      .map(([kind, result]) =>
+                        loginTrouble(m, box, kind, result),
+                      ),
+                  ),
+                ].map(
+                  (said) =>
+                    html`<p class="box-notice" role="status">${said}</p>`,
+                )}
                 ${logins.length && box.phase !== "deleting" ? html`<p class="box-notice">No ${logins.join(" or ")} login to copy.</p>` : nothing}
                 ${
                   pending === "start"

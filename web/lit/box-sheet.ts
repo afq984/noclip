@@ -65,6 +65,11 @@ export class HubBoxSheet extends SheetElement {
     const done = ask?.done;
     const failed = ask?.asked.filter((kind) => done?.[kind] !== "copied") ?? [];
     const copied = ask?.asked.filter((kind) => done?.[kind] === "copied") ?? [];
+    // Nothing can be copied into a box that has to start again first.
+    const again = failed.filter((kind) => done?.[kind] !== "restart");
+    const troubles = new Set(
+      failed.map((kind) => loginTrouble(m, box, kind, done![kind]!)),
+    );
     const title = `Copy login${many ? "s" : ""} into box ${box.label} again?`;
     const leave = () => {
       m.boxLogins.clear(box.box);
@@ -83,16 +88,16 @@ export class HubBoxSheet extends SheetElement {
               </p>
               <p>${rereads(m, kind)}</p>`,
         )}
-        ${failed.map((kind) => html`<p role="alert">${loginTrouble(m, box, kind, done[kind]!)}</p>`)}
+        ${[...troubles].map((said) => html`<p role="alert">${said}</p>`)}
         ${m.online ? nothing : html`<p>Needs a live connection</p>`}
         ${
-          failed.length
+          again.length
             ? html`<button class="btn cancel" @click=${leave}>Done</button>
                 <button
                   class="btn box-sheet-act"
                   data-once
                   ?disabled=${!m.online}
-                  @click=${() => void m.boxLogins.copy(m, box, failed)}
+                  @click=${() => void m.boxLogins.copy(m, box, again)}
                 >
                   Try again
                 </button>`

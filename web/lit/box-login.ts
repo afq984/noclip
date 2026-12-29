@@ -30,7 +30,8 @@ export function loginTrouble(
     none: `No ${name} login to copy. Log in to ${name} on Host first.`,
     failed: `Couldn't copy the ${name} login. The box still has the old one.`,
     unknown: `Can't tell if the ${name} login was copied. Copy it again to be sure.`,
-    restart: `Restart box ${box.label} once to copy the ${name} login.`,
+    // About the box, not one login: said once, however many were asked for.
+    restart: `Nothing was copied. Box ${box.label} was started before noclip could do this. When its agents are done, stop the box, start it again and copy once more.`,
   }[result];
 }
 

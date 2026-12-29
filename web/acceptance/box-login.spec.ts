@@ -98,6 +98,11 @@ test("what didn't work is said, also under the box, and is tried again alone", a
   await expect(
     sheet(page).getByRole("checkbox", { checked: true }),
   ).toHaveCount(2);
+  const tick = (await sheet(page).getByRole("checkbox").first().boundingBox())!;
+  const name = (await sheet(page)
+    .getByText("Claude Code", { exact: true })
+    .boundingBox())!;
+  expect(name.x - (tick.x + tick.width)).toBeLessThan(32);
   await sheet(page)
     .getByRole("button", { name: "Copy logins", exact: true })
     .click();
@@ -121,12 +126,29 @@ test("what didn't work is said, also under the box, and is tried again alone", a
   for (const [result, words] of [
     ["none", "No Codex login to copy. Log in to Codex on Host first."],
     ["failed", "Couldn't copy the Codex login. The box still has the old one."],
-    ["restart", "Restart box work once to copy the Codex login."],
   ] as const) {
     await answer(page, { codex: result });
     await expect(sheet(page)).toContainText(words);
     await sheet(page).getByRole("button", { name: "Try again" }).press("Enter");
   }
+  await answer(page, { codex: "restart" });
+  const restart =
+    "Nothing was copied. Box work was started before noclip could do this.";
+  await expect(sheet(page)).toContainText(restart);
+  // It can't work before the box starts again.
+  await expect(
+    sheet(page).getByRole("button", { name: "Try again" }),
+  ).toHaveCount(0);
+  await sheet(page).getByRole("button", { name: "Done" }).click();
+  await page.getByRole("button", { name: "Box work actions" }).click();
+  await sheet(page).getByRole("button", { name: "Copy logins again…" }).click();
+  await sheet(page)
+    .getByRole("button", { name: "Copy logins", exact: true })
+    .click();
+  await answer(page, { claude: "restart", codex: "restart" });
+  // Once for the box, in the sheet and under its heading.
+  await expect(sheet(page).getByText(restart)).toHaveCount(1);
+  await expect(page.getByTestId("box-group").getByText(restart)).toHaveCount(1);
 });
 
 test("a rejected login is copied from its conversation, and only that one", async ({
@@ -160,7 +182,7 @@ test("a rejected login is copied from its conversation, and only that one", asyn
     window.__mockHub!.patchBox("b-scenario", { loginCopied: { claude: 456 } }),
   );
   await expect(page.getByTestId("login-copied")).toContainText(
-    "Claude Code login copied at",
+    /Claude Code login copied at \d\d:\d\d\./,
   );
   await expect(page.getByTestId("login-copied")).toContainText(
     "Send your message again.",
