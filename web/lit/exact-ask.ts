@@ -1,7 +1,7 @@
 import { stepIcon } from "./icons.ts";
 import { html, nothing } from "lit";
 import { guard } from "lit/directives/guard.js";
-import { digitsOf, fitted, hung } from "./code-lines.ts";
+import { digitsOf, fitted, hung, shownText } from "./code-lines.ts";
 import type { Ask, AskDetail, FileDiff } from "../shared/protocol.ts";
 import { lineCount, shownFile } from "./presentation.ts";
 
@@ -158,7 +158,7 @@ function fileDiff(
           >
             <span class="n">${before}</span><span class="n">${after}</span
             ><span class="s">${sign === "-" ? "−" : sign}</span
-            ><span class="dl-text" ${hung(text)}>${text}</span>
+            ><span class="dl-text" ${hung(text)}>${shownText(text)}</span>
           </div>`;
         }),
       )}`;
@@ -287,7 +287,7 @@ export function exactSubject(
     case "mcp":
     case "notebookedit":
     case "other": {
-      const text = i.json ?? "";
+      const text = exactText(i.json ?? "");
       count = logicalLines(text);
       body = html`${ask.tool.kind === "mcp" ? html`<span class="xs-tags">Server <code>${i.server}</code> · Tool <code>${i.tool}</code></span>` : nothing}
         <pre

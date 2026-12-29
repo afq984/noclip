@@ -21,7 +21,7 @@ import { clearedLine } from "./clear-view.ts";
 import { openAgentFile, inBox } from "./host-file.ts";
 import { guard } from "lit/directives/guard.js";
 import { hunkLines } from "./code-colours.ts";
-import { filled, fitted, digitsOf, hung } from "./code-lines.ts";
+import { filled, fitted, digitsOf, hung, shownText } from "./code-lines.ts";
 import "./pictures.ts";
 import { copyOwn } from "./said-line.ts";
 import { stepIcon, marked } from "./icons.ts";
@@ -76,7 +76,9 @@ export function diffView(diff: Diff | undefined, named = false) {
                         ${hung(text)}
                         ${filled(parts[i])}
                       ></span>`
-                    : html`<span class="dl-text" ${hung(text)}>${text}</span>`
+                    : html`<span class="dl-text" ${hung(text)}
+                        >${shownText(text)}</span
+                      >`
                 }
               </div>`;
             });
@@ -361,7 +363,7 @@ export class HubEvent extends SignalWatcher(LitElement) {
     const more = clip.more,
       full = more && this.model.fetched.get(more.h);
     return html`<pre class="code">
-${full?.text ?? clip.text}${!full && more?.tail ? `\n⋯ ${lineCount(more.lines)} ⋯\n${more.tail}` : ""}</pre>
+${shownText(full?.text ?? clip.text)}${!full && more?.tail ? shownText(`\n⋯ ${lineCount(more.lines)} ⋯\n${more.tail}`) : ""}</pre>
       ${full?.diff ? diffView(full.diff) : nothing}
       ${more && (!full || (full.loaded ?? 0) < (full.total ?? 0)) ? html`<button class="btn btn-quiet more" ?disabled=${!this.model.online} @click=${() => this.model.fetchMore(more.h)}>Show more · ${leftOut(more)}</button>` : nothing}`;
   }

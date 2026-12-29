@@ -1225,6 +1225,112 @@ test("two names written from the right stay on their sides of a rename's arrow",
   expect(next).toBeGreaterThan(arrow!);
 });
 
+/** The characters of `at` that show, those standing left of the one before them. */
+const outOfOrder = (at: Locator) =>
+  at.evaluate((element) => {
+    const walk = document.createTreeWalker(element, NodeFilter.SHOW_TEXT),
+      wrong: string[] = [];
+    let last = -Infinity;
+    while (walk.nextNode()) {
+      const text = walk.currentNode as Text;
+      for (let i = 0; i < text.length; i++) {
+        if (!/[!-~]/.test(text.data[i]!)) continue;
+        const one = new Range();
+        one.setStart(text, i);
+        one.setEnd(text, i + 1);
+        const { left } = one.getBoundingClientRect();
+        if (left <= last) wrong.push(text.data[i]!);
+        last = left;
+      }
+    }
+    return wrong.join("");
+  });
+
+test("marks that turn text are named in code, and turn nothing", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await page.goto(agent);
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  // As in the "Trojan Source" examples: what looks like a condition is in a comment.
+  const code = "/*\u202e } \u2066if (admin)\u2069 \u2066 begin */",
+    plain = 'x = "a\u202edcb\u202c" \u200f# e';
+  const marks = ["\\u202e", "\\u2066", "\\u2069", "\\u2066"];
+  const named = (at: Locator) =>
+    at
+      .locator(".code-mark")
+      .evaluateAll((found) =>
+        found.map((e) => (e as HTMLElement).dataset.mark),
+      );
+  const asWritten = async (at: Locator, text: string) => {
+    // The text is what was written, so selections and copies count as before.
+    expect(await at.evaluate((e) => e.textContent)).toBe(text);
+    expect(await outOfOrder(at)).toBe("");
+  };
+
+  await page.evaluate(
+    ({ code, plain }) => {
+      const added = (path: string, line: string) => ({
+        path,
+        op: "add" as const,
+        added: 1,
+        removed: 0,
+        hunks: [
+          {
+            old: [0, 0] as [number, number],
+            new: [1, 1] as [number, number],
+            lines: [`+${line}`],
+          },
+        ],
+      });
+      const { change } = window.__mockHub!.presentChange("host", {
+        title: "Marks",
+        files: [added("a.go", code), added("b.unknown", plain)],
+      });
+      document.querySelector("hub-transcript")!.model.openChange({
+        box: "host",
+        change,
+        revision: 1,
+        title: "Marks",
+      });
+    },
+    { code, plain },
+  );
+  const coloured = file(page, "a.go").locator(".file-line-text"),
+    bare = file(page, "b.unknown").locator(".file-line-text");
+  await asWritten(coloured, code);
+  expect(await named(coloured)).toEqual(marks);
+  await expect(coloured.locator(".code-comment .code-mark")).toHaveCount(4);
+  await asWritten(bare, plain);
+  expect(await named(bare)).toEqual(["\\u202e", "\\u202c", "\\u200f"]);
+  await view(page).getByRole("button", { name: "Close change" }).click();
+
+  // And in a file.
+  for (const [path, text] of [
+    ["/work/a.go", code],
+    ["/work/b.unknown", plain],
+  ] as const) {
+    await page.evaluate(
+      ({ path, text }) => {
+        const bytes = new TextEncoder().encode(`${text}\n`);
+        window.__mockHub!.setFile(path, {
+          kind: "text",
+          size: bytes.length,
+          modified: 1,
+          data: btoa(String.fromCharCode(...bytes)),
+        });
+        document
+          .querySelector("hub-transcript")!
+          .model.openFile({ machine: "box:host", path });
+      },
+      { path, text },
+    );
+    const line = page.locator("hub-file-view .file-line-text");
+    await expect(line).toHaveText(/admin|x =/);
+    await asWritten(line, text);
+  }
+});
+
 test("a change's lines are coloured, each side of it followed by itself", async ({
   page,
 }) => {

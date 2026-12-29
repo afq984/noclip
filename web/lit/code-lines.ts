@@ -1,10 +1,11 @@
 // How code's lines stand and what's put in them: a change's number columns as wide as its highest
 // line number, a long line's wrapped rest two characters further in than the line (style.css,
-// `.dl`, `.change-line` and `.code-line`), and a line's colours. Set on the elements: the page's policy allows
-// no style attribute.
+// `.dl`, `.change-line` and `.code-line`), a line's colours, and the marks in it that turn text
+// around. Set on the elements: the page's policy allows no style attribute.
 import { Directive, directive, type ElementPart } from "lit/directive.js";
 import { nothing } from "lit";
 import { ref } from "lit/directives/ref.js";
+import { guard } from "lit/directives/guard.js";
 import { codeParts, type CodePart } from "./code-colours.ts";
 
 /** For what holds the lines: `--digits`, how many the highest line number has. */
@@ -43,13 +44,35 @@ export const hung = (text: string) =>
     if (element instanceof HTMLElement) hang(element, text);
   });
 
+/** Marks that turn the text around them. In code they're shown and not obeyed, or a line could
+ * read as something other than what runs. */
+const turning = /([\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069])/;
+
+/** A text with each such mark alone in an element that keeps its effect in, and names it in front.
+ * The mark stays in the text, so that selections and copies count as before. */
+function marked(text: string): (string | HTMLElement)[] {
+  if (!turning.test(text)) return [text];
+  return text.split(turning).flatMap((piece, i): (string | HTMLElement)[] => {
+    if (!(i % 2)) return piece ? [piece] : [];
+    const span = document.createElement("span");
+    span.className = "code-mark";
+    span.dataset.mark = `\\u${piece.charCodeAt(0).toString(16).padStart(4, "0")}`;
+    span.textContent = piece;
+    return [span];
+  });
+}
+
+/** A line or a block of code where nothing colours it. */
+export const shownText = (text: string) =>
+  turning.test(text) ? guard([text], () => marked(text)) : text;
+
 const coloured = (parts: readonly CodePart[]) =>
-  parts.map(({ kind, text }) => {
-    if (!kind) return text;
+  parts.flatMap(({ kind, text }) => {
+    if (!kind) return marked(text);
     const span = document.createElement("span");
     span.className = `code-${kind}`;
-    span.textContent = text;
-    return span;
+    span.append(...marked(text));
+    return [span];
   });
 
 /** Puts a line's coloured parts into its element, without a template for each: a long file has

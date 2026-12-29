@@ -31,7 +31,7 @@ import {
   type ChangeRow,
 } from "./change-rows.ts";
 import { hunkLines, type CodePart } from "./code-colours.ts";
-import { filled, fitted, hung } from "./code-lines.ts";
+import { filled, fitted, hung, shownText } from "./code-lines.ts";
 import {
   commentBar,
   commentCard,
@@ -207,7 +207,9 @@ function row(
               ${hung(text)}
               ${filled(parts)}
             ></span>`
-          : html`<span class="file-line-text" ${hung(text)}>${text}</span>`
+          : html`<span class="file-line-text" ${hung(text)}
+              >${shownText(text)}</span
+            >`
       }
     </div>
     ${end ? html`<p class="change-note">No newline at end of file</p>` : nothing}`;

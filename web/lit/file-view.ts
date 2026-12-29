@@ -14,7 +14,7 @@ import type { CommentSelection } from "../shared/protocol.ts";
 import { uuid4 } from "../shared/uuid.ts";
 import { fileSize } from "./attachments.ts";
 import { codeLines } from "./code-colours.ts";
-import { filled } from "./code-lines.ts";
+import { filled, shownText } from "./code-lines.ts";
 import {
   commentBar,
   commentCard,
@@ -1024,7 +1024,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
                                 ${filled(parts)}
                               ></span>`
                             : html`<span class="file-line-text" ${indent}
-                                >${line}</span
+                                >${shownText(line)}</span
                               >`
                         }
                       </div>

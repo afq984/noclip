@@ -4889,6 +4889,20 @@ hub-copy [data-word]:not([data-shown]) {
 .code-comment {
   color: var(--text-muted);
 }
+/* A mark that would turn the text around it: named, and kept from doing it (code-lines.ts). */
+.code-mark {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+.code-mark::before {
+  content: attr(data-mark);
+  margin: 0 1px;
+  padding: 0 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs);
+  color: var(--attention-text);
+  white-space: nowrap;
+}
 .code-string {
   color: var(--code-string);
 }

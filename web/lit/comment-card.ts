@@ -1,6 +1,7 @@
 import { html, nothing } from "lit";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { ref } from "lit/directives/ref.js";
+import { shownText } from "./code-lines.ts";
 import {
   commentCount,
   commentName,
@@ -178,7 +179,8 @@ export function commentCard(
 export function lostComment(c: Comment, card: unknown) {
   return html`<section class="comment-lost" data-comment>
     <p>The file has changed. Your comment was on these lines:</p>
-    <pre>${c.lines.join("\n")}${c.more ? `\n(${c.more} more lines)` : ""}</pre>
+    <pre>
+${shownText(c.lines.join("\n"))}${c.more ? `\n(${c.more} more lines)` : ""}</pre>
     ${card}
   </section>`;
 }
