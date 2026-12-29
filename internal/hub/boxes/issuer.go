@@ -138,6 +138,7 @@ func (r *router) issueStart(ctx context.Context, intent startIntent, prepare fun
 		return s, err
 	}
 	key, revision := s.startKey, s.Revision
+	s.mounts = bindLine(r.local.runtime, r.local.id)
 	cmd, err := prepare(&s)
 	if err != nil {
 		return start{}, err

@@ -12,9 +12,10 @@ import (
 )
 
 // Reached returns those of paths, and of c.State, that a box's mounts reach, by
-// the launcher's test. Without picked folders every box mounts the same places,
-// so this covers every box ID and harness. c needs Home, Data, Programs and
-// State. c.State holds the boxes' journals, so those may sit in it.
+// the launcher's test. Every box mounts the same places beside its bind mounts,
+// so this covers every box ID and harness; it doesn't look at bind mounts. c
+// needs Home, Data, Programs and State. c.State holds the boxes' journals, so
+// those may sit in it.
 func Reached(c Config, paths []string) (reached []string, err error) {
 	table, err := mountTable()
 	if err != nil {

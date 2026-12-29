@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -160,4 +161,40 @@ func TestBindMountsOfNewBox(t *testing.T) {
 	q.BindMounts = []launch.Bind{{Path: "~/code", Write: true}}
 	_, err = u.m.Create(t.Context(), q, s)
 	check(t, err)
+}
+
+// An agent is told its box's mounts at its start, and a box whose mounts the
+// hub has come to protect is said to be so.
+func TestBindMountsOfRunningBox(t *testing.T) {
+	runtime, home := t.TempDir(), t.TempDir()
+	const id = "b-one"
+	if line := bindLine(runtime, id); line != "" {
+		t.Error("no mounts:", line)
+	}
+	report := launch.BindReport{Mounts: []launch.BindMount{
+		{Bind: launch.Bind{Path: "/home/me/a"}, Given: true},
+		{Bind: launch.Bind{Path: "/home/me/b", Write: true}, Given: true},
+		{Bind: launch.Bind{Path: "/home/me/c"}, Why: launch.FolderMissing},
+	}}
+	data, err := json.Marshal(report)
+	check(t, err)
+	path := launch.BindReportPath(runtime, id)
+	check(t, os.MkdirAll(filepath.Dir(path), 0700))
+	check(t, os.WriteFile(path, data, 0600))
+	want := " Bind mounts of the user's folders: /host/home/me/a (read-only), /host/home/me/b (read-write)." +
+		" Not mounted this time: /home/me/c (it isn't there)."
+	if line := bindLine(runtime, id); line != want {
+		t.Errorf("%q, want %q", line, want)
+	}
+	s := Setup{RuntimeDir: runtime, ConfigHome: home + "/config", DataHome: home + "/data",
+		Settings: launch.Settings{State: home + "/state"}}
+	for protected, reached := range map[string]bool{
+		"/home/me/a/sock": true, "/home/me": true, "/home/me/c/sock": false, "/home/me/ab": false,
+		home + "/config/systemd": false,
+	} {
+		s.Settings.Protect = []string{protected}
+		if reason, err := bindsReach(s, id); (err != nil) != reached || reached && reason != "settings_changed" {
+			t.Errorf("%s: %q, %v", protected, reason, err)
+		}
+	}
 }

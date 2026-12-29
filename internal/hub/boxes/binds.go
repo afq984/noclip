@@ -6,10 +6,12 @@ package boxes
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
@@ -187,4 +189,69 @@ func bindWhy(why string) string {
 		return why
 	}
 	return "failed"
+}
+
+// bindLine names box id's bind mounts to an agent that starts in it, which
+// finds the rest out by itself. It is "" for a box without any.
+func bindLine(runtime, id string) string {
+	report, err := launch.ReadBindReport(runtime, id)
+	if err != nil {
+		log.Printf("box %s: what it has bind-mounted can't be read: %v", id, err)
+		return ""
+	}
+	var has, not []string
+	for _, m := range report.Mounts {
+		switch {
+		case !m.Given:
+			not = append(not, fmt.Sprintf("%s (%s)", m.Path, leftOut(m.Why)))
+		case m.Write:
+			has = append(has, launch.BindDir+m.Path+" (read-write)")
+		default:
+			has = append(has, launch.BindDir+m.Path+" (read-only)")
+		}
+	}
+	var line string
+	if len(has) > 0 {
+		line = " Bind mounts of the user's folders: " + strings.Join(has, ", ") + "."
+	}
+	if len(not) > 0 {
+		line += " Not mounted this time: " + strings.Join(not, ", ") + "."
+	}
+	return line
+}
+
+func leftOut(why string) string {
+	switch bindWhy(why) {
+	case "gone":
+		return "it isn't there"
+	case "link":
+		return "a symbolic link is on the way"
+	case "no_access":
+		return "it can't be read"
+	case "protected":
+		return "it holds what no box may have"
+	}
+	return "it couldn't be mounted"
+}
+
+// bindsReach is reaches for what box id has bind-mounted: a path that the hub
+// has come to protect since the box started, and that one of them holds or
+// lies in. It compares names only, as a look at such a folder might hang.
+func bindsReach(s Setup, id string) (reason string, err error) {
+	report, err := launch.ReadBindReport(s.RuntimeDir, id)
+	if err != nil {
+		return "check_failed", err
+	}
+	exempt := launch.BindExemptions(s.ConfigHome, s.DataHome)
+	for _, p := range slices.Concat(s.Settings.Protect, []string{s.Settings.State}) {
+		if slices.Contains(exempt, p) || inFolder(p, exempt[0]) {
+			continue
+		}
+		for _, m := range report.Mounts {
+			if m.Given && (inFolder(p, m.Path) || inFolder(m.Path, p)) {
+				return "settings_changed", fmt.Errorf("the box's bind mount %s reaches %s", m.Path, p)
+			}
+		}
+	}
+	return "", nil
 }

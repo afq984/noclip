@@ -282,5 +282,5 @@ func stockText(s *start) string {
 				"It doesn't wait for feedback. Ask if you need an answer. After addressing comments, present again with `--change ID`."
 		}
 	}
-	return stock
+	return stock + s.mounts
 }

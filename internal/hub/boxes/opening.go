@@ -136,7 +136,7 @@ func (m *Manager) attempt(ctx context.Context, r records, id string, s Setup) (p
 		}
 		if err == nil {
 			// The box's mounts stay, but what they mustn't reach may not.
-			if reason, unsafe := s.check(); unsafe != nil {
+			if reason, unsafe := s.check(id); unsafe != nil {
 				log.Printf("box %s: %v", id, unsafe)
 				return p, &found{Reason: reason}, nil
 			}

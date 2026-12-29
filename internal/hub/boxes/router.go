@@ -546,7 +546,7 @@ func (m *Manager) SetRunning(ctx context.Context, id string, s Setup, on bool) (
 				} else if err != nil && ctx.Err() == nil {
 					why = "check_failed"
 				} else if err == nil {
-					if reason, unsafe := s.check(); unsafe != nil {
+					if reason, unsafe := s.check(id); unsafe != nil {
 						why, err = reason, unsafe
 					}
 				}

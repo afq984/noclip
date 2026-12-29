@@ -347,8 +347,9 @@ Code's) use them, and so does noclip's own gate when agents develop noclip in a 
 
 ### Bind mounts
 
-A container box can have folders of the host bind-mounted into it, each read-only or read-write. The launcher makes the
-mounts; the hub and the app can't set them.
+A container box can have folders of the host bind-mounted into it, each read-only or read-write. The user chooses them
+through the hub ([api.md](api.md)), which refuses a folder by the launcher's rules; the launcher makes the mounts and
+its check is the one that holds. An agent that starts in the box is told their names in one line.
 
 - **The list** is `$XDG_CONFIG_HOME/noclip/box-bind-mounts/<id>.json` (`{"mounts": [{"path": "/…", "write": true}]}`,
   `write` left out for read-only), read as strictly as the settings. It is apart from them so that a hub or launcher
@@ -375,6 +376,8 @@ mounts; the hub and the app can't set them.
   such a thread can't exec bubblewrap. A process that a kill doesn't end is moved to a scope of its own, or stopping
   the box would wait for the filesystem.
 - **The look at the folders** has 8 s for all of them together. The hub waits 30 s for a start.
+- **A running box is checked** when the hub opens it: a mount that holds or lies in a path the hub has come to protect
+  marks the box `settings_changed`. Names are compared, as a look at the folder might hang.
 - **The report** `$XDG_RUNTIME_DIR/noclip/box-bind-reports/<id>.json` says which mounts the box got and why others not.
   No box mounts anything of the runtime folder.
 
