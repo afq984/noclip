@@ -202,8 +202,8 @@ export class HubChangesSheet extends SheetElement {
       ${
         listed?.used
           ? html`<p class="sheet-none change-room">
-              All changes: ${fileSize(listed.used)} of ${fileSize(listed.limit)}
-              used
+              All agents' changes: ${fileSize(listed.used)} of
+              ${fileSize(listed.limit)} used
             </p>`
           : nothing
       }`;

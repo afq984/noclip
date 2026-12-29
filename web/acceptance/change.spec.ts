@@ -343,7 +343,7 @@ test("the conversation's ⋯ lists the agent's changes, the newest first, and op
   );
   // Theirs counts too: the room is of all there are.
   await expect(list.locator(".change-room")).toHaveText(
-    /^\s*All changes: \d+ (B|KB) of\s+100 MB\s+used\s*$/,
+    /^\s*All agents' changes: \d+ (B|KB) of\s+100 MB\s+used\s*$/,
   );
   await page.keyboard.press("Escape");
   await expect(list).toBeHidden();
@@ -1293,8 +1293,12 @@ function answers(page: Page, status: number, times = 100, sent = false) {
 }
 
 for (const [status, words, again] of [
-  [404, "This change isn't available.", false],
-  [422, "This change can't be read.", false],
+  [
+    404,
+    "This change isn't available. Ask the agent to present it again.",
+    false,
+  ],
+  [422, "This change can't be read. Ask the agent to present it again.", false],
   [500, "The change couldn't be loaded.", true],
 ] as const)
   test(`a diff that answers ${status} says so`, async ({ page }) => {
@@ -1321,7 +1325,10 @@ for (const [status, times] of [
   });
 
 for (const [status, words] of [
-  [422, "Sent comments can't be read."],
+  [
+    422,
+    "Sent comments can't be shown here. They're still in the conversation.",
+  ],
   [500, "Sent comments couldn't be loaded."],
 ] as const)
   test(`sent comments that answer ${status} are told missing, the diff read all the same`, async ({
@@ -1339,7 +1346,7 @@ for (const [status, words] of [
     await expect(view(page).getByRole("status")).toHaveCount(0);
   });
 
-test("a file named from the root is read and takes no comments", async ({
+test("a file with an absolute path is read and takes no comments", async ({
   page,
 }) => {
   await ready(page);
@@ -1350,7 +1357,7 @@ test("a file named from the root is read and takes no comments", async ({
   await show(page, await kept(page, 1, files));
   const rooted = file(page, "/etc/run.sh");
   await expect(rooted).toContainText(
-    "No comments here: the file is named from the root.",
+    "No comments on this file: its path is absolute.",
   );
   await expect(rooted.locator("[data-gutter]")).toHaveCount(0);
   await expect(file(page, "run.sh").locator("[data-gutter]")).not.toHaveCount(

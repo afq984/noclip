@@ -64,15 +64,9 @@ const busyWait = 2_000;
 /** Why there's nothing to show, and whether asking again may help. */
 type Refused = { words: string; again?: true };
 /** By what one of `change.content`'s addresses answered, where asking again wouldn't help. */
-const failed: Record<number, { change: string; sent: string }> = {
-  404: {
-    change: "This change isn't available.",
-    sent: "Sent comments aren't available.",
-  },
-  422: {
-    change: "This change can't be read.",
-    sent: "Sent comments can't be read.",
-  },
+const failed: Record<number, string> = {
+  404: "This change isn't available.",
+  422: "This change can't be read.",
 };
 
 /** What an address of `change.content` gives: the status, and the value of a whole answer. No
@@ -497,7 +491,7 @@ export class HubChangeView extends SignalWatcher(LitElement) {
       if (this.place === place) return this.load(place, tries + 1);
     } else
       this.refused = failed[status]
-        ? { words: failed[status].change }
+        ? { words: `${failed[status]} Ask the agent to present it again.` }
         : { words: "The change couldn't be loaded.", again: true };
   }
 
@@ -530,7 +524,10 @@ export class HubChangeView extends SignalWatcher(LitElement) {
       if (sameRevision(place, this.place)) await this.askSent(tries + 1);
     } else
       this.sentFailed = failed[status]
-        ? { words: failed[status].sent }
+        ? {
+            words:
+              "Sent comments can't be shown here. They're still in the conversation.",
+          }
         : { words: "Sent comments couldn't be loaded.", again: true };
   }
 
@@ -898,7 +895,9 @@ export class HubChangeView extends SignalWatcher(LitElement) {
                       takes,
                       // Why this file's lines take none, where the others' do.
                       commentable && !takes && rows.length
-                        ? "No comments here: the file is named from the root."
+                        ? path.startsWith("/")
+                          ? "No comments on this file: its path is absolute."
+                          : "No comments on this file: its name has a tab or a line break."
                         : undefined,
                       section === stop,
                       own,
