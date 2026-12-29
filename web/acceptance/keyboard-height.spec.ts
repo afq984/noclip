@@ -272,30 +272,33 @@ test.describe("a comment's field", () => {
   const lines = Array.from({ length: 60 }, (_, i) => `line ${i + 1}`);
   const idle = "/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed";
 
-  /** A host agent's file of 60 lines, open. */
-  async function file(page: Page) {
+  /** A host agent's file of 60 lines, open. `changed` since the message, which a note says. */
+  async function file(page: Page, changed = false) {
     await open(page, idle);
     await expect(page.getByTestId("composer-input")).toBeVisible();
     await page.evaluate(
-      (body) => {
+      ({ body, changed }) => {
         const hub = window.__mockHub!;
         const path = "/home/wh/website/serve.go";
         const size = body.length;
+        const said = "2026-11-07T12:00:00Z";
+        const modified = changed ? Date.parse(said) + 60_000 : 1;
         hub.setFile(
           path,
-          { kind: "text", size, modified: 1, data: btoa(body) },
+          { kind: "text", size, modified, data: btoa(body) },
           "/v1/file?t=one",
         );
         hub.appendEvents("box:host", "claude/a-2-idle", [
           {
             id: "900:0",
             kind: "text",
-            text: "It's in [serve.go](serve.go).",
-            links: [{ target: "serve.go", path }],
+            text: "It's in [serve.go](serve.go:30).",
+            links: [{ target: "serve.go:30", path, line: 30 }],
+            ts: said,
           },
         ]);
       },
-      lines.join("\n") + "\n",
+      { body: lines.join("\n") + "\n", changed },
     );
     await page.getByRole("link", { name: "serve.go" }).tap();
     const view = page.getByRole("dialog", { name: "File viewer" });
@@ -340,7 +343,8 @@ test.describe("a comment's field", () => {
   }
 
   for (const [what, show] of [
-    ["a file's", file],
+    ["a file's", (page: Page) => file(page)],
+    ["a changed file's", (page: Page) => file(page, true)],
     ["a change's", change],
   ] as const)
     for (const [width, height] of [
@@ -352,6 +356,8 @@ test.describe("a comment's field", () => {
       }) => {
         await page.setViewportSize({ width, height });
         const view = await show(page);
+        const note = view.getByText("may be a different one now");
+        await expect(note).toHaveCount(what === "a changed file's" ? 1 : 0);
         const writing = view.getByRole("textbox", { name: /^Comment on/ });
         await expect(writing).toBeFocused();
         const covered = 340,
@@ -378,6 +384,7 @@ test.describe("a comment's field", () => {
         await expect(writing).toHaveCount(0);
         // The keyboard goes, and what it took the room of is back.
         await keyboard(page, 0);
+        if (what === "a changed file's") await expect(note).toBeVisible();
         await expect(page.getByTestId("comment-bar")).toContainText(
           "1 comment",
         );

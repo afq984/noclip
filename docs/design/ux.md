@@ -1420,7 +1420,7 @@ permission granted) shows the *Needs you* count. Deep links: §4.6.
   card's actions ride the keyboard (`web/lit/keyboard.ts`); treat a > 150 px shrink as keyboard-open
   *(Collie)*. A file or a change does the same. A comment's card comes into view whole, with its
   buttons, also as its words grow; where there isn't room they scroll in the field, and the bar below
-  goes while the keyboard is up. Not `interactive-widget=resizes-content`: iOS has it since Safari 27.3, where the page
+  and a note under the head go while the keyboard is up. Not `interactive-widget=resizes-content`: iOS has it since Safari 27.3, where the page
   slides and jumps on focus ([WebKit 332686](https://bugs.webkit.org/show_bug.cgi?id=332686), open
   on 2026-12-23). Planned, not built: hide the Latest pill while the keyboard is open. Never
   `user-scalable=no`.
