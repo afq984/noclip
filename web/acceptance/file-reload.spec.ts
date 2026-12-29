@@ -49,12 +49,30 @@ const fail = (page: Page, name: string, error: "gone" | "busy" | "denied") =>
   );
 
 async function open(page: Page, name: string, body: string, line?: number) {
+  await at(page);
+  await write(page, name, body, first, "/v1/file?t=one");
+  await follow(page, name, line);
+  await expect(head(page)).toContainText("modified");
+}
+/** The agent whose conversation the links are sent in. */
+async function at(page: Page) {
   await page.goto(idle);
   await expect(page.getByTestId("composer-input")).toBeVisible();
-  await write(page, name, body, first, "/v1/file?t=one");
+}
+/** Has the agent link to the file, at a line or a heading of it, and follows the link. */
+async function follow(
+  page: Page,
+  name: string,
+  line?: number,
+  heading?: string,
+) {
   await page.evaluate(
-    ({ name, line }) => {
-      const target = line ? `${name}:${line}` : name;
+    ({ name, line, heading }) => {
+      const target = line
+        ? `${name}:${line}`
+        : heading
+          ? `${name}#${heading}`
+          : name;
       window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [
         {
           id: "900:0",
@@ -65,16 +83,16 @@ async function open(page: Page, name: string, body: string, line?: number) {
               target,
               path: `/home/jo/website/${name}`,
               ...(line ? { line } : {}),
+              ...(heading ? { heading } : {}),
             },
           ],
           ts: "2026-11-07T12:00:00Z",
         },
       ]);
     },
-    { name, line },
+    { name, line, heading },
   );
   await page.getByRole("link", { name, exact: true }).click();
-  await expect(head(page)).toContainText("modified");
 }
 
 const lines = (n: number, word = "line") =>
@@ -290,4 +308,172 @@ test("a phone has it too", async ({ page }) => {
   await write(page, "a.txt", "after\n");
   await reload(page).click();
   await expect(row(page, 1)).toHaveText("after");
+});
+
+test("Reload waits for the file to be there", async ({ page }) => {
+  await at(page);
+  // The text comes apart from the answer, and is held back.
+  let send = () => {};
+  const held = new Promise<void>((resolve) => (send = resolve));
+  await page.route(/t=body/, async (route) => {
+    await held;
+    await route.fulfill({ body: "before\n" });
+  });
+  await page.evaluate((modified) => {
+    window.__mockHub!.setFile(
+      "/home/jo/website/a.txt",
+      { kind: "text", size: 7, modified },
+      "/v1/file?t=one",
+      600_000,
+      "/v1/file?t=body",
+    );
+    window.__mockHub!.answerFiles("late");
+  }, first);
+  await follow(page, "a.txt");
+  await expect(reload(page)).toBeDisabled();
+  await page.evaluate(() => window.__mockHub!.answerFiles("now"));
+  await expect(head(page)).toContainText("modified");
+  await expect(reload(page)).toBeDisabled();
+  send();
+  await expect(row(page, 1)).toHaveText("before");
+  await expect(reload(page)).toBeEnabled();
+});
+
+/** Keeps the next answer about a file until `window.come()`. */
+const holdAnswer = (page: Page) =>
+  page.evaluate(() => {
+    const model = document.querySelector("hub-agents")!.model;
+    const inbox = model as unknown as {
+      receive(message: { t: string }): void;
+    };
+    const receive = inbox.receive.bind(model);
+    let held: (() => void) | undefined;
+    inbox.receive = (message) => {
+      if (message.t !== "file.content" || held) return receive(message);
+      held = () => receive(message);
+    };
+    Object.assign(window, { come: () => held!() });
+  });
+const come = (page: Page) =>
+  page.evaluate(() => (window as unknown as { come(): void }).come());
+/** A file that couldn't be read in time, with Try again beside Reload. */
+async function timedOut(page: Page) {
+  await at(page);
+  await page.evaluate(() =>
+    window.__mockHub!.setFile("/home/jo/website/a.txt", { error: "timeout" }),
+  );
+  await follow(page, "a.txt");
+  await expect(view(page)).toContainText("could not be read in time");
+}
+const tryAgain = (page: Page) =>
+  view(page).getByRole("button", { name: "Try again" });
+
+test("an older Try again's answer doesn't come over what Reload found", async ({
+  page,
+}) => {
+  await timedOut(page);
+  await write(page, "a.txt", "older\n");
+  await holdAnswer(page);
+  await tryAgain(page).click();
+  await fail(page, "a.txt", "gone");
+  await reload(page).click();
+  await expect(view(page)).toContainText("There's no file here now");
+  await come(page);
+  await expect(view(page)).toContainText("There's no file here now");
+  await expect(view(page).locator(".file-line")).toHaveCount(0);
+});
+
+test("Try again takes the place of a Reload that's still out", async ({
+  page,
+}) => {
+  await timedOut(page);
+  await fail(page, "a.txt", "gone");
+  await holdAnswer(page);
+  await reload(page).click();
+  await write(page, "a.txt", "newer\n");
+  await tryAgain(page).click();
+  await expect(row(page, 1)).toHaveText("newer");
+  await come(page);
+  await expect(reload(page)).toHaveAttribute("aria-busy", "false");
+  await expect(row(page, 1)).toHaveText("newer");
+});
+
+const scrolled = (page: Page) =>
+  view(page)
+    .locator(".viewer-stage")
+    .evaluate((stage) => stage.scrollTop);
+
+test("at the very start the reader stays there, also after a link to a line", async ({
+  page,
+}) => {
+  await open(page, "a.txt", lines(3000), 80);
+  await expect(row(page, 80)).toBeInViewport();
+  await view(page)
+    .locator(".viewer-stage")
+    .evaluate((stage) => (stage.scrollTop = 0));
+  await write(page, "a.txt", `new\n${lines(3000)}`);
+  await reload(page).click();
+  await expect(row(page, 1)).toHaveText("new");
+  await expect.poll(() => scrolled(page)).toBe(0);
+});
+
+test("the line at the top stays there when a warning comes above the text", async ({
+  page,
+}) => {
+  await open(page, "a.txt", lines(3000), 2000);
+  await expect(row(page, 2000)).toBeInViewport();
+  await putAtTop(page, "#L1503", 7);
+  await expect.poll(() => atTop(page, ".file-line")).toEqual(["L1503", -7]);
+  // Written after the link was sent.
+  await write(page, "a.txt", lines(3000, "changed"), Date.UTC(2027, 0, 1));
+  await reload(page).click();
+  await expect(view(page)).toContainText("Changed since this message.");
+  await expect.poll(() => atTop(page, ".file-line")).toEqual(["L1503", -7]);
+});
+
+test("a file grown too long to show whole keeps the reader's line in the part shown", async ({
+  page,
+}) => {
+  await open(page, "a.txt", lines(20_100), 20_090);
+  await expect(view(page)).toContainText("Showing lines 101–20,100");
+  await putAtTop(page, "#L1503", 7);
+  await expect.poll(() => atTop(page, ".file-line")).toEqual(["L1503", -7]);
+  await write(page, "a.txt", lines(40_000));
+  await reload(page).click();
+  await expect(view(page)).toContainText("of 40,000");
+  await expect.poll(() => atTop(page, ".file-line")).toEqual(["L1503", -7]);
+  // Line numbers can be reached by keyboard, though the link's line isn't shown.
+  await expect(view(page).locator('[data-gutter][tabindex="0"]')).toHaveCount(
+    1,
+  );
+});
+
+test("a long Markdown page shows the same part again", async ({ page }) => {
+  // A paragraph takes two lines; the heading is near the end.
+  const markdown = (n: number) =>
+    [
+      ...Array.from({ length: 10_040 }, (_, i) => `P ${i}.`),
+      "## Setup",
+      ...Array.from({ length: n }, (_, i) => `Q ${i}.`),
+    ].join("\n\n");
+  await at(page);
+  await write(page, "notes.md", markdown(10), first, "/v1/file?t=one");
+  await follow(page, "notes.md", undefined, "setup");
+  const setup = view(page).getByRole("heading", { name: "Setup" });
+  await expect(setup).toBeInViewport();
+  await view(page)
+    .locator(".viewer-stage")
+    .evaluate((stage) => {
+      const part = [...stage.querySelectorAll("p")].find(
+        (p) => p.textContent === "P 700.",
+      )!;
+      part.scrollIntoView({ block: "start" });
+    });
+  await expect.poll(async () => (await atTop(page, "p"))[0]).toBe("P 700.");
+  await write(page, "notes.md", markdown(10_000));
+  await reload(page).click();
+  await expect(view(page)).toContainText("of 40,");
+  await expect.poll(async () => (await atTop(page, "p"))[0]).toBe("P 700.");
+  // The heading is in the file still, if not in the part shown.
+  await expect(view(page)).not.toContainText("No heading");
 });

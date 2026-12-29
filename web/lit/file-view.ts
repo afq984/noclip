@@ -189,6 +189,11 @@ export class HubFileView extends SignalWatcher(LitElement) {
   @state() private accessor notReloaded = false;
   /** Puts what was at the top there again, once the reloaded text is drawn. */
   private keepPlace: (() => void) | undefined;
+  /** Where the reader was at the last Reload, which the part shown of a long file is chosen by
+   * from then on: the line at the top, and where the part then shown began. */
+  private kept: { line: number; from: number } | undefined;
+  /** How many of the file's lines come before the part on screen. */
+  private windowFrom = 0;
   private retries = new PictureRetries();
   /** The addresses that gave no picture. */
   @state() private accessor broken: ReadonlySet<string> = new Set();
@@ -323,6 +328,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
       this.selecting.forget();
       this.shown = undefined;
       this.around = undefined;
+      this.kept = undefined;
       this.result = undefined;
       this.fetched = undefined;
       this.failed = false;
@@ -343,6 +349,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
     if (this.delay && !this.waiting && (!this.answered || this.fetching)) {
       this.generation++;
       this.stopFetching();
+      this.stopReloading();
       this.stopAwaiting();
       this.result = undefined;
       this.waiting = true;
@@ -411,6 +418,17 @@ export class HubFileView extends SignalWatcher(LitElement) {
     );
   }
 
+  /** A read that's to bring the file is under way: Reload is off until it's done, so that no
+   * older answer can come to stand over a newer one. */
+  private get reading() {
+    const result = this.result;
+    return (
+      !result ||
+      !!this.fetching ||
+      (!!result.content && !result.file.error && !this.fetched && !this.failed)
+    );
+  }
+
   private async open(selection: FileSelection, tries = 0) {
     const { machine, path } = selection.link;
     const started = performance.now();
@@ -462,9 +480,10 @@ export class HubFileView extends SignalWatcher(LitElement) {
   /** Reads the file on screen again. */
   private async reload(tries = 0): Promise<void> {
     const selection = this.selection!;
-    // With nothing of it to keep, it's asked for as at first.
-    if (!this.answered) return this.open(selection);
     this.stopReloading();
+    // What was asked before this press has nothing to add: a Try again that's still out.
+    this.generation++;
+    this.stopAwaiting();
     const reloading = (this.reloading = new AbortController());
     /** Another Reload, another file or none has taken this one's place. */
     const given = () => this.reloading !== reloading;
@@ -501,7 +520,9 @@ export class HubFileView extends SignalWatcher(LitElement) {
       this.notReloaded = true;
       return;
     }
-    this.keepPlace = this.topPlace();
+    const place = this.readingPlace();
+    this.kept = place && { line: place.line, from: this.windowFrom };
+    this.keepPlace = place?.restore;
     this.selecting.forget();
     this.picking.unmark();
     this.broken = new Set();
@@ -513,13 +534,24 @@ export class HubFileView extends SignalWatcher(LitElement) {
     if (result.download) this.ticketFrom(result, started);
   }
 
-  /** What's at the top of the text now: a line by its number, a part of a Markdown page by its
-   * words. */
-  private topPlace() {
+  /** Where the reader is in the text on screen: the line at the top, and what puts the same
+   * there again, a line by its number, a part of a Markdown page by its words. */
+  private readingPlace() {
     const stage = this.querySelector<HTMLElement>(".viewer-stage");
-    if (!stage?.scrollTop) return;
+    if (!stage || !this.showsLines) return;
     const top = stage.getBoundingClientRect().top;
-    const { scrollLeft } = stage;
+    const { scrollTop, scrollLeft } = stage;
+    const first = this.windowFrom + 1;
+    /** The stage as far down as it was, for where no line or part is to be held. */
+    const asScrolled = {
+      line: first,
+      restore: () => {
+        stage.scrollTop = scrollTop;
+        stage.scrollLeft = scrollLeft;
+      },
+    };
+    // At the file's very start the reader stays there, and sees what's new above the old text.
+    if (!scrollTop && first === 1) return asScrolled;
     const inSight = (element: Element) =>
       element.getBoundingClientRect().bottom > top;
     const markdown = !!this.parts;
@@ -537,7 +569,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
         markdown ? "h1, h2, h3, h4, h5, h6, p, li, pre, tr" : ".file-line",
       ) ?? all()),
     ].find(inSight);
-    if (!at) return;
+    if (!at) return asScrolled;
     const offset = at.getBoundingClientRect().top - top;
     const words = at.textContent;
     const index = all().indexOf(at);
@@ -545,7 +577,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
       .slice(0, index)
       .filter((part) => part.textContent === words).length;
     const id = at.id;
-    return () => {
+    const restore = () => {
       const parts = all();
       const to = markdown
         ? (parts.filter((part) => part.textContent === words)[same] ??
@@ -554,9 +586,14 @@ export class HubFileView extends SignalWatcher(LitElement) {
           parts.at(-1));
       if (!to) return;
       to.scrollIntoView({ block: "start", inline: "nearest" });
-      stage.scrollTop += to.getBoundingClientRect().top - top - offset;
+      // From where the text's pane begins now: a warning may have come above it.
+      stage.scrollTop +=
+        to.getBoundingClientRect().top -
+        stage.getBoundingClientRect().top -
+        offset;
       stage.scrollLeft = scrollLeft;
     };
+    return { line: markdown ? first : Number(id.slice(1)), restore };
   }
 
   /** Fetches the text that the answer left out. */
@@ -596,6 +633,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
   }
 
   private again() {
+    this.stopReloading();
     this.stopFetching();
     void this.open(this.selection!);
     // The button goes with what it retries: the keyboard stays in the view.
@@ -637,6 +675,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
       const retry = await this.retries.retry(selection.link.machine, url);
       if (result !== this.result || !this.isConnected) return;
       if (retry) {
+        this.stopReloading();
         this.result = undefined;
         this.clearTicket();
         return this.open(selection);
@@ -1078,14 +1117,18 @@ export class HubFileView extends SignalWatcher(LitElement) {
     const missingLine = start > total ? start : end > total ? end : 0;
     const placed = this.placed(lines, link.path);
     this.around ??= placed.find(({ c }) => c.id === link.comment)?.at?.from;
-    const from = previewStart(total, start || (this.around ?? 0));
+    const from = previewStart(
+      total,
+      this.kept?.line ?? (start || (this.around ?? 0)),
+    );
     const to = Math.min(total, from + maxPreviewLines);
+    this.windowFrom = from;
     this.showsLines = true;
     if (link.comment) this.scrollTarget = `comment-${link.comment}`;
     else if (start && start <= total) this.scrollTarget = `L${start}`;
     const commentable = !!this.owner;
     const colours = (this.shown!.colours ??= codeLines(lines, name));
-    const first = start && start <= total ? start : from + 1;
+    const first = start > from && start <= to ? start : from + 1;
     this.warning = missingLine
       ? `Line ${missingLine} is past the end of the file (${lineCount(lines.length)}). It may have changed since ${link.near ? "your comment" : sent}.`
       : link.since && file.modified > link.since && start
@@ -1225,20 +1268,22 @@ export class HubFileView extends SignalWatcher(LitElement) {
     ].join("\n");
   }
 
-  /** `around` is the line the file was opened at, if it's a comment's. */
+  /** `around` is the line the file was opened at, if it's a comment's. `kept` is where the part
+   * shown at a Reload began: the same is shown again, as parts are found in it by their words. */
   private parse(
     lines: string[],
     heading: string | undefined,
     around: number | undefined,
+    kept: number | undefined,
   ) {
     const total = lines.length;
     const refs = total > maxPreviewLines ? collectRefDefs(lines) : undefined;
     const target =
       heading && refs ? locateHeading(lines, heading, refs) : undefined;
-    const desired = previewStart(
-      total,
-      target === undefined ? (around ?? 0) : target + 1,
-    );
+    const desired =
+      kept === undefined
+        ? previewStart(total, target === undefined ? (around ?? 0) : target + 1)
+        : Math.max(0, Math.min(kept, total - maxPreviewLines));
     const from = desired ? markdownWindowStart(lines, desired) : 0;
     const to = Math.min(total, from + maxPreviewLines);
     let targetBlock: number | undefined;
@@ -1274,8 +1319,10 @@ export class HubFileView extends SignalWatcher(LitElement) {
         ? (anchors[targetBlock] ?? undefined)
         : [heading, headingSlug(heading)].find((a) => anchors.includes(a));
     return {
-      ...{ lines, heading, around, from, to },
+      ...{ lines, heading, around, kept, from, to },
       ...{ blocks, anchors, anchor, parts, byNode, chunks },
+      // A long file's heading may be in another part of it than the one shown.
+      elsewhere: target !== undefined && (target < from || target >= to),
     };
   }
 
@@ -1291,11 +1338,13 @@ export class HubFileView extends SignalWatcher(LitElement) {
     if (
       this.prose?.lines !== lines ||
       this.prose.heading !== heading ||
-      this.prose.around !== this.around
+      this.prose.around !== this.around ||
+      this.prose.kept !== this.kept?.from
     )
-      this.prose = this.parse(lines, heading, this.around);
+      this.prose = this.parse(lines, heading, this.around, this.kept?.from);
     const { from, to, blocks, anchors, anchor, parts, byNode, chunks } =
       this.prose;
+    this.windowFrom = from;
     const total = lines.length;
     this.parts = parts;
     this.showsLines = true;
@@ -1385,7 +1434,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
       : guard([...key, this.drawn(placed)], () =>
           draw(found, 0, blocks.length, true),
         );
-    if (heading && !anchor)
+    if (heading && !anchor && !this.prose.elsewhere)
       this.warning = `No heading “${attachmentName(heading)}” in the file now. It may have changed since the link was sent.`;
     return html`${total > maxPreviewLines ? this.lineLimitNote(from, to, total) : nothing}
       ${clippedTable ? this.note(`Table preview limited to ${count(MAX_MARKDOWN_TABLE_CELLS)} cells. Download for the rest.`) : nothing}
@@ -1527,7 +1576,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
                   aria-label="Reload file"
                   title="Reload file"
                   aria-busy=${!!this.reloading}
-                  ?disabled=${!this.model.online || !!delay}
+                  ?disabled=${!this.model.online || !!delay || this.reading}
                   @click=${() => void this.reload()}
                 >
                   ${icon("refresh")}
