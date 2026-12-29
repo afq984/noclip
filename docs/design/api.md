@@ -1749,7 +1749,7 @@ way to write one.
 - A repeat of a `rid` with other comments is `rid_conflict`: they're part of what's compared. A message the app takes
   back while the hub can't have it gives its comments back to the agent, as it does files.
 
-**Presented changes** (Host trial, still off). An agent presents a diff with a title; the conversation
+**Presented changes** (Host only). An agent presents a diff with a title; the conversation
 shows a card, the app opens the change beside it, and comments on its lines go with the next message.
 `welcome.boxes.changes: true` says that the hub does this; without it the app offers none of it. Types are in
 `web/shared/protocol.ts`.

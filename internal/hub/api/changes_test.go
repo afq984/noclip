@@ -29,19 +29,10 @@ func TestReviewChanges(t *testing.T) {
  ('host',1,2,'b','r','codex','l',zeroblob(32),'second',5,1,1,1,?1,1)`, len(patch))
 	run("INSERT INTO change_diffs SELECT accepted,? FROM change_revisions", []byte(patch))
 	c, welcome := connectWelcome(t, f)
-	if strings.Contains(string(welcome["boxes"]), "changes") {
-		t.Fatal("enabled by default")
-	}
 	ask := func(id, op string, rev int) map[string]json.RawMessage {
 		send(t, c, map[string]any{"t": "change." + op, "id": id, "box": "host", "agent": "a", "change": "c1", "revision": rev})
 		return read(t, c)
 	}
-	if m := ask("off", "delete", 1); get[string](m, "code") != "not_supported" {
-		t.Fatal(string(raw(m)))
-	}
-	changes.Host.Store(true)
-	t.Cleanup(func() { changes.Host.Store(false) })
-	c, welcome = connectWelcome(t, f)
 	c.SetReadLimit(64 << 10)
 	if !strings.Contains(string(welcome["boxes"]), `"changes":true`) {
 		t.Fatal(string(welcome["boxes"]))

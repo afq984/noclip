@@ -14,7 +14,7 @@ import (
 )
 
 func (s *Server) reviews(box string) bool {
-	return box == "host" && s.Boxes != nil && s.Boxes.Attach != nil && changes.Host.Load()
+	return box == "host" && s.Boxes != nil && s.Boxes.Attach != nil
 }
 
 func (x *connection) changeRequest(id, op string, req map[string]json.RawMessage) {

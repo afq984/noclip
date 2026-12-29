@@ -382,9 +382,6 @@ func TestReviewComments(t *testing.T) {
 			t.Fatal(err, s)
 		}
 	}
-	send("not_supported")
-	changes.Host.Store(true)
-	t.Cleanup(func() { changes.Host.Store(false) })
 	send("not_found")
 	patch := "--- x\n+++ x\n@@ -8 +7 @@\n-old\n+new\n"
 	for _, args := range [][]string{{"--title", "first"}, {"--change", "c1"}} {
@@ -468,8 +465,6 @@ func TestSelectedSides(t *testing.T) {
 }
 
 func TestReviewAbsoluteLabel(t *testing.T) {
-	changes.Host.Store(true)
-	t.Cleanup(func() { changes.Host.Store(false) })
 	f := newPlayers(t)
 	f.m.TakeFiles(Attachments{f.db.BlobDir(), t.TempDir(), blob.DefaultLimits()})
 	dir := t.TempDir()

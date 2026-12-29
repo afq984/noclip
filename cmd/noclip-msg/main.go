@@ -28,6 +28,8 @@ const usage = `usage, with the message on standard input:
   noclip-msg send AGENT-ID|starter <<'EOF'
   noclip-msg rename --name NAME [AGENT-ID]
   noclip-msg list
+  noclip-msg present --title TITLE [--jj REV | OLD NEW]  (Host only)
+  noclip-msg present --change ID [--title TITLE] [--jj REV | OLD NEW]  (Host only)
 `
 
 // Exit codes.

@@ -13,17 +13,7 @@ import (
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
-func TestPresentDisabled(t *testing.T) {
-	f := newTalkers(t)
-	who := f.owner(t, "host", "home")
-	if a := f.request(t, "host", who, msgwire.Request{Op: "present"}); a.Error != "not_supported" {
-		t.Fatal(a)
-	}
-}
-
 func TestPresentChange(t *testing.T) {
-	changes.Host.Store(true)
-	t.Cleanup(func() { changes.Host.Store(false) })
 	f := newTalkers(t)
 	who := f.owner(t, "host", "home")
 	other := f.owner(t, f.made, "away")
@@ -104,8 +94,6 @@ func TestPresentChange(t *testing.T) {
 }
 
 func TestPresentedCards(t *testing.T) {
-	changes.Host.Store(true)
-	t.Cleanup(func() { changes.Host.Store(false) })
 	f := newTalkers(t)
 	who := f.owner(t, "host", "presenter")
 	line := func(args ...string) string {

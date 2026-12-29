@@ -8,14 +8,10 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"sync/atomic"
 
 	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/transcript"
 )
-
-// Only tests turn this on until the Host path is approved.
-var Host atomic.Bool
 
 const Limit = 100 << 20
 

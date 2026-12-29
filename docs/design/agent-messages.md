@@ -69,7 +69,7 @@ makes afresh for each invocation and repeats on every retry of it.
 
 ### `present`
 
-Shows the user a change (api.md, "Presented changes"). The Host trial is off and the command's usage text omits it.
+Shows the user a change on Host (api.md, "Presented changes").
 
 `noclip-msg present --title T [--change c7]` with a diff on standard input, or `… OLD NEW` for two files, whose diff
 the command makes with `diff -u`. The diff's labels are the two names as given, so that a comment names a file as

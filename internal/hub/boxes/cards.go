@@ -16,7 +16,7 @@ import (
 var presentedLine = regexp.MustCompile(`(?m)^Presented change (c[1-9][0-9]*), revision ([1-9][0-9]*) \(([1-9][0-9]*) files?, \+([0-9]+) −([0-9]+)\)\. The user can open it (?:under Changes|in this conversation)\. For a new version, present again with --change (c[1-9][0-9]*)\.\r?$`)
 
 func (m *Manager) markPresented(ctx context.Context, k viewKey, past transcript.Key, entries []conv.Entry) {
-	if !changes.Host.Load() || k.box != "host" {
+	if k.box != "host" {
 		return
 	}
 	for _, entry := range entries {

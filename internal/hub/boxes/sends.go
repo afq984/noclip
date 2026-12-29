@@ -20,7 +20,6 @@ import (
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
-	"github.com/afq984/noclip/internal/hub/changes"
 	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/transcript"
 )
@@ -402,7 +401,7 @@ func (r records) admit(ctx context.Context, s boxSend, router *router, limits se
 		return out, sendError("bad_request")
 	}
 	for _, comment := range s.Comments {
-		if comment.Change != nil && (s.Box != launch.HostID || !changes.Host.Load()) {
+		if comment.Change != nil && s.Box != launch.HostID {
 			return out, sendError("not_supported")
 		}
 	}
