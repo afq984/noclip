@@ -94,3 +94,68 @@ test("a waiting message's clock and a draft's pencil are drawn", async ({
   await expect(pencil.locator("svg")).toBeVisible();
   expect((await pencil.boundingBox())!.width).toBeGreaterThanOrEqual(12);
 });
+
+test("New box has each tick beside its name", async ({ page }) => {
+  await page.goto(url("/"));
+  await expect(page.getByTestId("app-ready")).toBeAttached();
+  await page.evaluate(() =>
+    window.__mockHub!.offerHarnesses(
+      ["One", "Two"].map((name) => ({
+        kind: name.toLowerCase(),
+        name,
+        agents: true,
+        places: ["box"],
+        files: true,
+      })),
+    ),
+  );
+  await page.getByRole("button", { name: "New box" }).click();
+  const row = page.locator(".box-harnesses > .setting-row").first();
+  await expect(row).toBeVisible();
+  const tick = (await row.locator("input").boundingBox())!;
+  const name = (await row.locator("span").boundingBox())!;
+  expect(name.x - tick.x - tick.width).toBeLessThan(20);
+});
+
+test("on a phone, Settings' buttons stand clear of a row's lines and share a left edge", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(url("/settings"));
+  const settings = page.locator("hub-settings");
+  await expect(
+    settings.getByRole("button", { name: "Reload noclip" }),
+  ).toBeVisible();
+  await settings.evaluate((el) => {
+    const { model } = el as unknown as {
+      model: { devices: object[] };
+    };
+    model.devices = [
+      ...model.devices,
+      { id: "d9", name: "Work laptop", current: false },
+    ];
+    (el as unknown as { requestUpdate(): void }).requestUpdate();
+  });
+  const revoke = settings.getByRole("button", { name: "Revoke" });
+  await expect(revoke).toBeVisible();
+  const [above, below] = await revoke.evaluate((el) => {
+    const own = el.getBoundingClientRect(),
+      row = el.parentElement!.getBoundingClientRect();
+    return [own.top - row.top, row.bottom - own.bottom];
+  });
+  expect(above).toBeGreaterThanOrEqual(4);
+  expect(below).toBeGreaterThanOrEqual(4);
+  const [reload, details] = await settings
+    .locator(".set-acts > button")
+    .evaluateAll((all) =>
+      [all[0]!, all.at(-1)!].map((el) => {
+        const words = document.createRange();
+        words.selectNodeContents(el);
+        return {
+          edge: el.getBoundingClientRect().left,
+          words: words.getBoundingClientRect().left,
+        };
+      }),
+    );
+  expect(details!.words).toBeCloseTo(reload!.edge, 0);
+});

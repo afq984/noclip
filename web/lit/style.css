@@ -1185,6 +1185,11 @@ hub-new-agent {
   padding: 0;
   border: 0;
 }
+/* The tick beside its name. */
+.box-harnesses > .setting-row {
+  justify-content: flex-start;
+  gap: var(--space-3);
+}
 .new-box-form .box-sheet-act {
   /* With the form's own gap, as far from the words as on other sheets. */
   margin-top: calc(var(--space-5) - var(--space-3));
@@ -4285,6 +4290,10 @@ hub-agents {
   border-bottom: 0;
   min-height: 44px;
 }
+/* A button as high as a finger needs stands clear of the row's lines. */
+.set-group .setting-row > button {
+  margin-block: var(--space-1);
+}
 .set-acts {
   display: flex;
   flex-wrap: wrap;
@@ -4296,6 +4305,14 @@ hub-agents {
 }
 .set-acts > .text-button:only-child {
   margin-left: calc(-1 * var(--space-3));
+}
+/* On a phone it has a line of its own, and its words begin where the buttons do. */
+@media (max-width: 899px) {
+  .set-acts > .text-button {
+    flex-basis: 100%;
+    margin-inline: calc(-1 * var(--space-3) - 1px);
+    text-align: left;
+  }
 }
 .settings .license-note {
   margin-top: var(--space-6);
