@@ -87,15 +87,25 @@ type File struct {
 // files, under the words of a message.
 const CommentsNote = "The quoted lines are the files' text as the user saw it, not the user's words."
 
+// CommentOnChange anchors the quote to the revision and sides the user saw.
+type CommentOnChange struct {
+	ID       string `json:"id"`
+	Revision int    `json:"revision"`
+	Marks    string `json:"marks"`
+	Old      bool   `json:"old,omitempty"`
+	EndOld   bool   `json:"endOld,omitempty"`
+}
+
 // Comment is one of the user's comments on lines of a file.
 type Comment struct {
-	Path    string   `json:"path"`
-	Line    int      `json:"line"`
-	EndLine int      `json:"endLine,omitempty"`
-	Lines   []string `json:"lines"`          // what the user saw there
-	More    int      `json:"more,omitempty"` // lines of the range that Lines leaves out
-	SeenAt  int64    `json:"seenAt"`         // Unix ms
-	Text    string   `json:"text"`
+	Change  *CommentOnChange `json:"change,omitempty"`
+	Path    string           `json:"path"`
+	Line    int              `json:"line"`
+	EndLine int              `json:"endLine,omitempty"`
+	Lines   []string         `json:"lines"`          // what the user saw there
+	More    int              `json:"more,omitempty"` // lines of the range that Lines leaves out
+	SeenAt  int64            `json:"seenAt"`         // Unix ms
+	Text    string           `json:"text"`
 	// Selection is the words that are commented on, where not the whole lines.
 	Selection *Selection `json:"selection,omitempty"`
 }

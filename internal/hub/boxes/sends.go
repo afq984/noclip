@@ -20,6 +20,7 @@ import (
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/changes"
 	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/transcript"
 )
@@ -397,6 +398,11 @@ func (r records) admit(ctx context.Context, s boxSend, router *router, limits se
 	if !s.valid() || s.Kind != "text" {
 		return out, sendError("bad_request")
 	}
+	for _, comment := range s.Comments {
+		if comment.Change != nil && (s.Box != launch.HostID || !changes.Host.Load()) {
+			return out, sendError("not_supported")
+		}
+	}
 	// noted is the message as the agent gets it: the comments written out under
 	// the words, and under those the files' note.
 	noted, fits := s, commentsFit(s.Text, s.Comments)
@@ -486,6 +492,11 @@ func (r records) admit(ctx context.Context, s boxSend, router *router, limits se
 				if line, err = noted.lineFor(harness); err != nil {
 					return err
 				}
+			}
+		}
+		if reason == "" {
+			if err := checkRevisions(ctx, c, s); err != nil {
+				return err
 			}
 		}
 		if out, err = saveSend(ctx, c, s, k, reason, line); err != nil || reason != "" {

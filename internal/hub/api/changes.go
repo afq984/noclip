@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/changes"
 )
 
@@ -127,8 +128,7 @@ func (s *Server) serveChange(w http.ResponseWriter, r *http.Request) {
 	if part == "content" {
 		data, err = changes.Read(ctx, s.Store, box, n, rev)
 	} else {
-		_, err = changes.Latest(ctx, s.Store, box, n, rev)
-		data = []any{}
+		data, err = boxes.ChangeComments(ctx, s.Store, box, n, rev)
 	}
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
