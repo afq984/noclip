@@ -117,7 +117,8 @@ Revisit any item when its reason stops holding, or when the owner becomes convin
   container box folders of the host as bind mounts, each read-only or read-write, and read-only unless the user says
   otherwise. A mount gives what the folder holds as it is: its files, the mounts inside it, and its sockets, FIFOs and
   file locks, through which a box can reach the programs on the host behind them. noclip's own files, other boxes'
-  files, GnuPG's folder and the ssh-agent's can't be mounted. A change to the list takes effect when the box next
+  files, GnuPG's folder and the ssh-agent's can't be mounted, and for now neither can a folder that lies in another of
+  the box's bind mounts. A change to the list takes effect when the box next
   starts. Its agents fetch anything else they need into the box.
 - **Running an agent outside every box** waits for a need.
 - **Agents the user trusts less,** such as a weaker model. Probably a box of their own with approvals on.

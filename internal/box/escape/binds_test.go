@@ -137,7 +137,7 @@ func TestBindMount(t *testing.T) {
 	h.config.Program, h.config.Args = "bind.sh", []string{picked}
 	write(t, h.programs+"/bind.sh", bindScript, 0700)
 	h.config.Protected = append(h.config.Protected, gnupg)
-	h.config.BindMounts = []launch.Bind{{Path: picked}, {Path: gnupg}, {Path: picked + "/sub"}}
+	h.config.BindMounts = []launch.Bind{{Path: picked}, {Path: gnupg}}
 	// Enough mounts that their descriptors pass 9.
 	for i := range 12 {
 		p := fmt.Sprintf("%s/more/%d", h.root, i)
@@ -194,15 +194,19 @@ func TestBindMountLeftOut(t *testing.T) {
 	good := h.root + "/good"
 	write(t, good+"/inplace", "one", 0600)
 	write(t, h.root+"/file", "", 0600)
+	write(t, good+"/in/f", "", 0600)
 	if err := os.Symlink(good, h.root+"/link"); err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]string{
-		good:                      "",
-		h.root + "/missing":       launch.FolderMissing,
-		h.root + "/file":          launch.FolderNotFolder,
-		h.root + "/link":          launch.FolderLink,
-		h.home:                    launch.FolderProtected,
+		good:                "",
+		h.root + "/missing": launch.FolderMissing,
+		h.root + "/file":    launch.FolderNotFolder,
+		h.root + "/link":    launch.FolderLink,
+		// noclip's own programs, which every box runs.
+		h.programs: launch.FolderProtected,
+		// Its mount point would be made through good's own files.
+		good + "/in":              launch.FolderNested,
 		h.state:                   launch.FolderProtected,
 		h.run:                     launch.FolderProtected,
 		h.data + "/boxes/other":   launch.FolderProtected,

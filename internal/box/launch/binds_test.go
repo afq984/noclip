@@ -105,3 +105,25 @@ func TestMoveAway(t *testing.T) {
 		t.Fatalf("asked %q, want it to end %q: %v", b, want, err)
 	}
 }
+
+// What can't be opened in a folder can't be told apart from /proc or a device.
+func TestPseudoAtClosed(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root opens anything")
+	}
+	dir := t.TempDir()
+	shut := filepath.Join(dir, "shut")
+	if err := os.MkdirAll(filepath.Join(shut, "in"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(shut, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(shut, 0700)
+	if err := pseudoAt(filepath.Join(shut, "in")); err == nil {
+		t.Error("a mount point that can't be opened passed")
+	}
+	if err := pseudoAt(filepath.Join(dir, "none")); err != nil {
+		t.Error("one that is gone:", err)
+	}
+}

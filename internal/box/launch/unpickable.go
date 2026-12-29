@@ -43,8 +43,9 @@ func Unmountable(c Config, keys []string, path string) (string, error) {
 	all := []held{
 		{HoldsBox, filepath.Join(c.Data, "boxes")},
 		{HoldsBox, filepath.Join(c.State, "boxes")},
-		{HoldsNoclip, c.State},
-		{HoldsNoclip, filepath.Join(c.Home, ".local/bin/noclip")},
+	}
+	for _, p := range c.ownPlaces() {
+		all = append(all, held{HoldsNoclip, p})
 	}
 	for _, p := range c.Protected {
 		if !slices.Contains(c.BindExempt, p) && (len(c.BindExempt) == 0 || !within(p, c.BindExempt[0])) {

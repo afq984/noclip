@@ -45,13 +45,25 @@ const MaxBinds = 32
 // Why a folder was left out.
 const (
 	FolderMissing   = "missing"
-	FolderLink      = "link"      // a step of the path is a symbolic link
+	FolderLink      = "link" // a step of the path is a symbolic link
 	FolderNotFolder = "not_folder"
 	FolderDenied    = "denied"    // the user can't read it
 	FolderProtected = "protected" // it holds or lies in what no box may read
+	FolderNested    = "nested"    // it lies in another of the box's bind mounts
 	FolderSlow      = "slow"
 	FolderFailed    = "failed"
 )
+
+// One listed folder can't lie in another, for now: the inner mount point would
+// be made through the outer folder's own files, where whoever may write there
+// can put a link that leads the mount elsewhere, or move the folder away so
+// that a read-only one is writable at the next start.
+
+// ownPlaces are noclip's own on this computer, which no bind mount may reach,
+// beside those that c.Protected names.
+func (c Config) ownPlaces() []string {
+	return []string{c.Data, c.State, filepath.Join(c.Home, ".local/bin/noclip"), filepath.Join(c.Home, ".cache/noclip")}
+}
 
 // Bind is one bind mount of a box's list.
 type Bind struct {
@@ -160,7 +172,12 @@ func (s *setup) binds(c Config) (ms []mount) {
 		fmt.Fprintf(os.Stderr, "the box starts without bind mounts: %s\n", c.BindMountsError)
 	}
 	for _, m := range slices.SortedFunc(slices.Values(c.BindMounts), func(a, b Bind) int { return strings.Compare(a.Path, b.Path) }) {
-		report.Mounts = append(report.Mounts, BindMount{Bind: m, Given: true})
+		b := BindMount{Bind: m, Given: true}
+		if i := slices.IndexFunc(c.BindMounts, func(o Bind) bool { return o.Path != m.Path && within(m.Path, o.Path) }); i >= 0 {
+			b.Given, b.Why, b.Detail = false, FolderNested, "it lies in the bind mount "+c.BindMounts[i].Path
+			fmt.Fprintf(os.Stderr, "bind mount %s is left out: %s\n", b.Path, b.Detail)
+		}
+		report.Mounts = append(report.Mounts, b)
 	}
 	ms = s.checkAll(c, &report)
 	if err := writeReport(path, report); err != nil {
@@ -191,6 +208,7 @@ func (s *setup) checkAll(c Config, report *BindReport) (ms []mount) {
 	for _, p := range s.g.forBinds(c.BindExempt).paths {
 		protected = append(protected, p.names[0])
 	}
+	protected = append(protected, c.ownPlaces()...)
 	type result struct {
 		fd int
 		checked
@@ -199,6 +217,9 @@ func (s *setup) checkAll(c Config, report *BindReport) (ms []mount) {
 	deadline := time.Now().Add(checkTimeout)
 	var wg sync.WaitGroup
 	for i, f := range report.Mounts {
+		if !f.Given {
+			continue
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -210,6 +231,9 @@ func (s *setup) checkAll(c Config, report *BindReport) (ms []mount) {
 
 	for i, r := range results {
 		f := &report.Mounts[i]
+		if !f.Given {
+			continue
+		}
 		if r.Why != "" {
 			f.Given, f.Why, f.Detail = false, r.Why, r.Detail
 			fmt.Fprintf(os.Stderr, "bind mount %s is left out (%s): %s\n", f.Path, r.Why, r.Detail)
@@ -462,11 +486,11 @@ func reaches(g *guard, path string, obj object) error {
 	return nil
 }
 
-// pseudoAt is pseudo for what is at path. What the user can't open, the box
-// can't either.
+// pseudoAt is pseudo for what is at path. One that can't be opened can't be
+// told apart, and fails: a box that may write around it could open it up.
 func pseudoAt(path string) error {
 	fd, err := unix.Open(path, unix.O_PATH|unix.O_CLOEXEC, 0)
-	if errors.Is(err, unix.EACCES) || errors.Is(err, unix.ENOENT) {
+	if errors.Is(err, unix.ENOENT) {
 		return nil
 	} else if err != nil {
 		return err

@@ -358,9 +358,14 @@ mounts; the hub and the app can't set them.
   too. `/host` is a tmpfs, read-only once they are made. A change to the list takes effect at the box's next start.
 - **A mount gives what the folder holds as it is.** What the host changes is there at once. A box can connect to a
   socket in it and write to a FIFO, so reaching the program on the host behind it, and can lock its files.
-- **A folder never stops the box.** One that fails a check is left out: it is missing, not a folder, reached by a link,
-  not readable, holds or lies in a protected path, has one mounted inside it, or doesn't answer. At most 32 mounts.
-- **Refused:** noclip's own files, the runtime folder, every box's files, the interface filesystems (`/proc`, `/sys`,
+- **One listed folder can't lie in another, for now.** The inner mount point would be made through the outer
+  folder's own files: whoever may write there could put a link on the way that leads the mount to another place in the
+  box, or move the folder away so that a read-only one is writable at the next start. Under `/host` itself, every step
+  to a mount point is bubblewrap's own.
+- **A folder that fails a check doesn't stop the box.** It is left out: it is missing, not a folder, reached by a link,
+  not readable, holds or lies in a protected path, has one mounted inside it or a mount point that can't be opened, or
+  doesn't answer. One that stops answering after the check, while it is mounted, does stop the start. At most 32 mounts.
+- **Refused:** noclip's own files (its data, state, config and cache folders and `~/.local/bin/noclip`), the runtime folder, every box's files, the interface filesystems (`/proc`, `/sys`,
   `/dev`), GnuPG's folder and `$SSH_AUTH_SOCK`, and so any folder that holds one of them. herdr's folder, the systemd
   user folders and `environment.d` aren't refused, though no other mount may hold them: what a box writes in a
   read-write mount, and what listens on a socket in any, runs on the host, as with shell configuration and
@@ -370,7 +375,7 @@ mounts; the hub and the app can't set them.
   such a thread can't exec bubblewrap. A process that a kill doesn't end is moved to a scope of its own, or stopping
   the box would wait for the filesystem.
 - **The look at the folders** has 8 s for all of them together. The hub waits 30 s for a start.
-- **The report** `$XDG_RUNTIME_DIR/noclip/box-bind-mounts/<id>.json` says which mounts the box got and why others not.
+- **The report** `$XDG_RUNTIME_DIR/noclip/box-bind-reports/<id>.json` says which mounts the box got and why others not.
   No box mounts anything of the runtime folder.
 
 ## The box process
