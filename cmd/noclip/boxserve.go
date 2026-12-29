@@ -353,6 +353,11 @@ func (h *hubBoxes) rename(ctx context.Context, box, agent, name string) error {
 	return m.Rename(ctx, box, agent, name, boxes.ByUser)
 }
 
+// readPause is between two readings of one box. Each sends the app what has
+// changed, and an agent can change its name as fast as it can ask: the pause is
+// as long as the app's list waits to be told anyway.
+const readPause = 100 * time.Millisecond
+
 // later reads a box's agents on a goroutine of its own, once for all that is
 // asked of the box meanwhile: the hub's live loop must not wait.
 func later(read func(box string)) func(boxes.AgentRun) {
@@ -373,6 +378,7 @@ func later(read func(box string)) func(boxes.AgentRun) {
 				again[a.Box] = false
 				mu.Unlock()
 				read(a.Box)
+				time.Sleep(readPause)
 				mu.Lock()
 			}
 			delete(again, a.Box)

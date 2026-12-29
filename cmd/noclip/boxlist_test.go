@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -384,6 +385,25 @@ func TestLaterReads(t *testing.T) {
 	select {
 	case box := <-reading:
 		t.Fatal("read again", box)
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(3 * readPause):
+	}
+
+	// An agent that renames in a loop is read a few times, not at its pace, and
+	// its last change too.
+	var asked, read, readings atomic.Int64
+	loop := later(func(string) { read.Store(asked.Load()); readings.Add(1) })
+	begun := time.Now()
+	for time.Since(begun) < 5*readPause {
+		asked.Add(1)
+		loop(boxes.AgentRun{Box: "b-3"})
+		time.Sleep(time.Millisecond)
+	}
+	for end := time.Now().Add(5 * time.Second); read.Load() != asked.Load(); time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the last change wasn't read:", read.Load(), asked.Load())
+		}
+	}
+	if most := int64(time.Since(begun)/readPause) + 2; readings.Load() > most {
+		t.Fatal(readings.Load(), "readings, want at most", most)
 	}
 }
