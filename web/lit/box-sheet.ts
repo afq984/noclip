@@ -20,6 +20,13 @@ import {
   rereads,
 } from "./box-login.ts";
 import { boxWarnings } from "../shared/box-status.ts";
+import type { BindMount } from "../shared/protocol.ts";
+import {
+  mountable,
+  mountTrouble,
+  restarts,
+  type HubMountPicker,
+} from "./bind-mounts.ts";
 
 const stateOf = (box: Box) =>
   JSON.stringify([box.phase, box.router, box.reason]);
@@ -33,6 +40,17 @@ export class HubBoxSheet extends SheetElement {
   /** A harness kind: opened from a conversation whose login was rejected, at the step that
    * copies it. */
   @property() accessor copy = "";
+  /** Opened at the box's bind-mounted folders. */
+  @property({ type: Boolean }) accessor folders = false;
+  @state() private accessor mounting = false;
+  @state() private accessor picking = false;
+  /** What's being asked of a folder, by its path: the access chosen, or unset for the others. */
+  @state() private accessor asked = new Map<string, boolean | undefined>();
+  @state() private accessor wrong = new Map<string, string>();
+  @state() private accessor adding = false;
+  @state() private accessor pickWrong = "";
+  /** Counts the pickers left: an answer for one of them changes nothing here. */
+  private left = 0;
   @state() private accessor copying = false;
   /** The ticks of the step. Unset: as it opened. */
   @state() private accessor ticked: string[] | undefined;
@@ -49,8 +67,161 @@ export class HubBoxSheet extends SheetElement {
     // A copy goes on whatever else becomes of the box, and its sheet says what came of it.
     if (this.copying || this.copy)
       return copies ? { box, offer, remove } : undefined;
-    if (this.asking ? remove : (offer || remove) && stateOf(box) === this.was)
+    // The folders stay whatever the box does: its state is shown with them.
+    if (this.mounting)
+      return mountable(this.model, box) ? { box, offer, remove } : undefined;
+    if (
+      this.asking
+        ? remove
+        : (offer || remove || mountable(this.model, box)) &&
+          stateOf(box) === this.was
+    )
       return { box, offer, remove };
+  }
+  protected willUpdate() {
+    if (!this.hasUpdated && this.folders) this.mounting = true;
+  }
+  /** Asks for a folder to be mounted, or to have other access. */
+  private async add(box: Box, path: string, write: boolean) {
+    return this.model.askRequest({
+      t: "box.bindMounts.add",
+      id: this.model.id(),
+      box: box.box,
+      path,
+      ...(write ? { write: true as const } : {}),
+    });
+  }
+  /** A change of a row. It shows at once, and goes back with the words if the hub refuses. */
+  private async change(
+    path: string,
+    write: boolean | undefined,
+    ask: () => ReturnType<HubStore["askRequest"]>,
+    doing?: string,
+  ) {
+    this.asked = new Map(this.asked).set(path, write);
+    this.wrong = new Map([...this.wrong].filter(([p]) => p !== path));
+    const reply = await ask();
+    this.asked = new Map([...this.asked].filter(([p]) => p !== path));
+    if (reply?.t !== "ok")
+      this.wrong = new Map(this.wrong).set(
+        path,
+        mountTrouble(this.model, reply, doing),
+      );
+  }
+  private async pick(box: Box, path: string, write: boolean) {
+    const mine = this.left;
+    this.adding = true;
+    this.pickWrong = "";
+    const reply = await this.add(box, path, write);
+    // Back was pressed meanwhile.
+    if (mine !== this.left) return;
+    this.adding = false;
+    if (reply?.t !== "ok") this.pickWrong = mountTrouble(this.model, reply);
+    else await this.leavePicker();
+  }
+  private async leavePicker() {
+    this.left++;
+    this.picking = this.adding = false;
+    this.pickWrong = "";
+    await this.updateComplete;
+    this.querySelector<HTMLElement>(".mount-add")?.focus();
+  }
+  protected close() {
+    if (this.picking) void this.leavePicker();
+    else super.close();
+  }
+  protected escape() {
+    if (!this.querySelector<HubMountPicker>("hub-mount-picker")?.closeField())
+      this.close();
+  }
+  private mountStep(box: Box, stop: boolean) {
+    const m = this.model;
+    const mounts: BindMount[] = (box.bindMounts ?? []).map((mount) => {
+      const write = this.asked.get(mount.path);
+      if (write === undefined) return mount;
+      const { write: _, ...rest } = mount;
+      return write ? { ...rest, write: true } : rest;
+    });
+    if (this.picking)
+      return this.sheet(
+        "Add folder",
+        html`<h2>Add folder</h2>
+          <hub-mount-picker
+            .model=${m}
+            .have=${mounts.filter((x) => x.state !== "removed").map((x) => x.path)}
+            .last=${mounts.findLast((x) => x.state !== "removed")?.path ?? ""}
+            .wrong=${this.pickWrong}
+            .busy=${this.adding}
+            @pick=${(event: CustomEvent<{ path: string; write: boolean }>) =>
+              void this.pick(box, event.detail.path, event.detail.write)}
+          ></hub-mount-picker>`,
+      );
+    const title = `Bind-mounted folders of box ${box.label}`;
+    return this.sheet(
+      title,
+      html`<h2 class="box-sheet-title">${title}</h2>
+        ${m.online ? nothing : html`<p class="muted">Needs a live connection</p>`}
+        <hub-mount-list
+          .mounts=${mounts}
+          .words=${this.wrong}
+          .asked=${new Set(this.asked.keys())}
+          .disabled=${!m.online}
+          @mount-write=${(
+            event: CustomEvent<{ path: string; write: boolean }>,
+          ) => {
+            const { path, write } = event.detail;
+            void this.change(path, write, () => this.add(box, path, write));
+          }}
+          @mount-keep=${(event: CustomEvent<BindMount>) => {
+            const { path, write } = event.detail;
+            void this.change(path, undefined, () =>
+              this.add(box, path, !!write),
+            );
+          }}
+          @mount-remove=${(event: CustomEvent<string>) => {
+            const path = event.detail;
+            void this.change(
+              path,
+              undefined,
+              () =>
+                m.askRequest({
+                  t: "box.bindMounts.remove",
+                  id: m.id(),
+                  box: box.box,
+                  path,
+                }),
+              "remove",
+            );
+          }}
+          @mount-add=${() => (this.picking = true)}
+        ></hub-mount-list>
+        ${mounts.length ? html`<p class="muted">In the box they're under /host.</p>` : nothing}
+        ${mounts.some((x) => x.state === "out") ? html`<p>noclip tries again at each start.</p>` : nothing}
+        ${
+          mounts.some(restarts)
+            ? html`<p>Restart required: stop the box and start it again.</p>
+                ${
+                  stop
+                    ? html`<button
+                        type="button"
+                        class="btn box-sheet-act mount-stop"
+                        @click=${async () => {
+                          // The Stop is in the box's actions, with its warning.
+                          this.mounting = false;
+                          this.was = "";
+                          await this.updateComplete;
+                          this.querySelector<HTMLElement>(
+                            ".box-sheet-act",
+                          )?.focus();
+                        }}
+                      >
+                        Stop box…
+                      </button>`
+                    : nothing
+                }`
+            : nothing
+        }`,
+    );
   }
   /** The step that copies logins again, what is on its way, and what came of it. */
   private copyStep(box: Box) {
@@ -173,6 +344,21 @@ export class HubBoxSheet extends SheetElement {
     const { box, offer, remove } = shown;
     const m = this.model;
     if (this.copying || this.copy) return this.copyStep(box);
+    if (this.mounting) return this.mountStep(box, offer?.press === "stop");
+    const chosen =
+      box.bindMounts?.filter((x) => x.state !== "removed").length ?? 0;
+    const foldersRow = mountable(m, box)
+      ? html`<button
+          class="btn mounts-row"
+          @click=${async () => {
+            this.mounting = true;
+            await this.updateComplete;
+            this.querySelector<HTMLElement>(".sheet-close")?.focus();
+          }}
+        >
+          Bind-mounted folders · ${chosen || "None"}
+        </button>`
+      : nothing;
     // Off, with why, for a box that isn't running.
     const off = offer?.press === "start";
     const copyRow = copiesLogins(m, box)
@@ -242,6 +428,7 @@ export class HubBoxSheet extends SheetElement {
       return this.sheet(
         `Box ${box.label}`,
         html`<h2 class="box-sheet-title">${box.label} · ${boxNote(box)}</h2>
+          ${foldersRow}
           ${m.online ? nothing : html`<p class="muted">Needs a live connection</p>`}${deletion}`,
       );
     const pending = m.online ? m.boxAsks.pending(box) : undefined;
@@ -252,7 +439,7 @@ export class HubBoxSheet extends SheetElement {
       html`<h2 class="box-sheet-title">
           ${host ? "Host" : box.label} · ${boxNote(box) || "Running"}
         </h2>
-        ${copyRow}
+        ${foldersRow} ${copyRow}
         ${
           offer.press === "stop"
             ? html`<p>

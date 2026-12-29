@@ -1,8 +1,14 @@
 import { html, nothing } from "lit";
-import { customElement, property } from "lit/decorators.js";
+import { customElement, property, state } from "lit/decorators.js";
 import { live } from "lit/directives/live.js";
 import { boxLimits, encodedBytes } from "../shared/box-budget.ts";
 import { boxWarnings } from "../shared/box-status.ts";
+import {
+  mountTrouble,
+  nested,
+  nestedWords,
+  type HubMountPicker,
+} from "./bind-mounts.ts";
 import type { HubStore } from "./model.ts";
 import { SheetElement } from "./sheet.ts";
 
@@ -11,6 +17,60 @@ import { SheetElement } from "./sheet.ts";
 export class HubNewBox extends SheetElement {
   @property({ attribute: false }) accessor model!: HubStore;
   private appeared: number | undefined;
+  @state() private accessor picking = false;
+  /** The hub is looking at the folder that was picked. */
+  @state() private accessor checking = false;
+  @state() private accessor pickWrong = "";
+  /** Counts the pickers left: an answer for one of them changes nothing. */
+  private left = 0;
+  /** A folder is only looked at here: it's mounted with Create box. */
+  private async pick(path: string, write: boolean) {
+    const m = this.model;
+    const mine = this.left;
+    this.checking = true;
+    this.pickWrong = "";
+    const reply = await m.askRequest({
+      t: "box.bindMounts.add",
+      id: m.id(),
+      path,
+      ...(write ? { write: true as const } : {}),
+    });
+    // Back was pressed meanwhile.
+    if (mine !== this.left) return;
+    this.checking = false;
+    if (reply?.t !== "ok") {
+      this.pickWrong = mountTrouble(m, reply);
+      return;
+    }
+    const at = reply.path ?? path;
+    // The hub only looked at this one folder: the list is here until Create box.
+    const other = m.boxCreate.mounts.find((x) => nested(x.path, at));
+    if (other) {
+      this.pickWrong = nestedWords(at, other.path);
+      return;
+    }
+    m.boxCreate.mount({
+      path: at,
+      ...(write ? { write: true as const } : {}),
+      ...(reply.keys?.length ? { keys: reply.keys } : {}),
+    });
+    await this.leavePicker();
+  }
+  private async leavePicker() {
+    this.left++;
+    this.picking = this.checking = false;
+    this.pickWrong = "";
+    await this.updateComplete;
+    this.querySelector<HTMLElement>(".mount-add")?.focus();
+  }
+  protected close() {
+    if (this.picking) void this.leavePicker();
+    else super.close();
+  }
+  protected escape() {
+    if (!this.querySelector<HubMountPicker>("hub-mount-picker")?.closeField())
+      this.close();
+  }
   protected updated() {
     // The box is in the list: nothing more to wait for here.
     this.appeared ??= this.model.boxCreate.appeared;
@@ -39,6 +99,26 @@ export class HubNewBox extends SheetElement {
     );
     const label = create.label;
     const long = encodedBytes(label.trim()) - 2 > boxLimits.label;
+    const mounts = create.mounts;
+    if (this.picking)
+      return this.sheet(
+        "Add folder",
+        html`<h2>Add folder</h2>
+          <hub-mount-picker
+            .model=${m}
+            .have=${mounts.map((x) => x.path)}
+            .last=${mounts.at(-1)?.path ?? ""}
+            .wrong=${this.pickWrong}
+            .busy=${this.checking}
+            @pick=${(event: CustomEvent<{ path: string; write: boolean }>) =>
+              void this.pick(event.detail.path, event.detail.write)}
+          ></hub-mount-picker>`,
+      );
+    // Why a folder isn't taken stands on its row, where there is one.
+    const refusal = create.folderRefusal;
+    const why = refusal && mountTrouble(m, refusal);
+    const at = refusal?.t === "err" ? refusal.detail?.folder : undefined;
+    const onRow = mounts.some((x) => x.path === at);
     return this.sheet(
       "New box",
       html`${title}
@@ -76,6 +156,27 @@ export class HubNewBox extends SheetElement {
                   )}
                 </fieldset>`
           }
+          ${
+            m.boxSupport?.bindMounts
+              ? html`<h3 class="folder-h">Bind-mounted folders</h3>
+                  <hub-mount-list
+                    .mounts=${mounts}
+                    .words=${new Map(why && onRow ? [[at!, why]] : [])}
+                    .disabled=${fixed || !m.online}
+                    @mount-write=${(
+                      event: CustomEvent<{ path: string; write: boolean }>,
+                    ) => {
+                      const { path, write } = event.detail;
+                      const { write: _, ...rest } = mounts.find(
+                        (x) => x.path === path,
+                      )!;
+                      create.mount(write ? { ...rest, write } : rest);
+                    }}
+                    @mount-remove=${(event: CustomEvent<string>) => create.unmount(event.detail)}
+                    @mount-add=${() => (this.picking = true)}
+                  ></hub-mount-list>`
+              : nothing
+          }
           ${m.boxes.some((b) => !b.kind) ? nothing : html`<p class="muted">A box is a separate place on the hub's computer where agents work.</p>`}
           ${!listed.length ? html`<p>The hub can't start any agents in a box.</p>` : nothing}
           ${
@@ -90,6 +191,7 @@ export class HubNewBox extends SheetElement {
           }
           ${m.boxSupport?.delete ? nothing : html`<p>A box can't be deleted yet.</p>`}
           ${create.failure ? html`<p role="alert">${create.failure}</p>` : nothing}
+          ${why && !onRow ? html`<p role="alert">${why}</p>` : nothing}
           ${m.online ? nothing : html`<p class="muted">Needs a live connection</p>`}
           <button
             class="btn box-sheet-act"

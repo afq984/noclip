@@ -1,0 +1,413 @@
+import { expect, test } from "../shared/browser-test.ts";
+import type { Locator, Page } from "@playwright/test";
+import type { Box } from "../shared/protocol.ts";
+
+const sizes = [
+  { name: "phone", width: 390, height: 844 },
+  { name: "desk", width: 1106, height: 800 },
+];
+/** A sheet refuses a second tap that follows at once in the same place. */
+const apart = (page: Page) => page.waitForTimeout(600);
+
+async function open(page: Page, offered = true) {
+  await page.goto("/?mock=1&scenario=box-host");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  if (!offered) return;
+  await page.evaluate(() => {
+    window.__mockHub!.offerBindMounts(true);
+    window.__mockHub!.online(false);
+    window.__mockHub!.online(true);
+  });
+}
+const dialog = (page: Page, name: string) =>
+  page.getByRole("dialog", { name, exact: true });
+async function newBox(page: Page) {
+  await page.getByRole("button", { name: "New box" }).click();
+  const sheet = dialog(page, "New box");
+  await expect(sheet).toBeVisible();
+  await apart(page);
+  return sheet;
+}
+/** From a sheet with "Add folder…" to the picker, at `typed`. */
+async function picker(page: Page, sheet: Locator, typed?: string) {
+  await sheet.getByRole("button", { name: "Add folder…" }).click();
+  const picking = dialog(page, "Add folder");
+  await expect(picking).toBeVisible();
+  await apart(page);
+  if (typed) {
+    await picking.getByRole("button", { name: "Type a path" }).click();
+    await picking.getByLabel("Path", { exact: true }).fill(typed);
+    await picking.getByLabel("Path", { exact: true }).press("Enter");
+    await expect(
+      picking.getByRole("button", { name: `Add ${typed}`, exact: true }),
+    ).toBeEnabled();
+    await apart(page);
+  }
+  return picking;
+}
+async function add(page: Page, sheet: Locator, folder: string, write = false) {
+  const picking = await picker(page, sheet, folder);
+  if (write) await picking.getByLabel("Read-write").check();
+  await picking
+    .getByRole("button", { name: `Add ${folder}`, exact: true })
+    .click();
+  await expect(picking).toHaveCount(0);
+  await apart(page);
+}
+/** A box "api" that runs, with these folders. */
+async function api(page: Page, mounts: NonNullable<Box["bindMounts"]> = []) {
+  const sheet = await newBox(page);
+  await sheet.getByLabel("Name").fill("api");
+  await sheet.getByRole("button", { name: "Create box" }).click();
+  await expect(sheet).toHaveCount(0);
+  const group = page.getByTestId("box-group").filter({ hasText: "api" });
+  await expect(
+    group.getByRole("button", { name: "Box api actions" }),
+  ).toBeVisible();
+  await expect(group.getByText("Starting")).toHaveCount(0);
+  const box = (await group.getAttribute("data-box"))!;
+  if (mounts.length) await set(page, box, mounts);
+  return { group, box };
+}
+const set = (page: Page, box: string, bindMounts: Box["bindMounts"]) =>
+  page.evaluate(
+    ([box, bindMounts]) =>
+      window.__mockHub!.patchBox(box as string, {
+        bindMounts: bindMounts as NonNullable<Box["bindMounts"]>,
+      }),
+    [box, bindMounts] as const,
+  );
+async function folders(page: Page, group: Locator) {
+  await apart(page);
+  await group.getByRole("button", { name: "Box api actions" }).click();
+  await apart(page);
+  await page.getByRole("button", { name: /^Bind-mounted folders ·/ }).click();
+  const sheet = dialog(page, "Bind-mounted folders of box api");
+  await expect(sheet).toBeVisible();
+  await apart(page);
+  return sheet;
+}
+const mounts = (sheet: Locator) => sheet.locator(".mount");
+const warning =
+  "Agents in this box can read everything in these folders, keys and hidden files too, and talk to programs on Host through sockets and pipes in them.";
+
+for (const size of sizes) {
+  test.describe(size.name, () => {
+    test.use({ viewport: { width: size.width, height: size.height } });
+
+    test("New box takes folders and mounts them with Create box", async ({
+      page,
+    }) => {
+      await open(page);
+      const sheet = await newBox(page);
+      await sheet.getByLabel("Name").fill("api");
+      await expect(sheet).toContainText("Bind-mounted folders");
+      await expect(sheet).not.toContainText(warning);
+      const picking = await picker(page, sheet);
+      await expect(picking.getByLabel("Read-only")).toBeChecked();
+      await expect(picking).not.toContainText("In read-write ones");
+      await picking.getByLabel("Read-write").check();
+      await expect(picking).toContainText("In read-write ones");
+      // Back with nothing picked: nothing is lost, and the next picker is read-only again.
+      await page.keyboard.press("Escape");
+      await expect(sheet.getByLabel("Name")).toHaveValue("api");
+      await expect(mounts(sheet)).toHaveCount(0);
+      await expect(
+        sheet.getByRole("button", { name: "Add folder…" }),
+      ).toBeFocused();
+      await apart(page);
+      await add(page, sheet, "~/d/noclip");
+      await expect(mounts(sheet)).toContainText(["~/d/noclip"]);
+      await expect(sheet).toContainText(
+        `${warning} They can't change files there.`,
+      );
+      // It opens beside the last one added.
+      const again = await picker(page, sheet);
+      await expect(
+        again.getByRole("navigation", { name: "Folder" }),
+      ).toHaveText(/^\s*~\s*\/d\s*$/);
+      await expect(again.getByLabel("Read-only")).toBeChecked();
+      await again.getByRole("button", { name: "Close dialog" }).click();
+      await apart(page);
+      await add(page, sheet, "~/.ssh", true);
+      await expect(mounts(sheet).nth(1)).toContainText("Has login keys");
+      await expect(sheet).toContainText(
+        "In read-write ones they can change and delete files, also programs, scripts and git hooks that you run on Host later.",
+      );
+      await sheet.getByLabel("Access to ~/.ssh").selectOption("Read-only");
+      await expect(sheet).toContainText("They can't change files there.");
+      await sheet.getByRole("button", { name: "Remove ~/.ssh" }).click();
+      await expect(mounts(sheet)).toHaveCount(1);
+      await apart(page);
+      await sheet.getByRole("button", { name: "Create box" }).click();
+      await expect(sheet).toHaveCount(0);
+      const group = page.getByTestId("box-group").filter({ hasText: "api" });
+      await expect(group.getByText("Starting")).toHaveCount(0);
+      const listed = await folders(page, group);
+      await expect(mounts(listed)).toHaveCount(1);
+      await expect(listed.getByLabel("Access to ~/d/noclip")).toHaveValue("ro");
+      await expect(listed).toContainText("In the box they're under /host.");
+      await expect(listed).not.toContainText("Restart required");
+    });
+
+    test("a folder that can't be mounted makes no box, and says so on its row", async ({
+      page,
+    }) => {
+      await open(page);
+      const sheet = await newBox(page);
+      await sheet.getByLabel("Name").fill("api");
+      await add(page, sheet, "~/d/noclip");
+      await add(page, sheet, "~/s");
+      await page.evaluate(() =>
+        window.__mockHub!.refuseMount({ why: "missing", folder: "~/s" }),
+      );
+      await sheet.getByRole("button", { name: "Create box" }).click();
+      await expect(mounts(sheet).nth(1).getByRole("alert")).toHaveText(
+        "No such folder: ~/s",
+      );
+      await expect(sheet.getByLabel("Name")).toHaveValue("api");
+      await expect(page.getByTestId("box-group")).toHaveCount(1);
+      await apart(page);
+      await sheet.getByRole("button", { name: "Remove ~/s" }).click();
+      await expect(sheet.getByRole("alert")).toHaveCount(0);
+      await apart(page);
+      await sheet.getByRole("button", { name: "Create box" }).click();
+      await expect(sheet).toHaveCount(0);
+      await expect(page.getByTestId("box-group")).toHaveCount(2);
+    });
+
+    test("the picker says why a folder isn't taken, and stays open", async ({
+      page,
+    }) => {
+      await open(page);
+      const { group } = await api(page);
+      const sheet = await folders(page, group);
+      const picking = await picker(page, sheet, "~/s");
+      for (const [why, what, words] of [
+        ["holds", "noclip", "Can't mount ~/s: noclip's own files are in it."],
+        ["holds", "box", "Can't mount ~/s: another box's files are in it."],
+        [
+          "holds",
+          "system",
+          "Can't mount ~/s: this computer's running programs are in it.",
+        ],
+        [
+          "holds",
+          "keys",
+          "Can't mount ~/s: the program that holds your keys listens there.",
+        ],
+        [
+          "too_many",
+          undefined,
+          "A box can have 32 bind-mounted folders at most.",
+        ],
+        ["too_long", undefined, "This path is too long."],
+        [
+          "failed",
+          undefined,
+          "Couldn't add this folder. The hub's log says why.",
+        ],
+      ] as const) {
+        await page.evaluate(
+          ([why, what]) =>
+            window.__mockHub!.refuseMount({
+              why: why as "holds",
+              ...(what ? { what } : {}),
+            }),
+          [why, what] as const,
+        );
+        await apart(page);
+        await picking
+          .getByRole("button", { name: "Add ~/s", exact: true })
+          .click();
+        await expect(picking.getByRole("alert")).toHaveText(words);
+      }
+      await apart(page);
+      await picking
+        .getByRole("button", { name: "Add ~/s", exact: true })
+        .click();
+      await expect(picking).toHaveCount(0);
+      await expect(mounts(sheet)).toContainText(["~/s"]);
+    });
+
+    test("one folder in another isn't taken", async ({ page }) => {
+      await open(page);
+      const fresh = await newBox(page);
+      await add(page, fresh, "~/d/noclip");
+      for (const folder of ["~/d", "~/d/noclip/web"]) {
+        const picking = await picker(page, fresh, folder);
+        await picking
+          .getByRole("button", { name: `Add ${folder}`, exact: true })
+          .click();
+        await expect(picking.getByRole("alert")).toHaveText(
+          `Can't mount ${folder}: it and ~/d/noclip can't both be bind-mounted.`,
+        );
+        await picking.getByRole("button", { name: "Close dialog" }).click();
+        await apart(page);
+        await expect(mounts(fresh)).toHaveCount(1);
+      }
+      await fresh.getByRole("button", { name: "Close dialog" }).click();
+      await apart(page);
+      const { group } = await api(page);
+      const sheet = await folders(page, group);
+      const picking = await picker(page, sheet, "~/d");
+      await picking
+        .getByRole("button", { name: "Add ~/d", exact: true })
+        .click();
+      await expect(picking.getByRole("alert")).toHaveText(
+        "Can't mount ~/d: it and ~/d/noclip can't both be bind-mounted.",
+      );
+    });
+
+    test("a running box's folders say what waits for a restart", async ({
+      page,
+    }) => {
+      await open(page);
+      const { group } = await api(page, [{ path: "~/d/noclip" }]);
+      await expect(
+        group.getByRole("button", { name: "Box api actions" }),
+      ).toBeVisible();
+      const sheet = await folders(page, group);
+      const row = mounts(sheet).first();
+      await expect(sheet).not.toContainText("Restart required");
+      // Changed: it shows at once, and waits for the next start.
+      await sheet.getByLabel("Access to ~/d/noclip").selectOption("Read-write");
+      await expect(row).toContainText("Read-write from the next start");
+      await expect(sheet).toContainText(
+        "Restart required: stop the box and start it again.",
+      );
+      // Refused: the row goes back and has the words.
+      await page.evaluate(() =>
+        window.__mockHub!.refuseMount({ why: "no_access" }),
+      );
+      await apart(page);
+      await sheet.getByLabel("Access to ~/d/noclip").selectOption("Read-only");
+      await expect(row.getByRole("alert")).toHaveText(
+        "No access to ~/d/noclip",
+      );
+      await expect(sheet.getByLabel("Access to ~/d/noclip")).toHaveValue("rw");
+      // Removed: it stays until the box stops, and can be kept.
+      await apart(page);
+      await sheet.getByRole("button", { name: "Remove ~/d/noclip" }).click();
+      await expect(row).toContainText("Mounted until the box stops");
+      await expect(row.getByRole("combobox")).toHaveCount(0);
+      await apart(page);
+      await sheet.getByRole("button", { name: "Keep ~/d/noclip" }).click();
+      await expect(sheet.getByLabel("Access to ~/d/noclip")).toHaveValue("rw");
+      // One that was never mounted just goes.
+      await apart(page);
+      await add(page, sheet, "~/s");
+      await expect(mounts(sheet).nth(1)).toContainText(
+        "Read-only from the next start",
+      );
+      await sheet.getByRole("button", { name: "Remove ~/s" }).click();
+      await expect(mounts(sheet)).toHaveCount(1);
+      await apart(page);
+      await add(page, sheet, "~/s");
+      await sheet.getByRole("button", { name: "Stop box…" }).click();
+      const actions = dialog(page, "Box api");
+      await expect(
+        actions.getByRole("button", { name: "Stop box", exact: true }),
+      ).toBeFocused();
+      await expect(
+        actions.getByRole("button", { name: "Bind-mounted folders · 2" }),
+      ).toBeVisible();
+      await apart(page);
+      await actions
+        .getByRole("button", { name: "Stop box", exact: true })
+        .click();
+      await expect(group).toContainText("Stopped");
+      // Stopped: the folders are there to change, and nothing waits for a restart.
+      const stopped = await folders(page, group);
+      await expect(mounts(stopped)).toHaveCount(2);
+      await expect(stopped).not.toContainText("Restart required");
+      await expect(mounts(stopped)).not.toContainText(["next start"]);
+    });
+
+    test("a folder left out at the last start is said under the box", async ({
+      page,
+    }) => {
+      await open(page);
+      const { group, box } = await api(page);
+      await set(page, box, [{ path: "~/d/noclip", state: "out", why: "gone" }]);
+      await group
+        .getByRole("button", { name: "Can't mount ~/d/noclip" })
+        .click();
+      const sheet = dialog(page, "Bind-mounted folders of box api");
+      await expect(mounts(sheet)).toContainText([
+        "Can't be mounted: no such folder now",
+      ]);
+      await expect(sheet).toContainText("noclip tries again at each start.");
+      await expect(sheet).not.toContainText("Restart required");
+      await page.keyboard.press("Escape");
+      await expect(sheet).toHaveCount(0);
+      await set(page, box, [
+        { path: "~/d/noclip", state: "out", why: "link" },
+        { path: "~/s", state: "out", why: "protected" },
+        { path: "~/src", state: "unknown", keys: ["~/src/x/.ssh"] },
+        { path: "~/.claude", keys: ["~/.claude"] },
+      ]);
+      await apart(page);
+      await group
+        .getByRole("button", { name: "Can't mount 2 folders" })
+        .click();
+      await expect(mounts(sheet)).toContainText([
+        "it leads somewhere else now. Remove it and add it again.",
+        "it holds files that a box can't have",
+        "noclip can't tell whether it's mounted",
+        "Has login keys and conversations",
+      ]);
+      await expect(mounts(sheet).nth(2)).toContainText(
+        "Has login keys: ~/src/x/.ssh",
+      );
+      await expect(sheet).toContainText("Restart required");
+      await expect(page.getByTestId("needs-you")).not.toContainText("mount");
+    });
+
+    test("New agent says what's mounted in the box", async ({ page }) => {
+      await open(page);
+      const { box } = await api(page, [{ path: "~/d/noclip" }]);
+      await page.getByRole("button", { name: "New agent" }).click();
+      const screen = page.getByTestId("new-agent");
+      await expect(
+        screen.getByRole("button", { name: /Box api/ }),
+      ).toHaveAttribute("aria-pressed", "true");
+      const note = screen.locator(".box-note");
+      await expect(note).toContainText(
+        "Bind-mounted folders: ~/d/noclip, read-only.",
+      );
+      for (const [second, said] of [
+        [{ path: "~/s" }, "2 bind-mounted folders, read-only."],
+        [{ path: "~/s", write: true }, "2 bind-mounted folders, 1 read-write."],
+      ] as const) {
+        await set(page, box, [{ path: "~/d/noclip" }, second]);
+        await expect(note).toContainText(said);
+      }
+      await set(page, box, [
+        { path: "~/d/noclip", write: true },
+        { path: "~/s", write: true },
+        { path: "~/src", state: "out", why: "gone" },
+      ]);
+      await expect(note).toContainText("2 bind-mounted folders, read-write.");
+      await set(page, box, []);
+      await expect(note).not.toContainText("ind-mounted");
+    });
+
+    test("a hub without bind mounts shows nothing of them", async ({
+      page,
+    }) => {
+      await open(page, false);
+      const sheet = await newBox(page);
+      await expect(sheet).not.toContainText("Bind-mounted");
+      await sheet.getByLabel("Name").fill("api");
+      await sheet.getByRole("button", { name: "Create box" }).click();
+      await expect(sheet).toHaveCount(0);
+      const group = page.getByTestId("box-group").filter({ hasText: "api" });
+      await expect(group.getByText("Starting")).toHaveCount(0);
+      await apart(page);
+      await group.getByRole("button", { name: "Box api actions" }).click();
+      await expect(dialog(page, "Box api")).toBeVisible();
+      await expect(page.getByRole("dialog")).not.toContainText("Bind-mounted");
+    });
+  });
+}

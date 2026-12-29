@@ -181,6 +181,8 @@ export class HubApp extends SignalWatcher(LitElement) {
   @state() accessor boxSheet = "";
   /** The harness whose login the box's sheet is opened to copy. */
   @state() private accessor boxSheetCopy = "";
+  /** The box's sheet is opened at its bind-mounted folders. */
+  @state() private accessor boxSheetFolders = false;
   /** Whose changes are listed in a sheet. */
   @state() private accessor changesOf:
     { box: string; agent: string } | undefined;
@@ -798,10 +800,14 @@ export class HubApp extends SignalWatcher(LitElement) {
   };
   private openBoxSheet = (event: Event) => {
     const detail = (
-      event as CustomEvent<string | { box: string; copy: string }>
+      event as CustomEvent<
+        string | { box: string; copy?: string; folders?: boolean }
+      >
     ).detail;
-    this.boxSheet = typeof detail === "string" ? detail : detail.box;
-    this.boxSheetCopy = typeof detail === "string" ? "" : detail.copy;
+    const asked = typeof detail === "string" ? { box: detail } : detail;
+    this.boxSheet = asked.box;
+    this.boxSheetCopy = asked.copy ?? "";
+    this.boxSheetFolders = !!asked.folders;
   };
   private get more() {
     return this.querySelector<HTMLElement>('.conv-header [aria-label="More"]');
@@ -1394,7 +1400,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                             type="button"
                             class="btn btn-quiet"
                             ?disabled=${line.show === "stop-box" && !m.online}
-                            @click=${() => ((this.boxSheetCopy = ""), (this.boxSheet = line.box))}
+                            @click=${() => ((this.boxSheetCopy = ""), (this.boxSheetFolders = false), (this.boxSheet = line.box))}
                           >
                             ${line.show === "start-box" ? "Start box…" : line.host ? "Stop host…" : "Stop box…"}
                           </button>`
@@ -2732,7 +2738,7 @@ export class HubApp extends SignalWatcher(LitElement) {
           }
         </div>
       </main>
-      ${this.renaming ? html`<hub-rename-sheet .model=${m} .m=${this.renaming.m} .term=${this.renaming.term} @close=${() => (this.renaming = undefined)}></hub-rename-sheet>` : nothing}${this.agentStop ? html`<hub-agent-stop-sheet .model=${m} .box=${this.agentStop.box} .agent=${this.agentStop.agent} .resume=${!!this.agentStop.resume} @close=${() => (this.agentStop = undefined)}></hub-agent-stop-sheet>` : nothing}${this.changesOf ? html`<hub-changes-sheet .model=${m} .box=${this.changesOf.box} .agent=${this.changesOf.agent} @close=${() => (this.changesOf = undefined)}></hub-changes-sheet>` : nothing}${m.agent?.box && m.leftEnds.of(m.agent).open ? html`<hub-left-sheet .model=${m} .m=${m.agent.m} .term=${m.agent.term} @close=${() => m.leftEnds.close(m.agent!)}></hub-left-sheet>` : nothing}${this.terminalFor ? html`<hub-terminal-sheet .model=${m} .box=${this.terminalFor.box} .agent=${this.terminalFor.agent} @close=${() => (this.terminalFor = undefined)}></hub-terminal-sheet>` : nothing}${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} .copy=${this.boxSheetCopy} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.newBox ? html`<hub-new-box .model=${m} @close=${() => (this.newBox = false)}></hub-new-box>` : nothing}${this.sheets()}${this.modelPicker()}${this.commentsSheet()}<hub-chat-viewer
+      ${this.renaming ? html`<hub-rename-sheet .model=${m} .m=${this.renaming.m} .term=${this.renaming.term} @close=${() => (this.renaming = undefined)}></hub-rename-sheet>` : nothing}${this.agentStop ? html`<hub-agent-stop-sheet .model=${m} .box=${this.agentStop.box} .agent=${this.agentStop.agent} .resume=${!!this.agentStop.resume} @close=${() => (this.agentStop = undefined)}></hub-agent-stop-sheet>` : nothing}${this.changesOf ? html`<hub-changes-sheet .model=${m} .box=${this.changesOf.box} .agent=${this.changesOf.agent} @close=${() => (this.changesOf = undefined)}></hub-changes-sheet>` : nothing}${m.agent?.box && m.leftEnds.of(m.agent).open ? html`<hub-left-sheet .model=${m} .m=${m.agent.m} .term=${m.agent.term} @close=${() => m.leftEnds.close(m.agent!)}></hub-left-sheet>` : nothing}${this.terminalFor ? html`<hub-terminal-sheet .model=${m} .box=${this.terminalFor.box} .agent=${this.terminalFor.agent} @close=${() => (this.terminalFor = undefined)}></hub-terminal-sheet>` : nothing}${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} .copy=${this.boxSheetCopy} .folders=${this.boxSheetFolders} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.newBox ? html`<hub-new-box .model=${m} @close=${() => (this.newBox = false)}></hub-new-box>` : nothing}${this.sheets()}${this.modelPicker()}${this.commentsSheet()}<hub-chat-viewer
         .selection=${this.media}
         .model=${m}
         @close=${() => (this.media = undefined)}

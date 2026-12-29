@@ -35,7 +35,7 @@ export const mockHome = "/home/me";
 const changed = Date.UTC(2026, 11, 28, 9, 54);
 
 /** As the hub reads a folder that's asked for: one "~/" in front is the home. */
-const shown = (asked: string) => {
+export const shownFolder = (asked: string) => {
   if (!asked || asked === "~" || asked === mockHome) return "~";
   if (asked.startsWith(`${mockHome}/`)) return `~${asked.slice(mockHome.length)}`;
   if (asked.startsWith("/")) return asked;
@@ -60,7 +60,7 @@ export class MockFolders {
   }
   /** The real folder, following links, or why there's none. */
   private real(asked: string): { folder: string } | FolderRefusal {
-    const path = shown(asked);
+    const path = shownFolder(asked);
     let folder = path.startsWith("/") ? "/" : "~";
     for (const part of path.slice(1).split("/").filter(Boolean)) {
       const next = under(folder, part);
@@ -121,7 +121,7 @@ export class MockFolders {
     const cut = this.has.cut?.includes(folder);
     return {
       folder,
-      ...(folder === shown(asked) ? {} : { from: shown(asked) }),
+      ...(folder === shownFolder(asked) ? {} : { from: shownFolder(asked) }),
       rows: page,
       ...(cut ? { cut: true as const } : { total: rows.length }),
       hidden: all.length - rows.length,

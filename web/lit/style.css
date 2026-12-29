@@ -8120,16 +8120,16 @@ hub-chat-message {
 /* ---------- another folder (folder-sheet.ts, folder-list.ts) ---------- */
 /* One height whatever folder it shows, so that the button stays where it is and the rows
    scroll. */
-.sheet:has(> .folder-sheet) {
+.sheet:has(> .folder-sheet, > hub-mount-picker) {
   display: flex;
   flex-direction: column;
   height: min(36rem, calc(var(--app-height, 100dvh) * 0.8));
   overflow: hidden;
 }
-.sheet:has(> .folder-sheet) > h2 {
+.sheet:has(> .folder-sheet, > hub-mount-picker) > h2 {
   margin: 0 0 var(--space-3);
 }
-.sheet:has(> .folder-sheet) > .sheet-close {
+.sheet:has(> .folder-sheet, > hub-mount-picker) > .sheet-close {
   position: absolute;
   top: var(--space-5);
   right: var(--space-5);
@@ -8355,6 +8355,121 @@ hub-folder-list {
   direction: rtl;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* ---------- bind mounts (bind-mounts.ts) ---------- */
+hub-mount-list {
+  display: block;
+}
+hub-mount-picker {
+  display: contents;
+}
+/* In black, not as an aside: it says what a box gets. */
+.mount-warning {
+  color: var(--text);
+}
+.sheet hub-mount-list > .mount-warning {
+  margin-block: var(--space-3);
+}
+.sheet .new-box-form hub-mount-list > .mount-warning {
+  margin-block: 0 var(--space-2);
+}
+.new-box-form > .folder-h {
+  margin: 0;
+  padding: 0;
+}
+.mounts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* The folder, its access and ×; what's said of it goes under them. */
+.mount {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto var(--target);
+  align-items: center;
+  column-gap: var(--space-2);
+  padding-block: var(--space-1);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.mount-path {
+  overflow-wrap: anywhere;
+}
+.mount-write {
+  min-height: var(--target);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-content);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-input);
+}
+.mount-write:disabled {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  cursor: default;
+}
+.mount--removed .mount-path {
+  color: var(--text-muted);
+}
+.mount-keep {
+  grid-column: 2 / -1;
+  justify-self: end;
+}
+.mount-note {
+  grid-column: 1 / -1;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  overflow-wrap: anywhere;
+}
+.mount-wrong {
+  color: var(--danger);
+}
+/* Its words start where the sheet's do. */
+.mount-add {
+  margin: var(--space-1) 0 0 calc(-1 * var(--space-3) - 1px);
+}
+.mounts-row {
+  display: flex;
+  margin-top: var(--space-4);
+}
+.mounts-row + .copy-login {
+  margin-top: var(--space-2);
+}
+.mount-choice {
+  display: flex;
+  gap: var(--space-5);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.mount-choice label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--target);
+}
+.folder-foot > .mount-warning {
+  margin-bottom: var(--space-2);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+.folder-foot > .mount-choice + .box-sheet-act {
+  margin-top: var(--space-2);
+}
+/* A box's line in the list: grey as the others, and it opens the folders. */
+.box-unmounted {
+  display: block;
+  padding: var(--space-1) 0;
+  border: 0;
+  background: transparent;
+  text-align: start;
+  cursor: pointer;
+}
+.box-unmounted:hover {
+  text-decoration: underline;
 }
 
 /* ---------- files (files-view.ts) ---------- */

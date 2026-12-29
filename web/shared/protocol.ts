@@ -339,7 +339,27 @@ export type BoxReason =
  * before it can take one.
  */
 export type LoginCopy = "copied" | "none" | "failed" | "unknown" | "restart";
+/** A folder of the host that a box has bind-mounted, or is to have. Home is `~`. */
+export interface BindMount {
+  path: string;
+  /** Read-write; left out is read-only. */
+  write?: true;
+  /**
+   * Left out where the box has it as listed, or is stopped. A running box's: "next", from its next
+   * start (also where only `write` changed); "removed", mounted until the box stops; "out", left
+   * out of this start, for `why`; "unknown", the hub can't tell.
+   */
+  state?: "next" | "removed" | "out" | "unknown";
+  why?: "gone" | "link" | "no_access" | "protected" | "failed";
+  /** Known places of login keys that it is, holds or lies in. */
+  keys?: string[];
+}
 export interface Box {
+  /**
+   * The box's bind-mounted folders, one for each that's chosen or still mounted. Absent where a
+   * box can't have any.
+   */
+  bindMounts?: BindMount[];
   /** This running box program accepts attachments. */
   filesIn?: boolean;
   deletion?: { why: string; left: string[] };
@@ -1201,7 +1221,21 @@ export type ClientMessage =
   | ({ t: "agent.manage"; id: string } & AgentRef &
       ({ managed: true; by: AgentRef } | { managed: false; by?: never }))
   /** Box messages: api.md §2.9. `key` is saved by the app before it sends. */
-  | { t: "box.create"; id: string; key: string; label: string; harnesses: string[] }
+  | {
+      t: "box.create";
+      id: string;
+      key: string;
+      label: string;
+      harnesses: string[];
+      bindMounts?: { path: string; write?: true }[];
+    }
+  /**
+   * Gives a box a folder from its next start, or sets `write` of one it has. Without `box` it only
+   * checks the folder. The answer is `ok` with `path`, links followed, and `keys`.
+   */
+  | { t: "box.bindMounts.add"; id: string; box?: string; path: string; write?: true }
+  /** Also `ok` for a folder that isn't there. */
+  | { t: "box.bindMounts.remove"; id: string; box: string; path: string }
   | { t: "box.start" | "box.stop"; id: string; box: string }
   /** Copies the logins of these harnesses from Host into a running box, replacing its. */
   | { t: "box.copyLogin"; id: string; box: string; harnesses: string[] }
@@ -1443,6 +1477,8 @@ export type HubMessage =
         folders?: boolean;
         /** The hub lists the files in them too, to browse: `folder.list` with `files`. */
         browse?: boolean;
+        /** Boxes can have folders of the host bind-mounted. */
+        bindMounts?: boolean;
       };
     }
   | { t: "pong"; re?: string; now: number }
@@ -1462,8 +1498,18 @@ export type HubMessage =
         /** With reason "folder": what is wrong with it. */
         why?:
           | "missing" | "not_folder" | "no_access" | "box_home"
-          /* Of `folder.list` and `folder.create` alone. */
-          | "noclip_home" | "busy" | "slow" | "exists" | "bad_name" | "full";
+          /* Of the folder picker and of bind mounts. */
+          | "noclip_home" | "busy" | "slow"
+          /* Of `folder.create` alone. */
+          | "exists" | "bad_name" | "full"
+          /* Of a bind mount alone. */
+          | "holds" | "nested" | "too_many" | "too_long";
+        /**
+         * With "holds": what the folder holds, or lies in, that no box can have: "noclip",
+         * "box", "system" or "keys". With "nested": the folder on the list that lies in this
+         * one, or holds it, the home as `~`.
+         */
+        what?: string;
         /** The folder as the hub resolved it, the home as `~`. */
         folder?: string;
         /** What was typed, when a link led elsewhere. */
@@ -1486,6 +1532,8 @@ export type HubMessage =
       t: "ok"; re: string; box?: string; agent?: string; run?: string; noLogin?: string[];
       logins?: Record<string, LoginCopy>;
       models?: ModelChoice[]; value?: string; effort?: string; commands?: AgentCommand[];
+      /** To box.bindMounts.add: the folder as the hub has it, and the login keys known in it. */
+      path?: string; keys?: string[];
     }
   | {
       t: "agents.snapshot";

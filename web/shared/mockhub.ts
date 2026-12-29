@@ -1185,7 +1185,8 @@ export class MockHub {
         settings: {
           delays: { needsYouS: 20 },
         },
-        ...(this.boxes.harnesses ? { boxes: { filesOut: true, harnesses: this.boxes.harnesses, sendVersion: Math.max(0,
+        ...(this.boxes.harnesses ? { boxes: { filesOut: true, ...(this.boxes.binds ? { bindMounts: true } : {}),
+          harnesses: this.boxes.harnesses, sendVersion: Math.max(0,
           ...[...this.sends.values()].filter((r) => r.device === c.device && isBoxTarget(r.request.m))
             .map((r) => r.state.version)), ...(this.boxes.off ? { off: this.boxes.off } : {}),
           ...(this.attach.limits ? { attach: this.attach.limits } : {}),
@@ -2597,6 +2598,10 @@ export interface MockControl {
   offerFolders(offered: boolean): void;
   /** Whether the next welcome says that the hub lists files too. */
   offerBrowse(offered: boolean): void;
+  /** Whether the next welcome says that the hub mounts folders into boxes. */
+  offerBindMounts(offered: boolean): void;
+  /** The next request that names a folder to mount is refused with this. */
+  refuseMount(why: Parameters<MockBoxes["refuseMount"]>[0]): void;
   /** What the host has. */
   setFolders(has: Folders): void;
   /** Rows to a page of `folder.listed`. */
@@ -2815,6 +2820,8 @@ export async function createMockTransport(): Promise<Transport> {
     offerChanges: (offered) => (hub.changes.offered = offered),
     offerFolders: (offered) => (hub.folders.offered = offered),
     offerBrowse: (offered) => (hub.folders.browses = offered),
+    offerBindMounts: (offered) => hub.boxes.offerBindMounts(offered),
+    refuseMount: (why) => hub.boxes.refuseMount(why),
     setFolders: (has) => hub.folders.set(has),
     folderPage: (rows) => (hub.folders.page = rows),
     refuseFolder: (refusal) => hub.folders.refuse(refusal),

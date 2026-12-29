@@ -539,6 +539,22 @@ or sent again. A closed box that was stopped reads "Its processes have stopped."
 until the app is opened again. A sheet takes a press at once, but not the further taps of the run that opened it: each within 500 ms and 32 px (with a mouse 8 px) of the tap before, its backdrop included, is refused, however long the run. After a short pause, or elsewhere, a press counts at once. It closes on Escape, and closes when the box's state
 changes. A Stop works while a Start waits.
 
+**Bind-mounted folders** (tasks/box-folders-app.md). Where the hub offers them
+(`boxes.bindMounts`), a box that lists its folders has in its sheet "Bind-mounted folders · 2" (or
+"· None"), so it has a ⋯. The row opens them in the same sheet: a warning in black, one row a
+folder with **Read-only** / **Read-write** and ×, **Add folder…**, "In the box they're under
+/host." Every change counts at once, with no Save and no question; a refused one goes back and its
+row says why. A row says what waits for the next start, what's mounted until the box stops (with
+**Keep**), what couldn't be mounted and why, and which folders hold login keys. While anything
+waits: "Restart required: stop the box and start it again." and **Stop box…**, which goes to the
+box's actions, where Stop has its warning. **Add folder…** opens the host's folder picker in the
+sheet, with Read-only ticked each time; × and Escape there go back with nothing lost. New box has
+the same list below the harnesses: a picked folder is only checked, and is mounted with Create box;
+a refusal makes no box and says why on that folder's row. Under a box's heading, grey and never in
+*Needs you*, "Can't mount ~/d/noclip" (or "Can't mount 2 folders") opens them. On New agent the
+box's line ends with what it has: "Bind-mounted folders: ~/d/noclip, read-only.", from two on
+"3 bind-mounted folders, 1 read-write."
+
 **The host** starts by itself, so its heading has no ⋯ and no Start. Where that doesn't mend it, it
 has a button under its heading: **Stop host…** (needs a restart, still running, closed, an
 unconfirmed Stop), or **Check again** (an unconfirmed Start, a failed check while it's up). The
