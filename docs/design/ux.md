@@ -184,7 +184,7 @@ Alt+↑/↓ moves between rows, Alt+N jumps to the next agent needing you.
 `[Transcript | Screen]` on desktop, Screen icon on phone), body, a dock holding the collapsible
 Ask card (§6) or Screen key pad (§5.6), then the always-visible composer (§5).
 
-**How full the context is** (tasks/context-full-ux.md), where the harness reports it: ⋯ says
+**How full the context is**, where the harness reports it: ⋯ says
 "Context 62% full · 124k of 200k" under the agent's name, and from 75% the header says "Context 82%
 full" after the state and what runs beside it, in grey; a header too narrow for that beside the
 widest state says "82% full" in every state, and a screen reader still gets "Context". 100% is where
@@ -328,7 +328,7 @@ composer's place, on one line that cuts the machine's name (with nothing saved, 
 connected, so this can't be opened now." instead of the text); for a machine the hub's list doesn't have, "devbox isn't connected to this
 hub" in the same places; if the file is gone: "The transcript no longer exists on devbox."
 
-**Continue here** (tasks/switch-ux.md). Where the row says the conversation can go on (`continue`), the
+**Continue here.** Where the row says the conversation can go on (`continue`), the
 composer's place has, above the field, "Goes on as a host agent: it can do anything you can, without
 asking. Commands from the terminal don't come along.", and at the field "Continue here to send" with
 **Continue here** where Resume stands. What's typed stays and is never sent by itself. After the tap
@@ -337,7 +337,7 @@ first, it opens that agent the same way. A refusal stands above the field, in pl
 (`session_held`), a check that ran in part ("Continue anyway") or not at all, or the folder. With host
 agents off: "To continue it here, turn on host agents in hub.toml."
 
-**Continue in a terminal…** (tasks/switch-ux.md). In ⋯ of a host agent with a session, where the hub
+**Continue in a terminal…** In ⋯ of a host agent with a session, where the hub
 reports how its harness goes on in a terminal (`terminal`), above "Stop agent…", whether it runs or not.
 The sheet gives `cd FOLDER &&`, that command and the session's ID (for Claude Code `claude --resume ID`),
 with Copy only once the agent has ended: two writers in one session lose messages. While it runs it has **Stop agent**,
@@ -346,7 +346,7 @@ command. Offline, the command of an ended agent stays, under "noclip isn't conne
 be running again. With both open, messages get lost.": with noclip down, the terminal is the way on. A
 folder name with control characters gets no command.
 
-**Another program in the session** (tasks/switch-ux.md, section 3). A strip above the field and any
+**Another program in the session.** A strip above the field and any
 question card says where the session is open (grey), or that it went on in a terminal (amber), with
 **Stop and resume**: one tap, unless the agent works or messages wait, when the Stop sheet comes first.
 Nothing is sent after it went on until the agent has resumed; while it's only open, a message is sent and
@@ -486,8 +486,8 @@ agents need you") opens Agents.
 
 **Purpose:** show which box each agent works in, without changing how the user finds what needs
 them. Boxes are in the [decisions](../decisions.md) (Features → Boxes and Agents); what the hub
-records and recovers is in [Boxes in the hub](box-hub.md). This section covers what preview 1 shows
-(`/?mock=1&scenario=boxes`).
+records and recovers is in [Boxes in the hub](box-hub.md). A preview with simulated boxes is at
+`/?mock=1&scenario=boxes`.
 
 **A box is not a machine.** A machine is a computer whose terminals the user watches, named by its
 label. A box is a place on the hub's host where noclip runs agents, with its own files and
@@ -510,7 +510,7 @@ stopped agents go into one line after the others, "Stopped · 7", closed until t
 Where no agent of a box or the host is left at work, as after the computer restarts, the line is
 open, unless the user closed it then; it stays open while the page does.
 One whose outcome is unknown stays out of it, and one that couldn't start until this device has had
-it on screen: then it has been said (tasks/first-day-ux-4.md, point 7). So does the open one while the
+it on screen: then it has been said. So does the open one while the
 line is closed: it keeps its place, so that stopping it moves no row. Alt+↑/↓ pass over closed ones.
 A box heading says why the box can't take work; a running box says nothing. A heading is orange only
 when the box waits for the user: "Not installed", "Failed", "Needs a restart", "Not confirmed",
@@ -568,7 +568,7 @@ in a box, all ticked at first. With just one, the sheet names it in the login wa
 **Create box** it says, for the first box, "A box is a separate place on the hub's computer where
 agents work." It names every login in the request, even on a retry of an older request. For Claude
 Code alone it says "Your Claude Code login is copied in. Your agents on Host may get logged out."
-It adds "A box can't be deleted yet." With boxes off it says only that, with the hub's reason.
+Where the hub can't delete boxes it adds "A box can't be deleted yet." With boxes off it says only that, with the hub's reason.
 The app saves the Create and its key before sending it. Until the hub answers, the sheet is locked,
 and the app asks again with that key after
 a reconnect, after a reload, or 2 s after a silence, so no second box is made. The sheet closes when
@@ -672,14 +672,13 @@ cursor in its field, so what's typed goes to it. Not on a phone, where the keybo
 conversation; nor with a card to answer, whose options their keys pick (§6.3), nor where focusing
 the field opens Screen (unknown status).
 
-**Preview 1 only.** The preview runs only when its own server opts in (`web/scripts/server.mjs
+**The preview** runs only when its own server opts in (`web/scripts/server.mjs
 --preview`) and the URL asks for it. Asked for anywhere else, the page says "Open this preview on
 its preview server" and starts nothing: no app, storage, push hand-off or transport. A banner
 reads "Preview · simulated boxes" with **Reset**, which clears the preview's own device data, or
 says why it couldn't, and reloads the preview's other tabs first so none can save older state.
 The connection always reads "Simulated" beside the title (§8.3). The preview makes no hub connections, never opens the app's own storage or push
-hand-off, and its reply delays say nothing about real latency. Creating and deleting boxes, starting
-agents, and box tools come later.
+hand-off, and its reply delays say nothing about real latency.
 
 ### 4.8 Starting an agent
 
@@ -795,7 +794,7 @@ An unknown session disables Send with “Can't send yet: waiting for the agent's
 | connected, agent idle, done or error | Send | delivered now |
 | connected, agent working (terminal agents) | Queue | the hub queues it until the turn ends |
 | a dialog is open (terminal agents) | Queue | queued behind the dialog until the turn ends; hint "Sends after you answer the prompt" |
-| connected, box agent busy or asking | Queue | goes in at the earliest point the harness allows without interrupting the turn, else noclip holds it (decisions, Messages; owner, review comment C52). The hint says "Goes in at a safe point, without interrupting" (with a question open, see below), and the pending message shows which happened: "Waiting · goes in at a safe point" (noclip holds it) or "Taken by the agent". Where the harness takes messages only between turns (no `midTurn`), the hint says "Goes in after this turn", and the first message that waits "Waiting · goes in after this turn, or when you press Stop", the others "Waiting" |
+| connected, box agent busy or asking | Queue | goes in at the earliest point the harness allows without interrupting the turn, else noclip holds it (decisions, Messages). The hint says "Goes in at a safe point, without interrupting" (with a question open, see below), and the pending message shows which happened: "Waiting · goes in at a safe point" (noclip holds it) or "Taken by the agent". Where the harness takes messages only between turns (no `midTurn`), the hint says "Goes in after this turn", and the first message that waits "Waiting · goes in after this turn, or when you press Stop", the others "Waiting" |
 | key pad open, no dialog | Type | raw input aimed at the stable screen |
 | status unknown | Type | raw input into the terminal, aimed at the stable screen (§2.3) |
 | offline | Hold | kept in this device's outbox (§5.4) |
@@ -818,7 +817,7 @@ answered from ‹device›" or "Already answered on another device.", "The agent
 wasn't used." and "The agent was restarted, so your answer wasn't used." A typed answer that wasn't
 used goes back into the field, if that's empty. An answer of which nothing was written opens the card
 again, with "Your answer didn't reach the agent. Send it again." Still on its way after 30 seconds,
-the card says "Not confirmed yet" (tasks/answer-questions-ux.md).
+the card says "Not confirmed yet".
 
 A plan's card has "Plan", its text formatted as an agent's is, and one button, **Approve plan**,
 inert for the first 600 ms as answers are. A plan that the list cut can't be approved until the rest
@@ -839,7 +838,7 @@ whole plan, formatted. What the user asked to have changed stands below as their
 no row while the card has the plan. If the approved text isn't the one the card showed, the row says
 in amber "The plan changed after you saw it. This is the version the agent got." and opens that one.
 A terminal agent's row is the same, with what its user wrote in the tool's text shown below the plan
-in grey (tasks/answer-questions-ux.md, "Next step").
+in grey.
 
 At the end of such a conversation, where the agent didn't start: "Claude Code didn't start" (the
 harness's name, as the hub gives it) and under it the harness's own last words, all of them, as
@@ -850,12 +849,11 @@ says "Your draft was kept. The failed agent's message is still in its conversati
 device has that message. The message stays as it was sent, without its own card and "Send again".
 While a message of the user's own stands in a
 conversation whose page hasn't come, neither "Loading conversation…" nor "No conversation yet." is
-said, so that it doesn't move (tasks/first-day-ux-3.md, points 1 and 2). A stopped agent's lost output
+said, so that it doesn't move. A stopped agent's lost output
 and its switch to another conversation are said there too, in grey, like "Interrupted".
 
 A box or host that's stuck, so that nothing can be sent, has "Stop box…" or "Stop host…" in the
-conversation too, where Resume stands, and it opens the same sheet as under its heading
-(tasks/first-day-ux-2.md, choice 2; first-day-ux-3.md, point 6).
+conversation too, where Resume stands, and it opens the same sheet as under its heading.
 
 noclip's notice of an agent that this one started (api.md §2.9, `from.event`) is one quiet row, no
 bubble and no box: "helper finished", "helper was interrupted", "helper hit an error",
@@ -1377,7 +1375,7 @@ ack return a fresh frame. A "Paused" toggle stops live frames.
 - Reconnect on `visibilitychange` at once; the mark shows ↻ only after a 1 s grace.
 - The shell's one web font is Inter, self-hosted and cached by the service worker with the shell.
   A one-time download such as the shell and its fonts matters less than the live traffic above
-  (owner, review comment C11), so the fonts have their own budget beside the shell's. No images in
+  (owner), so the fonts have their own budget beside the shell's. No images in
   the shell; relative times computed on the client.
 - **Slow mode** turns on when median RTT > 800 ms or throughput < 50 KB/s (forceable in the
   connection sheet): images not auto-loaded, screen ≤ 1 frame/3 s, first transcript load 1 turn,
@@ -1531,28 +1529,29 @@ components hold view state only. Agent text goes in via `textContent` or a text 
 ## 12. Features outside the current scope
 
 Files and Changes are in scope: an agent presents its changes for review (`docs/decisions.md`, Features).
+The table was written for agents in herdr panes. What noclip does with the agents it runs itself is in §4.7, §4.8 and §5.
 
 | Collie feature | Why it is out |
 |---|---|
 | Voice input (Whistle STT) | system dictation already works in a plain text field |
-| Attachments, image editor, paste chips | need upload and storage paths; text covers the core loop |
-| Walky talky; durable agents and `/conversations` | separate products; we drive TUI agents under herdr only |
+| Image editor | attaching pictures and text files covers the need (§4.7, §4.8) |
+| Walky talky; durable agents and `/conversations` | separate products |
 | Crews, packs, failover | our hub is multi-machine by design |
-| New page, launchers, worktrees, resume | agent launch and resume are handled in herdr |
-| Pane, tab and space management (rename, close, pin) | herdr's job; mistakes there are destructive |
+| Starting and resuming agents in herdr panes; worktrees | herdr starts and resumes its own agents; worktrees are under Not wanted in `docs/decisions.md` |
+| herdr's panes, tabs and spaces (rename, close, pin) | herdr's job; mistakes there are destructive |
 | Key-board editor, chords, presets, layout codes | one fixed key pad covers Claude Code and Codex |
 | Harness bar (Compact, effort) | the "/" menu (§5.1), whose list the agent itself gives, and the model button |
 | Output search, find-in-history | metadata search plus Jump to prompt is enough at first |
 | Pinned panes, Activity / Cache sorting | *Needs you* is our only reordering |
 | Cache countdown and cache-cold alerts; machine load charts | not about answering agents; noisy |
-| Steer (send mid-turn) on terminal agents | queue-until-turn-ends is the safe default for the terminal path; box agents take a message as soon as the harness allows without interrupting (Messages, C52) |
+| Steer (send mid-turn) on terminal agents | queue-until-turn-ends is the safe default for the terminal path; box agents take a message as soon as the harness allows without interrupting (decisions, Messages) |
 | "Really send?" for destructive commands | agents guard commands with permission prompts, which become our buttons |
 | Multi-select / preview-select buttons, Codex notes typing | fragile and rare; fall back to screen and key pad |
 | "Draft in terminal / Take over" | needs per-agent input-box parsing |
 | Themes, theme editor, fonts, Zen, hand and wide modes | light and dark tokens only |
 | Twelve UI languages | English first; strings kept in one module |
 | Tour, hints, update ribbon, self-update | the operator updates the hub |
-| tmux, zellij and other multiplexers | herdr only ([working decisions](../working-decisions.md#topology)) |
+| tmux, zellij and other multiplexers | for terminal agents, herdr only ([working decisions](../working-decisions.md#topology)) |
 | Idle lock, haptics | iOS has no web vibration; the OS lock is enough |
 
 ## 13. Decisions

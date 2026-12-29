@@ -46,7 +46,7 @@ makes afresh for each invocation and repeats on every retry of it.
 - `name`: 1 to 64 bytes, no control character. The sender picks it, so it must not be able to shape the line noclip
   writes above a message.
 - `folder` is absolute, or left out. In a box the new agent gets its starter's, and the hub refuses another.
-- `harness` is `claude` or `codex`, or left out. Then it's the starter's own. The other one's agents get that harness's
+- `harness` is `claude`, `codex` or `agy`, or left out. Then it's the starter's own. The other one's agents get that harness's
   own mode, which on the host is as free as the starter's, and are refused if the starter's mode is stricter.
 - `model` is one that the harness lists for the box, or left out. Then it's the one chosen for the starter, if any: by
   the user, or by the agent that started it. An agent of another harness than its starter's gets that harness's own

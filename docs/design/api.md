@@ -915,7 +915,7 @@ the production build. The cold-shell cap applies to the served gzip bodies. The 
 identity responses against the original files. Production startup does not fetch the mock JSON
 fixtures. The shell's self-hosted Inter font files are already compressed WOFF2. They are checked as
 served unchanged with `font/woff2` and counted against their own cap rather than the gzip one, since
-a one-time download matters less than live traffic (owner, review comment C11).
+a one-time download matters less than live traffic (owner).
 The gzip cap is wide: the initial load's size doesn't matter much (owner, 2026-12-25), so it only has
 to catch a big library added by accident.
 
@@ -1126,7 +1126,7 @@ resolver, so private names may be visible.
   gets an agent ID, which the hub picks. It begins with the time of creation, so IDs sort oldest first, and that is the
   order of a box's agents, new ones last. The user chooses harness, folder, mode and model
   (`docs/decisions.md`). Each harness in `welcome.boxes` whose agents the hub can start lists its `modes`, the default
-  first. In the first trial only modes that don't ask are listed (council session 033): for Claude Code
+  first. Only modes that don't ask are listed, as the app can't answer approvals yet: for Claude Code
   `["bypassPermissions"]`. An omitted folder means the home. Resume keeps all choices.
 - **The model and effort of a new agent** come from `Box.modelsOf`, which has a list for each harness, by its `kind`.
   That of Claude Code is the same as `agent.models` gives: what it told last, to the box's agent that started latest, or
