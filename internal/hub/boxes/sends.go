@@ -204,6 +204,9 @@ func paired(ctx context.Context, c *sql.Conn, device string) error {
 func saveSend(ctx context.Context, c *sql.Conn, s boxSend, k child, reason string, line inputLine) (out sendRecord, err error) {
 	var held uint64
 	if reason == "" {
+		if line.LineVersion, err = settled(ctx, c, s.Box, k.Job, line, false); err != nil {
+			return out, err
+		}
 		w := input{child: k, request: s.request(), inputLine: line, LineBytes: len(line.Body), State: "held",
 			digest: promptDigest([]promptBlock{{Kind: "text", Data: []byte(s.Text)}})}
 		if err := insertRequest(ctx, c, &w); err != nil {

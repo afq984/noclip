@@ -29,6 +29,9 @@ const interruptWait = 2 * time.Second
 // of a turn.
 const interruptRead = 300 * time.Millisecond
 
+// interruptNamed is how long it waits, of that, for the harness to name what the Interrupt has to.
+const interruptNamed = time.Second
+
 // interruptAgain is how long another Interrupt of the same turn is refused after
 // one that Claude Code took. The turn is ending, so it could only end the next.
 // Antigravity gets no second one for a turn, however long that goes on.
@@ -86,7 +89,8 @@ func (r *router) atOnce(ctx context.Context, db records, s boxSend, a *reply) (s
 // a frame, though not for long, as an agent may never stop printing. Nothing more
 // is read from the agent until the caller is done.
 func (r *router) readUp(ctx context.Context, k child) (done func(), err error) {
-	enough := time.Now().Add(interruptRead)
+	began := time.Now()
+	enough := began.Add(interruptRead)
 	for {
 		done, err := r.readTurn(ctx, k.Process)
 		if err != nil {
@@ -96,6 +100,14 @@ func (r *router) readUp(ctx context.Context, k child) (done func(), err error) {
 		if err != nil {
 			done()
 			return nil, err
+		}
+		if !ended && time.Since(began) < interruptNamed {
+			told, err := r.named(ctx, k)
+			if err != nil {
+				done()
+				return nil, err
+			}
+			ended = !told
 		}
 		if !ended && (whole || time.Now().After(enough)) {
 			return done, nil
@@ -107,6 +119,24 @@ func (r *router) readUp(ctx context.Context, k child) (done func(), err error) {
 			return nil, ctx.Err()
 		}
 	}
+}
+
+// named says whether the harness has said by which name its open turn can be interrupted.
+func (r *router) named(ctx context.Context, k child) (told bool, err error) {
+	var harness, turn string
+	var state []byte
+	err = r.local.db.DB.QueryRowContext(ctx, `SELECT s.harness,coalesce(d.turn,''),p.adapter_state FROM box_starts s
+		JOIN box_drivers d USING(box,job) JOIN box_processes p USING(box,instance,process) WHERE s.box=? AND s.job=?`, k.Box, k.Job).Scan(&harness, &turn, &state)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	} else if err != nil {
+		return false, err
+	}
+	told = true
+	if inner := codecs[harness].inner; inner != nil {
+		_, told = inner(state, turn)
+	}
+	return told, nil
 }
 
 // unread looks at what the agent has written and the hub hasn't read: whether a
@@ -291,14 +321,15 @@ func (r records) admitAtOnce(ctx context.Context, s boxSend, a *reply, open, slo
 			var ready, ending bool
 			var opened int64
 			var harness, session string
+			var state []byte
 			now := time.Now() // what was saved later is from before the clock was set back
-			if err := c.QueryRowContext(ctx, `SELECT coalesce(d.turn,''),p.startup='ready',s.harness,coalesce(s.session,''),`+turnOpened+`,
+			if err := c.QueryRowContext(ctx, `SELECT coalesce(d.turn,''),p.startup='ready',s.harness,coalesce(s.session,''),p.adapter_state,`+turnOpened+`,
 				EXISTS (SELECT 1 FROM box_requests r JOIN box_sends m USING(box,hub_id) JOIN box_inputs i USING(box,source,request_key)
 					WHERE r.box=d.box AND r.job=d.job AND r.kind='interrupt' AND r.turn=d.turn AND i.outcome<>'notWritten'
 					AND (m.at BETWEEN ?3 AND ?5 OR r.line_version='`+agy.LineVersion+`') AND NOT `+sentReceipts+`&?4)
 				FROM box_drivers d JOIN box_starts s USING(box,job) JOIN box_processes p USING(box,instance,process)
 				WHERE d.box=?1 AND d.job=?2`, k.Box, k.Job, now.Add(-interruptAgain).UnixMilli(), saidRefused, now.UnixMilli()).
-				Scan(&w.Turn, &ready, &harness, &session, &opened, &ending); err != nil {
+				Scan(&w.Turn, &ready, &harness, &session, &state, &opened, &ending); err != nil {
 				return err
 			}
 			switch {
@@ -309,7 +340,14 @@ func (r records) admitAtOnce(ctx context.Context, s boxSend, a *reply, open, slo
 			case !slot:
 				return nil
 			default:
-				w.inputLine, err = codecs[harness].interrupt(w, session, w.Turn)
+				names := w.Turn
+				if inner := codecs[harness].inner; inner != nil {
+					told := false
+					if names, told = inner(state, names); !told {
+						return sendError("busy")
+					}
+				}
+				w.inputLine, err = codecs[harness].interrupt(w, session, names)
 				if err != nil {
 					return err
 				}

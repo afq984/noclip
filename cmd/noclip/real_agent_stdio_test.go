@@ -371,7 +371,7 @@ func codexTurn(t *testing.T, bin string, env []string, s codex.Start) (thread st
 	if began.Cwd != s.Folder {
 		t.Errorf("the thread is in %q, want %q", began.Cwd, s.Folder)
 	}
-	line, err = codex.PromptLine(id(3), began.Thread.ID, "Write", "", "")
+	line, err = codex.PromptLine(id(3), began.Thread.ID, "Write", nil, "", "")
 	send("turn/completed", line, err)
 	in.Close()
 	for scan.Scan() {
@@ -380,6 +380,175 @@ func codexTurn(t *testing.T, bin string, env []string, s codex.Start) (thread st
 		t.Fatal(err)
 	}
 	return began.Thread.ID, stdout
+}
+
+// What Codex does with the hub's lines for its commands, as the hub's reader takes it, and what its
+// file and so the page has of them afterwards.
+func TestRealCodexCommands(t *testing.T) {
+	if !codexScenario(t) {
+		return
+	}
+	stub := newResponsesStub(t, responsesReply{text: "Done."}, responsesReply{text: "Tidied."}, responsesReply{text: "A summary."},
+		responsesReply{text: "All good.", slow: true}, responsesReply{text: "After."})
+	m := &testherdr.Machine{Home: "/home/test", Env: []string{"HOME=/home/test", "PATH=/usr/bin:/bin", "SHELL=/bin/sh"}}
+	run := prepareRealCodexLaunch(t, m, stub, func(t *testing.T, _ *testherdr.Machine, folder string, env []string, _ string) {
+		skill := filepath.Join(folder, ".codex/skills/tidy/SKILL.md")
+		write(t, skill, []byte("---\nname: tidy\ndescription: Tidies.\n---\nPut every book back.\n"), 0600)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		s := codex.Start{Folder: folder, Instructions: "Fixture instructions.", FullAccess: true}
+		c, err := codex.Command(m.Home, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(ctx, os.Getenv("NOCLIP_CODEX_BIN"), c.Args[1:]...)
+		cmd.Dir, cmd.Env, cmd.Stderr = c.Dir, env, os.Stderr
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		scan := bufio.NewScanner(out)
+		scan.Buffer(nil, 4<<20)
+		id := func(n int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", n) }
+		var at adapter.Checkpoint
+		// reads takes frames one by one, as from the hub's records, until there is such an observation.
+		reads := func(kind string) adapter.Observation {
+			t.Helper()
+			for scan.Scan() {
+				got, err := codex.DecodeRead(adapter.Input{Checkpoint: at, Stdout: append(bytes.Clone(scan.Bytes()), '\n')})
+				if err != nil || len(got.Faults) > 0 {
+					t.Fatalf("%s: %v %v", scan.Bytes(), got.Faults, err)
+				}
+				at = adapter.Checkpoint{Stdout: at.Stdout + got.Stdout, Version: got.Version, State: got.State}
+				for _, o := range got.Observations {
+					if o.Kind == "fault" || o.Kind == "declined" {
+						t.Fatalf("%s: %s", o.Kind, scan.Bytes())
+					}
+					if o.Kind == kind {
+						return o
+					}
+				}
+			}
+			t.Fatalf("waiting for %q: %v", kind, scan.Err())
+			return adapter.Observation{}
+		}
+		send := func(line adapter.Line, err error) {
+			t.Helper()
+			if err == nil {
+				_, err = in.Write(line.Bytes)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		send(codex.InitializeLine(id(1)))
+		reads("control")
+		send(codex.ThreadLine(id(2), s))
+		thread := reads("session").Correlation
+		send(codex.SkillsLine(id(3), folder, 0))
+		var said struct{ Commands []codex.SlashCommand }
+		if err := json.Unmarshal(reads("commands").Payload, &said); err != nil {
+			t.Fatal(err)
+		}
+		if len(said.Commands) < 3 || said.Commands[0].Name != "tidy" || said.Commands[0].Path != skill || !said.Commands[0].Own || said.Commands[1].Name != codex.Compact {
+			t.Errorf("lists %+v", said.Commands)
+		}
+		send(codex.PromptLine(id(4), thread, "First", nil, "", ""))
+		reads("result")
+		send(codex.PromptLine(id(5), thread, "/tidy up", &codex.Skill{Name: "tidy", Path: skill}, "", ""))
+		reads("result")
+
+		began := func(o adapter.Observation, line int, command string) {
+			t.Helper()
+			var p struct{ Command string }
+			if json.Unmarshal(o.Payload, &p); o.Correlation != id(line) || p.Command != command || o.Turn == "" {
+				t.Errorf("%s is taken as %+v", command, o)
+			}
+		}
+		send(codex.CompactLine(id(6), thread))
+		compact := reads("receipt")
+		began(compact, 6, codex.Compact)
+		if end := reads("result"); end.Turn != compact.Turn || !strings.Contains(string(end.Payload), `"completed"`) {
+			t.Errorf("the compact ends as %+v", end)
+		}
+		send(codex.ReviewLine(id(7), thread, "the README"))
+		review := reads("receipt")
+		began(review, 7, codex.Review)
+		var names string
+		for told := false; !told; names, told = codex.OpenTurn(at.State, review.Turn) {
+			if !scan.Scan() {
+				t.Fatal("the review names no turn within")
+			}
+			got, err := codex.DecodeRead(adapter.Input{Checkpoint: at, Stdout: append(bytes.Clone(scan.Bytes()), '\n')})
+			if err != nil || len(got.Observations) > 0 {
+				t.Fatalf("%s: %+v %v", scan.Bytes(), got.Observations, err)
+			}
+			at = adapter.Checkpoint{Stdout: at.Stdout + got.Stdout, Version: got.Version, State: got.State}
+		}
+		if names == review.Turn {
+			t.Error("the turn within has the name of the review's")
+		}
+		for len(stub.snapshot()) < 4 && ctx.Err() == nil { // else the next prompt gets the reviewer's reply
+			time.Sleep(10 * time.Millisecond)
+		}
+		send(codex.InterruptLine(id(8), thread, names))
+		if end := reads("result"); end.Turn != review.Turn || !strings.Contains(string(end.Payload), `"interrupted"`) {
+			t.Errorf("the review ends as %+v", end)
+		}
+		send(codex.PromptLine(id(9), thread, "Next", nil, "", ""))
+		reads("result")
+		// A skill that comes later is told.
+		write(t, filepath.Join(folder, ".codex/skills/sweep/SKILL.md"), []byte("---\nname: sweep\ndescription: Sweeps.\n---\nSweep.\n"), 0600)
+		for listed, _ := codex.Lists(at.State); listed; listed, _ = codex.Lists(at.State) {
+			if !scan.Scan() {
+				t.Fatal("no word of the new skill")
+			}
+			got, _ := codex.DecodeRead(adapter.Input{Checkpoint: at, Stdout: append(bytes.Clone(scan.Bytes()), '\n')})
+			at = adapter.Checkpoint{Stdout: at.Stdout + got.Stdout, Version: got.Version, State: got.State}
+		}
+		in.Close()
+		for scan.Scan() {
+		}
+		if err := cmd.Wait(); err != nil {
+			t.Fatal(err)
+		}
+
+		v := codex.NewView(m.Home, thread)
+		if _, _, err := v.Refresh(t.Context(), codex.Said{Begun: map[string]codex.Begun{compact.Turn: {Line: id(6), Command: codex.Compact}, review.Turn: {Line: id(7), Command: codex.Review}}}); err != nil {
+			t.Fatal(err)
+		}
+		u, _ := v.Since(0)
+		var page []string
+		for _, entry := range u.Entries {
+			for _, e := range entry.Events {
+				switch {
+				case e.User != nil:
+					page = append(page, "> "+e.User.Text)
+				case e.Text != nil:
+					page = append(page, e.Text.Text)
+				case e.Boundary != nil:
+					page = append(page, "-- "+e.Boundary.Type)
+				case e.Notice != nil:
+					page = append(page, "! "+e.Notice.Code)
+				}
+			}
+		}
+		if got, want := strings.Join(page, " | "), "> First | Done. | > /tidy up | Tidied. | -- compaction | > /review the README | Review was interrupted. Please re-run /review and wait for it to complete. | ! interrupted | > Next | After."; got != want {
+			t.Errorf("the page has %s\nwant %s", got, want)
+		}
+	})
+	run(m, "")
+	requests := stub.snapshot()
+	if len(requests) != 5 || !strings.Contains(mustJSON(requests[1].Input), "Put every book back.") || strings.Contains(mustJSON(requests[0].Input), "Put every book back.") {
+		t.Errorf("%d requests, the skill's %s", len(requests), mustJSON(requests[min(1, len(requests)-1)].Input))
+	}
 }
 
 // Keep only the fields used in these exchanges. No machine identifiers,

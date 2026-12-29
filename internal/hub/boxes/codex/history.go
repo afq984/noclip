@@ -275,7 +275,7 @@ func entry(ctx context.Context, r *jsonl.Reader, row jsonl.Row) (conv.Entry, err
 		}
 	}
 	e.Events = rows.Parse(v, transcript.Context{Off: e.ID})
-	name := cmp.Or(p.Get("item", "id").String(), p.Get("id").String())
+	name := cmp.Or(turnRow(v, e.ID), p.Get("item", "id").String(), p.Get("id").String())
 	for i := range e.Events {
 		ev := &e.Events[i]
 		if ev.Text != nil {
@@ -323,7 +323,7 @@ func linkPrompt(r *jsonl.Reader, off int64, turn string, u *transcript.UserMsg) 
 	client := item.Get("client_id").String()
 	content := item.Get("content").List()
 	if item.Get("type").String() == "UserMessage" && uuid.MatchString(client) &&
-		len(content) == 1 && content[0].Get("type").String() == "text" && content[0].Get("text").String() == u.Text {
+		(len(content) == 1 || len(content) == 2 && content[1].Get("type").String() == "skill") && content[0].Get("type").String() == "text" && content[0].Get("text").String() == u.Text {
 		u.Sends = []string{client}
 	}
 	return false, nil

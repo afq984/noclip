@@ -1,13 +1,16 @@
 package boxes
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"log"
 	"slices"
+	"time"
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
@@ -83,15 +86,62 @@ func (r *router) codexStep(ctx context.Context, k child, kind string) (input, er
 				if line, err = codex.ThreadLine(id, with); err != nil {
 					return inputLine{}, err
 				}
-				// In the same write, as no step waits for the answer: that is there for the next start.
-				var list adapter.Line
+				// In the same write, as no step waits for the answers. The models are there for the
+				// next start. The skills are asked for first: the first message may name one.
+				var skills, list adapter.Line
+				if skills, err = codex.SkillsLine(claude.LineID(w.Box, w.Source, "skills:"+k.Job), with.Folder, 0); err != nil {
+					return inputLine{}, err
+				}
 				list, err = codex.ModelsLine(claude.LineID(w.Box, w.Source, "models:"+k.Job))
-				line.Bytes = append(line.Bytes, list.Bytes...)
+				ready, thread, _ := bytes.Cut(line.Bytes, []byte("\n"))
+				line.Bytes = slices.Concat(ready, []byte("\n"), skills.Bytes, thread, list.Bytes)
 			}
 			return codexLine(line, err)
 		})
 	})
 }
+
+// askSkills asks a Codex agent again for its skills, beside the loop, once Codex has said that they
+// changed, and one that began under a hub from before they were asked for.
+func (x *liveLoop) askSkills(a *liveAgent) {
+	listed, changes := codex.Lists(a.state)
+	// The first time they are asked for with the thread.
+	if had, seen := x.skills.Load(a.Run); x.tended(a.Process) || listed || seen && had == changes {
+		return
+	}
+	x.skills.Store(a.Run, changes)
+	k, name, folder := a.child, a.Agent, a.folder
+	x.beside.Go(func() {
+		q := ofHub("skills")
+		line, err := codexLine(codex.SkillsLine(claude.LineID(k.Box, q.Source, q.Key), folder, changes))
+		if err != nil {
+			log.Printf("box %s: agent %s: can't be asked for its skills: %v", k.Box, name, err)
+			return
+		}
+		sum := sha256.Sum256(line.Body)
+		w, err := x.issueAlone(input{child: k, request: q, inputLine: line, LineBytes: len(line.Body), digest: sum[:]},
+			func(ctx context.Context, db records, begin func() error) (input, bool, error) {
+				if err := begin(); err != nil {
+					return input{}, false, err
+				}
+				return db.saveAsk(ctx, input{child: k, request: q, inputLine: line, LineBytes: len(line.Body), digest: sum[:]}, "")
+			})
+		if err == nil && w.Outcome != client.NotWritten {
+			return
+		}
+		// A message may wait for the answer, so it's asked again, not at once.
+		select {
+		case <-x.ctx.Done():
+		case <-time.After(askAgain):
+			log.Printf("box %s: agent %s: not asked for its skills: %v", k.Box, name, err)
+			x.skills.CompareAndDelete(a.Run, changes)
+			x.m.Wake(k.Box)
+		}
+	})
+}
+
+// askAgain is how long the hub waits after a question that the box didn't take.
+const askAgain = time.Second
 
 func codexLine(line adapter.Line, err error) (inputLine, error) {
 	return inputLine{LineID: line.ID, LineVersion: codex.LineVersion, Body: line.Bytes}, err
@@ -106,7 +156,14 @@ func codexInterrupt(w input, thread, turn string) (inputLine, error) {
 // have for Claude Code's.
 func codexReceipt(o adapter.Observation) []byte {
 	if o.Kind == "receipt" {
-		return json.RawMessage(`{"state":"started"}`)
+		var p struct {
+			State   string `json:"state"`
+			Command string `json:"command,omitempty"`
+		}
+		json.Unmarshal(o.Payload, &p)
+		p.State = "started"
+		b, _ := json.Marshal(p)
+		return b
 	}
 	return slices.Concat([]byte(`{"state":"refused",`), o.Payload[1:])
 }
@@ -132,7 +189,8 @@ func endedTurns(ctx context.Context, c *sql.Conn, k child, events []event) (map[
 // turn is open or the open one is between two steps. A message that a turn didn't take waits
 // for a turn of its own, and so does any once the open turn was interrupted. While Codex
 // hasn't taken the message before w, that may still begin a turn or go into the open one. As
-// each waits for the one before, only the last is looked at.
+// each waits for the one before, only the last is looked at. A command that begins a turn of its own
+// would end the open one, so it waits for that to end.
 func takesNext(ctx context.Context, c *sql.Conn, w input, turn string) (ok bool, err error) {
 	var barred bool
 	var state []byte
@@ -145,32 +203,45 @@ func takesNext(ctx context.Context, c *sql.Conn, w input, turn string) (ok bool,
 				WHERE r.box=?1 AND r.job=?5 AND r.kind='interrupt' AND r.turn=?7 AND i.outcome<>'notWritten'),
 		(SELECT adapter_state FROM box_processes WHERE box=?1 AND instance=?2 AND process=?3)`,
 		w.Box, w.Instance, w.Process, w.HubID, w.Job, w.Source, turn).Scan(&ok, &barred, &state)
-	return ok && (turn == "" || !barred && codex.BetweenSteps(state)), err
+	run, _ := w.asks()
+	return ok && (turn == "" || !barred && run == "" && codex.BetweenSteps(state)), err
 }
 
 // encodeHeld makes a message on hold the line that Codex is sent: one that begins a turn, or
 // goes into the open one. One that the box didn't take may be the first already, and is made anew:
-// the user may have picked another model since.
-func encodeHeld(ctx context.Context, c *sql.Conn, w *input, turn string) error {
+// the user may have picked another model since. It isn't ok while the message waits for Codex's
+// skills or is about to be turned down.
+func encodeHeld(ctx context.Context, c *sql.Conn, w *input, turn string) (ok bool, err error) {
+	skill, wait, reason, err := codexSkill(ctx, c, w)
+	if err != nil || wait || reason != "" {
+		return false, err
+	}
 	var thread string
 	if err := c.QueryRowContext(ctx, "SELECT session FROM box_starts WHERE box=? AND job=?", w.Box, w.Job).Scan(&thread); err != nil {
-		return err
+		return false, err
 	}
 	var line inputLine
-	var err error
-	if turn != "" {
-		line, err = codexLine(codex.SteerLine(w.LineID, thread, turn, w.heldText()))
+	text := w.heldText()
+	if run, _ := w.asks(); run != "" && turn != "" {
+		return false, errStale // it would end that turn
+	} else if run == codex.Compact {
+		line, err = codexLine(codex.CompactLine(w.LineID, thread))
+	} else if run == codex.Review {
+		_, of, _ := codex.Slash(text)
+		line, err = codexLine(codex.ReviewLine(w.LineID, thread, of))
+	} else if turn != "" {
+		line, err = codexLine(codex.SteerLine(w.LineID, thread, turn, text, skill))
 	} else {
 		var use modelUse
 		if use, err = forTurn(ctx, c, *w); err != nil {
-			return err
+			return false, err
 		}
-		line, err = codexLine(codex.PromptLine(w.LineID, thread, w.heldText(), use.Model, use.Effort))
+		line, err = codexLine(codex.PromptLine(w.LineID, thread, text, skill, use.Model, use.Effort))
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
-	return sendAs(ctx, c, w, line)
+	return true, sendAs(ctx, c, w, line)
 }
 
 // settleSteer does what Codex said of a message put into its open turn, once that and the
@@ -271,8 +342,133 @@ func (r records) harnessOf(ctx context.Context, box, agent string) (harness stri
 	return harness, err
 }
 
-// textVersion marks the body of a held message that is its text, as a JSON string.
-const textVersion = "noclip-text/1"
+// textVersion marks the body of a held message that is its text, as a JSON string. slashVersion
+// marks one for Codex that begins as a command does, and so may be one. skillVersion marks one that
+// names a skill of Codex's: it goes with that or not at all. A hub from before these doesn't know
+// them, and never sends the command as a message.
+const (
+	textVersion  = "noclip-text/1"
+	slashVersion = "noclip-codex-slash/1"
+	skillVersion = "noclip-codex-skill/1"
+)
+
+// asks says what a held message is besides its text: a command of Codex's that begins a turn of its
+// own, or the skill or whatever else its first word may name. One that went already and came back
+// stays what it was.
+func (w *input) asks() (run, word string) {
+	switch w.LineVersion {
+	case codex.LineVersion:
+		if s := codex.PromptSkill(w.Body); s != nil {
+			return "", s.Name
+		}
+		return codex.LineRuns(w.Body), ""
+	case slashVersion:
+		if run = codex.TurnOf(w.heldText()); run == "" {
+			word, _, _ = codex.Slash(w.heldText())
+		}
+	case skillVersion:
+		word, _, _ = codex.Slash(w.heldText())
+	}
+	return run, word
+}
+
+// Why a held message is turned down: its /compact has words, which Codex doesn't take, or Codex no
+// longer has its skill, and would leave that out without a word.
+const (
+	noWords = "takes_no_words"
+	noSkill = "skill_gone"
+)
+
+type rowReader interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+// skillOf is what noclip has of a run's skill of this name: where it is, or that it has gone. It
+// is neither if Codex never listed one. listed says that this is how things are now.
+func skillOf(ctx context.Context, c rowReader, box, job, name string) (path string, gone, listed bool, err error) {
+	var state []byte
+	err = c.QueryRowContext(ctx, `SELECT p.adapter_state,coalesce(e.value->>'path',''),coalesce(e.value->>'gone',0)
+		FROM box_starts s LEFT JOIN box_processes p USING(box,instance,process)
+		LEFT JOIN codex_lists a ON a.box=s.box AND a.agent=s.agent
+		LEFT JOIN json_each(a.list) e ON e.value->>'name'=?3 AND e.value->>'path'<>''
+		WHERE s.box=?1 AND s.job=?2`, box, job, name).Scan(&state, &path, &gone)
+	listed, _ = codex.Lists(state)
+	return path, gone, listed, err
+}
+
+// codexSkill is the skill that a held message names. Until Codex has said which there are, the
+// message waits. The name decides, also if its file is another by now.
+func codexSkill(ctx context.Context, c rowReader, w *input) (skill *codex.Skill, wait bool, reason string, err error) {
+	_, name := w.asks()
+	switch name {
+	case "":
+		return nil, false, "", nil
+	case codex.Compact:
+		return nil, false, noWords, nil
+	}
+	path, gone, listed, err := skillOf(ctx, c, w.Box, w.Job, name)
+	switch {
+	case err != nil:
+		return nil, false, "", err
+	case !listed:
+		return nil, true, "", nil
+	case gone, path == "" && w.LineVersion != slashVersion:
+		return nil, false, noSkill, nil
+	case path == "":
+		return nil, false, "", nil
+	}
+	return &codex.Skill{Name: name, Path: path}, false, "", nil
+}
+
+// settled says what a message is whose first word may name a skill, if that's known by now. It
+// stays that while the message waits, whatever becomes of the skills. listed says that Codex has
+// just listed them.
+func settled(ctx context.Context, c rowReader, box, job string, line inputLine, listed bool) (version string, err error) {
+	_, name := (&input{inputLine: line}).asks()
+	if line.LineVersion != slashVersion || name == "" || name == codex.Compact {
+		return line.LineVersion, nil
+	}
+	path, _, had, err := skillOf(ctx, c, box, job, name)
+	switch {
+	case path != "":
+		return skillVersion, err
+	case listed || had:
+		return textVersion, err
+	}
+	return slashVersion, err
+}
+
+// settleHeld settles the messages that wait for a run, once its skills are listed.
+func settleHeld(ctx context.Context, c *sql.Conn, box, job string) error {
+	rows, err := c.QueryContext(ctx, `SELECT hub_id,body FROM box_requests INDEXED BY box_request_held
+		WHERE box=? AND job=? AND state='held' AND line_version=?`, box, job, slashVersion)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	held := map[uint64][]byte{}
+	for rows.Next() {
+		var id uint64
+		var body []byte
+		if err := rows.Scan(&id, &body); err != nil {
+			return err
+		}
+		held[id] = body
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for id, body := range held {
+		version, err := settled(ctx, c, box, job, inputLine{LineVersion: slashVersion, Body: body}, true)
+		if err != nil {
+			return err
+		}
+		if err := changeOne(ctx, c, "UPDATE box_requests SET line_version=? WHERE box=? AND hub_id=?", version, box, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // lineFor is a message as it is held for an agent of a harness. For Claude Code that
 // is the line it is sent. For another it is the text: its line names the thread, which
@@ -287,5 +483,9 @@ func heldLine(harness, id, text string) (inputLine, error) {
 		return claudeLine(claude.PromptLine(id, []claude.Block{{Text: text}}))
 	}
 	body, err := json.Marshal(text)
-	return inputLine{LineID: id, LineVersion: textVersion, Body: append(body, '\n')}, err
+	version := textVersion
+	if _, _, ok := codex.Slash(text); ok && harness == "codex" {
+		version = slashVersion
+	}
+	return inputLine{LineID: id, LineVersion: version, Body: append(body, '\n')}, err
 }

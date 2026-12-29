@@ -4,6 +4,7 @@ go_library(
     name = "codex",
     srcs = [
         "asked.go",
+        "commands.go",
         "decode.go",
         "history.go",
         "leftout.go",
@@ -30,6 +31,7 @@ go_test(
     srcs = [
         "asked_test.go",
         "codec_test.go",
+        "commands_test.go",
         "history_test.go",
         "leftout_test.go",
         "steer_test.go",

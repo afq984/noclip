@@ -3,7 +3,7 @@ import type { Agent, Box, SentFile } from "../shared/protocol.ts";
 import { uuid4 } from "../shared/uuid.ts";
 import { newDraft } from "./agent-start.ts";
 import { boxOf } from "./boxes.ts";
-import { goesAlone, isCommand, named } from "./commands.ts";
+import { goesAlone, isCommand, reported } from "./commands.ts";
 import { reportOf } from "./harness.ts";
 import { asksPicker } from "./composer-line.ts";
 import type { HubStore } from "./model.ts";
@@ -222,7 +222,7 @@ export function startFilesHint(m: HubStore, text: string) {
   // `/model` alone opens the picker, and sends nothing.
   const harness = reportOf(m, m.agentStart.pick(m)?.harness);
   if (
-    isCommand(text.trim(), named(harness?.commands)) &&
+    isCommand(text.trim(), reported(harness)) &&
     !(harness?.models && asksPicker(text.trim()))
   )
     return "Files can't go with a command. Remove them.";
