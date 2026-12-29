@@ -577,3 +577,40 @@ func TestHostFolderSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestWorktreeTrust(t *testing.T) {
+	home := t.TempDir()
+	main := filepath.Join(home, "main")
+	admin := filepath.Join(main, ".git", "worktrees", "linked")
+	tree := filepath.Join(home, "linked")
+	sub := filepath.Join(tree, "src")
+	for _, dir := range []string{filepath.Join(home, ".codex"), admin, sub} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(file, text string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect := func(want string) {
+		t.Helper()
+		if got := processProject(home, sub); got != want {
+			t.Errorf("process trust for %q, want %q", got, want)
+		}
+	}
+	marker := filepath.Join(tree, ".git")
+	write(marker, "not a git directory\n")
+	expect("")
+	write(marker, "gitdir: ../main/.git/worktrees/linked\n")
+	expect("") // missing commondir
+	common := filepath.Join(admin, "commondir")
+	write(common, "../../missing\n")
+	expect("")
+	write(common, "../..\n")
+	expect(tree)
+	write(filepath.Join(home, ".codex", "config.toml"), "[projects.'"+main+"']\ntrust_level='untrusted'\n")
+	expect("")
+}

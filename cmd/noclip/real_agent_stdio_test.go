@@ -248,14 +248,25 @@ func checkUntrusted(t *testing.T, bin string) {
 			t.Fatalf("jj git init: %s (%v)", out, err)
 		}
 		denied := filepath.Join(m.Home, "denied")
+		worktree := filepath.Join(m.Home, "linked tree")
+		for _, args := range [][]string{{"init", denied}, {"-C", denied, "worktree", "add", "--orphan", "-b", "linked", worktree}} {
+			git := exec.Command("/usr/bin/git", args...)
+			git.Env = env
+			if out, err := git.CombinedOutput(); err != nil {
+				t.Fatalf("git %q: %s (%v)", args, out, err)
+			}
+		}
 		before, err := os.ReadFile(settings)
 		if err != nil {
 			t.Fatal(err)
 		}
 		before = fmt.Appendf(before, "\n[projects.%q]\ntrust_level = \"untrusted\"\n", denied)
 		write(t, settings, before, 0600)
-		for i, folder := range []string{filepath.Join(m.Home, "new"), trusted, repo, filepath.Join(repo, "sub"), denied} {
+		for i, folder := range []string{filepath.Join(m.Home, "new"), trusted, repo, filepath.Join(repo, "sub"), denied, worktree, filepath.Join(m.Home, "del\x7fx")} {
 			ran := folder + "/ran"
+			if strings.Contains(folder, "\x7f") {
+				ran = filepath.Join(m.Home, "ran-del")
+			}
 			write(t, folder+"/.codex/config.toml", fmt.Appendf(nil, "[mcp_servers.fixture%d]\ncommand = \"/bin/touch\"\nargs = [%q]\n", i, ran), 0600)
 			s := codex.Start{Folder: folder, Instructions: "Fixture instructions.", FullAccess: true}
 			for _, method := range []string{"thread/start", "thread/resume"} {
@@ -265,7 +276,7 @@ func checkUntrusted(t *testing.T, bin string) {
 					responsesReply{text: "Done."})
 				stub.mu.Unlock()
 				s.Thread = codexTurn(t, bin, env, s)
-				if _, err := os.Stat(ran); (err == nil) != (folder != denied) {
+				if _, err := os.Stat(ran); (err == nil) != (folder != denied && folder != worktree) {
 					t.Errorf("%s: its settings' program: %v", name, err)
 				} else if err == nil {
 					if err := os.Remove(ran); err != nil {

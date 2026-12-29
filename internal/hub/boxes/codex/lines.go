@@ -5,6 +5,7 @@ package codex
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -60,7 +61,9 @@ func Command(home string, s Start) (client.Command, error) {
 	if s.FullAccess {
 		if project := processProject(home, s.Folder); project != "" {
 			key, _ := json.Marshal(project)
-			args = append(args, "-c", `projects={`+string(key)+`={trust_level="trusted"}}`)
+			// TOML, unlike JSON, forbids a literal DEL in a quoted key.
+			quoted := strings.ReplaceAll(string(key), "\x7f", `\u007f`)
+			args = append(args, "-c", `projects={`+quoted+`={trust_level="trusted"}}`)
 		}
 	}
 	return client.Command{Args: args, Dir: s.Folder, Env: []string{"HOME=" + home, "PATH=" + search, "LANG=C.UTF-8"}}, nil
@@ -85,22 +88,69 @@ func processProject(home, folder string) string {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return ""
 	}
-	project := folder
 	for dir := folder; ; dir = filepath.Dir(dir) {
 		if config.Projects[dir].Trust == "untrusted" {
 			return ""
 		}
-		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
-			project = dir
-			break
-		} else if !errors.Is(err, os.ErrNotExist) {
+		marker := filepath.Join(dir, ".git")
+		info, err := os.Lstat(marker)
+		if errors.Is(err, os.ErrNotExist) {
+			if dir == "/" {
+				return folder
+			}
+			continue
+		}
+		if err != nil {
 			return ""
 		}
-		if dir == "/" {
-			break
+		if info.IsDir() {
+			return dir
 		}
+		// Codex also consults the main repository for a linked worktree.
+		if !info.Mode().IsRegular() {
+			return ""
+		}
+		admin := gitDirectory(marker, "gitdir: ")
+		if admin == "" {
+			return ""
+		}
+		common := gitDirectory(filepath.Join(admin, "commondir"), "")
+		if filepath.Base(common) != ".git" || config.Projects[filepath.Dir(common)].Trust == "untrusted" {
+			return ""
+		}
+		return dir
 	}
-	return project
+}
+
+// Git stores absolute paths or paths relative to the file naming them.
+// Never run Git or wait on a pipe supplied by the working folder.
+func gitDirectory(file, prefix string) string {
+	f, err := os.OpenFile(file, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	data, err := io.ReadAll(io.LimitReader(f, 8192))
+	name, ok := strings.CutPrefix(strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r"), prefix)
+	if err != nil || !ok || name == "" || len(name) >= 4096 || strings.ContainsAny(name, "\r\n") || !utf8.ValidString(name) {
+		return ""
+	}
+	if !filepath.IsAbs(name) {
+		name = filepath.Dir(file) + "/" + name
+	}
+	dir, err := filepath.EvalSymlinks(name)
+	if err != nil {
+		return ""
+	}
+	info, err = os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return ""
+	}
+	return dir
 }
 
 func request(id, method string, params object) (adapter.Line, error) {
