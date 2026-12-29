@@ -1,10 +1,9 @@
 import { html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import { boxMachine } from "../shared/box-address.ts";
 import { attachmentName } from "../shared/chat.ts";
 import type { ChangeSummary, HubMessage } from "../shared/protocol.ts";
 import { fileSize } from "./attachments.ts";
-import { commentCount, commentsOf, dropComment } from "./comments.ts";
+import { commentCount, dropComment, waitingOn } from "./comments.ts";
 import type { HubStore } from "./model.ts";
 import { dayOrTime } from "./presentation.ts";
 import { SheetElement } from "./sheet.ts";
@@ -49,14 +48,8 @@ export class HubChangesSheet extends SheetElement {
     else if (reply) this.failed = "The changes couldn't be listed.";
   }
 
-  /** Whose comments on the changes wait for a message. */
-  private get owner() {
-    return { m: boxMachine(this.box), term: this.agent };
-  }
   private waiting(change: string) {
-    return commentsOf(this.model, this.owner).filter(
-      (c) => c.change?.id === change,
-    );
+    return waitingOn(this.model, this.box, change);
   }
 
   private show(change: ChangeSummary) {
@@ -87,8 +80,8 @@ export class HubChangesSheet extends SheetElement {
     ) {
       this.asked = undefined;
       // Those not sent go with it. Before it closes: its open field would keep its own.
-      for (const c of this.waiting(change))
-        dropComment(this.model, this.owner, c.id);
+      for (const { owner, id } of this.waiting(change))
+        dropComment(this.model, owner, id);
       this.model.deletedChanges = new Set(this.model.deletedChanges).add(
         `${this.box}/${change}`,
       );
@@ -204,9 +197,10 @@ export class HubChangesSheet extends SheetElement {
                 }`
       }
       ${
-        listed?.changes.length
+        listed?.used
           ? html`<p class="sheet-none change-room">
-              ${fileSize(listed.used)} of ${fileSize(listed.limit)} used
+              All changes: ${fileSize(listed.used)} of ${fileSize(listed.limit)}
+              used
             </p>`
           : nothing
       }`;

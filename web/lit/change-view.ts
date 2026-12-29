@@ -17,6 +17,7 @@ import type {
 import {
   changePath,
   lineOf,
+  takesLineComments,
   quoteRows,
   quotesRows,
   rowsOfComment,
@@ -59,6 +60,38 @@ import type { ChangePlace } from "./state.ts";
 /** A diff the hub is too busy to give is asked for again in a moment, this often. */
 const busyTries = 3;
 const busyWait = 2_000;
+
+/** Why there's nothing to show, and whether asking again may help. */
+type Refused = { words: string; again?: true };
+/** By what one of `change.content`'s addresses answered, where asking again wouldn't help. */
+const failed: Record<number, string> = {
+  404: "isn't available",
+  422: "can't be read",
+};
+
+/** What an address of `change.content` gives: the status, and the value of a whole answer. No
+ * status where the connection failed. */
+async function fetched<T>(url: string) {
+  let status = 0;
+  try {
+    const response = await fetch(url);
+    status = response.status;
+    if (response.ok) return { status, value: (await response.json()) as T };
+  } catch {
+    // The connection failed.
+  }
+  return { status };
+}
+
+/** Whether to ask for the revision again: its address has run out, so that a new one is due, or
+ * the hub is busy, which it may not be in a moment. */
+async function askAgain(status: number, tries: number) {
+  if (status === 503 && tries < busyTries) {
+    await new Promise((next) => setTimeout(next, busyWait));
+    return true;
+  }
+  return status === 403 && !tries;
+}
 
 const files = (n: number) => `${n} file${n === 1 ? "" : "s"}`;
 /** A file's name as the diff has it, and for a moved or copied one where to. */
@@ -201,6 +234,8 @@ function guessedRows({ rows, digits }: Section, from: number, to: number) {
 function body(
   section: Section,
   commentable: boolean,
+  /** A note below the file's own. */
+  why: string | undefined,
   /** The row that Tab goes to is this file's first. */
   stop: boolean,
   cards: readonly Card[],
@@ -210,7 +245,9 @@ function body(
   const { file, rows, heads, first, digits } = section;
   const parts = colours(section);
   return html`<div class="change-body" ${fitted(digits)}>
-    ${changeNotes(file).map((note) => html`<p class="change-note">${note}</p>`)}
+    ${[...changeNotes(file), ...(why ? [why] : [])].map(
+      (note) => html`<p class="change-note">${note}</p>`,
+    )}
     ${Array.from({ length: Math.ceil(rows.length / blockLines) }, (_, i) => {
       const from = i * blockLines,
         to = Math.min(rows.length, from + blockLines);
@@ -259,9 +296,15 @@ export class HubChangeView extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor place: ChangePlace | undefined;
   @property({ attribute: false }) accessor model!: HubStore;
   @state() private accessor content: ChangeContent | undefined;
-  /** Why there's nothing to show, and whether asking again may help. */
-  @state() private accessor refused:
-    { words: string; again: boolean; gone?: true } | undefined;
+  @state() private accessor refused: Refused | undefined;
+  /** Why the sent comments aren't here. */
+  @state() private accessor sentFailed: Refused | undefined;
+  /** The newest revision the hub has named for this change. */
+  @state() private accessor named = 0;
+  /** The hub has named one for this change. */
+  private heard = false;
+  /** The connection went while this was open. */
+  private away = false;
   /** The list of files is open, to jump from, or that of the revisions. */
   @state() private accessor listing: "" | "files" | "revisions" = "";
   /** The newest revision there was as this change was opened: a later one is news. */
@@ -341,13 +384,16 @@ export class HubChangeView extends SignalWatcher(LitElement) {
     this.field.leave();
     this.picking.unmark();
     this.selecting.forget();
-    this.content = this.refused = undefined;
+    this.content = this.refused = this.sentFailed = undefined;
     this.sent = [];
-    this.waiting = false;
+    this.waiting = this.away = false;
     this.listing = "";
     this.folded = new Set();
-    if (this.place && !sameChange(this.place, before))
+    if (this.place && !sameChange(this.place, before)) {
+      this.named = 0;
+      this.heard = false;
       this.opened = this.latest();
+    }
     if (this.place) void this.load(this.place);
   }
 
@@ -390,23 +436,37 @@ export class HubChangeView extends SignalWatcher(LitElement) {
       }
     }
     if (this.waiting && this.place && this.model.online) {
-      this.waiting = false;
+      this.waiting = this.away = false;
       void this.load(this.place);
     }
+    // Back after the connection went: the same revision is asked for again, which brings the
+    // sent comments as they are and says whether there's a newer one.
+    if (this.place && !this.model.online) this.away = true;
+    else if (this.away) {
+      this.away = false;
+      if (this.content) void this.askSent();
+      else if (this.refused?.again) void this.load(this.place!);
+    }
+  }
+
+  private open({ box, change, revision }: ChangePlace) {
+    return this.model.chat.request(
+      { t: "change.open", id: this.model.id(), box, change, revision },
+      true,
+    );
+  }
+
+  /** The hub has said which revision is the newest. The first time for this change, that one
+   * isn't news. */
+  private hear(latest: number) {
+    this.named = Math.max(this.named, latest);
+    if (!this.heard) this.opened = Math.max(this.opened, latest);
+    this.heard = true;
   }
 
   private async load(place: ChangePlace, tries = 0): Promise<void> {
     this.refused = undefined;
-    const reply = await this.model.chat.request(
-      {
-        t: "change.open",
-        id: this.model.id(),
-        box: place.box,
-        change: place.change,
-        revision: place.revision,
-      },
-      true,
-    );
+    const reply = await this.open(place);
     if (this.place !== place) return;
     // No reply at all: the connection is gone.
     if (!reply) {
@@ -418,41 +478,25 @@ export class HubChangeView extends SignalWatcher(LitElement) {
       const code = reply.t === "err" ? reply.code : "";
       this.refused =
         code === "not_found"
-          ? {
-              words: "This change isn't here anymore.",
-              again: false,
-              gone: true,
-            }
+          ? { words: "This change isn't here anymore." }
           : code === "not_supported"
-            ? { words: "noclip can't show changes here.", again: false }
+            ? { words: "noclip can't show changes here." }
             : { words: "The change couldn't be loaded.", again: true };
       return;
     }
-    let status = 0;
-    let content: ChangeContent | undefined;
-    try {
-      const response = await fetch(reply.content);
-      status = response.status;
-      if (response.ok) content = (await response.json()) as ChangeContent;
-    } catch {
-      // The connection failed.
-    }
+    this.hear(reply.latest);
+    const { status, value } = await fetched<ChangeContent>(reply.content);
     if (this.place !== place) return;
-    if (content) {
-      this.content = content;
+    if (value) {
+      this.content = value;
       this.messages = this.messagesNow();
       void this.loadSent(place, reply.comments);
-    }
-    // The address has run out, or the hub is busy: asked again, it says how things are.
-    else if (
-      (status === 403 && !tries) ||
-      (status === 503 && tries < busyTries)
-    ) {
-      if (status === 503)
-        await new Promise((next) => setTimeout(next, busyWait));
+    } else if (await askAgain(status, tries)) {
       if (this.place === place) return this.load(place, tries + 1);
     } else
-      this.refused = { words: "The change couldn't be loaded.", again: true };
+      this.refused = failed[status]
+        ? { words: `This change ${failed[status]}.` }
+        : { words: "The change couldn't be loaded.", again: true };
   }
 
   private close() {
@@ -469,32 +513,32 @@ export class HubChangeView extends SignalWatcher(LitElement) {
       .join();
   }
 
-  /** Without them the change is read all the same. */
-  private async loadSent(place: ChangePlace, url: string) {
-    try {
-      const response = await fetch(url);
-      if (!response.ok) return;
-      const sent = (await response.json()) as SentChangeComment[];
-      if (sameRevision(place, this.place)) this.sent = sent;
-    } catch {
-      // The connection failed.
-    }
+  /** Without them the change is read all the same, and says that they're missing. */
+  private async loadSent(
+    place: ChangePlace,
+    url: string,
+    tries = 0,
+  ): Promise<void> {
+    const { status, value } = await fetched<SentChangeComment[]>(url);
+    if (!sameRevision(place, this.place)) return;
+    if (value) {
+      this.sent = value;
+      this.sentFailed = undefined;
+    } else if (await askAgain(status, tries)) {
+      if (sameRevision(place, this.place)) await this.askSent(tries + 1);
+    } else
+      this.sentFailed = failed[status]
+        ? { words: `Sent comments: what was saved ${failed[status]}.` }
+        : { words: "Sent comments couldn't be loaded.", again: true };
   }
 
-  private async askSent() {
+  private async askSent(tries = 0) {
     const place = this.place!;
-    const reply = await this.model.chat.request(
-      {
-        t: "change.open",
-        id: this.model.id(),
-        box: place.box,
-        change: place.change,
-        revision: place.revision,
-      },
-      true,
-    );
-    if (reply?.t === "change.content" && sameRevision(place, this.place))
-      await this.loadSent(place, reply.comments);
+    const reply = await this.open(place);
+    if (reply?.t !== "change.content" || !sameRevision(place, this.place))
+      return;
+    this.hear(reply.latest);
+    await this.loadSent(place, reply.comments, tries);
   }
 
   /** Whose comments the change takes: a host agent's, on screen beside it. */
@@ -567,7 +611,10 @@ export class HubChangeView extends SignalWatcher(LitElement) {
     if (!range.intersectsNode(container)) return;
     const found = selectionIn(container, range, undefined);
     // A comment is on one file's lines: words of two get none.
-    return found && this.sectionOf(found.from) === this.sectionOf(found.to)
+    const section = found && this.sectionOf(found.from);
+    return section &&
+      section === this.sectionOf(found!.to) &&
+      takesLineComments(section.path)
       ? found
       : undefined;
   }
@@ -699,7 +746,11 @@ export class HubChangeView extends SignalWatcher(LitElement) {
    * come into the conversation. */
   private latest() {
     const { change, revision, latest } = this.place!;
-    return latestRevision(this.model, change, Math.max(revision, latest ?? 0));
+    return latestRevision(
+      this.model,
+      change,
+      Math.max(revision, latest ?? 0, this.named),
+    );
   }
 
   private choose(revision: number) {
@@ -769,17 +820,6 @@ export class HubChangeView extends SignalWatcher(LitElement) {
   }
 
   private stage() {
-    const { revision } = this.place!,
-      latest = this.latest();
-    // A later revision is known of: only this one may be gone, where the hub keeps
-    // no earlier ones.
-    if (this.refused?.gone && latest > revision)
-      return html`<div class="file-center">
-        <p role="status">Revision ${revision} isn't here anymore.</p>
-        <button class="btn" @click=${() => this.choose(latest)}>
-          Show revision ${latest}
-        </button>
-      </div>`;
     if (this.refused)
       return html`<div class="file-center">
         <p role="status">${this.refused.words}</p>
@@ -812,14 +852,18 @@ export class HubChangeView extends SignalWatcher(LitElement) {
       words = (c: Comment) => this.field.drawnAs(c);
     // Tab has one stop among the numbers: in the first file that's open and has lines.
     const stop = sections(this.content).find(
-      (section) => section.rows.length && !this.folded.has(section.file),
+      (section) =>
+        section.rows.length &&
+        !this.folded.has(section.file) &&
+        takesLineComments(section.path),
     );
     const files = repeat(
       sections(this.content),
       (section) => section.file,
       (section) => {
-        const { file, first, rows } = section,
-          open = !this.folded.has(file);
+        const { file, first, rows, path } = section,
+          open = !this.folded.has(file),
+          takes = commentable && takesLineComments(path);
         const own = placed.filter(
           ({ at }) => at.from >= first && at.from < first + rows.length,
         );
@@ -839,11 +883,21 @@ export class HubChangeView extends SignalWatcher(LitElement) {
           ${
             open
               ? guard(
-                  [file, commentable, drawnFrom(own, words), section === stop],
+                  [
+                    file,
+                    commentable,
+                    takes,
+                    drawnFrom(own, words),
+                    section === stop,
+                  ],
                   () =>
                     body(
                       section,
-                      commentable,
+                      takes,
+                      // Why this file's lines take none, where the others' do.
+                      commentable && !takes && rows.length
+                        ? "No comments here: the file is named from the root."
+                        : undefined,
                       section === stop,
                       own,
                       (p) => this.card(p),
@@ -856,6 +910,27 @@ export class HubChangeView extends SignalWatcher(LitElement) {
       },
     );
     return html`<div class="change-files">
+      ${
+        this.sentFailed
+          ? html`<p class="change-unread" role="status">
+              ${this.sentFailed.words}
+              ${
+                this.sentFailed.again
+                  ? html`<button
+                      type="button"
+                      class="btn btn-quiet"
+                      @click=${() => {
+                        this.sentFailed = undefined;
+                        void this.askSent();
+                      }}
+                    >
+                      Try again
+                    </button>`
+                  : nothing
+              }
+            </p>`
+          : nothing
+      }
       ${files}
       <div class="range-layer" aria-hidden="true"></div>
     </div>`;

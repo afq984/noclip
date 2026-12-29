@@ -386,32 +386,6 @@ test("a hub that keeps no changes has none under the conversation's ⋯", async 
   await expect(changes).toHaveCount(0);
 });
 
-test("where only the latest revision is kept, an earlier one leads to it", async ({
-  page,
-}) => {
-  await page.goto(agent);
-  await expect(page.getByTestId("composer-input")).toBeVisible();
-  await page.evaluate((files) => {
-    const hub = window.__mockHub!;
-    const { change } = hub.presentChange("host", { title: "Keys", files });
-    hub.presentChange("host", { change, files: files.slice(0, 1) });
-    hub.forgetEarlier("host", change);
-    // As from the line of revision 1, under which the second is known of.
-    document.querySelector("hub-transcript")!.model.openChange({
-      box: "host",
-      change,
-      revision: 1,
-      latest: 2,
-      title: "Keys",
-    });
-  }, changed);
-  await expect(view(page).getByRole("status")).toHaveText(
-    "Revision 1 isn't here anymore.",
-  );
-  await view(page).getByRole("button", { name: "Show revision 2" }).click();
-  await expect(summary(page)).toHaveText(/^\s*Revision\s+2\s+·\s+1 file\s+·/);
-});
-
 test("a change is deleted only once confirmed, and closes where it is open", async ({
   page,
 }) => {

@@ -11,7 +11,7 @@ import type {
  * `agent` is the box's agent that presents it, where a list is to tell agents apart. */
 export type Presented = { agent?: string; change?: string; title?: string; files: FileDiff[] };
 /** A deleted change stays, empty, so that its ID isn't used again. */
-type Change = { agent?: string | undefined; deleted?: boolean; forgotten?: number; revisions: ChangeContent[]; comments: SentChangeComment[] };
+type Change = { agent?: string | undefined; deleted?: boolean; revisions: ChangeContent[]; comments: SentChangeComment[] };
 const room = 100 * 1024 * 1024;
 
 const inPage = typeof document !== "undefined";
@@ -46,17 +46,18 @@ export class MockChanges {
       added: files.reduce((n, f) => n + f.added, 0), removed: files.reduce((n, f) => n + f.removed, 0),
     };
   }
-  /** The changes of `change.listed`: the agent's, the newest first. */
+  private bytes(kept: Change) {
+    return kept.revisions.reduce((n, r) => n + new TextEncoder().encode(JSON.stringify(r.files)).length, 0);
+  }
+  /** The changes of `change.listed`: the agent's, the newest first. `used` is of all there are. */
   list(box: string, agent: string) {
     const changes: ChangeSummary[] = [];
-    let used = 0;
+    const used = Object.values(this.changes).reduce((n, kept) => n + this.bytes(kept), 0);
     for (const [key, kept] of Object.entries(this.changes)) {
       if (!key.startsWith(`${box}/`) || kept.deleted || (kept.agent && kept.agent !== agent)) continue;
-      const bytes = kept.revisions.reduce((n, r) => n + new TextEncoder().encode(JSON.stringify(r.files)).length, 0);
-      used += bytes;
       changes.push({
-        change: key.slice(box.length + 1), bytes,
-        revisions: kept.revisions.map((r, i) => this.revision(r, i + 1)).slice(kept.forgotten).reverse(),
+        change: key.slice(box.length + 1), bytes: this.bytes(kept),
+        revisions: kept.revisions.map((r, i) => this.revision(r, i + 1)).reverse(),
       });
     }
     // The later presented first, also where the mock's clock stood still between them.
@@ -67,12 +68,6 @@ export class MockChanges {
   sent(box: string, agent: string, comments: readonly LineComment[], at: number) {
     for (const comment of comments)
       if (comment.change) this.of(box, comment.change.id)?.comments.push({ at, agent, comment });
-    this.save();
-  }
-  /** Keeps the latest revision only, as a hub that doesn't keep every one. */
-  forgetEarlier(box: string, change: string) {
-    const kept = this.of(box, change);
-    if (kept) kept.forgotten = kept.revisions.length - 1;
     this.save();
   }
   /** Whether there was such a change to delete. */
@@ -91,11 +86,12 @@ export class MockChanges {
     if (inPage) await fetch(url, { method: "PUT", body: JSON.stringify(value) });
     return url;
   }
-  /** The two addresses of `change.content`, or nothing where there's no such revision. */
+  /** What `change.content` has, or nothing where there's no such revision. */
   async open(box: string, change: string, revision: number) {
     const kept = this.of(box, change);
     const content = kept?.revisions[revision - 1];
-    if (!kept || !content || revision <= (kept.forgotten ?? 0)) return;
-    return { content: await this.address(content), comments: await this.address(kept.comments) };
+    if (!kept || !content) return;
+    const latest = kept.revisions.length;
+    return { latest, content: await this.address(content), comments: await this.address(kept.comments) };
   }
 }

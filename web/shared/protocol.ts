@@ -150,8 +150,7 @@ type EventBody =
       exit?: number;
       diff?: Diff;
       /** The call presented a change: a card stands below its step. */
-      /** `deleted`: the user deleted the change. */
-      presented?: ChangeRevision & { change: string; deleted?: true };
+      presented?: PresentedChange;
       created?: boolean;
       images?: ImageStub[];
       answers?: { question: string; answer: string }[];
@@ -516,10 +515,14 @@ export interface ChangeRevision {
   added: number;
   removed: number;
 }
+/** A tool result's card. Of a deleted change only its ID and revision are left. */
+export type PresentedChange =
+  | (ChangeRevision & { change: string; deleted?: never })
+  | { change: string; revision: number; deleted: true };
 /** A change as `change.list` has it. */
 export interface ChangeSummary {
   change: string;
-  /** Of all its revisions' diffs. */
+  /** Of all its revisions' diffs, as they were presented. */
   bytes: number;
   /** The newest first. */
   revisions: ChangeRevision[];
@@ -1325,11 +1328,12 @@ export type BoxSend = {
     }
 );
 export type HubMessage =
-  /** `more`: how many older changes didn't fit. `used` and `limit`: the bytes of the agent's
-   * room for changes. */
+  /** `more`: how many older changes didn't fit. `used` and `limit`: the bytes of every change
+   * the hub keeps, and of the most it keeps. */
   | { t: "change.listed"; re: string; changes: ChangeSummary[]; more?: number; used: number; limit: number }
   /** Both are addresses to GET: `content` serves a ChangeContent, `comments` SentChangeComment[]. */
-  | { t: "change.content"; re: string; content: string; comments: string }
+  /** `latest` is the change's newest revision: they are numbered 1 to it. */
+  | { t: "change.content"; re: string; latest: number; content: string; comments: string }
   | AskDetail
   | ElsewhereWords
   | ChatReply

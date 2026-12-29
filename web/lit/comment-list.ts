@@ -2,7 +2,7 @@ import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { SignalWatcher } from "@lit-labs/signals";
 import { attachmentName, type FilePlace } from "../shared/chat.ts";
-import { changeTitle } from "./change-card.ts";
+import { changeTitle, isDeleted } from "./change-card.ts";
 import type { LineComment } from "../shared/protocol.ts";
 import { sentID } from "./change-comments.ts";
 import {
@@ -73,31 +73,37 @@ function row(
   model: HubStore,
   machine: string,
   c: LineComment & { title?: string },
-  open: (event: Event) => void,
+  /** Without it the comment is only read. */
+  open: ((event: Event) => void) | undefined,
 ) {
   const { words } = commentName(c),
     place = label(model, machine) + attachmentName(commentPlace(c)),
-    at = c.change;
+    at = c.change,
+    deleted = !!at && isDeleted(model, "host", at.id);
   // A sent comment has no title: the conversation may.
   const title = at && (c.title ?? changeTitle(model, at.id, at.revision));
-  return html`<button type="button" class="comment-row" @click=${open}>
-    ${
+  const said = html`${
       at
         ? html`<small class="comment-of"
               ><span>${`${place} · `}</span
               ><span class="comment-change"
                 >${
-                  title
-                    ? html`<bdi>${attachmentName(title)}</bdi
-                        ><span> · revision ${at.revision}</span>`
-                    : `revision ${at.revision} of a change`
+                  deleted
+                    ? `Change ${at.id} · Deleted`
+                    : title
+                      ? html`<bdi>${attachmentName(title)}</bdi
+                          ><span> · revision ${at.revision}</span>`
+                      : `revision ${at.revision} of a change`
                 }</span
               ></small
             >${words ? html`<small>${words}</small>` : nothing}`
         : html`<small>${place}${words ? ` · ${words}` : ""}</small>`
-    }
-    <span>${c.text}</span>
-  </button>`;
+    } <span>${c.text}</span>`;
+  return open
+    ? html`<button type="button" class="comment-row" @click=${open}>
+        ${said}
+      </button>`
+    : html`<div class="comment-row">${said}</div>`;
 }
 
 /** Asks the screen to show a change's revision at a comment on it. Only a host's agents present
@@ -157,12 +163,25 @@ export class HubSentComments extends SignalWatcher(LitElement) {
   protected render() {
     const shown = this.all ? this.comments : this.comments.slice(0, 3);
     const rest = this.comments.length - shown.length;
-    return html`${shown.map((c) =>
-      row(this.model, this.machine, c, (event) => {
-        if (c.change) return showChange(this, c);
-        show(this, place(this.machine, c), event.currentTarget as HTMLElement);
-      }),
-    )}${
+    return html`${shown.map((c) => {
+      // A deleted change has nothing to open.
+      const gone = c.change && isDeleted(this.model, "host", c.change.id);
+      return row(
+        this.model,
+        this.machine,
+        c,
+        gone
+          ? undefined
+          : (event) => {
+              if (c.change) return showChange(this, c);
+              show(
+                this,
+                place(this.machine, c),
+                event.currentTarget as HTMLElement,
+              );
+            },
+      );
+    })}${
       rest
         ? html`<button
             type="button"
