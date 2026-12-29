@@ -43,7 +43,8 @@ export default async ({ page, url, out, sessions, questions, continueHere, until
       if (await comes()) writing++;
       await until("the button never goes", async () => {
         await log.evaluate((l) => { l.scrollTop = 0; });
-        if (await button.count()) await button.evaluate((b) => b.click()).catch(() => {});
+        // Scrolling up loads too, so the button may go before the click: then it isn't waited for.
+        if (await button.count()) await button.evaluate((b) => b.click(), null, { timeout: 300 }).catch(() => {});
         // Neither the button nor its other words, and still so a moment later: before the app is connected it says so instead.
         const more = async () => {
           if (await button.count() || await log.getByText("Loading earlier messages…").count()) return true;
