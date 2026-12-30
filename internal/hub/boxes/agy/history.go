@@ -24,6 +24,9 @@ const (
 type Source struct {
 	Home, Session string
 	Running       bool
+	// Others is for one that isn't an agent of the hub's: whether a process has it open is known
+	// only from File, and may have changed since Running was set by it.
+	Others bool
 }
 
 type record struct {
@@ -44,7 +47,7 @@ var (
 )
 
 func (s Source) path() string {
-	return filepath.Join(s.Home, ".gemini/antigravity-cli/conversations", s.Session+".db")
+	return filepath.Join(s.Home, Folder, s.Session+".db")
 }
 
 // HasRecord checks for the conversation without opening the database.
@@ -77,7 +80,7 @@ func (s Source) open() (*sql.DB, error) {
 		return nil, ErrInput
 	}
 	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(50)"}
-	if !s.Running {
+	if !s.Running || s.Others {
 		// A plain read-only open in WAL mode can leave two side files.
 		// A killed writer's WAL, on the other hand, can hold the last reply.
 		if _, err := os.Stat(path + "-wal"); os.IsNotExist(err) {

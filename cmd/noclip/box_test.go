@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/box/launch"
-	"github.com/afq984/noclip/internal/testherdr"
+	"github.com/afq984/noclip/internal/testbin"
 	"golang.org/x/sys/unix"
 )
 
@@ -143,11 +143,11 @@ func newUnitBox(t *testing.T) *unitBox {
 	if out, err := exec.Command("/usr/bin/bwrap", "--unshare-user", "--unshare-pid", "--ro-bind", "/", "/", "true").CombinedOutput(); err != nil {
 		t.Fatalf("boxes need /usr/bin/bwrap and unprivileged user and PID namespaces: %v: %s", err, out)
 	}
-	noclip, err := os.ReadFile(testherdr.RequireBinary(t, "NOCLIP_BIN"))
+	noclip, err := os.ReadFile(testbin.RequireBinary(t, "NOCLIP_BIN"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	unit, err := os.ReadFile(testherdr.Binary("NOCLIP_BOX_UNIT"))
+	unit, err := os.ReadFile(testbin.Binary("NOCLIP_BOX_UNIT"))
 	if err != nil {
 		t.Fatal(err)
 	}

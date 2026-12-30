@@ -72,6 +72,7 @@ go_test(
         "//internal/proto",
         "//internal/screen",
         "//internal/screen/profile",
+        "//internal/testbin",
         "//internal/testherdr",
         "//internal/transcript",
         "//internal/transcript/conv",

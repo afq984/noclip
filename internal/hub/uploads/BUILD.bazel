@@ -1,0 +1,25 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "uploads",
+    srcs = ["uploads.go"],
+    importpath = "github.com/afq984/noclip/internal/hub/uploads",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//internal/agentwire",
+        "//internal/hub",
+        "//internal/hub/blob",
+        "//internal/hub/store",
+    ],
+)
+
+go_test(
+    name = "uploads_test",
+    srcs = ["uploads_test.go"],
+    embed = [":uploads"],
+    deps = [
+        "//internal/agentwire",
+        "//internal/hub/blob",
+        "//internal/hub/store",
+    ],
+)

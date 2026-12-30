@@ -208,7 +208,7 @@ test("in the dark a button over text stands out from what is under it", async ({
   newPage,
 }) => {
   const page = await newPage({ colorScheme: "dark" });
-  await page.goto("/a/local/claude?mock=1&scenario=long");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-long");
   const log = page.getByTestId("transcript");
   await expect(log).toBeVisible();
   await expect

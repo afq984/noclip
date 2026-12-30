@@ -31,6 +31,7 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/admin"
 	"github.com/afq984/noclip/internal/hub/auth"
+	"github.com/afq984/noclip/internal/testbin"
 	"github.com/afq984/noclip/internal/testherdr"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/coder/websocket"
@@ -339,7 +340,7 @@ func TestRealHubCoordinatorTwoMachines(t *testing.T) {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	binary := testherdr.RequireBinary(t, "NOCLIP_BIN")
+	binary := testbin.RequireBinary(t, "NOCLIP_BIN")
 	// Only discovery and the SSH command prefix are substituted. Both coordinator
 	// processes and both herdr servers are real, with disjoint HOME/XDG roots.
 	binDir := filepath.Join(dir, "bin")

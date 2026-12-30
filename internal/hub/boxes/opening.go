@@ -51,9 +51,25 @@ func foundEnded(b box) *found {
 	return &found{}
 }
 
+// openLimit is how long each step of opening or reconnecting a box has.
+const openLimit = 30 * time.Second
+
+// openContext limits one step of opening or reconnecting box id. The log says
+// when the limit ends it, and only once where one step is within another.
+func (m *Manager) openContext(parent context.Context, id string) (context.Context, context.CancelFunc) {
+	limit := cmp.Or(m.openLimit, openLimit)
+	ctx, cancel := context.WithTimeout(parent, limit)
+	return ctx, func() {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) && parent.Err() == nil {
+			log.Printf("box %s: opening or reconnecting it ran into the %v limit and was given up", id, limit)
+		}
+		cancel()
+	}
+}
+
 // attempt also returns what the app is told. It never starts or stops a unit.
 func (m *Manager) attempt(ctx context.Context, r records, id string, s Setup) (p outputPass, now *found, err error) {
-	contact, stop := context.WithTimeout(ctx, 30*time.Second)
+	contact, stop := m.openContext(ctx, id)
 	defer stop()
 	b, err := r.load(contact, id)
 	if err != nil {

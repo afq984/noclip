@@ -122,7 +122,7 @@ async function open(
   paged: boolean | "threshold" | "growing" = false,
 ) {
   await page.goto(
-    `/a/local/claude?mock=1&scenario=${paged === "growing" ? "scroll-growing" : paged === "threshold" ? "scroll-threshold" : paged ? "scroll-paged" : "scroll"}`,
+    `/a/box:host/a-2-idle?mock=1&scenario=${paged === "growing" ? "scroll-growing" : paged === "threshold" ? "scroll-threshold" : paged ? "scroll-paged" : "scroll"}`,
   );
   await expect(page.getByTestId("app-ready")).toBeAttached();
   await expect
@@ -223,7 +223,7 @@ for (const viewport of [
       const initialCount = Number(await log.getAttribute("data-event-count"));
       const timer = await page.evaluate(() =>
         window.setInterval(
-          () => window.__mockHub!.growTurn("local", "claude/fixture"),
+          () => window.__mockHub!.growTurn("box:host", "claude/a-2-idle"),
           200,
         ),
       );
@@ -310,7 +310,7 @@ for (const viewport of [
       expect((await snapshot(page)).remaining).toBeCloseTo(30, 0);
       const afterWheel = await snapshot(page);
       await page.evaluate(() =>
-        window.__mockHub!.growTurn("local", "claude/fixture"),
+        window.__mockHub!.growTurn("box:host", "claude/a-2-idle"),
       );
       await settle(page);
       await expectStationary(page, afterWheel);
@@ -362,8 +362,8 @@ for (const viewport of [
       const append = () =>
         page.evaluate(() =>
           window.__mockHub!.append(
-            "local",
-            "claude/fixture",
+            "box:host",
+            "claude/a-2-idle",
             "Live scroll preservation probe",
           ),
         );
@@ -371,7 +371,7 @@ for (const viewport of [
       await settle(page);
       await expectStationary(page, before);
       await page.evaluate(() =>
-        window.__mockHub!.resetPage("local", "claude/fixture"),
+        window.__mockHub!.resetPage("box:host", "claude/a-2-idle"),
       );
       await settle(page);
       await expectStationary(page, before);

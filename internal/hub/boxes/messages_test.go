@@ -81,7 +81,7 @@ func TestMessagingByBox(t *testing.T) {
 }
 
 // All three harnesses take this text. Version 1, which runs from before have,
-// names no command beyond send, and only Host can present a change.
+// names no command beyond send and can't present a change.
 func TestStockTextPresent(t *testing.T) {
 	for _, harness := range []string{"claude", "codex", "agy"} {
 		for _, box := range []string{launch.HostID, "b-one"} {
@@ -90,7 +90,7 @@ func TestStockTextPresent(t *testing.T) {
 				s.StockVersion = version
 				text := stockText(&s)
 				for _, word := range []string{"noclip-msg present --title", "--jj REV", "git diff", "OLD NEW", "--change"} {
-					if strings.Contains(text, word) != (box == launch.HostID && version == 2) {
+					if strings.Contains(text, word) != (version == 2) {
 						t.Fatalf("%s %s v%d: %q in %q", harness, box, version, word, text)
 					}
 				}

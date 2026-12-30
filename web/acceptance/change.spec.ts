@@ -341,9 +341,9 @@ test("the conversation's ⋯ lists the agent's changes, the newest first, and op
   await expect(list.locator(".change-meta").last()).toHaveText(
     /^Revision 2 ·\s+[\w: ]+·\s+\d+ (B|KB)$/,
   );
-  // Theirs counts too: the room is of all there are.
+  // Theirs counts too: the room is of all Host has, where each revision takes 4 KiB at least.
   await expect(list.locator(".change-room")).toHaveText(
-    /^\s*All agents' changes: \d+ (B|KB) of\s+100 MB\s+used\s*$/,
+    /^\s*Changes from Host: 1[2-9] KB of\s+100 MB\s+used\s*$/,
   );
   await page.keyboard.press("Escape");
   await expect(list).toBeHidden();
@@ -2184,6 +2184,17 @@ test.describe("changes of another box than the one on screen", () => {
     await page.getByRole("button", { name: "Changes", exact: true }).click();
     await expect(list(page).locator(".change-row")).toHaveCount(1);
   }
+
+  test("the room is the box's own, which the line names", async ({ page }) => {
+    await page.goto(boxed);
+    await expect(page.getByTestId("composer-input")).toBeVisible();
+    await present(page, "b-scenario", "a-scenario");
+    await present(page, "host", "another", 3);
+    await openList(page);
+    await expect(list(page).locator(".change-room")).toHaveText(
+      /^\s*Changes from box agent-working: 4 KB of\s+100 MB\s+used\s*$/,
+    );
+  });
 
   for (const [name, start, from, to, box, agentOf] of [
     [

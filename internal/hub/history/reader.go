@@ -1,7 +1,7 @@
-// Package history reads the conversations that Claude Code and Codex keep on the
-// hub's own computer, for when no coordinator is linked to read them. It only
-// reads, and only the folders the harnesses keep their conversations in: what
-// comes from the app is a conversation's key, never a path.
+// Package history reads the conversations that Claude Code, Codex and Antigravity
+// keep on the hub's own computer, for when no coordinator is linked to read them.
+// It only reads, and only the folders the harnesses keep their conversations in:
+// what comes from the app is a conversation's key, never a path.
 package history
 
 import (

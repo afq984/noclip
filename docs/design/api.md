@@ -586,14 +586,14 @@ Ask = {"id":"dlg_7kq2…","hash":"9f1c…","exact":"77ab…","kind":"permission"
 - **`open`:** a row's says that `conv.open` of `m` and `key` would give the conversation now: the machine is linked,
   or the hub reads it itself. `"open":true` in the query asks for only those.
 - **What the hub adds** to what it has seen in terminals, with no writes:
-  - Host agents' conversations (`m` is `box:host`, Claude Code and Codex), from the hub's records, `live` while the agent runs
+  - Host agents' conversations (`m` is `box:host`), from the hub's records, `live` while the agent runs
     and then `term` is its ID. Other boxes' aren't listed. One also seen in a terminal is that one row: the
     terminal's while it runs there, else the host agent's. With boxes off, host agents' conversations aren't listed as this computer's.
   - The agents that the user removed from the list (`agent.remove`), of boxes too and of every harness: `m` and `term` name the
     agent as in `agents.snapshot`, and `lastSeenAt` is its age there. `key` is its conversation's, or `""` if it has none, as
     one that never started. A conversation that has a host agent's row has no second one.
-  - This computer's Claude Code and Codex conversations from their files (`~/.claude/projects`,
-    `~/.codex/sessions`), with `local` linked or not. A conversation also seen in a terminal is one row, under that
+  - This computer's conversations of Claude Code, Codex and Antigravity from their files (`~/.claude/projects`,
+    `~/.codex/sessions`, `~/.gemini/antigravity-cli/conversations`), with `local` linked or not. A conversation also seen in a terminal is one row, under that
     sighting's key (of a rewound Codex session's, the one that runs, or was last seen), with what the link says of it;
     one from its file only has `term` empty and isn't `live`. `lastSeenAt` is the later of the sighting and when the
     file was last written, `title` the first thing the user wrote in it, and a file with
@@ -1820,10 +1820,15 @@ Without it, keep the typed path. A box gets `not_supported`.
   `slow` (three seconds), `exists`, `bad_name` (empty, over 255 bytes, `.`, `..`, slash or
   control character), `full` and `failed` (see hub log).
 
-**Presented changes** (Host only). An agent presents a diff with a title; the conversation
+**Presented changes.** An agent, on Host or in a box, presents a diff with a title; the conversation
 shows a card, the app opens the change beside it, and comments on its lines go with the next message.
-`welcome.boxes.changes: true` says that the hub does this; without it the app offers none of it. Types are in
-`web/shared/protocol.ts`.
+`welcome.boxes.changes: true` says that the hub does this; without it the app offers none of it. With
+`welcome.boxes.boxChanges: true` it does so in every box too, by the same messages, with the box they name. Without
+that, only Host has changes. Types are in `web/shared/protocol.ts`.
+
+- A change is its box's: an agent revises and a comment names only a change of that box. The hub opens nothing of a
+  box's for any of this. What a box sends is bytes it keeps and shows, with the limits below; each box, and Host,
+  has its own 100 MiB.
 
 - A change has an ID, unique in its box (`c1`, `c2`, …), and revisions from 1. A revision never changes. The diff is the
   agent's text: shown as text, never as HTML. Line endings are normalized for display. If a change only
@@ -1834,10 +1839,11 @@ shows a card, the app opens the change beside it, and comments on its lines go w
   The card says “Change c7 · Deleted” without a title or link.
 - `change.list {box, agent}` gets `change.listed`: the changes that this agent presented and those presented in its
   conversation, the newest first, as many as fit one message, with `more` for the rest; each with the `bytes` of its
-  diffs, including any left out, and `used` and `limit` in bytes for the whole hub. If the first change alone
+  diffs, including any left out, and `used` and `limit` in bytes for that box, or Host. If the first change alone
   is too large, include its newest revisions that fit. Use `revisions[0].revision` as its total when deleting.
   Each revision has the `agent` that presented it, as an agent may go on with another's change.
-  `more` counts omitted changes only. The limit is 100 MiB of raw diffs across all revisions.
+  `more` counts omitted changes only. A box, or Host, keeps up to 100 MiB of changes: each revision counts its raw diff, title and jj IDs, and at least
+  4 KiB.
   A presentation that would exceed it fails. Only the owner deletes changes.
 - `change.open {box, change, revision}` gets `change.content` with `latest` (the newest revision number)
   and two addresses on the hub, good as long as a file's. Open the requested revision even if a newer one exists.
@@ -1970,6 +1976,11 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
   what it was started as; `nested` if another subagent started it. Without a file the page is empty and its `stream.gen`
   is `""`: it's about to be written, or gone.
   Its first `user` event is the task, and every other is the agent's, too, never the user's.
+- **An old conversation of Antigravity's** (`m` is `local`, the key `agy/<session>`) comes in this way too, as it's a
+  database and no file of rows. The hub reads it itself, with `local` linked or not, and looks for changes once a
+  second. `liveness` is `none` with the reason `unwatched`. If it can't be read the refusal is `coordinator`, as for others
+  of this computer's, and the page still comes once it can. A step that wasn't finished shows as running while a terminal
+  has the conversation open, and also after one that was killed.
 - **Only for the conversation this connection has open:** a `conv.before` or `conv.fetch` for another one, or for a page
   that was replaced, is `not_found`.
 - **Refusals of `conv.open`:** `not_found`; `queue_full` when eight conversations are being read; `box_unavailable` with

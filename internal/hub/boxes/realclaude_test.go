@@ -25,7 +25,7 @@ import (
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
-	"github.com/afq984/noclip/internal/testherdr"
+	"github.com/afq984/noclip/internal/testbin"
 	"github.com/afq984/noclip/internal/transcript"
 	rows "github.com/afq984/noclip/internal/transcript/claude"
 )
@@ -255,11 +255,11 @@ func claudes(t *testing.T) (found []string) {
 // box program and no network but loopback. more is what else bubblewrap is told.
 func isolateClaude(t *testing.T, more ...string) {
 	name := t.Name()
-	testherdr.EachClaude(t, func(t *testing.T, bin string) { isolateOne(t, name, bin, more) })
+	testbin.EachClaude(t, func(t *testing.T, bin string) { isolateOne(t, name, bin, more) })
 }
 
 func isolateOne(t *testing.T, name, bin string, more []string) {
-	program := testherdr.RequireBinary(t, "NOCLIP_BOX_BIN")
+	program := testbin.RequireBinary(t, "NOCLIP_BOX_BIN")
 	exe, err := os.Executable()
 	check(t, err)
 	limit := 90 * time.Second

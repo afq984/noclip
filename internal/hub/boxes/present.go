@@ -18,15 +18,10 @@ import (
 	"github.com/afq984/noclip/internal/msgwire"
 )
 
-// OffersChanges keeps the agent's instructions, command and app in step.
-func OffersChanges(box string) bool { return box == "host" }
-
 // present reads only the submitted bytes. No label or jj ID names anything
-// for the hub to open. Finish parsing before taking the database writer.
+// for the hub to open. The change is of the asker's box, which its socket says,
+// so no box reaches another's. Finish parsing before taking the database writer.
 func (x *msgServer) present(me asker, q msgwire.Request, line []byte) msgwire.Answer {
-	if !OffersChanges(x.box) {
-		return sayNo("not_supported", "Presenting changes isn't available here.")
-	}
 	number, valid := changes.Number(q.Change)
 	if !msgKey.MatchString(q.Key) || q.Change != "" && !valid || q.JJ != nil && !q.JJ.Valid() {
 		return sayNo("bad_request", "Invalid request key, change or jj IDs.")
@@ -74,13 +69,6 @@ func (x *msgServer) present(me asker, q msgwire.Request, line []byte) msgwire.An
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		var used int64
-		if err := c.QueryRowContext(ctx, "SELECT coalesce(sum(bytes),0) FROM change_revisions").Scan(&used); err != nil {
-			return err
-		}
-		if used+int64(len(q.Diff)) > changes.Limit {
-			return notAllowed{"limit", "Changes has reached 100 MiB. Ask the user to delete a change before presenting more."}
-		}
 		if q.Change == "" {
 			if err := c.QueryRowContext(ctx, `INSERT INTO presented_changes(box,number)
 			SELECT ?,coalesce(max(number),0)+1 FROM presented_changes WHERE box=? RETURNING number`, x.box, x.box).Scan(&number); err != nil {
@@ -99,6 +87,14 @@ func (x *msgServer) present(me asker, q msgwire.Request, line []byte) msgwire.An
 			if q.Title == "" {
 				q.Title = title
 			}
+		}
+		used, err := changes.Used(ctx, c, x.box)
+		if err != nil {
+			return err
+		}
+		jj, _ := source.(string)
+		if used+changes.Cost(len(q.Diff), len(q.Title), len(jj)) > changes.Limit {
+			return notAllowed{"limit", "Changes is full: a box, or Host, keeps up to 100 MiB of changes. Ask the user to delete one of them before presenting more."}
 		}
 		a.Revision++
 		a.Change = fmt.Sprintf("c%d", number)

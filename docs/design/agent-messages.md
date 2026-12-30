@@ -71,7 +71,8 @@ makes afresh for each invocation and repeats on every retry of it.
 
 ### `present`
 
-Shows the user a change on Host (api.md, "Presented changes").
+Shows the user a change (api.md, "Presented changes"). A box's agent presents as Host's does: the change is of the
+box whose socket the request came by.
 
 `noclip-msg present --title T [--change c7]` with a diff on standard input, or `… OLD NEW` for two files, whose diff
 the command makes with `diff -u`. The diff's labels are the two names as given, so that a comment names a file as

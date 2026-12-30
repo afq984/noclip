@@ -15,7 +15,6 @@ import (
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/filelink"
 	"github.com/afq984/noclip/internal/hub"
-	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/transcript"
 )
 
@@ -500,8 +499,7 @@ func fillAnswer(ctx context.Context, db *sql.Conn, q *agentwire.ChatQuestion, a 
 	return nil
 }
 
-func (s *Service) Chat() *Channel                { return s.channel }
-func (c *Channel) AttachmentLimits() blob.Limits { return c.limits.Attach }
+func (s *Service) Chat() *Channel { return s.channel }
 
 func (c *Channel) autoReplyOwner(ctx context.Context, a hub.Agent, p ownerProcess, label string, since int64, body string, slot *agentwire.LastText) (bool, error) {
 	if strings.TrimSpace(agentwire.CleanAutoBody(body)) == "" {

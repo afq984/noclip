@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afq984/noclip/internal/testherdr"
+	"github.com/afq984/noclip/internal/testbin"
 	"github.com/afq984/noclip/internal/transport"
 )
 
@@ -87,7 +87,7 @@ func TestVerificationOrphanProcess(t *testing.T) {
 	if line, e := bufio.NewReader(out).ReadString('\n'); e != nil || line != "locked\n" {
 		t.Fatal(line, e)
 	}
-	binary := testherdr.RequireBinary(t, "NOCLIP_COORD_BIN")
+	binary := testbin.RequireBinary(t, "NOCLIP_COORD_BIN")
 	cfg := transport.Config{Binary: binary, Args: []string{"--herdr-socket", socket}, Prefix: []string{"/usr/bin/env", "-i", "HOME=" + home, "PATH=/usr/bin:/bin", "XDG_RUNTIME_DIR=" + filepath.Join(home, "run"), "/bin/sh", "-c"}}
 	old, _, e := transport.Connect(context.Background(), cfg)
 	if e != nil {

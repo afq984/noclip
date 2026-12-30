@@ -19,11 +19,17 @@ import (
 
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
-	"github.com/afq984/noclip/internal/testherdr"
 )
 
 //go:embed testdata/codex-stdio.txt
 var stdioTrace string
+
+const stdioHome = "/home/test"
+
+func stdioProject(t *testing.T, api http.Handler) (string, []string) {
+	t.Helper()
+	return codexProject(t, api, stdioHome, []string{"HOME=" + stdioHome, "PATH=/usr/bin:/bin", "SHELL=/bin/sh"})
+}
 
 type rpcObject = map[string]any
 
@@ -57,13 +63,14 @@ func checkStdio(t *testing.T, bin string) {
 		}
 		stub.ServeHTTP(w, r)
 	})
-	m := &testherdr.Machine{Home: "/home/test", Env: []string{"HOME=/home/test", "PATH=/usr/bin:/bin", "SHELL=/bin/sh"}}
+
 	var trace strings.Builder
 	var thread string
 	var completed []string
 	var listing bool
 	var cursor any
-	start := prepareRealCodexLaunch(t, m, provider, func(t *testing.T, _ *testherdr.Machine, project string, env []string, _ string) {
+	project, env := stdioProject(t, provider)
+	start := func() {
 		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, bin, "app-server", "--stdio")
@@ -201,9 +208,9 @@ func checkStdio(t *testing.T, bin string) {
 			read("turn/completed")
 		}
 		finish()
-	})
-	start(m, "")
-	start(m, "")
+	}
+	start()
+	start()
 	// Substitute stable UUIDs consistently across both processes. The
 	// fixed line IDs above are already stable.
 	ids := map[string]string{}
@@ -219,10 +226,10 @@ func checkStdio(t *testing.T, bin string) {
 	if got != stdioTrace {
 		t.Fatalf("stdio trace changed:\n%s", got)
 	}
-	checkFiled(t, m.Home, thread)
+	checkFiled(t, stdioHome, thread)
 	listing = true
 	for len(completed) > 0 {
-		start(m, "")
+		start()
 	}
 }
 
@@ -237,95 +244,93 @@ func checkUntrusted(t *testing.T, bin string) {
 		return
 	}
 	stub := newResponsesStub(t)
-	m := &testherdr.Machine{Home: "/home/test", Env: []string{"HOME=/home/test", "PATH=/usr/bin:/bin", "SHELL=/bin/sh"}}
-	outside := filepath.Join(m.Home, "outside")
-	run := prepareRealCodexLaunch(t, m, stub, func(t *testing.T, _ *testherdr.Machine, trusted string, env []string, _ string) {
-		settings := filepath.Join(m.Home, ".codex/config.toml")
-		repo := filepath.Join(m.Home, "a repo.with dots")
-		denied := filepath.Join(m.Home, "denied")
-		worktree := filepath.Join(m.Home, "linked tree")
-		git := func(args ...string) {
-			t.Helper()
-			cmd := exec.Command("/usr/bin/git", args...)
-			cmd.Env = env
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("git %q: %s (%v)", args, out, err)
-			}
+
+	outside := filepath.Join(stdioHome, "outside")
+	trusted, env := stdioProject(t, stub)
+	settings := filepath.Join(stdioHome, ".codex/config.toml")
+	repo := filepath.Join(stdioHome, "a repo.with dots")
+	denied := filepath.Join(stdioHome, "denied")
+	worktree := filepath.Join(stdioHome, "linked tree")
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("/usr/bin/git", args...)
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %q: %s (%v)", args, out, err)
 		}
-		module := filepath.Join(m.Home, "module")
-		parent := filepath.Join(m.Home, "parent")
-		git("init", repo)
-		git("init", module)
-		git("-C", module, "-c", "user.name=Fixture", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-m", "fixture")
-		for _, dir := range []string{parent, denied} {
-			git("init", dir)
-			git("-C", dir, "-c", "protocol.file.allow=always", "submodule", "add", module, "child")
+	}
+	module := filepath.Join(stdioHome, "module")
+	parent := filepath.Join(stdioHome, "parent")
+	git("init", repo)
+	git("init", module)
+	git("-C", module, "-c", "user.name=Fixture", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-m", "fixture")
+	for _, dir := range []string{parent, denied} {
+		git("init", dir)
+		git("-C", dir, "-c", "protocol.file.allow=always", "submodule", "add", module, "child")
+	}
+	git("-C", denied, "worktree", "add", "--orphan", "-b", "linked", worktree)
+	bare := filepath.Join(stdioHome, "bare.git")
+	bareTree := filepath.Join(stdioHome, "bare tree")
+	git("init", "--bare", bare)
+	git("-C", bare, "worktree", "add", "--orphan", "-b", "linked", bareTree)
+	separate := filepath.Join(stdioHome, "separate")
+	git("init", "--separate-git-dir", filepath.Join(stdioHome, "metadata"), separate)
+	linked := filepath.Join(stdioHome, "symlink")
+	git("init", linked)
+	if err := os.Rename(linked+"/.git", linked+"/metadata"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("metadata", linked+"/.git"); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before = fmt.Appendf(before, "\n[projects.%q]\ntrust_level = \"untrusted\"\n", denied)
+	write(t, settings, before, 0600)
+	for i, tc := range []struct {
+		folder string
+		runs   bool
+	}{
+		{filepath.Join(stdioHome, "new"), true}, {trusted, true}, {repo, true}, {filepath.Join(repo, "sub"), true},
+		{denied, false}, {worktree, false}, {filepath.Join(stdioHome, "del\x7fx"), true},
+		{parent + "/child", true}, {denied + "/child", false}, {bareTree, true}, {separate, true}, {linked, true},
+	} {
+		folder := tc.folder
+		ran := folder + "/ran"
+		if strings.Contains(folder, "\x7f") {
+			ran = filepath.Join(stdioHome, "ran-del")
 		}
-		git("-C", denied, "worktree", "add", "--orphan", "-b", "linked", worktree)
-		bare := filepath.Join(m.Home, "bare.git")
-		bareTree := filepath.Join(m.Home, "bare tree")
-		git("init", "--bare", bare)
-		git("-C", bare, "worktree", "add", "--orphan", "-b", "linked", bareTree)
-		separate := filepath.Join(m.Home, "separate")
-		git("init", "--separate-git-dir", filepath.Join(m.Home, "metadata"), separate)
-		linked := filepath.Join(m.Home, "symlink")
-		git("init", linked)
-		if err := os.Rename(linked+"/.git", linked+"/metadata"); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink("metadata", linked+"/.git"); err != nil {
-			t.Fatal(err)
-		}
-		before, err := os.ReadFile(settings)
-		if err != nil {
-			t.Fatal(err)
-		}
-		before = fmt.Appendf(before, "\n[projects.%q]\ntrust_level = \"untrusted\"\n", denied)
-		write(t, settings, before, 0600)
-		for i, tc := range []struct {
-			folder string
-			runs   bool
-		}{
-			{filepath.Join(m.Home, "new"), true}, {trusted, true}, {repo, true}, {filepath.Join(repo, "sub"), true},
-			{denied, false}, {worktree, false}, {filepath.Join(m.Home, "del\x7fx"), true},
-			{parent + "/child", true}, {denied + "/child", false}, {bareTree, true}, {separate, true}, {linked, true},
-		} {
-			folder := tc.folder
-			ran := folder + "/ran"
-			if strings.Contains(folder, "\x7f") {
-				ran = filepath.Join(m.Home, "ran-del")
-			}
-			write(t, folder+"/.codex/config.toml", fmt.Appendf(nil, "[mcp_servers.fixture%d]\ncommand = \"/bin/touch\"\nargs = [%q]\n", i, ran), 0600)
-			s := codex.Start{Folder: folder, Instructions: "Fixture instructions.", FullAccess: true}
-			for _, method := range []string{"thread/start", "thread/resume"} {
-				name := fmt.Sprintf("%s in %s", method, folder)
-				stub.mu.Lock()
-				stub.replies = append(stub.replies, responsesReply{items: []rpcObject{responsesFunction("exec_command", "write", rpcObject{"cmd": "echo x >> " + outside})}},
-					responsesReply{text: "Done."})
-				stub.mu.Unlock()
-				s.Thread = codexTurn(t, bin, env, s)
-				if _, err := os.Stat(ran); (err == nil) != tc.runs {
-					t.Errorf("%s: its settings' program: %v", name, err)
-				} else if err == nil {
-					if err := os.Remove(ran); err != nil {
-						t.Fatal(err)
-					}
-				}
-				if filepath.Dir(folder) == repo {
-					if err := os.Remove(repo + "/ran"); err != nil {
-						t.Errorf("%s: missing repository settings: %v", name, err)
-					}
-				}
-				if after, err := os.ReadFile(settings); err != nil || !bytes.Equal(after, before) {
-					t.Errorf("%s: the user's settings are now %s (%v)", name, after, err)
+		write(t, folder+"/.codex/config.toml", fmt.Appendf(nil, "[mcp_servers.fixture%d]\ncommand = \"/bin/touch\"\nargs = [%q]\n", i, ran), 0600)
+		s := codex.Start{Folder: folder, Instructions: "Fixture instructions.", FullAccess: true}
+		for _, method := range []string{"thread/start", "thread/resume"} {
+			name := fmt.Sprintf("%s in %s", method, folder)
+			stub.mu.Lock()
+			stub.replies = append(stub.replies, responsesReply{items: []rpcObject{responsesFunction("exec_command", "write", rpcObject{"cmd": "echo x >> " + outside})}},
+				responsesReply{text: "Done."})
+			stub.mu.Unlock()
+			s.Thread = codexTurn(t, bin, env, s)
+			if _, err := os.Stat(ran); (err == nil) != tc.runs {
+				t.Errorf("%s: its settings' program: %v", name, err)
+			} else if err == nil {
+				if err := os.Remove(ran); err != nil {
+					t.Fatal(err)
 				}
 			}
-			if wrote, err := os.ReadFile(outside); err != nil || string(wrote) != strings.Repeat("x\n", 2*(i+1)) {
-				t.Errorf("outside of %s: %q (%v)", folder, wrote, err)
+			if filepath.Dir(folder) == repo {
+				if err := os.Remove(repo + "/ran"); err != nil {
+					t.Errorf("%s: missing repository settings: %v", name, err)
+				}
+			}
+			if after, err := os.ReadFile(settings); err != nil || !bytes.Equal(after, before) {
+				t.Errorf("%s: the user's settings are now %s (%v)", name, after, err)
 			}
 		}
-	})
-	run(m, "")
+		if wrote, err := os.ReadFile(outside); err != nil || string(wrote) != strings.Repeat("x\n", 2*(i+1)) {
+			t.Errorf("outside of %s: %q (%v)", folder, wrote, err)
+		}
+	}
 }
 
 // codexTurn starts or resumes a thread and takes one turn with the hub's lines.
@@ -410,161 +415,159 @@ func TestRealCodexCommands(t *testing.T) {
 	}
 	stub := newResponsesStub(t, responsesReply{text: "Done."}, responsesReply{text: "Tidied."}, responsesReply{text: "A summary."},
 		responsesReply{text: "All good.", slow: true}, responsesReply{text: "After."})
-	m := &testherdr.Machine{Home: "/home/test", Env: []string{"HOME=/home/test", "PATH=/usr/bin:/bin", "SHELL=/bin/sh"}}
-	run := prepareRealCodexLaunch(t, m, stub, func(t *testing.T, _ *testherdr.Machine, folder string, env []string, _ string) {
-		skill := filepath.Join(folder, ".codex/skills/tidy/SKILL.md")
-		write(t, skill, []byte("---\nname: tidy\ndescription: Tidies.\n---\nPut every book back.\n"), 0600)
-		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-		defer cancel()
-		s := codex.Start{Folder: folder, Instructions: "Fixture instructions.", FullAccess: true}
-		c, err := codex.Command(m.Home, s)
-		if err != nil {
-			t.Fatal(err)
-		}
-		cmd := exec.CommandContext(ctx, os.Getenv("NOCLIP_CODEX_BIN"), c.Args[1:]...)
-		cmd.Dir, cmd.Env, cmd.Stderr = c.Dir, env, os.Stderr
-		in, err := cmd.StdinPipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		out, err := cmd.StdoutPipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := cmd.Start(); err != nil {
-			t.Fatal(err)
-		}
-		scan := bufio.NewScanner(out)
-		scan.Buffer(nil, 4<<20)
-		id := func(n int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", n) }
-		var at adapter.Checkpoint
-		// reads takes frames one by one, as from the hub's records, until there is such an observation.
-		reads := func(kind string) adapter.Observation {
-			t.Helper()
-			for scan.Scan() {
-				got, err := codex.DecodeRead(adapter.Input{Checkpoint: at, Stdout: append(bytes.Clone(scan.Bytes()), '\n')})
-				if err != nil || len(got.Faults) > 0 {
-					t.Fatalf("%s: %v %v", scan.Bytes(), got.Faults, err)
-				}
-				at = adapter.Checkpoint{Stdout: at.Stdout + got.Stdout, Version: got.Version, State: got.State}
-				for _, o := range got.Observations {
-					if o.Kind == "fault" || o.Kind == "declined" {
-						t.Fatalf("%s: %s", o.Kind, scan.Bytes())
-					}
-					if o.Kind == kind {
-						return o
-					}
-				}
-			}
-			t.Fatalf("waiting for %q: %v", kind, scan.Err())
-			return adapter.Observation{}
-		}
-		send := func(line adapter.Line, err error) {
-			t.Helper()
-			if err == nil {
-				_, err = in.Write(line.Bytes)
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-		}
-		send(codex.InitializeLine(id(1)))
-		reads("control")
-		send(codex.ThreadLine(id(2), s))
-		thread := reads("session").Correlation
-		send(codex.SkillsLine(id(3), folder, 0))
-		var said struct{ Commands []codex.SlashCommand }
-		if err := json.Unmarshal(reads("commands").Payload, &said); err != nil {
-			t.Fatal(err)
-		}
-		if len(said.Commands) < 3 || said.Commands[0].Name != "tidy" || said.Commands[0].Path != skill || !said.Commands[0].Own || said.Commands[1].Name != codex.Compact {
-			t.Errorf("lists %+v", said.Commands)
-		}
-		send(codex.PromptLine(id(4), thread, "First", nil, "", ""))
-		reads("result")
-		send(codex.PromptLine(id(5), thread, "/tidy up", &codex.Skill{Name: "tidy", Path: skill}, "", ""))
-		reads("result")
 
-		began := func(o adapter.Observation, line int, command string) {
-			t.Helper()
-			var p struct{ Command string }
-			if json.Unmarshal(o.Payload, &p); o.Correlation != id(line) || p.Command != command || o.Turn == "" {
-				t.Errorf("%s is taken as %+v", command, o)
-			}
-		}
-		send(codex.CompactLine(id(6), thread))
-		compact := reads("receipt")
-		began(compact, 6, codex.Compact)
-		if end := reads("result"); end.Turn != compact.Turn || !strings.Contains(string(end.Payload), `"completed"`) {
-			t.Errorf("the compact ends as %+v", end)
-		}
-		send(codex.ReviewLine(id(7), thread, "the README"))
-		review := reads("receipt")
-		began(review, 7, codex.Review)
-		var names string
-		for told := false; !told; names, told = codex.OpenTurn(at.State, review.Turn) {
-			if !scan.Scan() {
-				t.Fatal("the review names no turn within")
-			}
-			got, err := codex.DecodeRead(adapter.Input{Checkpoint: at, Stdout: append(bytes.Clone(scan.Bytes()), '\n')})
-			if err != nil || len(got.Observations) > 0 {
-				t.Fatalf("%s: %+v %v", scan.Bytes(), got.Observations, err)
-			}
-			at = adapter.Checkpoint{Stdout: at.Stdout + got.Stdout, Version: got.Version, State: got.State}
-		}
-		if names == review.Turn {
-			t.Error("the turn within has the name of the review's")
-		}
-		for len(stub.snapshot()) < 4 && ctx.Err() == nil { // else the next prompt gets the reviewer's reply
-			time.Sleep(10 * time.Millisecond)
-		}
-		send(codex.InterruptLine(id(8), thread, names))
-		if end := reads("result"); end.Turn != review.Turn || !strings.Contains(string(end.Payload), `"interrupted"`) {
-			t.Errorf("the review ends as %+v", end)
-		}
-		send(codex.PromptLine(id(9), thread, "Next", nil, "", ""))
-		reads("result")
-		// A skill that comes later is told.
-		write(t, filepath.Join(folder, ".codex/skills/sweep/SKILL.md"), []byte("---\nname: sweep\ndescription: Sweeps.\n---\nSweep.\n"), 0600)
-		for listed, _ := codex.Lists(at.State); listed; listed, _ = codex.Lists(at.State) {
-			if !scan.Scan() {
-				t.Fatal("no word of the new skill")
-			}
-			got, _ := codex.DecodeRead(adapter.Input{Checkpoint: at, Stdout: append(bytes.Clone(scan.Bytes()), '\n')})
-			at = adapter.Checkpoint{Stdout: at.Stdout + got.Stdout, Version: got.Version, State: got.State}
-		}
-		in.Close()
+	folder, env := stdioProject(t, stub)
+	skill := filepath.Join(folder, ".codex/skills/tidy/SKILL.md")
+	write(t, skill, []byte("---\nname: tidy\ndescription: Tidies.\n---\nPut every book back.\n"), 0600)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	s := codex.Start{Folder: folder, Instructions: "Fixture instructions.", FullAccess: true}
+	c, err := codex.Command(stdioHome, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, os.Getenv("NOCLIP_CODEX_BIN"), c.Args[1:]...)
+	cmd.Dir, cmd.Env, cmd.Stderr = c.Dir, env, os.Stderr
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	scan := bufio.NewScanner(out)
+	scan.Buffer(nil, 4<<20)
+	id := func(n int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", n) }
+	var at adapter.Checkpoint
+	// reads takes frames one by one, as from the hub's records, until there is such an observation.
+	reads := func(kind string) adapter.Observation {
+		t.Helper()
 		for scan.Scan() {
-		}
-		if err := cmd.Wait(); err != nil {
-			t.Fatal(err)
-		}
-
-		v := codex.NewView(m.Home, thread)
-		if _, _, err := v.Refresh(t.Context(), codex.Said{Begun: map[string]codex.Begun{compact.Turn: {Line: id(6), Command: codex.Compact}, review.Turn: {Line: id(7), Command: codex.Review}}}); err != nil {
-			t.Fatal(err)
-		}
-		u, _ := v.Since(0)
-		var page []string
-		for _, entry := range u.Entries {
-			for _, e := range entry.Events {
-				switch {
-				case e.User != nil:
-					page = append(page, "> "+e.User.Text)
-				case e.Text != nil:
-					page = append(page, e.Text.Text)
-				case e.Boundary != nil:
-					page = append(page, "-- "+e.Boundary.Type)
-				case e.Notice != nil:
-					page = append(page, "! "+e.Notice.Code)
+			got, err := codex.DecodeRead(adapter.Input{Checkpoint: at, Stdout: append(bytes.Clone(scan.Bytes()), '\n')})
+			if err != nil || len(got.Faults) > 0 {
+				t.Fatalf("%s: %v %v", scan.Bytes(), got.Faults, err)
+			}
+			at = adapter.Checkpoint{Stdout: at.Stdout + got.Stdout, Version: got.Version, State: got.State}
+			for _, o := range got.Observations {
+				if o.Kind == "fault" || o.Kind == "declined" {
+					t.Fatalf("%s: %s", o.Kind, scan.Bytes())
+				}
+				if o.Kind == kind {
+					return o
 				}
 			}
 		}
-		if got, want := strings.Join(page, " | "), "> First | Done. | > /tidy up | Tidied. | -- compaction | > /review the README | Review was interrupted. Please re-run /review and wait for it to complete. | ! interrupted | > Next | After."; got != want {
-			t.Errorf("the page has %s\nwant %s", got, want)
+		t.Fatalf("waiting for %q: %v", kind, scan.Err())
+		return adapter.Observation{}
+	}
+	send := func(line adapter.Line, err error) {
+		t.Helper()
+		if err == nil {
+			_, err = in.Write(line.Bytes)
 		}
-	})
-	run(m, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(codex.InitializeLine(id(1)))
+	reads("control")
+	send(codex.ThreadLine(id(2), s))
+	thread := reads("session").Correlation
+	send(codex.SkillsLine(id(3), folder, 0))
+	var said struct{ Commands []codex.SlashCommand }
+	if err := json.Unmarshal(reads("commands").Payload, &said); err != nil {
+		t.Fatal(err)
+	}
+	if len(said.Commands) < 3 || said.Commands[0].Name != "tidy" || said.Commands[0].Path != skill || !said.Commands[0].Own || said.Commands[1].Name != codex.Compact {
+		t.Errorf("lists %+v", said.Commands)
+	}
+	send(codex.PromptLine(id(4), thread, "First", nil, "", ""))
+	reads("result")
+	send(codex.PromptLine(id(5), thread, "/tidy up", &codex.Skill{Name: "tidy", Path: skill}, "", ""))
+	reads("result")
+
+	began := func(o adapter.Observation, line int, command string) {
+		t.Helper()
+		var p struct{ Command string }
+		if json.Unmarshal(o.Payload, &p); o.Correlation != id(line) || p.Command != command || o.Turn == "" {
+			t.Errorf("%s is taken as %+v", command, o)
+		}
+	}
+	send(codex.CompactLine(id(6), thread))
+	compact := reads("receipt")
+	began(compact, 6, codex.Compact)
+	if end := reads("result"); end.Turn != compact.Turn || !strings.Contains(string(end.Payload), `"completed"`) {
+		t.Errorf("the compact ends as %+v", end)
+	}
+	send(codex.ReviewLine(id(7), thread, "the README"))
+	review := reads("receipt")
+	began(review, 7, codex.Review)
+	var names string
+	for told := false; !told; names, told = codex.OpenTurn(at.State, review.Turn) {
+		if !scan.Scan() {
+			t.Fatal("the review names no turn within")
+		}
+		got, err := codex.DecodeRead(adapter.Input{Checkpoint: at, Stdout: append(bytes.Clone(scan.Bytes()), '\n')})
+		if err != nil || len(got.Observations) > 0 {
+			t.Fatalf("%s: %+v %v", scan.Bytes(), got.Observations, err)
+		}
+		at = adapter.Checkpoint{Stdout: at.Stdout + got.Stdout, Version: got.Version, State: got.State}
+	}
+	if names == review.Turn {
+		t.Error("the turn within has the name of the review's")
+	}
+	for len(stub.snapshot()) < 4 && ctx.Err() == nil { // else the next prompt gets the reviewer's reply
+		time.Sleep(10 * time.Millisecond)
+	}
+	send(codex.InterruptLine(id(8), thread, names))
+	if end := reads("result"); end.Turn != review.Turn || !strings.Contains(string(end.Payload), `"interrupted"`) {
+		t.Errorf("the review ends as %+v", end)
+	}
+	send(codex.PromptLine(id(9), thread, "Next", nil, "", ""))
+	reads("result")
+	// A skill that comes later is told.
+	write(t, filepath.Join(folder, ".codex/skills/sweep/SKILL.md"), []byte("---\nname: sweep\ndescription: Sweeps.\n---\nSweep.\n"), 0600)
+	for listed, _ := codex.Lists(at.State); listed; listed, _ = codex.Lists(at.State) {
+		if !scan.Scan() {
+			t.Fatal("no word of the new skill")
+		}
+		got, _ := codex.DecodeRead(adapter.Input{Checkpoint: at, Stdout: append(bytes.Clone(scan.Bytes()), '\n')})
+		at = adapter.Checkpoint{Stdout: at.Stdout + got.Stdout, Version: got.Version, State: got.State}
+	}
+	in.Close()
+	for scan.Scan() {
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+
+	v := codex.NewView(stdioHome, thread)
+	if _, _, err := v.Refresh(t.Context(), codex.Said{Begun: map[string]codex.Begun{compact.Turn: {Line: id(6), Command: codex.Compact}, review.Turn: {Line: id(7), Command: codex.Review}}}); err != nil {
+		t.Fatal(err)
+	}
+	u, _ := v.Since(0)
+	var page []string
+	for _, entry := range u.Entries {
+		for _, e := range entry.Events {
+			switch {
+			case e.User != nil:
+				page = append(page, "> "+e.User.Text)
+			case e.Text != nil:
+				page = append(page, e.Text.Text)
+			case e.Boundary != nil:
+				page = append(page, "-- "+e.Boundary.Type)
+			case e.Notice != nil:
+				page = append(page, "! "+e.Notice.Code)
+			}
+		}
+	}
+	if got, want := strings.Join(page, " | "), "> First | Done. | > /tidy up | Tidied. | -- compaction | > /review the README | Review was interrupted. Please re-run /review and wait for it to complete. | ! interrupted | > Next | After."; got != want {
+		t.Errorf("the page has %s\nwant %s", got, want)
+	}
 	requests := stub.snapshot()
 	if len(requests) != 5 || !strings.Contains(mustJSON(requests[1].Input), "Put every book back.") || strings.Contains(mustJSON(requests[0].Input), "Put every book back.") {
 		t.Errorf("%d requests, the skill's %s", len(requests), mustJSON(requests[min(1, len(requests)-1)].Input))

@@ -48,7 +48,7 @@ func newAPI(t *testing.T) *apiFixture {
 	q := sendq.New(db, st, fake)
 	t.Cleanup(q.Close)
 	n := notify.New(db, st, &webpush.Sender{Key: a.Secrets.VAPID, Subject: "mailto:op@example.com"})
-	s := &Server{Auth: a, Store: db, State: st, Queue: q, Notify: n, Coords: fake, PublicURL: "https://hub.test"}
+	s := &Server{Auth: a, Store: db, State: st, Queue: q, Limits: hub.DefaultSendLimits(), Notify: n, Coords: fake, PublicURL: "https://hub.test"}
 	server := httptest.NewServer(s)
 	t.Cleanup(server.Close)
 	t.Cleanup(s.Close)

@@ -14,7 +14,7 @@ import (
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/box/wire"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
-	"github.com/afq984/noclip/internal/testherdr"
+	"github.com/afq984/noclip/internal/testbin"
 )
 
 // The first agent takes one line and closes its input but keeps running.
@@ -63,7 +63,7 @@ func realBox(t *testing.T) (*outputPeer, string) {
 	check(t, err)
 	l := os.NewFile(uintptr(fd), "box.sock")
 	defer l.Close()
-	cmd := mortal(exec.Command(testherdr.RequireBinary(t, "NOCLIP_BOX_BIN"), "--state", t.TempDir()))
+	cmd := mortal(exec.Command(testbin.RequireBinary(t, "NOCLIP_BOX_BIN"), "--state", t.TempDir()))
 	cmd.Env, cmd.Stderr, cmd.ExtraFiles = []string{"PATH=/usr/bin:/bin"}, os.Stderr, []*os.File{l}
 	check(t, cmd.Start())
 	path := launch.SocketPath(m.runtime, b.ID)

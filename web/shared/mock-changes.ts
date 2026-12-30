@@ -58,13 +58,15 @@ export class MockChanges {
       added: files.reduce((n, f) => n + f.added, 0), removed: files.reduce((n, f) => n + f.removed, 0),
     };
   }
-  private bytes(kept: Change) {
-    return kept.revisions.reduce((n, r) => n + new TextEncoder().encode(JSON.stringify(r.files)).length, 0);
+  /** A revision takes `least` of the room at least. */
+  private bytes(kept: Change, least = 0) {
+    return kept.revisions.reduce((n, r) => n + Math.max(least, new TextEncoder().encode(JSON.stringify(r.files)).length), 0);
   }
-  /** The changes of `change.listed`: the agent's, the newest first. `used` is of all there are. */
+  /** The changes of `change.listed`: the agent's, the newest first. `used` is of all the box has, or Host. */
   list(box: string, agent: string) {
     const changes: ChangeSummary[] = [];
-    const used = Object.values(this.changes).reduce((n, kept) => n + this.bytes(kept), 0);
+    const used = Object.entries(this.changes).reduce(
+      (n, [key, kept]) => n + (key.startsWith(`${box}/`) ? this.bytes(kept, 4096) : 0), 0);
     for (const [key, kept] of Object.entries(this.changes)) {
       if (!key.startsWith(`${box}/`) || kept.deleted
         || (kept.agent && kept.agent !== agent && !kept.revisions.some((r) => r.agent === agent))) continue;

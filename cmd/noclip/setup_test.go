@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/afq984/noclip/internal/testbin"
 	"github.com/afq984/noclip/internal/testherdr"
 	"golang.org/x/sys/unix"
 )
@@ -45,7 +46,7 @@ enable-linger)
 *) exit 2 ;;
 esac
 `), 0700)
-	return setupTest{home, config, home + "/.local/bin/noclip", config + "/systemd/user", testherdr.RequireBinary(t, "NOCLIP_BIN")}
+	return setupTest{home, config, home + "/.local/bin/noclip", config + "/systemd/user", testbin.RequireBinary(t, "NOCLIP_BIN")}
 }
 
 func (s setupTest) run(t *testing.T, fail string, wantErr bool) string {
@@ -203,7 +204,7 @@ func TestSetup(t *testing.T) {
 	hub := s.units + "/noclip.service"
 	box := s.units + "/noclip-box@.service"
 	host := s.units + "/noclip-host.service"
-	if !bytes.Equal(setupRead(t, host), setupRead(t, testherdr.Binary("NOCLIP_HOST_UNIT"))) {
+	if !bytes.Equal(setupRead(t, host), setupRead(t, testbin.Binary("NOCLIP_HOST_UNIT"))) {
 		t.Fatal("wrong host unit")
 	}
 	for _, line := range []string{"ExecStart=%h/.local/bin/noclip host start", "KillMode=control-group", "Restart=no",
@@ -213,7 +214,7 @@ func TestSetup(t *testing.T) {
 		}
 	}
 	if !bytes.Equal(setupRead(t, s.bin), setupRead(t, s.exe)) ||
-		!bytes.Equal(setupRead(t, box), setupRead(t, testherdr.Binary("NOCLIP_BOX_UNIT"))) {
+		!bytes.Equal(setupRead(t, box), setupRead(t, testbin.Binary("NOCLIP_BOX_UNIT"))) {
 		t.Fatal("wrong binary or box template")
 	}
 	unit := string(setupRead(t, hub))
@@ -413,8 +414,8 @@ func TestSetupPublishFailure(t *testing.T) {
 	}
 	defer contender.Close()
 	// Leave the box's and the host's up to date so only the hub unit needs a rename.
-	write(t, s.units+"/noclip-box@.service", setupRead(t, testherdr.Binary("NOCLIP_BOX_UNIT")), 0600)
-	write(t, s.units+"/noclip-host.service", setupRead(t, testherdr.Binary("NOCLIP_HOST_UNIT")), 0600)
+	write(t, s.units+"/noclip-box@.service", setupRead(t, testbin.Binary("NOCLIP_BOX_UNIT")), 0600)
+	write(t, s.units+"/noclip-host.service", setupRead(t, testbin.Binary("NOCLIP_HOST_UNIT")), 0600)
 	t.Cleanup(func() { beforeRename = func() error { return nil } })
 	for _, path := range []string{s.bin, s.units + "/noclip.service"} {
 		write(t, path, []byte("old"), 0600)

@@ -69,9 +69,12 @@ type lane struct {
 	await           time.Time
 	idle            time.Time
 }
-type Limits struct{ TextBytes, PerAgent, PerDevice, HubBytes int }
+type Limits struct {
+	hub.SendLimits
+	PerDevice, HubBytes int
+}
 
-func DefaultLimits() Limits { return Limits{16384, 8, 32, 4 << 20} }
+func DefaultLimits() Limits { return Limits{hub.DefaultSendLimits(), 32, 4 << 20} }
 
 type Queue struct {
 	Approvals     *approvals.Service

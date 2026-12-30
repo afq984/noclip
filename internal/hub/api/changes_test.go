@@ -34,8 +34,12 @@ func TestReviewChanges(t *testing.T) {
 		return read(t, c)
 	}
 	c.SetReadLimit(64 << 10)
-	if !strings.Contains(string(welcome["boxes"]), `"changes":true`) {
+	if !strings.Contains(string(welcome["boxes"]), `"boxChanges":true`) || !strings.Contains(string(welcome["boxes"]), `"changes":true`) {
 		t.Fatal(string(welcome["boxes"]))
+	}
+	send(t, c, map[string]any{"t": "change.list", "id": "boxed", "box": "b-one", "agent": "a"})
+	if m := read(t, c); get[string](m, "t") != "change.listed" || !strings.Contains(string(raw(m)), `"changes":[]`) {
+		t.Fatal(string(raw(m)))
 	}
 	list := func(id string) changes.List {
 		m := ask(id, "list", 0)
@@ -46,7 +50,7 @@ func TestReviewChanges(t *testing.T) {
 		check(t, json.Unmarshal(raw(m), &l))
 		return l
 	}
-	if l := list("l"); len(l.Changes) != 1 || l.Used != 3*int64(len(patch)) || l.Limit != changes.Limit || l.Changes[0].Bytes != 2*int64(len(patch)) || l.Changes[0].Revisions[0].Title != "second" ||
+	if l := list("l"); len(l.Changes) != 1 || l.Used != 3*changes.RevisionFloor || l.Limit != changes.Limit || l.Changes[0].Bytes != 2*int64(len(patch)) || l.Changes[0].Revisions[0].Title != "second" ||
 		l.Changes[0].Revisions[0].Agent != "b" || l.Changes[0].Revisions[1].Agent != "a" {
 		t.Fatal(l)
 	}
@@ -106,7 +110,7 @@ func TestReviewChanges(t *testing.T) {
 	}
 	fetch(content, 404, "")
 	fetch(comments, 404, "")
-	if l := list("empty"); len(l.Changes) != 0 || l.Used != int64(len(patch)) {
+	if l := list("empty"); len(l.Changes) != 0 || l.Used != changes.RevisionFloor {
 		t.Fatal(l)
 	}
 	if m := ask("gone", "open", 1); get[string](m, "code") != "not_found" {

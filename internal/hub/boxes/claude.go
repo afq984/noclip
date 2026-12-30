@@ -273,11 +273,9 @@ func stockText(s *start) string {
 		}
 		// Version 2 describes the commands available from the serving hub,
 		// just as otherHarness names the harnesses it currently offers.
-		if OffersChanges(s.Box) {
-			stock += " For changes worth the user's review, run `noclip-msg present --title \"…\" --jj REV` on its own in the foreground. " +
-				"Replace `--jj REV` with `OLD NEW` or omit it and pipe in `git diff`. " +
-				"It doesn't wait for feedback. Ask if you need an answer. After addressing comments, present again with `--change ID`."
-		}
+		stock += " For changes worth the user's review, run `noclip-msg present --title \"…\" --jj REV` on its own in the foreground. " +
+			"Replace `--jj REV` with `OLD NEW` or omit it and pipe in `git diff`. " +
+			"It doesn't wait for feedback. Ask if you need an answer. After addressing comments, present again with `--change ID`."
 	}
 	return stock + s.mounts
 }

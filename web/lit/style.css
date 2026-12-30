@@ -6415,9 +6415,13 @@ hub-sent-files:has(.file, .thumb + .thumb) {
     display: inline;
   }
 }
-.viewer--file[data-box-wait] [download] {
+.viewer--file[data-box-wait] [download],
+.viewer--file .reload:disabled {
   opacity: 0.5;
   cursor: default;
+}
+.viewer--file .reload:disabled:hover {
+  background: transparent;
 }
 .viewer--file .viewer-details small {
   color: var(--text-muted);

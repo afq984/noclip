@@ -4,6 +4,7 @@ go_library(
     name = "agy",
     srcs = [
         "decode.go",
+        "head.go",
         "history.go",
         "lines.go",
         "links.go",
@@ -29,6 +30,7 @@ go_test(
     name = "agy_test",
     srcs = [
         "decode_test.go",
+        "head_test.go",
         "history_test.go",
         "lines_test.go",
         "links_test.go",
@@ -43,6 +45,7 @@ go_test(
     embed = [":agy"],
     deps = [
         "//internal/hub/boxes/adapter",
+        "//internal/hub/boxes/agy/agytest",
         "//internal/transcript",
         "//internal/transcript/conv",
     ],

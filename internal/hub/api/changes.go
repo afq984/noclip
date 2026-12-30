@@ -13,13 +13,12 @@ import (
 	"github.com/afq984/noclip/internal/hub/changes"
 )
 
-func (s *Server) reviews(box string) bool {
-	return boxes.OffersChanges(box) && s.Boxes != nil && s.Boxes.Attach != nil
-}
+// reviews says the hub offers presented changes, in every box.
+func (s *Server) reviews() bool { return s.Boxes != nil && s.Boxes.Attach != nil }
 
 func (x *connection) changeRequest(id, op string, req map[string]json.RawMessage) {
 	box := get[string](req, "box")
-	if !x.s.reviews(box) {
+	if !x.s.reviews() {
 		x.err(id, "not_supported")
 		return
 	}
@@ -111,7 +110,7 @@ func (s *Server) serveChange(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	box, part := q.Get("box"), q.Get("part")
-	if !s.reviews(box) {
+	if !s.reviews() {
 		w.WriteHeader(404)
 		return
 	}

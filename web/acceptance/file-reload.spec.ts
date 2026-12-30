@@ -204,6 +204,10 @@ test("offline it's off", async ({ page }) => {
   await open(page, "a.txt", "before\n");
   await page.evaluate(() => window.__mockHub!.online(false));
   await expect(reload(page)).toBeDisabled();
+  // And looks it, under the pointer too.
+  await reload(page).hover({ force: true });
+  await expect(reload(page)).toHaveCSS("opacity", "0.5");
+  await expect(reload(page)).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await expect(row(page, 1)).toHaveText("before");
 });
 
