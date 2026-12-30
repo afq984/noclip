@@ -76,6 +76,35 @@ test("one the user stopped in the middle of work says it on its row too", async 
   await expect(page.getByText("Stopped while it was working.")).toHaveCount(1);
 });
 
+test("a Stop that the agent still answered is said at the end as one it didn't", async ({
+  page,
+}) => {
+  await open(page);
+  const banner = page.locator(".stopped-midway");
+  const byUser = { ...stopped.driver, userStopped: true as const };
+  // Stopped with nothing under way: no work was cut off.
+  await lists(page, { ...stopped, driver: byUser });
+  await expect(banner).toHaveCount(0);
+  await lists(page, { interrupted: "user" });
+  await expect(banner).toHaveText("Stopped while it was working.");
+  // A run that took its place and failed says its own, and an end by itself isn't the user's Stop.
+  await lists(page, {
+    driver: { ...byUser, state: "failed", reason: "start_failed" },
+  });
+  await expect(banner).toHaveCount(0);
+  await lists(page, {
+    driver: stopped.driver,
+    interrupted: "itself",
+  });
+  await expect(banner).toHaveCount(0);
+  await lists(page, {
+    status: "idle",
+    driver: { state: "live", run: "j-next" },
+    interrupted: "user",
+  });
+  await expect(banner).toHaveCount(0);
+});
+
 test("a row that reads Cut off keeps its line", async ({ page }) => {
   await open(page);
   await lists(page, {
