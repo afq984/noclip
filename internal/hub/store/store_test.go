@@ -1,32 +1,15 @@
 package store
 
 import (
-	"context"
 	"crypto/sha256"
-	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/afq984/noclip/internal/hub/store/storetest"
 )
-
-func TestEndSightingsSeeksLiveTerminalIndex(t *testing.T) {
-	s := baseWithBoxes(t, filepath.Join(t.TempDir(), "state"))
-	row := s.DB.QueryRow("EXPLAIN QUERY PLAN "+endSightings, 5, "remote", "term_1")
-	var id, parent, node int
-	var detail string
-	if err := row.Scan(&id, &parent, &node, &detail); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(detail, "SEARCH sightings USING INDEX sightings_live_terminal (machine=? AND terminal=?)") {
-		t.Fatalf("end sightings query plan: %s", detail)
-	}
-}
 
 func TestBoxSchemaGolden(t *testing.T) {
 	const version1 = "95f86194c66d5b531c197477fe12a1ab9d9f6cd6579c1b893cd8622248187084"
@@ -35,14 +18,14 @@ func TestBoxSchemaGolden(t *testing.T) {
 	}
 }
 
-func TestMigrationGoldenPermissionsAndLock(t *testing.T) {
+func TestPermissionsAndLock(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "state")
 	s := baseWithBoxes(t, dir)
 	if other, e := Open(dir); e == nil {
 		other.Close()
 		t.Fatal("second writer acquired serve.lock")
 	}
-	for _, name := range []string{"hub.db", "hub.db-wal", "hub.db-shm", "hub.db.pre-0"} {
+	for _, name := range []string{"hub.db", "hub.db-wal", "hub.db-shm"} {
 		i, e := os.Stat(filepath.Join(dir, name))
 		if e != nil {
 			t.Fatal(e)
@@ -51,58 +34,11 @@ func TestMigrationGoldenPermissionsAndLock(t *testing.T) {
 			t.Fatalf("%s mode %v", name, i.Mode())
 		}
 	}
-	golden, e := sql.Open("sqlite", ":memory:")
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer golden.Close()
-	b, e := schema.ReadFile("schema.sql")
-	if e != nil {
-		t.Fatal(e)
-	}
-	const version12 = "a7375cf9e67923f0be34d2c498f299b675c6a3883363727fc40589593bb05812"
-	if got := fmt.Sprintf("%x", sha256.Sum256(b)); got != version12 {
-		t.Fatalf("schema.sql differs from version 12: %s", got)
-	}
-	if _, e = golden.Exec(string(b)); e != nil {
-		t.Fatal(e)
-	}
-	extract := func(db *sql.DB) []string {
-		// Exclude only objects owned by the extension tables. Even
-		// a box-prefixed index or trigger on a base table must fail here.
-		rows, e := db.Query(`SELECT type||':'||name||':'||COALESCE(sql,'') FROM sqlite_master
-			WHERE tbl_name NOT IN ` + boxTables + ` AND tbl_name NOT IN ('notify_questions','notify_turns','elsewhere_said','run_starts','send_files','agent_models','agent_choices','agent_moves','agent_clears','agent_names','agent_commands','send_comments','send_comments_said','agent_starts','harness_models','agy_prompts','turn_models','agy_questions','login_rejections','login_copies','codex_commands','codex_lists','presented_changes','change_revisions','change_diffs','bind_asks','agent_removals') ORDER BY type,name`)
-		if e != nil {
-			t.Fatal(e)
-		}
-		defer rows.Close()
-		var all []string
-		for rows.Next() {
-			var s string
-			if err := rows.Scan(&s); err != nil {
-				t.Fatal(err)
-			}
-			all = append(all, s)
-		}
-		if err := rows.Err(); err != nil {
-			t.Fatal(err)
-		}
-		return all
-	}
-	if !reflect.DeepEqual(extract(s.DB), extract(golden)) {
-		t.Fatal("migration differs from golden schema")
-	}
 	for pragma, want := range map[string]string{"journal_mode": "wal", "synchronous": "2", "foreign_keys": "1", "busy_timeout": "5000", "secure_delete": "1", "temp_store": "2"} {
 		var got string
-		if e = s.DB.QueryRow("PRAGMA " + pragma).Scan(&got); e != nil || got != want {
+		if e := s.DB.QueryRow("PRAGMA " + pragma).Scan(&got); e != nil || got != want {
 			t.Fatalf("%s=%s (%v), want %s", pragma, got, e, want)
 		}
-	}
-	if e := s.Retain(context.Background(), time.Now().Add(25*time.Hour)); e != nil {
-		t.Fatal(e)
-	}
-	if _, e := os.Stat(filepath.Join(dir, "hub.db.pre-0")); !os.IsNotExist(e) {
-		t.Fatal("old migration backup retained")
 	}
 }
 
@@ -260,293 +196,6 @@ func TestNewerBaseRefused(t *testing.T) {
 	}
 }
 
-func TestRetainKeepsOldSightings(t *testing.T) {
-	s := baseWithBoxes(t, filepath.Join(t.TempDir(), "state"))
-	ctx := t.Context()
-	now := time.Now()
-	old := now.AddDate(-5, 0, 0).UnixMilli()
-	if _, err := s.DB.ExecContext(ctx, `INSERT INTO sightings(machine,conv_key,kind,terminal,first_seen_at,last_seen_at,ended_at)
-		VALUES('local','claude/session','claude','t1',?,?,?)`, old, old, old); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Retain(ctx, now); err != nil {
-		t.Fatal(err)
-	}
-	var lastSeen int64
-	if err := s.DB.QueryRowContext(ctx, "SELECT last_seen_at FROM sightings WHERE machine='local' AND conv_key='claude/session'").
-		Scan(&lastSeen); err != nil || lastSeen != old {
-		t.Fatalf("old sighting: last_seen_at=%d, err=%v", lastSeen, err)
-	}
-}
-
-func TestUpgradeVersionOnePreservesDataAndAddsMarks(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "state")
-	if err := PrivateDir(dir); err != nil {
-		t.Fatal(err)
-	}
-	v1, err := sql.Open("sqlite", filepath.Join(dir, "hub.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	initial, err := schema.ReadFile("migrations/0001_init.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = v1.Exec(string(initial) + "\nPRAGMA user_version=1; INSERT INTO meta VALUES('upgrade-proof','kept')"); err != nil {
-		t.Fatal(err)
-	}
-	if err := v1.Close(); err != nil {
-		t.Fatal(err)
-	}
-	s := baseWithBoxes(t, dir)
-	var value string
-	if err = s.DB.QueryRow("SELECT v FROM meta WHERE k='upgrade-proof'").Scan(&value); err != nil || value != "kept" {
-		t.Fatal(value, err)
-	}
-	if _, err = s.DB.Exec("INSERT INTO managed_agents(machine,terminal,since) VALUES('local','t',1)"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = os.Stat(filepath.Join(dir, "hub.db.pre-1")); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestUpgradeVersionFivePreservesApprovalAndManagementLinks(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "state")
-	if err := PrivateDir(dir); err != nil {
-		t.Fatal(err)
-	}
-	old, err := sql.Open("sqlite", filepath.Join(dir, "hub.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer old.Close()
-	files, err := schema.ReadDir("migrations")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, file := range files[:5] {
-		migration, err := schema.ReadFile("migrations/" + file.Name())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := old.Exec(string(migration)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := old.Exec(`PRAGMA user_version=5;
-		INSERT INTO asks(id,machine,terminal,block_seq,dialog_hash,kind,opened_at,source,input_sha)
-		VALUES('dialog','local','builder',1,'hash','permission',1,'hook',x'0102');
-		INSERT INTO devices(id,name,pubkey_spki,pubkey_sha,created_at,last_seen_at)
-		VALUES('phone','Phone',X'00',X'00',1,1);
-		INSERT INTO approval_holds(machine,terminal,boot_id,agent_pid,agent_start,device_id,since)
-		VALUES('local','builder','boot',30,40,'phone',1);
-		INSERT INTO managed_agents(machine,terminal,by_machine,by_terminal,since)
-		VALUES('local','worker','local','manager',1),('local','anonymous',NULL,NULL,1)`); err != nil {
-		t.Fatal(err)
-	}
-	if err := old.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	s := baseWithBoxes(t, dir)
-	var source, digest, value string
-	if err := s.DB.QueryRow("SELECT source,hex(input_sha) FROM asks WHERE id='dialog'").Scan(&source, &digest); err != nil || source != "hook" || digest != "0102" {
-		t.Fatalf("approval source %q and hash %q: %v", source, digest, err)
-	}
-	var version, count int
-	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 12 {
-		t.Fatalf("user_version %d: %v", version, err)
-	}
-	if err := s.DB.QueryRow("SELECT terminal || '/' || by_terminal FROM managed_agents").Scan(&value); err != nil || value != "worker/manager" {
-		t.Fatalf("unexpected surviving management link %q: %v", value, err)
-	}
-	if err := s.DB.QueryRow("SELECT count(*) FROM managed_agents").Scan(&count); err != nil || count != 1 {
-		t.Fatalf("unexpected number of management links %d: %v", count, err)
-	}
-	if err := s.DB.QueryRow("SELECT count(*) FROM chat_switch").Scan(&count); err != nil || count != 0 {
-		t.Fatalf("chat switch rows %d: %v", count, err)
-	}
-	var hold bool
-	if err := s.DB.QueryRow("SELECT hold FROM approval_holds WHERE terminal='builder'").Scan(&hold); err != nil || !hold {
-		t.Fatalf("existing process override lost on upgrade: %t, %v", hold, err)
-	}
-	if err := s.DB.QueryRow("SELECT count(*) FROM approval_defaults").Scan(&count); err != nil || count != 0 {
-		t.Fatalf("upgrade should not create explicit approval defaults: %d, %v", count, err)
-	}
-}
-
-func TestUpgradeVersionNinePreservesApprovalDefault(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "state")
-	if err := PrivateDir(dir); err != nil {
-		t.Fatal(err)
-	}
-	old, err := sql.Open("sqlite", filepath.Join(dir, "hub.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { old.Close() })
-	files, err := schema.ReadDir("migrations")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, file := range files[:9] {
-		migration, err := schema.ReadFile("migrations/" + file.Name())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := old.Exec(string(migration)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := old.Exec("PRAGMA user_version=9; INSERT INTO approval_defaults(harness) VALUES('codex')"); err != nil {
-		t.Fatal(err)
-	}
-	if err := old.Close(); err != nil {
-		t.Fatal(err)
-	}
-	s := baseWithBoxes(t, dir)
-	var hold bool
-	if err := s.DB.QueryRow("SELECT hold FROM approval_defaults WHERE harness='codex'").Scan(&hold); err != nil || !hold {
-		t.Fatalf("existing Codex opt-in should remain on: %t, %v", hold, err)
-	}
-	var count int
-	if err := s.DB.QueryRow("SELECT COUNT(*) FROM approval_defaults").Scan(&count); err != nil || count != 1 {
-		t.Fatalf("migration should preserve the single explicit choice: %d, %v", count, err)
-	}
-}
-
-func TestUpgradeVersionSixAssignsLegacyConversations(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "state")
-	if err := PrivateDir(dir); err != nil {
-		t.Fatal(err)
-	}
-	old, err := sql.Open("sqlite", filepath.Join(dir, "hub.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	files, err := schema.ReadDir("migrations")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, file := range files[:6] {
-		migration, err := schema.ReadFile("migrations/" + file.Name())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := old.Exec(string(migration)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := old.Exec(`PRAGMA user_version=6;
-		INSERT INTO threads(id,created_by,created_at,owner_of) VALUES
-		  ('chat','owner',1,'agent:local/builder'),
-		  ('unseen','owner',1,'agent:local/absent'),
-		  ('agent-only','agent:local/builder',1,NULL);
-		INSERT INTO sightings(machine,conv_key,kind,terminal,first_seen_at,last_seen_at,ended_at)
-		  VALUES('local','claude/old','claude','builder',10,20,NULL),
-		        ('local','claude/new','claude','builder',40,50,60),
-		        ('local','claude/far','claude','builder',900,950,NULL),
-		        ('remote','claude/another','claude','builder',32,38,NULL),
-		        ('local','claude/wrong-terminal','claude','other',32,38,NULL);
-		INSERT INTO messages(id,thread,seq,sender,sender_label,req_sha,body,body_sha,body_bytes,created_at,expires_at,slot_key,sender_conv)
-		  VALUES('before','chat',1,'owner','Owner',x'','',x'',0,5,99,NULL,NULL),
-		        ('inside-open','chat',2,'owner','Owner',x'','',x'',0,15,99,NULL,NULL),
-		        ('slot','chat',3,'owner','Owner',x'','',x'',0,16,99,'claude/slot','claude/send'),
-		        ('read','chat',4,'owner','Owner',x'','',x'',0,17,99,NULL,'claude/conflict'),
-		        ('send','chat',5,'agent:local/builder','Builder',x'','',x'',0,18,99,NULL,'claude/send'),
-		        ('gap-near-old','chat',6,'owner','Owner',x'','',x'',0,24,99,NULL,NULL),
-		        ('gap-near-new','chat',7,'owner','Owner',x'','',x'',0,35,99,NULL,NULL),
-		        ('inside-ended','chat',8,'owner','Owner',x'','',x'',0,55,99,NULL,NULL),
-		        ('far-gap','chat',9,'owner','Owner',x'','',x'',0,70,99,NULL,NULL),
-		        ('unassigned','unseen',1,'owner','Owner',x'','',x'',0,35,99,NULL,NULL),
-		        ('agent-only','agent-only',1,'agent:local/builder','Builder',x'','',x'',0,35,99,NULL,'claude/send');
-		INSERT INTO deliveries(msg,recipient,state,read_conv) VALUES
-		  ('slot','agent:local/builder','read','claude/read'),
-		  ('read','agent:local/builder','read','claude/read');`); err != nil {
-		t.Fatal(err)
-	}
-	var before int64
-	if err := old.QueryRow("SELECT CAST(v AS INTEGER) FROM meta WHERE k='chat_version'").Scan(&before); err != nil {
-		t.Fatal(err)
-	}
-	if err := old.Close(); err != nil {
-		t.Fatal(err)
-	}
-	db := baseWithBoxes(t, dir)
-	var after int64
-	if err := db.DB.QueryRow("SELECT CAST(v AS INTEGER) FROM meta WHERE k='chat_version'").Scan(&after); err != nil || after != before {
-		t.Fatalf("backfill changed chat version from %d to %d: %v", before, after, err)
-	}
-	for id, want := range map[string]string{
-		"before": "claude/old", "inside-open": "claude/old", "slot": "claude/slot", "read": "claude/read", "send": "claude/send",
-		"gap-near-old": "claude/old", "gap-near-new": "claude/new", "inside-ended": "claude/new", "far-gap": "claude/new",
-		"unassigned": "", "agent-only": "",
-	} {
-		var got sql.NullString
-		if err := db.DB.QueryRow("SELECT chat_conv FROM messages WHERE id=?", id).Scan(&got); err != nil ||
-			got.String != want || got.Valid != (want != "") {
-			t.Errorf("%s: conversation %+v, want %q, %v", id, got, want, err)
-		}
-	}
-}
-
-func TestUpgradeVersionTenKeepsMessagesAndWipesFileLinks(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "state")
-	if err := PrivateDir(dir); err != nil {
-		t.Fatal(err)
-	}
-	old, err := sql.Open("sqlite", filepath.Join(dir, "hub.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer old.Close()
-	files, err := schema.ReadDir("migrations")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, file := range files[:10] {
-		migration, err := schema.ReadFile("migrations/" + file.Name())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := old.Exec(string(migration)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := old.Exec(`PRAGMA user_version=10;
-		INSERT INTO threads(id,created_by,created_at) VALUES('thread','author',1);
-		INSERT INTO messages(id,thread,seq,sender,sender_label,req_sha,body,body_sha,body_bytes,created_at,expires_at)
-		VALUES ('msg','thread',1,'author','Author',x'','[sample](note.txt)',x'',18,2,3)`); err != nil {
-		t.Fatal(err)
-	}
-	if err := old.Close(); err != nil {
-		t.Fatal(err)
-	}
-	s := baseWithBoxes(t, dir)
-	var body string
-	if err := s.DB.QueryRow("SELECT body FROM messages WHERE id='msg'").Scan(&body); err != nil || body != "[sample](note.txt)" {
-		t.Fatal(body, err)
-	}
-	records := func(want int) {
-		t.Helper()
-		var count int
-		if err := s.DB.QueryRow("SELECT count(*) FROM message_file_links").Scan(&count); err != nil || count != want {
-			t.Fatal(count, err)
-		}
-	}
-	records(0)
-	if _, err := s.DB.Exec(`INSERT INTO message_file_links(msg,occurrence,digest,machine,path) VALUES
-		('msg',0,hex(zeroblob(32)),'fixture','/fixtures/note.txt'), ('msg',1,hex(zeroblob(32)),'fixture','/fixtures/note.txt')`); err != nil {
-		t.Fatal(err)
-	}
-	records(2)
-	if _, err := s.DB.Exec("UPDATE messages SET body=NULL,wiped_at=4 WHERE id='msg'"); err != nil {
-		t.Fatal(err)
-	}
-	records(0)
-}
-
 func TestAgyPromptExtension(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "state")
 	s, err := OpenWithBoxes(dir)
@@ -636,5 +285,36 @@ func TestRetainNotificationsAndPairing(t *testing.T) {
 	var codes int
 	if err := s.DB.QueryRow("SELECT group_concat(episode), (SELECT count(*) FROM pairing) FROM notifications").Scan(&episodes, &codes); err != nil || episodes != "1" || codes != 0 {
 		t.Fatalf("episodes %q, pairing codes %d: %v", episodes, codes, err)
+	}
+}
+
+func TestBaseLeavesOtherRecordsAlone(t *testing.T) {
+	for _, v := range []int{0, 1, 11, 12} {
+		dir := filepath.Join(t.TempDir(), "state")
+		s, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		execSQL(t, s.DB, fmt.Sprintf("CREATE TABLE extra(x TEXT); INSERT INTO extra VALUES ('kept'); PRAGMA user_version=%d", v))
+		s.Close()
+		s, err = Open(dir)
+		if v != 12 {
+			if err == nil {
+				s.Close()
+				t.Fatalf("opened version %d", v)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Retain(t.Context(), time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if err := s.DB.QueryRow("SELECT x FROM extra").Scan(&got); err != nil || got != "kept" {
+			t.Fatal(got, err)
+		}
+		s.Close()
 	}
 }

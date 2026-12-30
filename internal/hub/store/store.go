@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -190,15 +189,6 @@ func Version(ctx context.Context, c *sql.Conn) (int64, error) {
 	return v, err
 }
 
-// Keep the update on live rows even when SQLite favors the primary key.
-const endSightings = `UPDATE sightings INDEXED BY sightings_live_terminal
-	SET ended_at=? WHERE machine=? AND terminal=? AND ended_at IS NULL`
-
-func EndSightings(ctx context.Context, c *sql.Conn, machine, terminal string, at int64) error {
-	_, err := c.ExecContext(ctx, endSightings, at, machine, terminal)
-	return err
-}
-
 func (s *Store) Checkpoint() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -224,46 +214,27 @@ func (s *Store) migrate() error {
 	if v == latest {
 		return nil
 	}
-	backup := filepath.Join(s.dir, "hub.db.pre-"+strconv.Itoa(v))
-	if _, err := os.Stat(backup); errors.Is(err, os.ErrNotExist) {
-		// Reserve the backup path privately before VACUUM opens it.
-		f, e := os.OpenFile(backup, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		if e != nil {
-			return e
-		}
-		f.Close()
-		if _, e = s.DB.Exec("VACUUM INTO ?", backup); e != nil {
-			return e
-		}
+	if v != 0 {
+		return fmt.Errorf("unsupported database schema %d", v)
 	}
-	return s.Tx(context.Background(), func(c *sql.Conn) error {
-		for next := v + 1; next <= latest; next++ {
-			name := map[int]string{
-				1:  "migrations/0001_init.sql",
-				2:  "migrations/0002_managed.sql",
-				3:  "migrations/0003_channel.sql",
-				4:  "migrations/0004_channel_limits.sql",
-				5:  "migrations/0005_exact_asks.sql",
-				6:  "migrations/0006_chat.sql",
-				7:  "migrations/0007_sighting_indexes.sql",
-				8:  "migrations/0008_approval_defaults.sql",
-				9:  "migrations/0009_chat_conversations.sql",
-				10: "migrations/0010_approval_default_values.sql",
-				11: "migrations/0011_file_links.sql",
-				12: "migrations/0012_managed_managers.sql",
-			}[next]
-			b, err := schema.ReadFile(name)
-			if err != nil {
-				return err
-			}
-			if _, err = c.ExecContext(context.Background(), string(b)); err != nil {
-				return err
-			}
-			if _, err = c.ExecContext(context.Background(), fmt.Sprintf("PRAGMA user_version=%d", next)); err != nil {
-				return err
-			}
+	var n int
+	if err := s.DB.QueryRow("SELECT count(*) FROM sqlite_schema").Scan(&n); err != nil {
+		return err
+	}
+	if n != 0 {
+		return errors.New("unversioned database is not empty")
+	}
+	base, err := schema.ReadFile("schema.sql")
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	return s.Tx(ctx, func(c *sql.Conn) error {
+		if _, err := c.ExecContext(ctx, string(base)); err != nil {
+			return err
 		}
-		return nil
+		_, err := c.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", latest))
+		return err
 	})
 }
 
@@ -285,30 +256,8 @@ func (s *Store) Retain(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	paths, err := filepath.Glob(filepath.Join(s.dir, "hub.db.pre-*"))
-	if err != nil {
-		return err
-	}
-	for _, p := range paths {
-		i, e := os.Stat(p)
-		if e != nil {
-			return e
-		}
-		if now.Sub(i.ModTime()) > 24*time.Hour {
-			if e = os.Remove(p); e != nil {
-				return fmt.Errorf("remove migration backup: %w", e)
-			}
-		}
-	}
 	s.Checkpoint()
 	return nil
-}
-
-func (s *Store) ChatCheckpoint() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.lastCheckpoint = time.Now()
-	s.DB.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
 }
 
 func (s *Store) BlobDir() string { return filepath.Join(s.dir, "blobs") }

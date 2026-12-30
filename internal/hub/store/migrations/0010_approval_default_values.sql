@@ -1,1 +1,0 @@
-ALTER TABLE approval_defaults ADD COLUMN hold INTEGER NOT NULL DEFAULT 1 CHECK (hold IN (0, 1));

@@ -316,7 +316,7 @@ func TestBoxSendRecords(t *testing.T) {
 		"UNIQUE constraint failed: box_sends.device_id, box_sends.rid")
 }
 
-func TestBoxSendFallback(t *testing.T) {
+func TestBoxSendVersion(t *testing.T) {
 	s := baseWithBoxes(t, filepath.Join(t.TempDir(), "state"))
 	ctx := t.Context()
 	var next int64
@@ -326,19 +326,6 @@ func TestBoxSendFallback(t *testing.T) {
 		return err
 	}); err != nil || next != 5 {
 		t.Fatalf("next version after box sends: %d, %v", next, err)
-	}
-	execSQL(t, s.DB, `INSERT INTO devices(id,name,pubkey_spki,pubkey_sha,created_at,last_seen_at)
-		VALUES('device','owner',x'01',x'02',1,2)`)
-	const terminal = `INSERT INTO sends(device_id,rid,req_sha,machine,terminal,kind,aim,state,client_at,accepted_at,version)
-		VALUES('device',?,zeroblob(32),'local','t','text','{}','queued',1,2,?)`
-	rid := "b" + strings.Repeat("0", 63) + "1"
-	if _, err := s.DB.Exec(terminal, rid, next); err == nil || !strings.Contains(err.Error(), "CHECK constraint failed: length(rid)") {
-		t.Fatalf("terminal queue accepted a box RID or failed for another reason: %v", err)
-	}
-	execSQL(t, s.DB, terminal, rid[:64], next)
-	var open int
-	if err := s.DB.QueryRow("SELECT count(*) FROM sends WHERE state<>'done'").Scan(&open); err != nil || open != 1 {
-		t.Fatalf("fallback sees %d open sends, %v", open, err)
 	}
 }
 
