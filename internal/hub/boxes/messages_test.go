@@ -57,10 +57,6 @@ func TestMessagingByBox(t *testing.T) {
 		if s.StockVersion != 2 || !told {
 			t.Errorf("%s: version %d, %q", box, s.StockVersion, cmd.Args)
 		}
-		// The app shows the pictures of host agents only.
-		if shows := strings.Contains(strings.Join(cmd.Args, " "), "![what it shows](path)"); shows != (box == "host") {
-			t.Errorf("%s: %q", box, cmd.Args)
-		}
 		// Only an agent that another one started has a starter to tell.
 		for starter, reports := range map[string]bool{"": false, "a-1": true} {
 			c := start{startKey: startKey{Box: box, Job: "j-1"}, startIntent: attachIntent(), Session: firstLine, Starter: starter}
@@ -76,6 +72,25 @@ func TestMessagingByBox(t *testing.T) {
 		check(t, err)
 		if s.StockVersion != 2 || !strings.Contains(strings.Join(again.Args, " "), "noclip-msg list") {
 			t.Errorf("%s resumed: %q", box, again.Args)
+		}
+	}
+}
+
+// Every agent is told how the user gets to see a picture. Reading it first is of use only where the
+// hub finds what was read.
+func TestStockTextPicture(t *testing.T) {
+	for _, harness := range []string{"claude", "codex", "agy"} {
+		for _, box := range []string{launch.HostID, "b-one"} {
+			for _, version := range []int64{1, 2} {
+				want := " To show the user a picture, write ![what it shows](path)."
+				if harness == "claude" && box == launch.HostID {
+					want = " To show the user a picture, Read it, then write ![what it shows](path)."
+				}
+				s := start{startKey: startKey{Box: box}, startIntent: startIntent{Harness: harness}, Starter: "owner", StockVersion: version}
+				if text := stockText(&s); !strings.HasSuffix(text, want) {
+					t.Errorf("%s %s v%d: %q", harness, box, version, text)
+				}
+			}
 		}
 	}
 }

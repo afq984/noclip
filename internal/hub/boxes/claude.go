@@ -197,10 +197,6 @@ func claudeCommand(home string, s *start, msg messaging, state string) (client.C
 	// A chosen "default" is said: without it, the user's settings or the session's last
 	// model decide.
 	model = cmp.Or(s.model, s.Requested.Model, model)
-	stock := stockText(s)
-	if s.Box == launch.HostID { // the app shows a host agent's pictures
-		stock += " To show the user a picture, Read it, then write ![what it shows](path)."
-	}
 	operation := claude.Operation(s.Operation)
 	// A session noclip made itself can be made again under its ID. Claude Code
 	// refuses that for a session it has, so nothing can be written over.
@@ -210,7 +206,7 @@ func claudeCommand(home string, s *start, msg messaging, state string) (client.C
 	cmd, err := claude.Command(home, claude.Start{
 		Operation: operation, Session: s.Session, Snapshot: claude.Snapshot(s.SnapshotPolicy),
 		Folder: s.Resolved.Folder, Mode: s.Resolved.Mode, Model: model, Effort: cmp.Or(s.effort, s.Requested.Effort),
-		StockText: stock, Programs: msg.programs(s.Box),
+		StockText: stockText(s), Programs: msg.programs(s.Box),
 	})
 	if err == nil {
 		cmd.Env = append(cmd.Env, msg.env(s.Box, s.Job, state)...)
@@ -277,5 +273,11 @@ func stockText(s *start) string {
 			"Replace `--jj REV` with `OLD NEW` or omit it and pipe in `git diff`. " +
 			"It doesn't wait for feedback. Ask if you need an answer. After addressing comments, present again with `--change ID`."
 	}
-	return stock + s.mounts
+	// The app shows the file, from the box or the host. Of what Claude Code read on the host it
+	// also has the picture as it was then, for when the file is changed or gone (seePictures).
+	read := ""
+	if s.Box == launch.HostID && s.Harness == "claude" {
+		read = "Read it, then "
+	}
+	return stock + " To show the user a picture, " + read + "write ![what it shows](path)." + s.mounts
 }

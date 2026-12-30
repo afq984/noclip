@@ -1302,7 +1302,8 @@ A subagent's messages have no `from`.
   media, bytes}` if the agent Read that path in the same turn, before the text. Only texts within 16 MiB of
   the newest of a reading have it: one further back gets none. An app shows the file unless it has
   changed since the message or is gone, and then `seen`. At most 10 such links a text.
-- Host agents are told to Read a picture before they show it. One already running isn't, until it's started again.
+- Every new agent is told how to show a picture, and a Claude Code agent on the host to Read it first, for `seen`. An
+  older one of Claude Code's or Codex's is told once it's started again.
 
 **Conversations** (13c). `conv.open`, `conv.before`, `conv.fetch` and `conv.close` with the box's address as `m` serve
 what the hub makes of the agent's live output and its session file. `key` is the agent's own `conv.key`: the hub finds
