@@ -2301,7 +2301,24 @@ export class HubStore extends HubState {
     void this.flush();
     return p;
   }
+  // The field keeps its words until they are saved. Two presses before then must
+  // send them once, without blocking a different draft or another agent.
+  private submitting = new Set<string>();
   async compose(text = this.draft, resendOf?: string, preserveDraft = false) {
+    const key = JSON.stringify([this.draftKey, text]);
+    if (this.submitting.has(key)) return;
+    this.submitting.add(key);
+    try {
+      await this.submit(text, resendOf, preserveDraft);
+    } finally {
+      this.submitting.delete(key);
+    }
+  }
+  private async submit(
+    text: string,
+    resendOf: string | undefined,
+    preserveDraft: boolean,
+  ) {
     const a = this.agent;
     this.sendNoteState.set(undefined);
     this.agentStops.quiet();

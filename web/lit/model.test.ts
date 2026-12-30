@@ -2846,7 +2846,8 @@ test("offline, a message that couldn't be saved stays in its field and isn't que
       const queued = () =>
         whose === "box" ? model.boxSends.of(a).length : model.sends.length;
       model.setDraft("Precious words");
-      await model.compose();
+      // Until saving finishes a double click sees the same draft twice.
+      await Promise.all([model.compose(), model.compose()]);
       const said = `${whose}, saved: ${saves}`;
       assert.equal(model.draft, saves ? "" : "Precious words", said);
       assert.equal(queued(), saves ? 1 : 0, said);
