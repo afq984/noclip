@@ -94,10 +94,7 @@ for (const [device, viewport] of [
       );
       // Stop agent… is under the line. Where nothing is, there's no line either.
       await expect(sheet.locator(".sheet-end > *")).not.toHaveCount(0);
-      await open(
-        page,
-        "/a/box:host/a-1-stopped?mock=1&scenario=box-host-mixed",
-      );
+      await open(page, "/c/local/claude/fixture?mock=1&scenario=box-host");
       await page.getByRole("button", { name: "More" }).click();
       await expect(sheet).toContainText("Jump to prompt");
       await expect(sheet.locator(".sheet-end")).toHaveCount(0);

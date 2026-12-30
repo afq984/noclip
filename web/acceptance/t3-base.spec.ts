@@ -235,13 +235,13 @@ for (const touch of [false, true])
     expect(misses).toEqual([]);
     await page.mouse.click(rowBox.x + 3, field.y + line);
     await expect(typed.locator('input[type="radio"]')).toBeChecked();
-    // Queue keeps the Send arrow; its state line sits inside the composer card.
+    // Answer keeps the Send arrow; its state line sits inside the composer card.
     await page.getByTestId("composer-input").fill("Later");
     await expect(
       page.locator(".composer .send svg path").first(),
     ).toHaveAttribute("d", "M10 16V4.5M5 9.5l5-5 5 5");
     await expect(page.locator(".composer #composer-hint")).toHaveText(
-      /Goes in once the question is answered/i,
+      /Answers the question, instead of the options/i,
     );
   });
 
