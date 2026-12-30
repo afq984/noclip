@@ -1,21 +1,11 @@
-load("@rules_go//go:def.bzl", "go_library", "go_test")
+load("@rules_go//go:def.bzl", "go_library")
 
 go_library(
     name = "coordapi",
     srcs = [
-        "approval.go",
         "files.go",
-        "normalize.go",
         "types.go",
-        "unicode_tables.go",
     ],
     importpath = "github.com/afq984/noclip/internal/coordapi",
     visibility = ["//:__subpackages__"],
-    deps = ["//internal/agentwire"],
-)
-
-go_test(
-    name = "coordapi_test",
-    srcs = ["types_test.go"],
-    embed = [":coordapi"],
 )

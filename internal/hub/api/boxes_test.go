@@ -17,6 +17,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/history"
+	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/coder/websocket"
 )
 
@@ -815,7 +816,7 @@ func TestBoxDelete(t *testing.T) {
 	f.s.State.Box(b)
 	f.s.State.BoxAgents(b.Box, []hub.Agent{a})
 	_, listed := f.s.State.Get(a.M, a.Term)
-	if d := read(t, c); len(get[[]hub.AgentRef](d, "remove")) != 1 || listed {
+	if d := read(t, c); len(get[[]state.Removed](d, "remove")) != 1 || listed {
 		t.Fatal(d)
 	}
 	b.Phase = "removed"

@@ -1,46 +1,9 @@
 package agentwire
 
 import (
-	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"fmt"
-	"io"
 	"strings"
 )
-
-const MaxAskInput = 192 << 10
-
-type AskRequest struct {
-	Event          string          `json:"event"`
-	SessionID      string          `json:"session_id"`
-	TurnID         string          `json:"turn_id,omitempty"`
-	Cwd            string          `json:"cwd,omitempty"`
-	PermissionMode string          `json:"permission_mode,omitempty"`
-	AgentID        string          `json:"agent_id,omitempty"` // the subagent that asks
-	ToolName       string          `json:"tool_name"`
-	Raw            json.RawMessage `json:"tool_input"`
-	InputSHA       string          `json:"inputSha"`
-}
-
-type AskOpen struct {
-	Event     string          `json:"event"`
-	SessionID string          `json:"session_id"`
-	TurnID    string          `json:"turn_id,omitempty"`
-	Tool      Tool            `json:"tool"`
-	Input     json.RawMessage `json:"input,omitempty"`
-	Questions []Question      `json:"questions,omitempty"`
-	Targets   []string        `json:"targets,omitempty"`
-	InputSHA  string          `json:"inputSha"`
-	CallID    string          `json:"callId,omitempty"`
-	Clipped   bool            `json:"clipped,omitempty"`
-}
-
-type Tool struct {
-	Name string `json:"name"`
-	Kind string `json:"kind"`
-}
 
 type Question struct {
 	Header      string           `json:"header,omitempty"`
@@ -61,19 +24,7 @@ type Answer struct {
 	Text  string `json:"text,omitempty"`
 }
 
-type AskMode struct {
-	Mode string `json:"mode"`
-	Ask  string `json:"ask,omitempty"`
-}
-
-type Decision struct {
-	InputSHA string   `json:"inputSha"`
-	Behavior string   `json:"behavior"`
-	Message  string   `json:"message,omitempty"`
-	Answers  []Answer `json:"answers,omitempty"`
-}
-
-// AskDisplay renders tool text independently of the raw input used for the digest.
+// AskDisplay makes control characters in questions and answers visible.
 func AskDisplay(text string) string {
 	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 	var display strings.Builder
@@ -97,23 +48,6 @@ func AskDisplay(text string) string {
 // on one line for download attributes, headers, and the attachment cache.
 func FilenameDisplay(name string) string {
 	return strings.NewReplacer("\n", "␊", "\t", "␉").Replace(AskDisplay(name))
-}
-
-func AskHash(tool string, raw json.RawMessage) string {
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	var input any
-	if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF {
-		return ""
-	}
-	var canonical bytes.Buffer
-	encoder := json.NewEncoder(&canonical)
-	encoder.SetEscapeHTML(false)
-	if encoder.Encode(map[string]any{"tool_name": tool, "tool_input": input}) != nil {
-		return ""
-	}
-	hash := sha256.Sum256(bytes.TrimSuffix(canonical.Bytes(), []byte{'\n'}))
-	return hex.EncodeToString(hash[:])
 }
 
 // QuestionAnswers validates the complete answer and maps picks to the supplied labels.
@@ -151,20 +85,4 @@ func QuestionAnswers(questions []Question, answers []Answer) (map[string]string,
 		values[q.Question] = strings.Join(labels, ", ")
 	}
 	return values, len(values) == len(questions)
-}
-
-// AskAck says that the hook wrote the decision. Shown means that the coordinator
-// saw the dialog still open just before.
-type AskAck struct {
-	Shown bool `json:"shown,omitempty"`
-}
-
-type AskResult struct {
-	SessionID string            `json:"session_id"`
-	CallID    string            `json:"callId,omitempty"`
-	Answers   map[string]string `json:"answers,omitempty"`
-	Terminal  bool              `json:"terminal,omitempty"`
-	// Source is whose decision Claude used: "hook", or another word for the terminal.
-	// It is empty when the transcript doesn't say.
-	Source string `json:"source,omitempty"`
 }

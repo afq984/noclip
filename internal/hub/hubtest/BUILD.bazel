@@ -6,11 +6,9 @@ go_library(
     importpath = "github.com/afq984/noclip/internal/hub/hubtest",
     visibility = ["//:__subpackages__"],
     deps = [
-        "//internal/coordapi",
         "//internal/hub",
         "//internal/hub/auth",
         "//internal/hub/secrets",
         "//internal/hub/store",
-        "//internal/hub/store/storetest",
     ],
 )

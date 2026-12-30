@@ -40,7 +40,7 @@ func newAPI(t *testing.T) *apiFixture {
 	a := hubtest.Auth(t, db)
 	device, key := hubtest.Pair(t, a, "Phone")
 	st := state.New()
-	fake := &hubtest.Fake{Up: true}
+	fake := &hubtest.Fake{}
 	n := notify.New(db, st, &webpush.Sender{Key: a.Secrets.VAPID, Subject: "mailto:op@example.com"})
 	s := &Server{Auth: a, Store: db, State: st, Limits: hub.DefaultSendLimits(), Notify: n, Local: fake, PublicURL: "https://hub.test"}
 	server := httptest.NewServer(s)

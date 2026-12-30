@@ -4,14 +4,12 @@ go_library(
     name = "agentwire",
     srcs = [
         "ask.go",
-        "chat.go",
-        "filelinks.go",
+        "files.go",
         "name.go",
         "wire.go",
     ],
     importpath = "github.com/afq984/noclip/internal/agentwire",
     visibility = ["//:__subpackages__"],
-    deps = ["//internal/filelink"],
 )
 
 go_test(

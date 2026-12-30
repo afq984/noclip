@@ -5,8 +5,4 @@ go_library(
     srcs = ["model.go"],
     importpath = "github.com/afq984/noclip/internal/hub",
     visibility = ["//:__subpackages__"],
-    deps = [
-        "//internal/agentwire",
-        "//internal/coordapi",
-    ],
 )

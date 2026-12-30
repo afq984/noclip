@@ -16,7 +16,6 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/box/creds"
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/api"
@@ -101,8 +100,13 @@ func (h hubServing) boxPaths() (state string, protect []string, err error) {
 	need("program staging folder", dataHome+"/noclip/box-staging")
 	need("herdr folder", configHome+"/herdr")
 	socket("herdr socket", cmp.Or(os.Getenv("HERDR_SOCKET_PATH"), filepath.Join(configHome, "herdr", "herdr.sock")))
-	for _, p := range agentwire.SocketCandidates() {
+	if p := os.Getenv("NOCLIP_AGENT_SOCK"); p != "" {
 		socket("agent socket", p)
+	} else {
+		if runtime := os.Getenv("XDG_RUNTIME_DIR"); runtime != "" {
+			socket("agent socket", filepath.Join(runtime, "noclip", "agent.sock"))
+		}
+		socket("agent socket", filepath.Join(xdg("XDG_STATE_HOME", ".local/state"), "noclip", "run", "agent.sock"))
 	}
 	if p := os.Getenv("SSH_AUTH_SOCK"); p != "" {
 		socket("SSH_AUTH_SOCK", p)

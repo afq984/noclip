@@ -1,6 +1,4 @@
-// Package hub defines the phone-facing model and coordinator connection interfaces.
-// Coordinator wire types live exclusively in internal/coordapi; these views add
-// hub identity/episodes and project coordinator values for the phone.
+// Package hub defines the model sent to the app.
 package hub
 
 import (
@@ -8,9 +6,6 @@ import (
 	"crypto/rand"
 	"encoding/base32"
 	"encoding/json"
-
-	"github.com/afq984/noclip/internal/agentwire"
-	"github.com/afq984/noclip/internal/coordapi"
 )
 
 // SendLimits apply to the first message as well as later sends.
@@ -26,174 +21,9 @@ type Coordinator interface {
 	Call(context.Context, string, any, any) error
 	Watch(context.Context, string, any) (Stream, error)
 }
-type Coordinators interface {
-	Get(string) (Coordinator, bool)
-}
 type Conv struct {
 	Key      string `json:"key"`
 	Liveness string `json:"liveness,omitempty"`
-}
-type AskHold struct {
-	Until int64 `json:"until"`
-}
-type ApprovalSettings struct {
-	ProcessUnavailable bool `json:"processUnavailable,omitempty"`
-	Hold               bool `json:"hold"`
-	DefaultHold        bool `json:"defaultHold,omitempty"`
-	Overridden         bool `json:"overridden,omitempty"`
-}
-
-func (a ApprovalSettings) WithDefault(hold bool) ApprovalSettings {
-	a.DefaultHold = hold
-	if !a.Overridden && !a.ProcessUnavailable {
-		a.Hold = hold
-	}
-	return a
-}
-
-type ApprovalDefault struct {
-	Kind            string `json:"kind"`
-	Name            string `json:"name"`
-	Hold            bool   `json:"hold"`
-	HoldShowsDialog bool   `json:"holdShowsDialog"`
-}
-type Capabilities struct {
-	Hold            bool `json:"hold"`
-	TypedAnswers    bool `json:"typedAnswers"`
-	HoldShowsDialog bool `json:"holdShowsDialog"`
-}
-
-type Harness struct {
-	Name            string
-	Caps            Capabilities
-	HoldUnavailable string
-	Allow, Deny     string
-	permissionTool  string
-}
-
-var harnesses = []struct {
-	kind string
-	Harness
-}{
-	{"claude", Harness{
-		Name: "Claude", Caps: Capabilities{Hold: true, TypedAnswers: true, HoldShowsDialog: true},
-		Allow: "Yes", Deny: "No",
-	}},
-	{"codex", Harness{
-		Name: "Codex", Caps: Capabilities{Hold: true, TypedAnswers: true},
-		Allow: "Approve once", Deny: "Reject", permissionTool: "exec",
-	}},
-	{"agy", Harness{Name: "Antigravity", HoldUnavailable: "agy_approvals", Allow: "Yes", Deny: "No"}},
-}
-
-func HarnessFor(kind string) Harness {
-	for _, h := range harnesses {
-		if h.kind == kind {
-			return h.Harness
-		}
-	}
-	return Harness{Name: "Agent", HoldUnavailable: "unsupported", Allow: "Yes", Deny: "No"}
-}
-
-func ApprovalDefaults(choices map[string]bool) []ApprovalDefault {
-	defaults := []ApprovalDefault{}
-	for _, h := range harnesses {
-		if h.Caps.Hold {
-			hold, explicit := choices[h.kind]
-			if !explicit {
-				hold = h.Caps.HoldShowsDialog
-			}
-			defaults = append(defaults, ApprovalDefault{h.kind, h.Name, hold, h.Caps.HoldShowsDialog})
-		}
-	}
-	return defaults
-}
-
-func (h Harness) PermissionBadge(tool *agentwire.Tool) string {
-	if h.permissionTool == "" {
-		return ""
-	}
-	name := h.permissionTool
-	if tool != nil && tool.Kind == "codex_patch" {
-		name = "apply_patch"
-	}
-	return h.Name + " · " + name
-}
-
-type Dialog struct {
-	ApprovalMatch *coordapi.ApprovalMatch `json:"-"`
-	Lines         int                     `json:"lines,omitempty"`
-	Source        string                  `json:"source,omitempty"`
-	InputSHA      string                  `json:"inputSha,omitempty"`
-	Prev          string                  `json:"prev,omitempty"`
-	FallbackCause string                  `json:"fallbackCause,omitempty"`
-	State         string                  `json:"state,omitempty"`
-	Tool          *agentwire.Tool         `json:"tool,omitempty"`
-	Input         json.RawMessage         `json:"input,omitempty"`
-	More          bool                    `json:"more,omitempty"`
-	Questions     []agentwire.Question    `json:"questions,omitempty"`
-	Hold          *AskHold                `json:"hold,omitempty"`
-	HookOnly      bool                    `json:"-"`
-	ID            string                  `json:"id,omitempty"`
-	Hash          string                  `json:"hash"`
-	Exact         string                  `json:"exact"`
-	Kind          string                  `json:"kind"`
-	Badge         string                  `json:"badge,omitempty"`
-	Parsed        bool                    `json:"parsed"`
-	Title         string                  `json:"title"`
-	Subject       string                  `json:"subject,omitempty"`
-	Question      string                  `json:"question,omitempty"`
-	Options       []Option                `json:"options"`
-	FooterKeys    []string                `json:"footerKeys,omitempty"`
-	Multi         *[2]int                 `json:"multi,omitempty"`
-	CallID        string                  `json:"callId,omitempty"`
-	OpenedAt      int64                   `json:"openedAt,omitempty"`
-	AsOf          int64                   `json:"asOf,omitempty"`
-}
-type Option struct {
-	ScreenRole string `json:"-"`
-	Reason     bool   `json:"reason,omitempty"`
-	Clipped    bool   `json:"clipped,omitempty"`
-	Hint       string `json:"hint,omitempty"`
-	N          string `json:"n"`
-	Key        string `json:"key,omitempty"`
-	Label      string `json:"label"`
-	Role       string `json:"role"`
-	Def        bool   `json:"def,omitempty"`
-	NeedsText  bool   `json:"needsText,omitempty"`
-}
-type Answered struct {
-	Elsewhere bool   `json:"elsewhere,omitempty"`
-	Typed     bool   `json:"typed,omitempty"`
-	Dialog    string `json:"dialog"`
-	By        string `json:"by"`
-	Label     string `json:"label"`
-	At        int64  `json:"at"`
-}
-type AgentRef struct {
-	M    string `json:"m"`
-	Term string `json:"term"`
-}
-type Managed struct {
-	By   *AgentRef `json:"by,omitempty"`
-	Away bool      `json:"away,omitempty"`
-}
-
-func (a Agent) Quiet() bool {
-	return a.Managed != nil && !a.Managed.Away
-}
-
-type ChatView struct {
-	State    string `json:"state"`
-	Reason   string `json:"reason,omitempty"`
-	Since    int64  `json:"since,omitempty"`
-	IdleWake bool   `json:"idleWake"`
-	Unread   int    `json:"unread,omitempty"`
-}
-type ChatQuestion struct {
-	Msg  string `json:"msg"`
-	Text string `json:"text"`
-	At   int64  `json:"at"`
 }
 
 // BoxRef names a box's agent. Its M is "box:" + Box and its Term is Agent.
@@ -237,9 +67,8 @@ type BadLine struct {
 func (d *Driver) Ended() bool { return d != nil && (d.State == "stopped" || d.State == "failed") }
 
 type Agent struct {
-	Process coordapi.AgentProcess `json:"-"`
-	Box     *BoxRef               `json:"box,omitempty"`
-	Driver  *Driver               `json:"driver,omitempty"`
+	Box    *BoxRef `json:"box,omitempty"`
+	Driver *Driver `json:"driver,omitempty"`
 	// SessionID is what the harness's Terminal command takes in the folder Cwd, once
 	// something was said to the agent.
 	SessionID string `json:"sessionId,omitempty"`
@@ -279,43 +108,24 @@ type Agent struct {
 	// was told of has ended, nil where there was nothing or the hub can't tell.
 	Left *LeftRunning `json:"left,omitempty"`
 
-	ScreenCheck   string           `json:"-"`
-	ScreenClear   bool             `json:"-"`
-	Approvals     ApprovalSettings `json:"approvals"`
-	AgentName     string           `json:"-"`
-	PaneLabel     string           `json:"-"`
-	Pane          string           `json:"-"`
-	Managed       *Managed         `json:"managed,omitempty"`
-	Answered      *Answered        `json:"answered,omitempty"`
-	M             string           `json:"m"`
-	Term          string           `json:"term"`
-	Kind          string           `json:"kind"`
-	HarnessName   string           `json:"harnessName"`
-	Capabilities  Capabilities     `json:"capabilities"`
-	AgyMode       string           `json:"agyMode,omitempty"`
-	CodexMode     string           `json:"codexMode,omitempty"`
-	Name          string           `json:"name"`
-	Renamed       Renamed          `json:"renamed,omitzero"` // a box's or host's agent whose name was given since its start
-	Label         string           `json:"label,omitempty"`
-	Title         string           `json:"title,omitempty"`
-	Cwd           string           `json:"cwd,omitempty"`
-	Status        string           `json:"status"`
-	StateSeq      int64            `json:"stateSeq"`
-	CompletionSeq int64            `json:"completionSeq"`
-	Since         int64            `json:"since,omitempty"` // left out when unknown, as asOf is
-	TurnStartedAt int64            `json:"turnStartedAt,omitempty"`
-	SettledAt     int64            `json:"settledAt,omitempty"`
-	Conv          *Conv            `json:"conv,omitempty"`
-	Transcript    bool             `json:"transcript"`
-	Chat          *ChatView        `json:"chat,omitempty"`
-	ChatQuestion  *ChatQuestion    `json:"chatQuestion,omitempty"`
-	UnreadChat    int              `json:"unreadChat,omitempty"`
-	ChatLine      string           `json:"-"`
-	Ask           *Dialog          `json:"ask,omitempty"`
-	Line2         json.RawMessage  `json:"line2,omitempty"`
-	Queued        int              `json:"queued"`
-	Stale         bool             `json:"stale"`
-	AsOf          int64            `json:"asOf,omitempty"`
+	M             string          `json:"m"`
+	Term          string          `json:"term"`
+	Kind          string          `json:"kind"`
+	HarnessName   string          `json:"harnessName"`
+	Name          string          `json:"name"`
+	Renamed       Renamed         `json:"renamed,omitzero"` // a box's or host's agent whose name was given since its start
+	Label         string          `json:"label,omitempty"`
+	Title         string          `json:"title,omitempty"`
+	Cwd           string          `json:"cwd,omitempty"`
+	Status        string          `json:"status"`
+	CompletionSeq int64           `json:"completionSeq"`
+	Since         int64           `json:"since,omitempty"` // left out when unknown, as asOf is
+	Conv          *Conv           `json:"conv,omitempty"`
+	Transcript    bool            `json:"transcript"`
+	Line2         json.RawMessage `json:"line2,omitempty"`
+	Queued        int             `json:"queued"`
+	Stale         bool            `json:"stale"`
+	AsOf          int64           `json:"asOf,omitempty"`
 }
 
 // Renamed says who gave an agent its name since it started, "user" or "agent",
@@ -471,26 +281,6 @@ type ModelChoice struct {
 	// DefaultEffort is the one that goes with the model where none is picked. Without it the
 	// harness settles that.
 	DefaultEffort string `json:"defaultEffort,omitempty"`
-}
-
-type Machine struct {
-	M     string `json:"m"`
-	Label string `json:"label"`
-	State string `json:"state"`
-	Since int64  `json:"since,omitempty"`
-	Error string `json:"error,omitempty"`
-}
-type Frame struct {
-	Rev         int64             `json:"-"`
-	Terminal    string            `json:"terminal,omitempty"`
-	Hash        string            `json:"hash"`
-	Stable      string            `json:"stable"`
-	DialogExact string            `json:"dialogExact"`
-	Scrolled    bool              `json:"scrolled"`
-	At          int64             `json:"at"`
-	Styles      json.RawMessage   `json:"styles"`
-	Lines       []json.RawMessage `json:"lines"`
-	RowHashes   []string          `json:"rowHashes"`
 }
 
 func ID(prefix string, n int) string {
