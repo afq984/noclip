@@ -52,8 +52,6 @@ go_library(
     importpath = "github.com/afq984/noclip/cmd/noclip",
     visibility = ["//visibility:private"],
     deps = [
-        "//internal/agentcli",
-        "//internal/agentcli/codexinstall",
         "//internal/agentwire",
         "//internal/box/creds",
         "//internal/box/launch",

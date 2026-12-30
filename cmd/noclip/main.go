@@ -9,8 +9,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/afq984/noclip/internal/agentcli"
-	"github.com/afq984/noclip/internal/agentcli/codexinstall"
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/fileview"
 	"github.com/afq984/noclip/internal/hub"
@@ -348,23 +346,6 @@ func xdg(env, fallback string) string {
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, fallback)
 }
-func observedCodexModes(ctx context.Context) []agentcli.CodexMode {
-	runtime := os.Getenv("XDG_RUNTIME_DIR")
-	if runtime == "" {
-		runtime = xdg("XDG_STATE_HOME", ".local/state")
-	}
-	ctx, cancel := context.WithTimeout(ctx, time.Second)
-	defer cancel()
-	data, err := admin.Call(ctx, filepath.Join(runtime, "noclip", "admin.sock"), admin.Request{Method: "integrations.codex_modes"})
-	if err != nil {
-		return nil
-	}
-	var modes []agentcli.CodexMode
-	if json.Unmarshal(data, &modes) != nil {
-		return nil
-	}
-	return modes
-}
 
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == boxes.FolderWorkerArg {
@@ -419,21 +400,6 @@ func main() {
 			err = launch.Host(c)
 		}
 		startFailed("host", launch.HostID, err)
-	}
-	if len(os.Args) > 1 && os.Args[1] == "integrations" {
-		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-		code := agentcli.Integrations(ctx, os.Args[2:], os.Stdout, os.Stderr, agentcli.CodexIntegration{
-			Edit: codexinstall.Edit, ValidLauncher: codexinstall.ValidLauncher, Modes: observedCodexModes,
-		})
-		cancel()
-		os.Exit(code)
-	}
-	if agentcli.Handles(os.Args[1:]) {
-		signal.Ignore(syscall.SIGPIPE)
-		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-		code := agentcli.Run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
-		cancel()
-		os.Exit(code)
 	}
 	if e := run(); e != nil {
 		fmt.Fprintln(os.Stderr, e)
@@ -726,19 +692,6 @@ func run() error {
 			return map[string]int{"released": approvalService.ReleaseAgent(target)}, nil
 		case "agents.manage", "agents.unmanage":
 			return admin.Agents(ctx, registry, r)
-		case "integrations.codex_modes":
-			modes := []agentcli.CodexMode{}
-			for _, agent := range registry.All() {
-				if agent.Kind != "codex" || agent.Stale || agent.Box != nil {
-					continue
-				}
-				mode := agent.CodexMode
-				if mode == "" {
-					mode = "unknown"
-				}
-				modes = append(modes, agentcli.CodexMode{Machine: agent.M, Terminal: agent.Term, Mode: mode})
-			}
-			return modes, nil
 		case "doctor":
 			stats, err := agentChannel.Stats(ctx)
 			if err != nil {

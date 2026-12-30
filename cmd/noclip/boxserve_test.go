@@ -130,7 +130,7 @@ func (s *serveEnv) up() {
 		socket = s.env["XDG_STATE_HOME"]
 	}
 	for until := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if _, err := admin.Call(s.t.Context(), socket+"/noclip/admin.sock", admin.Request{Method: "integrations.codex_modes"}); err == nil {
+		if _, err := admin.Call(s.t.Context(), socket+"/noclip/admin.sock", admin.Request{Method: "doctor"}); err == nil {
 			return
 		}
 		select {

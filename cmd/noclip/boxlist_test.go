@@ -239,11 +239,6 @@ func TestServeTellsTheAppAboutBoxes(t *testing.T) {
 				if got := listedAgents(agents); got != "box:b-1 a-1 failed false" {
 					t.Fatalf("agents: %q, boxes: %s", got, snapshot["boxes"])
 				}
-				// Only a terminal's Codex has a mode to report.
-				modes, err := admin.Call(t.Context(), s.env["XDG_RUNTIME_DIR"]+"/noclip/admin.sock", admin.Request{Method: "integrations.codex_modes"})
-				if err != nil || string(modes) != "[]" {
-					t.Fatal(string(modes), err)
-				}
 			} else if string(snapshot["boxes"]) != want {
 				t.Fatalf("boxes: %s", snapshot["boxes"])
 			}
