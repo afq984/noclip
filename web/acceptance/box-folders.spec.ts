@@ -361,6 +361,156 @@ for (const further of ["Show more", "a page that follows"] as const)
     await expect(use).toBeEnabled();
   });
 
+/** What a box's listing can be refused with, and what is said of it. */
+const refusals = [
+  ["missing", "No such folder: ~/d/shop/internal"],
+  ["not_folder", "Not a folder: ~/d/shop/internal"],
+  ["no_access", "No access to ~/d/shop/internal"],
+  ["slow", "This folder took too long to read."],
+  ["busy", "noclip is busy with other folders."],
+  ["failed", "Box api gave no usable answer"],
+  ["recovering", "Box api isn't ready yet."],
+  ["restart", "Box api was started before noclip could open its folders."],
+] as const;
+/** The request that gets the refusal. */
+const stages = [
+  "the first page",
+  "Show more",
+  "the first page after reconnecting",
+  "a following page after reconnecting",
+] as const;
+
+for (const stage of stages)
+  for (const [why, words] of refusals)
+    test(`${stage} refused (${why}): the folder can't be used`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(sizes[0]!);
+      await setUp(page);
+      const sheet = await pages(page);
+      const more = sheet.getByRole("button", { name: "Show more" });
+      const use = sheet.locator(".folder-use");
+      if (stage === "a following page after reconnecting") {
+        await more.click();
+        await expect(rows(page)).toHaveCount(4);
+      }
+      await expect(use).toBeEnabled();
+      const later = stage === "Show more" || stage.startsWith("a following");
+      const reconnects = stage.endsWith("after reconnecting");
+      if (reconnects) {
+        await page.evaluate(() => window.__mockHub!.online(false));
+        await expect(use).toBeDisabled();
+      }
+      await page.evaluate(
+        ([why, later]) => {
+          const hub = window.__mockHub!;
+          if (why === "recovering" || why === "restart")
+            return hub.boxUnlisted("b-api", why, later);
+          const refusal = {
+            why,
+            folder: "~/d/shop/internal",
+            ...(later ? { later: true as const } : {}),
+          };
+          hub.refuseBoxFolder("b-api", refusal);
+          // A busy hub is asked once more.
+          if (why === "busy") hub.refuseBoxFolder("b-api", refusal);
+        },
+        [why, later] as const,
+      );
+      if (reconnects) await page.evaluate(() => window.__mockHub!.online(true));
+      else if (stage === "Show more") await more.click();
+      else {
+        await apart(page);
+        await typePath(page, "~/d/shop/internal");
+      }
+      // A box from before lists no folders: the sheet asks for a typed path instead, and the
+      // folder that was shown isn't what it offers.
+      if (why === "restart") {
+        await expect(sheet.getByLabel("Folder", { exact: true })).toBeVisible();
+        await expect(use).toHaveText("Use ~");
+        return;
+      }
+      await expect(sheet).toContainText(words, { timeout: 8000 });
+      await expect(use).toBeDisabled();
+    });
+
+test("while a request is on its way the folder can't be used, and its answer brings it back", async ({
+  page,
+}) => {
+  await page.setViewportSize(sizes[0]!);
+  await setUp(page);
+  const sheet = await pages(page);
+  const use = sheet.locator(".folder-use");
+  await expect(use).toBeEnabled();
+  await page.evaluate(() => window.__mockHub!.holdFolders(true));
+  await sheet.getByRole("button", { name: "Show more" }).click();
+  await expect(use).toBeDisabled();
+  await page.evaluate(() => window.__mockHub!.holdFolders(false));
+  await expect(rows(page)).toHaveCount(4);
+  await expect(use).toBeEnabled();
+});
+
+test("after a refused Show more, Show more reads the folder from its first row", async ({
+  page,
+}) => {
+  await page.setViewportSize(sizes[0]!);
+  await setUp(page);
+  const sheet = await pages(page);
+  const more = sheet.getByRole("button", { name: "Show more" });
+  const use = sheet.locator(".folder-use");
+  await page.evaluate(() =>
+    window.__mockHub!.refuseBoxFolder("b-api", {
+      why: "slow",
+      folder: "~/d/shop/internal",
+      later: true,
+    }),
+  );
+  await more.click();
+  await expect(sheet).toContainText("This folder took too long to read.");
+  await expect(use).toBeDisabled();
+  // Another folder is there by now, before those that were listed.
+  await page.evaluate(
+    (api) =>
+      window.__mockHub!.setBoxFolders("b-api", {
+        folders: [
+          ...api.folders,
+          ...["0", "a", "b", "c"].map((name) => `~/d/shop/internal/${name}`),
+        ],
+      }),
+    api,
+  );
+  await more.click();
+  await expect(rows(page).first()).toHaveText("0");
+  await expect(rows(page)).toHaveCount(4);
+  await expect(use).toBeEnabled();
+});
+
+/** Another folder of box api on "~/d/shop/internal", which has four folders, two to a page. */
+async function pages(page: Page) {
+  await page.evaluate(() => window.__mockHub!.folderPage(2));
+  const sheet = await another(page);
+  await typePath(page, "~/d/shop/internal");
+  await page.evaluate(
+    (api) =>
+      window.__mockHub!.setBoxFolders("b-api", {
+        folders: [
+          ...api.folders,
+          ...["a", "b", "c"].map((name) => `~/d/shop/internal/${name}`),
+        ],
+      }),
+    api,
+  );
+  await apart(page);
+  await typePath(page, "~/d/shop/internal");
+  await expect(rows(page)).toHaveText(["a", "b"]);
+  return sheet;
+}
+async function typePath(page: Page, folder: string) {
+  await page.getByRole("button", { name: "Type a path" }).click();
+  await page.getByLabel("Path", { exact: true }).fill(folder);
+  await page.getByLabel("Path", { exact: true }).press("Enter");
+}
+
 test("after the connection was gone, a box's folder is read again before it can be used", async ({
   page,
 }) => {

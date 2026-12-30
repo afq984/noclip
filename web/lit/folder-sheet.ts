@@ -54,11 +54,10 @@ export class HubFolderSheet extends SheetElement {
   /** Boxes that turned out not to list their folders. */
   @state() private accessor typedOnly: ReadonlySet<string> = new Set();
   @state() private accessor at: {
-    folder?: string;
+    use?: string;
     asked: string;
     boxHome: boolean;
     shut?: boolean;
-    stale?: boolean;
   } = {
     asked: "~",
     boxHome: false,
@@ -220,7 +219,7 @@ export class HubFolderSheet extends SheetElement {
     return !this.past || this.at.boxHome;
   }
   private browse(boxes: Box[]) {
-    const { folder, asked } = this.at;
+    const { use: folder, asked } = this.at;
     const long = folder !== undefined && tooLongFolder(folder);
     const start =
       this.ticked && this.tickedBox === this.box ? holding(this.ticked) : "~";
@@ -250,9 +249,7 @@ export class HubFolderSheet extends SheetElement {
         <button
           type="button"
           class="btn box-sheet-act folder-use"
-          ?disabled=${
-            folder === undefined || long || this.at.stale || !this.model.online
-          }
+          ?disabled=${folder === undefined || long}
           @click=${() => this.choose(homeRelative(folder!))}
         >
           Use

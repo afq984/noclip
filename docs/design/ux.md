@@ -751,11 +751,13 @@ doesn't show which of them this is, a grey line under the title does: "Box api" 
   folders show once asked for, until the sheet closes.
 - **New folder**, a folder with a plus, is on Host only: it makes one and goes into it. A name is one
   level and replaces nothing.
-- **Use ~/d** ticks the folder that's shown. It's off while the folder is read or refused, and for a path
-  too long for a start, which is said.
+- **Use ~/d** ticks the folder that's shown. It's on only while the hub's last answer about that folder,
+  of this place, was its rows: anything asked about it, a refusal and a lost connection turn it off. It's
+  off too for a path too long for a start, which is said.
 - A refused folder keeps its path, so that one gets out again. A busy hub is asked once more after 2 s,
   and then there is **Try again**. Without a connection the rows stay, grey; once it's back the folder is
-  read again, and **Use** is off until that answer. A new folder whose answer was
+  read again. Where **Show more** follows a refusal or a lost connection, the rows are read from the first
+  again. A new folder whose answer was
   lost isn't asked for again: the folder around it is read; one goes into the new one if its name is now
   among the rows, else the name stays in the field. A new folder refused for what the folder around it
   is (gone, not a folder, a box's, noclip's own, or closed to reading) reads that one again, which shows

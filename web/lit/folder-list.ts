@@ -150,8 +150,9 @@ export function folderTrouble(
 
 /** One folder of the host or of a box at a time: its path, and the folders in it, with `browse`
  * the files too. It goes into them, up its path or to a typed one, and on the host makes a new
- * folder. Says `at` with the folder that's shown and read whole, or none, and with what else
- * stands around it needs to know, `moved` once the user has gone anywhere, `went` with where to,
+ * folder. Says `at` with the folder that's shown, the one that can be used (`use`: the hub's last
+ * answer was about it, and with all that was asked), and what else stands around it needs to
+ * know, `moved` once the user has gone anywhere, `went` with where to,
  * and `file` with the path of a file that was pressed. */
 @customElement("hub-folder-list")
 export class HubFolderList extends SignalWatcher(LitElement) {
@@ -183,11 +184,12 @@ export class HubFolderList extends SignalWatcher(LitElement) {
   private showHidden = false;
   /** The box couldn't be read, so the folder is read once it can be. */
   private away = false;
-  /** The connection was gone, so the rows may not be what's there, until they're read again. */
-  @state() private accessor stale = false;
   /** How often in a row the hub has said that the box isn't ready. */
   private waits = 0;
+  /** The latest read of the folder, and the one that the hub answered with all that it asked. The
+   * folder can be used only while they are the same one, and the connection hasn't been gone. */
   private reading = 0;
+  private answered = 0;
   /** As many rows as the folder that's being read is to have, once it's read. */
   private keep = 0;
   private creating = 0;
@@ -271,7 +273,7 @@ export class HubFolderList extends SignalWatcher(LitElement) {
   private unread(trouble: Trouble, rows: number, reading: number) {
     this.keep = rows;
     this.listed = this.moreTrouble = undefined;
-    this.moreAsked = this.stale = false;
+    this.moreAsked = false;
     this.trouble = trouble;
     // The hub's list of boxes may never say otherwise, so it's asked, less often as time goes.
     if (trouble.wait)
@@ -334,12 +336,13 @@ export class HubFolderList extends SignalWatcher(LitElement) {
     quiet = false,
   ): Promise<void> {
     const reading = ++this.reading;
+    this.requestUpdate();
     this.away = !!this.delay;
     if (this.away) {
       this.keep = keep;
       this.asked = folder;
       this.listed = this.trouble = this.moreTrouble = undefined;
-      this.moreAsked = this.stale = false;
+      this.moreAsked = false;
       this.waits = 0;
       return;
     }
@@ -399,11 +402,9 @@ export class HubFolderList extends SignalWatcher(LitElement) {
       if (after !== undefined && reply.folder !== this.listed!.folder)
         return this.read(folder);
       const { t: _, re: __, from: ___, rows, ...rest } = reply;
-      // Rows that are there stay until all of them have come again. Not rows from before the
-      // connection was gone: what has come is better.
+      // Rows that are there stay until all of them have come again.
       if (
         short &&
-        !this.stale &&
         after === undefined &&
         this.listed?.folder === reply.folder &&
         this.listed.rows.length > rows.length
@@ -416,8 +417,8 @@ export class HubFolderList extends SignalWatcher(LitElement) {
       }
       this.moreTrouble = short;
       this.trouble = undefined;
-      this.stale = false;
       this.waits = 0;
+      if (!short) this.answered = reading;
       this.listed = {
         ...rest,
         rows: after === undefined ? rows : [...this.listed!.rows, ...rows],
@@ -452,7 +453,6 @@ export class HubFolderList extends SignalWatcher(LitElement) {
       if (reply?.t === "err" && reply.detail?.folder)
         this.asked = reply.detail.folder;
       this.listed = undefined;
-      this.stale = false;
       this.trouble = trouble;
     }
   }
@@ -548,9 +548,8 @@ export class HubFolderList extends SignalWatcher(LitElement) {
     }
     if (!this.model.online) {
       this.dropped = true;
-      // Nothing is taken from rows of before: the box may have been started again since, with
-      // other folders.
-      if (this.listed) this.stale = true;
+      // The box may have been started again since, with other folders.
+      this.answered = 0;
     } else if (this.dropped) {
       this.dropped = false;
       this.moreAsked = false;
@@ -572,32 +571,33 @@ export class HubFolderList extends SignalWatcher(LitElement) {
         this.querySelector<HTMLElement>(".folder-row, .folder-type")?.focus();
     }
     const shut = this.shut;
-    const usable = shut ? undefined : this.listed?.folder;
+    const shown = shut ? undefined : this.listed?.folder;
     const rows = this.listed?.rows.length ?? 0;
     const boxHome = !!this.trouble?.boxHome || !!this.makeTrouble?.boxHome;
     const older = !!this.trouble?.older;
-    const { stale } = this;
+    const use =
+      this.answered === this.reading ? this.listed?.folder : undefined;
     const said = JSON.stringify([
-      usable,
+      shown,
+      use,
       this.asked,
       boxHome,
       rows,
       shut,
       older,
-      stale,
     ]);
     if (said === this.said) return;
     this.said = said;
     this.dispatchEvent(
       new CustomEvent("at", {
         detail: {
-          folder: usable,
+          folder: shown,
+          use,
           asked: this.asked,
           boxHome,
           rows,
           shut,
           older,
-          stale,
         },
       }),
     );
@@ -800,8 +800,17 @@ export class HubFolderList extends SignalWatcher(LitElement) {
               <button
                 type="button"
                 class="text-button"
-                ?disabled=${!online || this.moreAsked || this.stale}
-                @click=${() => void this.read(listed.folder, listed.next)}
+                ?disabled=${!online || this.moreAsked}
+                @click=${() =>
+                  // Rows that the last answer didn't bear out aren't added to: all of them, and
+                  // more, are read from the first.
+                  void (this.answered === this.reading
+                    ? this.read(listed.folder, listed.next)
+                    : this.read(
+                        listed.folder,
+                        undefined,
+                        listed.rows.length + 1,
+                      ))}
               >
                 Show more
               </button>
