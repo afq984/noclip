@@ -719,15 +719,7 @@ export interface Agent extends ChatAgent {
   left?: { commands: LeftCommand[]; more?: number };
   harnessName?: string;
   capabilities?: {
-    hold: boolean;
     typedAnswers: boolean;
-    holdShowsDialog: boolean;
-  };
-  approvals?: {
-    hold: boolean;
-    defaultHold?: boolean;
-    overridden?: boolean;
-    processUnavailable?: boolean;
   };
   /** The box holding this agent; absent outside boxes. */
   box?: BoxRef;
@@ -1113,12 +1105,6 @@ export interface Rules {
   snoozeUntil?: number | null;
 }
 
-export interface ApprovalDefault {
-  kind: string;
-  name: string;
-  hold: boolean;
-  holdShowsDialog: boolean;
-}
 export interface HistoryRow {
   m: string;
   key: string;
@@ -1159,8 +1145,6 @@ export type ErrorCode =
   | "rate_limited"
   | "verification_pending"
   | "verification_required"
-  | "approvals_unavailable"
-  | "approval_process_unavailable"
   | "chat_unavailable" | "chat_off" | "agent_gone" | "codex_daemon" | "queue_full"
   | "bad_body" | "bad_type" | "bad_attachment" | "storage_full" | "too_many_files" | "cid_conflict"
   | "box_unavailable" | "box_failed" | "outcome_unknown" | "agent_state" | "loss_changed"
@@ -1221,8 +1205,6 @@ export type ClientMessage =
   | { t: "folder.list"; id: string; box: string; folder: string; hidden?: boolean; after?: string; files?: boolean }
   /** One new folder named `name` in `folder`. It replaces nothing. */
   | { t: "folder.create"; id: string; box: string; folder: string; name: string }
-  | { t: "approvals.set"; id: string; m: string; term: string; hold: boolean | null }
-  | { t: "approvals.default.set"; id: string; kind: string; hold: boolean }
   | ChatRequest
   /** Box messages: api.md §2.9. `key` is saved by the app before it sends. */
   | {
@@ -1553,7 +1535,6 @@ export type HubMessage =
       /** Every box, oldest first: by creation time, then ID. */
       boxes?: Box[];
       agents: Agent[];
-      approvalDefaults?: ApprovalDefault[];
       /** The list goes on in agents.page messages (api.md §2.9). */
       more?: true;
     }
@@ -1577,7 +1558,6 @@ export type HubMessage =
       /** Each changed box, whole. A new box goes last. */
       boxUpsert?: Box[];
       boxRemove?: string[];
-      approvalDefaults?: ApprovalDefault[];
       /** New lines of box agents that didn't otherwise change. */
       lines?: { m: string; term: string; line2: NonNullable<Agent["line2"]> | null }[];
     }

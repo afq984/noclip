@@ -21,7 +21,6 @@ import type {
   BoxReceipt,
   BoxSendState,
   Agent,
-  ApprovalDefault,
   Ask,
   BoxSend,
   Cleared,
@@ -86,7 +85,7 @@ const unseen = (a: Agent, box?: Box) => a.driver?.state !== "stopped" && a.drive
   && !!box && (!!box.router || box.phase !== "running" || box.reason === "closed");
 const antigravity = {
   kind: "agy", harnessName: "Antigravity",
-  capabilities: { hold: false, typedAnswers: false, holdShowsDialog: false },
+  capabilities: { typedAnswers: false },
 } satisfies Pick<Agent, "kind" | "harnessName" | "capabilities">;
 const canonical = (v: unknown): string =>
   JSON.stringify(v, (_k, x: unknown) =>
@@ -178,7 +177,6 @@ export class MockHub {
   private chatCids = new Map<string, string>();
   private clock = 1794016800000;
   private agents: Agent[];
-  private approvalDefaults: ApprovalDefault[];
   private journal: Extract<HubMessage, { t: "agents.delta" }>[] = [];
   private sends = new Map<string, RecordSend>();
   private clients = new Set<MockTransport>();
@@ -243,20 +241,6 @@ export class MockHub {
     unreachable: false,
     showText: true,
   };
-  private applyApprovalDefault(approval: ApprovalDefault): Agent[] {
-    const agents = this.agents.filter((a) => a.kind === approval.kind && a.capabilities?.hold);
-    for (const a of agents) {
-      const overridden = a.approvals?.overridden ?? false;
-      a.approvals = {
-        ...a.approvals,
-        defaultHold: approval.hold,
-        overridden,
-        hold: !a.approvals?.processUnavailable && (overridden ? !!a.approvals?.hold : approval.hold),
-      };
-    }
-    return agents;
-  }
-
   readonly fixtures: Fixtures;
   readonly boxes: MockBoxes;
   readonly attach = new MockFiles();
@@ -320,8 +304,6 @@ export class MockHub {
   constructor(fixtures: Fixtures) {
     this.fixtures = fixtures;
     this.agents = clone(fixtures.agents.agents);
-    this.approvalDefaults = clone(fixtures.agents.approvalDefaults ?? []);
-    for (const approval of this.approvalDefaults) this.applyApprovalDefault(approval);
     this.boxes = new MockBoxes({
       agents: () => this.agents,
       now: () => this.clock,
@@ -383,12 +365,6 @@ export class MockHub {
       this.chats.set(message.msg, { version: ++this.chatVersion, message });
   }
   private addFixtureAgent(agent: Agent) {
-    const approval = this.approvalDefaults.find((entry) => entry.kind === agent.kind);
-    if (agent.capabilities?.hold && approval) {
-      agent.approvals = { hold: approval.hold, defaultHold: approval.hold };
-    } else {
-      delete agent.approvals;
-    }
     this.agents.push(agent);
   }
   private addBoxAgent(a: Agent) {
@@ -893,7 +869,7 @@ export class MockHub {
     this.agentDelta({ upsert, boxUpsert });
   }
   private agentDelta(changes: Pick<Extract<HubMessage, { t: "agents.delta" }>,
-    "upsert" | "machines" | "approvalDefaults" | "boxUpsert">) {
+    "upsert" | "machines" | "boxUpsert">) {
     const d: Extract<HubMessage, { t: "agents.delta" }> = clone({
       t: "agents.delta",
       epoch: this.epoch,
@@ -1260,28 +1236,6 @@ export class MockHub {
       return;
     }
     switch (q.t) {
-      case "approvals.set": {
-        const a = this.agents.find((a) => a.m === q.m && a.term === q.term);
-        if (!a || a.stale) { err("not_found"); break; }
-        if (!a.capabilities?.hold) { err("approvals_unavailable"); break; }
-        if (a.approvals?.processUnavailable) { err("approval_process_unavailable"); break; }
-        const defaultHold = this.approvalDefaults.find((d) => d.kind === a.kind)?.hold ?? false;
-        a.approvals = { hold: q.hold ?? defaultHold, defaultHold, overridden: q.hold !== null };
-        this.delta(a);
-        this.emit(c, { t: "ok", re: q.id });
-        break;
-      }
-      case "approvals.default.set": {
-        const approval = this.approvalDefaults.find((d) => d.kind === q.kind);
-        if (!approval) { err("approvals_unavailable"); break; }
-        approval.hold = q.hold;
-        this.agentDelta({
-          upsert: this.applyApprovalDefault(approval),
-          approvalDefaults: this.approvalDefaults,
-        });
-        this.emit(c, { t: "ok", re: q.id });
-        break;
-      }
       case "folder.list":
       case "folder.create": {
         if (!this.folders.offered) { err("not_supported"); break; }
@@ -1362,7 +1316,6 @@ export class MockHub {
           machines: clone(this.fixtures.agents.machines),
           ...(this.boxes.boxes.length ? { boxes: this.boxes.boxes } : {}),
           agents,
-          approvalDefaults: this.approvalDefaults,
         };
         // Deltas only while they are the smaller way to catch up.
         const owed = q.agents?.epoch === this.epoch && q.agents.v <= this.version &&

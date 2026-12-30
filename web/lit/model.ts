@@ -58,7 +58,6 @@ import {
 } from "./comments.ts";
 import type {
   Agent,
-  ApprovalDefault,
   Box,
   Ask,
   AskAnswer,
@@ -874,7 +873,6 @@ export class HubStore extends HubState {
         agents: Agent[];
         machines: Machine[];
         boxes?: Box[];
-        approvalDefaults?: ApprovalDefault[];
       }>("agents"),
       this.storage.get<BoxSupport>("boxSupport"),
       this.storage.get<string>("device"),
@@ -930,7 +928,6 @@ export class HubStore extends HubState {
       this.agents = cached.agents;
       this.machines = cached.machines;
       this.boxes = cached.boxes ?? [];
-      this.approvalDefaults = cached.approvalDefaults ?? [];
     }
     if (this.machine && this.key)
       await this.restorePage(this.machine, this.key);
@@ -1272,7 +1269,6 @@ export class HubStore extends HubState {
         this.terminalWords.listed(this);
         this.boxSends.listed(this);
         this.continues.listed(this);
-        this.approvalDefaults = m.approvalDefaults ?? [];
 
         this.push.reconcile(this.agents);
         this.ready = true;
@@ -1286,7 +1282,6 @@ export class HubStore extends HubState {
             agents: this.agents,
             machines: this.machines,
             boxes: this.boxes,
-            approvalDefaults: this.approvalDefaults,
           })
           .then(() => {
             this.agentsCursor = { epoch: m.epoch, v: m.v };
@@ -1352,7 +1347,6 @@ export class HubStore extends HubState {
           for (const id of m.boxRemove ?? []) boxes.delete(id);
           this.boxesListed([...boxes.values()], m.boxRemove ?? []);
         }
-        if (m.approvalDefaults) this.approvalDefaults = m.approvalDefaults;
         if (historyStale) this.searchHistory();
         if (
           (this.opened && this.deletedBox) ||
@@ -1380,7 +1374,6 @@ export class HubStore extends HubState {
             agents: this.agents,
             machines: this.machines,
             boxes: this.boxes,
-            approvalDefaults: this.approvalDefaults,
           })
           .then(() => {
             this.agentsCursor = { epoch: m.epoch, v: m.v };
@@ -2237,7 +2230,6 @@ export class HubStore extends HubState {
     this.interruptTimers.clear();
     this.forgetLulls();
     this.agents = [];
-    this.approvalDefaults = [];
     this.machines = [];
     this.deleted.clear();
     this.boxAsks.reset();

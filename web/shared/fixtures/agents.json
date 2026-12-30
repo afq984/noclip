@@ -3,9 +3,7 @@
     {
       "asOf": 1794016800000,
       "capabilities": {
-        "hold": true,
-        "typedAnswers": true,
-        "holdShowsDialog": true
+        "typedAnswers": true
       },
       "completionSeq": 1,
       "conv": {
@@ -29,9 +27,7 @@
     {
       "asOf": 1794016800000,
       "capabilities": {
-        "hold": true,
-        "typedAnswers": true,
-        "holdShowsDialog": true
+        "typedAnswers": true
       },
       "completionSeq": 1,
       "conv": {
@@ -92,9 +88,7 @@
         "title": "Allow Bash: go test ./auth/..."
       },
       "capabilities": {
-        "hold": true,
-        "typedAnswers": true,
-        "holdShowsDialog": true
+        "typedAnswers": true
       },
       "completionSeq": 1,
       "conv": {
@@ -118,9 +112,7 @@
     {
       "asOf": 1794016800000,
       "capabilities": {
-        "hold": true,
-        "typedAnswers": true,
-        "holdShowsDialog": false
+        "typedAnswers": true
       },
       "completionSeq": 1,
       "conv": {
@@ -144,9 +136,7 @@
     {
       "asOf": 1794016800000,
       "capabilities": {
-        "hold": true,
-        "typedAnswers": true,
-        "holdShowsDialog": true
+        "typedAnswers": true
       },
       "completionSeq": 1,
       "conv": {
@@ -207,9 +197,7 @@
         "title": "Which site generator?"
       },
       "capabilities": {
-        "hold": true,
-        "typedAnswers": true,
-        "holdShowsDialog": true
+        "typedAnswers": true
       },
       "completionSeq": 1,
       "conv": {
@@ -270,9 +258,7 @@
         "title": "Approve command execution?"
       },
       "capabilities": {
-        "hold": true,
-        "typedAnswers": true,
-        "holdShowsDialog": false
+        "typedAnswers": true
       },
       "completionSeq": 1,
       "conv": {
@@ -292,20 +278,6 @@
       "stale": false,
       "status": "blocked",
       "term": "approval"
-    }
-  ],
-  "approvalDefaults": [
-    {
-      "kind": "claude",
-      "name": "Claude",
-      "hold": true,
-      "holdShowsDialog": true
-    },
-    {
-      "kind": "codex",
-      "name": "Codex",
-      "hold": false,
-      "holdShowsDialog": false
     }
   ],
   "epoch": "e_fixture",

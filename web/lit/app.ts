@@ -191,8 +191,6 @@ export class HubApp extends SignalWatcher(LitElement) {
   /** The box and agent "Continue in a terminal…" was pressed for. */
   @state() accessor terminalFor: { box: string; agent: string } | undefined;
   @state() accessor newBox = false;
-  @state() accessor holdBusy = false;
-  @state() accessor holdFailed = "";
   /** Why the last Reload did nothing, where it's said beside what was pressed. */
   @state() private accessor reloadFailed = "";
   @state() accessor ctrlArmed = false;
@@ -710,8 +708,6 @@ export class HubApp extends SignalWatcher(LitElement) {
       this.terminalFor = undefined;
       this.newBox = false;
       this.media = undefined;
-      this.holdBusy = false;
-      this.holdFailed = "";
     }
     if (this.hub.view !== "screen") {
       this.dock = "";
@@ -2179,36 +2175,6 @@ export class HubApp extends SignalWatcher(LitElement) {
       >
     </button>`;
   }
-  private async setHold(clear = false) {
-    const model = this.hub;
-    const agent = model.agent;
-    if (
-      !agent?.capabilities?.hold ||
-      agent.approvals?.processUnavailable ||
-      !model.online ||
-      agent.stale ||
-      this.holdBusy
-    )
-      return;
-    this.holdBusy = true;
-    this.holdFailed = "";
-    const entryVersion = model.entryVersion;
-    const result = await model.askRequest({
-      t: "approvals.set",
-      id: model.id(),
-      m: agent.m,
-      term: agent.term,
-      hold: clear ? null : !agent.approvals?.hold,
-    });
-    if (model.entryVersion !== entryVersion) return;
-    this.holdBusy = false;
-    this.holdFailed =
-      result?.t === "err" && result.code === "approval_process_unavailable"
-        ? "Agent process unavailable"
-        : result?.t === "ok"
-          ? ""
-          : "Failed";
-  }
   /** Open for the agent on screen, for as long as its model can be changed. */
   private modelPicker() {
     const m = this.hub,
@@ -2368,44 +2334,6 @@ export class HubApp extends SignalWatcher(LitElement) {
                     })}
                   </div>
                 </section>
-                ${
-                  // Box agents start in the mode that doesn't ask, and noclip can't answer a box
-                  // agent's approvals yet (Questions in the first slice), so the switch would do
-                  // nothing. It comes back with answers, in the second slice.
-                  m.agent?.capabilities?.hold && !m.agent.box
-                    ? html`<button
-                          type="button"
-                          class="switch-row"
-                          role="switch"
-                          data-testid="hold-switch"
-                          aria-checked=${!!m.agent.approvals?.hold}
-                          aria-busy=${this.holdBusy}
-                          aria-disabled=${!m.online || m.agent.stale || m.agent.approvals?.processUnavailable || this.holdBusy}
-                          @click=${() => void this.setHold()}
-                        >
-                          <span class="label">Hold approvals for noclip</span
-                          ><span class="switch" aria-hidden="true"></span>
-                          <span class="explain"
-                            >${m.agent.name}’s command approvals wait up to 10
-                            minutes for your
-                            devices.${m.agent.capabilities.holdShowsDialog ? ` ${m.agent.harnessName ?? "The agent"} may show a dialog during the hold.` : ""}${m.agent.approvals?.overridden ? html`<br />Overrides the ${m.agent.harnessName ?? "agent"} default (${m.agent.approvals.defaultHold ? "on" : "off"}).` : nothing}</span
-                          >
-                          ${this.holdFailed || m.agent.approvals?.processUnavailable ? html`<span class="switch-status switch-status--danger" role="status">${this.holdFailed || "Agent process unavailable"}</span>` : nothing}</button
-                        >${
-                          m.agent.approvals?.overridden
-                            ? html`<button
-                                type="button"
-                                class="btn btn-quiet"
-                                data-testid="hold-default"
-                                ?disabled=${!m.online || m.agent.stale || m.agent.approvals.processUnavailable || this.holdBusy}
-                                @click=${() => void this.setHold(true)}
-                              >
-                                Use the default
-                              </button>`
-                            : nothing
-                        }`
-                    : nothing
-                }
                 ${this.sheetEnd()}`
         }
       </section>

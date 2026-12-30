@@ -140,15 +140,6 @@ test("held Ask releases to a fresh screen prompt and locks while unknown", async
   ).toBeVisible();
 });
 
-test("conversation sheet toggles Hold approvals", async ({ page }) => {
-  await open(page, "bash");
-  await page.getByRole("button", { name: "More", exact: true }).click();
-  const hold = page.getByTestId("hold-switch");
-  await expect(hold).toHaveAttribute("aria-checked", "true");
-  await hold.click();
-  await expect(hold).toHaveAttribute("aria-checked", "false");
-});
-
 test("an Unknown prompt disables dialog keys in Screen", async ({ page }) => {
   await open(page, "bash");
   await page.evaluate(() => window.__mockHub!.patchAsk({ state: "unknown" }));
@@ -165,18 +156,10 @@ test("an Unknown prompt disables dialog keys in Screen", async ({ page }) => {
   }
 });
 
-test("an unknown harness can hold approvals and send typed answers", async ({
-  page,
-}) => {
+test("an unknown harness can send typed answers", async ({ page }) => {
   await page.goto("/a/devbox/question?mock=1&scenario=unknown-harness");
   await expect(page.getByTestId("app-ready")).toBeAttached();
   await expect(page.locator(".conv-title")).toContainText("example");
-  await page.getByRole("button", { name: "More", exact: true }).click();
-  const hold = page.getByTestId("hold-switch");
-  await hold.click();
-  await expect(hold).toHaveAttribute("aria-checked", "true");
-  await page.getByRole("button", { name: "Close dialog" }).click();
-
   await page.getByTestId("ask-text").fill("A custom answer");
   await page.getByTestId("ask-send").click();
   await expect(page.getByTestId("ask-receipt")).toContainText(
@@ -184,7 +167,7 @@ test("an unknown harness can hold approvals and send typed answers", async ({
   );
 });
 
-test("Antigravity has no Hold approvals switch", async ({ page }) => {
+test("Antigravity has no Chat switch", async ({ page }) => {
   await page.goto("/a/local/claude?mock=1&scenario=agy");
   await expect(page.getByTestId("app-ready")).toBeAttached();
   await page.getByRole("button", { name: "More", exact: true }).click();
@@ -192,12 +175,9 @@ test("Antigravity has no Hold approvals switch", async ({ page }) => {
   await expect(
     sheet.getByText("Not available for Antigravity agents yet."),
   ).toBeVisible();
-  await expect(sheet.getByTestId("hold-switch")).toHaveCount(0);
 });
 
-test("missing capabilities disable Hold and typed screen answers", async ({
-  page,
-}) => {
+test("missing capabilities disable typed screen answers", async ({ page }) => {
   await page.goto("/a/devbox/question?mock=1&capabilities=missing");
   await expect(page.getByTestId("app-ready")).toBeAttached();
   await expect(page.getByTestId("ask-text")).toBeDisabled();
@@ -205,7 +185,6 @@ test("missing capabilities disable Hold and typed screen answers", async ({
   await expect(
     page.getByRole("dialog", { name: "Conversation" }),
   ).toBeVisible();
-  await expect(page.getByTestId("hold-switch")).toHaveCount(0);
 });
 
 test("typedAnswers false hides exact text inputs and disables screen text", async ({
@@ -218,19 +197,6 @@ test("typedAnswers false hides exact text inputs and disables screen text", asyn
   );
   await expect(page.getByTestId("ask-card")).toContainText("Question · 2");
   await expect(page.getByTestId("ask-text")).toHaveCount(0);
-});
-
-test("holdShowsDialog false omits the dialog caveat while keeping Hold", async ({
-  page,
-}) => {
-  await page.goto("/a/devbox/approval?mock=1");
-  await expect(page.getByTestId("app-ready")).toBeAttached();
-  await page.getByRole("button", { name: "More", exact: true }).click();
-  const hold = page.getByTestId("hold-switch");
-  await expect(hold).toContainText("command approvals wait up to");
-  await expect(hold).not.toContainText("may show a dialog during the hold");
-  await hold.click();
-  await expect(hold).toHaveAttribute("aria-checked", "true");
 });
 
 test("tool input shows visible escapes and counts mixed line endings", async ({

@@ -214,16 +214,6 @@ test("a machine that isn't there and lists nothing has no heading", async ({
   await expect(
     page.locator('[data-testid="machine-heading"][data-machine="local"]'),
   ).toBeVisible();
-  await page.evaluate(() => window.__mockHub!.setMachine("local", "down"));
-  await page.getByRole("button", { name: "Settings" }).click();
-  // Nor in Settings, to someone who doesn't use herdr; other computers stay.
-  await expect(
-    page.locator(".setting-row").filter({ hasText: "devbox" }),
-  ).toBeVisible();
-  await expect(
-    page.locator(".setting-row").filter({ hasText: "Local" }),
-  ).toHaveCount(0);
-  await expect(page.getByText(/⚠|Unreachable/)).toHaveCount(0);
 });
 
 test("a machine of another version keeps its heading, with no agents", async ({

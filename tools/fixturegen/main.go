@@ -190,7 +190,7 @@ func generate(write func(string, any)) {
 		}
 		a := map[string]any{"m": m, "term": term, "kind": kind, "name": term, "status": s, "since": now - (i+1)*60000, "completionSeq": 1, "queued": 0, "stale": m == "sandbox-2", "asOf": now, "conv": map[string]any{"key": key, "liveness": "live"}, "line2": map[string]any{"text": "Fixture agent " + term, "src": "reply"}}
 		harness := hub.HarnessFor(kind)
-		a["harnessName"], a["capabilities"] = harness.Name, harness.Caps
+		a["harnessName"], a["capabilities"] = harness.Name, map[string]bool{"typedAnswers": harness.Caps.TypedAnswers}
 		if s == "blocked" {
 			x := permission
 			if term == "question" {
@@ -203,7 +203,7 @@ func generate(write func(string, any)) {
 		}
 		agents = append(agents, a)
 	}
-	write("agents", map[string]any{"t": "agents.snapshot", "epoch": "e_fixture", "v": 1, "machines": machines, "agents": agents, "approvalDefaults": hub.ApprovalDefaults(nil)})
+	write("agents", map[string]any{"t": "agents.snapshot", "epoch": "e_fixture", "v": 1, "machines": machines, "agents": agents})
 	screens := []any{}
 	for i, a := range []map[string]any{permission, question, approval} {
 		term := []string{"permission", "question", "approval"}[i]

@@ -447,7 +447,6 @@ for (const size of sizes)
     }) => {
       await boot(page, "/a/local/api-claude");
       await page.getByRole("button", { name: "More", exact: true }).click();
-      await expect(page.getByTestId("hold-switch")).toHaveCount(0);
       const close = page.getByRole("button", { name: "Close dialog" });
       // At a desk it's a menu, which has none.
       if (!phone) return void (await expect(close).toBeHidden());

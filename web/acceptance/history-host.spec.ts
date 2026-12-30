@@ -187,49 +187,17 @@ test("a host agent's conversation that's no longer listed still says Host", asyn
   await expect(page.locator(".conv-header .meta")).not.toContainText("box:");
 });
 
-test("Settings leaves out this computer's herdr line where there's none", async ({
+test("Settings offers the notification rules for agents on Host", async ({
   page,
 }) => {
-  await withHistory(page, []);
-  await page.goto("/settings?mock=1&scenario=box-host");
-  await expect(
-    page.locator(".setting-row", { hasText: "devbox" }),
-  ).toBeVisible();
-  await expect(page.locator(".setting-row", { hasText: "Local" })).toHaveCount(
-    0,
-  );
-  await page.evaluate(() => window.__mockHub!.setMachine("local", "up"));
-  await expect(
-    page.locator(".setting-row", { hasText: "Local" }),
-  ).toContainText("Connected");
-});
-
-test("Settings leaves out what only concerns terminal agents where there's no machine", async ({
-  page,
-}) => {
-  await page.route("**/fixtures/agents.json", async (route) => {
-    const response = await route.fetch();
-    const json = await response.json();
-    const local = json.machines.find((x: { m: string }) => x.m === "local");
-    await route.fulfill({
-      response,
-      json: { ...json, agents: [], machines: [{ ...local, state: "down" }] },
-    });
-  });
   await page.goto("/settings?mock=1&scenario=box-host");
   const settings = page.locator("hub-settings");
-  await expect(settings.getByText("Needs you")).toBeVisible();
-  const gone = [
-    "Machines",
-    "Machine not connected",
-    "Chat messages",
-    "Approvals",
-  ];
-  for (const word of gone)
-    await expect(settings.getByText(word, { exact: true })).toHaveCount(0);
-  await page.evaluate(() => window.__mockHub!.setMachine("local", "up"));
-  for (const word of gone)
-    await expect(settings.getByText(word, { exact: true })).toBeVisible();
+  const names = settings.locator(".set-group").first().locator(".setting-row");
+  await expect(names).toHaveText([
+    "Needs you",
+    "Finished",
+    "Show message text",
+  ]);
 });
 
 test("an old conversation that's open says nothing when the link drops", async ({
