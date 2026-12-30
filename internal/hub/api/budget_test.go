@@ -1,11 +1,8 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/afq984/noclip/internal/hub"
-	"github.com/afq984/noclip/internal/hub/hubtest"
 	"github.com/afq984/noclip/internal/testtranscript"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/claude"
@@ -58,44 +55,7 @@ func TestLongConversationFrames(t *testing.T) {
 				}
 			}
 			f := newAPI(t)
-			f.fake.Handler = func(_ context.Context, method string, params, out any) error {
-				if method == "transcript.open" {
-					return hubtest.Put(out, map[string]any{"stream": map[string]string{"key": svc.Key}})
-				}
-				raw, _ := json.Marshal(params)
-				var p struct {
-					Mode                         string
-					Before                       transcript.Pos
-					Cursor                       transcript.Cursor
-					Budget                       conv.Budget
-					Handle                       string
-					Offset, Limit, EnvelopeBytes int
-				}
-				if e := json.Unmarshal(raw, &p); e != nil {
-					return e
-				}
-				var v any
-				var e error
-				switch method {
-				case "transcript.read":
-					switch p.Mode {
-					case "tail":
-						v, e = svc.Tail(p.Budget)
-					case "before":
-						v, e = svc.Before(p.Before, p.Budget)
-					case "since":
-						v, e = svc.Since(p.Cursor, p.Budget)
-					}
-				case "transcript.fetch":
-					v, e = svc.Fetch(p.Handle, p.Offset, p.Limit, p.EnvelopeBytes)
-				}
-				if e != nil {
-					return e
-				}
-				return hubtest.Put(out, v)
-			}
-			stream := hubtest.NewStream()
-			f.fake.WatchHandler = func(context.Context, string, any) (hub.Stream, error) { return stream, nil }
+			stream := fixtureStream(f, svc)
 			c := connect(t, f, websocket.CompressionDisabled)
 			c.SetReadLimit(64 << 10)
 			send(t, c, map[string]any{"t": "conv.open", "id": "open", "m": "local", "key": svc.Key})

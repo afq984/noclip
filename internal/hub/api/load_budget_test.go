@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/hub"
-	"github.com/afq984/noclip/internal/hub/hubtest"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/testtranscript"
 	"github.com/afq984/noclip/internal/transcript"
@@ -252,42 +251,7 @@ func TestOpenAgentLoadBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := conv.Service{Path: path, Key: budgetConvKey, Parser: claude.Parse, PV: claude.Version}
-	f.fake.Handler = func(_ context.Context, method string, params, out any) error {
-		switch method {
-		case "transcript.open":
-			info, err := svc.Header()
-			if err != nil {
-				return err
-			}
-			return hubtest.Put(out, map[string]any{"stream": info})
-		case "transcript.read":
-			raw, err := json.Marshal(params)
-			if err != nil {
-				return err
-			}
-			var req struct {
-				Mode   string
-				Budget conv.Budget
-			}
-			if err := json.Unmarshal(raw, &req); err != nil {
-				return err
-			}
-			if req.Mode != "tail" {
-				return fmt.Errorf("unexpected transcript mode %q", req.Mode)
-			}
-			page, err := svc.Tail(req.Budget)
-			if err != nil {
-				return err
-			}
-			return hubtest.Put(out, page)
-		default:
-			return fmt.Errorf("unexpected transcript request %q", method)
-		}
-	}
-	stream := hubtest.NewStream()
-	f.fake.WatchHandler = func(_ context.Context, _ string, params any) (hub.Stream, error) {
-		return stream, nil
-	}
+	stream := fixtureStream(f, svc)
 	ws := openBudgetSocket(t, f)
 	ws.receiveUntil(t, "welcome")
 	start := len(ws.raw)

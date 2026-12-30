@@ -1,7 +1,6 @@
 package history
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +8,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
 const codexID = "33333333-3333-4333-8333-333333333333"
@@ -115,9 +116,8 @@ func TestFIFOsAreRefused(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		var page struct{ Events []json.RawMessage }
-		c.Call(t.Context(), "transcript.read", map[string]any{"key": key, "mode": "tail"}, &page)
-		c.Call(t.Context(), "transcript.read", map[string]any{"key": key + "/a1234567", "mode": "tail"}, &page)
+		c.Read(t.Context(), conv.ReadRequest{Key: key, Mode: "tail"})
+		c.Read(t.Context(), conv.ReadRequest{Key: key + "/a1234567", Mode: "tail"})
 		// A listed file swapped before it is read.
 		if err := os.Remove(claudeFile(home, sid)); err != nil {
 			t.Error(err)

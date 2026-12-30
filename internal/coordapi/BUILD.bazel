@@ -1,8 +1,0 @@
-load("@rules_go//go:def.bzl", "go_library")
-
-go_library(
-    name = "coordapi",
-    srcs = ["types.go"],
-    importpath = "github.com/afq984/noclip/internal/coordapi",
-    visibility = ["//:__subpackages__"],
-)

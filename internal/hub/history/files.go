@@ -25,8 +25,8 @@ type File struct {
 // gives the events of one row as they are to be shown, and what ends the page.
 // Call it before the first read.
 func (c *Computer) Mark(page func(context.Context, File) (mark func([]transcript.Event) []transcript.Event, done func())) {
-	c.resolver.Decorate = func(ctx context.Context, l conv.Located) (func([]transcript.Event) []transcript.Event, func()) {
-		return page(ctx, File{c.resolver.Home, func() string { return c.startFolder(l.Path) }, l.Subagent, l.Key})
+	c.Resolver.Decorate = func(ctx context.Context, l conv.Located) (func([]transcript.Event) []transcript.Event, func()) {
+		return page(ctx, File{c.Resolver.Home, func() string { return c.startFolder(l.Path) }, l.Subagent, l.Key})
 	}
 }
 

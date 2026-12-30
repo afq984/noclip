@@ -2,7 +2,6 @@
 package hub
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/base32"
 	"encoding/json"
@@ -13,14 +12,6 @@ type SendLimits struct{ TextBytes, PerAgent int }
 
 func DefaultSendLimits() SendLimits { return SendLimits{TextBytes: 16384, PerAgent: 8} }
 
-type Stream interface {
-	Recv(context.Context) (json.RawMessage, error)
-	Close()
-}
-type Coordinator interface {
-	Call(context.Context, string, any, any) error
-	Watch(context.Context, string, any) (Stream, error)
-}
 type Conv struct {
 	Key      string `json:"key"`
 	Liveness string `json:"liveness,omitempty"`

@@ -37,7 +37,6 @@ go_library(
         "//internal/agentwire",
         "//internal/box/launch",
         "//internal/box/wire",
-        "//internal/coordapi",
         "//internal/fileview",
         "//internal/hub",
         "//internal/hub/auth",

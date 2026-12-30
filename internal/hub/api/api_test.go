@@ -16,6 +16,8 @@ import (
 	"github.com/afq984/noclip/internal/hub/notify"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/hub/webpush"
+	"github.com/afq984/noclip/internal/transcript"
+	"github.com/afq984/noclip/internal/transcript/conv"
 	"github.com/coder/websocket"
 	"log"
 	"net/http"
@@ -31,7 +33,6 @@ type apiFixture struct {
 	http   *httptest.Server
 	device auth.Device
 	key    *ecdsa.PrivateKey
-	fake   *hubtest.Fake
 }
 
 func newAPI(t *testing.T) *apiFixture {
@@ -40,13 +41,12 @@ func newAPI(t *testing.T) *apiFixture {
 	a := hubtest.Auth(t, db)
 	device, key := hubtest.Pair(t, a, "Phone")
 	st := state.New()
-	fake := &hubtest.Fake{}
 	n := notify.New(db, st, &webpush.Sender{Key: a.Secrets.VAPID, Subject: "mailto:op@example.com"})
-	s := &Server{Auth: a, Store: db, State: st, Limits: hub.DefaultSendLimits(), Notify: n, Local: fake, PublicURL: "https://hub.test"}
+	s := &Server{Auth: a, Store: db, State: st, Limits: hub.DefaultSendLimits(), Notify: n, PublicURL: "https://hub.test"}
 	server := httptest.NewServer(s)
 	t.Cleanup(server.Close)
 	t.Cleanup(s.Close)
-	return &apiFixture{s, server, device, key, fake}
+	return &apiFixture{s, server, device, key}
 }
 func read(t *testing.T, c *websocket.Conn) map[string]json.RawMessage {
 	t.Helper()
@@ -394,32 +394,17 @@ func TestWebsocketResumeSettingsAndRevocation(t *testing.T) {
 }
 func TestConversationForwarding(t *testing.T) {
 	f := newAPI(t)
-	f.fake.Handler = func(_ context.Context, m string, p, out any) error {
-		switch m {
-		case "transcript.open":
-			return hubtest.Put(out, map[string]any{"stream": map[string]string{"key": "claude/session"}})
-		case "transcript.read":
-			return hubtest.Put(out, map[string]any{"events": []any{}, "cursor": "cursor", "more": false})
-		case "transcript.fetch":
-			return hubtest.Put(out, map[string]any{"text": "fixture content"})
-		default:
-			panic(m)
-		}
-	}
-	conv := hubtest.NewStream()
-	f.fake.WatchHandler = func(_ context.Context, m string, _ any) (hub.Stream, error) {
-		return conv, nil
-	}
+	stream := fixtureStream(f, conv.Service{Key: "claude/session"})
 	c := connect(t, f, websocket.CompressionContextTakeover)
 	send(t, c, map[string]any{"t": "conv.open", "id": "1", "m": "local", "key": "claude/session"})
 	until(t, c, "conv.page")
-	conv.Push(map[string]any{"events": []any{map[string]string{"text": "fixture event"}}, "cursor": "next"})
+	stream.Push(map[string]any{"events": []any{map[string]string{"text": "fixture event"}}, "cursor": "next"})
 	until(t, c, "conv.events")
 	send(t, c, map[string]any{"t": "conv.fetch", "id": "2", "m": "local", "key": "claude/session", "handle": "x"})
 	until(t, c, "conv.text")
 	send(t, c, map[string]any{"t": "conv.close", "m": "local", "key": "claude/session"})
 	select {
-	case <-conv.Done:
+	case <-stream.Done:
 	case <-time.After(time.Second):
 		t.Fatal("watch did not cancel")
 	}
@@ -431,5 +416,57 @@ func TestPriority(t *testing.T) {
 	o.push(map[string]string{"t": "pong"}, 0)
 	if x, _ := o.pop(); !strings.Contains(string(x.data), "pong") {
 		t.Fatal("priority inversion")
+	}
+}
+
+type fixtureReader struct {
+	*history.Computer
+	svc   conv.Service
+	pages chan any
+	Done  chan struct{}
+}
+
+func fixtureStream(f *apiFixture, svc conv.Service) *fixtureReader {
+	r := &fixtureReader{svc: svc, pages: make(chan any, 1024), Done: make(chan struct{})}
+	f.s.Local = r
+	return r
+}
+
+func (r *fixtureReader) OpenStream(context.Context, conv.OpenRequest) (conv.OpenReply, error) {
+	return conv.OpenReply{Stream: &conv.Stream{Key: r.svc.Key}}, nil
+}
+
+func (r *fixtureReader) Read(_ context.Context, p conv.ReadRequest) (conv.Reply, error) {
+	if r.svc.Path == "" {
+		return conv.Reply{Events: []transcript.Event{}}, nil
+	}
+	switch p.Mode {
+	case "tail":
+		return r.svc.Tail(p.Budget)
+	case "before":
+		return r.svc.Before(*p.Before, p.Budget)
+	case "since":
+		return r.svc.Since(*p.Cursor, p.Budget)
+	}
+	return conv.Reply{}, fmt.Errorf("unexpected mode %q", p.Mode)
+}
+func (r *fixtureReader) FetchRequest(_ context.Context, p conv.FetchRequest) (conv.FetchReply, error) {
+	if r.svc.Path == "" {
+		return conv.FetchReply{Text: "fixture content"}, nil
+	}
+	return r.svc.Fetch(p.Handle, p.Offset, p.Limit, p.EnvelopeBytes)
+}
+func (r *fixtureReader) Push(v any) { r.pages <- v }
+func (r *fixtureReader) Watch(ctx context.Context, _ string, _ transcript.Cursor, _ conv.Clock, send func(any) error, _ ...conv.Budget) error {
+	defer close(r.Done)
+	for {
+		select {
+		case v := <-r.pages:
+			if err := send(v); err != nil {
+				return err
+			}
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 }

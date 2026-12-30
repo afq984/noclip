@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/afq984/noclip/internal/agentwire"
-	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/fileview"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/auth"
@@ -16,6 +15,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/hub/uploads"
+	"github.com/afq984/noclip/internal/transcript/conv"
 	"github.com/coder/websocket"
 	"io"
 	"io/fs"
@@ -48,7 +48,7 @@ type Server struct {
 	Limits          hub.SendLimits
 	Uploads         *uploads.Store
 	Notify          *notify.Manager
-	Local           hub.Coordinator
+	Local           localReader
 	Files           Conversations
 	PublicURL       string
 	TailscaleLogins []string
@@ -726,25 +726,21 @@ func (x *connection) summaries(req map[string]json.RawMessage, id string) {
 			out = append(out, map[string]string{"m": item.M, "key": item.Key, "state": "unreachable"})
 			continue
 		}
-		var reply coordapi.SummariesResult
-		if e := x.call(c, "transcript.summaries", coordapi.SummariesParams{Keys: []string{item.Key}}, &reply); e != nil {
+		ctx, cancel := context.WithTimeout(x.ctx, 10*time.Second)
+		reply, e := c.Summaries(ctx, []string{item.Key})
+		cancel()
+		if e != nil {
 			out = append(out, map[string]string{"m": item.M, "key": item.Key, "state": "missing"})
 			continue
 		}
-		for _, v := range reply.Items {
+		for _, v := range reply {
 			out = append(out, struct {
 				M string `json:"m"`
-				coordapi.Summary
+				conv.Summary
 			}{item.M, v})
 		}
 	}
 	x.reply(id, map[string]any{"t": "history.summaries", "items": out}, 2)
-}
-
-func (x *connection) call(c hub.Coordinator, method string, params, out any) error {
-	ctx, cancel := context.WithTimeout(x.ctx, 10*time.Second)
-	defer cancel()
-	return c.Call(ctx, method, params, out)
 }
 
 func decodeRequest(req map[string]json.RawMessage, v any) error {

@@ -2,7 +2,6 @@ package conv
 
 import (
 	"context"
-	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/jsonl"
 	"os"
@@ -40,7 +39,13 @@ func (s Service) Scan(ctx context.Context, fn func(transcript.Event) bool) error
 	return nil
 }
 
-type Summary = coordapi.Summary
+type Summary struct {
+	Key         string `json:"key"`
+	FirstPrompt string `json:"firstPrompt"`
+	Prompts     int    `json:"prompts"`
+	LastTS      int64  `json:"lastTs"`
+	State       string `json:"state"`
+}
 
 type summaryKey struct {
 	path, key, pv string
@@ -52,7 +57,7 @@ type summaryEntry struct {
 	largeInfo os.FileInfo
 }
 
-// SummaryCache belongs to a coordinator channel. Bound its retained metadata;
+// SummaryCache belongs to the local reader. Bound its retained metadata;
 // entries contain no transcript bodies and do not outlive the channel.
 type SummaryCache struct {
 	mu      sync.Mutex

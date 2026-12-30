@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/afq984/noclip/internal/transcript"
+	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
 // What marks a page is told the user's home, the folder that the page's own file
@@ -40,8 +41,8 @@ func TestMark(t *testing.T) {
 	})
 	for k, want := range map[string]string{key: "/home/u/web", key + "/a1234567": "/home/u/tree of a subagent"} {
 		folders = nil
-		var page struct{ Events []transcript.Event }
-		if err := c.Call(t.Context(), "transcript.read", map[string]any{"key": k, "mode": "tail"}, &page); err != nil {
+		page, err := c.Read(t.Context(), conv.ReadRequest{Key: k, Mode: "tail"})
+		if err != nil {
 			t.Fatal(err)
 		}
 		added := 0

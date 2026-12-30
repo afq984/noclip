@@ -10,8 +10,6 @@ go_library(
     importpath = "github.com/afq984/noclip/internal/hub/history",
     visibility = ["//:__subpackages__"],
     deps = [
-        "//internal/coordapi",
-        "//internal/hub",
         "//internal/transcript",
         "//internal/transcript/claude",
         "//internal/transcript/codex",
@@ -29,7 +27,7 @@ go_test(
     ],
     embed = [":history"],
     deps = [
-        "//internal/coordapi",
         "//internal/transcript",
+        "//internal/transcript/conv",
     ],
 )

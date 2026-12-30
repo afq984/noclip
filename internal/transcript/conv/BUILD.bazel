@@ -17,7 +17,6 @@ go_library(
     importpath = "github.com/afq984/noclip/internal/transcript/conv",
     visibility = ["//:__subpackages__"],
     deps = [
-        "//internal/coordapi",
         "//internal/transcript",
         "//internal/transcript/claude",
         "//internal/transcript/codex",

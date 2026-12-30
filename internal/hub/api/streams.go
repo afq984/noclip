@@ -6,7 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"github.com/afq984/noclip/internal/box/launch"
-	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/transcript"
+	"github.com/afq984/noclip/internal/transcript/conv"
 	"log"
 	"strings"
 	"time"
@@ -20,7 +21,25 @@ func randomNonce() string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-func (s *Server) transcripts(m string) (hub.Coordinator, bool) {
+type localReader interface {
+	OpenStream(context.Context, conv.OpenRequest) (conv.OpenReply, error)
+	Read(context.Context, conv.ReadRequest) (conv.Reply, error)
+	FetchRequest(context.Context, conv.FetchRequest) (conv.FetchReply, error)
+	Summaries(context.Context, []string) ([]conv.Summary, error)
+	Watch(context.Context, string, transcript.Cursor, conv.Clock, func(any) error, ...conv.Budget) error
+}
+
+func pageFields(v any) (map[string]json.RawMessage, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	var fields map[string]json.RawMessage
+	err = json.Unmarshal(b, &fields)
+	return fields, err
+}
+
+func (s *Server) transcripts(m string) (localReader, bool) {
 	return s.Local, m == "local" && s.Local != nil
 }
 
@@ -46,92 +65,93 @@ func (x *connection) conversation(t, id, m string, req map[string]json.RawMessag
 		return
 	}
 	from := x.source(m, key) // where it is read
-	params := map[string]any{"key": from}
-	method := "transcript.read"
+	ctx, cancel := context.WithTimeout(x.ctx, 10*time.Second)
+	defer cancel()
 	var cleared []byte
-	replyType := "conv.page"
-	budget := get[map[string]int](req, "budget")
-	if budget == nil {
-		budget = map[string]int{}
-	}
-	if budget["bytes"] <= 0 || budget["bytes"] > 60<<10 {
-		budget["bytes"] = 60 << 10
-	}
-	if budget["turns"] <= 0 {
-		budget["turns"] = 3
-	}
-	params["budget"] = budget
 	if t == "conv.open" {
-		open := map[string]any{"key": from}
+		open := conv.OpenRequest{Key: from}
 		if parent, ok := req["parent"]; ok {
-			open["parent"] = parent
-			delete(open, "key")
+			open.Key = ""
+			if json.Unmarshal(parent, &open.Parent) != nil {
+				x.err(id, "bad_request")
+				return
+			}
 		}
-		var opened map[string]json.RawMessage
-		if e := x.call(c, "transcript.open", open, &opened); e != nil {
+		opened, err := c.OpenStream(ctx, open)
+		if err != nil {
 			x.err(id, "internal")
 			return
 		}
-		if stream := get[map[string]json.RawMessage](opened, "stream"); stream != nil {
-			same := from == key
-			from = get[string](stream, "key")
-			params["key"] = from
-			if same {
-				key = from
+		if opened.Stream != nil {
+			if from == key {
+				key = opened.Stream.Key
 				watchKey = m + "\x00" + key
 			}
+			from = opened.Stream.Key
 		}
-		if m == "local" {
-			if at := x.cleared(launch.HostID, from); at != nil {
-				cleared, _ = json.Marshal(at)
-			}
+		if at := x.cleared(launch.HostID, from); at != nil {
+			cleared, _ = json.Marshal(at)
 		}
-		params["mode"] = "tail"
-		if cursor, ok := req["cursor"]; ok {
-			params["mode"] = "since"
-			params["cursor"] = cursor
-		}
-	} else if t == "conv.more" {
-		params["mode"] = "since"
-		params["cursor"] = req["cursor"]
-	} else if t == "conv.before" {
-		params["mode"] = "before"
-		params["before"] = req["before"]
-	} else {
-		method = "transcript.fetch"
-		replyType = "conv.text"
-		params["handle"] = req["handle"]
-		params["offset"] = get[int](req, "offset")
+	}
+	if t == "conv.fetch" {
 		limit := get[int](req, "limit")
 		if limit <= 0 || limit > 18<<10 {
 			limit = 18 << 10
 		}
-		params["limit"] = limit
+		text, err := c.FetchRequest(ctx, conv.FetchRequest{Key: from, Handle: get[string](req, "handle"), Offset: get[int](req, "offset"), Limit: limit, EnvelopeBytes: convEnvelopeBytes(id, m, key, "conv.text")})
+		if err != nil {
+			x.err(id, "internal")
+			return
+		}
+		page, err := pageFields(text)
+		if err != nil {
+			x.err(id, "internal")
+			return
+		}
+		x.convReply(id, m, key, "conv.text", page)
+		return
 	}
-	// Measure exactly the fields convReply adds, including JSON escaping.
-	envelope := convEnvelopeBytes(id, m, key, replyType)
+	budget := get[conv.Budget](req, "budget")
+	if budget.Bytes <= 0 || budget.Bytes > 60<<10 {
+		budget.Bytes = 60 << 10
+	}
+	if budget.Turns <= 0 {
+		budget.Turns = 3
+	}
+	budget.EnvelopeBytes = convEnvelopeBytes(id, m, key, "conv.page")
 	if cleared != nil {
-		envelope += len(cleared) + len(`,"cleared":`)
+		budget.EnvelopeBytes += len(cleared) + len(`,"cleared":`)
 	}
-	if replyType == "conv.text" {
-		params["envelopeBytes"] = envelope
-	} else {
-		budget["envelopeBytes"] = envelope
-		budget["bytes"] = min(budget["bytes"], (64<<10)-envelope)
+	budget.Bytes = min(budget.Bytes, (64<<10)-budget.EnvelopeBytes)
+	p := conv.ReadRequest{Key: from, Mode: "tail", Budget: budget}
+	if t == "conv.before" {
+		p.Mode = "before"
+		if json.Unmarshal(req["before"], &p.Before) != nil {
+			x.err(id, "bad_request")
+			return
+		}
+	} else if cursor, ok := req["cursor"]; ok || t == "conv.more" {
+		p.Mode = "since"
+		if json.Unmarshal(cursor, &p.Cursor) != nil {
+			x.err(id, "bad_request")
+			return
+		}
 	}
-	var page map[string]json.RawMessage
-	if e := x.call(c, method, params, &page); e != nil {
+	reply, err := c.Read(ctx, p)
+	if err != nil {
+		x.err(id, "internal")
+		return
+	}
+	page, err := pageFields(reply)
+	if err != nil {
 		x.err(id, "internal")
 		return
 	}
 	if cleared != nil {
 		page["cleared"] = cleared
 	}
-	if !x.convReply(id, m, key, replyType, page) {
-		return
-	}
-	if replyType == "conv.page" && !get[bool](page, "more") && t != "conv.before" {
-		x.watchConversation(c, m, key, from, watchKey, page["cursor"])
+	if x.convReply(id, m, key, "conv.page", page) && !reply.More && t != "conv.before" {
+		x.watchConversation(c, m, key, from, watchKey, reply.Cursor)
 	}
 }
 
@@ -198,37 +218,28 @@ func (x *connection) watch(watchKey string) context.Context {
 
 // watchConversation sends what is new in the file from as the conversation key's. If they
 // aren't the same, it ends once key has a file of its own, with a page of that.
-func (x *connection) watchConversation(c hub.Coordinator, m, key, from, watchKey string, cursor json.RawMessage) {
+func (x *connection) watchConversation(c localReader, m, key, from, watchKey string, cursor transcript.Cursor) {
 	x.mu.Lock()
 	ctx := x.watch(watchKey)
 	x.mu.Unlock()
 	go func() {
 		envelope := convEnvelopeBytes("", m, key, "conv.events")
-		params := map[string]any{"key": from, "cursor": cursor, "budget": map[string]int{"bytes": min(60<<10, (64<<10)-envelope), "turns": 3, "envelopeBytes": envelope}}
-		stream, e := c.Watch(ctx, "transcript.watch", params)
-		if e != nil {
-			x.err("", "internal")
-			return
-		}
+		budget := conv.Budget{Bytes: min(60<<10, (64<<10)-envelope), Turns: 3, EnvelopeBytes: envelope}
 		pages := make(chan map[string]json.RawMessage, 1)
 		go func() {
 			defer close(pages)
-			defer stream.Close()
-			for {
-				raw, e := stream.Recv(ctx)
+			c.Watch(ctx, from, cursor, nil, func(v any) error {
+				page, e := pageFields(v)
 				if e != nil {
-					return
-				}
-				var page map[string]json.RawMessage
-				if json.Unmarshal(raw, &page) != nil {
-					return
+					return e
 				}
 				select {
 				case pages <- page:
+					return nil
 				case <-ctx.Done():
-					return
+					return ctx.Err()
 				}
-			}
+			}, budget)
 		}()
 		ticker := time.NewTicker(250 * time.Millisecond)
 		defer ticker.Stop()

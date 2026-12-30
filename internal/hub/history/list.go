@@ -111,7 +111,7 @@ func (c *Computer) Sessions() []Session {
 			newest[id] = s
 		}
 	}
-	root := filepath.Join(c.resolver.Home, ".claude", "projects")
+	root := filepath.Join(c.Resolver.Home, ".claude", "projects")
 	projects, _ := os.ReadDir(root)
 	for _, p := range projects {
 		if !p.IsDir() {
@@ -124,7 +124,7 @@ func (c *Computer) Sessions() []Session {
 			}
 		}
 	}
-	root = filepath.Join(c.resolver.Home, ".codex", "sessions")
+	root = filepath.Join(c.Resolver.Home, ".codex", "sessions")
 	var days func(dir string, depth int)
 	days = func(dir string, depth int) {
 		entries, _ := os.ReadDir(dir)
