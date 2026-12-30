@@ -744,6 +744,9 @@ func (s *Server) welcomeBoxes(ctx context.Context, device string, welcome map[st
 	if s.Boxes.CopyLogin != nil && why == "" {
 		told["copyLogin"] = true
 	}
+	if s.Boxes.Send != nil && s.Boxes.Resume != nil {
+		told["sendResumes"] = true
+	}
 	if s.Boxes.FileOut != nil {
 		told["filesOut"] = true
 	}

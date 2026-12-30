@@ -19,7 +19,10 @@ import (
 // each read. Whatever changes it gives the message a new version in the same
 // transaction (sendChanged).
 type SendState struct {
-	RID     string `json:"rid"`
+	RID string `json:"rid"`
+	// Run is the run that holds a message which asked for a resume, only in the
+	// reply to it.
+	Run     string `json:"run,omitempty"`
 	Kind    string `json:"kind,omitempty"`
 	Version int64  `json:"version"`
 	At      int64  `json:"at"`
@@ -56,6 +59,10 @@ type Send struct {
 	HeldMS  int64
 	// Comments is payload.comments as posted.
 	Comments json.RawMessage
+	// Resume runs agent.resume, for a message that asks for one: nil if it
+	// doesn't. AcceptIncompleteScan is that request's.
+	Resume               func(context.Context, AgentResume) (string, error) `json:"-"`
+	AcceptIncompleteScan bool
 }
 
 // Send saves a message, or finds the one saved under its rid, and says what it
@@ -69,15 +76,30 @@ func (m *Manager) Send(ctx context.Context, q Send, text, perAgent int) (SendSta
 	if q.Comments != nil && json.Unmarshal(q.Comments, &s.Comments) != nil {
 		return SendState{}, sendError("bad_request")
 	}
-	if _, err := m.send(ctx, s, sendLimits{Text: text, PerAgent: perAgent, Files: m.files}); err != nil {
-		return SendState{}, err
-	}
 	m.mu.Lock()
 	db := m.store
 	m.mu.Unlock()
+	if q.Resume != nil {
+		if q.Kind != "text" {
+			return SendState{}, sendError("bad_request")
+		}
+		if err := m.resumeFor(ctx, db, &s, q, text); err != nil {
+			return SendState{}, err
+		}
+	}
+	if _, err := m.send(ctx, s, sendLimits{Text: text, PerAgent: perAgent, Files: m.files}); err != nil {
+		return SendState{}, err
+	}
 	out, ok, err := ReadSend(ctx, db, q.Device, q.RID)
 	if err == nil && !ok {
 		err = errStale
+	}
+	if err == nil && q.Resume != nil {
+		err = db.DB.QueryRowContext(ctx, `SELECT r.job FROM box_sends m JOIN box_requests r USING(box,hub_id)
+			WHERE m.device_id=? AND m.rid=?`, q.Device, q.RID).Scan(&out.Run)
+		if errors.Is(err, sql.ErrNoRows) { // refused at once, with no request
+			err = nil
+		}
 	}
 	if err == nil && out.Reason == "question_answered" {
 		out.By, err = answeredBy(ctx, db, s)

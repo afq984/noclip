@@ -1338,7 +1338,16 @@ first state on. The app hides its own copy once the conversation shows an event 
   behind a full queue. A Resume leaves no question open.
 - **`run`** is `driver.run` as the app saw it at the tap: `aim: {run}` on a prompt, `aim: {run, turn}` on an Interrupt,
   `aim: {run, question}` on an answer. `agent.stop` and `agent.resume` carry it too. Nothing is ever moved to a later
-  run.
+  run, but by a prompt that asks for a resume.
+- **A prompt that resumes:** with `welcome.boxes.sendResumes: true`, a prompt may have `resume: true` beside `aim`,
+  whose `run` is the ended run the user saw, and `acceptIncompleteScan: true`, as `agent.resume` takes it. The hub
+  resumes the agent from that run and holds the message for the new one, in one request: the `rid` is the resume's key,
+  so a repeat finds what was done. A message that comes later with the same ended `run` is held for the run that was
+  resumed from it, however the resume was asked, while that is the agent's last; after another one it is `run_changed`.
+  Of a run that hasn't ended, `resume` says nothing. The reply's `box.send.state` has `run`, the one that holds the
+  message, also on a repeat; one refused at once has none. A refused resume is answered with an `err` as
+  `agent.resume` answers it, and nothing is saved. It has `retry: true` only while the box is recovering or starting,
+  or the hub can't tell whether the run is saved. Nothing is resumed for a message held over 30 minutes or too large.
 - **A retry is the same message:** `rid`, `box`, `agent`, `kind`, `aim` and `payload`. `heldMs` is the time since the
   tap, worked out again for each post, and the comparison leaves out `id`, `clientAt` and `heldMs`. The hub looks up the
   `rid` before the agent: the same message gets the saved state, and a changed one `rid_conflict`.

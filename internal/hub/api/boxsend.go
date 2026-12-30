@@ -53,6 +53,15 @@ func (x *connection) boxSend(id string, req map[string]json.RawMessage) {
 	_, m := req["m"]
 	_, term := req["term"]
 	held := json.Unmarshal(req["heldMs"], &q.HeldMS)
+	if get[bool](req, "resume") {
+		if x.s.Boxes != nil {
+			q.Resume, q.AcceptIncompleteScan = x.s.Boxes.Resume, get[bool](req, "acceptIncompleteScan")
+		}
+		if q.Resume == nil {
+			x.err(id, "not_supported")
+			return
+		}
+	}
 	switch {
 	case x.s.Boxes == nil || m || term || held != nil || (q.Kind == "interrupt") != (payload.Key == "Escape"):
 		x.err(id, "bad_request")
@@ -64,8 +73,8 @@ func (x *connection) boxSend(id string, req map[string]json.RawMessage) {
 		x.refuseSend(id, "rate_limited", true)
 		return
 	}
-	if q.Kind == "text" && q.Blocks != nil {
-		x.sendFiles(id, q)
+	if q.Kind == "text" && (q.Blocks != nil || q.Resume != nil) { // a resume takes as long as files may
+		x.sendSlow(id, q)
 	} else if q.Kind == "interrupt" || q.Kind == "ask" { // it can wait for a moment, which mustn't hold up the connection
 		go x.saveBoxSend(x.ctx, id, q)
 	} else {
@@ -73,10 +82,10 @@ func (x *connection) boxSend(id string, req map[string]json.RawMessage) {
 	}
 }
 
-// Keep reading pongs and other requests while files are copied. A phone
-// can reconnect and retry before this attempt finishes. Only the hub's
+// Keep reading pongs and other requests while files are copied or an agent is
+// resumed. A phone can reconnect and retry before this attempt finishes. Only the hub's
 // shutdown or the deadline (inside the app's 35 seconds) cancels it.
-func (x *connection) sendFiles(id string, q boxes.Send) {
+func (x *connection) sendSlow(id string, q boxes.Send) {
 	s := x.s
 	key := [2]string{q.Device, q.RID}
 	s.connMu.Lock()
@@ -113,6 +122,10 @@ func (x *connection) saveBoxSend(ctx context.Context, id string, q boxes.Send) {
 		x.reply(id, sendState(s), 0)
 		return
 	}
+	if refused, ok := errors.AsType[boxes.ResumeRefused](err); ok {
+		x.reply(id, x.s.sendNotResumed(q, refused.Err), 0)
+		return
+	}
 	code, again := boxes.SendCode(err)
 	if code == "internal" {
 		log.Printf("box %s: message not saved, or not read back: %v", q.Box, err)
@@ -121,6 +134,18 @@ func (x *connection) saveBoxSend(ctx context.Context, id string, q boxes.Send) {
 		code, again = "not_found", false // no box that could come back
 	}
 	x.refuseSend(id, code, again)
+}
+
+// sendNotResumed answers a message whose resume was refused as agent.resume
+// is answered. The app sends it again by itself only where that can help.
+func (s *Server) sendNotResumed(q boxes.Send, err error) map[string]any {
+	out := s.resumed(boxes.AgentResume{Box: q.Box, Agent: q.Agent}, "", err)
+	detail, _ := out["detail"].(map[string]string)
+	if code := out["code"]; code == "outcome_unknown" ||
+		code == "box_unavailable" && (detail["reason"] == "recovering" || detail["reason"] == "starting") {
+		out["retry"] = true
+	}
+	return out
 }
 
 // cancelBoxSend answers a send.cancel.

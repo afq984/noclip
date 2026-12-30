@@ -76,6 +76,7 @@ go_library(
         "router.go",
         "said.go",
         "send_states.go",
+        "sendresume.go",
         "sends.go",
         "starts.go",
         "subagents.go",

@@ -543,3 +543,54 @@ func TestBoxSendCopy(t *testing.T) {
 		})
 	}
 }
+
+// A box.send that asks for a resume hands the hub agent.resume, and its refusal
+// is answered as agent.resume answers, to be posted again only where that helps.
+func TestBoxSendResumes(t *testing.T) {
+	f := newAPI(t)
+	f.s.State.Box(hub.Box{Box: "b-1", Phase: "running", Harnesses: []string{"claude"}})
+	var fails error
+	var accepted bool
+	f.s.Boxes = &Boxes{
+		Resume: func(context.Context, boxes.AgentResume) (string, error) { return "", nil },
+		Send: func(_ context.Context, q boxes.Send, _, _ int) (boxes.SendState, error) {
+			accepted = q.Resume != nil && q.AcceptIncompleteScan
+			return boxes.SendState{RID: q.RID, Run: "j-2", Kind: "text", State: "queued"}, fails
+		},
+	}
+	c, welcome := connectWelcome(t, f)
+	if !strings.Contains(string(welcome["boxes"]), `"sendResumes":true`) {
+		t.Fatal(string(welcome["boxes"]))
+	}
+	n := 0
+	ask := func(change map[string]any) string {
+		t.Helper()
+		n++
+		q := boxMessage(fmt.Sprint(n), n, change)
+		q["resume"], q["acceptIncompleteScan"] = true, true
+		return answer(t, c, q)
+	}
+	if got := ask(nil); !accepted || !strings.Contains(got, `"run":"j-2"`) {
+		t.Fatal(got, accepted)
+	}
+	for _, e := range []struct {
+		err  error
+		want string
+	}{
+		{boxes.Refusal("session_held"), `{"code":"session_held","t":"err"}`},
+		{boxes.AgentState("run_changed"), `{"code":"agent_state","detail":{"reason":"run_changed"},"t":"err"}`},
+		{boxes.ErrUnknown, `{"code":"outcome_unknown","retry":true,"t":"err"}`},
+		// The box is running and takes no work: it's recovering.
+		{boxes.ErrNotOpen, `{"code":"box_unavailable","detail":{"reason":"recovering"},"retry":true,"t":"err"}`},
+	} {
+		fails = boxes.ResumeRefused{Err: e.err}
+		if got := ask(nil); got != e.want {
+			t.Error(got, "not", e.want)
+		}
+	}
+	f.s.State.Box(hub.Box{Box: "b-1", Phase: "stopped", Harnesses: []string{"claude"}})
+	fails = boxes.ResumeRefused{Err: boxes.ErrNotOpen}
+	if got := ask(nil); got != `{"code":"box_unavailable","detail":{"reason":"stopped"},"t":"err"}` {
+		t.Error("a stopped box:", got)
+	}
+}
