@@ -175,7 +175,9 @@ for (const [size, viewport] of [
         const host = boxes.find((b) => b.kind === "host")!;
         window.__mockHub!.upsert([], [{ ...host, harnesses: ["codex"] }]);
       });
-      await page.getByRole("button", { name: "New agent" }).click();
+      await page
+        .getByRole("button", { name: "New agent", exact: true })
+        .click();
       const screen = page.getByTestId("new-agent");
       await screen.locator(".place", { hasText: "Host ·" }).first().click();
       const message = screen.getByRole("textbox", { name: "Message" });

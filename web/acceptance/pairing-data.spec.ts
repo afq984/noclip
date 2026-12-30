@@ -49,7 +49,11 @@ function fakeHub() {
             if (hub.mode === "refuses") return void ws.close({ code: 4401 });
             reply({
               t: "welcome",
-              boxes: { host: true, send: true },
+              boxes: {
+                host: true,
+                send: true,
+                harnesses: [{ kind: "claude", name: "Claude" }],
+              },
               device: { id: hub.device, name: "Test phone" },
               epoch: "test",
               now: Date.now(),

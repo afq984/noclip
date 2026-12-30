@@ -109,7 +109,7 @@ for (const [device, viewport] of [
       await open(page, "/?mock=1&scenario=box-host-mixed");
       const plus = page
         .locator("hub-agents")
-        .getByRole("button", { name: "New agent" });
+        .getByRole("button", { name: "New agent", exact: true });
       await plus.click();
       const first = page.locator("hub-new-agent textarea");
       await first.fill("Look at the build");

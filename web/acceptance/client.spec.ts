@@ -115,7 +115,11 @@ for (const closeCode of [4403, 4426])
           ws.send(
             JSON.stringify({
               t: "welcome",
-              boxes: { host: true, send: true },
+              boxes: {
+                host: true,
+                send: true,
+                harnesses: [{ kind: "claude", name: "Claude" }],
+              },
               device: { id: "test-phone", name: "Test phone" },
               epoch: "test",
               now: Date.now(),
@@ -265,7 +269,11 @@ for (const operation of ["conv.open", "conv.before", "conv.fetch", "watch"])
           ws.send(
             JSON.stringify({
               t: "welcome",
-              boxes: { host: true, send: true },
+              boxes: {
+                host: true,
+                send: true,
+                harnesses: [{ kind: "claude", name: "Claude" }],
+              },
               device: { id: "test-phone", name: "Test phone" },
               epoch: "test",
               now: Date.now(),

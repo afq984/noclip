@@ -112,7 +112,7 @@ async function newAgent(page: Page, list = both) {
   await boxes(page, list);
   await record(page);
   // The places are those there are when the screen opens.
-  await page.getByRole("button", { name: "New agent" }).click();
+  await page.getByRole("button", { name: "New agent", exact: true }).click();
   await place(page, "Host ·").click();
   await expect(harness(page)).toBeVisible();
 }

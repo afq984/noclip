@@ -707,7 +707,7 @@ for (const [files, said_] of [
     await expect(form.getByTestId("file-chip")).toHaveCount(0);
     // Said of this visit only.
     await form.getByRole("button", { name: "Back to Agents" }).click();
-    await page.getByRole("button", { name: "New agent" }).click();
+    await page.getByRole("button", { name: "New agent", exact: true }).click();
     await expect(form).toBeVisible();
     await expect(form).not.toContainText("taken along");
   });

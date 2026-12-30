@@ -141,7 +141,7 @@ test("opened by its address, a page is left for the list", async ({
   newPage,
 }) => {
   const page = await newPage(desk);
-  await page.goto("/settings?mock=1");
+  await page.goto("/settings?mock=1&scenario=box-host-mixed");
   await expect(region(page, "Settings")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(
@@ -197,7 +197,10 @@ for (const over of ["/a/box:host/a-2-idle", "/history"])
     const page = await newPage(desk);
     await page.goto(`${over}?mock=1&scenario=box-host-mixed`);
     await expect(list(page)).toBeVisible();
-    const open = list(page).getByRole("button", { name: "New agent" });
+    const open = list(page).getByRole("button", {
+      name: "New agent",
+      exact: true,
+    });
     await open.click();
     // Pressed again on it, it's still one step away.
     await open.click();
@@ -255,7 +258,10 @@ test("Escape closes New agent and keeps what was typed, a sheet first", async ({
   const page = await newPage(desk);
   await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
   await expect(list(page)).toBeVisible();
-  const open = list(page).getByRole("button", { name: "New agent" });
+  const open = list(page).getByRole("button", {
+    name: "New agent",
+    exact: true,
+  });
   const screen = page.getByTestId("new-agent");
   const field = screen.getByRole("textbox", { name: "Message" });
   await open.click();

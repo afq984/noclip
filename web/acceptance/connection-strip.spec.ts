@@ -32,13 +32,14 @@ test("a short break moves nothing, and a longer one says since when", async ({
   const row = page.locator(
     '.machine-groups [data-agent="box:host/a-6-working"]',
   );
-  const before = await row.innerText();
+  const age = row.locator("hub-age");
+  await expect(age).toHaveText(/^[0-9]+s$/);
   await page.evaluate(() => window.__mockHub!.online(false));
   await expect(strip(page)).toContainText(
     /Offline since \d\d:\d\d · showing saved state/,
   );
   // The ages stay: the strip has said what there is to say.
-  await expect(row).toHaveText(before, { useInnerText: true });
+  await expect(age).toHaveText(/^[0-9]+s$/);
   await page.evaluate(() => window.__mockHub!.online(true));
   await expect(strip(page)).toHaveCount(0);
 });

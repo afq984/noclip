@@ -108,7 +108,10 @@ for (const size of sizes) {
         { path: "~/notes", at: "/host/home/me/notes" },
         { path: "~/later", at: "/host/home/me/later", state: "next" },
       ]);
-      await page.getByRole("button", { name: "New agent" }).first().click();
+      await page
+        .getByRole("button", { name: "New agent", exact: true })
+        .first()
+        .click();
       const screen = page.getByTestId("new-agent");
       const greeter = screen.getByRole("button", {
         name: "greeter Box api · mounted from ~/projects/greeter",
@@ -146,7 +149,10 @@ for (const size of sizes) {
       await open(page);
       const cwd = `/host/home/me/${"projects/".repeat(12)}greeter`;
       await api(page, [{ path: "~/projects/greeter", at: cwd }]);
-      await page.getByRole("button", { name: "New agent" }).first().click();
+      await page
+        .getByRole("button", { name: "New agent", exact: true })
+        .first()
+        .click();
       const screen = page.getByTestId("new-agent");
       await screen.getByRole("button", { name: /greeter Box api/ }).click();
       await screen.getByRole("textbox").fill("Say hello");
@@ -168,7 +174,10 @@ for (const size of sizes) {
       await open(page);
       await api(page);
       const start = async (folder: string) => {
-        await page.getByRole("button", { name: "New agent" }).first().click();
+        await page
+          .getByRole("button", { name: "New agent", exact: true })
+          .first()
+          .click();
         const screen = page.getByTestId("new-agent");
         await screen.getByRole("button", { name: "Another folder…" }).click();
         const sheet = dialog(page, "Another folder");
@@ -184,7 +193,10 @@ for (const size of sizes) {
       await start("typo");
       await expect(page.getByTestId("start-failed")).toBeVisible();
       if (size.name === "phone") await page.getByTestId("back-agents").click();
-      await page.getByRole("button", { name: "New agent" }).first().click();
+      await page
+        .getByRole("button", { name: "New agent", exact: true })
+        .first()
+        .click();
       const screen = page.getByTestId("new-agent");
       await expect(
         screen.getByRole("button", { name: /~\/work/ }),
@@ -427,7 +439,10 @@ for (const size of sizes) {
       await open(page);
       const mount = { path: "~/proj", at: "/host/home/me/proj" };
       const { box } = await api(page, [mount]);
-      await page.getByRole("button", { name: "New agent" }).first().click();
+      await page
+        .getByRole("button", { name: "New agent", exact: true })
+        .first()
+        .click();
       const screen = page.getByTestId("new-agent");
       await screen.getByRole("button", { name: /proj Box api/ }).click();
       await screen.getByRole("textbox").fill("Say hello");
@@ -435,7 +450,10 @@ for (const size of sizes) {
       await expect(screen).toHaveCount(0);
       if (size.name === "phone") await page.getByTestId("back-agents").click();
       await set(page, box, [{ ...mount, state: "out", why: "gone" }]);
-      await page.getByRole("button", { name: "New agent" }).first().click();
+      await page
+        .getByRole("button", { name: "New agent", exact: true })
+        .first()
+        .click();
       const row = screen.locator(".place", { hasText: "/host/home/me/proj" });
       await expect(row).toContainText(
         "Box api · not mounted · /host/home/me/proj",
@@ -776,7 +794,9 @@ for (const size of sizes) {
     test("New agent says what's mounted in the box", async ({ page }) => {
       await open(page);
       const { box } = await api(page, [{ path: "~/d/noclip" }]);
-      await page.getByRole("button", { name: "New agent" }).click();
+      await page
+        .getByRole("button", { name: "New agent", exact: true })
+        .click();
       const screen = page.getByTestId("new-agent");
       await expect(
         screen.getByRole("button", { name: /Box api/ }),

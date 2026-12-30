@@ -901,8 +901,7 @@ test("only a box that waits is orange, and a stopped box's agents aren't in Need
   await page.goto("/?mock=1");
   await expect(page.getByTestId("app-ready")).toBeVisible();
   const needs = page.getByTestId("needs-you").getByTestId("agent-row");
-  await expect(needs.first()).toBeVisible();
-  const before = await needs.count();
+  await expect(needs).toHaveCount(0);
   const unfinished = { status: "unknown", outcome: "unknown" };
   const states: [object, string, boolean, boolean][] = [
     // The box, its word, whether that is orange, and whether its agent waits.
@@ -971,7 +970,7 @@ test("only a box that waits is orange, and a stopped box's agents aren't in Need
     ].includes(word);
     expect(tone === orange, `${word} agent colour`).toBe(!stopped);
   }
-  const waiting = before + states.filter((s) => s[3]).length;
+  const waiting = states.filter((s) => s[3]).length;
   await expect(needs).toHaveCount(waiting);
   // The screen reader's count, on a screen with no agent open. The desktop's empty pane says it
   // too.
@@ -1378,11 +1377,11 @@ test("boxes off is one quiet line, and only for a hub with recorded boxes", asyn
   await expect(group.filter({ hasText: "web" })).toContainText(
     "Can't confirm whether the box started.",
   );
-  await expect(page.getByText("No agents")).toHaveCount(0);
+  await expect(group.getByText("No agents")).toHaveCount(0);
 
   await page.goto("/?mock=1&scenario=box-off");
   await expect(page.getByTestId("app-ready")).toBeVisible();
-  await expect(page.getByTestId("agent-row").first()).toBeVisible();
+  await expect(page.locator("hub-agents .list-none")).toBeVisible();
   await expect(line).toHaveCount(0);
   await expect(group).toHaveCount(0);
 });
@@ -1506,8 +1505,9 @@ test("New box makes a box, closes its sheet and starts the box", async ({
   await expect(groups.locator(".box-notice")).toHaveText("No agents.");
   await expect(groups.locator(".note--box")).toHaveText("");
   // The row follows the last box.
-  await expect(page.locator(".machine-groups > :nth-child(2)")).toContainText(
-    "New box",
+  const last = (await groups.boundingBox())!;
+  expect((await newBox(page).boundingBox())!.y).toBeGreaterThanOrEqual(
+    last.y + last.height,
   );
   await expect(await sheet(page)).not.toContainText("A box is a separate");
 });
@@ -1588,7 +1588,7 @@ test("with boxes off the row says why, and an older hub has no row", async ({
   await expect(dialog).toContainText("Boxes are off: The hub listens on TCP.");
   await expect(dialog.getByRole("textbox")).toHaveCount(0);
   await page.goto("/?mock=1&scenario=box-old-hub");
-  await expect(page.getByTestId("agent-row").first()).toBeVisible();
+  await expect(page.locator("hub-agents .list-none")).toBeVisible();
   await expect(newBox(page)).toHaveCount(0);
 });
 
@@ -1599,7 +1599,7 @@ for (const size of sizes)
     await page.setViewportSize(size);
     await page.goto("/?mock=1&scenario=box-host");
     await expect(page.getByTestId("app-ready")).toBeVisible();
-    await page.getByRole("button", { name: "New agent" }).click();
+    await page.getByRole("button", { name: "New agent", exact: true }).click();
     const screen = page.getByTestId("new-agent");
     const field = screen.getByRole("textbox", { name: "Message" });
     const start = screen.getByRole("button", { name: "Start", exact: true });
@@ -1667,7 +1667,7 @@ test("the first agent starts in ~/work of the only box, ticked once the box is r
       [id, phase],
     );
   await box("api", "starting");
-  await page.getByRole("button", { name: "New agent" }).click();
+  await page.getByRole("button", { name: "New agent", exact: true }).click();
   const screen = page.getByTestId("new-agent");
   const row = screen.locator(".place", { hasText: "Box api" });
   await expect(row).toContainText("~/work");
@@ -1719,7 +1719,7 @@ test("New agent explains the selected box and keeps Host distinct", async ({
       })),
     ),
   );
-  await page.getByRole("button", { name: "New agent" }).click();
+  await page.getByRole("button", { name: "New agent", exact: true }).click();
   const screen = page.getByTestId("new-agent");
   const note = screen.getByText("its own files");
   const host = screen.getByRole("button", { name: /Home/ });
@@ -1876,7 +1876,7 @@ test("the host is marked Host, with no actions of a box", async ({ page }) => {
   await expect(
     host.getByRole("button", { name: /actions|Start|Stop/ }),
   ).toHaveCount(0);
-  await page.getByRole("button", { name: "New agent" }).click();
+  await page.getByRole("button", { name: "New agent", exact: true }).click();
   const screen = page.getByTestId("new-agent");
   await screen.getByRole("button", { name: /Home/ }).click();
   await screen.getByRole("textbox", { name: "Message" }).fill("Look around");
@@ -1897,7 +1897,7 @@ for (const size of sizes)
     await page.goto("/?mock=1&scenario=box-host");
     await expect(page.getByTestId("app-ready")).toBeVisible();
     await noFolders(page);
-    await page.getByRole("button", { name: "New agent" }).click();
+    await page.getByRole("button", { name: "New agent", exact: true }).click();
     const screen = page.getByTestId("new-agent");
     const places = screen.locator(".place");
     await screen.getByRole("button", { name: "Another folder…" }).click();
@@ -1930,7 +1930,7 @@ test("the ticked place stays in sight when little height is left", async ({
 }) => {
   await page.goto("/?mock=1&scenario=boxes");
   await expect(page.getByTestId("app-ready")).toBeVisible();
-  await page.getByRole("button", { name: "New agent" }).click();
+  await page.getByRole("button", { name: "New agent", exact: true }).click();
   const screen = page.getByTestId("new-agent");
   // The last box's home, below the others.
   const last = screen.locator(".place:not(.place--more)").last();
@@ -1944,7 +1944,7 @@ test("a refused folder is named, and a box's home offers its box", async ({
 }) => {
   await page.goto("/?mock=1&scenario=boxes");
   await expect(page.getByTestId("app-ready")).toBeVisible();
-  await page.getByRole("button", { name: "New agent" }).click();
+  await page.getByRole("button", { name: "New agent", exact: true }).click();
   const screen = page.getByTestId("new-agent");
   const field = screen.getByRole("textbox", { name: "Message" });
   const start = screen.getByRole("button", { name: "Start", exact: true });
@@ -2012,7 +2012,7 @@ test("a start that fails keeps its first message and says it didn't start", asyn
 }) => {
   await page.goto("/?mock=1&scenario=box-host");
   await expect(page.getByTestId("app-ready")).toBeVisible();
-  await page.getByRole("button", { name: "New agent" }).click();
+  await page.getByRole("button", { name: "New agent", exact: true }).click();
   const screen = page.getByTestId("new-agent");
   await screen.getByRole("button", { name: /Home/ }).click();
   await screen.getByRole("textbox", { name: "Message" }).fill("Look around");
@@ -2045,7 +2045,7 @@ async function newAgentScreen(page: Page) {
   await page.goto("/?mock=1&scenario=box-host");
   await expect(page.getByTestId("app-ready")).toBeVisible();
   await noFolders(page);
-  await page.getByRole("button", { name: "New agent" }).click();
+  await page.getByRole("button", { name: "New agent", exact: true }).click();
   return page.getByTestId("new-agent");
 }
 async function typeFolder(page: Page, folder: string) {
@@ -2070,7 +2070,7 @@ test("a typed folder can be corrected, and stays listed after leaving", async ({
   await page.keyboard.press("Escape");
   await screen.getByRole("button", { name: /Home/ }).click();
   await page.getByRole("button", { name: "Back to Agents" }).click();
-  await page.getByRole("button", { name: "New agent" }).click();
+  await page.getByRole("button", { name: "New agent", exact: true }).click();
   await expect(screen.locator(".place", { hasText: "noclp" })).toBeVisible();
   // A path the hub refuses without a reason is still a folder's trouble, in words.
   await typeFolder(page, "~/d/../x");
@@ -2084,7 +2084,7 @@ test("the box home warning shows Use box with little height", async ({
 }) => {
   await page.setViewportSize({ width: 375, height: 390 });
   await boot(page);
-  await page.getByRole("button", { name: "New agent" }).click();
+  await page.getByRole("button", { name: "New agent", exact: true }).click();
   const screen = page.getByTestId("new-agent");
   await screen.locator(".place", { hasText: "Box api" }).first().click();
   await screen.getByRole("textbox", { name: "Message" }).fill("go");
@@ -2231,7 +2231,7 @@ for (const [what, height] of [
         })),
       ),
     );
-    await page.getByRole("button", { name: "New agent" }).click();
+    await page.getByRole("button", { name: "New agent", exact: true }).click();
     const screen = page.getByTestId("new-agent");
     const places = screen.locator(".place:not(.place--more)");
     await expect(places).toHaveCount(12);

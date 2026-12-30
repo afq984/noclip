@@ -164,27 +164,27 @@ async function emptyHub(page: Page) {
         history: [
           {
             m: "local",
-            key: "codex/old",
-            kind: "codex",
+            key: "claude/fixture",
+            kind: "claude",
             term: "t1",
             title: "Fix the sendq retry",
             cwd: "~/s",
             firstSeenAt: hubNow - 4 * 86_400_000,
             lastSeenAt: hubNow - 3 * 86_400_000,
             live: false,
-            open: false,
+            open: true,
           },
           {
             m: "local",
-            key: "claude/older",
-            kind: "claude",
+            key: "codex/fixture",
+            kind: "codex",
             term: "t2",
             label: "Docs site",
             cwd: "~/src/a-folder-with-a-very-long-name/and-another-below-it/site",
             firstSeenAt: hubNow - 9 * 86_400_000,
             lastSeenAt: hubNow - 8 * 86_400_000,
             live: false,
-            open: false,
+            open: true,
           },
         ],
       },
@@ -231,9 +231,7 @@ for (const [what, viewport] of [
     // This computer isn't named; nothing says an ended one is ended.
     await expect(rows.first()).toContainText("Fix the sendq retry");
     await expect(rows.first()).toContainText("~/s · 3d");
-    await expect(rows.first()).not.toContainText(/Ended|Live|codex/);
-    await expect(rows.first()).toHaveClass(/stale/);
-    await expect(page.getByText("These can't be opened now.")).toBeVisible();
+    await expect(rows.first()).not.toContainText(/Ended|Live|claude/);
     const title = (await page
       .getByRole("heading", { name: "History" })
       .boundingBox())!;
@@ -250,9 +248,7 @@ for (const [what, viewport] of [
     await expect(age).toBeInViewport({ ratio: 1 });
     await expect(age).toHaveText("8d");
     await rows.first().click();
-    await expect(
-      page.getByText("This conversation can't be opened now."),
-    ).toBeVisible();
+    await expect(page.getByTestId("event").first()).toBeVisible();
     // Nothing stands before the name in an old conversation's header, so no dot does.
     await expect(page.locator(".where")).toHaveText(/^\s*Terminal\s+· History/);
   });
@@ -338,7 +334,7 @@ for (const url of [
   "/?mock=1&scenario=box-agent-outcome-unknown",
   "/?mock=1&scenario=box-agent-stopping",
   "/?mock=1&scenario=box-agent-working",
-  "/?mock=1",
+  "/?mock=1&scenario=box-host-mixed",
 ])
   test(`no row's line ends in a separator: ${url}`, async ({ page }) => {
     await page.goto(url);

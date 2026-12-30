@@ -112,11 +112,14 @@ test("opening a working agent delays the spinner and keeps Stop available", asyn
   page,
 }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await boot(page, "/?scenario=box-host-mixed");
+  await boot(page, "/?scenario=box-agent-working");
   await page.evaluate(() => {
     window.__mockHub!.holdPageReplies("conv.page", true);
   });
-  await page.locator('[data-agent="box:host/a-6-working"]').first().click();
+  await page
+    .locator('[data-agent="box:b-scenario/a-scenario"]')
+    .first()
+    .click();
   const transcript = page.getByTestId("transcript");
   await expect(transcript).toBeVisible();
   await expect(transcript).not.toContainText("Loading conversation");

@@ -71,7 +71,7 @@ const hostStart = "/?mock=1&scenario=box-host";
 /** The New agent screen with the host ticked and a message typed. */
 async function newStart(page: Page) {
   await page.goto(hostStart);
-  await page.getByRole("button", { name: "New agent" }).click();
+  await page.getByRole("button", { name: "New agent", exact: true }).click();
   const screen = page.getByTestId("new-agent");
   await screen.getByRole("button", { name: /Home/ }).click();
   await screen.getByRole("textbox", { name: "Message" }).fill("Look around");
@@ -113,7 +113,7 @@ test("a Start says Starting… once it's saved, and its message is never lost", 
   const field = screen.getByRole("textbox", { name: "Message" });
   const start = screen.getByRole("button", { name: /^Start(ing…)?$/ });
   const write = async () => {
-    await page.getByRole("button", { name: "New agent" }).click();
+    await page.getByRole("button", { name: "New agent", exact: true }).click();
     await screen.getByRole("button", { name: /Home/ }).click();
   };
   await write();
@@ -279,7 +279,7 @@ test("a Start whose write is given up on keeps its message until the hub answers
   await screen.getByRole("button", { name: "Start", exact: true }).click();
   await expect(screen.getByRole("button", { name: "Starting…" })).toBeVisible();
   await page.goto(hostStart);
-  await page.getByRole("button", { name: "New agent" }).click();
+  await page.getByRole("button", { name: "New agent", exact: true }).click();
   await screen.getByRole("button", { name: /Home/ }).click();
   await expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue(
     "Look around",
