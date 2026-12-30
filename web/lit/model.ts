@@ -7,7 +7,6 @@ import {
   readRecoveryText,
 } from "../shared/recovery.ts";
 import type { FilePlace } from "../shared/files.ts";
-import { PushEntry } from "./push-entry.ts";
 import { BoxAsks } from "./box-asks.ts";
 import { TaskLists } from "./tasks.ts";
 import {
@@ -165,7 +164,6 @@ const passingRefusals = new Set(["queue_full", "not_found", "rate_limited"]);
 /** One protocol/state path for every view; the controller owns all subscriptions. */
 export class HubStore extends HubState {
   readonly storage = new LocalData();
-  readonly push = new PushEntry();
   private agentsCursor: { epoch: string; v: number } | undefined;
   private device: string | undefined;
   asDevice(device: string) {
@@ -189,7 +187,7 @@ export class HubStore extends HubState {
     if (before !== device) void this.storage.set("device", device);
   }
   resume = () => ({
-    ...(!this.push.pending && !this.boxSends.unsent && this.agentsCursor
+    ...(!this.boxSends.unsent && this.agentsCursor
       ? { agents: this.agentsCursor }
       : {}),
     sends: { since: 0 },
@@ -414,8 +412,7 @@ export class HubStore extends HubState {
   get agent() {
     const [, type, m, term] = this.route.split("/");
     return type === "a"
-      ? (this.agents.find((a) => a.m === m && a.term === term) ??
-          this.push.preview(this.route))
+      ? this.agents.find((a) => a.m === m && a.term === term)
       : undefined;
   }
   get key() {
@@ -504,7 +501,6 @@ export class HubStore extends HubState {
     this.boxAnswers.stop();
     this.boxFiles.stop();
     this.disconnectReads();
-    this.push.dispose();
     for (const fn of this.cleanup) fn();
     this.transport?.close();
     clearTimeout(this.persistTimer);
@@ -755,7 +751,6 @@ export class HubStore extends HubState {
         const machine = boxMachine(id);
         const mine = this.boxAsks.takeDelete(id, b);
         if (this.route.split("/")[2] === machine) {
-          this.push.clear();
           if (mine) this.navigate("/", true);
           else if (!this.deleted.has(machine)) {
             this.file = undefined;
@@ -910,7 +905,6 @@ export class HubStore extends HubState {
         this.boxSends.listed(this);
         this.continues.listed(this);
 
-        this.push.reconcile(this.agents);
         this.ready = true;
         this.openRoute();
         void this.storage
@@ -971,7 +965,6 @@ export class HubStore extends HubState {
         if ((this.opened && this.deletedBox) || this.key !== previousKey)
           this.openRoute();
 
-        this.push.reconcile(this.agents);
         this.agentStart.listed(this);
         this.agentStops.listed(this);
         this.catchUps.listed(this);
@@ -1171,22 +1164,6 @@ export class HubStore extends HubState {
     }
   }
 
-  refreshPush() {
-    const current = this.push.value;
-    if (current)
-      this.push.open({
-        t: "push.open",
-        url: typeof location === "undefined" ? current.route : location.href,
-        ask: current.ask,
-      });
-    if (this.online)
-      this.send({
-        t: "resume",
-        id: this.id(),
-        ...this.resume(),
-      });
-    else this.transport?.connect();
-  }
   private picturesRenewed = 0;
   /** Asks for the open conversation again, as its pictures' addresses expire. */
   renewPictures() {
@@ -1284,7 +1261,6 @@ export class HubStore extends HubState {
     this.file = this.change = this.files = undefined;
     this.entryVersion++;
     this.agentStops.quiet();
-    if (path !== this.route) this.push.clear();
     const params = new URLSearchParams(
       typeof location === "undefined" ? "" : location.search,
     );
@@ -1465,7 +1441,6 @@ export class HubStore extends HubState {
     this.devices = [];
     this.rules = undefined;
     this.error = "";
-    this.push.clear();
     this.agentStart.reset();
     this.boxResumes.reset();
     this.continues.reset();

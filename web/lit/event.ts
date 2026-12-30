@@ -336,16 +336,7 @@ export class HubEvent extends SignalWatcher(LitElement) {
     const diff = r?.diff ?? e.diff;
     if (diff) return counts(diff);
     if (e.plan?.length) return html`<span class="chip">${done(e.plan)}</span>`;
-    const words = r
-      ? marked(outcome(r))
-      : this.model.agent?.ask?.callId === e.callId
-        ? "waiting for you"
-        : "";
-    return words
-      ? html`<span class=${`chip ${r ? "" : "chip--attention"}`}
-          >${words}</span
-        >`
-      : nothing;
+    return r ? html`<span class="chip">${marked(outcome(r))}</span>` : nothing;
   }
   private stepPicture(e: Extract<TranscriptEvent, { kind: "call" }>) {
     return (
@@ -542,7 +533,6 @@ ${shownText(full?.text ?? clip.text)}${!full && more?.tail ? shownText(`\n⋯ ${
   private onCard(callId: string) {
     const a = this.model.agent;
     if (!a) return false;
-    if (!a.box) return a.ask?.callId === callId;
     if (a.status !== "working" && a.status !== "blocked") return false;
     // A box's card doesn't say which call asked: one with no result, unless the user has written
     // since, which began a later turn.

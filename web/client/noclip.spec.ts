@@ -261,8 +261,8 @@ test("CDP delivers push, worker shows/resolves notifications and navigates to th
   expect((await page.request.get(`${base}/sw.js`)).headers()["content-security-policy"]).toContain("script-src 'self'");
   await page.evaluate(() => window.clientHarness.registerWorker());
   await expect.poll(() => registrationId).toBeTruthy();
-  const url = "/a/local/t7?s=claude%2Fsession&d=dlg_test&turn=42";
-  const payload = { v: 1, type: "needs_you", tag: "agent:local:t7", title: "Approval needed", body: "Review command", url, badge: 1, resolved: [], ask: { id: "dlg_test", hash: "abc", options: [{ n: "1", label: "Yes" }] } };
+  const url = "/a/box:host/a-7?s=claude%2Fsession&turn=42";
+  const payload = { v: 1, type: "needs_you", tag: "agent:box:host:a-7", title: "Has a question", body: "Review command", url, badge: 1, resolved: [] };
   const worker = context.serviceWorkers().find(w => w.url() === `${base}/sw.js`)!;
   const deliver = async (data: unknown) => {
     // CDP acknowledges enqueueing, not completion of the push event. Wait for
@@ -308,8 +308,8 @@ test("CDP delivers push, worker shows/resolves notifications and navigates to th
   });
   await expect(page).toHaveURL(base + url);
   await expect.poll(() => page.evaluate(() => !!window.clientHarness)).toBe(true);
-  await expect.poll(() => page.evaluate(() => (window as unknown as { pushEntries: unknown[] }).pushEntries)).toContainEqual({ t: "push.open", url: base + url, ask: payload.ask });
-  expect(await page.evaluate(() => window.clientHarness.consumePushOpen())).toEqual({ t: "push.open", url: base + url, ask: payload.ask });
+  await expect.poll(() => page.evaluate(() => (window as unknown as { pushEntries: unknown[] }).pushEntries)).toContainEqual({ t: "push.open", url: base + url });
+  expect(await page.evaluate(() => window.clientHarness.consumePushOpen())).toEqual({ t: "push.open", url: base + url });
   expect(await page.evaluate(() => window.clientHarness.consumePushOpen())).toBeUndefined();
   await context.setOffline(true);
   await page.reload();
@@ -318,7 +318,7 @@ test("CDP delivers push, worker shows/resolves notifications and navigates to th
 });
 
 test("fresh deep links load without a worker, then cached navigation paints with the hub stalled", async ({ page }) => {
-  const response = await page.goto(base + "/a/local/t7?d=dlg_first");
+  const response = await page.goto(base + "/a/box:host/a-7?turn=first");
   expect(response?.status()).toBe(200); expect(response?.headers()["cache-control"]).toBe("no-store");
   expect(response?.headers()["content-encoding"]).toBe("br");
   expect(await page.evaluate(() => !!window.clientHarness)).toBe(true);
@@ -326,7 +326,7 @@ test("fresh deep links load without a worker, then cached navigation paints with
   expect(await page.evaluate(async () => (await caches.match("/"))?.headers.get("content-encoding"))).toBe("br");
   process.kill(hub!.pid!, "SIGSTOP");
   try {
-    await page.goto(base + "/a/local/t8?d=dlg_cached", { timeout: 3000 });
+    await page.goto(base + "/a/box:host/a-8?turn=cached", { timeout: 3000 });
     expect(await page.evaluate(() => !!window.clientHarness)).toBe(true);
   } finally { process.kill(hub!.pid!, "SIGCONT"); }
   expect(await page.evaluate(async () => (await fetch("/v1/meta")).headers.get("content-type"))).toContain("application/json");

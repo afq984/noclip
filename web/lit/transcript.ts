@@ -912,7 +912,6 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     const total = this.positions.at(-1) ?? 0;
     const waiting =
       agent &&
-      !m.push.pending &&
       !events.length &&
       (!m.key ||
         agent.transcript === false ||

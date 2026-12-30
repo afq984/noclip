@@ -135,8 +135,7 @@ export class Connection {
     if (this.stuck) await this.end().catch(() => {});
     if (this.store.storage.unfinished) return;
     // The preview never touches the app's push hand-off store.
-    const entry = boxPreview ? undefined : await consumePushOpen();
-    if (entry) this.store.push.open(entry);
+    if (!boxPreview) await consumePushOpen();
     if (this.mock) {
       await this.connect();
       return;

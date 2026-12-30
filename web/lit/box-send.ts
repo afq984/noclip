@@ -148,8 +148,7 @@ export class BoxSends {
         x.agent === m.agent &&
         !(x.state || x.first || x.rejected || x.elsewhere),
     );
-    const paused = model.push.pending && !m.posted;
-    return model.online && !paused && !m.notNow && !ahead?.notNow;
+    return model.online && !m.notNow && !ahead?.notNow;
   }
   unconfirmed(m: BoxMessage) {
     this.tick.get();
@@ -515,7 +514,7 @@ export class BoxSends {
    * Called whenever the list of agents or boxes changes, too. */
   pump(model: HubStore) {
     clearTimeout(this.timer);
-    if (!model.online || model.push.pending || model.waitingForBoxes) return;
+    if (!model.online || model.waitingForBoxes) return;
     const agents = new Set<string>();
     let next = Infinity;
     for (const m of this.all) {

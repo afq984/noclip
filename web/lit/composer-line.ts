@@ -181,13 +181,8 @@ function howItGoes(
   if (follows) return follows;
   if (model.sendLabel !== "Queue")
     return endedAsking(a) && model.draft ? "Answers the question" : "";
-  if (!a.box)
-    return a.ask
-      ? "sends after you answer the prompt"
-      : "sends when the turn ends";
   // A box agent takes a message at the earliest point its harness allows without interrupting;
   // noclip holds it until then. For some that's the end of the turn.
-  if (a.ask) return "goes in once the question is answered";
   return a.driver?.state === "starting" || a.driver?.state === "initializing"
     ? "goes in when the agent is ready"
     : clears(model.draft) && command && !command.own

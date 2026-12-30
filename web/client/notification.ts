@@ -8,7 +8,6 @@ export interface PushPayload {
   badge?: number;
   resolved?: string[];
   agent?: { m: string; term: string; key?: string };
-  ask?: unknown;
   ts?: number;
 }
 /** Notification links must stay inside this hub, including after URL normalization. */

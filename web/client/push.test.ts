@@ -116,7 +116,7 @@ test("push attachment tolerates browsers without serviceWorker", async () => {
 
 function clickScope(kind: "cold" | "matching" | "navigate" | "uncontrolled") {
   const actions: string[] = []; const messages: unknown[] = []; const saved: unknown[] = [];
-  const url = "https://hub.test/a/local/t7?d=dlg_1";
+  const url = "https://hub.test/a/box:host/a-7?turn=1";
   const client = {
     url: kind === "matching" ? url : "https://hub.test/",
     focus: async () => { actions.push("focus"); return client; },
@@ -130,9 +130,9 @@ function clickScope(kind: "cold" | "matching" | "navigate" | "uncontrolled") {
   return { scope, actions, messages, saved, url, save: async (value: unknown) => { actions.push("save"); saved.push(value); } };
 }
 for (const kind of ["cold", "matching", "navigate", "uncontrolled"] as const) test(`notification click ${kind}: delivers Ask and focuses before navigation`, async () => {
-  const s = clickScope(kind); const ask = { id: "dlg_1", options: [{ n: "1", label: "Yes" }] };
-  await notificationClick(s.scope, { url: s.url, ask }, s.save);
-  assert.deepEqual(s.saved, [{ t: "push.open", url: s.url, ask }]);
+  const s = clickScope(kind);
+  await notificationClick(s.scope, { url: s.url }, s.save);
+  assert.deepEqual(s.saved, [{ t: "push.open", url: s.url }]);
   assert.deepEqual(s.messages, s.saved);
   assert.deepEqual(s.actions, kind === "cold" ? ["save", `open:${s.url}`] : kind === "matching" ? ["save", "focus"] :
     kind === "navigate" ? ["save", "focus", `navigate:${s.url}`] : ["save", "focus", `navigate:${s.url}`, `open:${s.url}`]);
@@ -143,7 +143,7 @@ test("push applies badges, resolves tags and renotifies; badge failures still sh
   const scope = { location: { origin: "https://hub.test" }, navigator: { setAppBadge: async (n: number) => { badges.push(n); if (fail) throw Error("unsupported"); } },
     registration: { getNotifications: async () => [{ tag: "old", close: () => { closed = true; } }], showNotification: async (_: string, options: NotificationOptions) => shown.push(options) },
   } as unknown as Parameters<typeof showPush>[0];
-  const payload = { v: 1, type: "reminder", title: "Reminder", body: "Waiting", tag: "agent:local:t1", url: "/a/local/t1", resolved: ["old"], badge: 2 };
+  const payload = { v: 1, type: "reminder", title: "Reminder", body: "Waiting", tag: "agent:box:host:a-1", url: "/a/box:host/a-1", resolved: ["old"], badge: 2 };
   await showPush(scope, payload); assert.equal(closed, true); assert.deepEqual(badges, [2]);
   assert.equal((shown[0] as NotificationOptions & { renotify: boolean }).renotify, true);
   fail = true; await showPush(scope, { ...payload, badge: 0 }); assert.equal(shown.length, 2); assert.deepEqual(badges, [2, 0]);
@@ -152,6 +152,6 @@ test("push applies badges, resolves tags and renotifies; badge failures still sh
 test("cached navigation returns the shell without consulting a stalled network", { timeout: 1000 }, async () => {
   let fetches = 0; const response = new Response("cached shell");
   const cache = { open: async () => ({ match: async () => response }) } as unknown as CacheStorage;
-  const result = await cachedNavigation("shell", new Request("https://hub.test/a/local/t7"), cache, async () => { fetches++; return new Promise(() => {}); });
+  const result = await cachedNavigation("shell", new Request("https://hub.test/a/box:host/a-7"), cache, async () => { fetches++; return new Promise(() => {}); });
   assert.equal(await result.text(), "cached shell"); assert.equal(fetches, 0);
 });

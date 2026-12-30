@@ -324,9 +324,6 @@ export class HubApp extends SignalWatcher(LitElement) {
     const entry = await consumePushOpen();
     if (!entry) return;
     this.hub.entryVersion++;
-    this.hub.push.open(entry);
-    if (this.hub.ready && this.hub.online)
-      this.hub.push.reconcile(this.hub.agents);
   };
   private saveDrafts = () => {
     if (this.connection.phase === "app")

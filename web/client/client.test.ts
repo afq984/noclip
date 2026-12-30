@@ -275,9 +275,8 @@ test("same session wrapper preserves mock handshake and reconnect stream", async
   assert.equal(seen.filter(t => t === "agents.snapshot").length, 2);
 });
 
-test("notification payload preserves Ask and safely limits click destinations", () => {
-  const payload = { v: 1, type: "needs_you", tag: "agent:local:t7", title: "Approval", body: "Check", url: "/a/local/t7?s=claude%2Fx&d=dlg_1", ask: { id: "dlg_1" }, resolved: ["a", 3] };
-  assert.deepEqual(pushPayload(payload)?.ask, payload.ask);
+test("notification payload safely limits click destinations", () => {
+  const payload = { v: 1, type: "needs_you", tag: "agent:box:host:a-7", title: "Question", body: "Check", url: "/a/box:host/a-7?s=claude%2Fx", resolved: ["a", 3] };
   assert.deepEqual(pushPayload(payload)?.resolved, ["a"]);
   assert.equal(pushPayload({ ...payload, v: 2 }), undefined);
   assert.equal(clickURL(payload.url, "https://hub.test"), "https://hub.test" + payload.url);
