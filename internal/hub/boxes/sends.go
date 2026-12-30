@@ -155,7 +155,9 @@ func target(ctx context.Context, c *sql.Conn, s boxSend, open bool) (k child, re
 		reason = "run_changed"
 	case !open || !running:
 		err = sendError("box_unavailable")
-	case disposition == "starting":
+	// The user's message is held for a run with no process yet, as the one a
+	// start takes is: it goes in once there is one, and ends with the run.
+	case disposition == "starting" && (s.Kind != "text" || fromAgent(s.Device)):
 		err = sendError("agent_starting")
 	case faulted:
 		reason = "agent_suspended"

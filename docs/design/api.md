@@ -1251,7 +1251,7 @@ longer lists `unconfirmed`), never an internal error.
 
 | `state` · `reason` | Meaning | Prompt | Interrupt | `agent.stop` |
 |---|---|---|---|---|
-| starting | Reserved, with no answer yet about its process; a lost query is asked again. | `agent_starting` | `agent_starting` | `agent_state`: stop the box |
+| starting | Reserved, with no answer yet about its process; a lost query is asked again. | held | `agent_starting` | `agent_state`: stop the box |
 | initializing | A process, not yet ready. Silence stays here. | held | `turn_changed` | `ok` |
 | live | Ready. | held or written | the open turn | `ok` |
 | live or initializing · stalled, session_moved, output_unusable | The hub follows it no further and writes nothing. The turn stays unresolved and written work may still run. The record has `outcome: "unknown"`, so that the app has it wait for the user. | `agent_suspended` | `agent_suspended` | `ok` |
@@ -1414,7 +1414,7 @@ survives a hub restart under its `rid`.
 | Not saved | `code` |
 |---|---|
 | The box is recovering or reconnecting, or boxes are off | `box_unavailable` |
-| No answer yet about the agent's process | `agent_starting` |
+| An answer or an Interrupt, with no answer yet about the agent's process | `agent_starting` |
 | A limit below is full | `queue_full` |
 | Over the rate of §2.7 | `rate_limited` |
 | For 2 seconds another write held the slot an Interrupt or an answer needs, or the hub hadn't read the end of a turn | `busy` |
@@ -1841,8 +1841,8 @@ that, only Host has changes. Types are in `web/shared/protocol.ts`.
   diffs, including any left out, and `used` and `limit` in bytes for that box, or Host. If the first change alone
   is too large, include its newest revisions that fit. Use `revisions[0].revision` as its total when deleting.
   Each revision has the `agent` that presented it, as an agent may go on with another's change.
-  `more` counts omitted changes only. A box, or Host, keeps up to 100 MiB of changes: each revision counts its raw diff, title and jj IDs, and at least
-  4 KiB.
+  `more` counts omitted changes only. A box, or Host, keeps up to 100 MiB of changes: each revision counts its raw
+  diff, title and jj IDs, and at least 4 KiB.
   A presentation that would exceed it fails. Only the owner deletes changes.
 - `change.open {box, change, revision}` gets `change.content` with `latest` (the newest revision number)
   and two addresses on the hub, good as long as a file's. Open the requested revision even if a newer one exists.

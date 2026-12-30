@@ -221,3 +221,90 @@ func TestAutomaticResume(t *testing.T) {
 	}
 	f.stopAgent(t, launch.HostID, a.Agent)
 }
+
+// A message the app sends right after its agent.resume, while the new run has no
+// process yet, is held for that run: it goes in once, or ends with the run.
+func TestSendToResumingAgent(t *testing.T) {
+	f := newPlayers(t)
+	for i, box := range []string{launch.HostID, f.made} {
+		t.Run(box, func(t *testing.T) {
+			a := f.owner(t, box, "again"+strconv.Itoa(i))
+			// f.stopAgent has one key for an agent: a second stop would repeat the first.
+			stop := func() {
+				t.Helper()
+				run := f.driverOf(t, box, a.Agent).Run
+				check(t, f.m.StopAgent(t.Context(), AgentStop{Device: "dev_phone", Key: "stop/" + run, Box: box, Agent: a.Agent, Run: run}))
+				f.ended(t, box, a.Agent)
+			}
+			post := func(q Send) SendState {
+				t.Helper()
+				s, err := f.m.Send(t.Context(), q, 1<<10, 8)
+				check(t, err)
+				if s.Reason != "" {
+					t.Fatal(s)
+				}
+				return s
+			}
+			// The resume is held where the run is saved and has no process.
+			stop()
+			saved, going := make(chan struct{}), make(chan struct{})
+			atStartSaved = func(i startIntent) {
+				if i.Operation == "resume" {
+					close(saved)
+					<-going
+				}
+			}
+			type answer struct {
+				run string
+				err error
+			}
+			resuming := make(chan answer, 1)
+			aim := AgentResume{Device: "dev_phone", Key: "first" + box, Box: box, Agent: a.Agent, Run: a.Run}
+			go func() {
+				run, err := f.m.ResumeAgent(context.Background(), f.s, aim)
+				resuming <- answer{run, err}
+			}()
+			<-saved
+			var run string
+			check(t, f.db.DB.QueryRow("SELECT job FROM box_drivers WHERE box=? AND agent=? AND disposition='starting'", box, a.Agent).Scan(&run))
+			first := Send{Device: "dev_phone", RID: randomRID(), Box: box, Agent: a.Agent, Run: run, Kind: "text", Text: "first"}
+			second := first
+			second.RID, second.Text = randomRID(), "second"
+			post(first)
+			post(second)
+			post(first) // the same again is the same message
+			close(going)
+			got := <-resuming
+			atStartSaved = func(startIntent) {}
+			check(t, got.err)
+			next := StartedAgent{a.Agent, got.run}
+			f.heard(t, a, "second")
+			a = next
+			said := f.heard(t, a, "first")
+			if strings.Count(said, "first") != 1 {
+				t.Fatal(said)
+			}
+			// A resume that gets nowhere ends what waits for it.
+			cli := filepath.Join(f.s.Home, ".local/bin/claude")
+			script, err := os.ReadFile(cli)
+			check(t, err)
+			defer func() { check(t, os.WriteFile(cli, script, 0700)) }()
+			stop()
+			check(t, os.WriteFile(cli, []byte("#!/bin/sh\nexit 1\n"), 0700))
+			failing, err := f.m.ResumeAgent(t.Context(), f.s, AgentResume{Device: "dev_phone", Key: "fails" + box, Box: box, Agent: a.Agent, Run: a.Run})
+			check(t, err)
+			q := Send{Device: "dev_phone", RID: randomRID(), Box: box, Agent: a.Agent, Run: failing, Kind: "text", Text: "lost?"}
+			s, err := f.m.Send(t.Context(), q, 1<<10, 8)
+			check(t, err)
+			until(t, "the message to be given up", func() bool {
+				var ok bool
+				s, ok, err = ReadSend(t.Context(), f.db, q.Device, q.RID)
+				check(t, err)
+				return ok && s.State == "done"
+			})
+			if s.Outcome == "delivered" || s.Reason == "" {
+				t.Fatal(s)
+			}
+		})
+	}
+}
