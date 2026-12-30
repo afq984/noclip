@@ -815,6 +815,10 @@ export interface Agent extends ChatAgent {
   moreQuestions?: number;
   /** The agent's current turn has no result because its driver ended. */
   outcome?: "unknown";
+  /** A box or host agent's last work was cut off, its run having ended with a turn open: by the
+   * user's Stop, by an automatic stop of noclip's, or by itself. It stays over stops and resumes,
+   * also while the next turn is open, until a turn ends (api.md §2.9, "Cut-off work"). */
+  interrupted?: "user" | "noclip" | "itself";
   m: string;
   term: string;
   kind: AgentKind;

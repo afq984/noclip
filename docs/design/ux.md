@@ -592,6 +592,14 @@ conversation ends with "Stopped while it was working.". "Cut off" is for one tha
 itself. A Resume of it that fails still says so. One stopped before it was ready reads "Stopped"
 too, with "Stopped before it was ready." where a failed start says why.
 
+**Cut-off work.** A box's or host agent says whether its last work was cut off (`interrupted`), until a
+turn ends. In the list the row's second line then says "Last task interrupted" instead of the agent's
+last words, which belong to the task before; a question, "Open in a terminal" and work in the
+background go before it, a row in *Needs you* as "Cut off" keeps its line, and while a turn is open
+the line says what the agent does. The closed fold counts those among its rows: "Stopped · 3 · 1
+interrupted". The state word doesn't change, and it brings no row into *Needs you*. With a hub that
+doesn't send the field neither is said.
+
 **New box.** "+ New box" follows the last box, or ends the list where there are none; a hub without
 `welcome.boxes` has no row. Its sheet asks for a name and offers only harnesses the hub can start
 in a box, all ticked at first. With just one, the sheet names it in the login warning. Above

@@ -80,6 +80,12 @@ export function backgroundLine(a: Agent) {
  * background, then what it's doing or last wrote (`line2`).
  */
 export function rowSays(a: Agent, driven: { line?: string } | undefined) {
+  // The agent's last words belong to the task before the one that was cut off. Where the row's
+  // word already says "Cut off", it keeps its line.
+  const said = () =>
+    a.interrupted && !a.turn && !lostOutcome(a)
+      ? "Last task interrupted"
+      : line2Says(a);
   // The first words of a box agent's first question: a plan is written in Markdown.
   const [asked] = (a.status === "blocked" && a.questions) || [],
     words = asked?.parts[0]?.question;
@@ -95,8 +101,8 @@ export function rowSays(a: Agent, driven: { line?: string } | undefined) {
     backgroundLine(a) ??
     leftSays(a) ??
     (driven
-      ? (driven.line ?? line2Says(a))
-      : (line2Says(a) ??
+      ? (driven.line ?? said())
+      : (said() ??
         (a.status === "unknown" && !lostOutcome(a)
           ? "Status unknown"
           : // Said of a terminal agent that has had output before: a start
