@@ -1277,7 +1277,9 @@ longer lists `unconfirmed`), never an internal error.
   open: `user` (a Stop, of the agent, its box or the host), `noclip` (an automatic stop, as `driver.cutOff`) or
   `itself` (the agent, its box or the host went by itself). It stays over further stops and resumes, also while the
   next turn is open, until a turn ends. The list and the line at the end of the conversation are the app's words from
-  it: the hub adds nothing to the conversation. Subagents and commands that ran with no turn open don't count.
+  it. For a line that stays, the first message of a later run carries the same `interrupted` on its `user` event,
+  where work before it was cut off: the app draws the line directly above that message. The hub reads it from its
+  records, so it's there after a reload and a restart, on Host as in a box. Subagents and commands that ran with no turn open don't count.
 - While any agent in a box may have moved to another session, every Resume in that box is refused `agent_state` with
   reason `session_move`, until that agent is `stopped`. A Stop, or another reason taking the shown one's place, doesn't
   lift it.

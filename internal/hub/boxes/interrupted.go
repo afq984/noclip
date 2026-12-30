@@ -38,23 +38,32 @@ func interrupted(ctx context.Context, db *store.Store, box, agent string) (strin
 		return "", err
 	}
 	if cut {
-		job = resumeJob
+		return who(ctx, db, box, resumeJob)
 	}
-	for runs := 0; !cut && job != "" && runs < 100; runs++ {
+	return cutBefore(ctx, db, box, job, false)
+}
+
+// cutBefore is who cut off the work before the run job, going back from it to the
+// last run in which a turn ended. A turn that ended in job itself counts unless
+// within says that the question is about what was before job's first message.
+func cutBefore(ctx context.Context, db *store.Store, box, job string, within bool) (string, error) {
+	for runs := 0; job != "" && runs < 100; runs++ {
 		var before string
-		var ended bool
+		var cut, ended bool
 		switch err := db.DB.QueryRowContext(ctx, runBefore, box, job).Scan(&before, &cut, &ended); {
-		case errors.Is(err, sql.ErrNoRows) || err == nil && ended:
+		case errors.Is(err, sql.ErrNoRows) || err == nil && ended && !(within && runs == 0):
 			return "", nil
 		case err != nil:
 			return "", err
+		case cut:
+			return who(ctx, db, box, before)
 		}
 		job = before
 	}
-	if !cut {
-		return "", nil
-	}
-	var by string
-	err = db.DB.QueryRowContext(ctx, cutBy, box, job).Scan(&by)
-	return by, err
+	return "", nil
+}
+
+// who is who ended the run job.
+func who(ctx context.Context, db *store.Store, box, job string) (by string, err error) {
+	return by, db.DB.QueryRowContext(ctx, cutBy, box, job).Scan(&by)
 }

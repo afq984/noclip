@@ -1,10 +1,13 @@
 package boxes
 
 import (
+	"slices"
 	"strconv"
 	"testing"
 
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/transcript"
+	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
 // What cut off an agent's last work is told until a turn ends, over stops and
@@ -106,6 +109,34 @@ func TestInterrupted(t *testing.T) {
 			send("@bad")
 			f.ended(t, box, a.Agent)
 			want("noclip", "output that noclip stops")
+
+			// Each message says what was cut off before it, where it's the first of its run.
+			var ids []string
+			rows, err := f.db.DB.QueryContext(t.Context(), `SELECT r.line_id FROM box_requests r JOIN box_starts s USING(box,job)
+				WHERE r.box=? AND s.agent=? AND r.kind='message' ORDER BY r.hub_id`, box, a.Agent)
+			check(t, err)
+			defer rows.Close()
+			for rows.Next() {
+				var id string
+				check(t, rows.Scan(&id))
+				ids = append(ids, id)
+			}
+			check(t, rows.Err())
+			records, err := f.m.promptRecords(t.Context(), box, ids)
+			check(t, err)
+			var said []string
+			for _, id := range ids {
+				said = append(said, records[id].interrupted)
+			}
+			// go on, @busy, go on, @busy, go on, @dies, go on, @bad
+			if lines := []string{"", "", "user", "", "user", "", "itself", ""}; !slices.Equal(said, lines) {
+				t.Fatalf("%q, want %q", said, lines)
+			}
+			page := []conv.Entry{{Events: []transcript.Event{{Kind: "user", User: &transcript.UserMsg{Sends: ids[2:3]}}}}}
+			f.m.markAgents(viewKey{box, a.Agent}, page, map[string]promptRecord{})
+			if got := page[0].Events[0].User.Interrupted; got != "user" {
+				t.Fatalf("a reader's message: %q", got)
+			}
 		})
 	}
 }
