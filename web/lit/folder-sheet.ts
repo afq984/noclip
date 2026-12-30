@@ -29,9 +29,11 @@ export function holding(folder: string) {
   return (path[path.length - 2] ?? path[0]!).folder;
 }
 
-/** Whether a start would refuse the folder for its length. */
+/** Whether a start would refuse the folder for its length. Of a mounted folder's path the hub
+ * doesn't count the "/host" in front. */
 const tooLongFolder = (folder: string) =>
-  encodedBytes(homeRelative(folder)) - 2 > boxLimits.folder;
+  encodedBytes(homeRelative(folder).replace(/^\/host(?=\/)/, "")) - 2 >
+  boxLimits.folder;
 
 /** Another folder (tasks/file-browser.md, box-files-browse.md). Where the hub lists folders,
  * the host's or a box's, they're gone through, and on the host one can be made; elsewhere the
@@ -56,6 +58,7 @@ export class HubFolderSheet extends SheetElement {
     asked: string;
     boxHome: boolean;
     shut?: boolean;
+    stale?: boolean;
   } = {
     asked: "~",
     boxHome: false,
@@ -247,7 +250,9 @@ export class HubFolderSheet extends SheetElement {
         <button
           type="button"
           class="btn box-sheet-act folder-use"
-          ?disabled=${folder === undefined || long || !this.model.online}
+          ?disabled=${
+            folder === undefined || long || this.at.stale || !this.model.online
+          }
           @click=${() => this.choose(homeRelative(folder!))}
         >
           Use

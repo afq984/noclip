@@ -260,7 +260,11 @@ export class HubMountPicker extends SignalWatcher(LitElement) {
   @property({ type: Boolean }) accessor busy = false;
   /** Read-only each time it opens. */
   @state() private accessor write = false;
-  @state() private accessor at: { folder?: string; asked: string } = {
+  @state() private accessor at: {
+    folder?: string;
+    asked: string;
+    stale?: boolean;
+  } = {
     asked: "~",
   };
   @state() private accessor past = false;
@@ -368,7 +372,13 @@ export class HubMountPicker extends SignalWatcher(LitElement) {
           type="button"
           class="btn box-sheet-act folder-use"
           data-once
-          ?disabled=${folder === undefined || long || this.busy || !this.model.online}
+          ?disabled=${
+            folder === undefined ||
+            long ||
+            this.at.stale ||
+            this.busy ||
+            !this.model.online
+          }
           @click=${() => {
             this.tried = folder;
             this.pick(folder!);

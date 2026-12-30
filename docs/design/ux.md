@@ -754,7 +754,8 @@ doesn't show which of them this is, a grey line under the title does: "Box api" 
 - **Use ~/d** ticks the folder that's shown. It's off while the folder is read or refused, and for a path
   too long for a start, which is said.
 - A refused folder keeps its path, so that one gets out again. A busy hub is asked once more after 2 s,
-  and then there is **Try again**. Without a connection the rows stay, grey. A new folder whose answer was
+  and then there is **Try again**. Without a connection the rows stay, grey; once it's back the folder is
+  read again, and **Use** is off until that answer. A new folder whose answer was
   lost isn't asked for again: the folder around it is read; one goes into the new one if its name is now
   among the rows, else the name stays in the field. A new folder refused for what the folder around it
   is (gone, not a folder, a box's, noclip's own, or closed to reading) reads that one again, which shows

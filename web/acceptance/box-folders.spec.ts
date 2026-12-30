@@ -306,6 +306,124 @@ test("an open box that the hub can't read yet is read once it can be", async ({
   await expect(rows(page)).not.toHaveCount(0, { timeout: 6000 });
 });
 
+for (const further of ["Show more", "a page that follows"] as const)
+  test(`${further} refused as not ready yet: the rows go, and are read again from the first`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(sizes[0]!);
+    await setUp(page);
+    await page.evaluate(() => window.__mockHub!.folderPage(2));
+    const sheet = await another(page);
+    await sheet.getByRole("button", { name: "Type a path" }).click();
+    await page.getByLabel("Path", { exact: true }).fill("~/d/shop/internal");
+    await page.getByLabel("Path", { exact: true }).press("Enter");
+    await page.evaluate(
+      (api) =>
+        window.__mockHub!.setBoxFolders("b-api", {
+          folders: [
+            ...api.folders,
+            ...["a", "b", "c"].map((name) => `~/d/shop/internal/${name}`),
+          ],
+        }),
+      api,
+    );
+    await apart(page);
+    await sheet.getByRole("button", { name: "deep", exact: true }).click();
+    await page.getByRole("button", { name: "Type a path" }).click();
+    await page.getByLabel("Path", { exact: true }).fill("~/d/shop/internal");
+    await page.getByLabel("Path", { exact: true }).press("Enter");
+    await expect(rows(page)).toHaveText(["a", "b"]);
+    const more = sheet.getByRole("button", { name: "Show more" });
+    const use = sheet.locator(".folder-use");
+    if (further === "a page that follows") {
+      // All four, so that reading them again takes two pages.
+      await more.click();
+      await expect(rows(page)).toHaveCount(4);
+    }
+    await page.evaluate(() =>
+      window.__mockHub!.boxUnlisted("b-api", "recovering", true),
+    );
+    if (further === "Show more") await more.click();
+    else {
+      await page.evaluate(() => window.__mockHub!.online(false));
+      await expect(sheet).toContainText("Needs a live connection");
+      await page.evaluate(() => window.__mockHub!.online(true));
+    }
+    await expect(sheet).toContainText(
+      "Box api isn't ready yet. The folder opens when it is.",
+    );
+    await expect(rows(page)).toHaveCount(0);
+    await expect(use).toBeDisabled();
+    await page.evaluate(() => window.__mockHub!.boxUnlisted("b-api"));
+    await expect(rows(page)).toHaveCount(further === "Show more" ? 2 : 4, {
+      timeout: 8000,
+    });
+    await expect(use).toBeEnabled();
+  });
+
+test("after the connection was gone, a box's folder is read again before it can be used", async ({
+  page,
+}) => {
+  await page.setViewportSize(sizes[0]!);
+  await setUp(page);
+  const sheet = await another(page);
+  await apart(page);
+  await sheet.getByRole("button", { name: "d", exact: true }).click();
+  await expect(rows(page)).toHaveText(["gone", "out", "shop"]);
+  const use = sheet.getByRole("button", { name: "Use ~/d" });
+  await expect(use).toBeEnabled();
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await expect(sheet).toContainText("Needs a live connection");
+  // Started again meanwhile, with other folders.
+  await page.evaluate(() => {
+    const hub = window.__mockHub!;
+    hub.setBoxFolders("b-api", { folders: ["~", "~/d", "~/d/other"] });
+    hub.holdFolders(true);
+    hub.online(true);
+  });
+  await expect(sheet).not.toContainText("Needs a live connection");
+  await expect(rows(page)).toHaveText(["gone", "out", "shop"]);
+  await expect(use).toBeDisabled();
+  await page.evaluate(() => window.__mockHub!.holdFolders(false));
+  await expect(rows(page)).toHaveText(["other"]);
+  await expect(use).toBeEnabled();
+  // Or without the folder at all.
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await expect(sheet).toContainText("Needs a live connection");
+  await page.evaluate(() => {
+    const hub = window.__mockHub!;
+    hub.setBoxFolders("b-api", { folders: ["~"] });
+    hub.online(true);
+  });
+  await expect(sheet).toContainText("No such folder: ~/d");
+  await expect(use).toBeDisabled();
+});
+
+test("a mounted folder's length is counted without the /host in front", async ({
+  page,
+}) => {
+  await page.setViewportSize(sizes[0]!);
+  await setUp(page);
+  // 259 bytes, 254 of them behind "/host": a start takes it.
+  const folder = `/host/${"m".repeat(100)}/${"n".repeat(100)}/${"o".repeat(51)}`;
+  await page.evaluate((folder) => {
+    const parts = folder.split("/").slice(1);
+    window.__mockHub!.setBoxFolders("b-api", {
+      folders: [
+        "~",
+        "/",
+        ...parts.map((_, i) => `/${parts.slice(0, i + 1).join("/")}`),
+      ],
+    });
+  }, folder);
+  const sheet = await another(page);
+  await sheet.getByRole("button", { name: "Type a path" }).click();
+  await page.getByLabel("Path", { exact: true }).fill(folder);
+  await page.getByLabel("Path", { exact: true }).press("Enter");
+  await expect(sheet.locator(".folder-use")).toBeEnabled();
+  await expect(sheet).not.toContainText("too long to start an agent in");
+});
+
 test("a box from before this says what to do, and a box that gives no answer says that", async ({
   page,
 }) => {

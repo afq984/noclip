@@ -269,8 +269,9 @@ export class MockHub {
   offersBoxFolders = false;
   /** What each box has, by its ID. */
   private inBoxes = new Map<string, MockFolders>();
-  /** Boxes the hub lists as running and still can't list the folders of. */
-  readonly unopened = new Map<string, "restart" | "recovering">();
+  /** Boxes the hub lists as running and still can't list the folders of. `later`: only when
+   * it's asked for rows after some. */
+  readonly unopened = new Map<string, { as: "restart" | "recovering"; later: boolean }>();
   inBox(box: string) {
     let has = this.inBoxes.get(box);
     if (!has) this.inBoxes.set(box, (has = new MockFolders()));
@@ -283,7 +284,7 @@ export class MockHub {
       ({ t: "err", re: q.id, code: "box_unavailable", msg: "box_unavailable", detail: { reason } });
     if (this.boxes.off) return unavailable("failed");
     const unlisted = this.unopened.get(box.box);
-    if (unlisted) return unavailable(unlisted);
+    if (unlisted && (!unlisted.later || q.after !== undefined)) return unavailable(unlisted.as);
     const { status } = fileBoxStatus(box);
     if (status !== "running") return unavailable(status);
     const made = this.inBox(box.box).list(q.folder, !!q.hidden, q.after, !!q.files);
@@ -2677,8 +2678,9 @@ export interface MockControl {
   /** The next request about a box's folder is refused with this. */
   refuseBoxFolder(box: string, refusal: FolderRefusal): void;
   /** What the hub answers for a box's folders while it lists the box as running: that it's from
-   * before noclip could list them, or isn't open yet. Without it, they're listed. */
-  boxUnlisted(box: string, as?: "restart" | "recovering"): void;
+   * before noclip could list them, or isn't open yet. Without it, they're listed. `later`: only
+   * for rows after some. */
+  boxUnlisted(box: string, as?: "restart" | "recovering", later?: boolean): void;
   /** Whether the next welcome says that the hub mounts folders into boxes. */
   offerBindMounts(offered: boolean): void;
   /** The next request that names a folder to mount is refused with this. */
@@ -2909,8 +2911,8 @@ export async function createMockTransport(): Promise<Transport> {
     addAgent: (agent) => hub.addBoxAgent(agent),
     setBoxFolders: (box, has) => hub.inBox(box).set(has),
     refuseBoxFolder: (box, refusal) => hub.inBox(box).refuse(refusal),
-    boxUnlisted: (box, as) =>
-      void (as ? hub.unopened.set(box, as) : hub.unopened.delete(box)),
+    boxUnlisted: (box, as, later) =>
+      void (as ? hub.unopened.set(box, { as, later: !!later }) : hub.unopened.delete(box)),
     offerBindMounts: (offered) => hub.boxes.offerBindMounts(offered),
     refuseMount: (why) => hub.boxes.refuseMount(why),
     setFolders: (has) => hub.folders.set(has),
