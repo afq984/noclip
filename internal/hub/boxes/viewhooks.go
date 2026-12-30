@@ -8,6 +8,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes/agy"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
+	"github.com/afq984/noclip/internal/hub/boxes/ops"
 	rows "github.com/afq984/noclip/internal/transcript/claude"
 	threads "github.com/afq984/noclip/internal/transcript/codex"
 )
@@ -34,6 +35,7 @@ type viewSources struct {
 	links   func(ctx context.Context, k viewKey, session string) (map[int64]agy.Link, []agy.Sent, error)
 	refused func(context.Context, viewKey) (map[string]agy.Refused, error)
 	said    func(context.Context, viewKey) (codex.Said, error)
+	place   func(box, home string) ops.Place
 }
 
 var unbound = viewHooks{
@@ -53,13 +55,13 @@ var unbound = viewHooks{
 
 var threadView = viewHooks{
 	newView: func(c *convs, k viewKey, user, session, _ string) view {
-		thread := codex.NewView(user, session)
+		thread := codex.NewView(c.place(k.box, user), session)
 		thread.Now = c.clock.Now
 		return &codexView{thread, func(ctx context.Context) (codex.Said, error) {
 			return c.said(ctx, k)
 		}}
 	},
-	allowed: func(box string) bool { return box == launch.HostID },
+	allowed: func(string) bool { return true },
 	find:    threads.FindSession,
 	bind:    true,
 	frame: func(l claude.Live) frameAction {

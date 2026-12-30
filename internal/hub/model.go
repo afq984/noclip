@@ -238,6 +238,11 @@ type Box struct {
 	// BindMounts are a box's bind-mounted folders: empty with none, and nil,
 	// left out, of what can't have any.
 	BindMounts []BindMount `json:"bindMounts,omitzero"`
+	// AddedHarnesses were given to the box, and it has them only from its next start on.
+	AddedHarnesses []string `json:"addedHarnesses,omitempty"`
+	// NoLogin says of a harness that was added why its login didn't come with the box's first start
+	// with it (boxes.LoginNone and so on).
+	NoLogin map[string]string `json:"noLogin,omitempty"`
 }
 
 // BindMount is one folder of the host that a box has bind-mounted, or is to

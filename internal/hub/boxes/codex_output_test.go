@@ -140,6 +140,40 @@ func TestCodexOutput(t *testing.T) {
 	p.reads(t, p.k, thread1, "", "session_change")
 }
 
+// A Codex agent's rejected login is said until a turn of it is done, whatever other end the turns
+// between have.
+func TestCodexLoginRejected(t *testing.T) {
+	p := newCodexPeer(t, "create", "")
+	p.exec(t, "UPDATE box_processes SET startup='ready'")
+	rejected := func(turn string) int64 {
+		t.Helper()
+		a, err := readAgent(t.Context(), p.db, p.b.ID, "x")
+		check(t, err)
+		if a.Status != "idle" {
+			t.Errorf("reads %s after turn %s", a.Status, turn)
+		}
+		return a.LoginRejectedAt
+	}
+	fails := func(turn, info string) string {
+		return strings.Replace(codexTurn(thread1, turn, "failed"), `"failed"`, `"failed","error":{"message":"m","codexErrorInfo":`+info+`}`, 1)
+	}
+	p.writes(t, p.k, threadReply(thread1)+codexTurn(thread1, "one", "inProgress"), fails("one", `"unauthorized"`))
+	at := rejected("one")
+	if at == 0 {
+		t.Fatal("a rejected login isn't said")
+	}
+	for turn, end := range map[string]string{"two": fails("two", `"serverOverloaded"`), "three": codexTurn(thread1, "three", "interrupted")} {
+		p.writes(t, p.k, codexTurn(thread1, turn, "inProgress"), end)
+		if rejected(turn) != at {
+			t.Errorf("turn %s changed it", turn)
+		}
+	}
+	p.writes(t, p.k, codexTurn(thread1, "four", "inProgress"), codexTurn(thread1, "four", "completed"))
+	if rejected("four") != 0 {
+		t.Error("a turn that is done leaves it")
+	}
+}
+
 // A new agent never gets the thread of another one, and what it then does counts
 // for neither.
 func TestCodexThreadTaken(t *testing.T) {
@@ -290,7 +324,7 @@ func TestLiveCodex(t *testing.T) {
 		t.Error("a restart of the hub ended its turn")
 	}
 	f.stopAgent(t, id, "x")
-	if d := f.ended(t, id, "x"); !d.UserStopped || d.Resume || d.State != "stopped" {
+	if d := f.ended(t, id, "x"); !d.UserStopped || !d.Resume || d.State != "stopped" {
 		t.Errorf("reads %+v", d)
 	}
 	until(t, "its release", func() bool { return f.run(t, id, "x") == "ready closed 0 forgotten ended" })

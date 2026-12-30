@@ -1,14 +1,17 @@
 package boxes
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"slices"
 	"time"
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/creds"
+	"github.com/afq984/noclip/internal/box/launch"
 )
 
 // What came of copying a harness's login into a box, as the app is told.
@@ -25,6 +28,14 @@ var copyTimeout = 30 * time.Second
 
 // ErrNoLogin refuses a harness that the box wasn't made with.
 var ErrNoLogin = errors.New("the box has no login of that harness")
+
+// LoggedOut refuses a start in a box where the harness has no login, so that it could do nothing.
+// The app is shown it.
+type LoggedOut struct{ Box, Harness string }
+
+func (e LoggedOut) Error() string {
+	return fmt.Sprintf("box %s has no %s login. Copy it in the box's ⋯.", e.Box, report(e.Harness).Name)
+}
 
 // CopyLogins copies the host's login files of the named harnesses into a
 // running box again, and says what came of each. Login bytes go to the box's
@@ -54,6 +65,7 @@ func (m *Manager) CopyLogins(ctx context.Context, s Setup, box string, names []s
 	got := make(map[string]string, len(names))
 	for _, name := range names {
 		if got[name] = r.copyLogin(ctx, s.Home, name); got[name] == LoginCopied {
+			r.missed(name, "")
 			if _, err := m.store.DB.ExecContext(context.WithoutCancel(ctx), `INSERT OR REPLACE INTO login_copies(box,harness,copied_at)
 				VALUES(?,?,?)`, box, name, time.Now().UnixMilli()); err != nil {
 				log.Printf("box %s: the copy of the %s login can't be noted: %v", box, name, err)
@@ -62,6 +74,60 @@ func (m *Manager) CopyLogins(ctx context.Context, s Setup, box string, names []s
 	}
 	m.changed(box, nil)
 	return got, nil
+}
+
+// firstLogins copies the logins of harnesses that were added to box, which runs with them for the first
+// time. Each has one try, noted before it's made: from then on the box may have a login of its own. The
+// app is told which weren't copied.
+func (m *Manager) firstLogins(ctx context.Context, s Setup, id string) {
+	r, open := records{m.store}, m.opened(id)
+	if s.Unboxed || open == nil {
+		return
+	}
+	b, err := r.load(ctx, id)
+	var runs launch.Settings
+	if err == nil {
+		runs, err = r.settings(ctx, id, b.Launch)
+	}
+	var names []string
+	if err == nil {
+		names, err = r.untried(ctx, b, runs.Harnesses)
+	}
+	for _, name := range names {
+		if err == nil {
+			_, err = m.store.DB.ExecContext(ctx, "INSERT INTO login_copies(box,harness,copied_at) VALUES(?,?,0)", id, name)
+		}
+	}
+	if err != nil || len(names) == 0 {
+		if err != nil && ctx.Err() == nil {
+			log.Printf("box %s: the logins of harnesses added to it can't be copied: %v", id, err)
+		}
+		return
+	}
+	got, err := m.CopyLogins(ctx, s, id, names)
+	if err != nil {
+		log.Printf("box %s: the logins of %q weren't copied: %v", id, names, err)
+	}
+	for _, name := range names {
+		if result := cmp.Or(got[name], LoginFailed); result != LoginCopied {
+			open.missed(name, result)
+		}
+	}
+	m.changed(id, nil)
+}
+
+// missed notes what came of a harness's first copy that didn't work, or with "" that one has since.
+func (r *router) missed(harness, result string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if result == "" {
+		delete(r.noLogin, harness)
+		return
+	}
+	if r.noLogin == nil {
+		r.noLogin = make(map[string]string)
+	}
+	r.noLogin[harness] = result
 }
 
 func (r *router) copyLogin(ctx context.Context, home, harness string) string {

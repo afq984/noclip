@@ -46,9 +46,11 @@ agent in a folder is to trust what is in it. New agent says so while Antigravity
 Antigravity asks again up to eight times, which takes about two and a half minutes. The page shows each error as it
 comes, and Interrupt works meanwhile. With others, as a login that is refused, the turn ends at once (**measured**).
 Either way Antigravity reports a turn like any other and says the error as its last message. The hub knows it by its
-first words, so the turn counts as failed: no push says that the agent is done, and an agent that waits for this one
-gets the error, not a result. Should a later version of Antigravity word it otherwise, the turn would count as done and
-the error would still be on the page.
+form, a whole message that begins with ⚠ on a line of its own, as the words differ: with a Google login a used-up quota
+is "RESOURCE_EXHAUSTED (code 429): …" and a login that ran out "Authentication expired. Please log back in." So the turn
+counts as failed: no push says that the agent is done, and an agent that waits for this one gets the error, not a
+result. Should a later version of Antigravity write it otherwise, the turn would count as done and the error would still
+be on the page.
 
 **Who sent a message.** Antigravity's file doesn't say, so the page takes it from the hub, which finds each message's row
 by what the turn did. That takes until the first word or call of the answer. Until then the first row with the words of

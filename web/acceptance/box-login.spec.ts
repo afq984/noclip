@@ -6,6 +6,7 @@ import type { LoginCopy } from "../shared/protocol.ts";
 
 declare global {
   interface Window {
+    __refuse?: string;
     __copies: {
       harnesses: string[];
       answer(r: Record<string, LoginCopy>): void;
@@ -106,9 +107,21 @@ test("what didn't work is said, also under the box, and is tried again alone", a
   await actions(page);
   await sheet(page).getByRole("button", { name: "Copy logins again…" }).click();
   await expect(sheet(page).getByRole("checkbox")).toHaveCount(2);
+  // The user picks which: until then there's nothing to copy.
   await expect(
     sheet(page).getByRole("checkbox", { checked: true }),
-  ).toHaveCount(2);
+  ).toHaveCount(0);
+  await expect(
+    sheet(page).getByRole("button", { name: "Copy login", exact: true }),
+  ).toBeDisabled();
+  await expect(sheet(page)).toContainText(
+    "Your Claude Code and Codex logins are copied in.",
+  );
+  await sheet(page).getByRole("checkbox", { name: "Claude Code" }).check();
+  await expect(sheet(page)).toContainText(
+    "Your Claude Code login is copied in.",
+  );
+  await sheet(page).getByRole("checkbox", { name: "Codex" }).check();
   const tick = (await sheet(page).getByRole("checkbox").first().boundingBox())!;
   const name = (await sheet(page)
     .getByText("Claude Code", { exact: true })
@@ -155,6 +168,8 @@ test("what didn't work is said, also under the box, and is tried again alone", a
   await sheet(page).getByRole("button", { name: "Done" }).click();
   await page.getByRole("button", { name: "Box work actions" }).click();
   await sheet(page).getByRole("button", { name: "Copy logins again…" }).click();
+  for (const name of ["Claude Code", "Codex"])
+    await sheet(page).getByRole("checkbox", { name }).check();
   await sheet(page)
     .getByRole("button", { name: "Copy logins", exact: true })
     .click();
@@ -186,6 +201,8 @@ test("a rejected login is copied from its conversation, and only that one", asyn
     }),
   );
   const line = page.getByTestId("login-rejected");
+  const copied = "If you just copied it, stop the agent and send a message.";
+  await expect(line).not.toContainText(copied);
   await line.getByRole("button", { name: "Copy login again…" }).click();
   await expect(sheet(page).getByRole("checkbox")).toHaveCount(2);
   await expect(
@@ -212,6 +229,16 @@ test("a rejected login is copied from its conversation, and only that one", asyn
     "Send your message again.",
   );
   await expect(line).toHaveCount(0);
+  // The copy didn't help the running agent.
+  await page.evaluate(() =>
+    window.__mockHub!.patchAgent("box:b-scenario", "a-scenario", {
+      loginRejectedAt: 789,
+    }),
+  );
+  await expect(line).toContainText(copied);
+  await expect(
+    line.getByRole("button", { name: "Copy login again…" }),
+  ).toBeVisible();
 });
 
 test("a stopped box offers it switched off", async ({ page }) => {
@@ -224,4 +251,105 @@ test("a stopped box offers it switched off", async ({ page }) => {
     sheet(page).getByRole("button", { name: "Copy login again…" }),
   ).toBeDisabled();
   await expect(sheet(page)).toContainText("Start the box to copy logins.");
+});
+
+/** The hub gives boxes harnesses, and answers as the test says. */
+async function gives(page: Page, box: object) {
+  await open(page);
+  await page.evaluate((box) => {
+    window.__mockHub!.patchBox("b-scenario", box);
+    const m = document.querySelector("hub-agents")!.model;
+    m.boxSupport = { ...m.boxSupport!, addHarness: true };
+    const ask = m.askRequest.bind(m);
+    m.askRequest = async (q) => {
+      if (q.t !== "box.harnesses.add" && q.t !== "box.harnesses.remove")
+        return ask(q);
+      if (window.__refuse)
+        return {
+          t: "err",
+          re: q.id,
+          code: "box_failed",
+          msg: window.__refuse,
+        };
+      window.__mockHub!.patchBox("b-scenario", {
+        addedHarnesses: q.t === "box.harnesses.add" ? [q.harness] : [],
+      });
+      return { t: "ok", re: q.id };
+    };
+  }, box);
+}
+
+for (const phase of ["running", "stopped"] as const)
+  test(`a harness is added to a ${phase} box from its next start, and taken back until then`, async ({
+    page,
+  }) => {
+    await gives(page, { phase });
+    await actions(page);
+    const add = sheet(page).getByRole("button", { name: "Add Codex…" });
+    await expect(sheet(page).getByText("Add Claude Code…")).toHaveCount(0);
+    await add.click();
+    await expect(sheet(page)).toContainText("Add Codex to box work?");
+    await expect(sheet(page)).toContainText(
+      "The box has it from its next start. Your Codex login is copied in then. Your agents on Host may get logged out.",
+    );
+    const press = sheet(page).getByRole("button", {
+      name: "Add Codex",
+      exact: true,
+    });
+    await page.evaluate(() => (window.__refuse = "harness codex: not there"));
+    await press.click();
+    await expect(sheet(page).getByRole("alert")).toHaveText(
+      "Couldn't add Codex: harness codex: not there",
+    );
+    await page.evaluate(() => (window.__refuse = ""));
+    await page.waitForTimeout(650); // data-once
+    await press.click();
+    await expect(sheet(page)).toContainText("Codex · from the next start");
+    await expect(add).toHaveCount(0);
+    const back = sheet(page).getByRole("button", { name: "Don't add Codex" });
+    await page.evaluate(() => (window.__refuse = "box work: not there"));
+    await back.click();
+    await expect(sheet(page).getByRole("alert")).toHaveText(
+      "Couldn't take it back: box work: not there",
+    );
+    await page.evaluate(() => (window.__refuse = ""));
+    await page.waitForTimeout(650); // data-once
+    await back.click();
+    await expect(add).toBeVisible();
+    await expect(sheet(page)).not.toContainText("from the next start");
+  });
+
+test("what came of an added harness's first login is said under the box", async ({
+  page,
+}) => {
+  await gives(page, {
+    harnesses: ["claude", "codex"],
+    noLogin: { codex: "none" },
+  });
+  await page.getByRole("button", { name: "Back to Agents" }).click();
+  const group = page.getByTestId("box-group");
+  await expect(group).toContainText("No Codex login to copy.");
+  await page.evaluate(() =>
+    window.__mockHub!.patchBox("b-scenario", { noLogin: { codex: "failed" } }),
+  );
+  await expect(group).toContainText("Couldn't copy the Codex login.");
+  await expect(group).not.toContainText("still has the old one");
+  await expect(group).not.toContainText("No Codex login to copy.");
+  // Copied by itself, it replaces nothing and isn't "again".
+  await page.getByRole("button", { name: "Box work actions" }).click();
+  await sheet(page).getByRole("button", { name: "Copy logins again…" }).click();
+  const title = sheet(page).locator(".box-sheet-title");
+  await expect(title).toHaveText("Copy logins into box work again?");
+  await sheet(page).getByRole("checkbox", { name: "Codex" }).check();
+  await expect(title).toHaveText("Copy login into box work?");
+  await expect(sheet(page)).not.toContainText("replace");
+  await sheet(page).getByRole("checkbox", { name: "Claude Code" }).check();
+  await expect(title).toHaveText("Copy logins into box work again?");
+  await expect(sheet(page)).toContainText("They replace those in the box.");
+  await sheet(page).getByRole("checkbox", { name: "Claude Code" }).uncheck();
+  await page.evaluate(() =>
+    window.__mockHub!.patchBox("b-scenario", { noLogin: {} }),
+  );
+  await expect(title).toHaveText("Copy logins into box work again?");
+  await expect(group).not.toContainText("No Codex login to copy.");
 });

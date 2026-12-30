@@ -23,11 +23,14 @@ const phases: Record<Box["phase"], Shown> = {
   stopping: { status: "stopping", why: "" },
   deleting: { status: "deleting", why: "" },
 };
-/** What the app says before it asks the hub to create or stop a box. */
+const loggedOut = (others: boolean) => `Your agents on Host${others ? " and in other boxes" : ""} may get logged out.`;
+/** What the app says before it asks the hub to create, change or stop a box. */
 export const boxWarnings = {
   /** `others`: there are boxes beside the one that gets the logins. */
   create: (names: string[], others: boolean) =>
-    `Your ${new Intl.ListFormat("en").format(names)} ${names.length === 1 ? "login is" : "logins are"} copied in. Your agents on Host${others ? " and in other boxes" : ""} may get logged out.`,
+    `Your ${new Intl.ListFormat("en").format(names)} ${names.length === 1 ? "login is" : "logins are"} copied in. ${loggedOut(others)}`,
+  add: (name: string, others: boolean) =>
+    `The box has it from its next start. Your ${name} login is copied in then. ${loggedOut(others)}`,
   stop: "Unfinished work may be lost; files stay.",
 };
 /** What a check found. The box's status doesn't change with it. */

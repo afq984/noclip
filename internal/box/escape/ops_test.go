@@ -2,6 +2,8 @@ package escape
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +16,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
 	"github.com/afq984/noclip/internal/hub/boxes/folder"
 	"github.com/afq984/noclip/internal/hub/boxes/ops"
+	"github.com/afq984/noclip/internal/transcript/conv"
 	"golang.org/x/sys/unix"
 )
 
@@ -29,25 +32,106 @@ func TestOpsInBox(t *testing.T) {
 	inside, work := h.data+"/boxes/"+boxID+"/home", h.home+"/work/src"
 	b := h.startReal(t, boxID, nil).client(t, "")
 	write(t, h.programs+"/noclip-ops", string(program), 0700) // while the box runs, as a new hub does
-	box := ops.Box(h.home, func(ctx context.Context, request []byte) ([]byte, error) {
+	box := ops.Box(h.home, func(ctx context.Context, request []byte, most int32) ([]byte, error) {
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		return b.Attach(ctx, client.Command{Args: []string{launch.ProgramsDir + "/noclip-ops"}, Dir: "/", Env: []string{}}, request, 1<<20)
+		return b.Attach(ctx, client.Command{Args: []string{launch.ProgramsDir + "/noclip-ops"}, Dir: "/", Env: []string{}}, request, most)
 	})
 	// Each place has its own answer to everything that is asked.
-	write(t, h.home+"/.codex/config.toml", "", 0600)
+	const thread, line = "10000000-0000-4000-8000-000000000001", "30000000-0000-4000-8000-000000000001"
+	const other = "20000000-0000-4000-8000-000000000002" // which only the host has
+	rollout := func(thread string) string {
+		return "/.codex/sessions/2026/12/26/rollout-2026-12-26T00-00-00-" + thread + ".jsonl"
+	}
+	text := func(home string) string {
+		var rows strings.Builder
+		for i := range 100 {
+			fmt.Fprintf(&rows, `{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"%s %02d"}]}}`+"\n", home, i)
+		}
+		rows.WriteString(`{"type":"event_msg","payload":{"type":"task_started","turn_id":"one"}}` + "\n")
+		return rows.String()
+	}
+	taken := `{"type":"event_msg","payload":{"type":"item_completed","turn_id":"one","item":{"type":"UserMessage","client_id":"` + line + `"}}}` + "\n"
+	write(t, h.home+"/.codex/config.toml", `model_provider = "own"`, 0600)
 	write(t, h.home+"/work/src/.git/HEAD", "", 0600)
+	write(t, h.home+rollout(thread), text("host"), 0600)
+	write(t, h.home+rollout(other), text("host"), 0600)
 	write(t, inside+"/.codex/config.toml", "", 0600)
 	write(t, inside+"/work/.git/HEAD", "", 0600)
+	write(t, inside+rollout(thread), text("box")+taken, 0600)
 	if err := os.MkdirAll(inside+"/work/src", 0700); err != nil {
 		t.Fatal(err)
 	}
+	steer, err := codex.SteerLine(line, thread, "one", "And this.", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	read := watchReads(t, h.home, h.data)
+	says := func(entries []conv.Entry, err error) (string, error) {
+		if err != nil || len(entries) == 0 {
+			return "nothing", err
+		}
+		return entries[0].Events[0].Text.Text, nil
+	}
+	view := func(p ops.Place) (v *codex.View, gen string, first int64, err error) {
+		v = codex.NewView(p, thread)
+		_, _, err = v.Refresh(t.Context(), codex.Said{})
+		u, _ := v.Since(0)
+		if err == nil && len(u.Entries) == 0 {
+			err = errors.New("nothing on the page")
+		}
+		if err != nil {
+			return nil, "", 0, err
+		}
+		return v, u.Gen, u.Entries[0].ID, nil
+	}
 	reads := map[string]func(ops.Place) (string, error){
 		"the project to trust": func(p ops.Place) (string, error) { return codex.Project.At(t.Context(), p, work) },
+		"whether it's logged out": func(p ops.Place) (string, error) {
+			out, err := codex.LoggedOut.At(t.Context(), p, struct{}{})
+			return fmt.Sprint(out), err
+		},
+		"the end of the conversation": func(p ops.Place) (string, error) { return says(codex.Recent(t.Context(), p, thread)) },
+		"what comes before the page": func(p ops.Place) (string, error) {
+			v, gen, first, err := view(p)
+			if err != nil {
+				return "", err
+			}
+			older, _, err := v.Older(t.Context(), gen, first)
+			return says(older, err)
+		},
+		"a row before the page": func(p ops.Place) (string, error) {
+			v, gen, first, err := view(p)
+			if err != nil {
+				return "", err
+			}
+			older, _, err := v.Older(t.Context(), gen, first)
+			if err != nil {
+				return "", err
+			}
+			e, err := v.OlderEntry(t.Context(), gen, older[1].ID)
+			return says([]conv.Entry{e}, err)
+		},
+		"whether a message was taken": func(p ops.Place) (string, error) {
+			taken, err := codex.Took.At(t.Context(), p, steer.Bytes)
+			return fmt.Sprint(taken), err
+		},
+		"whether there's a conversation": func(p ops.Place) (string, error) {
+			filed, err := codex.Filed.At(t.Context(), p, other)
+			if errors.Is(err, os.ErrNotExist) {
+				err = nil
+			}
+			return fmt.Sprint(filed), err
+		},
 	}
 	want := map[string][2]string{ // in the box, on the host
-		"the project to trust": {h.home + "/work", h.home + "/work/src"},
+		"the project to trust":           {h.home + "/work", h.home + "/work/src"},
+		"whether it's logged out":        {"true", "false"},
+		"the end of the conversation":    {"box 36", "host 36"},
+		"what comes before the page":     {"box 00", "host 00"},
+		"a row before the page":          {"box 01", "host 01"},
+		"whether a message was taken":    {"true", "false"},
+		"whether there's a conversation": {"false", "true"},
 	}
 	for name, ask := range reads {
 		if got, err := ask(box); err != nil || got != want[name][0] {
@@ -77,10 +161,10 @@ func TestFolderInBox(t *testing.T) {
 	inside := h.data + "/boxes/" + boxID + "/home"
 	b := h.startReal(t, boxID, nil).client(t, "")
 	write(t, h.programs+"/noclip-ops", string(program), 0700)
-	box := ops.Box(h.home, func(ctx context.Context, request []byte) ([]byte, error) {
+	box := ops.Box(h.home, func(ctx context.Context, request []byte, most int32) ([]byte, error) {
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		return b.Attach(ctx, client.Command{Args: []string{launch.ProgramsDir + "/noclip-ops"}, Dir: "/", Env: []string{}}, request, 1<<20)
+		return b.Attach(ctx, client.Command{Args: []string{launch.ProgramsDir + "/noclip-ops"}, Dir: "/", Env: []string{}}, request, most)
 	})
 	write(t, h.home+"/work/hosts-file", "", 0600)
 	write(t, h.home+"/secret/key", "", 0600)
@@ -93,8 +177,9 @@ func TestFolderInBox(t *testing.T) {
 	read := watchReads(t, h.home, h.data)
 	ask := func(path string) folder.Listed {
 		t.Helper()
-		got, err := folder.List.At(t.Context(), box, folder.Query{Folder: path, Files: true})
-		if err != nil || !got.Sound() {
+		q := folder.Query{Folder: path, Files: true}
+		got, err := folder.List.At(t.Context(), box, q)
+		if err != nil || !got.Sound(q) {
 			t.Fatalf("%s: %+v, %v", path, got, err)
 		}
 		if seen := read(); len(seen) != 0 {

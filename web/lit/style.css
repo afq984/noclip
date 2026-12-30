@@ -4340,6 +4340,23 @@ hub-transcript::after {
   padding-inline: var(--space-2);
   text-align: left;
 }
+/* A harness that's to come, in line with the rows above it, and its × with a sheet's other ones. */
+.harness-next {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--target);
+}
+.harness-next > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.harness-next > svg {
+  width: 18px;
+  height: 18px;
+  color: var(--text-muted);
+}
 :is(.sheet-name, .sheet-changes, .sheet-end) > .btn {
   color: var(--text);
 }

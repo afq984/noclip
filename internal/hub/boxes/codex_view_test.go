@@ -15,20 +15,19 @@ import (
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
+	"github.com/afq984/noclip/internal/hub/boxes/ops"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
 // A Codex agent's conversation is what its file has, and what it is writing. The user's
 // message has the name that the app knows it by, and once the agent is stopped the page
 // shows what is said in a terminal.
-func TestCodexConversation(t *testing.T) {
-	withCodex(t)
-	f := hostFleet(t)
+func TestCodexConversation(t *testing.T) { codexPlaces(t, codexConversation) }
+
+func codexConversation(t *testing.T, f *fleet, id string, rollout func(string) string) {
 	f.paired(t, "dev_phone")
 	f.hear()
-	const id = launch.HostID
-	path := filepath.Join(f.s.Home, ".codex/sessions/2026/12/26/rollout-2026-12-26T00-00-00-"+thread1+".jsonl")
-	check(t, os.MkdirAll(filepath.Dir(path), 0700))
+	path := rollout(thread1)
 	files := func(rows ...string) {
 		t.Helper()
 		file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
@@ -181,13 +180,24 @@ func TestCodexConversation(t *testing.T) {
 	shown += "|> Say it.|I'd sacut-off: Cut off. Codex doesn't remember this part. It's gone once you leave this conversation."
 	next(shown)
 	page()(shown)
-	files(said("user", "input_text", "msg_3", "And now?"), said("assistant", "output_text", "m3", "From a terminal."))
-	next(shown + "|> And now?|From a terminal.")
-	files(said("assistant", "output_text", "m4", "Again.")) // the end is read, and nothing tells of this one
-	next(shown + "|> And now?|From a terminal.|Again.")
+	if id == launch.HostID {
+		files(said("user", "input_text", "msg_3", "And now?"), said("assistant", "output_text", "m3", "From a terminal."))
+		next(shown + "|> And now?|From a terminal.")
+		files(said("assistant", "output_text", "m4", "Again.")) // the end is read, and nothing tells of this one
+		next(shown + "|> And now?|From a terminal.|Again.")
+	}
 
+	// It can go on only while the place has its file.
+	goesOn := func(want bool) {
+		t.Helper()
+		if found, err := f.m.HasRecord(t.Context(), id, a.Agent, a.Run); found != want || err != nil {
+			t.Errorf("it can go on: %v, %v", found, err)
+		}
+	}
+	goesOn(true)
 	// A conversation that was there isn't shown as empty once its file is gone.
 	check(t, os.Remove(path))
+	goesOn(false)
 	until(t, "the view to go", func() bool {
 		f.m.convs.mu.Lock()
 		defer f.m.convs.mu.Unlock()
@@ -260,6 +270,7 @@ func TestViewsCodexBegins(t *testing.T) {
 	for exited, want := range map[bool]string{false: "text:All do", true: "text:All do|notice"} {
 		w := newWorld(t)
 		w.m.convs.said = func(context.Context, viewKey) (codex.Said, error) { return codex.Said{}, nil }
+		w.m.convs.place = func(_, home string) ops.Place { return ops.Host(home) }
 		a := w.agent("b", "x")
 		k := viewKey{"b", "x"}
 		is := func(got viewRecord) {

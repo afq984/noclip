@@ -257,9 +257,18 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 				return true
 			}
 			o.Kind = "result"
-			var detail struct{ Message string }
+			var detail struct {
+				Message        string
+				CodexErrorInfo json.RawMessage
+			}
 			_ = json.Unmarshal(p.Turn.Error, &detail)
-			o.Payload = payload(object{"status": status, "error": clip(detail.Message)})
+			result := object{"status": status, "error": clip(detail.Message)}
+			// Codex's word for a login that can't be renewed any more. A bare 401 can be about
+			// another provider's key, which no copy of the login mends.
+			if status == "failed" && string(detail.CodexErrorInfo) == `"unauthorized"` {
+				result["reason"] = "login_rejected"
+			}
+			o.Payload = payload(result)
 			if s.SaidBytes > 0 {
 				if out.Said == nil {
 					out.Said = make(map[int64]adapter.Said)

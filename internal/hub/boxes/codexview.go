@@ -12,7 +12,7 @@ import (
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
-// codexView is a Codex agent's conversation on the host, whose files the hub reads itself.
+// codexView is a Codex agent's conversation.
 type codexView struct {
 	*codex.View
 	said func(context.Context) (codex.Said, error)

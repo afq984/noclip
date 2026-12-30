@@ -438,8 +438,9 @@ func projectEvent(ctx context.Context, c *sql.Conn, k child, e event) error {
 func recordLoginResult(ctx context.Context, c *sql.Conn, k child, payload []byte) error {
 	var result struct {
 		Reason  string
-		Subtype string
-		Error   bool
+		Subtype string // Claude Code's end of a turn, and whether it's an error
+		Error   any
+		Status  string // Codex's
 		Empty   bool
 		Command string
 	}
@@ -452,7 +453,7 @@ func recordLoginResult(ctx context.Context, c *sql.Conn, k child, payload []byte
 		ON CONFLICT(box,agent) DO UPDATE SET last_at=excluded.last_at`, k.Box, k.Instance, k.Process, time.Now().UnixMilli())
 		return err
 	}
-	if result.Error || result.Subtype != "success" {
+	if (result.Subtype != "success" || result.Error == true) && result.Status != "completed" {
 		return nil
 	}
 	_, err := c.ExecContext(ctx, `DELETE FROM login_rejections WHERE box=?1 AND agent=

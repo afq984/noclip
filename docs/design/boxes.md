@@ -61,7 +61,8 @@ noclip-box@<id>.service  (systemd user unit, one per running box)
   read-only into every box and has no hub commands.
 - **`noclip-ops`** does what the hub needs done with an agent's files. The hub has one Go function for each such thing
   (`internal/hub/boxes/ops`): on Host it calls it, in a box it runs `noclip-ops`, once for each request, which calls the
-  same function there. It is mounted like `noclip-msg`, and each hub that starts puts its own version there.
+  same function there. It is mounted like `noclip-msg`, and each hub that starts puts its own version there. While it
+  can't, it asks nothing in a box, rather than another version's program.
   **What a box answers is its word:** the hub checks it, and never uses a path from it on Host.
 
 Why one process, not a keeper that holds the pipes plus a worker that can restart (measured with small tests):
@@ -294,6 +295,10 @@ Code's) use them, and so does noclip's own gate when agents develop noclip in a 
 - **Keep the hub's state out of every mount.** Box state sits beside the hub's (`$XDG_STATE_HOME/noclip/`), so only
   the box's own subfolder is mounted, never a parent. Each of the box's own folders may sit inside its one root
   (`$XDG_DATA_HOME/noclip/boxes`, the hub's state folder) and no other protected path.
+- **A box can get another harness later** (`Manager.SetHarness`): it is mounted from the box's next start on. The hub
+  first checks as the launcher does that it is installed, as the box couldn't start otherwise. Its login is copied from
+  inside the box once that runs (`firstLogins`), as any login into a box that has run. noclip can't take away a harness
+  that the box has started with.
 - **Only the table's harness installations and the programs folder are read-only sources.** The settings name
   harnesses; the launcher derives their mounts from a table compiled into it, and checks both the command and the
   target it opens. Installs as checked on the hub's computer:
@@ -458,8 +463,8 @@ or reply. The receiver checks the length before allocating the body. The
   as its input and output; there are no more frames. It has no ID, record or exit status, so the program says
   itself that it succeeded. It ends with the connection (`SIGTERM`, `SIGKILL` a second later) or with the
   program, and what is left of its process group, on Host of a cgroup made for it, is killed. 32 at once.
-  Copying a box's logins again uses it, and `noclip-ops`: at most 4 of those at once, 10 seconds and 64 MiB of answer
-  for each.
+  Copying a box's logins again uses it, and `noclip-ops`: at most 4 of those at once and 10 seconds for each. An
+  answer has at most 64 KiB, or 64 MiB if it's rows of a conversation.
 - Read a regular file in the box (`file`, no child number). The absolute path is at most 4096 UTF-8 bytes
   without control characters. Count zero returns metadata alone. Otherwise the box returns up to 96 KiB at
   the requested offset. [FileReply](../../internal/box/wire/file.go) carries either a chunk or an error.

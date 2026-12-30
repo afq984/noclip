@@ -374,7 +374,7 @@ func (r records) ended(ctx context.Context, b box, reason string, replaced bool)
 	if b.Launch == 0 || reason == "" || replaced && b.Phase != "running" {
 		return errStale
 	}
-	if err := r.steersLeft(ctx, b.ID, b.Instance, ""); err != nil {
+	if err := r.steersLeft(ctx, b.ID, b.Instance, "", nil); err != nil {
 		return err
 	}
 	return r.change(ctx, b, func(c *sql.Conn, next *box) error {

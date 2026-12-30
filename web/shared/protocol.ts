@@ -295,6 +295,10 @@ export interface Box {
   kind?: "host";
   /** The harness kinds chosen for the box. */
   harnesses: string[];
+  /** Those it was given since, and has only from its next start on. */
+  addedHarnesses?: string[];
+  /** Why the login of a harness it was given didn't come with its first start with it. */
+  noLogin?: Record<string, LoginCopy>;
   /** The lifecycle phase the hub records for the box. */
   phase:
     | "creating"
@@ -975,6 +979,12 @@ export type ClientMessage =
   | { t: "box.bindMounts.add"; id: string; box?: string; path: string; write?: true }
   /** Also `ok` for a folder that isn't there. */
   | { t: "box.bindMounts.remove"; id: string; box: string; path: string }
+  /**
+   * Gives a box a harness from its next start on, which copies the login in. Also `ok` for one it
+   * has. Refused `box_failed`, with words to show, if the harness isn't installed on Host. `remove`
+   * takes it back, until that start.
+   */
+  | { t: "box.harnesses.add" | "box.harnesses.remove"; id: string; box: string; harness: string }
   | { t: "box.start" | "box.stop"; id: string; box: string }
   /** Copies the logins of these harnesses from Host into a running box, replacing its. */
   | { t: "box.copyLogin"; id: string; box: string; harnesses: string[] }
@@ -1200,6 +1210,8 @@ export type HubMessage =
         delete?: boolean;
         /** The hub takes box.copyLogin. */
         copyLogin?: boolean;
+        /** The hub takes box.harnesses.add and box.harnesses.remove. */
+        addHarness?: boolean;
         /** Boxes are off on this hub, and why. Say so, not that there are none. */
         off?: string;
         /** The file view can read files inside a running box. */

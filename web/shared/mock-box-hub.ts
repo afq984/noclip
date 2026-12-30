@@ -265,7 +265,7 @@ export class MockBoxes {
       models: true, rereadsLogin: true, midTurn: true, files: true, commands: ["clear", "new", "reset", "compact", "model", "effort"],
       terminal: ["claude", "--resume"], folderPrograms: true, continues: true,
     },
-    { kind: "codex", name: "Codex", agents: false, places: ["host"], models: true, modelNextTurn: true, asSet: true, midTurn: true, files: true,
+    { kind: "codex", name: "Codex", agents: false, places: ["host", "box"], models: true, rereadsLogin: true, modelNextTurn: true, asSet: true, midTurn: true, files: true,
       commands: ["compact", "review"], bare: ["compact"], alone: ["compact", "review"], terminalOnly: ["clear", "diff", "goal", "init", "new", "status"], terminal: ["codex", "resume"], folderPrograms: true },
   ];
   private host: BoxHost;

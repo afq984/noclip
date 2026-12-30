@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
+	"github.com/afq984/noclip/internal/hub/boxes/ops"
 	"github.com/afq984/noclip/internal/transcript"
 	rows "github.com/afq984/noclip/internal/transcript/codex"
 	"github.com/afq984/noclip/internal/transcript/conv"
@@ -43,9 +44,8 @@ const (
 // the finished command takes its place. Within one gen no ID stands for two things. The
 // methods are as claude.View's.
 type View struct {
-	Now          func() time.Time // the clock, which a test can move
-	home, thread string
-	reading      sync.Mutex // held through a Refresh, and taken before mu
+	Now     func() time.Time // the clock, which a test can move
+	reading sync.Mutex       // held through a Refresh, and taken before mu
 
 	mu        sync.Mutex
 	file      History // of the last read
@@ -108,8 +108,8 @@ func newGen() string {
 	return fmt.Sprintf("%x", b)
 }
 
-func NewView(home, thread string) *View {
-	return &View{Now: time.Now, home: home, thread: thread, keep: keepRows, gen: newGen(), shifts: []shift{{}}, writing: map[string]*item{}, above: map[int64]int64{}}
+func NewView(place ops.Place, thread string) *View {
+	return &View{Now: time.Now, file: History{place: place, thread: thread}, keep: keepRows, gen: newGen(), shifts: []shift{{}}, writing: map[string]*item{}, above: map[int64]int64{}}
 }
 
 // Live takes a frame, and reports whether it added a message. Of what Codex does, the file
@@ -155,7 +155,7 @@ func (v *View) Live(_ any, l adapter.Live) bool {
 	if l.Type == "item/started" {
 		if p.Item.Type == "userMessage" {
 			v.cut() // Codex begins its answer anew with a message that goes into the turn
-			v.prompt, v.taken = cmp.Or(p.Item.ClientID, p.Item.ID), v.file.end
+			v.prompt, v.taken = cmp.Or(p.Item.ClientID, p.Item.ID), v.file.End
 			v.ours, v.until = p.Item.ClientID != "", time.Time{}
 			last := int64(0)
 			for _, m := range v.items {
@@ -186,7 +186,7 @@ func (v *View) Live(_ any, l adapter.Live) bool {
 			clear(v.writing)
 		}
 		m = &item{off: -1, key: key, kind: kind, user: user, Entry: conv.Entry{Writing: true}, late: l.Type != "item/started",
-			from: cmp.Or(v.taken, v.file.end), after: v.prompt}
+			from: cmp.Or(v.taken, v.file.End), after: v.prompt}
 		v.writing[key] = m
 	}
 	switch l.Type {
@@ -309,7 +309,7 @@ func (v *View) moved(from int64) {
 
 // fresh is an ID for a live message after all that are shown.
 func (v *View) fresh() int64 {
-	id := v.id(v.file.end)
+	id := v.id(v.file.End)
 	if n := len(v.items); n > 0 {
 		id = max(id, v.items[n-1].ID/spread*spread)
 	}
@@ -353,43 +353,23 @@ func (v *View) Refresh(ctx context.Context, said Said) (waiting, unfinished bool
 		over[m] = m.off < 0 && m.over && !m.cut
 	}
 	v.mu.Unlock()
-	again := was.gen != ""
-	if again {
-		r, err := was.open(ctx)
-		if err == nil {
-			r.Close()
-		} else if again = false; !errors.Is(err, ErrReplaced) {
-			return false, false, err
-		}
-	}
-	h, u, err := ReadHistory(ctx, v.home, v.thread)
+	h, same, rows, fromStart, err := was.Since(ctx)
 	if err != nil {
 		return false, false, err
 	}
-	rows, fromStart := u.Entries, u.FromStart
-	for range joinPages {
-		if !again || fromStart || len(rows) == 0 || rows[0].ID <= was.end {
-			break
-		}
-		more, top, err := h.Before(ctx, rows[0].ID)
-		if err != nil {
-			return false, false, err
-		}
-		rows, fromStart = append(more, rows...), top
-	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if !again && was.gen != "" { // another file
+	if !same && was.Gen != "" { // another file
 		v.gen, v.items, v.moves, v.above, v.used, v.taken = newGen(), nil, nil, map[int64]int64{}, 0, 0
 		v.shifts = []shift{{}}
 		v.count++
 		v.moved(0)
 	}
-	if n := len(rows); n > 0 && rows[n-1].Writing && v.unsure != h.end {
-		rows, v.unsure, unfinished = rows[:n-1], h.end, true
+	if n := len(rows); n > 0 && rows[n-1].Writing && v.unsure != h.End {
+		rows, v.unsure, unfinished = rows[:n-1], h.End, true
 	}
 	v.file, v.said = h, said
-	v.merge(said.with(rows), fromStart, was.end, over)
+	v.merge(said.with(rows), fromStart, was.End, over)
 	return slices.ContainsFunc(v.items, func(m *item) bool { return m.off < 0 && !m.Writing && !m.cut || m.held() }), unfinished, nil
 }
 
@@ -457,7 +437,7 @@ func (v *View) merge(rows []conv.Entry, fromStart bool, end int64, over map[*ite
 	if end := promptEnd(next, v.prompt, v.taken); end > 0 {
 		v.prompt, v.taken = "", end
 	} else if v.prompt != "" && v.taken == 0 { // the first read
-		v.taken = v.file.end
+		v.taken = v.file.End
 	}
 	for _, m := range was {
 		if m.off >= 0 || kept[m] || over[m] || m.before > 0 {
@@ -469,7 +449,7 @@ func (v *View) merge(rows []conv.Entry, fromStart bool, end int64, over map[*ite
 			}
 			m.from, m.after = end, ""
 		} else if m.from == 0 {
-			m.from = v.file.end
+			m.from = v.file.End
 		}
 		if kept[m] = true; m.ID <= last() {
 			from = min(from, m.ID)
@@ -693,7 +673,7 @@ func (v *View) row(gen string, id int64) (History, int64, error) {
 		}
 	}
 	if id == 0 { // with live messages alone
-		return v.file, v.file.end, nil
+		return v.file, v.file.End, nil
 	}
 	off, ok := v.off(id)
 	if !ok {

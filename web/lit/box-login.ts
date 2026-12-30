@@ -17,6 +17,11 @@ export const copiesLogins = (model: HubStore, box: Box) =>
 export const harnessName = (model: HubStore, kind: string) =>
   model.boxSupport?.harnesses.find((h) => h.kind === kind)?.name ?? kind;
 
+/** The box is known to have had no copy of this login yet. */
+export const neverCopied = (model: HubStore, box: Box, kind: string) =>
+  !!box.noLogin?.[kind] ||
+  model.boxCreate.noLogin(box.box).some((file) => file.startsWith(`.${kind}/`));
+
 /** What's said of a copy that didn't happen. The box's and the harness's own words never are. */
 export function loginTrouble(
   model: HubStore,
@@ -28,7 +33,7 @@ export function loginTrouble(
   return {
     copied: "",
     none: `No ${name} login to copy. Log in to ${name} on Host first.`,
-    failed: `Couldn't copy the ${name} login. The box still has the old one.`,
+    failed: `Couldn't copy the ${name} login.${neverCopied(model, box, kind) ? "" : " The box still has the old one."}`,
     unknown: `Can't tell if the ${name} login was copied. Copy it again to be sure.`,
     // About the box, not one login: said once, however many were asked for.
     restart: `Nothing was copied. Box ${box.label} was started before noclip could do this. When its agents are done, stop the box, start it again and copy once more.`,

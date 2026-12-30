@@ -28,7 +28,7 @@ var where = Func[place, []string]{Name: "where", Errors: []error{errOther, errKn
 
 // inBox is a box whose noclip-ops runs in this process.
 func inBox(t *testing.T, all ...Served) Runner {
-	return func(ctx context.Context, asked []byte) ([]byte, error) {
+	return func(ctx context.Context, asked []byte, _ int32) ([]byte, error) {
 		in, w := io.Pipe() // which doesn't end after the request
 		t.Cleanup(func() { w.Close() })
 		go w.Write(asked)
@@ -40,7 +40,7 @@ func inBox(t *testing.T, all ...Served) Runner {
 
 func TestPlaces(t *testing.T) {
 	broken := func(out string, err error) Place {
-		return Box("/home/x", func(context.Context, []byte) ([]byte, error) { return []byte(out), err })
+		return Box("/home/x", func(context.Context, []byte, int32) ([]byte, error) { return []byte(out), err })
 	}
 	box, q := Box("/home/x", inBox(t, where)), place{"/a \"b\"\n", "t"}
 	for _, tc := range []struct {

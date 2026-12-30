@@ -71,6 +71,7 @@ func (m *Manager) keep(id string, s Setup, wake chan struct{}) {
 			opened := time.Now()
 			m.convs.box(id, true)
 			stop := m.serveMessages(id, s)
+			m.actions.Go(func() { m.firstLogins(m.ctx, s, id) })
 			err = m.live(p.owner, p, wake)
 			stop()
 			m.convs.box(id, false)

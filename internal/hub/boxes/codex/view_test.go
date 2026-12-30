@@ -18,6 +18,7 @@ import (
 type page struct {
 	t       *testing.T
 	v       *View
+	home    string
 	path    string
 	entries []conv.Entry // the reader's
 	count   int64
@@ -29,7 +30,7 @@ type page struct {
 
 func newPage(t *testing.T) *page {
 	home := t.TempDir()
-	return &page{t: t, v: NewView(home, thread), path: rollout(t, home, thread, "")}
+	return &page{t: t, v: NewView(at(home), thread), home: home, path: rollout(t, home, thread, "")}
 }
 
 func (p *page) file(rows ...string) {
@@ -508,7 +509,7 @@ func TestViewCutPlace(t *testing.T) {
 		"another file": {func(p *page) {
 			p.file(unnamed, p.says(1))
 			p.read()
-			rollout(t, p.v.home, thread, callRow)
+			rollout(t, p.home, thread, callRow)
 			p.read()
 			writes(p)
 			over(p)
@@ -799,7 +800,7 @@ func TestViewReaders(t *testing.T) {
 			whole++
 		}
 		var want []conv.Entry
-		h, u, err := ReadHistory(t.Context(), p.v.home, thread)
+		h, u, err := readHistory(t.Context(), p.home, thread)
 		for want = u.Entries; err == nil && !u.FromStart; {
 			u.Entries, u.FromStart, err = h.Before(t.Context(), want[0].ID)
 			want = append(u.Entries, want...)
@@ -819,7 +820,7 @@ func TestViewReplaced(t *testing.T) {
 	p.file(filedMessage("m0", "Before."))
 	p.read()
 	gen, at := p.v.gen, p.entries[0].ID
-	rollout(t, p.v.home, thread, filedMessage("m1", "Instead of that."))
+	rollout(t, p.home, thread, filedMessage("m1", "Instead of that."))
 	p.read()
 	if p.is("Instead of that."); !p.whole || p.same != 0 || p.v.gen == gen {
 		t.Error("the reader keeps what was replaced")

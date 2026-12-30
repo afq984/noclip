@@ -33,6 +33,7 @@ go_test(
         "//internal/hub/boxes/folder",
         "//internal/hub/boxes/ops",
         "//internal/msgwire",
+        "//internal/transcript/conv",
         "@org_golang_x_sys//unix",
     ],
 )

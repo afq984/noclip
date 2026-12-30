@@ -380,7 +380,7 @@ func run() error {
 	}
 	registry := state.New()
 	// before anything changes a box
-	host := &hubBoxes{db: db, off: off, hostAgents: cfg.HostAgents}
+	host := &hubBoxes{db: db, off: off, hostAgents: cfg.HostAgents, programs: hubPrograms(xdg("XDG_DATA_HOME", ".local/share"))}
 	host.tell, host.read = tellBox(db, registry, host)
 	host.doing, host.elsewhere, host.left = registry.Doing, registry.Elsewhere, registry.Left
 	host.recalled = registry.Recalled
@@ -400,7 +400,7 @@ func run() error {
 		if _, e := host.on(); e != nil {
 			fmt.Fprintln(os.Stderr, "noclip: boxes can't start:", e)
 			off = e
-		} else if err := installHubPrograms(xdg("XDG_DATA_HOME", ".local/share")); err != nil {
+		} else if err := host.programs(); err != nil {
 			// The units can outlive this hub. They have the serving hub's
 			// programs in the same place, including after a downgrade.
 			fmt.Fprintln(os.Stderr, "noclip: could not refresh noclip-msg and noclip-ops for running agents:", err)
@@ -433,7 +433,7 @@ func run() error {
 	web.handler.Boxes.Create, web.handler.Boxes.Power = host.create(serving), host.power(serving)
 	host.drain = web.handler.Notify.Drain
 	if off == nil {
-		web.handler.Boxes.CopyLogin = host.copyLogin(serving)
+		web.handler.Boxes.CopyLogin, web.handler.Boxes.SetHarness = host.copyLogin(serving), host.setHarness(serving)
 		web.handler.Boxes.Delete = func(id string, leave bool) error {
 			m, s, err := host.ready(serving, id)
 			if err != nil {

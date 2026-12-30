@@ -532,6 +532,38 @@ func TestInstallBoxProgramMounts(t *testing.T) {
 	}
 }
 
+// A serving hub goes on trying to put its programs there, and once they are, does no more.
+func TestHubPrograms(t *testing.T) {
+	data := t.TempDir()
+	dir := filepath.Join(data, "noclip", "box-programs")
+	inTheWay := filepath.Join(dir, "noclip-ops")
+	if err := os.MkdirAll(inTheWay, 0700); err != nil {
+		t.Fatal(err)
+	}
+	put := hubPrograms(data)
+	if put() == nil || put() == nil {
+		t.Fatal("said to be there with a folder in the way")
+	}
+	if err := os.Remove(inTheWay); err != nil {
+		t.Fatal(err)
+	}
+	if err := put(); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(inTheWay); err != nil || !bytes.Equal(b, embeddedOps) {
+		t.Fatal("another noclip-ops", err)
+	}
+	if err := os.WriteFile(inTheWay, []byte("mark"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := put(); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(inTheWay); string(b) != "mark" {
+		t.Fatal("installed again")
+	}
+}
+
 // noclip-msg keeps its name, and a newer one replaces it.
 func TestInstallHubProgram(t *testing.T) {
 	data := t.TempDir()

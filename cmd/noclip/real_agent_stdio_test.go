@@ -556,7 +556,7 @@ func TestRealCodexCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	v := codex.NewView(stdioHome, thread)
+	v := codex.NewView(ops.Host(stdioHome), thread)
 	if _, _, err := v.Refresh(t.Context(), codex.Said{Begun: map[string]codex.Begun{compact.Turn: {Line: id(6), Command: codex.Compact}, review.Turn: {Line: id(7), Command: codex.Review}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -609,12 +609,12 @@ func stdioFields(v rpcObject) rpcObject {
 // is a message. Both command results also have a redundant function output.
 func checkFiled(t *testing.T, home, thread string) {
 	t.Helper()
-	_, u, err := codex.ReadHistory(t.Context(), home, thread)
+	entries, err := codex.Recent(t.Context(), ops.Host(home), thread)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var got []string
-	for _, entry := range u.Entries {
+	for _, entry := range entries {
 		for _, e := range entry.Events {
 			switch {
 			case e.User != nil:
@@ -646,7 +646,7 @@ prompt Third 00000000-0000-4000-8000-000000000006
 call ask printf refused
 result ask error -
 text Refused.`
-	if !u.FromStart || strings.Join(got, "\n") != want {
+	if strings.Join(got, "\n") != want {
 		t.Fatalf("rollout changed:\n%s", strings.Join(got, "\n"))
 	}
 }

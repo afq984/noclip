@@ -149,6 +149,14 @@ test("why a start can't be made, and only what would work instead", () => {
     say([at("host", "claude"), work], work, "codex", boxed),
     "Box work doesn't have Codex. Pick Claude Code.",
   );
+  const given = { ...work, addedHarnesses: ["codex"] };
+  assert.equal(
+    say([host, given], given, "codex", boxed),
+    "Box work has Codex from its next start.",
+  );
+  // A stopped one is offered that start.
+  const stopped = { ...given, phase: "stopped" as const };
+  assert.equal(say([host, stopped], stopped, "codex", boxed), "");
   const bare = at("work");
   assert.equal(
     say([host, bare], bare),

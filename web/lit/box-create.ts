@@ -96,11 +96,18 @@ export class BoxCreate {
    * harnesses still offered, even after a change of hub. */
   picked(model: HubStore) {
     if (this.waiting) return this.waiting.harnesses;
-    const offered = this.offered(model);
+    const offered = this.offered(model).map((h) => h.kind);
+    if (offered.length === 1) return offered;
+    const among = (kinds: string[]) => offered.filter((k) => kinds.includes(k));
     const picked = this.form.get().picked;
-    return offered
-      .filter((h) => offered.length === 1 || !picked || picked.includes(h.kind))
-      .map((h) => h.kind);
+    if (picked) return among(picked);
+    // As in the newest box, the last one listed. Without one, the first that's offered.
+    const newest = model.boxes.filter((b) => !b.kind).at(-1);
+    const last = among([
+      ...(newest?.harnesses ?? []),
+      ...(newest?.addedHarnesses ?? []),
+    ]);
+    return last.length ? last : offered.slice(0, 1);
   }
   type(label: string) {
     this.form.set({ ...this.form.get(), label });

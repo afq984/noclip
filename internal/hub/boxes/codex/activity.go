@@ -3,11 +3,14 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"slices"
 	"strings"
 
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
+	"github.com/afq984/noclip/internal/hub/boxes/ops"
 	"github.com/afq984/noclip/internal/transcript"
+	rows "github.com/afq984/noclip/internal/transcript/codex"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
@@ -107,7 +110,18 @@ func script(command string) string {
 }
 
 // Recent is the end of a thread's file.
-func Recent(ctx context.Context, home, thread string) ([]conv.Entry, error) {
-	_, u, err := ReadHistory(ctx, home, thread)
-	return u.Entries, err
+func Recent(ctx context.Context, place ops.Place, thread string) ([]conv.Entry, error) {
+	_, _, entries, _, err := (History{place: place, thread: thread}).Since(ctx)
+	return entries, err
 }
+
+// Filed says whether a thread's file has something of it.
+var Filed = ops.Func[string, bool]{Name: "codex.filed", Errors: fileErrors,
+	Do: func(_ context.Context, home, thread string) (bool, error) {
+		path, err := rows.FindSession(home, thread)
+		if err != nil {
+			return false, err
+		}
+		info, err := os.Stat(path)
+		return err == nil && info.Mode().IsRegular() && info.Size() > 0, err
+	}}

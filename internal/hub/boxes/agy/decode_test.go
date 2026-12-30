@@ -214,17 +214,37 @@ func TestEndedByError(t *testing.T) {
 	says := func(step, text string) string {
 		return update(session, `{"sessionUpdate":"agent_message_chunk","messageId":"`+step+`","content":{"type":"text","text":"`+text+`"}}`)
 	}
-	const failed = "\\n⚠ agent executor error: Error 429, Message: No more.\\n"
+	const (
+		failed = "\\n⚠ agent executor error: Error 429, Message: No more.\\n"
+		again  = "\\n⚠ API error (attempt 1): Error 503, Message: Busy.\\n"
+	)
 	for frames, want := range map[string]string{
 		says("step-1", "I'll look.") + says("step-3", failed):  "failed Error 429, Message: No more.",
 		says("step-1", failed) + says("step-3", "It's there."): "completed ",
 		says("step-1", "It said:"+failed):                      "completed ",
+		// With a Google login the words are others.
+		says("step-1", `\n⚠ RESOURCE_EXHAUSTED (code 429): No more.\n`):     "failed RESOURCE_EXHAUSTED (code 429): No more.",
+		says("step-1", `\n⚠ Authentication expired. Please log back in.\n`): "failed Authentication expired. Please log back in.",
+		// It tried again, and ended without words.
+		says("step-1", again): "completed ",
+		says("step-1", again) + update(session, `{"sessionUpdate":"tool_call","toolCallId":"step-2","kind":"execute","title":"date","status":"in_progress"}`): "completed ",
+		says("step-1", again) + says("step-2", failed): "failed Error 429, Message: No more.",
+		// The model's own words.
+		says("step-1", `\n⚠ Mind the gap.`):                             "completed ",
+		says("step-1", `⚠ Mind the gap.\n`):                             "completed ",
+		says("step-1", `\n⚠ Mind`) + says("step-1", ` the gap.\n`):      "completed ",
+		says("step-1", `\n⚠ Mind the gap.\n`) + says("step-1", "More."): "completed ",
 	} {
 		out := replay(t, session, []byte(frames+rpc("session/prompt", 4, `"result":{"stopReason":"end_turn"}`)))
 		var p struct{ Status, Error string }
 		if len(out.Observations) != 1 || json.Unmarshal(out.Observations[0].Payload, &p) != nil || p.Status+" "+p.Error != want {
 			t.Errorf("%+v, want %q", p, want)
 		}
+	}
+	// The turn after it says nothing, and wasn't stopped by an error.
+	out := replay(t, session, []byte(says("step-1", failed)+rpc("session/prompt", 4, `"result":{"stopReason":"end_turn"}`)+rpc("session/prompt", 5, `"result":{"stopReason":"end_turn"}`)))
+	if n := len(out.Observations); n != 2 || !bytes.Contains(out.Observations[1].Payload, []byte(`"completed"`)) {
+		t.Errorf("%d results, %s", n, out.Observations[n-1].Payload)
 	}
 }
 

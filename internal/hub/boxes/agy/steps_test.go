@@ -227,6 +227,24 @@ func TestErrorSteps(t *testing.T) {
 	}
 }
 
+// Where Antigravity has a sentence for people, that is shown, as it is live.
+func TestErrorSentence(t *testing.T) {
+	s, _ := database(t, "schema", "steps")
+	r := readStep(t, s, 18)
+	for sentence, want := range map[string]string{
+		"Authentication expired. Please log back in.": "Authentication expired. Please log back in.",
+		"Agent execution terminated due to error.":    "agent executor error: 401",
+	} {
+		const detail = "agent executor error: 401"
+		inner := append([]byte{10, byte(len(sentence))}, sentence...)
+		inner = append(append(inner, 18, byte(len(detail))), detail...)
+		r.body = append([]byte{8, 17, 32, 3, 0xc2, 1, byte(len(inner) + 2), 26, byte(len(inner))}, inner...)
+		if got := r.decode(true).Events; len(got) != 1 || got[0].Notice == nil || got[0].Notice.Code != "failed" || got[0].Notice.Text != want {
+			t.Errorf("%s: %+v", want, got)
+		}
+	}
+}
+
 func TestDamagedStep(t *testing.T) {
 	s, db := database(t, "schema", "steps")
 	for _, edit := range []string{

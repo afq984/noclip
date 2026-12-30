@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"sync"
 
 	"golang.org/x/sys/unix"
 )
@@ -65,6 +66,23 @@ func installBoxProgram(dataHome string, b []byte) (string, error) {
 // One that fails doesn't keep the other away.
 func installHubPrograms(dataHome string) error {
 	return cmp.Or(installHubProgram(dataHome, "noclip-msg", embeddedMsg), installHubProgram(dataHome, "noclip-ops", embeddedOps))
+}
+
+// hubPrograms returns installHubPrograms for a serving hub, which does no more once it has worked:
+// no other hub writes there meanwhile.
+func hubPrograms(dataHome string) func() error {
+	var one sync.Mutex
+	there := false
+	return func() error {
+		one.Lock()
+		defer one.Unlock()
+		if there {
+			return nil
+		}
+		err := installHubPrograms(dataHome)
+		there = err == nil
+		return err
+	}
 }
 
 // installHubProgram publishes b as name in the programs folder. Unlike a box

@@ -205,8 +205,7 @@ export function loginNotice(model: HubStore) {
   const name = reportOf(model, a.kind)?.name ?? a.harnessName;
   const copied = box.loginCopied?.[a.kind ?? ""];
   // A login copied since: the next message is the way to see whether it is taken.
-  // That is so for a harness that rereads (rereadsLogin), as every one in boxes
-  // does for now. Another may need its agent stopped and resumed.
+  // That is so for a harness that rereads (rereadsLogin), as every one in boxes does.
   if (copied && copied > a.loginRejectedAt)
     return html`<p class="system-note" data-testid="login-copied" role="status">
       ${name} login copied at ${time(copied)}. Send your message again.
@@ -219,6 +218,12 @@ export function loginNotice(model: HubStore) {
     <p class="start-failed-head">
       Box ${box.label}'s ${name ? name + " " : ""}login was rejected.
     </p>
+    ${
+      // Of another account, for one: a running agent may keep to the one it began with.
+      copied
+        ? html`<p>If you just copied it, stop the agent and send a message.</p>`
+        : nothing
+    }
     ${
       a.kind && copiesLogins(model, box) && box.harnesses.includes(a.kind)
         ? html`<button

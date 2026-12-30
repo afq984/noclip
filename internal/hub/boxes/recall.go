@@ -18,6 +18,7 @@ import (
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/ops"
 	"github.com/afq984/noclip/internal/transcript"
 	rows "github.com/afq984/noclip/internal/transcript/claude"
 	"github.com/afq984/noclip/internal/transcript/jsonl"
@@ -109,7 +110,7 @@ func (m *Manager) toRecall(ctx context.Context) (out []remembered, err error) {
 		if err := rows.Scan(&a.Box, &a.Agent, &a.Run, &a.harness, &a.session, &a.folder, &a.home); err != nil {
 			return nil, err
 		}
-		if c := codecs[a.harness]; c.offered && (c.recent == nil || a.Box == launch.HostID) {
+		if codecs[a.harness].offered {
 			out = append(out, a)
 		}
 	}
@@ -136,7 +137,7 @@ func (m *Manager) lastOf(ctx context.Context, a remembered) (what claude.Activit
 	read := make(chan struct{})
 	go func() {
 		defer close(read)
-		what, at, calls, err = a.last(ctx, r)
+		what, at, calls, err = a.last(ctx, r, m.place(a.Box, a.home))
 	}()
 	select {
 	case <-read:
@@ -148,10 +149,10 @@ func (m *Manager) lastOf(ctx context.Context, a remembered) (what claude.Activit
 	return what, at, calls, err
 }
 
-// last reads the file, in r if the agent is a box's.
-func (a remembered) last(ctx context.Context, r *router) (claude.Activity, time.Time, map[string]time.Time, error) {
+// last reads the file at place, in r if the agent is a box's.
+func (a remembered) last(ctx context.Context, r *router, place ops.Place) (claude.Activity, time.Time, map[string]time.Time, error) {
 	if recent := codecs[a.harness].recent; recent != nil {
-		entries, err := recent(ctx, a.home, a.session)
+		entries, err := recent(ctx, place, a.session)
 		var events []transcript.Event
 		for _, e := range entries {
 			events = append(events, e.Events...)

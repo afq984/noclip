@@ -3,7 +3,7 @@
     { "kind": "claude", "name": "Claude Code", "agents": true, "modes": ["bypassPermissions"], "places": ["host", "box"],
       "models": true, "rereadsLogin": true, "midTurn": true, "files": true, "commands": ["clear", "new", "reset", "compact", "model", "effort"],
       "terminal": ["claude", "--resume"], "folderPrograms": true, "continues": true },
-    { "kind": "codex", "name": "Codex", "agents": false, "places": ["host"], "models": true, "modelNextTurn": true, "asSet": true, "midTurn": true, "files": true,
+    { "kind": "codex", "name": "Codex", "agents": false, "places": ["host", "box"], "rereadsLogin": true, "models": true, "modelNextTurn": true, "asSet": true, "midTurn": true, "files": true,
       "commands": ["compact", "review"],
       "bare": ["compact"],
       "alone": ["compact", "review"],
@@ -62,7 +62,7 @@
       "name": "a new box refuses a harness whose agents the hub cannot start",
       "welcome": { "sendVersion": 0 },
       "send": [
-        { "t": "box.create", "id": "1", "key": "k1", "label": "work", "harnesses": ["claude", "codex"] },
+        { "t": "box.create", "id": "1", "key": "k1", "label": "work", "harnesses": ["claude", "agy"] },
         { "t": "box.create", "id": "2", "key": "k2", "label": "work", "harnesses": ["agy"] }
       ],
       "replies": [

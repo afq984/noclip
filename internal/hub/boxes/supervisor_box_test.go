@@ -59,6 +59,8 @@ func newFleet(t *testing.T, n int) *fleet {
 		program: testbin.RequireBinary(t, "NOCLIP_BOX_BIN"), state: t.TempDir()}
 	f.m.OnChange(f.tell)
 	f.onAgents()
+	check(t, os.MkdirAll(filepath.Join(f.s.Home, ".codex"), 0700))
+	check(t, os.WriteFile(filepath.Join(f.s.Home, ".codex/auth.json"), []byte("{}"), 0600)) // the boxes' home too
 	f.s.Unit = func(_ context.Context, id, op string) (string, error) { return f.unit(id, op) }
 	f.s.Prepare = func(context.Context, string, []string, SaveFolder) ([]string, error) { return nil, nil }
 	f.s.Publish = func(id string, want launch.Settings, _ bool) error { return f.s.Republish(id, want, nil) }

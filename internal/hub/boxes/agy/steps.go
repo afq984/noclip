@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
+	"github.com/afq984/noclip/internal/hub/boxes/ops"
 	t "github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
@@ -171,12 +172,16 @@ func (r record) decode(running bool) step {
 		}
 		s.Writing = s.active
 	case 17:
-		text := p.text(24, 3, 2)
+		// The first is for people, where Antigravity has words for the error. It says the same live.
+		text := p.text(24, 3, 1)
+		if text == "" || text == "Agent execution terminated due to error." {
+			text = p.text(24, 3, 2)
+		}
 		if text == "" {
 			return bad("damaged-row")
 		}
 		code := "failed"
-		if strings.HasPrefix(text, "API error (attempt ") {
+		if strings.HasPrefix(text, retry) {
 			code = "error" // It tries again.
 		}
 		add(notice(code, text))
@@ -250,11 +255,12 @@ func ActivityOf(l adapter.Live, folder string) (a adapter.Activity) {
 }
 
 // Recent is the end of a session's file.
-func Recent(ctx context.Context, home, session string) ([]conv.Entry, error) {
-	r := NewReader(Source{Home: home, Session: session})
-	u, err := r.Refresh(ctx)
-	return u.Entries, cmp.Or(err, r.Failed())
-}
+var Recent = ops.Func[string, []conv.Entry]{Name: "agy.recent",
+	Do: func(ctx context.Context, home, session string) ([]conv.Entry, error) {
+		r := NewReader(Source{Home: home, Session: session})
+		u, err := r.Refresh(ctx)
+		return u.Entries, cmp.Or(err, r.Failed())
+	}}
 
 // call is one of a tool, or nil for what isn't. The app's symbol for it goes by Tool.
 func call(id, name string, args []byte) *t.ToolCall {

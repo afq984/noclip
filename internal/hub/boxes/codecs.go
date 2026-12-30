@@ -9,6 +9,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
+	"github.com/afq984/noclip/internal/hub/boxes/ops"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
@@ -39,8 +40,8 @@ type codec struct {
 	view          *viewHooks
 	// doing is what a frame says that the agent does, for its line in the list.
 	doing func(l claude.Live, folder string) claude.Activity
-	// recent is the end of a session's file on the host, or nil for Claude Code's, which can be in a box.
-	recent    func(ctx context.Context, home, session string) ([]conv.Entry, error)
+	// recent is the end of a session's file, or nil for Claude Code's (remembered.last).
+	recent    func(ctx context.Context, place ops.Place, session string) ([]conv.Entry, error)
 	launch    func(*router, context.Context, startIntent, registryScan, messaging, startIn) (start, error)
 	modes     []string // those that an agent of it can be saved in
 	noAsk     string   // the resolved mode that can start another harness

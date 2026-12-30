@@ -25,18 +25,30 @@ type state struct {
 	Step      string `json:",omitempty"`
 	Said      []byte `json:",omitempty"`
 	SaidBytes int    `json:",omitempty"`
+	Failed    bool   `json:",omitempty"` // that message is Antigravity's own, of an error
 	Tail      []byte
 }
 
 // short bounds an ID that the state keeps.
 func short(id string) string { return strings.ToValidUTF8(id[:min(len(id), 256)], "") }
 
+const (
+	warning = "⚠ "
+	retry   = "API error (attempt " // how an error begins that Antigravity tries again after
+)
+
 // says adds a chunk to the message that it continues, or begins one. Only a question's choices
 // come without an ID, all in one chunk.
 func (s *state) says(id, text string) {
 	if id = short(id); id == "" || id != s.Step {
 		s.Step, s.Said, s.SaidBytes = id, nil, 0
+		// An error comes whole, in one chunk of this form. The words in it differ by the kind of login.
+		// One that it tries again after stops nothing, if it's said at all.
+		why, found := strings.CutPrefix(text, "\n"+warning)
+		s.Failed = found && strings.HasSuffix(why, "\n") && !strings.HasPrefix(why, retry)
 		text = strings.TrimLeft(text, "\n")
+	} else {
+		s.Failed = false
 	}
 	if len(s.Said) == s.SaidBytes { // else its start is full
 		s.Said = append(s.Said, transcript.Head(text, msgwire.MaxText-len(s.Said))...)
@@ -342,7 +354,8 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 			case "end_turn":
 				p["status"] = "completed"
 				// A turn that an error stopped ends so too. Only its last message says that.
-				if why, failed := strings.CutPrefix(string(s.Said), "⚠ agent executor error: "); failed {
+				if s.Failed {
+					why := strings.TrimPrefix(strings.TrimPrefix(string(s.Said), warning), "agent executor error: ")
 					p["subtype"], p["status"], p["error"] = "error", "failed", clip(strings.TrimSpace(why))
 				}
 			case "cancelled":
@@ -367,7 +380,7 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 			}
 			out.Said[o.End] = adapter.Said{Text: string(s.Said), Bytes: s.SaidBytes}
 		}
-		s.Step, s.Said, s.SaidBytes = "", nil, 0
+		s.Step, s.Said, s.SaidBytes, s.Failed = "", nil, 0, false
 	}
 	if o.Kind == "control" {
 		// A matching UUID alone does not identify which step was answered.

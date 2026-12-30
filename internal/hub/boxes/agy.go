@@ -27,7 +27,7 @@ func agyCodec() codec {
 	return codec{
 		line: agy.LineVersion, text: agy.PromptText, decode: agy.DecodeRead, suspends: agy.Suspends, stderr: agy.Stderr,
 		payload: agy.PayloadVersion, offered: true, assigns: true, first: "handshake", last: "session",
-		view: &stepView, doing: agy.ActivityOf, recent: agy.Recent, began: agyBegan, launch: (*router).startAgy, step: (*router).agyStep, match: matchAgy,
+		view: &stepView, doing: agy.ActivityOf, recent: agy.Recent.At, began: agyBegan, launch: (*router).startAgy, step: (*router).agyStep, match: matchAgy,
 		earlyRefusal: true, offsetRefusal: true, opens: true, dispatch: agyTakesNext,
 		modes: []string{agyAsks, agyFullAccess}, noAsk: agyFullAccess,
 		refuse: func(id string, p permission) (inputLine, error) { return agyLine(agy.RefuseLine(id, p.request)) },
@@ -164,6 +164,9 @@ func (r *router) agyStep(ctx context.Context, k child, kind string) (input, erro
 			}
 			with := agy.Start{Folder: s.Resolved.Folder, Session: s.Session}
 			if s.Operation == "create" {
+				if err := r.describe(ctx, &s); err != nil {
+					return inputLine{}, err
+				}
 				with.Instructions = stockText(&s)
 			}
 			return agyLine(agy.SessionLine(id, with, caps))

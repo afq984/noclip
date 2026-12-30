@@ -6,7 +6,7 @@ import type { HubStore } from "./model.ts";
 export type BoxPress = "start" | "stop";
 /** What's said of a request the hub couldn't set up. Where it has no words for the error, it
  * sends its code. */
-export const couldnt = (press: BoxPress, err: { code: string; msg: string }) =>
+export const couldnt = (press: string, err: { code: string; msg: string }) =>
   `Couldn't ${press}${err.msg === err.code ? ". The hub's log says why." : `: ${err.msg}`}`;
 /** What's said of going on with a conversation where nothing takes work: the hub's words on why,
  * where it has them (else it sends its code). */

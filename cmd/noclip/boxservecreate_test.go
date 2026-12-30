@@ -63,8 +63,8 @@ func TestServeCreatesTheFirstBox(t *testing.T) {
 	other.Close()
 	// A stale app can still ask for a harness the hub can't start. Nothing
 	// is saved or copied, and the same key can make a supported box.
-	r = create(mobile, "k1", "claude", "codex")
-	if value[string](r, "code") != "box_failed" || !strings.Contains(value[string](r, "msg"), "Codex") {
+	r = create(mobile, "k1", "claude", "agy")
+	if value[string](r, "code") != "box_failed" || !strings.Contains(value[string](r, "msg"), "Antigravity") {
 		t.Fatal(mustJSON(r))
 	}
 	r = create(mobile, "k1", "claude")
@@ -258,4 +258,48 @@ func TestServeStartsAndStops(t *testing.T) {
 	if calls := s.calls(); !strings.Contains(calls, " start ") || !strings.Contains(calls, "noclip-box@"+box+".service") {
 		t.Fatalf("calls: %q", calls)
 	}
+}
+
+// A harness that isn't installed would keep the box from starting, so it isn't added.
+func TestServeAddsHarness(t *testing.T) {
+	s := newServe(t)
+	s.up()
+	p := s.phone(t)
+	n := 0
+	ask := func(m map[string]any) map[string]json.RawMessage {
+		t.Helper()
+		n++
+		m["id"] = "r" + strconv.Itoa(n)
+		p.send(t, m)
+		for {
+			select {
+			case r := <-p.messages:
+				if value[string](r, "re") == m["id"] {
+					return r
+				}
+			case <-time.After(12 * time.Second):
+				t.Fatal("phone timed out")
+			}
+		}
+	}
+	made := ask(map[string]any{"t": "box.create", "key": "k1", "label": "work"})
+	id := value[string](made, "box")
+	add := map[string]any{"t": "box.harnesses.add", "box": id, "harness": "claude"}
+	if r := ask(add); value[string](r, "code") != "box_failed" || !strings.Contains(value[string](r, "msg"), "/.local/bin/claude: no such file") {
+		t.Fatal(mustJSON(r))
+	}
+	putTestFile(t, s.root+"/home/.local/share/claude/versions/1.0", "")
+	createCheck(t, os.Chmod(s.root+"/home/.local/share/claude/versions/1.0", 0700))
+	createCheck(t, os.MkdirAll(s.root+"/home/.local/bin", 0700))
+	createCheck(t, os.Symlink("../share/claude/versions/1.0", s.root+"/home/.local/bin/claude"))
+	if r := ask(add); value[string](r, "t") != "ok" {
+		t.Fatal(mustJSON(r))
+	}
+	_, snapshot := s.app(t)
+	var listed []hub.Box
+	createCheck(t, json.Unmarshal(snapshot["boxes"], &listed))
+	if len(listed) != 1 || len(listed[0].Harnesses) != 0 || !slices.Equal(listed[0].AddedHarnesses, []string{"claude"}) {
+		t.Fatalf("boxes: %s", snapshot["boxes"])
+	}
+	s.stop()
 }

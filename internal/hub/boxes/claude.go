@@ -243,7 +243,7 @@ func otherHarness(s *start) string {
 	}
 	suffix := ""
 	for _, h := range Harnesses() {
-		if h.Kind != s.Harness && h.allows(s.Box) {
+		if h.Kind != s.Harness && h.allows(s.Box) && slices.Contains(strings.Fields(s.has), h.Kind) {
 			if suffix == "" {
 				suffix = " like you"
 			}

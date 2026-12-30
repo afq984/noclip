@@ -1474,17 +1474,22 @@ test("a new box takes only the selected harnesses that can start agents in boxes
   ];
   const { model, boxSent } = await creator(t, hub);
   const form = model.boxCreate;
-  assert.deepEqual(form.picked(model), ["one", "three", "five"]);
+  assert.deepEqual(
+    form.offered(model).map((h) => h.kind),
+    ["one", "three", "five"],
+  );
+  assert.deepEqual(form.picked(model), ["one"]);
   form.type("api");
   form.pick(model, "one", false);
-  form.pick(model, "three", false);
-  form.pick(model, "five", false);
   await form.press(model);
   assert.deepEqual(boxSent(), []);
   form.pick(model, "three", true);
   await form.press(model);
   await settle();
   assert.deepEqual(hub.boxes.boxes[0]!.harnesses, ["three"]);
+  assert.deepEqual(form.picked(model), ["three"], "the next is as this one");
+  model.boxes[0] = { ...model.boxes[0]!, addedHarnesses: ["one"] };
+  assert.deepEqual(form.picked(model), ["one", "three"], "as it'll be");
 });
 
 test("a failed Create keeps its name and a new press uses only current offers", async (t) => {

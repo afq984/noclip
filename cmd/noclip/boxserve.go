@@ -30,6 +30,7 @@ type hubBoxes struct {
 	off        error              // why startup keeps boxes off
 	hostAgents bool               // the user turned the host on
 	files      *boxes.Attachments // what messages to agents may carry
+	programs   func() error       // hubPrograms
 	mu         sync.Mutex
 	records    sync.Map       // [box, run] -> pending, found or missing
 	manager    *boxes.Manager // nil while boxes are off
@@ -98,6 +99,7 @@ func (h *hubBoxes) on() (*boxes.Manager, error) {
 	if h.files != nil {
 		m.TakeFiles(*h.files)
 	}
+	m.TakePrograms(h.programs)
 	h.manager = m
 	return m, nil
 }
@@ -201,6 +203,23 @@ func (h *hubBoxes) unbind(serving hubServing) func(context.Context, string, stri
 			return err
 		}
 		return m.RemoveBindMount(ctx, setup, id, path)
+	}
+}
+
+// setHarness runs the app's box.harnesses.add and box.harnesses.remove. One that isn't installed would
+// keep the box from starting.
+func (h *hubBoxes) setHarness(serving hubServing) func(context.Context, string, string, bool) error {
+	return func(ctx context.Context, id, name string, on bool) error {
+		m, setup, err := h.ready(serving, id)
+		if err != nil {
+			return err
+		}
+		if on {
+			if err := launch.CheckHarness(setup.Home, name); err != nil {
+				return unready(err)
+			}
+		}
+		return m.SetHarness(ctx, setup, id, name, on)
 	}
 }
 

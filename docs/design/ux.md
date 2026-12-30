@@ -344,7 +344,8 @@ too, with "Stopped before it was ready." where a failed start says why.
 
 **New box.** "+ New box" follows the last box, or ends the list where there are none; a hub without
 `welcome.boxes` has no row. Its sheet asks for a name and offers only harnesses the hub can start
-in a box, all ticked at first. With just one, the sheet names it in the login warning. Above
+in a box. What the newest box has is ticked at first, or without any box only the first in the
+hub's list. With just one there is nothing to tick, and the login warning names it. Above
 **Create box** it says, for the first box, "A box is a separate place on the hub's computer where
 agents work." It names every login in the request, even on a retry of an older request. For Claude
 Code alone it says "Your Claude Code login is copied in. Your agents on Host may get logged out."
@@ -355,6 +356,16 @@ a reconnect, after a reload, or 2 s after a silence, so no second box is made. T
 the box shows up in the list. On `ok` the app sends one `box.start`, unless the Create was saved by
 an earlier run. A `setup` failure keeps what was typed and reads as a Start's does, "Couldn't start:
 …"; `noLogin` adds "No Claude Code login to copy." under the box.
+
+**Adding a harness.** Where the hub can (`boxes.addHarness`), a box's sheet has a row for each
+harness that boxes can have and this one hasn't, between "Copy login again…" and "Restart box…":
+"Add Codex…". It is a step in the same sheet: "Add Codex to box api?", "The box has it from its next start. Your Codex
+login is copied in then.", New box's login warning, **Cancel** and **Add Codex**. Until that start the
+row reads "Codex · from the next start", with × to take it back. The row has no Restart of its own,
+and the box's heading says nothing. New agent with that box says "Box api has Codex from its next start.", or
+starts the box if it's stopped. The box starts even where the login can't be copied, and says so
+under its heading: "No Codex login to copy." or "Couldn't copy the Codex login." With only that
+harness ticked, the copy step then doesn't say "again".
 
 **Boxes off.** With recorded boxes, one quiet line after the last group reads "Boxes are off:" and
 the hub's reason, and a box recorded as running reads "Not checked": "Boxes are off, so noclip
