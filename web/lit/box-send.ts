@@ -8,6 +8,7 @@ import type {
   HubMessage,
   SentFile,
 } from "../shared/protocol.ts";
+import { resumeRefused } from "./box-resume.ts";
 import { commandOf } from "./commands.ts";
 import {
   changeRefused,
@@ -48,6 +49,11 @@ export type BoxMessage = {
   first?: true;
   /** To be tried again: the hub said "not now", or no answer told what became of it. */
   notNow?: { tries: number; at: number; due: number };
+  /** It was sent to an ended agent, which it asks the hub to resume: `run` is the ended one until
+   * the hub names the run that holds it. `anyway` is the user's yes after `scan_incomplete`. */
+  resumes?: { anyway?: true } | undefined;
+  /** That resume was refused, so it wasn't sent: the sentence under it. */
+  notResumed?: { text: string; anyway?: true } | undefined;
   /** Every attempt so far had an answer that saved nothing, so it can still be cancelled. */
   unsaved?: boolean;
   /** The hub rejected the request with this code, and saved nothing. */
@@ -81,6 +87,22 @@ const cancelled = (s: BoxSendState) =>
   s.state === "done" && s.outcome === "cancelled";
 
 /** The messages to boxes' agents: a list and a cursor of their own, apart from the terminals'. */
+/** Whether the run that holds the message is over, by the agent as it's listed. With no answer
+ * that named it, the run of one that resumed its agent isn't known. */
+export function runOver(a: Agent | undefined, m: BoxMessage) {
+  const state = a?.driver?.state;
+  return (
+    (!m.resumes && a?.driver?.run !== m.run) ||
+    state === "stopped" ||
+    state === "failed"
+  );
+}
+
+/** What refuses a message itself, also one that asks for a resume: told as any message's. The
+ * hub resumes first, so such a message can be refused with its agent going. A resume refused for
+ * its folder is `bad_request` too, with details. */
+const ofMessage = ["not_found", "bad_request", "rid_conflict"];
+
 export class BoxSends {
   private list = new Signal.State<BoxMessage[]>([]);
   /** What this tab has added to the list, changed or taken from it: all that it writes into
@@ -118,7 +140,9 @@ export class BoxSends {
   }
   /** How many the hub isn't known to have. */
   get unsent() {
-    return this.all.filter((m) => !m.state && !m.first && !m.rejected).length;
+    return this.all.filter(
+      (m) => !m.state && !m.first && !m.rejected && !m.notResumed,
+    ).length;
   }
   of(a: Agent | undefined) {
     const at = a?.box;
@@ -146,7 +170,7 @@ export class BoxSends {
       (x) =>
         x.box === m.box &&
         x.agent === m.agent &&
-        !(x.state || x.first || x.rejected || x.elsewhere),
+        !(x.state || x.first || x.rejected || x.notResumed || x.elsewhere),
     );
     const paused = model.push.pending && !m.posted;
     return model.online && !paused && !m.notNow && !ahead?.notNow;
@@ -254,7 +278,9 @@ export class BoxSends {
   }
   forget(model: HubStore, id: string, name: string) {
     const all = this.all.filter((m) => m.box === id);
-    const n = all.filter((m) => !m.state && !m.first && !m.rejected).length;
+    const n = all.filter(
+      (m) => !m.state && !m.first && !m.rejected && !m.notResumed,
+    ).length;
     if (n)
       model.error = () => {
         const listed = model.boxes.find((box) => box.box === id);
@@ -350,13 +376,15 @@ export class BoxSends {
     from?: string,
     files?: SentFile[],
     comments?: Comment[],
+    /** Resume it though not every program could be checked. */
+    anyway?: boolean,
   ) {
     let text = boxText(typed);
     if (!text.trim()) {
       if (!files?.length && !comments?.length) return false;
       text = "";
     }
-    const rid = this.add(model, a, text, files, comments);
+    const rid = this.add(model, a, text, files, comments, anyway);
     model.terminalWords.carry(model, rid, a.box!, text, from);
     const saved = await this.save(model);
     this.pump(model);
@@ -376,6 +404,7 @@ export class BoxSends {
     text: string,
     files?: SentFile[],
     comments?: Comment[],
+    anyway?: boolean,
   ) {
     const rid = boxRid();
     const page = model.page?.key === a.conv?.key ? model.page : undefined;
@@ -387,6 +416,9 @@ export class BoxSends {
         box: a.box!.box,
         agent: a.box!.agent,
         run: a.driver?.run ?? "",
+        ...(a.driver?.resume
+          ? { resumes: anyway ? { anyway: true } : {} }
+          : {}),
         text,
         ...(files?.length ? { files } : {}),
         ...(comments?.length ? { comments } : {}),
@@ -519,7 +551,8 @@ export class BoxSends {
     const agents = new Set<string>();
     let next = Infinity;
     for (const m of this.all) {
-      if (m.state || m.first || m.rejected || m.elsewhere) continue;
+      if (m.state || m.first || m.rejected || m.notResumed || m.elsewhere)
+        continue;
       if (this.refused(model, m)) {
         this.change(m.rid, { rejected: "no_changes" });
         void this.save(model);
@@ -576,6 +609,12 @@ export class BoxSends {
       agent: m.agent,
       kind: "text",
       aim: { run: m.run },
+      ...(m.resumes && model.boxSupport?.sendResumes
+        ? {
+            resume: true,
+            ...(m.resumes.anyway ? { acceptIncompleteScan: true } : {}),
+          }
+        : {}),
       clientAt: model.now,
       heldMs: Math.max(0, Date.now() - m.createdAt),
       payload: {
@@ -603,13 +642,31 @@ export class BoxSends {
   ) {
     const m = this.find(rid);
     if (!m) return this.pump(model);
-    if (reply?.t === "box.send.state") return this.receive(model, reply);
+    if (reply?.t === "box.send.state") {
+      if (reply.run) {
+        this.change(rid, { run: reply.run, resumes: undefined });
+        void this.save(model);
+      }
+      return this.receive(model, reply);
+    }
     // Whether the answer says that the hub saved nothing.
     const refused =
       reply?.t === "err" &&
       reply.code !== "outcome_unknown" &&
       reply.code !== "internal";
-    if (refused && !reply.retry) this.change(rid, { rejected: reply.code });
+    if (refused && !reply.retry)
+      this.change(
+        rid,
+        m.resumes && (reply.detail || !ofMessage.includes(reply.code))
+          ? {
+              resumes: undefined,
+              notResumed: {
+                text: resumeRefused(model, m, reply),
+                ...(reply.code === "scan_incomplete" ? { anyway: true } : {}),
+              },
+            }
+          : { rejected: reply.code },
+      );
     // With the connection gone, the next welcome posts it again.
     else if (reply || model.online) {
       const tries = (m.notNow?.tries ?? 0) + 1;
@@ -671,7 +728,7 @@ export class BoxSends {
     this.pump(model);
   }
   /** A new message with the same text, aimed at the run the agent has now. */
-  async again(model: HubStore, m: BoxMessage) {
+  async again(model: HubStore, m: BoxMessage, anyway?: boolean) {
     const a = model.agent;
     if (
       !this.find(m.rid) ||
@@ -681,7 +738,16 @@ export class BoxSends {
       return;
     this.drop(m.rid);
     model.storage.tellRemoved([m.rid]);
-    await this.press(model, a, m.text, false, m.rid, m.files, m.comments);
+    await this.press(
+      model,
+      a,
+      m.text,
+      false,
+      m.rid,
+      m.files,
+      m.comments,
+      anyway,
+    );
   }
 
   /** The app is going: what's kept is the next run's. */

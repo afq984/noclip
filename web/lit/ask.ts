@@ -186,7 +186,7 @@ export class HubAsk extends SignalWatcher(LitElement) {
   }
   protected willUpdate() {
     const ask = this.current();
-    this.fillAfterResume();
+    this.fillFromEndedRun();
     const navigating =
       this.route !== this.model.route ||
       this.entryVersion !== this.model.entryVersion;
@@ -352,19 +352,22 @@ export class HubAsk extends SignalWatcher(LitElement) {
       })
       .join("\n");
   }
-  /** After Resume, what was picked or typed for the run that ended goes into the field, if that's
-   * empty. It's never sent by itself. */
-  private fillAfterResume() {
+  /** Once a run has ended, what was picked or typed for its question goes into the field, if
+   * that's empty. It's never sent by itself. */
+  private fillFromEndedRun() {
     const m = this.model,
       a = m.agent;
-    if (!asksByQuestions(a) || a.driver?.state !== "live") return;
+    if (!asksByQuestions(a)) return;
+    const state = a.driver?.state;
+    const ended = state === "stopped" || state === "failed";
+    if (!ended && state !== "live") return;
     for (const [key, value] of Object.entries(m.drafts)) {
       if (!key.startsWith(`ask:${identity(a)}/`)) continue;
       const { run, said } = JSON.parse(value) as {
         run?: string;
         said?: string;
       };
-      if (!run || run === a.driver.run) continue;
+      if (!run || (!ended && run === a.driver!.run)) continue;
       // Outside this update, which watches the drafts that the writes change.
       queueMicrotask(() => {
         if (said && !m.draft) m.setDraft(said);

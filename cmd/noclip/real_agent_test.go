@@ -20,6 +20,7 @@ import (
 
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub/admin"
+	"github.com/afq984/noclip/internal/testbin"
 	"github.com/afq984/noclip/internal/testherdr"
 	"github.com/afq984/noclip/internal/transcript"
 )
@@ -100,7 +101,7 @@ func realAgentNamespace(t *testing.T, agent string) bool {
 			binding{"NOCLIP_CODEX_BWRAP", "/opt/codex-cli/codex-resources/bwrap"})
 	}
 	for _, item := range binaries {
-		path := testherdr.Binary(item.key)
+		path := testbin.Binary(item.key)
 		if path == "" {
 			t.Fatalf("%s must be a Bazel-pinned runfile", item.key)
 		}

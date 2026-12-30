@@ -103,8 +103,8 @@ export class HubTerminalSheet extends SheetElement {
       <p class="muted">Run this on the computer noclip runs on:</p>
       ${command}
       <p>
-        To come back, end it in the terminal, then press Resume here. Never use
-        both at once: messages get lost.
+        To come back, end it in the terminal, then send a message here. Never
+        use both at once: messages get lost.
       </p>`;
   }
   /** It still runs, or is on the way there or back. */

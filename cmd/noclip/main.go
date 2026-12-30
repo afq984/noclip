@@ -18,6 +18,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/api"
 	"github.com/afq984/noclip/internal/hub/approvals"
 	"github.com/afq984/noclip/internal/hub/auth"
+	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/channel"
 	"github.com/afq984/noclip/internal/hub/history"
@@ -27,6 +28,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/sendq"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/hub/store"
+	"github.com/afq984/noclip/internal/hub/uploads"
 	"github.com/afq984/noclip/internal/hub/webpush"
 	"github.com/afq984/noclip/internal/proto"
 	"github.com/afq984/noclip/internal/transport"
@@ -54,13 +56,15 @@ type settings struct {
 	PublicURL, PushSubject, Listen, Coordinator, Assets         string
 	Dev, HostAgents                                             bool
 	Expiry, NeedsDelay, FinishedDelay, ReminderDelay, DownDelay time.Duration
-	Limits                                                      sendq.Limits
+	Limits                                                      hub.SendLimits
+	Queue                                                       sendq.Limits
+	Attach                                                      blob.Limits
 	Channel                                                     channel.Limits
 	Retention                                                   store.Retention
 }
 
 func defaults() settings {
-	return settings{HoldDuration: 10 * time.Minute, PublicURL: "http://127.0.0.1:8787", Listen: "127.0.0.1:8787", Expiry: 24 * time.Hour, NeedsDelay: 20 * time.Second, FinishedDelay: 20 * time.Second, ReminderDelay: 15 * time.Minute, DownDelay: 5 * time.Minute, Limits: sendq.DefaultLimits(), Channel: channel.DefaultLimits(), Retention: store.DefaultRetention()}
+	return settings{HoldDuration: 10 * time.Minute, PublicURL: "http://127.0.0.1:8787", Listen: "127.0.0.1:8787", Expiry: 24 * time.Hour, NeedsDelay: 20 * time.Second, FinishedDelay: 20 * time.Second, ReminderDelay: 15 * time.Minute, DownDelay: 5 * time.Minute, Limits: hub.DefaultSendLimits(), Queue: sendq.DefaultLimits(), Attach: blob.DefaultLimits(), Channel: channel.DefaultLimits(), Retention: store.DefaultRetention()}
 }
 
 // The settings grammar is the TOML subset used by noclip: quoted strings, booleans,
@@ -198,27 +202,27 @@ func readSettingsMode(path string, c *settings, ignored map[string]bool) error {
 				if n > 10 {
 					return errors.New("image_mib exceeds attachment limit")
 				}
-				c.Channel.Attach.Image = int64(n) << 20
+				c.Attach.Image = int64(n) << 20
 			case "attach.text_mib":
 				if n > 1 {
 					return errors.New("text_mib exceeds attachment limit")
 				}
-				c.Channel.Attach.Text = int64(n) << 20
+				c.Attach.Text = int64(n) << 20
 			case "attach.message_mib":
 				if n > 20 {
 					return errors.New("message_mib exceeds attachment limit")
 				}
-				c.Channel.Attach.Message = int64(n) << 20
+				c.Attach.Message = int64(n) << 20
 			case "attach.store_mib":
 				if n > 2048 {
 					return errors.New("store_mib exceeds attachment limit")
 				}
-				c.Channel.Attach.Store = int64(n) << 20
+				c.Attach.Store = int64(n) << 20
 			case "attach.per_message":
 				if n > 10 {
 					return errors.New("per_message exceeds attachment limit")
 				}
-				c.Channel.Attach.PerMessage = n
+				c.Attach.PerMessage = n
 			case "channel.stop_rings_per_turn":
 				c.Channel.StopRingsPerTurn = n
 			case "limits.queue_expiry_hours":
@@ -234,9 +238,9 @@ func readSettingsMode(path string, c *settings, ignored map[string]bool) error {
 			case "limits.queue_per_agent":
 				c.Limits.PerAgent = n
 			case "limits.queue_per_device":
-				c.Limits.PerDevice = n
+				c.Queue.PerDevice = n
 			case "limits.hub_bytes":
-				c.Limits.HubBytes = n
+				c.Queue.HubBytes = n
 			case "delays.needs_you_s":
 				c.NeedsDelay = time.Duration(n) * time.Second
 			case "delays.finished_s":
@@ -590,7 +594,7 @@ func run() error {
 	defer host.close()
 	copies := filepath.Join(xdg("XDG_DATA_HOME", ".local/share"), "noclip", "attached")
 	if host.hostAgents || off == nil {
-		host.files = &boxes.Attachments{Blobs: db.BlobDir(), Copies: copies, Limits: cfg.Channel.Attach.OrDefault()}
+		host.files = &boxes.Attachments{Blobs: db.BlobDir(), Copies: copies, Limits: cfg.Attach.OrDefault()}
 	}
 	if !used && off == nil { // Only records may remain. A store without boxes has no such table.
 		db.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM boxes WHERE phase='deleting')").Scan(&used)
@@ -614,7 +618,11 @@ func run() error {
 	if err := boxes.PruneUploads(ctx, db); err != nil {
 		fmt.Fprintln(os.Stderr, "could not finish deleting attachments:", err)
 	}
-	agentChannel, e := channel.New(ctx, db, cfg.Channel, func(ids []string) { boxes.RemoveAttached(copies, ids) })
+	files, e := uploads.New(ctx, db, cfg.Attach, func(ids []string) { boxes.RemoveAttached(copies, ids) })
+	if e != nil {
+		return e
+	}
+	agentChannel, e := channel.NewWithUploads(ctx, db, cfg.Channel, files)
 	if e != nil {
 		return e
 	}
@@ -634,7 +642,7 @@ func run() error {
 		registry.ExactGone = approvalService.Gone
 		registry.CheckScreen = func(ref hub.AgentRef, id string) { go manager.CheckScreen(ctx, ref, id) }
 		manager.LinkLost = approvalService.LinkLost
-		web, e = prepareWeb(ctx, cfg, *dir, db, registry, manager, channelService, approvalService)
+		web, e = prepareWeb(ctx, cfg, *dir, db, registry, manager, files, channelService, approvalService)
 		if e != nil {
 			return e
 		}
@@ -771,7 +779,7 @@ func run() error {
 		workers.Wait()
 	}()
 	workers.Go(func() { manager.Run(bg) })
-	workers.Go(func() { retention(bg, db, agentChannel) })
+	workers.Go(func() { retention(bg, db, files, agentChannel) })
 	if web != nil {
 		workers.Go(func() {
 			t := time.NewTicker(500 * time.Millisecond)
@@ -818,7 +826,7 @@ type webHub struct {
 	stateDir string
 }
 
-func prepareWeb(ctx context.Context, cfg settings, dir string, db *store.Store, registry *state.Registry, manager *machines.Manager, chat *channel.Service, approvalService *approvals.Service) (*webHub, error) {
+func prepareWeb(ctx context.Context, cfg settings, dir string, db *store.Store, registry *state.Registry, manager *machines.Manager, files *uploads.Store, chat *channel.Service, approvalService *approvals.Service) (*webHub, error) {
 	listener, err := listenHTTP(cfg.Listen)
 	if err != nil {
 		return nil, err
@@ -835,7 +843,8 @@ func prepareWeb(ctx context.Context, cfg settings, dir string, db *store.Store, 
 	authn := auth.New(db, keys)
 	queue := sendq.New(db, registry, manager)
 	queue.Approvals = approvalService
-	queue.Expiry, queue.Limits = cfg.Expiry, cfg.Limits
+	queue.Expiry, queue.Limits = cfg.Expiry, cfg.Queue
+	queue.Limits.SendLimits = cfg.Limits
 	if err = queue.Recover(ctx); err != nil {
 		queue.Close()
 		listener.Close()
@@ -853,7 +862,7 @@ func prepareWeb(ctx context.Context, cfg settings, dir string, db *store.Store, 
 	if cfg.PushSubject == "" {
 		fmt.Fprintln(os.Stderr, "push_subject is unset; push delivery is unavailable")
 	}
-	handler := &api.Server{Approvals: approvalService, Auth: authn, Store: db, State: registry, Queue: queue, Notify: notifications, Chat: chat, Coords: manager, PublicURL: cfg.PublicURL, Dev: cfg.Dev, TailscaleLogins: cfg.TailscaleLogins}
+	handler := &api.Server{Approvals: approvalService, Auth: authn, Store: db, State: registry, Queue: queue, Limits: cfg.Limits, Notify: notifications, Uploads: files, Chat: chat, Coords: manager, PublicURL: cfg.PublicURL, Dev: cfg.Dev, TailscaleLogins: cfg.TailscaleLogins}
 	if home, err := os.UserHomeDir(); err == nil {
 		computer := history.New(home)
 		handler.Local, handler.Files = computer, computer
@@ -906,7 +915,7 @@ func (w *webHub) admin(ctx context.Context, r admin.Request) (any, error) {
 	return nil, errors.New("unknown command")
 }
 
-func retention(ctx context.Context, s *store.Store, agentChannel *channel.Channel) {
+func retention(ctx context.Context, s *store.Store, files *uploads.Store, agentChannel *channel.Channel) {
 	minute := time.NewTicker(time.Minute)
 	defer minute.Stop()
 	hourly := time.NewTicker(time.Hour)
@@ -919,6 +928,7 @@ func retention(ctx context.Context, s *store.Store, agentChannel *channel.Channe
 			return
 		case <-minute.C:
 			_ = agentChannel.Sweep(ctx)
+			_ = files.Sweep(ctx)
 			s.Checkpoint()
 		case now := <-hourly.C:
 			_ = agentChannel.Retain(ctx)

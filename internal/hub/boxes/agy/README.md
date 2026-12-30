@@ -4,6 +4,9 @@ One process speaks for one session. The caller saves the line before writing it 
 Use the successful initialize control payload as `Capabilities` for `SessionLine`.
 Supply the expected session in `adapter.Input.Session` from the first read on resume.
 A successful open yields a session observation followed by the correlated control.
+The session observation has the `model` and the `effort` in use. A "models" one before it
+has the list, with each model once and its efforts. `ModelLine` changes the model from the
+next turn on. Save its line as any other, and hold the next prompt until its control.
 
 The hub opens a turn at the prompt write using the line UUID. There is no receipt.
 Match a result to that UUID before closing the turn. An RPC error fails the turn.
@@ -72,6 +75,13 @@ the one that ends the turn is `failed`. Reads are at least 100 ms apart. Unfinis
 steps get another look every half second for up to two minutes without
 new frames. Each read has a five-second deadline. Transactions copy at
 most 64 steps, stopping after 4 MiB. A row over 8 MiB gets a notice.
+
+For a conversation that no process of the hub's has, as an old one in History, set
+`Source.Others`. Call `InUse` with what `Source.File` says before each `Refresh`, and
+`Refresh` when the file changed too. `Source.Head` gives its title and folder without a
+reader. A subagent has a conversation of its own, in the same folder. The first step there is
+its task, a message of type 101 as Antigravity's own are, and none is the user's (type 14):
+seen with 1.6.4 and a stand-in for the model.
 
 Compare stdout with steps until the first successful check. Defer comparison
 only while a step is being written. Retry a failed read quietly.

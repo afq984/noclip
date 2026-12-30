@@ -219,11 +219,19 @@ export class HubChangesSheet extends SheetElement {
       ${
         listed?.used
           ? html`<p class="sheet-none change-room">
-              All agents' changes: ${fileSize(listed.used)} of
+              ${this.place()}: ${fileSize(listed.used)} of
               ${fileSize(listed.limit)} used
             </p>`
           : nothing
       }`;
+  }
+
+  /** Each box has room of its own for changes, and so has Host. */
+  private place() {
+    const box = this.model.boxes.find((b) => b.box === this.box);
+    return box && box.kind !== "host"
+      ? `Changes from box ${box.label}`
+      : "Changes from Host";
   }
 
   protected render() {

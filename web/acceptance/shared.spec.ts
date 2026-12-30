@@ -23,7 +23,7 @@ test("a task notification is a collapsed Background task step", async ({
       json: { ...claude, events: [...claude.events, notice, other] },
     }),
   );
-  await page.goto("/a/local/claude?mock=1");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
   const event = page.locator('[data-event-id="9000:0"]');
   await expect(event).toBeAttached();
   const folded = event.locator(
@@ -53,7 +53,7 @@ test("hostile agent markup stays text and cannot create executable elements", as
   await page.route("**/fixtures/claude.json", (route) =>
     route.fulfill({ json: hostile }),
   );
-  await page.goto("/a/local/claude?mock=1");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
   const event = page.getByTestId("event");
   await expect(event).toContainText(
     '<img src=x onerror="window.hostileExecuted=true">',

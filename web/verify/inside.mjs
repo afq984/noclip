@@ -74,7 +74,7 @@ const parts = [
   { mib: 1, steps: ["back to the first message, while the agent writes", "a new agent runs a command",
     "subagents and a command are listed until they end, and a subagent's conversation opens"] },
   { mib: 1, goOn: true, steps: ["a Codex agent and a Claude Code agent start each other, and hear the last message",
-    "an Antigravity agent starts another, asks, is answered and interrupted, and goes on"] },
+    "an Antigravity agent starts another, asks, is answered and interrupted, and goes on", "model-agy", "history-agy"] },
   { mib: 1, goOn: true, steps: ["first-message", "quote", "comments"] },
   { mib: 1, goOn: true, steps: ["reports", "pictures"] },
   { mib: 1, goOn: true, steps: ["new-agent-picker", "model-start", "commands", "file-links", "interrupted"] },
@@ -184,7 +184,7 @@ try {
   page.on("pageerror", (error) => errors.push(String(error)));
   /** What every step gets. `questions` is the number of each made-up conversation's last one. */
   const context = { page, url: `http://127.0.0.1:${front.port}`, sessions, out, questions: { big, small }, send, until, continueHere,
-    reach: front.reach, asked: api.asked, codex: api.codex, stage,
+    reach: front.reach, asked: api.asked, codex: api.codex, agy: api.agy, stage,
     // Steps that ask for a `fresh` hub get one.
     freshHub: true };
   /** The page of another paired device: a tab of this one would share what the hub allows a device. */

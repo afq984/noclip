@@ -272,7 +272,8 @@ a desk it opens beside its conversation, for which the list makes way under 1400
 gets 860 px first, then the conversation grows from 420 to 832 px; below 1280 px it has 400. The
 line between them drags (a finger takes it by a grip) and the arrow keys move it, the conversation
 keeping 360 px and what's beside 480. The device keeps what was set, as a share of the room, and a
-double press or Enter goes back to the default. History and
+double press or Enter goes back to the default. An open file's text changes only by **Reload** in
+its head: what was at the top stays there, and comments go where they would on opening it. History and
 Settings are reached from the Agents header; no bottom tabs. Each is a whole screen on a phone. At a
 desk it stands beside the list, in the conversation's place, and its button in the list is marked.
 One takes the other's place, so they never stack. Its own button, the marked one, Escape and the
@@ -335,9 +336,9 @@ hub" in the same places; if the file is gone: "The transcript no longer exists o
 **Continue here.** Where the row says the conversation can go on (`continue`), the
 composer's place has, above the field, "Goes on as a host agent: it can do anything you can, without
 asking. Commands from the terminal don't come along.", and at the field "Continue here to send" with
-**Continue here** where Resume stands. What's typed stays and is never sent by itself. After the tap
+**Continue here** beside it. What's typed stays and is never sent by itself. After the tap
 ("Continuing…") the same page becomes the agent's, with the draft; where another tap or device was
-first, it opens that agent the same way. A refusal stands above the field, in place of the grey line, as one of Resume's does: still open elsewhere
+first, it opens that agent the same way. A refusal stands above the field, in place of the grey line: still open elsewhere
 (`session_held`), a check that ran in part ("Continue anyway") or not at all, or the folder. With host
 agents off: "To continue it here, turn on host agents in noclip.toml."
 
@@ -552,7 +553,7 @@ row says why, and after a lost answer the box's list says what came of it. A row
 for the next start, what's mounted until the box stops (with **Keep**), what couldn't be mounted
 and why (with "The next start tries again.", unless it has to be added again), and which folders
 hold login keys. While anything waits: "Restart required." and **Restart box…**, a step in the same
-sheet: "Restart box api?", what Stop says, "Agents stop too. Resume each one when you need it."
+sheet: "Restart box api?", what Stop says, "Agents stop too. A message resumes each one."
 where agents may be running, **Cancel** and **Restart box**. That sends the Stop, and one Start once
 the hub has confirmed it; after a refused or unanswered Stop, or another press on the box, no Start
 follows, and no agent is resumed by the app. Where the box says why it waits, a Start might not
@@ -573,14 +574,14 @@ has a button under its heading: **Stop host…** (needs a restart, still running
 unconfirmed Stop), or **Check again** (an unconfirmed Start, a failed check while it's up). The
 sheet reads "Host · ‹its state›", then "Ends 2 agents, 1 in the middle of work. Files stay.", or,
 out of touch, "Ends every host agent. Unfinished work may be lost; files stay.", then "The host
-starts again with the next agent or Resume." (closed: "It stays closed; the hub's log says why."),
+starts again with the next agent or message." (closed: "It stays closed; the hub's log says why."),
 and **Stop host**.
 
 **Stop agent.** It ends one agent, a box's or the host's, and is only in the conversation: last in
 the ⋯ sheet, below a line, in reach however many prompts are listed. The list has no such action.
 The question is "Stop ‹name›?", then "Ends the agent and its unfinished work. The conversation stays,
-and you can resume it.", with "To end only the current turn, close this and press Stop." where a turn
-is open. An idle agent's reads "Ends the agent. The conversation stays, and you can resume it.", and
+and a message resumes it.", with "To end only the current turn, close this and press Stop." where a turn
+is open. An idle agent's reads "Ends the agent. The conversation stays, and a message resumes it.", and
 one that was never ready, or in which nothing was said yet, isn't told it can be resumed. Until it has ended, header and list
 say "Stopping…" and the turn's Stop and Send are off. A refusal is said by the composer: it says
 that nothing was stopped and why, until the user types, sends or leaves, the agent or its box
@@ -643,17 +644,17 @@ can't check it." A hub with no boxes says nothing of them in the list.
 | Stopped | Stopped | unfinished turns read "Stopped" where the user stopped it, else "Cut off" | disabled: "Can't send yet: box sandbox · Stopped" |
 | Running, recovering | Recovering | as of the last contact (§2.2), in the conversation too | disabled: "Can't send yet: box data · Recovering" |
 | Running, needs a restart | Needs a restart | as of the last contact, under **Stop…**. The box keeps running, and stopping it can lose turns in progress: its sheet says so | disabled, as above |
-| Cut off | — | ◌ "Cut off", in *Needs you*; only in its box's group, in grey, while the box is stopping, stopped or starting | disabled until Resume |
-| Lost track: noclip follows the agent no further, though it may still run (`driver.reason` of a live or initializing one) | — | "Lost track", in *Needs you* where the hub gives it an unknown outcome; line 2 "Stop it, then Resume", or "then try again" if it never became ready | disabled: "Can't send: stop the agent first" |
+| Cut off | — | ◌ "Cut off", in *Needs you*; only in its box's group, in grey, while the box is stopping, stopped or starting | open: Send resumes the agent |
+| Lost track: noclip follows the agent no further, though it may still run (`driver.reason` of a live or initializing one) | — | "Lost track", in *Needs you* where the hub gives it an unknown outcome; line 2 "Stop it, then send a message", or "then try again" if it never became ready | disabled: "Can't send: stop the agent first" |
 
 **Conversation.** Header line 2: status · Box ‹label› · harness · folder, with the box's state in
 brackets while it can't take work. An agent whose driver ended without a turn result reads
 "Cut off" in the header, the list and the screen reader's status alike. Its card says: "**Cut off
-while it was working.** Some of the work may be done. Resume to go on." The last sentence is left
-out where Resume isn't offered. The work may have finished before its report was lost, so the card
+while it was working.** Some of the work may be done. Send a message to go on." The last sentence is left
+out where the agent can't be resumed. The work may have finished before its report was lost, so the card
 says no more of what was done. The last thing seen is in the transcript just above, and on the
 list's second line.
-**Resume** starts the harness on the same session and clears the card; it doesn't settle that
+A resume starts the harness on the same session and clears the card; it doesn't settle that
 turn, which stays unknown. Nothing is replayed and no outcome is inferred.
 
 A box conversation takes pictures and text files by paperclip, paste or drop. The drop area names
@@ -664,7 +665,7 @@ with its files and offers Send again, Edit and Dismiss.
 
 An agent noclip has lost track of has a card of its own in that place, never both: "**noclip lost
 track of this agent.** It may still be working. What it does now may not show here, and it gets no
-more messages. The conversation is kept: stop the agent, then resume it." **Stop agent…** opens the
+more messages. The conversation is kept: stop the agent, then send a message." **Stop agent…** opens the
 sheet that ⋯ opens. Its open question leaves the page, as nothing can answer it. While it's being
 stopped neither card shows.
 
@@ -679,11 +680,11 @@ stopped neither card shows.
 │ › Edit docs/getting-started.md       │
 ├──────────────────────────────────────┤
 │ Cut off while it was working. Some   │
-│ of the work may be done. Resume to   │
-│ go on.                               │
+│ of the work may be done. Send a      │
+│ message to go on.                    │
 ├──────────────────────────────────────┤
-│ [Message docs…]                  [↑] │
-│ Resume the agent to send    [Resume] │
+│ [Message the agent…]             [↑] │
+│ Send resumes the agent               │
 └──────────────────────────────────────┘
 ```
 
@@ -853,7 +854,7 @@ An unknown session disables Send with “Can't send yet: waiting for the agent's
 A box or host agent's open questions are answered on the card that terminal agents have (§6.3),
 without Screen, Esc, Keys or "Answer at the terminal", the oldest first. A card whose question was
 cut to fit fills itself in; with questions left out, Send answers waits for the whole. What's picked
-and typed is kept on the device for that question and never sent by itself; after a Resume it goes
+and typed is kept on the device for that question and never sent by itself; after a resume it goes
 into the empty field, each with its question. An answer isn't held for later: offline the card says
 "Offline. You can send this when you reconnect." and Send answers is off.
 
@@ -903,7 +904,7 @@ said, so that it doesn't move. A stopped agent's lost output
 and its switch to another conversation are said there too, in grey, like "Interrupted".
 
 A box or host that's stuck, so that nothing can be sent, has "Stop box…" or "Stop host…" in the
-conversation too, where Resume stands, and it opens the same sheet as under its heading.
+conversation too, beside the field's line, and it opens the same sheet as under its heading.
 
 noclip's notice of an agent that this one started (api.md §2.9, `from.event`) is one quiet row, no
 bubble and no box: "helper finished", "helper was interrupted", "helper hit an error",
@@ -1388,10 +1389,18 @@ again (`api.md` §2.9). The hint line is empty beside Stop: how a message goes i
 first letter, when the button is Send. It reads "Stopping…" until the turn ends; a refusal, or 30 s with
 the turn still open, says so and offers Stop again.
 
-An ended agent in a box or on the host has Resume beside the composer's sentence, while the hub
-offers it and the box takes work (`api.md` §2.9). What was typed stays and isn't sent by itself. One
-request per tap, under a key the app saves: a lost answer is asked again with it, unasked for two
-minutes. `agent_state` is no error, the list being behind; a refusal is said in the sentence's place.
+**Send resumes.** To an ended agent in a box or on the host, while the hub offers to resume it and the
+box takes work or is a stopped host, one writes as to any other; there is no Resume button. The line under
+the field says "Send resumes the agent". The message leaves the field and stands in the conversation at
+once: "Sending…", or "Held on this device" offline or while the box can't be asked yet; then "Goes in when
+the agent is ready", with **Cancel** (the agent still starts). It's one request: the message asks the hub
+to resume the agent and hold it for the new run (`api.md` §2.9), so a restart of the app or the hub loses
+neither, and it never starts two runs. Messages sent meanwhile are held behind it, in order.
+
+A refused resume sends nothing: the words and files stay in the message, with "Not sent: …" and why, and
+**Send again**, **Edit** and **Dismiss**. After a check that ran in part it's "Not sent yet: …" with
+**Send anyway**. Only a Send of the user's resumes: not another agent's message, not opening the page, not a
+restart. "Stop and resume" resumes without a message, and its refusal stands above the field.
 
 ## 8. Low bandwidth
 

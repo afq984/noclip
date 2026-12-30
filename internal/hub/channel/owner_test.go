@@ -16,6 +16,7 @@ import (
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/uploads"
 )
 
 func TestClaudeIdleWake(t *testing.T) {
@@ -555,7 +556,7 @@ func TestOwnerReplyWaitsForContinuedStopAndNewPromptClearsRead(t *testing.T) {
 func TestFinishBlobChecksAgentText(t *testing.T) {
 	c, _, _, builder, _ := fixture(t)
 	raw := []byte("supplied text with sk-" + strings.Repeat("a", 40))
-	begin := func(name string, size int64, data []byte) Upload {
+	begin := func(name string, size int64, data []byte) uploads.Upload {
 		// An agent may hold two pending uploads; a failed finish leaves its row behind.
 		_, _ = c.store.DB.ExecContext(t.Context(), `DELETE FROM blobs WHERE state='pending'`)
 		u, err := c.BeginBlob(t.Context(), Principal(ref(builder)), agentwire.BlobPut{

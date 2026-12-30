@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/afq984/noclip/internal/hub/boxes/agy"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/claude"
 	"github.com/afq984/noclip/internal/transcript/codex"
@@ -142,6 +143,17 @@ func (c *Computer) Sessions() []Session {
 		}
 	}
 	days(root, 0)
+	root = filepath.Join(c.resolver.Home, agy.Folder)
+	files, _ := os.ReadDir(root)
+	for _, f := range files {
+		id, ok := strings.CutSuffix(f.Name(), ".db")
+		if !ok || !f.Type().IsRegular() {
+			continue
+		}
+		if file, err := (agy.Source{Home: c.resolver.Home, Session: id}).File(); err == nil {
+			newest["agy/"+id] = Session{Key: "agy/" + id, Kind: "agy", At: file.At.UnixMilli(), size: file.Size, path: filepath.Join(root, f.Name()), root: root}
+		}
+	}
 	out := make([]Session, 0, len(newest))
 	for _, s := range newest {
 		out = append(out, s)
@@ -159,7 +171,11 @@ func (c *Computer) Head(s Session) (Head, bool) {
 	c.mu.Unlock()
 	// A title, once there, stays as the file grows.
 	if !known || s.size < e.size || e.head.Title == "" && s.size != e.size {
-		head, err := readHead(s)
+		read := readHead
+		if s.Kind == "agy" {
+			read = c.stepsHead
+		}
+		head, err := read(s)
 		if err != nil {
 			return Head{}, false
 		}

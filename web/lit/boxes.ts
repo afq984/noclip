@@ -154,7 +154,7 @@ export function contextNear(a: Agent) {
 }
 /** Nothing in the box is at work: every agent of it has stopped or couldn't start. */
 function allEnded(model: HubStore, box: string) {
-  const all = model.agents.filter((a) => a.box?.box === box);
+  const all = model.listed.filter((a) => a.box?.box === box);
   return (
     !!all.length &&
     all.every(
@@ -215,7 +215,7 @@ export function listOrder(model: HubStore) {
   const id = (a: Agent) => (a.box ? a.term : "");
   const start = (a: Agent) => (a.box ? begun(a) : 0);
   const fold = (a: Agent) => (inStoppedFold(model, a) ? 1 : 0);
-  return [...model.agents].sort(
+  return model.listed.sort(
     (a, b) =>
       place(a) - place(b) ||
       fold(a) - fold(b) ||
@@ -373,7 +373,7 @@ export function boxSheetWhy(box: Box) {
   if (box.kind === "host")
     return reason === "closed"
       ? "It stays closed; the hub's log says why."
-      : "The host starts again with the next agent or Resume.";
+      : "The host starts again with the next agent or message.";
   if (box.router === "restart") return boxStatus(box).why;
   if (!reason || reason === "incomplete" || reason === "pending_install")
     return "";
@@ -429,8 +429,8 @@ export function stopWarning(box: Box, agents: Agent[], deleting = false) {
 export const talksTo = (a: Agent) => !a.box || a.transcript !== false;
 /**
  * Why the composer can't send to a box agent, or "" when it can. The first that applies: its box
- * is gone; boxes are off (never the host); it ended on a stopped host, which Resume starts; its
- * box takes no work now; its last outcome is unknown and Resume is offered; its own state.
+ * is gone; boxes are off (never the host); its box takes no work now; its own state. None holds
+ * an ended agent that can be resumed, on a box that takes work or a stopped host: Send resumes it.
  */
 export function boxHold(model: HubStore, a: Agent) {
   const box = boxOf(model, a);
@@ -445,7 +445,6 @@ export function boxHold(model: HubStore, a: Agent) {
   const wakes =
     startsItself(box) &&
     (a.driver?.state === "stopped" || a.driver?.state === "failed");
-  if (wakes && a.driver?.resume) return "Host stopped. Resume starts it again.";
   // Not by the word: a running box whose settings changed still takes work. The router says
   // whether it does (api.md §2.9), and a closed box refuses everything.
   if (
@@ -457,7 +456,8 @@ export function boxHold(model: HubStore, a: Agent) {
   )
     return `Can't send yet: ${box.kind === "host" ? "Host" : `box ${box.label}`} · ${boxNote(box, off)}`;
   // Only where Resume is the way on. A starting agent keeps the outcome until it is live.
-  if (lostOutcome(a) && (!a.driver || a.driver.resume))
+  // A preview's agent isn't sent to by box.send, so it keeps its Resume.
+  if (lostOutcome(a) && (!a.driver || (a.driver.resume && !isBoxTarget(a.m))))
     return "Resume the agent to send";
   // The preview's box agents behave as terminals.
   if (!isBoxTarget(a.m) || !a.driver) return "";
@@ -467,9 +467,9 @@ export function boxHold(model: HubStore, a: Agent) {
     stopped: !talksTo(a)
       ? `Can't resume ${a.harnessName} with this version of noclip`
       : a.driver.resume
-        ? "Resume the agent to send"
+        ? ""
         : "Can't send: the agent is stopped",
-    failed: "Can't send: the agent didn't start",
+    failed: a.driver.resume ? "" : "Can't send: the agent didn't start",
     unconfirmed: "Can't send: noclip can't tell what became of this agent",
     starting: "",
     initializing: "",

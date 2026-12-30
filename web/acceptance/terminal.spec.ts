@@ -58,7 +58,7 @@ for (const [device, viewport] of [
         `cd ~/s && claude --resume ${session}`,
       );
       await expect(sheet(page)).toContainText(
-        "To come back, end it in the terminal, then press Resume here. Never use both at once: messages get lost.",
+        "To come back, end it in the terminal, then send a message here. Never use both at once: messages get lost.",
       );
       await sheet(page).getByRole("button", { name: "Copy" }).click();
       await expect(

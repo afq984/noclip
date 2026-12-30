@@ -61,6 +61,14 @@ func (r *Reader) Ended() {
 	r.wake(r.now())
 }
 
+// InUse is for a conversation of which no process tells: whether one may still write it, by File.
+func (r *Reader) InUse(on bool) {
+	if r.source.Running && !on {
+		r.Ended()
+	}
+	r.source.Running = on
+}
+
 // Exit gives all unfinished calls one last look. A live update names one.
 func (r *Reader) recheckCalls(call string) {
 	for id, w := range r.watch {

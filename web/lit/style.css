@@ -3796,7 +3796,7 @@ hub-ask > .ask[data-collapsed="false"] {
 /* A phone on its side: what stays takes most of the height, and the models need the rest. */
 @media (max-height: 480px) {
   .sheet:has(> .model-picker) {
-    max-height: calc(var(--app-height, 100dvh) - var(--space-2));
+    max-height: calc(var(--app-height, 100%) - var(--space-2));
   }
 }
 .model-end {
@@ -4140,6 +4140,10 @@ p {
   width: 100%;
   margin-top: 0;
 }
+.history-more {
+  display: block;
+  margin-inline: auto;
+}
 /* No mark stands before these rows: their words start where the search field does. */
 .history-rows {
   margin-inline: calc(-1 * (var(--space-2) + var(--space-0)));
@@ -4225,12 +4229,25 @@ hub-transcript .skeleton {
     scroll-behavior: auto !important;
   }
 }
-/* Live app frame. The transcript remains mounted when Screen replaces it. */
+/* Live app frame. The transcript remains mounted when Screen replaces it. It's as high as the
+   page the browser lays out: Chrome on Android can count a system bar in 100dvh, which puts the
+   composer's foot under the navigation buttons. */
+html,
+body,
+hub-app {
+  height: 100%;
+}
 .app-shell {
-  height: var(--app-height, 100dvh);
+  height: var(--app-height, 100%);
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+/* iOS has shown no such fault, and keeps the viewport's own unit. */
+@supports (-webkit-touch-callout: none) {
+  .app-shell {
+    height: var(--app-height, 100dvh);
+  }
 }
 .app-content {
   flex: 1;
@@ -4671,6 +4688,14 @@ hub-screen {
   padding: var(--space-2) var(--space-5) var(--space-5);
   border-top: 1px solid var(--border-subtle);
   background: var(--bg-card);
+}
+/* What the row above does, below its words. */
+.sheet p.sheet-after {
+  margin: 0;
+  padding-left: calc(18px + var(--space-2));
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 /* Its words stand where the sheet's other text does, and the fill under them reaches further. */
 .sheet-end > .btn,
@@ -6257,6 +6282,10 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   :root[data-conv-dragging] .pane-divider {
     box-shadow: inset 2px 0 var(--accent);
   }
+  /* A pointer that only crosses it shows no line. A press and the keyboard's focus do at once. */
+  .pane-divider:hover:not(:active, :focus-visible) {
+    transition: box-shadow 0s 150ms;
+  }
   /* A drag goes on over a picture or an HTML file. */
   :root[data-conv-dragging] .side-pane {
     pointer-events: none;
@@ -6362,9 +6391,37 @@ hub-sent-files:has(.file, .thumb + .thumb) {
 .viewer-head > .ask-note {
   margin: var(--space-2) var(--space-4);
 }
-.viewer--file[data-box-wait] [download] {
+/* What the head says of the file on screen: beside Reload, and where the head is narrow in
+   place of "modified …". */
+.file-bar {
+  container-type: inline-size;
+}
+.file-word {
+  flex: none;
+  padding: 0 var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+.file-word-in {
+  display: none;
+}
+@container (max-width: 519px) {
+  .file-word,
+  .file-modified--over {
+    display: none;
+  }
+  .file-word-in {
+    display: inline;
+  }
+}
+.viewer--file[data-box-wait] [download],
+.viewer--file .reload:disabled {
   opacity: 0.5;
   cursor: default;
+}
+.viewer--file .reload:disabled:hover {
+  background: transparent;
 }
 .viewer--file .viewer-details small {
   color: var(--text-muted);
@@ -7825,7 +7882,7 @@ hub-chat-message {
     top: calc(var(--menu-top) + var(--space-1));
     right: var(--menu-right);
     width: 320px;
-    max-height: calc(100dvh - var(--menu-top) - var(--space-5));
+    max-height: calc(100% - var(--menu-top) - var(--space-5));
     padding: var(--space-2);
 
     & > :is(.sheet-close, .sheet-handle) {
@@ -7917,6 +7974,10 @@ hub-chat-message {
       bottom: calc(-1 * var(--space-2));
       margin: var(--space-2) calc(-1 * var(--space-2)) calc(-1 * var(--space-2));
       padding: var(--space-2);
+    }
+    /* A menu's row starts further in than the sheet's text, and what stands below it with it. */
+    & .sheet-after {
+      padding-left: calc(18px + 2 * var(--space-2));
     }
   }
   .conv-header .icon-btn[aria-expanded="true"] {

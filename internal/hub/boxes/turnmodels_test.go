@@ -136,9 +136,9 @@ func (p *turnPeer) ends(t *testing.T, turn string) {
 // passesOn is what an agent that this one starts gets.
 func (p *turnPeer) passesOn(t *testing.T, want string) {
 	t.Helper()
-	model, err := chosen(t.Context(), p.db, p.b.ID, "x", "model")
+	model, err := chosen(t.Context(), p.db.DB, p.b.ID, "x", "model")
 	check(t, err)
-	effort, err := chosen(t.Context(), p.db, p.b.ID, "x", "effort")
+	effort, err := chosen(t.Context(), p.db.DB, p.b.ID, "x", "effort")
 	check(t, err)
 	if got := strings.TrimSpace(model + " " + effort); got != want {
 		t.Errorf("passes on %q, want %q", got, want)
@@ -285,6 +285,13 @@ func TestTurnModelTakenBack(t *testing.T) {
 	check(t, p.pick(t, "wide", ""))
 	p.shows(t, "Wide 2.0 high")
 	check(t, p.pick(t, "vast", ""))
+	p = newTurnPeer(t, "")
+	p.exec(t, "UPDATE turn_models SET model='own',effort='high'")
+	check(t, p.pick(t, "wide", "max"))
+	w = p.sends(t, "wide max")
+	check(t, p.pick(t, "own", ""))
+	p.ends(t, p.begins(t, w))
+	p.shows(t, "Wide 2.0 max -> own high")
 
 	// A message that wasn't written named nothing. It can go into a turn that opened meanwhile.
 	for _, turn := range []string{"", "own"} {

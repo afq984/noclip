@@ -31,11 +31,11 @@ func (s *Server) transcripts(m string) (hub.Coordinator, bool) {
 }
 
 func (x *connection) conversation(t, id, m string, req map[string]json.RawMessage) {
-	if strings.HasPrefix(m, "box:") {
+	key := get[string](req, "key")
+	if strings.HasPrefix(m, "box:") || isSteps(m, key) {
 		x.boxConversation(t, id, m, req)
 		return
 	}
-	key := get[string](req, "key")
 	watchKey := m + "\x00" + key
 	if t == "conv.close" {
 		x.mu.Lock()

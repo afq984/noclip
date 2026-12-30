@@ -1192,6 +1192,9 @@ export class MockHub {
           ...(this.attach.limits ? { attach: this.attach.limits } : {}),
           ...(this.comments ? { comments: this.comments } : {}),
           ...this.changes.welcome(this.boxes.boxes, !!this.attach.limits),
+          // As uploads, which the Go examples leave out.
+          ...(this.boxes.removes && this.attach.limits && !this.boxes.off ? { remove: true as const } : {}),
+          sendResumes: true,
           ...(this.folders.offered && this.boxes.boxes.some((b) => b.kind === "host")
             ? { folders: true, ...(this.folders.browses ? { browse: true } : {}) } : {}) } } : {}),
       });
@@ -1213,8 +1216,16 @@ export class MockHub {
             || (c.change && (!this.changes.offered || /[\u0000-\u001f\u007f]/.test(c.path) || c.change.marks.length !== c.lines.length || !/^[ +-]*$/.test(c.change.marks))))) { err("bad_request"); return; }
       // Nothing is saved, and the same message can be posted again, as the hub answers.
       if (this.boxes.off) { this.emit(c, { t: "err", re, code: "box_unavailable", msg: "box_unavailable", retry: true }); return; }
+      let held = q.aim;
+      if (q.kind === "text" && q.resume) {
+        // As the hub does: the rid is the resume's key, so a repeat finds the run it made.
+        const old = this.sends.get(`${c.device}/${q.rid}`);
+        const made = old ? { run: (old.request.aim as { run: string }).run } : this.boxes.resumeFor(c.device, q);
+        if (made && "t" in made) { this.emit(c, { ...made, re } as HubMessage); return; }
+        if (made) held = { ...q.aim, run: made.run };
+      }
       // Queued and reported like any send, under the box address.
-      const { box, agent, ...input } = q, send = { ...input, t: "send", m: boxMachine(box), term: agent } as unknown as Send;
+      const { box, agent, ...input } = q, send = { ...input, aim: held, t: "send", m: boxMachine(box), term: agent } as unknown as Send;
       // A passing refusal saves nothing, so the same message can be posted again (api.md §2.9).
       const open = [...this.sends.values()].filter((s) => isBoxTarget(s.request.m) && s.request.kind !== "interrupt" && s.state.state !== "done");
       // An answer goes at once, and isn't counted (api.md §2.9).
@@ -1233,7 +1244,7 @@ export class MockHub {
       this.emit(c, { ...this.boxes.elsewhere(q), re } as HubMessage);
       return;
     }
-    if (this.heldBoxes && (q.t.startsWith("box.") || q.t === "agent.stop" || q.t === "agent.configure" || q.t === "agent.rename")) {
+    if (this.heldBoxes && (q.t.startsWith("box.") || q.t === "agent.stop" || q.t === "agent.configure" || q.t === "agent.rename" || q.t === "agent.remove")) {
       this.heldBoxes.push(() => this.request(c, q));
       return;
     }
@@ -1800,12 +1811,27 @@ export class MockHub {
       }
       case "history.query": {
         const words = q.q?.toLowerCase() ?? "";
-        const rows = (this.fixtures.agents.history ?? [])
+        const seen = this.fixtures.agents.history ?? [];
+        // An agent taken off the list has a row, but where its conversation has one.
+        const removed: HistoryRow[] = this.agents.filter((a) => a.removed && !(a.conv && seen.some((r) => r.m === a.m && r.key === a.conv!.key)))
+          .map((a) => {
+            const began = a.driver?.startedAt ?? 0, at = Math.max(a.since ?? 0, began);
+            return { m: a.m, term: a.term, key: a.conv?.key ?? "", kind: a.kind, label: a.name, ...(a.cwd ? { cwd: a.cwd } : {}),
+              firstSeenAt: began, lastSeenAt: at, endedAt: at, live: false, open: !!a.conv };
+          });
+        // As the hub orders them, and goes on strictly after the place of a page's last row.
+        type Place = Pick<HistoryRow, "lastSeenAt" | "m" | "key" | "term">;
+        const text = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+        const order = (a: Place, b: Place) => b.lastSeenAt - a.lastSeenAt || text(a.m, b.m) || text(a.key, b.key) || text(a.term, b.term);
+        const before = q.before ? JSON.parse(q.before) as Place : undefined;
+        const all = [...seen, ...removed]
           .filter((r) => (!q.m || r.m === q.m)
             && `${r.label ?? ""} ${r.title ?? ""} ${r.cwd ?? ""} ${r.key}`.toLowerCase().includes(words))
-          .sort((a, b) => b.lastSeenAt - a.lastSeenAt)
-          .slice(0, q.limit ?? 50);
-        this.emit(c, { t: "history.page", re, rows });
+          .sort(order)
+          .filter((r) => !before || order(r, before) > 0);
+        const limit = Math.min(q.limit ?? 50, 50), rows = all.slice(0, limit), last = rows.at(-1);
+        const next = all.length > limit && last ? JSON.stringify({ lastSeenAt: last.lastSeenAt, m: last.m, key: last.key, term: last.term }) : "";
+        this.emit(c, { t: "history.page", re, rows, next });
         break;
       }
       case "history.summaries":
@@ -1846,8 +1872,10 @@ export class MockHub {
       ? { ...r.state, t: "box.send.state", ...(r.receipt ? { receipt: r.receipt } : {}),
         ...(r.promptUid ? { promptUid: r.promptUid } : {}) } as BoxSendState
       : r.state;
-    // Who was first is only in the reply to the post.
-    return { ...state, ...(re ? { re, ...(r.by ? { by: r.by } : {}) } : {}) };
+    // Who was first, and the run that holds a message which asked for a resume, are only in the
+    // reply to the post.
+    const run = (r.request as { resume?: true }).resume && (r.request.aim as { run: string }).run;
+    return { ...state, ...(re ? { re, ...(r.by ? { by: r.by } : {}), ...(run ? { run } : {}) } : {}) };
   }
   private transition(r: RecordSend, state: SendState, re = r.reply) {
     delete r.reply;
@@ -2073,7 +2101,7 @@ export class MockHub {
       const behind = !releasing && [...this.sends.values()].some(
         (s) => s !== r && s.state.state === "queued" && agentID(s.request) === agentID(q));
       // Held too while another program has the session.
-      if (behind || a.status === "working" || a.status === "blocked" || a.driver?.state === "initializing" || a.elsewhere && a.elsewhere.state !== "both") {
+      if (behind || a.status === "working" || a.status === "blocked" || a.driver?.state === "starting" || a.driver?.state === "initializing" || a.elsewhere && a.elsewhere.state !== "both") {
         r.queuedCompletion ??= a.completionSeq;
         this.transition(r, { ...r.state, state: "queued", queuePos: 1 });
         return;
@@ -2592,6 +2620,8 @@ export interface MockControl {
   presentChange(box: string, presented: Presented): ReturnType<MockChanges["present"]>;
   /** As another device would. */
   deleteChange(box: string, change: string): void;
+  /** Whether the next welcome says that the hub takes agents off the list. */
+  offerRemove(offered: boolean): void;
   /** Whether the next welcome says that box agents present changes too. */
   offerBoxChanges(offered: boolean): void;
   /** Whether the next welcome says that the hub does changes. */
@@ -2657,7 +2687,7 @@ const exactQuestionFixture: Pick<Ask, "input" | "tool" | "options" | "questions"
 export async function createMockTransport(): Promise<Transport> {
   const params = new URLSearchParams(location.search);
   const scenario = params.get("scenario");
-  const fixtures = await loadFixtures(scenario === "long");
+  const fixtures = await loadFixtures(scenario === "long" || scenario === "host-long");
   if (boxPreview) Object.assign(fixtures, boxFixtures(fixtures));
   const agents = fixtures.agents.agents;
   if (scenario === "long" && fixtures.long) {
@@ -2684,18 +2714,15 @@ export async function createMockTransport(): Promise<Transport> {
       agent.chat = { state: "unavailable", reason: "agy_chat", idleWake: false };
     }
   }
-  if (
-    scenario === "scroll" ||
-    scenario === "scroll-paged" ||
-    scenario === "scroll-threshold" ||
-    scenario === "scroll-growing"
-  )
-    fixtures.claude = scrollConversation(
-      fixtures.claude,
-      scenario === "scroll-growing",
-    );
   const hub = new MockHub(fixtures);
   if (scenario?.startsWith("box-")) hub.boxes.load(scenario.slice(4) as Parameters<typeof hub.boxes.load>[0]);
+  const scroll = scenario === "scroll" || scenario?.startsWith("scroll-");
+  if (scroll || scenario === "host-transcript" || scenario === "host-long" || scenario === "host-midturn") {
+    hub.boxes.load("host-mixed");
+    const page = scroll ? scrollConversation(fixtures.claude, scenario === "scroll-growing") : fixtures.long ?? fixtures.claude;
+    hub.appendEvents("box:host", "claude/a-2-idle", page.events);
+    if (scenario === "host-midturn") hub.pageRows = 2;
+  }
   hub.restoreSent();
   if (scenario === "fresh-agent" || scenario === "fresh-agent-transcript")
     hub.prepareFreshAgents(scenario === "fresh-agent-transcript");
@@ -2735,7 +2762,7 @@ export async function createMockTransport(): Promise<Transport> {
       source: "hook", state: "pending", inputSha: "b".repeat(64), more: true, hold: { until: Date.now() + 3600000 } }, "devbox", "question");
   }
   if (boxPreview) simulateBoxes(hub);
-  if (scenario === "scroll-growing") hub.setStatus("local", "claude", "working");
+  if (scenario === "scroll-growing") hub.setStatus("box:host", "a-2-idle", "working");
   if (scenario === "midturn") hub.pageRows = 2;
   if (scenario === "scroll-paged") hub.pageRows = 1400;
   if (scenario === "scroll-threshold") hub.pageRows = 100;
@@ -2821,6 +2848,7 @@ export async function createMockTransport(): Promise<Transport> {
     deleteChange: (box, change) => void hub.deleteChange(box, change),
     offerChanges: (offered) => (hub.changes.offered = offered),
     offerBoxChanges: (offered) => (hub.changes.boxes = offered),
+    offerRemove: (offered) => (hub.boxes.removes = offered),
     offerFolders: (offered) => (hub.folders.offered = offered),
     offerBrowse: (offered) => (hub.folders.browses = offered),
     offerBindMounts: (offered) => hub.boxes.offerBindMounts(offered),

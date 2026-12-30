@@ -118,11 +118,11 @@ test("History searches for the words without their blanks, and offline shows no 
       () =>
         (
           document.querySelector("hub-app") as unknown as {
-            hub: { historyAsked: Map<string, string> };
+            hub: { historyRead?: object };
           }
-        ).hub.historyAsked.size,
+        ).hub.historyRead,
     ),
-  ).toBe(0);
+  ).toBeUndefined();
 });
 
 test("no dot stands alone before the line under a name", async ({ page }) => {

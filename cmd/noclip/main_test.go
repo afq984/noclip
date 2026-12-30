@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"github.com/afq984/noclip/internal/hub/admin"
 	"github.com/afq984/noclip/internal/proto"
-	"github.com/afq984/noclip/internal/testherdr"
+	"github.com/afq984/noclip/internal/testbin"
 	"net"
 	"net/http"
 	"os"
@@ -135,7 +135,7 @@ func TestServeAndAdminCLIIsolated(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer os.RemoveAll(dir)
-	binary := testherdr.RequireBinary(t, "NOCLIP_BIN")
+	binary := testbin.RequireBinary(t, "NOCLIP_BIN")
 	configDir := filepath.Join(dir, "config", "noclip")
 	if e = os.MkdirAll(configDir, 0700); e != nil {
 		t.Fatal(e)
@@ -341,7 +341,7 @@ func TestHeadlessServeUsesNoHTTPListener(t *testing.T) {
 
 func runHeadlessServe(t *testing.T, dir string) {
 	t.Helper()
-	binary := testherdr.RequireBinary(t, "NOCLIP_BIN")
+	binary := testbin.RequireBinary(t, "NOCLIP_BIN")
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	settings := filepath.Join(dir, "settings.toml")

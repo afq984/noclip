@@ -20,7 +20,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
-	"github.com/afq984/noclip/internal/testherdr"
+	"github.com/afq984/noclip/internal/testbin"
 	"golang.org/x/sys/unix"
 )
 
@@ -38,9 +38,9 @@ func newHostSetup(t *testing.T) *hostSetup {
 	createCheck(t, err)
 	t.Cleanup(func() { os.RemoveAll(root) })
 	home := root + "/home"
-	box := setupRead(t, testherdr.RequireBinary(t, "NOCLIP_BOX_BIN"))
+	box := setupRead(t, testbin.RequireBinary(t, "NOCLIP_BOX_BIN"))
 	program := fmt.Sprintf("noclip-box-%x", sha256.Sum256(box))
-	for path, data := range map[string][]byte{home + "/.local/bin/noclip": setupRead(t, testherdr.RequireBinary(t, "NOCLIP_BIN")),
+	for path, data := range map[string][]byte{home + "/.local/bin/noclip": setupRead(t, testbin.RequireBinary(t, "NOCLIP_BIN")),
 		home + "/.local/share/noclip/box-programs/" + program: box} {
 		createCheck(t, os.MkdirAll(filepath.Dir(path), 0700))
 		createCheck(t, os.WriteFile(path, data, 0700))
@@ -50,7 +50,7 @@ func newHostSetup(t *testing.T) *hostSetup {
 	}
 	writeHostSettings(t, home+"/.config", launch.HostSettings{Program: program, State: home + "/.local/state/noclip"})
 	var argv []string
-	for line := range strings.Lines(string(setupRead(t, testherdr.RequireBinary(t, "NOCLIP_HOST_UNIT")))) {
+	for line := range strings.Lines(string(setupRead(t, testbin.RequireBinary(t, "NOCLIP_HOST_UNIT")))) {
 		if cmd, ok := strings.CutPrefix(strings.TrimSpace(line), "ExecStart="); ok {
 			for _, word := range strings.Fields(cmd) {
 				argv = append(argv, strings.ReplaceAll(word, "%h", home))

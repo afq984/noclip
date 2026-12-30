@@ -23,7 +23,7 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/store"
-	"github.com/afq984/noclip/internal/testherdr"
+	"github.com/afq984/noclip/internal/testbin"
 )
 
 // fleet is a hub with many boxes. The box program is real, and the test stands
@@ -56,7 +56,7 @@ func newFleet(t *testing.T, n int) *fleet {
 	u := testUnit(t)
 	delete(u.m.wakes, u.id)
 	f := &fleet{fixture: u.fixture, m: u.m, s: u.s, ids: []string{u.id}, units: map[string]*exec.Cmd{}, last: map[string]hub.Box{},
-		program: testherdr.RequireBinary(t, "NOCLIP_BOX_BIN"), state: t.TempDir()}
+		program: testbin.RequireBinary(t, "NOCLIP_BOX_BIN"), state: t.TempDir()}
 	f.m.OnChange(f.tell)
 	f.onAgents()
 	f.s.Unit = func(_ context.Context, id, op string) (string, error) { return f.unit(id, op) }

@@ -34,7 +34,7 @@ for (const [scene, turn] of [
   }) => {
     await open(page, scene);
     await expect(card(page)).toContainText(
-      "noclip lost track of this agent. It may still be working. What it does now may not show here, and it gets no more messages. The conversation is kept: stop the agent, then resume it.",
+      "noclip lost track of this agent. It may still be working. What it does now may not show here, and it gets no more messages. The conversation is kept: stop the agent, then send a message.",
     );
     await expect(unknown(page)).toHaveCount(0);
     await expect(meta(page)).toContainText("Lost track");
@@ -42,7 +42,7 @@ for (const [scene, turn] of [
     await expect(hint(page)).toHaveText("Can't send: stop the agent first");
     await expect(page.getByTestId("composer-send")).toBeDisabled();
     await expect(await ask(page)).toContainText(
-      "Ends the agent, in the middle of whatever it’s doing. The conversation stays, and you can resume it.",
+      "Ends the agent, in the middle of whatever it’s doing. The conversation stays, and a message resumes it.",
     );
   });
 
@@ -60,7 +60,9 @@ for (const [scene, turn] of [
     await expect(
       page.getByText("Part of its output may be missing."),
     ).toBeVisible();
-    await expect(page.getByTestId("resume")).toBeVisible();
+    await expect(page.locator("#composer-hint")).toHaveText(
+      "Send resumes the agent",
+    );
   });
 }
 
@@ -71,7 +73,7 @@ test("its row says what to do, on a phone too", async ({ page }) => {
     .locator('[data-testid="agent-row"][data-agent$="a-scenario"]')
     .first();
   await expect(listed).toContainText("Lost track");
-  await expect(listed).toContainText("Stop it, then Resume");
+  await expect(listed).toContainText("Stop it, then send a message");
 });
 
 test("while the Stop isn't listed yet, neither card shows, and a refused one brings it back", async ({
@@ -141,7 +143,7 @@ test("one lost as it was resumed after a Stop needs you, and isn't said to be st
 test("one that moved to another conversation says so", async ({ page }) => {
   await open(page, "agent-session-moved");
   await expect(card(page)).toContainText(
-    "It switched to another conversation, which noclip doesn’t show, and may still be working there. It gets no more messages. Stop the agent, then Resume returns to this one.",
+    "It switched to another conversation, which noclip doesn’t show, and may still be working there. It gets no more messages. Stop the agent, then a message returns to this one.",
   );
 });
 
@@ -158,6 +160,6 @@ test("an open question goes from the page", async ({ page }) => {
   await expect(page.getByTestId("ask-card")).toHaveCount(0);
   await expect(card(page)).toBeVisible();
   await expect(meta(page)).toContainText("Lost track");
-  await expect(row(page)).toContainText("Stop it, then Resume");
+  await expect(row(page)).toContainText("Stop it, then send a message");
   await expect(row(page)).not.toContainText("Which generator?");
 });

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/afq984/noclip/internal/coordapi"
+	"github.com/afq984/noclip/internal/testbin"
 	"github.com/afq984/noclip/internal/testherdr"
 	"github.com/afq984/noclip/internal/transport"
 	"os"
@@ -12,7 +13,7 @@ import (
 )
 
 func TestV2SelectionAndGracefulChannelCancellation(t *testing.T) {
-	coord := testherdr.RequireBinary(t, "NOCLIP_COORD_BIN")
+	coord := testbin.RequireBinary(t, "NOCLIP_COORD_BIN")
 	m := testherdr.New(t)
 	m.Replay(t, "answer\r\n──────────\r\n❯ \r\n──────────\r\nfooter\r\n")
 	m.Report(t, "claude", "idle")

@@ -4,7 +4,7 @@ import claude from "../shared/fixtures/claude.json" with { type: "json" };
 test("a mid-turn first page renders and load earlier reaches the start", async ({
   page,
 }) => {
-  await page.goto("/a/local/claude?mock=1&scenario=midturn");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-midturn");
   const transcript = page.getByTestId("transcript");
   await expect(transcript).toHaveAttribute("data-event-count", "2");
   await expect(page.getByTestId("event").first()).toBeAttached();

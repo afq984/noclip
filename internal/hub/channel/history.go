@@ -426,7 +426,7 @@ func (c *Channel) Delete(ctx context.Context, msg, thread string) ([]Deleted, er
 	if err == nil {
 		c.store.ChatCheckpoint()
 		for _, d := range result {
-			c.removeBlobs(d.Blobs)
+			c.RemoveBlobs(d.Blobs)
 		}
 	}
 	return result, err

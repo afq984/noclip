@@ -39,7 +39,7 @@ test("it stays in sight in a folded turn, and it and the answer are copied apart
   await page.route("**/fixtures/claude.json", (route) =>
     route.fulfill({ json: { ...claude, events } }),
   );
-  await page.goto("/a/local/claude?mock=1");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
   const log = page.getByRole("log");
   await expect(log.getByRole("button", { name: /^Worked/ })).toBeVisible();
   await expect(log.getByText("Tests pass so far.")).toBeVisible();
@@ -77,7 +77,7 @@ async function lastTwo(page: Page, events: object[]) {
       },
     }),
   );
-  await page.goto("/a/local/claude?mock=1&scenario=midturn");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-midturn");
 }
 for (const [name, events, at] of [
   [

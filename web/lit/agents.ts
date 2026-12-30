@@ -49,6 +49,7 @@ export function turnWaitsForBox(model: HubStore, a: Agent) {
 }
 /** Whether an agent waits in Needs you. */
 export function needsYou(model: HubStore, a: Agent) {
+  if (a.removed) return false;
   if (mustCatchUp(a)) return !isQuiet(a);
   if (!agentHasNeed(a)) return false;
   return (
@@ -121,7 +122,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
   private newBox() {
     const m = this.model;
     // Not before the list is there to end with it.
-    if (!m.boxSupport || !(m.ready || m.agents.length || m.boxes.length))
+    if (!m.boxSupport || !(m.ready || m.listed.length || m.boxes.length))
       return nothing;
     const { waiting, failure } = m.boxCreate;
     return html`<div class="machine-group new-box">
@@ -360,7 +361,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
     else
       this.displayedNeeds = this.displayedNeeds
         .map((a) => m.agents.find((b) => b.m === a.m && b.term === a.term) ?? a)
-        .filter((a) => !isQuiet(a) && (!a.box || m.agents.includes(a)));
+        .filter((a) => !isQuiet(a) && (!a.box || m.listed.includes(a)));
     const managed = m.agents.filter((a) => !a.box && isQuiet(a));
     const working = managed.filter((a) => a.status === "working").length;
     return html`<section
@@ -634,7 +635,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
               </div>
             </section>`;
           })}
-          ${m.boxes.length && m.agents.length ? this.newBox() : nothing}
+          ${m.boxes.length && m.listed.length ? this.newBox() : nothing}
           ${
             // A machine that isn't there and has nothing listed may well be off on purpose. One
             // of another version is a fault the user can mend.
@@ -696,7 +697,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
                 </section>`
               : nothing
           }
-          ${m.boxes.length || !m.agents.length ? nothing : this.newBox()}
+          ${m.boxes.length || !m.listed.length ? nothing : this.newBox()}
           ${
             // A hub that never had boxes is not told of them here (api.md §2.9, `off`).
             m.boxSupport?.off && m.boxes.length
@@ -709,13 +710,13 @@ export class HubAgents extends SignalWatcher(LitElement) {
         ${
           !m.ready
             ? html`<div class="skeleton">Connecting to your workspace…</div>`
-            : !m.agents.length
+            : !m.listed.length
               ? this.none()
               : nothing
         }
         ${
           // With no agents, the last thing in the list.
-          m.agents.length ? nothing : this.newBox()
+          m.listed.length ? nothing : this.newBox()
         }
       </div>
     </section>`;

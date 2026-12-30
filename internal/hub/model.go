@@ -13,6 +13,11 @@ import (
 	"github.com/afq984/noclip/internal/coordapi"
 )
 
+// SendLimits apply to the first message as well as later sends.
+type SendLimits struct{ TextBytes, PerAgent int }
+
+func DefaultSendLimits() SendLimits { return SendLimits{TextBytes: 16384, PerAgent: 8} }
+
 type Stream interface {
 	Recv(context.Context) (json.RawMessage, error)
 	Close()

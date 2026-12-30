@@ -121,6 +121,19 @@ test("a working agent is asked about first", async ({ page }) => {
   await expect(strip(page)).toHaveCount(0);
 });
 
+test("a refused Stop and resume says why above the field", async ({ page }) => {
+  await open(page, { elsewhere: written, status: "working" });
+  await page.evaluate(() => window.__mockHub!.failNextBox("session_held"));
+  await stopAndResume(page).click();
+  await page
+    .getByRole("dialog", { name: "Stop and resume" })
+    .getByRole("button", { name: "Stop and resume" })
+    .click();
+  await expect(page.locator("#composer-refusal")).toContainText(
+    "Can’t resume: this conversation is open in another",
+  );
+});
+
 test("the sheet goes once there's nothing to catch up on", async ({ page }) => {
   await open(page, { elsewhere: written, status: "working" });
   await stopAndResume(page).click();
@@ -147,11 +160,10 @@ test("messages that wait are said to stay here, and do", async ({ page }) => {
   );
   await sheet.getByRole("button", { name: "Stop agent" }).click();
   for (const row of [0, 1])
-    await expect(waiting(page).nth(row)).toContainText(/Not sent\s*·\s*Edit/);
-  await expect(page.getByTestId("send-again")).toHaveCount(0);
-  // Once resumed, "Send again" is offered, and goes to the new run.
-  await page.getByTestId("resume").click();
-  await expect.poll(async () => (await agent(page)).state).toBe("live");
+    await expect(waiting(page).nth(row)).toContainText(
+      /Not sent\s*·\s*Send again\s*·\s*Edit/,
+    );
+  // "Send again" resumes the agent, and goes to the new run.
   const again = waiting(page).first().getByTestId("send-again");
   await expect(again).toBeEnabled();
   // Without a connection it stays, and looks it.
@@ -160,6 +172,7 @@ test("messages that wait are said to stay here, and do", async ({ page }) => {
   await expect(again).toHaveCSS("font-weight", "400");
   await page.evaluate(() => window.__mockHub!.online(true));
   await waiting(page).first().getByTestId("send-again").click();
+  await expect.poll(async () => (await agent(page)).state).toBe("live");
   await expect(page.getByTestId("send-refusal")).toHaveCount(1);
   const { run } = await agent(page);
   await expect.poll(() => aimed(page, "first")).toContain(run);
@@ -179,7 +192,9 @@ test("a Stop agent is never followed by a Resume", async ({ page }) => {
     .getByRole("button", { name: "Stop agent" })
     .click();
   await expect.poll(async () => (await agent(page)).state).toBe("stopped");
-  await expect(page.getByTestId("resume")).toHaveText("Resume");
+  await expect(page.locator("#composer-hint")).toHaveText(
+    "Send resumes the agent",
+  );
   await expect(strip(page)).toHaveCount(0);
 });
 
@@ -400,7 +415,7 @@ test("it stays over Stop and Resume, and offline it can't be used", async ({
   await sheet.getByRole("button", { name: "Stop agent" }).click();
   await expect.poll(async () => (await agent(page)).state).toBe("stopped");
   await expect(strip(page)).toContainText("both went on");
-  await page.getByTestId("resume").click();
+  await say(page, "Go on.");
   await expect.poll(async () => (await agent(page)).state).toBe("live");
   await expect(strip(page)).toContainText("both went on");
   await page.evaluate(() => window.__mockHub!.online(false));

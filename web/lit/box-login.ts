@@ -39,7 +39,7 @@ export function loginTrouble(
 export const rereads = (model: HubStore, kind: string) =>
   model.boxSupport?.harnesses.find((h) => h.kind === kind)?.rereadsLogin
     ? "Agents in the box use it from their next message."
-    : "If an agent's login is still rejected, stop the agent and press Resume.";
+    : "If an agent's login is still rejected, stop the agent and send a message.";
 
 /** The copies of logins into boxes this app has asked for, which closing a sheet doesn't end.
  * Nothing is sent again or kept over a reload. */

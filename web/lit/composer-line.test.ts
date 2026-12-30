@@ -4,6 +4,7 @@ import type { Agent, Box, Driver } from "../shared/protocol.ts";
 import { boxHold } from "./boxes.ts";
 import {
   composerLine,
+  resumeNote,
   sendHint,
   takesModel,
   turnToStop,
@@ -43,14 +44,44 @@ const line = (on: Box, a: Agent, more: Parameters<typeof model>[1] = {}) => {
   return composerLine(m, a, { hint: held || "how it goes", held });
 };
 const ended = { state: "stopped", resume: true } as const;
+/** What the line says of an agent with nothing typed. */
+const said = (on: Box, a: Agent, sendLabel = "Send") => {
+  const m = {
+    ...model(on),
+    draft: "",
+    key: "k",
+    sendLabel,
+    commands: { taken: () => [] },
+  } as unknown as HubStore;
+  return sendHint(m, a, {
+    held: boxHold(m, a),
+    mode: undefined,
+    planOpen: false,
+    behind: false,
+  }).hint;
+};
 
-test("a stopping agent is held, and offered Resume once it has ended", () => {
+test("a stopping agent is held, and Send resumes it once it has ended", () => {
   assert.deepEqual(line(box, agent(box, { state: "stopping" })), {
     show: "hint",
     text: "Can't send: the agent is stopping",
     whole: true,
   });
-  assert.equal(line(box, agent(box, ended))?.show, "resume");
+  for (const on of [box, host])
+    for (const driver of [ended, { state: "failed", resume: true }] as const) {
+      assert.equal(said(on, agent(on, driver)), "Send resumes the agent");
+      assert.equal(
+        said(on, agent(on, driver), "Hold"),
+        "offline; sends when you reconnect",
+      );
+    }
+  // A stopped host starts itself for it.
+  const down: Box = { ...host, phase: "stopped" };
+  assert.equal(said(down, agent(down, ended)), "Send resumes the agent");
+  assert.equal(
+    said(box, agent(box, { state: "failed" })),
+    "Can't send: the agent didn't start",
+  );
 });
 
 test("boxes being off holds a box's agent, and says nothing of the host's", () => {
@@ -61,11 +92,11 @@ test("boxes being off holds a box's agent, and says nothing of the host's", () =
     text: "Can't send yet. Boxes are off: no user units",
     whole: true,
   });
-  assert.equal(line(host, agent(host, ended), off)?.show, "resume");
+  assert.equal(boxHold(model(host, off), agent(host, ended)), "");
   assert.equal(boxHold(model(host, off), agent(host, { state: "live" })), "");
 });
 
-test("a refusal of what was sent comes before Resume and before Start box", () => {
+test("a refusal of what was sent comes before the hint and before Start box", () => {
   const sendNote = "Not sent.";
   const refused = { show: "refused", text: sendNote };
   assert.deepEqual(line(box, agent(box, ended), { sendNote }), refused);
@@ -222,14 +253,14 @@ test("a model can be changed where the hub names it, or takes one for the next t
   assert.match(hint("now", "/model"), /goes as a message/);
 });
 
-test("an unknown outcome asks for a Resume only where there is one", () => {
+test("an unknown outcome holds nothing that a Send can resume", () => {
   const unknown = (driver: Omit<Driver, "run">) =>
     boxHold(model(box), {
       ...agent(box, driver),
       outcome: "unknown",
     } as Agent);
-  assert.equal(unknown(ended), "Resume the agent to send");
-  // What follows a tap on Resume takes a message, as it does otherwise.
+  assert.equal(unknown(ended), "");
+  // What follows the resume takes a message, as it does otherwise.
   assert.equal(unknown({ state: "starting" }), "");
   assert.equal(unknown({ state: "initializing" }), "");
   assert.equal(
@@ -244,6 +275,24 @@ test("an unknown outcome asks for a Resume only where there is one", () => {
     unknown({ state: "stopped" }),
     "Can't send: the agent is stopped",
   );
+});
+
+test("a resume's refusal is said above the field only where no message took it", () => {
+  const a = agent(box, ended);
+  const note = (messages: object[], on = box) =>
+    resumeNote(
+      {
+        ...model(on),
+        boxResumes: { of: () => ({ trouble: { text: "Can’t resume: no." } }) },
+        boxSends: { of: () => messages },
+      } as unknown as HubStore,
+      agent(on, ended),
+    );
+  assert.equal(note([]), "Can’t resume: no.");
+  assert.equal(note([{ notResumed: {} }]), "Can’t resume: no.");
+  assert.equal(note([{ resumes: {} }]), undefined);
+  assert.equal(note([], { ...box, phase: "stopped" }), undefined);
+  assert.equal(resumeNote(model(box), a), undefined);
 });
 
 test("nothing is said beside Stop until it has something to say", () => {

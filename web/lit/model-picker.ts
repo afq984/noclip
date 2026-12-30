@@ -459,13 +459,14 @@ export class HubModelPicker extends PickerSheet {
                     : nothing
                 }
               </div>`,
+            // What waits may be a command, which goes without the pick: only this is so in every
+            // state, also offline.
             a?.turn
               ? html`<p class="model-note">
-                  The agent is working.
                   ${
                     changesNextTurn(this.model, a)
-                      ? `A change starts after this turn, or when you press Stop.${a.model ? ` Until then your messages go to ${a.model}.` : ""}`
-                      : "A new model starts with its next step, a new effort after this turn."
+                      ? "The change applies to the next message that starts a turn."
+                      : "The agent is working. A new model starts with its next step, a new effort after this turn."
                   }
                 </p>`
               : undefined,

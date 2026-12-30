@@ -234,6 +234,25 @@ test("an unused typed answer goes back into the empty field", async ({
   expect(await posted(page)).toHaveLength(1);
 });
 
+test("a picked answer goes into the empty field once the agent has ended", async ({
+  page,
+}) => {
+  await open(page);
+  await pick(page, "One");
+  await expect(field(page)).toHaveValue("");
+  await page.evaluate(() => {
+    const a = window
+      .__mockHub!.inspect()
+      .agents.find((a) => a.term === "a-scenario")!;
+    window.__mockHub!.patchAgent(a.m, a.term, {
+      driver: { state: "stopped", run: a.driver!.run, resume: true },
+      questions: [],
+    });
+  });
+  await expect(field(page)).toHaveValue(/Which generator\? One$/);
+  await expect(hint(page)).toHaveText("Send resumes the agent");
+});
+
 test("an answer on its way locks the card, and says when it's late", async ({
   page,
 }) => {

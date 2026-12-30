@@ -582,18 +582,18 @@ Ask = {"id":"dlg_7kq2…","hash":"9f1c…","exact":"77ab…","kind":"permission"
   Rows are ordered by `last_seen_at DESC, machine, conv_key`, and those without a key by `term`. `q` is a case-insensitive `LIKE` over
   title, label, cwd and key.
 - **`cwd`:** of this computer's and host agents' rows, the home is written `~`, as for agents; other machines' are as
-  sighted. `q` finds a folder both ways.
+  sighted. `q` finds a folder both ways, but that of a box's agent only as it's shown.
 - **`open`:** a row's says that `conv.open` of `m` and `key` would give the conversation now: the machine is linked,
   or the hub reads it itself. `"open":true` in the query asks for only those.
 - **What the hub adds** to what it has seen in terminals, with no writes:
-  - Host agents' conversations (`m` is `box:host`, Claude Code and Codex), from the hub's records, `live` while the agent runs
+  - Host agents' conversations (`m` is `box:host`), from the hub's records, `live` while the agent runs
     and then `term` is its ID. Other boxes' aren't listed. One also seen in a terminal is that one row: the
     terminal's while it runs there, else the host agent's. With boxes off, host agents' conversations aren't listed as this computer's.
   - The agents that the user removed from the list (`agent.remove`), of boxes too and of every harness: `m` and `term` name the
     agent as in `agents.snapshot`, and `lastSeenAt` is its age there. `key` is its conversation's, or `""` if it has none, as
     one that never started. A conversation that has a host agent's row has no second one.
-  - This computer's Claude Code and Codex conversations from their files (`~/.claude/projects`,
-    `~/.codex/sessions`), with `local` linked or not. A conversation also seen in a terminal is one row, under that
+  - This computer's conversations of Claude Code, Codex and Antigravity from their files (`~/.claude/projects`,
+    `~/.codex/sessions`, `~/.gemini/antigravity-cli/conversations`), with `local` linked or not. A conversation also seen in a terminal is one row, under that
     sighting's key (of a rewound Codex session's, the one that runs, or was last seen), with what the link says of it;
     one from its file only has `term` empty and isn't `live`. `lastSeenAt` is the later of the sighting and when the
     file was last written, `title` the first thing the user wrote in it, and a file with
@@ -1052,8 +1052,8 @@ Any start or stop can also fail `setup`, and a stop can end `outcome_unknown`.
 | `unit_active` | An unexpected box process is running; noclip can't tell its origin. A Start leaves it alone. | Stop. |
 | `settings_changed` | The box, still up, mounts a path the hub now protects. | Stop, then Start. |
 | `incompatible` | The box speaks a protocol the hub doesn't. | Stop, then Start. |
-| `stalled` | An agent's output can't be read. | Stop the box, start it, then Resume. |
-| `recovery_failed` | The hub can't reopen the box. | Stop the box, start it, then Resume. |
+| `stalled` | An agent's output can't be read. | Stop the box, start it, then send a message. |
+| `recovery_failed` | The hub can't reopen the box. | Stop the box, start it, then send a message. |
 | `closed` | The hub won't serve this box, as when it can't read the box's record. Every request for it is refused but `box.stop`, which says `ok` once its unit is gone and changes no record: the box stays `closed`, and is never retired or deleted. Other boxes aren't affected. | Stop still works and ends its processes. The hub's log says why. |
 
 `Box.agent` names the agent that `stalled` or `recovery_failed` is about.
@@ -1344,7 +1344,9 @@ first state on. The app hides its own copy once the conversation shows an event 
   resumes the agent from that run and holds the message for the new one, in one request: the `rid` is the resume's key,
   so a repeat finds what was done. A message that comes later with the same ended `run` is held for the run that was
   resumed from it, however the resume was asked, while that is the agent's last; after another one it is `run_changed`.
-  Of a run that hasn't ended, `resume` says nothing. The reply's `box.send.state` has `run`, the one that holds the
+  Of a run that hasn't ended, `resume` says nothing. The app asks only where the agent had ended at the user's tap,
+  and keeps that with the message: one composed for a run that was going, and posted after the agent was stopped, asks
+  for nothing and isn't sent. The reply's `box.send.state` has `run`, the one that holds the
   message, also on a repeat; one refused at once has none. A refused resume is answered with an `err` as
   `agent.resume` answers it, and nothing is saved. It has `retry: true` only while the box is recovering or starting,
   or the hub can't tell whether the run is saved. Nothing is resumed for a message held over 30 minutes or too large.
@@ -1460,6 +1462,7 @@ that isn't `done`: held, being written, or written with no word from the agent y
 | Held | `queued` at `queuePos`, counted from 1 |
 | Cancelled; or before the write the run ended or the agent was suspended: nothing was sent | `done`, cancelled; refused · agent_gone or agent_suspended |
 | Codex's `/compact` with words, or its skill has gone: nothing was sent | `done`, refused · takes_no_words or skill_gone |
+| Antigravity refused the model that the user picked: nothing was sent | `done`, refused · model_gone |
 | The write is committed | `sending` |
 | The box says nothing of a message was written | `queued` again, before any later one. If its run takes no more input, `done`, refused · agent_gone or agent_suspended. After three cut writes in a row, `done`, refused · not_written |
 | The turn ended while its Interrupt was being saved: nothing was sent | `done`, refused · turn_changed |
@@ -1539,12 +1542,12 @@ the main turn's end and for no `agents`. `commands` don't hold it back, as a ser
 stay shown, since one that ends can start the agent again. When a task ends, Claude Code starts a turn of its own:
 `working`, a new `turn` and `since`, and one more `completionSeq` at its result.
 
-**Models of a harness with `modelNextTurn`,** which is Codex. The two requests are the same, and the hub answers both
+**Models of a harness with `modelNextTurn`,** which are Codex and Antigravity. The two requests are the same, and the hub answers both
 from its records. `agent.models` gives the list that the harness told last in this box, and in `value` and `effort`
 the pick that waits, or else what is in use. `agent.configure` saves a pick for the next turn, and `ok` says what that
 turn will have. To pick what is in use takes back one that waits, also with a model that the list doesn't have: its
 `value` is then the record's `model`. A model picked without an effort gets one that goes with it, and is
-`not_supported` if none does. More in [Codex agents](adapter-codex.md).
+`not_supported` if none does. More in [Codex agents](adapter-codex.md) and [Antigravity agents](adapter-agy.md).
 
 **Models of a Claude Code agent.** All that the hub says of them is Claude Code's: it has no list of its own, and
 names none itself. It asks with control requests, which Claude Code answers in about 20 ms, also at work and while it
@@ -1984,6 +1987,11 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
   what it was started as; `nested` if another subagent started it. Without a file the page is empty and its `stream.gen`
   is `""`: it's about to be written, or gone.
   Its first `user` event is the task, and every other is the agent's, too, never the user's.
+- **An old conversation of Antigravity's** (`m` is `local`, the key `agy/<session>`) comes in this way too, as it's a
+  database and no file of rows. The hub reads it itself, with `local` linked or not, and looks for changes once a
+  second. `liveness` is `none` with the reason `unwatched`. If it can't be read the refusal is `coordinator`, as for others
+  of this computer's, and the page still comes once it can. A step that wasn't finished shows as running while a terminal
+  has the conversation open, and also after one that was killed.
 - **Only for the conversation this connection has open:** a `conv.before` or `conv.fetch` for another one, or for a page
   that was replaced, is `not_found`.
 - **Refusals of `conv.open`:** `not_found`; `queue_full` when eight conversations are being read; `box_unavailable` with

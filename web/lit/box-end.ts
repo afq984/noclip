@@ -132,7 +132,7 @@ function cutOff(model: HubStore, a: Agent, d: NonNullable<Agent["driver"]>) {
       ? "Its own record of this conversation is gone, so it can't go on from here."
       : !d.resume
         ? ""
-        : "Resume starts it again in this conversation.";
+        : "A message starts it again in this conversation.";
   return html`<section class="start-failed turn-failed" data-testid="cut-off">
     <p class="start-failed-head">${head}${why ? ": " + why : ""}.</p>
     ${

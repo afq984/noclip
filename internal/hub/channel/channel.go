@@ -16,6 +16,7 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/store"
+	"github.com/afq984/noclip/internal/hub/uploads"
 )
 
 const (
@@ -54,20 +55,23 @@ type Channel struct {
 	limits  Limits
 	now     func() time.Time
 	started int64
-	swept   func(ids []string)
+	*uploads.Store
 }
 
-// New is the hub's channel. It sweeps at once; swept is told of the uploads that
-// this and each later Sweep removes.
-func New(ctx context.Context, db *store.Store, limits Limits, swept ...func(ids []string)) (*Channel, error) {
+func New(ctx context.Context, db *store.Store, limits Limits) (*Channel, error) {
+	files, err := uploads.New(ctx, db, limits.Attach, nil)
+	if err != nil {
+		return nil, err
+	}
+	return NewWithUploads(ctx, db, limits, files)
+}
+
+func NewWithUploads(ctx context.Context, db *store.Store, limits Limits, files *uploads.Store) (*Channel, error) {
 	if limits.StopRingsPerTurn <= 0 {
 		limits.StopRingsPerTurn = DefaultLimits().StopRingsPerTurn
 	}
-	limits.Attach = limits.Attach.OrDefault()
-	c := &Channel{store: db, limits: limits, now: time.Now, started: time.Now().UnixMilli()}
-	if len(swept) > 0 {
-		c.swept = swept[0]
-	}
+	limits.Attach = files.Limits
+	c := &Channel{store: db, limits: limits, now: time.Now, started: time.Now().UnixMilli(), Store: files}
 	if _, err := db.DB.ExecContext(ctx, `UPDATE deliveries
 		SET state='queued', claim=NULL, lease_until=NULL, attempts=attempts+1 WHERE state='claimed'`); err != nil {
 		return nil, err

@@ -7,9 +7,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/afq984/noclip/internal/herdrsock"
+	"github.com/afq984/noclip/internal/testbin"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -24,32 +24,6 @@ type Machine struct {
 	seq                        int
 }
 
-func Binary(name string) string {
-	p := os.Getenv(name)
-	if p != "" && !filepath.IsAbs(p) && os.Getenv("TEST_SRCDIR") != "" {
-		p = filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), p)
-	}
-	return p
-}
-
-// RequireBinary locates a runtime dependency declared by the Bazel test target.
-func RequireBinary(t testing.TB, name string) string {
-	t.Helper()
-	path := Binary(name)
-	if !filepath.IsAbs(path) {
-		t.Fatalf("%s is missing from Bazel runfiles. Run this test with bazel test.", name)
-	}
-	return path
-}
-
-// EachClaude runs f with each Claude Code that MODULE.bazel has for the tests
-// of host agents and boxes: what noclip relies on must hold in both.
-func EachClaude(t *testing.T, f func(t *testing.T, bin string)) {
-	t.Helper()
-	t.Run("older", func(t *testing.T) { f(t, RequireBinary(t, "NOCLIP_CLAUDE_BIN")) })
-	t.Run("newer", func(t *testing.T) { f(t, RequireBinary(t, "NOCLIP_CLAUDE_NEWER_BIN")) })
-}
-
 func New(t *testing.T) *Machine {
 	t.Helper()
 	return NewIn(t, "/tmp")
@@ -59,7 +33,7 @@ func New(t *testing.T) *Machine {
 // Unix socket paths. Some tools refuse to install helpers under /tmp.
 func NewIn(t *testing.T, root string) *Machine {
 	t.Helper()
-	bin := RequireBinary(t, "NOCLIP_HERDR_BIN")
+	bin := testbin.RequireBinary(t, "NOCLIP_HERDR_BIN")
 	home, e := os.MkdirTemp(root, "hv")
 	if e != nil {
 		t.Fatal(e)

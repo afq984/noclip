@@ -1,20 +1,37 @@
-package channel
+package uploads
 
 import (
 	"crypto/sha256"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/afq984/noclip/internal/agentwire"
-	"github.com/afq984/noclip/internal/hub/hubtest"
+	"github.com/afq984/noclip/internal/hub/blob"
+	"github.com/afq984/noclip/internal/hub/store"
 )
+
+func database(t *testing.T) *store.Store {
+	t.Helper()
+	db, err := store.Open(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
+}
 
 // A finished upload waits a week for its message, an unfinished one an hour. A
 // sent one stays. Only its uploader is told of one that wasn't sent.
 func TestUploadsKept(t *testing.T) {
-	c, now, _, _, _ := fixture(t)
+	c, err := New(t.Context(), database(t), blob.DefaultLimits(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	c.now = func() time.Time { return now }
 	ctx := t.Context()
 	upload := func(name string, finish bool) string {
 		data := []byte(name)
@@ -48,7 +65,7 @@ func TestUploadsKept(t *testing.T) {
 	c.swept = func(ids []string) { swept = append(swept, ids...) }
 	sweep := func(after time.Duration) {
 		t.Helper()
-		*now = now.Add(after)
+		now = now.Add(after)
 		if err := c.Sweep(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -73,14 +90,14 @@ func TestUploadsKept(t *testing.T) {
 // What the hub swept while it was down is told of too.
 func TestSweptAtStart(t *testing.T) {
 	ctx := t.Context()
-	db := hubtest.Store(t)
+	db := database(t)
 	_, err := db.DB.ExecContext(ctx, `INSERT INTO blobs(id,state,uploader,name,media,kind,bytes,sha256,created_at)
 		VALUES('blb_aaaaaaaaaaaaaaaa','ready','owner_a','a','text/plain','text',1,x'',0)`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var swept []string
-	if _, err := New(ctx, db, DefaultLimits(), func(ids []string) { swept = ids }); err != nil {
+	if _, err := New(ctx, db, blob.DefaultLimits(), func(ids []string) { swept = ids }); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(swept, []string{"blb_aaaaaaaaaaaaaaaa"}) {

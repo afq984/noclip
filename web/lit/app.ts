@@ -59,6 +59,7 @@ import { forTerminal } from "./terminal-sheet.ts";
 import { sheetGone } from "./sheet.ts";
 import {
   asShown,
+  removableAgent,
   stoppableAgent,
   messagesWait,
   unfinishedWork,
@@ -68,6 +69,7 @@ import "./new-agent.ts";
 import { newAgent, shownFolder, newDraft } from "./agent-start.ts";
 import { reportOf } from "./harness.ts";
 import {
+  resumeNote,
   resumeOffered,
   composerLine,
   sendHint,
@@ -139,7 +141,7 @@ import { isBoxTarget } from "../shared/box-address.ts";
 import "./age.ts";
 import "./keyboard.ts";
 import { atDesk, cameByItself, enterToSend } from "./enter.ts";
-import { lostOutcome, lostTrack } from "./driver-word.ts";
+import { driverShown, lostOutcome, lostTrack } from "./driver-word.ts";
 import "./quote-button.ts";
 import "./change-view.ts";
 import "./changes-sheet.ts";
@@ -182,7 +184,7 @@ export class HubApp extends SignalWatcher(LitElement) {
   @state() accessor promptsOpen = false;
   /** What the menu has, as it opened: nothing comes, goes or moves in it under a finger. A row
    * whose time is over is disabled. */
-  private menuHas = { terminal: false, stop: false };
+  private menuHas = { terminal: false, stop: false, remove: false };
   /** Not known until the conversation is there. */
   private menuPrompts: TranscriptEvent[] | undefined;
   @state() accessor boxSheet = "";
@@ -672,6 +674,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       this.menuHas = {
         terminal: !!forTerminal(this.hub, this.hub.agent),
         stop: this.stoppable,
+        remove: removableAgent(this.hub, this.hub.agent),
       };
       void this.updateComplete.then(() => {
         const menu = this.querySelector<HTMLElement>(
@@ -1105,6 +1108,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     const stop = turn || waitStop ? m.boxStops.of(a) : undefined;
     const stopping = !!stop && !stop.trouble;
     const stopNote = stopping ? "Stopping…" : stop?.trouble;
+    const resume = resumeNote(m, a);
     // Which of these the line under the field shows: composerLine.
     const line = composerLine(m, a, {
       hint,
@@ -1214,15 +1218,15 @@ export class HubApp extends SignalWatcher(LitElement) {
                       <b>Cut off while it was working.</b> Some of the work may
                       be
                       done.${
-                        // Said only where there's a Resume to press: a box's is by the
-                        // message field.
-                        !isBoxTarget(a.m) || resumeOffered(m, a)
+                        // A box's agent goes on with a message, where one can resume it.
+                        !isBoxTarget(a.m)
                           ? " Resume to go on."
-                          : ""
+                          : resumeOffered(m, a)
+                            ? " Send a message to go on."
+                            : ""
                       }
                     </p>
                     ${
-                      // Not sent for a box's agent yet (api.md §2.9, agent.resume).
                       isBoxTarget(a.m)
                         ? nothing
                         : html`<button
@@ -1273,7 +1277,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             : nothing
         }
         ${fileNotice ? html`<p class="start-why" role="status">${fileNotice}</p>` : nothing}
-        ${line?.show === "resume" && line.above ? refusalNote(line.above) : nothing}
+        ${resume ? refusalNote(resume) : nothing}
         <span class="sr-only" aria-live="polite"
           >${rows.length ? `${rows.length} command${rows.length === 1 ? "" : "s"}` : ""}</span
         >
@@ -1375,43 +1379,22 @@ export class HubApp extends SignalWatcher(LitElement) {
           ></textarea>
           <hub-quote .draft=${m.draftKey}></hub-quote>
           ${
-            line?.show === "resume" ||
-            line?.show === "start-box" ||
-            line?.show === "stop-box"
+            line?.show === "start-box" || line?.show === "stop-box"
               ? html`<div
                   class="composer-hint composer-hint--whole composer-resume"
                 >
                   <p id="composer-hint" role="status">${line.text}</p>
                   ${
-                    line.show === "resume"
-                      ? html`<button
+                    line.show === "stop-box" && line.stopping
+                      ? nothing
+                      : html`<button
                           type="button"
                           class="btn btn-quiet"
-                          data-testid="resume"
-                          data-once
-                          ?disabled=${!m.online}
-                          aria-disabled=${!!line.resume?.waiting}
-                          @click=${() => {
-                            // At a desk the cursor goes to what's typed: the button won't be there.
-                            if (matchMedia("(pointer: fine)").matches)
-                              this.querySelector<HTMLElement>(
-                                "[data-testid=composer-input]",
-                              )?.focus();
-                            void m.boxResumes.press(m, a);
-                          }}
+                          ?disabled=${line.show === "stop-box" && !m.online}
+                          @click=${() => ((this.boxSheetCopy = ""), (this.boxSheetFolders = false), (this.boxSheet = line.box))}
                         >
-                          ${line.resume?.waiting ? "Resuming…" : line.resume?.trouble?.code === "scan_incomplete" ? "Resume anyway" : "Resume"}
+                          ${line.show === "start-box" ? "Start box…" : line.host ? "Stop host…" : "Stop box…"}
                         </button>`
-                      : line.show === "stop-box" && line.stopping
-                        ? nothing
-                        : html`<button
-                            type="button"
-                            class="btn btn-quiet"
-                            ?disabled=${line.show === "stop-box" && !m.online}
-                            @click=${() => ((this.boxSheetCopy = ""), (this.boxSheetFolders = false), (this.boxSheet = line.box))}
-                          >
-                            ${line.show === "start-box" ? "Start box…" : line.host ? "Stop host…" : "Stop box…"}
-                          </button>`
                   }
                 </div>`
               : line?.show === "wait"
@@ -1909,7 +1892,7 @@ export class HubApp extends SignalWatcher(LitElement) {
   }
   private emptyConversation() {
     // Its words wait for the list, or they'd change under the reader's eyes.
-    if (!this.hub.ready && !this.hub.agents.length)
+    if (!this.hub.ready && !this.hub.listed.length)
       return html`<section class="conv-pane desktop-empty"></section>`;
     if (firstAgent(this.hub))
       return html`<section class="conv-pane desktop-empty">
@@ -1918,7 +1901,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         </div>
       </section>`;
     // With no agents there's nothing to pick.
-    if (!this.hub.agents.length)
+    if (!this.hub.listed.length)
       return html`<section class="conv-pane desktop-empty"></section>`;
     const needs = this.hub.agents
       .filter((a) => needsYou(this.hub, a))
@@ -1947,7 +1930,26 @@ export class HubApp extends SignalWatcher(LitElement) {
   /** The turn the composer's Stop is for, and since when it has stood there. */
   private stopTurn = "";
   private stopSince = 0;
+  /** The rows History was last read on from by itself: a page that didn't come isn't asked
+   * for again until the button is pressed, or the rows are read anew. */
+  private readOnFrom: unknown;
+  /** A page of History may have no row to show, as all of it stands in the list: the next is
+   * read until one does or there is no more. */
+  private readOnHistory() {
+    const m = this.hub;
+    if (
+      m.route !== "/history" ||
+      !m.historyNext ||
+      m.history === this.readOnFrom ||
+      m.historyReading ||
+      this.querySelector(".history-row")
+    )
+      return;
+    this.readOnFrom = m.history;
+    m.moreHistory();
+  }
   protected updated() {
+    this.readOnHistory();
     this.hub.commands.look(this.hub, this.hub.agent);
     // On the root itself, for the sizes counted there: a `:has` on the root would cost every
     // letter typed beside a long file a pass over all of it.
@@ -2108,8 +2110,8 @@ export class HubApp extends SignalWatcher(LitElement) {
               ${rows.map((row) => this.pastRow(row, away))}
             </div>`
           : // Offline nothing can be searched: only the line above says so, also of a search
-            // that found nothing before.
-            !m.online && (this.query.trim() || searching)
+            // that found nothing before. And nothing is said to be missing while there is more.
+            (!m.online && (this.query.trim() || searching)) || m.historyNext
             ? nothing
             : html`<div class="empty">
                 <span class="empty-mark">${icon("history")}</span>
@@ -2132,10 +2134,24 @@ export class HubApp extends SignalWatcher(LitElement) {
                 ${this.connection.mock ? html`<small>The mock hub has no saved history.</small>` : nothing}
               </div>`
       }
+      ${
+        m.historyNext
+          ? html`<button
+              type="button"
+              class="btn history-more"
+              ?disabled=${!m.online || m.historyReading}
+              aria-busy=${m.historyReading}
+              @click=${() => m.moreHistory()}
+            >
+              Show more
+            </button>`
+          : nothing
+      }
     </div>`;
   }
-  /** The box or host agent a History row belongs to, while it's in the list of agents. */
-  private listedAgent(row: HistoryRow) {
+  /** The box or host agent a History row belongs to, while the hub has it: in the list of agents
+   * or taken off it. */
+  private rowAgent(row: HistoryRow) {
     return isBoxTarget(row.m)
       ? this.hub.agents.find((a) => a.m === row.m && a.term === row.term)
       : undefined;
@@ -2143,8 +2159,9 @@ export class HubApp extends SignalWatcher(LitElement) {
   /** Whether the list of agents shows this row's conversation: a box or host agent's, running or
    * not, and a terminal's while it runs. A running one of no listed agent isn't shown there. */
   private inList(row: HistoryRow) {
+    const agent = this.rowAgent(row);
     return isBoxTarget(row.m)
-      ? !!this.listedAgent(row)
+      ? !!agent && !agent.removed
       : row.live &&
           this.hub.agents.some((a) => a.m === row.m && a.term === row.term);
   }
@@ -2152,12 +2169,15 @@ export class HubApp extends SignalWatcher(LitElement) {
   private pastRow(row: HistoryRow, away: Machine[]) {
     const m = this.hub;
     const machine = thisComputer(row.m) ? "" : placeName(m, row.m);
-    // A box or host agent that's still listed is opened as itself, where Resume is.
-    const agent = this.listedAgent(row);
+    // A box or host agent that the hub still has is opened as itself, where Resume is.
+    const agent = this.rowAgent(row);
     const running = agent
       ? agent.driver?.state !== "stopped" && agent.driver?.state !== "failed"
       : row.live;
-    const where = [machine, row.cwd].filter(Boolean).join(" · ");
+    // A box's folder is written from its home, as where it was chosen.
+    const folder = agent?.box && row.cwd ? shownFolder(row.cwd) : row.cwd;
+    const where = [machine, folder].filter(Boolean).join(" · ");
+    const failed = agent && driverShown(agent)?.word === "Couldn't start";
     const days = Math.floor((m.now - row.lastSeenAt) / 86_400_000);
     return html`<button
       class=${`row history-row ${!row.open && away.some((x) => x.m === row.m) ? "stale" : ""}`}
@@ -2168,7 +2188,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       >
       <span class="row-line2 history-line"
         >${where ? html`<span class="history-where">${where}</span><span>&nbsp;·&nbsp;</span>` : nothing}<span
-          >${days > 0 ? `${days}d` : html`<hub-age .since=${row.lastSeenAt} .now=${m.now}></hub-age>`}${running ? " · Running" : ""}</span
+          >${days > 0 ? `${days}d` : html`<hub-age .since=${row.lastSeenAt} .now=${m.now}></hub-age>`}${running ? " · Running" : failed ? " · Couldn't start" : ""}</span
         ></span
       >
     </button>`;
@@ -2241,7 +2261,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     const m = this.hub;
     const lookup = new Map(m.agents.map((a) => [agentKey(a), a]));
     const label = (a: Agent) => a.label || a.name;
-    const candidates = m.agents
+    const candidates = m.listed
       .filter(
         (a) =>
           a.m === agent.m &&
@@ -2590,8 +2610,8 @@ export class HubApp extends SignalWatcher(LitElement) {
    * agent, so it isn't what the finger finds first. */
   private sheetEnd() {
     const m = this.hub,
-      { terminal, stop } = this.menuHas;
-    if (!terminal && !stop) return nothing;
+      { terminal, stop, remove } = this.menuHas;
+    if (!terminal && !stop && !remove) return nothing;
     return html`<div class="sheet-end">
       ${
         terminal
@@ -2623,7 +2643,44 @@ export class HubApp extends SignalWatcher(LitElement) {
             </button>`
           : nothing
       }
+      ${remove && m.agent ? this.removeRow(m.agent) : nothing}
     </div>`;
+  }
+  /** Takes an ended agent off the list, at one press, or puts it back. */
+  private removeRow(a: Agent) {
+    const m = this.hub;
+    return html`<button
+        type="button"
+        class="btn btn-quiet"
+        ?disabled=${!m.online || !removableAgent(m, a)}
+        @click=${() => void this.setRemoved(!a.removed)}
+      >
+        ${a.removed ? html`${icon("plus")}Put back in list` : html`${icon("history")}Remove from list`}
+      </button>
+      ${a.removed ? nothing : html`<p class="sheet-after">It stays in History.</p>`}`;
+  }
+  private async setRemoved(removed: boolean) {
+    const m = this.hub,
+      a = m.agent;
+    if (!a?.box || !a.driver?.run) return;
+    const at = m.entryVersion,
+      // As the list calls it: a refusal may come when another agent is on screen.
+      name = a.label || a.name;
+    this.closeMenu();
+    const reply = await m.askRequest({
+      t: "agent.remove",
+      id: m.id(),
+      box: a.box,
+      run: a.driver.run,
+      removed,
+    });
+    if (reply?.t === "ok") {
+      // Back to the list, unless the user has gone elsewhere meanwhile.
+      if (removed && m.entryVersion === at) this.navigate("/");
+    }
+    // Where it runs again, the list shows that, and nothing is said.
+    else if (reply?.t === "err" && reply.code !== "agent_state")
+      m.error = `Couldn't ${removed ? `remove ${name}` : `put ${name} back`}. The hub's log says why.`;
   }
   protected render() {
     const m = this.hub,
@@ -2683,7 +2740,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             : nothing
         }
         <p class="sr-only" role="status" aria-live="polite">
-          ${m.agent ? `${m.agent.name}: ${m.agent.box ? statusWord({ ...asShown(m, m.agent), status: shownStatus(m, m.agent) }) : stateWord(m.agent.status)}` : m.agents.length ? needWords(m.agents.filter((a) => needsYou(m, a)).length) : m.ready ? "No agents running" : ""}
+          ${m.agent ? `${m.agent.name}: ${m.agent.box ? statusWord({ ...asShown(m, m.agent), status: shownStatus(m, m.agent) }) : stateWord(m.agent.status)}` : m.listed.length ? needWords(m.agents.filter((a) => needsYou(m, a)).length) : m.ready ? "No agents running" : ""}
         </p>
         ${m.ready ? html`<span class="sr-only ready-marker" data-testid="app-ready" aria-label="noclip ready">noclip</span>` : nothing}
         ${

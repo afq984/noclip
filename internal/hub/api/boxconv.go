@@ -1,6 +1,7 @@
 package api
 
-// The conversation of an agent in a box, live (api.md §2.9, "Conversations").
+// The conversation of an agent in a box, live (api.md §2.9, "Conversations"), and an old one of
+// this computer's that is read in the same way (isSteps).
 // Unlike a terminal agent's, it is what the hub itself makes of the agent's
 // output and session file: nothing here goes to a coordinator, and no agent
 // messages are read out of a transcript, which the box writes.
@@ -74,11 +75,15 @@ type boxPage struct {
 	Cleared *clearedPage `json:"cleared,omitempty"` // on a whole page
 }
 
-// boxConversation serves a conv message whose m is a box's address. It runs on
-// the connection's read loop, and never waits.
+// isSteps says that a conversation is one of history.Steps: this computer's, and Antigravity's.
+func isSteps(m, key string) bool { return m == "local" && strings.HasPrefix(key, "agy/") }
+
+// boxConversation serves a conv message whose m is a box's address, or whose key isSteps. It runs
+// on the connection's read loop, and never waits.
 func (x *connection) boxConversation(t, id, m string, req map[string]json.RawMessage) {
 	key := get[string](req, "key")
 	watchKey := m + "\x00" + key
+	steps := isSteps(m, key)
 	switch {
 	case t == "conv.close":
 		x.mu.Lock()
@@ -87,11 +92,13 @@ func (x *connection) boxConversation(t, id, m string, req map[string]json.RawMes
 			delete(x.watches, watchKey)
 		}
 		x.mu.Unlock()
-	case x.s.Boxes == nil:
+	case steps && x.s.Files == nil:
+		x.err(id, "machine_unreachable")
+	case !steps && x.s.Boxes == nil:
 		x.err(id, "bad_request")
-	case x.s.Boxes.Off != "":
+	case !steps && x.s.Boxes.Off != "":
 		x.reply(id, boxError("box_unavailable", "box_unavailable", map[string]string{"reason": "failed"}), 0)
-	case x.s.Boxes.Converse == nil || t == "conv.more" || req["parent"] != nil:
+	case !steps && x.s.Boxes.Converse == nil || t == "conv.more" || req["parent"] != nil:
 		x.err(id, "not_supported")
 	case t == "conv.open":
 		x.openBox(id, m, key, watchKey)
@@ -112,14 +119,22 @@ func (x *connection) boxConversation(t, id, m string, req map[string]json.RawMes
 }
 
 func (x *connection) openBox(id, m, key, watchKey string) {
-	// The hub's own list says which box and agent an address and a key are.
-	agents := x.s.State.All()
-	i := slices.IndexFunc(agents, func(a hub.Agent) bool {
-		return a.M == m && a.Box != nil && a.Conv != nil && a.Conv.Key == key
-	})
-	if i < 0 {
-		x.err(id, "not_found")
-		return
+	v := &boxView{x: x, id: id, m: m, pages: conv.Pages{Key: key}}
+	if isSteps(m, key) {
+		v.who, v.open = "this computer", func() (Conversation, error) { return x.s.Files.Converse(key) }
+	} else {
+		// The hub's own list says which box and agent an address and a key are.
+		agents := x.s.State.All()
+		i := slices.IndexFunc(agents, func(a hub.Agent) bool {
+			return a.M == m && a.Box != nil && a.Conv != nil && a.Conv.Key == key
+		})
+		if i < 0 {
+			x.err(id, "not_found")
+			return
+		}
+		v.box = agents[i].Box.Box
+		agent := agents[i].Box.Agent
+		v.who, v.open = "box "+v.box+": agent "+agent, func() (Conversation, error) { return x.s.Boxes.Converse(v.box, agent) }
 	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
@@ -138,15 +153,16 @@ func (x *connection) openBox(id, m, key, watchKey string) {
 		x.boxConvs = map[string]*boxConversation{}
 	}
 	x.boxConvs[watchKey] = c
-	go x.serveBox(c, watchKey, before, &boxView{x: x, id: id, m: m, ref: *agents[i].Box,
-		pages: conv.Pages{Key: key}})
+	go x.serveBox(c, watchKey, before, v)
 }
 
 // boxView is what one conversation's goroutine knows of it.
 type boxView struct {
 	x     *connection
 	id, m string // id is conv.open's, until something has answered it
-	ref   hub.BoxRef
+	box   string // or "" for none
+	who   string // for the hub's log
+	open  func() (Conversation, error)
 	pages conv.Pages
 	r     Conversation
 	paged bool       // the app has a page, of the session that the reader reads
@@ -179,20 +195,22 @@ func (x *connection) serveBox(c *boxConversation, watchKey string, before []<-ch
 		x.fail(v.id, "not_found")
 		return
 	}
-	r, err := x.s.Boxes.Converse(v.ref.Box, v.ref.Agent)
+	r, err := v.open()
 	if err != nil {
 		code := "not_found"
 		if errors.Is(err, boxes.ErrTooManyOpen) {
 			code = "queue_full"
 		} else {
-			log.Printf("box %s: agent %s: conversation: %v", v.ref.Box, v.ref.Agent, err)
+			log.Printf("%s: conversation: %v", v.who, err)
 		}
 		x.fail(v.id, code)
 		return
 	}
 	v.r = r
 	defer func() { v.r.Close() }()
-	v.cleared = x.cleared(v.ref.Box, v.pages.Key)
+	if v.box != "" {
+		v.cleared = x.cleared(v.box, v.pages.Key)
+	}
 	var (
 		news    bool
 		written chan error       // set while an update is on its way to the socket
@@ -224,9 +242,9 @@ func (x *connection) serveBox(c *boxConversation, watchKey string, before []<-ch
 				// Too much to queue. A new reader starts with one page of the
 				// end, which is also what a slow phone needs.
 				v.r.Close()
-				r, err := x.s.Boxes.Converse(v.ref.Box, v.ref.Agent)
+				r, err := v.open()
 				if err != nil {
-					log.Printf("box %s: agent %s: conversation: %v", v.ref.Box, v.ref.Agent, err)
+					log.Printf("%s: conversation: %v", v.who, err)
 					return
 				}
 				v.r = r
@@ -269,7 +287,7 @@ func (v *boxView) update() (written chan error, ok bool) {
 	if !v.paged { // every conv.open replaces the app's page
 		u.Whole, reason = true, "opened"
 	}
-	replies := v.pages.Take(u, liveness(u.State), reason, v.envelope("conv.events"))
+	replies := v.pages.Take(u, v.liveness(), reason, v.envelope("conv.events"))
 	if len(replies) > boxFrames {
 		return nil, false
 	}
@@ -293,10 +311,13 @@ func (v *boxView) update() (written chan error, ok bool) {
 // refusal says why there is nothing to show. The conversation stays open: after a
 // conv.open its page follows, and conv.before and conv.fetch can be sent again.
 func (v *boxView) refusal(state conv.State) map[string]any {
-	if state != conv.Away {
-		return boxError("box_failed", "box_failed", map[string]string{"box": v.ref.Box, "reason": "unread"})
+	if v.box == "" {
+		return map[string]any{"t": "err", "code": "coordinator", "msg": "coordinator"} // as for others of this computer's
 	}
-	b, _ := v.x.s.State.ListedBox(v.ref.Box)
+	if state != conv.Away {
+		return boxError("box_failed", "box_failed", map[string]string{"box": v.box, "reason": "unread"})
+	}
+	b, _ := v.x.s.State.ListedBox(v.box)
 	status := boxState(b)
 	if status == "running" { // and yet it can't be read
 		status = "recovering"
@@ -304,11 +325,14 @@ func (v *boxView) refusal(state conv.State) map[string]any {
 	return boxError("box_unavailable", "box_unavailable", map[string]string{"reason": status})
 }
 
-// liveness is what the reader's state says of the page. The agent's own state
+// liveness is what the reader's last state says of the page. The agent's own state
 // is in the list only: a page could tell it late.
-func liveness(state conv.State) conv.Liveness {
+func (v *boxView) liveness() conv.Liveness {
+	if v.box == "" {
+		return conv.Liveness{State: "none", Reason: "unwatched"}
+	}
 	out := conv.Liveness{State: "live"}
-	switch state {
+	switch v.state {
 	case conv.Empty:
 		out.State = "none"
 	case conv.Limited:
@@ -362,7 +386,7 @@ func (v *boxView) answer(ctx context.Context, a boxAsk) {
 	case errors.Is(err, boxes.ErrAway):
 		v.x.reply(a.id, v.refusal(conv.Away), 2)
 	default:
-		log.Printf("box %s: agent %s: earlier messages: %v", v.ref.Box, v.ref.Agent, err)
+		log.Printf("%s: earlier messages: %v", v.who, err)
 		v.x.reply(a.id, v.refusal(conv.Unread), 2)
 	}
 }
@@ -387,7 +411,7 @@ func (v *boxView) before(ctx context.Context, a boxAsk) error {
 		v.linkFiles(more) // first: the addresses count in the page's size
 		entries, first = append(more, entries...), more[0].ID
 	}
-	reply, err := v.pages.Earlier(start, entries, fromStart, liveness(v.state), envelope)
+	reply, err := v.pages.Earlier(start, entries, fromStart, v.liveness(), envelope)
 	if err != nil {
 		return claude.ErrReplaced
 	}

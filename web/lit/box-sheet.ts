@@ -194,7 +194,7 @@ export class HubBoxSheet extends SheetElement {
       title,
       html`<h2 class="box-sheet-title">${title}</h2>
         ${this.stopSays(box)}
-        ${idle ? nothing : html`<p>Agents stop too. Resume each one when you need it.</p>`}
+        ${idle ? nothing : html`<p>Agents stop too. A message resumes each one.</p>`}
         ${m.online ? nothing : html`<p class="muted">Needs a live connection</p>`}
         <div class="sheet-acts">
           <button class="btn cancel" @click=${() => this.close()}>

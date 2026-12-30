@@ -21,6 +21,7 @@ type Conversations interface {
 	Home() string
 	Sessions() []history.Session
 	Head(history.Session) (history.Head, bool)
+	Converse(key string) (*history.Steps, error)
 }
 
 type historyRow struct {
@@ -339,6 +340,9 @@ func (x *connection) removedRows(hosts []historyRow) (out []historyRow) {
 		r := historyRow{M: a.M, Kind: a.Kind, Term: a.Term, Label: a.Name, Cwd: a.Cwd, FirstSeenAt: a.Driver.StartedAt, LastSeenAt: at, EndedAt: &at}
 		if a.Conv != nil {
 			r.Key, r.Open = a.Conv.Key, true
+		}
+		if x.s.Files != nil && here(a.M) && (a.Cwd == "~" || strings.HasPrefix(a.Cwd, "~/")) {
+			r.Cwd = x.s.Files.Home() + a.Cwd[1:] // as other rows of this computer have it, for pick
 		}
 		if r.Key == "" || !had[r.M+" "+r.Key] {
 			had[r.M+" "+r.Key] = true

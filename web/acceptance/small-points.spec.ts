@@ -12,7 +12,7 @@ test("a move to the end that more came under doesn't count as scrolling away", a
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 600 });
-  await page.goto("/a/local/claude?mock=1");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
   const log = page.getByTestId("transcript");
   await expect(page.getByTestId("event").first()).toBeVisible();
   await log.evaluate((el) => {

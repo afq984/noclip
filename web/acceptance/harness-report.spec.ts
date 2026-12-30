@@ -740,7 +740,7 @@ for (const [when, session, words] of [
   [
     "something was said",
     "0199c2f4-5e1a",
-    "Ends the agent. The conversation stays, and you can resume it.",
+    "Ends the agent. The conversation stays, and a message resumes it.",
   ],
   ["nothing was said", undefined, "Ends the agent. The conversation stays."],
 ] as const)

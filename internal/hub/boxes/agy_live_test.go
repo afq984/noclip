@@ -1,6 +1,7 @@
 package boxes
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -37,7 +38,11 @@ while read -r line; do
 		;;
 	*'"method":"session/new"'*|*'"method":"session/resume"'*)
 		step=session
-		answer="\"result\":{\"sessionId\":\"$(cat session)\"}"
+		answer="\"result\":{\"sessionId\":\"$(cat session)\"$([ ! -e models ] || cat models)}"
+		;;
+	*'"method":"session/set_model"'*)
+		step=model
+		answer='"result":{}'
 		;;
 	*'"method":"session/prompt"'*)
 		step=prompt
@@ -311,7 +316,8 @@ func TestAgyResume(t *testing.T) {
 	}
 }
 
-// No model can be named for one, so naming one is refused as such, and not left for it to judge.
+// Until Antigravity has listed its models, it judges the one that another agent names. One that it
+// refuses leaves the message unsent.
 func TestAgyModel(t *testing.T) {
 	f := newPlayers(t)
 	f.hasAgy(t)
@@ -320,18 +326,24 @@ func TestAgyModel(t *testing.T) {
 	start := func(model string) msgwire.Answer {
 		return f.request(t, launch.HostID, f.boss, msgwire.Request{Op: "start", Key: "k" + model, Name: "helper", Harness: "agy", Folder: dir, Model: model, Text: "Look."})
 	}
-	before := f.saved(t)
-	if a := start("vast-9"); a.Error != "bad_request" || !strings.Contains(a.Message, "model can't be used") || f.saved(t) != before {
-		t.Errorf("with a model: %+v", a)
-	}
-	a := start("")
+	check(t, os.WriteFile(dir+"/fails-model", nil, 0600))
+	a := start("vast-9")
 	if !a.OK {
-		t.Fatalf("without one: %+v", a)
+		t.Fatalf("with a model: %+v", a)
 	}
 	f.ready(t, launch.HostID, a.Agent)
+	until(t, "the message to be let go", func() bool { return count(t, f.db, "box_requests WHERE kind='message' AND state='discarded'") == 1 })
+	if got := agySent(t, dir); got != "model:vast-9" {
+		t.Errorf("sent %s", got)
+	}
 	if _, err := f.m.AgentModels(t.Context(), launch.HostID, a.Agent); err != ErrNoModels {
 		t.Error("asked which it offers:", err)
 	}
+	check(t, os.WriteFile(dir+"/session", []byte(thread2), 0600))
+	if a := start(""); !a.OK {
+		t.Fatalf("without one: %+v", a)
+	}
+	until(t, "a message without a model", func() bool { return strings.HasSuffix(agySent(t, dir), " text") })
 }
 
 // The start itself refuses each choice that it wouldn't keep to, whoever asks.
@@ -341,15 +353,18 @@ func TestAgyStartChoices(t *testing.T) {
 	a, _ := f.agyAgent(t, "opens-the-host", thread1)
 	f.ready(t, id, a.Agent)
 	r := f.opened(t, id)
-	for i, asked := range []startChoices{{Mode: "default"}, {Model: "vast-9"}, {Effort: "high"}, {Mode: "fullAccess"}, {}} {
+	for i, asked := range []startChoices{{Mode: "default"}, {Mode: "fullAccess"}, {}, {Model: "swift-3", Effort: "low"}} {
 		dir := t.TempDir()
-		check(t, os.WriteFile(dir+"/session", []byte(thread2[:len(thread2)-1]+fmt.Sprint(i)), 0600))
+		check(t, os.WriteFile(dir+"/session", []byte(thread2[:len(thread2)-1]+fmt.Sprint(i+3)), 0600))
 		agent := fmt.Sprint("a", i)
 		_, err := r.startAgy(t.Context(), startIntent{Source: "device", Key: agent, Kind: "agent", Agent: agent, Harness: "agy",
 			Operation: "create", Requested: asked}, nil, messaging{f.s.RunKey, f.s.DataHome}, startIn{folder: dir})
-		if asked.Mode != "default" && asked.Model+asked.Effort == "" {
+		if asked.Mode != "default" {
 			check(t, err)
 			f.ready(t, id, agent)
+			if model := cmp.Or(asked.Model, "default"); count(t, f.db, "agent_starts a JOIN box_starts s USING(box,job) WHERE s.agent='"+agent+"' AND a.mode='fullAccess' AND a.model='"+model+"'") != 1 {
+				t.Errorf("%+v isn't saved so", asked)
+			}
 		} else if _, ran := os.Stat(dir + "/args"); !errors.Is(err, agy.ErrInput) || !os.IsNotExist(ran) || count(t, f.db, "agent_starts") != 1 {
 			t.Errorf("%+v: %v, launched: %v", asked, err, ran == nil)
 		}

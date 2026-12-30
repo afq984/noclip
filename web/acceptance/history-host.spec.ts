@@ -43,6 +43,7 @@ const files = () => [
     key: "claude/a-1-stopped",
     title: "A host agent's",
     cwd: "~",
+    lastSeenAt: now - 3 * day - 1,
   }),
 ];
 const rows = (page: Page) => page.locator(".history-row");
@@ -92,14 +93,16 @@ for (const [device, viewport] of [
       await expect(page.getByText("Read only")).toBeVisible();
     });
 
-    test("a host agent's row opens the agent, with Resume", async ({
+    test("a host agent's row opens the agent, ready for a message", async ({
       page,
     }) => {
       await withHistory(page, files());
       await openHistory(page, "claude");
       await rows(page).nth(1).click();
       await expect(page).toHaveURL(/\/a\/box:host\/a-1-stopped/);
-      await expect(page.getByTestId("resume")).toBeVisible();
+      await expect(page.locator("#composer-hint")).toHaveText(
+        "Send resumes the agent",
+      );
       await expect(page.locator(".conv-header .meta")).toContainText("Host");
       await expect(page.locator(".conv-header .meta")).not.toContainText(
         "box:",
@@ -155,7 +158,13 @@ test("only the rows that can't be opened are greyed, and said", async ({
 }) => {
   await withHistory(page, [
     ...files().slice(0, 1),
-    row({ key: "agy/gone", term: "t-gone", title: "No file", open: false }),
+    row({
+      key: "agy/gone",
+      term: "t-gone",
+      title: "No file",
+      open: false,
+      lastSeenAt: now - 3 * day - 2,
+    }),
   ]);
   await page.goto("/history?mock=1&scenario=box-host-mixed");
   await expect(rows(page)).toHaveCount(2);

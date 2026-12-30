@@ -1,7 +1,7 @@
 import { test, expect } from "../shared/browser-test.ts";
 import type { Page } from "@playwright/test";
 
-// A host or box that's stuck is stopped from the conversation too, where Resume stands
+// A host or box that's stuck is stopped from the conversation too, in the field's line
 // (tasks/first-day-ux-2.md, choice 2).
 
 /** Lists a box as `state` says, as the hub would. */
@@ -43,7 +43,7 @@ test("Stop host… in the conversation opens the sheet and stops it", async ({
   await button(page, "Stop host…").click();
   const sheet = page.getByRole("dialog");
   await expect(sheet).toContainText(
-    "The host starts again with the next agent or Resume.",
+    "The host starts again with the next agent or message.",
   );
   // The sheet takes no press for its first moment.
   await page.waitForTimeout(700);
@@ -52,15 +52,21 @@ test("Stop host… in the conversation opens the sheet and stops it", async ({
   await expect(button(page, "Stop host…")).toHaveCount(0);
 });
 
-test("a stuck box has Stop box… where Resume stood", async ({ page }) => {
+test("a stuck box has Stop box… in the ended agent's line", async ({
+  page,
+}) => {
   await page.goto(
     "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-ended",
   );
   await expect(page.getByTestId("app-ready")).toBeVisible();
-  await expect(page.getByTestId("resume")).toBeVisible();
+  await expect(page.locator("#composer-hint")).toHaveText(
+    "Send resumes the agent",
+  );
   await expect(button(page, "Stop box…")).toHaveCount(0);
   await listed(page, "b-scenario", { label: "stuck", router: "restart" });
-  await expect(page.getByTestId("resume")).toHaveCount(0);
+  await expect(page.locator("#composer-hint")).not.toHaveText(
+    "Send resumes the agent",
+  );
   await button(page, "Stop box…").click();
   await expect(
     page.getByRole("dialog").getByRole("button", { name: "Stop box" }),

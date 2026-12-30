@@ -55,6 +55,7 @@ def real_agent_test(name, channel = False, test_pattern = "^TestRealAgent(GhostS
             "//internal/hub",
             "//internal/hub/admin",
             "//internal/hub/auth",
+            "//internal/testbin",
             "//internal/testherdr",
             "//internal/transcript",
             "//internal/transcript/claude",
