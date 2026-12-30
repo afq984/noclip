@@ -23,9 +23,7 @@ export class HubSettings extends SignalWatcher(LitElement) {
         ...Object.keys(m.drafts).filter((key) => m.drafts[key]),
         ...m.boxFiles.keys,
       ]).size,
-      held =
-        m.pending.filter((p) => p.state === "held" && !p.dismissed).length +
-        m.boxSends.unsent;
+      held = m.boxSends.unsent;
     return html`<div class="settings">
       <h2 class="section-heading">Notifications</h2>
       <div class="set-group">

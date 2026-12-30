@@ -213,8 +213,7 @@ export function resumeOffered(model: HubStore, a: Agent) {
  * The one line under the composer's field, and its button if it has one. Several can be true at
  * once; the first of these is shown:
  *
- * 1. The hub refused what was just sent: its sentence, as an alert. "Stop agent" under way, or
- *    why it was refused, comes next.
+ * 1. Stop agent under way, or why it was refused.
  * 2. Stop: "Stopping…", or why it failed (`stop`). Where Stop stands (`turn`, from turnToStop) and
  *    has nothing to say, there is no line at all: it never meets 3 or 4.
  * 3. **Resume**, for an ended box or host agent the hub offers it for, where the box takes work (so
@@ -244,7 +243,6 @@ export function composerLine(
     whole?: boolean;
   },
 ) {
-  if (model.sendNote) return { show: "refused", text: model.sendNote } as const;
   // Ending the whole agent goes before anything of its turns.
   const ending = model.agentStops.of(a);
   const state = a.driver?.state;

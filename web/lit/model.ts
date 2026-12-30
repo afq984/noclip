@@ -6,7 +6,6 @@ import {
   inputRecoveryText,
   readRecoveryText,
 } from "../shared/recovery.ts";
-import { canSendAgain } from "../shared/recovery.ts";
 import type { FilePlace } from "../shared/files.ts";
 import { PushEntry } from "./push-entry.ts";
 import { BoxAsks } from "./box-asks.ts";
@@ -25,7 +24,7 @@ import { BoxLogins } from "./box-login.ts";
 import { BoxCreate } from "./box-create.ts";
 import type { Creating } from "./box-create.ts";
 import { boxText, BoxSends } from "./box-send.ts";
-import { asksByQuestions, BoxAnswers, type BoxAnswer } from "./box-answer.ts";
+import { BoxAnswers, type BoxAnswer } from "./box-answer.ts";
 import { BoxStops } from "./box-stop.ts";
 import type { SavedBoxSends } from "./box-send.ts";
 import {
@@ -58,21 +57,15 @@ import {
 import type {
   Agent,
   Box,
-  Ask,
-  AskAnswer,
   ClientMessage,
   Device,
   Diff,
   EventID,
   HistoryRow,
   HubMessage,
-  Key,
   Machine,
   Page,
   Rules,
-  Send,
-  SendInput,
-  SendState,
   Status,
   TranscriptEvent,
   Transport,
@@ -90,11 +83,8 @@ const lull = 1000;
 /** How long an unsent answer stays for an agent the list doesn't have. */
 const answerWait = 24 * 60 * 60 * 1000;
 /** The draft key for what is written on a prompt's card. No conversation's key starts so. */
-export const answerKey = (
-  a: { m: string; term: string },
-  dialog: string,
-  inputSha = "",
-) => `ask:${identity(a)}/${dialog}/${inputSha}`;
+export const answerKey = (a: { m: string; term: string }, dialog: string) =>
+  `ask:${identity(a)}/${dialog}/`;
 export const conversationID = (m: string, key: string) => `${m}/${key}`;
 export function transcriptRange(page: Pick<Page, "start" | "cursor">) {
   const start = Number(page.start.split(":").at(-1));
@@ -112,15 +102,6 @@ export function transcriptRange(page: Pick<Page, "start" | "cursor">) {
  * compared with current pages, so it is dropped and the next tail replaces it. */
 export function legacyPage(page: Pick<Page, "cursor">) {
   return page.cursor.startsWith("c2:");
-}
-export function lastPrompt(
-  events: TranscriptEvent[],
-  previousPrompt?: EventID,
-): EventID | null {
-  const visible = events.findLast(
-    (e) => e.kind === "user" && e.source === "prompt",
-  )?.id;
-  return latestEventID(visible, previousPrompt) ?? null;
 }
 function latestEventID(a?: EventID, b?: EventID): EventID | undefined {
   return a && (!b || compareEventIDs(a, b) > 0) ? a : b;
@@ -164,7 +145,6 @@ type HistoryRead = {
   before?: string;
 };
 type HistoryPage = Extract<HubMessage, { t: "history.page" }>;
-export type InputOrigin = "stop" | "keys" | "ask";
 export type ListOrigin = { id: string; needs: boolean };
 /** What a box agent without a name is called: its folder's (api.md §2.9). */
 export const folderName = (a: Agent) =>
@@ -179,46 +159,6 @@ function originOf(state: unknown): ListOrigin | undefined {
     ? { id: origin.id, needs: origin.needs }
     : undefined;
 }
-export interface InputNotice {
-  origin: InputOrigin;
-  label: string;
-  reason: string;
-}
-export interface Pending {
-  request: Send;
-  label: string;
-  /** The labels this device sent for an Ask, so its receipt can name them. */
-  chose?: string[];
-  createdAt: number;
-  state: "held" | "sending" | "queued" | "done";
-  result?: SendState;
-  echo?: EventID;
-  transcript?: { key: string; gen?: string };
-  echoSuperseded?: boolean;
-  dismissed?: boolean;
-  wasOffline?: boolean;
-  /** An answer whose failure is old news once its card has gone (see retireAnswers). */
-  retired?: boolean;
-  /** The device it was sent as: the hub keeps sends by device. */
-  sentAs?: string;
-  /** Sent as the device this phone was before it paired again, and where it was then. */
-  oldDevice?: "queued" | "sent";
-}
-export function echoCovered(pending: Pending, page: Page | undefined): boolean {
-  if (!pending.echo) return false;
-  if (pending.echoSuperseded) return true;
-  if (!page) return false;
-  const source = pending.transcript;
-  if (
-    source &&
-    (source.key !== page.stream.key ||
-      (source.gen && page.stream.gen && source.gen !== page.stream.gen))
-  )
-    return true;
-  const latest = page.events.at(-1);
-  return !!latest && compareEventIDs(pending.echo, latest.id) <= 0;
-}
-
 /** The refusals of a box's conv.open that can pass by themselves (api.md, "Conversations").
  * After box_unavailable or box_failed the hub sends the page once it can. */
 const passingRefusals = new Set(["queue_full", "not_found", "rate_limited"]);
@@ -228,23 +168,9 @@ export class HubStore extends HubState {
   readonly storage = new LocalData();
   readonly push = new PushEntry();
   private agentsCursor: { epoch: string; v: number } | undefined;
-  private sendsSince = 0;
   private device: string | undefined;
-  /** A phone paired again is a new device, and the hub answers "none" for what the old one sent,
-   * which would send it again. That is unconfirmed instead, for the user to send again. */
   asDevice(device: string) {
     const before = this.device;
-    // A row that names no device is older than that, and was sent as the recorded one.
-    const elsewhere = (p: Pending) => {
-      const sent = p.sentAs ?? before;
-      return (
-        !!sent &&
-        sent !== device &&
-        (p.state === "sending" ||
-          p.state === "queued" ||
-          (p.result?.state === "done" && p.result.outcome === "unknown"))
-      );
-    };
     this.device = device;
     // The hub keeps a Create's key per device: sent again by a new one, it makes a second box.
     if (before && before !== device) {
@@ -261,48 +187,13 @@ export class HubStore extends HubState {
       void this.storage.set("agentResume", undefined);
     }
     this.boxSends.asDevice(this, device);
-    if (before === device && !this.pending.some(elsewhere)) return;
-    this.sendsSince = 0;
-    // No answer comes for these any more.
-    for (const p of this.pending.filter(elsewhere)) {
-      this.inputRequests.delete(p.request.rid);
-      if (p.request.kind === "interrupt")
-        this.interruptDone(identity(p.request));
-    }
-    this.pending = this.pending
-      // Keys mean something only on the screen they were aimed at.
-      .filter(
-        (p) =>
-          !elsewhere(p) ||
-          (p.request.kind !== "keys" && p.request.kind !== "interrupt"),
-      )
-      .map((p) =>
-        elsewhere(p)
-          ? {
-              ...p,
-              state: "done",
-              oldDevice: p.state === "queued" ? "queued" : "sent",
-              result: {
-                t: "send.state",
-                rid: p.request.rid,
-                version: 0,
-                at: Date.now(),
-                state: "done",
-                outcome: "unconfirmed",
-              },
-            }
-          : p,
-      );
-    // The device is recorded only once the rows are: until then a restart does this again.
-    void this.persistPending().then(
-      (saved) => saved && this.storage.set("device", device),
-    );
+    if (before !== device) void this.storage.set("device", device);
   }
   resume = () => ({
     ...(!this.push.pending && !this.boxSends.unsent && this.agentsCursor
       ? { agents: this.agentsCursor }
       : {}),
-    sends: { since: this.sendsSince },
+    sends: { since: 0 },
     boxSends: { since: this.boxSends.cursor },
   });
   /** The earlier page asked for, until it comes. `refused` is the hub's no, kept until the
@@ -384,96 +275,6 @@ export class HubStore extends HubState {
       ) => void;
     }
   >();
-  private inputRequests = new Map<
-    string,
-    { agent: string; status: Status; origin: InputOrigin; label: string }
-  >();
-  private inputStatuses = new Map<string, Status>();
-  private interruptTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  get interruptPending() {
-    return !!this.agent && !!this.interrupting[identity(this.agent)];
-  }
-  get inputNotice() {
-    return this.agent ? this.inputNotices[identity(this.agent)] : undefined;
-  }
-  dismissInputNotice() {
-    if (this.agent) this.clearInputNotice(identity(this.agent));
-  }
-  private clearInputNotice(id: string) {
-    const next = { ...this.inputNotices };
-    delete next[id];
-    this.inputNotices = next;
-  }
-  private interruptDone(id: string) {
-    clearTimeout(this.interruptTimers.get(id));
-    this.interruptTimers.delete(id);
-    const next = { ...this.interrupting };
-    delete next[id];
-    this.interrupting = next;
-  }
-  private reconcileInputStatus() {
-    const current = new Map(this.agents.map((a) => [identity(a), a.status]));
-    for (const [id, status] of this.inputStatuses)
-      if (current.get(id) !== status) {
-        this.clearInputNotice(id);
-        this.interruptDone(id);
-        for (const [rid, request] of this.inputRequests)
-          if (request.agent === id) this.inputRequests.delete(rid);
-      }
-    this.inputStatuses = current;
-  }
-  /** Marks this device's answers to an agent as old news: something newer has gone to it, or,
-   * with `receipt`, a later prompt was answered. The mark is kept, since the rows and receipts
-   * that showed it was newer do not last. */
-  retireAnswers(to: { m: string; term: string }, receipt?: Agent["answered"]) {
-    let retired = false;
-    this.pending = this.pending.map((p) => {
-      if (
-        p.retired ||
-        p.request.kind !== "ask" ||
-        identity(p.request) !== identity(to) ||
-        (receipt &&
-          !(
-            p.result?.state === "done" &&
-            receipt.at > p.result.at &&
-            receipt.dialog !== p.request.aim.dialog
-          ))
-      )
-        return p;
-      retired = true;
-      return { ...p, retired };
-    });
-    if (retired) void this.persistPending();
-  }
-  private retireAnswered(agents: Agent[]) {
-    for (const a of agents) if (a.answered) this.retireAnswers(a, a.answered);
-  }
-  private finishInput(p: Pending, result: SendState) {
-    const source = this.inputRequests.get(p.request.rid);
-    this.inputRequests.delete(p.request.rid);
-    this.pending = this.pending.filter(
-      (row) => row.request.rid !== p.request.rid,
-    );
-    if (!source || result.state !== "done") return;
-    const agent = this.agents.find((a) => identity(a) === source.agent);
-    if (!agent || agent.status !== source.status) return;
-    if (result.outcome !== "delivered") {
-      this.inputNotices = {
-        ...this.inputNotices,
-        [source.agent]: {
-          origin: source.origin,
-          label: source.label,
-          reason: inputRecoveryText(result),
-        },
-      };
-      if (p.request.kind === "interrupt") this.interruptDone(source.agent);
-    } else if (p.request.kind === "interrupt") {
-      this.interruptTimers.set(
-        source.agent,
-        setTimeout(() => this.interruptDone(source.agent), 5000),
-      );
-    }
-  }
   private seq = 0;
   private transport: Transport | undefined;
   private cleanup: (() => void)[] = [];
@@ -576,7 +377,6 @@ export class HubStore extends HubState {
    * one can't load, so a machine out of reach raises no banner for them. */
   private opening = new Set<string>();
   private persistTimer: ReturnType<typeof setTimeout> | undefined;
-  private flushing = false;
   private pop = () => {
     const over = this.over;
     this.file = fileOf(history.state);
@@ -685,33 +485,16 @@ export class HubStore extends HubState {
       ? this.agentStart.words
       : (this.drafts[this.draftKey] ?? "");
   }
-  get sends() {
-    return this.pending.filter(
-      (p) =>
-        !p.dismissed &&
-        p.request.m === this.machine &&
-        (p.request.kind === "text"
-          ? p.request.aim.conv === this.key
-          : p.request.term === this.agent?.term),
-    );
-  }
-  get askLocked() {
-    return this.sends.some(
-      (p) => p.request.kind === "ask" && p.state !== "done",
-    );
-  }
   get sendLabel() {
     return !this.online
       ? "Hold"
-      : this.agent?.ask
+      : this.agent?.status === "working" ||
+          (this.agent?.status === "blocked" && !endedAsking(this.agent)) ||
+          // A starting box agent takes a message, which waits until it's ready.
+          this.agent?.driver?.state === "starting" ||
+          this.agent?.driver?.state === "initializing"
         ? "Queue"
-        : this.agent?.status === "working" ||
-            (this.agent?.status === "blocked" && !endedAsking(this.agent)) ||
-            // A starting box agent takes a message, which waits until it's ready.
-            this.agent?.driver?.state === "starting" ||
-            this.agent?.driver?.state === "initializing"
-          ? "Queue"
-          : "Send";
+        : "Send";
   }
   listen() {
     if (typeof window !== "undefined") {
@@ -766,7 +549,6 @@ export class HubStore extends HubState {
     this.transport?.close();
     clearTimeout(this.persistTimer);
     clearTimeout(this.lostTimer);
-    for (const timer of this.interruptTimers.values()) clearTimeout(timer);
     if (typeof window !== "undefined") {
       window.removeEventListener("popstate", this.pop);
       window.removeEventListener("storage", this.writtenElsewhere);
@@ -780,7 +562,6 @@ export class HubStore extends HubState {
     this.signedIn = {};
     const [
       drafts,
-      pending,
       read,
       folded,
       hidden,
@@ -799,7 +580,6 @@ export class HubStore extends HubState {
       files,
     ] = await Promise.all([
       this.storage.get<Record<string, string>>("drafts"),
-      this.storage.get<Pending[]>("pending"),
       this.storage.get<Record<string, number>>("read"),
       this.storage.get<Record<string, boolean>>("folded"),
       this.storage.get<boolean>("thinkingHidden"),
@@ -825,10 +605,6 @@ export class HubStore extends HubState {
     ]);
     this.device = device;
     this.drafts = this.storage.draftJournal() ?? drafts ?? {};
-    this.pending = (pending ?? []).filter(
-      (p) => p.request.kind !== "interrupt" && p.request.kind !== "keys",
-    );
-    await this.persistPending();
     this.read = read ?? {};
     this.folded = { ...folded };
     this.thinkingHidden = hidden ?? false;
@@ -1118,7 +894,6 @@ export class HubStore extends HubState {
   private receive(m: HubMessage) {
     const writing = this.writing();
     this.receiveMessage(m);
-    this.dropStaleNote();
     // A turn has ended: its page is whole.
     if (this.writing() < writing) this.savePages();
   }
@@ -1161,24 +936,6 @@ export class HubStore extends HubState {
         this.terminalWords.welcome();
         this.agentStops.welcome(this);
         this.openRoute();
-        if (
-          this.pending.some(
-            (p) =>
-              !p.dismissed && (p.state === "sending" || p.state === "queued"),
-          )
-        )
-          this.send({
-            t: "send.query",
-            id: this.id(),
-            rids: this.pending
-              .filter(
-                (p) =>
-                  !p.dismissed &&
-                  (p.state === "sending" || p.state === "queued"),
-              )
-              .map((p) => p.request.rid),
-          });
-        if (this.ready) void this.flush();
         break;
       case "agents.snapshot":
         this.forgetLulls();
@@ -1186,8 +943,6 @@ export class HubStore extends HubState {
         this.agents = m.agents.map(named);
         this.tasks.seen(this.agents, this.now);
         this.seeFirstList();
-        this.reconcileInputStatus();
-        this.retireAnswered(m.agents);
         this.dropAnswers();
         this.machines = m.machines;
         this.waitingForBoxes = false;
@@ -1212,7 +967,6 @@ export class HubStore extends HubState {
           .then(() => {
             this.agentsCursor = { epoch: m.epoch, v: m.v };
           });
-        void this.flush();
         this.boxSends.pump(this);
         break;
       case "agents.delta": {
@@ -1248,8 +1002,6 @@ export class HubStore extends HubState {
         this.tasks.seen(upsert, this.now);
         // One that finishes while it's on screen is seen.
         this.seeResults();
-        this.reconcileInputStatus();
-        this.retireAnswered(upsert);
         this.dropAnswers(remove);
         if (m.machines) {
           // Only the ones that changed (api.md §2.3).
@@ -1283,7 +1035,6 @@ export class HubStore extends HubState {
         this.terminalWords.listed(this);
         this.boxSends.listed(this);
         this.continues.listed(this);
-        void this.flush();
         this.boxSends.pump(this);
         void this.storage
           .set("agents", {
@@ -1321,28 +1072,6 @@ export class HubStore extends HubState {
         );
         if (earlier && (generationChanged || versionChanged || gap)) break;
         const replace = !!m.reset || generationChanged || versionChanged || gap;
-        if (
-          previous &&
-          (m.reset?.reason === "truncated" || m.reset?.reason === "rewritten")
-        ) {
-          const receipts = this.pending.filter(
-            (p) =>
-              !p.echoSuperseded &&
-              p.request.m === m.m &&
-              (p.transcript?.key ??
-                (p.request.kind === "text"
-                  ? p.request.aim.conv
-                  : undefined)) === m.key &&
-              echoCovered(p, previous),
-          );
-          if (receipts.length) {
-            const superseded = new Set(receipts);
-            this.pending = this.pending.map((p) =>
-              superseded.has(p) ? { ...p, echoSuperseded: true } : p,
-            );
-            void this.persistPending();
-          }
-        }
         const oldStartsFirst =
           oldRange && newRange ? oldRange.start <= newRange.start : !earlier;
         // `joins`: what the app has before the new page's start is still so.
@@ -1412,35 +1141,6 @@ export class HubStore extends HubState {
           };
           this.pages = new Map(this.pages).set(id, next);
           this.storeGrowingPage(id, next);
-        }
-        break;
-      }
-      case "send.state": {
-        const p = this.pending.find((p) => p.request.rid === m.rid);
-        if (
-          p &&
-          m.state === "done" &&
-          (p.request.kind === "interrupt" || p.request.kind === "keys")
-        ) {
-          this.finishInput(p, m);
-          this.sendsSince = Math.max(this.sendsSince, m.version);
-          void this.persistPending();
-        } else if (p && m.state === "none") {
-          // Crash between persisting and posting: retry the same identity and aim.
-          this.updatePending(p, { state: "held" });
-          void this.persistPending().then(() => this.flush());
-        } else if (p && (!p.result || p.result.version <= m.version)) {
-          this.updatePending(p, {
-            result: m,
-            state:
-              m.state === "accepted" || m.state === "none"
-                ? "sending"
-                : m.state,
-            ...(m.promptId ? { echo: m.promptId } : {}),
-          });
-          void this.persistPending().then(() => {
-            this.sendsSince = Math.max(this.sendsSince, m.version);
-          });
         }
         break;
       }
@@ -1539,141 +1239,11 @@ export class HubStore extends HubState {
             break;
           if (box) break;
         }
-        if (
-          m.code === "verification_pending" ||
-          m.code === "verification_required"
-        ) {
-          const p = this.pending.find((p) => p.request.id === m.re);
-          if (p) {
-            this.updatePending(p, {
-              state: "done",
-              result: {
-                t: "send.state",
-                rid: p.request.rid,
-                version: p.result?.version ?? 0,
-                at: Date.now(),
-                state: "done",
-                outcome: "refused",
-                reason: m.code,
-              },
-            });
-            void this.persistPending();
-          }
-        }
-        const restored =
-          m.code !== "verification_pending" &&
-          m.code !== "verification_required"
-            ? this.restoreRejected(m.re)
-            : undefined;
-        // A rejected send whose text is back in the draft you are looking at says so at the
-        // composer, until the next edit or switch. Anything else is the page's banner.
-        if (
-          restored &&
-          restored !== "unplaced" &&
-          restored === this.draftKey &&
-          this.composerShown
-        )
-          this.sendNoteState.set({
-            id: restored,
-            entry: this.entryVersion,
-            code: m.code,
-          });
-        else
-          this.error =
-            m.code === "verification_pending" ||
-            m.code === "verification_required"
-              ? "Check the original message’s delivery before sending it again."
-              : restored === "unplaced"
-                ? `${readRecoveryText(m.code)} Its conversation is gone, so the text couldn't go back to a draft; it stays in the send log.`
-                : restored
-                  ? `Not sent (${m.code}). Your text is back in its draft.`
-                  : readRecoveryText(m.code);
+        this.error = readRecoveryText(m.code);
         break;
     }
   }
 
-  /** A send the hub rejected outright never happened: drop it, and give its text back to its
-   * conversation's draft, below anything typed since (ux.md §5.3), so it is never lost. */
-  private rejected = new Set<string>();
-  private sendNoteState = new Signal.State<
-    { id: string; entry: number; code: string } | undefined
-  >(undefined);
-  /** Whether the composer for the conversation on screen is there to edit its draft: an agent's
-   * page with a live transcript, or one with a push in hand. Not a read-only conversation. */
-  get composerShown() {
-    const a = this.agent;
-    return (
-      !!a &&
-      (this.push.pending ||
-        // A box agent's conversation is there after it ends, and the composer says why
-        // nothing can be sent.
-        isBoxTarget(a.m) ||
-        (a.conv?.liveness !== "exited" && a.conv?.liveness !== "missing"))
-    );
-  }
-  /** The note belongs to one draft: any change of the active conversation ends it. */
-  private dropStaleNote() {
-    const note = this.sendNoteState.get();
-    if (!note) return;
-    if (note.id !== this.draftKey) this.sendNoteState.set(undefined);
-    else if (!this.composerShown) {
-      // The same draft lost its composer after the rejection: the page says it instead.
-      this.sendNoteState.set(undefined);
-      this.error = `Not sent (${note.code}). Your text is back in its draft.`;
-    }
-  }
-  /** The composer's note about a rejected send, while it still applies. */
-  get sendNote() {
-    const note = this.sendNoteState.get();
-    return note &&
-      note.entry === this.entryVersion &&
-      note.id === this.draftKey &&
-      this.composerShown
-      ? `Not sent (${note.code}). Your text is back in the box.`
-      : "";
-  }
-  /** "unplaced" when the text had nowhere to go back to; else the draft it went back to. */
-  private restoreRejected(re: string | undefined): string | undefined {
-    // Only the attempt in flight: a queued send was accepted, whatever an error now says.
-    const p = this.pending.find(
-      (p) =>
-        p.request.id === re &&
-        p.state === "sending" &&
-        (p.request.kind === "text" || p.request.kind === "raw"),
-    );
-    if (!p || !("text" in p.request.payload)) return;
-    this.rejected.add(p.request.rid);
-    const { m } = p.request;
-    // The conversation it was written in, captured at enqueue, even if the agent has moved on.
-    const key =
-      p.request.kind === "text" ? p.request.aim.conv : p.transcript?.key;
-    if (!key) {
-      // Nowhere to put it back: keep it in the send log, refused, with Edit.
-      this.updatePending(p, {
-        state: "done",
-        result: {
-          t: "send.state",
-          rid: p.request.rid,
-          version: p.result?.version ?? 0,
-          at: Date.now(),
-          state: "done",
-          outcome: "refused",
-        },
-      });
-      void this.persistPending();
-      return "unplaced";
-    }
-    this.pending = this.pending.filter((row) => row !== p);
-    void this.persistPending();
-    const id = conversationID(m, key);
-    const draft = this.drafts[id] ?? "";
-    const text = p.request.payload.text;
-    if (draft.includes(text)) return id;
-    this.drafts = { ...this.drafts, [id]: draft ? `${draft}\n${text}` : text };
-    this.storage.journalDrafts(this.drafts, [id]);
-    void this.storage.set("drafts", this.drafts);
-    return id;
-  }
   refreshPush() {
     const current = this.push.value;
     if (current)
@@ -1953,18 +1523,10 @@ export class HubStore extends HubState {
     this.saveTimer = undefined;
     this.unsaved.clear();
     this.agentsCursor = undefined;
-    this.sendsSince = 0;
     this.device = undefined;
     this.disconnectReads();
     this.drafts = {};
     this.held.clear();
-    this.pending = [];
-    this.inputNotices = {};
-    this.interrupting = {};
-    this.inputRequests.clear();
-    this.inputStatuses.clear();
-    for (const timer of this.interruptTimers.values()) clearTimeout(timer);
-    this.interruptTimers.clear();
     this.forgetLulls();
     this.agents = [];
     this.machines = [];
@@ -2002,7 +1564,6 @@ export class HubStore extends HubState {
     this.agentStops.reset();
   }
   setDraft(text: string) {
-    this.sendNoteState.set(undefined);
     this.agentStops.quiet();
     if (this.route === newAgent) this.agentStart.write(this, text);
     else this.writeDrafts({ ...this.drafts, [this.draftKey]: text });
@@ -2089,19 +1650,14 @@ export class HubStore extends HubState {
       if (removed.some(of)) return false;
       const agent = this.agents.find(of);
       if (!agent) return Date.now() - JSON.parse(value).at < answerWait;
-      if (asksByQuestions(agent)) {
-        if (
-          agent.questions?.some((q) => key.startsWith(answerKey(agent, q.id)))
-        )
-          return true;
-        // Its run has ended: it's kept for the field after Resume.
-        const { run, at } = JSON.parse(value);
-        return (
-          (agent.driver?.state !== "live" || agent.driver.run !== run) &&
-          Date.now() - at < answerWait
-        );
-      }
-      return !!agent.ask && key.startsWith(answerKey(agent, agent.ask.id));
+      if (agent.questions?.some((q) => key.startsWith(answerKey(agent, q.id))))
+        return true;
+      // Its run has ended: it's kept for the field after Resume.
+      const { run, at } = JSON.parse(value);
+      return (
+        (agent.driver?.state !== "live" || agent.driver.run !== run) &&
+        Date.now() - at < answerWait
+      );
     });
     if (kept.length < all.length) this.writeDrafts(Object.fromEntries(kept));
   }
@@ -2125,137 +1681,31 @@ export class HubStore extends HubState {
     this.storage.journalDrafts(rest, [key]);
     void this.storage.set("drafts", rest);
   }
-  private updatePending(p: Pending, changes: Partial<Pending>) {
-    this.pending = this.pending.map((row) =>
-      row.request.rid === p.request.rid ? { ...row, ...changes } : row,
-    );
-  }
-  private persistPending() {
-    return this.storage.set(
-      "pending",
-      this.pending.filter(
-        (p) => p.request.kind !== "interrupt" && p.request.kind !== "keys",
-      ),
-    );
-  }
-  private async enqueue(
-    input: SendInput,
-    label: string,
-    a = this.agent,
-    resendOf?: string,
-    origin: InputOrigin = "keys",
-    chose?: string[],
-    /** What's sent stands in a field, which keeps it if this answers nothing. */
-    inField = false,
-  ) {
-    if (!a) return;
-    const rid = uuid4();
-    // An option answer names its option; a typed answer names nothing; answers to questions
-    // arrive with the labels the card showed.
-    if (
-      !chose &&
-      input.kind === "ask" &&
-      !input.payload.answers &&
-      input.payload.text === undefined
-    )
-      chose = [label];
-    if (input.kind === "interrupt" || input.kind === "keys") {
-      const id = identity(a);
-      this.clearInputNotice(id);
-      this.inputRequests.set(rid, {
-        agent: id,
-        status: a.status,
-        origin,
-        label: origin === "stop" ? "Stop" : label,
-      });
-      if (input.kind === "interrupt")
-        this.interrupting = { ...this.interrupting, [id]: true };
-    }
-    const request: Send = {
-      t: "send",
-      id: this.id(),
-      rid,
-      m: a.m,
-      term: a.term,
-      clientAt: this.now,
-      heldMs: 0,
-      ...input,
-      ...(resendOf ? { resendOf } : {}),
-    };
-    const key =
-      input.kind === "text"
-        ? input.aim.conv
-        : input.kind === "raw"
-          ? this.key
-          : undefined;
-    const gen = key
-      ? this.pages.get(conversationID(a.m, key))?.stream.gen
-      : undefined;
-    const p: Pending = {
-      request,
-      label,
-      ...(chose ? { chose } : {}),
-      createdAt: Date.now(),
-      state: "held",
-      wasOffline: !this.online || this.push.pending,
-      ...(key ? { transcript: { key, ...(gen ? { gen } : {}) } } : {}),
-    };
-    this.retireAnswers(request);
-    this.pending = [...this.pending, p];
-    const saved = await this.persistPending();
-    // Neither saved nor able to go: queued, it would be sent later with its text still in the
-    // field.
-    const stays =
-      saved === false &&
-      inField &&
-      (!this.online || !this.authenticated || this.push.pending) &&
-      this.pending.some((x) => x.request.rid === rid && x.state === "held");
-    if (stays) {
-      this.pending = this.pending.filter((x) => x.request.rid !== rid);
-      void this.persistPending();
-      this.error = notSent(this.online);
-      return;
-    }
-
-    void this.flush();
-    return p;
-  }
   // The field keeps its words until they are saved. Two presses before then must
   // send them once, without blocking a different draft or another agent.
   private submitting = new Set<string>();
-  async compose(text = this.draft, resendOf?: string, preserveDraft = false) {
+  async compose(text = this.draft) {
     const a = this.agent;
-    if (!a) return;
+    if (!a?.box || !isBoxTarget(a.m)) return;
     // The agent keeps its identity when /clear moves the draft.
     const key = JSON.stringify([identity(a), text]);
     if (this.submitting.has(key)) return;
     this.submitting.add(key);
     try {
-      this.sendNoteState.set(undefined);
       this.agentStops.quiet();
       if (this.error === notSent(true) || this.error === notSent(false))
         this.error = "";
       // `/model` or `/effort` alone opens the picker, also while a question is open.
-      if (
-        !preserveDraft &&
-        text === this.draft &&
-        asksPicker(text) &&
-        takesModel(this, a)
-      ) {
+      if (text === this.draft && asksPicker(text) && takesModel(this, a)) {
         this.picking.set(`${a.m}/${a.term}`);
         return this.clearSent(this.draftKey, text);
       }
       // A message takes the agent's comments and, on Host, the draft's files. It can be only
       // those. A command of the harness's takes neither.
       const commands = this.commands.taken(this, a);
-      const whole =
-        a.box &&
-        !preserveDraft &&
-        text === this.draft &&
-        !goesAlone(text, commands);
+      const whole = a.box && text === this.draft && !goesAlone(text, commands);
       // The line under the field says why.
       if (
-        !preserveDraft &&
         this.boxAnswers.mode(a, text) !== "answer" &&
         commandTrouble(this, a, text)?.off
       )
@@ -2275,85 +1725,51 @@ export class HubStore extends HubState {
         this.error = "Too long to send from here, max 16 KB";
         return;
       }
-      // A box agent's message is a `box.send`, with a list of its own (api.md §2.9).
-      if (isBoxTarget(a.m)) {
-        const draftKey = this.draftKey;
-        const inField = !preserveDraft && this.drafts[draftKey] === text;
-        // With a question open, what's written since it came answers it. A file or a comment
-        // can't be part of an answer: with one, it's a message, which waits. So is a command.
+      const draftKey = this.draftKey;
+      const inField = this.drafts[draftKey] === text;
+      // With a question open, what's written since it came answers it. A file or a comment
+      // can't be part of an answer: with one, it's a message, which waits. So is a command.
+      if (
+        inField &&
+        !isCommand(text, commands) &&
+        !files.length &&
+        !written.length &&
+        this.boxAnswers.mode(a, text) === "answer"
+      ) {
+        const said = boxText(text);
         if (
-          inField &&
-          !isCommand(text, commands) &&
-          !files.length &&
-          !written.length &&
-          this.boxAnswers.mode(a, text) === "answer"
-        ) {
-          const said = boxText(text);
-          if (
-            said.trim() &&
-            this.boxAnswers.press(this, a, this.boxAnswers.current(a)!, {
-              text: said,
-            })
-          )
-            return this.clearSent(draftKey, text, a);
-          return;
-        }
-        // Taken before anything is awaited: a second press finds them gone.
-        const sent = files.length
-          ? this.boxFiles.take(this, draftKey)
-          : undefined;
-        if (files.length && !sent) return;
-        const comments = written.length ? takeComments(this, a) : undefined;
-        if (
-          !(await this.boxSends.press(
-            this,
-            a,
-            text,
-            inField || !!sent || !!comments,
-            undefined,
-            sent,
-            comments,
-          ))
-        ) {
-          if (sent) this.boxFiles.putBack(this, draftKey, sent);
-          if (comments) putBackComments(this, a, comments);
-          return;
-        }
-        // The message is saved, comments and all: the draft gives them up.
-        if (comments) this.keepDrafts();
-        if (!preserveDraft) return this.clearSent(draftKey, text, a);
+          said.trim() &&
+          this.boxAnswers.press(this, a, this.boxAnswers.current(a)!, {
+            text: said,
+          })
+        )
+          return this.clearSent(draftKey, text, a);
         return;
       }
-      const input: SendInput = {
-        kind: "text",
-        aim: {
-          conv: this.key,
-          lastPrompt: lastPrompt(
-            this.page?.events ?? [],
-            this.page?.previousPrompt,
-          ),
-          dialog: a.ask?.id ?? null,
-        },
-        payload: { text },
-      };
-      const draftKey = this.draftKey;
-      const inField = !preserveDraft && this.drafts[draftKey] === text;
-      // Capture the aim before the asynchronous durable write.
-      const pending = await this.enqueue(
-        input,
-        text,
-        a,
-        resendOf,
-        undefined,
-        undefined,
-        inField,
-      );
-      if (!pending) return;
-      // A send already rejected while it was being written keeps its draft.
-      const rejected = !!pending && this.rejected.has(pending.request.rid);
-      if (!preserveDraft && !rejected)
-        return this.clearSent(draftKey, text).then(() => pending);
-      return pending;
+      // Taken before anything is awaited: a second press finds them gone.
+      const sent = files.length
+        ? this.boxFiles.take(this, draftKey)
+        : undefined;
+      if (files.length && !sent) return;
+      const comments = written.length ? takeComments(this, a) : undefined;
+      if (
+        !(await this.boxSends.press(
+          this,
+          a,
+          text,
+          inField || !!sent || !!comments,
+          undefined,
+          sent,
+          comments,
+        ))
+      ) {
+        if (sent) this.boxFiles.putBack(this, draftKey, sent);
+        if (comments) putBackComments(this, a, comments);
+        return;
+      }
+      // The message is saved, comments and all: the draft gives them up.
+      if (comments) this.keepDrafts();
+      return this.clearSent(draftKey, text, a);
     } finally {
       // Return clearSent without awaiting it. The field is already empty while
       // storage saves that change, so the next press is a new message.
@@ -2371,222 +1787,6 @@ export class HubStore extends HubState {
     this.drafts = { ...this.drafts, [draftKey]: "" };
     this.storage.journalDrafts(this.drafts, [draftKey]);
     await this.storage.set("drafts", this.drafts);
-  }
-  answer(ask: Ask, option: string, label: string, text?: string) {
-    if (text !== undefined) text = text.trim();
-    const row = ask.options.find((o) => o.n === option);
-    if (!row || !!row.needsText !== (text !== undefined)) return;
-    if (
-      text !== undefined &&
-      (!text ||
-        text.includes("\n") ||
-        text.includes("\r") ||
-        new TextEncoder().encode(text).length > 16384)
-    ) {
-      this.error = "Enter an answer, max 16 KB";
-      return;
-    }
-    if (!this.push.checking && !this.askLocked)
-      return this.enqueue(
-        {
-          kind: "ask",
-          aim: { dialog: ask.id, hash: ask.hash },
-          payload: { option, ...(text !== undefined ? { text } : {}) },
-        },
-        label,
-      );
-  }
-  answerExact(
-    ask: Ask,
-    payload: Extract<SendInput, { kind: "ask" }>["payload"],
-    label: string,
-    chose?: string[],
-  ) {
-    if (!ask.inputSha || this.push.checking || this.askLocked) return;
-    return this.enqueue(
-      {
-        kind: "ask",
-        aim: {
-          dialog: ask.id,
-          inputSha: ask.inputSha,
-          ...(ask.hold ? {} : { hash: ask.hash }),
-        },
-        payload,
-      },
-      label,
-      undefined,
-      undefined,
-      "ask",
-      chose,
-    );
-  }
-  answerQuestions(ask: Ask, answers: AskAnswer[], chose: string[]) {
-    return this.answerExact(ask, { answers }, "Send answers", chose);
-  }
-  /** The words of an answer receipt, without its time. "You" is this client's own record of
-   * sending the answer, never a device name; the hub labels a structured answer "your answers"
-   * (internal/hub/approvals/service.go, questionReceipt), which names nothing. */
-  receipt(answered: NonNullable<Agent["answered"]>): {
-    lead: string;
-    label?: string;
-  } {
-    if (answered.elsewhere) return { lead: "Answered at the terminal" };
-    const own = this.ownAnswer(answered.dialog);
-    if (own) {
-      if (own.typed) return { lead: "You typed an answer" };
-      return own.chose.length
-        ? { lead: "You chose", label: own.chose.join(", ") }
-        : { lead: "You answered" };
-    }
-    if (answered.typed) return { lead: `${answered.by} typed an answer` };
-    if (answered.label === "your answers")
-      return { lead: `${answered.by} answered` };
-    return { lead: `${answered.by} chose`, label: answered.label };
-  }
-  /** What this device sent for an Ask, if the hub took it: the labels it chose, or that it typed.
-   * Only the hub's own word counts: `sending` (its input is in flight) or a delivered or
-   * unconfirmed result. Our local "sending" also covers `accepted`, which a refusal can still
-   * follow, and a cancelled, held, refused or expired attempt never answered. The hub's record
-   * names no sender (service.go labels every structured answer "your answers"), so nothing in it
-   * can stand in for that evidence. A finished attempt wins over one still sending. */
-  private ownAnswer(
-    dialog: string,
-  ): { chose: string[]; typed: boolean } | undefined {
-    const taken = this.pending.filter(
-      (p) =>
-        p.request.kind === "ask" &&
-        p.request.aim.dialog === dialog &&
-        !p.dismissed &&
-        (p.result?.state === "sending" ||
-          (p.result?.state === "done" &&
-            (p.result.outcome === "delivered" ||
-              p.result.outcome === "unconfirmed"))),
-    );
-    const p =
-      taken.find((p) => p.result?.state === "done") ?? taken[taken.length - 1];
-    if (!p || p.request.kind !== "ask") return;
-    const { payload } = p.request;
-    const typed = payload.answers
-      ? payload.answers.every((a) => !a.picks.length)
-      : payload.text !== undefined;
-    return { chose: p.chose ?? [], typed };
-  }
-  private async flush() {
-    if (
-      this.flushing ||
-      !this.online ||
-      !this.authenticated ||
-      this.push.pending
-    )
-      return;
-    this.flushing = true;
-    try {
-      while (this.online) {
-        const p = this.pending.find((p) => p.state === "held" && !p.dismissed);
-        if (!p) break;
-        const request = {
-          ...p.request,
-          heldMs: p.wasOffline ? Math.max(0, Date.now() - p.createdAt) : 0,
-        };
-        if (
-          (p.request.kind === "keys" || p.request.kind === "interrupt") &&
-          p.wasOffline
-        ) {
-          this.pending = this.pending.filter(
-            (row) => row.request.rid !== p.request.rid,
-          );
-          this.inputRequests.delete(p.request.rid);
-          this.interruptDone(identity(p.request));
-          this.error =
-            "Keys need a live connection. Check the screen and tap again.";
-          continue;
-        }
-        this.updatePending(p, {
-          state: "sending",
-          request,
-          ...(this.device === undefined ? {} : { sentAs: this.device }),
-        });
-        await this.persistPending();
-        if (!this.online) {
-          this.updatePending(p, { state: "held", wasOffline: true });
-          await this.persistPending();
-          break;
-        }
-        this.send(request);
-      }
-    } finally {
-      this.flushing = false;
-    }
-  }
-  checkDelivery(p: Pending) {
-    p = this.pending.find((row) => row.request.rid === p.request.rid) ?? p;
-    if (this.online)
-      this.send({ t: "send.verify", id: this.id(), rid: p.request.rid });
-  }
-  async resend(p: Pending, confirmed = false) {
-    p = this.pending.find((row) => row.request.rid === p.request.rid) ?? p;
-    if (
-      !confirmed ||
-      !canSendAgain(p.result) ||
-      p.request.kind !== "text" ||
-      !this.agent ||
-      identity(this.agent) !== identity(p.request) ||
-      this.key !== p.request.aim.conv
-    )
-      return;
-    await this.compose(
-      p.request.payload.text,
-      p.result?.state === "done" && p.result.outcome === "unknown"
-        ? p.request.rid
-        : undefined,
-    );
-  }
-  retry(p: Pending) {
-    const current = this.pending.find(
-      (row) => row.request.rid === p.request.rid,
-    );
-    const a = this.agents.find(
-      (agent) => identity(agent) === identity(p.request),
-    );
-    if (
-      a &&
-      current &&
-      !current.dismissed &&
-      current.request.kind === "text" &&
-      current.result?.state === "done" &&
-      current.result.outcome === "refused" &&
-      current.result.reason === "conversation_moved"
-    ) {
-      const { aim, payload } = current.request;
-      this.updatePending(current, { dismissed: true });
-      void this.enqueue(
-        {
-          kind: "text",
-          aim: {
-            conv: aim.conv,
-            lastPrompt: current.result.detail?.latest ?? aim.lastPrompt,
-            dialog: null,
-            confirmMoved: true,
-          },
-          payload,
-        },
-        payload.text,
-        a,
-      );
-    }
-  }
-  cancel(p: Pending) {
-    p = this.pending.find((row) => row.request.rid === p.request.rid) ?? p;
-    if (p.state === "held") {
-      this.updatePending(p, { dismissed: true, state: "done" });
-      void this.persistPending();
-    } else this.send({ t: "send.cancel", id: this.id(), rid: p.request.rid });
-  }
-  edit(p: Pending) {
-    p = this.pending.find((row) => row.request.rid === p.request.rid) ?? p;
-    this.setDraft([this.draft, p.label].filter(Boolean).join("\n"));
-    this.updatePending(p, { dismissed: true });
-    void this.persistPending();
   }
   fetchMore(handle: string) {
     if (!this.machine || !this.key || !this.online) return;
@@ -2674,40 +1874,6 @@ export class HubStore extends HubState {
       before: page.start,
       budget: { bytes: 65536, turns: 3 },
     });
-  }
-  keypress(
-    key: Key,
-    origin: InputOrigin = "keys",
-    label = key === "Escape" ? "Esc" : key === "ctrl+c" ? "^C" : key,
-  ) {
-    const a = this.agent;
-    if (!a || !this.online) return;
-    if (key === "Escape" || key === "ctrl+c") {
-      if (this.interruptPending) return;
-      return this.enqueue(
-        {
-          kind: "interrupt",
-          aim: { ...(a.conv ? { conv: a.conv.key } : {}) },
-          payload: { key },
-        },
-        label,
-        a,
-        undefined,
-        origin,
-      );
-    } else if (a.ask && a.ask.state !== "unknown") {
-      return this.enqueue(
-        {
-          kind: "keys",
-          aim: { dialog: a.ask.id, exact: a.ask.exact },
-          payload: { keys: [key], count: 1 },
-        },
-        label,
-        a,
-        undefined,
-        origin,
-      );
-    }
   }
   toggleMachine(m: string) {
     this.setFold(m, !this.folded[m]);

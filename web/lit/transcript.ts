@@ -1,15 +1,13 @@
-import { carryOpen, saidByUser } from "./own-fold.ts";
 import "./age.ts";
 import { SignalWatcher } from "@lit-labs/signals";
-import { canSendAgain, recoveryText } from "../shared/recovery.ts";
 import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { keyed } from "lit/directives/keyed.js";
 import { ref } from "lit/directives/ref.js";
 import { repeat } from "lit/directives/repeat.js";
 import type { Page, TranscriptEvent } from "../shared/protocol.ts";
-import type { HubStore, Pending } from "./model.ts";
-import { echoCovered, transcriptRange } from "./model.ts";
+import type { HubStore } from "./model.ts";
+import { transcriptRange } from "./model.ts";
 import "./event.ts";
 import { blocks } from "./blocks.ts";
 import { folds, foldView, noFolds } from "./fold.ts";
@@ -17,18 +15,14 @@ import type { FoldLine, Folds, FoldView } from "./fold.ts";
 import { starts } from "./answers.ts";
 import { clearedAbove } from "./clear-view.ts";
 import { placeKey } from "./grouping.ts";
-import { inputNotice } from "./input-notice.ts";
 import { line2Says } from "./plain-line.ts";
-import { asOf, time } from "./presentation.ts";
+import { asOf } from "./presentation.ts";
 import { startedBy, subagentOf } from "./subagent.ts";
 import { subagentEmpty, subagentWorking } from "./subagent-view.ts";
 import { taskLine } from "./task-line.ts";
 import { leftLine } from "./left-line.ts";
-import { icon, marked } from "./icons.ts";
-import { boxHold } from "./boxes.ts";
 import { boxEnd, closedQuestions, loginNotice } from "./box-end.ts";
 import { boxPending } from "./box-send-view.ts";
-import { goesInMidTurn } from "./harness.ts";
 import { isBoxTarget } from "../shared/box-address.ts";
 import { indexAt, offsets, turns } from "./window.ts";
 import type { Turn } from "./window.ts";
@@ -110,54 +104,6 @@ function sameHeight(a: TranscriptEvent, b: TranscriptEvent) {
   return a === b || (!!a.uid && a.uid === b.uid);
 }
 
-function receiptLead(r: { lead: string; label?: string }) {
-  return r.label ? html`${r.lead} <b>${r.label}</b>` : r.lead;
-}
-
-function pendingView(p: Pending, model: HubStore) {
-  const result = p.result;
-  const refused = result?.state === "done" && result.outcome !== "delivered";
-  const reason = result?.state === "done" ? result.reason : undefined;
-  return html`<article
-    class="pending-message"
-    data-testid="pending-message"
-    data-rid=${p.request.rid}
-    data-state=${p.state}
-  >
-    <div class="msg-user pending">
-      ${saidByUser(model, p.label, `pending:${p.request.rid}`)}
-    </div>
-    <div class="msg-meta">
-      ${p.state === "sending" ? html`<span class="spinner" aria-hidden="true"></span>` : nothing}
-      ${p.state === "held" ? marked("◷ Held on this device") : p.state === "queued" ? marked(model.agent?.box ? `◷ Waiting · goes in ${goesInMidTurn(model, model.agent) ? "at a safe point" : "after this turn"}` : "◷ Queued · sends when the turn ends") : p.state === "done" ? (p.result?.state === "done" && p.result.outcome === "delivered" ? `✓ ${model.agent?.box ? "Taken by the agent" : "Sent"} ${time(p.result.at)}` : "Delivery receipt") : "Sending…"}
-      ${!refused && (p.state === "held" || p.state === "queued") ? html`<button class="btn btn-quiet" data-once @click=${() => model.cancel(p)}>Cancel</button>` : nothing}
-    </div>
-    ${
-      refused
-        ? html`<div
-            data-testid="send-refusal"
-            data-reason=${reason ?? result.outcome}
-            class="refusal"
-            role="alert"
-            aria-live="assertive"
-          >
-            ${p.oldDevice === "queued" ? "May still be waiting at the hub: this device was paired again. Sending again could send it twice." : p.oldDevice ? "May not have arrived: this device was paired again. Check the screen before sending again." : reason === "conversation_moved" ? "Not sent: A new prompt arrived from another device." : recoveryText(result)}
-            ${
-              result.outcome === "unknown" || result.outcome === "unconfirmed"
-                ? html` ${result.outcome === "unknown" && p.request.kind === "text" ? html`<button ?disabled=${!model.online} @click=${() => model.checkDelivery(p)}>Check delivery</button>` : nothing}
-                  ${p.request.kind === "text" ? html`<button data-testid="send-again" ?disabled=${!canSendAgain(result) || !model.online} @click=${() => model.resend(p, window.confirm("It may already be there. Send again?"))}>Send again</button>` : nothing}`
-                : nothing
-            }
-            ${reason === "conversation_moved" ? html`<button data-testid="send-anyway" data-once @click=${() => model.retry(p)}>Send anyway</button>` : nothing}
-            <button class="text-button" @click=${() => model.edit(p)}>
-              Edit
-            </button>
-          </div>`
-        : nothing
-    }
-  </article>`;
-}
-
 /** When the latest of these was written. */
 const newest = (events: TranscriptEvent[]) =>
   events.reduce((at, e) => Math.max(at, (e.ts && Date.parse(e.ts)) || 0), 0);
@@ -214,8 +160,6 @@ function startPlaces() {
 export class HubTranscript extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor model!: HubStore;
   @state() accessor following = true;
-  private workingSince = 0;
-  private workingKey = "";
   private previousEvents: TranscriptEvent[] | undefined;
   private previousPending = 0;
   private previousKey = "";
@@ -751,14 +695,6 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       if (page && this.previousEvents && page.events !== this.previousEvents)
         this.findPlace(page);
     }
-    const workingKey = `${this.model.route}:${this.model.entryVersion}:${this.model.online}`;
-    const newRow = workingKey !== this.workingKey;
-    this.workingKey = workingKey;
-    if (this.model.agent?.status !== "working" || newRow) {
-      this.workingSince = 0;
-    }
-    if (this.model.agent?.status === "working" && !this.workingSince)
-      this.workingSince = Date.now();
     const goTo = this.endSeek();
     const events = this.shown?.events;
     const virtual = !!events && events.length > 150;
@@ -828,8 +764,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     const events = this.model.page?.events,
       key = this.scrollKey;
     const changed = events !== this.previousEvents;
-    const sent =
-      this.model.sends.length + this.model.boxSends.of(this.model.agent).length;
+    const sent = this.model.boxSends.of(this.model.agent).length;
     const pendingChanged = sent > this.previousPending;
     const navigation = key !== this.previousKey;
     this.previousKey = key;
@@ -965,30 +900,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
           <span class="mark mark--working" aria-hidden="true"></span
           ><span class="working-text"
             >Working${age ? html` · ${age}` : nothing}${line ? ` · ${line}` : nothing}</span
-          >${
-            // A box agent's Stop takes Send's place (app.ts).
-            m.online && !boxHold(m, m.agent) && !isBoxTarget(m.agent.m)
-              ? html`<button
-                  type="button"
-                  class="btn btn-quiet stop"
-                  data-testid="stop"
-                  data-once
-                  aria-label="Stop (sends Esc)"
-                  title="Stop: sends Esc to the agent"
-                  aria-disabled=${m.interruptPending}
-                  @click=${async () => {
-                    if (
-                      m.interruptPending ||
-                      Date.now() - this.workingSince < 600
-                    )
-                      return;
-                    void m.keypress("Escape", "stop");
-                  }}
-                >
-                  ${m.interruptPending ? html`<span class="spinner"></span>Stopping…` : html`${icon("stop")}Stop`}
-                </button>`
-              : nothing
-          }
+          >
         </div>`
       : this.folds.ended
         ? html`<div class="ended-room"></div>`
@@ -1033,7 +945,6 @@ export class HubTranscript extends SignalWatcher(LitElement) {
           : awayLine(away));
     const sub = page && !events.length ? subagentOf(m) : undefined;
     const opening = !page && !waiting && !unstarted && !cannot && !m.refusal;
-    // Terminal Stop lives in the working row. Keep it available on a slow connection.
     const loading =
       opening && !own
         ? keyed(
@@ -1046,7 +957,6 @@ export class HubTranscript extends SignalWatcher(LitElement) {
               >
                 <span class="spinner" aria-hidden="true"></span>
               </div>
-              ${agent && !agent.box && !isBoxTarget(agent.m) ? this.renderTurn() : nothing}
             </div>`,
           )
         : nothing;
@@ -1073,27 +983,13 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       }
       ${closedQuestions(m)}
       ${repeat(
-        m.sends
-          .filter((p) => p.request.kind === "text" || p.request.kind === "raw")
-          .filter((p) => {
-            const { echo } = p;
-            if (echo)
-              carryOpen(m, `pending:${p.request.rid}`, (e) => e.id === echo);
-            return !echoCovered(p, page);
-          }),
-        // Keyed: a row keeps its own Cancel, so the next one up is a different button.
-        (p) => p.request.rid,
-        (p) => pendingView(p, m),
-      )}
-      ${repeat(
         m.boxSends.of(m.agent),
         (row) => row.rid,
         (row) => boxPending(m, row, events),
       )}
-      ${m.agent?.answered ? html`<div class="receipt" role="status" aria-live="polite" data-testid="ask-receipt"><span class="ok">✓</span><span>${receiptLead(m.receipt(m.agent.answered))} · ${time(m.agent.answered.at)}</span></div>` : nothing}
       ${opening ? nothing : this.renderWorking()}
       ${page?.liveness.reason === "limited" && m.online && !m.refusal ? html`<p class="skeleton" role="status">Live text is held back until the turn ends.</p>` : nothing}
-      ${loginNotice(m)} ${boxEnd(m)} ${inputNotice(m, "stop")}
+      ${loginNotice(m)} ${boxEnd(m)}
     </div>`;
   }
   protected render() {

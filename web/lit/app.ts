@@ -95,7 +95,7 @@ import type { TranscriptEvent } from "../shared/protocol.ts";
 import { consumePushOpen } from "../client/index.ts";
 import { Connection } from "./connection.ts";
 import "./pairing.ts";
-import { echoCovered, identity, HubStore } from "./model.ts";
+import { identity, HubStore } from "./model.ts";
 import { trouble as boxTrouble } from "./box-send-view.ts";
 import { recallStep, spoken } from "./recall.ts";
 import type { Recalled } from "./recall.ts";
@@ -461,15 +461,13 @@ export class HubApp extends SignalWatcher(LitElement) {
         "[data-testid=composer-input]",
       );
     if (a && `${a.m}/${a.term}` === this.cursorFor) {
-      if (!a.ask) {
-        if (!field) return;
-        // Not from where the reader has gone meanwhile.
-        const at = document.activeElement;
-        if (at === document.body || at === this.cursorFrom) {
-          field.focus();
-          field.setSelectionRange(field.value.length, field.value.length);
-          cameByItself(field);
-        }
+      if (!field) return;
+      // Not from where the reader has gone meanwhile.
+      const at = document.activeElement;
+      if (at === document.body || at === this.cursorFrom) {
+        field.focus();
+        field.setSelectionRange(field.value.length, field.value.length);
+        cameByItself(field);
       }
     }
     this.cursorFor = "";
@@ -782,13 +780,6 @@ export class HubApp extends SignalWatcher(LitElement) {
       events = m.page?.events ?? [];
     // A message that failed wasn't said: it has Edit on its line, and no place in the order.
     const said = spoken(events, [
-      ...m.sends.flatMap((p) =>
-        p.request.kind === "text" &&
-        !(p.result?.state === "done" && p.result.outcome !== "delivered") &&
-        !echoCovered(p, m.page)
-          ? [p.request.payload.text]
-          : [],
-      ),
       ...m.boxSends.of(m.agent).flatMap((x) => {
         const echo = x.state?.promptUid;
         return boxTrouble(m, x) ||
@@ -919,13 +910,6 @@ export class HubApp extends SignalWatcher(LitElement) {
     const m = this.hub,
       a = m.agent;
     if (!a) return nothing;
-    if (!m.composerShown)
-      return html`<div class="ended">
-        Transcript unavailable.
-        <button @click=${() => this.navigate("/history")}>
-          Open in History
-        </button>
-      </div>`;
     // As once the hub lists it as stopping: the turn's Stop goes, and nothing more is sent.
     const held = m.agentStops.underWay(a)
       ? "Can't send: the agent is stopping"

@@ -1733,25 +1733,6 @@ hub-own-words,
   padding: 0 var(--space-2);
   font-size: var(--text-sm);
 }
-.receipt {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
-  color: var(--text-muted);
-}
-.receipt > span:last-child {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.receipt b {
-  color: var(--text);
-  font-weight: var(--weight-medium);
-}
-.receipt .ok {
-  color: var(--ok);
-}
 
 /* tool steps: one bordered group, one row per step, folded by default */
 /* Tool steps are T3 Code's work log: quiet muted rows, no box around them. */
@@ -2284,19 +2265,6 @@ div.step--said:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Stop: sends Esc (loose aim) while the agent works; quiet, 44 px tall, at the row's right end */
-.working-row .stop {
-  flex: none;
-  min-height: var(--target);
-  min-width: 64px;
-  padding: 0 var(--space-3);
-  gap: var(--space-1);
-  font-size: var(--text-sm);
-}
-.working-row .stop svg {
-  width: 16px;
-  height: 16px;
-}
 /* What runs in the background, under "Working": a line, and opened, a row for each. */
 .tasks {
   font-size: var(--text-sm);
@@ -2699,16 +2667,8 @@ hub-ask > .ask[data-collapsed="false"] {
   border-radius: var(--radius-2xl);
   background: var(--attention-bg);
 }
-.ask[data-collapsed="true"][data-state="changed"] .ask-head {
-  border-color: var(--attention);
-  box-shadow: inset 0 0 0 1px var(--attention);
-}
 .ask[data-collapsed="true"][data-state="refused"] .ask-head {
   border-color: var(--danger-border);
-}
-.bar-status--attention {
-  color: var(--attention-text);
-  font-weight: var(--weight-strong);
 }
 .bar-status--danger {
   color: var(--danger);
@@ -2720,21 +2680,8 @@ hub-ask > .ask[data-collapsed="false"] {
   line-height: var(--leading-prose);
   font-weight: var(--weight-strong);
 }
-.ask-subject {
-  margin-top: var(--space-2);
-  max-height: 30dvh;
-  overflow: auto;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-sm);
-  background: var(--bg-content);
-  border: 1px solid var(--border-subtle);
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 /* Options are T3 Code's question rows: no box, a 16 px radio (18 px on touch), the label at
-   14 px medium, the description at 11 px muted, the keycap at the right edge. Select, then Send:
+   14 px medium, the description at 11 px muted. Select, then Send:
    the chosen row keeps a light fill and a filled radio. */
 .options {
   display: grid;
@@ -2767,35 +2714,18 @@ hub-ask > .ask[data-collapsed="false"] {
   background: var(--bg-hover);
 }
 .opt > input,
-.opt > .radio,
 .opt-pick > input {
   grid-column: 1;
   grid-row: 1;
 }
-.opt > .label,
-.opt-reason-pick > .label {
+.opt > .label {
   grid-column: 2;
   grid-row: 1;
 }
-.opt > .tag {
-  grid-column: 3;
-  grid-row: 1;
-}
-.opt > kbd,
-.opt-reason-pick > kbd {
-  grid-column: 4;
-  grid-row: 1;
-  justify-self: end;
-}
-.opt-reason-pick > .radio {
-  grid-column: 1;
-  grid-row: 1;
-}
-.opt > span:empty:not(.radio) {
+.opt > span:empty {
   display: none;
 }
-.opt input,
-.radio {
+.opt input {
   appearance: none;
   box-sizing: border-box;
   flex: none;
@@ -2809,8 +2739,7 @@ hub-ask > .ask[data-collapsed="false"] {
   border-radius: var(--radius-full);
   background: var(--bg-card);
 }
-.opt input:checked,
-[aria-checked="true"] > .radio {
+.opt input:checked {
   border-color: var(--accent);
   background: radial-gradient(
     circle,
@@ -2829,21 +2758,13 @@ hub-ask > .ask[data-collapsed="false"] {
   line-height: var(--leading-ui);
   font-weight: var(--weight-medium);
 }
-.opt .tag {
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
-  color: var(--text-muted);
-}
 .opt .why {
   grid-column: 2 / 5;
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   color: var(--text-muted);
 }
-.opt .why--widen {
-  color: var(--attention-text);
-}
-/* typed-answer row: radio (+ keycap), then a real bordered field whose placeholder is the option label.
+/* typed-answer row: radio, then a real bordered field whose placeholder is the option label.
    The field is a 44 px target; one line makes a 52 px row (4 + 44 + 4). It grows to --answer-max-lines (4), then scrolls. */
 .opt--text {
   grid-template-columns: auto minmax(0, 1fr);
@@ -2864,14 +2785,12 @@ hub-ask > .ask[data-collapsed="false"] {
 /* Forced colours drop the filled disc: the chosen radio becomes a thick Highlight ring, as T3
    Code uses Highlight there. */
 @media (forced-colors: active) {
-  .opt input,
-  .radio {
+  .opt input {
     forced-color-adjust: none;
     border-color: CanvasText;
     background: Canvas;
   }
-  .opt input:checked,
-  [aria-checked="true"] > .radio {
+  .opt input:checked {
     border: 5px solid Highlight;
     background: HighlightText;
   }
@@ -2884,9 +2803,6 @@ hub-ask > .ask[data-collapsed="false"] {
   height: calc(var(--target) + 2 * var(--space-1));
   padding: 0;
   cursor: pointer;
-}
-.opt-pick kbd {
-  flex: none;
 }
 .opt .answer {
   display: block;
@@ -2986,34 +2902,11 @@ hub-ask > .ask[data-collapsed="false"] {
 .ask-actions[hidden] {
   display: none;
 }
-.ask-actions .ask-release {
-  min-width: 0;
-  white-space: normal;
-}
-.ask-actions .btn-quiet {
-  padding: 0 var(--space-1);
-}
-/* Only "Answer at the terminal" gives way. */
-.ask-actions .btn-quiet:not(.ask-release) {
-  flex: none;
-}
 .ask-actions .btn-primary {
   flex: none;
   min-width: 120px;
   padding: 0 var(--space-3);
 }
-/* Where choosing changes Send's words, it is as wide as the longest of them all along. */
-.ask-actions .btn-primary[data-widest] {
-  flex-direction: column;
-  gap: 0;
-}
-.ask-actions .btn-primary[data-widest]::after {
-  content: attr(data-widest);
-  height: 0;
-  overflow: hidden;
-  visibility: hidden;
-}
-/* A narrow phone: Send gives a little, and "Answer at the terminal" wraps to make room. */
 @media (max-width: 380px) {
   .ask-actions .btn-primary {
     min-width: 88px;
@@ -3022,44 +2915,14 @@ hub-ask > .ask[data-collapsed="false"] {
   .ask .ask-actions .count {
     margin-right: 0;
   }
-  .ask .ask-actions .ask-release {
-    padding: 0;
-  }
   /* An empty spacer still costs a gap. */
   .ask .ask-actions .spacer {
     margin-left: calc(-1 * var(--space-1));
   }
 }
-/* On the narrowest the gaps go to the words of "Answer at the terminal". */
 @media (max-width: 340px) {
   .ask-actions .btn-primary {
     padding: 0 calc(var(--space-1) + var(--space-0));
-  }
-  .ask .ask-actions .btn-quiet:not(:first-of-type) {
-    margin-left: calc(-1 * var(--space-1));
-  }
-  .ask .ask-actions .ask-release {
-    margin-right: calc(-1 * var(--space-1));
-  }
-}
-/* On a phone a count of answers, "Answer at the terminal" and Send don't fit one line: the count,
-   or the hint in its place, gets a line of its own above the buttons. */
-@media (max-width: 430px) {
-  .ask[data-collapsed="false"] .ask-actions:has(.ask-release):has(.count) {
-    padding-top: var(--space-5);
-  }
-  /* The hint is drawn for a mouse only, and needs that line also where there is no count. */
-  @media (pointer: fine) {
-    .ask[data-collapsed="false"]
-      .ask-actions:has(.ask-release):has(.ask-hint:not(:empty)) {
-      padding-top: var(--space-5);
-    }
-  }
-  .ask .ask-actions:has(.ask-release) :is(.count, .ask-hint:not(:empty)) {
-    position: absolute;
-    top: var(--space-1);
-    right: var(--space-2);
-    margin: 0;
   }
 }
 /* With a mouse the card's buttons are T3 Code's 36 px controls. */
@@ -3081,10 +2944,6 @@ hub-ask > .ask[data-collapsed="false"] {
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
 }
-.ask-note--attention {
-  background: var(--attention-bg);
-  border: 1px solid var(--attention-border);
-}
 .ask-note--danger {
   background: var(--danger-bg);
   border: 1px solid var(--danger-border);
@@ -3096,18 +2955,11 @@ hub-ask > .ask[data-collapsed="false"] {
 .ask-note--above {
   margin-bottom: var(--space-2);
 }
-.ask[data-state="sending"] .opt,
-.ask[data-state="held"] .opt,
-.ask[data-state="changed"] .opt {
+.ask[data-state="sending"] .opt {
   cursor: default;
 }
-.ask[data-state="sending"] .opt:not(:has(input:checked)),
-.ask[data-state="held"] .opt:not(:has(input:checked)) {
+.ask[data-state="sending"] .opt:not(:has(input:checked)) {
   color: var(--text-muted);
-}
-.ask[data-collapsed="false"][data-state="changed"] {
-  outline: 2px solid var(--attention-border);
-  outline-offset: -2px;
 }
 .spinner {
   width: 16px;
@@ -4016,10 +3868,6 @@ p {
 .history-row .row-line2 {
   grid-column: 1;
 }
-.history-away {
-  font-size: var(--text-sm);
-  color: var(--text-muted);
-}
 .history-line {
   display: flex;
 }
@@ -4059,17 +3907,6 @@ hub-transcript .skeleton {
 }
 .away-note {
   padding-inline: var(--space-3);
-}
-.away-line {
-  display: flex;
-  white-space: nowrap;
-}
-.away-line > :first-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.away-line > :last-child {
-  flex: none;
 }
 .pairing {
   max-width: var(--measure);
@@ -5060,11 +4897,6 @@ hub-event:has([data-kind="agent-notice"])
 }
 .opt {
   text-align: left;
-}
-.opt[aria-checked="true"],
-.opt[data-selected="true"] {
-  background: var(--bg-selected);
-  color: var(--text);
 }
 .opt-pick {
   border: 0;
@@ -7335,177 +7167,9 @@ hub-sent-comments .text-button {
   }
 }
 
-/* ---------- exact approvals: structured subjects ---------- */
-.xs,
-.xs .dl > span:last-child,
-.ask[data-source="hook"] .qblock {
+.ask .qblock {
   unicode-bidi: isolate;
 }
-.xs-code,
-.ask[data-source="hook"] .ask-subject,
-.ask[data-source="hook"] .preview pre {
-  unicode-bidi: plaintext;
-}
-
-.xs {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  margin-top: var(--space-2);
-}
-.xs-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 var(--space-3);
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
-  color: var(--text-muted);
-}
-.xs-tags code {
-  font-size: var(--text-sm);
-  color: var(--text);
-}
-.xs-label {
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
-  font-weight: var(--weight-strong);
-  color: var(--text-muted);
-}
-.xs-code {
-  margin: 0;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--bg-content);
-  font: var(--text-sm) / var(--leading-sm) var(--font-mono);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.xs-code .k {
-  color: var(--accent-text);
-}
-.xs-code .p {
-  color: var(--text-muted);
-}
-.xs-more {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: var(--target);
-  margin: calc(-1 * var(--space-2)) 0;
-  font-size: var(--text-sm);
-  color: var(--text-muted);
-}
-.xs-more .btn-quiet {
-  min-height: var(--target);
-  padding: 0;
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-}
-.xs-more .xs-tags {
-  display: block;
-  margin-left: auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.xs-more .btn-quiet + .xs-tags {
-  padding-left: var(--space-3);
-}
-/* collapsed subjects are clipped at whole visual lines; JS shows "Show all · N lines" only when the content overflows */
-.xs-code > .clip {
-  display: block;
-  max-height: calc(var(--cmd-lines) * var(--leading-sm));
-  overflow: hidden;
-}
-.xs-code--data > .clip {
-  max-height: calc(var(--code-lines) * var(--leading-sm));
-}
-.diff.clip {
-  max-height: calc(var(--code-lines) * var(--leading-sm) + 35px);
-} /* 1 + 33 (file header) + 1 */
-.diff.clip--bare {
-  max-height: calc(var(--code-lines) * var(--leading-sm) + 2px);
-}
-.xs,
-.preview,
-.xs-code {
-  tab-size: 4;
-}
-
-.xs-url {
-  font: var(--text-sm) / var(--leading-sm) var(--font-mono);
-  overflow-wrap: anywhere;
-  color: var(--text-muted);
-}
-.xs-url b {
-  color: var(--text);
-  font-weight: var(--weight-strong);
-}
-.xs-quote {
-  padding: 12px;
-  border-left: 2px solid var(--border);
-  font-size: var(--text-md);
-  line-height: var(--leading-prose);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.xs .diff-file {
-  min-height: 32px;
-}
-.dl--code {
-  grid-template-columns:
-    calc(var(--digits, 4ch) + var(--space-1) + var(--space-2))
-    minmax(0, 1fr);
-}
-.dl--code .n {
-  padding-right: var(--space-2);
-}
-.xs .steps {
-  background: var(--bg-content);
-}
-.prov {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
-  color: var(--text-muted);
-}
-.ask .prov {
-  margin-top: var(--space-1);
-}
-.prov b {
-  color: var(--text);
-  font-weight: var(--weight-strong);
-}
-
-/* deny with an optional reason: the field appears inside the selected deny row */
-.opt .reason {
-  grid-column: 2 / 5;
-  display: block;
-  width: 100%;
-  min-height: var(--target);
-  max-height: calc(var(--answer-max-lines) * var(--leading-input) + 20px);
-  margin-top: var(--space-1);
-  padding: 9px 10px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--bg-content);
-  font-size: var(--text-input);
-  line-height: var(--leading-input);
-  resize: none;
-  field-sizing: content;
-  overflow-y: auto;
-  cursor: text;
-}
-.opt .reason::placeholder {
-  color: var(--text-muted);
-  opacity: 1;
-}
-
-/* ---------- exact questions: header chip, descriptions, multi-select, previews ---------- */
 .qchip {
   display: block;
   color: var(--text-muted);
@@ -7546,82 +7210,12 @@ hub-sent-comments .text-button {
 .qgrid .options {
   margin-top: 0;
 }
-/* side by side when the card is at least 600 px wide (desktop dock), stacked below that (phone) */
-.ask-body {
-  container-type: inline-size;
-}
-@container (min-width: 600px) {
-  .qgrid--preview {
-    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
-    column-gap: var(--space-3);
-    align-items: start;
-  }
-}
-.preview {
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--bg-content);
-  overflow: hidden;
-}
-.preview-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: 32px;
-  padding: 0 var(--space-3);
-  border-bottom: 1px solid var(--border-subtle);
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
-  color: var(--text-muted);
-}
-.preview-head b {
-  color: var(--text);
-  font-weight: var(--weight-strong);
-}
-.preview pre {
-  margin: 0;
-  max-height: calc(
-    var(--preview-lines) * var(--leading-sm) + 2 * var(--space-2)
-  );
-  overflow: auto;
-  padding: var(--space-2) var(--space-3);
-  font: var(--text-sm) / var(--leading-sm) var(--font-mono);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 .ask-actions .count {
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   color: var(--text-muted);
   margin-right: var(--space-2);
   font-variant-numeric: tabular-nums;
-}
-
-/* ---------- new Ask card states: unknown (machine lost) and fallen back to the screen ---------- */
-.ask[data-state="unknown"] .opt {
-  cursor: default;
-  color: var(--text-muted);
-}
-.ask[data-collapsed="true"][data-state="unknown"] .ask-head {
-  border-color: var(--border);
-  background: var(--bg-subtle);
-}
-.ask[data-collapsed="true"][data-state="unknown"] .kind {
-  color: var(--text-muted);
-}
-
-/* A button that is a row of its option: none of a button's own box, which pushed its radio over
-   the label. */
-.opt-reason-pick {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  grid-column: 1 / 5;
-  display: grid;
-  grid-template-columns: subgrid;
-  align-items: center;
-  text-align: left;
-  min-height: var(--target);
 }
 
 .att b,

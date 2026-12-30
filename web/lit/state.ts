@@ -11,7 +11,6 @@ import type {
   Rules,
 } from "../shared/protocol.ts";
 import type { FilePlace } from "../shared/files.ts";
-import type { Pending, InputNotice } from "./model.ts";
 
 /** What a hub that runs boxes says of them in its welcome. */
 export type BoxSupport = NonNullable<
@@ -72,20 +71,6 @@ export function changeOf(state: unknown): ChangePlace | undefined {
 
 /** Observable values only: no DOM, timers, transport or persistence. */
 export class HubState {
-  private _inputNotices = new Signal.State<Record<string, InputNotice>>({});
-  get inputNotices() {
-    return this._inputNotices.get();
-  }
-  set inputNotices(value: Record<string, InputNotice>) {
-    this._inputNotices.set(value);
-  }
-  private _interrupting = new Signal.State<Record<string, boolean>>({});
-  get interrupting() {
-    return this._interrupting.get();
-  }
-  set interrupting(value: Record<string, boolean>) {
-    this._interrupting.set(value);
-  }
   private _agents = new Signal.State<Agent[]>([]);
   get agents() {
     return this._agents.get();
@@ -142,13 +127,6 @@ export class HubState {
   }
   set folded(value: Record<string, boolean>) {
     this._folded.set(value);
-  }
-  private _pending = new Signal.State<Pending[]>([]);
-  get pending() {
-    return this._pending.get();
-  }
-  set pending(value: Pending[]) {
-    this._pending.set(value);
   }
   private _historyFor = new Signal.State("");
   /** What was searched for where `history` was answered: "" for all of it. */

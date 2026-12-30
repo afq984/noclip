@@ -215,16 +215,12 @@ export class LocalData {
           {},
       ).some(Boolean) ||
       Object.keys((await this.get<object>("boxFiles")) ?? {}).length > 0;
-    const pending =
-      (await this.get<{ state: string; dismissed?: boolean }[]>("pending")) ??
-      [];
     const boxSends = await this.get<{
       messages: { state?: unknown; first?: true; rejected?: string }[];
     }>("boxSends");
     const held =
-      pending.filter((p) => p.state === "held" && !p.dismissed).length +
-      (boxSends?.messages.filter((m) => !m.state && !m.first && !m.rejected)
-        .length ?? 0);
+      boxSends?.messages.filter((m) => !m.state && !m.first && !m.rejected)
+        .length ?? 0;
     return [
       drafts ? "your drafts" : "",
       held ? `${held} unsent message${held > 1 ? "s" : ""}` : "",

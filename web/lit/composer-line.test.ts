@@ -21,11 +21,10 @@ const agent = (on: Box, driver: Omit<Driver, "run">) =>
     box: { box: on.box, agent: "a1" },
     driver: { run: "j1", ...driver },
   }) as Agent;
-const model = (on: Box, more: { off?: string; sendNote?: string } = {}) =>
+const model = (on: Box, more: { off?: string } = {}) =>
   ({
     boxes: [on],
     boxSupport: { harnesses: [], ...(more.off ? { off: more.off } : {}) },
-    sendNote: more.sendNote ?? "",
     draftKey: "a1",
     drafts: {},
     boxFiles: { of: () => [] },
@@ -65,12 +64,8 @@ test("boxes being off holds a box's agent, and says nothing of the host's", () =
   assert.equal(boxHold(model(host, off), agent(host, { state: "live" })), "");
 });
 
-test("a refusal of what was sent comes before Resume and before Start box", () => {
-  const sendNote = "Not sent.";
-  const refused = { show: "refused", text: sendNote };
-  assert.deepEqual(line(box, agent(box, ended), { sendNote }), refused);
+test("a stopped box offers Start box", () => {
   const stopped: Box = { ...box, phase: "stopped" };
-  assert.deepEqual(line(stopped, agent(stopped, ended), { sendNote }), refused);
   assert.equal(line(stopped, agent(stopped, ended))?.show, "start-box");
 });
 
