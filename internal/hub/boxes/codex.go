@@ -42,6 +42,11 @@ func (r *router) startCodex(ctx context.Context, i startIntent, msg messaging, i
 		}
 		with := s.codex()
 		with.Programs = msg.programs(s.Box)
+		if with.FullAccess {
+			if with.Project, err = codex.Project.At(ctx, r.place(), with.Folder); err != nil {
+				return client.Command{}, err
+			}
+		}
 		cmd, err := codex.Command(home, with)
 		if err == nil {
 			cmd.Env = append(append(cmd.Env, msg.env(s.Box, s.Job, state)...), in.env...)

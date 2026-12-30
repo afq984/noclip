@@ -1,0 +1,20 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library")
+
+go_library(
+    name = "noclip-ops_lib",
+    srcs = ["main.go"],
+    importpath = "github.com/afq984/noclip/cmd/noclip-ops",
+    visibility = ["//visibility:private"],
+    deps = [
+        "//internal/hub/boxes/codex",
+        "//internal/hub/boxes/ops",
+    ],
+)
+
+go_binary(
+    name = "noclip-ops",
+    embed = [":noclip-ops_lib"],
+    pure = "on",
+    race = "off",
+    visibility = ["//visibility:public"],
+)

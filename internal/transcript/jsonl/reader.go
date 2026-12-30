@@ -292,3 +292,27 @@ func Contained(root, path string) (string, error) {
 
 // IsBoundary reports whether off is a complete row boundary in this snapshot.
 func (r *Reader) IsBoundary(off int64) bool { return off >= 0 && off <= r.End && r.boundary(off) }
+
+// Dense says that a tree of this JSON would have limit values or more, though it can be short.
+func Dense(b []byte, limit int) bool {
+	if len(b) <= limit {
+		return false
+	}
+	quoted, n := false, 0
+	for i := 0; i < len(b); i++ {
+		switch b[i] {
+		case '\\':
+			i++
+		case '"':
+			quoted = !quoted
+		case '[', '{', ',', ':':
+			if !quoted {
+				n++
+				if n >= limit {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}

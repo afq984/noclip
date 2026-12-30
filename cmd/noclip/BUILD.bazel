@@ -47,6 +47,7 @@ go_library(
         ":box_asset",
         ":coordinator_assets",
         ":msg_asset",
+        ":ops_asset",
         "noclip.service",
     ],  # keep
     importpath = "github.com/afq984/noclip/cmd/noclip",
@@ -238,6 +239,13 @@ genrule(
     srcs = ["//cmd/noclip-msg"],
     outs = ["box/noclip-msg"],
     cmd = "cp $(location //cmd/noclip-msg) $@",
+)
+
+genrule(
+    name = "ops_asset",
+    srcs = ["//cmd/noclip-ops"],
+    outs = ["box/noclip-ops"],
+    cmd = "cp $(location //cmd/noclip-ops) $@",
 )
 
 genrule(

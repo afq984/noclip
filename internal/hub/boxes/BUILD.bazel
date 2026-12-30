@@ -15,6 +15,7 @@ go_library(
         "answers.go",
         "aside.go",
         "binds.go",
+        "boxops.go",
         "cards.go",
         "changed.go",
         "claude.go",
@@ -105,6 +106,7 @@ go_library(
         "//internal/hub/boxes/agy",
         "//internal/hub/boxes/claude",
         "//internal/hub/boxes/codex",
+        "//internal/hub/boxes/ops",
         "//internal/hub/changes",
         "//internal/hub/history",
         "//internal/hub/store",
@@ -148,6 +150,7 @@ go_test(
         "bad_output_test.go",
         "binds_test.go",
         "bothways_test.go",
+        "boxops_test.go",
         "changed_test.go",
         "claude_test.go",
         "codex_commands_test.go",
@@ -255,6 +258,7 @@ go_test(
     data = [
         "//cmd/noclip-box",  # keep
         "//cmd/noclip-msg",  # keep
+        "//cmd/noclip-ops",  # keep
         "//internal/hub/boxes/claude:testdata/background-agent.jsonl",  # keep
         "//internal/transcript:testdata",
         "//web/lit:testdata/terminal-lines.json",  # keep
@@ -267,6 +271,7 @@ go_test(
     env = {
         "NOCLIP_BOX_BIN": "$(rootpath //cmd/noclip-box)",
         "NOCLIP_MSG_BIN": "$(rootpath //cmd/noclip-msg)",
+        "NOCLIP_OPS_BIN": "$(rootpath //cmd/noclip-ops)",
         "NOCLIP_CLAUDE_BIN": "$(rootpath @claude_code_linux_amd64//:claude)",
         "NOCLIP_CLAUDE_NEWER_BIN": "$(rootpath @claude_code_newer_linux_amd64//:claude)",
     },  # keep

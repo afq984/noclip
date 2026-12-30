@@ -247,7 +247,7 @@ func entry(ctx context.Context, r *jsonl.Reader, row jsonl.Row) (conv.Entry, err
 		e.Events = []transcript.Event{{ID: transcript.EventID{Off: e.ID}, Kind: "notice", Notice: &transcript.Notice{Code: "row-too-large"}}}
 		return e, nil
 	}
-	if row.TooLarge || dense(row.Data) {
+	if row.TooLarge || jsonl.Dense(row.Data, valueLimit) {
 		return tooLarge()
 	}
 	if again, err := rows.Repeated(ctx, r, row); err != nil || again {
@@ -296,7 +296,7 @@ func linkPrompt(r *jsonl.Reader, off int64, turn string, u *transcript.UserMsg) 
 	if err != nil || !ok {
 		return !ok && err == nil, err
 	}
-	if len(u.Images) != 0 || row.TooLarge || dense(row.Data) {
+	if len(u.Images) != 0 || row.TooLarge || jsonl.Dense(row.Data, valueLimit) {
 		return false, nil
 	}
 	v, err := transcript.Decode(row.Data)
@@ -318,31 +318,6 @@ func linkPrompt(r *jsonl.Reader, off int64, turn string, u *transcript.UserMsg) 
 }
 
 const valueLimit = 1 << 17
-
-// Bound the tree built by transcript.Decode even for a short row made
-// almost entirely of JSON values.
-func dense(b []byte) bool {
-	if len(b) <= valueLimit {
-		return false
-	}
-	quoted, n := false, 0
-	for i := 0; i < len(b); i++ {
-		switch b[i] {
-		case '\\':
-			i++
-		case '"':
-			quoted = !quoted
-		case '[', '{', ',', ':':
-			if !quoted {
-				n++
-				if n >= valueLimit {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
 
 // Parse decodes these strings as JSON again. Code-mode output may even
 // wrap another JSON string, so count separators inside it too, including

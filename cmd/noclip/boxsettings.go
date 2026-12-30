@@ -325,7 +325,7 @@ func (h hubServing) hostSetup() (boxes.Setup, error) {
 			return unready(fmt.Errorf("the host's %s in %s: %w", what, boxes.HomeShort(s.Home)(dir), err))
 		}
 		programs, settings := filepath.Join(s.DataHome, "noclip"), filepath.Join(s.ConfigHome, "noclip/host")
-		if err := installMsgProgram(s.DataHome, embeddedMsg); err != nil {
+		if err := installHubPrograms(s.DataHome); err != nil {
 			return failed("program can't be installed", programs, err)
 		}
 		installed, err := installBoxProgram(s.DataHome, embeddedBox)
@@ -486,7 +486,7 @@ func (h hubServing) boxSetup() (boxes.Setup, error) {
 			return err
 		}
 		defer unix.Close(fd)
-		if err := installMsgProgram(s.DataHome, embeddedMsg); err != nil {
+		if err := installHubPrograms(s.DataHome); err != nil {
 			return err
 		}
 		installed, err := installBoxProgram(s.DataHome, embeddedBox)
