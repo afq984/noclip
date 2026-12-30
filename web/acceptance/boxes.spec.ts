@@ -1608,8 +1608,7 @@ test("New box makes a box, closes its sheet and starts the box", async ({
     "Your Claude Code login is copied in. Your agents on Host may get logged out.",
   );
   await expect(dialog).toContainText("A box can't be deleted yet.");
-  await expect(dialog).not.toContainText("Codex");
-  await expect(dialog.getByRole("checkbox")).toHaveCount(0);
+  await expect(dialog.getByRole("checkbox", { checked: true })).toHaveCount(1);
   const create = dialog.getByRole("button", { name: "Create box" });
   await expect(create).toBeDisabled();
   await dialog.getByLabel("Name").fill("x".repeat(65));

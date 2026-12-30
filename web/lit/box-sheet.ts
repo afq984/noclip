@@ -333,10 +333,11 @@ export class HubBoxSheet extends SheetElement {
     const m = this.model;
     const ask = m.boxLogins.of(box.box);
     const kinds = this.copy ? [this.copy] : box.harnesses;
-    const ticked =
-      ask?.asked ?? this.ticked ?? (this.copy ? [this.copy] : box.harnesses);
-    const names = (of: string[]) => of.map((kind) => harnessName(m, kind));
     const many = box.harnesses.length > 1;
+    // Of several none is ticked for the user: each copy can log out other agents of its harness.
+    const ticked =
+      ask?.asked ?? this.ticked ?? (this.copy || !many ? kinds : []);
+    const names = (of: string[]) => of.map((kind) => harnessName(m, kind));
     const stopped = boxOffer(box, false)?.press === "start";
     const done = ask?.done;
     const failed = ask?.asked.filter((kind) => done?.[kind] !== "copied") ?? [];

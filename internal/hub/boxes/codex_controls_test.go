@@ -116,7 +116,7 @@ func TestCodexStopped(t *testing.T) {
 				return err == nil && (d.Turn != "") == (a.sent != "")
 			})
 			f.stopAgent(t, id, name)
-			if d := f.ended(t, id, name); !d.UserStopped || d.Resume || d.State != "stopped" || d.Reason != "" {
+			if d := f.ended(t, id, name); !d.UserStopped || d.Resume != (a.sent != "") || d.State != "stopped" || d.Reason != "" {
 				t.Errorf("reads %+v", d)
 			}
 			if got := codexSent(t, dir); got != upTo["thread"]+a.sent {

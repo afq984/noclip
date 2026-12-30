@@ -90,6 +90,9 @@ func (r *router) codexStep(ctx context.Context, k child, kind string) (input, er
 				if s, err = scanStart(db.db.DB.QueryRowContext(ctx, selectStart+" WHERE box=? AND job=?", k.Box, k.Job)); err != nil {
 					return inputLine{}, err
 				}
+				if err := r.describe(ctx, &s); err != nil {
+					return inputLine{}, err
+				}
 				with := s.codex()
 				if with.Model != "" && with.Effort == "" {
 					if with.Effort, err = db.usualEffort(ctx, k.Box, s.Harness, with.Model); err != nil {

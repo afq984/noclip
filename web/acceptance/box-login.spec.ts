@@ -106,9 +106,21 @@ test("what didn't work is said, also under the box, and is tried again alone", a
   await actions(page);
   await sheet(page).getByRole("button", { name: "Copy logins again…" }).click();
   await expect(sheet(page).getByRole("checkbox")).toHaveCount(2);
+  // The user picks which: until then there's nothing to copy.
   await expect(
     sheet(page).getByRole("checkbox", { checked: true }),
-  ).toHaveCount(2);
+  ).toHaveCount(0);
+  await expect(
+    sheet(page).getByRole("button", { name: "Copy login", exact: true }),
+  ).toBeDisabled();
+  await expect(sheet(page)).toContainText(
+    "Your Claude Code and Codex logins are copied in.",
+  );
+  await sheet(page).getByRole("checkbox", { name: "Claude Code" }).check();
+  await expect(sheet(page)).toContainText(
+    "Your Claude Code login is copied in.",
+  );
+  await sheet(page).getByRole("checkbox", { name: "Codex" }).check();
   const tick = (await sheet(page).getByRole("checkbox").first().boundingBox())!;
   const name = (await sheet(page)
     .getByText("Claude Code", { exact: true })
@@ -155,6 +167,8 @@ test("what didn't work is said, also under the box, and is tried again alone", a
   await sheet(page).getByRole("button", { name: "Done" }).click();
   await page.getByRole("button", { name: "Box work actions" }).click();
   await sheet(page).getByRole("button", { name: "Copy logins again…" }).click();
+  for (const name of ["Claude Code", "Codex"])
+    await sheet(page).getByRole("checkbox", { name }).check();
   await sheet(page)
     .getByRole("button", { name: "Copy logins", exact: true })
     .click();
@@ -186,6 +200,8 @@ test("a rejected login is copied from its conversation, and only that one", asyn
     }),
   );
   const line = page.getByTestId("login-rejected");
+  const copied = "If you just copied it, stop the agent and press Resume.";
+  await expect(line).not.toContainText(copied);
   await line.getByRole("button", { name: "Copy login again…" }).click();
   await expect(sheet(page).getByRole("checkbox")).toHaveCount(2);
   await expect(
@@ -212,6 +228,16 @@ test("a rejected login is copied from its conversation, and only that one", asyn
     "Send your message again.",
   );
   await expect(line).toHaveCount(0);
+  // The copy didn't help the running agent.
+  await page.evaluate(() =>
+    window.__mockHub!.patchAgent("box:b-scenario", "a-scenario", {
+      loginRejectedAt: 789,
+    }),
+  );
+  await expect(line).toContainText(copied);
+  await expect(
+    line.getByRole("button", { name: "Copy login again…" }),
+  ).toBeVisible();
 });
 
 test("a stopped box offers it switched off", async ({ page }) => {

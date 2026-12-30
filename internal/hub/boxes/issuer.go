@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net"
 	"slices"
+	"strings"
 
 	"github.com/afq984/noclip/internal/box/client"
 )
@@ -107,6 +108,26 @@ func (r *router) admitTurn(ctx context.Context, slot *inputSlot, ticket *input, 
 	}
 }
 
+// describe fills in what the start-up text says of the box, which isn't saved with a start.
+func (r *router) describe(ctx context.Context, s *start) error {
+	db := records{r.local.db}
+	b, err := db.load(ctx, r.local.id)
+	if err != nil {
+		return err
+	}
+	settings, err := db.settings(ctx, b.ID, b.Launch)
+	if err != nil {
+		return err
+	}
+	s.has = strings.Join(settings.Harnesses, " ")
+	if r.invocations != nil { // a test's router may have none
+		invocation, _ := r.invocations.Load(b.ID)
+		known, _ := invocation.(string)
+		s.mounts = bindLine(r.local.runtime, b.ID, known)
+	}
+	return nil
+}
+
 // prepare resolves only a fresh proposal and builds its command. It must
 // not issue a helper, which needs this same slot. A nil error returns a
 // durable record. Its outcome, including pending on retry, describes the job.
@@ -137,16 +158,15 @@ func (r *router) issueStart(ctx context.Context, intent startIntent, prepare fun
 	if err != nil || s.Outcome != "" {
 		return s, err
 	}
-	key, revision := s.startKey, s.Revision
-	if r.invocations != nil { // a test's router may have none
-		invocation, _ := r.invocations.Load(r.local.id)
-		known, _ := invocation.(string)
-		s.mounts = bindLine(r.local.runtime, r.local.id, known)
+	if err := r.describe(ctx, &s); err != nil {
+		return start{}, err
 	}
+	key, revision := s.startKey, s.Revision
 	cmd, err := prepare(&s)
 	if err != nil {
 		return start{}, err
 	}
+	s.mounts, s.has = "", ""
 	if s.startKey != key || s.Revision != revision || s.startIntent != intent || s.Outcome != "" || s.Process != 0 {
 		return start{}, errStale
 	}

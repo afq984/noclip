@@ -70,7 +70,8 @@ func createEnv(t *testing.T) *creationEnv {
 	for _, name := range []string{"home", "cfg", "data", "run", "state"} {
 		createCheck(t, os.Mkdir(root+"/"+name, 0700))
 	}
-	for _, path := range []string{loginA, loginB, loginC, "/.ssh/id_rsa", "/.claude/settings.json"} {
+	for _, path := range []string{loginA, loginB, loginC, "/.ssh/id_rsa", "/.claude/settings.json",
+		"/.codex/config.toml", "/.codex/history.jsonl", "/.codex/sessions/2026/01/02/rollout.jsonl"} {
 		putTestFile(t, root+"/home"+path, marker+path)
 	}
 	return openCreation(t, root)
@@ -206,8 +207,10 @@ func TestCreateBox(t *testing.T) {
 	if got := names(t, home); !slices.Equal(got, []string{".claude", ".codex"}) {
 		t.Fatal(got)
 	}
-	if got := names(t, home+"/.claude"); !slices.Equal(got, []string{".credentials.json"}) {
-		t.Fatal(got)
+	for _, login := range []string{loginA, loginB} { // the login alone, of all that the harness keeps
+		if got := names(t, filepath.Dir(home+login)); !slices.Equal(got, []string{filepath.Base(login)}) {
+			t.Fatal(got)
+		}
 	}
 	for _, p := range []string{loginA, loginB} {
 		wantTestFile(t, home+p, marker+p)
@@ -227,6 +230,8 @@ func TestCreateBox(t *testing.T) {
 		wantTestFile(t, home+p, marker+p)
 	}
 	e.noLeak(t, fmt.Sprint(b))
+	putTestFile(t, home+loginB, "renewed in the box")
+	wantTestFile(t, e.root+"/home"+loginB, "changed")
 	e.q.Harnesses = nil
 	if _, err := e.create(t); err == nil {
 		t.Fatal("changed intent")
@@ -250,9 +255,10 @@ func TestCreateBox(t *testing.T) {
 	e.done(t, d.ID)
 }
 
-// A box created when both logins were offered still answers its original key.
+// A box created when both harnesses were offered still answers its original key.
 func TestCreateBoxOldKey(t *testing.T) {
 	e := createEnv(t)
+	e.q.Harnesses = []string{"agy", "claude"}
 	old := e.done(t, "")
 	e.restart(t)
 	s, err := e.h.boxSetup()
@@ -261,7 +267,7 @@ func TestCreateBoxOldKey(t *testing.T) {
 	if err != nil || again.ID != old.ID {
 		t.Fatal(again, err)
 	}
-	wantTestFile(t, e.home(old.ID)+loginB, marker+loginB)
+	wantTestFile(t, e.home(old.ID)+loginC, marker+loginC)
 	e.q.Key = "new"
 	if made, err := e.m.Create(t.Context(), e.q, s); err == nil || made.ID != "" {
 		t.Fatal(made, err)

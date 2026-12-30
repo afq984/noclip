@@ -96,7 +96,8 @@ type start struct {
 	Revision                         int64
 	Outcome                          string // empty only for an unsaved proposal
 	Process                          int
-	mounts                           string // the box's bind mounts, for the start-up text
+	mounts                           string // the box's bind mounts, for the start-up text (describe)
+	has                              string // the box's harnesses, for the same, with a space between
 }
 
 // runs says whether the hub can run agents of a harness. In SQL that is inRuns.

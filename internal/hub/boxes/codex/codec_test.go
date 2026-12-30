@@ -222,6 +222,24 @@ func TestResumeMismatchAndForeignTurns(t *testing.T) {
 	}
 }
 
+// A turn says that the login was rejected only where Codex says so of the login itself.
+func TestLoginRejected(t *testing.T) {
+	for end, want := range map[string]bool{
+		`"failed","error":{"message":"m","codexErrorInfo":"unauthorized"}`:                                  true,
+		`"failed","error":{"message":"m","codexErrorInfo":"usageLimitExceeded"}`:                            false,
+		`"failed","error":{"message":"m","codexErrorInfo":{"httpConnectionFailed":{"httpStatusCode":401}}}`: false,
+		`"failed","error":{"message":"m","codexErrorInfo":{"unauthorized":{}}}`:                             false,
+		`"interrupted","error":{"message":"m","codexErrorInfo":"unauthorized"}`:                             false,
+		`"completed"`: false,
+	} {
+		out := decode(t, adapter.Input{Session: thread, Stdout: []byte(
+			`{"method":"turn/completed","params":{"threadId":"` + thread + `","turn":{"id":"own","status":` + end + "}}}\n")})
+		if o := out.Observations[0]; o.Kind != "result" || strings.Contains(string(o.Payload), `"reason":"login_rejected"`) != want {
+			t.Errorf("%s: %s", end, o.Payload)
+		}
+	}
+}
+
 func TestBounds(t *testing.T) {
 	for _, c := range []adapter.Checkpoint{{Version: 2, State: []byte("{}")}, {Version: 1, State: []byte("null")}, {Version: 1, State: []byte("{")}} {
 		out := decode(t, adapter.Input{Checkpoint: c, Stdout: []byte("bad\n")})

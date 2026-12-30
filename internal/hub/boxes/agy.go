@@ -164,6 +164,9 @@ func (r *router) agyStep(ctx context.Context, k child, kind string) (input, erro
 			}
 			with := agy.Start{Folder: s.Resolved.Folder, Session: s.Session}
 			if s.Operation == "create" {
+				if err := r.describe(ctx, &s); err != nil {
+					return inputLine{}, err
+				}
 				with.Instructions = stockText(&s)
 			}
 			return agyLine(agy.SessionLine(id, with, caps))

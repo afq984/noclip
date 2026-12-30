@@ -377,7 +377,7 @@ func TestCodexOnHost(t *testing.T) {
 	}
 }
 
-// Only the host starts Codex agents, only while the hub offers them, and only as Codex
+// Codex agents start only where the hub offers them and the box has it, and only as Codex
 // itself is set up: with no mode, model or conversation chosen here.
 func TestCodexStartRefused(t *testing.T) {
 	t.Run("not offered", func(t *testing.T) {
@@ -387,34 +387,58 @@ func TestCodexStartRefused(t *testing.T) {
 	t.Run("offered", func(t *testing.T) {
 		withCodex(t)
 		codexRefused(t, []string{"claude", "codex", "agy"}, map[string]func(*AgentStart){
-			"a box":          func(q *AgentStart) { q.Box = "" },
+			"a box without":  func(q *AgentStart) { q.Box = "" },
 			"a mode":         func(q *AgentStart) { q.Mode = ClaudeModes[0] },
 			"a model":        func(q *AgentStart) { q.Model = "default" },
 			"an effort":      func(q *AgentStart) { q.Effort = "low" },
 			"a conversation": func(q *AgentStart) { q.Session = thread1 },
 		})
 	})
-	t.Run("a Resume in a box", func(t *testing.T) {
-		withCodex(t)
-		f := liveFleet(t, 1)
-		id := f.ids[0]
-		f.codexAgent(t, id, "x", map[string]string{"thread": thread1, "says-thread": codexTurn(thread1, "one", "inProgress")})
-		f.ready(t, id, "x")
-		run := f.driverOf(t, id, "x").Run
-		f.stopAgent(t, id, "x")
-		f.ended(t, id, "x")
-		q := AgentResume{Device: "device", Key: "one", Box: id, Agent: "x", Run: run}
-		if _, err := f.m.ResumeAgent(t.Context(), f.s, q); !errors.Is(err, ErrNotOffered) {
-			t.Error(err)
-		}
-	})
+}
+
+// In a box it's started and resumed too, if the box has it. It's told of the harnesses that the box
+// has, and of the folders that are bind-mounted there.
+func TestCodexInBox(t *testing.T) {
+	withCodex(t)
+	f := newFleet(t, 1)
+	f.paired(t, "dev_phone")
+	id := f.ids[0]
+	f.exec(t, `UPDATE box_settings SET harnesses='["claude","codex"]' WHERE box=?`, id)
+	check(t, f.m.SetRunning(t.Context(), id, f.s, true))
+	f.opened(t, id)
+	f.reportBinds(t, id, f.m.invocation(id), givenBind("/home/me/a"))
+	dir := filepath.Join(f.s.Home, "x")
+	check(t, os.Mkdir(dir, 0700))
+	for file, text := range map[string]string{"thread": thread1, "says-prompt": codexTurn(thread1, "one", "inProgress")} {
+		check(t, os.WriteFile(filepath.Join(dir, file), []byte(text), 0600))
+	}
+	a, err := f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "dev_phone", Key: "one", Box: id, Harness: "codex", Folder: "x", Name: "helper",
+		Message: StartMessage{RID: testRID(1), Text: "Look."}})
+	check(t, err)
+	f.ready(t, id, a.Agent)
+	until(t, "a turn", func() bool { return f.appSays(t, "dev_phone")[testRID(1)].Outcome == "delivered" })
+	if text := codexAsked(t, dir, 2).DeveloperInstructions; !strings.Contains(text, "starts an agent like you, or with `--harness claude` a Claude Code agent, and") ||
+		!strings.HasSuffix(text, " Bind mounts of the user's folders: "+bindDir+"/home/me/a (read-only).") {
+		t.Errorf("is told %q", text)
+	}
+	check(t, f.m.StopAgent(t.Context(), AgentStop{Device: "dev_phone", Key: "stop", Box: id, Agent: a.Agent, Run: a.Run}))
+	if d := f.ended(t, id, a.Agent); !d.Resume {
+		t.Errorf("can't go on: %+v", d)
+	}
+	if _, err := f.m.ResumeAgent(t.Context(), f.s, AgentResume{Device: "dev_phone", Key: "again", Box: id, Agent: a.Agent, Run: a.Run}); err != nil {
+		t.Fatal(err)
+	}
+	f.ready(t, id, a.Agent)
+	if sent := codexSent(t, dir); sent != upTo["thread"]+" turn/start turn/interrupt initialize initialized thread/resume" {
+		t.Error("was sent", sent)
+	}
 }
 
 func codexRefused(t *testing.T, has []string, starts map[string]func(*AgentStart)) {
 	t.Helper()
 	f := hostFleet(t)
 	f.paired(t, "dev_phone")
-	f.exec(t, `UPDATE box_settings SET harnesses='["claude","codex"]' WHERE box=?`, f.ids[0])
+	f.exec(t, `UPDATE box_settings SET harnesses='["claude"]' WHERE box=?`, f.ids[0])
 	check(t, f.m.SetRunning(t.Context(), f.ids[0], f.s, true))
 	check(t, f.m.SetRunning(t.Context(), launch.HostID, f.s, true))
 	// What Claude Code offers is nothing to Codex.

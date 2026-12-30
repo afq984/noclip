@@ -10,12 +10,26 @@ The codec is `internal/hub/boxes/codex`, and the hub's side is `internal/hub/box
 `offered` in `codecs.go` says which harnesses' agents can be started, resumed and written to. Those of another harness
 that a later version left are followed, listed, stopped and recovered, so that one can go back to this one.
 
-**Where they run.** For now only the host can start them (`startsIn`). A start in a box, a Resume too, is refused with
-a line that says so if Codex has no login file there and its settings name no other provider, place for the login or
-profile (`codex.LoggedOut`). What the hub can't tell it doesn't refuse. What the host has comes from the code, not
-from its record, which is made once and names Claude Code alone. A start has no mode, and none can take over a
-conversation from History yet. Codex keeps no file of a thread that never had a turn, and refuses to resume it
-(**measured**, 0.180.0), so such an agent has no Resume.
+**Where they run.** On the host, and in a box that has Codex: there with full access and no questions, as Claude Code
+does. What the host has comes from the code, not from its record, which is made once and names Claude Code alone. A start
+has no mode, and none can take over a conversation from History yet. Codex keeps no file of a thread that never had a
+turn, and refuses to resume it (**measured**, 0.180.0), so such an agent has no Resume.
+
+**Its login in a box** is a copy of the host's `~/.codex/auth.json`, made with the box and again when the user asks
+([api.md](api.md), Copying logins again). Nothing else of `~/.codex` is copied, and nothing goes back. A login that Codex
+keeps somewhere else, as in the keyring (`cli_auth_credentials_store`), isn't found. A start in a box, a Resume too, is
+refused with a line that says so if Codex has no login file there and its settings name no other provider, place for the
+login or profile (`codex.LoggedOut`). What the hub can't tell it doesn't refuse.
+**Measured** with made-up logins against a stand-in for the provider (0.177.3 and 0.180.0 alike; to be checked again after
+an update):
+
+- A running agent goes on with the login it began with. Once that is refused it reads the file again, and goes on in the
+  same turn with a newer login that it finds there (`rereadsLogin`). So a copy helps from the next message on.
+- It doesn't take a login of another account until it is stopped and resumed.
+- With such a login, or one that Codex can't renew since another copy has used its refresh token, the turn fails with
+  `unauthorized`. That is the login rejection that the app shows (api.md). Without any login, with an API key that isn't
+  valid and with a bad key of another provider it is a plain 401, which the hub doesn't tell apart: the conversation then
+  has Codex's words alone.
 
 An agent starts one of the other harness with `noclip-msg start --harness` ([agent-messages.md](agent-messages.md)). Its
 start-up text names that only where both can be started.

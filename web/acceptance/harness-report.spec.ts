@@ -134,6 +134,47 @@ test("New box leaves out a harness offered only on Host", async ({ page }) => {
   await expect(sheet.getByRole("checkbox")).toHaveCount(0);
 });
 
+test("New box ticks what the newest box has, and without a box the first harness", async ({
+  page,
+}) => {
+  await page.goto("/?mock=1&scenario=box-host");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await offer(page, [claude, { ...codex, places: ["host", "box"] }, agy]);
+  await page.getByRole("button", { name: "New box" }).click();
+  const sheet = page.getByRole("dialog", { name: "New box" });
+  const ticks = async (...on: string[]) => {
+    for (const name of ["Claude Code", "Codex"])
+      await expect(sheet.getByRole("checkbox", { name })).toBeChecked({
+        checked: on.includes(name),
+      });
+    await expect(sheet.getByRole("checkbox")).toHaveCount(2);
+    if (on.length)
+      await expect(sheet).toContainText(
+        `Your ${on.join(" and ")} ${on.length > 1 ? "logins are" : "login is"} copied in.`,
+      );
+    else await expect(sheet).not.toContainText("copied in.");
+  };
+  await ticks("Claude Code");
+  const named = (label: string, ...has: string[]) => ({
+    ...web(...has),
+    box: `b-${label}`,
+    label,
+  });
+  await boxes(page, [named("one", "claude", "codex")]);
+  await ticks("Claude Code", "Codex");
+  await boxes(page, [named("two", "codex", "agy")]);
+  await ticks("Codex");
+  // Nothing of the newest one's can be had.
+  await boxes(page, [named("three", "agy")]);
+  await ticks("Claude Code");
+  await sheet.getByRole("checkbox", { name: "Claude Code" }).uncheck();
+  await ticks();
+  await sheet.getByLabel("Name").fill("four");
+  await expect(
+    sheet.getByRole("button", { name: "Create box" }),
+  ).toBeDisabled();
+});
+
 test("a saved Create names every login even after the hub changes its offers", async ({
   page,
 }) => {

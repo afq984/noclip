@@ -116,17 +116,17 @@ func TestCodexBetweenAgents(t *testing.T) {
 // An agent is told of the other harness only where it can start both.
 func TestStockTextHarness(t *testing.T) {
 	const more = " like you, or with `--harness codex` a Codex agent"
-	says := func(box string) bool {
-		return strings.Contains(stockText(&start{startKey: startKey{Box: box}, startIntent: startIntent{Harness: "claude"}, Resolved: startChoices{Mode: claude.ModeNoAsk}, Starter: "owner", StockVersion: 2}), more)
+	says := func(box string, has ...string) bool {
+		return strings.Contains(stockText(&start{startKey: startKey{Box: box}, startIntent: startIntent{Harness: "claude"}, Resolved: startChoices{Mode: claude.ModeNoAsk}, Starter: "owner", StockVersion: 2, has: strings.Join(has, " ")}), more)
 	}
 	t.Run("not offered", func(t *testing.T) {
 		leavesCodex(t)
-		if says(launch.HostID) {
+		if says(launch.HostID, hostHarnesses()...) {
 			t.Error("a hub that doesn't offer Codex names it")
 		}
 	})
 	withCodex(t)
-	if !says(launch.HostID) || says("b-1") {
+	if !says(launch.HostID, hostHarnesses()...) || !says("b-1", "claude", "codex") || says("b-1", "claude") {
 		t.Error("it is named in the wrong places")
 	}
 }
@@ -183,12 +183,12 @@ func TestAgyBetweenAgents(t *testing.T) {
 		}
 	}
 	for mode, want := range map[string]bool{agyAsks: false, agyFullAccess: true} {
-		s := start{startKey: startKey{Box: launch.HostID}, startIntent: startIntent{Harness: "agy"}, Resolved: startChoices{Mode: mode}, Starter: "owner", StockVersion: 2}
+		s := start{startKey: startKey{Box: launch.HostID}, startIntent: startIntent{Harness: "agy"}, Resolved: startChoices{Mode: mode}, Starter: "owner", StockVersion: 2, has: strings.Join(hostHarnesses(), " ")}
 		if got := strings.Contains(stockText(&s), others); got != want {
 			t.Errorf("in mode %s it's told of the others: %v", mode, got)
 		}
 	}
-	s := start{startKey: startKey{Box: launch.HostID}, startIntent: startIntent{Harness: "claude"}, Resolved: startChoices{Mode: claude.ModeNoAsk}, Starter: "owner", StockVersion: 2}
+	s := start{startKey: startKey{Box: launch.HostID}, startIntent: startIntent{Harness: "claude"}, Resolved: startChoices{Mode: claude.ModeNoAsk}, Starter: "owner", StockVersion: 2, has: strings.Join(hostHarnesses(), " ")}
 	if text := stockText(&s); !strings.Contains(text, " or with `--harness agy` an Antigravity agent") {
 		t.Errorf("Claude Code is told %q", text)
 	}
