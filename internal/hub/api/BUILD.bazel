@@ -102,7 +102,6 @@ go_test(
         "//internal/coordapi",
         "//internal/fileview",
         "//internal/hub",
-        "//internal/hub/approvals",
         "//internal/hub/auth",
         "//internal/hub/blob",
         "//internal/hub/boxes",

@@ -36,7 +36,6 @@ type socketState struct {
 }
 
 type Server struct {
-	Approvals   ApprovalService
 	frameRevs   map[string]int64
 	frameHashes map[string]string
 	connMu      sync.Mutex
@@ -453,7 +452,7 @@ func publicError(e error) string {
 	if e == nil {
 		return ""
 	}
-	for _, s := range []string{"bad_request", "bad_code", "expired", "exhausted", "wrong_code", "rate_limited", "rid_conflict", "too_late", "not_found", "too_large", "machine_unreachable", "verification_pending", "verification_required", "approvals_unavailable", "manager_required", "other_machine", "self", "unknown_manager", "cycle"} {
+	for _, s := range []string{"bad_request", "bad_code", "expired", "exhausted", "wrong_code", "rate_limited", "rid_conflict", "too_late", "not_found", "too_large", "machine_unreachable", "verification_pending", "verification_required"} {
 		if e.Error() == s {
 			return s
 		}
@@ -562,25 +561,8 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 			json.Unmarshal(p, &presence)
 			x.s.Notify.Presence(x.id, presence)
 		}
-	case "agent.manage":
-		var managed *bool
-		raw, ok := req["managed"]
-		if !ok || json.Unmarshal(raw, &managed) != nil || managed == nil || m == "" || term == "" {
-			x.err(id, "bad_request")
-			return
-		}
-		var by *hub.AgentRef
-		if raw, ok := req["by"]; ok && (!*managed || json.Unmarshal(raw, &by) != nil) {
-			x.err(id, "bad_request")
-			return
-		}
-		if err := x.s.State.Manage(x.ctx, hub.AgentRef{M: m, Term: term}, *managed, by); err != nil {
-			x.err(id, publicError(err))
-			return
-		}
-		x.reply(id, map[string]any{"t": "ok"}, 0)
-	case "ask.fetch", "ask.release", "approvals.set", "approvals.default.set":
-		x.asks(id, t, m, term, req)
+	case "ask.fetch":
+		x.ask(id, req)
 	case "elsewhere.fetch", "elsewhere.dismiss":
 		x.elsewhere(id, t, req)
 	case "box.create", "box.start", "box.stop", "box.delete", "box.copyLogin", "box.bindMounts.add", "box.bindMounts.remove", "agent.start", "agent.stop", "agent.endLeft", "agent.resume", "agent.discard", "agent.models", "agent.commands", "agent.configure", "agent.rename", "agent.remove":

@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
-	"github.com/afq984/noclip/internal/hub/approvals"
 	"github.com/afq984/noclip/internal/hub/auth"
 	"github.com/afq984/noclip/internal/hub/hubtest"
 	"github.com/afq984/noclip/internal/hub/notify"
@@ -24,7 +23,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -257,113 +255,6 @@ func TestHistoryCursorSeeksRecencyIndexes(t *testing.T) {
 				t.Fatalf("history cursor query plan: %v, want %q", plan, tc.seek)
 			}
 		})
-	}
-}
-
-type approvalProbe struct{ called atomic.Bool }
-
-func (*approvalProbe) Release(string) error { return nil }
-
-func (p *approvalProbe) Set(context.Context, hub.AgentRef, string, *bool) error {
-	p.called.Store(true)
-	return nil
-}
-
-func (p *approvalProbe) SetDefault(context.Context, string, bool) error {
-	p.called.Store(true)
-	return nil
-}
-
-func TestAgyApprovalHoldUnavailable(t *testing.T) {
-	f := newAPI(t)
-	probe := &approvalProbe{}
-	f.s.Approvals = probe
-	if err := f.s.State.Snapshot(t.Context(), "local", []hub.Agent{{Term: "t2", Kind: "agy", Status: "idle", AgyMode: "plain"}}); err != nil {
-		t.Fatal(err)
-	}
-	c := connect(t, f, websocket.CompressionDisabled)
-	send(t, c, map[string]any{"t": "approvals.set", "id": "hold", "m": "local", "term": "t2", "hold": true})
-	reply := until(t, c, "err")
-	if get[string](reply, "re") != "hold" || get[string](reply, "code") != "approvals_unavailable" ||
-		get[map[string]string](reply, "detail")["reason"] != "agy_approvals" || probe.called.Load() {
-		t.Fatalf("unexpected hold result: %v, backend called=%t", reply, probe.called.Load())
-	}
-	send(t, c, map[string]any{"t": "approvals.default.set", "id": "default", "kind": "agy", "hold": true})
-	if reply := until(t, c, "err"); get[string](reply, "re") != "default" ||
-		get[string](reply, "code") != "approvals_unavailable" || probe.called.Load() {
-		t.Fatalf("unsupported default reached the service: %v", reply)
-	}
-}
-
-func TestApprovalDefaultsWire(t *testing.T) {
-	f := newAPI(t)
-	f.s.Approvals = approvals.New(f.s.Store, f.s.State, 10*time.Minute)
-	c := connect(t, f, websocket.CompressionDisabled)
-	send(t, c, map[string]any{"t": "resume", "id": "resume"})
-	snapshot := until(t, c, "agents.snapshot")
-	defaults := get[[]hub.ApprovalDefault](snapshot, "approvalDefaults")
-	if len(defaults) != 2 || defaults[0].Kind != "claude" || defaults[1].Kind != "codex" ||
-		!defaults[0].Hold || defaults[1].Hold {
-		t.Fatalf("unexpected settings catalog: %+v", defaults)
-	}
-	send(t, c, map[string]any{"t": "approvals.default.set", "id": "set", "kind": "claude", "hold": false})
-	ack, updated := false, false
-	for !ack || !updated {
-		reply := read(t, c)
-		switch get[string](reply, "t") {
-		case "ok":
-			ack = get[string](reply, "re") == "set"
-		case "agents.delta":
-			next := get[[]hub.ApprovalDefault](reply, "approvalDefaults")
-			updated = updated || len(next) == 2 && !next[0].Hold && !next[1].Hold
-		case "err":
-			t.Fatalf("setting harness default: %v", reply)
-		}
-	}
-	c2 := connect(t, f, websocket.CompressionDisabled)
-	send(t, c2, map[string]any{"t": "resume", "id": "resume"})
-	snapshot = until(t, c2, "agents.snapshot")
-	next := get[[]hub.ApprovalDefault](snapshot, "approvalDefaults")
-	agents := get[[]hub.Agent](snapshot, "agents")
-	if len(next) != 2 || next[0].Hold || len(agents) != 1 || agents[0].Approvals.Hold || agents[0].Approvals.Overridden {
-		t.Fatalf("reconnecting device did not see the default: %+v %+v", next, agents)
-	}
-	for _, tc := range []struct {
-		id   string
-		hold any
-		want hub.ApprovalSettings
-	}{
-		{"on", true, hub.ApprovalSettings{Hold: true, Overridden: true}},
-		{"clear", nil, hub.ApprovalSettings{}},
-	} {
-		send(t, c, map[string]any{"t": "approvals.set", "id": tc.id, "m": "local", "term": "t1", "hold": tc.hold})
-		updated := false
-		for {
-			reply := read(t, c2)
-			for _, agent := range get[[]hub.Agent](reply, "upsert") {
-				if agent.Term == "t1" && agent.Approvals == tc.want {
-					updated = true
-				}
-			}
-			if updated {
-				break
-			}
-		}
-		if reply := until(t, c, "ok"); get[string](reply, "re") != tc.id {
-			t.Fatalf("unexpected override reply: %v", reply)
-		}
-	}
-	for _, req := range []map[string]any{
-		{"id": "missing-kind", "hold": true},
-		{"id": "missing-hold", "kind": "claude"},
-		{"id": "null-hold", "kind": "claude", "hold": nil},
-		{"id": "string-hold", "kind": "claude", "hold": "true"},
-	} {
-		req["t"] = "approvals.default.set"
-		send(t, c, req)
-		if reply := until(t, c, "err"); get[string](reply, "re") != req["id"] || get[string](reply, "code") != "bad_request" {
-			t.Fatalf("unexpected malformed default reply: %v", reply)
-		}
 	}
 }
 
@@ -727,62 +618,5 @@ func TestScreenDeliversLastChangeAfterViewerInterval(t *testing.T) {
 	o.dropScreen("local\x00t1")
 	if len(o.items) != 0 {
 		t.Fatal("hidden screen remained queued")
-	}
-}
-
-func TestAgentManageRequestPublishesProtocolMark(t *testing.T) {
-	f := newAPI(t)
-	manager := hub.AgentRef{M: "local", Term: "owner"}
-	if err := f.s.State.Observe(t.Context(), hub.Agent{M: manager.M, Term: manager.Term, Status: "idle"}); err != nil {
-		t.Fatal(err)
-	}
-	c := connect(t, f, websocket.CompressionDisabled)
-	send(t, c, map[string]any{"t": "resume", "id": "resume"})
-	for get[string](read(t, c), "t") != "agents.snapshot" {
-	}
-	send(t, c, map[string]any{"t": "agent.manage", "id": "no-manager", "m": "local", "term": "t1", "managed": true})
-	if msg := read(t, c); get[string](msg, "code") != "manager_required" {
-		t.Fatalf("missing manager: %s", msg)
-	}
-	send(t, c, map[string]any{"t": "agent.manage", "id": "unmark-with-manager", "m": "local", "term": "t1", "managed": false, "by": manager})
-	if msg := read(t, c); get[string](msg, "code") != "bad_request" {
-		t.Fatalf("unmark with manager: %s", msg)
-	}
-	for i, managed := range []bool{true, false} {
-		id := fmt.Sprint("manage", i)
-		request := map[string]any{"t": "agent.manage", "id": id, "m": "local", "term": "t1", "managed": managed}
-		if managed {
-			request["by"] = manager
-		}
-		send(t, c, request)
-		ack, delta := false, false
-		for !ack || !delta {
-			msg := read(t, c)
-			if get[string](msg, "t") == "err" {
-				t.Fatal(msg)
-			}
-			if get[string](msg, "re") == id {
-				ack = true
-			}
-			if get[string](msg, "t") == "agents.delta" {
-				agents := get[[]hub.Agent](msg, "upsert")
-				if len(agents) > 0 && agents[0].Term == "t1" {
-					if (agents[0].Managed != nil) != managed || managed && (agents[0].Managed.By == nil || *agents[0].Managed.By != manager) {
-						t.Fatal(string(msg["upsert"]))
-					}
-					delta = true
-				}
-			}
-		}
-		var n int
-		if err := f.s.Store.DB.QueryRow("SELECT COUNT(*) FROM managed_agents").Scan(&n); err != nil || (n == 1) != managed {
-			t.Fatal(n, err)
-		}
-	}
-	for _, value := range []any{nil, "true", 1} {
-		send(t, c, map[string]any{"t": "agent.manage", "m": "local", "term": "t1", "managed": value})
-		if msg := read(t, c); get[string](msg, "code") != "bad_request" {
-			t.Fatal(msg)
-		}
 	}
 }
