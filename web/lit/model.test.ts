@@ -87,6 +87,58 @@ async function setup(
   return { model, hub, transport };
 }
 
+test("only Host and box agents are reachable from the saved list before connecting", async (t) => {
+  const model = new HubStore();
+  t.after(() => model.dispose());
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host-mixed");
+  const live = hub.inspect().agents.filter((a) => a.box);
+  const box = { ...idleAgent, m: "box:b", box: { box: "b", agent: "a" } };
+  const saved = {
+    agents: [
+      {
+        m: "local",
+        term: "claude",
+        name: "claude",
+        kind: "claude",
+        status: "idle",
+        asOf: 1794016800000,
+        since: 1794016740000,
+        stale: false,
+        queued: 0,
+        completionSeq: 1,
+      },
+      {
+        m: "devbox",
+        term: "permission",
+        name: "permission",
+        kind: "claude",
+        status: "blocked",
+        asOf: 1794016800000,
+        since: 1794016620000,
+        stale: false,
+        queued: 0,
+        completionSeq: 1,
+      },
+      ...live,
+      box,
+    ],
+    machines: [{ m: "local" }, { m: "devbox" }],
+    boxes: [{ box: "host", kind: "host" }, { box: "b" }],
+    approvalDefaults: [],
+  };
+  model.storage.get = async <T>(key: string) =>
+    (key === "agents" ? structuredClone(saved) : undefined) as T;
+  const transport = hub.transport();
+  transport.connect = () => {};
+  model.route = "/a/devbox/permission";
+  await model.start(new Session(transport, mockAuth, model.resume));
+  assert.equal(model.agent, undefined);
+  assert.deepEqual(model.agents, [...live, box]);
+  assert.equal(model.listed.length, live.length + 1);
+  assert.deepEqual(model.boxes, saved.boxes);
+});
+
 test("a page cached under the older cursor is replaced by the fresh tail", async (t) => {
   const hub = new MockHub(fixtures);
   hub.boxes.load("host-mixed");
