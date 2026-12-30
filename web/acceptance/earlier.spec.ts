@@ -278,33 +278,24 @@ test("the reader's place holds over Screen, when a word comes at once", async ({
     .toBeCloseTo(before.offset, -0.5);
 });
 
-test("Back to a conversation left under Screen keeps the reader's place", async ({
+test("Back from another Host conversation keeps the reader's place", async ({
   page,
 }) => {
-  await open(page, terminal);
+  await open(page);
   await log(page).evaluate(
     (log) => (log.scrollTop = log.scrollHeight - log.clientHeight - 300),
   );
   await page.waitForTimeout(100);
   const before = (await top(page))!;
   await page.evaluate(() => {
-    const { model } = document.querySelector("hub-transcript")!;
-    model.setView("screen");
-  });
-  await expect(log(page)).toBeHidden();
-  await page.evaluate(() => {
     const app = document.querySelector("hub-app") as unknown as {
       navigate(path: string): void;
     };
-    app.navigate("/a/local/codex");
+    app.navigate("/a/box:host/a-2-idle");
   });
-  await page.waitForTimeout(200);
+  await expect(page).toHaveURL(/a-2-idle/);
   await page.goBack();
-  await page.waitForTimeout(200);
-  await page.evaluate(() => {
-    const { model } = document.querySelector("hub-transcript")!;
-    model.setView("transcript");
-  });
+  await expect(page).toHaveURL(/a-6-working/);
   await expect
     .poll(() => offsetOf(page, before.words))
     .toBeCloseTo(before.offset, -0.5);
@@ -393,8 +384,7 @@ for (const [size, viewport] of [
     test("a reader at the top of a page that begins with steps keeps their place", async ({
       page,
     }) => {
-      // A terminal agent's events have no `uid`, and its group of steps takes the older ones.
-      await open(page, terminal, {
+      await open(page, host, {
         pages: ["talk", "unended", "midturn"],
         hold: true,
       });
