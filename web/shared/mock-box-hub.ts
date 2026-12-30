@@ -174,6 +174,11 @@ const longPlan = [{ header: "Plan", multiSelect: false, options: [], question: [
   ...Array.from({ length: 40 }, (_, i) => `${i + 2}. Give screen ${i + 1} its dark colours and check their contrast.`),
 ].join("\n") }];
 const wholeQuestions: Record<string, AskQuestion[]> = {
+  "q-preview": [
+    { question: "Which generator?", multiSelect: false, options: [
+      { label: "Astro", preview: "astro.config.mjs" }, { label: "Hugo", preview: "hugo.toml" }] },
+    { question: "Which features?", multiSelect: true, options: [{ label: "Search" }, { label: "Dark mode" }] },
+  ],
   "q-plan-long": longPlan,
   "q-plan-endless": longPlan,
   "q-long": [

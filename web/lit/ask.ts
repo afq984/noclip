@@ -409,13 +409,15 @@ export class HubAsk extends SignalWatcher(LitElement) {
     return this.questions(ask).map((q, index) => {
       const id = `question-${ask.id}-${index}`;
       const choice = this.choices[index];
+      const preview = q.options[choice?.picks.at(-1) ?? 0];
+      const hasPreview = q.options.some((option) => !!option.preview);
       return html`<div class="qblock">
         <p class="ask-q" id=${id}>
           ${q.header ? html`<span class="qchip">${q.header}</span>` : nothing}${q.question}
           ${q.multiSelect ? html`<span class="qhint">Choose any</span>` : nothing}
         </p>
 
-        <div class="qgrid">
+        <div class=${hasPreview ? "qgrid qgrid--preview" : "qgrid"}>
           <div
             class="options"
             role=${q.multiSelect ? "group" : "radiogroup"}
@@ -481,6 +483,20 @@ export class HubAsk extends SignalWatcher(LitElement) {
               ${this.prompt?.question === index ? html`<p class="why" role="status">${this.prompt.text}</p>` : nothing}
             </div>
           </div>
+          ${
+            hasPreview && preview?.preview
+              ? html`<div
+                  class="preview"
+                  data-testid="ask-preview"
+                  aria-live="polite"
+                >
+                  <div class="preview-head">
+                    Preview · <b>${preview.label}</b>
+                  </div>
+                  <pre>${preview.preview}</pre>
+                </div>`
+              : nothing
+          }
         </div>
       </div>`;
     });

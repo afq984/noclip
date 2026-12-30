@@ -855,3 +855,64 @@ test("an old plan that was never answered keeps its row while a later turn works
   ]);
   await expect(rows(page)).toHaveCount(1);
 });
+
+for (const [box, agent, scenario, width] of [
+  ["b-scenario", "a-scenario", "box-agent-working", 390],
+  ["host", "a-6-working", "box-host-mixed", 1280],
+] as const)
+  test(`${box} shows the selected option's preview and sends indexed choices`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`/a/box:${box}/${agent}?mock=1&scenario=${scenario}`);
+    await expect(page.getByTestId("app-ready")).toBeVisible();
+    await page.evaluate(
+      (term) =>
+        window.__mockHub!.boxScene(term, {
+          status: "blocked",
+          turn: "t-preview",
+          questions: [
+            {
+              id: "q-preview",
+              kind: "ask",
+              clipped: true,
+              since: 0,
+              parts: [
+                {
+                  question: "Which generator?",
+                  options: [{ label: "Astro" }, { label: "Hugo" }],
+                },
+                {
+                  question: "Which features?",
+                  multiple: true,
+                  options: [{ label: "Search" }, { label: "Dark mode" }],
+                },
+              ],
+            },
+          ],
+        }),
+      agent,
+    );
+    const preview = card(page).getByTestId("ask-preview");
+    await expect(preview).toContainText("astro.config.mjs");
+    await expect(preview).toBeVisible();
+    await pick(page, "Hugo");
+    await expect(preview).toContainText("hugo.toml");
+    await expect(card(page)).toContainText("1 of 2 answered");
+    await pick(page, "Search");
+    await pick(page, "Dark mode");
+    await card(page).getByTestId("ask-text").last().fill("Feeds");
+    await page.waitForTimeout(650);
+    await answers(page).click();
+    await expect
+      .poll(() => posted(page))
+      .toEqual([
+        {
+          kind: "ask",
+          answers: [
+            { q: 0, picks: [1] },
+            { q: 1, picks: [0, 1], text: "Feeds" },
+          ],
+        },
+      ]);
+  });
