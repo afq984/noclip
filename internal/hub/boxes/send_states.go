@@ -79,15 +79,16 @@ func (m *Manager) Send(ctx context.Context, q Send, text, perAgent int) (SendSta
 	m.mu.Lock()
 	db := m.store
 	m.mu.Unlock()
+	limits := sendLimits{Text: text, PerAgent: perAgent, Files: m.files}
 	if q.Resume != nil {
 		if q.Kind != "text" {
 			return SendState{}, sendError("bad_request")
 		}
-		if err := m.resumeFor(ctx, db, &s, q, text); err != nil {
+		if err := m.resumeFor(ctx, db, &s, q, limits); err != nil {
 			return SendState{}, err
 		}
 	}
-	if _, err := m.send(ctx, s, sendLimits{Text: text, PerAgent: perAgent, Files: m.files}); err != nil {
+	if _, err := m.send(ctx, s, limits); err != nil {
 		return SendState{}, err
 	}
 	out, ok, err := ReadSend(ctx, db, q.Device, q.RID)

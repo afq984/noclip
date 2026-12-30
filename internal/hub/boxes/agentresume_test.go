@@ -2,6 +2,7 @@ package boxes
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -14,7 +15,9 @@ import (
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/msgwire"
+	"github.com/afq984/noclip/internal/transcript"
 )
 
 // After the host program dies, its agents are resumed at once. Each goes on in a
@@ -315,6 +318,7 @@ func TestSendToResumingAgent(t *testing.T) {
 // for the new run, as is every other that names the run that had ended.
 func TestSendResumes(t *testing.T) {
 	f := newPlayers(t)
+	f.m.TakeFiles(Attachments{f.db.BlobDir(), t.TempDir(), blob.DefaultLimits()})
 	for i, box := range []string{launch.HostID, f.made} {
 		t.Run(box, func(t *testing.T) {
 			a := f.owner(t, box, "resumes"+strconv.Itoa(i))
@@ -365,6 +369,19 @@ func TestSendResumes(t *testing.T) {
 			old.HeldMS = sendMaxHeld + 1
 			if s := post(old); s.Reason != "held_too_long" || s.Run != "" || resumes.Load() != 0 {
 				t.Fatal(s, resumes.Load())
+			}
+
+			// Nor does one whose file is gone, or the change that it comments on.
+			gone := send(ended, "with a file")
+			gone.Blocks = json.RawMessage(`[{"blob":"blb_aaaaaaaaaaaaaaaa"}]`)
+			if s := post(gone); s.Reason != "file_gone" || s.Run != "" || resumes.Load() != 0 {
+				t.Fatal(s, resumes.Load())
+			}
+			about := send(ended, "about a change")
+			about.Comments = asJSON([]transcript.Comment{{Path: "x", Line: 1, Lines: []string{"new"}, Text: "Why?",
+				Change: &transcript.CommentOnChange{ID: "c9", Revision: 1, Marks: "+"}}})
+			if _, err := f.m.Send(t.Context(), about, 1<<10, 8); err == nil || err.Error() != "not_found" || resumes.Load() != 0 {
+				t.Fatal(err, resumes.Load())
 			}
 
 			first := post(q)

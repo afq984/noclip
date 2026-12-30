@@ -37,6 +37,7 @@ type boxSend struct {
 	Comments []transcript.Comment
 	HeldMS   int64  // since the tap, new on each post
 	sum      string // what an agent's repeat is compared by
+	fault    string // why it is refused, found before a resume
 }
 
 // sendError is an error code for the app. Nothing is saved with it.
@@ -482,6 +483,8 @@ func (r records) admit(ctx context.Context, s boxSend, router *router, limits se
 			reason = "held_too_long"
 		case len(s.Text) > limits.Text:
 			reason = "too_large"
+		case s.fault != "": // found before a resume, which therefore didn't happen
+			reason = s.fault
 		case reason == "" && !takes && (len(s.Blocks) > 0 || onChange || s.Box == launch.HostID && len(s.Comments) > 0):
 			reason = "not_supported"
 		case reason == "" && !fits:
