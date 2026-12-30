@@ -26,6 +26,7 @@ const phases: Record<Box["phase"], Shown> = {
 const loggedOut = (others: boolean) => `Your agents on Host${others ? " and in other boxes" : ""} may get logged out.`;
 /** What the app says before it asks the hub to create, change or stop a box. */
 export const boxWarnings = {
+  choose: (others: boolean) => `Choose the logins to copy. ${loggedOut(others)}`,
   /** `others`: there are boxes beside the one that gets the logins. */
   create: (names: string[], others: boolean) =>
     `Your ${new Intl.ListFormat("en").format(names)} ${names.length === 1 ? "login is" : "logins are"} copied in. ${loggedOut(others)}`,

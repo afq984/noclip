@@ -115,7 +115,7 @@ test("what didn't work is said, also under the box, and is tried again alone", a
     sheet(page).getByRole("button", { name: "Copy login", exact: true }),
   ).toBeDisabled();
   await expect(sheet(page)).toContainText(
-    "Your Claude Code and Codex logins are copied in.",
+    "Choose the logins to copy. Your agents on Host may get logged out.",
   );
   await sheet(page).getByRole("checkbox", { name: "Claude Code" }).check();
   await expect(sheet(page)).toContainText(

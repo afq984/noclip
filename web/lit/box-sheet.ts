@@ -460,7 +460,7 @@ export class HubBoxSheet extends SheetElement {
     const troubles = new Set(
       done ? failed.map((kind) => loginTrouble(m, box, kind, done[kind]!)) : [],
     );
-    // The step's sentences name every harness while none is ticked.
+    // The title covers every harness while none is ticked.
     const named = ticked.length ? ticked : kinds;
     // The box never got any of these.
     const first = named.every((kind) => neverCopied(m, box, kind));
@@ -505,19 +505,16 @@ export class HubBoxSheet extends SheetElement {
         }`,
       );
     const running = !!ask;
+    const others = m.boxes.some((b) => b !== box && !b.kind);
     return this.sheet(
       title,
       html`<h2 class="box-sheet-title">${title}</h2>
         <p>
-          ${boxWarnings.create(
-            names(named),
-            m.boxes.some((b) => b !== box && !b.kind),
-          )}
+          ${ticked.length ? boxWarnings.create(names(ticked), others) : boxWarnings.choose(others)}
         </p>
         <p>
           ${first ? "" : many ? "They replace those in the box." : "It replaces the one in the box."}
-          This helps only if ${new Intl.ListFormat("en").format(names(named))}
-          still ${named.length > 1 ? "work" : "works"} on Host.
+          ${ticked.length ? `This helps only if ${new Intl.ListFormat("en").format(names(ticked))} still ${ticked.length > 1 ? "work" : "works"} on Host.` : "Only copy logins that still work on Host."}
         </p>
         ${
           many
