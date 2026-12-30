@@ -6,7 +6,6 @@ go_library(
     importpath = "github.com/afq984/noclip/tools/fixturegen",
     visibility = ["//visibility:private"],
     deps = [
-        "//internal/hub",
         "//internal/transcript",
         "//internal/transcript/claude",
         "//internal/transcript/codex",

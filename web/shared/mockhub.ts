@@ -216,7 +216,7 @@ export class MockHub {
   afterDelivery: ((a: Agent, q?: BoxSend) => void) | undefined;
   constructor(fixtures: Fixtures) {
     this.fixtures = fixtures;
-    this.agents = clone(fixtures.agents.agents.filter((a) => a.box));
+    this.agents = clone(fixtures.agents.agents);
     this.boxes = new MockBoxes({
       agents: () => this.agents,
       now: () => this.clock,
