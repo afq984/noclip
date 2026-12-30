@@ -449,6 +449,38 @@ func TestFilesIntoBox(t *testing.T) {
 	}
 }
 
+func TestPruneOwnedUploads(t *testing.T) {
+	f := newPlayers(t)
+	ctx := t.Context()
+	id := f.upload(t, "dev_phone", "one.txt", "one")
+	f.exec(t, "UPDATE blobs SET attached=1 WHERE id=?", id)
+	checkFile := func() {
+		t.Helper()
+		var state string
+		check(t, f.db.DB.QueryRow("SELECT state FROM blobs WHERE id=?", id).Scan(&state))
+		data, err := os.ReadFile(filepath.Join(f.db.BlobDir(), id))
+		if state != "ready" || string(data) != "one" || err != nil {
+			t.Fatal(id, state, string(data), err)
+		}
+	}
+	// A start only finishes interrupted unlinks.
+	check(t, PruneUploads(ctx, f.db))
+	checkFile()
+	// The box can go, but another owner still needs the same bytes.
+	f.exec(t, "CREATE TABLE other_files(blob TEXT NOT NULL REFERENCES blobs(id))")
+	f.exec(t, "INSERT INTO other_files VALUES(?)", id)
+	f.exec(t, "INSERT INTO send_files VALUES(?,'dev_phone',?,0,?,'n','m',3,0,0)", f.made, id, id)
+	check(t, f.pruneUploads(ctx, f.made))
+	checkFile()
+	// A different refusal to delete must abort the transaction before any unlink.
+	f.exec(t, "DELETE FROM other_files")
+	f.exec(t, "CREATE TRIGGER refuse BEFORE DELETE ON blobs BEGIN SELECT RAISE(ABORT, 'refused'); END")
+	if err := f.pruneUploads(ctx, f.made); err == nil || !strings.Contains(err.Error(), "refused") {
+		t.Fatalf("expected delete failure, got %v", err)
+	}
+	checkFile()
+}
+
 func TestDeleteBoxUploads(t *testing.T) {
 	f := newPlayers(t)
 	ctx := t.Context()
@@ -475,8 +507,8 @@ func TestDeleteBoxUploads(t *testing.T) {
 	verify(only, false)
 	verify(shared, true)
 	verify(draft, true)
-	// An older hub deleted both boxes. A kill after marking leaves the file.
-	f.exec(t, "DELETE FROM send_files")
+	// A kill after marking leaves both the file and the box's record.
+	f.exec(t, "DELETE FROM send_files WHERE box=?", f.made)
 	f.exec(t, "UPDATE blobs SET state='deleted' WHERE id=?", shared)
 	check(t, PruneUploads(ctx, f.db))
 	verify(shared, false)

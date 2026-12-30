@@ -27,6 +27,8 @@ import (
 	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/transcript"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // Attachments is where an agent's attached files are, and how many a
@@ -360,39 +362,64 @@ func (m *Manager) sentFiles(ctx context.Context, box, lines string, records map[
 	return rows.Err()
 }
 
-// PruneUploads catches up with a box deleted by an earlier hub and finishes
-// interrupted unlinks. An attached upload belongs to send_files or chat.
-// Drafts have no reference of their own. Never touch an unsent upload.
+// PruneUploads finishes interrupted unlinks. A ready upload without a
+// send_files row might belong to someone else.
 func PruneUploads(ctx context.Context, db *store.Store) error {
 	return (records{db}).pruneUploads(ctx, "")
 }
 
-// While deleting, ignore this box's references. The single UPDATE both
-// checks for other owners and bars any new use before releasing the store.
-// Keep the tombstones until the files are gone, including across a kill.
+// Check for other owners and bar new use in one transaction. Keep the
+// tombstones until the files are gone, including across a kill.
 func (r records) pruneUploads(ctx context.Context, box string) error {
-	rows, err := r.db.DB.QueryContext(ctx, `UPDATE blobs SET state='deleted'
- WHERE attached=1 AND (state='ready' OR deleted_at IS NULL)
- AND (?1='' OR id IN (SELECT blob FROM send_files WHERE box=?1))
- AND id NOT IN (SELECT blob FROM send_files WHERE box<>?1)
- AND id NOT IN (SELECT blob FROM message_blobs)
- RETURNING id`, box)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
 	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+	err := r.db.Tx(ctx, func(c *sql.Conn) error {
+		rows, err := c.QueryContext(ctx, `SELECT id FROM blobs
+ WHERE attached=1 AND deleted_at IS NULL AND (
+   (state='deleted' AND ?1='') OR
+   (?1<>'' AND id IN (SELECT blob FROM send_files WHERE box=?1)
+    AND id NOT IN (SELECT blob FROM send_files WHERE box<>?1)))`, box)
+		if err != nil {
 			return err
 		}
-		if !blobName.MatchString(id) {
-			return errStale
+		defer rows.Close()
+		var candidates []string
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			if !blobName.MatchString(id) {
+				return errStale
+			}
+			candidates = append(candidates, id)
 		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil || len(ids) == 0 {
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, id := range candidates {
+			// A foreign key can keep a file even when the last box lets it go.
+			// Probe the delete before unlinking anything.
+			if _, err := c.ExecContext(ctx, "SAVEPOINT probe"); err != nil {
+				return err
+			}
+			_, blocked := c.ExecContext(ctx, "DELETE FROM blobs WHERE id=?", id)
+			if _, err := c.ExecContext(ctx, "ROLLBACK TO probe; RELEASE probe"); err != nil {
+				return errors.Join(blocked, err)
+			}
+			if blocked != nil {
+				if e, ok := errors.AsType[*sqlite.Error](blocked); ok && e.Code() == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY {
+					continue
+				}
+				return blocked
+			}
+			if _, err := c.ExecContext(ctx, "UPDATE blobs SET state='deleted' WHERE id=?", id); err != nil {
+				return err
+			}
+			ids = append(ids, id)
+		}
+		return nil
+	})
+	if err != nil || len(ids) == 0 {
 		return err
 	}
 	for _, id := range ids {
