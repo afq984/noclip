@@ -8,6 +8,19 @@ export const lostOutcome = (a: Pick<Agent, "outcome" | "driver">) =>
   a.driver?.cutOff
     ? a.driver.state === "stopped"
     : a.outcome === "unknown" && (!a.driver?.userStopped || lostTrack(a));
+const cutOffBy = {
+  user: "Stopped",
+  itself: "Cut off",
+  noclip: "Stopped by noclip",
+};
+/** The grey line above the first message after cut-off work. A way of cutting off that this build
+ * doesn't know says nothing. */
+export function cutOffLine(by: keyof typeof cutOffBy | undefined) {
+  const who = by && cutOffBy[by];
+  return who
+    ? `${who} while it was working. What it was writing then may be missing.`
+    : undefined;
+}
 /** The user stopped it before it was ready: no failure to tell them of. With an outcome,
  * `userStopped` is about that turn's run instead, and a failure since is one. */
 export const stoppedUnready = (a: Pick<Agent, "outcome" | "driver">) =>

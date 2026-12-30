@@ -26,6 +26,7 @@ import { copyOwn } from "./said-line.ts";
 import { stepIcon, marked } from "./icons.ts";
 import { placeKey } from "./grouping.ts";
 import { boxHold } from "./boxes.ts";
+import { cutOffLine } from "./driver-word.ts";
 import { copied } from "./box-copies.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { lineCount, shownFile, shownPath } from "./presentation.ts";
@@ -799,6 +800,18 @@ ${shownText(full?.text ?? clip.text)}${!full && more?.tail ? shownText(`\n⋯ ${
       }
     </div>`;
   }
+  /** Whether the next run's first message has noclip's line above it for the stop that this
+   * notice of the agent's own tells of: one stop is said once. */
+  private saidByNoclip() {
+    const events = this.model.page?.events ?? [];
+    const at = events.findIndex((e) => e.id === this.event.id);
+    const next = events
+      .slice(at + 1)
+      .find(
+        (e) => e.kind === "user" && (e.interrupted || e.source === "prompt"),
+      );
+    return at >= 0 && next?.kind === "user" && !!cutOffLine(next.interrupted);
+  }
   protected render() {
     const e = this.event;
     let body;
@@ -1105,7 +1118,9 @@ ${shownText(full?.text ?? clip.text)}${!full && more?.tail ? shownText(`\n⋯ ${
           e.code === "row-too-large"
             ? html`<p class="system-note">Record too large to show</p>`
             : e.code === "interrupted" || e.code === "cut-off"
-              ? html`<p class="system-note">${e.text}</p>`
+              ? this.saidByNoclip()
+                ? nothing
+                : html`<p class="system-note">${e.text}</p>`
               : e.code === "joined-late"
                 ? // The user has to see this without opening anything.
                   html`<p class="system-note">
@@ -1137,13 +1152,14 @@ ${shownText(full?.text ?? clip.text)}${!full && more?.tail ? shownText(`\n⋯ ${
         body = html`<p class="system-note">Unsupported record (${e.type})</p>`;
         break;
     }
+    const cut = e.kind === "user" ? cutOffLine(e.interrupted) : undefined;
     return html`<article
       data-testid="event"
       data-event-id=${placeKey(e)}
       data-uid=${ifDefined(e.uid)}
       data-kind=${isNotice(e) ? "agent-notice" : e.kind}
     >
-      ${body}
+      ${cut ? html`<p class="system-note">${cut}</p>` : nothing}${body}
     </article>`;
   }
 }
