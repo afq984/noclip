@@ -11,7 +11,13 @@ import {
   type Choice,
   type Starting,
 } from "./agent-start.ts";
-import { failureSeen, firstList, resultsSeen } from "./boxes.ts";
+import {
+  boxOf,
+  boxName,
+  failureSeen,
+  firstList,
+  resultsSeen,
+} from "./boxes.ts";
 import { BoxResumes, type Resume } from "./box-resume.ts";
 import { LeftEnds } from "./left.ts";
 import { AgentStops } from "./agent-stop.ts";
@@ -37,6 +43,7 @@ import {
   type FilesPlace,
   HubState,
   type BoxSupport,
+  type StoredPage,
   type ChangePlace,
 } from "./state.ts";
 import { takesModel, asksPicker, commandTrouble } from "./composer-line.ts";
@@ -285,6 +292,9 @@ export class HubStore extends HubState {
   private boxRefusal = new Signal.State<
     { id: string; code: string } | undefined
   >(undefined);
+  get boxUnavailable() {
+    return this.boxRefusal.get()?.code === "box_unavailable";
+  }
   get refusal() {
     const r = this.boxRefusal.get();
     if (
@@ -306,6 +316,11 @@ export class HubStore extends HubState {
       !sessionOf(a)
     )
       return "Nothing written yet.";
+    if (!host && this.boxUnavailable && !this.page) {
+      const box = boxOf(this, a);
+      if (box?.phase === "stopped")
+        return `${boxName(box)} is stopped, and nothing of this conversation is on this device. Start the box to read it.`;
+    }
     return boxReadText(r.code, host);
   }
   /** Asks once more for a box conversation the hub refused for now, after a pause that
@@ -1008,8 +1023,9 @@ export class HubStore extends HubState {
             ? previous
             : undefined;
         const keep = replace ? older : previous;
-        const page: Page = {
+        const page: StoredPage = {
           ...m,
+          seenAt: earlier ? previous?.seenAt : Date.now(),
           start: keep && oldStartsFirst ? keep.start : m.start,
           fromStart: m.fromStart || !!keep?.fromStart,
           cursor: earlier ? (previous?.cursor ?? m.cursor) : m.cursor,
@@ -1053,6 +1069,7 @@ export class HubStore extends HubState {
         if (page) {
           const next = {
             ...page,
+            seenAt: Date.now(),
             stream: m.stream ?? page.stream,
             events: growEvents(page.events, m.events),
             cursor: m.cursor,
@@ -1283,7 +1300,7 @@ export class HubStore extends HubState {
     const id = conversationID(m, key),
       signedIn = this.signedIn;
     if (!signedIn || this.pages.has(id)) return;
-    const page = await this.storage.get<Page>(`page:${id}`);
+    const page = await this.storage.get<StoredPage>(`page:${id}`);
     if (signedIn !== this.signedIn || this.pages.has(id)) return;
     if (!page || this.deleted.has(m) || legacyPage(page)) return;
     this.pages = new Map(this.pages).set(id, page);

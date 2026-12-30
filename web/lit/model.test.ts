@@ -865,6 +865,32 @@ function writing() {
   return { model, stored, write, receive, agent };
 }
 
+test("the copy dates from the newest end, even after reading further back", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 10000 });
+  const { model, write, receive } = writing();
+  t.after(() => model.dispose());
+  assert.equal(model.page?.seenAt, 10000);
+  t.mock.timers.tick(2000);
+  write("later");
+  assert.equal(model.page?.seenAt, 12000);
+  t.mock.timers.tick(2000);
+  model["before"].set({
+    re: "old",
+    conv: "box:host/claude/builder",
+    start: model.page!.start,
+    left: 0,
+  });
+  receive({
+    ...model.page,
+    t: "conv.page",
+    re: "old",
+    events: [{ id: "1:0", kind: "text", text: "first" }],
+    start: "k:g:1",
+  });
+  assert.equal(model.page?.events[0]?.id, "1:0");
+  assert.equal(model.page?.seenAt, 12000);
+});
+
 test("a page that grows is stored at most every 2 s, and at once when it matters", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 10_000 });
   const { model, stored, write, receive, agent } = writing();

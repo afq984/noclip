@@ -11,6 +11,9 @@ import type {
 } from "../shared/protocol.ts";
 import type { FilePlace } from "../shared/files.ts";
 
+/** Local receipt time of the newest end, never of a page fetched further back. */
+export type StoredPage = Page & { seenAt?: number | undefined };
+
 /** What a hub that runs boxes says of them in its welcome. */
 export type BoxSupport = NonNullable<
   Extract<HubMessage, { t: "welcome" }>["boxes"]
@@ -92,7 +95,7 @@ export class HubState {
   set boxes(value: Box[]) {
     this._boxes.set(value);
   }
-  private _pages = new Signal.State(new Map<string, Page>());
+  private _pages = new Signal.State(new Map<string, StoredPage>());
   get pages() {
     return this._pages.get();
   }

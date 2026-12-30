@@ -105,7 +105,7 @@ function sameHeight(a: TranscriptEvent, b: TranscriptEvent) {
 }
 
 /** When the latest of these was written. */
-const newest = (events: TranscriptEvent[]) =>
+export const newest = (events: TranscriptEvent[]) =>
   events.reduce((at, e) => Math.max(at, (e.ts && Date.parse(e.ts)) || 0), 0);
 
 type Kept = {

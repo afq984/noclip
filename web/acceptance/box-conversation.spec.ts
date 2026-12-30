@@ -64,9 +64,9 @@ test("a saved page says why it isn't current", async ({ page }) => {
   for (const [code, says] of [
     [
       "box_unavailable",
-      "The box can’t be read right now · showing a saved copy",
+      /^\s*What this device saw at \d+:\d+\. Later messages may be\s+missing\.\s*$/,
     ],
-    ["queue_full", "Trying again · showing a saved copy"],
+    ["queue_full", "Trying again. What this device saw at"],
   ]) {
     await receive(page, { t: "err", re: true, code, msg: code });
     await expect(page.locator(".away-note")).toContainText(says!);
@@ -82,4 +82,64 @@ test("held-back live text is said", async ({ page }) => {
   await expect(held).toBeVisible();
   await answer(page, { state: "live" });
   await expect(held).toHaveCount(0);
+});
+
+test("a stopped box explains what this device has and offers Start once", async ({
+  page,
+}) => {
+  await open(page);
+  await page.evaluate(() => {
+    const h = (document.querySelector("hub-app") as any).hub;
+    h.boxes = [
+      {
+        ...h.boxes[0],
+        box: "b-1",
+        kind: "box",
+        label: "shop",
+        phase: "stopped",
+        router: undefined,
+        reason: undefined,
+      },
+    ];
+    h.agents = h.agents.map((a: any) =>
+      a.term === "a"
+        ? {
+            ...a,
+            status: "idle",
+            driver: { state: "stopped", run: "r", resume: true },
+          }
+        : a,
+    );
+  });
+  const refuse = () =>
+    receive(page, {
+      t: "err",
+      re: true,
+      code: "box_unavailable",
+      msg: "box_unavailable",
+    });
+  await refuse();
+  const start = page.getByRole("button", { name: "Start box…" });
+  await expect(page.getByTestId("transcript")).toContainText(
+    "Box shop is stopped, and nothing of this conversation is on this device. Start the box to read it.",
+  );
+  await expect(start).toBeVisible();
+  await answer(page, { state: "ended" });
+  await refuse();
+  const note = page.locator(".away-note");
+  await expect(note).toHaveText(
+    /^\s*What this device saw at \d+:\d+\. Later messages may be\s+missing\.\s*$/,
+  );
+  await expect(start).toBeVisible();
+  await page.evaluate(() => {
+    const h = (document.querySelector("hub-app") as any).hub;
+    delete h.page.seenAt;
+    h.page.events[0].ts = new Date(2023, 11, 28, 14).toISOString();
+    h.pages = new Map(h.pages);
+  });
+  await expect(note).toHaveText(
+    "This device's copy goes up to 28 Dec 2023. Later messages may be missing.",
+  );
+  await answer(page, { state: "live" });
+  await expect(note).toHaveCount(0);
 });
