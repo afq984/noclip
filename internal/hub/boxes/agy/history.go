@@ -16,12 +16,13 @@ const (
 	readFor    = 5 * time.Second
 	maxRow     = 8 << 20
 	batchBytes = 4 << 20
+	maxRows    = 64
 	endStep    = 1 << 40 // leave space between steps within a browser's exact integers
 )
 
-// Source names one host conversation. Running includes a live process
+// Stored is a conversation where this program runs, in a box too. Running includes a live process
 // between prompts, even while it has nothing to say.
-type Source struct {
+type Stored struct {
 	Home, Session string
 	Running       bool
 	// Others is for one that isn't an agent of the hub's: whether a process has it open is known
@@ -29,16 +30,17 @@ type Source struct {
 	Others bool
 }
 
+// record is a row of the conversation. Its fields are named for the answer from a box.
 type record struct {
-	idx, kind, status, format int64
-	metadata, detail, body    []byte
-	large                     bool
+	Idx, Kind, Status, Format int64
+	Metadata, Detail, Body    []byte
+	Large                     bool
 }
 
 type batch struct {
-	trajectory string
-	rows       []record // newest first
-	top        bool
+	Trajectory string
+	Rows       []record // newest first
+	Top        bool
 }
 
 var (
@@ -46,12 +48,12 @@ var (
 	ErrReplaced = errors.New("agy: conversation changed")
 )
 
-func (s Source) path() string {
+func (s Stored) path() string {
 	return filepath.Join(s.Home, Folder, s.Session+".db")
 }
 
 // HasRecord checks for the conversation without opening the database.
-func (s Source) HasRecord() (bool, error) {
+func (s Stored) HasRecord() (bool, error) {
 	if !directory(s.Home) || !uuid.MatchString(s.Session) {
 		return false, ErrInput
 	}
@@ -62,7 +64,7 @@ func (s Source) HasRecord() (bool, error) {
 	return err == nil && info.Mode().IsRegular() && info.Size() > 0, err
 }
 
-func (s Source) open() (*sql.DB, error) {
+func (s Stored) open() (*sql.DB, error) {
 	if !directory(s.Home) || !uuid.MatchString(s.Session) {
 		return nil, ErrInput
 	}
@@ -107,10 +109,10 @@ SELECT idx,
 FROM (SELECT idx, step_type, status, step_format, metadata, error_details, step_payload,
              coalesce(octet_length(metadata),0) + coalesce(octet_length(error_details),0) +
              coalesce(octet_length(step_payload),0) AS n
-      FROM steps WHERE idx >= ?2 AND idx < ?3) ORDER BY idx DESC LIMIT 64`
+      FROM steps WHERE idx >= ?2 AND idx < ?3) ORDER BY idx DESC LIMIT ?4`
 
 // End is the last step in the file, or -1 if there's none yet.
-func (s Source) End(ctx context.Context) (int64, error) {
+func (s Stored) End(ctx context.Context) (int64, error) {
 	db, err := s.open()
 	if errors.Is(err, ErrNotReady) {
 		return -1, nil
@@ -128,7 +130,7 @@ func (s Source) End(ctx context.Context) (int64, error) {
 
 // copy reads [lo, hi). Only copied bytes escape this transaction. In
 // particular even a slow decoder can't pin agy's WAL during shutdown.
-func (s Source) copy(ctx context.Context, lo, hi int64) (batch, error) {
+func (s Stored) copy(ctx context.Context, lo, hi int64) (batch, error) {
 	var b batch
 	if err := ctx.Err(); err != nil {
 		return b, err
@@ -153,17 +155,17 @@ func (s Source) copy(ctx context.Context, lo, hi int64) (batch, error) {
 		}
 	}
 	err = tx.QueryRowContext(ctx, `SELECT CASE WHEN cascade_id=? AND length(trajectory_id)=36
-		THEN trajectory_id ELSE '' END FROM trajectory_meta`, s.Session).Scan(&b.trajectory)
+		THEN trajectory_id ELSE '' END FROM trajectory_meta`, s.Session).Scan(&b.Trajectory)
 	if errors.Is(err, sql.ErrNoRows) && s.Running {
 		return b, ErrNotReady
 	}
 	if err != nil {
 		return b, err
 	}
-	if !uuid.MatchString(b.trajectory) {
+	if !uuid.MatchString(b.Trajectory) {
 		return b, ErrReplaced
 	}
-	rows, err := tx.QueryContext(ctx, stepsSQL, maxRow, lo, hi)
+	rows, err := tx.QueryContext(ctx, stepsSQL, maxRow, lo, hi, maxRows)
 	if err != nil {
 		return b, err
 	}
@@ -171,15 +173,15 @@ func (s Source) copy(ctx context.Context, lo, hi int64) (batch, error) {
 	size := 0
 	for rows.Next() {
 		var r record
-		if err := rows.Scan(&r.idx, &r.kind, &r.status, &r.format, &r.large, &r.metadata, &r.detail, &r.body); err != nil {
+		if err := rows.Scan(&r.Idx, &r.Kind, &r.Status, &r.Format, &r.Large, &r.Metadata, &r.Detail, &r.Body); err != nil {
 			return b, err
 		}
-		b.rows = append(b.rows, r)
-		size += len(r.metadata) + len(r.detail) + len(r.body)
+		b.Rows = append(b.Rows, r)
+		size += len(r.Metadata) + len(r.Detail) + len(r.Body)
 		if size >= batchBytes {
 			break
 		}
 	}
-	b.top = len(b.rows) < 64 && size < batchBytes || len(b.rows) > 0 && b.rows[len(b.rows)-1].idx == 0
+	b.Top = len(b.Rows) < maxRows && size < batchBytes || len(b.Rows) > 0 && b.Rows[len(b.Rows)-1].Idx == 0
 	return b, rows.Err()
 }

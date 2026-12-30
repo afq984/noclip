@@ -18,6 +18,7 @@ import (
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/agy"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/ops"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
@@ -466,7 +467,7 @@ func textStep(n int64, text string) conv.Entry {
 
 // Frames wait while the file is read, and only this run's.
 func TestAgyViewWaits(t *testing.T) {
-	v := newAgyView(t.TempDir(), thread1, "now")
+	v := newAgyView(ops.Host(t.TempDir()), thread1, "now")
 	v.reading.Lock() // a read that takes long
 	done := make(chan struct{})
 	go func() {
@@ -507,7 +508,7 @@ func TestAgyViewWaits(t *testing.T) {
 
 // Each reader goes on from its own place, whatever the view has let go of.
 func TestAgyViewKeeps(t *testing.T) {
-	v := newAgyView(t.TempDir(), thread1, "now")
+	v := newAgyView(ops.Host(t.TempDir()), thread1, "now")
 	texts := func(count int64) (string, bool, int64) {
 		u, next := v.Since(count)
 		out := ""

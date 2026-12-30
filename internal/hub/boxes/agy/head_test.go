@@ -52,7 +52,7 @@ func TestHead(t *testing.T) {
 		{"no table of folders", func(c *agytest.Conversation) { c.Asks("Go."); c.Run("DROP TABLE trajectory_metadata_blob") }, "Go.", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := agy.Source{Home: t.TempDir(), Session: headID, Others: true, Running: true}
+			s := agy.Stored{Home: t.TempDir(), Session: headID, Others: true, Running: true}
 			c := agytest.New(t, s.Home, headID, "/home/u/web")
 			tc.make(c)
 			for _, open := range []bool{true, false} {
@@ -70,10 +70,10 @@ func TestHead(t *testing.T) {
 			}
 		})
 	}
-	if _, err := (agy.Source{Home: t.TempDir(), Session: headID}).File(); !errors.Is(err, os.ErrNotExist) {
+	if _, err := (agy.Stored{Home: t.TempDir(), Session: headID}).File(); !errors.Is(err, os.ErrNotExist) {
 		t.Error("one that isn't there:", err)
 	}
-	if _, err := (agy.Source{Home: t.TempDir(), Session: "../x"}).File(); !errors.Is(err, agy.ErrInput) {
+	if _, err := (agy.Stored{Home: t.TempDir(), Session: "../x"}).File(); !errors.Is(err, agy.ErrInput) {
 		t.Error("one that is no name:", err)
 	}
 }

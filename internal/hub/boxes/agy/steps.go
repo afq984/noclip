@@ -105,24 +105,24 @@ func answer(text string) string {
 }
 
 func (r record) decode(running bool) step {
-	s := step{Entry: conv.Entry{ID: (r.idx + 1) * spacing}}
+	s := step{Entry: conv.Entry{ID: (r.Idx + 1) * spacing}}
 	bad := func(code string) step {
-		s.Events = []t.Event{notice(code, fmt.Sprintf("Step %d (type %d) could not be read.", r.idx, r.kind))}
+		s.Events = []t.Event{notice(code, fmt.Sprintf("Step %d (type %d) could not be read.", r.Idx, r.Kind))}
 		return s
 	}
-	if r.large {
+	if r.Large {
 		return bad("row-too-large")
 	}
-	if r.format != 0 {
+	if r.Format != 0 {
 		return bad("unknown-format")
 	}
-	m, p := unpack(r.metadata), unpack(r.body)
+	m, p := unpack(r.Metadata), unpack(r.Body)
 	s.turn, s.key = m.text(12), m.text(35)
 	if m == nil || s.turn != "" && !uuid.MatchString(s.turn) ||
-		p[1].number != uint64(r.kind) || p[4].number != uint64(r.status) {
+		p[1].number != uint64(r.Kind) || p[4].number != uint64(r.Status) {
 		return bad("damaged-row")
 	}
-	switch r.status {
+	switch r.Status {
 	case 1, 2, 8, 9:
 		s.active = running
 	case 3, 6, 7: // no longer being written
@@ -140,12 +140,12 @@ func (r record) decode(running bool) step {
 		s.Events = append(s.Events, e)
 	}
 	var failure string
-	if len(r.detail) > 0 {
-		if failure = unpack(r.detail).text(2); failure == "" {
+	if len(r.Detail) > 0 {
+		if failure = unpack(r.Detail).text(2); failure == "" {
 			return bad("damaged-row")
 		}
 	}
-	switch r.kind {
+	switch r.Kind {
 	case 14:
 		text := p.text(19, 2)
 		if text == "" {
@@ -164,7 +164,7 @@ func (r record) decode(running bool) step {
 			add(words(false, text))
 		}
 		// Field 8 repeats the answer. Field 7 plans the call shown at its own step.
-		if failure != interrupted && (r.status == 6 || r.status == 7 || r.status == 8 && !running) {
+		if failure != interrupted && (r.Status == 6 || r.Status == 7 || r.Status == 8 && !running) {
 			add(notice("cut-off", "Reply cut short."))
 		}
 		if len(s.Events) == 0 && reply.at(7) == nil && !s.active {
@@ -203,7 +203,7 @@ func (r record) decode(running bool) step {
 		if !s.active {
 			text := output.text(2, 1)
 			status := "ok"
-			if r.status != 3 {
+			if r.Status != 3 {
 				status = "error"
 			}
 			if text == "" && failure != interrupted {
@@ -253,7 +253,7 @@ func ActivityOf(l adapter.Live, folder string) (a adapter.Activity) {
 // Recent is the end of a session's file.
 var Recent = ops.Func[string, []conv.Entry]{Name: "agy.recent",
 	Do: func(ctx context.Context, home, session string) ([]conv.Entry, error) {
-		r := NewReader(Source{Home: home, Session: session})
+		r := NewReader(Stored{Home: home, Session: session}.Source())
 		u, err := r.Refresh(ctx)
 		return u.Entries, cmp.Or(err, r.Failed())
 	}}

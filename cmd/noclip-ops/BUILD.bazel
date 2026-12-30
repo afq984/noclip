@@ -6,6 +6,7 @@ go_library(
     importpath = "github.com/afq984/noclip/cmd/noclip-ops",
     visibility = ["//visibility:private"],
     deps = [
+        "//internal/hub/boxes/agy",
         "//internal/hub/boxes/codex",
         "//internal/hub/boxes/ops",
     ],

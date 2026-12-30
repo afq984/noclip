@@ -12,13 +12,13 @@ import (
 	"github.com/afq984/noclip/internal/transcript"
 )
 
-func readStep(t *testing.T, s Source, idx int64) record {
+func readStep(t *testing.T, s Stored, idx int64) record {
 	t.Helper()
 	b, err := s.copy(t.Context(), idx, idx+1)
-	if err != nil || len(b.rows) != 1 {
+	if err != nil || len(b.Rows) != 1 {
 		t.Fatalf("step %d: %v", idx, err)
 	}
-	return b.rows[0]
+	return b.Rows[0]
 }
 
 func TestRecordedSteps(t *testing.T) {
@@ -28,14 +28,14 @@ func TestRecordedSteps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, r := range b.rows {
+	for _, r := range b.Rows {
 		got := r.decode(true)
 		if len(got.Events) == 0 || got.active || got.Writing {
-			t.Errorf("step %d: %+v", r.idx, got)
+			t.Errorf("step %d: %+v", r.Idx, got)
 		}
 		for _, ev := range got.Events {
 			if n := ev.Notice; n != nil && n.Code != "system" && n.Code != "cut-off" && n.Code != "interrupted" && n.Code != "failed" {
-				t.Errorf("%d: %+v", r.idx, n)
+				t.Errorf("%d: %+v", r.Idx, n)
 			}
 		}
 	}
@@ -166,11 +166,11 @@ func printed(t *testing.T, text string) record {
 	t.Helper()
 	s, _ := database(t, "schema", "answered")
 	r, n := readStep(t, s, 2), byte(len(text))
-	head, _, ok := bytes.Cut(r.body, []byte{0xe2, 0x08}) // field 140, the output
+	head, _, ok := bytes.Cut(r.Body, []byte{0xe2, 0x08}) // field 140, the output
 	if !ok || n > 100 {
 		t.Fatal("no output")
 	}
-	r.body = append(append(bytes.Clone(head), 0xe2, 0x08, n+4, 18, n+2, 10, n), text...)
+	r.Body = append(append(bytes.Clone(head), 0xe2, 0x08, n+4, 18, n+2, 10, n), text...)
 	return r
 }
 
@@ -190,8 +190,8 @@ func TestAnswer(t *testing.T) {
 func TestFailedTool(t *testing.T) {
 	for _, tc := range []struct{ printed, why, text string }{{"x", "no", "x"}, {"", "no", "no"}, {"", interrupted, ""}} {
 		r := printed(t, tc.printed)
-		r.status, r.detail = 7, append([]byte{18, byte(len(tc.why))}, tc.why...)
-		r.body[4] = 7 // the status again
+		r.Status, r.Detail = 7, append([]byte{18, byte(len(tc.why))}, tc.why...)
+		r.Body[4] = 7 // the status again
 		got := r.decode(true).Events
 		if len(got) < 2 || got[1].Result == nil || got[1].Result.Status != "error" || got[1].Result.Text != tc.text || got[1].Result.Answers != nil {
 			t.Errorf("%+v: %+v", tc, got)
@@ -220,7 +220,7 @@ func TestErrorSteps(t *testing.T) {
 	r := readStep(t, s, 18)
 	for said, want := range map[string]string{"API error (attempt 2): Error 429": "error", "agent executor error: Error 429": "failed"} {
 		n := byte(len(said))
-		r.body = append([]byte{8, 17, 32, 3, 0xc2, 1, n + 4, 26, n + 2, 18, n}, said...)
+		r.Body = append([]byte{8, 17, 32, 3, 0xc2, 1, n + 4, 26, n + 2, 18, n}, said...)
 		if got := r.decode(true).Events; len(got) != 1 || got[0].Notice == nil || got[0].Notice.Code != want || got[0].Notice.Text != said {
 			t.Errorf("%s: %+v", want, got)
 		}
@@ -236,11 +236,11 @@ func TestDamagedStep(t *testing.T) {
 		fixture(t, db, "steps")
 		execSQL(t, db, "UPDATE steps SET "+edit+" WHERE idx=1")
 		b, err := s.copy(t.Context(), 0, 3)
-		if err != nil || len(b.rows) != 3 {
+		if err != nil || len(b.Rows) != 3 {
 			t.Fatal(edit, err)
 		}
-		events := b.rows[1].decode(true).Events
-		if len(events) != 1 || events[0].Notice == nil || len(events[0].Notice.Text) > 100 || b.rows[0].decode(true).Events[0].User == nil {
+		events := b.Rows[1].decode(true).Events
+		if len(events) != 1 || events[0].Notice == nil || len(events[0].Notice.Text) > 100 || b.Rows[0].decode(true).Events[0].User == nil {
 			t.Fatal(edit, events)
 		}
 	}
@@ -255,8 +255,8 @@ func TestRowTimeAndOptionalCopies(t *testing.T) {
 	s, _ := database(t, "schema", "steps")
 	r := readStep(t, s, 1)
 	// metadata.1 is a protobuf Timestamp. Use an unrelated short row key.
-	r.metadata = []byte{10, 5, 8, 123, 16, 200, 1, 154, 2, 1, 'k'}
-	r.detail = []byte{18, 1, '!'}
+	r.Metadata = []byte{10, 5, 8, 123, 16, 200, 1, 154, 2, 1, 'k'}
+	r.Detail = []byte{18, 1, '!'}
 	got := r.decode(true)
 	if len(got.Events) != 3 || got.Events[1].Text.Text != "start-A end-A" || got.Events[2].Notice.Text != "!" {
 		t.Fatal(got)
@@ -271,7 +271,7 @@ func TestRowTimeAndOptionalCopies(t *testing.T) {
 func TestStartingTool(t *testing.T) {
 	s, _ := database(t, "schema", "background")
 	r := readStep(t, s, 2)
-	r.status, r.body[4] = 1, 1
+	r.Status, r.Body[4] = 1, 1
 	got := r.decode(true)
 	if !got.active || len(got.Events) != 1 || got.Events[0].Call == nil {
 		t.Fatal(got)

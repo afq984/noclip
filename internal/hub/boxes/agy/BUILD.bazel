@@ -11,6 +11,7 @@ go_library(
         "live.go",
         "models.go",
         "reader.go",
+        "source.go",
         "steps.go",
     ],
     importpath = "github.com/afq984/noclip/internal/hub/boxes/agy",
@@ -39,6 +40,7 @@ go_test(
         "models_test.go",
         "order_test.go",
         "reader_test.go",
+        "source_test.go",
         "steps_test.go",
         "traces_test.go",
     ],
@@ -47,6 +49,7 @@ go_test(
     deps = [
         "//internal/hub/boxes/adapter",
         "//internal/hub/boxes/agy/agytest",
+        "//internal/hub/boxes/ops",
         "//internal/transcript",
         "//internal/transcript/conv",
     ],

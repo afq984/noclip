@@ -19,14 +19,14 @@ import (
 )
 
 // steps is where the conversation of a key is, if it's one of Antigravity's in the folder for them.
-func (c *Computer) steps(key string) (agy.Source, error) {
+func (c *Computer) steps(key string) (agy.Stored, error) {
 	session, ok := strings.CutPrefix(key, "agy/")
 	if !ok || !transcript.ValidSession(session) {
-		return agy.Source{}, agy.ErrInput
+		return agy.Stored{}, agy.ErrInput
 	}
 	root := filepath.Join(c.resolver.Home, agy.Folder)
 	_, err := jsonl.Contained(root, filepath.Join(root, session+".db"))
-	return agy.Source{Home: c.resolver.Home, Session: session, Others: true}, err
+	return agy.Stored{Home: c.resolver.Home, Session: session, Others: true}, err
 }
 
 // stepsHead is readHead for one of Antigravity's.
@@ -53,7 +53,7 @@ const lookEvery = time.Second
 type Steps struct {
 	c      *Computer
 	at     conv.Located
-	from   agy.Source
+	from   agy.Stored
 	reader *agy.Reader
 	gen    string
 	due    atomic.Int64 // when the reader wants to look again, or 0
@@ -72,7 +72,7 @@ func (c *Computer) Converse(key string) (*Steps, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Steps{c: c, from: from, reader: agy.NewReader(from), news: make(chan struct{}, 1),
+	s := &Steps{c: c, from: from, reader: agy.NewReader(from.Source()), news: make(chan struct{}, 1),
 		at: conv.Located{Key: key, Path: filepath.Join(from.Home, agy.Folder, from.Session+".db")}}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	s.news <- struct{}{}

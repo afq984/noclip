@@ -6,13 +6,15 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 
+	"github.com/afq984/noclip/internal/hub/boxes/agy"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
 	"github.com/afq984/noclip/internal/hub/boxes/ops"
 )
 
 func main() {
-	if err := ops.Serve(context.Background(), os.Stdin, os.Stdout, codex.Ops); err != nil {
+	if err := ops.Serve(context.Background(), os.Stdin, os.Stdout, slices.Concat(agy.Ops, codex.Ops)); err != nil {
 		fmt.Fprintln(os.Stderr, "noclip-ops:", err)
 		os.Exit(1)
 	}

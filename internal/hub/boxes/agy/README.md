@@ -60,6 +60,11 @@ offset. Decode `params` of `session/update` into `SessionUpdate`.
 
 ## Conversation reader
 
+A `Source` says where the conversation is. On the host its file is read directly, as a
+`Stored`. In a box `noclip-ops` does that, for each batch of rows (`Ops`), and the hub
+works out what is in them, as for the host's. It checks the order, range and number of
+the rows, as a box can answer anything.
+
 Make a `NewReader` for one session and process. Set `Source.Running` even
 between prompts. Drive the reader on one goroutine, away from writes and
 Stop. Call `Refresh` initially, then at `NextRead` when nonzero. Recheck
@@ -77,8 +82,8 @@ new frames. Each read has a five-second deadline. Transactions copy at
 most 64 steps, stopping after 4 MiB. A row over 8 MiB gets a notice.
 
 For a conversation that no process of the hub's has, as an old one in History, set
-`Source.Others`. Call `InUse` with what `Source.File` says before each `Refresh`, and
-`Refresh` when the file changed too. `Source.Head` gives its title and folder without a
+`Source.Others`. Call `InUse` with what `Stored.File` says before each `Refresh`, and
+`Refresh` when the file changed too. `Stored.Head` gives its title and folder without a
 reader. A subagent has a conversation of its own, in the same folder. The first step there is
 its task, a message of type 101 as Antigravity's own are, and none is the user's (type 14):
 seen with 1.6.4 and a stand-in for the model.
