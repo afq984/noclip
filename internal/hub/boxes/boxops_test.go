@@ -2,7 +2,9 @@ package boxes
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -109,17 +111,48 @@ func TestListBoxFolder(t *testing.T) {
 	if _, err := list(f.ids[0], filepath.Join(dir, "none")); !errors.As(err, &refused) || refused.Why != "missing" {
 		t.Fatal(err)
 	}
+	// A page can be long: more than a function's answer may be unless it says so.
+	long := t.TempDir()
+	target := filepath.Join(t.TempDir(), strings.Repeat("t", 250), strings.Repeat("u", 250))
+	check(t, os.MkdirAll(target, 0700))
+	for i := range folder.PageRows {
+		name := fmt.Sprintf("%03d%s", i, strings.Repeat("n", 247))
+		check(t, os.Symlink(target, filepath.Join(long, name)))
+	}
+	page, err = list(f.ids[0], long)
+	if err != nil || len(page.Rows) != folder.PageRows {
+		t.Fatalf("%d rows, %v", len(page.Rows), err)
+	}
+	if said, err := json.Marshal(page); err != nil || len(said) < 100<<10 {
+		t.Fatal(len(said), err)
+	}
 	// Host's folders aren't listed this way: nothing would be kept out of the listing.
 	if _, err := list(launch.HostID, dir); !errors.Is(err, ErrNotOpen) {
 		t.Fatal(err)
 	}
 	for _, said := range []string{`{"A":{"Page":{"folder":"/x","rows":[{"name":"../up"}]}}}`,
-		`{"A":{"Page":{"folder":"/x","path":"not/absolute"}}}`, `{"A":{"Page":{"folder":"/x"},"Why":"secret"}}`} {
+		`{"A":{"Page":{"folder":"/x","path":"not/absolute"}}}`, `{"A":{"Page":{"folder":"/x","rows":[]}}}`,
+		`{"A":{"Page":{"folder":"/x","path":"/x","rows":[{"name":"a","file":true,"size":-1}]}}}`, `{"A":{"Page":{"folder":"/x"},"Why":"secret"}}`} {
 		path := filepath.Join(t.TempDir(), "ops")
 		check(t, os.WriteFile(path, []byte("#!/bin/sh\ncat >/dev/null &\nprintf '%s' '"+said+"'\n"), 0700))
 		opsAre(t, path)
 		if page, err := list(f.ids[0], dir); !errors.Is(err, ops.ErrAnswer) {
 			t.Fatalf("%s: %+v, %v", said, page, err)
 		}
+	}
+	// A box that stops while it lists is one that isn't open.
+	begun := filepath.Join(t.TempDir(), "begun")
+	path := filepath.Join(t.TempDir(), "ops")
+	check(t, os.WriteFile(path, []byte("#!/bin/sh\n: >"+begun+"\nexec sleep 60\n"), 0700))
+	opsAre(t, path)
+	failed := make(chan error, 1)
+	go func() {
+		_, err := list(f.ids[0], dir)
+		failed <- err
+	}()
+	until(t, "the listing to begin", func() bool { _, err := os.Stat(begun); return err == nil })
+	check(t, f.m.SetRunning(t.Context(), f.ids[0], f.s, false))
+	if err := <-failed; !errors.Is(err, ErrNotOpen) {
+		t.Fatal(err)
 	}
 }

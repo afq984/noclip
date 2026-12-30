@@ -93,8 +93,9 @@ func TestFolderInBox(t *testing.T) {
 	read := watchReads(t, h.home, h.data)
 	ask := func(path string) folder.Listed {
 		t.Helper()
-		got, err := folder.List.At(t.Context(), box, folder.Query{Folder: path, Files: true})
-		if err != nil || !got.Sound() {
+		q := folder.Query{Folder: path, Files: true}
+		got, err := folder.List.At(t.Context(), box, q)
+		if err != nil || !got.Sound(q) {
 			t.Fatalf("%s: %+v, %v", path, got, err)
 		}
 		if seen := read(); len(seen) != 0 {

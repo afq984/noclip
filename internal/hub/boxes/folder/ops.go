@@ -4,7 +4,6 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/afq984/noclip/internal/hub/boxes/ops"
 	"golang.org/x/sys/unix"
@@ -59,19 +58,20 @@ func list(_ context.Context, home string, q Query) (Listed, error) {
 	return Listed{Page: page}, nil
 }
 
-// Sound says whether an answer is one that List could have given. A box can answer anything.
-func (l Listed) Sound() bool {
+// Sound says whether an answer is one that List could have given to q. A box can answer anything.
+func (l Listed) Sound(q Query) bool {
 	name := func(s string, most int) bool { return len(s) <= most && Readable(s) }
 	p := l.Page
 	if p.Folder == "" || !name(p.Folder, 8192) || !name(p.From, 8192) || !name(p.Next, 2+255) ||
 		p.Path != "" && (!filepath.IsAbs(p.Path) || !name(p.Path, 4096)) || len(p.Rows) > PageRows ||
+		q.Files && l.Why == "" && p.Path == "" || // the app builds a file's path from it
 		p.Total != nil && *p.Total < 0 || p.Hidden < 0 || p.Left < 0 ||
 		!slices.Contains([]string{"", "missing", "not_folder", "no_access"}, l.Why) {
 		return false
 	}
 	bytes := 0
 	for _, r := range p.Rows {
-		if !ValidPart(r.Name) || !name(r.To, 8192) || strings.Contains(r.To, "\x00") {
+		if !ValidPart(r.Name) || !name(r.To, 8192) || r.Size != nil && *r.Size < 0 {
 			return false
 		}
 		bytes += len(r.Name) + len(r.To)
