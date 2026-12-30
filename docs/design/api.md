@@ -1826,8 +1826,8 @@ shows a card, the app opens the change beside it, and comments on its lines go w
 that, only Host has changes. Types are in `web/shared/protocol.ts`.
 
 - A change is its box's: an agent revises and a comment names only a change of that box. The hub opens nothing of a
-  box's for any of this. What a box sends is bytes it keeps and shows, with the limits below; the 100 MiB is one
-  limit for all boxes and Host together.
+  box's for any of this. What a box sends is bytes it keeps and shows, with the limits below; each box, and Host,
+  has its own 100 MiB.
 
 - A change has an ID, unique in its box (`c1`, `c2`, …), and revisions from 1. A revision never changes. The diff is the
   agent's text: shown as text, never as HTML. Line endings are normalized for display. If a change only
@@ -1838,10 +1838,11 @@ that, only Host has changes. Types are in `web/shared/protocol.ts`.
   The card says “Change c7 · Deleted” without a title or link.
 - `change.list {box, agent}` gets `change.listed`: the changes that this agent presented and those presented in its
   conversation, the newest first, as many as fit one message, with `more` for the rest; each with the `bytes` of its
-  diffs, including any left out, and `used` and `limit` in bytes for the whole hub. If the first change alone
+  diffs, including any left out, and `used` and `limit` in bytes for that box, or Host. If the first change alone
   is too large, include its newest revisions that fit. Use `revisions[0].revision` as its total when deleting.
   Each revision has the `agent` that presented it, as an agent may go on with another's change.
-  `more` counts omitted changes only. The limit is 100 MiB of raw diffs across all revisions.
+  `more` counts omitted changes only. A box, or Host, keeps up to 100 MiB of changes: each revision counts its raw diff, title and jj IDs, and at least
+  4 KiB.
   A presentation that would exceed it fails. Only the owner deletes changes.
 - `change.open {box, change, revision}` gets `change.content` with `latest` (the newest revision number)
   and two addresses on the hub, good as long as a file's. Open the requested revision even if a newer one exists.

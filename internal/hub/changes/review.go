@@ -15,6 +15,20 @@ import (
 
 const Limit = 100 << 20
 
+// A revision counts as its diff, title and jj IDs, and as no less than this: its
+// rows take room too, however small the diff is.
+const RevisionFloor = 4 << 10
+
+// Cost is what a revision takes of Limit.
+func Cost(diff, title, jj int) int64 { return int64(max(diff+title+jj, RevisionFloor)) }
+
+// Used is what the changes of one box, or Host's, take of Limit.
+func Used(ctx context.Context, c *sql.Conn, box string) (used int64, err error) {
+	err = c.QueryRowContext(ctx, `SELECT coalesce(sum(max(?2,bytes+length(CAST(title AS BLOB))+coalesce(length(CAST(jj AS BLOB)),0))),0)
+		FROM change_revisions WHERE box=?1`, box, RevisionFloor).Scan(&used)
+	return used, err
+}
+
 func Number(id string) (int64, bool) {
 	s, ok := strings.CutPrefix(id, "c")
 	n, err := strconv.ParseInt(s, 10, 64)
@@ -46,7 +60,8 @@ type List struct {
 func Listed(ctx context.Context, db *store.Store, box, agent string) (List, error) {
 	out := List{Changes: []summary{}, Limit: Limit}
 	err := db.Tx(ctx, func(c *sql.Conn) error {
-		if err := c.QueryRowContext(ctx, "SELECT coalesce(sum(bytes),0) FROM change_revisions").Scan(&out.Used); err != nil {
+		var err error
+		if out.Used, err = Used(ctx, c, box); err != nil {
 			return err
 		}
 		// Sort change numbers only. A long history may have many MiB of titles.

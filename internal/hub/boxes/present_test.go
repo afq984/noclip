@@ -19,6 +19,7 @@ import (
 func TestPresentChange(t *testing.T) {
 	f := newTalkers(t)
 	who := f.owner(t, "host", "home")
+	other := f.owner(t, f.made, "away")
 	q := msgwire.Request{Op: "present", Key: "one", Title: "First", Diff: []byte("--- one\n+++ two\n@@ -1 +1 @@\n-old\n+new\xff\n"),
 		JJ: &msgwire.JJ{Commit: strings.Repeat("a", 40), Change: strings.Repeat("z", 32), Parents: []string{strings.Repeat("b", 40), strings.Repeat("c", 40)}}}
 	ask := func(q msgwire.Request) msgwire.Answer { return f.request(t, "host", who, q) }
@@ -71,7 +72,12 @@ func TestPresentChange(t *testing.T) {
  SELECT 'host',1,i,'a','r','codex',cast(i as text),zeroblob(32),'t',1,1,1,0,1048576,1 FROM n`)
 	checkAnswer(ask(q), 1)
 	next.Key = "three"
-	if a := ask(next); a.Error != "limit" {
+	if a := ask(next); a.Error != "limit" || !strings.Contains(a.Message, "a box, or Host, keeps up to 100 MiB") {
+		t.Fatal(a)
+	}
+	// Host's are full, which says nothing of a box's.
+	mine := msgwire.Request{Op: "present", Key: "room", Title: "Mine", Diff: q.Diff}
+	if a := f.request(t, f.made, other, mine); !a.OK {
 		t.Fatal(a)
 	}
 	exec("DELETE FROM change_revisions; UPDATE presented_changes SET deleted=1")
@@ -197,6 +203,35 @@ func TestPresentInBox(t *testing.T) {
 	q.RID, q.Box, q.Agent, q.Run = randomRID(), "host", f.boss.Agent, f.boss.Run
 	if s, err := f.m.Send(t.Context(), q, CommentBytes, 8); err == nil || err.Error() != "not_found" {
 		t.Fatal(s, err)
+	}
+}
+
+// A revision counts as at least changes.RevisionFloor, so that tiny ones can't
+// grow the database far past the limit.
+func TestPresentTinyRevisions(t *testing.T) {
+	f := newTalkers(t)
+	who := f.owner(t, f.made, "tiny")
+	q := msgwire.Request{Op: "present", Key: "k", Title: "t", Diff: []byte("--- a\n+++ b\n@@ -1 +1 @@\n-a\n+b\n")}
+	if a := f.request(t, f.made, who, q); !a.OK {
+		t.Fatal(a)
+	}
+	// Beside that one, rows for all but one of those that fit.
+	_, err := f.db.DB.Exec(`WITH RECURSIVE n(i) AS (VALUES(2) UNION ALL SELECT i+1 FROM n WHERE i<?2)
+ INSERT INTO change_revisions(box,number,revision,agent,run,harness,request_key,digest,title,at,files,added,removed,bytes,parser)
+ SELECT ?1,1,i,'a','r','codex',cast(i as text),zeroblob(32),'t',1,1,1,0,30,1 FROM n`, f.made, changes.Limit/changes.RevisionFloor-1)
+	check(t, err)
+	q.Key, q.Change = "last", "c1"
+	if a := f.request(t, f.made, who, q); !a.OK {
+		t.Fatal(a)
+	}
+	q.Key = "over"
+	if a := f.request(t, f.made, who, q); a.Error != "limit" {
+		t.Fatal(a)
+	}
+	listed, err := changes.Listed(t.Context(), f.db, f.made, who.Agent)
+	check(t, err)
+	if listed.Used != changes.Limit {
+		t.Fatal(listed.Used)
 	}
 }
 

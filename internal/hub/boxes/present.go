@@ -69,13 +69,6 @@ func (x *msgServer) present(me asker, q msgwire.Request, line []byte) msgwire.An
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		var used int64
-		if err := c.QueryRowContext(ctx, "SELECT coalesce(sum(bytes),0) FROM change_revisions").Scan(&used); err != nil {
-			return err
-		}
-		if used+int64(len(q.Diff)) > changes.Limit {
-			return notAllowed{"limit", "Changes has reached 100 MiB. Ask the user to delete a change before presenting more."}
-		}
 		if q.Change == "" {
 			if err := c.QueryRowContext(ctx, `INSERT INTO presented_changes(box,number)
 			SELECT ?,coalesce(max(number),0)+1 FROM presented_changes WHERE box=? RETURNING number`, x.box, x.box).Scan(&number); err != nil {
@@ -94,6 +87,14 @@ func (x *msgServer) present(me asker, q msgwire.Request, line []byte) msgwire.An
 			if q.Title == "" {
 				q.Title = title
 			}
+		}
+		used, err := changes.Used(ctx, c, x.box)
+		if err != nil {
+			return err
+		}
+		jj, _ := source.(string)
+		if used+changes.Cost(len(q.Diff), len(q.Title), len(jj)) > changes.Limit {
+			return notAllowed{"limit", "Changes is full: a box, or Host, keeps up to 100 MiB of changes. Ask the user to delete one of them before presenting more."}
 		}
 		a.Revision++
 		a.Change = fmt.Sprintf("c%d", number)
