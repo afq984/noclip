@@ -253,30 +253,108 @@ test("a picked answer goes into the empty field once the agent has ended", async
   await expect(hint(page)).toHaveText("Send resumes the agent");
 });
 
-test("a picked answer waits for a field that holds other words, and isn't lost", async ({
+/** The agent's open questions change, as the harness asks or takes back. */
+const asks = (page: Page, ...questions: string[]) =>
+  page.evaluate((questions) => {
+    window.__mockHub!.boxScene("a-scenario", {
+      status: questions.length ? "blocked" : "working",
+      questions: questions.map((question) => ({
+        id: question,
+        kind: "ask",
+        since: 0,
+        parts: [{ question, options: [{ label: "A" }] }],
+      })),
+    });
+  }, questions);
+
+test("words picked for a question that goes are put below what's in the field", async ({
   page,
 }) => {
   await open(page);
   await pick(page, "One");
   await field(page).fill("And another thing");
-  // The agent ends, and is going again as a new run.
-  for (const driver of [
-    { state: "stopped" as const, resume: true as const },
-    { state: "live" as const, run: "next" },
-  ])
-    await page.evaluate((driver) => {
-      const a = window
-        .__mockHub!.inspect()
-        .agents.find((a) => a.term === "a-scenario")!;
-      window.__mockHub!.patchAgent(a.m, a.term, {
-        driver: { run: a.driver!.run, ...driver },
-        questions: [],
-      });
-    }, driver);
+  await asks(page);
   await expect(card(page)).toHaveCount(0);
-  await expect(field(page)).toHaveValue("And another thing");
-  await field(page).fill("");
-  await expect(field(page)).toHaveValue(/Which generator\? One$/);
+  await expect(field(page)).toHaveValue(
+    "And another thing\n\nWhich generator? One",
+  );
+  expect(await posted(page)).toEqual([]);
+});
+
+test("words for another agent's question go into its own field, not the open one's", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  await pick(page, "One");
+  const list = () => page.getByTestId("back-agents").click();
+  await list();
+  await page
+    .locator("[data-agent]:not([data-agent$='/a-scenario'])")
+    .first()
+    .click();
+  await field(page).fill("For this one");
+  await asks(page);
+  await expect(field(page)).toHaveValue("For this one");
+  await list();
+  await page.locator("[data-agent$='/a-scenario']").first().click();
+  await expect(field(page)).toHaveValue("Which generator? One");
+});
+
+test("a question that follows at once isn't answered by the last one's words", async ({
+  page,
+}) => {
+  await open(page);
+  await pick(page, "One");
+  await asks(page, "Which colour?");
+  await expect(card(page)).toContainText("Which colour?");
+  await expect(field(page)).toHaveValue("Which generator? One");
+  await expect(
+    card(page).getByRole("radio", { name: "A", exact: true }),
+  ).not.toBeChecked();
+  // In the field before this question came: a message, which waits.
+  await expect(hint(page)).toHaveText("Goes in once the question is answered");
+  await send(page).click();
+  await expect
+    .poll(() => posted(page))
+    .toEqual([{ kind: "text", text: "Which generator? One" }]);
+});
+
+test("words of a question behind the card don't answer the one on it", async ({
+  page,
+}) => {
+  await open(page);
+  await asks(page, "Which colour?");
+  await pick(page, "A");
+  // An older one takes the card, and then the one picked for goes.
+  await asks(page, "Which font?", "Which colour?");
+  await expect(card(page)).toContainText("Which font?");
+  await asks(page, "Which font?");
+  await expect(field(page)).toHaveValue("Which colour? A");
+  await expect(hint(page)).toHaveText("Goes in once the question is answered");
+});
+
+test("a typed answer that isn't used goes below newer words", async ({
+  page,
+}) => {
+  await open(page);
+  await fail(page, "unacknowledged");
+  await field(page).fill("Use Hugo");
+  await send(page).click();
+  await expect(field(page)).toHaveValue("");
+  await field(page).fill("And later");
+  await page.evaluate(() =>
+    window.__mockHub!.refuseAnswers("question_answered"),
+  );
+  await expect(field(page)).toHaveValue("And later\n\nUse Hugo");
+});
+
+test("words an answer used aren't put back", async ({ page }) => {
+  await open(page);
+  await choose(page);
+  await expect(receipt(page)).toHaveText("You chose One");
+  await expect(card(page)).toContainText("Which theme?");
+  await expect(field(page)).toHaveValue("");
 });
 
 test("an answer on its way locks the card, and says when it's late", async ({
@@ -750,6 +828,9 @@ test("a question answered elsewhere comes back if the hub goes on listing it", a
     });
   });
   await expect(card(page)).toContainText("Which theme?");
+  // The pick wasn't used, so it's in the field. Emptied, what's written next answers.
+  await expect(field(page)).toHaveValue("Which generator? One");
+  await field(page).fill("");
   await field(page).fill("The dark one");
   await expect(page.getByText("Answers the question")).toBeVisible();
   await page.clock.fastForward(5_000);

@@ -854,9 +854,10 @@ An unknown session disables Send with “Can't send yet: waiting for the agent's
 A box or host agent's open questions are answered on the card that terminal agents have (§6.3),
 without Screen, Esc, Keys or "Answer at the terminal", the oldest first. A card whose question was
 cut to fit fills itself in; with questions left out, Send answers waits for the whole. What's picked
-and typed is kept on the device for that question and never sent by itself; once the agent has ended
-or gone on as a new run, it goes into the field, each with its question, when the field is empty.
-Until then it's kept. An answer isn't held for later: offline the card says
+and typed is kept on the device while that question is open. Should the question go without having
+used it (answered elsewhere, withdrawn, the agent ended or restarted), it goes at once into that
+agent's field, each with its question: below what's there, after an empty line. Nothing is sent by
+itself. An answer isn't held for later: offline the card says
 "Offline. You can send this when you reconnect." and Send answers is off.
 
 The field answers too. Written into an empty field, it replies to the whole card ("Answers the
@@ -867,7 +868,7 @@ What became of an answer is said where the card was: "You chose ‹label›", "Y
 "Can't tell if your answer counted.", "The question is gone, so your answer wasn't used.", "Already
 answered from ‹device›" or "Already answered on another device.", "The agent ended, so your answer
 wasn't used." and "The agent was restarted, so your answer wasn't used." A typed answer that wasn't
-used goes back into the field, if that's empty. An answer of which nothing was written opens the card
+used goes back into the field, below what's there. An answer of which nothing was written opens the card
 again, with "Your answer didn't reach the agent. Send it again." Still on its way after 30 seconds,
 the card says "Not confirmed yet".
 

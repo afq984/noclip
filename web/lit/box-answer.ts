@@ -47,6 +47,10 @@ export const asksByQuestions = (
 ): a is Agent & { box: NonNullable<Agent["box"]> } =>
   !!a?.box && isBoxTarget(a.m);
 
+/** `draft` with `words` below what it holds, after an empty line. */
+export const below = (draft = "", words: string) =>
+  draft.trim() ? `${draft.trimEnd()}\n\n${words}` : words;
+
 /** The box's question as the terminals' card takes one (ask.ts). Its options have places, not
  * keys, and nothing but `ask.fetch` can complete it. */
 export function boxAsk(q: BoxQuestion): Ask {
@@ -100,6 +104,11 @@ export const openAgain = (a: BoxAnswer) => {
 };
 const settled = (a: BoxAnswer) =>
   a.outcome?.state === "done" || a.outcome?.state === "none";
+/** Whether a settled answer is known not to have counted. */
+const unused = (a: BoxAnswer) =>
+  a.outcome?.state === "none" ||
+  openAgain(a) ||
+  (a.outcome?.state === "done" && gone.has(a.outcome.reason ?? ""));
 
 export const unsent = "Your answer didn’t reach the agent. Send it again.";
 
@@ -205,6 +214,29 @@ export class BoxAnswers {
     return pending?.question.id === q.id || this.before.get(q.id)
       ? "message"
       : "answer";
+  }
+
+  /** What becomes of what's written on a question's card: it stays while the question is `open`;
+   * an answer of ours `used` it, or may have; else it's `unused`. */
+  card(a: Agent, question: string): "open" | "used" | "unused" {
+    const x = this.list
+      .get()
+      .findLast(
+        (x) =>
+          x.box === a.box?.box &&
+          x.agent === a.box.agent &&
+          x.question.id === question,
+      );
+    if (x && !settled(x)) return "open";
+    if (!this.done.has(question) && a.questions?.some((q) => q.id === question))
+      return "open";
+    return x && !unused(x) ? "used" : "unused";
+  }
+  /** Words put into an agent's field were written before its other questions took the card:
+   * they never answer one. */
+  putThere(a: Agent | undefined, from: string) {
+    for (const q of a?.questions ?? [])
+      if (q.id !== from) this.before.set(q.id, true);
   }
 
   private save(model: HubStore) {
@@ -351,13 +383,8 @@ export class BoxAnswers {
         state: "none",
       },
     });
-    const unused =
-      !state ||
-      state.state === "none" ||
-      (state.state === "done" &&
-        (openAgain({ ...x, outcome: state }) || gone.has(state.reason ?? "")));
-    if (!openAgain({ ...x, outcome: this.find(rid)!.outcome }))
-      this.done.add(x.question.id);
+    const now = this.find(rid)!;
+    if (!openAgain(now)) this.done.add(x.question.id);
     // Where nothing of the answer that was first was written, the question takes another (api.md):
     // if the hub goes on listing it, it's shown again.
     if (state?.state === "done" && state.reason === "question_answered")
@@ -370,22 +397,22 @@ export class BoxAnswers {
         }, relisted),
       );
     // Typed in the field and not used: it goes back there, to be sent or not.
-    if (unused && "text" in x.payload) this.putBack(model, x, x.payload.text);
+    if (unused(now) && "text" in x.payload)
+      this.putBack(model, x, x.payload.text);
+    model.closeAnswers();
     void this.save(model);
   }
-  /** Into the draft it came from, if that's empty, also where the user has gone elsewhere. There
-   * it was written for its question: to any other it's text that was there before. */
+  /** Into the draft it came from, below what's there, also where the user has gone elsewhere. */
   private putBack(model: HubStore, x: BoxAnswer, text: string) {
     const key = x.draft ?? model.draftKey;
-    if (model.drafts[key]) return;
+    const whole = below(model.drafts[key], text);
     model.terminalWords.back(model, x.rid);
     const a = model.agents.find(
       (a) => a.box?.box === x.box && a.box.agent === x.agent,
     );
-    for (const q of a?.questions ?? [])
-      if (q.id !== x.question.id) this.before.set(q.id, true);
-    if (key === model.draftKey) model.setDraft(text);
-    else model.putDraft(key, text);
+    this.putThere(a, x.question.id);
+    if (key === model.draftKey) model.setDraft(whole);
+    else model.putDraft(key, whole);
   }
   receive(model: HubStore, state: BoxSendState) {
     const x = this.find(state.rid);

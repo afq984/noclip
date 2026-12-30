@@ -33,7 +33,7 @@ import {
 import { readOnlyBody, readOnlyNote } from "./box-question.ts";
 import { boxHold } from "./boxes.ts";
 import { takesStop } from "./composer-line.ts";
-import { answerKey, identity, type HubStore } from "./model.ts";
+import { answerKey, type HubStore } from "./model.ts";
 
 /** Whether the conversation has the question's or the plan's row with what was answered: that of
  * the last call that asks it, once it has a result. A question's words may be cut short on the
@@ -186,7 +186,6 @@ export class HubAsk extends SignalWatcher(LitElement) {
   }
   protected willUpdate() {
     const ask = this.current();
-    this.fillFromEndedRun();
     const navigating =
       this.route !== this.model.route ||
       this.entryVersion !== this.model.entryVersion;
@@ -330,10 +329,9 @@ export class HubAsk extends SignalWatcher(LitElement) {
             text,
             reason,
             choices,
-            // For a box's: what would go into the field if its run ended first.
-            ...(asksByQuestions(a)
-              ? { run: a.driver?.run, said: this.said() }
-              : {}),
+            // For a box's: what goes into the field if the question goes unanswered
+            // (`closeAnswers`).
+            ...(asksByQuestions(a) ? { said: this.said() } : {}),
           }
         : undefined;
     // Outside this update, which watches the drafts that the write changes.
@@ -351,32 +349,6 @@ export class HubAsk extends SignalWatcher(LitElement) {
         return `${q.question} ${[...chose, answer.text].filter(Boolean).join(", ")}`;
       })
       .join("\n");
-  }
-  /** Once a run has ended, what was picked or typed for its question goes into the field, when
-   * that's empty: until then it's kept. It's never sent by itself. */
-  private fillFromEndedRun() {
-    const m = this.model,
-      a = m.agent;
-    if (!asksByQuestions(a)) return;
-    const state = a.driver?.state;
-    const ended = state === "stopped" || state === "failed";
-    if (!ended && state !== "live") return;
-    for (const [key, value] of Object.entries(m.drafts)) {
-      if (!key.startsWith(`ask:${identity(a)}/`)) continue;
-      const { run, said } = JSON.parse(value) as {
-        run?: string;
-        said?: string;
-      };
-      if (!run || (!ended && run === a.driver!.run)) continue;
-      // Outside this update, which watches the drafts that the writes change.
-      queueMicrotask(() => {
-        if (said) {
-          if (m.draft) return;
-          m.setDraft(said);
-        }
-        m.keepAnswer(key);
-      });
-    }
   }
   protected updated() {
     this.keep();
