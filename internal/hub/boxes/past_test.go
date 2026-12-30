@@ -61,7 +61,8 @@ func TestPastPages(t *testing.T) {
 	ctx := WithBlobURLs(t.Context(), func(blob string) string { return "/phone/" + blob })
 	read := func(name string) (page conv.Reply) {
 		t.Helper()
-		check(t, computer.Call(ctx, "transcript.read", map[string]any{"key": "claude/" + name, "mode": "tail", "budget": conv.Budget{Turns: 9}}, &page))
+		page, err := computer.Read(ctx, conv.ReadRequest{Key: "claude/" + name, Mode: "tail", Budget: conv.Budget{Turns: 9}})
+		check(t, err)
 		return page
 	}
 	said := func(name string) (out []string) {
@@ -137,8 +138,8 @@ func TestPastPages(t *testing.T) {
 	}
 	text := ""
 	for text != task {
-		var part struct{ Text string }
-		check(t, computer.Call(ctx, "transcript.fetch", map[string]any{"key": "claude/" + session(helper.Agent), "handle": long.More.Handle, "offset": len(text)}, &part))
+		part, err := computer.FetchRequest(ctx, conv.FetchRequest{Key: "claude/" + session(helper.Agent), Handle: long.More.Handle, Offset: len(text)})
+		check(t, err)
 		if part.Text == "" || !strings.HasPrefix(task, text+part.Text) {
 			t.Fatalf("after %d bytes comes %.60q", len(text), part.Text)
 		}
@@ -183,7 +184,7 @@ func TestPastPageWithRecordsBusy(t *testing.T) {
 		c := make(chan result, 1)
 		go func() {
 			var r result
-			r.err = computer.Call(ctx, "transcript.read", map[string]any{"key": "claude/" + name, "mode": "tail", "budget": conv.Budget{Turns: 50}}, &r.page)
+			r.page, r.err = computer.Read(ctx, conv.ReadRequest{Key: "claude/" + name, Mode: "tail", Budget: conv.Budget{Turns: 50}})
 			c <- r
 		}()
 		return c
