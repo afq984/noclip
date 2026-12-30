@@ -206,6 +206,18 @@ test("every visible interactive target is at least 44px across touch screens", a
   await check("conversation");
   await open(page, agent);
   await check("question empty");
+  // The last pixel of the 44 px target belongs to the radio, not the field.
+  const pick = page.locator("label.opt-pick").first();
+  await pick.scrollIntoViewIfNeeded();
+  expect(
+    await pick.evaluate((label) => {
+      const { left } = label.parentElement!.getBoundingClientRect();
+      const { top, height } = label.getBoundingClientRect();
+      return label.contains(
+        document.elementFromPoint(left + 43.5, top + height / 2),
+      );
+    }),
+  ).toBe(true);
   await page
     .getByTestId("ask-text")
     .fill("A wrapped answer that stays visible and bordered");

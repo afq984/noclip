@@ -2772,6 +2772,12 @@ hub-ask > .ask[data-collapsed="false"] {
 .opt--text > .opt-pick {
   position: relative;
 }
+@media (pointer: coarse) {
+  /* The 18 px radio, 8 px left inset and 10 px gap take 36 px. */
+  .opt--text > .opt-pick {
+    padding-inline-end: var(--space-2);
+  }
+}
 .opt--text > .opt-pick::after {
   content: "";
   position: absolute;
