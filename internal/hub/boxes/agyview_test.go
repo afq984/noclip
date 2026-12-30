@@ -169,12 +169,11 @@ func TestAgyConversation(t *testing.T) {
 	file := newAgySteps(t, f.s.Home, thread1, "WAL")
 	w := f.promptAgy(t, a.Agent, thread1, "one")
 	file.asks(0, "hello")
+	first.from(t, 0, "unknown")
 	file.says(1, 8, "one ")
 	say(t, dir, agyChunk(thread1, 1, "one "))
 	first.is(t, "a reply that begins", "user hello", "text one  (writing)")
-	if u := first.have[4096].Events[0].User; u.From == nil {
-		t.Error("nobody has said that it's the user's")
-	}
+	first.from(t, 0, "user") // its answer led to it
 	file.says(1, 8, "one two ")
 	say(t, dir, agyChunk(thread1, 1, "two "))
 	first.is(t, "it to grow", "user hello", "text one two  (writing)")
