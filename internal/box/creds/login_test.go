@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -372,19 +373,24 @@ func TestLoginMarkAlone(t *testing.T) {
 
 // A copy that fails at any of the files leaves the old login as it was.
 func TestLoginSetFails(t *testing.T) {
-	for _, tc := range []string{"short", "a folder in the way"} {
+	for _, tc := range []string{"short", "a folder in the way", "a folder in place of one that goes"} {
 		t.Run(tc, func(t *testing.T) {
 			host, box := homes(t)
 			put(t, filepath.Join(host, pairPath), "new-login")
 			put(t, filepath.Join(host, deepPath), secret)
 			put(t, filepath.Join(box, pairPath), "old-login")
 			put(t, filepath.Join(box, markPath), "")
+			switch tc {
+			case "a folder in the way":
+				must(t, os.Mkdir(filepath.Join(box, deepPath), 0700))
+			case "a folder in place of one that goes":
+				must(t, os.Remove(filepath.Join(host, deepPath)))
+				must(t, os.Mkdir(filepath.Join(box, deepPath), 0700))
+			}
 			l := login(t, host, harness.Antigravity)
 			data := l.Data()
 			if tc == "short" {
 				data = data[1:]
-			} else {
-				must(t, os.Mkdir(filepath.Join(box, deepPath), 0700))
 			}
 			if said := run(box, l, data); said != "failed" {
 				t.Fatalf("%q", said)
@@ -396,11 +402,57 @@ func TestLoginSetFails(t *testing.T) {
 	}
 }
 
+// A box killed at any step of a copy has the old login whole, or the new one.
+func TestLoginSetKilled(t *testing.T) {
+	// taken is the login that Antigravity 1.6.4 goes by, or "" for none (measured).
+	taken := func(files map[string]string) string {
+		if _, ok := files[filepath.Base(markPath)]; ok {
+			return files[filepath.Base(pairPath)]
+		}
+		return files[filepath.Base(deepPath)]
+	}
+	older, pair := map[string]string{deepPath: "older-login"}, map[string]string{pairPath: "pair-login", markPath: ""}
+	for name, tc := range map[string]struct{ had, has map[string]string }{"older to pair": {older, pair}, "pair to older": {pair, older}} {
+		for step := 1; ; step++ {
+			host, box := homes(t)
+			for path, data := range tc.has {
+				put(t, filepath.Join(host, path), data)
+			}
+			for path, data := range tc.had {
+				put(t, filepath.Join(box, path), data)
+			}
+			// The shell dies after so many of its steps on the login files.
+			tools := t.TempDir()
+			for _, tool := range []string{"mv", "rm"} {
+				must(t, os.WriteFile(filepath.Join(tools, tool), []byte(`#!/bin/sh
+/usr/bin/`+tool+` "$@"
+case "$*" in *oauth-token*) echo >>`+tools+`/done; [ "$(wc -l <`+tools+`/done)" -lt `+strconv.Itoa(step)+` ] || kill -9 $PPID;; esac
+`), 0700))
+			}
+			l := login(t, host, harness.Antigravity)
+			said := runWith(tools+":/usr/bin:/bin", box, l, l.Data())
+			if got := taken(folder(t, box)); got != "older-login" && got != "pair-login" {
+				t.Errorf("%s, killed after step %d: no login", name, step)
+			}
+			if said == Copied {
+				if step < 4 {
+					t.Errorf("%s: done in %d steps", name, step)
+				}
+				break
+			}
+		}
+	}
+}
+
 // run runs the login's command in the box's home, and returns what it says.
 func run(box string, l Login, data []byte) string {
+	return runWith("/usr/bin:/bin", box, l, data)
+}
+
+func runWith(path, box string, l Login, data []byte) string {
 	args := l.Command()
 	cmd := exec.Command(args[0], args[1:]...)
-	cmd.Env = []string{"HOME=" + box, "PATH=/usr/bin:/bin"}
+	cmd.Env = []string{"HOME=" + box, "PATH=" + path}
 	cmd.Stdin = bytes.NewReader(data)
 	said, _ := cmd.Output()
 	return strings.TrimSpace(string(said))

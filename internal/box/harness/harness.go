@@ -36,8 +36,8 @@ var Table = []Entry{
 	},
 	{
 		Name: Antigravity, Command: ".local/bin/agy",
-		// Measured with 1.6.4: a new login is the first two, and neither does without the other. It
-		// goes on with the third if that's what is there.
+		// Measured with 1.6.4: a new login is the first two. The empty one says that it goes by the
+		// first, and without it by the third, which is of an earlier version.
 		LoginFiles: []string{antigravityLogin + "-unified", antigravityLogin + "-unified-session", antigravityLogin},
 		LoginMark:  antigravityLogin + "-unified-session",
 	},

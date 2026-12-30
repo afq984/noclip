@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -131,7 +132,11 @@ func (l Login) Command() []string {
 		rename += "mv -fT -- " + tmp + " " + path + " || fail; "
 		command = append(command, strconv.Itoa(len(f.Data)))
 	}
-	for _, path := range l.Gone {
+	// In the other order than they come: Antigravity goes by whether the empty one of its pair is
+	// there, so that one comes last and goes first, and a box killed between two steps has one of
+	// the two logins whole.
+	for _, path := range slices.Backward(l.Gone) {
+		script += "if [ -d " + path + " ] && [ ! -L " + path + " ]; then fail; fi; "
 		rename += "rm -f -- " + path + " || fail; "
 	}
 	command[2] = script + rename + "trap - EXIT; echo " + Copied
