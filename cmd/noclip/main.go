@@ -39,17 +39,17 @@ import (
 )
 
 type settings struct {
-	TailscaleLogins                                     []string
-	PublicURL, PushSubject, Listen, Assets              string
-	Dev, HostAgents                                     bool
-	NeedsDelay, FinishedDelay, ReminderDelay, DownDelay time.Duration
-	Limits                                              hub.SendLimits
-	Attach                                              blob.Limits
-	Retention                                           store.Retention
+	TailscaleLogins                          []string
+	PublicURL, PushSubject, Listen, Assets   string
+	Dev, HostAgents                          bool
+	NeedsDelay, FinishedDelay, ReminderDelay time.Duration
+	Limits                                   hub.SendLimits
+	Attach                                   blob.Limits
+	Retention                                store.Retention
 }
 
 func defaults() settings {
-	return settings{PublicURL: "http://127.0.0.1:8787", Listen: "127.0.0.1:8787", NeedsDelay: 20 * time.Second, FinishedDelay: 20 * time.Second, ReminderDelay: 15 * time.Minute, DownDelay: 5 * time.Minute, Limits: hub.DefaultSendLimits(), Attach: blob.DefaultLimits(), Retention: store.DefaultRetention()}
+	return settings{PublicURL: "http://127.0.0.1:8787", Listen: "127.0.0.1:8787", NeedsDelay: 20 * time.Second, FinishedDelay: 20 * time.Second, ReminderDelay: 15 * time.Minute, Limits: hub.DefaultSendLimits(), Attach: blob.DefaultLimits(), Retention: store.DefaultRetention()}
 }
 
 // The settings grammar is the TOML subset used by noclip: quoted strings, booleans,
@@ -164,8 +164,6 @@ func readSettings(path string, c *settings) error {
 				c.FinishedDelay = time.Duration(n) * time.Second
 			case "delays.reminder_s":
 				c.ReminderDelay = time.Duration(n) * time.Second
-			case "delays.unreachable_s":
-				c.DownDelay = time.Duration(n) * time.Second
 			case "retention.notifications_days":
 				c.Retention.Notifications = time.Duration(min(n, 36500)) * 24 * time.Hour
 			default:
@@ -537,7 +535,7 @@ func prepareWeb(ctx context.Context, cfg settings, dir string, db *store.Store, 
 	authn := auth.New(db, keys)
 	notifications := notify.New(db, registry, &webpush.Sender{Key: keys.VAPID, Subject: cfg.PushSubject})
 	notifications.NeedsDelay, notifications.FinishedDelay = cfg.NeedsDelay, cfg.FinishedDelay
-	notifications.ReminderDelay, notifications.DownDelay = cfg.ReminderDelay, cfg.DownDelay
+	notifications.ReminderDelay = cfg.ReminderDelay
 	if err = notifications.PruneKeys(ctx); err != nil {
 		listener.Close()
 		return nil, err

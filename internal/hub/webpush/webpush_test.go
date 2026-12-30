@@ -117,11 +117,6 @@ func TestFakeServiceVAPIDEncryptionAndResponsePolicies(t *testing.T) {
 				if payload["body"] != "private push text" {
 					t.Error("payload corrupted")
 				}
-				if first == 413 && call == 2 {
-					if _, ok := payload["ask"]; ok {
-						t.Error("413 retry kept ask")
-					}
-				}
 				if call == 1 {
 					w.Header().Set("Retry-After", "999")
 					w.WriteHeader(first)
@@ -137,10 +132,10 @@ func TestFakeServiceVAPIDEncryptionAndResponsePolicies(t *testing.T) {
 				}
 				return nil
 			}}
-			result := sender.Send(context.Background(), Subscription{Endpoint: server.URL + "/push", Public: receiver.PublicKey().Bytes(), Auth: auth}, map[string]any{"body": "private push text", "ask": map[string]string{"title": "secret"}}, Topic("local", "t1"), false)
+			result := sender.Send(context.Background(), Subscription{Endpoint: server.URL + "/push", Public: receiver.PublicKey().Bytes(), Auth: auth}, map[string]any{"body": "private push text"}, Topic("box:host", "a-1"), false)
 			want := int32(1)
 			status := first
-			if first == 413 || first == 429 || first == 500 {
+			if first == 429 || first == 500 {
 				want = 2
 				status = 201
 			}

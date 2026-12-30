@@ -152,7 +152,6 @@ export class MockHub {
     needsYou: true,
     finished: true,
     errors: true,
-    unreachable: false,
     showText: true,
   };
   readonly fixtures: Fixtures;

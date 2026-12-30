@@ -857,7 +857,6 @@ export interface Rules {
   needsYou: boolean;
   finished: boolean;
   errors: boolean;
-  unreachable: boolean;
   showText: boolean;
   snoozeUntil?: number | null;
 }
