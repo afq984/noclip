@@ -431,10 +431,10 @@ export interface BoxHarness {
   /** A start can name a model and an effort, of the box's `modelsOf`. */
   models?: true;
   /**
-   * A running agent reads a login copied again, from its next message on. Absent: it isn't
-   * known to.
+   * Whether a running agent reads a login copied again, from its next message on. If not, it keeps
+   * the one that it began with until it's stopped. Absent: the hub doesn't say.
    */
-  rereadsLogin?: true;
+  rereadsLogin?: boolean;
   /**
    * A live agent takes `agent.models` and `agent.configure`, also where its record has no `model`, as
    * the hub can't say yet which it uses. A change holds from the agent's next turn on. Absent: only

@@ -23,11 +23,9 @@ type Harness struct {
 	Places []string `json:"places,omitempty"`
 	// Models says that a start can name a model and an effort, of the box's list for it.
 	Models bool `json:"models,omitempty"`
-	// RereadsLogin says that a running agent reads a login copied into its box again,
-	// from its next message on. The app's line after a copy, "Send your message
-	// again.", holds only then: whoever offers in boxes a harness without it words
-	// that line for it (loginNotice in web/lit/box-end.ts).
-	RereadsLogin bool `json:"rereadsLogin,omitempty"`
+	// RereadsLogin says that a running agent reads a login copied into its box again, from its
+	// next message on. An agent of another harness keeps the one it began with until it's stopped.
+	RereadsLogin *bool `json:"rereadsLogin,omitempty"`
 	// ModelNextTurn says that a live agent's model and effort can be changed from its next turn on,
 	// also where the hub can't say yet which it uses.
 	ModelNextTurn bool `json:"modelNextTurn,omitempty"`
@@ -56,11 +54,11 @@ type Harness struct {
 }
 
 var harnesses = []Harness{
-	{Kind: "claude", Name: "Claude Code", Agents: true, Modes: ClaudeModes, Places: []string{"host", "box"}, Models: true, RereadsLogin: true, MidTurn: true, Files: true,
+	{Kind: "claude", Name: "Claude Code", Agents: true, Modes: ClaudeModes, Places: []string{"host", "box"}, Models: true, RereadsLogin: new(true), MidTurn: true, Files: true,
 		Commands: []string{"clear", "new", "reset", "compact", "model", "effort"}, Terminal: []string{"claude", "--resume"}, FolderPrograms: true, Continues: true},
-	{Kind: "codex", Name: "Codex", Places: []string{"host", "box"}, Models: true, RereadsLogin: true, ModelNextTurn: true, FolderPrograms: true, AsSet: true, MidTurn: true, Files: true,
+	{Kind: "codex", Name: "Codex", Places: []string{"host", "box"}, Models: true, RereadsLogin: new(true), ModelNextTurn: true, FolderPrograms: true, AsSet: true, MidTurn: true, Files: true,
 		Commands: []string{codex.Compact, codex.Review}, Bare: []string{codex.Compact}, Alone: []string{codex.Compact, codex.Review}, TerminalOnly: codex.TerminalOnly, Terminal: []string{"codex", "resume"}},
-	{Kind: "agy", Name: "Antigravity", Modes: agyModes, Places: []string{"host"}, Models: true, ModelNextTurn: true, AsSet: true, FolderPrograms: true, Files: true},
+	{Kind: "agy", Name: "Antigravity", Modes: agyModes, Places: []string{"host", "box"}, Models: true, RereadsLogin: new(false), ModelNextTurn: true, AsSet: true, FolderPrograms: true, Files: true},
 }
 
 // Harnesses are all that the hub knows. Of one whose agents this hub doesn't offer it says

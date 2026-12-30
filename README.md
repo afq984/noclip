@@ -7,7 +7,8 @@ what they do and send them more work.
 Agents run in one of two places:
 
 - **Host:** directly on the computer, as you, with your files and your logins. Claude Code, Codex and Antigravity.
-- **A box:** a sandbox with its own files, processes and network. Claude Code only, for now.
+- **A box:** a sandbox with its own files, processes and network. The same three agents, with copies of
+  your logins.
 
 noclip is early software for one user, and you build it from source.
 
@@ -29,7 +30,6 @@ noclip is early software for one user, and you build it from source.
 
 ## What doesn't work yet
 
-- Codex and Antigravity in boxes.
 - Approvals: every agent noclip starts acts without asking first.
 - Answering a question that Codex asks through its interface: noclip shows it, but declines it.
 - Browsing a box's files. You can open the ones an agent names.
@@ -50,8 +50,8 @@ noclip is early software for one user, and you build it from source.
   use and send away anything you put in the box.
 - **A bind mount is the real folder.** Through it a box can also use the sockets in the folder, even when it's
   read-only. With read-write, it can change scripts and git hooks that you or your Host agents run later.
-- **A box gets a copy of your Claude Code login.** Anything in the box can use it, and either copy may be logged out when
-  the other renews it.
+- **A box gets a copy of the login of each agent you pick for it.** Anything in the box can use it, and either copy may be
+  logged out when the other renews it.
 - **A paired device acts as you.** Revoke a lost one with `noclip devices revoke ID`.
 
 [Security promises](docs/decisions.md#security-promises) lists what noclip promises and what it doesn't.

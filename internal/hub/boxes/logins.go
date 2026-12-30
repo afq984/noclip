@@ -37,6 +37,12 @@ func (e LoggedOut) Error() string {
 	return fmt.Sprintf("box %s has no %s login. Copy it in the box's ⋯.", e.Box, report(e.Harness).Name)
 }
 
+// loggedOut is LoggedOut of r's box, or why its name can't be read.
+func (r *router) loggedOut(ctx context.Context, harness string) error {
+	b, err := records{r.local.db}.load(ctx, r.local.id)
+	return cmp.Or(err, error(LoggedOut{b.Label, harness}))
+}
+
 // CopyLogins copies the host's login files of the named harnesses into a
 // running box again, and says what came of each. Login bytes go to the box's
 // command as its input, and nowhere else: not into records, logs or replies.

@@ -61,10 +61,10 @@ func TestServeCreatesTheFirstBox(t *testing.T) {
 		t.Fatal(mustJSON(r))
 	}
 	other.Close()
-	// A stale app can still ask for a harness the hub can't start. Nothing
+	// An app can ask for a harness that this hub doesn't know. Nothing
 	// is saved or copied, and the same key can make a supported box.
-	r = create(mobile, "k1", "claude", "agy")
-	if value[string](r, "code") != "box_failed" || !strings.Contains(value[string](r, "msg"), "Antigravity") {
+	r = create(mobile, "k1", "claude", "other")
+	if value[string](r, "code") != "bad_request" {
 		t.Fatal(mustJSON(r))
 	}
 	r = create(mobile, "k1", "claude")

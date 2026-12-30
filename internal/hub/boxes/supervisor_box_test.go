@@ -49,6 +49,7 @@ type fleet struct {
 	wentMu sync.Mutex
 	went   map[string]string // and of other programs in their sessions
 	filed  map[string]string // by session, the last row that a test put into its file
+	agents string            // the box that the helpers for Antigravity mean, or the host
 }
 
 func newFleet(t *testing.T, n int) *fleet {

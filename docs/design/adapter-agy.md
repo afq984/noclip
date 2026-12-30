@@ -9,9 +9,27 @@ processes, output, inputs and records holds for it. The codec is
 [`internal/hub/boxes/agy`](../../internal/hub/boxes/agy/README.md), which says how the protocol and the conversation's file
 are read. The hub's side is `internal/hub/boxes/agy.go` and `agylinks.go`.
 
-**Where they run.** Only on the host, with the program at `~/.local/bin/agy` and its own login and settings. noclip
-never logs in, and reads or copies nothing of the login. Without one Antigravity refuses the session with
-"Authentication required" (**measured**), and the page shows that as the reason why the agent didn't start.
+**Where they run.** On the host, with the program at `~/.local/bin/agy` and its own login and settings, and in a box that
+has Antigravity. There it is the host's program, read-only, with a home of the box's own, so it's started with
+`AGY_CLI_DISABLE_AUTO_UPDATE`: only the host's updates itself. noclip never logs in. Without a login Antigravity refuses
+the session with "Authentication required" (**measured**), and the page shows that as the reason why the agent didn't
+start.
+
+**Its login in a box** is a copy of the host's, made with the box and again when the user asks ([api.md](api.md), Copying
+logins again). Nothing else of `~/.gemini` is copied, and nothing goes back. All of this is **measured** with made-up
+logins against a stand-in for the provider, 1.6.4 and 1.6.6 alike, and to be checked again after an update:
+
+- The login is `antigravity-oauth-token-unified` with an empty `antigravity-oauth-token-unified-session` beside it, in
+  `~/.gemini/antigravity-cli`. An older version's is `antigravity-oauth-token` alone, and later ones go on with it. The
+  empty file decides: with it only the first counts, without it only the older one. So a copy leaves the box with exactly
+  the files that the host has, and with a whole login also when it's cut off.
+- A login that Antigravity keeps in a keyring isn't found, and the app says that there's none to copy.
+- A start in a box, a Resume too, is refused with a line that says so if it has no login there and no `settings.json`,
+  which can name another way to log in (`agy.LoggedOut`). What the hub can't tell it doesn't refuse.
+- A running agent keeps the login that it began with, also after a new one is copied in. It needs a Stop, and the next
+  message then resumes it with the new one. So its report has `rereadsLogin` false.
+- When the provider refuses the login, the turn ends with Antigravity's words for it and nothing else in the protocol. The
+  page shows them, and not yet the login rejection of api.md.
 
 **Model and effort.** The list is in the answer that opens a session. It has a model once for each effort
 ("big-1-low"), and the session's options have the names without one, so the hub shows each model once, with its

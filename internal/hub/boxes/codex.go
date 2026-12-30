@@ -48,8 +48,7 @@ func (r *router) startCodex(ctx context.Context, i startIntent, msg messaging, i
 			if out, err := codex.LoggedOut.At(ctx, at, struct{}{}); err != nil {
 				return client.Command{}, err
 			} else if out {
-				b, err := records{r.local.db}.load(ctx, s.Box)
-				return client.Command{}, cmp.Or(err, error(LoggedOut{b.Label, i.Harness}))
+				return client.Command{}, r.loggedOut(ctx, i.Harness)
 			}
 		}
 		if with.Project, err = codex.Project.At(ctx, at, with.Folder); err != nil {

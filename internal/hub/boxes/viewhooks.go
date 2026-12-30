@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 
-	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/agy"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
@@ -17,7 +16,6 @@ import (
 // Until then the unbound view holds frames for harnesses that can move sessions.
 type viewHooks struct {
 	newView             func(c *convs, k viewKey, user, session, run string) view
-	allowed             func(box string) bool
 	find                func(home, session string) (string, error)
 	frame               func(claude.Live) frameAction
 	bind, nameSubagents bool
@@ -40,7 +38,6 @@ type viewSources struct {
 
 var unbound = viewHooks{
 	newView:       func(*convs, viewKey, string, string, string) view { return claude.NewView() },
-	allowed:       func(string) bool { return true },
 	find:          rows.Find,
 	nameSubagents: true,
 	frame: func(l claude.Live) frameAction {
@@ -61,9 +58,8 @@ var threadView = viewHooks{
 			return c.said(ctx, k)
 		}}
 	},
-	allowed: func(string) bool { return true },
-	find:    threads.FindSession,
-	bind:    true,
+	find: threads.FindSession,
+	bind: true,
 	frame: func(l claude.Live) frameAction {
 		return frameAction{
 			added: l.Type == "item/completed",
@@ -84,7 +80,6 @@ var stepView = viewHooks{
 		}
 		return v
 	},
-	allowed:   func(box string) bool { return box == launch.HostID },
 	bind:      true,
 	fileFirst: true,
 	frame: func(l claude.Live) frameAction {

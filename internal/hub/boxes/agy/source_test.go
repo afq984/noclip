@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -131,5 +132,35 @@ func TestBoxAnswers(t *testing.T) {
 	from.Place = ops.Place{}
 	if _, err := from.copy(t.Context(), 0, endStep); err == nil {
 		t.Error("read without a place")
+	}
+}
+
+// Its login is what Antigravity goes by. Its settings may name another way.
+func TestLoggedOut(t *testing.T) {
+	const older, first, empty = "antigravity-oauth-token", "antigravity-oauth-token-unified", "antigravity-oauth-token-unified-session"
+	for _, tc := range []struct {
+		files []string
+		want  bool
+	}{
+		{nil, true}, {[]string{older}, false}, {[]string{first, empty}, false}, {[]string{older, first, empty}, false},
+		{[]string{first}, true}, {[]string{empty}, true}, {[]string{older, empty}, true}, {[]string{older, first}, false},
+		{[]string{"settings.json"}, false},
+	} {
+		s := Stored{Home: t.TempDir()}
+		dir := filepath.Join(s.Home, ".gemini/antigravity-cli")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range tc.files {
+			if err := os.WriteFile(filepath.Join(dir, name), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, err := LoggedOut.At(t.Context(), s.inBox().Place, struct{}{}); got != tc.want || err != nil {
+			t.Errorf("with %q: %v, %v", tc.files, got, err)
+		}
+	}
+	if got, err := LoggedOut.At(t.Context(), Stored{Home: t.TempDir()}.inBox().Place, struct{}{}); !got || err != nil {
+		t.Error("in a new home:", got, err)
 	}
 }

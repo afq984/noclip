@@ -1,6 +1,7 @@
 package boxes
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/binary"
@@ -27,6 +28,7 @@ import (
 // test also writes the file that the real one would.
 const toldAgy = `#!/bin/sh
 echo $$ >pid
+printf '%s\n' "$*" >args; env >env
 touch says
 tail -n +1 -s .02 --pid=$$ -f says &
 while read -r line; do
@@ -135,12 +137,12 @@ func toldFleet(t *testing.T) *fleet {
 func (f *fleet) promptAgy(t *testing.T, agent, session, key string) input {
 	t.Helper()
 	until(t, "the turn before to be over", func() bool { return count(t, f.db, "box_drivers WHERE turn IS NOT NULL") == 0 })
-	return sendAgyText(t, f, f.childOf(t, launch.HostID, agent), session, message(key), key)
+	return sendAgyText(t, f, f.childOf(t, cmp.Or(f.agents, launch.HostID), agent), session, message(key), key)
 }
 
 func (f *fleet) page(t *testing.T, agent string) *eyes {
 	t.Helper()
-	r, err := f.m.Converse(launch.HostID, agent)
+	r, err := f.m.Converse(cmp.Or(f.agents, launch.HostID), agent)
 	check(t, err)
 	t.Cleanup(r.Close)
 	return &eyes{r: r, have: map[int64]conv.Entry{}, state: conv.Reading}
@@ -158,9 +160,9 @@ func (e *eyes) is(t *testing.T, what string, want ...string) {
 	until(t, what, func() bool { e.look(); got = saidBy(e); return slices.Equal(got, want) })
 }
 
-func TestAgyConversation(t *testing.T) {
-	const id = launch.HostID
-	f := toldFleet(t)
+func TestAgyConversation(t *testing.T) { agyPlaces(t, agyConversation) }
+
+func agyConversation(t *testing.T, f *fleet, id string) {
 	a, dir := f.agyAgent(t, "one", thread1)
 	f.ready(t, id, a.Agent)
 	first := f.page(t, a.Agent)

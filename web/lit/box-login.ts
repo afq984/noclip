@@ -39,11 +39,17 @@ export function loginTrouble(
   }[result];
 }
 
-/** What running agents do with the new login. noclip neither stops nor resumes them. */
-export const rereads = (model: HubStore, kind: string) =>
-  model.boxSupport?.harnesses.find((h) => h.kind === kind)?.rereadsLogin
-    ? "Agents in the box use it from their next message."
-    : "If an agent's login is still rejected, stop the agent and press Resume.";
+/** What running agents do with the new login. noclip doesn't stop them for it. */
+export function rereads(model: HubStore, kind: string) {
+  const does = model.boxSupport?.harnesses.find(
+    (h) => h.kind === kind,
+  )?.rereadsLogin;
+  if (does) return "Agents in the box use it from their next message.";
+  // An earlier hub doesn't say that a harness's agents don't.
+  return does === false
+    ? "Running agents keep the old login. Stop one and send it a message to use the new one."
+    : "If an agent's login is still rejected, stop the agent and send a message.";
+}
 
 /** The copies of logins into boxes this app has asked for, which closing a sheet doesn't end.
  * Nothing is sent again or kept over a reload. */

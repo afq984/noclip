@@ -1,6 +1,7 @@
 package boxes
 
 import (
+	"cmp"
 	"os"
 	"slices"
 	"strings"
@@ -26,7 +27,7 @@ func agyHeard(t *testing.T, dir string) (all []string) {
 
 func (f *fleet) sendsAgy(t *testing.T, a StartedAgent, text string) (rid string) {
 	t.Helper()
-	q := Send{Device: "device", RID: randomRID(), Box: launch.HostID, Agent: a.Agent, Run: a.Run, Kind: "text", Text: text}
+	q := Send{Device: "device", RID: randomRID(), Box: cmp.Or(f.agents, launch.HostID), Agent: a.Agent, Run: a.Run, Kind: "text", Text: text}
 	if got, err := f.m.Send(t.Context(), q, 1<<10, 10); err != nil || got.Reason != "" {
 		t.Fatal(got, err)
 	}

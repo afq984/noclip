@@ -1080,9 +1080,10 @@ that running box, replacing its own, and never the other way. The answer is `ok`
 and no end of it heard; `restart`, the box's program is from before this and needs one restart. A box that isn't running
 is refused `box_unavailable`. Nothing is tried again by itself. A box lists `loginCopied`, the hub time of each
 harness's last copy, and a harness report has `rereadsLogin` where a running agent reads the new file from its next
-message on: one of the same account, that is, as one of another can need the agent stopped and resumed. Where the box has
-several harnesses, none is ticked at first. The hub runs the copy attached ([boxes.md](boxes.md)): the login is the command's input, and no login bytes
-are in the hub's records, logs or replies. What a box answers is its own word about itself.
+message on: one of the same account, that is, as one of another can need the agent stopped and resumed. With
+`rereadsLogin` false it keeps the old one until it's stopped, and the app says so. Where the box has several harnesses,
+none is ticked at first. The hub runs the copy attached ([boxes.md](boxes.md)): the login is the command's input, and no
+login bytes are in the hub's records, logs or replies. What a box answers is its own word about itself.
 
 **Adding a harness.** Where `welcome.boxes.addHarness` is true, the app may send `box.harnesses.add{box, harness}`, for a
 harness that has `box` in its `places`. The answer is `ok`, also if the box has it. The box has it from its next start on

@@ -2,7 +2,9 @@ package agy
 
 import (
 	"context"
+	"errors"
 	"os"
+	"path/filepath"
 
 	"github.com/afq984/noclip/internal/hub/boxes/ops"
 )
@@ -21,7 +23,7 @@ func (s Stored) Source() Source {
 
 // Ops are what noclip-ops does in a box for this package. The files are read there, and what is in
 // the rows is worked out by the hub.
-var Ops = []ops.Served{Filed, Recent, ends, copies}
+var Ops = []ops.Served{LoggedOut, Filed, Recent, ends, copies}
 
 type span struct {
 	Session         string
@@ -32,6 +34,22 @@ type span struct {
 func (q span) in(home string) Stored { return Stored{home, q.Session, q.Running, q.Others} }
 
 var fileErrors = []error{ErrInput, ErrNotReady, ErrReplaced, os.ErrNotExist}
+
+// LoggedOut says that Antigravity has no login in this home and needs one. With the empty file of
+// its pair it goes by the pair's other file, and without it by the older single one. Its settings
+// can name another way, so with settings nothing is said, and Antigravity's own words tell.
+var LoggedOut = ops.Func[struct{}, bool]{Name: "agy.loggedOut",
+	Do: func(_ context.Context, home string, _ struct{}) (bool, error) {
+		gone := func(name string) bool {
+			_, err := os.Lstat(filepath.Join(home, ".gemini/antigravity-cli", name))
+			return errors.Is(err, os.ErrNotExist)
+		}
+		login := "antigravity-oauth-token"
+		if !gone(login + "-unified-session") {
+			login += "-unified"
+		}
+		return gone(login) && gone("settings.json"), nil
+	}}
 
 // Filed says whether a session has a conversation, without opening it.
 var Filed = ops.Func[string, bool]{Name: "agy.filed", Errors: fileErrors,

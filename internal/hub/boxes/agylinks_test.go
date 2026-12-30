@@ -1,6 +1,7 @@
 package boxes
 
 import (
+	"cmp"
 	"fmt"
 	"log"
 	"os"
@@ -39,7 +40,7 @@ func (e *eyes) from(t *testing.T, idx int64, want string) {
 func (f *fleet) endsAgy(t *testing.T, a StartedAgent, dir string) {
 	t.Helper()
 	turn := func() (line string) {
-		check(t, f.db.DB.QueryRow("SELECT coalesce(turn,'') FROM box_drivers WHERE box=? AND agent=?", launch.HostID, a.Agent).Scan(&line))
+		check(t, f.db.DB.QueryRow("SELECT coalesce(turn,'') FROM box_drivers WHERE box=? AND agent=?", cmp.Or(f.agents, launch.HostID), a.Agent).Scan(&line))
 		return line
 	}
 	line := turn()
@@ -49,9 +50,9 @@ func (f *fleet) endsAgy(t *testing.T, a StartedAgent, dir string) {
 
 // A user's row is of whoever sent the message that Antigravity worked on as it wrote its first step
 // or call. Until then, and if it's a terminal's, nobody knows.
-func TestAgySenders(t *testing.T) {
-	const id = launch.HostID
-	f := toldFleet(t)
+func TestAgySenders(t *testing.T) { agyPlaces(t, agySenders) }
+
+func agySenders(t *testing.T, f *fleet, id string) {
 	boss, _ := f.agyAgent(t, "boss", thread2)
 	a, dir := f.agyAgent(t, "one", thread1)
 	f.ready(t, id, boss.Agent)
