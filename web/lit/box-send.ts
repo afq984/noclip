@@ -453,8 +453,7 @@ export class BoxSends {
     return saved;
   }
 
-  receive(model: HubStore, state: BoxSendState) {
-    let changed = false;
+  receive(model: HubStore, state: BoxSendState, changed = false) {
     // Only a push moves the cursor: a reply can overtake an earlier one.
     if (!state.re && state.version > this.since) {
       this.since = state.version;
@@ -643,11 +642,10 @@ export class BoxSends {
     const m = this.find(rid);
     if (!m) return this.pump(model);
     if (reply?.t === "box.send.state") {
-      if (reply.run) {
-        this.change(rid, { run: reply.run, resumes: undefined });
-        void this.save(model);
-      }
-      return this.receive(model, reply);
+      // Saved in one step with the state: the new run without it would be posted again, under
+      // the same rid as another request.
+      if (reply.run) this.change(rid, { run: reply.run, resumes: undefined });
+      return this.receive(model, reply, !!reply.run);
     }
     // Whether the answer says that the hub saved nothing.
     const refused =

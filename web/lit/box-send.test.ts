@@ -1296,6 +1296,27 @@ for (const [when, gone] of [
     assert.equal(later.model.boxSends.all.filter((m) => !m.state).length, 0);
   });
 
+test("the run and the state that the reply brings are saved together", async (t) => {
+  const hub = boxHub("ended");
+  hub.boxes.failNext("init_silent");
+  const saves: SavedBoxSends[] = [];
+  const storage = new (class extends Map<string, unknown> {
+    override set(key: string, data: unknown) {
+      if (key === "boxSends") saves.push(data as SavedBoxSends);
+      return super.set(key, data);
+    }
+  })();
+  const { model } = await run(t, hub, storage);
+  const before = driverOf(model).run;
+  await model.compose("Go on.");
+  await settle();
+  assert.equal(saves.at(-1)!.messages[0]!.run, listed(hub));
+  // As the app may be closed after any of them: what's posted again is what was posted.
+  for (const { messages } of saves)
+    for (const m of messages)
+      assert.ok(m.state || (m.run === before && m.resumes));
+});
+
 test("a message too old to be taken resumes nothing, and a fresh one behind it does", async (t) => {
   mock.timers.enable({ apis: ["Date"] });
   t.after(() => mock.timers.reset());
