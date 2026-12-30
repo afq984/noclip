@@ -108,13 +108,6 @@ function sameHeight(a: TranscriptEvent, b: TranscriptEvent) {
 const newest = (events: TranscriptEvent[]) =>
   events.reduce((at, e) => Math.max(at, (e.ts && Date.parse(e.ts)) || 0), 0);
 
-/** One line: a long machine name is cut, the words after it aren't. */
-export function awayLine([name, wrong]: [string, string], rest = "") {
-  return html`<span class="away-line" role="status"
-    ><span>${name}</span><span>&nbsp;${wrong}${rest}</span></span
-  >`;
-}
-
 type Kept = {
   places: Map<string, ScrollPosition>;
   rows: Map<string, { anchor: TranscriptAnchor; places: Place[] }>;
@@ -930,21 +923,8 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     // A message of the user's own stands there before the page does. Neither line that waits
     // for the page is said then: it would move the message as it went.
     const own = !!m.boxSends.of(agent).length;
-    const away = m.away(),
-      // A machine that isn't connected may be off on purpose: said as what can't be had.
-      cannot =
-        away &&
-        (away[1] === "is unreachable"
-          ? html`<span role="status"
-              >${
-                m.machine === "local"
-                  ? "This conversation can't be opened now."
-                  : `${away[0]} isn't connected, so this can't be opened now.`
-              }</span
-            >`
-          : awayLine(away));
     const sub = page && !events.length ? subagentOf(m) : undefined;
-    const opening = !page && !waiting && !unstarted && !cannot && !m.refusal;
+    const opening = !page && !waiting && !unstarted && !m.refusal;
     const loading =
       opening && !own
         ? keyed(
@@ -964,7 +944,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       ${sub ? subagentEmpty(m, sub) : nothing}
       ${page && !page.fromStart ? this.renderEarlier() : nothing}
       ${clearedAbove(m, page)}
-      ${unstarted ? nothing : waiting ? (own && agent.transcript !== false ? nothing : html`<p class="skeleton" role="status">${agent.transcript !== false ? "No conversation yet." : agent.box ? `This version of noclip can't show conversations with ${agent.harnessName}. This one is kept, and shows again after an update.` : "Transcript unavailable for this agent. Use Screen to see its output."}</p>`) : !page && (cannot || m.refusal) ? html`<div class="skeleton">${cannot ?? m.refusal}</div>` : loading}
+      ${unstarted ? nothing : waiting ? (own && agent.transcript !== false ? nothing : html`<p class="skeleton" role="status">${agent.transcript !== false ? "No conversation yet." : `This version of noclip can't show conversations with ${agent.harnessName}. This one is kept, and shows again after an update.`}</p>`) : !page && m.refusal ? html`<div class="skeleton">${m.refusal}</div>` : loading}
       ${
         this.turnList.length
           ? html`

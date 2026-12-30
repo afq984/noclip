@@ -35,6 +35,19 @@ const fixtures = Object.fromEntries(
     read(name),
   ]),
 ) as unknown as Fixtures;
+const idleAgent: Agent = {
+  m: "box:host",
+  term: "a",
+  name: "a",
+  kind: "claude",
+  box: { box: "host", agent: "a" },
+  status: "idle",
+  asOf: 1,
+  since: 1,
+  stale: false,
+  queued: 0,
+  completionSeq: 1,
+};
 test("transcriptRange reads the six-field cursor and ignores older ones", () => {
   const start = "ffebe1cd:0123456789abcdef:10";
   assert.deepEqual(
@@ -62,7 +75,7 @@ const arrived = async (model: HubStore) => {
 };
 async function setup(
   t: { after: (fn: () => void) => void },
-  route = "/a/local/claude",
+  route = `/c/local/${fixtures.claude.key}`,
 ) {
   const hub = new MockHub(fixtures);
   const transport = hub.transport();
@@ -309,171 +322,6 @@ test("boxUpsert adds a box last and replaces one in its place", async (t) => {
   );
 });
 
-// The mock's own lists, and the delta it sends when something changes. The hub
-// puts only the changed machine in one.
-type MockLists = {
-  agents: Fixtures["agents"]["agents"];
-  agentDelta(changes: {
-    upsert: Fixtures["agents"]["agents"];
-    machines?: Fixtures["agents"]["machines"];
-  }): void;
-};
-async function machineList(t: { after: (fn: () => void) => void }) {
-  const own = structuredClone(fixtures);
-  const hub = new MockHub(own);
-  const model = new HubStore();
-  model.route = "/";
-  t.after(() => model.dispose());
-  await model.start(new Session(hub.transport(), mockAuth, model.resume));
-  await settle();
-  const lists = hub as unknown as MockLists;
-  const ids = () => model.machines.map((machine) => machine.m);
-  assert.ok(ids().length > 2);
-  return { own, hub, model, lists, ids };
-}
-
-test("a delta with one machine keeps the others, in their order", async (t) => {
-  const { own, model, lists, ids } = await machineList(t);
-  const before = ids();
-  const changed = { ...own.agents.machines[1]!, state: "down" as const };
-  lists.agentDelta({ upsert: [], machines: [changed] });
-  await settle();
-  assert.deepEqual(ids(), before);
-  assert.deepEqual(model.machines[1], changed);
-});
-
-test("a snapshot drops a machine it no longer names", async (t) => {
-  const { own, hub, ids } = await machineList(t);
-  const gone = own.agents.machines.pop()!.m;
-  hub.restart();
-  hub.online(true);
-  await settle();
-  assert.deepEqual(
-    ids(),
-    own.agents.machines.map((machine) => machine.m),
-  );
-  assert.ok(!ids().includes(gone));
-});
-
-test("a restarted hub's machines, one delta each, all reach the list", async (t) => {
-  const { own, hub, model, lists, ids } = await machineList(t);
-  // The app is back before the hub has registered any machine.
-  const machines = own.agents.machines.splice(0);
-  const agents = lists.agents;
-  lists.agents = [];
-  hub.restart();
-  hub.online(true);
-  await settle();
-  assert.deepEqual([ids(), model.agents], [[], []]);
-  for (const machine of machines) {
-    const own = agents.filter((a) => a.m === machine.m);
-    lists.agents.push(...own);
-    lists.agentDelta({ upsert: own, machines: [machine] });
-  }
-  await settle();
-  // In the order of a snapshot from the real hub, which lists them by ID.
-  assert.deepEqual(ids(), machines.map((machine) => machine.m).sort());
-  assert.equal(model.agents.length, agents.length);
-});
-
-const said = (model: HubStore, text: string) =>
-  !!model.page?.events.some((e) => e.kind === "text" && e.text === text);
-
-test("a conversation asked for before its machine is there is asked for again", async (t) => {
-  const own = structuredClone(fixtures);
-  const hub = new MockHub(own);
-  // A link or a notification, opened right after a hub restart.
-  const machines = own.agents.machines.splice(0);
-  const lists = hub as unknown as MockLists;
-  const agents = lists.agents;
-  lists.agents = [];
-  const model = new HubStore();
-  model.route = `/c/local/${own.claude.key}`;
-  t.after(() => model.dispose());
-  await model.start(new Session(hub.transport(), mockAuth, model.resume));
-  await settle();
-  assert.equal(!!model.page, false);
-  for (const machine of machines) own.agents.machines.push(machine);
-  lists.agents = agents;
-  lists.agentDelta({ upsert: agents, machines });
-  await settle();
-  assert.ok(model.page?.events.length);
-});
-
-test("a link to a machine that is away opens once it is back", async (t) => {
-  const own = structuredClone(fixtures);
-  const hub = new MockHub(own);
-  const model = new HubStore();
-  model.route = "/";
-  t.after(() => model.dispose());
-  await model.start(new Session(hub.transport(), mockAuth, model.resume));
-  await settle();
-  hub.setMachine("devbox", "down");
-  await settle();
-  model.route = `/c/devbox/${own.claude.key}`;
-  model.openRoute();
-  await settle();
-  assert.equal(!!model.page, false);
-  hub.setMachine("devbox", "up");
-  await settle();
-  assert.ok(model.page?.events.length);
-});
-
-test("a conversation follows again once its machine's link is back", async (t) => {
-  const own = structuredClone(fixtures);
-  const hub = new MockHub(own);
-  const model = new HubStore();
-  model.route = "/a/local/claude";
-  t.after(() => model.dispose());
-  await model.start(new Session(hub.transport(), mockAuth, model.resume));
-  await settle();
-  const opens = () => hub.inspect().conversationReads;
-  assert.equal(opens(), 1);
-  hub.setMachine("local", "down");
-  await settle();
-  hub.say("local", model.key!, "Written while the link was down");
-  await settle();
-  assert.ok(!said(model, "Written while the link was down"));
-  hub.setMachine("local", "up");
-  await settle();
-  assert.ok(said(model, "Written while the link was down"));
-  hub.say("local", model.key!, "Written after it came back");
-  await settle();
-  assert.ok(said(model, "Written after it came back"));
-  // Another machine's link says nothing about this conversation.
-  const before = opens();
-  hub.setMachine("devbox", "down");
-  hub.setMachine("devbox", "up");
-  await settle();
-  assert.equal(opens(), before);
-});
-
-test("a machine listed as up that the hub can't reach isn't asked at every update", async (t) => {
-  const own = structuredClone(fixtures);
-  const hub = new MockHub(own);
-  const model = new HubStore();
-  model.route = "/";
-  t.after(() => model.dispose());
-  await model.start(new Session(hub.transport(), mockAuth, model.resume));
-  await settle();
-  // The hub refuses for want of a link, but its list still shows the machine up.
-  own.agents.machines.find((x) => x.m === "devbox")!.state = "down";
-  model.route = `/c/devbox/${own.claude.key}`;
-  model.openRoute();
-  await settle();
-  const asked = hub.inspect().conversationReads;
-  for (let i = 0; i < 25; i++)
-    (hub as unknown as MockLists).agentDelta({ upsert: [] });
-  await settle();
-  assert.equal(hub.inspect().conversationReads, asked);
-  // The list catches up, and the page loads when the machine returns.
-  hub.setMachine("devbox", "down");
-  await settle();
-  hub.setMachine("devbox", "up");
-  await settle();
-  assert.ok(model.page?.events.length);
-});
-
 test("a saved card answer goes with a removed agent, and waits a day for a missing one", async (t) => {
   const hub = new MockHub(structuredClone(fixtures));
   hub.boxes.load("agent-question");
@@ -508,60 +356,6 @@ test("a saved card answer goes with a removed agent, and waits a day for a missi
   assert.deepEqual(model.drafts, {});
 });
 
-test("a conversation that can't be read raises no banner, also once it was left", async (t) => {
-  const own = structuredClone(fixtures);
-  const hub = new MockHub(own);
-  const model = new HubStore();
-  model.route = "/";
-  t.after(() => model.dispose());
-  await model.start(new Session(hub.transport(), mockAuth, model.resume));
-  await settle();
-  hub.setMachine("devbox", "down");
-  await settle();
-  const asked = hub.inspect().conversationReads;
-  // The first is left again before the hub has answered.
-  for (const key of [own.claude.key, "claude/another"]) {
-    model.route = `/c/devbox/${key}`;
-    model.openRoute();
-  }
-  await settle();
-  assert.equal(hub.inspect().conversationReads, asked + 2);
-  assert.equal(model.error, "");
-});
-
-test("a machine the list doesn't have is named as that, once the list is here", async (t) => {
-  const own = structuredClone(fixtures);
-  const hub = new MockHub(own);
-  // The mock has the machine's conversations, and doesn't list it yet.
-  const machines = own.agents.machines;
-  const [devbox] = machines.splice(
-    machines.findIndex((x) => x.m === "devbox"),
-    1,
-  );
-  const model = new HubStore();
-  t.after(() => model.dispose());
-  model.route = `/c/devbox/${own.claude.key}`;
-  assert.equal(model.away(), undefined);
-  await model.start(new Session(hub.transport(), mockAuth, model.resume));
-  await settle();
-  assert.deepEqual(model.away(), ["devbox", "isn't connected to this hub"]);
-  assert.equal(model.error, "");
-  model.route = `/c/box:one/${own.claude.key}`;
-  assert.equal(model.away(), undefined);
-  // It registers: the line goes by itself, and the page is asked for again.
-  model.route = `/c/devbox/${own.claude.key}`;
-  model.openRoute();
-  await settle();
-  machines.push(devbox!);
-  (hub as unknown as MockLists).agentDelta({
-    upsert: [],
-    machines: [devbox!],
-  });
-  await settle();
-  assert.equal(model.away(), undefined);
-  assert.ok(model.page?.events.length);
-});
-
 test("a stored page never replaces the hub's, and is read only while signed in", async (t) => {
   const own = structuredClone(fixtures);
   const hub = new MockHub(own);
@@ -578,7 +372,7 @@ test("a stored page never replaces the hub's, and is read only while signed in",
       : Promise.resolve(undefined),
   );
   const open = async (key: string) => {
-    model.route = `/c/devbox/${key}`;
+    model.route = `/c/local/${key}`;
     model.openRoute();
     await settle();
   };
@@ -590,7 +384,6 @@ test("a stored page never replaces the hub's, and is read only while signed in",
   await settle();
   assert.equal(model.page, fresh);
   // A read that ends after unpairing belongs to the hub left behind, and nothing is read then.
-  hub.setMachine("devbox", "down");
   await settle();
   await open("claude/unseen");
   assert.equal(reads.length, 2);
@@ -604,6 +397,8 @@ test("a stored page never replaces the hub's, and is read only while signed in",
 
 test("a list the hub cuts into pages reaches the model as one", async (t) => {
   const hub = new MockHub(fixtures);
+  hub.boxes.load("host-mixed");
+  const expected = hub.inspect().agents.length;
   hub.pageBytes = 600;
   const model = new HubStore();
   model.route = "/";
@@ -616,9 +411,8 @@ test("a list the hub cuts into pages reaches the model as one", async (t) => {
   });
   await model.start(session);
   await settle();
-  assert.ok(fixtures.agents.agents.length > 2);
-  assert.deepEqual(counts, [fixtures.agents.agents.length]);
-  assert.equal(model.agents.length, fixtures.agents.agents.length);
+  assert.deepEqual(counts, [expected]);
+  assert.equal(model.agents.length, expected);
 });
 
 test("what the welcome says of boxes is there on the next load, with no connection", async (t) => {
@@ -666,28 +460,26 @@ test("a box's rows go newest first, whatever order they came in", () => {
     phase: "running",
   });
   const agent = (term: string, at?: string): Agent => ({
-    ...fixtures.agents.agents[0]!,
+    ...idleAgent,
     term,
     ...(at ? { box: { box: at, agent: term } } : {}),
   });
   model.boxes = [box("b-2"), box("b-1")];
   model.agents = [
-    agent("t-9"),
     agent("a-03", "b-1"),
     agent("a-02", "b-2"),
-    agent("t-1"),
     agent("a-01", "b-1"),
   ];
   assert.deepEqual(
     listOrder(model).map((a) => a.term),
-    ["a-02", "a-03", "a-01", "t-9", "t-1"],
+    ["a-02", "a-03", "a-01"],
   );
 });
 
 test("an agent goes by the time it was created, or the hub's last start", async (t) => {
   const { model } = await setup(t);
   const agent = (term: string, startedAt?: number): Agent => ({
-    ...fixtures.agents.agents[0]!,
+    ...idleAgent,
     m: "box:b-1",
     term,
     box: { box: "b-1", agent: term },
@@ -718,7 +510,7 @@ test("stopped agents go after their box's others, newest first, but not the one 
     state: "live" | "stopped",
     more: Partial<Agent> = {},
   ): Agent => ({
-    ...fixtures.agents.agents[0]!,
+    ...idleAgent,
     m: "box:b-1",
     term,
     box: { box: "b-1", agent: term },
@@ -748,7 +540,7 @@ test("a host agent's row reads done until its result has been on screen", async 
   const receive = (message: object) =>
     model["receive"](message as Parameters<(typeof model)["receive"]>[0]);
   const agent = (completionSeq: number): Agent => ({
-    ...fixtures.agents.agents[0]!,
+    ...idleAgent,
     m: "box:host",
     term: "a",
     box: { box: "host", agent: "a" },
@@ -772,7 +564,7 @@ test("a host agent's row reads done until its result has been on screen", async 
       epoch: "e",
       v: 1,
       agents: [a],
-      machines: model.machines,
+      machines: [],
     });
   // A device that has had no list says Done of nothing, and takes its first as seen.
   model.read = {};
@@ -822,7 +614,7 @@ test("a box with nothing but ended agents shows them, and goes on showing them",
   const { model } = await setup(t);
   const agent = (term: string, state: "live" | "stopped" | "failed") =>
     ({
-      ...fixtures.agents.agents[0]!,
+      ...idleAgent,
       m: "box:b-1",
       term,
       box: { box: "b-1", agent: term },
@@ -878,7 +670,7 @@ test("Markdown keeps markup as prose and rejects executable or obfuscated URL sc
 
 test("signal consumers observe fetch and draft snapshots without a DOM or render heartbeat", async (t) => {
   const { Signal } = await import("signal-polyfill");
-  const { model } = await setup(t, "/a/devbox/codex");
+  const { model } = await setup(t, `/c/local/${fixtures.codex.key}`);
   const clip = new Signal.Computed(
     () => model.fetched.get("c2eca742:0123456789abcdef:308:0/text")?.text,
   );
@@ -895,7 +687,7 @@ test("earlier pages retain the live cursor and merge scoped agent metadata", asy
   const hub = new MockHub(fixtures);
   hub.pageRows = 2;
   const model = new HubStore();
-  model.route = "/a/local/claude";
+  model.route = `/c/local/${fixtures.claude.key}`;
   t.after(() => model.dispose());
   await model.start(new Session(hub.transport(), mockAuth, model.resume));
   await settle();
@@ -926,7 +718,7 @@ test("read errors use recovery sentences and failed text fetches can retry", asy
 });
 
 test("a part of a cut text asked for twice is added once", async (t) => {
-  const { model, hub } = await setup(t, "/a/devbox/codex");
+  const { model, hub } = await setup(t, `/c/local/${fixtures.codex.key}`);
   const whole = ["a", "b", "c"].map((c) => c.repeat(20480)).join("");
   hub.fixtures.fetch.long = { key: model.key!, text: whole };
   const press = async (times: number) => {
@@ -990,11 +782,12 @@ function writing() {
     if (key.startsWith("page:")) stored.push((value as Page).cursor);
     return true;
   };
-  model.route = "/a/local/builder";
-  const to = { m: "local", key: "claude/builder" };
+  model.route = "/a/box:host/builder";
+  const to = { m: "box:host", key: "claude/builder" };
   const agent = {
-    m: "local",
+    m: "box:host",
     term: "builder",
+    box: { box: "host", agent: "builder" },
     name: "builder",
     status: "working",
     conv: { key: to.key, liveness: "live" },
@@ -1098,7 +891,7 @@ test("text that arrives for an earlier entry still lands in its place", (t) => {
   write("last, longer", "30:0");
   assert.deepEqual(
     model.pages
-      .get("local/claude/builder")!
+      .get("box:host/claude/builder")!
       .events.map((e) => [e.id, "text" in e ? e.text : ""]),
     [
       ["10:0", "Start"],
@@ -1144,7 +937,7 @@ test("the host has a button only where starting itself doesn't mend it", () => {
     assert.equal(offer(more), "Check again", JSON.stringify(more));
 
   const agents = (["working", "idle"] as const).map(
-    (status) => ({ ...fixtures.agents.agents[0]!, status }) as Agent,
+    (status) => ({ ...idleAgent, status }) as Agent,
   );
   assert.equal(
     stopWarning(host({}), agents),
@@ -2210,7 +2003,7 @@ test("emptied background work is held a second, and takes only itself away", asy
   const { model } = await setup(t);
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const idle: Agent = {
-    ...fixtures.agents.agents[0]!,
+    ...idleAgent,
     m: "box:host",
     term: "a",
     box: { box: "host", agent: "a" },
@@ -2220,7 +2013,7 @@ test("emptied background work is held a second, and takes only itself away", asy
     model["receive"](message as Parameters<(typeof model)["receive"]>[0]);
   const delta = (a: Agent) =>
     receive({ t: "agents.delta", epoch: "e", base: 1, v: 2, upsert: [a] });
-  model.agents = [{ ...idle, background: { agents: 2 } }];
+  model.agents = [{ ...idleAgent, background: { agents: 2 } }];
   delta(idle);
   assert.deepEqual(model.agents[0]!.background, { agents: 2 });
   // A change that comes by no upsert of the agent.

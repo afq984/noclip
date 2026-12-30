@@ -10,7 +10,7 @@ import type { Agent, Box } from "../shared/protocol.ts";
 import { boxStatus } from "../shared/box-status.ts";
 import { conversationID } from "./model.ts";
 import { attachmentName } from "../shared/files.ts";
-import { asOf, bySince, statusWord, time } from "./presentation.ts";
+import { asOf, bySince, statusWord } from "./presentation.ts";
 import { driverShown, lostOutcome } from "./driver-word.ts";
 import "./age.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
@@ -252,12 +252,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
       shown?.m === a.m && shown.term === a.term && needs === wantNeeds;
     const driven = driverShown(a);
     const state = shownStatus(m, a);
-    const word =
-      a.ask?.kind === "question"
-        ? "Has a question"
-        : a.ask
-          ? "Needs approval"
-          : statusWord({ ...a, status: state });
+    const word = statusWord({ ...a, status: state });
     // Nothing is counted from a time the hub didn't give.
     // Nothing is timed of one that's ending.
     // Without a connection the ages stay: the strip says since when nothing is new. One whose box
@@ -268,14 +263,9 @@ export class HubAgents extends SignalWatcher(LitElement) {
         ? ""
         : html`<hub-age .since=${a.since} .now=${m.now}></hub-age>`;
     // What line 2 says after the state's word. An empty part takes its separator with it.
-    const rest = [
-      needs
-        ? box
-          ? boxName(box)
-          : (m.machines.find((machine) => machine.m === a.m)?.label ?? a.m)
-        : "",
-      rowSays(a, driven),
-    ].filter(Boolean);
+    const rest = [needs && box ? boxName(box) : "", rowSays(a, driven)].filter(
+      Boolean,
+    );
     return html`<button
       class=${`row ${needs ? "row--attention" : ""} ${stale ? "stale" : ""}`}
       data-testid="agent-row"
@@ -611,42 +601,6 @@ export class HubAgents extends SignalWatcher(LitElement) {
             </section>`;
           })}
           ${m.boxes.length && m.listed.length ? this.newBox() : nothing}
-          ${
-            // A machine that isn't there and has nothing listed may well be off on purpose. One
-            // of another version is a fault the user can mend.
-            m.machines
-              .filter(
-                (machine) =>
-                  machine.state === "up" ||
-                  machine.state === "incompatible" ||
-                  m.agents.some((a) => a.m === machine.m && !a.box),
-              )
-              .map(
-                (machine) =>
-                  html`<section
-                    data-testid="machine-group"
-                    data-machine=${machine.m}
-                    class="machine-group"
-                  >
-                    <h2 data-testid="machine-heading" data-machine=${machine.m}>
-                      <button
-                        class="group-h"
-                        aria-expanded=${!m.folded[machine.m] ? "true" : "false"}
-                        @click=${() => m.toggleMachine(machine.m)}
-                      >
-                        <span>${machine.label}</span
-                        ><span class="chev" aria-hidden="true"></span
-                        ><span class="note"
-                          >${machine.state === "up" ? "" : machine.state === "incompatible" ? "version doesn't match" : `not connected${machine.since ? ` since ${time(machine.since)}` : ""}`}</span
-                        >
-                      </button>
-                    </h2>
-                    <div ?hidden=${!!m.folded[machine.m]}>
-                      ${m.agents.filter((a) => a.m === machine.m && !a.box).map((a) => this.row(a))}
-                    </div>
-                  </section>`,
-              )
-          }
           ${m.boxes.length || !m.listed.length ? nothing : this.newBox()}
           ${
             // A hub that never had boxes is not told of them here (api.md §2.9, `off`).

@@ -1,8 +1,7 @@
 import { test, expect } from "../shared/browser-test.ts";
 import type { Page } from "@playwright/test";
 
-// History without herdr: this computer's conversations are read from their files, and a host
-// agent's is the agent itself.
+// History reads local conversations from their files and opens Host agents directly.
 
 const day = 86_400_000;
 const now = 1794016800000;
@@ -17,7 +16,6 @@ const row = (more: object) => ({
   ...more,
 });
 
-/** A hub with no link to herdr, a devbox of another computer, and these rows. */
 async function withHistory(page: Page, history: object[]) {
   await page.route("**/fixtures/agents.json", async (route) => {
     const response = await route.fetch();
@@ -27,9 +25,6 @@ async function withHistory(page: Page, history: object[]) {
       json: {
         ...json,
         agents: [],
-        machines: json.machines.map((machine: { m: string }) =>
-          machine.m === "local" ? { ...machine, state: "down" } : machine,
-        ),
         history,
       },
     });
@@ -66,8 +61,6 @@ for (const [device, viewport] of [
     }) => {
       await withHistory(page, files());
       await openHistory(page, "claude");
-      await expect(page.locator(".history-away")).toHaveCount(0);
-      await expect(page.locator(".history-row.stale")).toHaveCount(0);
       await expect(rows(page).first().locator(".history-where")).toHaveText(
         "~/s",
       );
@@ -150,33 +143,6 @@ test("History with nothing but listed agents says where they are", async ({
   await expect(rows(page)).toHaveCount(0);
 });
 
-test("only the rows that can't be opened are greyed, and said", async ({
-  page,
-}) => {
-  await withHistory(page, [
-    ...files().slice(0, 1),
-    row({
-      key: "agy/gone",
-      term: "t-gone",
-      title: "No file",
-      open: false,
-      lastSeenAt: now - 3 * day - 2,
-    }),
-  ]);
-  await page.goto("/history?mock=1&scenario=box-host-mixed");
-  await expect(rows(page)).toHaveCount(2);
-  await expect(page.locator(".history-away")).toHaveText(
-    "The greyed ones can't be opened now.",
-  );
-  await expect(page.locator(".history-row.stale")).toHaveCount(1);
-  await expect(page.locator(".history-row.stale")).toContainText("No file");
-  await rows(page).nth(1).click();
-  await expect(
-    page.getByText("This conversation can't be opened now."),
-  ).toBeVisible();
-  await expect(page.locator(".conv-title .name")).toHaveText("No file");
-});
-
 test("a host agent's conversation that's no longer listed still says Host", async ({
   page,
 }) => {
@@ -199,28 +165,14 @@ test("Settings offers the notification rules for agents on Host", async ({
   ]);
 });
 
-test("an old conversation that's open says nothing when the link drops", async ({
-  page,
-}) => {
-  // Opened over the link: no agent has it.
-  await page.route("**/fixtures/agents.json", async (route) => {
-    const response = await route.fetch();
-    const json = await response.json();
-    await route.fulfill({ response, json: { ...json, agents: [] } });
-  });
-  await page.goto("/c/local/claude/fixture?mock=1");
-  await expect(page.getByTestId("event").first()).toBeVisible();
-  await page.evaluate(() => window.__mockHub!.setMachine("local", "down"));
-  await expect(page.getByText("Read only")).toBeVisible();
-  await expect(page.getByText(/unreachable|saved copy/)).toHaveCount(0);
-});
-
 test("an agent that ends while its conversation is open offers Agents and History", async ({
   page,
 }) => {
-  await page.goto("/a/local/claude?mock=1");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
   await expect(page.getByTestId("transcript")).toBeVisible();
-  await page.evaluate(() => window.__mockHub!.removeAgent("local", "claude"));
+  await page.evaluate(() =>
+    window.__mockHub!.removeAgent("box:host", "a-2-idle"),
+  );
   const pane = page.getByTestId("conversation");
   await expect(pane).toContainText("This agent isn't here any more.");
   await expect(pane.getByRole("button", { name: "Agents" })).toBeVisible();

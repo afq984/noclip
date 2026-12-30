@@ -37,10 +37,9 @@ export function placeName(model: HubStore, m: string) {
   const box = model.boxes.find((box) => boxMachine(box.box) === m);
   if (box) return boxName(box);
   if (isBoxTarget(m)) return m === boxMachine("host") ? "Host" : "Box";
-  return model.machines.find((machine) => machine.m === m)?.label ?? m;
+  return "Host";
 }
-/** Whether an address is this computer: its terminals', or its host agents'. History names
- * neither. */
+/** Whether an address is this computer: its local History or its Host agents. */
 export const thisComputer = (m: string) =>
   m === "local" || m === boxMachine("host");
 /** The key in `read` that says this device has had its first list of agents from the hub. */

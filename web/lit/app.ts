@@ -8,7 +8,7 @@ import "./viewer.ts";
 import { deskWidth, type FileSelection } from "./file-view.ts";
 import "./pane-divider.ts";
 import "./files-view.ts";
-import type { Agent, Box, HistoryRow, Machine } from "../shared/protocol.ts";
+import type { Agent, Box, HistoryRow } from "../shared/protocol.ts";
 import "./settings.ts";
 import { needsYou, turnWaitsForBox } from "./agents.ts";
 import {
@@ -100,7 +100,7 @@ import { trouble as boxTrouble } from "./box-send-view.ts";
 import { recallStep, spoken } from "./recall.ts";
 import type { Recalled } from "./recall.ts";
 import type { HubTranscript } from "./transcript.ts";
-import { awayLine } from "./transcript.ts";
+import "./transcript.ts";
 import { isNotice, sender } from "./event.ts";
 import { HubAsk } from "./ask.ts";
 import {
@@ -893,13 +893,7 @@ export class HubApp extends SignalWatcher(LitElement) {
   }
   /** Stands where the composer is, so that it is seen wherever the transcript is scrolled to. */
   private copyNote() {
-    const m = this.hub,
-      away = m.page ? m.away() : undefined;
-    if (away)
-      return html`<p class="skeleton away-note">
-        ${awayLine(away, " · showing a saved copy")}
-      </p>`;
-    // A box is no machine: what says that its page is old is the hub's refusal.
+    const m = this.hub;
     return m.page && m.refusal
       ? html`<p class="skeleton away-note" role="status">
           ${m.refusal.replace(/\.$/, "")} · showing a saved copy
@@ -1765,11 +1759,6 @@ export class HubApp extends SignalWatcher(LitElement) {
     const rows = searching
       ? m.history
       : m.history.filter((row) => !this.inList(row));
-    // Machines that aren't connected and have rows here that can't be opened. This computer's
-    // are mostly read from their files all the same.
-    const away = m.machines.filter(
-      (x) => x.state !== "up" && rows.some((row) => row.m === x.m && !row.open),
-    );
     return html`<div class="history-page">
       <label class="sr-only" for="history-search"
         >Search names and folders</label
@@ -1784,21 +1773,10 @@ export class HubApp extends SignalWatcher(LitElement) {
         }}
       />
       ${!m.online ? html`<p>Search needs the hub.</p>` : nothing}
-      ${away.map((x) => {
-        const all = rows.every((row) => row.m !== x.m || !row.open);
-        const which = all ? "these" : "the greyed ones";
-        return html`<p class="history-away" role="status">
-          ${
-            x.m === "local"
-              ? `${which[0]!.toUpperCase()}${which.slice(1)} can't be opened now.`
-              : `${x.label || x.m} isn't connected, so ${which} can't be opened now.`
-          }
-        </p>`;
-      })}
       ${
         rows.length
           ? html`<div class="history-rows">
-              ${rows.map((row) => this.pastRow(row, away))}
+              ${rows.map((row) => this.pastRow(row))}
             </div>`
           : // Offline nothing can be searched: only the line above says so, also of a search
             // that found nothing before. And nothing is said to be missing while there is more.
@@ -1857,7 +1835,7 @@ export class HubApp extends SignalWatcher(LitElement) {
           this.hub.agents.some((a) => a.m === row.m && a.term === row.term);
   }
   /** A past conversation, as a row of the list: its name, then where it ran and how long ago. */
-  private pastRow(row: HistoryRow, away: Machine[]) {
+  private pastRow(row: HistoryRow) {
     const m = this.hub;
     const machine = thisComputer(row.m) ? "" : placeName(m, row.m);
     // A box or host agent that the hub still has is opened as itself, where Resume is.
@@ -1871,7 +1849,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     const failed = agent && driverShown(agent)?.word === "Couldn't start";
     const days = Math.floor((m.now - row.lastSeenAt) / 86_400_000);
     return html`<button
-      class=${`row history-row ${!row.open && away.some((x) => x.m === row.m) ? "stale" : ""}`}
+      class="row history-row"
       @click=${() => this.navigate(row.live || agent ? `/a/${row.m}/${row.term}` : `/c/${row.m}/${row.key}`)}
     >
       <span class="row-name"

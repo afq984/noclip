@@ -63,7 +63,6 @@ import type {
   EventID,
   HistoryRow,
   HubMessage,
-  Machine,
   Page,
   Rules,
   Status,
@@ -278,22 +277,18 @@ export class HubStore extends HubState {
   private seq = 0;
   private transport: Transport | undefined;
   private cleanup: (() => void)[] = [];
-  /** The conversation asked of the hub. `lost`: ask again when its machine is up. */
+  /** The conversation asked of the hub. */
   private opened:
     | {
         m: string;
         key: string;
         id: string;
-        lost?: boolean;
         answered?: true;
         /** How often it was asked again after a refusal. */
         tries?: number;
       }
     | undefined;
   private reopen: ReturnType<typeof setTimeout> | undefined;
-  private unavailableTranscript = new Signal.State<string | undefined>(
-    undefined,
-  );
   /** Why the hub didn't open a box agent's conversation. The page says it where the
    * conversation would be, not in the banner: where the box can't be read yet, the hub
    * sends the page by itself once it can. */
@@ -333,7 +328,6 @@ export class HubStore extends HubState {
       () => {
         if (this.opened !== opened || !this.online) return;
         opened.id = this.id();
-        this.opening.add(opened.id);
         const { m, key, id } = opened;
         this.send({ t: "conv.open", id, m, key });
       },
@@ -342,40 +336,6 @@ export class HubStore extends HubState {
   }
   /** Set while the stored pages are the hub's that is signed in to: until unpairing. */
   private signedIn: object | undefined;
-  /** The machine last found away: a retry lists it as connecting again. */
-  private awayMachine: string | undefined;
-  /** Why the conversation's machine can't be asked, as its name and what is wrong with it. Nothing
-   * while the hub first connects, or before its list is here. */
-  away(): [name: string, wrong: string] | undefined {
-    const id = this.machine,
-      machine = this.machines.find((x) => x.m === id),
-      away =
-        machine?.state === "down" ||
-        machine?.state === "incompatible" ||
-        (machine?.state === "connecting" && this.awayMachine === id);
-    this.awayMachine = away ? id : undefined;
-    // This computer's conversations are read from their files while no terminal is connected
-    // (api.md): away only where the hub couldn't give this one. An old one that's already on
-    // screen misses nothing.
-    if (
-      away &&
-      id === "local" &&
-      (this.page
-        ? this.page.liveness.reason === "unwatched" ||
-          this.route.startsWith("/c/")
-        : !this.key ||
-          this.unavailableTranscript.get() !== conversationID(id, this.key))
-    )
-      return undefined;
-    if (away) return [machine!.label || machine!.m, "is unreachable"];
-    // A box is no machine, and is never in the list.
-    if (this.ready && id && !machine && !isBoxTarget(id))
-      return [id, "isn't connected to this hub"];
-    return undefined;
-  }
-  /** The conv.open requests still unanswered. The app sends them on its own, and the page says why
-   * one can't load, so a machine out of reach raises no banner for them. */
-  private opening = new Set<string>();
   private persistTimer: ReturnType<typeof setTimeout> | undefined;
   private pop = () => {
     const over = this.over;
@@ -585,7 +545,6 @@ export class HubStore extends HubState {
       this.storage.get<boolean>("thinkingHidden"),
       this.storage.get<{
         agents: Agent[];
-        machines: Machine[];
         boxes?: Box[];
       }>("agents"),
       this.storage.get<BoxSupport>("boxSupport"),
@@ -635,7 +594,6 @@ export class HubStore extends HubState {
     this.boxAnswers.restore(this, answers);
     if (cached) {
       this.agents = cached.agents;
-      this.machines = cached.machines;
       this.boxes = cached.boxes ?? [];
     }
     if (this.machine && this.key)
@@ -655,7 +613,6 @@ export class HubStore extends HubState {
         if (!online) {
           this.authenticated = false;
           this.opened = undefined;
-          this.opening.clear();
           this.readHistory(undefined);
           this.tasks.offline();
           this.before.set(undefined);
@@ -944,7 +901,6 @@ export class HubStore extends HubState {
         this.tasks.seen(this.agents, this.now);
         this.seeFirstList();
         this.dropAnswers();
-        this.machines = m.machines;
         this.waitingForBoxes = false;
         this.boxesListed(m.boxes ?? []);
         this.agentStart.listed(this);
@@ -957,11 +913,9 @@ export class HubStore extends HubState {
         this.push.reconcile(this.agents);
         this.ready = true;
         this.openRoute();
-        this.reopenOnReturn();
         void this.storage
           .set("agents", {
             agents: this.agents,
-            machines: this.machines,
             boxes: this.boxes,
           })
           .then(() => {
@@ -1003,16 +957,6 @@ export class HubStore extends HubState {
         // One that finishes while it's on screen is seen.
         this.seeResults();
         this.dropAnswers(remove);
-        if (m.machines) {
-          // Only the ones that changed (api.md §2.3).
-          const machines = new Map(this.machines.map((x) => [x.m, x]));
-          const known = machines.size;
-          for (const machine of m.machines) machines.set(machine.m, machine);
-          this.machines = [...machines.values()];
-          // A snapshot lists them by ID: a new one goes to its place there.
-          if (machines.size > known)
-            this.machines.sort((a, b) => (a.m < b.m ? -1 : 1));
-        }
         if (m.boxUpsert || m.boxRemove) {
           // Each comes whole (api.md §2.9) and keeps its place; a new one goes last (protocol.ts).
           const boxes = new Map(this.boxes.map((b) => [b.box, b]));
@@ -1026,7 +970,6 @@ export class HubStore extends HubState {
         if (historyStale) this.searchHistory();
         if ((this.opened && this.deletedBox) || this.key !== previousKey)
           this.openRoute();
-        this.reopenOnReturn();
 
         this.push.reconcile(this.agents);
         this.agentStart.listed(this);
@@ -1039,7 +982,6 @@ export class HubStore extends HubState {
         void this.storage
           .set("agents", {
             agents: this.agents,
-            machines: this.machines,
             boxes: this.boxes,
           })
           .then(() => {
@@ -1049,11 +991,8 @@ export class HubStore extends HubState {
       }
       case "conv.page": {
         if (this.deleted.has(m.m)) break;
-        if (m.re) this.opening.delete(m.re);
         const id = conversationID(m.m, m.key),
           previous = this.pages.get(id);
-        if (this.unavailableTranscript.get() === id)
-          this.unavailableTranscript.set(undefined);
         if (this.boxRefusal.get()?.id === id) this.boxRefusal.set(undefined);
         const asked = this.before.get();
         const earlier = !!asked && !asked.refused && m.re === asked.re;
@@ -1218,16 +1157,6 @@ export class HubStore extends HubState {
           }
           const box = this.opened?.id === m.re && isBoxTarget(this.opened.m);
           if (this.opened?.id === m.re) {
-            // Not for a machine the list still shows up: that would ask at every update. If
-            // the link is gone, the list says so next, and that marks it.
-            if (
-              m.code === "machine_unreachable" &&
-              !this.machineUp(this.opened.m)
-            )
-              this.opened.lost = true;
-            this.unavailableTranscript.set(
-              conversationID(this.opened.m, this.opened.key),
-            );
             if (box)
               this.boxRefusal.set({
                 id: conversationID(this.opened.m, this.opened.key),
@@ -1235,8 +1164,6 @@ export class HubStore extends HubState {
               });
             if (box && passingRefusals.has(m.code)) this.askAgain(this.opened);
           }
-          if (this.opening.delete(m.re) && m.code === "machine_unreachable")
-            break;
           if (box) break;
         }
         this.error = readRecoveryText(m.code);
@@ -1389,22 +1316,7 @@ export class HubStore extends HubState {
   resumeAgent(a: Agent) {
     if (a.box) this.send({ t: "agent.resume", id: this.id(), box: a.box });
   }
-  private machineUp(m: string) {
-    return this.machines.find((x) => x.m === m)?.state === "up";
-  }
-  /** The hub reads a conversation only over a link to its machine, and a lost link ends the
-   * watch without a word: ask again once the machine is back. */
-  private reopenOnReturn() {
-    const opened = this.opened;
-    if (!opened) return;
-    if (!this.machineUp(opened.m)) opened.lost = true;
-    else if (opened.lost) {
-      this.opened = undefined;
-      this.openRoute();
-    }
-  }
-  /** Reads the page this phone keeps of a conversation, so that it shows while its machine is
-   * away. A page the hub sends meanwhile is newer, and stays. */
+  /** A page the hub sends meanwhile is newer, and stays. */
   private async restorePage(m: string, key: string) {
     const id = conversationID(m, key),
       signedIn = this.signedIn;
@@ -1489,7 +1401,6 @@ export class HubStore extends HubState {
         const id = this.id();
         this.opened = { m, key, id };
         this.boxRefusal.set(undefined);
-        this.opening.add(id);
         this.send({ t: "conv.open", id, m, key });
       }
       this.read = { ...this.read, [conversationID(m, key)]: this.now };
@@ -1529,7 +1440,6 @@ export class HubStore extends HubState {
     this.held.clear();
     this.forgetLulls();
     this.agents = [];
-    this.machines = [];
     this.deleted.clear();
     this.boxAsks.reset();
     this.boxes = [];

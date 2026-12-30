@@ -6,7 +6,6 @@ import type {
   Diff,
   HistoryRow,
   HubMessage,
-  Machine,
   Page,
   Rules,
 } from "../shared/protocol.ts";
@@ -77,13 +76,6 @@ export class HubState {
   }
   set agents(value: Agent[]) {
     this._agents.set(value);
-  }
-  private _machines = new Signal.State<Machine[]>([]);
-  get machines() {
-    return this._machines.get();
-  }
-  set machines(value: Machine[]) {
-    this._machines.set(value);
   }
   /** From the last welcome; absent when the hub can't run boxes. */
   private _boxSupport = new Signal.State<BoxSupport | undefined>(undefined);
