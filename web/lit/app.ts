@@ -1014,7 +1014,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         ${
           stoppedMidway(a)
             ? html`<p class="ask-receipt stopped-midway" role="status">
-                Stopped while it was working.
+                Last task stopped before it finished.
               </p>`
             : nothing
         }

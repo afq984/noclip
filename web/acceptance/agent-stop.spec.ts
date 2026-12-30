@@ -302,7 +302,7 @@ test("stopped in the middle of work, it reads Stopped, not lost", async ({
   await expect(page.getByTestId("composer-input")).toBeVisible();
   await confirm(page);
   await expect(page.locator(".stopped-midway")).toHaveText(
-    "Stopped while it was working.",
+    "Last task stopped before it finished.",
   );
   await expect(page.getByTestId("outcome-unknown")).toHaveCount(0);
   await expect(page.locator(".conv-header .meta")).toContainText("Stopped");
@@ -371,9 +371,9 @@ for (const [name, driver, outcome, word, said] of [
     await expect(page.locator(".conv-header .meta")).toContainText(word);
     await expect(page.getByTestId("outcome-unknown")).toHaveCount(0);
     // In the card's place, for as long as the outcome is the stopped run's.
-    await expect(page.getByText("Stopped while it was working.")).toHaveCount(
-      outcome ? 1 : 0,
-    );
+    await expect(
+      page.getByText("Last task stopped before it finished."),
+    ).toHaveCount(outcome ? 1 : 0);
     if (said)
       await expect(page.getByTestId("start-failed")).toContainText(said);
   });

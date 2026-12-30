@@ -341,10 +341,11 @@ that nothing was stopped and why, until the user types, sends or leaves, the age
 changes, or 30 s have passed. Back closes whatever lies over the screen it leaves.
 One the user stopped in the middle of work, by this or by stopping its box or the host
 (`driver.userStopped`), reads "Stopped" in grey and goes with the other stopped ones: its
-conversation ends with "Stopped while it was working.", whether the harness still answered for the
-turn (`interrupted`) or not (`outcome`). "Cut off" is for one that ended by
-itself. A Resume of it that fails still says so. One stopped before it was ready reads "Stopped"
-too, with "Stopped before it was ready." where a failed start says why.
+conversation ends with "Last task stopped before it finished.", whether the harness still answered
+for the turn (`interrupted`) or not (`outcome`). That speaks of the last task and not of this Stop,
+which may have found the agent idle. "Cut off" is for one that ended by itself. A Resume of it that
+fails still says so. One stopped before it was ready reads "Stopped" too, with "Stopped before it
+was ready." where a failed start says why.
 
 **Cut-off work.** A box's or host agent says whether its last work was cut off (`interrupted`), until a
 turn ends. In the list the row's second line then says "Last task interrupted" instead of the agent's
