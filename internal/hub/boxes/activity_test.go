@@ -2,7 +2,6 @@ package boxes
 
 import (
 	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -62,22 +61,21 @@ func (f *fleet) recalled(t *testing.T) (what claude.Activity, at int64) {
 	return what, at
 }
 
-func TestCodexActivity(t *testing.T) {
-	withCodex(t)
-	f := hostFleet(t)
+func TestCodexActivity(t *testing.T) { codexPlaces(t, codexActivity) }
+
+func codexActivity(t *testing.T, f *fleet, id string, rollout func(string) string) {
 	f.paired(t, "dev_phone")
 	are := f.doing()
 	dir := codexIntent(t, "x", map[string]string{"thread": thread1, "says-prompt": codexTurn(thread1, "one", "inProgress") +
 		codexItem("started", "one", `{"type":"commandExecution","id":"c","command":"/bin/bash -lc 'make test'","commandActions":[{"type":"unknown","command":"make test"}]}`) +
 		codexItem("completed", "one", `{"type":"agentMessage","id":"m","text":"All done.\nMore."}`) + codexTurn(thread1, "one", "completed")}).Requested.Folder
-	a, err := f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "dev_phone", Key: "one", Box: launch.HostID, Harness: "codex", Folder: dir, Name: "helper"})
+	a, err := f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "dev_phone", Key: "one", Box: id, Harness: "codex", Folder: dir, Name: "helper"})
 	check(t, err)
-	f.ready(t, launch.HostID, a.Agent)
-	f.message(t, "dev_phone", launch.HostID, a.Agent, "Look.")
+	f.ready(t, id, a.Agent)
+	f.message(t, "dev_phone", id, a.Agent, "Look.")
 	are(t, "a turn", claude.Activity{Step: "make test"}, claude.Activity{Done: true}, claude.Activity{Reply: "All done."}, claude.Activity{Done: true})
 
-	path := filepath.Join(f.s.Home, ".codex/sessions/2026/12/26/rollout-2026-12-26T00-00-00-"+thread1+".jsonl")
-	check(t, os.MkdirAll(filepath.Dir(path), 0700))
+	path := rollout(thread1)
 	row := func(at, rest string) string {
 		return `{"timestamp":"2026-12-26T00:0` + at + `:00Z","type":` + rest + "}\n"
 	}

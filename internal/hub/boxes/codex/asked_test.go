@@ -123,7 +123,7 @@ func TestViewAsked(t *testing.T) {
 	}
 
 	// A new View has them too, also where it reads a row again.
-	p.v = NewView(p.v.home, thread)
+	p.v = NewView(at(p.home), thread)
 	p.v.keep = 1
 	p.entries, p.count = nil, 0
 	p.read()

@@ -7,6 +7,7 @@
 package ops
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,8 +25,9 @@ type Place struct {
 	run  Runner
 }
 
-// Runner runs noclip-ops in a box, with a request on its stdin, and returns its whole stdout.
-type Runner func(ctx context.Context, request []byte) ([]byte, error)
+// Runner runs noclip-ops in a box, with a request on its stdin, which is a line, and returns its
+// whole stdout. It fails if that has more bytes than most.
+type Runner func(ctx context.Context, request []byte, most int32) ([]byte, error)
 
 func Host(home string) Place { return Place{home: home, host: true} }
 
@@ -37,7 +39,11 @@ type Func[Q, A any] struct {
 	Do   func(ctx context.Context, home string, q Q) (A, error)
 	// Errors are those that callers tell apart. They come back from a box as themselves.
 	Errors []error
+	// Most is how many bytes a box's answer can have, if smallAnswer isn't enough.
+	Most int32
 }
+
+const smallAnswer = 64 << 10
 
 type request struct {
 	Name, Home string
@@ -71,7 +77,7 @@ func (f Func[Q, A]) At(ctx context.Context, p Place, q Q) (a A, err error) {
 	if err != nil {
 		return a, err
 	}
-	out, err := p.run(ctx, asked)
+	out, err := p.run(ctx, append(asked, '\n'), cmp.Or(f.Most, smallAnswer))
 	if err != nil {
 		return a, fmt.Errorf("noclip-ops %s: %w", f.Name, err)
 	}

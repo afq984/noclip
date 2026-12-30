@@ -169,7 +169,7 @@ func TestTook(t *testing.T) {
 		"nothing":               {"", false, false},
 	} {
 		rollout(t, home, thread, c.file)
-		if got, err := Took(t.Context(), home, line.Bytes); (err == nil) != c.tells || got != c.want {
+		if got, err := Took.At(t.Context(), at(home), line.Bytes); (err == nil) != c.tells || got != c.want {
 			t.Errorf("%s: %v (%v)", name, got, err)
 		}
 	}
@@ -179,7 +179,7 @@ func TestTook(t *testing.T) {
 		home string
 		line []byte
 	}{"home": {"", line.Bytes}, "file": {home, elsewhere.Bytes}, "line": {home, prompt.Bytes}} {
-		if got, err := Took(t.Context(), bad.home, bad.line); err == nil || got {
+		if got, err := Took.At(t.Context(), at(bad.home), bad.line); err == nil || got {
 			t.Errorf("without a good %s it says %v (%v)", name, got, err)
 		}
 	}

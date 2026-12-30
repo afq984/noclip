@@ -312,7 +312,7 @@ func TestViewCommands(t *testing.T) {
 		}
 		all = append(all, e.Events[0].UID)
 	}
-	late := NewView(p.v.home, thread)
+	late := NewView(at(p.home), thread)
 	if _, _, err := late.Refresh(t.Context(), Said{Begun: p.begun}); err != nil {
 		t.Fatal(err)
 	}

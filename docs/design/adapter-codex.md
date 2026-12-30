@@ -10,9 +10,11 @@ The codec is `internal/hub/boxes/codex`, and the hub's side is `internal/hub/box
 `offered` in `codecs.go` says which harnesses' agents can be started, resumed and written to. Those of another harness
 that a later version left are followed, listed, stopped and recovered, so that one can go back to this one.
 
-**Where they run.** For now only the host can start them (`startsIn`). What the host has comes from the code, not from
-its record, which is made once and names Claude Code alone. A start has no mode, and none can take over
-a conversation from History yet. Codex keeps no file of a thread that never had a turn, and refuses to resume it
+**Where they run.** For now only the host can start them (`startsIn`). A start in a box, a Resume too, is refused with
+a line that says so if Codex has no login file there and its settings name no other provider, place for the login or
+profile (`codex.LoggedOut`). What the hub can't tell it doesn't refuse. What the host has comes from the code, not
+from its record, which is made once and names Claude Code alone. A start has no mode, and none can take over a
+conversation from History yet. Codex keeps no file of a thread that never had a turn, and refuses to resume it
 (**measured**, 0.180.0), so such an agent has no Resume.
 
 An agent starts one of the other harness with `noclip-msg start --harness` ([agent-messages.md](agent-messages.md)). Its
@@ -164,15 +166,21 @@ says by beginning an item with the message's `clientId`. With an Interrupt in be
 - **The process ends before Codex says either,** as at a Stop. Then the file of the thread decides (`codex.Took`): it
   has the message exactly if the thread goes on with it (**measured** 80 times, 0.180.0). A process that is killed may
   not have named it yet (15 of 220 times), and then its words in that turn say it. Only if the file can't be read or
-  doesn't have the turn is the message "unconfirmed". It's never sent again.
+  doesn't have the turn is the message "unconfirmed". So is each one whose box ended before that, as its file is then out
+  of reach. It's never sent again.
 
 Nothing goes into a turn once an Interrupt of it is saved. What Codex does take before a turn completes, it answers
 (**measured** 233 times with 0.180.0 and 189 times with 0.177.3, around the turn's end and in a Stop hook).
 
 ## The conversation
 
-An agent's page has the end of Codex's own file of the thread (its rollout), and after that what Codex is writing. The
-hub reads the file itself, on the host. `codex.View` joins the two, and `ReadHistory` reads the pages before.
+An agent's page has the end of Codex's own file of the thread (its rollout), and after that what Codex is writing.
+`codex.View` joins the two, and a `History` reads the pages before.
+
+- **The file is read where the agent is,** in a box by `noclip-ops` ([boxes.md](boxes.md)). `codex.Ops` lists all that the
+  hub does in a home with a Codex. What comes back is the rows that show something, as they are in the file, and the hub
+  parses them on Host and for a box alike. So a box can say no more than its file could, and nothing that is the hub's
+  own of a message, as who sent it. Their order, size and number are checked too.
 
 - **What Codex does is only read in the file.** That has a call before app-server says that it began, and every finished
   item a few milliseconds before or after (**measured**, 0.180.0). So the hub reads it as an item begins or ends, at
@@ -220,13 +228,12 @@ the request, up to 16 KiB, and where it stands: at the call that asked, or else 
 then. `withAsked` puts it into that row's entry. A question takes the place of its call, whose words are the same. A
 request from before anything of the conversation, which none of the known ones is, isn't shown.
 
-On the host Codex is started with `approvalPolicy` `never` and `sandbox` `danger-full-access`: it has the access that
-Claude Code has there, and doesn't ask first. It then asks for hardly anything (**measured**, 0.180.0): it declines an MCP
-server's question itself, and a command that the model marks `require_escalated`, of which it tells the model that it
-can't ask. Its own questions reach noclip only with the feature `default_mode_request_user_input`. In a box it keeps what
-its configuration says.
+Codex is started with `approvalPolicy` `never` and `sandbox` `danger-full-access`: it has the access that Claude Code has
+in the same place, and doesn't ask first. A box is itself the boundary. It then asks for hardly anything (**measured**,
+0.180.0): it declines an MCP server's question itself, and a command that the model marks `require_escalated`, of which
+it tells the model that it can't ask. Its own questions reach noclip only with the feature `default_mode_request_user_input`.
 
-**Folder settings on Host.** New and resumed agents use the folder’s Codex settings, including its
+**Folder settings.** New and resumed agents use the folder’s Codex settings, including its
 MCP servers. New agent gives the same warning as for Claude Code and Antigravity. The hub passes
 a process-only `-c projects=…` entry for the Git root, or for the working folder outside Git. It
 leaves trust to Codex if the user marked the folder or any ancestor untrusted. For linked

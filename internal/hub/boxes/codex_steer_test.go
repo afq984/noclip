@@ -3,7 +3,6 @@ package boxes
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -266,16 +265,15 @@ func TestCodexSteerOrders(t *testing.T) {
 // A hub ends when Codex has accepted a message and not said whether the turn takes it. The
 // next one goes by what Codex says then, or once the process is gone by the file of its
 // thread. Only without that it's unconfirmed, and nothing is sent twice.
-func TestCodexSteerCut(t *testing.T) {
+func TestCodexSteerCut(t *testing.T) { codexPlaces(t, codexSteerCut) }
+
+func codexSteerCut(t *testing.T, f *fleet, id string, rollout func(string) string) {
 	noneLost(t)
 	grace := stopGrace
 	stopGrace = time.Second
 	t.Cleanup(func() { stopGrace = grace })
-	withCodex(t)
-	f := hostFleet(t)
 	f.paired(t, "dev_phone")
 	f.hear()
-	const id = launch.HostID
 	begins, works := codexTurn(thread1, "one", "inProgress"), codexWorks("one")
 	const file = `{"type":"event_msg","payload":{"type":"task_started","turn_id":"one"}}` + "\n"
 	const later = `{"type":"event_msg","payload":{"type":"task_started","turn_id":"two"}}` + "\n" // the user's, in a terminal
@@ -297,6 +295,11 @@ func TestCodexSteerCut(t *testing.T) {
 		"another turn":       {filed: later, want: "done unconfirmed", sent: " turn/start turn/steer"},
 		"crashed, filed":     {filed: row, want: "done delivered", sent: " turn/start turn/steer"},
 		"crashed, not filed": {filed: file, want: "done refused", sent: " turn/start turn/steer"},
+	}
+	if id != launch.HostID { // its files can't be read once it has ended
+		for _, name := range []string{"crashed, filed", "crashed, not filed"} {
+			agents[name].want = "done unconfirmed"
+		}
 	}
 	n := 10
 	reads := func(a *steered) string { s := f.appSays(t, "dev_phone")[a.rid]; return s.State + " " + s.Outcome }
@@ -328,9 +331,7 @@ func TestCodexSteerCut(t *testing.T) {
 		if a.filed != "" {
 			var line string
 			check(t, f.db.DB.QueryRow("SELECT line_id FROM box_requests WHERE request_key=?", "send/"+a.rid).Scan(&line))
-			path := filepath.Join(f.s.Home, ".codex/sessions/2026/12/26/rollout-2026-12-26T00-00-00-"+a.thread+".jsonl")
-			check(t, os.MkdirAll(filepath.Dir(path), 0700))
-			check(t, os.WriteFile(path, []byte(strings.Replace(a.filed, "LINE", line, 1)), 0600))
+			check(t, os.WriteFile(rollout(a.thread), []byte(strings.Replace(a.filed, "LINE", line, 1)), 0600))
 		}
 	}
 

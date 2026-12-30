@@ -17,10 +17,11 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
+	"github.com/afq984/noclip/internal/hub/boxes/ops"
 )
 
-// codexFullAccess is the mode of every Codex agent, by the word it's saved as: on the host, the
-// only place for one, it asks for nothing (start.codex).
+// codexFullAccess is the mode of every Codex agent, by the word it's saved as: it asks for nothing
+// (start.codex).
 const codexFullAccess = "default"
 
 // startCodex starts a Codex agent, as startClaude does. The live loop then takes it
@@ -42,10 +43,17 @@ func (r *router) startCodex(ctx context.Context, i startIntent, msg messaging, i
 		}
 		with := s.codex()
 		with.Programs = msg.programs(s.Box)
-		if with.FullAccess {
-			if with.Project, err = codex.Project.At(ctx, r.place(), with.Folder); err != nil {
+		at := r.place()
+		if s.Box != launch.HostID { // the user can log in there at any time
+			if out, err := codex.LoggedOut.At(ctx, at, struct{}{}); err != nil {
 				return client.Command{}, err
+			} else if out {
+				b, err := records{r.local.db}.load(ctx, s.Box)
+				return client.Command{}, cmp.Or(err, error(LoggedOut{b.Label, i.Harness}))
 			}
+		}
+		if with.Project, err = codex.Project.At(ctx, at, with.Folder); err != nil {
+			return client.Command{}, err
 		}
 		cmd, err := codex.Command(home, with)
 		if err == nil {
@@ -55,10 +63,10 @@ func (r *router) startCodex(ctx context.Context, i startIntent, msg messaging, i
 	})
 }
 
-// codex is what Codex is told of a start. On the host it has the user's whole access and
-// doesn't ask first, as Claude Code there: that is the owner's decision, for the host alone.
+// codex is what Codex is told of a start. It has the user's whole access and doesn't ask first, as
+// Claude Code: on the host by the owner's decision for it, and in a box because that is the boundary.
 func (s *start) codex() codex.Start {
-	c := codex.Start{Folder: s.Resolved.Folder, Instructions: stockText(s), FullAccess: s.Box == launch.HostID}
+	c := codex.Start{Folder: s.Resolved.Folder, Instructions: stockText(s), FullAccess: true}
 	if s.Operation != "create" {
 		c.Thread = s.Session
 	}
@@ -279,14 +287,16 @@ func settleSteer(ctx context.Context, c *sql.Conn, k child, hubID uint64) error 
 // when its process ended, as at a Stop: of the run of a job, or with "" of all that an instance
 // had. The thread is what its file has from then on, so that says whether the turn took one
 // (measured). Where the file can't say it, nobody knows.
-func (r records) steersLeft(ctx context.Context, box, instance, job string) error {
+//
+// ask runs noclip-ops in the box, or is nil once that has ended.
+func (r records) steersLeft(ctx context.Context, box, instance, job string, ask ops.Runner) error {
 	type left struct {
 		child
 		home, id, source, key string
 		line                  []byte
 		hubID                 uint64
 	}
-	rows, err := r.db.DB.QueryContext(ctx, `SELECT s.job,s.start_id,s.process,CASE WHEN s.box='`+launch.HostID+`' THEN b.home ELSE '' END,
+	rows, err := r.db.DB.QueryContext(ctx, `SELECT s.job,s.start_id,s.process,b.home,
 			r.line_id,r.body,r.source,r.request_key,r.hub_id
 		FROM box_starts s JOIN box_processes p USING(box,instance,process) JOIN boxes b ON b.id=s.box
 		CROSS JOIN box_requests r INDEXED BY box_request_job ON r.box=s.box AND r.job=s.job
@@ -310,7 +320,7 @@ func (r records) steersLeft(ctx context.Context, box, instance, job string) erro
 	}
 	for _, w := range all {
 		kind, payload := "untaken", "{}"
-		taken, unread := codex.Took(ctx, w.home, w.line)
+		taken, unread := codex.Took.At(ctx, placeOf(box, w.home, ask), w.line)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		} else if unread != nil {

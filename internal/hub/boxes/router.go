@@ -37,6 +37,7 @@ type Manager struct {
 	invocations sync.Map
 	openLimit   time.Duration // of openContext, where a test has another
 	files       *Attachments  // TakeFiles
+	programs    func() error  // TakePrograms
 	requests    map[string][]*unitRequest
 	actions     sync.WaitGroup
 	grace       context.Context
@@ -126,7 +127,7 @@ func LockRuntime(root string) (*Manager, error) {
 	m := &Manager{grace: grace, abandon: abandon, ctx: ctx, cancel: cancel, requests: make(map[string][]*unitRequest),
 		runtime: root, dir: dir, lock: lock, routers: make(map[string]*router), found: make(map[string]*found), wakes: make(map[string]chan struct{}), output: make(chan struct{}, maxVisits)}
 	m.convs = newConvs(m.viewRecord, m.readSession)
-	m.convs.mark, m.convs.name, m.convs.said, m.convs.links, m.convs.refused = m.mark, m.nameSubagents, m.saidOf, m.agyLinks, m.agyRefused
+	m.convs.mark, m.convs.name, m.convs.said, m.convs.links, m.convs.refused, m.convs.place = m.mark, m.nameSubagents, m.saidOf, m.agyLinks, m.agyRefused, m.place
 	return m, nil
 }
 
@@ -745,7 +746,7 @@ func (m *Manager) router(ctx context.Context, id string) (*router, error) {
 	// a later launch replaces its name. Keep fd through the last dial.
 	life, stopRouter := context.WithCancel(m.ctx)
 	r := &router{
-		home: b.Home, uploads: &m.uploads, ops: make(chan struct{}, opsAtOnce), local: localRecords{m.store, id, m.runtime, &m.bound}, ctx: life, cancel: stopRouter, socket: fd,
+		home: b.Home, uploads: &m.uploads, ops: make(chan struct{}, opsAtOnce), programs: m.programs, local: localRecords{m.store, id, m.runtime, &m.bound}, ctx: life, cancel: stopRouter, socket: fd,
 		client:     client.New(fmt.Sprintf("/proc/self/fd/%d", fd), b.Instance),
 		recovering: make(chan struct{}), startSlot: make(chan struct{}, 1),
 		active:  make(map[chan struct{}]struct{}),
@@ -819,6 +820,7 @@ type router struct {
 	uploads     *fileSlots
 	copying     sync.Mutex    // held for a copy of logins into the box
 	ops         chan struct{} // the runs of noclip-ops
+	programs    func() error  // the manager's
 	local       localRecords
 	client      *client.Box
 	socket      int

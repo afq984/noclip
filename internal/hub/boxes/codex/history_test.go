@@ -1,16 +1,21 @@
 package codex
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/afq984/noclip/internal/hub/boxes/ops"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
@@ -41,6 +46,23 @@ const commandRow = `{"type":"event_msg","payload":{"type":"item_completed","turn
 const outputRow = `{"type":"response_item","payload":{"type":"function_call_output","call_id":"print","output":"wrapper","internal_chat_message_metadata_passthrough":{"turn_id":"a"}}}
 `
 
+// at is a home whose files are read as a box's are, through what noclip-ops does.
+func at(home string) ops.Place {
+	return ops.Box(home, func(ctx context.Context, asked []byte, most int32) ([]byte, error) {
+		var out bytes.Buffer
+		err := ops.Serve(ctx, bytes.NewReader(asked), &out, Ops)
+		if out.Len() > int(most) {
+			return nil, fmt.Errorf("%d bytes, and at most %d", out.Len(), most)
+		}
+		return out.Bytes(), cmp.Or(ctx.Err(), err)
+	})
+}
+
+func readHistory(ctx context.Context, home, thread string) (History, conv.Update, error) {
+	h, _, entries, fromStart, err := (History{place: at(home), thread: thread}).Since(ctx)
+	return h, conv.Update{Gen: h.Gen, Whole: true, Entries: entries, FromStart: fromStart}, err
+}
+
 func TestHistoryPages(t *testing.T) {
 	home := t.TempDir()
 	var data strings.Builder
@@ -51,7 +73,7 @@ func TestHistoryPages(t *testing.T) {
 		data.WriteString(strings.ReplaceAll(turn, `"turn_id":"a"`, fmt.Sprintf(`"turn_id":"t%d"`, i)))
 	}
 	rollout(t, home, thread, data.String())
-	h, u, err := ReadHistory(t.Context(), home, thread)
+	h, u, err := readHistory(t.Context(), home, thread)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,11 +159,11 @@ func TestHistoryPages(t *testing.T) {
 func TestHistorySnapshot(t *testing.T) {
 	home := t.TempDir()
 	ctx := t.Context()
-	if _, _, err := ReadHistory(ctx, home, thread); !os.IsNotExist(err) {
+	if _, _, err := readHistory(ctx, home, thread); !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
 	path := rollout(t, home, thread, promptRow+callRow+"{")
-	h, u, err := ReadHistory(ctx, home, thread)
+	h, u, err := readHistory(ctx, home, thread)
 	if err != nil || len(u.Entries) != 2 || !u.FromStart {
 		t.Fatal(err, u)
 	}
@@ -169,7 +191,7 @@ func TestHistorySnapshot(t *testing.T) {
 		t.Fatal("shorter file", err)
 	}
 	rollout(t, home, thread, promptRow)
-	h, _, err = ReadHistory(ctx, home, thread)
+	h, _, err = readHistory(ctx, home, thread)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +199,7 @@ func TestHistorySnapshot(t *testing.T) {
 	if _, err = h.Entry(ctx, 1); !errors.Is(err, ErrReplaced) {
 		t.Fatal("rewind", err)
 	}
-	_, u, err = ReadHistory(ctx, home, thread)
+	_, u, err = readHistory(ctx, home, thread)
 	if err != nil || len(u.Entries) != 2 || u.Entries[0].Events[0].Boundary.Type != "rewound" {
 		t.Fatal(err, u)
 	}
@@ -189,7 +211,7 @@ func TestHistoryDoesNotGuess(t *testing.T) {
 	// A command in another turn doesn't replace the older function rows.
 	other := strings.Replace(fmt.Sprintf(commandRow, "new"), `"turn_id":"a"`, `"turn_id":"b"`, 1)
 	rollout(t, home, thread, promptRow+promptRow+fmt.Sprintf(completedRow, id(2))+callRow+other+outputRow)
-	_, u, err := ReadHistory(t.Context(), home, thread)
+	_, u, err := readHistory(t.Context(), home, thread)
 	if err != nil || len(u.Entries) != 5 {
 		t.Fatal(err, u)
 	}
@@ -208,7 +230,7 @@ func TestHistoryDense(t *testing.T) {
 	data := `{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"` + text + `"}]}}` + "\n"
 	data += `{"type":"response_item","payload":{"type":"reasoning","summary":[` + strings.Repeat("{},", 1<<16) + `{}]}}` + "\n"
 	rollout(t, home, thread, data)
-	h, u, err := ReadHistory(t.Context(), home, thread)
+	h, u, err := readHistory(t.Context(), home, thread)
 	if err != nil || len(u.Entries) != 1 || u.Entries[0].Events[0].Notice.Code != "row-too-large" {
 		t.Fatal(err, u)
 	}
@@ -253,7 +275,7 @@ func TestHistoryMatchesRollouts(t *testing.T) {
 				}); err != nil {
 					t.Fatal(err)
 				}
-				_, u, err := ReadHistory(t.Context(), home, thread)
+				_, u, err := readHistory(t.Context(), home, thread)
 				if err != nil || !u.FromStart {
 					t.Fatal(err, u.FromStart)
 				}
@@ -276,7 +298,7 @@ func TestHistoryBackgroundCommand(t *testing.T) {
 	early := strings.Replace(outputRow, "wrapper", "Process running with session ID 7", 1)
 	prefix := callRow + early + `{"type":"turn_context"}` + "\n"
 	rollout(t, home, thread, prefix+fmt.Sprintf(commandRow, "finished"))
-	h, u, err := ReadHistory(t.Context(), home, thread)
+	h, u, err := readHistory(t.Context(), home, thread)
 	if err != nil || !u.FromStart || len(u.Entries) != 1 {
 		t.Fatalf("want just the completed command, got %d entries, %v", len(u.Entries), err)
 	}
@@ -305,7 +327,7 @@ func TestHistoryCommandSearch(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
 			rollout(t, home, thread, callRow+tc.gap+command+tc.gap+outputRow)
-			_, u, err := ReadHistory(t.Context(), home, thread)
+			_, u, err := readHistory(t.Context(), home, thread)
 			if err != nil || !u.FromStart || len(u.Entries) != tc.want {
 				t.Fatal(err, u)
 			}
@@ -317,7 +339,7 @@ func TestHistoryPromptTurn(t *testing.T) {
 	home := t.TempDir()
 	other := strings.Replace(fmt.Sprintf(completedRow, id(1)), `"turn_id":"a"`, `"turn_id":"b"`, 1)
 	rollout(t, home, thread, promptRow+other)
-	_, u, err := ReadHistory(t.Context(), home, thread)
+	_, u, err := readHistory(t.Context(), home, thread)
 	if err != nil || len(u.Entries) != 1 || len(u.Entries[0].Events[0].User.Sends) != 0 {
 		t.Fatal(err, u)
 	}
@@ -326,7 +348,7 @@ func TestHistoryPromptTurn(t *testing.T) {
 func TestHistoryAnchor(t *testing.T) {
 	home := t.TempDir()
 	rollout(t, home, thread, promptRow+outputRow)
-	h, _, err := ReadHistory(t.Context(), home, thread)
+	h, _, err := readHistory(t.Context(), home, thread)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,7 +376,7 @@ func TestHistoryOversize(t *testing.T) {
 
 func wantTooLarge(t *testing.T, home string) {
 	t.Helper()
-	_, u, err := ReadHistory(t.Context(), home, thread)
+	_, u, err := readHistory(t.Context(), home, thread)
 	if err != nil || len(u.Entries) != 1 || len(u.Entries[0].Events) != 1 {
 		t.Fatalf("want one notice, got %d entries, %v", len(u.Entries), err)
 	}
@@ -392,11 +414,127 @@ func TestHistoryPlainToolOutput(t *testing.T) {
 	home := t.TempDir()
 	text := "plain text " + strings.Repeat(",", 1<<17)
 	rollout(t, home, thread, strings.Replace(outputRow, "wrapper", text, 1))
-	_, u, err := ReadHistory(t.Context(), home, thread)
+	_, u, err := readHistory(t.Context(), home, thread)
 	if err != nil || len(u.Entries) != 1 {
 		t.Fatal(err, len(u.Entries))
 	}
 	if result := u.Entries[0].Events[0].Result; result == nil || result.Text != text {
 		t.Fatal("lost plain text")
+	}
+}
+
+// A box can answer anything: it's refused, or shown as that box's conversation, and the hub goes on.
+func TestHistoryLies(t *testing.T) {
+	row := func(off int64, text string) line {
+		return line{Off: off, Data: fmt.Appendf(nil, `{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":%q}]}}`, text)}
+	}
+	is := func(end int64, lines ...line) sinceIs {
+		return sinceIs{stretch: stretch{Lines: lines}, Now: mark{Gen: "b", End: end}}
+	}
+	same := is(500, row(0, "a"))
+	same.Same = true
+	was, again := mark{Gen: "b", End: 1000}, same
+	again.Now = mark{Gen: "c", End: 2000}
+	long := is(2000)
+	long.Now.Gen = strings.Repeat("b", 65)
+	many := is(1 << 40)
+	for i := range int64(maxPage*(1+joinPages) + 1) {
+		many.Lines = append(many.Lines, row(i*1000, "a"))
+	}
+	for name, tc := range map[string]struct {
+		says any
+		was  mark
+		good bool
+	}{
+		"rows":                    {is(2000, row(0, "a"), row(1000, "b"), line{Off: 1500, Large: true}), mark{}, true},
+		"nothing":                 {is(0), mark{}, true},
+		"out of order":            {is(2000, row(1000, "b"), row(0, "a")), mark{}, false},
+		"twice":                   {is(2000, row(0, "a"), row(0, "a")), mark{}, false},
+		"one in another":          {is(2000, row(0, "a"), row(5, "b")), mark{}, false},
+		"after the end":           {is(10, row(0, "a")), mark{}, false},
+		"before the start":        {is(2000, row(-1000, "a")), mark{}, false},
+		"at no place":             {is(2000, row(math.MaxInt64, "a")), mark{}, false},
+		"an end too far":          {is(math.MaxInt64, row(0, "a")), mark{}, false},
+		"an end before the start": {is(-1), mark{}, false},
+		"no row":                  {is(2000, line{Off: 0, Data: []byte("made-up")}), mark{}, false},
+		"nothing in a row":        {is(2000, line{Off: 0}), mark{}, false},
+		"a prompt's false name":   {is(2000, line{Off: 0, Data: row(0, "a").Data, Send: "../x"}), mark{}, false},
+		"too many":                {many, mark{}, false},
+		"a long name":             {long, mark{}, false},
+		"the same, but shorter":   {same, was, false},
+		"the same, but another":   {again, was, false},
+		"another form":            {[]string{"a"}, mark{}, false},
+	} {
+		place := ops.Box("/home/x", func(context.Context, []byte, int32) ([]byte, error) {
+			return json.Marshal(map[string]any{"A": tc.says})
+		})
+		_, _, entries, _, err := (History{place: place, thread: thread, mark: tc.was}).Since(t.Context())
+		if tc.good && err != nil || !tc.good && (!errors.Is(err, ops.ErrAnswer) || len(entries) != 0) {
+			t.Errorf("%s: %d entries, %v", name, len(entries), err)
+		}
+	}
+	other := ops.Box("/home/x", func(context.Context, []byte, int32) ([]byte, error) {
+		return json.Marshal(map[string]any{"A": stretch{Lines: []line{row(100, "a")}}})
+	})
+	h := History{place: other, thread: thread, mark: was}
+	if e, err := h.Entry(t.Context(), 1); !errors.Is(err, ops.ErrAnswer) || len(e.Events) != 0 {
+		t.Errorf("another row than the one asked for: %+v, %v", e, err)
+	}
+	if entries, _, err := h.Before(t.Context(), 50); !errors.Is(err, ops.ErrAnswer) || len(entries) != 0 {
+		t.Errorf("a later row than those asked for: %+v, %v", entries, err)
+	}
+}
+
+// A read goes back to where the last one ended, but not through any amount of text.
+func TestHistoryJoins(t *testing.T) {
+	home := t.TempDir()
+	row := `{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"` + strings.Repeat("a", 3<<20) + `"}]}}` + "\n"
+	rollout(t, home, thread, row)
+	first, _, err := readHistory(t.Context(), home, thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, more := range []int{2, 9} {
+		rollout(t, home, thread, strings.Repeat(row, 1+more))
+		_, same, entries, fromStart, err := first.Since(t.Context())
+		if !same || err != nil || len(entries) != 3 || fromStart != (more == 2) {
+			t.Errorf("%d more: %d entries, the start %v, the same %v, %v", more, len(entries), fromStart, same, err)
+		}
+	}
+}
+
+// What the hub shows is the same whether it reads the file itself or in a box.
+func TestHistoryPlaces(t *testing.T) {
+	home := t.TempDir()
+	rows := promptRow + fmt.Sprintf(completedRow, id(1)) + callRow + fmt.Sprintf(commandRow, "<a>&\\u2028") + outputRow + "\nnot JSON\n" +
+		strings.Repeat(strings.Replace(promptRow, "Again", "\\ud800 lone", 1), 70) + "[" + strings.Repeat("[],", valueLimit) + "[]]\n" + promptRow
+	rollout(t, home, thread, rows)
+	read := func(place ops.Place) (all []conv.Entry, now mark) {
+		h, _, all, top, err := (History{place: place, thread: thread}).Since(t.Context())
+		for err == nil && !top {
+			var older []conv.Entry
+			older, top, err = h.Before(t.Context(), all[0].ID)
+			all = append(older, all...)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, e := range all[:4] {
+			if all[i], err = h.Entry(t.Context(), e.ID); err != nil || !reflect.DeepEqual(all[i], e) {
+				t.Errorf("by itself %+v, on a page %+v, %v", all[i], e, err)
+			}
+		}
+		return all, h.mark
+	}
+	host, end := read(ops.Host(home))
+	box, boxEnd := read(at(home))
+	if end != boxEnd || !reflect.DeepEqual(host, box) {
+		t.Errorf("on the host %+v, in a box %+v", host, box)
+	}
+	large := slices.IndexFunc(host, func(e conv.Entry) bool {
+		return e.Events[0].Notice != nil && e.Events[0].Notice.Code == "row-too-large"
+	})
+	if !slices.Equal(host[0].Events[0].User.Sends, []string{id(1)}) || large < 1 || !host[len(host)-1].Writing {
+		t.Errorf("the rows don't have what this is about: %+v", host)
 	}
 }

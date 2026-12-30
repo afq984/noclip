@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
+	"github.com/afq984/noclip/internal/hub/boxes/ops"
 	t "github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
@@ -250,11 +251,12 @@ func ActivityOf(l adapter.Live, folder string) (a adapter.Activity) {
 }
 
 // Recent is the end of a session's file.
-func Recent(ctx context.Context, home, session string) ([]conv.Entry, error) {
-	r := NewReader(Source{Home: home, Session: session})
-	u, err := r.Refresh(ctx)
-	return u.Entries, cmp.Or(err, r.Failed())
-}
+var Recent = ops.Func[string, []conv.Entry]{Name: "agy.recent",
+	Do: func(ctx context.Context, home, session string) ([]conv.Entry, error) {
+		r := NewReader(Source{Home: home, Session: session})
+		u, err := r.Refresh(ctx)
+		return u.Entries, cmp.Or(err, r.Failed())
+	}}
 
 // call is one of a tool, or nil for what isn't. The app's symbol for it goes by Tool.
 func call(id, name string, args []byte) *t.ToolCall {

@@ -3,6 +3,7 @@
 package codex
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -40,7 +41,7 @@ var uuid = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-
 var ErrInput = errors.New("codex: invalid input")
 
 func directory(s string) bool {
-	return path.IsAbs(s) && path.Clean(s) == s && utf8.ValidString(s) && !strings.ContainsRune(s, 0)
+	return len(s) < 4096 && path.IsAbs(s) && path.Clean(s) == s && utf8.ValidString(s) && !strings.ContainsRune(s, 0)
 }
 
 func (s Start) valid() bool {
@@ -83,7 +84,43 @@ var Project = ops.Func[string, string]{Name: "codex.project", Errors: []error{Er
 	}}
 
 // Ops is all that the hub does in a home with a Codex of its own.
-var Ops = []ops.Served{Project}
+var Ops = []ops.Served{Project, LoggedOut, since, earlier, Took, Filed}
+
+// LoggedOut says that Codex has no login in this home and needs one: its login isn't there, and its
+// settings name neither another place for that nor another provider. What can't be told isn't said.
+var LoggedOut = ops.Func[struct{}, bool]{Name: "codex.loggedOut",
+	Do: func(_ context.Context, home string, _ struct{}) (bool, error) {
+		if _, err := os.Lstat(filepath.Join(home, ".codex", "auth.json")); !errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		for _, file := range []string{filepath.Join(home, ".codex", "config.toml"), "/etc/codex/config.toml"} {
+			var config struct {
+				Provider string `toml:"model_provider"`
+				Store    string `toml:"cli_auth_credentials_store"`
+				Profile  string // which can name them too
+			}
+			if settings(file, &config) != nil || config.Profile != "" ||
+				cmp.Or(config.Provider, "openai") != "openai" || cmp.Or(config.Store, "file") != "file" {
+				return false, nil
+			}
+		}
+		return true, nil
+	}}
+
+// settings has v say what a file of Codex's settings does. One that isn't there says nothing.
+func settings(file string, v any) error {
+	f, err := os.OpenFile(file, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return cmp.Or(err, ErrInput)
+	}
+	return toml.NewDecoder(f).Decode(v)
+}
 
 // Codex takes trust from the repository root, or the working folder
 // outside a repository. A command-line setting wins over config.toml,
@@ -94,14 +131,7 @@ func processProject(home, folder string) string {
 			Trust string `toml:"trust_level"`
 		}
 	}
-	f, err := os.OpenFile(filepath.Join(home, ".codex", "config.toml"), os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
-	if err == nil {
-		defer f.Close()
-		info, err := f.Stat()
-		if err != nil || !info.Mode().IsRegular() || toml.NewDecoder(f).Decode(&config) != nil {
-			return ""
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	if settings(filepath.Join(home, ".codex", "config.toml"), &config) != nil {
 		return ""
 	}
 	// A nested repository or submodule still belongs to its enclosing folder.

@@ -583,7 +583,7 @@ func run() error {
 	}
 	registry := state.New(db)
 	// before anything changes a box
-	host := &hubBoxes{db: db, off: off, hostAgents: cfg.HostAgents && !*headless}
+	host := &hubBoxes{db: db, off: off, hostAgents: cfg.HostAgents && !*headless, programs: hubPrograms(xdg("XDG_DATA_HOME", ".local/share"))}
 	host.tell, host.read = tellBox(db, registry, host)
 	host.doing, host.elsewhere, host.left = registry.Doing, registry.Elsewhere, registry.Left
 	host.recalled = registry.Recalled
@@ -603,7 +603,7 @@ func run() error {
 		if _, e := host.on(); e != nil {
 			fmt.Fprintln(os.Stderr, "noclip: boxes can't start:", e)
 			off = e
-		} else if err := installHubPrograms(xdg("XDG_DATA_HOME", ".local/share")); err != nil {
+		} else if err := host.programs(); err != nil {
 			// The units can outlive this hub. They have the serving hub's
 			// programs in the same place, including after a downgrade.
 			fmt.Fprintln(os.Stderr, "noclip: could not refresh noclip-msg and noclip-ops for running agents:", err)

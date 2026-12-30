@@ -159,7 +159,7 @@ func (r *router) release(ctx context.Context, k child, pass outputPass, discard 
 		}
 	}()
 	args := []any{k.Box, k.Instance, k.Process, k.Job, k.ID, r.local.runtime}
-	if err := (records{r.local.db}).steersLeft(ctx, k.Box, k.Instance, k.Job); err != nil {
+	if err := (records{r.local.db}).steersLeft(ctx, k.Box, k.Instance, k.Job, r.runOps); err != nil {
 		return err
 	}
 	var state string

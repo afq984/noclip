@@ -29,6 +29,7 @@ type hubBoxes struct {
 	off        error              // why startup keeps boxes off
 	hostAgents bool               // the user turned the host on
 	files      *boxes.Attachments // what messages to agents may carry
+	programs   func() error       // hubPrograms
 	mu         sync.Mutex
 	records    sync.Map       // [box, run] -> pending, found or missing
 	manager    *boxes.Manager // nil while boxes are off
@@ -97,6 +98,7 @@ func (h *hubBoxes) on() (*boxes.Manager, error) {
 	if h.files != nil {
 		m.TakeFiles(*h.files)
 	}
+	m.TakePrograms(h.programs)
 	h.manager = m
 	return m, nil
 }

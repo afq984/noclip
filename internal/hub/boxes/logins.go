@@ -3,6 +3,7 @@ package boxes
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"slices"
 	"time"
@@ -25,6 +26,14 @@ var copyTimeout = 30 * time.Second
 
 // ErrNoLogin refuses a harness that the box wasn't made with.
 var ErrNoLogin = errors.New("the box has no login of that harness")
+
+// LoggedOut refuses a start in a box where the harness has no login, so that it could do nothing.
+// The app is shown it.
+type LoggedOut struct{ Box, Harness string }
+
+func (e LoggedOut) Error() string {
+	return fmt.Sprintf("box %s has no %s login. Copy it in the box's ⋯.", e.Box, report(e.Harness).Name)
+}
 
 // CopyLogins copies the host's login files of the named harnesses into a
 // running box again, and says what came of each. Login bytes go to the box's

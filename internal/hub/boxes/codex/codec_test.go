@@ -3,6 +3,7 @@ package codex
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -585,6 +586,53 @@ func TestHostFolderSettings(t *testing.T) {
 				t.Errorf("%q: %q, %v", tc.config, cmd.Args, err)
 			}
 		}
+	}
+}
+
+func TestLoggedOut(t *testing.T) {
+	for name, tc := range map[string]struct {
+		login  bool
+		config string // "-" for a folder in its place
+		want   bool
+	}{
+		"nothing":            {false, "", true},
+		"a login":            {true, "", false},
+		"settings":           {false, "model = \"big-1\"\n[projects.\"/work\"]\ntrust_level = \"trusted\"\n", true},
+		"the usual provider": {false, "model_provider = \"openai\"\ncli_auth_credentials_store = \"file\"", true},
+		"another provider":   {false, `model_provider = "mock"`, false},
+		"another store":      {false, `cli_auth_credentials_store = "keyring"`, false},
+		"a profile":          {false, `profile = "work"`, false},
+		"broken settings":    {false, "model = ", false},
+		"no settings file":   {false, "-", false},
+	} {
+		home := t.TempDir()
+		dir := filepath.Join(home, ".codex")
+		err := os.Mkdir(dir, 0700)
+		if tc.login {
+			err = errors.Join(err, os.WriteFile(filepath.Join(dir, "auth.json"), nil, 0600))
+		}
+		if tc.config == "-" {
+			err = errors.Join(err, os.Mkdir(filepath.Join(dir, "config.toml"), 0700))
+		} else if tc.config != "" {
+			err = errors.Join(err, os.WriteFile(filepath.Join(dir, "config.toml"), []byte(tc.config), 0600))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := LoggedOut.At(t.Context(), at(home), struct{}{}); got != tc.want || err != nil {
+			t.Errorf("%s: %v, %v", name, got, err)
+		}
+	}
+}
+
+// A folder's path that no system call takes is refused.
+func TestLongFolder(t *testing.T) {
+	home, folder := at(t.TempDir()), strings.Repeat("/\x01", 2048)
+	if got, err := Project.At(t.Context(), home, folder); got != "" || !errors.Is(err, ErrInput) {
+		t.Errorf("%d bytes, %v", len(got), err)
+	}
+	if got, err := Project.At(t.Context(), home, folder[:4000]); got != folder[:4000] || err != nil {
+		t.Errorf("a long one: %d bytes, %v", len(got), err)
 	}
 }
 

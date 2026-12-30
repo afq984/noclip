@@ -20,6 +20,7 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
 	"github.com/afq984/noclip/internal/msgwire"
+	"github.com/afq984/noclip/internal/testbin"
 )
 
 // fakeCodex answers the steps of its start, each prompt and an Interrupt, and keeps what it is sent in
@@ -71,6 +72,7 @@ func withCodex(t *testing.T) {
 	t.Cleanup(func() { harness.Table = original })
 	harness.Table = append(slices.DeleteFunc(slices.Clone(original), func(e harness.Entry) bool { return e.Name == harness.Codex }),
 		harness.Entry{Name: harness.Codex, Command: command})
+	opsAre(t, testbin.RequireBinary(t, "NOCLIP_OPS_BIN"))
 }
 
 // leavesCodex is a hub that offers no Codex agents, as those of a later harness look to
@@ -207,6 +209,13 @@ func TestCodexStarts(t *testing.T) {
 		t.Error("starts in a box without Codex:", err)
 	}
 	f.exec(t, `UPDATE box_settings SET harnesses='["claude","codex"]'`)
+	login := filepath.Join(f.s.Home, ".codex/auth.json")
+	check(t, os.Rename(login, login+".away"))
+	_, err := r.startCodex(t.Context(), i, msg, in)
+	if out, ok := errors.AsType[LoggedOut](err); !ok || out.Error() != "box work has no Codex login. Copy it in the box's ⋯." {
+		t.Error("starts in a box without a login:", err)
+	}
+	check(t, os.Rename(login+".away", login))
 	if n := count(t, f.db, "box_starts"); n != 0 {
 		t.Fatal(n, "starts saved")
 	}
@@ -225,7 +234,7 @@ func TestCodexStarts(t *testing.T) {
 		t.Errorf("%+v was sent %s", d, codexSent(t, dir))
 	}
 	first := codexAsked(t, dir, 2)
-	if first.Cwd != "" || first.ApprovalPolicy != "" || first.Sandbox != "" || first.Model != "Big 1.0" || first.Config.Effort != "high" || first.ThreadID != "" ||
+	if first.Cwd != "" || first.ApprovalPolicy != "never" || first.Sandbox != "danger-full-access" || first.Model != "Big 1.0" || first.Config.Effort != "high" || first.ThreadID != "" ||
 		!strings.HasPrefix(first.DeveloperInstructions, "Started by owner in noclip.") || !strings.Contains(first.DeveloperInstructions, "noclip-msg send ID") {
 		t.Errorf("asks for %+v", first)
 	}
@@ -239,7 +248,7 @@ func TestCodexStarts(t *testing.T) {
 			t.Errorf("has no %q in %q", want, has)
 		}
 	}
-	if string(args) != "app-server --stdio\n" {
+	if string(args) != fmt.Sprintf("app-server --stdio -c projects={%q={trust_level=\"trusted\"}}\n", dir) {
 		t.Errorf("runs with %q", args)
 	}
 
@@ -279,6 +288,24 @@ func TestCodexStarts(t *testing.T) {
 	}
 }
 
+// Whether noclip may have Codex trust the folder is for the settings where Codex runs. The user's
+// say no here, and in the box there are none.
+func TestCodexTrust(t *testing.T) {
+	codexPlaces(t, func(t *testing.T, f *fleet, id string, _ func(string) string) {
+		own := filepath.Join(f.s.Home, ".codex")
+		check(t, os.MkdirAll(own, 0700))
+		check(t, os.WriteFile(filepath.Join(own, "config.toml"), []byte("[projects.\"/\"]\ntrust_level = \"untrusted\"\n"), 0600))
+		check(t, f.m.SetRunning(t.Context(), id, f.s, true))
+		dir := f.codexAgent(t, id, "x", map[string]string{"thread": thread1})
+		f.ready(t, id, "x")
+		args, err := os.ReadFile(filepath.Join(dir, "args"))
+		check(t, err)
+		if trusts := strings.Contains(string(args), "projects={"); trusts != (id != launch.HostID) {
+			t.Errorf("runs with %s", args)
+		}
+	})
+}
+
 // A Codex agent is started and resumed on the host as Claude Code's are, in its folder, with
 // what the setup names and with the user's whole access. A thread without a turn is none to
 // Codex, so it isn't offered to go on with.
@@ -292,6 +319,7 @@ func TestCodexOnHost(t *testing.T) {
 	dir := codexIntent(t, "x", map[string]string{"thread": thread1, "says-prompt": codexTurn(thread1, "one", "inProgress")}).Requested.Folder
 	link := dir + "/link"
 	check(t, os.Symlink(".", link))
+	check(t, os.Remove(filepath.Join(f.s.Home, ".codex/auth.json"))) // on the host that's Codex's to say
 	asks := AgentStart{Device: "dev_phone", Key: "one", Box: id, Harness: "codex", Folder: link, Name: "helper",
 		Message: StartMessage{RID: testRID(1), Text: "Look."}}
 	a, err := f.m.StartAgent(t.Context(), f.s, asks)
