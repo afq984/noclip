@@ -151,7 +151,9 @@ const isHeld = `r.state='held' AND r.hub_id IN (SELECT hub_id FROM box_requests 
 
 // Holds that never go. A hold follows its original job even after Resume
 // replaces the driver. One of a pending start still waits for its process.
-const whereOld = ` WHERE r.box=?1 AND ` + isHeld + ` AND s.process IS NOT NULL AND (NOT ` + currentHold + ` OR ` + revokedHold + `)`
+// What is kept over a box's stop for the receiver's next run isn't old (keptSends).
+const whereOld = ` WHERE r.box=?1 AND ` + isHeld + ` AND s.process IS NOT NULL AND (NOT ` + currentHold + ` OR ` + revokedHold + `)
+	AND NOT (` + fromNoclip + ` AND EXISTS (SELECT 1 FROM box_instances WHERE box=s.box AND instance=s.instance AND retired_at IS NOT NULL))`
 
 func (r records) oldHolds(ctx context.Context, id string) ([]input, error) {
 	return r.inputs(ctx, whereOld, id)
@@ -538,6 +540,10 @@ func checkStartup(ctx context.Context, c *sql.Conn, k child) error {
 		FROM `+starts+` AS s WHERE s.box=? AND s.job=? AND d.box=s.box AND d.job=s.job AND d.disposition='live'
 		AND d.agent=s.agent AND d.harness=s.harness AND d.session=s.session
 		AND d.resume_job IS s.origin_job AND d.resume_turn IS s.origin_turn`, k.Box, k.Job); err != nil {
+		return err
+	}
+	// Only now: a run that fails before this would drop what's held for it.
+	if _, err := c.ExecContext(ctx, keptSends, k.Box, k.Job); err != nil {
 		return err
 	}
 	return changeOne(ctx, c, `UPDATE box_processes SET startup='ready' WHERE box=? AND instance=? AND process=? AND startup='waiting'`,

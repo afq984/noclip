@@ -367,7 +367,7 @@ test("a box that isn't taking work refuses, but still stops its agents", async (
 test("each driver state takes only what the hub could save for it", async () => {
   // [prompt, Interrupt, agent.stop]
   const takes = {
-    "agent-starting": ["agent_starting", "agent_starting", "agent_state"],
+    "agent-starting": ["queued", "agent_starting", "agent_state"],
     "agent-initializing": ["queued", "turn_changed", "ok"],
     "agent-suspended": ["agent_suspended", "agent_suspended", "ok"],
     "agent-stalled": ["agent_suspended", "agent_suspended", "ok"],

@@ -1,5 +1,5 @@
 // The model of an Antigravity agent, through the page: the list is there once one has run. A new agent
-// has the model picked for it, a running one gets another from its next turn on, and Stop and Resume
+// has the model picked for it, a running one gets another from its next turn on, and a stop and a resume
 // keep that. Antigravity's own settings stay as they are.
 import fs from "node:fs";
 import path from "node:path";
@@ -72,13 +72,14 @@ export default async ({ page, url, out, until, agy }) => {
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("button", { name: "Stop agent…" }).click();
   await page.getByRole("dialog", { name: "Stop agent" }).getByRole("button", { name: "Stop agent" }).click();
-  await page.getByTestId("resume").click({ timeout: 30_000 });
-  await says(`${second} · high`);
+  // A message resumes a stopped agent.
+  await page.getByText("Send resumes the agent").waitFor({ timeout: 30_000 });
   // Antigravity puts words of its own after the first message of a resumed conversation, and the stand-in
   // answers those.
   const before = agy.length;
   await say("Say shrew.");
-  await until("no turn after Resume", () => agy.length > before, 60_000);
-  is("the model after Resume", agy.at(-1), { model: id(second), effort: "high" });
+  await until("no turn after the resume", () => agy.length > before, 60_000);
+  is("the model after the resume", agy.at(-1), { model: id(second), effort: "high" });
+  await says(`${second} · high`);
   if (fs.readFileSync(settings, "utf8") !== had) throw Error("Antigravity's settings changed");
 };

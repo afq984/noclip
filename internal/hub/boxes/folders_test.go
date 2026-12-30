@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/afq984/noclip/internal/hub/boxes/folder"
 	"golang.org/x/sys/unix"
 )
 
@@ -177,7 +178,7 @@ func TestMain(m *testing.M) {
 		}
 		if grant.OK && (job.Request.Folder == "good" || job.Request.Folder == "slow-stat" || job.Request.Bind != nil) {
 			if job.Request.Folder == "slow-stat" {
-				fileMetadata = func(int, string) folderRow { time.Sleep(time.Minute); return folderRow{} }
+				folder.Metadata = func(int, string) folderRow { time.Sleep(time.Minute); return folderRow{} }
 			}
 			page, e := job.Request.run(job.Paths, func(folderID) folderGrant { return grant })
 			if refused := (*FolderError)(nil); errors.As(e, &refused) {
@@ -186,8 +187,8 @@ func TestMain(m *testing.M) {
 			} else if e != nil {
 				os.Exit(1)
 			}
-			out.Encode(folderReply{Page: page, LookupsSlow: page.lookupsSlow})
-			if page.lookupsSlow {
+			out.Encode(folderReply{Page: page, LookupsSlow: page.Slow})
+			if page.Slow {
 				time.Sleep(time.Minute)
 			}
 			return
@@ -244,7 +245,7 @@ func TestFolderCut(t *testing.T) {
 	check(t, e)
 	for _, extra := range []int{0, 1} {
 		var page FolderPage
-		page.fill(-1, slices.Repeat(one, folderEntries+extra), nil, FolderRequest{}, nil)
+		page.Fill(-1, slices.Repeat(one, folderEntries+extra), nil, folder.Options{}, nil)
 		if page.Cut != (extra == 1) || (page.Total == nil) != page.Cut || len(page.Rows) != 0 || page.Next != "" {
 			t.Fatal(page)
 		}
@@ -445,7 +446,7 @@ func TestFolderFilePages(t *testing.T) {
 	check(t, err)
 	defer unix.Close(fd)
 	var page FolderPage
-	page.fill(fd, entries, nil, FolderRequest{Files: true}, nil)
+	page.Fill(fd, entries, nil, folder.Options{Files: true}, nil)
 	if page.Left != 1 || *page.Total != 400 || page.Rows[1].Name != "a2" {
 		t.Fatal(page)
 	}

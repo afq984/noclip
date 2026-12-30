@@ -1077,6 +1077,8 @@ export type BoxSendState = {
   at: number;
   /** With `question_answered`, the name of the device that was first. Only in the reply to the post. */
   by?: string;
+  /** The run that holds a message which asked for a resume. Only in the reply to the post. */
+  run?: string;
   /** The `uid` of the conversation's event for this message, in every state of it. */
   promptUid?: string;
   receipt?: BoxReceipt[];
@@ -1419,7 +1421,16 @@ export type BoxSend = {
   heldMs: number;
 } & (
   /** `run` is the agent's driver.run as the app saw it at the tap. */
-  | { kind: "text"; aim: { run: string }; payload: { text: string; blocks?: PromptBlock[]; comments?: LineComment[] } }
+  | {
+      kind: "text";
+      aim: { run: string };
+      payload: { text: string; blocks?: PromptBlock[]; comments?: LineComment[] };
+      /** `run` is an ended one the user saw: resume the agent from it and hold this for the new run.
+       * Only where the welcome says `sendResumes`. */
+      resume?: true;
+      /** As `agent.resume` takes it, with `resume`. */
+      acceptIncompleteScan?: true;
+    }
   | { kind: "interrupt"; aim: { run: string; turn: string }; payload: { key: "Escape" } }
   /**
    * An answer to each part of the question, or one text in place of them all. A plan takes
@@ -1492,6 +1503,8 @@ export type HubMessage =
         boxChanges?: true;
         /** The hub takes agent.remove. */
         remove?: true;
+        /** A box.send may ask for its agent to be resumed. */
+        sendResumes?: true;
         /** The hub lists and creates the host's folders: `folder.list`, `folder.create`. */
         folders?: boolean;
         /** The hub lists the files in them too, to browse: `folder.list` with `files`. */

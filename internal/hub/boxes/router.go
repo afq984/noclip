@@ -745,7 +745,7 @@ func (m *Manager) router(ctx context.Context, id string) (*router, error) {
 	// a later launch replaces its name. Keep fd through the last dial.
 	life, stopRouter := context.WithCancel(m.ctx)
 	r := &router{
-		home: b.Home, uploads: &m.uploads, local: localRecords{m.store, id, m.runtime, &m.bound}, ctx: life, cancel: stopRouter, socket: fd,
+		home: b.Home, uploads: &m.uploads, ops: make(chan struct{}, opsAtOnce), local: localRecords{m.store, id, m.runtime, &m.bound}, ctx: life, cancel: stopRouter, socket: fd,
 		client:     client.New(fmt.Sprintf("/proc/self/fd/%d", fd), b.Instance),
 		recovering: make(chan struct{}), startSlot: make(chan struct{}, 1),
 		active:  make(map[chan struct{}]struct{}),
@@ -817,7 +817,8 @@ func (m *Manager) Close() (joined bool) {
 type router struct {
 	home        string
 	uploads     *fileSlots
-	copying     sync.Mutex // held for a copy of logins into the box
+	copying     sync.Mutex    // held for a copy of logins into the box
+	ops         chan struct{} // the runs of noclip-ops
 	local       localRecords
 	client      *client.Box
 	socket      int

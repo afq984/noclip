@@ -67,7 +67,9 @@ test("where the hub knows the reason it says so, and shows the harness's words o
   await expect(words).toContainText("already has an active writer");
   await failure(page).getByText("Hide original").click();
   await expect(words).toBeHidden();
-  await expect(page.getByTestId("resume")).toBeVisible();
+  await expect(page.locator("#composer-hint")).toHaveText(
+    "Send resumes the agent",
+  );
 });
 
 test("Start again… starts where the message above it does", async ({
@@ -133,12 +135,14 @@ test("a failed Resume is resumed, not started again", async ({ page }) => {
   await open(page, "box-agent-resume-failed");
   await expect(failure(page)).toContainText("Claude Code didn't start");
   await expect(again(page)).toHaveCount(0);
-  await expect(page.getByTestId("resume")).toBeVisible();
+  await expect(page.locator("#composer-hint")).toHaveText(
+    "Send resumes the agent",
+  );
 });
 
 const lost = "Part of its output may be missing.";
 const moved =
-  "It switched to another conversation, which noclip doesn't show. Resume returns to this one.";
+  "It switched to another conversation, which noclip doesn't show. A message returns to this one.";
 
 for (const [reason, sentence] of [
   ["output_lost", lost],
@@ -160,7 +164,7 @@ for (const [reason, sentence] of [
     ).toContainText("Stopped");
   });
 
-test("noclip cuts off an agent and checks the record before Resume", async ({
+test("noclip cuts off an agent and checks the record before a resume", async ({
   page,
 }) => {
   await open(page, "box-agent-models");
@@ -175,7 +179,7 @@ test("noclip cuts off an agent and checks the record before Resume", async ({
     },
   };
   const cut = page.getByTestId("cut-off");
-  const resume = page.getByRole("button", { name: "Resume", exact: true });
+  const resume = page.getByText("Send resumes the agent");
   await scene(page, { status: "unknown", driver: { ...d, state: "stopping" } });
   await expect(cut).toContainText("noclip is stopping this agent");
   await expect(resume).toHaveCount(0);

@@ -2527,7 +2527,7 @@ test("a box agent's word comes from its driver where that says more than its sta
   assert.equal(shown("live", { reason: "stalled" })!.word, "Lost track");
   assert.equal(
     shown("live", { reason: "stalled" })!.line,
-    "Stop it, then Resume",
+    "Stop it, then send a message",
   );
   assert.equal(
     shown("initializing", { reason: "output_unusable" })!.line,

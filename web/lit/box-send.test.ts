@@ -10,13 +10,14 @@ import type {
   BoxSend,
   BoxSendState,
   ClientMessage,
+  HubMessage,
   TranscriptEvent,
 } from "../shared/protocol.ts";
-import type { SavedBoxSends } from "./box-send.ts";
+import { runOver, type SavedBoxSends } from "./box-send.ts";
 import { copied } from "./box-copies.ts";
 import { HubStore } from "./model.ts";
 import { boxHold, boxNote, conversationBoxNote } from "./boxes.ts";
-import { composerLine } from "./composer-line.ts";
+import { composerLine, resumeOffered } from "./composer-line.ts";
 import { boxDropped } from "../shared/recovery.ts";
 
 const fixtures = Object.fromEntries(
@@ -36,13 +37,23 @@ const settle = async () => {
   for (let i = 0; i < 8; i++) await setImmediate();
 };
 type T = { after: (fn: () => void) => void };
-function boxHub(scenario: "background" | "working" | "starting") {
+/** "recovering" is a box that takes nothing yet, which the hub answers "not now". */
+function boxHub(scenario: "background" | "working" | "recovering" | "ended") {
   const hub = new MockHub(fixtures);
-  hub.boxes.load(`agent-${scenario}`);
+  hub.boxes.load(
+    `agent-${scenario === "recovering" ? "background" : scenario}`,
+  );
+  if (scenario === "recovering") hub.boxes.restart();
   return hub;
 }
 /** One run of the app on a box agent's conversation, over `storage`. */
-async function run(t: T, hub: MockHub, storage = new Map<string, unknown>()) {
+async function run(
+  t: T,
+  hub: MockHub,
+  storage = new Map<string, unknown>(),
+  /** What the connection loses, either way. */
+  lost: (m: ClientMessage | HubMessage) => boolean = () => false,
+) {
   const model = new HubStore();
   model.route = "/a/box:b-scenario/a-scenario";
   Object.assign(model.storage, {
@@ -64,8 +75,13 @@ async function run(t: T, hub: MockHub, storage = new Map<string, unknown>()) {
   const send = transport.send.bind(transport);
   transport.send = (m) => {
     sent.push(m);
-    send(m);
+    if (!lost(m)) send(m);
   };
+  const subscribe = transport.subscribe.bind(transport);
+  transport.subscribe = (listener) =>
+    subscribe((m) => {
+      if (!lost(m)) listener(m);
+    });
   t.after(() => model.dispose());
   await model.start(new Session(transport, mockAuth, model.resume));
   await settle();
@@ -286,7 +302,7 @@ test("a start's first message is kept and shown once, whichever answer brings it
 test("after not now it waits 5 s, and a change of the agent gets one try", async (t) => {
   mock.timers.enable({ apis: ["setTimeout", "Date"] });
   t.after(() => mock.timers.reset());
-  const hub = boxHub("starting");
+  const hub = boxHub("recovering");
   const { model, posted } = await run(t, hub);
   const after = async (ms: number) => {
     mock.timers.tick(ms);
@@ -304,10 +320,7 @@ test("after not now it waits 5 s, and a change of the agent gets one try", async
   await model.compose("And then this.");
   await after(8000);
   assert.equal(posted().length, 2);
-  hub.boxes.scene("a-scenario", {
-    driver: { state: "live", run: "j-scenario" },
-    status: "idle",
-  });
+  hub.boxes.recover();
   await settle();
   await after(999);
   assert.equal(posted().length, 2);
@@ -328,7 +341,7 @@ test("after not now it waits 5 s, and a change of the agent gets one try", async
 test("a message the hub put off doesn't read as sending while it's tried again", async (t) => {
   mock.timers.enable({ apis: ["setTimeout", "Date"] });
   t.after(() => mock.timers.reset());
-  const hub = boxHub("starting");
+  const hub = boxHub("recovering");
   const { model, posted } = await run(t, hub);
   await model.compose("When you're up.");
   await settle();
@@ -392,7 +405,7 @@ test("what's sent, shown and saved has only the newlines and tabs a box takes", 
 });
 
 test("one the hub put off can be cancelled, and its text is the draft again", async (t) => {
-  const hub = boxHub("starting");
+  const hub = boxHub("recovering");
   const app = await run(t, hub);
   await app.model.compose("When you're up.");
   await settle();
@@ -499,7 +512,7 @@ test("one the agent got first stays, and one given back elsewhere waits there", 
 test("a try under way can't be cancelled, and neither can one that lost an answer", async (t) => {
   mock.timers.enable({ apis: ["setTimeout", "Date"] });
   t.after(() => mock.timers.reset());
-  const hub = boxHub("starting");
+  const hub = boxHub("recovering");
   const first = await run(t, hub);
   const of = (app: typeof first) =>
     app.model.boxSends.cancellable(app.model, app.model.boxSends.all[0]!);
@@ -556,7 +569,7 @@ test("a message just sent reads sending from the first, with no Cancel", async (
 });
 
 test("one behind a message the hub put off is held with it", async (t) => {
-  const app = await run(t, boxHub("starting"));
+  const app = await run(t, boxHub("recovering"));
   await app.model.compose("One.");
   await settle();
   await app.model.compose("Two.");
@@ -1105,4 +1118,397 @@ test("a comment on a box's change waits for a hub that does box changes", async 
     }
     model.dispose();
   }
+});
+
+const driverOf = (model: HubStore) =>
+  model.agents.find((a) => a.term === "a-scenario")!.driver!;
+/** What each post asked: its text, the run it named, and whether to resume from it. */
+const asked = (posted: BoxSend[]) =>
+  posted.map((m) => {
+    const q = m as Extract<BoxSend, { kind: "text" }>;
+    return [q.payload.text, q.aim.run, q.resume ?? false];
+  });
+/** The run the hub holds each message for. */
+const heldFor = (hub: MockHub) =>
+  hub.inspect().sends.map((s) => (s.request.aim as { run: string }).run);
+const listed = (hub: MockHub) =>
+  hub.inspect().agents.find((a) => a.term === "a-scenario")!.driver!.run;
+
+test("Send to an ended agent asks the hub to resume it, in the one request", async (t) => {
+  const hub = boxHub("ended");
+  let unlisted = false;
+  // The list never says that the agent goes again.
+  const { model, sent, posted } = await run(
+    t,
+    hub,
+    undefined,
+    (m) => unlisted && m.t === "agents.delta",
+  );
+  const before = driverOf(model).run;
+  unlisted = true;
+  await model.compose("Go on.");
+  await settle();
+  await model.compose("And this.");
+  await settle();
+  assert.equal(driverOf(model).run, before);
+  assert.ok(!sent.some((m) => m.t === "agent.resume"));
+  assert.deepEqual(asked(posted()), [
+    ["Go on.", before, true],
+    ["And this.", before, true],
+  ]);
+  // One run, which holds both.
+  const next = listed(hub);
+  assert.notEqual(next, before);
+  assert.deepEqual(heldFor(hub), [next, next]);
+});
+
+test("the reply names the run that holds the message", async (t) => {
+  const hub = boxHub("ended");
+  const app = await run(t, hub);
+  // The process isn't ready, so the message waits in the hub.
+  hub.boxes.failNext("init_silent");
+  await app.model.compose("Go on.");
+  await settle();
+  const [m] = app.model.boxSends.all;
+  assert.equal(m!.state!.state, "queued");
+  assert.equal(m!.run, listed(hub));
+  assert.equal(m!.resumes, undefined);
+  assert.equal(app.saved().messages[0]!.run, listed(hub));
+});
+
+test("where the reply that named the run is lost, the message isn't said to have missed it", async (t) => {
+  const hub = boxHub("ended");
+  // The answer to a post, not what the hub pushes of the same message.
+  const reply = (m: ClientMessage | HubMessage) =>
+    m.t === "box.send.state" && !!m.re;
+  // Delivered, and the harness doesn't say it started on it.
+  hub.boxes.failNext("waiting");
+  const first = await run(t, hub, undefined, reply);
+  await first.model.compose("Go on.");
+  await settle();
+  first.model.dispose();
+  const later = await run(t, hub, first.storage, reply);
+  const [m] = later.model.boxSends.all;
+  assert.equal(m!.state!.state, "done");
+  assert.ok(m!.resumes);
+  assert.ok(!runOver(later.model.agent, m!));
+});
+
+for (const [failure, why] of [
+  [
+    "session_held",
+    "Not sent: this conversation is open in another Claude Code, perhaps in a terminal. Close it there first.",
+  ],
+  [
+    "scan_failed",
+    "Not sent: noclip couldn’t check what else uses this session.",
+  ],
+] as const)
+  test(`a resume refused as ${failure} leaves the message unsent, saying why`, async (t) => {
+    const hub = boxHub("ended");
+    const { model, posted } = await run(t, hub);
+    const before = driverOf(model).run;
+    hub.boxes.failNext(failure);
+    await model.compose("Go on.");
+    await settle();
+    const [m] = model.boxSends.all;
+    assert.deepEqual(m!.notResumed, { text: why });
+    assert.equal(m!.state, undefined);
+    assert.equal(model.boxSends.unsent, 0);
+    assert.equal(model.draft, "");
+    assert.equal(hub.inspect().sends.length, 0);
+    assert.equal(listed(hub), before);
+    // Send again asks again.
+    await model.boxSends.again(model, m!);
+    await settle();
+    assert.equal(posted().length, 2);
+    assert.notEqual(listed(hub), before);
+    assert.equal(hub.inspect().sends.length, 1);
+  });
+
+test("after an incomplete check only Send anyway resumes", async (t) => {
+  const hub = boxHub("ended");
+  const { model, posted } = await run(t, hub);
+  hub.boxes.failNext("scan_incomplete");
+  await model.compose("Go on.");
+  await settle();
+  const [m] = model.boxSends.all;
+  assert.deepEqual(m!.notResumed, {
+    text: "Not sent yet: noclip couldn’t check every program. If this conversation is still open somewhere, messages can get lost.",
+    anyway: true,
+  });
+  await model.boxSends.again(model, m!, true);
+  await settle();
+  assert.deepEqual(
+    posted().map(
+      (q) => !!(q as { acceptIncompleteScan?: true }).acceptIncompleteScan,
+    ),
+    [false, true],
+  );
+  assert.equal(hub.inspect().sends.length, 1);
+});
+
+test("offline, Send resumes nothing until the connection is back, and Cancel means never", async (t) => {
+  const hub = boxHub("ended");
+  const { model, posted } = await run(t, hub);
+  const before = driverOf(model).run;
+  hub.online(false);
+  await settle();
+  await model.compose("Not this.");
+  await settle();
+  const [m] = model.boxSends.all;
+  assert.equal(model.boxSends.cancellable(model, m!), "yes");
+  await model.boxSends.takeBack(model, m!);
+  assert.equal(model.draft, "Not this.");
+  hub.online(true);
+  await settle();
+  assert.equal(posted().length, 0);
+  assert.equal(listed(hub), before);
+
+  hub.online(false);
+  await settle();
+  await model.compose("This.");
+  await settle();
+  assert.equal(listed(hub), before);
+  hub.online(true);
+  await settle();
+  assert.equal(posted().length, 1);
+  assert.notEqual(listed(hub), before);
+});
+
+for (const [when, gone] of [
+  ["before the hub has the request", "box.send"],
+  ["before the answer", "box.send.state"],
+] as const)
+  test(`an app closed ${when} sends the message when it next opens, once`, async (t) => {
+    const hub = boxHub("ended");
+    const first = await run(t, hub, undefined, (m) => m.t === gone);
+    await first.model.compose("Go on.");
+    await settle();
+    const made = listed(hub);
+    first.model.dispose();
+    await settle();
+    const later = await run(t, hub, first.storage);
+    await settle();
+    assert.equal(hub.inspect().sends.length, 1);
+    assert.deepEqual(heldFor(hub), [listed(hub)]);
+    if (gone === "box.send.state") assert.equal(listed(hub), made);
+    assert.equal(later.model.boxSends.all.filter((m) => !m.state).length, 0);
+  });
+
+test("the run and the state that the reply brings are saved together", async (t) => {
+  const hub = boxHub("ended");
+  hub.boxes.failNext("init_silent");
+  const saves: SavedBoxSends[] = [];
+  const storage = new (class extends Map<string, unknown> {
+    override set(key: string, data: unknown) {
+      if (key === "boxSends") saves.push(data as SavedBoxSends);
+      return super.set(key, data);
+    }
+  })();
+  const { model } = await run(t, hub, storage);
+  const before = driverOf(model).run;
+  await model.compose("Go on.");
+  await settle();
+  assert.equal(saves.at(-1)!.messages[0]!.run, listed(hub));
+  // As the app may be closed after any of them: what's posted again is what was posted.
+  for (const { messages } of saves)
+    for (const m of messages)
+      assert.ok(m.state || (m.run === before && m.resumes));
+});
+
+/** A hub from before Send resumes: its welcome says nothing of it. */
+const older = (old: () => boolean) => (m: ClientMessage | HubMessage) => {
+  if (old() && m.t === "welcome") delete m.boxes!.sendResumes;
+  return false;
+};
+test("a hub from before Send resumes is promised nothing and sent no message to an ended agent", async (t) => {
+  const hub = boxHub("ended");
+  let old = false;
+  const { model, posted } = await run(
+    t,
+    hub,
+    undefined,
+    older(() => old),
+  );
+  const a = () => model.agent!;
+  assert.ok(resumeOffered(model, a()));
+  hub.online(false);
+  await settle();
+  await model.compose("Go on.");
+  await settle();
+  // The hub comes back as an earlier version.
+  old = true;
+  hub.online(true);
+  await settle();
+  assert.equal(posted().length, 0);
+  const [m] = model.boxSends.all;
+  assert.equal(m!.notResumed!.text, "Not sent: reload noclip first.");
+  assert.equal(m!.text, "Go on.");
+  assert.ok(!resumeOffered(model, a()));
+  const held = boxHold(model, a());
+  assert.equal(held, "Reload noclip to send to this agent");
+  assert.equal(composerLine(model, a(), { hint: held, held })!.show, "hint");
+});
+
+test("one such a hub may have had is still posted, to learn what became of it", async (t) => {
+  const hub = boxHub("ended");
+  const first = await run(t, hub, undefined, (m) => m.t === "box.send");
+  await first.model.compose("Go on.");
+  await settle();
+  first.model.dispose();
+  const later = await run(
+    t,
+    hub,
+    first.storage,
+    older(() => true),
+  );
+  await settle();
+  assert.equal(later.posted().length, 1);
+  const [m] = later.model.boxSends.all;
+  assert.equal(m!.state!.state, "done");
+  assert.equal(m!.text, "Go on.");
+});
+
+test("a message too old to be taken resumes nothing, and a fresh one behind it does", async (t) => {
+  mock.timers.enable({ apis: ["Date"] });
+  t.after(() => mock.timers.reset());
+  const hub = boxHub("ended");
+  const { model } = await run(t, hub);
+  const before = driverOf(model).run;
+  hub.online(false);
+  await settle();
+  await model.compose("Long ago.");
+  await settle();
+  mock.timers.tick(31 * 60_000);
+  hub.online(true);
+  await settle();
+  assert.equal(model.boxSends.all[0]!.state?.state, "done");
+  assert.equal(listed(hub), before);
+
+  hub.online(false);
+  await settle();
+  await model.compose("Old.");
+  await settle();
+  mock.timers.tick(31 * 60_000);
+  await model.compose("Fresh.");
+  await settle();
+  hub.online(true);
+  await settle();
+  assert.notEqual(listed(hub), before);
+  assert.deepEqual(
+    hub
+      .inspect()
+      .sends.map((s) => [
+        (s.request.payload as { text: string }).text,
+        s.state.state === "done" && "reason" in s.state && s.state.reason,
+      ]),
+    [
+      ["Long ago.", "held_too_long"],
+      ["Old.", "held_too_long"],
+      ["Fresh.", false],
+    ],
+  );
+});
+
+test("a resume with no certain answer is asked again by the same message, which starts one run", async (t) => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  t.after(() => mock.timers.reset());
+  const hub = boxHub("ended");
+  const { model, posted } = await run(t, hub);
+  hub.boxes.failNext("start_unknown");
+  await model.compose("Go on.");
+  await settle();
+  const made = listed(hub);
+  mock.timers.tick(5000);
+  await settle();
+  assert.equal(posted().length, 2);
+  assert.equal(posted()[0]!.rid, posted()[1]!.rid);
+  assert.equal(listed(hub), made);
+  assert.deepEqual(heldFor(hub), [made]);
+});
+
+test("a box still recovering is waited for, and the message can be cancelled meanwhile", async (t) => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  t.after(() => mock.timers.reset());
+  const hub = boxHub("ended");
+  hub.boxes.restart();
+  const app = await run(t, hub);
+  await app.model.compose("Go on.");
+  await settle();
+  assert.deepEqual(line(app, 0), [false, "yes"]);
+  hub.boxes.recover();
+  await settle();
+  mock.timers.tick(5000);
+  await settle();
+  assert.equal(hub.inspect().sends.length, 1);
+});
+
+test("a box that needs a restart is said of the message, which doesn't read as sending", async (t) => {
+  const hub = boxHub("ended");
+  const { model } = await run(t, hub);
+  hub.online(false);
+  await settle();
+  await model.compose("Go on.");
+  await settle();
+  hub.boxes.boxes.find((b) => b.box === "b-scenario")!.router = "restart";
+  hub.online(true);
+  await settle();
+  assert.match(model.boxSends.all[0]!.notResumed!.text, /^Not sent: /);
+});
+
+test("two presses before the field is cleared are one message to an ended agent, and one resume", async (t) => {
+  const hub = boxHub("ended");
+  const app = await run(t, hub);
+  app.model.setDraft("Go on.");
+  const before = listed(hub);
+  await Promise.all([app.model.compose(), app.model.compose()]);
+  await settle();
+  assert.equal(app.posted().length, 1);
+  assert.equal(hub.inspect().sends.length, 1);
+  const made = listed(hub);
+  assert.notEqual(made, before);
+  assert.deepEqual(heldFor(hub), [made]);
+});
+
+test("a message to a running agent, posted after it was stopped elsewhere, doesn't revive it", async (t) => {
+  const hub = boxHub("background");
+  // The post never reaches the hub, and the app is closed.
+  const first = await run(t, hub, undefined, (m) => m.t === "box.send");
+  await first.model.compose("For a running agent.");
+  await settle();
+  first.model.dispose();
+  const ended = listed(hub);
+  hub.boxes.scene("a-scenario", {
+    driver: { state: "stopped", run: ended, resume: true },
+    status: "unknown",
+  });
+  const later = await run(t, hub, first.storage);
+  await settle();
+  assert.deepEqual(asked(later.posted()), [
+    ["For a running agent.", ended, false],
+  ]);
+  const [m] = later.model.boxSends.all;
+  const state = m!.state!;
+  assert.ok(state.state === "done" && state.outcome === "refused");
+  assert.equal(state.reason, "agent_gone");
+  assert.equal(m!.text, "For a running agent.");
+  assert.equal(driverOf(later.model).state, "stopped");
+  assert.equal(listed(hub), ended);
+});
+
+test("a message refused for itself isn't said to have failed to resume", async (t) => {
+  const hub = boxHub("ended");
+  const { model } = await run(t, hub);
+  const ask = model.askRequest.bind(model);
+  // As the hub refuses a comment on a revision that no device has.
+  model.askRequest = async (m) =>
+    m.t === "box.send"
+      ? { t: "err", re: m.id, code: "not_found", msg: "not_found" }
+      : ask(m);
+  await model.compose("Look at this.");
+  await settle();
+  const [m] = model.boxSends.all;
+  assert.equal(m!.rejected, "not_found");
+  assert.equal(m!.notResumed, undefined);
 });

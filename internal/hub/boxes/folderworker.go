@@ -92,7 +92,7 @@ func FolderWorker() {
 		return grant
 	})
 	reply.Page = page
-	reply.LookupsSlow = page.lookupsSlow
+	reply.LookupsSlow = page.Slow
 	if err != nil && !errors.As(err, &reply.Refused) {
 		reply.Failure = err.Error()
 	}

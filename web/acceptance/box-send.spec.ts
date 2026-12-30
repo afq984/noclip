@@ -188,7 +188,7 @@ test("a refused message's text goes back to the field, or away", async ({
   await expect(pending(page)).toHaveCount(0);
 });
 
-test("a starting agent's message waits on the device and goes when it can", async ({
+test("a starting agent's message is held until the agent is ready, and can be cancelled", async ({
   page,
 }) => {
   await open(page, "starting");
@@ -197,9 +197,8 @@ test("a starting agent's message waits on the device and goes when it can", asyn
     "goes in when the agent is ready",
   );
   await send(page, "When you're up.");
-  await expect(pending(page)).toContainText("Held on this device");
-  expect(await sends(page)).toBe(0);
-  // The hub said "not now" and saved nothing, so it can be taken back.
+  await expect(pending(page)).toContainText("Goes in when the agent is ready");
+  expect(await sends(page)).toBe(1);
   await pending(page).getByRole("button", { name: "Cancel" }).click();
   await expect(pending(page)).toHaveCount(0);
   await expect(field(page)).toHaveValue("When you're up.");

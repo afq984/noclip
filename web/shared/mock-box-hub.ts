@@ -265,6 +265,8 @@ export class MockBoxes {
   ];
   private host: BoxHost;
   private keys = new Map<string, { sig: string; box: string; agent?: string; run?: string }>();
+  /** The run each resume made, by the agent and the run it resumed. */
+  private successors = new Map<string, string>();
   /** Agents with an attempt that was once ready, so Resume has a target. */
   private ready = new Set<string>();
   /** Agents that may be on another session, kept once their shown reason changes. */
@@ -281,6 +283,8 @@ export class MockBoxes {
     this.host = host;
     this.boxes = boxes;
   }
+  /** Whether the next welcome says that a prompt can ask for its agent to be resumed. */
+  sendResumes = true;
   /** Whether the next welcome says that the hub takes `agent.remove`. */
   removes = true;
   /** Makes the next box request that can end this way do so. */
@@ -567,6 +571,26 @@ export class MockBoxes {
       ...(byUser ? { userStopped: true } : {}) };
     this.host.changed(a);
   }
+  /** A box.send that asks for its agent to be resumed (api.md §2.9): the run that takes it, or
+   * why none does. Undefined where the run it names takes it, or refuses it, as it is. */
+  resumeFor(device: string, q: Extract<ClientMessage, { t: "box.send"; kind: "text" }>): { run: string } | BoxReply | undefined {
+    const a = this.host.agents().find((a) => a.box?.box === q.box && a.box.agent === q.agent);
+    // Nothing is resumed for a message that's refused whatever the run.
+    if (!a || q.heldMs > 30 * 60000) return;
+    if (a.driver?.run !== q.aim.run) {
+      // Resumed since the app saw it, and that run is still the agent's last.
+      const run = this.successors.get(`${q.box}/${q.agent}/${q.aim.run}`);
+      return run && run === a.driver?.run ? { run } : undefined;
+    }
+    if (a.driver.state !== "stopped" && a.driver.state !== "failed") return;
+    const reply = this.act(device, { t: "agent.resume", id: q.id, key: `send-${q.rid}`, box: { box: q.box, agent: q.agent },
+      run: q.aim.run, ...(q.acceptIncompleteScan ? { acceptIncompleteScan: true } : {}) });
+    if (reply.t === "ok") return { run: reply.run! };
+    if (reply.t !== "err") return;
+    const passing = reply.code === "outcome_unknown"
+      || reply.code === "box_unavailable" && ["recovering", "starting"].includes(reply.detail?.reason as string);
+    return { ...reply, ...(passing ? { retry: true } : {}) };
+  }
   /** Why a box agent can't take this input, for good or for now. */
   refusal(a: Agent, q: Send): Reason | undefined {
     const box = this.boxes.find((b) => b.box === a.box?.box);
@@ -574,7 +598,8 @@ export class MockBoxes {
     if (state !== "live" && state !== "initializing" && state !== "starting") return "agent_gone";
     if ((q.aim as { run?: string }).run !== a.driver?.run) return "run_changed";
     if (box?.phase !== "running" || box.router) return "box_unavailable";
-    if (state === "starting") return "agent_starting";
+    // A message is held for a run that has no process yet, and goes in with it.
+    if (state === "starting" && q.kind !== "text") return "agent_starting";
     if (a.driver?.reason) return "agent_suspended";
     if (a.transcript === false) return "not_supported";
     if (q.kind === "interrupt" && (!a.turn || (q.aim as { turn?: string }).turn !== a.turn)) return "turn_changed";
@@ -997,8 +1022,11 @@ export class MockBoxes {
     if (failure) return fail(failure);
     const run = `j-mock${++this.n}`;
     if (key) this.keys.set(key, { sig, box: id, run });
+    this.successors.set(`${id}/${agent}/${a.driver.run}`, run);
     this.ready.add(a.term);
     a.driver = { state: "starting", run };
+    // The user's removal was of the run they saw: this one stands in the list.
+    delete a.removed;
     this.launch(a);
     if (a.driver.state === "live") this.host.resumed(a);
     // Saved, and the hub can't say so: the same key gets the run.

@@ -26,7 +26,12 @@ import { BoxLogins } from "./box-login.ts";
 import { BoxCreate } from "./box-create.ts";
 import type { Creating } from "./box-create.ts";
 import { boxText, BoxSends } from "./box-send.ts";
-import { asksByQuestions, BoxAnswers, type BoxAnswer } from "./box-answer.ts";
+import {
+  asksByQuestions,
+  below,
+  BoxAnswers,
+  type BoxAnswer,
+} from "./box-answer.ts";
 import { BoxStops } from "./box-stop.ts";
 import type { SavedBoxSends } from "./box-send.ts";
 import {
@@ -785,8 +790,9 @@ export class HubStore extends HubState {
     }
   }
   /** Takes on what another tab writes in a draft, so that what is written here next goes on top
-   * of it. Not what is written on a prompt's card: the card open here holds its own, and would
-   * delete the other's as something taken out here. */
+   * of it. Of what's written on a prompt's card only what the other took out, or this one would
+   * put its words into the field again: the card open here holds its own, and would delete the
+   * other's as something taken out here. */
   private writtenElsewhere = (event: StorageEvent) => {
     const removed = this.storage.removedElsewhere(event);
     if (removed.length) {
@@ -796,7 +802,7 @@ export class HubStore extends HubState {
     }
     const theirs = this.storage
       .draftsElsewhere(event)
-      .filter(([key]) => !key.startsWith("ask:"));
+      .filter(([key, value]) => !key.startsWith("ask:") || value === undefined);
     if (!theirs.length) return;
     const drafts = { ...this.drafts };
     for (const [key, value] of theirs)
@@ -1240,7 +1246,7 @@ export class HubStore extends HubState {
         this.seeFirstList();
         this.reconcileInputStatus();
         this.retireAnswered(m.agents);
-        this.dropAnswers();
+        this.closeAnswers();
         this.machines = m.machines;
         this.waitingForBoxes = false;
         this.boxesListed(m.boxes ?? []);
@@ -1309,7 +1315,7 @@ export class HubStore extends HubState {
         this.seeResults();
         this.reconcileInputStatus();
         this.retireAnswered(upsert);
-        this.dropAnswers(remove);
+        this.closeAnswers(remove);
         if (m.machines) {
           // Only the ones that changed (api.md §2.3).
           const machines = new Map(this.machines.map((x) => [x.m, x]));
@@ -2326,33 +2332,41 @@ export class HubStore extends HubState {
     else delete drafts[key];
     this.writeDrafts(drafts);
   }
-  /** A prompt that is answered or gone takes what was written on its card with it, as does an
-   * agent that is removed. An agent the list only lacks may be late, as after a hub restart, or
-   * may have ended unseen: its answers wait a day. */
-  private dropAnswers(removed: { m: string; term: string }[] = []) {
-    const all = Object.entries(this.drafts);
-    const kept = all.filter(([key, value]) => {
-      if (!key.startsWith("ask:")) return true;
+  /** What's written on a prompt's card is kept while the prompt is open. When a box agent's
+   * question goes without having used it, the words go into that agent's field at once, below
+   * what's there. A terminal's prompt takes them with it, as does an agent that is removed. An
+   * agent the list only lacks may be late, as after a hub restart: its answers wait a day. */
+  closeAnswers(removed: { m: string; term: string }[] = []) {
+    const drafts = { ...this.drafts };
+    for (const [key, value] of Object.entries(this.drafts)) {
+      if (!key.startsWith("ask:")) continue;
       const of = (a: { m: string; term: string }) =>
         key.startsWith(`ask:${identity(a)}/`);
-      if (removed.some(of)) return false;
       const agent = this.agents.find(of);
-      if (!agent) return Date.now() - JSON.parse(value).at < answerWait;
-      if (asksByQuestions(agent)) {
-        if (
-          agent.questions?.some((q) => key.startsWith(answerKey(agent, q.id)))
-        )
-          return true;
-        // Its run has ended: it's kept for the field after Resume.
-        const { run, at } = JSON.parse(value);
-        return (
-          (agent.driver?.state !== "live" || agent.driver.run !== run) &&
-          Date.now() - at < answerWait
-        );
+      const { at, said } = JSON.parse(value) as { at: number; said?: string };
+      if (removed.some(of)) delete drafts[key];
+      else if (!agent) {
+        if (Date.now() - at >= answerWait) delete drafts[key];
+      } else if (!asksByQuestions(agent)) {
+        if (!agent.ask || !key.startsWith(answerKey(agent, agent.ask.id)))
+          delete drafts[key];
+      } else {
+        const id = key.split("/").at(-2)!;
+        const card = this.boxAnswers.card(agent, id);
+        if (card === "open") continue;
+        delete drafts[key];
+        if (card === "used" || !said) continue;
+        const to = agent.conv?.key
+          ? conversationID(agent.m, agent.conv.key)
+          : `/a/${agent.m}/${agent.term}`;
+        drafts[to] = below(drafts[to], said);
+        this.boxAnswers.putThere(agent, id);
       }
-      return !!agent.ask && key.startsWith(answerKey(agent, agent.ask.id));
-    });
-    if (kept.length < all.length) this.writeDrafts(Object.fromEntries(kept));
+    }
+    if (
+      Object.keys(this.drafts).some((key) => drafts[key] !== this.drafts[key])
+    )
+      this.writeDrafts(drafts);
   }
   private writeDrafts(
     drafts: Record<string, string>,

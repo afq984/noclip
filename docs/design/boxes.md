@@ -59,6 +59,10 @@ noclip-box@<id>.service  (systemd user unit, one per running box)
   interface, and nothing that changes often lives in it. Agents depend on it, so it stays small.
 - **The messaging command** (`noclip-msg` here; the name is open) is a small separate program. It is mounted
   read-only into every box and has no hub commands.
+- **`noclip-ops`** does what the hub needs done with an agent's files. The hub has one Go function for each such thing
+  (`internal/hub/boxes/ops`): on Host it calls it, in a box it runs `noclip-ops`, once for each request, which calls the
+  same function there. It is mounted like `noclip-msg`, and each hub that starts puts its own version there.
+  **What a box answers is its word:** the hub checks it, and never uses a path from it on Host.
 
 Why one process, not a keeper that holds the pipes plus a worker that can restart (measured with small tests):
 
@@ -275,7 +279,7 @@ Code's) use them, and so does noclip's own gate when agents develop noclip in a 
 | `/etc/resolv.conf`, or `/run/systemd/resolve` | the box's resolver file, which the launcher generates; at the second path in a folder of the box's own | read-only (DNS). The host's `/run/systemd/resolve`, which holds systemd-resolved's socket, isn't mounted. |
 | `$HOME` (the same path as the user's) | `$XDG_DATA_HOME/noclip/boxes/<id>/home` | read-write |
 | each harness the settings name, as the launcher's table derives it (below) | the user's install | read-only |
-| `/run/noclip/bin/` | a folder holding only the box-side programs (`noclip-box`, `noclip-msg`), each under a versioned name | read-only |
+| `/run/noclip/bin/` | a folder holding only the box-side programs (`noclip-box` under a versioned name; `noclip-msg` and `noclip-ops`, which are the serving hub's) | read-only |
 | `/host` | a tmpfs of its own | read-only once its mounts are made; only with bind mounts |
 | `/host/<full path>` | each bind-mounted folder of the host | read-only or read-write, as chosen (Bind mounts) |
 | `/run/noclip/state` | `$XDG_STATE_HOME/noclip/boxes/<id>/` | read-write (journals) |
@@ -456,7 +460,8 @@ or reply. The receiver checks the length before allocating the body. The
   as its input and output; there are no more frames. It has no ID, record or exit status, so the program says
   itself that it succeeded. It ends with the connection (`SIGTERM`, `SIGKILL` a second later) or with the
   program, and what is left of its process group, on Host of a cgroup made for it, is killed. 32 at once.
-  Copying a box's logins again uses it.
+  Copying a box's logins again uses it, and `noclip-ops`: at most 4 of those at once, 10 seconds and 64 MiB of answer
+  for each.
 - Read a regular file in the box (`file`, no child number). The absolute path is at most 4096 UTF-8 bytes
   without control characters. Count zero returns metadata alone. Otherwise the box returns up to 96 KiB at
   the requested offset. [FileReply](../../internal/box/wire/file.go) carries either a chunk or an error.
@@ -1322,6 +1327,7 @@ the hub.
 | Stopping a box ends its processes and keeps its home; it starts again as a new instance | `internal/box/escape` (`TestStopKeepsHome`) |
 | The unit in the user's own service manager: the handshake, pasta as its main process with bubblewrap below, its limits on the unit and its control group, journal output, the network from inside the box, and stop | `internal/box/live` (`TestUnit`), live |
 | Logout with and without linger | Checked outside this repository |
+| What the hub asks of a box's files is read in the box: with other files at the same paths on Host, the answers are the box's and none of Host's is opened | `internal/box/escape` (`TestOpsInBox`) |
 | Host mounts made after a box starts, or between the launcher's last check and its exec, never reach it; the step can't be skipped, and the inner stage run by hand refuses | `internal/box/escape` (`TestPropagation`), `internal/box/launch` (`TestMountBeforeExec`), `cmd/noclip` (`TestBoxStartNamespace`, `TestBoxLaunchByHand`) |
 | The handoff: the box process gets null, the journal, null and its own listening socket on 0 to 3, with descriptor 3 free or taken and standard descriptors closed on entry | `internal/box/launch` (`TestHandoff`) |
 | Login copies | `internal/box/creds` (`TestCommand*`), through the box program and the client's attach in a bubblewrap command of its own; not yet through the launcher |

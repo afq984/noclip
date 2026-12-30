@@ -13,3 +13,8 @@ var embeddedBox []byte
 //
 //go:embed box/noclip-msg
 var embeddedMsg []byte
+
+// embeddedOps is noclip-ops, copied by the ops_asset rule.
+//
+//go:embed box/noclip-ops
+var embeddedOps []byte

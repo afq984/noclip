@@ -69,6 +69,7 @@ import "./new-agent.ts";
 import { newAgent, shownFolder, newDraft } from "./agent-start.ts";
 import { reportOf } from "./harness.ts";
 import {
+  resumeNote,
   resumeOffered,
   composerLine,
   sendHint,
@@ -1107,6 +1108,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     const stop = turn || waitStop ? m.boxStops.of(a) : undefined;
     const stopping = !!stop && !stop.trouble;
     const stopNote = stopping ? "Stopping…" : stop?.trouble;
+    const resume = resumeNote(m, a);
     // Which of these the line under the field shows: composerLine.
     const line = composerLine(m, a, {
       hint,
@@ -1216,15 +1218,15 @@ export class HubApp extends SignalWatcher(LitElement) {
                       <b>Cut off while it was working.</b> Some of the work may
                       be
                       done.${
-                        // Said only where there's a Resume to press: a box's is by the
-                        // message field.
-                        !isBoxTarget(a.m) || resumeOffered(m, a)
+                        // A box's agent goes on with a message, where one can resume it.
+                        !isBoxTarget(a.m)
                           ? " Resume to go on."
-                          : ""
+                          : resumeOffered(m, a)
+                            ? " Send a message to go on."
+                            : ""
                       }
                     </p>
                     ${
-                      // Not sent for a box's agent yet (api.md §2.9, agent.resume).
                       isBoxTarget(a.m)
                         ? nothing
                         : html`<button
@@ -1275,7 +1277,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             : nothing
         }
         ${fileNotice ? html`<p class="start-why" role="status">${fileNotice}</p>` : nothing}
-        ${line?.show === "resume" && line.above ? refusalNote(line.above) : nothing}
+        ${resume ? refusalNote(resume) : nothing}
         <span class="sr-only" aria-live="polite"
           >${rows.length ? `${rows.length} command${rows.length === 1 ? "" : "s"}` : ""}</span
         >
@@ -1377,43 +1379,22 @@ export class HubApp extends SignalWatcher(LitElement) {
           ></textarea>
           <hub-quote .draft=${m.draftKey}></hub-quote>
           ${
-            line?.show === "resume" ||
-            line?.show === "start-box" ||
-            line?.show === "stop-box"
+            line?.show === "start-box" || line?.show === "stop-box"
               ? html`<div
                   class="composer-hint composer-hint--whole composer-resume"
                 >
                   <p id="composer-hint" role="status">${line.text}</p>
                   ${
-                    line.show === "resume"
-                      ? html`<button
+                    line.show === "stop-box" && line.stopping
+                      ? nothing
+                      : html`<button
                           type="button"
                           class="btn btn-quiet"
-                          data-testid="resume"
-                          data-once
-                          ?disabled=${!m.online}
-                          aria-disabled=${!!line.resume?.waiting}
-                          @click=${() => {
-                            // At a desk the cursor goes to what's typed: the button won't be there.
-                            if (matchMedia("(pointer: fine)").matches)
-                              this.querySelector<HTMLElement>(
-                                "[data-testid=composer-input]",
-                              )?.focus();
-                            void m.boxResumes.press(m, a);
-                          }}
+                          ?disabled=${line.show === "stop-box" && !m.online}
+                          @click=${() => ((this.boxSheetCopy = ""), (this.boxSheetFolders = false), (this.boxSheet = line.box))}
                         >
-                          ${line.resume?.waiting ? "Resuming…" : line.resume?.trouble?.code === "scan_incomplete" ? "Resume anyway" : "Resume"}
+                          ${line.show === "start-box" ? "Start box…" : line.host ? "Stop host…" : "Stop box…"}
                         </button>`
-                      : line.show === "stop-box" && line.stopping
-                        ? nothing
-                        : html`<button
-                            type="button"
-                            class="btn btn-quiet"
-                            ?disabled=${line.show === "stop-box" && !m.online}
-                            @click=${() => ((this.boxSheetCopy = ""), (this.boxSheetFolders = false), (this.boxSheet = line.box))}
-                          >
-                            ${line.show === "start-box" ? "Start box…" : line.host ? "Stop host…" : "Stop box…"}
-                          </button>`
                   }
                 </div>`
               : line?.show === "wait"

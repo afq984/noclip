@@ -29,19 +29,21 @@ async function confirm(page: Page) {
   await expect(dialog).toHaveCount(0);
 }
 
-test("says what ends and what stays, then ends the agent, with Resume", async ({
+test("says what ends and what stays, then ends the agent, which a message resumes", async ({
   page,
 }) => {
   await open(page);
   const dialog = await ask(page);
   await expect(dialog).toContainText(
-    "Ends the agent. The conversation stays, and you can resume it.",
+    "Ends the agent. The conversation stays, and a message resumes it.",
   );
   // It's idle: nothing is unfinished, and there's no turn to tell it from.
   await expect(dialog).not.toContainText("current turn");
   await dialog.getByRole("button", { name: "Stop agent" }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByTestId("resume")).toBeVisible();
+  await expect(page.locator("#composer-hint")).toHaveText(
+    "Send resumes the agent",
+  );
   await expect(page.locator(".conv-header .meta")).toContainText("Stopped");
   expect(await stopKeys(page)).toHaveLength(1);
   await page.getByRole("button", { name: "More", exact: true }).click();
@@ -59,7 +61,7 @@ test("with a turn open, says which button ends the turn alone", async ({
   );
   const dialog = await ask(page);
   await expect(dialog).toContainText(
-    "Ends the agent and its unfinished work. The conversation stays, and you can resume it.",
+    "Ends the agent and its unfinished work. The conversation stays, and a message resumes it.",
   );
   await expect(dialog).toContainText(
     "To end only the current turn, close this and press Stop.",
@@ -139,9 +141,11 @@ test("while it's stopping, the turn's Stop goes too and nothing is sent", async 
   await page.getByTestId("composer-input").fill("and another thing");
   await expect(page.getByTestId("composer-send")).toBeDisabled();
   await page.evaluate(() => window.__mockHub!.holdBoxRequests(false));
-  await expect(page.getByTestId("resume")).toBeVisible();
-  // What was typed stays, and Resume's line is the one of any ended agent.
-  await expect(composer(page)).toHaveText("Resume the agent to send");
+  await expect(page.locator("#composer-hint")).toHaveText(
+    "Send resumes the agent",
+  );
+  // What was typed stays, and the line is that of any ended agent.
+  await expect(composer(page)).toHaveText("Send resumes the agent");
   await expect(page.getByTestId("composer-input")).toHaveValue(
     "and another thing",
   );
@@ -178,7 +182,9 @@ test("asks a lost answer again with the same key", async ({ page }) => {
   await page.evaluate(() => window.__mockHub!.failNextBox("stop_lost"));
   await confirm(page);
   await expect(composer(page)).toHaveText("Stopping…");
-  await expect(page.getByTestId("resume")).toBeVisible();
+  await expect(page.locator("#composer-hint")).toHaveText(
+    "Send resumes the agent",
+  );
   const keys = await stopKeys(page);
   expect(keys).toHaveLength(2);
   expect(keys[1]).toBe(keys[0]);
@@ -223,7 +229,9 @@ test("says a refusal in plain words: a host that isn't ready", async ({
   );
   // It can be asked again, and takes.
   await confirm(page);
-  await expect(page.getByTestId("resume")).toBeVisible();
+  await expect(page.locator("#composer-hint")).toHaveText(
+    "Send resumes the agent",
+  );
 });
 
 test("offline, it can't be pressed", async ({ page }) => {
@@ -300,7 +308,9 @@ test("stopped in the middle of work, it reads Stopped, not lost", async ({
   await expect(page.getByTestId("outcome-unknown")).toHaveCount(0);
   await expect(page.locator(".conv-header .meta")).toContainText("Stopped");
   await expect(page.locator(".conv-header .meta")).not.toContainText("unknown");
-  await expect(page.getByTestId("resume")).toBeVisible();
+  await expect(page.locator("#composer-hint")).toHaveText(
+    "Send resumes the agent",
+  );
   // Grey, with the others that have stopped: nothing of it needs the user.
   await expect(
     page.locator('[data-testid="needs-you"] [data-agent^="box:"]'),

@@ -10,22 +10,28 @@ go_test(
         "lifetime_test.go",
         "msg_test.go",
         "network_test.go",
+        "ops_test.go",
         "probes_test.go",
         "propagation_test.go",
     ],
     data = [
         "//cmd/noclip-box",
         "//cmd/noclip-msg",
+        "//cmd/noclip-ops",
     ],  # keep
     env = {
         "NOCLIP_BOX_BIN": "$(rootpath //cmd/noclip-box)",
         "NOCLIP_MSG_BIN": "$(rootpath //cmd/noclip-msg)",
+        "NOCLIP_OPS_BIN": "$(rootpath //cmd/noclip-ops)",
     },  # keep
     deps = [
         "//internal/box/client",
         "//internal/box/launch",
         "//internal/box/wire",
         "//internal/hub/boxes",
+        "//internal/hub/boxes/codex",
+        "//internal/hub/boxes/folder",
+        "//internal/hub/boxes/ops",
         "//internal/msgwire",
         "@org_golang_x_sys//unix",
     ],

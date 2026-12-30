@@ -13,7 +13,7 @@ noclip is early software for one user, and you build it from source.
 
 ## What works
 
-- **Agents:** start one in a folder with a first message, stop it, resume it, rename it. Several run side by side, and
+- **Agents:** start one in a folder with a first message, stop it, write to it to resume it, rename it. Several run side by side, and
   the list shows which ones need you. Agents keep running when the hub restarts.
 - **Conversations:** read answers and tool steps as they happen, interrupt a turn, and write while the agent works. Your
   message goes in between two steps, or after the turn for Antigravity. You can answer questions from Claude Code and

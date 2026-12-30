@@ -50,51 +50,79 @@ export function folderTrouble(
   return `Can’t ${what}: ${said}.`;
 }
 
-/** What the user is told of a refusal. `agent_state` alone is no error: the list is behind. */
-function refusal(
+/** Why the hub refused, as the sentence goes on after "Can’t resume: " or "Not sent: ". */
+function reason(
   model: HubStore,
-  { box, agent }: Resume,
+  { box, agent }: { box: string; agent: string },
   reply: Extract<HubMessage, { t: "err" }>,
 ) {
   const { why, folder } = reply.detail ?? {};
+  const held = model.agents.find(
+    (a) => a.box?.box === box && a.box.agent === agent,
+  );
+  // One the list knows of is refused as any that can't be resumed (`agent_state`).
+  if (reply.code === "record_missing" || held?.driver?.missingRecord)
+    return "the agent's own record of this conversation is gone. Start a new agent instead.";
   // Any live process of the harness on it, which may be the user's own: none in the list.
-  if (reply.code === "record_missing")
-    return "Can't resume: the agent's own record of this conversation is gone. Start a new agent instead.";
-  if (reply.code === "session_held") {
-    const held = model.agents.find(
-      (a) => a.box?.box === box && a.box.agent === agent,
-    );
-    return `Can’t resume: this conversation is open in another ${held?.harnessName ?? "program"}, perhaps in a terminal. Close it there first.`;
-  }
-  if (reply.code === "agent_state") {
+  if (reply.code === "session_held")
+    return `this conversation is open in another ${held?.harnessName ?? "program"}, perhaps in a terminal. Close it there first.`;
+  if (reply.code === "agent_state" && reply.detail?.reason === "session_move") {
     const other = model.agents.find(
       (a) => a.box?.box === box && a.driver?.reason === "session_moved",
     );
-    return `Can’t resume: ${other?.label || other?.name || "another agent"} may have moved to another session. Stop it first.`;
+    return `${other?.label || other?.name || "another agent"} may have moved to another session. Stop it first.`;
   }
   if (reply.code === "scan_failed")
-    return "Can’t resume: noclip couldn’t check what else uses this session.";
+    return "noclip couldn’t check what else uses this session.";
   if (reply.code === "mode_unknown")
-    return "Can’t resume: a newer version of noclip set this agent’s permissions, and this version doesn’t know them. Update noclip first.";
-  if (reply.code === "scan_incomplete")
-    return "noclip couldn’t check every program. If it’s still open somewhere, messages can get lost.";
+    return "a newer version of noclip set this agent’s permissions, and this version doesn’t know them. Update noclip first.";
   if (reply.code === "box_unavailable") {
     const host = model.boxes.find((b) => b.box === box)?.kind === "host";
-    return notReady("resume", host ? "host" : "box", reply);
+    return afterColon(notReady("resume", host ? "host" : "box", reply));
   }
   if (why && folder) {
     const at = model.boxes.find((b) => b.box === box);
-    return folderTrouble(
-      "resume",
-      why,
-      folder,
-      at && at.kind !== "host" ? at.label : undefined,
+    return afterColon(
+      folderTrouble(
+        "resume",
+        why,
+        folder,
+        at && at.kind !== "host" ? at.label : undefined,
+      ),
     );
   }
-  return "Couldn’t resume. The hub’s log says why.";
+}
+const afterColon = (said: string) => said.slice(said.indexOf(": ") + 2);
+
+const unchecked =
+  "noclip couldn’t check every program. If this conversation is still open somewhere, messages can get lost.";
+const unknown = "The hub’s log says why.";
+
+/** What's told of a Resume that was refused. */
+function refusal(
+  model: HubStore,
+  resume: Resume,
+  reply: Extract<HubMessage, { t: "err" }>,
+) {
+  if (reply.code === "scan_incomplete") return unchecked;
+  const why = reason(model, resume, reply);
+  return why ? `Can’t resume: ${why}` : `Couldn’t resume. ${unknown}`;
+}
+/** The same under a message that was to resume its agent (box-send.ts). */
+export function resumeRefused(
+  model: HubStore,
+  at: { box: string; agent: string },
+  reply: Extract<HubMessage, { t: "err" }>,
+) {
+  if (reply.code === "scan_incomplete") return `Not sent yet: ${unchecked}`;
+  const why = reason(model, at, reply);
+  return why
+    ? `Not sent: ${why}`
+    : `Not sent: couldn’t resume the agent. ${unknown}`;
 }
 
-/** Resume of a box agent's session (api.md §2.9, agent.resume). It never sends a message. */
+/** Resume of a box agent's session with no message (api.md §2.9, agent.resume), as "Stop and
+ * resume" asks it (catch-up.ts). A message to an ended agent asks by itself (box-send.ts). */
 export class BoxResumes {
   private list = new Signal.State(new Map<string, Resume>());
   /** The latest send of each agent's Resume: an earlier one's answer and retries are dropped. */
@@ -168,7 +196,10 @@ export class BoxResumes {
         void this.put(model, { ...resume, waiting: false, trouble });
     };
     const late = () =>
-      end({ code: "", text: "Resume isn’t confirmed. Try again." });
+      end({
+        code: "",
+        text: "Resume isn’t confirmed. Send a message to try again.",
+      });
     if (Date.now() - resume.pressed > persist) return late();
     if (!model.online || !latest()) return;
     const reply = await model.askRequest({

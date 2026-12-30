@@ -3,6 +3,7 @@ package boxes
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub/boxes/folder"
 	"golang.org/x/sys/unix"
 )
 
@@ -29,26 +31,10 @@ func (e *FolderError) Error() string        { return "folder " + e.Folder + ": "
 func (e *FolderError) Is(target error) bool { return target == ErrFolder }
 
 // homesOf is home, and where its links lead if that is elsewhere.
-func homesOf(home string) []string {
-	homes := []string{filepath.Clean(home)}
-	if real, err := filepath.EvalSymlinks(home); err == nil && real != homes[0] {
-		homes = append(homes, real)
-	}
-	return homes
-}
+func homesOf(home string) []string { return folder.Homes(home) }
 
 // homeShort is path with the home it is in written ~, as the app shows it.
-func homeShort(path string, homes ...string) string {
-	for _, home := range homes {
-		if path == home {
-			return "~"
-		}
-		if rest, ok := strings.CutPrefix(path, home+"/"); ok {
-			return "~/" + rest
-		}
-	}
-	return path
-}
+func homeShort(path string, homes ...string) string { return folder.Short(path, homes...) }
 
 // HomeShort writes folders in the user's home with ~, as an agent's is shown.
 func HomeShort(home string) func(string) string {
@@ -175,9 +161,9 @@ func (r records) folderRoots(ctx context.Context, current roots) (folderRoots, e
 	return paths, rows.Err()
 }
 
-func openPath(dir int, path string) (int, error) {
-	return unix.Openat2(dir, path, &unix.OpenHow{Flags: unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_MAGICLINKS})
-}
+func openPath(dir int, path string) (int, error) { return folder.Open(dir, path) }
+
+func fdPath(fd int) string { return fmt.Sprintf("/proc/self/fd/%d", fd) }
 
 type folderID struct{ Dev, Ino uint64 }
 

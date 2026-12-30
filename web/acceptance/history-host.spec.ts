@@ -93,14 +93,16 @@ for (const [device, viewport] of [
       await expect(page.getByText("Read only")).toBeVisible();
     });
 
-    test("a host agent's row opens the agent, with Resume", async ({
+    test("a host agent's row opens the agent, ready for a message", async ({
       page,
     }) => {
       await withHistory(page, files());
       await openHistory(page, "claude");
       await rows(page).nth(1).click();
       await expect(page).toHaveURL(/\/a\/box:host\/a-1-stopped/);
-      await expect(page.getByTestId("resume")).toBeVisible();
+      await expect(page.locator("#composer-hint")).toHaveText(
+        "Send resumes the agent",
+      );
       await expect(page.locator(".conv-header .meta")).toContainText("Host");
       await expect(page.locator(".conv-header .meta")).not.toContainText(
         "box:",

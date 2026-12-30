@@ -95,6 +95,38 @@ for (const size of sizes) {
   test.describe(size.name, () => {
     test.use({ viewport: { width: size.width, height: size.height } });
 
+    test("restarting beside an older hub doesn't say that a message resumes", async ({
+      page,
+    }) => {
+      await open(page);
+      const { group, box } = await api(page, [{ path: "~/s", state: "next" }]);
+      await page.evaluate((box) => {
+        const hub = window.__mockHub!;
+        hub.offerSendResumes(false);
+        hub.online(false);
+        hub.online(true);
+        hub.upsert(
+          [
+            {
+              m: `box:${box}`,
+              term: "busy",
+              box: { box, agent: "busy" },
+              name: "busy",
+              kind: "claude",
+              status: "working",
+              driver: { state: "live", run: "j-busy" },
+            },
+          ],
+          [],
+        );
+      }, box);
+      const sheet = await folders(page, group);
+      await sheet.getByRole("button", { name: "Restart box…" }).click();
+      const step = dialog(page, "Restart box api?");
+      await expect(step).toContainText("Agents stop too.");
+      await expect(step).not.toContainText("resumes");
+    });
+
     test("New agent offers a box's mounted folders as places to start", async ({
       page,
     }) => {

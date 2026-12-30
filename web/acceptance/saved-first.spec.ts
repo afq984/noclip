@@ -68,6 +68,9 @@ async function newBox(page: Page) {
   return dialog;
 }
 const hostStart = "/?mock=1&scenario=box-host";
+/** A message of the user's that the conversation has. */
+const arrived = (page: Page, words: string) =>
+  page.locator(".msg-user:not(.pending)", { hasText: words });
 /** The New agent screen with the host ticked and a message typed. */
 async function newStart(page: Page) {
   await page.goto(hostStart);
@@ -139,21 +142,6 @@ test("a Start says Starting… once it's saved, and its message is never lost", 
   ).toContainText("Look around");
 });
 
-test("a Resume says Resuming… once it's saved", async ({ page }) => {
-  await page.goto(
-    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-ended",
-  );
-  const resume = page.getByTestId("resume");
-  await expect(resume).toHaveText("Resume");
-  await holdWrites(page);
-  await resume.click();
-  await page.waitForTimeout(shows);
-  await expect(resume).toHaveText("Resume");
-  await expect(resume).toHaveAttribute("aria-disabled", "false");
-  await letWrites(page);
-  await expect(resume).toHaveCount(0);
-});
-
 test("a connection the browser closed is opened again for a Create", async ({
   page,
 }) => {
@@ -194,13 +182,14 @@ test("a store that takes nothing still lets a Start go", async ({ page }) => {
   await expect(page.getByText(warning)).toBeVisible();
 });
 
-test("a store that takes nothing still lets a Resume go, then and not later", async ({
+test("a store that takes nothing still lets a resuming message go, then and not later", async ({
   page,
 }) => {
   await page.goto(ended);
   await breakWrites(page);
-  await page.getByTestId("resume").click();
-  await expect(page.getByTestId("resume")).toHaveCount(0);
+  await page.getByTestId("composer-input").fill("Go on.");
+  await page.getByTestId("composer-send").click();
+  await expect(arrived(page, "Go on.")).toHaveCount(1);
   await expect(page.getByText(warning)).toBeVisible();
   await page.reload();
   await expect(page.getByTestId("app-ready")).toBeVisible();
@@ -227,7 +216,7 @@ test("a Create whose write has no answer goes on, and the late write brings noth
   await expect(page.getByTestId("box-group")).toHaveCount(0);
 });
 
-test("a Start and a Resume whose writes have no answer go on too", async ({
+test("a Start and a resume whose writes have no answer go on too", async ({
   page,
 }) => {
   const screen = await newStart(page);
@@ -237,14 +226,17 @@ test("a Start and a Resume whose writes have no answer go on too", async ({
   await letWrites(page);
   await expect.poll(() => saved(page, "newStarts")).toEqual([]);
   await page.goto(ended);
-  await expect(page.getByTestId("resume")).toHaveText("Resume");
-  await holdWrites(page);
-  await page.getByTestId("resume").click();
-  await expect(page.getByTestId("resume")).toHaveCount(0);
+  await expect(page.locator("#composer-hint")).toHaveText(
+    "Send resumes the agent",
+  );
 });
 
 for (const [whose, url] of [
   ["a box", "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-working"],
+  [
+    "an ended box",
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-ended",
+  ],
   ["a terminal", "/a/local/live?mock=1"],
 ] as const)
   test(`a message to ${whose} agent stays in its field until it's saved`, async ({

@@ -2427,11 +2427,11 @@ test("Cut off, Stopped and Couldn't start each have a mark of their own", async 
       await expect(row).not.toContainText("Status unknown");
     }
   }
-  // With its box stopped there's no Resume here, so the card doesn't say to press it.
+  // With its box stopped it can't be resumed, so the card doesn't say to send a message.
   await page.goto(
     "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-outcome-unknown",
   );
-  await expect(card).toHaveText(/Resume to go on\./);
+  await expect(card).toHaveText(/Send a message to go on\./);
   await page.evaluate(() =>
     window.__mockHub!.patchBox("b-scenario", { phase: "stopped" }),
   );

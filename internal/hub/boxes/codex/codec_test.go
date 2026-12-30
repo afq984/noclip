@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
+	"github.com/afq984/noclip/internal/hub/boxes/ops"
 )
 
 const thread = "10000000-0000-4000-8000-000000000001"
@@ -249,6 +250,11 @@ func TestCommandAndLines(t *testing.T) {
 	}
 	if _, err := Command("relative", s); err == nil {
 		t.Fatal("relative home")
+	}
+	bad = s
+	bad.FullAccess, bad.Project = true, "../project" // what a box says of its folder can be anything
+	if _, err := Command("/home/test", bad); err == nil {
+		t.Fatal("relative project")
 	}
 	s.Thread = "invalid"
 	if _, err := ThreadLine(id(1), s); err == nil {
@@ -566,7 +572,11 @@ func TestHostFolderSettings(t *testing.T) {
 			if err := os.WriteFile(settings, []byte(tc.config), 0600); err != nil {
 				t.Fatal(err)
 			}
-			cmd, err := Command(home, Start{Folder: sub, Thread: threadID, FullAccess: true})
+			project, err := Project.At(t.Context(), ops.Host(home), sub)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd, err := Command(home, Start{Folder: sub, Thread: threadID, FullAccess: true, Project: project})
 			want := []string{"/usr/bin/codex", "app-server", "--stdio"}
 			if tc.want {
 				want = append(want, "-c", fmt.Sprintf(`projects={%q={trust_level="trusted"}}`, root))

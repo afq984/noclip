@@ -8,11 +8,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/msgwire"
 )
 
 // After the host program dies, its agents are resumed at once. Each goes on in a
@@ -220,4 +222,284 @@ func TestAutomaticResume(t *testing.T) {
 		t.Fatal(d)
 	}
 	f.stopAgent(t, launch.HostID, a.Agent)
+}
+
+// A message the app sends right after its agent.resume, while the new run has no
+// process yet, is held for that run: it goes in once, or ends with the run.
+func TestSendToResumingAgent(t *testing.T) {
+	f := newPlayers(t)
+	for i, box := range []string{launch.HostID, f.made} {
+		t.Run(box, func(t *testing.T) {
+			a := f.owner(t, box, "again"+strconv.Itoa(i))
+			// f.stopAgent has one key for an agent: a second stop would repeat the first.
+			stop := func() {
+				t.Helper()
+				run := f.driverOf(t, box, a.Agent).Run
+				check(t, f.m.StopAgent(t.Context(), AgentStop{Device: "dev_phone", Key: "stop/" + run, Box: box, Agent: a.Agent, Run: run}))
+				f.ended(t, box, a.Agent)
+			}
+			post := func(q Send) SendState {
+				t.Helper()
+				s, err := f.m.Send(t.Context(), q, 1<<10, 8)
+				check(t, err)
+				if s.Reason != "" {
+					t.Fatal(s)
+				}
+				return s
+			}
+			// The resume is held where the run is saved and has no process.
+			stop()
+			saved, going := make(chan struct{}), make(chan struct{})
+			atStartSaved = func(i startIntent) {
+				if i.Operation == "resume" {
+					close(saved)
+					<-going
+				}
+			}
+			type answer struct {
+				run string
+				err error
+			}
+			resuming := make(chan answer, 1)
+			aim := AgentResume{Device: "dev_phone", Key: "first" + box, Box: box, Agent: a.Agent, Run: a.Run}
+			go func() {
+				run, err := f.m.ResumeAgent(context.Background(), f.s, aim)
+				resuming <- answer{run, err}
+			}()
+			<-saved
+			var run string
+			check(t, f.db.DB.QueryRow("SELECT job FROM box_drivers WHERE box=? AND agent=? AND disposition='starting'", box, a.Agent).Scan(&run))
+			first := Send{Device: "dev_phone", RID: randomRID(), Box: box, Agent: a.Agent, Run: run, Kind: "text", Text: "first"}
+			second := first
+			second.RID, second.Text = randomRID(), "second"
+			post(first)
+			post(second)
+			post(first) // the same again is the same message
+			close(going)
+			got := <-resuming
+			atStartSaved = func(startIntent) {}
+			check(t, got.err)
+			next := StartedAgent{a.Agent, got.run}
+			f.heard(t, a, "second")
+			a = next
+			said := f.heard(t, a, "first")
+			if strings.Count(said, "first") != 1 {
+				t.Fatal(said)
+			}
+			// A resume that gets nowhere ends what waits for it.
+			cli := filepath.Join(f.s.Home, ".local/bin/claude")
+			script, err := os.ReadFile(cli)
+			check(t, err)
+			defer func() { check(t, os.WriteFile(cli, script, 0700)) }()
+			stop()
+			check(t, os.WriteFile(cli, []byte("#!/bin/sh\nexit 1\n"), 0700))
+			failing, err := f.m.ResumeAgent(t.Context(), f.s, AgentResume{Device: "dev_phone", Key: "fails" + box, Box: box, Agent: a.Agent, Run: a.Run})
+			check(t, err)
+			q := Send{Device: "dev_phone", RID: randomRID(), Box: box, Agent: a.Agent, Run: failing, Kind: "text", Text: "lost?"}
+			s, err := f.m.Send(t.Context(), q, 1<<10, 8)
+			check(t, err)
+			until(t, "the message to be given up", func() bool {
+				var ok bool
+				s, ok, err = ReadSend(t.Context(), f.db, q.Device, q.RID)
+				check(t, err)
+				return ok && s.State == "done"
+			})
+			if s.Outcome == "delivered" || s.Reason == "" {
+				t.Fatal(s)
+			}
+		})
+	}
+}
+
+// A box.send that asks for a resume resumes its stopped agent once and is held
+// for the new run, as is every other that names the run that had ended.
+func TestSendResumes(t *testing.T) {
+	f := newPlayers(t)
+	for i, box := range []string{launch.HostID, f.made} {
+		t.Run(box, func(t *testing.T) {
+			a := f.owner(t, box, "resumes"+strconv.Itoa(i))
+			var resumes atomic.Int32
+			var refuse error
+			resume := func(ctx context.Context, q AgentResume) (string, error) {
+				if refuse != nil {
+					return "", refuse
+				}
+				resumes.Add(1)
+				return f.m.ResumeAgent(ctx, f.s, q)
+			}
+			send := func(run, text string) Send {
+				return Send{Device: "dev_phone", RID: randomRID(), Box: box, Agent: a.Agent, Run: run, Kind: "text", Text: text, Resume: resume}
+			}
+			post := func(q Send) SendState {
+				t.Helper()
+				s, err := f.m.Send(t.Context(), q, 1<<10, 8)
+				check(t, err)
+				return s
+			}
+			stop := func() (run string) {
+				t.Helper()
+				run = f.driverOf(t, box, a.Agent).Run
+				check(t, f.m.StopAgent(t.Context(), AgentStop{Device: "dev_phone", Key: "stop/" + run, Box: box, Agent: a.Agent, Run: run}))
+				f.ended(t, box, a.Agent)
+				return run
+			}
+			// Of a running agent it says nothing.
+			if s := post(send(a.Run, "running")); s.Reason != "" || s.Run != a.Run || resumes.Load() != 0 {
+				t.Fatal(s, resumes.Load())
+			}
+			f.heard(t, a, "running")
+			ended := stop()
+
+			// A refusal saves nothing, and neither does a message too old to go.
+			refuse = Refusal("session_held")
+			q := send(ended, "first")
+			_, err := f.m.Send(t.Context(), q, 1<<10, 8)
+			if got, ok := errors.AsType[ResumeRefused](err); !ok || !errors.Is(got, Refusal("session_held")) {
+				t.Fatal(err)
+			}
+			if _, saved, err := ReadSend(t.Context(), f.db, q.Device, q.RID); saved || err != nil {
+				t.Fatal("saved a refused one", err)
+			}
+			refuse = nil
+			old := send(ended, "old")
+			old.HeldMS = sendMaxHeld + 1
+			if s := post(old); s.Reason != "held_too_long" || s.Run != "" || resumes.Load() != 0 {
+				t.Fatal(s, resumes.Load())
+			}
+
+			first := post(q)
+			if first.Reason != "" || first.Run == "" || first.Run == ended || resumes.Load() != 1 {
+				t.Fatal(first, resumes.Load())
+			}
+			// The same again, another from the ended run, and another device's.
+			if again := post(q); again.Run != first.Run || again.Reason != "" || resumes.Load() != 1 {
+				t.Fatal(again, resumes.Load())
+			}
+			second := send(ended, "second")
+			if s := post(second); s.Run != first.Run || s.Reason != "" || resumes.Load() != 1 {
+				t.Fatal(s, resumes.Load())
+			}
+			said := f.heard(t, a, "first")
+			f.heard(t, a, "second")
+			if strings.Count(said, "first") != 1 {
+				t.Fatal(said)
+			}
+			// Under the rid, another message is still a conflict.
+			other := q
+			other.Text = "other"
+			if _, err := f.m.Send(t.Context(), other, 1<<10, 8); err == nil || err.Error() != "rid_conflict" {
+				t.Fatal(err)
+			}
+			// Two at once, as from two devices: one resume gives both their run.
+			stop()
+			asked := make(chan struct{})
+			var both sync.WaitGroup
+			together := make([]SendState, 2)
+			for i := range together {
+				q := send(first.Run, "third"+strconv.Itoa(i))
+				q.Resume = func(ctx context.Context, r AgentResume) (string, error) {
+					<-asked // both have seen the run ended
+					return f.m.ResumeAgent(ctx, f.s, r)
+				}
+				both.Go(func() { together[i] = post(q) })
+			}
+			close(asked)
+			both.Wait()
+			if x, y := together[0], together[1]; x.Run != y.Run || x.Run == first.Run || x.Reason+y.Reason != "" {
+				t.Fatal(together)
+			}
+			// Two runs later it isn't the successor's.
+			if s := post(send(ended, "late")); s.Reason != "run_changed" || resumes.Load() != 1 {
+				t.Fatal(s, resumes.Load())
+			}
+		})
+	}
+}
+
+// A box that stops takes its agents' senders with it, so what agents and noclip
+// have held for an agent stays for its next run. The user's own message is shown
+// as not sent, as ever.
+func TestBoxStopKeepsAgentMessages(t *testing.T) {
+	f := newPlayers(t)
+	for i, box := range []string{launch.HostID, f.made} {
+		t.Run(box, func(t *testing.T) {
+			boss := f.owner(t, box, "keeps"+strconv.Itoa(i))
+			f.keys++
+			made := f.request(t, box, boss, msgwire.Request{Op: "start", Key: "kid" + box, Name: "kid", Text: "Look."})
+			if !made.OK {
+				t.Fatal(made)
+			}
+			f.heard(t, boss, "An agent you started ended its turn")
+			kid := f.up(t, box, made.Agent)
+			// The kid's next run never gets ready: what's sent to it waits.
+			cli := filepath.Join(f.s.Home, ".local/bin/claude")
+			script, err := os.ReadFile(cli)
+			check(t, err)
+			defer func() { check(t, os.WriteFile(cli, script, 0700)) }()
+			resume := func(a StartedAgent, key string) StartedAgent {
+				t.Helper()
+				run, err := f.m.ResumeAgent(t.Context(), f.s, AgentResume{Device: "dev_phone", Key: key + box, Box: box, Agent: a.Agent, Run: a.Run})
+				check(t, err)
+				return StartedAgent{a.Agent, run}
+			}
+			stop := func(a StartedAgent) {
+				t.Helper()
+				check(t, f.m.StopAgent(t.Context(), AgentStop{Device: "dev_phone", Key: "stop/" + a.Run, Box: box, Agent: a.Agent, Run: a.Run}))
+				f.ended(t, box, a.Agent)
+			}
+			stop(kid)
+			quiet := []byte("#!/bin/sh\nexec /bin/cat >/dev/null\n")
+			check(t, os.WriteFile(cli, quiet, 0700))
+			kid = resume(kid, "quiet")
+			if a := f.request(t, box, boss, msgwire.Request{Op: "send", Key: "waits" + box, To: kid.Agent, Text: "waits for you"}); !a.OK {
+				t.Fatal(a)
+			}
+			q := Send{Device: "dev_phone", RID: randomRID(), Box: box, Agent: kid.Agent, Run: kid.Run, Kind: "text", Text: "the user's"}
+			s, err := f.m.Send(t.Context(), q, 1<<10, 8)
+			check(t, err)
+			held := func() (n int) {
+				t.Helper()
+				check(t, f.db.DB.QueryRow(`SELECT count(*) FROM box_requests r JOIN box_starts s USING(box,job)
+					WHERE r.box=? AND s.agent=? AND r.state='held'`, box, kid.Agent).Scan(&n))
+				return n
+			}
+			if s.Reason != "" || held() != 2 {
+				t.Fatal(s, held())
+			}
+			check(t, f.m.SetRunning(t.Context(), box, f.s, false))
+			s, _, err = ReadSend(t.Context(), f.db, q.Device, q.RID)
+			check(t, err)
+			if s.Reason == "" || held() != 1 {
+				t.Fatal(s, held())
+			}
+			check(t, f.m.SetRunning(t.Context(), box, f.s, true))
+			f.opened(t, box)
+			// Neither a run that ends by itself nor one the user stops, both before
+			// it's ready, loses the message.
+			check(t, os.WriteFile(cli, []byte("#!/bin/sh\nexit 1\n"), 0700))
+			kid = resume(f.current(t, box, kid.Agent), "exits")
+			f.ended(t, box, kid.Agent)
+			if held() != 1 {
+				t.Fatal("after a run that exited:", held())
+			}
+			check(t, os.WriteFile(cli, quiet, 0700))
+			stop(resume(f.current(t, box, kid.Agent), "stopped"))
+			if held() != 1 {
+				t.Fatal("after a run that was stopped:", held())
+			}
+			check(t, os.WriteFile(cli, script, 0700))
+			kid = resume(f.current(t, box, kid.Agent), "again")
+			said := f.heard(t, kid, "waits for you")
+			if strings.Contains(said, "the user's") || held() != 0 {
+				t.Fatal(said, held())
+			}
+		})
+	}
+}
+
+// current is an agent with the run it has now.
+func (f *players) current(t *testing.T, box, agent string) StartedAgent {
+	t.Helper()
+	until(t, agent+" to read ended", func() bool { d := f.driverOf(t, box, agent); return d.Ended() })
+	return StartedAgent{agent, f.driverOf(t, box, agent).Run}
 }

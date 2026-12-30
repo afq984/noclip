@@ -16,11 +16,11 @@ export const lostTrackCard = (a: Agent, stop: (() => void) | undefined) =>
             ? html`<b>noclip lost track of this agent.</b> It switched to
                 another conversation, which noclip doesn’t show, and may still
                 be working there. It gets no more messages. Stop the agent, then
-                Resume returns to this one.`
+                a message returns to this one.`
             : html`<b>noclip lost track of this agent.</b> It may still be
                 working. What it does now may not show here, and it gets no more
-                messages. The conversation is kept: stop the agent, then resume
-                it.`
+                messages. The conversation is kept: stop the agent, then send a
+                message.`
       }
     </p>
     ${

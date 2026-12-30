@@ -7,7 +7,7 @@ import { copyFailure } from "./box-files.ts";
 import { html, nothing } from "lit";
 import { boxDropped, boxRecoveryText } from "../shared/recovery.ts";
 import type { Agent, TranscriptEvent } from "../shared/protocol.ts";
-import type { BoxMessage } from "./box-send.ts";
+import { runOver, type BoxMessage } from "./box-send.ts";
 import { shows } from "./box-copies.ts";
 import { boxHold, talksTo } from "./boxes.ts";
 import { heldFor } from "./catch-up.ts";
@@ -26,6 +26,7 @@ const twice = "Sending it again could deliver it twice.";
 type Trouble = { why: string; risky?: boolean; fault?: boolean };
 
 export function trouble(model: HubStore, m: BoxMessage): Trouble | undefined {
+  if (m.notResumed) return { why: m.notResumed.text, fault: true };
   if (m.elsewhere)
     return m.posted
       ? {
@@ -85,9 +86,7 @@ export function trouble(model: HubStore, m: BoxMessage): Trouble | undefined {
       s.reason === "run_changed";
     return own && ended ? { why: "Not sent" } : { why, risky, fault: !ended };
   }
-  const a = model.agent;
-  const state = a?.driver?.state;
-  return a?.driver?.run !== m.run || state === "stopped" || state === "failed"
+  return runOver(model.agent, m)
     ? {
         why: `The agent's run ended before it started on this, so it may not have worked on it. ${twice}`,
         risky: true,
@@ -126,7 +125,12 @@ function progress(model: HubStore, m: BoxMessage) {
     if (held) return held;
     const a = model.agent;
     const state = a?.driver?.state;
-    if (state === "starting" || state === "initializing")
+    // Or the list doesn't have the run yet that the hub holds it for.
+    if (
+      state === "starting" ||
+      state === "initializing" ||
+      (a?.driver?.resume && (m.resumes || a.driver.run !== m.run))
+    )
       return "◷ Goes in when the agent is ready";
     const command = commandOf(m.text, model.commands.taken(model, a));
     // With no turn open there's nothing to wait for: it's on its way.
@@ -222,10 +226,10 @@ export function boxPending(
                           !wrong.risky ||
                           window.confirm("It may already be there. Send again?")
                         )
-                          void sends.again(model, m);
+                          void sends.again(model, m, m.notResumed?.anyway);
                       }}
                     >
-                      Send again
+                      ${m.notResumed?.anyway ? "Send anyway" : "Send again"}
                     </button>
                     <span aria-hidden="true">·</span>`
             }

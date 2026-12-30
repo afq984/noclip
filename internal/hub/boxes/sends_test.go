@@ -175,7 +175,7 @@ func TestBoxSendTarget(t *testing.T) {
 	}{
 		{name: "initializing"},
 		{name: "ready", edit: "UPDATE box_processes SET startup='ready'"},
-		{name: "starting", edit: "UPDATE box_drivers SET disposition='starting'", err: starting},
+		{name: "starting", edit: "UPDATE box_drivers SET disposition='starting'"},
 		{name: "ended", edit: "UPDATE box_drivers SET disposition='ended'", reason: gone},
 		{name: "unconfirmed", edit: "UPDATE box_drivers SET disposition='unknown'", reason: gone},
 		{name: "start failed", edit: "UPDATE box_processes SET startup='failed'", reason: gone},
@@ -214,17 +214,18 @@ func TestBoxSendTarget(t *testing.T) {
 			}
 		})
 	}
-	// A start with no answer has no process yet.
+	// A start with no answer has no process yet. Only Claude Code takes prompts in
+	// a box, which a message to it hears before as after.
 	f := newFixture(t)
 	b := f.live(t, "i")
 	pending := f.save(t, b, agentIntent("start", "one", ""), 1)
-	if _, reason, err := f.target(t, prompt(b, child{startKey: pending.startKey}), true); reason != "" || err != starting {
-		t.Fatalf("pending start: reason %q, error %v", reason, err)
-	}
-	// Only Claude Code takes prompts in a box.
-	check(t, f.settleStart(t.Context(), pending.startKey, "started", 3))
-	if _, reason, err := f.target(t, prompt(b, child{startKey: pending.startKey}), true); reason != "not_supported" || err != nil {
-		t.Fatalf("Codex: reason %q, error %v", reason, err)
+	for _, answered := range []bool{false, true} {
+		if answered {
+			check(t, f.settleStart(t.Context(), pending.startKey, "started", 3))
+		}
+		if _, reason, err := f.target(t, prompt(b, child{startKey: pending.startKey}), true); reason != "not_supported" || err != nil {
+			t.Fatalf("Codex, answered %v: reason %q, error %v", answered, reason, err)
+		}
 	}
 	f = newFixture(t)
 	b, k := f.claudeAgent(t)

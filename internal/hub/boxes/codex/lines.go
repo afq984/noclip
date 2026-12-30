@@ -3,6 +3,7 @@
 package codex
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -17,6 +18,7 @@ import (
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/harness"
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
+	"github.com/afq984/noclip/internal/hub/boxes/ops"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -27,6 +29,7 @@ const LineVersion = "noclip-codex-line/1"
 type Start struct {
 	Thread, Folder, Instructions, Programs string
 	Model, Effort                          string // empty for what Codex's settings or the thread have
+	Project                                string // what Project says of Folder
 	FullAccess                             bool   // runs everything without a sandbox and never asks first
 }
 
@@ -41,7 +44,7 @@ func directory(s string) bool {
 }
 
 func (s Start) valid() bool {
-	return directory(s.Folder) && (s.Thread == "" || uuid.MatchString(s.Thread)) && utf8.ValidString(s.Model+s.Effort) && utf8.ValidString(s.Instructions)
+	return directory(s.Folder) && (s.Project == "" || directory(s.Project)) && (s.Thread == "" || uuid.MatchString(s.Thread)) && utf8.ValidString(s.Model+s.Effort) && utf8.ValidString(s.Instructions)
 }
 
 // Command leaves the run's messaging credentials to the hub.
@@ -59,8 +62,8 @@ func Command(home string, s Start) (client.Command, error) {
 	}
 	args := []string{h.Command, "app-server", "--stdio"}
 	if s.FullAccess {
-		if project := processProject(home, s.Folder); project != "" {
-			key, _ := json.Marshal(project)
+		if s.Project != "" {
+			key, _ := json.Marshal(s.Project)
 			// TOML, unlike JSON, forbids a literal DEL in a quoted key.
 			quoted := strings.ReplaceAll(string(key), "\x7f", `\u007f`)
 			args = append(args, "-c", `projects={`+quoted+`={trust_level="trusted"}}`)
@@ -68,6 +71,19 @@ func Command(home string, s Start) (client.Command, error) {
 	}
 	return client.Command{Args: args, Dir: s.Folder, Env: []string{"HOME=" + home, "PATH=" + search, "LANG=C.UTF-8"}}, nil
 }
+
+// Project is the project of a folder that a start with full access has to call
+// trusted for this process, or "" to leave it to Codex.
+var Project = ops.Func[string, string]{Name: "codex.project", Errors: []error{ErrInput},
+	Do: func(_ context.Context, home, folder string) (string, error) {
+		if !directory(home) || !directory(folder) {
+			return "", ErrInput
+		}
+		return processProject(home, folder), nil
+	}}
+
+// Ops is all that the hub does in a home with a Codex of its own.
+var Ops = []ops.Served{Project}
 
 // Codex takes trust from the repository root, or the working folder
 // outside a repository. A command-line setting wins over config.toml,

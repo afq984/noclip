@@ -1194,6 +1194,7 @@ export class MockHub {
           ...this.changes.welcome(this.boxes.boxes, !!this.attach.limits),
           // As uploads, which the Go examples leave out.
           ...(this.boxes.removes && this.attach.limits && !this.boxes.off ? { remove: true as const } : {}),
+          ...(this.boxes.sendResumes ? { sendResumes: true as const } : {}),
           ...(this.folders.offered && this.boxes.boxes.some((b) => b.kind === "host")
             ? { folders: true, ...(this.folders.browses ? { browse: true } : {}) } : {}) } } : {}),
       });
@@ -1215,8 +1216,16 @@ export class MockHub {
             || (c.change && (!this.changes.offered || /[\u0000-\u001f\u007f]/.test(c.path) || c.change.marks.length !== c.lines.length || !/^[ +-]*$/.test(c.change.marks))))) { err("bad_request"); return; }
       // Nothing is saved, and the same message can be posted again, as the hub answers.
       if (this.boxes.off) { this.emit(c, { t: "err", re, code: "box_unavailable", msg: "box_unavailable", retry: true }); return; }
+      let held = q.aim;
+      if (q.kind === "text" && q.resume) {
+        // As the hub does: the rid is the resume's key, so a repeat finds the run it made.
+        const old = this.sends.get(`${c.device}/${q.rid}`);
+        const made = old ? { run: (old.request.aim as { run: string }).run } : this.boxes.resumeFor(c.device, q);
+        if (made && "t" in made) { this.emit(c, { ...made, re } as HubMessage); return; }
+        if (made) held = { ...q.aim, run: made.run };
+      }
       // Queued and reported like any send, under the box address.
-      const { box, agent, ...input } = q, send = { ...input, t: "send", m: boxMachine(box), term: agent } as unknown as Send;
+      const { box, agent, ...input } = q, send = { ...input, aim: held, t: "send", m: boxMachine(box), term: agent } as unknown as Send;
       // A passing refusal saves nothing, so the same message can be posted again (api.md §2.9).
       const open = [...this.sends.values()].filter((s) => isBoxTarget(s.request.m) && s.request.kind !== "interrupt" && s.state.state !== "done");
       // An answer goes at once, and isn't counted (api.md §2.9).
@@ -1863,8 +1872,10 @@ export class MockHub {
       ? { ...r.state, t: "box.send.state", ...(r.receipt ? { receipt: r.receipt } : {}),
         ...(r.promptUid ? { promptUid: r.promptUid } : {}) } as BoxSendState
       : r.state;
-    // Who was first is only in the reply to the post.
-    return { ...state, ...(re ? { re, ...(r.by ? { by: r.by } : {}) } : {}) };
+    // Who was first, and the run that holds a message which asked for a resume, are only in the
+    // reply to the post.
+    const run = (r.request as { resume?: true }).resume && (r.request.aim as { run: string }).run;
+    return { ...state, ...(re ? { re, ...(r.by ? { by: r.by } : {}), ...(run ? { run } : {}) } : {}) };
   }
   private transition(r: RecordSend, state: SendState, re = r.reply) {
     delete r.reply;
@@ -2090,7 +2101,7 @@ export class MockHub {
       const behind = !releasing && [...this.sends.values()].some(
         (s) => s !== r && s.state.state === "queued" && agentID(s.request) === agentID(q));
       // Held too while another program has the session.
-      if (behind || a.status === "working" || a.status === "blocked" || a.driver?.state === "initializing" || a.elsewhere && a.elsewhere.state !== "both") {
+      if (behind || a.status === "working" || a.status === "blocked" || a.driver?.state === "starting" || a.driver?.state === "initializing" || a.elsewhere && a.elsewhere.state !== "both") {
         r.queuedCompletion ??= a.completionSeq;
         this.transition(r, { ...r.state, state: "queued", queuePos: 1 });
         return;
@@ -2611,6 +2622,8 @@ export interface MockControl {
   deleteChange(box: string, change: string): void;
   /** Whether the next welcome says that the hub takes agents off the list. */
   offerRemove(offered: boolean): void;
+  /** Whether the next welcome says that a send resumes. */
+  offerSendResumes(offered: boolean): void;
   /** Whether the next welcome says that box agents present changes too. */
   offerBoxChanges(offered: boolean): void;
   /** Whether the next welcome says that the hub does changes. */
@@ -2838,6 +2851,7 @@ export async function createMockTransport(): Promise<Transport> {
     offerChanges: (offered) => (hub.changes.offered = offered),
     offerBoxChanges: (offered) => (hub.changes.boxes = offered),
     offerRemove: (offered) => (hub.boxes.removes = offered),
+    offerSendResumes: (offered) => (hub.boxes.sendResumes = offered),
     offerFolders: (offered) => (hub.folders.offered = offered),
     offerBrowse: (offered) => (hub.folders.browses = offered),
     offerBindMounts: (offered) => hub.boxes.offerBindMounts(offered),

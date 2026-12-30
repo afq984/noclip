@@ -1052,8 +1052,8 @@ Any start or stop can also fail `setup`, and a stop can end `outcome_unknown`.
 | `unit_active` | An unexpected box process is running; noclip can't tell its origin. A Start leaves it alone. | Stop. |
 | `settings_changed` | The box, still up, mounts a path the hub now protects. | Stop, then Start. |
 | `incompatible` | The box speaks a protocol the hub doesn't. | Stop, then Start. |
-| `stalled` | An agent's output can't be read. | Stop the box, start it, then Resume. |
-| `recovery_failed` | The hub can't reopen the box. | Stop the box, start it, then Resume. |
+| `stalled` | An agent's output can't be read. | Stop the box, start it, then send a message. |
+| `recovery_failed` | The hub can't reopen the box. | Stop the box, start it, then send a message. |
 | `closed` | The hub won't serve this box, as when it can't read the box's record. Every request for it is refused but `box.stop`, which says `ok` once its unit is gone and changes no record: the box stays `closed`, and is never retired or deleted. Other boxes aren't affected. | Stop still works and ends its processes. The hub's log says why. |
 
 `Box.agent` names the agent that `stalled` or `recovery_failed` is about.
@@ -1221,7 +1221,8 @@ resolver, so private names may be visible.
   consecutive rejections. They are absent on Host and clear on a subsequent turn without an error: one that found no
   network or an overloaded API, or was interrupted, says nothing about the login.
   A retry within a turn, a local command or an empty notification leaves them alone.
-- **agent.resume** never sends a prompt again. After `scan_incomplete`, the user may accept the incomplete scan. On the
+- **agent.resume** never sends a prompt again. A message from another agent or from noclip that was kept when the
+  box stopped goes in once the new run is ready, and starts a turn. After `scan_incomplete`, the user may accept the incomplete scan. On the
   host the new run gets the environment the hub has now, and starts in the folder the agent ran in, under the same rules
   as `agent.start` then and there. A folder that is gone, or is now a link, is refused as `agent.start` refuses one, with
   `why: "missing"` for the link. A conversation is saved from its first message on: where none was written to any run of
@@ -1251,7 +1252,7 @@ longer lists `unconfirmed`), never an internal error.
 
 | `state` · `reason` | Meaning | Prompt | Interrupt | `agent.stop` |
 |---|---|---|---|---|
-| starting | Reserved, with no answer yet about its process; a lost query is asked again. | `agent_starting` | `agent_starting` | `agent_state`: stop the box |
+| starting | Reserved, with no answer yet about its process; a lost query is asked again. | held | `agent_starting` | `agent_state`: stop the box |
 | initializing | A process, not yet ready. Silence stays here. | held | `turn_changed` | `ok` |
 | live | Ready. | held or written | the open turn | `ok` |
 | live or initializing · stalled, session_moved, output_unusable | The hub follows it no further and writes nothing. The turn stays unresolved and written work may still run. The record has `outcome: "unknown"`, so that the app has it wait for the user. | `agent_suspended` | `agent_suspended` | `ok` |
@@ -1338,7 +1339,18 @@ first state on. The app hides its own copy once the conversation shows an event 
   behind a full queue. A Resume leaves no question open.
 - **`run`** is `driver.run` as the app saw it at the tap: `aim: {run}` on a prompt, `aim: {run, turn}` on an Interrupt,
   `aim: {run, question}` on an answer. `agent.stop` and `agent.resume` carry it too. Nothing is ever moved to a later
-  run.
+  run, but by a prompt that asks for a resume.
+- **A prompt that resumes:** with `welcome.boxes.sendResumes: true`, a prompt may have `resume: true` beside `aim`,
+  whose `run` is the ended run the user saw, and `acceptIncompleteScan: true`, as `agent.resume` takes it. The hub
+  resumes the agent from that run and holds the message for the new one, in one request: the `rid` is the resume's key,
+  so a repeat finds what was done. A message that comes later with the same ended `run` is held for the run that was
+  resumed from it, however the resume was asked, while that is the agent's last; after another one it is `run_changed`.
+  Of a run that hasn't ended, `resume` says nothing. The app asks only where the agent had ended at the user's tap,
+  and keeps that with the message: one composed for a run that was going, and posted after the agent was stopped, asks
+  for nothing and isn't sent. The reply's `box.send.state` has `run`, the one that holds the
+  message, also on a repeat; one refused at once has none. A refused resume is answered with an `err` as
+  `agent.resume` answers it, and nothing is saved. It has `retry: true` only while the box is recovering or starting,
+  or the hub can't tell whether the run is saved. Nothing is resumed for a message held over 30 minutes or too large.
 - **A retry is the same message:** `rid`, `box`, `agent`, `kind`, `aim` and `payload`. `heldMs` is the time since the
   tap, worked out again for each post, and the comparison leaves out `id`, `clientAt` and `heldMs`. The hub looks up the
   `rid` before the agent: the same message gets the saved state, and a changed one `rid_conflict`.
@@ -1414,7 +1426,7 @@ survives a hub restart under its `rid`.
 | Not saved | `code` |
 |---|---|
 | The box is recovering or reconnecting, or boxes are off | `box_unavailable` |
-| No answer yet about the agent's process | `agent_starting` |
+| An answer or an Interrupt, with no answer yet about the agent's process | `agent_starting` |
 | A limit below is full | `queue_full` |
 | Over the rate of §2.7 | `rate_limited` |
 | For 2 seconds another write held the slot an Interrupt or an answer needs, or the hub hadn't read the end of a turn | `busy` |
@@ -1781,7 +1793,7 @@ way to write one.
   back while the hub can't have it gives its comments back to the agent, as it does files.
 
 **Host folders and files.** With `welcome.boxes.folders: true` the following requests are available on Host.
-Without it, keep the typed path. A box gets `not_supported`.
+Without it, keep the typed path. A box gets `not_supported`, unless the next paragraph applies.
 
 - `folder.list {box:"host", folder, hidden?, after?}` reads one directory. Empty or `~` means Home.
   Otherwise use a path relative to Home or an absolute path. `folder.listed {folder, from?, rows,
@@ -1820,6 +1832,15 @@ Without it, keep the typed path. A box gets `not_supported`.
   `slow` (three seconds), `exists`, `bad_name` (empty, over 255 bytes, `.`, `..`, slash or
   control character), `full` and `failed` (see hub log).
 
+**A box's folders.** With `welcome.boxes.boxFolders: true`, `folder.list {box:"<id>", folder, files?, hidden?, after?}`
+lists a folder of a running box, with the same reply and paging as Host's. The box does it: `~` is the box's home,
+links lead where they lead in the box, and nothing is kept out of the listing, as the box has no more than its own. So
+what it answers is the box's word: show it, and send it back only with the same `box`. A row's file opens with
+`file.open` and `m:"box:<id>"`. There is no `folder.create` for a box. A listing never starts a box. One that isn't
+running is `box_unavailable` with its status, one still starting up again `recovering`, and one from an older hub
+`restart`. A folder that can't be listed is refused as Host's is, `why` `missing`, `not_folder`, `no_access`, `slow`
+(ten seconds) or `failed`.
+
 **Presented changes.** An agent, on Host or in a box, presents a diff with a title; the conversation
 shows a card, the app opens the change beside it, and comments on its lines go with the next message.
 `welcome.boxes.changes: true` says that the hub does this; without it the app offers none of it. With
@@ -1842,8 +1863,8 @@ that, only Host has changes. Types are in `web/shared/protocol.ts`.
   diffs, including any left out, and `used` and `limit` in bytes for that box, or Host. If the first change alone
   is too large, include its newest revisions that fit. Use `revisions[0].revision` as its total when deleting.
   Each revision has the `agent` that presented it, as an agent may go on with another's change.
-  `more` counts omitted changes only. A box, or Host, keeps up to 100 MiB of changes: each revision counts its raw diff, title and jj IDs, and at least
-  4 KiB.
+  `more` counts omitted changes only. A box, or Host, keeps up to 100 MiB of changes: each revision counts its raw
+  diff, title and jj IDs, and at least 4 KiB.
   A presentation that would exceed it fails. Only the owner deletes changes.
 - `change.open {box, change, revision}` gets `change.content` with `latest` (the newest revision number)
   and two addresses on the hub, good as long as a file's. Open the requested revision even if a newer one exists.

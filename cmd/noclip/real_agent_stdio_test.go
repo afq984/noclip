@@ -19,6 +19,7 @@ import (
 
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
+	"github.com/afq984/noclip/internal/hub/boxes/ops"
 )
 
 //go:embed testdata/codex-stdio.txt
@@ -338,6 +339,11 @@ func codexTurn(t *testing.T, bin string, env []string, s codex.Start) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
+	project, err := codex.Project.At(ctx, ops.Host("/home/test"), s.Folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Project = project
 	c, err := codex.Command("/home/test", s)
 	if err != nil {
 		t.Fatal(err)
@@ -422,6 +428,11 @@ func TestRealCodexCommands(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	s := codex.Start{Folder: folder, Instructions: "Fixture instructions.", FullAccess: true}
+	project, err := codex.Project.At(ctx, ops.Host(stdioHome), folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Project = project
 	c, err := codex.Command(stdioHome, s)
 	if err != nil {
 		t.Fatal(err)

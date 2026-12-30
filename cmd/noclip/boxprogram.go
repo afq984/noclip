@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -59,13 +60,19 @@ func installBoxProgram(dataHome string, b []byte) (string, error) {
 	return name, syncDir(dir)
 }
 
-// installMsgProgram publishes b, noclip-msg, as noclip-msg in the programs
-// folder: agents run it by that name. Unlike a box program, a different one
-// replaces it, running boxes' too: it keeps no state, and it speaks to the
-// serving hub.
-func installMsgProgram(dataHome string, b []byte) error {
+// installHubPrograms publishes the programs that speak to the serving hub:
+// noclip-msg, which agents run, and noclip-ops, which the hub runs in boxes.
+// One that fails doesn't keep the other away.
+func installHubPrograms(dataHome string) error {
+	return cmp.Or(installHubProgram(dataHome, "noclip-msg", embeddedMsg), installHubProgram(dataHome, "noclip-ops", embeddedOps))
+}
+
+// installHubProgram publishes b as name in the programs folder. Unlike a box
+// program, a different one replaces it, running boxes' too: it keeps no state,
+// and it is the serving hub's.
+func installHubProgram(dataHome, name string, b []byte) error {
 	if len(b) == 0 {
-		return errors.New("noclip-msg is missing: build noclip with Bazel")
+		return errors.New(name + " is missing: build noclip with Bazel")
 	}
 	dir, err := openPrivate(dataHome, "noclip", "box-programs")
 	if err != nil {
@@ -77,11 +84,11 @@ func installMsgProgram(dataHome string, b []byte) error {
 		return err
 	}
 	defer unix.Close(stage)
-	if checkBoxProgram(dir, "noclip-msg", sha256.Sum256(b)) == nil {
+	if checkBoxProgram(dir, name, sha256.Sum256(b)) == nil {
 		return syncDir(dir)
 	}
-	if err := publish(stage, dir, "noclip-msg", b, 0700, 0); err != nil {
-		return fmt.Errorf("install noclip-msg: %w", err)
+	if err := publish(stage, dir, name, b, 0700, 0); err != nil {
+		return fmt.Errorf("install %s: %w", name, err)
 	}
 	return nil
 }

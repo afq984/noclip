@@ -50,7 +50,7 @@ test("Stop host… says what it ends, and stops it", async ({ page }) => {
   await expect(sheet.locator("h2")).toHaveText("Host · Needs a restart");
   await expect(sheet.locator("p")).toHaveText([
     "Ends every host agent. Unfinished work may be lost; files stay.",
-    "The host starts again with the next agent or Resume.",
+    "The host starts again with the next agent or message.",
   ]);
   // The sheet takes no press for its first moment.
   await page.waitForTimeout(700);

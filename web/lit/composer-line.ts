@@ -2,7 +2,7 @@ import type { Agent } from "../shared/protocol.ts";
 import { takesAgents } from "./agent-start.ts";
 import { messagesWait } from "./agent-stop.ts";
 import { filesHint } from "./box-files.ts";
-import { boxOf, boxOffer, talksTo } from "./boxes.ts";
+import { beforeSendResumes, boxOf, boxOffer, talksTo } from "./boxes.ts";
 import {
   cannotRun,
   commandHint,
@@ -178,6 +178,8 @@ function howItGoes(
       ? "Goes in once the plan is answered"
       : "Goes in once the question is answered";
   }
+  // Said with nothing typed too: an ended agent's field reads as any other's.
+  if (resumeOffered(model, a)) return "Send resumes the agent";
   const list = model.commands.taken(model, a);
   const command = commandOf(model.draft, list);
   const follows = commandHint(model.draft, list);
@@ -203,11 +205,20 @@ function howItGoes(
         : afterTurn;
 }
 
+/** Why a Resume with no message of the user's was refused, as "Stop and resume" can be. What
+ * a message waited for is said under the message. */
+export function resumeNote(model: HubStore, a: Agent) {
+  const trouble = model.boxResumes.of(a)?.trouble;
+  if (!trouble || !resumeOffered(model, a)) return;
+  return model.boxSends.of(a).some((m) => m.resumes) ? undefined : trouble.text;
+}
+
 /** Whether an ended box or host agent can be resumed now. */
 export function resumeOffered(model: HubStore, a: Agent) {
   const box = boxOf(model, a);
   return (
     !!a.driver?.resume &&
+    !beforeSendResumes(model) &&
     takesAgents(model, box) &&
     !(box && model.boxAsks.pending(box) === "delete")
   );
@@ -221,12 +232,9 @@ export function resumeOffered(model: HubStore, a: Agent) {
  *    why it was refused, comes next.
  * 2. Stop: "Stopping…", or why it failed (`stop`). Where Stop stands (`turn`, from turnToStop) and
  *    has nothing to say, there is no line at all: it never meets 3 or 4.
- * 3. **Resume**, for an ended box or host agent the hub offers it for, where the box takes work (so
- *    never while the agent is stopping). Beside it: what became of the last tap, or else `hint`.
- *    A refusal of the hub's stands above the field instead (`above`).
- * 4. **Start box…**, for an agent whose box is stopped and can be started. Beside it: `hint`.
- * 5. Live chat's line.
- * 6. `hint`: why nothing can be sent (`held`, in the order boxHold has), or how Send will go.
+ * 3. **Start box…**, for an agent whose box is stopped and can be started. Beside it: `hint`.
+ * 4. Live chat's line.
+ * 5. `hint`: why nothing can be sent (`held`, in the order boxHold has), or how Send will go.
  *    Where what's typed waits behind a plan or the like (`waitStop`), Stop is beside it.
  */
 export function composerLine(
@@ -265,26 +273,6 @@ export function composerLine(
   const box = boxOf(model, a);
   // The header already says Deleting… and the box takes no more actions.
   if (box && model.boxAsks.pending(box) === "delete") return;
-  if (resumeOffered(model, a)) {
-    const resume = model.boxResumes.of(a);
-    const trouble = resume?.trouble;
-    // While it's under way the button says so, and the line doesn't ask for what was just pressed.
-    if (resume?.waiting) hint = "";
-    // A refusal is long: it stands above the field, and the line keeps to what's short. "Resume
-    // anyway" has nothing to say beside it.
-    if (trouble?.code)
-      return {
-        show: "resume",
-        text: trouble.code === "scan_incomplete" ? "" : hint,
-        above: trouble.text,
-        resume,
-      } as const;
-    return {
-      show: "resume",
-      text: resume?.waiting ? "" : (trouble?.text ?? hint),
-      resume,
-    } as const;
-  }
   // The host starts itself; a box is the user's to start, in its sheet.
   const off = !!model.boxSupport?.off;
   const offer =

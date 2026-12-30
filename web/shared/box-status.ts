@@ -45,8 +45,8 @@ const reasons: Record<Exclude<BoxReason, keyof typeof notes | "unit_active" | "i
   exited: { status: "failed", why: "The box stopped by itself." },
   start_unconfirmed: { status: "starting", why: "Can't confirm whether the box started." },
   stop_unconfirmed: { status: "stopping", why: "Can't confirm that the box has stopped." },
-  stalled: { status: "recovering", why: "An agent's output can't be read. Stop the box, start it, then Resume." },
-  recovery_failed: { status: "recovering", why: "noclip can't reopen this box. Stop it, start it, then Resume." },
+  stalled: { status: "recovering", why: "An agent's output can't be read. Stop the box, start it, then send a message." },
+  recovery_failed: { status: "recovering", why: "noclip can't reopen this box. Stop it, start it, then send a message." },
   closed: { status: "failed", why: "The hub has closed this box. Its log says why; Stop still works." },
 };
 const known = new Set<string>([...Object.keys(notes), ...Object.keys(reasons), "unit_active", "incompatible"]);
@@ -94,13 +94,13 @@ export function driverNote(driver: Driver): string {
   if (driver.state === "stopped") {
     // How it ended, once it has: nothing is left to do about the output that was lost.
     if (driver.reason === "session_moved")
-      return `It switched to another conversation, which noclip doesn't show.${driver.resume ? " Resume returns to this one." : ""}`;
+      return `It switched to another conversation, which noclip doesn't show.${driver.resume ? " A message returns to this one." : ""}`;
     if (driver.reason === "output_lost") return drivers.output_lost;
   }
-  if (driver.loss) return "Some of this agent’s output can’t be read. To go on, stop its box, start it, then Resume.";
+  if (driver.loss) return "Some of this agent’s output can’t be read. To go on, stop its box, start it, then send a message.";
   if (driver.state === "stopping") return "If it doesn't exit, stop its box.";
   // One that noclip has lost track of (lit/driver-word.ts): what to do, on its row.
   if (driver.reason === "stalled" || driver.reason === "session_moved" || driver.reason === "output_unusable")
-    return `Stop it, then ${driver.state === "live" ? "Resume" : "try again"}`;
+    return `Stop it, then ${driver.state === "live" ? "send a message" : "try again"}`;
   return driver.reason ? drivers[driver.reason] : "";
 }

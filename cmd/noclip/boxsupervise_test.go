@@ -247,7 +247,8 @@ exec cat >/dev/null
 	p.c.CloseNow()
 	s.stop()
 	msg := s.root + "/data/noclip/box-programs/noclip-msg"
-	createCheck(t, installMsgProgram(s.root+"/data", []byte("#!/bin/sh\necho unknown command\nexit 1\n")))
+	createCheck(t, installHubProgram(s.root+"/data", "noclip-msg", []byte("#!/bin/sh\necho unknown command\nexit 1\n")))
+	createCheck(t, installHubProgram(s.root+"/data", "noclip-ops", []byte("another hub's")))
 	up()
 	putTestFile(t, home+"/go", "")
 	result := file(home + "/result")
@@ -257,6 +258,9 @@ exec cat >/dev/null
 	}
 	if !bytes.Equal([]byte(file(msg)), embeddedMsg) {
 		t.Fatal("wrong noclip-msg")
+	}
+	if !bytes.Equal([]byte(file(s.root + "/data/noclip/box-programs/noclip-ops")), embeddedOps) {
+		t.Fatal("wrong noclip-ops")
 	}
 }
 
