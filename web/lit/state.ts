@@ -28,16 +28,22 @@ export function fileOf(state: unknown): FilePlace | undefined {
     : undefined;
 }
 
-/** The host's folder that's browsed, as the app shows one, and whose files they are: the agent
- * that its comments go to, or none. */
-export type FilesPlace = { folder: string; m: string; term: string };
+/** The folder that's browsed, as the app shows one, and whose files they are: the agent that its
+ * comments go to, or none. `box`: it's a folder of this box, and else of the host. */
+export type FilesPlace = {
+  folder: string;
+  m: string;
+  term: string;
+  box?: string;
+};
 
 /** The folder that a history entry has over its screen, if it has one. */
 export function filesOf(state: unknown): FilesPlace | undefined {
   const files = (state as { files?: Partial<FilesPlace> } | null)?.files;
   return typeof files?.folder === "string" &&
     typeof files.m === "string" &&
-    typeof files.term === "string"
+    typeof files.term === "string" &&
+    (files.box === undefined || typeof files.box === "string")
     ? (files as FilesPlace)
     : undefined;
 }

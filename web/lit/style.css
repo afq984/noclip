@@ -8310,6 +8310,33 @@ hub-chat-message {
 .folder-sheet p {
   margin-block: 0;
 }
+/* Which of the host and boxes these folders are: part of the sheet's title, as in Files. */
+.sheet > h2:has(+ .folder-place) {
+  margin-bottom: 0;
+}
+.sheet > .folder-place {
+  flex: none;
+  margin: 0 0 var(--space-3);
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Off while a box can't be read, and without a connection. */
+.viewer--files .icon-btn:disabled,
+.folder-line .icon-button:disabled {
+  background: transparent;
+  color: var(--text-muted);
+  opacity: 0.5;
+}
+.folder-box {
+  padding: var(--space-6) var(--space-4);
+}
+.folder-box > p {
+  margin: 0;
+}
 .folder-scroll {
   flex: 1;
   min-height: 0;

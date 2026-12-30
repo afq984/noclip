@@ -33,8 +33,9 @@ export function holding(folder: string) {
 const tooLongFolder = (folder: string) =>
   encodedBytes(homeRelative(folder)) - 2 > boxLimits.folder;
 
-/** Another folder (tasks/file-browser.md). On the host, where the hub lists folders, they're gone
- * through and one can be made; elsewhere the path is typed. */
+/** Another folder (tasks/file-browser.md, box-files-browse.md). Where the hub lists folders,
+ * the host's or a box's, they're gone through, and on the host one can be made; elsewhere the
+ * path is typed. */
 @customElement("hub-folder-sheet")
 export class HubFolderSheet extends SheetElement {
   @property({ attribute: false }) accessor model!: HubStore;
@@ -48,10 +49,13 @@ export class HubFolderSheet extends SheetElement {
   @state() private accessor typed = "";
   /** The user has gone somewhere in the list: from then on the folder is all there is. */
   @state() private accessor past = false;
+  /** Boxes that turned out not to list their folders. */
+  @state() private accessor typedOnly: ReadonlySet<string> = new Set();
   @state() private accessor at: {
     folder?: string;
     asked: string;
     boxHome: boolean;
+    shut?: boolean;
   } = {
     asked: "~",
     boxHome: false,
@@ -69,13 +73,28 @@ export class HubFolderSheet extends SheetElement {
     else this.querySelector("input")?.focus();
   }
   private get offered() {
-    return !!this.model.boxSupport?.folders;
+    const offers = this.model.boxSupport;
+    return !!(offers?.folders || offers?.boxFolders);
   }
-  private get isHost() {
-    return this.model.boxes.find((b) => b.box === this.box)?.kind === "host";
+  private get current() {
+    return this.model.boxes.find((b) => b.box === this.box);
   }
   private get lists() {
-    return this.offered && this.isHost;
+    const offers = this.model.boxSupport;
+    return this.current?.kind === "host"
+      ? !!offers?.folders
+      : !!offers?.boxFolders && !this.typedOnly.has(this.box);
+  }
+  /** Whether the choice of host and boxes shows which of them this is. */
+  private chosen(boxes: Box[]) {
+    return boxes.length > 1 && boxes.some((b) => b.box === this.box);
+  }
+  /** Names the host or box, where the choice doesn't. */
+  private placeLine() {
+    const box = this.current;
+    return box
+      ? html`<p class="folder-place"><bdi>${boxName(box)}</bdi></p>`
+      : nothing;
   }
   /** Escape closes a field of the list first. */
   protected escape() {
@@ -112,7 +131,12 @@ export class HubFolderSheet extends SheetElement {
   }
   private typedForm(boxes: Box[]) {
     const folder = typedFolder(this.typed);
-    return html`${this.targetRow(boxes)} ${this.mounts()}
+    return html`${
+        this.model.boxSupport?.boxFolders && !this.chosen(boxes)
+          ? this.placeLine()
+          : nothing
+      }
+      ${this.targetRow(boxes)} ${this.mounts()}
       <form
         class="new-box-form"
         @submit=${(event: Event) => {
@@ -140,6 +164,7 @@ export class HubFolderSheet extends SheetElement {
       <button
         type="button"
         class="folder-row"
+        ?disabled=${this.lists && this.at.shut}
         @click=${() => this.choose(folder)}
       >
         ${icon("folder")}<span class="folder-name"
@@ -150,9 +175,10 @@ export class HubFolderSheet extends SheetElement {
       </button>
     </li>`;
   }
-  /** A box's mounted folders, above the field where its path would have to be known. */
+  /** A box's mounted folders, above its own, or above the field where a path would have to be
+   * known. */
   private mounts() {
-    const box = this.model.boxes.find((b) => b.box === this.box);
+    const box = this.current;
     const places = box ? mountedPlaces(box) : [];
     if (!places.length) return nothing;
     return html`<h3 class="folder-h" id="mounted">Bind-mounted folders</h3>
@@ -160,10 +186,14 @@ export class HubFolderSheet extends SheetElement {
         ${places.map(({ folder }) => this.folderRow(folder, mountedFrom(box, folder)!))}
       </ul>`;
   }
-  /** At most five other folders an agent ran in on the host, last first. */
+  /** At most five other folders an agent ran in there, last first: not those that New agent
+   * lists, nor the mounted ones. */
   private usedBefore() {
+    const box = this.current;
     const seen = new Set(
-      this.places.filter((p) => p.box === this.box).map((p) => p.folder),
+      [...this.places, ...(box ? mountedPlaces(box) : [])]
+        .filter((p) => p.box === this.box)
+        .map((p) => p.folder),
     );
     const used: string[] = [];
     for (const place of usedPlaces(this.model))
@@ -181,16 +211,19 @@ export class HubFolderSheet extends SheetElement {
         ${used.map((folder) => this.folderRow(folder, shownFolder(folder)))}
       </ul>`;
   }
+  /** Whether the choice of host and boxes stands above the list: until the user has gone
+   * anywhere, and again for "Choose that box above". */
+  private get row() {
+    return !this.past || this.at.boxHome;
+  }
   private browse(boxes: Box[]) {
-    const { folder, asked, boxHome } = this.at;
+    const { folder, asked } = this.at;
     const long = folder !== undefined && tooLongFolder(folder);
     const start =
       this.ticked && this.tickedBox === this.box ? holding(this.ticked) : "~";
     return html`<div class="folder-scroll">
-        ${
-          // "Choose that box above" needs them there again.
-          !this.past || boxHome ? this.targetRow(boxes) : nothing
-        }
+        ${this.row ? this.targetRow(boxes) : nothing}
+        ${this.past ? nothing : this.mounts()}
         ${this.past ? nothing : this.usedBefore()}
         ${keyed(
           this.box,
@@ -200,7 +233,12 @@ export class HubFolderSheet extends SheetElement {
             .start=${start}
             .choosable=${this.targets}
             @moved=${() => (this.past = true)}
-            @at=${(event: CustomEvent) => (this.at = event.detail)}
+            @at=${(event: CustomEvent) => {
+              this.at = event.detail;
+              // A box from before noclip could list them: its path is typed.
+              if (event.detail.older)
+                this.typedOnly = new Set(this.typedOnly).add(this.box);
+            }}
           ></hub-folder-list>`,
         )}
       </div>
@@ -227,7 +265,8 @@ export class HubFolderSheet extends SheetElement {
       html`<h2>${title}</h2>
         ${
           this.lists
-            ? html`<div class="folder-sheet">${this.browse(boxes)}</div>`
+            ? html`${this.row && this.chosen(boxes) ? nothing : this.placeLine()}
+                <div class="folder-sheet">${this.browse(boxes)}</div>`
             : this.typedForm(boxes)
         }`,
     );

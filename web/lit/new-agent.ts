@@ -42,7 +42,9 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor close!: () => void;
   /** Files are dragged over the page. */
   @property({ attribute: false }) accessor dragging = false;
-  @state() private accessor folder = false;
+  /** The box that "Another folder" was opened on, while it's open. It's the sheet's from then
+   * on, whatever becomes of the ticked one. */
+  @state() private accessor folder: string | undefined;
   @state() private accessor choosing = false;
   /** Said until the next Start: the one given up may have happened. */
   @state() private accessor gaveUp = false;
@@ -399,7 +401,9 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
             type="button"
             class="place place--more"
             ?disabled=${held || !targets.length}
-            @click=${() => (this.folder = true)}
+            @click=${() =>
+              (this.folder =
+                targets.find((t) => t === place?.box) ?? targets[0])}
           >
             ${icon("folder")}<span class="place-name">Another folder…</span>
           </button>
@@ -594,15 +598,15 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
           : nothing
       }
       ${
-        this.folder
+        this.folder !== undefined
           ? html`<hub-folder-sheet
               .model=${m}
               .targets=${targets}
-              .box=${targets.find((t) => t === place?.box) ?? targets[0]!}
+              .box=${this.folder}
               .ticked=${place && targets.includes(place.box) ? place.folder : ""}
               .places=${this.listed()}
               @close=${async () => {
-                this.folder = false;
+                this.folder = undefined;
                 await this.updateComplete;
                 this.querySelector("textarea")?.focus();
               }}

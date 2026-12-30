@@ -68,6 +68,7 @@ import "./new-box.ts";
 import "./new-agent.ts";
 import { newAgent, shownFolder, newDraft } from "./agent-start.ts";
 import { reportOf } from "./harness.ts";
+import { inBox } from "./host-file.ts";
 import {
   resumeNote,
   resumeOffered,
@@ -2519,14 +2520,14 @@ export class HubApp extends SignalWatcher(LitElement) {
     </div>`;
   }
   /** What an agent has worked on: the changes it presented, listed in a sheet of their own,
-   * and, of a host agent, its folder's files. */
+   * and its folder's files. */
   private workRow() {
     const m = this.hub,
       a = m.agent;
     if (!a?.box) return nothing;
     const host = boxOf(m, a)?.kind === "host";
     const changes = host ? m.boxSupport?.changes : m.boxSupport?.boxChanges;
-    const browse = host && m.boxSupport?.browse;
+    const browse = host ? m.boxSupport?.browse : m.boxSupport?.boxFolders;
     if (!changes && !browse) return nothing;
     return html`<div class="sheet-changes">
       ${
@@ -2554,6 +2555,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                   folder: shownFolder(a.cwd ?? ""),
                   m: a.m,
                   term: a.term,
+                  ...(host ? {} : { box: a.box!.box }),
                 });
               }}
             >
@@ -2828,15 +2830,21 @@ export class HubApp extends SignalWatcher(LitElement) {
         .back=${m.overBack}
         @close=${() => (m.overBack ? m.backOver() : m.closeOver())}
         @open-folder=${(
-          event: CustomEvent<{ folder: string; replace: boolean }>,
+          event: CustomEvent<{
+            folder: string;
+            replace: boolean;
+            machine: string;
+          }>,
         ) => {
-          // Its comments go to the agent on screen.
+          // Its comments go to the agent on screen. The folder is one of where the file is.
           const a = m.agent ?? subagentOf(m)?.agent;
+          const { machine } = event.detail;
           m.openFiles(
             {
               folder: shownFolder(event.detail.folder),
               m: a?.m ?? "",
               term: a?.term ?? "",
+              ...(inBox(machine) ? { box: machine.slice("box:".length) } : {}),
             },
             !event.detail.replace,
           );

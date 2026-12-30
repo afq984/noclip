@@ -265,6 +265,32 @@ export class MockHub {
   readonly attach = new MockFiles();
   readonly changes = new MockChanges();
   readonly folders = new MockFolders();
+  /** Whether the next welcome says that the hub lists boxes' folders too. */
+  offersBoxFolders = false;
+  /** What each box has, by its ID. */
+  private inBoxes = new Map<string, MockFolders>();
+  /** Boxes the hub lists as running and still can't list the folders of. */
+  readonly unopened = new Map<string, "restart" | "recovering">();
+  inBox(box: string) {
+    let has = this.inBoxes.get(box);
+    if (!has) this.inBoxes.set(box, (has = new MockFolders()));
+    has.page = this.folders.page;
+    return has;
+  }
+  /** `folder.list` of a box (api.md, "A box's folders"). */
+  private listBox(q: Extract<ClientMessage, { t: "folder.list" }>, box: Box): HubMessage {
+    const unavailable = (reason: string): HubMessage =>
+      ({ t: "err", re: q.id, code: "box_unavailable", msg: "box_unavailable", detail: { reason } });
+    if (this.boxes.off) return unavailable("failed");
+    const unlisted = this.unopened.get(box.box);
+    if (unlisted) return unavailable(unlisted);
+    const { status } = fileBoxStatus(box);
+    if (status !== "running") return unavailable(status);
+    const made = this.inBox(box.box).list(q.folder, !!q.hidden, q.after, !!q.files);
+    return "why" in made
+      ? { t: "err", re: q.id, code: folderCode[made.why] ?? "bad_request", msg: made.why, detail: { reason: "folder", ...made } }
+      : { t: "folder.listed", re: q.id, ...made };
+  }
   /** Answers about folders that wait to be let go. */
   private heldFolders: (() => void)[] | undefined;
   holdFolders(hold: boolean) {
@@ -394,7 +420,7 @@ export class MockHub {
     }
     this.agents.push(agent);
   }
-  private addBoxAgent(a: Agent) {
+  addBoxAgent(a: Agent) {
     this.emptyPage(a);
     this.agents.push(a);
     this.delta(a);
@@ -1196,7 +1222,8 @@ export class MockHub {
           ...(this.boxes.removes && this.attach.limits && !this.boxes.off ? { remove: true as const } : {}),
           ...(this.boxes.sendResumes ? { sendResumes: true as const } : {}),
           ...(this.folders.offered && this.boxes.boxes.some((b) => b.kind === "host")
-            ? { folders: true, ...(this.folders.browses ? { browse: true } : {}) } : {}) } } : {}),
+            ? { folders: true, ...(this.folders.browses ? { browse: true } : {}) } : {}),
+          ...(this.offersBoxFolders ? { boxFolders: true } : {}) } } : {}),
       });
       return;
     }
@@ -1295,6 +1322,13 @@ export class MockHub {
       }
       case "folder.list":
       case "folder.create": {
+        const inBox = this.boxes.boxes.find((b) => b.box === q.box && b.kind !== "host");
+        if (inBox && this.offersBoxFolders && q.t === "folder.list") {
+          const reply = this.listBox(q, inBox);
+          if (this.heldFolders) this.heldFolders.push(() => this.emit(c, reply));
+          else this.emit(c, reply);
+          break;
+        }
         if (!this.folders.offered) { err("not_supported"); break; }
         if (!this.boxes.boxes.some((b) => b.box === q.box && b.kind === "host")) { err("bad_request"); break; }
         const create = q.t === "folder.create" ? q : undefined;
@@ -2632,6 +2666,19 @@ export interface MockControl {
   offerFolders(offered: boolean): void;
   /** Whether the next welcome says that the hub lists files too. */
   offerBrowse(offered: boolean): void;
+  /** Whether the next welcome says that the hub lists boxes' folders too. */
+  offerBoxFolders(offered: boolean): void;
+  /** Another box, which the hub has from now on: `upsert` alone only tells the app. */
+  addBox(box: Box): void;
+  /** And an agent of one, with an empty conversation. */
+  addAgent(agent: Agent): void;
+  /** What a box has. */
+  setBoxFolders(box: string, has: Folders): void;
+  /** The next request about a box's folder is refused with this. */
+  refuseBoxFolder(box: string, refusal: FolderRefusal): void;
+  /** What the hub answers for a box's folders while it lists the box as running: that it's from
+   * before noclip could list them, or isn't open yet. Without it, they're listed. */
+  boxUnlisted(box: string, as?: "restart" | "recovering"): void;
   /** Whether the next welcome says that the hub mounts folders into boxes. */
   offerBindMounts(offered: boolean): void;
   /** The next request that names a folder to mount is refused with this. */
@@ -2854,6 +2901,16 @@ export async function createMockTransport(): Promise<Transport> {
     offerSendResumes: (offered) => (hub.boxes.sendResumes = offered),
     offerFolders: (offered) => (hub.folders.offered = offered),
     offerBrowse: (offered) => (hub.folders.browses = offered),
+    offerBoxFolders: (offered) => (hub.offersBoxFolders = offered),
+    addBox: (box) => {
+      hub.boxes.boxes.push(box);
+      hub.upsert([], [box]);
+    },
+    addAgent: (agent) => hub.addBoxAgent(agent),
+    setBoxFolders: (box, has) => hub.inBox(box).set(has),
+    refuseBoxFolder: (box, refusal) => hub.inBox(box).refuse(refusal),
+    boxUnlisted: (box, as) =>
+      void (as ? hub.unopened.set(box, as) : hub.unopened.delete(box)),
     offerBindMounts: (offered) => hub.boxes.offerBindMounts(offered),
     refuseMount: (why) => hub.boxes.refuseMount(why),
     setFolders: (has) => hub.folders.set(has),

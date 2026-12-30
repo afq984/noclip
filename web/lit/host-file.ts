@@ -93,6 +93,8 @@ export function fileDelay(
   model: HubStore,
   machine: string,
   file?: FileContents,
+  /** What waits for the box, in the words. */
+  what = "file",
 ):
   | {
       frame: string;
@@ -127,7 +129,7 @@ export function fileDelay(
     };
   const words = boxNote(box);
   if (words === "Starting…" || words === "Recovering")
-    return { frame, words: frame + ". The file opens when it is." };
+    return { frame, words: frame + `. The ${what} opens when it is.` };
   return { frame: name + ". " + words, heading: name + ".", words };
 }
 
