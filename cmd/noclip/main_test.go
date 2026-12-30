@@ -265,3 +265,20 @@ func TestNonLoopbackTraces(t *testing.T) {
 		})
 	}
 }
+
+func TestUnsupportedSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.toml")
+	for data, want := range map[string]string{
+		"extra = false": "unsupported setting: extra",
+		"other = \"value\"\n[delays]\nunknown = 25": "unsupported setting: other, delays.unknown",
+		"[limits]\ntext_bytes = false":              "invalid positive integer setting: limits.text_bytes",
+	} {
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		c := defaults()
+		if err := readSettings(path, &c); err == nil || err.Error() != want {
+			t.Errorf("%q gave %v, want %s", data, err, want)
+		}
+	}
+}

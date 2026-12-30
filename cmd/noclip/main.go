@@ -53,7 +53,7 @@ func defaults() settings {
 }
 
 // The settings grammar is the TOML subset used by noclip: quoted strings, booleans,
-// positive integers, arrays of strings and machine tables, with sections and inline comments.
+// positive integers, and arrays of strings, with sections and inline comments.
 func readSettings(path string, c *settings) error {
 	f, e := os.Open(path)
 	if errors.Is(e, os.ErrNotExist) {
@@ -65,6 +65,7 @@ func readSettings(path string, c *settings) error {
 	defer f.Close()
 	sc := bufio.NewScanner(f)
 	section := ""
+	var unsupported []string
 	seen := map[string]bool{}
 	for sc.Scan() {
 		line := stripComment(sc.Text())
@@ -120,7 +121,9 @@ func readSettings(path string, c *settings) error {
 			if e = json.Unmarshal([]byte(v), &c.TailscaleLogins); e != nil || !strings.HasPrefix(v, "[") {
 				return errors.New("invalid tailscale_logins")
 			}
-		default:
+		case "attach.image_mib", "attach.text_mib", "attach.message_mib", "attach.store_mib", "attach.per_message",
+			"limits.text_bytes", "limits.queue_per_agent", "delays.needs_you_s", "delays.finished_s", "delays.reminder_s",
+			"retention.notifications_days":
 			n, e := strconv.Atoi(v)
 			if e != nil || n <= 0 || n > 1<<30 {
 				return errors.New("invalid positive integer setting: " + k)
@@ -166,12 +169,18 @@ func readSettings(path string, c *settings) error {
 				c.ReminderDelay = time.Duration(n) * time.Second
 			case "retention.notifications_days":
 				c.Retention.Notifications = time.Duration(min(n, 36500)) * 24 * time.Hour
-			default:
-				return errors.New("unsupported setting: " + k)
 			}
+		default:
+			unsupported = append(unsupported, k)
 		}
 	}
-	return sc.Err()
+	if err := sc.Err(); err != nil {
+		return err
+	}
+	if len(unsupported) > 0 {
+		return errors.New("unsupported setting: " + strings.Join(unsupported, ", "))
+	}
+	return nil
 }
 
 func (c settings) validate() error {

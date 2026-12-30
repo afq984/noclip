@@ -165,7 +165,7 @@ func target(ctx context.Context, c *sql.Conn, s boxSend, open bool) (k child, re
 	return k, reason, err
 }
 
-// welcome.limits, which box messages count apart from terminal sends.
+// Limits advertised in welcome.limits.
 type sendLimits struct {
 	Text, PerAgent int
 	Files          *Attachments // nil while uploads are off
