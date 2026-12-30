@@ -198,6 +198,14 @@ for (const size of sizes) {
           return [all.left < box.left, all.right <= box.right + 1];
         }),
       ).toEqual([true, true]);
+      if (size.name === "phone") {
+        await expect(folder).toBeInViewport();
+        await page.setViewportSize({ width: 360, height: 844 });
+        await expect(folder).not.toBeInViewport();
+        await expect(page.locator(".where-program")).toHaveText(
+          "· Claude Code",
+        );
+      }
     });
 
     test("a folder that no agent became ready in isn't remembered", async ({

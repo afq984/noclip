@@ -1549,11 +1549,14 @@ export class HubApp extends SignalWatcher(LitElement) {
       ${note ? html`<span>(${note})</span>` : nothing}
       <span class="where-rest"
         ><span
-          ><span class="where-program">· ${program}${cwd ? " ·" : ""}</span> ${
+          ><span class="where-program">· ${program}</span> ${
             // Cut at its start, so that the folder's own name stays.
             cwd
-              ? html`<span class="where-folder"
-                  ><bdi dir="ltr">${cwd}</bdi></span
+              ? html`<span class="where-path"
+                  >·
+                  <span class="where-folder"
+                    ><bdi dir="ltr">${cwd}</bdi></span
+                  ></span
                 >`
               : nothing
           }</span

@@ -1479,7 +1479,17 @@ hub-new-agent {
   container-type: inline-size;
 }
 /* A long folder loses its start, as in an open file's head. */
+/* If only a letter would fit, wrap the folder and its dot out of sight. */
 .where-rest > span {
+  flex-wrap: wrap;
+  height: var(--leading-xs);
+}
+.where-path {
+  flex: 1 1 4em;
+  min-width: 0;
+}
+.where-rest > span,
+.where-path {
   display: flex;
   column-gap: 0.25em;
 }
