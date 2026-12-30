@@ -214,7 +214,10 @@ func TestEndedByError(t *testing.T) {
 	says := func(step, text string) string {
 		return update(session, `{"sessionUpdate":"agent_message_chunk","messageId":"`+step+`","content":{"type":"text","text":"`+text+`"}}`)
 	}
-	const failed = "\\n⚠ agent executor error: Error 429, Message: No more.\\n"
+	const (
+		failed = "\\n⚠ agent executor error: Error 429, Message: No more.\\n"
+		again  = "\\n⚠ API error (attempt 1): Error 503, Message: Busy.\\n"
+	)
 	for frames, want := range map[string]string{
 		says("step-1", "I'll look.") + says("step-3", failed):  "failed Error 429, Message: No more.",
 		says("step-1", failed) + says("step-3", "It's there."): "completed ",
@@ -222,6 +225,10 @@ func TestEndedByError(t *testing.T) {
 		// With a Google login the words are others.
 		says("step-1", `\n⚠ RESOURCE_EXHAUSTED (code 429): No more.\n`):     "failed RESOURCE_EXHAUSTED (code 429): No more.",
 		says("step-1", `\n⚠ Authentication expired. Please log back in.\n`): "failed Authentication expired. Please log back in.",
+		// It tried again, and ended without words.
+		says("step-1", again): "completed ",
+		says("step-1", again) + update(session, `{"sessionUpdate":"tool_call","toolCallId":"step-2","kind":"execute","title":"date","status":"in_progress"}`): "completed ",
+		says("step-1", again) + says("step-2", failed): "failed Error 429, Message: No more.",
 		// The model's own words.
 		says("step-1", `\n⚠ Mind the gap.`):                             "completed ",
 		says("step-1", `⚠ Mind the gap.\n`):                             "completed ",

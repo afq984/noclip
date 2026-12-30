@@ -14,6 +14,8 @@ Results preserve the exact stop reason. `end_turn` reports completed, `cancelled
 reports interrupted, and `max_tokens`, `max_turn_requests` and `refusal` report failed.
 A turn that an error stopped also has `end_turn`, and says the error only as its last
 message, in one chunk of the form `\n⚠ …\n`: it reports failed, with those words.
+An error that it tries again after, `API error (attempt …`, stops nothing. 1.6.4 only writes
+those to its file, and says none.
 An unfamiliar reason suspends dispatch.
 EOF leaves an unanswered prompt unresolved.
 `ask_question` ends the turn, and the next prompt is the answer, whatever it says.

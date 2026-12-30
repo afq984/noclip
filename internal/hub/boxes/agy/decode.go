@@ -32,7 +32,10 @@ type state struct {
 // short bounds an ID that the state keeps.
 func short(id string) string { return strings.ToValidUTF8(id[:min(len(id), 256)], "") }
 
-const warning = "⚠ "
+const (
+	warning = "⚠ "
+	retry   = "API error (attempt " // how an error begins that Antigravity tries again after
+)
 
 // says adds a chunk to the message that it continues, or begins one. Only a question's choices
 // come without an ID, all in one chunk.
@@ -40,7 +43,9 @@ func (s *state) says(id, text string) {
 	if id = short(id); id == "" || id != s.Step {
 		s.Step, s.Said, s.SaidBytes = id, nil, 0
 		// An error comes whole, in one chunk of this form. The words in it differ by the kind of login.
-		s.Failed = strings.HasPrefix(text, "\n"+warning) && strings.HasSuffix(text, "\n")
+		// One that it tries again after stops nothing, if it's said at all.
+		why, found := strings.CutPrefix(text, "\n"+warning)
+		s.Failed = found && strings.HasSuffix(why, "\n") && !strings.HasPrefix(why, retry)
 		text = strings.TrimLeft(text, "\n")
 	} else {
 		s.Failed = false
