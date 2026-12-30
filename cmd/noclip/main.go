@@ -10,7 +10,6 @@ import (
 	"flag"
 	"fmt"
 	"github.com/afq984/noclip/internal/box/launch"
-	"github.com/afq984/noclip/internal/fileview"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/admin"
 	"github.com/afq984/noclip/internal/hub/api"
@@ -526,7 +525,7 @@ func run() error {
 	web.handler.Boxes.Changed = host.read
 	web.handler.Boxes.FileOut = host.fileOut
 	if host.hostAgents {
-		web.handler.Boxes.Files = &fileview.Pool{}
+		web.handler.Boxes.Files = (&api.HostFiles{}).Open
 		if host.usable() {
 			picker := boxes.NewFolderBrowser(db, os.Getenv("HOME"), xdg("XDG_DATA_HOME", ".local/share"), xdg("XDG_CONFIG_HOME", ".config"), *dir)
 			web.handler.Boxes.Folders = picker

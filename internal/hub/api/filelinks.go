@@ -30,41 +30,23 @@ const (
 	inlineFile      = 32 << 10
 )
 
-// The host has no coordinator: the hub reads its files itself, under the name of
-// its conversations. hostImage is the largest picture that is shown from there.
+// hostImage is the largest picture served from this computer.
 const (
 	hostMachine = "box:" + launch.HostID
 	hostImage   = 10 << 20
 )
 
-// readsItself says that the hub reads the files of machine: the host agents',
-// and this computer's, whose conversations it reads too, while no coordinator
-// is linked for it and host agents are on.
-func (s *Server) readsItself(machine string) bool {
-	if machine != "local" {
-		return machine == hostMachine
-	}
-	_, linked := s.Coords.Get(machine)
-	return !linked && s.Boxes != nil && s.Boxes.Files != nil
-}
+// HostFiles reads previews and download chunks from this computer. A folder
+// and a file that the user may not read are told apart.
+type HostFiles struct{ fileview.Pool }
 
-// imageLimit is the largest picture of a machine's that is served as one.
-func (s *Server) imageLimit(machine string) int64 {
-	if s.readsItself(machine) {
-		return hostImage
-	}
-	return coordapi.FilePreviewLimit
-}
-
-// readHostFile is readLinkedFile for the host. A folder and a file that the user
-// may not read are told apart.
-func (s *Server) readHostFile(ctx context.Context, path string, offset *int64) coordapi.FileContents {
+func (pool *HostFiles) Open(ctx context.Context, path string, offset *int64) coordapi.FileContents {
 	call, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	done := make(chan coordapi.FileContents, 1)
 	// A read that hangs in the kernel keeps its place in the pool until it ends.
 	go func() {
-		done <- s.Boxes.Files.Read(call, path, func(ctx context.Context) (coordapi.FileContents, error) {
+		done <- pool.Read(call, path, func(ctx context.Context) (coordapi.FileContents, error) {
 			data, err := fileview.Open(ctx, coordapi.FileRead{Path: path, Offset: offset}, hostImage)
 			if errors.Is(err, os.ErrPermission) {
 				return coordapi.FileContents{Error: "denied"}, nil
@@ -104,26 +86,10 @@ func (s *Server) readLinkedFile(ctx context.Context, target fileTarget, offset *
 	if target.inBox() {
 		return coordapi.FileContents{Error: "box_offline"}
 	}
-	if s.readsItself(target.Machine) {
-		if s.Boxes == nil || s.Boxes.Files == nil {
-			return coordapi.FileContents{Error: "offline"}
-		}
-		return s.readHostFile(ctx, target.Path, offset)
-	}
-	coord, ok := s.Coords.Get(target.Machine)
-	if !ok {
+	if (target.Machine != "local" && target.Machine != hostMachine) || s.Boxes == nil || s.Boxes.Files == nil {
 		return coordapi.FileContents{Error: "offline"}
 	}
-	call, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	var data coordapi.FileContents
-	if err := coord.Call(call, "files.read", coordapi.FileRead{Path: target.Path, Offset: offset}, &data); err != nil {
-		if _, online := s.Coords.Get(target.Machine); !online {
-			return coordapi.FileContents{Error: "offline"}
-		}
-		return coordapi.FileContents{Error: "unreadable", Reason: "coordinator could not read the file"}
-	}
-	return data
+	return s.Boxes.Files(ctx, target.Path, offset)
 }
 
 func (x *connection) fileDownloadTicket(target fileTarget) (string, int64) {
@@ -257,7 +223,7 @@ func (s *Server) serveLinkedFile(w http.ResponseWriter, r *http.Request) {
 	media := "application/octet-stream"
 	switch first.Media {
 	case "image/png", "image/jpeg", "image/gif", "image/webp":
-		if first.Size <= s.imageLimit(target.Machine) {
+		if first.Size <= hostImage {
 			media = first.Media
 		}
 	}

@@ -95,7 +95,6 @@ go_test(
         "//internal/box/launch",
         "//internal/box/wire",
         "//internal/coordapi",
-        "//internal/fileview",
         "//internal/hub",
         "//internal/hub/auth",
         "//internal/hub/blob",

@@ -18,14 +18,13 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/coordapi"
-	"github.com/afq984/noclip/internal/fileview"
 	"github.com/afq984/noclip/internal/transcript"
 )
 
 // The hub reads the host's files itself, while host agents are on.
 func TestHostFiles(t *testing.T) {
 	f := newAPI(t)
-	f.s.Boxes = &Boxes{Files: &fileview.Pool{}}
+	f.s.Boxes = &Boxes{Files: (&HostFiles{}).Open}
 	dir := t.TempDir()
 	at := func(name string) string { return filepath.Join(dir, name) }
 	picture := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 2<<20)...)
@@ -85,12 +84,13 @@ func TestHostFiles(t *testing.T) {
 // A file that is slow to read holds up nothing else of its connection.
 func TestSlowFileDoesNotHoldTheConnection(t *testing.T) {
 	f := newAPI(t)
-	f.s.Boxes = &Boxes{Files: &fileview.Pool{}}
+	pool := &HostFiles{}
+	f.s.Boxes = &Boxes{Files: pool.Open}
 	path := filepath.Join(t.TempDir(), "a.go")
 	check(t, os.WriteFile(path, []byte("package a\n"), 0600))
 	// The connection's read waits its turn behind this one.
 	entered, release := make(chan struct{}), make(chan struct{})
-	go f.s.Boxes.Files.Read(context.Background(), path, func(context.Context) (coordapi.FileContents, error) {
+	go pool.Read(context.Background(), path, func(context.Context) (coordapi.FileContents, error) {
 		close(entered)
 		<-release
 		return coordapi.FileContents{}, nil
@@ -122,15 +122,13 @@ func TestSlowFileDoesNotHoldTheConnection(t *testing.T) {
 	}
 }
 
-// This computer's files are the hub's to read while no coordinator is linked
-// for it and host agents are on: its past and subagent conversations name them.
+// Local History and subagent conversations can open files when Host is on.
 func TestLocalFiles(t *testing.T) {
 	f := newAPI(t)
-	f.s.Boxes = &Boxes{Files: &fileview.Pool{}}
+	f.s.Boxes = &Boxes{Files: (&HostFiles{}).Open}
 	path := filepath.Join(t.TempDir(), "big.png")
 	picture := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 2<<20)...)
 	check(t, os.WriteFile(path, picture, 0600))
-	f.fake.SetUp(false) // no coordinator
 	c, _ := connectWelcome(t, f)
 	open := func(id string) map[string]json.RawMessage {
 		send(t, c, map[string]any{"t": "file.open", "id": id, "m": "local", "path": path})
@@ -158,7 +156,7 @@ func TestLocalFiles(t *testing.T) {
 // not in one message that holds up all the others.
 func TestLongTextOverHTTP(t *testing.T) {
 	f := newAPI(t)
-	f.s.Boxes = &Boxes{Files: &fileview.Pool{}}
+	f.s.Boxes = &Boxes{Files: (&HostFiles{}).Open}
 	dir := t.TempDir()
 	long, short := filepath.Join(dir, "long.txt"), filepath.Join(dir, "short.txt")
 	text := []byte(strings.Repeat("a line of it\n", 80_000))
@@ -229,7 +227,7 @@ func TestLongTextOverHTTP(t *testing.T) {
 // which serves no other version.
 func TestPictureFileAddress(t *testing.T) {
 	f := newAPI(t)
-	f.s.Boxes = &Boxes{Files: &fileview.Pool{}}
+	f.s.Boxes = &Boxes{Files: (&HostFiles{}).Open}
 	path := filepath.Join(t.TempDir(), "a.png")
 	picture := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 40<<10)...)
 	check(t, os.WriteFile(path, picture, 0600))
@@ -296,11 +294,10 @@ func TestPictureFileAddress(t *testing.T) {
 	}
 }
 
-// A coordinator that tells no revision with a picture, as an older one, gets an
-// address by time and size, and that address is served.
+// A picture address by time and size alone is also served.
 func TestPictureAddressWithoutRevision(t *testing.T) {
 	f := newAPI(t)
-	f.s.Boxes = &Boxes{Files: &fileview.Pool{}}
+	f.s.Boxes = &Boxes{Files: (&HostFiles{}).Open}
 	path := filepath.Join(t.TempDir(), "a.png")
 	check(t, os.WriteFile(path, []byte("\x89PNG\r\n\x1a\n"), 0600))
 	c, _ := connectWelcome(t, f)

@@ -16,21 +16,22 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/coordapi"
-	"github.com/afq984/noclip/internal/fileview"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes"
 )
 
 func TestBoxFileRoute(t *testing.T) {
 	f := newAPI(t)
-	var calls, coords atomic.Int32
-	f.fake.Handler = func(context.Context, string, any, any) error { coords.Add(1); return nil }
+	var calls, host atomic.Int32
 	b := hub.Box{Box: "b", Label: "work", Phase: "running"}
 	f.s.State.Box(b)
 	text := bytes.Repeat([]byte("<html>"), 9000)
 	v := "i." + strings.Repeat("a", 64) + "." + strings.Repeat("b", 64)
 	var replaced atomic.Bool
-	f.s.Boxes = &Boxes{FileOut: func(ctx context.Context, id string, q boxes.FileRequest) boxes.FileResult {
+	f.s.Boxes = &Boxes{Files: func(context.Context, string, *int64) coordapi.FileContents {
+		host.Add(1)
+		return coordapi.FileContents{}
+	}, FileOut: func(ctx context.Context, id string, q boxes.FileRequest) boxes.FileResult {
 		calls.Add(1)
 		if id != "b" {
 			t.Errorf("routed to %s", id)
@@ -126,8 +127,8 @@ func TestBoxFileRoute(t *testing.T) {
 	if w := request(download, ""); w.Code != 503 {
 		t.Fatal(w.Code)
 	}
-	if calls.Load() != before || coords.Load() != 0 {
-		t.Fatal(calls.Load(), before, coords.Load())
+	if calls.Load() != before || host.Load() != 0 {
+		t.Fatal(calls.Load(), before, host.Load())
 	}
 	b.Phase = "running"
 	f.s.State.Box(b)
@@ -311,7 +312,7 @@ func TestBoxFileSamePath(t *testing.T) {
 	for _, id := range []string{"first", "second"} {
 		f.s.State.Box(hub.Box{Box: id, Label: id, Phase: "running"})
 	}
-	f.s.Boxes = &Boxes{Files: &fileview.Pool{}, FileOut: func(_ context.Context, id string, q boxes.FileRequest) boxes.FileResult {
+	f.s.Boxes = &Boxes{Files: (&HostFiles{}).Open, FileOut: func(_ context.Context, id string, q boxes.FileRequest) boxes.FileResult {
 		if q.Path != path {
 			t.Error(q.Path)
 		}
