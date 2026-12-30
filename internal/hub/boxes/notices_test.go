@@ -69,6 +69,9 @@ func newPlayers(t *testing.T) *players {
 		"wait "*) wait "${out#wait }";; "play "*) play "${out#play }";; exit) exit 0;;
 		"new session") read -r sid </proc/sys/kernel/random/uuid;;
 		"hear answer") read -r out <&3; printf '%s\n' "$out";;
+		"hear interrupt") while read -r out <&3; do case $out in *'"subtype":"interrupt"'*) break;; esac; done
+			id=${out#*\"request_id\":\"}; id=${id%%\"*}
+			printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{}}}\n' "$id";;
 		*) printf '%s\n' "$out" | sed "s/UUID/$v/g; s/SID/$sid/g";; esac; done <"$dir/$1"; }
 	exec 3<&0
 	while read -r line; do

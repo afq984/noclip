@@ -15,7 +15,12 @@ import (
 // resumes in which none did.
 func TestInterrupted(t *testing.T) {
 	f := newPlayers(t)
-	f.play(t, "busy", opens, "wait never")
+	// As Claude Code does: it answers the interrupt, of a Stop or the user's, and
+	// ends the turn. "silent" is one that goes without a word.
+	f.play(t, "busy", opens, "hear interrupt", abortedAt)
+	f.play(t, "silent", opens, "wait never")
+	f.play(t, "late", opens, "hear interrupt", says("done"))
+	f.play(t, "failed", opens, `{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["no"],"terminal_reason":"api_error","session_id":"SID"}`)
 	f.play(t, "dies", opens, "exit")
 	f.play(t, "bad", opens, "not JSON")
 	for i, box := range []string{launch.HostID, f.made} {
@@ -159,7 +164,7 @@ func TestInterruptedCodex(t *testing.T) {
 	id := f.ids[0]
 	f.agent(t, id, "a", idles)
 	f.ready(t, id, "a")
-	i := codexIntent(t, "x", map[string]string{"thread": thread1, "says-prompt": codexTurn(thread1, "one", "inProgress"), "until-prompt": ""})
+	i := codexIntent(t, "x", map[string]string{"thread": thread1, "says-prompt": codexTurn(thread1, "one", "inProgress"), "until-prompt": "", "says-interrupt": codexTurn(thread1, "one", "interrupted")})
 	first := StartMessage{RID: randomRID(), Text: "Go."}
 	i.Source, i.Message = agentSource+"a", first.digest()
 	by := AgentRequest{Box: id, Agent: "a", Run: f.childOf(t, id, "a").Job}
@@ -176,5 +181,66 @@ func TestInterruptedCodex(t *testing.T) {
 	check(t, err)
 	if got.Interrupted != "user" {
 		t.Fatalf("interrupted %q", got.Interrupted)
+	}
+}
+
+// A Stop cuts off the turn that it ends. One that completed as the Stop came, and
+// one that ended before it, weren't cut.
+func TestStopInTurn(t *testing.T) {
+	f := newPlayers(t)
+	f.play(t, "busy", opens, "hear interrupt", abortedAt)
+	f.play(t, "silent", opens, "wait never")
+	f.play(t, "late", opens, "hear interrupt", says("done"))
+	f.play(t, "failed", opens, `{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["no"],"terminal_reason":"api_error","session_id":"SID"}`)
+	for name, c := range map[string]struct {
+		text      string
+		interrupt bool // the user's, which ends the turn before the Stop
+		want      string
+	}{
+		"answered":    {"@busy", false, "user"},
+		"silent":      {"@silent", false, "user"},
+		"completed":   {"@late", false, ""},
+		"failed":      {"@failed", false, ""},
+		"interrupted": {"@busy", true, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			id := launch.HostID
+			a := f.owner(t, id, name)
+			send := func(q Send) {
+				t.Helper()
+				q.Device, q.RID, q.Box, q.Agent, q.Run = "dev_phone", randomRID(), id, a.Agent, f.driverOf(t, id, a.Agent).Run
+				s, err := f.m.Send(t.Context(), q, 1<<10, 8)
+				check(t, err)
+				if s.Reason != "" {
+					t.Fatal(s.Reason)
+				}
+			}
+			read := func() (turn, interrupted string) {
+				t.Helper()
+				got, err := readAgent(t.Context(), f.db, id, a.Agent)
+				check(t, err)
+				return got.Turn, got.Interrupted
+			}
+			send(Send{Kind: "text", Text: c.text})
+			if c.text == "@failed" {
+				until(t, "the turn to fail", func() bool {
+					return count(t, f.db, "box_events WHERE kind='result' AND CAST(payload AS TEXT)->>'terminal'='api_error'") > 0
+				})
+			} else {
+				until(t, "an open turn", func() bool { turn, _ := read(); return turn != "" })
+			}
+			if c.interrupt {
+				turn, _ := read()
+				send(Send{Kind: "interrupt", Turn: turn})
+			}
+			if c.interrupt || c.text == "@failed" {
+				until(t, "no open turn", func() bool { turn, _ := read(); return turn == "" })
+			}
+			check(t, f.m.StopAgent(t.Context(), AgentStop{Device: "dev_phone", Key: "stop/" + name, Box: id, Agent: a.Agent, Run: f.driverOf(t, id, a.Agent).Run}))
+			f.ended(t, id, a.Agent)
+			if _, got := read(); got != c.want {
+				t.Fatalf("interrupted %q, want %q", got, c.want)
+			}
+		})
 	}
 }

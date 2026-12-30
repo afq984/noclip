@@ -95,13 +95,14 @@ func TestCodexStopped(t *testing.T) {
 		sent  string
 		want  Turns
 		turn  string // which has no result
+		cut   string // who cut it off
 	}{
 		"working": {map[string]string{"says-thread": begins, "says-interrupt": codexTurn(thread1, "one", "interrupted")}, " turn/interrupt",
-			Turns{Stopped: true, Last: "interrupted"}, ""},
+			Turns{Stopped: true, Last: "interrupted"}, "", "user"},
 		"late": {map[string]string{"says-thread": begins, "fails-interrupt": "", "says-interrupt": codexTurn(thread1, "one", "completed")}, " turn/interrupt",
-			Turns{Stopped: true, Succeeded: true, Last: "done"}, ""},
-		"silent": {map[string]string{"says-thread": begins, "exits-interrupt": ""}, " turn/interrupt", Turns{Stopped: true, Last: "done"}, "one"},
-		"idle":   {nil, "", Turns{Stopped: true, Last: "done"}, ""},
+			Turns{Stopped: true, Succeeded: true, Last: "done"}, "", ""},
+		"silent": {map[string]string{"says-thread": begins, "exits-interrupt": ""}, " turn/interrupt", Turns{Stopped: true, Last: "done"}, "one", "user"},
+		"idle":   {nil, "", Turns{Stopped: true, Last: "done"}, "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			threads++
@@ -127,6 +128,9 @@ func TestCodexStopped(t *testing.T) {
 			}
 			if got, err := ReadTurns(t.Context(), f.db, id, f.childOf(t, id, name).Job, 1); err != nil || got != a.want {
 				t.Errorf("its turns %+v (%v), want %+v", got, err, a.want)
+			}
+			if got, err := readAgent(t.Context(), f.db, id, name); err != nil || got.Interrupted != a.cut {
+				t.Errorf("interrupted %q (%v), want %q", got.Interrupted, err, a.cut)
 			}
 		})
 	}

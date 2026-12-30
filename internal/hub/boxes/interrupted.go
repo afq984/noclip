@@ -1,7 +1,7 @@
 package boxes
 
 // Work that was cut off (api.md, "Cut-off work"): a run that ended with a turn
-// open, which the records keep for good.
+// open, or whose last turn a Stop ended. The records keep both.
 
 import (
 	"context"
@@ -18,6 +18,20 @@ const runBefore = `SELECT coalesce(s.origin_job,''),s.origin_turn IS NOT NULL,
 	EXISTS (SELECT 1 FROM box_events e WHERE e.box=s.box AND e.instance=s.instance AND e.process=s.process
 		AND e.kind='result' AND e.decision='applied')
 	FROM ` + starts + ` s WHERE s.box=?1 AND s.job=?2`
+
+// stoppedTurn says that a Stop ended the last turn of run ?2: the run was asked to
+// stop, with an interrupt, and its last result is of a turn that was aborted and
+// that no Interrupt of the user's was for. Claude Code's result then has a
+// terminal reason, Codex's a status. A turn that completed as the Stop came isn't
+// one, and Codex mostly exits before it says anything, which leaves the turn open.
+var stoppedTurn = `SELECT EXISTS (SELECT 1 FROM box_requests r WHERE r.box=?1 AND r.job=?2 AND r.kind='stop' AND r.state='dispatched')
+	AND coalesce((SELECT CASE WHEN json_valid(CAST(e.payload AS TEXT))
+			THEN coalesce(CAST(e.payload AS TEXT)->>'terminal','') GLOB 'aborted*' OR CAST(e.payload AS TEXT)->>'status' IS 'interrupted' ELSE 0 END
+			AND NOT EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.job=s.job AND r.kind='interrupt'
+				AND CASE WHEN ` + tookLate + ` THEN ` + hitTurn + `=e.turn ELSE r.turn=e.turn END)
+		FROM box_starts s CROSS JOIN box_events e ON e.box=s.box AND e.instance=s.instance AND e.process=s.process AND e.stream='stdout'
+		WHERE s.box=?1 AND s.job=?2 AND e.kind='result' AND e.decision='applied'
+		ORDER BY e.end_offset DESC, e.ordinal DESC LIMIT 1),0)`
 
 // cutBy says who ended run ?2, by what userStopped asks of a driver row and what
 // makes a driver read as cut off by noclip.
@@ -44,12 +58,20 @@ func interrupted(ctx context.Context, db *store.Store, box, agent string) (strin
 }
 
 // cutBefore is who cut off the work before the run job, going back from it to the
-// last run in which a turn ended. A turn that ended in job itself counts unless
+// last run in which a turn ended of itself. What job itself did counts unless
 // within says that the question is about what was before job's first message.
 func cutBefore(ctx context.Context, db *store.Store, box, job string, within bool) (string, error) {
 	for runs := 0; job != "" && runs < 100; runs++ {
 		var before string
-		var cut, ended bool
+		var cut, ended, stopped bool
+		if !within || runs > 0 {
+			if err := db.DB.QueryRowContext(ctx, stoppedTurn, box, job).Scan(&stopped); err != nil {
+				return "", err
+			}
+			if stopped {
+				return who(ctx, db, box, job)
+			}
+		}
 		switch err := db.DB.QueryRowContext(ctx, runBefore, box, job).Scan(&before, &cut, &ended); {
 		case errors.Is(err, sql.ErrNoRows) || err == nil && ended && !(within && runs == 0):
 			return "", nil
