@@ -4,18 +4,12 @@ import (
 	"testing"
 
 	"github.com/afq984/noclip/internal/hub"
-	"github.com/afq984/noclip/internal/hub/store"
 )
 
 // What is recalled reaches an agent whether it is listed before or after, and
 // never replaces what the hub has seen itself.
 func TestRecalled(t *testing.T) {
-	db, err := store.Open(t.TempDir() + "/s")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
-	r := New(db)
+	r := New()
 	r.Box(hub.Box{Box: "b", Phase: "running"})
 	agent := func(term, run, status string, since int64) hub.Agent {
 		return hub.Agent{M: "box:b", Term: term, Status: status, Since: since, AsOf: since, Driver: &hub.Driver{Run: run, State: "live"}}
@@ -37,7 +31,7 @@ func TestRecalled(t *testing.T) {
 	r.Recalled("b", "new", "r", "Edit a", "All done.", 100, nil)
 	// The turn it saw begin has said nothing: the file's reply is of before.
 	for term, want := range map[string]string{"stepped": `{"src":"step","text":"Edit now"}`, "new": ""} {
-		if a, _, _ := r.Get("box:b", term); string(a.Line2) != want {
+		if a, _ := r.Get("box:b", term); string(a.Line2) != want {
 			t.Error(term, string(a.Line2))
 		}
 	}
@@ -54,7 +48,7 @@ func TestRecalled(t *testing.T) {
 		"seen":  {7, `{"src":"reply","text":"Newer."}`},
 		"moved": {0, `{"src":"reply","text":"All done."}`},
 	} {
-		a, _, _ := r.Get("box:b", term)
+		a, _ := r.Get("box:b", term)
 		if a.Since != want.since || a.AsOf != want.since {
 			t.Error(term, a.Since, a.AsOf)
 		}
@@ -67,12 +61,7 @@ func TestRecalled(t *testing.T) {
 // One that asked before this hub has waited since then, as far as the file
 // says when.
 func TestRecalledQuestions(t *testing.T) {
-	db, err := store.Open(t.TempDir() + "/s")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
-	r := New(db)
+	r := New()
 	r.Box(hub.Box{Box: "b", Phase: "running"})
 	waits := func(term string) hub.Agent {
 		return hub.Agent{M: "box:b", Term: term, Status: "blocked", Driver: &hub.Driver{Run: "r", State: "live"},
@@ -85,7 +74,7 @@ func TestRecalledQuestions(t *testing.T) {
 	r.Recalled("b", "late", "r", "", "", 900, asked("late"))
 	r.Recalled("b", "unknown", "r", "", "", 900, nil)
 	for term, want := range map[string][3]int64{"early": {100, 100, 200}, "late": {100, 100, 200}, "unknown": {}} {
-		a, _, _ := r.Get("box:b", term)
+		a, _ := r.Get("box:b", term)
 		if got := [3]int64{a.Since, a.Questions[0].Since, a.Questions[1].Since}; got != want || a.AsOf != want[0] {
 			t.Error(term, got, a.AsOf)
 		}

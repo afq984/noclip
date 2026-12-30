@@ -5,19 +5,18 @@ import (
 	"testing"
 
 	"github.com/afq984/noclip/internal/hub"
-	"github.com/afq984/noclip/internal/hub/hubtest"
 	"github.com/afq984/noclip/internal/hub/state"
 )
 
 // Another program in an agent's session is told of the run it was seen for, and
 // only while that is live.
 func TestElsewhere(t *testing.T) {
-	r := state.New(hubtest.Store(t))
+	r := state.New()
 	a := lineAgent(1, "idle")
 	p := newPhone(t, r, a)
 	want := func(when string, sent int, want *hub.BoxElsewhere) {
 		t.Helper()
-		got, _, _ := r.Get(a.M, a.Term)
+		got, _ := r.Get(a.M, a.Term)
 		if news, _ := p.news(t); len(news) != sent || !reflect.DeepEqual(got.Elsewhere, want) {
 			t.Errorf("%s: sent %q, reads %+v", when, news, got.Elsewhere)
 		}

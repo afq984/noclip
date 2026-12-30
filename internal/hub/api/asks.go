@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"log"
 
-	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/state"
 )
@@ -30,5 +29,5 @@ func (x *connection) ask(id string, req map[string]json.RawMessage) {
 	x.reply(id, struct {
 		T string `json:"t"`
 		state.AskDetail
-	}{"ask.detail", state.DetailOf(dialog, agentwire.AskOpen{Input: json.RawMessage(`{}`), Questions: parts})}, 0)
+	}{"ask.detail", state.DetailOf(dialog, parts)}, 0)
 }

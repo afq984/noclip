@@ -28,8 +28,7 @@ func boxAgent(box string, i int, ended bool) hub.Agent {
 // listed is a list of every sort of record: agents in boxes,
 // ended or not, with questions of 3 KiB and names of every length.
 func listed(n int) state.Snapshot {
-	s := state.Snapshot{T: "agents.snapshot", Epoch: "e", V: 7,
-		ApprovalDefaults: []hub.ApprovalDefault{{}}, Machines: []hub.Machine{{M: "local", Label: "here"}}}
+	s := state.Snapshot{T: "agents.snapshot", Epoch: "e", V: 7}
 	for i := range 40 {
 		s.Boxes = append(s.Boxes, hub.Box{Box: fmt.Sprintf("b-%016x", i), Label: strings.Repeat("l", 64), Harnesses: []string{"claude"}, Phase: "running"})
 	}
@@ -78,15 +77,14 @@ func TestPages(t *testing.T) {
 			if len(b) > 64<<10 {
 				t.Fatal("page", i, "of", n, "agents is", len(b), "bytes")
 			}
-			if p.Epoch != "e" || p.V != 7 || p.More != (i < len(out)-1) || (p.T == "agents.snapshot") != (i == 0) || (p.ApprovalDefaults != nil) != (i == 0) {
+			if p.Epoch != "e" || p.V != 7 || p.More != (i < len(out)-1) || (p.T == "agents.snapshot") != (i == 0) {
 				t.Fatalf("page %d of %d: %s", i, len(out), b[:min(len(b), 200)])
 			}
-			got.Machines = append(got.Machines, p.Machines...)
 			got.Boxes = append(got.Boxes, p.Boxes...)
 			got.Agents = append(got.Agents, p.Agents...)
 		}
-		if string(raw(got.Machines)) != string(raw(s.Machines)) || string(raw(got.Boxes)) != string(raw(s.Boxes)) {
-			t.Fatal("machines or boxes lost, repeated or out of order")
+		if string(raw(got.Boxes)) != string(raw(s.Boxes)) {
+			t.Fatal("boxes lost, repeated or out of order")
 		}
 		if len(got.Agents) != len(want) || len(want) > 0 && string(raw(got.Agents)) != string(raw(want)) {
 			t.Fatal("agents lost, repeated or out of order:", len(got.Agents), "of", len(want))

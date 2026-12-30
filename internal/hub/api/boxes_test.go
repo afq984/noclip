@@ -814,7 +814,7 @@ func TestBoxDelete(t *testing.T) {
 	b.Phase = "deleting"
 	f.s.State.Box(b)
 	f.s.State.BoxAgents(b.Box, []hub.Agent{a})
-	_, listed, _ := f.s.State.Get(a.M, a.Term)
+	_, listed := f.s.State.Get(a.M, a.Term)
 	if d := read(t, c); len(get[[]hub.AgentRef](d, "remove")) != 1 || listed {
 		t.Fatal(d)
 	}

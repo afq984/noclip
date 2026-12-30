@@ -369,7 +369,7 @@ func run() error {
 	if e != nil {
 		return e
 	}
-	registry := state.New(db)
+	registry := state.New()
 	// before anything changes a box
 	host := &hubBoxes{db: db, off: off, hostAgents: cfg.HostAgents}
 	host.tell, host.read = tellBox(db, registry, host)

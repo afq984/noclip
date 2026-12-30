@@ -26,7 +26,7 @@ import (
 // from there while the driver still says so, as only its name and whether it's removed can change
 // before the next run. An agent whose records can't be read stays as told has it,
 // stale unless it had ended, or is left out, and bad says which. err means that no list could be made.
-func Agents(ctx context.Context, db *store.Store, box string, told func(m, term string) (hub.Agent, bool, bool)) (out []hub.Agent, bad, err error) {
+func Agents(ctx context.Context, db *store.Store, box string, told func(m, term string) (hub.Agent, bool)) (out []hub.Agent, bad, err error) {
 	if installed, err := hasTables(ctx, db); !installed {
 		return nil, nil, err
 	}
@@ -36,7 +36,7 @@ func Agents(ctx context.Context, db *store.Store, box string, told func(m, term 
 	}
 	said, bad := readSaid(ctx, db, box)
 	for _, d := range drivers {
-		old, had, _ := told("box:"+box, d.agent)
+		old, had := told("box:"+box, d.agent)
 		old.Elsewhere = said[d.agent].app() // the only news there can be of an ended one
 		if had && d.disposition == "ended" && old.Driver.Ended() && old.Driver.Run == d.job && old.Name == d.name && old.Removed == d.removed {
 			out = append(out, old)

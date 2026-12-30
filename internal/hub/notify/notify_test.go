@@ -24,7 +24,7 @@ func TestSnoozePrivacyAndSubscriptionExpiry(t *testing.T) {
 	s := hubtest.Store(t)
 	auth := hubtest.Auth(t, s)
 	device, _ := hubtest.Pair(t, auth, "Phone")
-	st := state.New(s)
+	st := state.New()
 	var status atomic.Int32
 	status.Store(410)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(int(status.Load())) }))

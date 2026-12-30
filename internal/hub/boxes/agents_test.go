@@ -98,7 +98,7 @@ func TestAgentsStatus(t *testing.T) {
 	var app hub.Agent
 	read := func(status string, completions int64, turn, timed bool) {
 		t.Helper()
-		got, bad, err := Agents(t.Context(), p.db, p.b.ID, func(string, string) (hub.Agent, bool, bool) { return app, app.Term != "", false })
+		got, bad, err := Agents(t.Context(), p.db, p.b.ID, func(string, string) (hub.Agent, bool) { return app, app.Term != "" })
 		check(t, errors.Join(bad, err))
 		a := got[0]
 		if a.Status != status || a.CompletionSeq != completions || (a.Turn != "") != turn || (a.Since != 0) != timed || a.AsOf != a.Since {
@@ -162,7 +162,7 @@ func TestAgentsQuestions(t *testing.T) {
 	var app hub.Agent
 	read := func() hub.Agent {
 		t.Helper()
-		got, bad, err := Agents(t.Context(), p.db, p.b.ID, func(string, string) (hub.Agent, bool, bool) { return app, app.Term != "", false })
+		got, bad, err := Agents(t.Context(), p.db, p.b.ID, func(string, string) (hub.Agent, bool) { return app, app.Term != "" })
 		check(t, errors.Join(bad, err))
 		app = got[0]
 		return app
@@ -411,7 +411,7 @@ func TestAgentsBackground(t *testing.T) {
 			app.Since, app.AsOf = 1, 1
 		}
 		before := time.Now().UnixMilli()
-		got, bad, err := Agents(t.Context(), p.db, p.b.ID, func(string, string) (hub.Agent, bool, bool) { return app, app.Term != "", false })
+		got, bad, err := Agents(t.Context(), p.db, p.b.ID, func(string, string) (hub.Agent, bool) { return app, app.Term != "" })
 		check(t, errors.Join(bad, err))
 		a := got[0]
 		if a.Status != status || a.CompletionSeq != completions || !reflect.DeepEqual(a.Background, background) ||
@@ -458,7 +458,7 @@ func TestAgentsWithoutBoxes(t *testing.T) {
 	}
 }
 
-func untold(string, string) (hub.Agent, bool, bool) { return hub.Agent{}, false, false }
+func untold(string, string) (hub.Agent, bool) { return hub.Agent{}, false }
 
 // An ended run isn't read again, and a record that can't be read hides no other
 // agent and takes nothing from what the app has of its own.
@@ -471,7 +471,7 @@ func TestAgentsReadAgain(t *testing.T) {
 	app := map[string]hub.Agent{}
 	read := func(wantBad string) string {
 		t.Helper()
-		got, bad, err := Agents(t.Context(), f.db, b.ID, func(_, id string) (hub.Agent, bool, bool) { a, ok := app[id]; return a, ok, false })
+		got, bad, err := Agents(t.Context(), f.db, b.ID, func(_, id string) (hub.Agent, bool) { a, ok := app[id]; return a, ok })
 		check(t, err)
 		if (bad == nil) != (wantBad == "") || bad != nil && !strings.Contains(bad.Error(), "agent "+wantBad+":") {
 			t.Fatal("bad", bad)

@@ -18,9 +18,9 @@ func TestSetRemoved(t *testing.T) {
 		has := map[string]hub.Agent{} // the app
 		listed := func() hub.Agent {
 			t.Helper()
-			all, bad, err := Agents(ctx, f.db, box, func(_, term string) (hub.Agent, bool, bool) {
+			all, bad, err := Agents(ctx, f.db, box, func(_, term string) (hub.Agent, bool) {
 				a, ok := has[term]
-				return a, ok, true
+				return a, ok
 			})
 			check(t, bad)
 			check(t, err)

@@ -3,9 +3,8 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "state",
     srcs = [
-        "approvals.go",
+        "detail.go",
         "elsewhere.go",
-        "exact.go",
         "lines.go",
         "state.go",
     ],
@@ -13,9 +12,7 @@ go_library(
     visibility = ["//:__subpackages__"],
     deps = [
         "//internal/agentwire",
-        "//internal/coordapi",
         "//internal/hub",
-        "//internal/hub/store",
         "//internal/transcript",
     ],
 )
@@ -24,8 +21,8 @@ go_test(
     name = "state_test",
     srcs = [
         "catchup_test.go",
+        "detail_test.go",
         "elsewhere_test.go",
-        "exact_test.go",
         "left_test.go",
         "lines_test.go",
         "recall_test.go",
@@ -34,10 +31,6 @@ go_test(
     embed = [":state"],
     deps = [
         "//internal/agentwire",
-        "//internal/coordapi",
         "//internal/hub",
-        "//internal/hub/hubtest",
-        "//internal/hub/notify",
-        "//internal/hub/store",
     ],
 )

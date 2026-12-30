@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/afq984/noclip/internal/hub"
-	"github.com/afq984/noclip/internal/hub/hubtest"
 	"github.com/afq984/noclip/internal/hub/state"
 )
 
@@ -23,7 +22,7 @@ func boxed(n int) (out []hub.Agent) {
 // What an app lacks comes as deltas unless one is too big, or they are too much,
 // and then as the list. An app that comes back gets the smaller of the two.
 func TestCatchupSendsDeltasOrTheList(t *testing.T) {
-	r := state.New(hubtest.Store(t))
+	r := state.New()
 	box := hub.Box{Box: "b-1", Harnesses: []string{}, Phase: "running"}
 	r.Box(box)
 	at := func() int64 { return r.Catchup("", 0)[0].(state.Snapshot).V }

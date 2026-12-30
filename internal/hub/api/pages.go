@@ -16,7 +16,7 @@ import (
 const pageBytes, pagesQueued = 64 << 10, 1 << 20
 
 // pages cuts a snapshot into messages of at most pageBytes, all at its epoch and
-// v. They take whole records: machines and boxes first, then agents whose run
+// v. They take whole records: boxes first, then agents whose run
 // hasn't ended or whose turn is unknown, then ended ones. A record too big for a
 // page is alone on one.
 func pages(s state.Snapshot) []state.Snapshot {
@@ -30,9 +30,9 @@ func pages(s state.Snapshot) []state.Snapshot {
 	size := func(v any) int { b, _ := json.Marshal(v); return len(b) + 1 } // with its comma
 	const keys = 32                                                        // room for `"boxes":[]` and `"more":true`
 
-	next := state.Snapshot{T: "agents.page", Epoch: s.Epoch, V: s.V, Machines: []hub.Machine{}, Agents: []hub.Agent{}}
+	next := state.Snapshot{T: "agents.page", Epoch: s.Epoch, V: s.V, Agents: []hub.Agent{}}
 	first := next
-	first.T, first.ApprovalDefaults = s.T, s.ApprovalDefaults
+	first.T = s.T
 	out, room, empty := []state.Snapshot{first}, pageBytes-size(first)-keys, true
 	add := func(record any, put func(*state.Snapshot)) {
 		n := size(record)
@@ -42,9 +42,6 @@ func pages(s state.Snapshot) []state.Snapshot {
 		}
 		put(&out[len(out)-1])
 		room, empty = room-n, false
-	}
-	for _, m := range s.Machines {
-		add(m, func(p *state.Snapshot) { p.Machines = append(p.Machines, m) })
 	}
 	for _, b := range s.Boxes {
 		add(b, func(p *state.Snapshot) { p.Boxes = append(p.Boxes, b) })

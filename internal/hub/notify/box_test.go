@@ -55,7 +55,7 @@ func newBoxRig(t *testing.T) *boxRig {
 
 // restart is the hub starting again: only the store stays.
 func (r *boxRig) restart() {
-	r.st = state.New(r.db)
+	r.st = state.New()
 	r.st.Box(hub.Box{Box: "b-1", Label: "web", Harnesses: []string{}, Phase: "running"})
 	r.n = New(r.db, r.st, r.sender)
 	// A turn of the user's is in the first reading of new turns after it.
