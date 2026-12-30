@@ -272,7 +272,7 @@ and the button don't say: a check that failed, a setup that failed, an unconfirm
 "No agents." is said of a running box the hub is in touch with. A phase the app doesn't know reads
 "Unknown", and a reason it doesn't know adds nothing.
 
-**Start and Stop.** A heading's ⋯ opens the box's sheet: its name, its state and one action; with
+**Start and Stop.** A heading's ⋯ opens the box's sheet: its name, its state and its actions. With
 no action, or boxes off, there is no ⋯. Stop is only there, so the sheet is the confirmation; above
 the button it says what would end, counting only agents that still run, one that waits for an answer
 as unfinished: "3 agents running, 2 with unfinished work. It may be lost; files stay.", or "2 agents
@@ -282,6 +282,9 @@ with "Can't tell what's running. Unfinished work may be lost; files stay." A
 box that waits for the user also has a quiet button under its heading: **Start** (stopped, failed, not installed),
 **Stop…**, which opens the sheet with the reason (needs a restart, still running, closed, an
 unconfirmed Stop), or **Check again**, which sends a start (an unconfirmed Start, a failed check).
+A running box with no warning offers **Restart box…** after the login row even if no folders
+need a restart. It opens the same confirmation as Restart under Bind-mounted folders. Offline,
+the confirmation says "Needs a live connection" and the action is disabled.
 Start never asks. After a press, Start turns into "Starting…" and Stop closes the sheet with the
 heading at "Stopping…", until the hub's state takes over; its reply can come before its list does. A
 refusal adds nothing, since the box's state says it, except `setup`: "Couldn't start: ‹the hub's

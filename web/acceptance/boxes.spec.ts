@@ -1158,6 +1158,9 @@ test("a box's sheet says what stays, and a key closes it once", async ({
     await page.goto(`/?mock=1&scenario=box-${state}`);
     await more(state).click();
     await expect(dialog.locator("p")).toHaveText([says]);
+    await expect(
+      dialog.getByRole("button", { name: "Restart box…" }),
+    ).toHaveCount(state === "running" ? 1 : 0);
   }
   await page.goto("/?mock=1&scenario=box-stopped");
   // A click on the sheet's text takes the focus out of it. Escape still closes it.
@@ -2534,4 +2537,53 @@ test("an old agent link offers exits only after the list arrives", async ({
   await page.goBack();
   await pane.getByRole("button", { name: "Agents", exact: true }).click();
   await expect(page).toHaveURL(/\/(\?.*)?$/);
+});
+
+test("Restart box is offered directly with or without running agents", async ({
+  page,
+}) => {
+  await page.goto("/?mock=1&scenario=box-agent-working");
+  const more = page.getByRole("button", { name: "Box agent-working actions" });
+  await expect(more).toBeVisible();
+  await page.evaluate(() => {
+    const m = (document.querySelector("hub-app") as any).hub;
+    const a = m.agents[0];
+    m.agents = [
+      a,
+      {
+        ...a,
+        term: "idle",
+        name: "Notes",
+        status: "idle",
+        box: { ...a.box, agent: "idle" },
+        conv: undefined,
+      },
+    ];
+  });
+  const restart = page.getByRole("button", {
+    name: "Restart box…",
+    exact: true,
+  });
+  const step = page.getByRole("dialog", { name: "Restart box agent-working?" });
+  await more.click();
+  await expect(restart).toBeVisible();
+  await page.waitForTimeout(650); // Let the sheet's double-tap guard pass.
+  await restart.click();
+  await expect(step).toContainText(
+    "2 agents running, 1 with unfinished work. It may be lost; files stay.",
+  );
+  await expect(step).toContainText("A message resumes each one.");
+  await step.getByRole("button", { name: "Cancel" }).click();
+  await page.evaluate(() => {
+    (document.querySelector("hub-app") as any).hub.agents = [];
+  });
+  await more.click();
+  await page.waitForTimeout(650); // Let the sheet's double-tap guard pass.
+  await restart.click();
+  await expect(step).toContainText("No agents running. Files stay.");
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await expect(step).toContainText("Needs a live connection");
+  await expect(
+    step.getByRole("button", { name: "Restart box", exact: true }),
+  ).toBeDisabled();
 });

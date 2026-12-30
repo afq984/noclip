@@ -35,7 +35,10 @@ const stateOf = (box: Box) =>
   JSON.stringify([box.phase, box.router, box.reason]);
 /** Whether a Start can be expected to follow a Stop: not where the box says why it waits. */
 const restartable = (box: Box, offer?: BoxOffer) =>
-  offer?.press === "stop" && !boxSheetWhy(box);
+  box.kind !== "host" &&
+  box.phase === "running" &&
+  offer?.press === "stop" &&
+  !boxSheetWhy(box);
 
 /** A box's actions (app-boxes-buttons-ux.md §1), and the Stop of a host that's stuck. Stop
  * is only here, so this is its confirmation. */
@@ -65,7 +68,7 @@ export class HubBoxSheet extends SheetElement {
   /** The ticks of the step. Unset: as it opened. */
   @state() private accessor ticked: string[] | undefined;
   @state() private accessor asking = false;
-  /** The step that restarts the box, from its folders. */
+  /** The step that restarts the box. */
   @state() private accessor restarting = false;
   private was = "";
   /** The box while it is as it was when the sheet opened: Start and Stop never swap in place. */
@@ -182,6 +185,11 @@ export class HubBoxSheet extends SheetElement {
       `[data-box="${CSS.escape(box.box)}"] .box-head .group-h`,
     );
     this.close();
+  }
+  private async showRestart() {
+    this.restarting = true;
+    await this.updateComplete;
+    this.querySelector<HTMLElement>(".cancel")?.focus();
   }
   private restartStep(box: Box) {
     const m = this.model;
@@ -305,11 +313,7 @@ export class HubBoxSheet extends SheetElement {
                     ? html`<button
                         type="button"
                         class="btn box-sheet-act mount-restart"
-                        @click=${async () => {
-                          this.restarting = true;
-                          await this.updateComplete;
-                          this.querySelector<HTMLElement>(".cancel")?.focus();
-                        }}
+                        @click=${this.showRestart}
                       >
                         Restart box…
                       </button>`
@@ -495,10 +499,21 @@ export class HubBoxSheet extends SheetElement {
           </button>
           ${off ? html`<p>Start the box to copy logins.</p>` : nothing}`
       : nothing;
+    const restartRow = restartable(box, offer)
+      ? html`<button
+          type="button"
+          class="btn btn-quiet"
+          @click=${this.showRestart}
+        >
+          ${icon("refresh")}Restart box…
+        </button>`
+      : nothing;
     const rows =
-      foldersRow === nothing && copyRow === nothing
+      foldersRow === nothing && copyRow === nothing && restartRow === nothing
         ? nothing
-        : html`<div class="sheet-changes">${foldersRow}${copyRow}</div>`;
+        : html`<div class="sheet-changes">
+            ${foldersRow}${copyRow}${restartRow}
+          </div>`;
     const button = html`<button
       class="btn ${this.asking ? "" : "btn-quiet "}delete-box"
       data-once
