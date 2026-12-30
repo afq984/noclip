@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/msgwire"
 )
 
 // What an agent asks for is saved once for each key, and only while the run that
@@ -105,7 +107,7 @@ func TestSaveAgentRequest(t *testing.T) {
 	old.Run = "old"
 	refused(ErrCallerGone, old, allow)
 	away := start
-	away.Folder = "/usr"
+	away.Folder = "/run"
 	refused(ErrFolder, away, allow)
 	unnamed := start
 	unnamed.Name = "a\u202eb"
@@ -348,6 +350,59 @@ func TestSaveAgentRequestOnHost(t *testing.T) {
 		count(t, f.db, "box_drivers") != before {
 		t.Fatal(got, err)
 	}
+}
+
+// An agent in a box starts another in any folder that the user could start one in there. The
+// answer says of the others whether they aren't there, aren't a folder or can't be opened.
+func TestAgentFolderInBox(t *testing.T) {
+	ownBindDir(t)
+	f := newTalkers(t)
+	f.reportBinds(t, f.made, f.m.invocation(f.made), givenBind("/w/code"))
+	home, bound, other := f.s.Home, bindDir+"/w/code", bindDir+"/w/other"
+	for _, folder := range []string{home + "/d/ui", home + "/shut", bound + "/sub", other} {
+		check(t, os.MkdirAll(folder, 0700))
+	}
+	check(t, os.WriteFile(home+"/file", nil, 0600))
+	check(t, os.Symlink(other, bound+"/away"))
+	check(t, os.Chmod(home+"/shut", 0))
+	n := 0
+	ask := func(box string, who StartedAgent, folder string) msgwire.Answer {
+		t.Helper()
+		n++
+		return f.request(t, box, who, msgwire.Request{Op: "start", Key: fmt.Sprint("k", n), Name: "helper", Folder: folder, Text: "Look."})
+	}
+	boxed, host := f.owner(t, f.made, "boxed"), f.owner(t, launch.HostID, "host")
+	for _, folder := range []string{home + "/d/ui", "/usr", bound + "/sub"} {
+		a := ask(f.made, boxed, folder)
+		if !a.OK {
+			t.Errorf("%s: %+v", folder, a)
+			continue
+		}
+		var got, box string
+		check(t, f.db.DB.QueryRow("SELECT box,folder FROM box_starts WHERE agent=?", a.Agent).Scan(&box, &got))
+		if got != folder || box != f.made {
+			t.Errorf("%s: started in %s of %s", folder, got, box)
+		}
+	}
+	const elsewhere = "An agent can't start in that folder."
+	before := f.saved(t)
+	refused := func(box string, who StartedAgent, folder, says string) {
+		t.Helper()
+		if a := ask(box, who, folder); a.Error != "bad_request" || a.Message != says+" Nothing was started." || f.saved(t) != before {
+			t.Errorf("%q: %+v", folder, a)
+		}
+	}
+	for folder, says := range map[string]string{
+		home + "/gone": "There is no folder ~/gone.", "/opt/none/such": "There is no folder /opt/none/such.",
+		bindDir + "/w/gone": "There is no folder " + bindDir + "/w/gone.",
+		home + "/file":      "~/file isn't a folder.", home + "/shut": "The folder ~/shut can't be opened.",
+		"/proc": elsewhere, other: elsewhere, bound + "/away": elsewhere, // there, but no agent can start in it
+		home + "/../" + filepath.Base(home): elsewhere, home + "/a\nb": elsewhere, home + strings.Repeat("/long", 60): elsewhere,
+	} {
+		refused(f.made, boxed, folder, says)
+	}
+	refused(launch.HostID, host, home+"/gone", "There is no folder ~/gone.")
+	refused(launch.HostID, host, home+"/file", "~/file isn't a folder.")
 }
 
 // A run writes nothing more once it is being stopped.

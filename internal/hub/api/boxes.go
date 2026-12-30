@@ -284,7 +284,7 @@ func (x *connection) startAgent(id string, req map[string]json.RawMessage) {
 		x.reply(id, boxError("not_found", "not_found", nil), 0)
 	case given("session") && (q.Box != launch.HostID || kept.Agent != "claude" || q.Harness != "claude"):
 		x.err(id, "not_supported") // a box has no conversation noclip didn't start
-	case !boxKey.MatchString(q.Key) || q.Harness == "" || given("folder") && badFolder(q.Folder) || given("model") && !agentwire.ValidModel(q.Model) || given("effort") && !agentwire.ValidModel(q.Effort) ||
+	case !boxKey.MatchString(q.Key) || q.Harness == "" || given("folder") && !boxes.ValidFolder(q.Folder) || given("model") && !agentwire.ValidModel(q.Model) || given("effort") && !agentwire.ValidModel(q.Effort) ||
 		given("name") && !agentwire.ValidName(q.Name) || given("message") && (extra || !q.Message.Valid(x.s.Limits.TextBytes)):
 		x.err(id, "bad_request")
 	case given("mode") && q.Mode == "": // an empty one here would mean the default
@@ -550,20 +550,6 @@ func (s *Server) resumed(q boxes.AgentResume, run string, err error) map[string]
 		return folderRefused(err)
 	}
 	return s.refusedAgent("agent.resume", q.Box, q.Agent, err)
-}
-
-// badFolder, agentwire.ValidModel and agentwire.ValidName are the forms refused whatever the box's state (api.md §2.9).
-// A bind mount's folder has the budget of the same one on the host.
-func badFolder(folder string) bool {
-	odd := func(part string) bool { return part == "" || part == "." || part == ".." }
-	return folder != "/" && (wireSize(strings.TrimPrefix(folder, launch.BindDir)) > 256 || strings.ContainsFunc(folder, unicode.IsControl) ||
-		slices.ContainsFunc(strings.Split(strings.TrimPrefix(folder, "/"), "/"), odd))
-}
-
-// wireSize is what a string takes in a message, without its quotes.
-func wireSize(s string) int {
-	wire, _ := json.Marshal(s)
-	return len(wire) - 2
 }
 
 // started is the reply to agent.start. Errors are logged, not sent.
