@@ -1,6 +1,6 @@
 import { test, expect } from "../shared/browser-test.ts";
 import type { Page, WebSocketRoute } from "@playwright/test";
-import agents from "../shared/fixtures/agents.json" with { type: "json" };
+import { snapshot } from "./paired-host.ts";
 
 /** A hub at the app's address, as far as pairing and sending go. */
 function fakeHub() {
@@ -49,6 +49,7 @@ function fakeHub() {
             if (hub.mode === "refuses") return void ws.close({ code: 4401 });
             reply({
               t: "welcome",
+              boxes: { host: true, send: true },
               device: { id: hub.device, name: "Test phone" },
               epoch: "test",
               now: Date.now(),
@@ -58,12 +59,12 @@ function fakeHub() {
             });
           }
           if (m.t === "resume") {
-            hub.resumed.push(m.sends.since);
-            reply({ ...agents, epoch: "test" });
+            hub.resumed.push(m.boxSends.since);
+            reply(snapshot());
           }
           const answer = hub.answer?.(m);
           if (answer) reply(answer);
-          if (m.t === "send") hub.sent.push(`${hub.id}: ${m.payload.text}`);
+          if (m.t === "box.send") hub.sent.push(`${hub.id}: ${m.payload.text}`);
         });
       });
     },
@@ -94,7 +95,7 @@ const kept = (page: Page) =>
         const open = indexedDB.open("hub-lit-v1");
         open.onsuccess = () => {
           const data = open.result.transaction("data").objectStore("data");
-          const pending = data.get("pending"),
+          const pending = data.get("boxSends"),
             drafts = data.get("drafts");
           drafts.onsuccess = () => {
             open.result.close();
@@ -111,11 +112,11 @@ const kept = (page: Page) =>
   );
 /** Leaves a held message and a draft on the phone, with the hub out of reach. */
 async function unsent(page: Page, hub: ReturnType<typeof fakeHub>) {
-  await page.goto("/a/devbox/question");
+  await page.goto("/a/box:host/a-live");
   await expect(input(page)).toBeVisible();
   await hub.leave();
-  await expect(page.getByTestId("composer-send")).toHaveText("Hold");
   await input(page).fill("held");
+  await expect(page.getByTestId("composer-send")).toHaveText("Hold");
   await page.getByTestId("composer-send").click();
   await expect(input(page)).toHaveValue("");
   await input(page).fill("draft");
@@ -145,7 +146,7 @@ test("another hub at the same address gets nothing of the first", async ({
   await expect(input(page)).toHaveValue("");
   await page.reload();
   await expect(input(page)).toHaveValue("");
-  await expect(page.getByTestId("composer-send")).not.toHaveText("Hold");
+  await expect(page.getByTestId("composer-stop")).toBeEnabled();
   expect(hub.sent).toEqual([]);
 });
 
@@ -186,7 +187,7 @@ test("stored data that no credential names is never sent", async ({ page }) => {
   const hub = fakeHub();
   await hub.serve(page);
   // What a deletion that failed could leave: a held message and no credential.
-  await page.goto("/a/devbox/question");
+  await page.goto("/a/box:host/a-live");
   await expect(page.getByTestId("pairing")).toBeVisible();
   await page.evaluate(
     () =>
@@ -196,31 +197,20 @@ test("stored data that no credential names is never sent", async ({ page }) => {
         open.onsuccess = () => {
           const tx = open.result.transaction("data", "readwrite");
           tx.objectStore("data").put(
-            [
-              {
-                request: {
-                  t: "send",
-                  id: "1",
+            {
+              since: 0,
+              messages: [
+                {
                   rid: "left-over-rid",
-                  m: "devbox",
-                  term: "question",
-                  clientAt: Date.now(),
-                  heldMs: 0,
-                  kind: "text",
-                  aim: {
-                    conv: "claude/fixture",
-                    lastPrompt: null,
-                    dialog: null,
-                  },
-                  payload: { text: "left over" },
+                  box: "host",
+                  agent: "a-live",
+                  run: "j-live",
+                  text: "left over",
+                  createdAt: Date.now(),
                 },
-                label: "left over",
-                createdAt: Date.now(),
-                state: "held",
-                wasOffline: true,
-              },
-            ],
-            "pending",
+              ],
+            },
+            "boxSends",
           );
           tx.oncomplete = () => {
             open.result.close();
@@ -235,7 +225,7 @@ test("stored data that no credential names is never sent", async ({ page }) => {
   );
   await pair(page, "Deleted 1 unsent message for the old hub.");
   await expect(input(page)).toBeVisible();
-  await expect(page.getByTestId("composer-send")).not.toHaveText("Hold");
+  await expect(page.getByTestId("composer-stop")).toBeEnabled();
   expect(hub.sent).toEqual([]);
 });
 
@@ -273,32 +263,23 @@ for (const restarted of [false, true])
     const hub = fakeHub();
     // The first device's message is queued at the hub; a new device's is unknown to it.
     hub.answer = (m) =>
-      m.t === "send" && hub.sent.length === 0
+      m.t === "box.send" && hub.sent.length === 0
         ? {
-            t: "send.state",
+            t: "box.send.state",
             re: m.id,
             rid: m.rid,
             version: 500,
             at: 1,
             state: "queued",
           }
-        : m.t === "send.query"
-          ? {
-              t: "send.state",
-              re: m.id,
-              rid: m.rids![0],
-              version: 0,
-              at: 1,
-              state: "none",
-            }
-          : undefined;
+        : undefined;
     await hub.serve(page);
     await page.goto("/");
     await pair(page);
-    await page.goto("/a/devbox/question");
+    await page.goto("/a/box:host/a-live");
     await input(page).fill("run it");
     await page.getByTestId("composer-send").click();
-    await expect(page.getByTestId("pending-message")).toContainText("Queued");
+    await expect(page.getByTestId("pending-message")).toContainText("Waiting");
     hub.mode = "refuses";
     await hub.socket!.close({ code: 1001 });
     await expect(page.getByTestId("pairing")).toBeVisible({ timeout: 40_000 });
@@ -327,7 +308,7 @@ for (const restarted of [false, true])
     hub.resumed.length = 0;
     await pair(page);
     await expect(page.getByTestId("send-refusal")).toContainText(
-      "May still be waiting at the hub: this device was paired again.",
+      "May not have arrived: this device was paired again.",
     );
     expect(hub.sent).toEqual(["hub-a: run it"]);
     expect(hub.resumed).toEqual([0]);
@@ -399,15 +380,15 @@ test("after pairing again, what had no answer is unconfirmed and Stop works", as
   await hub.serve(page);
   await page.goto("/");
   await pair(page);
-  await page.goto("/a/local/live");
+  await page.goto("/a/box:host/a-live");
   await input(page).fill("run it");
   await page.getByTestId("composer-send").click();
   await expect.poll(() => hub.sent.length).toBe(1);
-  const stop = page.getByTitle("Stop: sends Esc to the agent");
+  const stop = page.getByTestId("composer-stop");
   await expect(stop).toHaveText("Stop");
   await page.waitForTimeout(700);
   await stop.click();
-  await expect(stop).toHaveText("Stopping…");
+  await expect(stop).toHaveAttribute("aria-disabled", "true");
   await expect.poll(() => hub.sent.length).toBe(2);
   hub.mode = "refuses";
   await hub.socket!.close({ code: 1001 });
@@ -418,7 +399,7 @@ test("after pairing again, what had no answer is unconfirmed and Stop works", as
   await expect(page.getByTestId("send-refusal")).toContainText(
     "May not have arrived: this device was paired again.",
   );
-  await expect(stop).toHaveText("Stop");
+  await expect(stop).toHaveAttribute("aria-disabled", "false");
   expect(hub.sent.length).toBe(2);
 });
 
@@ -471,11 +452,11 @@ test("unpairing closes notifications and stops the other pages", async ({
   await hub.serve(page);
   await page.goto("/");
   await pair(page);
-  await page.goto("/a/devbox/question");
+  await page.goto("/a/box:host/a-live");
   await input(page).fill("draft");
   const other = await context.newPage();
   await hub.serve(other);
-  await other.goto("/a/devbox/question");
+  await other.goto("/a/box:host/a-live");
   await expect(input(other)).toHaveValue("draft");
   const shown = () =>
     page.evaluate(async () => {
@@ -532,7 +513,7 @@ test("a deletion that failed is finished before anything is paired", async ({
   await page.evaluate(() => sessionStorage.setItem("works", "1"));
   hub.id = "hub-b";
   hub.mode = "up";
-  await page.goto("/a/devbox/question");
+  await page.goto("/a/box:host/a-live");
   await pair(page);
   await expect(input(page)).toHaveValue("");
   expect(hub.sent).toEqual([]);

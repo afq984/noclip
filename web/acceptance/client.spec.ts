@@ -1,6 +1,6 @@
 import { test, expect } from "../shared/browser-test.ts";
 import type { Page } from "@playwright/test";
-import agents from "../shared/fixtures/agents.json" with { type: "json" };
+import { snapshot } from "./paired-host.ts";
 
 async function pairing(page: Page) {
   await page.route("**/v1/meta", (route) =>
@@ -8,7 +8,7 @@ async function pairing(page: Page) {
       json: { hubId: "test-hub", version: 1, shell: "lit", vapidKey: "test" },
     }),
   );
-  await page.goto("/a/devbox/permission?s=kept&turn=42");
+  await page.goto("/a/box:host/a-live?s=kept&turn=42");
   await expect(
     page.getByRole("heading", { name: "Pair this device" }),
   ).toBeVisible();
@@ -102,6 +102,7 @@ for (const closeCode of [4403, 4426])
           ws.send(
             JSON.stringify({
               t: "welcome",
+              boxes: { host: true, send: true },
               device: { id: "test-phone", name: "Test phone" },
               epoch: "test",
               now: Date.now(),
@@ -110,8 +111,7 @@ for (const closeCode of [4403, 4426])
               settings: { delays: { needsYouS: 20 } },
             }),
           );
-        if (m.t === "resume")
-          ws.send(JSON.stringify({ ...agents, epoch: "test" }));
+        if (m.t === "resume") ws.send(JSON.stringify(snapshot()));
         if (m.t === "push.subscribe" || m.t === "push.unsubscribe")
           ws.send(JSON.stringify({ t: "ok", re: m.id }));
         if (m.t === "devices.list")
@@ -158,7 +158,7 @@ for (const closeCode of [4403, 4426])
       })
       .click();
     await expect(page.getByTestId("app-ready")).toBeVisible();
-    await expect(page).toHaveURL(/permission\?s=kept&turn=42$/);
+    await expect(page).toHaveURL(/a-live\?s=kept&turn=42$/);
     expect(sent.filter((m) => m.t === "auth")).toHaveLength(1);
     expect(sent.find((m) => m.t === "auth")?.sig).toBeTruthy();
     expect(sent.filter((m) => m.t === "resume")).toHaveLength(1);
@@ -183,7 +183,7 @@ for (const closeCode of [4403, 4426])
     await expect(page.getByTestId("pairing")).toContainText(
       "This device was unpaired",
     );
-    await expect(page).toHaveURL(/permission\?s=kept&turn=42$/);
+    await expect(page).toHaveURL(/a-live\?s=kept&turn=42$/);
     await page.getByLabel("Code", { exact: true }).fill("K7QF-3MZD");
     await page.getByLabel("Device name").fill("Test phone");
     await page.getByRole("button", { name: "Pair", exact: true }).click();
@@ -215,118 +215,6 @@ for (const closeCode of [4403, 4426])
       await page.evaluate(() => localStorage.getItem("hub-lit-draft-recovery")),
     ).toBeNull();
   });
-
-async function storePushCopy(page: Page, url: string, ask: unknown) {
-  await page.evaluate(
-    async ({ ask, url }) => {
-      await new Promise<void>((resolve, reject) => {
-        const r = indexedDB.open("hub-client", 2);
-        r.onsuccess = () => {
-          const tx = r.result.transaction("push-open", "readwrite");
-          tx.objectStore("push-open").put(
-            {
-              t: "push.open",
-              url,
-              ask,
-            },
-            url,
-          );
-          tx.oncomplete = () => {
-            r.result.close();
-            resolve();
-          };
-          tx.onerror = () => reject(tx.error);
-        };
-      });
-    },
-    { ask, url },
-  );
-}
-
-test("exact question push shows its subject while reconciling", async ({
-  page,
-}) => {
-  await page.goto("/?mock=1");
-  await expect(page.getByTestId("app-ready")).toBeVisible();
-  const ask = agents.agents.find(
-    (a) => a.m === "devbox" && a.term === "permission",
-  )!.ask!;
-  const url = new URL("/a/devbox/permission?mock=1&turn=43", page.url()).href;
-  await storePushCopy(page, url, {
-    ...ask,
-    source: "hook",
-    inputSha: "digest",
-    kind: "question",
-    tool: { name: "AskUserQuestion", kind: "question" },
-    title: "Question preview",
-    subject: "Which fixture color?",
-    options: [],
-  });
-  let release!: () => void;
-  const stalled = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await page.route("**/fixtures/agents.json", async (route) => {
-    await stalled;
-    await route.fulfill({ json: agents });
-  });
-  try {
-    await page.goto(url);
-    const card = page.getByTestId("ask-card");
-    await expect(card.locator(".ask-subject")).toHaveText(
-      "Which fixture color?",
-    );
-    await expect(card.locator(".xs, .count")).toHaveCount(0);
-  } finally {
-    release();
-  }
-});
-
-test("push copy paints inert before the hub and reconciles with live state", async ({
-  page,
-}) => {
-  await page.goto("/?mock=1");
-  await expect(page.getByTestId("app-ready")).toBeVisible();
-  const ask = agents.agents.find(
-    (a) => a.m === "devbox" && a.term === "permission",
-  )!.ask!;
-  const url = new URL("/a/devbox/permission?mock=1&turn=42", page.url()).href;
-  await storePushCopy(page, url, { ...ask, title: "Notification preview" });
-  let release!: () => void;
-  const stalled = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await page.route("**/fixtures/agents.json", async (route) => {
-    await stalled;
-    await route.fulfill({ json: agents });
-  });
-  await page.goto(url);
-  await expect(page.getByTestId("ask-card")).toContainText(
-    "Notification preview",
-  );
-  await expect(page.getByTestId("ask-card")).toContainText(
-    "Checking it’s still waiting",
-  );
-  await expect(page.getByTestId("ask-option").first()).toBeDisabled();
-  release();
-  await expect(page.getByTestId("ask-card")).toContainText(ask.title);
-  await expect(page.getByTestId("ask-option").first()).toBeEnabled();
-  expect(
-    await page.evaluate(async () => {
-      return new Promise((resolve) => {
-        const r = indexedDB.open("hub-client", 2);
-        r.onsuccess = () => {
-          const tx = r.result.transaction("push-open");
-          const q = tx.objectStore("push-open").get(location.href);
-          q.onsuccess = () => {
-            resolve(q.result);
-            r.result.close();
-          };
-        };
-      });
-    }),
-  ).toBeUndefined();
-});
 
 for (const operation of ["conv.open", "conv.before", "conv.fetch", "watch"])
   test(`connected ${operation} errors explain the read failure and offer Dismiss`, async ({
@@ -360,6 +248,7 @@ for (const operation of ["conv.open", "conv.before", "conv.fetch", "watch"])
           ws.send(
             JSON.stringify({
               t: "welcome",
+              boxes: { host: true, send: true },
               device: { id: "test-phone", name: "Test phone" },
               epoch: "test",
               now: Date.now(),
@@ -368,8 +257,7 @@ for (const operation of ["conv.open", "conv.before", "conv.fetch", "watch"])
               settings: { delays: { needsYouS: 20 } },
             }),
           );
-        if (m.t === "resume")
-          ws.send(JSON.stringify({ ...agents, epoch: "test" }));
+        if (m.t === "resume") ws.send(JSON.stringify(snapshot()));
         if (m.t === operation) fail(m.id);
       });
     });
@@ -392,7 +280,7 @@ for (const operation of ["conv.open", "conv.before", "conv.fetch", "watch"])
         app.hub.send({
           t,
           id: "read-error",
-          m: "devbox",
+          m: "box:host",
           key: "claude/session",
           before: "position",
           handle: "handle",
