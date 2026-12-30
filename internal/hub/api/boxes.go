@@ -20,6 +20,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/folder"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/transcript"
 )
@@ -71,6 +72,8 @@ type Boxes struct {
 	Attach *blob.Limits
 	// FileOut reads a file in an already running box.
 	FileOut func(context.Context, string, boxes.FileRequest) boxes.FileResult
+	// ListFolder lists a folder of an already running box, as the box sees it.
+	ListFolder func(context.Context, string, folder.Query) (folder.Page, error)
 	// Files reads the host's files for the file view; nil while host agents are off.
 	Files *fileview.Pool
 	// Picture reads a picture of a tool's result from a session of a host
@@ -746,6 +749,9 @@ func (s *Server) welcomeBoxes(ctx context.Context, device string, welcome map[st
 	}
 	if s.Boxes.FileOut != nil {
 		told["filesOut"] = true
+	}
+	if s.Boxes.ListFolder != nil && why == "" {
+		told["boxFolders"] = true
 	}
 	if s.Boxes.Attach != nil {
 		told["attach"] = s.Boxes.Attach

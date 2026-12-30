@@ -12,6 +12,7 @@ import (
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
+	"github.com/afq984/noclip/internal/hub/boxes/folder"
 	"github.com/afq984/noclip/internal/hub/boxes/ops"
 	"golang.org/x/sys/unix"
 )
@@ -60,6 +61,59 @@ func TestOpsInBox(t *testing.T) {
 		}
 		if got := read(); len(got) == 0 { // so that a read would have been seen
 			t.Errorf("%s, of the host: no file was read", name)
+		}
+	}
+}
+
+// A box's listing is of the box's own files, also where Host has a folder of the same name, and also
+// through a link that names one of Host's.
+func TestFolderInBox(t *testing.T) {
+	requireBwrap(t)
+	h := newHost(t)
+	program, err := os.ReadFile(filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), os.Getenv("NOCLIP_OPS_BIN")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inside := h.data + "/boxes/" + boxID + "/home"
+	b := h.startReal(t, boxID, nil).client(t, "")
+	write(t, h.programs+"/noclip-ops", string(program), 0700)
+	box := ops.Box(h.home, func(ctx context.Context, request []byte) ([]byte, error) {
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		return b.Attach(ctx, client.Command{Args: []string{launch.ProgramsDir + "/noclip-ops"}, Dir: "/", Env: []string{}}, request, 1<<20)
+	})
+	write(t, h.home+"/work/hosts-file", "", 0600)
+	write(t, h.home+"/secret/key", "", 0600)
+	write(t, inside+"/work/boxes-file", "", 0600)
+	for name, to := range map[string]string{"work/out": h.home + "/secret", "work/data": h.data} {
+		if err := os.Symlink(to, inside+"/"+name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := watchReads(t, h.home, h.data)
+	ask := func(path string) folder.Listed {
+		t.Helper()
+		got, err := folder.List.At(t.Context(), box, folder.Query{Folder: path, Files: true})
+		if err != nil || !got.Sound() {
+			t.Fatalf("%s: %+v, %v", path, got, err)
+		}
+		if seen := read(); len(seen) != 0 {
+			t.Fatalf("%s: the host's %q were read", path, seen)
+		}
+		return got
+	}
+	got := ask("work")
+	names := []string{}
+	for _, r := range got.Page.Rows {
+		names = append(names, r.Name)
+	}
+	// What the links name isn't in the box, so they lead nowhere there.
+	if !slices.Equal(names, []string{"boxes-file", "data", "out"}) || !got.Page.Rows[1].Dead || !got.Page.Rows[2].Dead {
+		t.Fatalf("%+v", got.Page)
+	}
+	for _, path := range []string{"work/out", h.home + "/secret", h.data + "/boxes"} {
+		if got := ask(path); got.Why != "missing" || len(got.Page.Rows) != 0 {
+			t.Fatalf("%s: %+v", path, got)
 		}
 	}
 }

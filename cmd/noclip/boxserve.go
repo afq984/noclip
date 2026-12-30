@@ -16,6 +16,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/api"
 	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/folder"
 	"github.com/afq984/noclip/internal/hub/history"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/hub/store"
@@ -257,6 +258,18 @@ func (h *hubBoxes) fileOut(ctx context.Context, id string, q boxes.FileRequest) 
 		return result
 	}
 	return m.ReadFile(ctx, id, q)
+}
+
+// listFolder is fileOut's way, for a folder of a box.
+func (h *hubBoxes) listFolder(ctx context.Context, id string, q folder.Query) (folder.Page, error) {
+	h.mu.Lock()
+	m := h.manager
+	off := h.off != nil || h.closed
+	h.mu.Unlock()
+	if m == nil || off {
+		return folder.Page{}, boxes.ErrNotOpen
+	}
+	return m.ListFolder(ctx, id, q)
 }
 
 // picture reads a picture of a host agent's conversation for the app.

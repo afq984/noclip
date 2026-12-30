@@ -1,15 +1,20 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/fileview"
+	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes"
+	"github.com/afq984/noclip/internal/hub/boxes/folder"
 )
 
 func TestMain(m *testing.M) {
@@ -85,5 +90,57 @@ func TestFolderRequests(t *testing.T) {
 	}
 	if _, err := os.Stat(home + "/oops"); !os.IsNotExist(err) {
 		t.Fatal(err)
+	}
+}
+
+func TestBoxFolderRequests(t *testing.T) {
+	f := newAPI(t)
+	var listed folder.Query
+	var answer error
+	f.s.Boxes = &Boxes{ListFolder: func(_ context.Context, id string, q folder.Query) (folder.Page, error) {
+		listed = q
+		return folder.Page{Folder: "~", Rows: []folder.Row{{Name: "a"}}}, answer
+	}}
+	b := hub.Box{Box: "b-aaaaaaaaaaaaaaaaaaaaaaaaaa", Label: "work", Phase: "running"}
+	f.s.State.Box(b)
+	c, welcome := connectWelcome(t, f)
+	if !strings.Contains(string(welcome["boxes"]), `"boxFolders":true`) {
+		t.Fatal(string(welcome["boxes"]))
+	}
+	n := 0
+	ask := func(t_, box string) string {
+		n++
+		send(t, c, map[string]any{"t": t_, "id": strconv.Itoa(n), "box": box, "folder": "~", "files": true, "name": "x"})
+		return string(raw(read(t, c)))
+	}
+	if got := ask("folder.list", b.Box); !strings.Contains(got, `"t":"folder.listed"`) || !strings.Contains(got, `"rows":[{"name":"a"}]`) || !listed.Files {
+		t.Fatal(got)
+	}
+	if got := ask("folder.create", b.Box); !strings.Contains(got, "not_supported") {
+		t.Fatal(got)
+	}
+	if got := ask("folder.list", "b-bbbbbbbbbbbbbbbbbbbbbbbbbb"); !strings.Contains(got, "not_found") {
+		t.Fatal(got)
+	}
+	for err, want := range map[error]string{
+		&boxes.FolderError{Why: "missing", Folder: "~"}: `"why":"missing"`,
+		boxes.ErrNotOpen:         `"reason":"recovering"`,
+		client.ErrNoAttach:       `"reason":"restart"`,
+		context.DeadlineExceeded: `"why":"slow"`,
+		errors.New("boom"):       `"why":"failed"`,
+	} {
+		answer = err
+		if got := ask("folder.list", b.Box); !strings.Contains(got, want) || strings.Contains(got, "boom") {
+			t.Fatal(err, got)
+		}
+	}
+	b.Phase, answer = "stopped", nil
+	f.s.State.Box(b)
+	for {
+		if got := ask("folder.list", b.Box); strings.Contains(got, `"reason":"stopped"`) {
+			break
+		} else if !strings.Contains(got, `"t":"state`) {
+			t.Fatal(got)
+		}
 	}
 }

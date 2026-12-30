@@ -1781,7 +1781,7 @@ way to write one.
   back while the hub can't have it gives its comments back to the agent, as it does files.
 
 **Host folders and files.** With `welcome.boxes.folders: true` the following requests are available on Host.
-Without it, keep the typed path. A box gets `not_supported`.
+Without it, keep the typed path. A box gets `not_supported`, unless the next paragraph applies.
 
 - `folder.list {box:"host", folder, hidden?, after?}` reads one directory. Empty or `~` means Home.
   Otherwise use a path relative to Home or an absolute path. `folder.listed {folder, from?, rows,
@@ -1819,6 +1819,15 @@ Without it, keep the typed path. A box gets `not_supported`.
   separate from file opens),
   `slow` (three seconds), `exists`, `bad_name` (empty, over 255 bytes, `.`, `..`, slash or
   control character), `full` and `failed` (see hub log).
+
+**A box's folders.** With `welcome.boxes.boxFolders: true`, `folder.list {box:"<id>", folder, files?, hidden?, after?}`
+lists a folder of a running box, with the same reply and paging as Host's. The box does it: `~` is the box's home,
+links lead where they lead in the box, and nothing is kept out of the listing, as the box has no more than its own. So
+what it answers is the box's word: show it, and send it back only with the same `box`. A row's file opens with
+`file.open` and `m:"box:<id>"`. There is no `folder.create` for a box. A listing never starts a box. One that isn't
+running is `box_unavailable` with its status, one still starting up again `recovering`, and one from an older hub
+`restart`. A folder that can't be listed is refused as Host's is, `why` `missing`, `not_folder`, `no_access`, `slow`
+(ten seconds) or `failed`.
 
 **Presented changes.** An agent, on Host or in a box, presents a diff with a title; the conversation
 shows a card, the app opens the change beside it, and comments on its lines go with the next message.

@@ -1,0 +1,15 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "folder",
+    srcs = [
+        "folder.go",
+        "ops.go",
+    ],
+    importpath = "github.com/afq984/noclip/internal/hub/boxes/folder",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//internal/hub/boxes/ops",
+        "@org_golang_x_sys//unix",
+    ],
+)

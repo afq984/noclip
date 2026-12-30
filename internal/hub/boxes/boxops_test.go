@@ -11,8 +11,11 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/box/client"
+	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/box/wire"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
+	"github.com/afq984/noclip/internal/hub/boxes/folder"
+	"github.com/afq984/noclip/internal/hub/boxes/ops"
 	"github.com/afq984/noclip/internal/testbin"
 )
 
@@ -85,4 +88,38 @@ func TestBoxOpsSays(t *testing.T) {
 		t.Fatalf("%q, %v", got, err)
 	}
 	<-asked
+}
+
+func TestListBoxFolder(t *testing.T) {
+	f := newFleet(t, 1)
+	check(t, f.m.SetRunning(t.Context(), f.ids[0], f.s, true))
+	f.opened(t, f.ids[0])
+	opsAre(t, testbin.RequireBinary(t, "NOCLIP_OPS_BIN"))
+	dir := t.TempDir()
+	check(t, os.Mkdir(filepath.Join(dir, "sub"), 0700))
+	check(t, os.WriteFile(filepath.Join(dir, "a"), []byte("abc"), 0600))
+	list := func(box, path string) (folder.Page, error) {
+		return f.m.ListFolder(t.Context(), box, folder.Query{Folder: path, Files: true})
+	}
+	page, err := list(f.ids[0], dir)
+	if err != nil || page.Path == "" || len(page.Rows) != 2 || page.Rows[0].Name != "sub" || page.Rows[1].Name != "a" || *page.Rows[1].Size != 3 {
+		t.Fatalf("%+v, %v", page, err)
+	}
+	var refused *FolderError
+	if _, err := list(f.ids[0], filepath.Join(dir, "none")); !errors.As(err, &refused) || refused.Why != "missing" {
+		t.Fatal(err)
+	}
+	// Host's folders aren't listed this way: nothing would be kept out of the listing.
+	if _, err := list(launch.HostID, dir); !errors.Is(err, ErrNotOpen) {
+		t.Fatal(err)
+	}
+	for _, said := range []string{`{"A":{"Page":{"folder":"/x","rows":[{"name":"../up"}]}}}`,
+		`{"A":{"Page":{"folder":"/x","path":"not/absolute"}}}`, `{"A":{"Page":{"folder":"/x"},"Why":"secret"}}`} {
+		path := filepath.Join(t.TempDir(), "ops")
+		check(t, os.WriteFile(path, []byte("#!/bin/sh\ncat >/dev/null &\nprintf '%s' '"+said+"'\n"), 0700))
+		opsAre(t, path)
+		if page, err := list(f.ids[0], dir); !errors.Is(err, ops.ErrAnswer) {
+			t.Fatalf("%s: %+v, %v", said, page, err)
+		}
+	}
 }
