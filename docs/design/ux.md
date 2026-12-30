@@ -603,7 +603,8 @@ In the conversation, the first message of the run that follows carries the same,
 stands directly above it, for good: "Stopped while it was working." after a Stop of the user's, "Cut
 off while it was working." where the run ended by itself, "Stopped by noclip while it was working."
 after an automatic stop, each followed by "What it was writing then may be missing." An "Interrupted"
-or cut-off line of the agent's own for that stop gives way to it, so one stop is said once. Until that
+or cut-off line of the agent's own gives way to it where nothing that the agent or the user wrote or
+did stands between the two, so one stop is said once. Until that
 message there's only what stands there about an ended run. With a hub that sends neither field
 nothing is said of it.
 

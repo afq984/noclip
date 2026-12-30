@@ -110,6 +110,9 @@ const noticeWords: Record<NoticeEvent, [before: string, after: string]> = {
   // Without why: the app isn't told which of the ways it was.
   undelivered: ["Message to", "not delivered"],
 };
+/** An agent's own words that a turn was interrupted or cut off. */
+const saysEnd = (e: TranscriptEvent) =>
+  e.kind === "notice" && (e.code === "interrupted" || e.code === "cut-off");
 /** Whether an event is such a notice, which is neither the user's message nor an agent's. */
 export const isNotice = (e: TranscriptEvent) =>
   e.kind === "user" && !!e.from?.event;
@@ -800,20 +803,18 @@ ${shownText(full?.text ?? clip.text)}${!full && more?.tail ? shownText(`\n⋯ ${
       }
     </div>`;
   }
-  /** Whether the next run's first message has noclip's line above it for the stop that this
-   * notice of the agent's own tells of: one stop is said once. */
+  /** Whether noclip's line, above the next run's first message, tells of the stop that this
+   * notice of the agent's own tells of: one stop is said once. It does only when nothing that the
+   * agent or the user wrote or did stands between the two, but more words of how it ended. */
   private saidByNoclip() {
     const events = this.model.page?.events ?? [];
     const at = events.findIndex((e) => e.id === this.event.id);
-    const next = events
-      .slice(at + 1)
-      .find(
-        (e) => e.kind === "user" && (e.interrupted || e.source === "prompt"),
-      );
+    const next = events.slice(at + 1).find((e) => !saysEnd(e));
     return at >= 0 && next?.kind === "user" && !!cutOffLine(next.interrupted);
   }
   protected render() {
     const e = this.event;
+    const gives = saysEnd(e) && this.saidByNoclip();
     let body;
     switch (e.kind) {
       case "user":
@@ -1117,8 +1118,8 @@ ${shownText(full?.text ?? clip.text)}${!full && more?.tail ? shownText(`\n⋯ ${
         body =
           e.code === "row-too-large"
             ? html`<p class="system-note">Record too large to show</p>`
-            : e.code === "interrupted" || e.code === "cut-off"
-              ? this.saidByNoclip()
+            : saysEnd(e)
+              ? gives
                 ? nothing
                 : html`<p class="system-note">${e.text}</p>`
               : e.code === "joined-late"
@@ -1158,8 +1159,9 @@ ${shownText(full?.text ?? clip.text)}${!full && more?.tail ? shownText(`\n⋯ ${
       data-event-id=${placeKey(e)}
       data-uid=${ifDefined(e.uid)}
       data-kind=${isNotice(e) ? "agent-notice" : e.kind}
+      ?data-gives-way=${gives}
     >
-      ${cut ? html`<p class="system-note">${cut}</p>` : nothing}${body}
+      ${cut ? html`<p class="system-note cut-off-line">${cut}</p>` : nothing}${body}
     </article>`;
   }
 }

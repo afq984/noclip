@@ -185,6 +185,92 @@ test("the agent's own Interrupted for that stop gives way, and no other one does
   await expect(page.getByText(missing)).toHaveText(said.user);
 });
 
+const interrupted = {
+  kind: "notice",
+  code: "interrupted",
+  text: "Interrupted",
+};
+/** What the agent or the user wrote or did after an Interrupt, in the run that was then cut. */
+const between = {
+  "a command of the user's": {
+    kind: "user",
+    source: "command",
+    text: "/review",
+  },
+  "words of a turn the agent began": { kind: "text", text: "The build ended." },
+  "a call": {
+    kind: "call",
+    callId: "c-cut",
+    tool: "Bash",
+    toolKind: "exec",
+    title: "sleep 9",
+  },
+  thinking: { kind: "thinking", text: "Looking." },
+};
+for (const [name, event] of Object.entries(between))
+  test(`the user's own Interrupted stays when ${name} stands before the line`, async ({
+    page,
+  }) => {
+    await open(page);
+    await append(
+      page,
+      { id: "900000000:0", ...interrupted },
+      { id: "900000100:0", ...event },
+      message(900000200, "user"),
+    );
+    await expect(page.getByText(missing)).toHaveCount(1);
+    await expect(
+      page.getByTestId("transcript").getByText("Interrupted", { exact: true }),
+    ).toHaveCount(1);
+  });
+
+test("the line stands near what it's about, and a turn's gap from the message", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  await append(
+    page,
+    message(900000000),
+    { id: "900000001:0", kind: "text", text: "Moving it." },
+    // Gives way, and takes no room.
+    { id: "900000002:0", ...interrupted },
+    message(900000100, "user"),
+  );
+  const marked = page
+    .getByTestId("event")
+    .filter({ hasText: "Go on, 900000100" });
+  const note = (await marked.locator(".cut-off-line").boundingBox())!;
+  const bubble = (await marked.locator(".msg-user").boundingBox())!;
+  const before = (await page
+    .getByTestId("event")
+    .filter({ hasText: "Moving it." })
+    .locator("xpath=following::*[contains(@class,'said-line')][1]")
+    .boundingBox())!;
+  const above = note.y - (before.y + before.height);
+  const below = bubble.y - (note.y + note.height);
+  expect(above).toBeLessThanOrEqual(1);
+  expect(below).toBeGreaterThanOrEqual(16);
+});
+
+test("two lines of the agent's about one stop both give way", async ({
+  page,
+}) => {
+  await open(page);
+  await append(
+    page,
+    { id: "900000000:0", ...interrupted },
+    { id: "900000001:0", kind: "notice", code: "cut-off", text: "Cut off" },
+    message(900000100, "itself"),
+  );
+  await expect(page.getByText(missing)).toHaveCount(1);
+  const transcript = page.getByTestId("transcript");
+  await expect(
+    transcript.getByText("Interrupted", { exact: true }),
+  ).toHaveCount(0);
+  await expect(transcript.getByText("Cut off", { exact: true })).toHaveCount(0);
+});
+
 test("a way of cutting off that this build doesn't know says nothing", async ({
   page,
 }) => {
