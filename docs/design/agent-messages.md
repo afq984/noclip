@@ -220,6 +220,11 @@ off, the line says "noclip couldn't write it to that agent". A starter whose new
 `unknown`. Of a message that was written nothing is said, also if the receiver stopped before it answered: noclip can't
 tell what became of it.
 
+**When a whole box or host stops,** or ends by itself, the senders stop with the receivers, and none could be told. So
+what was held for an agent, from other agents and from noclip, is kept. It goes to the agent's next run when that one is
+resumed, before anything newer. An agent that's never resumed keeps it until its box is deleted. The user's own held
+message is shown as not sent, as at any stop.
+
 - **Once.** The hub saves the notice in the step that saves what it tells of, as a message held for the agent that is told.
   So a hub that ends in between neither loses it nor sends it twice. If that agent doesn't run, there is none.
 - **Not for a turn that only the user wrote in.** If the starter wrote in it too, or nobody did, as when a command in the

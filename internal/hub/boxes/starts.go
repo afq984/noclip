@@ -452,6 +452,11 @@ func (r records) settleStart(ctx context.Context, k startKey, outcome string, pr
 		if agent == "" {
 			return nil
 		}
+		if process != 0 && operation == "resume" {
+			if _, err := c.ExecContext(ctx, keptSends, k.Box, agent, k.Job); err != nil {
+				return err
+			}
+		}
 		if process == 0 {
 			if err := endSends(ctx, c, k.Box, k.Instance, k.Job); err != nil {
 				return err

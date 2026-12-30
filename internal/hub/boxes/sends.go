@@ -287,12 +287,26 @@ const unsettled = `SELECT r.request_key,r.hub_id,CASE WHEN r.state<>'held' THEN 
 	CROSS JOIN box_starts s ON s.box=?1 AND s.job=d.job AND s.instance=?2 AND ?3 IN ('',s.job)
 	CROSS JOIN box_requests r INDEXED BY box_request_job ON r.box=?1 AND r.job=s.job AND (r.request_key GLOB 'send/*' OR r.request_key GLOB 'notice/*')
 	LEFT JOIN box_inputs i ON i.box=?1 AND i.source=r.source AND i.request_key=r.request_key
-	WHERE r.state='held' OR i.outcome='pending' OR i.outcome='written' AND NOT EXISTS (SELECT 1 ` + receiptEvents + ` AND ` + receiptBit + `<>0)
+	WHERE (r.state='held' AND NOT (?3='' AND ` + fromNoclip + `)
+		OR i.outcome='pending' OR i.outcome='written' AND NOT EXISTS (SELECT 1 ` + receiptEvents + ` AND ` + receiptBit + `<>0))
 	ORDER BY r.hub_id`
+
+// keptSends moves what agents and noclip have held for an agent's earlier runs
+// to the run that now has a process. Their hub IDs are older than any later
+// message's, so they go in first.
+const keptSends = `UPDATE box_requests AS r SET job=?3 WHERE box=?1 AND state='held' AND job<>?3
+	AND job IN (SELECT job FROM box_starts WHERE box=?1 AND agent=?2) AND ` + fromNoclip
+
+// fromNoclip says that a request r is one that no app has: another agent's
+// message or noclip's notice.
+const fromNoclip = `(r.source GLOB 'agent:*' OR r.request_key GLOB 'notice/*')`
 
 // endSends gives the app's messages to runs that end their last state, in the
 // transaction that ends the runs and before their drivers say so: all of an
-// instance, or the one of a job. One still held is discarded, and reads
+// instance, or the one of a job. Where a whole instance goes, as when its box
+// stops, what agents and noclip have held stays for the receiver's next run
+// (keptSends): the senders stop with it, so none could be told. A run that ends
+// by itself drops them, and their sender hears. One still held is discarded, and reads
 // not_written if its run never had a process. Of one being written nobody can
 // tell whether it arrived. The caller saves that. One that was written and got
 // no receipt won't get any more.

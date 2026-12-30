@@ -151,7 +151,9 @@ const isHeld = `r.state='held' AND r.hub_id IN (SELECT hub_id FROM box_requests 
 
 // Holds that never go. A hold follows its original job even after Resume
 // replaces the driver. One of a pending start still waits for its process.
-const whereOld = ` WHERE r.box=?1 AND ` + isHeld + ` AND s.process IS NOT NULL AND (NOT ` + currentHold + ` OR ` + revokedHold + `)`
+// What is kept over a box's stop for the receiver's next run isn't old (keptSends).
+const whereOld = ` WHERE r.box=?1 AND ` + isHeld + ` AND s.process IS NOT NULL AND (NOT ` + currentHold + ` OR ` + revokedHold + `)
+	AND NOT (` + fromNoclip + ` AND EXISTS (SELECT 1 FROM box_instances WHERE box=s.box AND instance=s.instance AND retired_at IS NOT NULL))`
 
 func (r records) oldHolds(ctx context.Context, id string) ([]input, error) {
 	return r.inputs(ctx, whereOld, id)
