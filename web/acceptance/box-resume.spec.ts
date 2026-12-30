@@ -424,3 +424,45 @@ for (const [what, viewport, touch] of [
       await expect.poll(height).toBe(ended);
     });
   });
+
+test("beside a hub from before Send resumes, nothing says that a message resumes", async ({
+  page,
+}) => {
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
+  await expect(field(page)).toBeVisible();
+  await page.evaluate(() => {
+    window.__mockHub!.offerSendResumes(false);
+    window.__mockHub!.online(false);
+    window.__mockHub!.online(true);
+  });
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Stop agent…" })
+    .click({ position: { x: 8, y: 8 } });
+  const sheet = page.getByRole("dialog", { name: "Stop agent" });
+  await expect(sheet).toContainText("Ends the agent. The conversation stays.");
+  await expect(sheet).not.toContainText("resumes");
+
+  // One that noclip stopped by itself.
+  await page.goto(
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-models",
+  );
+  await expect(field(page)).toBeVisible();
+  await page.evaluate(() => {
+    window.__mockHub!.offerSendResumes(false);
+    window.__mockHub!.online(false);
+    window.__mockHub!.online(true);
+    window.__mockHub!.boxScene("a-scenario", {
+      status: "unknown",
+      driver: {
+        run: "j-scenario",
+        state: "stopped",
+        resume: true,
+        cutOff: "limit",
+      },
+    });
+  });
+  const cut = page.getByTestId("cut-off");
+  await expect(cut).toContainText("Stopped by noclip");
+  await expect(cut).not.toContainText("A message starts it again");
+});

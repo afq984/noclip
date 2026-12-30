@@ -6,7 +6,7 @@ import {
   unfinishedWork,
   waitingNote,
 } from "./agent-stop.ts";
-import { talksTo } from "./boxes.ts";
+import { beforeSendResumes, talksTo } from "./boxes.ts";
 import { lostTrack } from "./driver-word.ts";
 import { closeFirst } from "./elsewhere.ts";
 import { sessionOf } from "./harness.ts";
@@ -76,7 +76,7 @@ export class HubAgentStopSheet extends SheetElement {
                 The conversation
                 stays${
                   // With nothing said there's no session to go on with.
-                  ready && sessionOf(a)
+                  ready && sessionOf(a) && !beforeSendResumes(m)
                     ? `, and a message resumes it${talks ? "" : " after an update"}`
                     : ""
                 }.

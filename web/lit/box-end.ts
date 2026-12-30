@@ -4,7 +4,7 @@ import { driverNote } from "../shared/box-status.ts";
 import type { Agent } from "../shared/protocol.ts";
 import { homeRelative, newAgent, newDraft } from "./agent-start.ts";
 import { messagesWait } from "./agent-stop.ts";
-import { boxOf } from "./boxes.ts";
+import { beforeSendResumes, boxOf } from "./boxes.ts";
 import { reportOf } from "./harness.ts";
 import { startTakesFiles } from "./box-files.ts";
 import { copiesLogins } from "./box-login.ts";
@@ -130,7 +130,7 @@ function cutOff(model: HubStore, a: Agent, d: NonNullable<Agent["driver"]>) {
     ? "Checking if it can be resumed…"
     : d.missingRecord
       ? "Its own record of this conversation is gone, so it can't go on from here."
-      : !d.resume
+      : !d.resume || beforeSendResumes(model)
         ? ""
         : "A message starts it again in this conversation.";
   return html`<section class="start-failed turn-failed" data-testid="cut-off">

@@ -1194,7 +1194,7 @@ export class MockHub {
           ...this.changes.welcome(this.boxes.boxes, !!this.attach.limits),
           // As uploads, which the Go examples leave out.
           ...(this.boxes.removes && this.attach.limits && !this.boxes.off ? { remove: true as const } : {}),
-          sendResumes: true,
+          ...(this.boxes.sendResumes ? { sendResumes: true as const } : {}),
           ...(this.folders.offered && this.boxes.boxes.some((b) => b.kind === "host")
             ? { folders: true, ...(this.folders.browses ? { browse: true } : {}) } : {}) } } : {}),
       });
@@ -2622,6 +2622,8 @@ export interface MockControl {
   deleteChange(box: string, change: string): void;
   /** Whether the next welcome says that the hub takes agents off the list. */
   offerRemove(offered: boolean): void;
+  /** Whether the next welcome says that a send resumes. */
+  offerSendResumes(offered: boolean): void;
   /** Whether the next welcome says that box agents present changes too. */
   offerBoxChanges(offered: boolean): void;
   /** Whether the next welcome says that the hub does changes. */
@@ -2849,6 +2851,7 @@ export async function createMockTransport(): Promise<Transport> {
     offerChanges: (offered) => (hub.changes.offered = offered),
     offerBoxChanges: (offered) => (hub.changes.boxes = offered),
     offerRemove: (offered) => (hub.boxes.removes = offered),
+    offerSendResumes: (offered) => (hub.boxes.sendResumes = offered),
     offerFolders: (offered) => (hub.folders.offered = offered),
     offerBrowse: (offered) => (hub.folders.browses = offered),
     offerBindMounts: (offered) => hub.boxes.offerBindMounts(offered),

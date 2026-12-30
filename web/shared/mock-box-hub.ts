@@ -283,6 +283,8 @@ export class MockBoxes {
     this.host = host;
     this.boxes = boxes;
   }
+  /** Whether the next welcome says that a prompt can ask for its agent to be resumed. */
+  sendResumes = true;
   /** Whether the next welcome says that the hub takes `agent.remove`. */
   removes = true;
   /** Makes the next box request that can end this way do so. */
