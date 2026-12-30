@@ -295,17 +295,16 @@ export class HubStore extends HubState {
       }
     | undefined;
   private reopen: ReturnType<typeof setTimeout> | undefined;
-  /** Why the hub didn't open a box agent's conversation. The page says it where the
-   * conversation would be, not in the banner: where the box can't be read yet, the hub
-   * sends the page by itself once it can. */
-  private boxRefusal = new Signal.State<
+  /** A conversation page can arrive after a refusal.
+   * Keep the error with that page so it goes away when the read succeeds. */
+  private openRefusal = new Signal.State<
     { id: string; code: string } | undefined
   >(undefined);
   get boxUnavailable() {
-    return this.boxRefusal.get()?.code === "box_unavailable";
+    return this.openRefusal.get()?.code === "box_unavailable";
   }
   get refusal() {
-    const r = this.boxRefusal.get();
+    const r = this.openRefusal.get();
     if (
       !r ||
       !this.machine ||
@@ -313,6 +312,7 @@ export class HubStore extends HubState {
       r.id !== conversationID(this.machine, this.key)
     )
       return undefined;
+    if (this.machine === "local") return readRecoveryText(r.code);
     const host = this.machine === boxMachine("host");
     // A host agent whose conversation the hub reads, with no session ID, has no conversation
     // yet: nothing failed.
@@ -1011,7 +1011,7 @@ export class HubStore extends HubState {
         // A late conv.before after leaving would look like the newest page.
         // Only a reply still requested or a live update without a request ID belongs here.
         if (m.re && !earlier && m.re !== this.opened?.id) break;
-        if (this.boxRefusal.get()?.id === id) this.boxRefusal.set(undefined);
+        if (this.openRefusal.get()?.id === id) this.openRefusal.set(undefined);
         if (earlier) this.before.set(undefined);
         if (this.opened && this.opened.id === m.re) this.opened.answered = true;
         const generationChanged =
@@ -1169,16 +1169,16 @@ export class HubStore extends HubState {
             this.error = boxReadText(m.code, fetched.m === boxMachine("host"));
             break;
           }
-          const box = this.opened?.id === m.re && isBoxTarget(this.opened.m);
           if (this.opened?.id === m.re) {
-            if (box)
-              this.boxRefusal.set({
-                id: conversationID(this.opened.m, this.opened.key),
-                code: m.code,
-              });
-            if (box && passingRefusals.has(m.code)) this.askAgain(this.opened);
+            const { m: machine, key } = this.opened;
+            this.openRefusal.set({
+              id: conversationID(machine, key),
+              code: m.code,
+            });
+            if (isBoxTarget(machine) && passingRefusals.has(m.code))
+              this.askAgain(this.opened);
+            break;
           }
-          if (box) break;
         }
         this.error = readRecoveryText(m.code);
         break;
@@ -1394,7 +1394,7 @@ export class HubStore extends HubState {
       if (!this.opened || !this.ready) {
         const id = this.id();
         this.opened = { m, key, id };
-        this.boxRefusal.set(undefined);
+        this.openRefusal.set(undefined);
         this.send({ t: "conv.open", id, m, key });
       }
       this.read = { ...this.read, [conversationID(m, key)]: this.now };

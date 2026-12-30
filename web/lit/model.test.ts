@@ -2024,6 +2024,17 @@ test("nothing changes what a start is asked with while it's saved or waits", asy
   await pressed;
 });
 
+test("a local Antigravity read error goes away when the page arrives", async (t) => {
+  const key = "agy/example";
+  const { model } = await setup(t, "/c/local/" + key);
+  const re = model["opened"]!.id;
+  model["receive"]({ t: "err", re, code: "internal", msg: "internal" });
+  assert.equal(model.refusal, "Something went wrong (internal).");
+  model["receive"]({ ...fixtures.claude, t: "conv.page", m: "local", key });
+  assert.equal(model.refusal, undefined);
+  assert.equal(model.error, "");
+});
+
 test("a box conversation that can't be opened says why on its page, not in the banner", async (t) => {
   const { model } = await setup(t);
   const to = { m: "box:b-1", key: "claude/s" };
