@@ -115,7 +115,9 @@ for (const colorScheme of ["light", "dark"] as const)
       );
       await route.fulfill({ response, body: css });
     });
-    await page.goto("/a/devbox/question?mock=1");
+    await page.goto(
+      "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-question",
+    );
     await expect(page.getByTestId("app-ready")).toBeVisible();
     const style = (selector: string, property: string) =>
       page
@@ -130,7 +132,7 @@ for (const colorScheme of ["light", "dark"] as const)
       [252, 252, 252],
     );
     await page.getByTestId("ask-option").first().click();
-    const chosen = '.opt[aria-checked="true"]';
+    const chosen = ".opt:has(input:checked)";
     near(
       await paint(page, ["#fff", await style(chosen, "background-color")]),
       await paint(page, [
@@ -139,7 +141,7 @@ for (const colorScheme of ["light", "dark"] as const)
       ]),
     );
     near(
-      await paint(page, [await style(`${chosen} .radio`, "border-top-color")]),
+      await paint(page, [await style(`${chosen} input`, "border-top-color")]),
       await paint(page, ["oklch(0.488 0.217 264)"]),
     );
     const send = page.getByTestId("ask-send");
@@ -253,6 +255,4 @@ test("in the dark what stands on a card is lighter than the card, never a hole",
   await page.getByRole("button", { name: "New box" }).click();
   await lighter(".sheet input", ".sheet");
   await lighter(".sheet .btn:not(.btn-quiet, .sheet-close)", ".sheet");
-  await page.goto("/a/devbox/permission?mock=1&scenario=exact-bash");
-  await lighter(".ask .xs-code", ".ask");
 });

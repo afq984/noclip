@@ -162,23 +162,6 @@ for (const size of sizes) {
       tools.length + 1 + 1 + notices.length + 1 + 1 + 3,
     );
     await atTheEnd(rows);
-    // A patch in a question for approval lists its files the same way.
-    await page.goto("/a/devbox/permission?mock=1&scenario=exact-bash");
-    await expect(page.getByTestId("ask-card")).toBeVisible();
-    await page.evaluate(() =>
-      window.__mockHub!.patchAsk({
-        tool: { name: "apply_patch", kind: "codex_patch" },
-        input: {
-          files: [
-            { path: "a.ts", op: "modify", added: 1, removed: 0, hunks: [] },
-            { path: "b.ts", op: "delete", added: 0, removed: 1, hunks: [] },
-          ],
-        },
-      }),
-    );
-    const files = page.getByTestId("ask-card").locator(".step");
-    await expect(files).toHaveCount(2);
-    await atTheEnd(files);
   });
 }
 

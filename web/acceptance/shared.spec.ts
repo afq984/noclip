@@ -94,25 +94,25 @@ test("Show more fetches clipped output and updates its event immediately", async
   await expect(event.getByRole("button", { name: "Show more" })).toHaveCount(0);
 });
 
-test("Ask is a named group with subject, question, live feedback and T3-sized options", async ({
+test("a question has a named group, live feedback and T3-sized rows", async ({
   page,
 }) => {
-  await page.goto("/a/devbox/permission?mock=1");
+  await page.goto(
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-question",
+  );
   const card = page.getByRole("group", {
-    name: "Allow Bash: go test ./auth/...",
+    name: "Which generator?",
+    exact: true,
   });
   await expect(card).toBeVisible();
-  await expect(card.locator(".ask-subject")).toHaveText("go test ./auth/...");
-  await expect(card.locator("p").first()).toHaveText(
-    "Allow Bash: go test ./auth/...",
-  );
-  for (const button of await card.getByTestId("ask-option").all())
-    // T3 Code's 32 px rows with a mouse; touch gets 44 px (ask-collapse's target sweep).
-    expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(32);
-  await card.getByTestId("ask-option").first().click();
+  await expect(card.locator(".ask-q")).toHaveText("Which generator?");
+  const rows = card.locator("label.opt");
+  await expect(rows).toHaveCount(2);
+  for (const row of await rows.all())
+    expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(32);
+  await card.getByRole("radio", { name: "One" }).check();
   await card.getByTestId("ask-send").click();
-  await expect(page.getByTestId("ask-receipt")).toHaveAttribute(
-    "aria-live",
-    "polite",
-  );
+  const receipt = page.getByTestId("ask-receipt");
+  await expect(receipt).toHaveRole("status");
+  await expect(receipt).toHaveText("You chose One");
 });

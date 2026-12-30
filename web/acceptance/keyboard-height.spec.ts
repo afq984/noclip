@@ -210,14 +210,17 @@ test("where there is room above the keyboard the field still shows six lines", a
 
 for (const [what, scenario] of [
   ["one question", ""],
-  ["several questions", "&scenario=exact-question"],
+  ["several questions", "-long"],
 ] as const)
   test(`a card's answer and its button stay above the keyboard, ${what}`, async ({
     page,
   }) => {
     // A small phone, where the card has the least room.
     await page.setViewportSize({ width: 375, height: 667 });
-    await open(page, `/a/devbox/question?mock=1${scenario}`);
+    await open(
+      page,
+      `/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-question${scenario}`,
+    );
     const card = page.getByTestId("ask-card");
     const field = card.getByTestId("ask-text").last();
     await field.tap();
