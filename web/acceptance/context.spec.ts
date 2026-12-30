@@ -169,6 +169,11 @@ test.describe("counts on narrow phones", () => {
       );
       expect(near!.x - state!.x - state!.width).toBeLessThanOrEqual(4.5);
     };
+    // Expanding “Context” must not push the counts off the line.
+    for (const width of [367, 368, 369, 370, 371]) {
+      await page.setViewportSize({ width, height: 640 });
+      expect(await seen()).toBe(true);
+    }
     // At 320 px even the short state leaves only a stub.
     await page.setViewportSize({ width: 320, height: 640 });
     await noCountsOrGap();

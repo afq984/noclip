@@ -1434,9 +1434,9 @@ hub-new-agent {
   text-overflow: ellipsis;
 }
 /* Where the header can't hold the widest state ("Working · 59m 59s") beside "· Context 100%
-   full", it says "82% full", in every state, so that the words don't change with it. A screen
+   full", it says "82% full", with room for counts after a short state, so that the words don't change with it. A screen
    reader still gets "Context". */
-@container conv-meta (max-width: 20.5em) {
+@container conv-meta (max-width: 20.875em) {
   .context-word {
     position: absolute;
     width: 1px;
