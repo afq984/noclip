@@ -61,6 +61,7 @@ for (const query of ["", "&scenario=boxes"])
     const page = await newPage(desk);
     await open(page, query);
     expect(await loose(page)).toEqual([]);
+    if (!query) await open(page, "&scenario=box-host-mixed");
     await page.locator(".machine-groups [data-agent]").first().click();
     await expect(page.locator(".composer")).toBeVisible();
     expect(await loose(page)).toEqual([]);

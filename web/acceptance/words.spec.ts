@@ -126,9 +126,9 @@ test("History searches for the words without their blanks, and offline shows no 
 });
 
 test("no dot stands alone before the line under a name", async ({ page }) => {
-  await page.goto("/a/box:host/gone?mock=1&scenario=box-host-mixed");
+  await page.goto("/c/local/claude/fixture?mock=1&scenario=box-host");
   await expect(page.locator(".where")).toBeVisible();
-  await expect(page.locator(".where")).toHaveText(/^\s*History/);
+  await expect(page.locator(".where")).toHaveText(/^\s*Terminal\s+· History/);
 });
 
 test("the start page says who waits, and how to get about the list", async ({
