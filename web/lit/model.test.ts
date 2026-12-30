@@ -2988,7 +2988,10 @@ test("offline, a message that couldn't be saved stays in its field and isn't que
             : model.sends.length;
       model.setDraft("Precious words");
       if (whose === "chat") await model.chat.send(a, model.draft, []);
-      else await model.compose();
+      else {
+        // Until saving finishes a double click sees the same draft twice.
+        await Promise.all([model.compose(), model.compose()]);
+      }
       const said = `${whose}, saved: ${saves}`;
       assert.equal(model.draft, saves ? "" : "Precious words", said);
       assert.equal(queued(), saves ? 1 : 0, said);
