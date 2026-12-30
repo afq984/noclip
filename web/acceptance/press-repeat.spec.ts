@@ -45,9 +45,15 @@ const sends = (page: Page) =>
   });
 
 /** A working agent, ready for a Stop. */
-async function working(newPage: (o: object) => Promise<Page>) {
-  const page = await open(newPage, "/a/local/live?mock=1");
-  await expect(page.getByTestId("stop")).toBeVisible();
+async function working(newPage: (o: object) => Promise<Page>, target: string) {
+  const page = await open(
+    newPage,
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-working",
+  );
+  await expect(page.getByTestId("composer-stop")).toBeVisible();
+  if (target === "composer-send")
+    await page.getByTestId("composer-input").fill("a draft");
+  await expect(page.getByTestId(target)).toBeVisible();
   // Stop takes no press for the first 600 ms of work.
   await page.waitForTimeout(650);
   return page;
@@ -138,12 +144,11 @@ for (const [kind, path] of [
     await expect(cancel).toHaveCount(before + 1);
   });
 
-for (const target of ["stop", "composer-send"])
+for (const target of ["composer-stop", "composer-send"])
   test(`a click just beside ${target}, then on it, counts with a mouse`, async ({
     newPage,
   }) => {
-    const page = await working(newPage);
-    await page.getByTestId("composer-input").fill("a draft");
+    const page = await working(newPage, target);
     const box = (await page.getByTestId(target).boundingBox())!;
     const x = box.x + box.width / 2;
     await clickAt(page, 0, { x, y: box.y - 4 });
@@ -152,16 +157,17 @@ for (const target of ["stop", "composer-send"])
     await expect.poll(async () => (await sends(page)).length).toBe(1);
   });
 
-for (const target of ["stop", "composer-send"])
+for (const target of ["composer-stop", "composer-send"])
   test(`a double click with a mouse on ${target} counts once`, async ({
     newPage,
   }) => {
-    const page = await working(newPage);
-    await page.getByTestId("composer-input").fill("a draft");
+    const page = await working(newPage, target);
     const at = await middle(page, target);
     await page.mouse.dblclick(at.x, at.y);
     await page.waitForTimeout(200);
-    expect((await sends(page)).length).toBe(1);
+    expect(await sends(page)).toEqual([
+      target === "composer-stop" ? "interrupt" : "text",
+    ]);
   });
 
 // A hand moves a mouse by a few pixels between the clicks of a double click.
