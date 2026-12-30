@@ -132,7 +132,16 @@ test("two messages go in order, to one resumed run", async ({ page }) => {
   await say(page, "First.");
   await say(page, "Second.");
   await expect(arrived(page, "First.")).toHaveCount(1);
-  await expect(page.getByText("Second.")).toBeVisible();
+  // The pending bubble is visible while the device is still saving the second message.
+  await expect
+    .poll(() => page.evaluate(() => window.__mockHub!.inspect().sends.length))
+    .toBe(2);
+  const run = (await driver(page)).run;
+  await page.evaluate(() =>
+    window.__mockHub!.setStatus("box:b-scenario", "a-scenario", "idle"),
+  );
+  await expect(arrived(page, "Second.")).toHaveCount(1);
+  expect((await driver(page)).run).toBe(run);
   expect((await asked(page)).map((q) => q.t)).toEqual(["box.send", "box.send"]);
 });
 

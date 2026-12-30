@@ -289,7 +289,7 @@ test.describe("at a desk", () => {
     await file(page);
     await expect(back(page)).toHaveText(waiting);
     await expect(back(page)).toHaveAccessibleName(
-      `Back to Agents, ${waiting} other agents need you`,
+      `Back to Agents, ${waiting} other ${waiting === "1" ? "agent needs" : "agents need"} you`,
     );
     // The number stays clear of the button's edge, where the focus is drawn.
     const button = (await back(page).boundingBox())!,

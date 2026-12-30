@@ -288,19 +288,46 @@ test("words for another agent's question go into its own field, not the open one
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await open(page);
+  await page.goto("/a/box:host/a-6-working?mock=1&scenario=box-host-mixed");
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await page.evaluate(() =>
+    window.__mockHub!.boxScene("a-6-working", {
+      status: "blocked",
+      turn: "t-ask",
+      questions: [
+        {
+          id: "q-ask",
+          kind: "ask",
+          since: 0,
+          parts: [
+            { question: "Which generator?", options: [{ label: "Astro" }] },
+          ],
+        },
+      ],
+    }),
+  );
   await type(page, "Hugo");
-  const list = () => page.getByTestId("back-agents").click();
-  await list();
-  await page
-    .locator("[data-agent]:not([data-agent$='/a-scenario'])")
-    .first()
-    .click();
+  const switchTo = async (term: string) => {
+    await page.getByTestId("back-agents").click();
+    await page
+      .getByTestId("box-group")
+      .locator(`[data-agent="box:host/${term}"]`)
+      .click();
+    await expect(page.getByTestId("conversation")).toHaveAttribute(
+      "data-agent",
+      "box:host/" + term,
+    );
+  };
+  await switchTo("a-2-idle");
   await field(page).fill("For this one");
-  await asks(page);
+  await page.evaluate(() =>
+    window.__mockHub!.boxScene("a-6-working", {
+      status: "working",
+      questions: [],
+    }),
+  );
   await expect(field(page)).toHaveValue("For this one");
-  await list();
-  await page.locator("[data-agent$='/a-scenario']").first().click();
+  await switchTo("a-6-working");
   await expect(field(page)).toHaveValue("Which generator? Hugo");
 });
 

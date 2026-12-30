@@ -213,7 +213,7 @@ for (const size of sizes)
       await expect(field).toHaveValue("");
     });
 
-    test("a reply arrives after a delay; Resume leaves what was cut off unknown", async ({
+    test("a reply arrives after a delay and Send resumes a cut-off agent", async ({
       page,
     }) => {
       await boot(page, `/a/${previewID("web-claude")}`);
@@ -232,7 +232,7 @@ for (const size of sizes)
       await open(page, "web-docs");
       const card = page.getByTestId("outcome-unknown");
       await expect(card.locator("p")).toHaveText(
-        "Cut off while it was working. Some of the work may be done. Resume to go on.",
+        "Cut off while it was working. Some of the work may be done. Send a message to go on.",
       );
       if (phone)
         expect(
@@ -246,16 +246,19 @@ for (const size of sizes)
         "docs: Cut off",
       );
       await page.getByTestId("composer-input").fill("Carry on");
-      await expect(page.getByTestId("composer-send")).toBeDisabled();
-      await page.getByRole("button", { name: "Resume" }).click();
+      await page.getByTestId("composer-send").click();
+      await expect(transcript).toContainText("Carry on");
       await expect(card).toHaveCount(0);
-      await expect(page.getByTestId("composer-send")).toBeEnabled();
       await expect(
         page.getByTestId("needs-you").getByTestId("agent-row"),
       ).toHaveCount(1);
+      await expect(transcript).toContainText(
+        "(Simulated reply to “Carry on”.)",
+        reply,
+      );
       if (phone) await page.getByTestId("back-agents").click();
       await expect(row(page, "web-docs")).toContainText(
-        "earlier turn's outcome stays unknown",
+        "Simulated reply to “Carry on”",
       );
     });
 

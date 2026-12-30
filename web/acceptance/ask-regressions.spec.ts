@@ -85,6 +85,13 @@ for (const gap of [false, true])
       await expect(card(page)).toHaveCount(0);
     }
     await ask(page);
+    if (gap) {
+      await expect(page.getByTestId("composer-input")).toHaveValue(
+        "Which generator? Kiwi",
+      );
+      await expect(toggle(page)).toHaveAttribute("aria-expanded", "false");
+      await toggle(page).click();
+    }
     await expect(field).toHaveValue("");
     await expect(page.getByTestId("ask-send")).toBeDisabled();
     await page.waitForTimeout(650);
