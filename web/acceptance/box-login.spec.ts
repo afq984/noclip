@@ -392,3 +392,24 @@ test("what came of an added harness's first login is said under the box", async 
   await expect(title).toHaveText("Copy logins into box work again?");
   await expect(group).not.toContainText("No Codex login to copy.");
 });
+
+test("a stopped Antigravity agent needs only a message after a copy", async ({
+  page,
+}) => {
+  await open(page, ["agy"]);
+  await page.evaluate(() => {
+    window.__mockHub!.patchBox("b-scenario", { loginCopied: { agy: 456 } });
+    window.__mockHub!.patchAgent("box:b-scenario", "a-scenario", {
+      kind: "agy",
+      harnessName: "Antigravity",
+      status: "unknown",
+      driver: { state: "stopped", run: "j-scenario", resume: true },
+      loginRejectedAt: 123,
+      loginRejectedSince: 123,
+    });
+  });
+  await expect(page.getByTestId("login-copied")).toBeVisible();
+  await expect(page.getByTestId("login-copied")).toHaveText(
+    /Antigravity login copied at \d\d:\d\d\.\s+Send a message\.\s*$/,
+  );
+});

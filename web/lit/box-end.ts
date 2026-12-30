@@ -209,7 +209,7 @@ export function loginNotice(model: HubStore) {
   if (copied && copied > a.loginRejectedAt)
     return html`<p class="system-note" data-testid="login-copied" role="status">
       ${name} login copied at ${time(copied)}.
-      ${reportOf(model, a.kind)?.rereadsLogin ? "Send your message again." : "Stop the agent and send a message."}
+      ${reportOf(model, a.kind)?.rereadsLogin ? "Send your message again." : a.driver?.state === "stopped" ? "Send a message." : "Stop the agent and send a message."}
     </p>`;
   return html`<section
     class="start-failed turn-failed"
