@@ -294,6 +294,7 @@ go_test(
         "//internal/hub/boxes/claude",
         "//internal/hub/boxes/codex",
         "//internal/hub/boxes/folder",
+        "//internal/hub/boxes/ops",
         "//internal/hub/changes",
         "//internal/hub/history",
         "//internal/hub/store",
