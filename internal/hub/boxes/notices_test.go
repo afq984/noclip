@@ -69,6 +69,7 @@ func newPlayers(t *testing.T) *players {
 		"wait "*) wait "${out#wait }";; "play "*) play "${out#play }";; exit) exit 0;;
 		"new session") read -r sid </proc/sys/kernel/random/uuid;;
 		"hear answer") read -r out <&3; printf '%s\n' "$out";;
+		"hear eof") while read -r out <&3; do :; done;;
 		"hear interrupt") while read -r out <&3; do case $out in *'"subtype":"interrupt"'*) break;; esac; done
 			id=${out#*\"request_id\":\"}; id=${id%%\"*}
 			printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{}}}\n' "$id";;
@@ -280,6 +281,22 @@ func TestNotices(t *testing.T) {
 	f.open(t, who)
 	check(t, f.m.StopAgent(t.Context(), AgentStop{Device: "dev_phone", Key: who.Run, Box: launch.HostID, Agent: who.Agent, Run: who.Run}))
 	f.goOn(t, "stopped-now")
+	until(t, "an ended run", func() bool { return strings.HasSuffix(f.run(t, launch.HostID, who.Agent), " ended") })
+	f.heard(t, f.boss, "has stopped in the middle of its work: "+who.Agent)
+	if got := f.notices(t, who); got != "cut_off" {
+		t.Error(got)
+	}
+	// Also where the stop sent no interrupt, as another write was under way.
+	f.play(t, "unsent", opens, "wait unsent-now", abortedAt)
+	who = f.up(t, launch.HostID, f.start(t, "unsent", "@unsent").Agent)
+	f.open(t, who)
+	r, k := f.opened(t, launch.HostID), f.childOf(t, launch.HostID, who.Agent)
+	slot, release := r.inputSlot(r.writers, &input{child: k})
+	slot.turn <- struct{}{}
+	check(t, f.m.StopAgent(t.Context(), AgentStop{Device: "dev_phone", Key: who.Run, Box: launch.HostID, Agent: who.Agent, Run: who.Run}))
+	<-slot.turn
+	release()
+	f.goOn(t, "unsent-now")
 	until(t, "an ended run", func() bool { return strings.HasSuffix(f.run(t, launch.HostID, who.Agent), " ended") })
 	f.heard(t, f.boss, "has stopped in the middle of its work: "+who.Agent)
 	if got := f.notices(t, who); got != "cut_off" {

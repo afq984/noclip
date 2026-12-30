@@ -247,7 +247,7 @@ func (b *decodedBatch) turnEnded(ctx context.Context, c *sql.Conn, k child, e ev
 		return err
 	}
 	if interrupted {
-		if err := c.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM box_requests WHERE box=? AND job=? AND kind='stop' AND state='dispatched')`,
+		if err := c.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM box_requests WHERE box=? AND job=? AND kind='stop')`,
 			k.Box, k.Job).Scan(&stop); err != nil {
 			return err
 		}

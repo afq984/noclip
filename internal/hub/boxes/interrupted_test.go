@@ -192,17 +192,20 @@ func TestStopInTurn(t *testing.T) {
 	f.play(t, "busy", opens, "hear interrupt", abortedAt)
 	f.play(t, "silent", opens, "wait never")
 	f.play(t, "late", opens, "hear interrupt", says("done"))
+	f.play(t, "unsent", opens, "hear eof", abortedAt)
 	f.play(t, "failed", opens, `{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["no"],"terminal_reason":"api_error","session_id":"SID"}`)
 	for name, c := range map[string]struct {
 		text      string
 		interrupt bool // the user's, which ends the turn before the Stop
+		busy      bool // another write is under way, so the Stop sends nothing
 		want      string
 	}{
-		"answered":    {"@busy", false, "user"},
-		"silent":      {"@silent", false, "user"},
-		"completed":   {"@late", false, ""},
-		"failed":      {"@failed", false, ""},
-		"interrupted": {"@busy", true, ""},
+		"answered":    {"@busy", false, false, "user"},
+		"silent":      {"@silent", false, false, "user"},
+		"completed":   {"@late", false, false, ""},
+		"failed":      {"@failed", false, false, ""},
+		"interrupted": {"@busy", true, false, ""},
+		"unsent":      {"@unsent", false, true, "user"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			id := launch.HostID
@@ -236,6 +239,12 @@ func TestStopInTurn(t *testing.T) {
 			}
 			if c.interrupt || c.text == "@failed" {
 				until(t, "no open turn", func() bool { turn, _ := read(); return turn == "" })
+			}
+			if c.busy {
+				r, k := f.opened(t, id), f.childOf(t, id, a.Agent)
+				slot, release := r.inputSlot(r.writers, &input{child: k})
+				slot.turn <- struct{}{}
+				defer func() { <-slot.turn; release() }()
 			}
 			check(t, f.m.StopAgent(t.Context(), AgentStop{Device: "dev_phone", Key: "stop/" + name, Box: id, Agent: a.Agent, Run: f.driverOf(t, id, a.Agent).Run}))
 			f.ended(t, id, a.Agent)

@@ -20,11 +20,12 @@ const runBefore = `SELECT coalesce(s.origin_job,''),s.origin_turn IS NOT NULL,
 	FROM ` + starts + ` s WHERE s.box=?1 AND s.job=?2`
 
 // stoppedTurn says that a Stop ended the last turn of run ?2: the run was asked to
-// stop, with an interrupt, and its last result is of a turn that was aborted and
-// that no Interrupt of the user's was for. Claude Code's result then has a
+// stop, and its last result is of a turn that was aborted and that no Interrupt of
+// the user's was for. A Stop that comes while another write is under way sends no
+// interrupt of its own, and Claude Code can still abort the turn as its input closes. Claude Code's result then has a
 // terminal reason, Codex's a status. A turn that completed as the Stop came isn't
 // one, and Codex mostly exits before it says anything, which leaves the turn open.
-var stoppedTurn = `SELECT EXISTS (SELECT 1 FROM box_requests r WHERE r.box=?1 AND r.job=?2 AND r.kind='stop' AND r.state='dispatched')
+var stoppedTurn = `SELECT EXISTS (SELECT 1 FROM box_requests r WHERE r.box=?1 AND r.job=?2 AND r.kind='stop')
 	AND coalesce((SELECT CASE WHEN json_valid(CAST(e.payload AS TEXT))
 			THEN coalesce(CAST(e.payload AS TEXT)->>'terminal','') GLOB 'aborted*' OR CAST(e.payload AS TEXT)->>'status' IS 'interrupted' ELSE 0 END
 			AND NOT EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.job=s.job AND r.kind='interrupt'
