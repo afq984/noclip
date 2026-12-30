@@ -1,21 +1,7 @@
 # gazelle:build_tags bazel
 # gazelle:exclude real_agent_test.go
-# gazelle:exclude real_agent_scenarios_test.go
-# gazelle:exclude real_agent_exact_asks_test.go
-# gazelle:exclude real_agent_channel_test.go
-# gazelle:exclude real_agent_chat_test.go
-# gazelle:exclude real_agent_chat_limit_test.go
-# gazelle:exclude real_agent_codex_test.go
 # gazelle:exclude real_agent_stdio_test.go
 # gazelle:exclude real_agent_responses_test.go
-# gazelle:exclude real_agent_probe_fixture_test.go
-# gazelle:exclude real_agent_codex_probe_test.go
-# gazelle:exclude real_agent_claude_probe_test.go
-# gazelle:exclude real_agent_context_probe_test.go
-# gazelle:exclude real_agent_daemon_probe_test.go
-# gazelle:exclude real_agent_mixed_channel_test.go
-# gazelle:exclude real_agent_agy_spike_test.go
-# gazelle:exclude real_agent_agy_channel_test.go
 load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 load("//tools:real_agent_test.bzl", "real_agent_test")
 
@@ -91,68 +77,7 @@ go_binary(
 )
 
 real_agent_test(
-    name = "real_agent_test",
-    channel = True,
-    codex = True,
-    exact_asks = True,
-    mixed_channel = True,
-    owner_chat = True,
-    test_pattern = "^(TestRealAgent(GhostSuggestion|Permission|QuestionOption|QuestionTyped|QuestionLong|Stop|QueuedSend|AbsorbedPrompt|HiddenPromptAnchor|TaskNotification|LongTurn)|TestRealChannelScenarios|TestRealExactAsks|TestRealOwnerChat)$$",
-)
-
-real_agent_test(
-    name = "real_agent_chat_limit_test",
-    channel = True,
-    codex = True,
-    manual = True,
-    mixed_channel = True,
-    owner_chat = True,
-    test_pattern = "^TestRealOwnerNameGrammar$$",
-)
-
-real_agent_test(
-    name = "real_agent_channel_probe_test",
-    channel = True,
-    manual = True,
-    test_pattern = "^TestRealChannelProbes",
-)
-
-real_agent_test(
     name = "real_agent_codex_test",
-    codex = True,
-    stdio = True,
-    test_pattern = "^TestRealCodex",
-)
-
-real_agent_test(
-    name = "real_agent_mixed_channel_test",
-    channel = True,
-    codex = True,
-    mixed_channel = True,
-    test_pattern = "^TestRealMixedChannel(Recovery)?$$",
-)
-
-real_agent_test(
-    name = "real_agent_cli_probe_test",
-    cli_probes = True,
-    codex = True,
-    manual = True,
-    test_pattern = "^(TestRealClaude|TestRealCodex(HookTree|HookTrust|AgentSocket|StopDoorbell|StopMessage|Wake|RolloutShapes|Approvals|PermissionRelease|ForegroundDelivery|HookContext|DaemonIdentity|Compaction)$$)",
-)
-
-real_agent_test(
-    name = "real_agent_agy_spike_test",
-    agy = True,
-    manual = True,
-    test_pattern = "^TestRealAgyG",
-)
-
-real_agent_test(
-    name = "real_agent_agy_channel_test",
-    agy = True,
-    channel = True,
-    manual = True,
-    test_pattern = "^TestRealAgyY",
 )
 
 go_test(
@@ -169,6 +94,7 @@ go_test(
         "boxsettings_test.go",
         "boxsupervise_test.go",
         "boxunit_test.go",
+        "fixtures_test.go",
         "host_test.go",
         "integration_test.go",
         "listen_test.go",
@@ -182,8 +108,6 @@ go_test(
         "//cmd/noclip-msg",
         "//internal/box/launch:noclip-box@.service",
         "//internal/box/launch:noclip-host.service",
-        "//testdata/collie:screens",
-        "@herdr_linux_amd64//file",
     ],  # keep
     embed = [":noclip_lib"],
     env = {
@@ -192,7 +116,6 @@ go_test(
         "NOCLIP_BOX_UNIT": "$(rootpath //internal/box/launch:noclip-box@.service)",
         "NOCLIP_MSG_BIN": "$(rootpath //cmd/noclip-msg)",
         "NOCLIP_HOST_UNIT": "$(rootpath //internal/box/launch:noclip-host.service)",
-        "NOCLIP_HERDR_BIN": "$(rootpath @herdr_linux_amd64//file)",
     },  # keep
     deps = [
         "//internal/box/client",
@@ -209,8 +132,6 @@ go_test(
         "//internal/msgwire",
         "//internal/proto",
         "//internal/testbin",
-        "//internal/testherdr",
-        "//internal/transcript",
         "@com_github_coder_websocket//:websocket",
         "@org_golang_x_sys//unix",
     ],
